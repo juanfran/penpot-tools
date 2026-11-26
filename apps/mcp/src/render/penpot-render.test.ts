@@ -1,0 +1,264 @@
+import { describe, expect, it } from 'vitest';
+import { parseRenderHtml } from './capabilities.ts';
+import { solidPng } from './conformance-fixture.ts';
+import {
+  buildRenderQuery,
+  cachePolicyFor,
+  chooseRenderer,
+  classifyRequest,
+  errorCodeForStatus,
+  fitToMaxSize,
+  isMeaningfulFailure,
+  layoutObjects,
+  paintOrder,
+  parsePenpotLocation,
+  parseViewBox,
+  PenpotRenderError,
+  readPngSize,
+  ROOT_ID,
+  rootChildren,
+  wasmRenderScale,
+  type PlanShape,
+} from './plan.ts';
+import { decodePng, pixelAt } from './png.ts';
+
+const local = parsePenpotLocation('http://localhost:3450');
+const sub = parsePenpotLocation('https://example.com/penpot');
+
+describe('parsePenpotLocation', () => {
+  it('splits origin, base path and render URL', () => {
+    expect(local).toEqual({
+      origin: 'http://localhost:3450',
+      basePath: '/',
+      renderUrl: 'http://localhost:3450/render.html',
+    });
+    expect(sub).toEqual({
+      origin: 'https://example.com',
+      basePath: '/penpot/',
+      renderUrl: 'https://example.com/penpot/render.html',
+    });
+  });
+
+  it('rejects non-http URLs with a typed error', () => {
+    expect(() => parsePenpotLocation('file:///etc/passwd')).toThrow(PenpotRenderError);
+    expect(() => parsePenpotLocation('not a url')).toThrow(/Invalid Penpot base URL/);
+  });
+});
+
+describe('classifyRequest', () => {
+  it('adds auth only to same-origin API and asset requests', () => {
+    expect(classifyRequest('http://localhost:3450/api/main/methods/get-page', local)).toBe('auth');
+    expect(classifyRequest('http://localhost:3450/assets/by-file-media-id/x', local)).toBe('auth');
+    expect(classifyRequest('http://localhost:3450/js/render.js?version=1', local)).toBe('pass');
+    expect(classifyRequest('http://localhost:3450/internal/gfonts/css?family=x', local)).toBe(
+      'pass',
+    );
+  });
+
+  it('blocks other origins, other ports and paths outside the base path', () => {
+    expect(classifyRequest('https://fonts.googleapis.com/css', local)).toBe('block');
+    expect(classifyRequest('http://localhost:3449/api/x', local)).toBe('block');
+    expect(classifyRequest('https://example.com/other/api/x', sub)).toBe('block');
+    expect(classifyRequest('https://example.com/penpot/api/x', sub)).toBe('auth');
+    expect(classifyRequest('garbage', local)).toBe('block');
+  });
+});
+
+describe('cachePolicyFor', () => {
+  it('reuses content-addressed responses', () => {
+    expect(
+      cachePolicyFor('http://localhost:3450/internal/gfonts/font/inter/v1/a.woff2', local),
+    ).toBe('immutable');
+    expect(
+      cachePolicyFor(
+        'http://localhost:3450/assets/by-file-media-id/08e7d139-a774-812a-8009-01c2528f1cdb',
+        local,
+      ),
+    ).toBe('immutable');
+    expect(cachePolicyFor('http://localhost:3450/js/render.js?version=2.12.0-abc', local)).toBe(
+      'immutable',
+    );
+  });
+
+  it('revalidates dev wasm and never caches the API or the page', () => {
+    expect(cachePolicyFor('http://localhost:3450/js/render-wasm.wasm?version=develop', local)).toBe(
+      'revalidate',
+    );
+    expect(cachePolicyFor('http://localhost:3450/js/render.js?version=develop', local)).toBe(
+      'none',
+    );
+    expect(cachePolicyFor('http://localhost:3450/api/main/methods/get-page', local)).toBe('none');
+    expect(cachePolicyFor('http://localhost:3450/render.html?x=1', local)).toBe('none');
+    expect(cachePolicyFor('https://cdn.example.com/a.woff2', local)).toBe('none');
+  });
+});
+
+describe('buildRenderQuery', () => {
+  it('builds the objects route for svg', () => {
+    const q = new URLSearchParams(
+      buildRenderQuery({
+        fileId: 'f',
+        pageId: 'p',
+        objectIds: ['a', 'b'],
+        renderer: 'svg',
+        scale: 2,
+      }),
+    );
+    expect(q.get('route')).toBe('objects');
+    expect(q.getAll('object-id')).toEqual(['a', 'b']);
+    expect(q.has('wasm')).toBe(false);
+    expect(q.has('scale')).toBe(false);
+  });
+
+  it('passes wasm and scale for the wasm renderer', () => {
+    const q = new URLSearchParams(
+      buildRenderQuery({
+        fileId: 'f',
+        pageId: 'p',
+        objectIds: ['a'],
+        renderer: 'wasm',
+        scale: 1.5,
+      }),
+    );
+    expect(q.get('wasm')).toBe('true');
+    expect(q.get('scale')).toBe('1.5');
+  });
+
+  it('rounds the wasm scale up for several objects (Penpot parses it as an integer)', () => {
+    expect(wasmRenderScale(1.5, 1)).toBe(1.5);
+    expect(wasmRenderScale(1.5, 2)).toBe(2);
+    expect(wasmRenderScale(0.5, 3)).toBe(1);
+  });
+});
+
+describe('chooseRenderer', () => {
+  it('follows the team in auto mode', () => {
+    expect(chooseRenderer('auto', ['render-wasm/v1'])).toBe('wasm');
+    expect(chooseRenderer(undefined, ['components/v2'])).toBe('svg');
+    expect(chooseRenderer(undefined, undefined)).toBe('svg');
+    expect(chooseRenderer('svg', ['render-wasm/v1'])).toBe('svg');
+    expect(chooseRenderer('wasm', [])).toBe('wasm');
+  });
+});
+
+describe('errorCodeForStatus', () => {
+  it('maps HTTP statuses', () => {
+    expect(errorCodeForStatus(401)).toBe('unauthorized');
+    expect(errorCodeForStatus(403)).toBe('unauthorized');
+    expect(errorCodeForStatus(404)).toBe('not-found');
+    expect(errorCodeForStatus(502)).toBe('unavailable');
+  });
+});
+
+describe('page structure', () => {
+  const objects: Record<string, PlanShape> = {
+    [ROOT_ID]: { id: ROOT_ID, shapes: ['a', 'h', 'b'] },
+    a: { id: 'a', shapes: ['a1', 'a2'] },
+    a1: { id: 'a1' },
+    a2: { id: 'a2' },
+    h: { id: 'h', hidden: true },
+    b: { id: 'b' },
+  };
+
+  it('lists visible top-level shapes in paint order', () => {
+    expect(rootChildren(objects)).toEqual(['a', 'b']);
+    expect(rootChildren({})).toEqual([]);
+  });
+
+  it('sorts arbitrary ids into paint order', () => {
+    expect(paintOrder(['b', 'a2', 'a'], objects)).toEqual(['a', 'a2', 'b']);
+  });
+});
+
+describe('layoutObjects', () => {
+  it('places objects at canvas positions, viewBox offsets included', () => {
+    const layout = layoutObjects([
+      { id: 'board', x: 100, y: 80, vbX: 0, vbY: 0, width: 400, height: 300 },
+      // A shadow made Penpot's box start 20px up-left of the selrect.
+      { id: 'side', x: 560, y: 80, vbX: -20, vbY: -20, width: 180, height: 140 },
+    ]);
+    expect(layout.bounds).toEqual({ x: 100, y: 60, width: 620, height: 320 });
+    expect(layout.placements).toEqual([
+      { id: 'board', left: 0, top: 20, width: 400, height: 300 },
+      { id: 'side', left: 440, top: 0, width: 180, height: 140 },
+    ]);
+  });
+
+  it('refuses an empty list', () => {
+    expect(() => layoutObjects([])).toThrow(PenpotRenderError);
+  });
+});
+
+describe('parseViewBox', () => {
+  it('parses Penpot viewBoxes', () => {
+    expect(parseViewBox('0 0 400 300')).toEqual({ x: 0, y: 0, width: 400, height: 300 });
+    expect(parseViewBox('-20,-20 180 140')).toEqual({ x: -20, y: -20, width: 180, height: 140 });
+    expect(parseViewBox(null)).toBeNull();
+    expect(parseViewBox('0 0 x 1')).toBeNull();
+  });
+});
+
+describe('fitToMaxSize', () => {
+  it('keeps the size when it fits', () => {
+    expect(fitToMaxSize(400, 300, 2)).toEqual({
+      fit: 1,
+      effectiveScale: 2,
+      pixelWidth: 800,
+      pixelHeight: 600,
+    });
+  });
+
+  it('shrinks to the largest side', () => {
+    const r = fitToMaxSize(400, 300, 1, 200);
+    expect(r.pixelWidth).toBe(200);
+    expect(r.pixelHeight).toBe(150);
+    expect(r.effectiveScale).toBeCloseTo(0.5);
+  });
+
+  it('throws too-large past the PNG limits', () => {
+    const err = (() => {
+      try {
+        fitToMaxSize(20000, 20000, 2);
+      } catch (e) {
+        return e;
+      }
+    })();
+    expect(err).toBeInstanceOf(PenpotRenderError);
+    expect((err as PenpotRenderError).code).toBe('too-large');
+  });
+});
+
+describe('isMeaningfulFailure', () => {
+  it('flags data, assets, fonts and wasm, not build noise', () => {
+    expect(isMeaningfulFailure('http://localhost:3450/api/main/methods/get-page', local)).toBe(
+      true,
+    );
+    expect(isMeaningfulFailure('http://localhost:3450/internal/gfonts/font/a.woff2', local)).toBe(
+      true,
+    );
+    expect(isMeaningfulFailure('http://localhost:3450/js/config-render.js', local)).toBe(false);
+  });
+});
+
+describe('PNG helpers', () => {
+  it('reads the size and pixels of a PNG', () => {
+    const png = solidPng(3, 2, [255, 0, 255]);
+    expect(readPngSize(png)).toEqual({ width: 3, height: 2 });
+    const img = decodePng(png);
+    expect([img.width, img.height]).toEqual([3, 2]);
+    expect(pixelAt(img, 2, 1)).toEqual([255, 0, 255, 255]);
+  });
+
+  it('rejects non-PNG data', () => {
+    expect(() => readPngSize(Buffer.from('hello world, not a png at all'))).toThrow('Not a PNG');
+  });
+});
+
+describe('parseRenderHtml', () => {
+  it('recognises Penpot render.html and its version', () => {
+    const html = `<script>globalThis.penpotVersion = "2.12.0";</script>
+      <script type="module">import { init } from "./js/render.js"; init();</script>`;
+    expect(parseRenderHtml(html)).toEqual({ isRenderPage: true, version: '2.12.0' });
+    expect(parseRenderHtml('<html>login</html>').isRenderPage).toBe(false);
+  });
+});

@@ -2,6 +2,16 @@ import { chromium, type Browser } from 'playwright';
 import type { MeasuredNode } from '../types';
 import { WALKER_SOURCE } from './walk';
 import { autoFontsCssFor, type FetchOptions } from './font-loader';
+import {
+  blockedRequestWarnings,
+  isAllowedMeasureRequest,
+  MEASURE_CSP,
+  sanitizeMarkup,
+  SANITIZE_DOM_SOURCE,
+  type MeasureNetworkPolicy,
+} from './sandbox';
+
+export type { MeasureNetworkPolicy } from './sandbox';
 
 /**
  * Tailwind v3 preflight reset, kept in sync with `apps/mcp/src/screenshot.ts`.
@@ -76,12 +86,24 @@ export interface MeasureInput {
   autoLoadFonts?: boolean;
   /** Test hook — overrides the global fetch / UA / timeout used by the loader. */
   fontFetch?: FetchOptions;
+  /**
+   * What the sandboxed page may load besides `data:`/`blob:` and Google
+   * Fonts (see `measure/sandbox.ts`). Every other request is aborted and
+   * reported in `warnings`.
+   */
+  network?: MeasureNetworkPolicy;
 }
 
 export interface MeasureOutput {
   nodes: MeasuredNode[];
-  /** In-page warnings: silent drops the walker spotted (orphan text, ...). */
+  /**
+   * In-page warnings: silent drops the walker spotted (orphan text, ...),
+   * what the sandbox removed (scripts, handlers, embeds) and every request it
+   * blocked.
+   */
   warnings: string[];
+  /** URLs the sandbox refused to load, deduplicated, in request order. */
+  blockedRequests: string[];
 }
 
 /**
@@ -103,12 +125,12 @@ export function unwrapDocument(html: string): string {
   return s;
 }
 
-function buildDocument({ html, tokensCss, fontsCss, background }: MeasureInput): string {
+function buildDocument({ tokensCss, fontsCss, background }: MeasureInput, inner: string): string {
   const bg = background ?? '#ffffff';
-  const inner = unwrapDocument(html);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
+<meta http-equiv="Content-Security-Policy" content="${MEASURE_CSP}" />
 <meta charset="utf-8" />
 <style data-penpot-preflight>${PREFLIGHT_CSS}</style>
 ${tokensCss ? `<style data-penpot-tokens>${tokensCss}</style>` : ''}
@@ -154,6 +176,9 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
     }
   }
 
+  const sanitized = sanitizeMarkup(unwrapDocument(input.html));
+  const blocked: string[] = [];
+
   const browser = await getBrowser();
   const context = await browser.newContext({
     viewport: {
@@ -161,18 +186,39 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
       height: Math.max(1, input.maxHeight ?? 6000),
     },
     deviceScaleFactor: 1,
+    // LLM-authored markup never runs. `page.evaluate` still works; see
+    // `measure/sandbox.ts` for what that means for the waits below.
+    javaScriptEnabled: false,
+    serviceWorkers: 'block',
+    acceptDownloads: false,
   });
   try {
+    const policy = input.network ?? {};
+    await context.route('**/*', (route) => {
+      const req = route.request();
+      if (isAllowedMeasureRequest(req.url(), req.method(), policy)) {
+        return route.continue().catch(() => undefined);
+      }
+      if (!blocked.includes(req.url())) blocked.push(req.url());
+      return route.abort('blockedbyclient').catch(() => undefined);
+    });
+
     const page = await context.newPage();
-    await page.setContent(buildDocument({ ...input, fontsCss: resolvedFontsCss }), {
+    await page.setContent(buildDocument({ ...input, fontsCss: resolvedFontsCss }, sanitized.html), {
       waitUntil: 'load',
     });
+
+    const sanitizeWarnings = (await page.evaluate(SANITIZE_DOM_SOURCE)) as string[];
 
     await page.evaluate(async () => {
       // See screenshot.ts for the rationale — `@font-face` is lazy, so we have
       // to force layout AND explicitly load every used family before measuring,
       // otherwise the first measurement uses a serif fallback and Penpot stores
       // the wrong text width/height.
+      //
+      // JavaScript is disabled for the page, so timers and event listeners
+      // never fire here: only promise-based APIs (`fonts.load`, `img.decode`)
+      // can be awaited.
       document.documentElement.getBoundingClientRect();
       try {
         await document.fonts.ready;
@@ -198,16 +244,10 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
       } catch {
         /* ignore */
       }
-      const imgs = Array.from(document.images);
+      // `waitUntil: 'load'` already waited for the images in the markup;
+      // `decode()` covers lazy ones and never hangs on a blocked request.
       await Promise.all(
-        imgs.map(
-          (img) =>
-            new Promise<void>((resolve) => {
-              if (img.complete) return resolve();
-              img.addEventListener('load', () => resolve(), { once: true });
-              img.addEventListener('error', () => resolve(), { once: true });
-            }),
-        ),
+        Array.from(document.images).map((img) => img.decode().catch(() => undefined)),
       );
     });
 
@@ -221,7 +261,17 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
       throw new Error('measureHtml: walker returned no nodes — empty or invalid HTML?');
     }
 
-    return { nodes: result.nodes, warnings: [...fontWarnings, ...(result.warnings ?? [])] };
+    return {
+      nodes: result.nodes,
+      warnings: [
+        ...fontWarnings,
+        ...sanitized.warnings,
+        ...sanitizeWarnings,
+        ...blockedRequestWarnings(blocked),
+        ...(result.warnings ?? []),
+      ],
+      blockedRequests: [...blocked],
+    };
   } finally {
     await context.close();
   }

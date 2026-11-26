@@ -1,0 +1,324 @@
+/**
+ * `executeWrite`: the one path every write takes.
+ *
+ *   queue (per file, in process) → lockfile (per file, across processes)
+ *   → refresh replica → check preconditions → drop the failing parts
+ *   → simulate (inverse, hazards, structure) → validate → send
+ *   → handle `rejected` → install the result locally → journal.
+ *
+ * With `dryRun` the plan is applied to a copy only and the resulting file is
+ * returned in `preview`; nothing is locked, sent or journaled.
+ */
+import { randomUUID } from 'node:crypto';
+import * as model from '@penpot-tools/penpot-model';
+import type { Change } from '@penpot-tools/penpot-model';
+import { diffOf } from './diff.ts';
+import { Journal } from './journal.ts';
+import { acquireFileLock, type FileLock, type LockOptions } from './lock.ts';
+import { entityKey, partitionChanges } from './partition.ts';
+import {
+  captureEntityPrecondition,
+  capturePostconditions,
+  checkPreconditions,
+  type PreconditionFailure,
+} from './preconditions.ts';
+import { defaultWriteQueue, type KeyedQueue } from './queue.ts';
+import { touchedIds, type ReplicaStore } from './replica.ts';
+import { simulate } from './simulate.ts';
+import type {
+  PenpotWriteClient,
+  Precondition,
+  ReplicaFile,
+  Uuid,
+  WritePlan,
+  WriteResult,
+} from './types.ts';
+
+export type ChangeValidator = (
+  changes: readonly Change[],
+  file: ReplicaFile,
+) => string[] | Promise<string[]>;
+
+export interface ExecuteWriteArgs {
+  client: PenpotWriteClient;
+  store: ReplicaStore;
+  fileId: Uuid;
+  plan: WritePlan;
+  dryRun?: boolean;
+  /** Where to record the write for undo. `null` = do not journal. Default: a `Journal` in the default dir. */
+  journal?: Journal | null;
+  /** In-process queue. Default: the process-wide one. */
+  queue?: KeyedQueue;
+  /** Cross-process lock options, or `false` to skip the lockfile. */
+  lock?: LockOptions | false;
+  /** Penpot session id for the update (default: random per write). */
+  sessionId?: string;
+  /** Free-form label stored in the journal. */
+  label?: string;
+  /** When this write undoes another one (journal bookkeeping). */
+  undoOf?: string;
+  /**
+   * Replace the change validator. Default: `validateChanges` from
+   * `@penpot-tools/penpot-model` when that package exports it.
+   */
+  validate?: ChangeValidator | null;
+}
+
+/** Default validator: penpot-model's `validateChanges`, if present (guarded so this compiles without it). */
+export const defaultValidator: ChangeValidator = (changes, file) => {
+  const fn = (model as unknown as Record<string, unknown>)['validateChanges'];
+  if (typeof fn !== 'function') return [];
+  const objectsFor = (id: string) => {
+    for (const pid of file.data.pages) {
+      const s = (
+        file.data.pagesIndex[pid]?.objects as
+          | Record<string, { type?: string; name?: string }>
+          | undefined
+      )?.[id];
+      if (s) return s;
+    }
+    return undefined;
+  };
+  const res = (fn as (c: readonly unknown[], o?: unknown) => unknown)(changes, {
+    shapeType: (id: string) => objectsFor(id)?.type,
+    shapeName: (id: string) => objectsFor(id)?.name,
+  });
+  if (res && typeof res === 'object' && 'ok' in res) {
+    const r = res as { ok: boolean; errors?: string[] };
+    return r.ok ? [] : (r.errors ?? ['invalid changes']);
+  }
+  if (Array.isArray(res)) return res.map(String);
+  return [];
+};
+
+export async function executeWrite(args: ExecuteWriteArgs): Promise<WriteResult> {
+  const queue = args.queue ?? defaultWriteQueue;
+  return queue.run(args.fileId, () => executeLocked(args));
+}
+
+function result(
+  args: ExecuteWriteArgs,
+  writeId: string,
+  revn: number,
+  plan: WritePlan,
+  extra: Partial<WriteResult>,
+): WriteResult {
+  return {
+    writeId,
+    fileId: args.fileId,
+    revn,
+    plan,
+    dryRun: !!args.dryRun,
+    failedPreconditions: [],
+    ...extra,
+  };
+}
+
+async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
+  const { client, store, fileId, dryRun } = args;
+  const writeId = randomUUID();
+  let lock: FileLock | null = null;
+  if (!dryRun && args.lock !== false) lock = await acquireFileLock(fileId, args.lock || {});
+  try {
+    const replica = await store.get(fileId);
+    const warnings: string[] = [];
+
+    // 1. preconditions ----------------------------------------------------
+    const failed: PreconditionFailure[] = checkPreconditions(replica, args.plan.preconditions);
+    let changes = args.plan.changes;
+    if (failed.length) {
+      for (const f of failed) warnings.push(`precondition failed: ${f.reason}`);
+      if (args.plan.atomic) {
+        warnings.push('plan is atomic: nothing was written');
+        return refused(args, writeId, replica, warnings, failed);
+      }
+      const part = partitionChanges(replica, changes, new Set(failed.map(entityKey)));
+      for (const d of part.dropped)
+        warnings.push(`skipped change #${d.index} (${d.change.type}): ${d.reason}`);
+      changes = part.kept;
+    }
+    if (changes.length === 0) {
+      return result(
+        args,
+        writeId,
+        replica.revn,
+        { ...args.plan, changes: [], inverse: [] },
+        {
+          status: failed.length ? 'refused' : 'noop',
+          failedPreconditions: failed,
+          warnings,
+        },
+      );
+    }
+
+    // 2. simulate: inverse, hazards, structure ----------------------------
+    const sim = simulate(replica, changes);
+    if (sim.hazards.length) {
+      warnings.push(...sim.hazards.map((h) => `refused, would lose data: ${h}`));
+      return refused(args, writeId, replica, warnings, failed);
+    }
+    if (sim.structure.length) {
+      warnings.push(
+        failed.length
+          ? 'refused the whole plan: applying only the parts whose preconditions hold would break the layer tree'
+          : 'refused: the plan would break the layer tree',
+        ...sim.structure.slice(0, 20),
+      );
+      return refused(args, writeId, replica, warnings, failed);
+    }
+
+    // 3. validate -----------------------------------------------------------
+    const validator = args.validate === undefined ? defaultValidator : args.validate;
+    if (validator) {
+      const errors = await validator(changes, replica);
+      if (errors.length) {
+        warnings.push(...errors.map((e) => `invalid: ${e}`));
+        return refused(args, writeId, replica, warnings, failed);
+      }
+    }
+    for (const s of sim.report.skipped)
+      warnings.push(`change #${s.index} (${s.type}) has no effect: ${s.reason}`);
+    for (const a of sim.report.approximate) warnings.push(`local preview is approximate: ${a}`);
+    for (const n of sim.inexact) warnings.push(n);
+
+    const plan: WritePlan = {
+      ...args.plan,
+      changes,
+      inverse: sim.inverse,
+      diff: diffOf(replica, sim.post, changes),
+      warnings: [...args.plan.warnings],
+    };
+
+    if (dryRun) {
+      return result(args, writeId, replica.revn, plan, {
+        status: 'dry-run',
+        failedPreconditions: failed,
+        warnings,
+        preview: sim.post,
+      });
+    }
+
+    // 4. send ---------------------------------------------------------------
+    const sessionId = args.sessionId ?? randomUUID();
+    const postconditions = capturePostconditions(replica, sim.post, changes);
+    const baseRevn = replica.revn;
+    let response;
+    try {
+      response = await client.updateFile({
+        fileId,
+        revn: baseRevn,
+        vern: replica.vern,
+        features: replica.features,
+        changes,
+        sessionId,
+      });
+    } catch (err) {
+      // We cannot know whether it landed: never trust the replica again.
+      store.invalidate(fileId);
+      throw err;
+    }
+    if (response.rejected) {
+      store.invalidate(fileId);
+      warnings.push('the backend rejected the changes; nothing was saved');
+      return result(args, writeId, baseRevn, plan, {
+        status: 'rejected',
+        failedPreconditions: failed,
+        rejected: response.rejected,
+        warnings,
+      });
+    }
+
+    // 5. install locally ------------------------------------------------------
+    const ingest = store.commitWrite({
+      fileId,
+      baseRevn,
+      sessionId,
+      changes,
+      post: sim.post,
+      response,
+      approximate: sim.report.approximate.length > 0,
+    });
+    let finalConditions: Precondition[] = postconditions;
+    if (ingest.foreignTouched.size) {
+      const ours = touchedIds(changes);
+      const both = [...ingest.foreignTouched].filter((id) => ours.has(id));
+      if (both.length) {
+        warnings.push(
+          `another session edited ${both.length} of the same item(s) while this write was in flight: ${both.slice(0, 10).join(', ')}`,
+        );
+      }
+      const now = store.peek(fileId);
+      if (now) {
+        finalConditions = postconditions.map((p) =>
+          captureEntityPrecondition(now, p.kind ?? 'shape', p.pageId, p.shapeId, p.attrs),
+        );
+      }
+    }
+
+    // 6. journal --------------------------------------------------------------
+    const journal = args.journal === undefined ? new Journal() : args.journal;
+    if (journal) {
+      try {
+        await journal.append({
+          writeId,
+          fileId,
+          timestamp: new Date().toISOString(),
+          baseRevn,
+          revn: ingest.revn,
+          sessionId,
+          changes,
+          inverse: sim.inverse,
+          postconditions: finalConditions,
+          ...(sim.inexact.length ? { inexact: sim.inexact } : {}),
+          ...(args.undoOf ? { undoOf: args.undoOf } : {}),
+          ...(args.label ? { label: args.label } : {}),
+        });
+      } catch (err) {
+        warnings.push(
+          `written, but could not be journaled (undo unavailable): ${(err as Error).message}`,
+        );
+      }
+    }
+
+    return result(args, writeId, ingest.revn, plan, {
+      status: 'written',
+      failedPreconditions: failed,
+      warnings,
+    });
+  } finally {
+    await lock?.release();
+  }
+}
+
+function refused(
+  args: ExecuteWriteArgs,
+  writeId: string,
+  replica: ReplicaFile,
+  warnings: string[],
+  failed: PreconditionFailure[],
+): WriteResult {
+  return result(
+    args,
+    writeId,
+    replica.revn,
+    { ...args.plan },
+    { status: 'refused', failedPreconditions: failed, warnings },
+  );
+}
+
+/** Plan + execute the undo of `writeId` in one call. */
+export async function executeUndo(
+  args: Omit<ExecuteWriteArgs, 'plan' | 'undoOf'> & { writeId: string; journal?: Journal },
+): Promise<WriteResult & { refused: string[] }> {
+  const journal = args.journal ?? new Journal();
+  const file = await args.store.get(args.fileId);
+  const plan = await journal.planUndo(file, args.writeId);
+  const res = await executeWrite({ ...args, journal, plan, undoOf: args.writeId });
+  const status = res.status === 'noop' && plan.refused.length ? 'refused' : res.status;
+  return {
+    ...res,
+    status,
+    warnings: [...plan.refused, ...(res.warnings ?? [])],
+    refused: plan.refused,
+  };
+}

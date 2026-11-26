@@ -10,7 +10,10 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": { "@penpot-tools/converter": "workspace:*", "zod": "^4.3.6" },
+  "dependencies": {
+    "@penpot-tools/converter": "workspace:*",
+    "zod": "^4.3.6"
+  },
   "devDependencies": {
     "@types/node": "^25.5.2",
     "typescript": "^6.0.2",

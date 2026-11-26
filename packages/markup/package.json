@@ -10,7 +10,15 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": { "@penpot-tools/converter": "workspace:*", "@penpot-tools/html-to-penpot": "workspace:*", "@penpot-tools/penpot-model": "workspace:*", "@penpot-tools/penpot-geom": "workspace:*", "@penpot-tools/penpot-text": "workspace:*", "@penpot-tools/penpot-edit": "workspace:*", "playwright": "^1.59.1" },
+  "dependencies": {
+    "@penpot-tools/converter": "workspace:*",
+    "@penpot-tools/html-to-penpot": "workspace:*",
+    "@penpot-tools/penpot-edit": "workspace:*",
+    "@penpot-tools/penpot-geom": "workspace:*",
+    "@penpot-tools/penpot-model": "workspace:*",
+    "@penpot-tools/penpot-text": "workspace:*",
+    "playwright": "^1.59.1"
+  },
   "devDependencies": {
     "@types/node": "^25.5.2",
     "typescript": "^6.0.2",

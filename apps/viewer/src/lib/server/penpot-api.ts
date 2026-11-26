@@ -314,8 +314,11 @@ export const setSelectionFn = createServerFn({ method: 'POST' })
       teamId: z.string().optional(),
     }),
   )
-  .handler(async ({ data }) => {
-    await updateMcpSelection(data);
+  .middleware([authMiddleware])
+  .handler(async ({ data, context }) => {
+    // Record the session's instance and token with the selection: the ids
+    // only exist there, and state.json may still hold another login's pair.
+    await updateMcpSelection(data, { token: context.token, baseUrl: getPenpotBaseUrl() });
   });
 
 export const getLibraryComponentsFn = createServerFn({ method: 'GET' })

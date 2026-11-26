@@ -8,9 +8,17 @@
   },
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "test:conformance": "PENPOT_CONFORMANCE=1 vitest run src/conformance.test.ts",
+    "typecheck": "tsc --noEmit",
+    "extract-fonts": "node scripts/extract-fonts.mts",
+    "verify": "node scripts/verify-text-roundtrip.mts",
+    "compare-position-data": "node scripts/compare-position-data.mts"
   },
-  "dependencies": { "@penpot-tools/converter": "workspace:*", "@penpot-tools/penpot-model": "workspace:*", "playwright": "^1.59.1" },
+  "dependencies": {
+    "@penpot-tools/converter": "workspace:*",
+    "@penpot-tools/penpot-model": "workspace:*",
+    "playwright": "^1.59.1"
+  },
   "devDependencies": {
     "@types/node": "^25.5.2",
     "typescript": "^6.0.2",

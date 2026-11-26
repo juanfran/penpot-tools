@@ -1,0 +1,54 @@
+/**
+ * Feature-flag negotiation.
+ *
+ * How the backend decides (Penpot `common/src/app/common/features.cljc`,
+ * `check-client-features!`): it takes the team's enabled features, removes
+ * the ones the client declared, the frontend-only ones and the backend-only
+ * ones; anything left raises `feature-not-supported` (restriction, 400)
+ * with `feature` = the first missing one and `hint` =
+ * `client declares no support for 'a,b,c' features`. When the request
+ * carries no `features` at all, the check is skipped.
+ *
+ * What the declared set changes besides that check:
+ *   - `get-file`: declaring `fdata/pointer-map` / `fdata/objects-map` makes
+ *     the backend send pointers / objects-maps instead of plain data. We
+ *     never declare them, so we always get resolved data.
+ *   - `create-file`: declared no-migration, non-frontend features are
+ *     persisted on the new file and the team. We send no features there.
+ *   - `update-file`: only checked; the stored features come from the team.
+ */
+
+/**
+ * What this client understands: Penpot's default feature set minus the two
+ * storage features that change the wire format.
+ */
+export const KNOWN_FEATURES: readonly string[] = [
+  'components/v2',
+  'design-tokens/v1',
+  'fdata/path-data',
+  'fdata/shape-data-type',
+  'layout/grid',
+  'plugins/runtime',
+  'styles/v2',
+  'tokens/numeric-input',
+  'variants/v1',
+];
+
+/** Features we must never declare: they switch get-file to pointer/objects-map payloads. */
+export const NEVER_DECLARE: ReadonlySet<string> = new Set([
+  'fdata/pointer-map',
+  'fdata/objects-map',
+]);
+
+/** Features named by a `feature-not-supported` error body. */
+export function featuresFromError(
+  body: { feature?: unknown; hint?: unknown } | undefined,
+): string[] {
+  const out = new Set<string>();
+  if (typeof body?.feature === 'string') out.add(body.feature);
+  if (typeof body?.hint === 'string') {
+    const m = /'([^']+)'/.exec(body.hint);
+    if (m) for (const f of m[1]!.split(',')) if (f.trim()) out.add(f.trim());
+  }
+  return [...out];
+}

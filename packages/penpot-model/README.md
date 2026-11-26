@@ -1,0 +1,137 @@
+# @penpot-tools/penpot-model
+
+Types, zod schemas and a Transit codec for talking to Penpot over its HTTP
+API. Written from Penpot's sources read as a spec (`common/`, `backend/`),
+never compiled or copied, and checked against a real instance.
+
+```ts
+import {
+  // Transit
+  parse,
+  decode,
+  stringify,
+  encode,
+  JSON_COMPAT,
+  kw,
+  uuid,
+  tagged,
+  withTag,
+  tagOf,
+  orderedEntries,
+  Keyword,
+  TransitUuid,
+  TaggedValue,
+  toCamel,
+  toKebab,
+  // Path content
+  decodePathData,
+  encodePathData,
+  pathDataToString,
+  javaDoubleToString,
+  // Validation
+  validateChanges,
+  assertValidChanges,
+  validateShape,
+  InvalidChangesError,
+  shapeSchemas,
+  changeSchemas,
+  // Types
+  type Change,
+  type ChangeType,
+  ROOT_ID,
+} from '@penpot-tools/penpot-model';
+```
+
+## Transit (`transit.ts`)
+
+- `parse(text, opts?)` / `decode(jsonTree, opts?)`: compact (`["^ ", k, v]`,
+  cache codes `^0`…`^1Z`) and verbose (`{"~:k": v}`, `{"~#tag": v}`) forms.
+  Options: `camelCaseKeys`, `keywords: 'string'|'object'`,
+  `uuids: 'string'|'object'`, `sets: 'set'|'array'`,
+  `instants: 'date'|'iso'|'ms'`, `maps: 'object'|'map'`, `handlers` (per tag).
+- `JSON_COMPAT`: decodes a Transit `get-file` into exactly the JSON API's
+  shape (camelCase keys, arrays for sets, ISO instants, path content as a
+  string). Verified attribute by attribute on a 12 MB / 5 976-shape file:
+  zero differences except `data.tokensLib` (see below).
+- `stringify(value, opts?)` / `encode`: compact with cache by default
+  (`verbose: true` for objects). Plain-object keys → keywords, camelCase →
+  kebab (`kebabKeys: false` to keep them; a `:`-prefixed key is a raw
+  keyword). JS `Map` keeps keys as given (string keys stay strings;
+  composite keys → `~#cmap`). Values: `kw('rect')`, `uuid('…')`, `Set` →
+  `~#set`, `Date` → `~m`, `bigint` → `~n`, `Uint8Array` → `~b`, unsafe ints
+  → `~i`, NaN/±Infinity → `~z`. Strings starting with `~ ^ \`` are escaped.
+- Records (`shape`, `matrix`, `point`, `rect`, `penpot/token*`,
+  `penpot/tokens-status`, `penpot/fills`, `ordered-*`) decode to plain
+  objects/arrays/Sets; `tagOf(v)` returns the tag (non-enumerable symbol) and
+  `encode` writes it back. Unknown tags stay `TaggedValue {tag, value}`.
+  Decode → encode of a real response gives back the identical tree.
+
+Cache rules implemented (both directions): a string is cached when longer
+than 3 chars and it is a map key, or starts with `~:`, `~$` or `~#` (so tags
+are cached too); codes are `^` + base-44 digits from char 48; the cache
+resets after 44×44 entries; when the reader probes a 2-element array for a
+tag and it is not one, it rewinds the cache.
+
+## Path content (`path-data.ts`)
+
+With `fdata/path-data`, Transit sends path/bool `content` as
+`~#penpot/path-data` bytes: 28-byte little-endian segments (`int16` command
+1 move/2 line/3 curve/4 close at 0, `float32` c1x c1y c2x c2y x y at
+4…24). The JSON API sends the same as `M0.0,0.0L10.5,0.0…Z`, printed with
+Java's `Double.toString` of the float32 value (`100.0`, `1.2345678E7`,
+`9.999999747378752E-5`, `0.30000001192092896`). `pathDataToString`
+reproduces it exactly (checked against the server). Writes over JSON may send
+either an SVG path string or `[{command, params}]`.
+
+## Validation (`schemas.ts`)
+
+`validateChanges(changes, {shapeType?, shapeName?, allowUnknownAttrs?})` →
+`{ok: true} | {ok: false, errors}`; `assertValidChanges` throws
+`InvalidChangesError`. Messages look like:
+
+```
+change #1 (mod-obj 'Card'): attr layoutFlexDir: expected one of row|row-reverse|column|column-reverse, got "rows"
+change #0 (add-obj 'Card'): obj.fills[0].fillColor: expected a hex color like #RRGGBB
+```
+
+Re-expressed from Penpot's malli schemas: per-type shapes (base
+id/name/type/selrect/points/transform/transformInverse/parentId/frameId;
+x/y/width/height except path/bool where they may be null), fills/strokes
+(exactly one color source), shadows, blur, grids, exports, layout and
+layout-child enums, grid cells/tracks, text content
+`root → paragraph-set → paragraph → leaf`, path content, every change type of
+`files/changes.cljc`, tokens (types, name regex, set-name rules).
+Validated with no false positives on every shape of the 12 MB file.
+On purpose stricter than Penpot:
+
+- unknown shape attributes are errors (a typo would be stored and do
+  nothing); legacy ones real files still carry (`fillStyleId`, `isOrphan`,
+  `componentPropertyReferences`, `strokeStyleId`) are allowed;
+- `set-tokens-lib` is refused (it replaces the whole library);
+- `del-component.skipUndelete` is refused over JSON: Penpot reads
+  `:skip-undelete?` and JSON's `skipUndelete` becomes `:skip-undelete`.
+
+Not covered: referential integrity (parent/frame/page exist). Penpot only
+checks that with its `file-validation` flag, which the devenv does not
+enable — a dangling `parentId`, `frameId` or page is stored silently. The
+engine must check it against its replica.
+
+## Wire gotchas found
+
+- The JSON API returns `data.tokensLib` as a DTCG export: theme `id` is the
+  theme's _external id_, sets and tokens have no id, and `activeThemes` comes
+  from the legacy field (usually `[]`). Active themes/sets live in
+  `data.tokensStatus` (`activeThemeIds`, `activeSetIds`, real ids). Transit
+  `~#penpot/tokens-lib` has everything: `sets` is an ordered-map of `G-group`
+  (nested) / `S-name` → token-set, `themes` is group → name → theme (always
+  with the hidden theme `""/__PENPOT__HIDDEN__TOKEN__THEME__`, id 0).
+  `get-file-tokens` returns DTCG with the _real_ activation.
+- Transit request bodies are not run through the JSON decoders: keywords and
+  uuids must be tagged (`kw`, `uuid`); JSON bodies get strings coerced by the
+  schemas. Writes are simplest as JSON.
+- `ordered-map` payloads are vectors of `[k, v]` pairs; JS objects reorder
+  integer-like keys, so use `orderedEntries(obj)` for the wire order.
+- Valid token types: `boolean border-radius color dimensions font-family
+font-size font-weight letter-spacing number opacity other rotation shadow
+sizing spacing string stroke-width text-case text-decoration typography`
+  (`line-height` only inside a typography value).

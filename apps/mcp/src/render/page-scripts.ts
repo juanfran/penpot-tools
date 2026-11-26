@@ -1,0 +1,138 @@
+/**
+ * Scripts evaluated inside Penpot's `render.html`. Plain JS in strings on
+ * purpose: the MCP runs through tsx, whose esbuild transform wraps named
+ * functions in `__name(...)`, a helper that does not exist in the page.
+ *
+ * Each source is a function expression taking one JSON argument; run it
+ * with `callInPage`.
+ */
+import type { Page } from 'playwright';
+
+/**
+ * Evaluate `source` (a function expression) applied to `arg`. The argument
+ * is inlined as JSON, so it must be plain data.
+ */
+export function callInPage<T>(page: Page, source: string, arg?: unknown): Promise<T> {
+  const json = arg === undefined ? '' : JSON.stringify(arg);
+  return page.evaluate(`(${source})(${json})`) as Promise<T>;
+}
+
+/**
+ * Start a render on a page pre-loaded at `render.html?route=none`: swap the
+ * query string and call the module's exported `init` again (the same call
+ * the page's own inline `<script type="module">` makes on load). Resolves to
+ * true, or rejects when the module layout is not the expected one, so the
+ * caller can fall back to a plain navigation.
+ */
+export const TRIGGER_SOURCE = `async (query) => {
+  history.replaceState(null, '', 'render.html?' + query);
+  const mod = await import('./js/render.js');
+  if (!mod || typeof mod.init !== 'function') throw new Error('render.js has no init export');
+  mod.init();
+  return true;
+}`;
+
+/** Resolves once the render module graph has been evaluated. */
+export const MODULE_READY_SOURCE = `async () => {
+  const mod = await import('./js/render.js');
+  return !!mod && typeof mod.init === 'function';
+}`;
+
+/**
+ * Progress of the render: how many of the requested objects are in the DOM
+ * as `tag` (\`svg\`, or \`canvas\` whose id the wasm renderer only sets
+ * after drawing), and Penpot's own error text when its render route failed.
+ */
+export const STATUS_SOURCE = `({ ids, tag }) => {
+  let present = 0;
+  for (const id of ids) {
+    const el = document.getElementById('screenshot-' + id);
+    if (el && (!tag || el.tagName.toLowerCase() === tag)) present++;
+  }
+  const app = document.getElementById('app');
+  const span = app && app.querySelector(':scope > span');
+  const text = span ? (span.textContent || '') : '';
+  return { present, error: text.startsWith('Unexpected error') ? text : null };
+}`;
+
+/**
+ * Let fonts settle: force a layout so pending @font-face rules get
+ * requested, load every family the rendered text uses, wait for
+ * \`document.fonts.ready\`, then wait two frames so the last paint lands
+ * (images are covered by the caller's network-idle check). Returns the
+ * families whose faces failed to load.
+ */
+export const SETTLE_SOURCE = `async (ids) => {
+  document.documentElement.getBoundingClientRect();
+  const roots = ids.map((id) => document.getElementById('screenshot-' + id)).filter(Boolean);
+  const specs = new Map();
+  for (const root of roots) {
+    for (const el of root.querySelectorAll('foreignObject *, text, tspan')) {
+      const text = (el.textContent || '').trim();
+      if (!text) continue;
+      const cs = getComputedStyle(el);
+      const family = (cs.fontFamily || '').split(',')[0].trim().replace(/^['"]|['"]$/g, '');
+      if (!family) continue;
+      const spec = (cs.fontStyle || 'normal') + ' ' + (cs.fontWeight || '400') + ' 16px "' + family + '"';
+      const prev = specs.get(spec) || '';
+      if (prev.length < 64) specs.set(spec, prev + text.slice(0, 64));
+    }
+  }
+  try {
+    await Promise.all([...specs].map(([spec, sample]) => document.fonts.load(spec, sample).catch(() => null)));
+  } catch (e) {}
+  try { await document.fonts.ready; } catch (e) {}
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const failed = new Set();
+  for (const face of document.fonts) if (face.status === 'error') failed.add(face.family.replace(/^['"]|['"]$/g, ''));
+  return { fontsStatus: document.fonts.status, failedFonts: [...failed] };
+}`;
+
+/**
+ * Size and Penpot viewBox of each rendered object, in CSS px. For the wasm
+ * renderer (a canvas) there is no viewBox and the size is the bitmap's.
+ */
+export const MEASURE_SOURCE = `(ids) => ids.map((id) => {
+  const el = document.getElementById('screenshot-' + id);
+  if (!el) return { id, kind: 'missing' };
+  if (el.tagName.toLowerCase() === 'canvas') {
+    return { id, kind: 'canvas', width: el.width, height: el.height, viewBox: null };
+  }
+  return {
+    id,
+    kind: 'svg',
+    width: parseFloat(el.getAttribute('width') || '0'),
+    height: parseFloat(el.getAttribute('height') || '0'),
+    viewBox: el.getAttribute('viewBox'),
+  };
+})`;
+
+/**
+ * Move the rendered objects into one absolutely positioned box, scaled by
+ * \`k\` CSS px per design px, so a single element screenshot covers them all
+ * at their canvas positions (later entries paint on top).
+ */
+export const COMPOSE_SOURCE = `({ placements, k, width, height, background }) => {
+  const box = document.createElement('div');
+  box.id = 'penpot-tools-composite';
+  box.style.cssText = 'position:absolute;left:0;top:0;margin:0;padding:0;overflow:hidden;z-index:2147483647;' +
+    'width:' + width + 'px;height:' + height + 'px;background:' + (background || 'transparent') + ';';
+  for (const p of placements) {
+    const el = document.getElementById('screenshot-' + p.id);
+    if (!el) continue;
+    el.style.position = 'absolute';
+    el.style.left = (p.left * k) + 'px';
+    el.style.top = (p.top * k) + 'px';
+    el.style.width = (p.width * k) + 'px';
+    el.style.height = (p.height * k) + 'px';
+    el.style.margin = '0';
+    box.appendChild(el);
+  }
+  document.documentElement.style.background = 'transparent';
+  document.body.style.background = 'transparent';
+  document.body.style.margin = '0';
+  const app = document.getElementById('app');
+  if (app) app.style.visibility = 'hidden';
+  document.body.appendChild(box);
+  return new Promise((r) => requestAnimationFrame(() => r(true)));
+}`;

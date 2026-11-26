@@ -1,0 +1,104 @@
+{
+  "generatedBy": "scripts/extract-fonts.mts",
+  "source": "penpot common/src/app/common/fonts.cljs (local-fonts)",
+  "penpotRevision": "b80456b607a77a0c3006afcfb243c25fd3f1f962",
+  "fonts": [
+    {
+      "id": "sourcesanspro",
+      "name": "Source Sans Pro",
+      "family": "sourcesanspro",
+      "variants": [
+        {
+          "id": "200",
+          "name": "200",
+          "weight": "200",
+          "style": "normal",
+          "suffix": "extralight",
+          "ttfUrl": "sourcesanspro-extralight.ttf"
+        },
+        {
+          "id": "200italic",
+          "name": "200 Italic",
+          "weight": "200",
+          "style": "italic",
+          "suffix": "extralightitalic",
+          "ttfUrl": "sourcesanspro-extralightitalic.ttf"
+        },
+        {
+          "id": "300",
+          "name": "300",
+          "weight": "300",
+          "style": "normal",
+          "suffix": "light",
+          "ttfUrl": "sourcesanspro-light.ttf"
+        },
+        {
+          "id": "300italic",
+          "name": "300 Italic",
+          "weight": "300",
+          "style": "italic",
+          "suffix": "lightitalic",
+          "ttfUrl": "sourcesanspro-lightitalic.ttf"
+        },
+        {
+          "id": "regular",
+          "name": "400",
+          "weight": "400",
+          "style": "normal",
+          "ttfUrl": "sourcesanspro-regular.ttf"
+        },
+        {
+          "id": "italic",
+          "name": "400 Italic",
+          "weight": "400",
+          "style": "italic",
+          "ttfUrl": "sourcesanspro-italic.ttf"
+        },
+        {
+          "id": "600",
+          "name": "600",
+          "weight": "600",
+          "style": "normal",
+          "suffix": "semibold",
+          "ttfUrl": "sourcesanspro-semibold.ttf"
+        },
+        {
+          "id": "600italic",
+          "name": "600 Italic",
+          "weight": "600",
+          "style": "italic",
+          "suffix": "semibolditalic",
+          "ttfUrl": "sourcesanspro-semibolditalic.ttf"
+        },
+        {
+          "id": "bold",
+          "name": "700",
+          "weight": "700",
+          "style": "normal",
+          "ttfUrl": "sourcesanspro-bold.ttf"
+        },
+        {
+          "id": "bolditalic",
+          "name": "700 Italic",
+          "weight": "700",
+          "style": "italic",
+          "ttfUrl": "sourcesanspro-bolditalic.ttf"
+        },
+        {
+          "id": "black",
+          "name": "900",
+          "weight": "900",
+          "style": "normal",
+          "ttfUrl": "sourcesanspro-black.ttf"
+        },
+        {
+          "id": "blackitalic",
+          "name": "900 Italic",
+          "weight": "900",
+          "style": "italic",
+          "ttfUrl": "sourcesanspro-blackitalic.ttf"
+        }
+      ]
+    }
+  ]
+}

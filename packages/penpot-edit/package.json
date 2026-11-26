@@ -10,7 +10,13 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": { "@penpot-tools/converter": "workspace:*", "@penpot-tools/penpot-model": "workspace:*", "@penpot-tools/penpot-geom": "workspace:*", "@penpot-tools/penpot-text": "workspace:*", "zod": "^4.3.6" },
+  "dependencies": {
+    "@penpot-tools/converter": "workspace:*",
+    "@penpot-tools/penpot-geom": "workspace:*",
+    "@penpot-tools/penpot-model": "workspace:*",
+    "@penpot-tools/penpot-text": "workspace:*",
+    "zod": "^4.3.6"
+  },
   "devDependencies": {
     "@types/node": "^25.5.2",
     "typescript": "^6.0.2",

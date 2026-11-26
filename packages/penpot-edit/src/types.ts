@@ -59,6 +59,16 @@ export interface TokensLibModel {
 }
 
 /**
+ * Which themes / sets are active, by id. Penpot keeps this outside the
+ * library, in `file.data.tokensStatus` (the JSON API returns it with ids),
+ * and `set-tokens-status` writes it. Read it with `getTokensStatus(file)`.
+ */
+export interface TokensStatusModel {
+  activeThemeIds: Uuid[];
+  activeSetIds: Uuid[];
+}
+
+/**
  * Snapshot of the attributes of one shape we are about to touch. Before
  * sending, the engine re-reads the shape and compares the hash; a mismatch
  * aborts that shape's part of the plan (section 6 of the plan).
@@ -70,7 +80,25 @@ export interface Precondition {
   attrs: string[];
   /** Stable hash of those attrs at read time, or `null` meaning "must not exist". */
   hash: string | null;
+  /**
+   * What `shapeId` names. Default `shape` (then `pageId` is its page). For
+   * the other kinds `shapeId` is the entity id and `pageId` is the page id
+   * (`page`), the token set id (`token`) or empty.
+   */
+  kind?: PreconditionKind;
+  /** The hashed values in short form, so a failure can say old vs new. */
+  snapshot?: Record<string, unknown>;
 }
+
+export type PreconditionKind =
+  | 'shape'
+  | 'page'
+  | 'color'
+  | 'typography'
+  | 'component'
+  | 'token'
+  | 'token-set'
+  | 'token-theme';
 
 export interface DiffEntry {
   kind: 'created' | 'modified' | 'deleted' | 'moved';
@@ -93,6 +121,11 @@ export interface WritePlan {
   warnings: string[];
   /** Ids the caller may want to report or screenshot (e.g. a created board). */
   rootIds: Uuid[];
+  /**
+   * All-or-nothing: when any precondition fails, refuse the whole plan
+   * instead of dropping the failing shapes' changes.
+   */
+  atomic?: boolean;
 }
 
 export interface WriteResult {
@@ -105,6 +138,16 @@ export interface WriteResult {
   failedPreconditions: Array<Precondition & { reason: string }>;
   /** Changes the backend refused (Penpot answers with `rejected`). */
   rejected?: unknown;
+  /**
+   * `written`: sent and accepted. `dry-run`: applied to a copy only.
+   * `noop`: nothing left to send. `refused`: not sent (preconditions or
+   * validation, see `warnings`). `rejected`: the backend refused it.
+   */
+  status?: 'written' | 'dry-run' | 'noop' | 'refused' | 'rejected';
+  /** Everything worth telling the caller beyond `plan.warnings`. */
+  warnings?: string[];
+  /** dryRun only: the replica with the plan applied, for previews. */
+  preview?: ReplicaFile;
 }
 
 export interface UpdateFileResponse {

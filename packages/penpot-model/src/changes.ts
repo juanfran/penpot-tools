@@ -119,7 +119,11 @@ export interface ModPageChange {
   type: 'mod-page';
   id: Uuid;
   name?: string;
+  /** Hex color; `null` removes the page background. */
   background?: string | null;
+  backgroundToken?: string | null;
+  pixelGridColor?: string | null;
+  pixelGridOpacity?: number | null;
 }
 
 export interface DelPageChange {
@@ -191,7 +195,13 @@ export interface ModComponentChange {
 export interface DelComponentChange {
   type: 'del-component';
   id: Uuid;
+  /**
+   * Penpot's key is `:skip-undelete?`. Over the JSON API `skipUndelete`
+   * kebab-cases to `:skip-undelete` (no `?`), which Penpot ignores, so
+   * `validateChanges` rejects it: send this change over Transit instead.
+   */
   skipUndelete?: boolean;
+  delta?: { x: number; y: number };
 }
 
 export interface RestoreComponentChange {
@@ -204,25 +214,32 @@ export interface RestoreComponentChange {
 // Tokens (granular — never `set-tokens-lib`, which replaces the whole library)
 // ---------------------------------------------------------------------------
 
+/**
+ * Standalone token types Penpot accepts (`token-types` in
+ * `common/src/app/common/types/token.cljc`). `line-height` is NOT one of
+ * them: it only exists inside a composite typography value.
+ */
 export type TokenType =
-  | 'color'
+  | 'boolean'
   | 'border-radius'
-  | 'spacing'
-  | 'sizing'
+  | 'color'
   | 'dimensions'
-  | 'opacity'
-  | 'rotation'
-  | 'stroke-width'
-  | 'number'
-  | 'font-size'
   | 'font-family'
+  | 'font-size'
   | 'font-weight'
   | 'letter-spacing'
-  | 'line-height'
+  | 'number'
+  | 'opacity'
+  | 'other'
+  | 'rotation'
+  | 'shadow'
+  | 'sizing'
+  | 'spacing'
+  | 'string'
+  | 'stroke-width'
   | 'text-case'
   | 'text-decoration'
-  | 'typography'
-  | 'shadow';
+  | 'typography';
 
 export interface TokenAttrs {
   id: Uuid;
@@ -283,6 +300,118 @@ export interface SetTokensStatusChange {
   setIds: Uuid[];
 }
 
+export interface SetOwnTokensStatusChange {
+  type: 'set-own-tokens-status';
+  themeIds: Uuid[] | null;
+  setIds: Uuid[] | null;
+}
+
+export interface RenameTokenSetGroupChange {
+  type: 'rename-token-set-group';
+  setGroupPath: string[];
+  setGroupFname: string;
+}
+
+export interface MoveTokenSetChange {
+  type: 'move-token-set' | 'move-token-set-group';
+  fromPath: string[];
+  toPath: string[];
+  beforePath: string[] | null;
+  beforeGroup: boolean | null;
+}
+
+export interface SetBaseFontSizeChange {
+  type: 'set-base-font-size';
+  /** CSS length, e.g. `16px`. */
+  baseFontSize: string;
+}
+
+export interface SetTokensSourceChange {
+  type: 'set-tokens-source';
+  fileId: Uuid;
+  libraryId: Uuid | null;
+}
+
+// ---------------------------------------------------------------------------
+// Media, guides, flows, plugin data, misc
+// ---------------------------------------------------------------------------
+
+export interface MediaObject {
+  id: Uuid;
+  name: string;
+  width: number;
+  height: number;
+  mtype: string;
+  /** Storage object id returned by the upload. */
+  mediaId: Uuid;
+  thumbnailId?: Uuid;
+}
+
+export interface AddMediaChange {
+  type: 'add-media';
+  object: MediaObject;
+}
+export interface ModMediaChange {
+  type: 'mod-media';
+  object: MediaObject;
+}
+export interface DelMediaChange {
+  type: 'del-media';
+  id: Uuid;
+}
+
+export interface PurgeComponentChange {
+  type: 'purge-component';
+  id: Uuid;
+}
+
+export interface SetGuideChange {
+  type: 'set-guide';
+  pageId: Uuid;
+  id: Uuid;
+  /** `null` removes the guide. */
+  params: {
+    id: Uuid;
+    axis: 'x' | 'y';
+    position: number;
+    frameId?: Uuid | null;
+    color?: string | null;
+  } | null;
+}
+
+export interface SetFlowChange {
+  type: 'set-flow';
+  pageId: Uuid;
+  id: Uuid;
+  /** `null` removes the flow. */
+  params: { id: Uuid; name: string; startingFrame: Uuid } | null;
+}
+
+export interface SetDefaultGridChange {
+  type: 'set-default-grid';
+  pageId: Uuid;
+  gridType: 'square' | 'column' | 'row';
+  params: Record<string, unknown> | null;
+}
+
+export interface SetPluginDataChange {
+  type: 'set-plugin-data';
+  objectType: 'file' | 'page' | 'shape' | 'color' | 'typography' | 'component';
+  objectId?: Uuid;
+  /** Required when `objectType` is `shape`. */
+  pageId?: Uuid;
+  namespace: string;
+  key: string;
+  /** `null` removes the key. */
+  value: string | null;
+}
+
+export interface FixObjChange extends ContainerRef {
+  type: 'fix-obj';
+  id: Uuid;
+  fix?: string;
+}
+
 // ---------------------------------------------------------------------------
 
 export type Change =
@@ -309,7 +438,21 @@ export type Change =
   | SetTokenChange
   | SetTokenSetChange
   | SetTokenThemeChange
-  | SetTokensStatusChange;
+  | SetTokensStatusChange
+  | SetOwnTokensStatusChange
+  | RenameTokenSetGroupChange
+  | MoveTokenSetChange
+  | SetBaseFontSizeChange
+  | SetTokensSourceChange
+  | AddMediaChange
+  | ModMediaChange
+  | DelMediaChange
+  | PurgeComponentChange
+  | SetGuideChange
+  | SetFlowChange
+  | SetDefaultGridChange
+  | SetPluginDataChange
+  | FixObjChange;
 
 export type ChangeType = Change['type'];
 

@@ -1,1 +1,82 @@
 export type * from './types.ts';
+
+// Local change processor (Penpot `process-changes` re-implemented).
+export {
+  applyChanges,
+  UnsupportedChangeError,
+  EXTRA_CHANGE_TYPES,
+  type ApplyReport,
+} from './apply/index.ts';
+export {
+  SYNC_ATTRS,
+  resolveSyncGroup,
+  setShapeAttr,
+  tokenGroups,
+  textContentDiffType,
+} from './apply/touched.ts';
+export {
+  getTokensStatus,
+  emptyTokensLib,
+  isHiddenTheme,
+  HIDDEN_THEME_ID,
+  HIDDEN_THEME_NAME,
+  normalizeSetName,
+  type MoveTokenSetChange,
+} from './apply/tokens.ts';
+export { insertAtIndex, indexToLandAt, ROOT_ID } from './apply/util.ts';
+
+// Undo lists, preconditions, simulation.
+export {
+  invertChanges,
+  invertChangesWithReport,
+  fullSetAttrs,
+  restoreComponentRecord,
+  type InverseReport,
+} from './inverse.ts';
+export {
+  ALL_ATTRS,
+  hashShape,
+  canonical,
+  shortForm,
+  capturePreconditions,
+  captureEntityPrecondition,
+  capturePostconditions,
+  checkPreconditions,
+  lookupEntity,
+  type PreconditionFailure,
+} from './preconditions.ts';
+export { simulate, hazardsOf, validateTree, type Simulation } from './simulate.ts';
+export { partitionChanges, changeDeps, entityKey, type PartitionResult } from './partition.ts';
+export { diffOf, layerPath } from './diff.ts';
+
+// Replica cache, concurrency, journal, execution.
+export {
+  ReplicaStore,
+  touchedIds,
+  type ReplicaStoreOptions,
+  type IngestResult,
+} from './replica.ts';
+export { KeyedQueue, defaultWriteQueue } from './queue.ts';
+export {
+  acquireFileLock,
+  withFileLock,
+  defaultLockDir,
+  LockTimeoutError,
+  type FileLock,
+  type LockInfo,
+  type LockOptions,
+} from './lock.ts';
+export {
+  Journal,
+  defaultJournalDir,
+  UndoNotFoundError,
+  type JournalEntry,
+  type JournalOptions,
+} from './journal.ts';
+export {
+  executeWrite,
+  executeUndo,
+  defaultValidator,
+  type ExecuteWriteArgs,
+  type ChangeValidator,
+} from './execute.ts';
