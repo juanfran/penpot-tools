@@ -80,3 +80,6 @@ export {
   type ExecuteWriteArgs,
   type ChangeValidator,
 } from './execute.ts';
+
+// Penpot HTTP client.
+export * from './client/index.ts';
