@@ -91,3 +91,4 @@ export * from './pages/index.ts';
 export * from './tokens/index.ts';
 export * from './library/index.ts';
 export * from './components/index.ts';
+export * from './lint/index.ts';
