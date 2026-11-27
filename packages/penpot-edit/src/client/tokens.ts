@@ -20,7 +20,15 @@
  * theme's *external id* and sets/tokens carry no id at all.
  */
 import { orderedEntries } from '@penpot-tools/penpot-model';
-import type { TokenModel, TokenSetModel, TokenThemeModel, TokensLibModel, Uuid } from '../types.ts';
+import { TOKEN_TYPE_INFO } from '../tokens/attributes.ts';
+import type {
+  ReplicaFile,
+  TokenModel,
+  TokenSetModel,
+  TokenThemeModel,
+  TokensLibModel,
+  Uuid,
+} from '../types.ts';
 
 type Obj = Record<string, unknown>;
 
@@ -106,4 +114,72 @@ export function tokensLibFromTransit(lib: unknown): TokensLibModel | null {
   const sets: TokenSetModel[] = [];
   collectSets(lib['sets'], sets);
   return { sets, themes: collectThemes(lib['themes']), activeThemes: toList(lib['activeThemes']) };
+}
+
+const HIDDEN_THEME_ID = '00000000-0000-0000-0000-000000000000';
+const HIDDEN_THEME_NAME = '__PENPOT__HIDDEN__TOKEN__THEME__';
+
+/** Penpot token type → DTCG `$type` (unknown types pass through). */
+function dtcgType(type: string): string {
+  return (TOKEN_TYPE_INFO as Record<string, { dtcg: string } | undefined>)[type]?.dtcg ?? type;
+}
+
+/**
+ * The DTCG document `get-file-tokens` answers (Penpot ≥ 2.20), built from a
+ * decoded library and `data.tokensStatus`, for backends without that
+ * command: one top-level key per set (in order) with tokens nested by the
+ * dots of their names (`{$value, $type, $description}`), `$themes` (hidden
+ * theme left out, `id` = external id when set) and `$metadata`
+ * (`tokenSetOrder`, `activeThemes` as `group/name`, `activeSets`).
+ * Returns null when the file has no library.
+ */
+export function tokensLibToDtcg(
+  lib: TokensLibModel | null,
+  status?: { activeThemeIds?: unknown; activeSetIds?: unknown } | null,
+): Record<string, unknown> | null {
+  if (!lib) return null;
+  const doc: Obj = {};
+  for (const set of lib.sets) {
+    const root: Obj = {};
+    for (const t of set.tokens) {
+      const path = t.name.split('.');
+      let node = root;
+      for (const part of path.slice(0, -1)) {
+        if (!isObj(node[part])) node[part] = {};
+        node = node[part] as Obj;
+      }
+      node[path[path.length - 1]!] = {
+        $value: t.value,
+        $type: dtcgType(t.type),
+        $description: t.description ?? '',
+      };
+    }
+    doc[set.name] = root;
+  }
+  const themes = lib.themes.filter((t) => t.id !== HIDDEN_THEME_ID && t.name !== HIDDEN_THEME_NAME);
+  doc['$themes'] = themes.map((t) => ({
+    name: t.name,
+    selectedTokenSets: Object.fromEntries(t.sets.map((s) => [s, 'enabled'])),
+    id: t.externalId ?? t.id,
+    group: t.group,
+    description: t.description ?? '',
+    isSource: t.isSource ?? false,
+  }));
+  const activeThemeIds = new Set(toList(status?.activeThemeIds));
+  const activeSetIds = new Set(toList(status?.activeSetIds));
+  const path = (t: TokenThemeModel) => (t.group ? `${t.group}/${t.name}` : t.name);
+  doc['$metadata'] = {
+    tokenSetOrder: lib.sets.map((s) => s.name),
+    activeThemes: status
+      ? themes.filter((t) => activeThemeIds.has(t.id)).map(path)
+      : lib.activeThemes.filter((p) => p !== `/${HIDDEN_THEME_NAME}` && p !== HIDDEN_THEME_NAME),
+    activeSets: status ? lib.sets.filter((s) => activeSetIds.has(s.id)).map((s) => s.name) : [],
+  };
+  return doc;
+}
+
+/** {@link tokensLibToDtcg} of a file read with `getFile`. */
+export function dtcgFromFile(file: ReplicaFile): Record<string, unknown> | null {
+  const status = (file.data as unknown as { tokensStatus?: Obj }).tokensStatus ?? null;
+  return tokensLibToDtcg(file.tokens, status);
 }

@@ -1,0 +1,119 @@
+# Live conformance: the engine against a real Penpot started in Docker, one
+# job per Penpot image tag. A new Penpot release that changes its model or
+# API breaks a test here (scheduled run on `latest`), not a user's file.
+#
+# Instance: the verify-penpot-design compose file
+# (.claude/skills/verify-penpot-design/scripts/compose.yaml), started and
+# seeded by scripts/penpot-docker.mjs (bot user, access token, test project;
+# exported to the job as PENPOT_BASE_URL / PENPOT_TOKEN (masked) /
+# PENPOT_TEST_PROJECT_ID). Suites: `pnpm test:conformance`.
+name: Conformance
+
+on:
+  workflow_dispatch:
+    inputs:
+      penpot_version:
+        description: 'Extra Penpot image tag to test (e.g. 2.20.0); empty = only the matrix'
+        required: false
+        default: ''
+  schedule:
+    - cron: '23 5 * * *' # daily, catches new `latest` images
+  pull_request:
+    paths:
+      - 'packages/penpot-edit/**'
+      - 'packages/penpot-model/**'
+      - 'packages/penpot-geom/**'
+      - 'packages/penpot-text/**'
+      - 'packages/html-to-penpot/**'
+      - 'packages/markup/**'
+      - 'apps/mcp/src/render/**'
+      - 'scripts/**'
+      - '.claude/skills/verify-penpot-design/scripts/compose.yaml'
+      - '.github/workflows/conformance.yml'
+      - 'pnpm-lock.yaml'
+
+concurrency:
+  group: conformance-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    name: Penpot versions
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        env:
+          EXTRA: ${{ github.event.inputs.penpot_version }}
+        run: |
+          # Oldest supported release + whatever Docker Hub calls latest.
+          versions='"2.19.5","latest"'
+          if [ -n "$EXTRA" ]; then versions="$versions,\"$EXTRA\""; fi
+          echo "matrix=[$versions]" >> "$GITHUB_OUTPUT"
+
+  conformance:
+    name: Penpot ${{ matrix.penpot }}
+    needs: versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # On PRs a brand-new upstream `latest` must not block unrelated work; the
+    # scheduled run still fails loudly on it.
+    continue-on-error: ${{ matrix.penpot == 'latest' && github.event_name == 'pull_request' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        penpot: ${{ fromJSON(needs.versions.outputs.matrix) }}
+    env:
+      PPV_PENPOT_VERSION: ${{ matrix.penpot }}
+      PPV_PORT: '9101'
+      PENPOT_DOCKER_PROJECT: penpot-ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Install Chromium
+        run: pnpm --filter @penpot-tools/mcp exec playwright install --with-deps chromium
+
+      - name: Start and seed Penpot ${{ matrix.penpot }}
+        env:
+          PENPOT_DOCKER_WAIT_TRIES: '200'
+        run: pnpm penpot:docker up
+
+      - name: Conformance suites
+        run: pnpm test:conformance --json tmp/conformance-summary.json
+
+      - name: Penpot logs
+        if: failure()
+        run: |
+          pnpm penpot:docker logs penpot-backend
+          pnpm penpot:docker logs penpot-frontend
+
+      - name: Evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: conformance-${{ matrix.penpot }}
+          # Renders and diffs the suites write; never tmp/verify/.instance*.json (token).
+          path: |
+            tmp/conformance-summary.json
+            tmp/verify/builder/
+            tmp/verify/markup/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Stop Penpot
+        if: always()
+        run: pnpm penpot:docker down --destroy

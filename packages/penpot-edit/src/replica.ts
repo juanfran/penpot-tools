@@ -12,7 +12,7 @@
  *   a refetch on the next `get`.
  */
 import type { Change } from '@penpot-tools/penpot-model';
-import { applyChanges, UnsupportedChangeError } from './apply/index.ts';
+import { applyChanges } from './apply/index.ts';
 import type { PenpotWriteClient, ReplicaFile, UpdateFileResponse, Uuid } from './types.ts';
 
 interface Entry {
@@ -134,7 +134,11 @@ export class ReplicaStore {
         const report = applyChanges(entry.file, l.changes ?? []);
         if (report.approximate.length) entry.stale = true;
       } catch (err) {
-        if (!(err instanceof UnsupportedChangeError)) throw err;
+        // An unsupported change type, or a change in a form we do not expect
+        // (lagged rows come from other clients): the copy is no longer
+        // trustworthy, refetch on the next `get`. Never fail the caller: the
+        // write itself already landed.
+        void err;
         entry.stale = true;
         result.needsRefetch = true;
         return result;
@@ -166,9 +170,14 @@ export class ReplicaStore {
   }): IngestResult {
     const { fileId, baseRevn, sessionId, response } = args;
     const lagged = (response.lagged ?? []).filter((l) => l.revn > baseRevn);
-    const foreign = lagged.filter((l) => l.sessionId !== undefined && l.sessionId !== sessionId);
     const maxLagged = lagged.reduce((m, l) => Math.max(m, l.revn), 0);
-    const newRevn = Math.max(maxLagged, response.revn ?? 0, lagged.length ? 0 : baseRevn + 1);
+    const newRevn = Math.max(maxLagged, response.revn ?? 0, baseRevn + 1);
+    // Our own row: our session id, or (a client that does not report
+    // sessions) the revision the response says we saved at. Everything else
+    // is another session's (repairs included) and must be ingested.
+    const isOwn = (l: LaggedEntry) =>
+      l.sessionId === sessionId || (l.sessionId === undefined && l.revn === response.revn);
+    const foreign = lagged.filter((l) => !isOwn(l));
     const entry = this.entries.get(fileId);
 
     if (foreign.length === 0 || !entry || entry.file.revn !== baseRevn) {
@@ -187,12 +196,17 @@ export class ReplicaStore {
         revn: newRevn,
       };
     }
-    // Someone else wrote between our read and our write: replay everything.
-    const own = lagged.some((l) => l.sessionId === sessionId);
-    const replay: LaggedEntry[] = own
-      ? lagged
-      : [...lagged, { revn: newRevn, changes: [...args.changes], sessionId }];
+    // Someone else wrote between our read and our write: their rows in
+    // revision order, then ours once — our own typed changes, not the
+    // server's echo of them (dropped from the list).
+    const ownRevn = lagged.find(isOwn)?.revn ?? newRevn;
+    const replay: LaggedEntry[] = [
+      ...foreign,
+      { revn: ownRevn, changes: [...args.changes], sessionId },
+    ].sort((a, b) => a.revn - b.revn);
     const r = this.ingestLagged(fileId, replay, { ownSessionId: sessionId });
+    if (!r.needsRefetch && entry.file.revn < newRevn) entry.file.revn = newRevn;
+    r.revn = entry.file.revn;
     if (args.approximate) this.invalidate(fileId);
     return r;
   }

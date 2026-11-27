@@ -146,3 +146,40 @@ describe('partitionChanges', () => {
     expect(objectsOf(f, f.pageId)[ROOT_ID]).toBeDefined();
   });
 });
+
+describe('hashShape: wire-normalised values hash equal', () => {
+  const same = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+    expect(hashShape(a)).toBe(hashShape(b));
+  it('path content: our string, the server string (float32, Java doubles) and segments', () => {
+    const ours = { type: 'path', content: 'M20,200 L80,200 L50.1,250 Z' };
+    const server = { type: 'path', content: 'M20.0,200.0L80.0,200.0L50.099998474121094,250.0Z' };
+    const segs = {
+      type: 'path',
+      content: [
+        { command: 'move-to', params: { x: 20, y: 200 } },
+        { command: 'line-to', params: { x: 80, y: 200 } },
+        { command: 'line-to', params: { x: 50.1, y: 250 } },
+        { command: 'close-path', params: {} },
+      ],
+    };
+    same(ours, server);
+    same(ours, segs);
+    expect(hashShape(ours)).not.toBe(hashShape({ type: 'path', content: 'M20,200L80,201Z' }));
+  });
+  it('colour case, empty lists ≡ absent, touched order, false flags ≡ absent', () => {
+    same(
+      {
+        fills: [{ fillColor: '#AABBCC', fillOpacity: 1 }],
+        strokes: [],
+        flipX: false,
+        hidden: false,
+      },
+      { fills: [{ fillColor: '#aabbcc', fillOpacity: 1 }] },
+    );
+    same({ touched: ['fill-group', 'name-group'] }, { touched: ['name-group', 'fill-group'] });
+    same({ touched: [] }, { touched: null });
+    same({ appliedTokens: {} }, {});
+    expect(hashShape({ hidden: true })).not.toBe(hashShape({}));
+    expect(hashShape({ name: '#ABC' })).not.toBe(hashShape({ name: '#abc' }));
+  });
+});

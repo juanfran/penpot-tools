@@ -274,11 +274,20 @@ export function propagateToCopies(
 
 // --- rename -------------------------------------------------------------------
 
+/**
+ * `mod-component` for `c` with `patch` applied. Penpot's mod-component
+ * REMOVES `annotation`, `variantId` and `variantProperties` it does not
+ * carry, so the values to keep always travel; a key set to `undefined` /
+ * `null` in `patch` is an intended removal (declare it with
+ * `PlanBuilder.intend`, or `simulate` refuses it as data loss).
+ */
 export function modComponent(c: ComponentRecord, patch: Partial<ComponentRecord>): Rec {
   const next = { ...c, ...patch };
   const out: Rec = { type: 'mod-component', id: c.id, name: next.name, path: next.path ?? '' };
+  if (next.annotation !== undefined && next.annotation !== null)
+    out['annotation'] = next.annotation;
   if (next.variantId) out['variantId'] = next.variantId;
-  if (next.variantProperties?.length)
+  if (next.variantProperties !== undefined && next.variantProperties !== null)
     out['variantProperties'] = structuredClone(next.variantProperties);
   return out;
 }
@@ -447,7 +456,12 @@ export function planRestoreComponent(
     const vname = String(root['variantName'] ?? '');
     const newName = mergePathItem(String(root.name ?? ''), vname.replace(/, /g, ' / '));
     const [path, name] = splitGroupName(newName);
-    b.emit({ type: 'mod-component', id: c.id, name, path });
+    b.emit(modComponent(c, { name, path, variantId: undefined, variantProperties: undefined }));
+    b.intend({
+      kind: 'drop-component-fields',
+      componentId: c.id,
+      fields: ['variantId', 'variantProperties'],
+    });
     b.setAttrs(pageId, c.mainInstanceId, { variantId: null, variantName: null, name: newName });
     b.warn(
       `"${c.name}" was a variant whose set is gone: restored as a plain component "${newName}"`,

@@ -21,15 +21,23 @@ export function diffOf(
   post: ReplicaFile,
   changes: readonly Change[],
 ): DiffEntry[] {
+  // One slot per id for its life (created / deleted), one for attribute
+  // changes and one for moves: a shape modified and moved by the same plan
+  // reports both. Created or deleted shapes report only that.
   const out = new Map<string, DiffEntry>();
+  const life = (id: Uuid) => out.get(`${id}|life`);
   const put = (e: DiffEntry) => {
-    const prev = out.get(e.id);
-    if (!prev) return void out.set(e.id, e);
-    if (prev.kind === 'created' || e.kind === 'deleted') {
-      if (e.kind === 'deleted')
-        out.set(e.id, prev.kind === 'created' ? { ...e, kind: 'deleted' } : e);
+    const lived = life(e.id);
+    if (e.kind === 'created' || e.kind === 'deleted') {
+      out.delete(`${e.id}|modified`);
+      out.delete(`${e.id}|moved`);
+      if (!lived || e.kind === 'deleted') out.set(`${e.id}|life`, lived ? { ...lived, ...e } : e);
       return;
     }
+    if (lived) return;
+    const key = `${e.id}|${e.kind}`;
+    const prev = out.get(key);
+    if (!prev) return void out.set(key, e);
     if (e.attrs) prev.attrs = [...new Set([...(prev.attrs ?? []), ...e.attrs])];
   };
   for (const c of changes) {
@@ -58,7 +66,9 @@ export function diffOf(
           entry(
             'modified',
             c.id,
-            c.operations.filter((o) => o.type === 'set').map((o) => (o as { attr: string }).attr),
+            c.operations.flatMap((o) =>
+              o.type === 'set' ? [o.attr] : o.type === 'assign' ? Object.keys(o.value) : [],
+            ),
           ),
         );
         break;

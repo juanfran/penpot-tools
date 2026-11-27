@@ -4,7 +4,7 @@
  * against a fresh replica right before sending (section 6 of the plan).
  */
 import { createHash } from 'node:crypto';
-import type { Change } from '@penpot-tools/penpot-model';
+import { parseSvgPath, toCamel, type Change } from '@penpot-tools/penpot-model';
 import { getChildrenIds } from './apply/util.ts';
 import type { Precondition, PreconditionKind, ReplicaFile, Uuid } from './types.ts';
 
@@ -23,22 +23,96 @@ type Rec = Record<string, unknown>;
 // Hashing
 // ---------------------------------------------------------------------------
 
-/** Canonical form: sorted keys, null ≡ absent, numbers rounded to 1e-6, -0 → 0. */
-export function canonical(value: unknown): unknown {
+/** Display form for messages: sorted keys, null dropped, numbers rounded; values as stored. */
+function plain(value: unknown): unknown {
   if (value === null || value === undefined) return null;
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return String(value);
-    const r = Math.round(value * 1e6) / 1e6;
-    return Object.is(r, -0) ? 0 : r;
-  }
-  if (Array.isArray(value)) return value.map(canonical);
+  if (typeof value === 'number') return Number.isFinite(value) ? round(value) : String(value);
+  if (Array.isArray(value)) return value.map(plain);
   if (typeof value === 'object') {
     const out: Rec = {};
     for (const k of Object.keys(value as Rec).sort()) {
-      const v = canonical((value as Rec)[k]);
+      const v = plain((value as Rec)[k]);
       if (v !== null) out[k] = v;
     }
     return out;
+  }
+  return value;
+}
+
+const round = (n: number): number => {
+  const r = Math.round(n * 1e6) / 1e6;
+  return Object.is(r, -0) ? 0 : r;
+};
+
+/** Keys whose `false` means the same as absent (Penpot writes either). */
+const FALSE_IS_ABSENT = new Set(['flipX', 'flipY', 'hidden', 'blocked', 'hideInViewer']);
+/** Set-valued attributes (order carries no meaning). */
+const SET_VALUED = new Set(['touched']);
+
+/**
+ * Path / bool `content` in one form: the backend stores float32 segments and
+ * sends them as `M20.0,200.0…`; our writes may hold `M20,200 …` or
+ * `[{command, params}]`. Segments as `[cmd, …float32 params]`. Strings we
+ * cannot parse (arcs, garbage) are kept as they are.
+ */
+function canonicalPath(value: unknown): unknown[] | undefined {
+  let segs: Array<{ command?: string; params?: Record<string, unknown> }> | undefined;
+  if (typeof value === 'string') segs = parseSvgPath(value);
+  else if (Array.isArray(value) && value.every((x) => x && typeof x === 'object' && 'command' in x))
+    segs = value as typeof segs;
+  if (!segs) return undefined;
+  const f = (v: unknown) => (typeof v === 'number' ? round(Math.fround(v)) : null);
+  return segs.map((sg) => {
+    const p = sg.params ?? {};
+    switch (sg.command) {
+      case 'move-to':
+        return ['M', f(p['x']), f(p['y'])];
+      case 'line-to':
+        return ['L', f(p['x']), f(p['y'])];
+      case 'curve-to':
+        return ['C', f(p['c1x']), f(p['c1y']), f(p['c2x']), f(p['c2y']), f(p['x']), f(p['y'])];
+      case 'close-path':
+        return ['Z'];
+      default:
+        return [String(sg.command)];
+    }
+  });
+}
+
+/**
+ * Canonical form, so that a replica updated by our own writes hashes like a
+ * fresh `get-file` of the same state: sorted keys; null ≡ absent ≡ empty
+ * list/map; numbers rounded to 1e-6 (-0 → 0); path `content` as float32
+ * segments whatever its form; hex colours lower-case; `false` ≡ absent for
+ * flags Penpot writes either way; set-valued attributes sorted.
+ */
+export function canonical(value: unknown, key?: string): unknown {
+  if (value === null || value === undefined) return null;
+  if (key !== undefined && FALSE_IS_ABSENT.has(key) && value === false) return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? round(value) : String(value);
+  if (typeof value === 'string') {
+    if (key === 'content') return canonicalPath(value) ?? value;
+    if (key !== undefined && /color$/i.test(key) && /^#[0-9a-f]{3,8}$/i.test(value))
+      return value.toLowerCase();
+    return value;
+  }
+  if (Array.isArray(value)) {
+    if (key === 'content') {
+      const p = canonicalPath(value);
+      if (p !== undefined) return p.length ? p : null;
+    }
+    if (value.length === 0) return null;
+    const items = value.map((x) => canonical(x));
+    if (key !== undefined && SET_VALUED.has(key)) return items.map((x) => JSON.stringify(x)).sort();
+    return items;
+  }
+  if (typeof value === 'object') {
+    const out: Rec = {};
+    for (const k of Object.keys(value as Rec).sort()) {
+      const v = canonical((value as Rec)[k], k);
+      if (v !== null) out[k] = v;
+    }
+    return Object.keys(out).length ? out : null;
   }
   return value;
 }
@@ -65,7 +139,7 @@ export function hashShape(shape: object, attrs?: readonly string[]): string {
 /** Short printable form of a value, for failure messages. */
 export function shortForm(value: unknown, max = 60): string {
   if (value === undefined || value === null) return '∅';
-  const s = typeof value === 'string' ? JSON.stringify(value) : JSON.stringify(canonical(value));
+  const s = typeof value === 'string' ? JSON.stringify(value) : JSON.stringify(plain(value));
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
@@ -263,9 +337,15 @@ export function capturePostconditions(
         break;
       case 'mod-obj':
         if (pageId) {
-          const ops = (c['operations'] as Rec[])
-            .filter((o) => o['type'] === 'set')
-            .map((o) => o['attr'] as string);
+          const ops = (c['operations'] as Rec[]).flatMap((o) =>
+            o['type'] === 'set'
+              ? [toCamel(o['attr'] as string)]
+              : o['type'] === 'assign'
+                ? Object.keys(o['value'] as Rec).map(toCamel)
+                : o['type'] === 'set-touched'
+                  ? ['touched']
+                  : [],
+          );
           add('shape', pageId, c['id'] as Uuid, ops);
         }
         break;
@@ -326,6 +406,22 @@ export function capturePostconditions(
       case 'restore-component':
         add('component', '' as Uuid, c['id'] as Uuid, [ALL_ATTRS]);
         break;
+      case 'set-guide':
+      case 'set-flow':
+      case 'set-default-grid': {
+        const attr = { 'set-guide': 'guides', 'set-flow': 'flows' }[c['type'] as string];
+        add('page', pageId!, pageId!, [attr ?? 'defaultGrids']);
+        break;
+      }
+      case 'set-plugin-data': {
+        const oid = c['objectId'] as Uuid;
+        const kind = c['objectType'] as string;
+        if (kind === 'shape' && pageId) add('shape', pageId, oid, ['pluginData']);
+        else if (kind === 'page') add('page', oid, oid, ['pluginData']);
+        else if (kind === 'color' || kind === 'typography' || kind === 'component')
+          add(kind, '' as Uuid, oid, ['pluginData']);
+        break;
+      }
       case 'set-token':
         add('token', c['setId'] as Uuid, c['tokenId'] as Uuid, [ALL_ATTRS]);
         break;

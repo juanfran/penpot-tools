@@ -42,6 +42,8 @@ import {
 } from './shapes.ts';
 import {
   applyMoveTokenSet,
+  applyMoveTokenSetGroup,
+  applyRenameTokenSetGroup,
   applySetToken,
   applySetTokenSet,
   applySetTokensStatus,
@@ -63,6 +65,8 @@ export const EXTRA_CHANGE_TYPES = [
   'set-default-grid',
   'set-comment-thread-position',
   'move-token-set',
+  'move-token-set-group',
+  'rename-token-set-group',
 ] as const;
 
 type AnyChange = { type: string } & Record<string, unknown>;
@@ -145,6 +149,10 @@ function applyOne(file: ReplicaFile, c: AnyChange, ctx: ApplyContext): void {
       return applySetTokensStatus(file, ch, ctx);
     case 'move-token-set':
       return applyMoveTokenSet(file, ch, ctx);
+    case 'move-token-set-group':
+      return applyMoveTokenSetGroup(file, ch, ctx);
+    case 'rename-token-set-group':
+      return applyRenameTokenSetGroup(file, ch, ctx);
     case 'set-plugin-data':
       return applySetPluginData(file, c, ctx);
     case 'set-guide':

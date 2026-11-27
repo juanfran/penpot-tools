@@ -14,3 +14,11 @@ export { parseHtml, serializeNodes, type MElement, type MNode, type MText } from
 export { parseStyle, serializeStyle, normalizeValue } from './css.ts';
 export { defaultMeasure, type MeasureFn } from './measure.ts';
 export { fileFromPage } from './fixture.ts';
+export {
+  patchCssTable,
+  supportedCssMarkdown,
+  IMPORT_CSS,
+  IMPORT_DROPPED,
+  PATCH_REFUSED,
+  type CssSupportRow,
+} from './supported-css.ts';

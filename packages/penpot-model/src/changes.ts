@@ -198,17 +198,29 @@ export interface AddComponentChange {
   path: string;
   mainInstanceId: Uuid;
   mainInstancePage: Uuid;
+  annotation?: string | null;
   variantId?: Uuid;
   variantProperties?: VariantProperty[];
 }
 
+/**
+ * Penpot drops `annotation`, `variantId` and `variantProperties` that the
+ * change does not carry: always send the values to keep. `objects`: absent
+ * keeps a deleted component's stored shapes, null drops them, a map
+ * replaces them.
+ */
 export interface ModComponentChange {
   type: 'mod-component';
   id: Uuid;
   name?: string;
   path?: string;
-  variantId?: Uuid;
-  variantProperties?: VariantProperty[];
+  mainInstanceId?: Uuid;
+  mainInstancePage?: Uuid;
+  annotation?: string | null;
+  variantId?: Uuid | null;
+  variantProperties?: VariantProperty[] | null;
+  objects?: Record<Uuid, Record<string, unknown>> | null;
+  modifiedAt?: string;
 }
 
 export interface DelComponentChange {

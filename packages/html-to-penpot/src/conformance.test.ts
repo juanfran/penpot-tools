@@ -13,10 +13,9 @@
  * `tmp/verify/builder/` (git-ignored). The file is deleted afterwards.
  *
  * Env: `PENPOT_BASE_URL` / `PENPOT_TOKEN` (default: the viewer's
- * `~/.config/penpot-tools/state.json`), `PENPOT_CONFORMANCE_PROJECT`.
+ * `~/.config/penpot-tools/state.json`), `PENPOT_TEST_PROJECT_ID`.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -25,6 +24,7 @@ import type { Uuid } from '@penpot-tools/converter/types';
 import { closeTextMeasurer } from '@penpot-tools/penpot-text';
 import { validateChanges } from '@penpot-tools/penpot-model';
 import { PenpotClient } from '../../penpot-edit/src/client/index.ts';
+import { conformanceEnv } from '../../penpot-edit/src/testing/conformance-env.ts';
 import {
   closePenpotRenderer,
   renderWithPenpot,
@@ -32,23 +32,14 @@ import {
 import { htmlToChanges, PREFLIGHT_CSS, penpotFontsCss } from './index';
 import { SETTINGS_PANEL_HTML } from './__fixtures__/settings-panel';
 
-const ENABLED = process.env['PENPOT_CONFORMANCE'] === '1';
-const PROJECT_ID =
-  process.env['PENPOT_CONFORMANCE_PROJECT'] ?? '08e7d139-a774-812a-8009-01b8a3e029e3';
+const CONF = conformanceEnv();
+const ENABLED = CONF.enabled;
+const PROJECT_ID = CONF.projectId;
 const ROOT = '00000000-0000-0000-0000-000000000000' as Uuid;
 const OUT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../../tmp/verify/builder');
 
 function credentials(): { baseUrl: string; token: string } {
-  let state: { token?: string; baseUrl?: string } = {};
-  try {
-    state = JSON.parse(readFileSync(join(homedir(), '.config/penpot-tools/state.json'), 'utf8'));
-  } catch {
-    /* env only */
-  }
-  const token = process.env['PENPOT_TOKEN'] ?? state.token;
-  const baseUrl = (process.env['PENPOT_BASE_URL'] ?? 'http://localhost:3450').replace(/\/+$/, '');
-  if (!token) throw new Error('No Penpot token (PENPOT_TOKEN or the viewer state file).');
-  return { baseUrl, token };
+  return { baseUrl: CONF.baseUrl, token: CONF.token() };
 }
 
 interface Diff {

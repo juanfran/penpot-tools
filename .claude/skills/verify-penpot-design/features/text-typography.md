@@ -19,8 +19,9 @@ names as typographies are linked to library typographies.
 ## How to get to it (user POV)
 
 - Ask the agent to build a design with headings and prices: it calls
-  `create_design_from_html`.
-- Ask the agent to change a label: it calls `modify_shape` with `ops.text`.
+  `write_markup` (import).
+- Ask the agent to change a label: it calls `write_markup` (patch) or `edit`
+  (`set` with `props.text`).
 
 ## Driving it with ppv
 
@@ -35,9 +36,9 @@ Preconditions:
 - **Build the design.** Run `$P play $R $F/pricing-card/steps.json` and
   `$P snapshot $R after`.
 - **Read the MCP warnings.** Open
-  the last `tmp/verify/$R/NN-create_design_from_html.response.md` (`04-` after
-  the seed). A perfect run has no
-  `Text dropped` or `Could not auto-load webfont` warning.
+  the last `tmp/verify/$R/NN-write_markup.response.md` (`04-` after the seed)
+  and read its `warnings (N):` list. A perfect run has no dropped-text or
+  font-substitution warning.
 - **Render both.** Run `$P render $R "Pricing card" card`,
   `$P reference $R $F/pricing-card/design.html` and
   `$P compare $R reference.png render-card.png card`. `$24` appears in both
@@ -57,5 +58,6 @@ Preconditions:
   from the same machine. Check `mcp-stderr.log` before blaming the network.
 - `ppv editor` fills in missing position-data. Audit a snapshot taken before
   it, or this check passes for the wrong reason.
-- The `includeScreenshot` image from the MCP shows the text in Inter. It is
-  drawn by penpot-tools' converter, not by Penpot.
+- The `screenshot` image from the MCP is Penpot's render only when its caption
+  says "Rendered by Penpot"; an `APPROXIMATE` caption means penpot-tools'
+  converter drew it.

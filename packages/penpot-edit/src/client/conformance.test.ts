@@ -9,27 +9,20 @@
  * deletes it at the end.
  */
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { conformanceEnv } from '../testing/conformance-env.ts';
 import { ROOT_ID, type Change } from '@penpot-tools/penpot-model';
 import type { Uuid } from '@penpot-tools/converter/types';
 import { PenpotClient, type CreatedFile } from './client.ts';
 import { PenpotApiError } from './errors.ts';
 
-const enabled = process.env['PENPOT_CONFORMANCE'] === '1';
-const BASE = process.env['PENPOT_BASE_URL'] ?? 'http://localhost:3450';
-const PROJECT = (process.env['PENPOT_TEST_PROJECT_ID'] ??
-  '08e7d139-a774-812a-8009-01b8a3e029e3') as Uuid;
+const CONF = conformanceEnv();
+const enabled = CONF.enabled;
+const BASE = CONF.baseUrl;
+const PROJECT = CONF.projectId as Uuid;
 
 function readToken(): string {
-  if (process.env['PENPOT_TOKEN']) return process.env['PENPOT_TOKEN'];
-  const state = JSON.parse(
-    readFileSync(join(homedir(), '.config/penpot-tools/state.json'), 'utf8'),
-  ) as { token?: string };
-  if (!state.token) throw new Error('no Penpot token in PENPOT_TOKEN or state.json');
-  return state.token;
+  return CONF.token();
 }
 
 const ident = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
@@ -257,6 +250,62 @@ describe.skipIf(!enabled)('PenpotClient conformance (real Penpot)', () => {
     expect(r).toMatchObject({ saved: false, revn: before.revn, acceptedCommitIds: [] });
     expect(r.rejected!.commitIds).toHaveLength(2);
     expect(await client.getRevision(file.id)).toEqual(before);
+  });
+
+  it('keeps the valid prefix of commits on every backend (emulated before 2.20)', async () => {
+    // A change every backend refuses while applying it: over the JSON wire a
+    // record-typed attr is "invalid shape". Penpot ≥ 2.20 bisects and
+    // answers `rejected`; older ones fail the request and the client
+    // re-sends the commits one by one.
+    const rename = (name: string) =>
+      [
+        {
+          type: 'mod-obj',
+          id: rectId,
+          pageId,
+          operations: [{ type: 'set', attr: 'name', val: name }],
+        },
+      ] as Change[];
+    const invalid = [
+      {
+        type: 'mod-obj',
+        id: rectId,
+        pageId,
+        operations: [
+          {
+            type: 'set',
+            attr: 'selrect',
+            val: { x: 1, y: 1, width: 2, height: 2, x1: 1, y1: 1, x2: 3, y2: 3 },
+          },
+        ],
+      },
+    ] as Change[];
+    const before = await client.getRevision(file.id);
+    const r = await client.updateFile({
+      fileId: file.id,
+      revn: before.revn,
+      vern: 0,
+      features: [],
+      changes: [],
+      wire: 'json',
+      validate: false,
+      commits: [
+        { changes: rename('Prefix 1') },
+        { changes: rename('Prefix 2') },
+        { changes: invalid },
+        { changes: rename('Never') },
+      ],
+    });
+    expect(r.saved).toBe(true);
+    expect(r.acceptedCommitIds).toHaveLength(2);
+    expect(r.rejected?.commitIds).toHaveLength(2);
+    // `assertion` on ≥ 2.20, `server-error` (HTTP 500) on 2.19.
+    expect(r.rejected?.error.type).toMatch(/^[a-z-]+$/);
+    expect(r.emulatedCommits ?? false).toBe(!(await client.supportsPartialSaves()));
+    const f = await client.getFile(file.id);
+    expect(f.data.pagesIndex[pageId]!.objects[rectId]!.name).toBe('Prefix 2');
+    expect(f.revn).toBe(r.revn);
+    expect(f.revn).toBeGreaterThan(before.revn);
   });
 
   it('round-trips token sets, tokens and themes with their ids', async () => {

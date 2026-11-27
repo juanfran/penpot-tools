@@ -10,7 +10,7 @@ import { applyChanges } from '../apply/index.ts';
 import { diffOf } from '../diff.ts';
 import { invertChangesWithReport } from '../inverse.ts';
 import { ALL_ATTRS, captureEntityPrecondition } from '../preconditions.ts';
-import type { Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import type { PlanIntent, Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { clone, type Objects, type Rec, type ShapeRecord } from './model.ts';
 
 const asChange = (c: unknown) => c as Change;
@@ -20,6 +20,7 @@ export class PlanBuilder {
   readonly changes: Change[] = [];
   readonly warnings: string[] = [];
   readonly rootIds: Uuid[] = [];
+  readonly intents: PlanIntent[] = [];
 
   constructor(readonly file: ReplicaFile) {
     this.scratch = structuredClone(file);
@@ -31,6 +32,11 @@ export class PlanBuilder {
 
   shape(pageId: Uuid, id: Uuid): ShapeRecord | undefined {
     return this.objects(pageId)[id];
+  }
+
+  /** Declare a removal the plan makes on purpose (see `PlanIntent`). */
+  intend(intent: PlanIntent): void {
+    this.intents.push(intent);
   }
 
   warn(msg: string): void {
@@ -89,6 +95,7 @@ export class PlanBuilder {
       warnings,
       rootIds: [...new Set(this.rootIds)],
       atomic: true,
+      ...(this.intents.length ? { intents: [...this.intents] } : {}),
     };
   }
 }
@@ -169,6 +176,7 @@ export function composePlans(
   for (const step of steps) {
     const plan = step(b.scratch);
     b.emit(...plan.changes);
+    for (const i of plan.intents ?? []) b.intend(i);
     warnings.push(...plan.warnings.filter((w) => !warnings.includes(w)));
     b.rootIds.push(...plan.rootIds);
   }

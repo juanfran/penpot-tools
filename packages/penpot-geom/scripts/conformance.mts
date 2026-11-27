@@ -9,12 +9,13 @@
  * (`reg-objects`: group selrect, bool content), reads the file back and
  * compares with what this package computes. Deletes the file unless --keep.
  *
- * Reads the token from ~/.config/penpot-tools/state.json; never prints it.
- * Env: PENPOT_BASE_URL (default http://localhost:3450), PENPOT_TEST_PROJECT.
+ * Shared conformance configuration (penpot-edit/src/testing/conformance-env.ts):
+ * PENPOT_BASE_URL (default http://localhost:3450), PENPOT_TOKEN (default: the
+ * state file's token), PENPOT_TEST_PROJECT_ID (default: devenv Drafts). The
+ * token is never printed.
  */
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { conformanceEnv } from '../../penpot-edit/src/testing/conformance-env.ts';
 import {
   computeShapeGeometry,
   decomposeShapeGeometry,
@@ -30,11 +31,11 @@ import {
   toFloat32Content,
 } from '../src/index.ts';
 
-const BASE = process.env.PENPOT_BASE_URL ?? 'http://localhost:3450';
-const PROJECT = process.env.PENPOT_TEST_PROJECT ?? '08e7d139-a774-812a-8009-01b8a3e029e3';
-const TOKEN: string = JSON.parse(
-  readFileSync(`${homedir()}/.config/penpot-tools/state.json`, 'utf8'),
-).token;
+const CONF = conformanceEnv();
+const BASE = CONF.baseUrl;
+const PROJECT = CONF.projectId;
+if (!PROJECT) throw new Error(`set PENPOT_TEST_PROJECT_ID (no default project for ${BASE})`);
+const TOKEN: string = CONF.token();
 const ZERO = '00000000-0000-0000-0000-000000000000';
 const keep = process.argv.includes('--keep');
 

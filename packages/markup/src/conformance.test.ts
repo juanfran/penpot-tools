@@ -14,10 +14,9 @@
  * `token` of ~/.config/penpot-tools/state.json), PENPOT_TEST_PROJECT_ID.
  */
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { conformanceEnv } from '@penpot-tools/penpot-edit/testing';
 import {
   executeWrite,
   PenpotClient,
@@ -37,21 +36,14 @@ import {
   closePenpotRenderer,
 } from '../../../apps/mcp/src/render/penpot-render.ts';
 
-const enabled = process.env['PENPOT_CONFORMANCE'] === '1';
-const BASE = process.env['PENPOT_BASE_URL'] ?? 'http://localhost:3450';
-const PROJECT = (process.env['PENPOT_TEST_PROJECT_ID'] ??
-  '08e7d139-a774-812a-8009-01b8a3e029e3') as Uuid;
+const CONF = conformanceEnv();
+const enabled = CONF.enabled;
+const BASE = CONF.baseUrl;
+const PROJECT = CONF.projectId as Uuid;
 const OUT = new URL('../../../tmp/verify/markup/', import.meta.url);
 
 function readToken(): string {
-  if (process.env['PENPOT_TOKEN']) return process.env['PENPOT_TOKEN'];
-  const state = JSON.parse(
-    readFileSync(join(homedir(), '.config/penpot-tools/state.json'), 'utf8'),
-  ) as {
-    token?: string;
-  };
-  if (!state.token) throw new Error('no Penpot token');
-  return state.token;
+  return CONF.token();
 }
 
 // An original design: a habit tracker card.

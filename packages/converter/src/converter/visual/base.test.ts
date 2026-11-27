@@ -43,8 +43,8 @@ describe('baseStyles', () => {
     );
   });
 
-  it('includes rotation in transform style', () => {
-    expect(baseStyles(makeShape({ rotation: 45 }), ctx)).toContain('rotate(-45deg)');
+  it('ignores rotation without a matrix (Penpot draws it unrotated)', () => {
+    expect(baseStyles(makeShape({ rotation: 45 }), ctx)).not.toContain('rotate(');
   });
 
   it('includes blur style', () => {

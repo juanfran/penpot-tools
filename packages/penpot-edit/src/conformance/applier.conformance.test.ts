@@ -4,7 +4,7 @@
  *
  *   PENPOT_CONFORMANCE=1 npx vitest run src/conformance
  *
- * Creates a throwaway file in PENPOT_TEST_PROJECT (default: the devenv test
+ * Creates a throwaway file in PENPOT_TEST_PROJECT_ID (default: the devenv test
  * team's Drafts), then for each step: reads the file, applies the step's
  * changes locally, sends them, reads the file again and compares the stored
  * objects with the local result attribute by attribute. Some steps also send
@@ -356,16 +356,20 @@ describe.skipIf(!enabled)('applier conformance (real backend)', () => {
     await step(() => [ch({ type: 'del-page', id: ids['page3'] })]);
   }, 60_000);
 
-  it('backend quirk: add-page with a whole page (undo of del-page) is rejected over JSON', async () => {
+  // Penpot ≥ 2.20 validates every shape of a page sent whole and rejects it over
+  // JSON; 2.19.x accepts it. Either outcome is fine: the engine sends Transit.
+  it('backend quirk: add-page with a whole page (undo of del-page) over JSON is version-dependent', async () => {
     const before = await readFile(fileId, features);
     const page = structuredClone(before.data.pagesIndex[pageId]!) as unknown as Record<
       string,
       unknown
     >;
     page['id'] = uuid();
-    await expect(updateFile(before, [ch({ type: 'add-page', page })])).rejects.toThrow(
-      /invalid shape/,
+    const outcome = await updateFile(before, [ch({ type: 'add-page', page })]).then(
+      () => 'accepted' as const,
+      (e: unknown) => e,
     );
+    if (outcome !== 'accepted') expect(String(outcome)).toMatch(/invalid shape/);
   }, 60_000);
 
   it('backend quirk: mov-objects / reorder-children over JSON are silent no-ops', async () => {

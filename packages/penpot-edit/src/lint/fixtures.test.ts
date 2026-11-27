@@ -1,0 +1,65 @@
+/**
+ * No false positives on the converter's real Penpot pages. Every issue that
+ * fires on them was reviewed; the expected ones are listed with the reason.
+ */
+import { readdirSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import type { ReplicaFile, Uuid } from '../types.ts';
+import { isDefaultName, lintDesign } from './index.ts';
+
+const DIR = new URL('../../../converter/src/intengration/', import.meta.url);
+const FIXTURES = readdirSync(DIR).filter((f) => f.endsWith('.json'));
+
+function load(name: string): ReplicaFile & { pageId: Uuid } {
+  const page = JSON.parse(readFileSync(new URL(name, DIR), 'utf8')) as {
+    id?: string;
+    objects: Record<string, unknown>;
+    options?: unknown;
+  };
+  const pageId = (page.id ?? 'page') as Uuid;
+  return {
+    id: 'file' as Uuid,
+    name,
+    revn: 0,
+    vern: 0,
+    features: [],
+    tokens: null,
+    data: {
+      pages: [pageId],
+      pagesIndex: {
+        [pageId]: { id: pageId, name: 'Page', objects: page.objects, options: page.options },
+      },
+    } as unknown as ReplicaFile['data'],
+    pageId,
+  };
+}
+
+describe('converter fixtures', () => {
+  it('has fixtures', () => expect(FIXTURES.length).toBeGreaterThan(20));
+
+  for (const name of FIXTURES) {
+    it(name, () => {
+      const file = load(name);
+      const { issues, checked } = lintDesign(file, { pageId: file.pageId });
+      expect(checked).toBeGreaterThan(0);
+      for (const i of issues) {
+        switch (i.check) {
+          case 'unnamed-layer':
+            // Only real tool defaults (`Rectangle`, `Board`, `Text-3`, `Union`…).
+            expect(isDefaultName(i.name), i.path).toBe(true);
+            break;
+          case 'text-overflow':
+            // path-image-fill: a dashboard whose last rows of file cards lie
+            // below / right of the "Board" that clips them (Penpot hides
+            // them): their texts are really invisible.
+            expect(name, `${i.path}: ${i.message}`).toBe('path-image-fill.json');
+            expect(i.message).toBe('text outside board "Board" that clips it: invisible');
+            break;
+          default:
+            // contrast, overlap: none on these pages; untokenized: no tokens.
+            throw new Error(`unexpected ${i.check} on ${name}: ${i.path}: ${i.message}`);
+        }
+      }
+    });
+  }
+});

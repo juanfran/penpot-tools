@@ -19,10 +19,10 @@ there.
 ## How to get to it (user POV)
 
 - Ask the agent to "create these tokens and build the card with them": the
-  agent calls `create_token_set`, then `create_design_from_html` with
+  agent calls `tokens` (`create-set`), then `write_markup` (import) with
   `var(--…)` values.
-- Ask the agent to "apply token X to this layer": the agent calls
-  `apply_token` or `modify_shape` with `tokenName`.
+- Ask the agent to "apply token X to this layer": the agent calls `tokens`
+  with an `apply` op (or `var(--x, value)` in a `write_markup` patch).
 
 ## Driving it with ppv
 
@@ -36,7 +36,7 @@ Preconditions:
 - **Record the before state.** Run `$P snapshot $R before`. Prints
   `SNAPSHOT before`.
 - **Create tokens and the design.** Run `$P play $R $F/pricing-card/steps.json`.
-  Prints `TOOL-OK` for `create_token_set` and `create_design_from_html`.
+  Prints `TOOL-OK` for `tokens` and `write_markup`.
 - **Record the after state.** Run `$P snapshot $R after`.
 - **Audit.** Run
   `$P audit $R $F/pricing-card/spec.json after tokens.,preserve.token`. Every
@@ -45,14 +45,17 @@ Preconditions:
 
 ## Gotchas
 
-- Last proof run (2026-11-24, MCP `00088f6`) failed this journey:
-  `preserve.token-sets` lost `legacy` (`create_token_set` sends
+- The tools changed after the last proof run: `tokens` edits sets/tokens with
+  `set-token-set` / `set-token` (never `set-tokens-lib`) and can create
+  themes. Re-run before quoting a result.
+- Previous proof run (2026-11-24, MCP `00088f6`, old tools) failed this journey:
+  `preserve.token-sets` lost `legacy` (`create_token_set` sent
   `set-tokens-lib`, which replaces the whole library), `radius.card` was
   missing although `steps.json` asked for it, and every applied token used the
   dashed CSS name (`color-surface`) instead of the token's name
   (`color.surface`), so the links point at tokens that do not exist.
-- There is no MCP tool to create themes, so `tokens.theme.Dark` fails until
-  one exists.
+- `tokens.theme.Dark` needs a `create-theme` op in the fixture steps; add it
+  rather than loosening the spec.
 - `tokens.resolved.*` can pass while `tokens.applied.*` fails: the colour
   came from the CSS fallback, not from the token.
 - `tokensLib` in `get-file` JSON is DTCG: set names at the top level, nested

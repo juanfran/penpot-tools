@@ -491,12 +491,14 @@ export function measureTexts(
 
   return withPage(source, async (page) => {
     await page.setContent(html, { waitUntil: 'load' });
-    const out = await page.evaluate(
-      inPageMeasure,
-      [...faces]
-        .filter(([k]) => !missingFiles.has(k))
-        .map(([k, f]) => [k, fontDescriptor(f)] as [string, string]),
-    );
+    const fontsToLoad = [...faces]
+      .filter(([k]) => !missingFiles.has(k))
+      .map(([k, f]) => [k, fontDescriptor(f)] as [string, string]);
+    // Sent as source with a `__name` shim: under tsx (the MCP), esbuild's
+    // keepNames wraps named functions in `__name(…)`, which the page lacks.
+    const out = (await page.evaluate(
+      `(() => { const __name = (f) => f; return (${inPageMeasure.toString()})(${JSON.stringify(fontsToLoad)}); })()`,
+    )) as PageOutput;
 
     const failed = new Set(out.failedFonts);
     const faceName = (k: string) => {

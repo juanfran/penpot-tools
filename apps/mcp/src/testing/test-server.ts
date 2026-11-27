@@ -1,13 +1,12 @@
 /**
- * Tool-level test harness: an `McpServer` with a chosen set of tools,
- * connected to an in-memory MCP client, pointed at a fake Penpot.
- *
- * `index.ts` registers its tools at module load and connects stdio, so it
- * cannot be imported here. Instead the harness takes the same
- * `register*Tool(server)` functions `index.ts` calls (`tools/**`). To test the
- * real entry point as shipped (e.g. which tools read-only mode exposes), use
- * `spawnStdioServer`, which runs `src/index.ts` as a child process.
+ * Tool-level test harness: the real server (`createServer`) connected to an
+ * in-memory MCP client. Files are served by `TestPenpotClient` (penpot-edit's
+ * `FakePenpotClient`, backed by the real local applier); a fake Penpot HTTP
+ * server answers the side calls (profile, team permissions, comments).
+ * Journal and lock files go to a temp dir. `spawnStdioServer` runs
+ * `src/index.ts` as a child process to test the entry point as shipped.
  */
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -15,11 +14,59 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
+import { FakePenpotClient, makeFile } from '@penpot-tools/penpot-edit/testing';
 import { startFakePenpot, type FakePenpot, type FakePenpotOptions } from './fake-penpot.ts';
+import { createServer, type Mode } from '../server.ts';
+import { configureRuntime } from '../runtime.ts';
 import type { McpSelection, McpState } from '../state.ts';
 
-export type ToolRegistrar = (server: McpServer) => void;
+/** FakePenpotClient plus the extra calls the tools use (media, files). */
+export class TestPenpotClient extends FakePenpotClient {
+  readonly uploads: Array<{ fileId: string; name: string; mime?: string; bytes: number }> = [];
+  /** Delay every updateFile (concurrency tests). */
+  writeDelayMs = 0;
+  /** In-flight updateFile calls, and the maximum seen. */
+  inflight = 0;
+  maxInflight = 0;
+
+  override async updateFile(args: Parameters<FakePenpotClient['updateFile']>[0]) {
+    this.inflight++;
+    this.maxInflight = Math.max(this.maxInflight, this.inflight);
+    try {
+      if (this.writeDelayMs) await new Promise((r) => setTimeout(r, this.writeDelayMs));
+      return await super.updateFile(args);
+    } finally {
+      this.inflight--;
+    }
+  }
+
+  async uploadMedia(fileId: Uuid, bytes: Uint8Array, name: string, mime?: string) {
+    this.uploads.push({ fileId, name, mime, bytes: bytes.length });
+    return { id: randomUUID() as Uuid, name, width: 64, height: 32, mtype: mime ?? 'image/png' };
+  }
+
+  async createFile(projectId: Uuid, name: string) {
+    const f = makeFile();
+    f.name = name;
+    f.projectId = projectId;
+    this.addFile(f);
+    return {
+      id: f.id,
+      name,
+      revn: 0,
+      vern: 0,
+      projectId,
+      fileFeatures: [],
+    };
+  }
+
+  async renameFile(fileId: Uuid, name: string) {
+    this.server(fileId).name = name;
+    return { id: fileId, name };
+  }
+}
 
 export interface ToolResult {
   isError: boolean;
@@ -31,29 +78,27 @@ export interface ToolResult {
 export interface TestServer {
   client: Client;
   server: McpServer;
+  /** Fake Penpot HTTP server (profile, team, comments). */
   penpot: FakePenpot;
-  /** Path of the temporary state.json the server under test reads. */
+  /** The engine's Penpot: files live here. */
+  penpotClient: TestPenpotClient;
   stateFile: string;
+  journalDir: string;
   callTool(name: string, args?: Record<string, unknown>): Promise<ToolResult>;
   listToolNames(): Promise<string[]>;
-  /** Rewrite the temporary state.json (selection, token...). */
   writeState(state: McpState): Promise<void>;
   close(): Promise<void>;
 }
 
 export interface TestServerOptions {
-  /** `register*Tool` functions to install on the fresh server. */
-  tools: ToolRegistrar[];
-  /** Options for the fake Penpot, or an already started one (not closed by `close`). */
-  penpot?: FakePenpotOptions | FakePenpot;
-  /** Selection written to state.json. Defaults to the fake file's first page. */
+  mode?: Mode;
+  /** Files served by the engine client. The first one is selected by default. */
+  files?: ReplicaFile[];
+  /** Options for the fake HTTP Penpot (its file id defaults to the first file's). */
+  penpot?: FakePenpotOptions;
+  /** Selection written to state.json. Defaults to the first file's first page. `null` = none. */
   selection?: Partial<McpSelection> | null;
-  /**
-   * Put the token in `PENPOT_TOKEN` (default) or only in state.json, the way
-   * the viewer does.
-   */
   tokenVia?: 'env' | 'state-file';
-  /** Extra env vars for the run (restored by `close`). */
   env?: Record<string, string | undefined>;
 }
 
@@ -64,10 +109,6 @@ const MANAGED_ENV = [
   'PENPOT_RANDOM_STATE_FILE',
   'PENPOT_MCP_MODE',
 ] as const;
-
-function isFake(p: TestServerOptions['penpot']): p is FakePenpot {
-  return !!p && typeof (p as FakePenpot).close === 'function' && 'url' in p;
-}
 
 function applyEnv(vars: Record<string, string | undefined>): () => void {
   const saved = new Map<string, string | undefined>();
@@ -97,28 +138,24 @@ function toResult(raw: unknown): ToolResult {
   };
 }
 
-/**
- * Start a fake Penpot (unless one is passed), write a temporary state.json,
- * point the env at both, build a fresh `McpServer` with `tools` and connect
- * an in-memory client. Tools read the env on every call, so this works with
- * the tools as they are.
- *
- * The env is process-wide: don't run two test servers concurrently in one
- * test file.
- */
-export async function createTestServer(opts: TestServerOptions): Promise<TestServer> {
-  const ownPenpot = !isFake(opts.penpot);
-  const penpot = isFake(opts.penpot)
-    ? opts.penpot
-    : await startFakePenpot(opts.penpot as FakePenpotOptions | undefined);
+export async function createTestServer(opts: TestServerOptions = {}): Promise<TestServer> {
+  const files = opts.files?.length ? opts.files : [makeFile()];
+  const first = files[0]!;
+  const penpotClient = new TestPenpotClient(files);
+  const penpot = await startFakePenpot({
+    fileId: first.id,
+    pageId: first.data.pages[0],
+    ...opts.penpot,
+  });
   const dir = await mkdtemp(join(tmpdir(), 'penpot-mcp-test-'));
   const stateFile = join(dir, 'state.json');
+  const journalDir = join(dir, 'journal');
 
   const tokenVia = opts.tokenVia ?? 'env';
   const selection =
     opts.selection === null
       ? undefined
-      : { fileId: penpot.fileId, pageId: penpot.pageId, ...opts.selection };
+      : { fileId: first.id, pageId: first.data.pages[0]!, ...opts.selection };
   const writeState = (state: McpState) =>
     writeFile(stateFile, JSON.stringify(state, null, 2), { mode: 0o600 });
   await writeState({
@@ -135,8 +172,15 @@ export async function createTestServer(opts: TestServerOptions): Promise<TestSer
     ...opts.env,
   });
 
-  const server = new McpServer({ name: 'penpot-viewer-test', version: '0.0.0' });
-  for (const register of opts.tools) register(server);
+  const server = createServer({
+    mode: opts.mode ?? 'read-write',
+    runtime: {
+      createClient: () => penpotClient,
+      journalDir,
+      lockDir: join(dir, 'locks'),
+      textMeasurement: false,
+    },
+  });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'penpot-tools-test-client', version: '0.0.0' });
   await server.connect(serverTransport);
@@ -146,15 +190,18 @@ export async function createTestServer(opts: TestServerOptions): Promise<TestSer
     client,
     server,
     penpot,
+    penpotClient,
     stateFile,
+    journalDir,
     callTool: async (name, args = {}) => toResult(await client.callTool({ name, arguments: args })),
     listToolNames: async () => (await client.listTools()).tools.map((t) => t.name).sort(),
     writeState,
     close: async () => {
       await client.close().catch(() => undefined);
       await server.close().catch(() => undefined);
+      configureRuntime({});
       restoreEnv();
-      if (ownPenpot) await penpot.close();
+      await penpot.close();
       await rm(dir, { recursive: true, force: true });
     },
   };

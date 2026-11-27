@@ -263,14 +263,11 @@ describe('delete', () => {
     );
     const plan = planEdit(s.f, { pageId: s.p, ops: [{ op: 'delete', ids: s.b.id, force: true }] });
     expect(plan.changes[0]).toMatchObject({ type: 'del-component', id: comp });
-    // ENGINE BUG (inverse.ts prepComponent): the inverse of a soft del-component is
-    // add-component over the now-deleted record, which simulate flags as a hazard, so
-    // executeUndo refuses it. Penpot's own undo is restore-component.
-    expect(
-      simulate(roundTrip(s.f, plan, { inverseHazards: true }), plan.inverse).hazards[0],
-    ).toMatch(/would replace deleted component/);
-    const post = roundTrip(s.f, plan, { inverseHazards: true });
+    // The inverse of the soft del-component is Penpot's own undo: restore-component.
+    expect(plan.inverse).toContainEqual({ type: 'restore-component', id: comp, pageId: s.p });
+    const post = roundTrip(s.f, plan);
     expect((post.data as any).components[comp].deleted).toBe(true);
+    expect(simulate(post, plan.inverse).hazards).toEqual([]);
   });
 
   it('inside a copy: hides instead of deleting; interactions to deleted boards are dropped', () => {

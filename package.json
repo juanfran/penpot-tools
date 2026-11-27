@@ -8,6 +8,9 @@
   "type": "module",
   "scripts": {
     "test": "pnpm -r --parallel test",
+    "test:unit": "PENPOT_CONFORMANCE=0 pnpm -r --workspace-concurrency=1 --no-bail test --run",
+    "test:conformance": "node scripts/test-conformance.mjs",
+    "penpot:docker": "node scripts/penpot-docker.mjs",
     "viewer-dev": "pnpm --filter viewer dev",
     "penpot-to-html": "pnpm --filter @penpot-tools/converter penpot-to-html",
     "lint": "oxlint .",

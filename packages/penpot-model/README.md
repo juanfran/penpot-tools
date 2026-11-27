@@ -108,6 +108,13 @@ On purpose stricter than Penpot:
   nothing); legacy ones real files still carry (`fillStyleId`, `isOrphan`,
   `componentPropertyReferences`, `strokeStyleId`) are allowed;
 - `set-tokens-lib` is refused (it replaces the whole library);
+- component changes accept the keys Penpot's processors read beyond its
+  malli schema: `add-component.annotation`; `mod-component.mainInstanceId`,
+  `mainInstancePage`, `annotation`, `variantId`, `variantProperties`,
+  `objects` (uuid-keyed shapes, typed by the wire encoder; `null` drops
+  them, absent keeps them) and `modifiedAt`. Penpot's mod-component
+  removes `annotation` / `variantId` / `variantProperties` it does not
+  carry, so a mod-component must always carry the ones to keep;
 - with `{ wire: 'json' }`, `del-component.skipUndelete` is refused: Penpot
   reads `:skip-undelete?` and JSON's `skipUndelete` becomes `:skip-undelete`.
 

@@ -11,10 +11,11 @@
  * the file and compares it with the local result, undoes it with
  * `executeUndo` and checks the file is back. Deletes the file at the end.
  */
-import { mkdtempSync, promises as fs, readFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { mkdtempSync, promises as fs } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { conformanceEnv } from '../testing/conformance-env.ts';
 import type { Change } from '@penpot-tools/penpot-model';
 import { parsePathContent } from '@penpot-tools/penpot-geom';
 import { applyChanges } from '../apply/index.ts';
@@ -28,18 +29,13 @@ import type { ReplicaFile, Shape, Uuid } from '../types.ts';
 import { planEdit } from './plan.ts';
 import { frame, groupOf, path, rect, rotatedRect, ROOT_ID, text } from './test-helpers.ts';
 
-const enabled = process.env['PENPOT_CONFORMANCE'] === '1';
-const BASE = process.env['PENPOT_BASE_URL'] ?? 'http://localhost:3450';
-const PROJECT = (process.env['PENPOT_TEST_PROJECT_ID'] ??
-  '08e7d139-a774-812a-8009-01b8a3e029e3') as Uuid;
+const CONF = conformanceEnv();
+const enabled = CONF.enabled;
+const BASE = CONF.baseUrl;
+const PROJECT = CONF.projectId as Uuid;
 
 function readToken(): string {
-  if (process.env['PENPOT_TOKEN']) return process.env['PENPOT_TOKEN'];
-  const state = JSON.parse(
-    readFileSync(join(homedir(), '.config/penpot-tools/state.json'), 'utf8'),
-  ) as { token?: string };
-  if (!state.token) throw new Error('no Penpot token in PENPOT_TOKEN or state.json');
-  return state.token;
+  return CONF.token();
 }
 
 type Rec = Record<string, unknown>;
@@ -404,7 +400,8 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
     const local = structuredClone(withMain);
     applyChanges(local, res.plan.changes);
     expect(diff(local, await fresh())).toEqual([]);
-    // ENGINE BUG: undo of a soft del-component is refused (inverse = add-component, a hazard)
+    // Undo = re-add the shapes + restore-component (Penpot's own undo of a soft delete).
+    expect(res.plan.inverse).toContainEqual({ type: 'restore-component', id: comp, pageId });
     const undo = await executeUndo({
       client,
       store,
@@ -413,9 +410,147 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
       lock: { dir: join(dir, 'locks') },
       writeId: res.writeId,
     });
-    expect(undo.status).toBe('refused');
-    expect(undo.warnings?.join('\n')).toMatch(/would replace deleted component/);
+    expect(undo.status, JSON.stringify(undo.warnings)).toBe('written');
+    expect(diff(withMain, await fresh())).toEqual([]);
   }, 120_000);
+
+  it('layer order: mov-objects index semantics, reorder and reparent up/down/top/bottom', async () => {
+    // Two boards with four rects each; Penpot lists children bottom → top.
+    const mk = (name: string, x: number) => frame({ name, x, y: 2000, width: 300, height: 100 });
+    const p1 = mk('P1', 0);
+    const p2 = mk('P2', 400);
+    const kids = (p: Shape, pre: string) =>
+      ['0', '1', '2', '3'].map((n, i) =>
+        rect({
+          name: `${pre}${n}`,
+          parentId: p.id,
+          frameId: p.id,
+          x: (p.x ?? 0) + i * 60,
+          y: 2010,
+        }),
+      );
+    const k1 = kids(p1, 'a');
+    const k2 = kids(p2, 'b');
+    const add = (sh: Shape) =>
+      ({
+        type: 'add-obj',
+        pageId,
+        id: sh.id,
+        obj: sh.type === 'frame' ? { ...sh, shapes: [] } : sh,
+        parentId: sh.parentId,
+        frameId: sh.frameId,
+      }) as unknown as Change;
+    const seeded = await executeWrite({
+      client,
+      store,
+      fileId,
+      journal: null,
+      lock: false,
+      plan: {
+        changes: [p1, p2, ...k1, ...k2].map(add),
+        inverse: [],
+        preconditions: [],
+        diff: [],
+        warnings: [],
+        rootIds: [],
+      },
+    });
+    expect(seeded.status, JSON.stringify(seeded.warnings)).toBe('written');
+    const names = (f: ReplicaFile, p: Shape) =>
+      ((f.data.pagesIndex[pageId]!.objects[p.id] as unknown as Rec)['shapes'] as Uuid[]).map((id) =>
+        String((f.data.pagesIndex[pageId]!.objects[id] as unknown as Rec)['name']),
+      );
+    const id = (n: string) => [...k1, ...k2].find((x) => x.name === n)!.id;
+
+    // Raw mov-objects, same parent: index counts the list BEFORE the move, moved shape included.
+    const raw = async (changes: Change[], expected: [string[], string[]]) => {
+      const before = await replica();
+      const res = await executeWrite({
+        client,
+        store,
+        fileId,
+        journal: null,
+        lock: false,
+        plan: { changes, inverse: [], preconditions: [], diff: [], warnings: [], rootIds: [] },
+      });
+      expect(res.status, JSON.stringify(res.warnings)).toBe('written');
+      const local = structuredClone(before);
+      applyChanges(local, changes);
+      const after = await fresh();
+      expect(diff(local, after)).toEqual([]);
+      expect([names(after, p1), names(after, p2)]).toEqual(expected);
+    };
+    const mov = (shape: string, parent: Shape, index: number) =>
+      ({ type: 'mov-objects', pageId, parentId: parent.id, shapes: [id(shape)], index }) as Change;
+    const B = ['b0', 'b1', 'b2', 'b3'];
+    await raw([mov('a0', p1, 4)], [['a1', 'a2', 'a3', 'a0'], B]); // index = length → top
+    await raw([mov('a1', p1, 3)], [['a2', 'a3', 'a1', 'a0'], B]); // length - 1 → just below the top
+    await raw([mov('a0', p1, 3)], [['a2', 'a3', 'a1', 'a0'], B]); // the top one at length - 1 stays
+    await raw([mov('a3', p1, 0)], [['a3', 'a2', 'a1', 'a0'], B]); // 0 → bottom
+    await raw([mov('a1', p1, 2)], [['a3', 'a2', 'a1', 'a0'], B]); // its own index: no-op
+    await raw(
+      [mov('b0', p1, 1)],
+      [
+        ['a3', 'b0', 'a2', 'a1', 'a0'],
+        ['b1', 'b2', 'b3'],
+      ],
+    ); // across
+    await raw(
+      [mov('b0', p2, 3)],
+      [
+        ['a3', 'a2', 'a1', 'a0'],
+        ['b1', 'b2', 'b3', 'b0'],
+      ],
+    ); // back, top
+
+    // Planner ops (each written, compared with the local result, undone, compared back).
+    const op = async (ops: unknown[], expected: [string[], string[]]) => {
+      const before = await replica();
+      const plan = planEdit(before, { pageId, ops: ops as never });
+      const { after } = await writeAndCheck(plan, before);
+      expect([names(after, p1), names(after, p2)]).toEqual(expected);
+      return plan;
+    };
+    const P2 = ['b1', 'b2', 'b3', 'b0'];
+    // each op starts from the state the previous one left (undo, then the ops' own result is redone below)
+    const steps: Array<[unknown, [string[], string[]]]> = [
+      [{ op: 'reorder', ids: id('a2'), to: 'forward' }, [['a3', 'a1', 'a2', 'a0'], P2]],
+      [{ op: 'reorder', ids: id('a1'), to: 'backward' }, [['a1', 'a3', 'a2', 'a0'], P2]],
+      [{ op: 'reorder', ids: id('a3'), to: 'front' }, [['a1', 'a2', 'a0', 'a3'], P2]],
+      [{ op: 'reorder', ids: id('a0'), to: 'back' }, [['a0', 'a1', 'a2', 'a3'], P2]],
+      [{ op: 'reorder', ids: id('a3'), index: 2 }, [['a0', 'a1', 'a3', 'a2'], P2]],
+      [{ op: 'reorder', ids: id('a3'), above: id('a2') }, [['a0', 'a1', 'a2', 'a3'], P2]],
+      [
+        { op: 'reparent', ids: id('b0'), parent: p1.id, below: id('a2') },
+        [
+          ['a0', 'a1', 'b0', 'a2', 'a3'],
+          ['b1', 'b2', 'b3'],
+        ],
+      ],
+      [
+        { op: 'reparent', ids: id('a1'), parent: p2.id },
+        [
+          ['a0', 'b0', 'a2', 'a3'],
+          ['b1', 'b2', 'b3', 'a1'],
+        ],
+      ],
+      [
+        { op: 'reparent', ids: id('a0'), parent: p2.id, index: 0 },
+        [
+          ['b0', 'a2', 'a3'],
+          ['a0', 'b1', 'b2', 'b3', 'a1'],
+        ],
+      ],
+    ];
+    for (const [o, expected] of steps) {
+      const plan = await op([o], expected);
+      // writeAndCheck undid it: redo so the next step builds on it
+      const redo = await executeWrite({ client, store, fileId, journal: null, lock: false, plan });
+      expect(redo.status, JSON.stringify(redo.warnings)).toBe('written');
+      const now = await fresh();
+      expect([names(now, p1), names(now, p2)]).toEqual(expected);
+    }
+  }, 180_000);
 
   it('page ops: create, rename, background, duplicate, move, delete — and undo', async () => {
     const before = await replica();

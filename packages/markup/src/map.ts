@@ -61,7 +61,7 @@ export interface MapResult {
   tokens: Record<string, string | null>;
 }
 
-type Group =
+export type CssGroup =
   | 'fills'
   | 'stroke'
   | 'shadow'
@@ -84,7 +84,7 @@ type Group =
   | 'sizing-infer'
   | 'ignore';
 
-const PROP_GROUP: Record<string, Group> = {
+export const PROP_GROUP: Record<string, CssGroup> = {
   background: 'fills',
   'background-color': 'fills',
   'background-image': 'fills',
@@ -172,7 +172,7 @@ const isBoxed = (t: string) => t === 'frame' || t === 'rect' || t === 'circle' |
  */
 export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapContext): MapResult {
   const res: MapResult = { attrs: {}, tokens: {} };
-  const groups = new Set<Group>();
+  const groups = new Set<CssGroup>();
   const unknown: string[] = [];
   for (const p of changed) {
     const g = PROP_GROUP[p];

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { Change } from '@penpot-tools/penpot-model';
+import { validateChanges, type Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from './apply/index.ts';
 import { invertChangesWithReport } from './inverse.ts';
+import { simulate } from './simulate.ts';
 import {
   frame,
   group,
@@ -656,4 +657,293 @@ describe('invertChanges: random shape edit sequences', () => {
 
 it('hidden theme exists in the base fixture', () => {
   expect(base().f.tokens!.themes.some((t) => t.id === HIDDEN_THEME_ID)).toBe(true);
+});
+
+describe('component inverses: Penpot pairs, schema-valid, no hazards', () => {
+  const comps = (f: ReplicaFile) => (f.data as unknown as Record<string, any>)['components'];
+  /** `base()` with the variant main carrying its variantId, as Penpot keeps it. */
+  function realBase() {
+    const ctx = base();
+    objectsOf(ctx.f, ctx.p)[ctx.main.id]!['variantId'] = comps(ctx.f)[ctx.compId].variantId;
+    return ctx;
+  }
+  /** Forward on a copy, then the inverse: back to the original, valid, hazard-free. */
+  function check(ctx: Ctx, changes: Change[]) {
+    const { original, work, afterForward, inverse, inexact } = roundTrip(ctx, changes);
+    expect(inexact).toEqual([]);
+    expect(normalize(work)).toEqual(normalize(original));
+    expect(validateChanges(inverse)).toEqual({ ok: true });
+    expect(simulate(afterForward, inverse).hazards).toEqual([]);
+    return inverse;
+  }
+
+  it('soft del-component of a live component inverts to restore-component {id, pageId}', () => {
+    const ctx = realBase();
+    const inv = check(ctx, [ch({ type: 'del-component', id: ctx.compId })]);
+    expect(inv).toEqual([ch({ type: 'restore-component', id: ctx.compId, pageId: ctx.p })]);
+  });
+
+  it('forced delete of a main (del-component + del-obj) undoes with re-adds + restore-component', () => {
+    const ctx = realBase();
+    const inv = check(ctx, [
+      ch({ type: 'del-component', id: ctx.compId }),
+      ch({ type: 'del-obj', pageId: ctx.p, id: ctx.mainKid.id, ignoreTouched: true }),
+      ch({ type: 'del-obj', pageId: ctx.p, id: ctx.main.id, ignoreTouched: true }),
+    ]);
+    expect(inv.map((c) => c.type)).toEqual(['add-obj', 'add-obj', 'restore-component']);
+  });
+
+  it('restore-component inverts to a soft del-component, objects put back with a valid mod-component', () => {
+    const ctx = realBase();
+    // the stored shapes of the deleted component differ from what is on the page now
+    const kid = comps(ctx.f)[ctx.deletedComp].objects[ctx.mainKid.id];
+    kid.name = 'stored name';
+    const inv = check(ctx, [ch({ type: 'restore-component', id: ctx.deletedComp, pageId: ctx.p })]);
+    expect(inv[0]).toEqual(ch({ type: 'del-component', id: ctx.deletedComp }));
+    expect(inv[1]).toMatchObject({ type: 'mod-component', id: ctx.deletedComp });
+    expect((inv[1] as any).objects[ctx.mainKid.id].name).toBe('stored name');
+  });
+
+  it('mod-component of an annotated variant: the inverse carries annotation and variant fields', () => {
+    const ctx = realBase();
+    applyChanges(ctx.f, [
+      ch({
+        type: 'mod-component',
+        id: ctx.compId,
+        name: 'Btn',
+        path: 'ui',
+        annotation: 'Use for primary actions',
+        variantId: comps(ctx.f)[ctx.compId].variantId,
+        variantProperties: comps(ctx.f)[ctx.compId].variantProperties,
+      }),
+    ]);
+    const c = comps(ctx.f)[ctx.compId];
+    const inv = check(ctx, [
+      ch({
+        type: 'mod-component',
+        id: ctx.compId,
+        name: 'Button',
+        path: 'ui',
+        annotation: c.annotation,
+        variantId: c.variantId,
+        variantProperties: c.variantProperties,
+      }),
+    ]);
+    expect(inv).toEqual([
+      ch({
+        type: 'mod-component',
+        id: ctx.compId,
+        name: 'Btn',
+        path: 'ui',
+        annotation: 'Use for primary actions',
+        variantId: c.variantId,
+        variantProperties: c.variantProperties,
+      }),
+    ]);
+  });
+
+  it('a mod-component that drops fields is a hazard unless the plan declares the intent', () => {
+    const ctx = realBase();
+    const drop = [ch({ type: 'mod-component', id: ctx.compId, name: 'Plain', path: '' })];
+    expect(simulate(ctx.f, drop).hazards.join('\n')).toMatch(/variantId.*\n.*variantProperties/);
+    const intents = [
+      {
+        kind: 'drop-component-fields' as const,
+        componentId: ctx.compId,
+        fields: ['variantId' as const, 'variantProperties' as const],
+      },
+    ];
+    expect(simulate(ctx.f, drop, { intents }).hazards).toEqual([]);
+    // an intent for another component does not cover this one
+    expect(
+      simulate(ctx.f, drop, { intents: [{ ...intents[0]!, componentId: ctx.deletedComp }] }).hazards
+        .length,
+    ).toBe(2);
+  });
+
+  it('purge of a deleted component re-adds it with its stored shapes', () => {
+    const ctx = realBase();
+    const inv = check(ctx, [ch({ type: 'purge-component', id: ctx.deletedComp })]);
+    expect(inv.map((c) => c.type)).toEqual(['add-component', 'del-component']);
+  });
+});
+
+describe('inverses of guides, flows, default grids and plugin data', () => {
+  it('set-guide / set-flow / set-default-grid / set-plugin-data are undone exactly', () => {
+    const ctx = base();
+    const g1 = uuid();
+    const g2 = uuid();
+    const fl = uuid();
+    applyChanges(ctx.f, [
+      ch({ type: 'set-guide', pageId: ctx.p, id: g1, params: { id: g1, axis: 'x', position: 10 } }),
+      ch({
+        type: 'set-default-grid',
+        pageId: ctx.p,
+        gridType: 'square',
+        params: { size: 16, color: { color: '#ff0000', opacity: 0.2 } },
+      }),
+      ch({
+        type: 'set-plugin-data',
+        objectType: 'shape',
+        objectId: ctx.r1.id,
+        pageId: ctx.p,
+        namespace: 'acme',
+        key: 'kept',
+        value: 'v0',
+      }),
+    ]);
+    const changes = [
+      ch({ type: 'set-guide', pageId: ctx.p, id: g1, params: { id: g1, axis: 'x', position: 99 } }),
+      ch({ type: 'set-guide', pageId: ctx.p, id: g2, params: { id: g2, axis: 'y', position: 5 } }),
+      ch({ type: 'set-guide', pageId: ctx.p, id: g1, params: null }),
+      ch({
+        type: 'set-flow',
+        pageId: ctx.p,
+        id: fl,
+        params: { id: fl, name: 'Flow 1', startingFrame: ctx.board.id },
+      }),
+      ch({ type: 'set-default-grid', pageId: ctx.p, gridType: 'square', params: null }),
+      ch({
+        type: 'set-default-grid',
+        pageId: ctx.p,
+        gridType: 'column',
+        params: { size: 12, color: { color: '#0000ff', opacity: 0.1 } },
+      }),
+      ch({
+        type: 'set-plugin-data',
+        objectType: 'shape',
+        objectId: ctx.r1.id,
+        pageId: ctx.p,
+        namespace: 'acme',
+        key: 'kept',
+        value: 'v1',
+      }),
+      ch({
+        type: 'set-plugin-data',
+        objectType: 'page',
+        objectId: ctx.p,
+        namespace: 'acme',
+        key: 'new',
+        value: 'x',
+      }),
+      ch({
+        type: 'set-plugin-data',
+        objectType: 'file',
+        namespace: 'acme',
+        key: 'f',
+        value: 'y',
+      }),
+    ];
+    const { original, work, afterForward, inverse, inexact } = roundTrip(ctx, changes);
+    expect(normalize(afterForward)).not.toEqual(normalize(original));
+    expect(inexact).toEqual([]);
+    // removing a plugin-data key leaves its (now empty) namespace map, as Penpot does
+    const page = work.data.pagesIndex[ctx.p] as any;
+    expect(page.pluginData).toEqual({ acme: {} });
+    delete page.pluginData;
+    delete (work.data as any).pluginData;
+    expect(normalize(work)).toEqual(normalize(original));
+    expect(validateChanges(inverse)).toEqual({ ok: true });
+  });
+});
+
+describe('token set tree: order fix across groups, group rename / move', () => {
+  /** Sets `A`, `G/x`, `G/y`, `B` (root, group, root) and a theme using them. */
+  function lib() {
+    const f = makeFile();
+    const ids = { a: uuid(), gx: uuid(), gy: uuid(), b: uuid(), th: uuid(), tok: uuid() };
+    applyChanges(f, [
+      ch({ type: 'set-token-set', id: ids.a, attrs: { id: ids.a, name: 'A' } }),
+      ch({ type: 'set-token-set', id: ids.gx, attrs: { id: ids.gx, name: 'G/x' } }),
+      ch({ type: 'set-token-set', id: ids.gy, attrs: { id: ids.gy, name: 'G/y' } }),
+      ch({ type: 'set-token-set', id: ids.b, attrs: { id: ids.b, name: 'B' } }),
+      ch({
+        type: 'set-token',
+        setId: ids.gx,
+        tokenId: ids.tok,
+        attrs: { id: ids.tok, name: 'c.bg', type: 'color', value: '#fff' },
+      }),
+      ch({
+        type: 'set-token-theme',
+        id: ids.th,
+        attrs: { id: ids.th, name: 'Light', group: '', sets: ['A', 'G/x'] },
+      }),
+    ]);
+    return { f, ids };
+  }
+  const names = (f: ReplicaFile) => f.tokens!.sets.map((s) => s.name);
+  function exact(f: ReplicaFile, changes: Change[]) {
+    const { inverse, inexact } = invertChangesWithReport(f, changes);
+    const work = structuredClone(f);
+    applyChanges(work, changes);
+    const after = structuredClone(work);
+    applyChanges(work, inverse);
+    expect(inexact).toEqual([]);
+    expect(normalize(work)).toEqual(normalize(f));
+    expect(validateChanges(inverse)).toEqual({ ok: true });
+    return { inverse, after };
+  }
+
+  it('restoring a deleted root set that sat before a group puts it back before the group', () => {
+    const { f, ids } = lib();
+    expect(names(f)).toEqual(['A', 'G/x', 'G/y', 'B']);
+    const { inverse } = exact(f, [ch({ type: 'set-token-set', id: ids.a, attrs: null })]);
+    expect(inverse).toContainEqual(
+      expect.objectContaining({
+        type: 'move-token-set',
+        fromPath: ['A'],
+        beforePath: ['G'],
+        beforeGroup: true,
+      }),
+    );
+  });
+
+  it('rename-token-set-group renames every set in place, themes follow, undone exactly', () => {
+    const { f } = lib();
+    const { after, inverse } = exact(f, [
+      ch({ type: 'rename-token-set-group', setGroupPath: ['G'], setGroupFname: 'H' }),
+    ]);
+    expect(names(after)).toEqual(['A', 'H/x', 'H/y', 'B']);
+    expect([...after.tokens!.themes.find((t) => t.name === 'Light')!.sets].sort()).toEqual([
+      'A',
+      'H/x',
+    ]);
+    expect(after.tokens!.sets[1]!.tokens).toHaveLength(1);
+    expect(inverse[0]).toEqual(
+      ch({ type: 'rename-token-set-group', setGroupPath: ['H'], setGroupFname: 'G' }),
+    );
+  });
+
+  it('move-token-set-group reorders and moves a group, undone exactly', () => {
+    const { f } = lib();
+    const reorder = ch({
+      type: 'move-token-set-group',
+      fromPath: ['G'],
+      toPath: ['G'],
+      beforePath: ['A'],
+      beforeGroup: false,
+    });
+    expect(names(exact(f, [reorder]).after)).toEqual(['G/x', 'G/y', 'A', 'B']);
+    const move = ch({
+      type: 'move-token-set-group',
+      fromPath: ['G'],
+      toPath: ['Z', 'G'],
+      beforePath: null,
+      beforeGroup: null,
+    });
+    const { after } = exact(f, [move]);
+    expect(names(after)).toEqual(['A', 'B', 'Z/G/x', 'Z/G/y']);
+    expect(after.tokens!.themes.find((t) => t.name === 'Light')!.sets).toContain('Z/G/x');
+  });
+
+  it('a group rename onto existing set names is a data-loss hazard', () => {
+    const { f } = lib();
+    applyChanges(f, [
+      ch({ type: 'set-token-set', id: uuid(), attrs: { id: uuid(), name: 'H/x' } }),
+    ]);
+    const hz = simulate(f, [
+      ch({ type: 'rename-token-set-group', setGroupPath: ['G'], setGroupFname: 'H' }),
+    ]).hazards;
+    expect(hz.join('\n')).toMatch(/would replace token set "H\/x"/);
+  });
 });

@@ -128,11 +128,10 @@ whole copy is not an override; moving a child inside it is (touched
 
 - No layout engine: flex/grid children keep their stored coordinates after a
   structural change; Penpot re-lays them out on the next edit (always warned).
-- Flows, guides and default grids are reported, not edited (no invertible
-  change for them in the engine yet).
+- Flows, guides and default grids are reported, not edited by these ops
+  (the engine can apply and invert `set-guide` / `set-flow` /
+  `set-default-grid` / `set-plugin-data`; no op emits them yet).
 - Variant sets: moving, duplicating or deleting variant mains is refused here
   (components tool).
-- Undo of a forced delete of a main (or of a page with mains) is refused by
-  the engine: the inverse of a soft `del-component` is `add-component`, which
-  `simulate` flags as a data-loss hazard (Penpot undoes it with
-  `restore-component`).
+- Undo of a forced delete of a main (or of a page with mains) re-adds the
+  shapes and sends `restore-component {id, pageId}`, as Penpot's undo does.

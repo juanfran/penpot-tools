@@ -231,7 +231,7 @@ Penpot updates its gfonts dump.
   It checks that the font files are reachable, that measurement matches
   numbers Penpot's WASM renderer wrote for the same content, and an
   `update-file` round trip. Env: `PENPOT_BASE_URL`, `PENPOT_TOKEN` (default:
-  the viewer's `~/.config/penpot-tools/state.json`), `PENPOT_PROJECT_ID`.
+  the viewer's `~/.config/penpot-tools/state.json`), `PENPOT_TEST_PROJECT_ID`.
 - `node scripts/verify-text-roundtrip.mts [--png out.png] [--workspace-png ws.png] [--keep]`
   creates a throwaway file and writes the sample texts, which include Inter
   700 italic underline and a multi-style paragraph. It reads them back,

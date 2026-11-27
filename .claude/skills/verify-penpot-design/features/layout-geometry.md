@@ -19,8 +19,8 @@ Penpot's own render matches the HTML the LLM wrote.
 
 ## How to get to it (user POV)
 
-- Ask the agent to "build this card in Penpot": it calls
-  `create_design_from_html`.
+- Ask the agent to "build this card in Penpot": it calls `write_markup`
+  (import).
 
 ## Driving it with ppv
 

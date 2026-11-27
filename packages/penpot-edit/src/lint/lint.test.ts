@@ -1,0 +1,644 @@
+import { describe, expect, it } from 'vitest';
+import { frame, group, makeFile, rect, seed, uuid } from '../testing/index.ts';
+import { textShape, withTokens } from '../tokens/testing.ts';
+import type { Shape, Uuid } from '../types.ts';
+import {
+  contrastRatio,
+  isDefaultName,
+  lintDesign,
+  lintDesignAsync,
+  type LintCheck,
+} from './index.ts';
+import { parseHex } from './color.ts';
+
+type Rec = Record<string, unknown>;
+
+function page(shapes: Shape[]) {
+  const file = makeFile();
+  seed(file, file.pageId, shapes);
+  return file;
+}
+
+function lint(shapes: Shape[], check: LintCheck, mutate?: (f: ReturnType<typeof page>) => void) {
+  const file = page(shapes);
+  mutate?.(file);
+  return lintDesign(file, { pageId: file.pageId, checks: [check] }).issues;
+}
+
+const text = (
+  o: Parameters<typeof textShape>[0] & { color?: string; size?: number; weight?: number },
+) =>
+  textShape({
+    ...o,
+    leaf: {
+      ...(o.color ? { fills: [{ fillColor: o.color, fillOpacity: 1 }] } : {}),
+      ...(o.size ? { fontSize: String(o.size) } : {}),
+      ...(o.weight ? { fontWeight: String(o.weight) } : {}),
+      ...o.leaf,
+    },
+  });
+
+describe('contract', () => {
+  it('counts shapes and returns no issues on an empty page', () => {
+    const file = makeFile();
+    expect(lintDesign(file, { pageId: file.pageId })).toEqual({ issues: [], checked: 0 });
+  });
+
+  it('limits to rootIds and to the requested checks', () => {
+    const a = frame({ name: 'Board', x: 0, y: 0, width: 100, height: 100 });
+    const b = frame({ name: 'Board 2', x: 200, y: 0, width: 100, height: 100 });
+    const r = rect({ name: 'Rectangle', parentId: a.id, frameId: a.id });
+    const file = page([a, b, r]);
+    const only = lintDesign(file, { pageId: file.pageId, rootIds: [a.id] });
+    expect(only.checked).toBe(2);
+    expect(only.issues.map((i) => i.name).sort()).toEqual(['Board', 'Rectangle']);
+    expect(only.issues[0]!.path).toMatch(/^Board/);
+    expect(lintDesign(file, { pageId: file.pageId, checks: ['contrast'] }).issues).toEqual([]);
+    expect(() => lintDesign(file, { pageId: file.pageId, checks: ['nope' as LintCheck] })).toThrow(
+      /unknown check/,
+    );
+  });
+});
+
+describe('unnamed-layer', () => {
+  it('recognises tool default names', () => {
+    for (const n of [
+      'Rectangle',
+      'Board',
+      'Board 3',
+      'Group',
+      'div',
+      'Path',
+      'Ellipse',
+      'Text',
+      'Rect-1',
+      'Text-4',
+      'Rectangle copy',
+      'Group (2)',
+      '',
+    ])
+      expect(isDefaultName(n), n).toBe(true);
+    for (const n of [
+      'Hero',
+      'CTA button',
+      'Button',
+      'Header',
+      'Board of directors',
+      'Icons / Star',
+    ])
+      expect(isDefaultName(n), n).toBe(false);
+  });
+
+  it('flags default names, suggests one from the text, skips inner icon paths', () => {
+    const b = frame({ name: 'Board', x: 0, y: 0, width: 300, height: 100 });
+    const t = text({ name: 'Text', text: 'Sign in', parentId: b.id, frameId: b.id });
+    const g = group({ name: 'Arrow', parentId: b.id, frameId: b.id });
+    const inner = rect({ name: 'Path', parentId: g.id, frameId: b.id });
+    const named = rect({ name: 'Background', parentId: b.id, frameId: b.id });
+    const issues = lint([b, t, g, inner, named], 'unnamed-layer');
+    expect(issues.map((i) => [i.name, i.severity, i.fix])).toEqual([
+      ['Board', 'info', 'Sign in board'],
+      ['Text', 'info', 'Sign in'],
+    ]);
+  });
+
+  it('skips shapes inside component copies (names come from the main)', () => {
+    const b = frame({
+      name: 'Card',
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 100,
+      shapeRef: uuid(),
+      componentRoot: true,
+    });
+    const r = rect({ name: 'Rectangle', parentId: b.id, frameId: b.id, shapeRef: uuid() });
+    expect(lint([b, r], 'unnamed-layer')).toEqual([]);
+  });
+});
+
+describe('contrast', () => {
+  it('computes WCAG ratios', () => {
+    expect(contrastRatio(parseHex('#000')!, parseHex('#fff')!)).toBeCloseTo(21, 5);
+    expect(contrastRatio(parseHex('#777777')!, parseHex('#ffffff')!)).toBeCloseTo(4.48, 2);
+  });
+
+  it('passes dark text on a light board, fails light grey on white', () => {
+    const b = frame({ name: 'Card', x: 0, y: 0, width: 300, height: 100 });
+    const ok = text({
+      name: 'Title',
+      text: 'Title',
+      x: 10,
+      y: 10,
+      color: '#1d1d1f',
+      parentId: b.id,
+      frameId: b.id,
+    });
+    const bad = text({
+      name: 'Hint',
+      text: 'Hint',
+      x: 10,
+      y: 40,
+      color: '#aaaaaa',
+      parentId: b.id,
+      frameId: b.id,
+    });
+    const issues = lint([b, ok, bad], 'contrast');
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({
+      name: 'Hint',
+      severity: 'error',
+      attr: 'fill',
+      relatedId: b.id,
+    });
+    expect(issues[0]!.message).toMatch(/^contrast 2\.32:1 < 4\.5:1 \(#aaaaaa on #ffffff, 14px\)/);
+  });
+
+  it('uses the AA large-text threshold (warning between 3 and 4.5)', () => {
+    const b = frame({ name: 'Card', x: 0, y: 0, width: 300, height: 100 });
+    // #888 on white = 3.54:1
+    const small = text({
+      name: 'Small',
+      x: 0,
+      y: 0,
+      color: '#888888',
+      size: 14,
+      parentId: b.id,
+      frameId: b.id,
+    });
+    const large = text({
+      name: 'Large',
+      x: 0,
+      y: 30,
+      color: '#888888',
+      size: 24,
+      parentId: b.id,
+      frameId: b.id,
+    });
+    const bold = text({
+      name: 'Bold',
+      x: 0,
+      y: 60,
+      color: '#888888',
+      size: 19,
+      weight: 700,
+      parentId: b.id,
+      frameId: b.id,
+    });
+    const issues = lint([b, small, large, bold], 'contrast');
+    expect(issues.map((i) => [i.name, i.severity])).toEqual([['Small', 'warning']]);
+  });
+
+  it('finds the background under the text: a sibling rect, blended translucency, the page', () => {
+    const b = frame({ name: 'Card', x: 0, y: 0, width: 300, height: 100 });
+    const btn = rect({
+      name: 'Button bg',
+      x: 0,
+      y: 0,
+      width: 120,
+      height: 40,
+      parentId: b.id,
+      frameId: b.id,
+      fills: [{ fillColor: '#111111', fillOpacity: 1 }],
+    });
+    const label = text({
+      name: 'Label',
+      x: 10,
+      y: 10,
+      color: '#222222',
+      parentId: b.id,
+      frameId: b.id,
+    });
+    let issues = lint([b, btn, label], 'contrast');
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ name: 'Label', relatedId: btn.id });
+    expect(issues[0]!.message).toContain('on #111111');
+
+    // 50% black over white = #808080 → white text 3.95:1 (normal size → warning)
+    const veil = rect({
+      name: 'Veil',
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 100,
+      parentId: b.id,
+      frameId: b.id,
+      fills: [{ fillColor: '#000000', fillOpacity: 0.5 }],
+    });
+    const white = text({
+      name: 'White',
+      x: 10,
+      y: 10,
+      color: '#ffffff',
+      parentId: b.id,
+      frameId: b.id,
+    });
+    issues = lint([b, veil, white], 'contrast');
+    expect(issues[0]).toMatchObject({ name: 'White', severity: 'warning' });
+    expect(issues[0]!.message).toContain('on #808080');
+
+    // a text on the bare canvas uses the page background
+    const onCanvas = text({ name: 'Canvas', x: 0, y: 0, color: '#eeeeee' });
+    issues = lint([onCanvas], 'contrast', (f) => {
+      (f.data.pagesIndex[f.pageId] as unknown as Rec)['options'] = { background: '#ffffff' };
+    });
+    expect(issues[0]).toMatchObject({ name: 'Canvas', severity: 'error' });
+  });
+
+  it('skips gradients and images under the text with an info', () => {
+    const hero = rect({
+      name: 'Hero',
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 100,
+      fills: [{ fillColorGradient: { type: 'linear', stops: [] }, fillOpacity: 1 }],
+    });
+    const t = text({ name: 'Headline', x: 10, y: 10, color: '#ffffff' });
+    const issues = lint([hero, t], 'contrast');
+    expect(issues).toEqual([
+      expect.objectContaining({
+        name: 'Headline',
+        severity: 'info',
+        message: 'not checked: text over a gradient ("Hero")',
+      }),
+    ]);
+  });
+
+  it('ignores hidden texts and whitespace-only runs', () => {
+    const t = text({ name: 'Ghost', text: '   ', color: '#ffffff' });
+    const h = text({ name: 'Hidden', color: '#ffffff', leaf: {} });
+    (h as unknown as Rec)['hidden'] = true;
+    expect(lint([t, h], 'contrast')).toEqual([]);
+  });
+});
+
+describe('text-overflow', () => {
+  it('flags a fixed text whose position data exceeds its box', () => {
+    const t = text({ name: 'Body', x: 0, y: 0, width: 100, height: 20, growType: 'fixed' });
+    (t as unknown as Rec)['positionData'] = [
+      { x: 0, y: 20, width: 90, height: 20, text: 'line one' },
+      { x: 0, y: 40, width: 80, height: 20, text: 'line two' },
+      { x: 0, y: 60, width: 3, height: 20, text: ' ' },
+    ];
+    const issues = lint([t], 'text-overflow');
+    expect(issues).toEqual([
+      expect.objectContaining({
+        name: 'Body',
+        severity: 'warning',
+        message: 'text overflows its box: 40px of text in a 20px tall box',
+        fix: 'growType: auto-height (or height ≥ 40)',
+      }),
+    ]);
+  });
+
+  it('tolerates sub-line differences and ignores auto texts and trailing empty paragraphs', () => {
+    const ok = text({ name: 'Fits', x: 0, y: 0, width: 100, height: 14, growType: 'fixed' });
+    (ok as unknown as Rec)['positionData'] = [
+      { x: 0, y: 17, width: 60, height: 16, text: 'Label' },
+    ];
+    const empty = text({
+      name: 'Trailing',
+      x: 0,
+      y: 50,
+      width: 100,
+      height: 20,
+      growType: 'fixed',
+    });
+    (empty as unknown as Rec)['positionData'] = [
+      { x: 0, y: 70, width: 30, height: 20, text: 'Title' },
+      { x: 0, y: 90, width: 3, height: 20, text: ' ' },
+    ];
+    const auto = text({
+      name: 'Auto',
+      x: 0,
+      y: 100,
+      width: 10,
+      height: 10,
+      growType: 'auto-width',
+    });
+    (auto as unknown as Rec)['positionData'] = [
+      { x: 0, y: 130, width: 60, height: 30, text: 'Big' },
+    ];
+    expect(lint([ok, empty, auto], 'text-overflow')).toEqual([]);
+  });
+
+  it('flags texts cut or hidden by a clipping board, not by one that shows its content', () => {
+    const clip = frame({ name: 'Card', x: 0, y: 0, width: 100, height: 50 });
+    const cut = text({
+      name: 'Cut',
+      x: 60,
+      y: 10,
+      width: 80,
+      height: 20,
+      parentId: clip.id,
+      frameId: clip.id,
+    });
+    const out = text({
+      name: 'Gone',
+      x: 300,
+      y: 10,
+      width: 80,
+      height: 20,
+      parentId: clip.id,
+      frameId: clip.id,
+    });
+    const open = frame({ name: 'Open', x: 0, y: 100, width: 100, height: 50, showContent: true });
+    const fine = text({
+      name: 'Spills',
+      x: 60,
+      y: 110,
+      width: 80,
+      height: 20,
+      parentId: open.id,
+      frameId: open.id,
+    });
+    const issues = lint([clip, cut, out, open, fine], 'text-overflow');
+    expect(issues.map((i) => [i.name, i.severity, i.message, i.relatedId])).toEqual([
+      ['Cut', 'error', 'text cut by board "Card" (clips content)', clip.id],
+      ['Gone', 'error', 'text outside board "Card" that clips it: invisible', clip.id],
+    ]);
+  });
+
+  it('measures texts without position data in lintDesignAsync', async () => {
+    const t = text({ name: 'Unmeasured', x: 0, y: 0, width: 100, height: 20, growType: 'fixed' });
+    delete (t as unknown as Rec)['positionData'];
+    const file = page([t]);
+    expect(lintDesign(file, { pageId: file.pageId, checks: ['text-overflow'] }).issues).toEqual([]);
+    const calls: unknown[] = [];
+    const res = await lintDesignAsync(file, {
+      pageId: file.pageId,
+      checks: ['text-overflow'],
+      measure: async (inputs) => {
+        calls.push(...inputs);
+        return inputs.map(() => ({
+          width: 100,
+          height: 20,
+          contentWidth: 98,
+          contentHeight: 60,
+          positionData: [],
+          warnings: [],
+        }));
+      },
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ growType: 'fixed', width: 100, height: 20 });
+    expect(res.measured).toBe(1);
+    expect(res.issues).toEqual([
+      expect.objectContaining({
+        name: 'Unmeasured',
+        message: 'text overflows its box: 60px of text in a 20px tall box',
+      }),
+    ]);
+  });
+});
+
+describe('unintended-overlap', () => {
+  it('flags a shape fully hidden under an opaque sibling', () => {
+    const b = frame({ name: 'Card', x: 0, y: 0, width: 300, height: 200 });
+    const chip = rect({
+      name: 'Price chip',
+      x: 10,
+      y: 10,
+      width: 40,
+      height: 20,
+      parentId: b.id,
+      frameId: b.id,
+    });
+    const cover = rect({
+      name: 'Photo',
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 100,
+      parentId: b.id,
+      frameId: b.id,
+    });
+    const issues = lint([b, chip, cover], 'unintended-overlap');
+    expect(issues).toEqual([
+      expect.objectContaining({
+        name: 'Price chip',
+        severity: 'warning',
+        relatedId: cover.id,
+        message: 'hidden under "Photo" (fully covered by an opaque layer above)',
+      }),
+    ]);
+  });
+
+  it('allows backgrounds below, translucent overlays above and layout boards', () => {
+    const b = frame({ name: 'Card', x: 0, y: 0, width: 300, height: 200 });
+    const bg = rect({
+      name: 'Background',
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 200,
+      parentId: b.id,
+      frameId: b.id,
+    });
+    const label = text({ name: 'Label', x: 10, y: 10, parentId: b.id, frameId: b.id });
+    const veil = rect({
+      name: 'Veil',
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 200,
+      parentId: b.id,
+      frameId: b.id,
+      fills: [{ fillColor: '#000000', fillOpacity: 0.3 }],
+    });
+    const flex = frame({ name: 'Row', x: 0, y: 300, width: 300, height: 50, layout: 'flex' });
+    const a = text({
+      name: 'A',
+      x: 0,
+      y: 300,
+      width: 100,
+      height: 20,
+      parentId: flex.id,
+      frameId: flex.id,
+    });
+    const c = text({
+      name: 'B',
+      x: 50,
+      y: 300,
+      width: 100,
+      height: 20,
+      parentId: flex.id,
+      frameId: flex.id,
+    });
+    expect(lint([b, bg, label, veil, flex, a, c], 'unintended-overlap')).toEqual([]);
+  });
+
+  it('flags partial overlaps: texts as warnings, other leaves as info, top-level boards as warnings', () => {
+    const b = frame({ name: 'Card', x: 0, y: 0, width: 300, height: 200 });
+    const t1 = text({
+      name: 'Title',
+      x: 10,
+      y: 10,
+      width: 100,
+      height: 20,
+      parentId: b.id,
+      frameId: b.id,
+    });
+    const t2 = text({
+      name: 'Price',
+      x: 60,
+      y: 15,
+      width: 100,
+      height: 20,
+      parentId: b.id,
+      frameId: b.id,
+    });
+    const c1 = rect({
+      name: 'Dot A',
+      x: 200,
+      y: 100,
+      width: 40,
+      height: 40,
+      parentId: b.id,
+      frameId: b.id,
+      type: 'circle',
+    });
+    const c2 = rect({
+      name: 'Dot B',
+      x: 220,
+      y: 110,
+      width: 40,
+      height: 40,
+      parentId: b.id,
+      frameId: b.id,
+      type: 'circle',
+    });
+    const touching = rect({ name: 'Edge', x: 299, y: 0, width: 50, height: 50 });
+    const other = frame({ name: 'Other screen', x: 250, y: 150, width: 300, height: 200 });
+    const issues = lint([b, t1, t2, c1, c2, touching, other], 'unintended-overlap');
+    expect(issues.map((i) => [i.name, i.severity, i.message])).toEqual([
+      ['Price', 'warning', 'overlaps "Title" by 50×15px'],
+      ['Other screen', 'warning', 'overlaps "Card" by 50×50px'],
+      ['Dot B', 'info', 'overlaps "Dot A" by 20×30px'],
+    ]);
+  });
+
+  it('does not look inside groups', () => {
+    const g = group({ name: 'Icon', x: 0, y: 0, width: 24, height: 24 });
+    const p1 = rect({ name: 'Stem', x: 0, y: 0, width: 24, height: 10, parentId: g.id });
+    const p2 = rect({ name: 'Head', x: 5, y: 5, width: 10, height: 19, parentId: g.id });
+    expect(lint([g, p1, p2], 'unintended-overlap')).toEqual([]);
+  });
+});
+
+describe('untokenized-value', () => {
+  function tokenized(shapes: Shape[]) {
+    const file = page(shapes);
+    withTokens(
+      file,
+      {
+        core: {
+          'color.brand': ['color', '#3366ff'],
+          'color.ink': ['color', '{color.brand}'],
+          'color.text': ['color', '#1d1d1f'],
+          'radius.m': ['border-radius', '8'],
+          'space.m': ['spacing', '16'],
+          'type.body': [
+            'typography',
+            { fontFamily: 'sourcesanspro', fontSize: '14', fontWeight: '400' },
+          ],
+        },
+      },
+      { activeSets: ['core'] },
+    );
+    return lintDesign(file, { pageId: file.pageId, checks: ['untokenized-value'] }).issues;
+  }
+
+  it('does nothing when the file has no tokens', () => {
+    expect(lint([rect({ name: 'Box' })], 'untokenized-value')).toEqual([]);
+  });
+
+  it('suggests the token whose resolved value matches exactly', () => {
+    const r = rect({
+      name: 'Box',
+      fills: [{ fillColor: '#3366FF', fillOpacity: 1 }],
+      r1: 8,
+      r2: 8,
+      r3: 8,
+      r4: 8,
+    });
+    const other = rect({ name: 'Odd', fills: [{ fillColor: '#123456', fillOpacity: 1 }] });
+    const issues = tokenized([r, other]);
+    expect(issues.map((i) => [i.name, i.severity, i.attr, i.message, i.fix])).toEqual([
+      [
+        'Box',
+        'warning',
+        'fill',
+        'fill #3366ff not tokenized: use {color.brand} (or color.ink)',
+        'color.brand',
+      ],
+      ['Box', 'warning', 'radius', 'radius 8px not tokenized: use {radius.m}', 'radius.m'],
+      ['Odd', 'info', 'fill', 'fill #123456 not tokenized (no token has this value)', undefined],
+    ]);
+  });
+
+  it('accepts applied tokens and library colours, flags layout spacing and text', () => {
+    const bound = rect({
+      name: 'Bound',
+      fills: [{ fillColor: '#3366ff', fillOpacity: 1 }],
+      appliedTokens: { fill: 'color.brand' },
+    });
+    const lib = rect({
+      name: 'Lib',
+      fills: [{ fillColor: '#3366ff', fillOpacity: 1, fillColorRefId: uuid() }],
+    });
+    const row = frame({
+      name: 'Row',
+      fills: [],
+      layout: 'flex',
+      layoutFlexDir: 'row',
+      layoutGap: { rowGap: 4, columnGap: 16 },
+      layoutPadding: { p1: 16, p2: 16, p3: 16, p4: 16 },
+      appliedTokens: { p1: 'space.m', p2: 'space.m', p3: 'space.m', p4: 'space.m' },
+    });
+    const label = text({ name: 'Label', color: '#1d1d1f', parentId: row.id, frameId: row.id });
+    const issues = tokenized([bound, lib, row, label]);
+    expect(issues.map((i) => [i.name, i.attr, i.fix])).toEqual([
+      ['Row', 'layoutGap', 'space.m'],
+      ['Label', 'typography', 'type.body'],
+      ['Label', 'fill', 'color.text'],
+    ]);
+  });
+
+  it('skips shapes inside component copies', () => {
+    const copy = rect({
+      name: 'Copy',
+      shapeRef: uuid(),
+      fills: [{ fillColor: '#3366ff', fillOpacity: 1 }],
+    });
+    expect(tokenized([copy])).toEqual([]);
+  });
+});
+
+describe('ordering', () => {
+  it('sorts by severity then page order and carries layer paths', () => {
+    const b = frame({ name: 'Board', x: 0, y: 0, width: 100, height: 50 });
+    const t = text({
+      name: 'Text',
+      x: 60,
+      y: 10,
+      width: 80,
+      height: 20,
+      color: '#ffffff',
+      parentId: b.id,
+      frameId: b.id,
+    });
+    const file = page([b, t]);
+    const { issues } = lintDesign(file, { pageId: file.pageId });
+    expect(issues.map((i) => i.severity)).toEqual(
+      issues
+        .map((i) => i.severity)
+        .sort(
+          (x, y) =>
+            ['error', 'warning', 'info'].indexOf(x) - ['error', 'warning', 'info'].indexOf(y),
+        ),
+    );
+    expect(issues.find((i) => i.shapeId === (t.id as Uuid))!.path).toBe('Board / Text');
+  });
+});

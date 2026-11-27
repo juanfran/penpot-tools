@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
 import { compareReplicas } from '../conformance/compare.ts';
+import { executeWrite } from '../execute.ts';
+import { ReplicaStore } from '../replica.ts';
 import { simulate } from '../simulate.ts';
+import { FakePenpotClient } from '../testing/fake-client.ts';
 import { frame, makeFile, objectsOf, rect, ROOT_ID, seed, uuid } from '../testing/index.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
 import {
@@ -546,6 +549,56 @@ describe('rename, delete, restore', () => {
       (d) => !d.startsWith('shape Root Frame.shapes'),
     );
     expect(diff).toEqual([]);
+  });
+});
+
+describe('fields mod-component drops (annotation, variant data)', () => {
+  it('renaming an annotated component keeps its annotation (no data-loss hazard)', () => {
+    const k = kit();
+    ((k.file.data.components as Rec)[k.ids['btnComp']!] as Rec)['annotation'] = 'Primary CTA';
+    const plan = planRenameComponent(k.file, k.ids['btnComp']!, 'Forms / Submit');
+    expect(plan.changes.find((c) => c.type === 'mod-component')).toMatchObject({
+      annotation: 'Primary CTA',
+    });
+    const file = apply(k.file, plan);
+    expect((file.data.components as Rec)[k.ids['btnComp']!]).toMatchObject({
+      name: 'Submit',
+      annotation: 'Primary CTA',
+    });
+  });
+
+  it('restoring a variant whose set is gone declares the variant removal and is written', async () => {
+    const k = kit();
+    const file = apply(k.file, planDeleteComponent(k.file, k.ids['otherComp']!));
+    const comp = (file.data.components as Rec)[k.ids['otherComp']!];
+    comp.variantId = uuid();
+    comp.variantProperties = [{ name: 'Size', value: 'L' }];
+    comp.annotation = 'kept';
+    const plan = planRestoreComponent(file, k.ids['otherComp']!);
+    expect(plan.intents).toEqual([
+      {
+        kind: 'drop-component-fields',
+        componentId: k.ids['otherComp'],
+        fields: ['variantId', 'variantProperties'],
+      },
+    ]);
+    // without the intent the hazard check would refuse it as accidental data loss
+    expect(simulate(file, plan.changes).hazards.join('\n')).toMatch(/would remove variantId/);
+    expect(simulate(file, plan.changes, { intents: plan.intents }).hazards).toEqual([]);
+    const client = new FakePenpotClient([file]);
+    const res = await executeWrite({
+      client,
+      store: new ReplicaStore(client),
+      fileId: file.id,
+      plan,
+      journal: null,
+      lock: false,
+    });
+    expect(res.status, JSON.stringify(res.warnings)).toBe('written');
+    const stored = (client.server(file.id).data.components as Rec)[k.ids['otherComp']!];
+    expect(stored.variantId).toBeUndefined();
+    expect(stored.annotation).toBe('kept');
+    expect(stored.deleted).toBeUndefined();
   });
 });
 

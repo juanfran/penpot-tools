@@ -4,11 +4,11 @@ Monorepo for converting [Penpot](https://penpot.app/) design files into standalo
 
 ## Packages
 
-| Path                 | Name                      | What it does                                                                                             |
-| -------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `packages/converter` | `@penpot-tools/converter` | Library + CLI that turns a Penpot page/shape (JSON) into HTML + inline CSS                               |
-| `apps/viewer`        | `viewer`                  | React app that fetches a Penpot file and renders it using the converter                                  |
-| `apps/mcp`           | `@penpot-tools/mcp`       | MCP server exposing the viewer's current selection (page / shape) as tools for Claude Code, Cursor, etc. |
+| Path                 | Name                      | What it does                                                                                                                          |
+| -------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/converter` | `@penpot-tools/converter` | Library + CLI that turns a Penpot page/shape (JSON) into HTML + inline CSS                                                            |
+| `apps/viewer`        | `viewer`                  | React app that fetches a Penpot file and renders it using the converter                                                               |
+| `apps/mcp`           | `@penpot-tools/mcp`       | MCP server for Claude Code, Cursor, etc.: reads designs as code and writes to Penpot (markup patch/import, edits, components, tokens) |
 
 ## Setup
 
@@ -26,6 +26,9 @@ pnpm exec playwright install chromium
 
 ```bash
 pnpm test         # run tests across all packages
+pnpm test:unit    # same, one package at a time, live suites forced off (what CI runs)
+pnpm test:conformance   # every live suite against a real Penpot (see below)
+pnpm penpot:docker up   # disposable Penpot in Docker for the live suites
 pnpm lint         # oxlint
 pnpm format       # oxfmt --check
 pnpm check        # oxlint --fix-dangerously && oxfmt
@@ -212,6 +215,48 @@ The key list for `spec.json` is in
 [`SKILL.md`](.claude/skills/verify-penpot-design/SKILL.md#fixtures). The
 `edit-button` fixture checks edits on the card built by `pricing-card` (same
 run).
+
+## Live conformance suites (real Penpot)
+
+The engine's contract with Penpot is pinned by suites that write to a real
+instance and read back what it stored (client, Transit wire, applier, ops,
+tokens, components, text, html-to-penpot, markup, Penpot render, geometry).
+They skip unless `PENPOT_CONFORMANCE=1`; `pnpm test:conformance` sets it,
+runs them one after the other and prints a summary (`--list`, `--only a,b`,
+`--skip a,b`, `--bail`, `--json out.json`).
+
+All suites read one configuration
+([`conformance-env.ts`](packages/penpot-edit/src/testing/conformance-env.ts),
+also exported from `@penpot-tools/penpot-edit/testing`):
+
+| Variable                 | Default                                                                       |
+| ------------------------ | ----------------------------------------------------------------------------- |
+| `PENPOT_BASE_URL`        | `http://localhost:3450` (the devenv)                                          |
+| `PENPOT_TOKEN`           | `token` of `~/.config/penpot-tools/state.json`, if it belongs to the base URL |
+| `PENPOT_TEST_PROJECT_ID` | the devenv test team's Drafts on localhost:3450; required anywhere else       |
+| `PENPOT_TEST_TEAM_ID`    | read from the project                                                         |
+
+Throwaway files are created in that project and deleted at the end.
+
+```bash
+pnpm test:conformance                      # devenv, viewer token
+
+pnpm penpot:docker up                      # Penpot 2.19.5 on :9101, seeded user + project
+pnpm penpot:docker exec -- pnpm test:conformance
+# another image tag: its own Compose project, port and volumes
+PENPOT_DOCKER_PROJECT=penpot-latest PPV_PORT=9102 PPV_PENPOT_VERSION=latest pnpm penpot:docker up
+pnpm penpot:docker down                    # stop, keep volumes (`--destroy` removes them)
+```
+
+`penpot:docker` (`scripts/penpot-docker.mjs`) drives the same Compose project
+and seed as the verify skill's `ppv` (`penpot-verify`, `tmp/verify/.instance.json`),
+so both work against one instance. `exec` passes the token to the command
+without printing it.
+
+The components suite drives Penpot's own editor as its oracle and needs a
+development frontend build (the devenv); it skips on release images. CI runs
+the whole set on every engine PR, daily and on demand, against Penpot `2.19.5`
+and `latest` (`.github/workflows/conformance.yml`).
 
 ## Per-package docs
 

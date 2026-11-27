@@ -1,23 +1,26 @@
 [
   {
-    "tool": "apply_token",
+    "tool": "tokens",
     "args": {
-      "shapeId": "${shape:Choose plan}",
-      "applications": [{ "slot": "strokeColor", "tokenName": "color.accent" }]
+      "ops": [
+        {
+          "op": "apply",
+          "ids": ["${shape:Choose plan}", "${shape:Details}"],
+          "token": "color.accent",
+          "attributes": ["strokeColor"]
+        }
+      ]
     },
     "continueOnError": true
   },
   {
-    "tool": "modify_shape",
-    "args": { "shapeId": "${shape:Choose plan label}", "ops": { "text": "Start now" } },
-    "continueOnError": true
-  },
-  {
-    "tool": "update_selection_from_html",
+    "tool": "edit",
     "args": {
-      "shapeId": "${shape:Details}",
-      "html": { "$file": "details.html" },
-      "includeScreenshot": true
+      "ops": [
+        { "op": "set", "ids": "${shape:Choose plan label}", "props": { "text": "Start now" } },
+        { "op": "set", "ids": "${shape:Details label}", "props": { "text": "Compare plans" } }
+      ],
+      "screenshot": true
     },
     "continueOnError": true
   }

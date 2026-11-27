@@ -1,0 +1,108 @@
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import {
+  composePlans,
+  planApplyToken,
+  planTokens,
+  planUnapplyToken,
+  type ApplyTokenOp,
+  type ReplicaFile,
+  type TokenOp,
+  type UnapplyTokenOp,
+  type Uuid,
+  type WritePlan,
+} from '@penpot-tools/penpot-edit';
+import { engine, fontCatalog } from '../../runtime.ts';
+import { prewarmRenderer } from '../../shots.ts';
+import { requireWriteToken } from '../../state.ts';
+import { guard } from '../result.ts';
+import { pageOf, resolveIds, targetLine } from '../target.ts';
+import { runWrite } from './run.ts';
+import { opSchema, WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
+
+const TOKEN_OPS = [
+  'create-token',
+  'update-token',
+  'rename-token',
+  'delete-token',
+  'create-set',
+  'rename-set',
+  'update-set',
+  'delete-set',
+  'move-set',
+  'rename-set-group',
+  'delete-set-group',
+  'create-theme',
+  'update-theme',
+  'delete-theme',
+  'activate-theme',
+  'deactivate-theme',
+  'activate-set',
+  'deactivate-set',
+  'import-dtcg',
+  'apply',
+  'unapply',
+] as const;
+
+type Op = { op: string } & Record<string, unknown>;
+
+/** `ids` (id or list) → `shapeIds`, page defaulted. */
+function targetOf(op: Op, pageId: Uuid): Record<string, unknown> {
+  const { op: _kind, ids, ...rest } = op;
+  void _kind;
+  const shapeIds = ids === undefined ? rest['shapeIds'] : Array.isArray(ids) ? ids : [ids];
+  return { pageId, ...rest, ...(shapeIds !== undefined ? { shapeIds } : {}) };
+}
+
+export function registerTokensTool(server: McpServer): void {
+  server.registerTool(
+    'tokens',
+    {
+      title: 'Design tokens',
+      description:
+        'Ops in order: create-token update-token rename-token delete-token create-set rename-set update-set delete-set move-set rename-set-group delete-set-group create-theme update-theme delete-theme activate-theme deactivate-theme activate-set deactivate-set import-dtcg apply unapply. apply/unapply take ids or selector + token (+ attributes); applying writes the resolved value too. Never replaces the whole library. Reference: penpot://write-guide#tokens.',
+      inputSchema: {
+        ops: z.array(opSchema(TOKEN_OPS)).min(1).max(200),
+        ...writeCommon,
+      },
+      annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Tokens' },
+    },
+    guard('tokens', async (args) => {
+      const ids = await resolveIds({ fileId: args.fileId, pageId: args.pageId });
+      const token = await requireWriteToken(ids.fileId);
+      const ctx = await engine(token);
+      if (args.screenshot && !args.dryRun) prewarmRenderer(ctx);
+      const file = await ctx.store.get(ids.fileId as never);
+      const pageId = pageOf(file, ids.pageId) as Uuid;
+      const catalog = await fontCatalog(ctx, file.teamId);
+      // Consecutive library ops are planned together (they compose), apply /
+      // unapply runs on the result of everything before them.
+      const runs: Array<{ kind: 'lib' | 'apply' | 'unapply'; ops: Op[] }> = [];
+      for (const op of args.ops as Op[]) {
+        const kind = op.op === 'apply' ? 'apply' : op.op === 'unapply' ? 'unapply' : 'lib';
+        const last = runs[runs.length - 1];
+        if (last && last.kind === kind) last.ops.push(op);
+        else runs.push({ kind, ops: [op] });
+      }
+      const steps = runs.map((r) => (cur: ReplicaFile): WritePlan => {
+        if (r.kind === 'lib') return planTokens(cur, r.ops as unknown as TokenOp[], { catalog });
+        const ops = r.ops.map((o) => targetOf(o, pageId));
+        return r.kind === 'apply'
+          ? planApplyToken(cur, ops as unknown as ApplyTokenOp[], { catalog })
+          : planUnapplyToken(cur, ops as unknown as UnapplyTokenOp[]);
+      });
+      const plan = steps.length === 1 ? steps[0]!(file) : composePlans(file, steps);
+      return runWrite({
+        tool: 'tokens',
+        ctx,
+        fileId: ids.fileId,
+        pageId,
+        base: file,
+        plan,
+        dryRun: args.dryRun,
+        screenshot: args.screenshot,
+        targetLine: targetLine(file, pageId, ids),
+      });
+    }),
+  );
+}

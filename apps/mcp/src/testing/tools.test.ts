@@ -1,197 +1,451 @@
 /**
- * Tool-level tests: real tool handlers, in-memory MCP client, fake Penpot.
- * See `test-server.ts` for the harness.
+ * Tool tests: the real server (`createServer`) over an in-memory MCP client,
+ * files in `TestPenpotClient` (the engine's local applier). See
+ * `test-server.ts`.
  */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { registerAssetTools } from '../tools/assets.ts';
-import { registerApplyTokenTool } from '../tools/write/apply-token.ts';
-import { registerCreateFromHtmlTool } from '../tools/write/create-from-html.ts';
-import { registerCreateTokenSetTool } from '../tools/write/create-token-set.ts';
-import { registerModifyShapeTool } from '../tools/write/modify-shape.ts';
-import { registerUpdateSelectionFromHtmlTool } from '../tools/write/update-selection.ts';
-import { registerUploadMediaTool } from '../tools/write/upload-media.ts';
-import { ROOT_FRAME_ID, startFakePenpot, type FakeShape } from './fake-penpot.ts';
+import type { Change, ReplicaFile } from '@penpot-tools/penpot-edit';
+import { objectsOf } from '@penpot-tools/penpot-edit/testing';
+import { READ_TOOLS, WRITE_TOOLS } from '../server.ts';
+import { recipeFile, type RecipeFixture } from './fixture.ts';
 import { createTestServer, spawnStdioServer, type TestServer } from './test-server.ts';
 
-const WRITE_TOOLS = [
-  'apply_token',
-  'create_design_from_html',
-  'create_token_set',
-  'modify_shape',
-  'update_selection_from_html',
-  'upload_media',
-];
-
-const BOX_ID = '11111111-1111-4111-8111-111111111111';
-const MISSING_ID = '22222222-2222-4222-8222-222222222222';
-
-const box: FakeShape = {
-  id: BOX_ID,
-  type: 'rect',
-  name: 'Box',
-  x: 10,
-  y: 10,
-  width: 100,
-  height: 40,
-  fills: [{ fillColor: '#000000', fillOpacity: 1 }],
-};
-
-let harness: TestServer | undefined;
+let h: TestServer | undefined;
+let fx: RecipeFixture;
 
 afterEach(async () => {
-  await harness?.close();
-  harness = undefined;
+  await h?.close();
+  h = undefined;
 });
 
-describe('create_design_from_html', () => {
-  it('sends add-obj changes for every element and reports success', async () => {
-    harness = await createTestServer({ tools: [registerCreateFromHtmlTool] });
-    const { penpot } = harness;
+async function setup(opts: Parameters<typeof createTestServer>[0] = {}): Promise<TestServer> {
+  fx = recipeFile();
+  h = await createTestServer({ files: [fx.file], ...opts });
+  return h;
+}
 
-    const res = await harness.callTool('create_design_from_html', {
-      html: `<div data-name="Card" style="width:240px; height:120px; padding:16px; background:#fafafa; display:flex; gap:8px;">
-        <div data-name="Swatch" style="width:40px; height:40px; background:#ff0066;"></div>
-        <p data-name="Label" style="font-size:14px; color:#111;">Hello</p>
-      </div>`,
-    });
+const server = () => h!.penpotClient.server(fx.file.id);
+const shape = (id: string) => objectsOf(server(), fx.file.pageId)[id]!;
+const updates = () => h!.penpotClient.calls.filter((c) => c.method === 'updateFile');
+const sentChanges = (): Change[] =>
+  updates().flatMap((c) => (c.args as { changes: Change[] }).changes);
+const markupOf = (text: string) => text.slice(text.indexOf('<!-- penpot'));
+const writeIdOf = (text: string) => /writeId ([0-9a-f-]{36})/.exec(text)?.[1];
 
-    expect(res.isError).toBe(false);
-    expect(res.text).toMatch(/# Created board "Card"/);
+async function readEditable(shapeId?: string): Promise<string> {
+  const res = await h!.callTool('get_html', { editable: true, ...(shapeId ? { shapeId } : {}) });
+  expect(res.isError, res.text).toBe(false);
+  return markupOf(res.text);
+}
 
-    const updates = penpot.calls('update-file');
-    expect(updates).toHaveLength(1);
-    expect(updates[0]!.body).toMatchObject({ id: penpot.fileId });
-
-    const added = penpot.changes.filter((c) => c['type'] === 'add-obj');
-    const names = added.map((c) => (c['obj'] as FakeShape).name);
-    expect(names).toEqual(expect.arrayContaining(['Card', 'Swatch', 'Label']));
-    for (const c of added) expect(c['pageId']).toBe(penpot.pageId);
-
-    // The board landed on the page, under the root frame.
-    const page = penpot.page();
-    const card = Object.values(page.objects).find((o) => o.name === 'Card')!;
-    expect(card.type).toBe('frame');
-    expect(page.objects[ROOT_FRAME_ID]!.shapes).toContain(card.id);
-    expect(res.text).toContain(`Board id: ${card.id}`);
+describe('server modes', () => {
+  it('read-only registers zero write tools; read-write registers all of them', async () => {
+    await setup({ mode: 'read-only' });
+    expect(await h!.listToolNames()).toEqual([...READ_TOOLS].sort());
+    await h!.close();
+    h = await createTestServer({ files: [recipeFile().file] });
+    expect(await h.listToolNames()).toEqual([...READ_TOOLS, ...WRITE_TOOLS].sort());
   });
 
-  it('flags the write as an error when the token is an MCP token', async () => {
-    harness = await createTestServer({
-      tools: [registerCreateFromHtmlTool],
-      penpot: { tokenKind: 'mcp' },
-    });
-    const res = await harness.callTool('create_design_from_html', {
-      html: '<div data-name="A" style="width:10px;height:10px;background:#000"></div>',
-    });
-    expect(res.isError).toBe(true);
-    expect(res.text).toMatch(/403/);
-    expect(harness.penpot.changes).toEqual([]);
+  it('no old write tools and no names of the official Penpot MCP', async () => {
+    await setup();
+    const names = await h!.listToolNames();
+    for (const old of [
+      'create_design_from_html',
+      'update_selection_from_html',
+      'modify_shape',
+      'apply_token',
+      'create_token_set',
+      'get_page',
+      'execute_code',
+    ]) {
+      expect(names).not.toContain(old);
+    }
   });
 
-  it('flags the write as an error when the profile is a Viewer', async () => {
-    harness = await createTestServer({
-      tools: [registerCreateFromHtmlTool],
-      penpot: { canEdit: false },
-    });
-    const res = await harness.callTool('create_design_from_html', {
-      html: '<div data-name="A" style="width:10px;height:10px;background:#000"></div>',
-    });
-    expect(res.isError).toBe(true);
-    expect(res.text).toMatch(/404/);
-    expect(harness.penpot.changes).toEqual([]);
-  });
+  it('the stdio entry point honours PENPOT_MCP_MODE=read-only', async () => {
+    const stdio = await spawnStdioServer({ PENPOT_MCP_MODE: 'read-only' });
+    try {
+      const names = await stdio.listToolNames();
+      expect(names).toEqual([...READ_TOOLS].sort());
+      for (const w of WRITE_TOOLS) expect(names).not.toContain(w);
+    } finally {
+      await stdio.close();
+    }
+  }, 30_000);
 
-  it('works with the token from the viewer state file', async () => {
-    harness = await createTestServer({
-      tools: [registerCreateFromHtmlTool],
-      tokenVia: 'state-file',
-    });
-    const res = await harness.callTool('create_design_from_html', {
-      html: '<div data-name="A" style="width:10px;height:10px;background:#000"></div>',
-    });
-    expect(res.isError).toBe(false);
-    expect(process.env['PENPOT_TOKEN']).toBeUndefined();
+  it('read and write tools carry the right annotations', async () => {
+    await setup();
+    const tools = (await h!.client.listTools()).tools;
+    for (const t of tools) {
+      const isWrite = (WRITE_TOOLS as readonly string[]).includes(t.name);
+      expect(t.annotations?.readOnlyHint, t.name).toBe(!isWrite);
+    }
+    const destructive = tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name);
+    expect(destructive).toEqual(
+      expect.arrayContaining(['write_markup', 'edit', 'components', 'tokens', 'undo']),
+    );
   });
 });
 
-describe('modify_shape', () => {
-  it('sends one mod-obj for an existing shape', async () => {
-    harness = await createTestServer({
-      tools: [registerModifyShapeTool],
-      penpot: { shapes: [box] },
+describe('get_html editable → write_markup patch', () => {
+  it('unchanged markup writes nothing', async () => {
+    await setup();
+    const markup = await readEditable(fx.ids.card);
+    expect(markup).toContain(`data-id="${fx.ids.title}"`);
+    const res = await h!.callTool('write_markup', { markup });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/nothing to write/);
+    expect(updates()).toHaveLength(0);
+  }, 60_000);
+
+  it('editing one text is exactly one mod-obj, ids kept', async () => {
+    await setup();
+    const markup = await readEditable(fx.ids.card);
+    const res = await h!.callTool('write_markup', {
+      markup: markup.replace('Lemon risotto', 'Pea risotto'),
     });
-    const res = await harness.callTool('modify_shape', {
-      shapeId: BOX_ID,
-      ops: { name: 'Renamed box', opacity: 0.5 },
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/write_markup patch: written · writeId/);
+    expect(res.text).toMatch(/~ Recipe card \/ Title \[content/);
+    const changes = sentChanges();
+    expect(changes.map((c) => c.type)).toEqual(['mod-obj']);
+    expect((changes[0] as { id: string }).id).toBe(fx.ids.title);
+    expect(JSON.stringify(shape(fx.ids.title)['content'])).toContain('Pea risotto');
+  }, 60_000);
+
+  it('dryRun plans but writes nothing', async () => {
+    await setup();
+    const markup = await readEditable(fx.ids.card);
+    const res = await h!.callTool('write_markup', {
+      markup: markup.replace('#e4572e', '#2e86e4'),
+      dryRun: true,
     });
-    expect(res.isError).toBe(false);
-    expect(harness.penpot.changes).toEqual([
-      expect.objectContaining({ type: 'mod-obj', id: BOX_ID, pageId: harness.penpot.pageId }),
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/dry run \(nothing written\)/);
+    expect(res.text).toMatch(/~ Recipe card \/ Cook button \[fills\]/);
+    expect(updates()).toHaveLength(0);
+    expect((shape(fx.ids.button)['fills'] as Array<{ fillColor: string }>)[0]!.fillColor).toBe(
+      '#e4572e',
+    );
+  }, 60_000);
+
+  it('refuses a layer someone else changed after the read, listing why', async () => {
+    await setup();
+    const markup = await readEditable(fx.ids.card);
+    h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mod-obj',
+        pageId: fx.file.pageId,
+        id: fx.ids.button,
+        operations: [
+          { type: 'set', attr: 'fills', val: [{ fillColor: '#000000', fillOpacity: 1 }] },
+        ],
+      } as unknown as Change,
     ]);
-    expect(harness.penpot.page().objects[BOX_ID]!.name).toBe('Renamed box');
-  });
-
-  it('returns isError for a missing shape (text op)', async () => {
-    harness = await createTestServer({
-      tools: [registerModifyShapeTool],
-      penpot: { shapes: [box] },
-    });
-    const res = await harness.callTool('modify_shape', {
-      shapeId: MISSING_ID,
-      ops: { text: 'Hi' },
+    const res = await h!.callTool('write_markup', {
+      markup: markup.replace('#e4572e', '#2e86e4'),
     });
     expect(res.isError).toBe(true);
-    expect(res.text).toMatch(/Shape not found/);
-    expect(harness.penpot.calls('update-file')).toEqual([]);
+    expect(res.text).toMatch(/REFUSED/);
+    expect(res.text).toMatch(/failed preconditions \(1\)/);
+    expect(res.text).toMatch(/Cook button|fills/);
+    expect(updates()).toHaveLength(0);
+    // the other editor's value is still there
+    expect((shape(fx.ids.button)['fills'] as Array<{ fillColor: string }>)[0]!.fillColor).toBe(
+      '#000000',
+    );
+  }, 60_000);
+
+  it("does not revert another session's edit of a layer the patch does not touch", async () => {
+    await setup();
+    const markup = await readEditable(fx.ids.card);
+    h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mod-obj',
+        pageId: fx.file.pageId,
+        id: fx.ids.button,
+        operations: [
+          { type: 'set', attr: 'fills', val: [{ fillColor: '#000000', fillOpacity: 1 }] },
+        ],
+      } as unknown as Change,
+    ]);
+    const res = await h!.callTool('write_markup', {
+      markup: markup.replace('Lemon risotto', 'Pea risotto'),
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(sentChanges().map((c) => (c as { id?: string }).id)).toEqual([fx.ids.title]);
+    expect((shape(fx.ids.button)['fills'] as Array<{ fillColor: string }>)[0]!.fillColor).toBe(
+      '#000000',
+    );
+  }, 60_000);
+
+  it('invalid markup is refused with every issue and nothing written', async () => {
+    await setup();
+    const markup = await readEditable(fx.ids.card);
+    const bad = markup.replace(
+      `data-id="${fx.ids.title}"`,
+      `data-id="${fx.ids.title}" style="float:left"`,
+    );
+    const res = await h!.callTool('write_markup', { markup: bad });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/cannot be applied|refused/);
+    expect(updates()).toHaveLength(0);
+  }, 60_000);
+
+  it('import creates a new board from plain HTML', async () => {
+    await setup();
+    const res = await h!.callTool('write_markup', {
+      markup:
+        '<div data-name="Timer" style="display:flex;gap:8px;padding:12px;width:200px;background:#222"><div data-name="Bar" style="width:40px;height:8px;background:#0f0"></div></div>',
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/write_markup import: written/);
+    const names = Object.values(objectsOf(server(), fx.file.pageId)).map((s) => s['name']);
+    expect(names).toEqual(expect.arrayContaining(['Timer', 'Bar']));
+  }, 60_000);
+});
+
+describe('edit', () => {
+  it('renames by selector in one call (bulk) and reports per-op results', async () => {
+    await setup();
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'rename', selector: { childOf: fx.ids.chips }, name: 'Chip {index}' }],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/0 created · 3 modified/);
+    expect(res.text).toMatch(/op #0 rename/);
+    const names = [fx.ids.chipA, fx.ids.chipB, fx.ids.chipC].map((id) => shape(id)['name']);
+    expect(names.sort()).toEqual(['Chip 1', 'Chip 2', 'Chip 3']);
   });
 
-  // Known gap: without `text`, modify_shape never loads the page, and Penpot
-  // silently ignores a mod-obj on a missing id, so the tool reports success.
-  // Flip to `it` once modify_shape checks the shape exists.
-  it.fails('returns isError for a missing shape (any op)', async () => {
-    harness = await createTestServer({
-      tools: [registerModifyShapeTool],
-      penpot: { shapes: [box] },
+  it('duplicate then move the copy with $0', async () => {
+    await setup();
+    const res = await h!.callTool('edit', {
+      ops: [
+        { op: 'duplicate', ids: fx.ids.note },
+        { op: 'move', ids: '$0', dx: 0, dy: 200 },
+      ],
     });
-    const res = await harness.callTool('modify_shape', {
-      shapeId: MISSING_ID,
-      ops: { name: 'Nope' },
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/created/);
+    const notes = Object.values(objectsOf(server(), fx.file.pageId)).filter(
+      (s) => s['name'] === 'Note',
+    );
+    expect(notes).toHaveLength(2);
+  });
+
+  it('rejects an unknown id and writes nothing', async () => {
+    await setup();
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'hide', ids: '99999999-9999-4999-8999-999999999999' }],
+    });
+    expect(res.isError).toBe(true);
+    expect(updates()).toHaveLength(0);
+  });
+
+  it('two concurrent writes to the same file are serialised', async () => {
+    await setup();
+    h!.penpotClient.writeDelayMs = 40;
+    const [a, b] = await Promise.all([
+      h!.callTool('edit', { ops: [{ op: 'rename', ids: fx.ids.note, name: 'Note A' }] }),
+      h!.callTool('edit', { ops: [{ op: 'rename', ids: fx.ids.dot, name: 'Dot B' }] }),
+    ]);
+    expect(a!.isError, a!.text).toBe(false);
+    expect(b!.isError, b!.text).toBe(false);
+    expect(h!.penpotClient.maxInflight).toBe(1);
+    expect(updates()).toHaveLength(2);
+    expect(shape(fx.ids.note)['name']).toBe('Note A');
+    expect(shape(fx.ids.dot)['name']).toBe('Dot B');
+  });
+});
+
+describe('undo', () => {
+  it('restores what a write changed', async () => {
+    await setup();
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.dot, props: { opacity: 0.5, name: 'Faded dot' } }],
+    });
+    const writeId = writeIdOf(res.text)!;
+    expect(shape(fx.ids.dot)['name']).toBe('Faded dot');
+    const undo = await h!.callTool('undo', { writeId });
+    expect(undo.isError, undo.text).toBe(false);
+    expect(undo.text).toMatch(/undone/);
+    expect(shape(fx.ids.dot)['name']).toBe('Dot');
+    expect(shape(fx.ids.dot)['opacity'] ?? 1).toBe(1);
+  });
+
+  it('an unknown writeId is an error', async () => {
+    await setup();
+    const res = await h!.callTool('undo', { writeId: 'nope' });
+    expect(res.isError).toBe(true);
+  });
+});
+
+describe('components', () => {
+  it('create from a board, instantiate twice, override a text in a copy', async () => {
+    await setup();
+    const res = await h!.callTool('components', {
+      ops: [
+        { op: 'create', ids: fx.ids.button, name: 'Buttons / Cook' },
+        { op: 'instantiate', component: '$0', x: 0, y: 400 },
+        { op: 'instantiate', component: 'Buttons / Cook', x: 200, y: 400 },
+        { op: 'override', id: '$2', layer: 'Cook label', props: { text: 'Serve' } },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    const file = server();
+    expect(Object.keys(file.data.components ?? {})).toHaveLength(1);
+    const objs = Object.values(objectsOf(file, fx.file.pageId));
+    const copies = objs.filter((s) => s['componentRoot'] && !s['mainInstance']);
+    expect(copies).toHaveLength(2);
+    const texts = objs.filter((s) => s['type'] === 'text').map((s) => JSON.stringify(s['content']));
+    expect(texts.some((t) => t.includes('Serve'))).toBe(true);
+  });
+
+  it('a forced delete of a main can be undone (restore-component)', async () => {
+    await setup();
+    const made = await h!.callTool('components', {
+      ops: [{ op: 'create', ids: fx.ids.button, name: 'Cook' }],
+    });
+    expect(made.isError, made.text).toBe(false);
+    const refused = await h!.callTool('edit', { ops: [{ op: 'delete', ids: fx.ids.button }] });
+    expect(refused.isError).toBe(true);
+    const del = await h!.callTool('edit', {
+      ops: [{ op: 'delete', ids: fx.ids.button, force: true }],
+    });
+    expect(del.isError, del.text).toBe(false);
+    expect(objectsOf(server(), fx.file.pageId)[fx.ids.button]).toBeUndefined();
+    const undo = await h!.callTool('undo', { writeId: writeIdOf(del.text) });
+    expect(undo.isError, undo.text).toBe(false);
+    expect(shape(fx.ids.button)['mainInstance']).toBe(true);
+    const comps = Object.values(server().data.components ?? {}) as Array<{ deleted?: boolean }>;
+    expect(comps.filter((c) => !c.deleted)).toHaveLength(1);
+  });
+
+  it('refuses an unknown component', async () => {
+    await setup();
+    const res = await h!.callTool('components', {
+      ops: [{ op: 'instantiate', component: 'Nope' }],
+    });
+    expect(res.isError).toBe(true);
+    expect(updates()).toHaveLength(0);
+  });
+});
+
+describe('tokens', () => {
+  it('creates a set with tokens and applies one (value written too)', async () => {
+    await setup();
+    const res = await h!.callTool('tokens', {
+      ops: [
+        {
+          op: 'create-set',
+          name: 'Kitchen',
+          tokens: [
+            { name: 'color.brand', type: 'color', value: '#1d6f42' },
+            { name: 'radius.card', type: 'border-radius', value: '24' },
+          ],
+        },
+        { op: 'apply', ids: [fx.ids.button], token: 'color.brand' },
+        { op: 'apply', ids: [fx.ids.card], token: 'radius.card' },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    const file = server();
+    expect(file.tokens?.sets.map((s) => s.name)).toEqual(['Kitchen']);
+    expect(shape(fx.ids.button)['appliedTokens']).toMatchObject({ fill: 'color.brand' });
+    expect((shape(fx.ids.button)['fills'] as Array<{ fillColor: string }>)[0]!.fillColor).toBe(
+      '#1d6f42',
+    );
+    expect(shape(fx.ids.card)['r1']).toBe(24);
+    const tokens = await h!.callTool('get_page_tokens');
+    expect(tokens.text).toMatch(/set "Kitchen" \(active\)/);
+    expect(tokens.text).toMatch(/color\.brand color #1d6f42/);
+  });
+
+  it('refuses to apply a token that does not exist', async () => {
+    await setup();
+    const res = await h!.callTool('tokens', {
+      ops: [{ op: 'apply', ids: [fx.ids.button], token: 'color.missing' }],
+    });
+    expect(res.isError).toBe(true);
+    expect(updates()).toHaveLength(0);
+  });
+});
+
+describe('library', () => {
+  it('adds a colour and applies it', async () => {
+    await setup();
+    const res = await h!.callTool('library', {
+      ops: [
+        { op: 'add-color', name: 'Saffron', color: '#f4c430' },
+        { op: 'apply-color', color: 'Saffron', ids: [fx.ids.dot] },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    const fill = (shape(fx.ids.dot)['fills'] as Array<Record<string, unknown>>)[0]!;
+    expect(fill['fillColor']).toBe('#f4c430');
+    expect(fill['fillColorRefId']).toBeTruthy();
+  });
+
+  it('refuses an unknown colour', async () => {
+    await setup();
+    const res = await h!.callTool('library', {
+      ops: [{ op: 'apply-color', color: 'Nope', ids: [fx.ids.dot] }],
     });
     expect(res.isError).toBe(true);
   });
+});
 
-  it('returns isError when nothing is selected and no shapeId is given', async () => {
-    harness = await createTestServer({ tools: [registerModifyShapeTool] });
-    const res = await harness.callTool('modify_shape', { ops: { name: 'x' } });
+describe('pages', () => {
+  it('creates and renames pages; creates a file in the project', async () => {
+    await setup();
+    const res = await h!.callTool('pages', { ops: [{ op: 'create', name: 'Checkout' }] });
+    expect(res.isError, res.text).toBe(false);
+    const file = server();
+    expect(file.data.pages).toHaveLength(2);
+    const created = await h!.callTool('pages', {
+      ops: [
+        {
+          op: 'create-file',
+          name: 'Recipes v2',
+          projectId: '11111111-1111-4111-8111-111111111111',
+        },
+      ],
+    });
+    expect(created.isError, created.text).toBe(false);
+    expect(created.text).toMatch(/created file "Recipes v2"/);
+  });
+
+  it('refuses a delete without an explicit pageId', async () => {
+    await setup();
+    const res = await h!.callTool('pages', { ops: [{ op: 'delete' }] });
     expect(res.isError).toBe(true);
-    expect(res.text).toMatch(/No shape selected/);
   });
 });
 
 describe('upload_media', () => {
-  it('uploads a local image as multipart with the file id', async () => {
-    harness = await createTestServer({ tools: [registerUploadMediaTool] });
-    const dir = await mkdtemp(join(tmpdir(), 'upload-'));
+  it('uploads by real type, refuses relative paths and non-images', async () => {
+    await setup();
+    const dir = await mkdtemp(join(tmpdir(), 'mcp-media-'));
     try {
-      const png = join(dir, 'pixel.png');
+      const png = join(dir, 'leaf.png');
       await writeFile(
         png,
-        Buffer.from(
-          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
-          'base64',
-        ),
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]),
       );
-      const res = await harness.callTool('upload_media', { paths: [png] });
-      expect(res.isError).toBe(false);
-      const [upload] = harness.penpot.calls('upload-file-media-object');
-      expect(upload!.body).toMatchObject({
-        'file-id': harness.penpot.fileId,
-        name: 'pixel.png',
-        content: { filename: 'pixel.png', type: 'image/png' },
-      });
+      const fake = join(dir, 'fake.png');
+      await writeFile(fake, 'not an image');
+      const res = await h!.callTool('upload_media', { paths: [png, fake, 'relative.png'] });
+      expect(res.isError, res.text).toBe(false);
+      expect(res.text).toMatch(/1\/3 uploaded/);
+      expect(res.text).toMatch(/penpot-media:/);
+      expect(res.text).toMatch(/fake\.png: ERROR not a PNG/);
+      expect(res.text).toMatch(/relative\.png: ERROR not an absolute path/);
+      expect(h!.penpotClient.uploads).toHaveLength(1);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -199,67 +453,80 @@ describe('upload_media', () => {
 });
 
 describe('read tools', () => {
-  it('list_assets reads the page through get-page', async () => {
-    harness = await createTestServer({
-      tools: [registerAssetTools],
-      penpot: { shapes: [box] },
-    });
-    const res = await harness.callTool('list_assets', {});
-    expect(res.isError).toBe(false);
-    const [getPage] = harness.penpot.calls('get-page');
-    expect(getPage!.query).toEqual({
-      'file-id': harness.penpot.fileId,
-      'page-id': harness.penpot.pageId,
-    });
+  it('find returns ids and layer paths; a bad selector is an error', async () => {
+    await setup();
+    const res = await h!.callTool('find', { selector: { type: 'text' } });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/find: 2 match/);
+    expect(res.text).toContain(`${fx.ids.title} text Recipe card / Title "Lemon risotto"`);
+    const bad = await h!.callTool('find', { selector: { colour: 'red' } });
+    expect(bad.isError).toBe(true);
+  });
+
+  it('lint answers with the issues contract', async () => {
+    await setup();
+    const res = await h!.callTool('lint', {});
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/^lint: \d+ issue\(s\) in \d+ layer\(s\)/);
+  });
+
+  it('reads reuse the replica: no refetch while the revision does not move', async () => {
+    await setup();
+    await h!.callTool('get_page_overview', {});
+    await h!.callTool('get_html', { shapeId: fx.ids.card });
+    await h!.callTool('find', { selector: { type: 'rect' } });
+    await readEditable(fx.ids.card);
+    const gets = h!.penpotClient.calls.filter((c) => c.method === 'getFile');
+    expect(gets).toHaveLength(1);
+    expect(h!.penpotClient.calls.filter((c) => c.method === 'getRevision').length).toBeGreaterThan(
+      0,
+    );
+  }, 60_000);
+
+  it('get_html default output is the class-based code with comments', async () => {
+    await setup();
+    const res = await h!.callTool('get_html', { shapeId: fx.ids.card });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/recipe-card/);
+    expect(res.text).toMatch(/## Design comments/);
+    expect(res.text).not.toMatch(/data-id=/);
+  });
+
+  it('get_current_selection, list_assets and get_comments answer', async () => {
+    await setup();
+    const sel = await h!.callTool('get_current_selection');
+    expect(JSON.parse(sel.text)).toMatchObject({ fileId: fx.file.id });
+    const assets = await h!.callTool('list_assets');
+    expect(assets.text).toMatch(/0 unique/);
+    const comments = await h!.callTool('get_comments', {});
+    expect(comments.isError, comments.text).toBe(false);
+  });
+
+  it('get_screenshot falls back to an APPROXIMATE preview when Penpot cannot render', async () => {
+    await setup();
+    const res = await h!.callTool('get_screenshot', { shapeId: fx.ids.card });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/APPROXIMATE/);
+    expect(res.content.some((c) => c.type === 'image')).toBe(true);
+  }, 60_000);
+});
+
+describe('tokens and permissions', () => {
+  it('a token declared read-only cannot write', async () => {
+    await setup({ env: { PENPOT_TOKEN_KIND: 'read-only' } });
+    const res = await h!.callTool('edit', { ops: [{ op: 'hide', ids: fx.ids.dot }] });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/read-only/);
+    expect(updates()).toHaveLength(0);
+  });
+
+  it('a Viewer profile is refused before anything is sent', async () => {
+    await setup({ penpot: { canEdit: false } });
+    const res = await h!.callTool('edit', { ops: [{ op: 'hide', ids: fx.ids.dot }] });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/cannot edit/);
+    expect(updates()).toHaveLength(0);
   });
 });
 
-describe('server modes (real index.ts over stdio)', () => {
-  it('read-only mode exposes no write tools; read-write exposes all of them', async () => {
-    const penpot = await startFakePenpot();
-    const dir = await mkdtemp(join(tmpdir(), 'mode-'));
-    const env = {
-      PENPOT_BASE_URL: penpot.url,
-      PENPOT_TOKEN: penpot.token,
-      PENPOT_RANDOM_STATE_FILE: join(dir, 'state.json'),
-    };
-    const readOnly = await spawnStdioServer({ ...env, PENPOT_MCP_MODE: 'read-only' });
-    const readWrite = await spawnStdioServer(env);
-    try {
-      const roTools = await readOnly.listToolNames();
-      expect(roTools).toContain('get_html');
-      for (const name of WRITE_TOOLS) expect(roTools).not.toContain(name);
-
-      const rwTools = await readWrite.listToolNames();
-      for (const name of WRITE_TOOLS) expect(rwTools).toContain(name);
-
-      // Calling a write tool in read-only mode is an error, and nothing reaches Penpot.
-      const res = await readOnly.callTool('modify_shape', { shapeId: BOX_ID, ops: { name: 'x' } });
-      expect(res.isError).toBe(true);
-      expect(penpot.calls('update-file')).toEqual([]);
-    } finally {
-      await readOnly.close();
-      await readWrite.close();
-      await penpot.close();
-      await rm(dir, { recursive: true, force: true });
-    }
-  }, 30_000);
-});
-
-// Keep the imports of every write registrar honest: each one registers the
-// tool name the mode test expects.
-describe('registrars', () => {
-  it('register the expected write tool names', async () => {
-    harness = await createTestServer({
-      tools: [
-        registerApplyTokenTool,
-        registerCreateFromHtmlTool,
-        registerCreateTokenSetTool,
-        registerModifyShapeTool,
-        registerUpdateSelectionFromHtmlTool,
-        registerUploadMediaTool,
-      ],
-    });
-    expect(await harness.listToolNames()).toEqual(WRITE_TOOLS);
-  });
-});
+export type { ReplicaFile };

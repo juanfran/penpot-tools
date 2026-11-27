@@ -8,6 +8,8 @@ RPC API, plus what the MCP needs. Unit tests use a fake fetch
 PENPOT_CONFORMANCE=1 npx vitest run src/client/conformance.test.ts
 # PENPOT_BASE_URL (default http://localhost:3450), PENPOT_TOKEN or state.json,
 # PENPOT_TEST_PROJECT_ID (default: devenv test team Drafts)
+# Shared by every live suite: ../testing/conformance-env.ts; all of them:
+# `pnpm test:conformance` at the repo root.
 ```
 
 ```ts
@@ -19,7 +21,8 @@ c.getRevision(fileId)               // { revn, vern }
 c.updateFile({ fileId, revn, vern, features, changes | commits, sessionId?, validate?, wire?, shapeType? })
 c.getPage(fileId, pageId, { objectId? })
 c.getProjectFiles(projectId) / c.createFile(projectId, name) / c.renameFile / c.deleteFile
-c.getFileLibraries(fileId) / c.getFontVariants(teamId) / c.getFileTokensDtcg(fileId)
+c.getFileLibraries(fileId) / c.getFontVariants(teamId) / c.getFileTokensDtcg(fileId, file?)
+c.supportsPartialSaves()            // probed once, no write (see below)
 c.uploadMedia(fileId, bytes, name, mime?)
 c.featuresFor(fileId) / c.fileFeatures(fileId) / c.lastEtag(fileId)
 ```
@@ -55,9 +58,11 @@ c.featuresFor(fileId) / c.fileFeatures(fileId) / c.lastEtag(fileId)
 details}}` instead of failing. Plain `changes` fail as a whole. If the
   first commit fails nothing is written (`saved: false`). Confirmed with
   Penpot's `debug-save-faults` marker.
-- **No referential validation on devenv.** Without the `file-validation`
-  flag, a dangling parent/frame/page, `mov-objects` to a missing parent,
-  `del-page` of a missing page… are all stored without error.
+- **Referential validation is a flag.** Without `file-validation` (Docker
+  images, 2.19.5 default) a dangling parent/frame/page, `mov-objects` to a
+  missing parent, `del-page` of a missing page… are all stored without
+  error. The devenv now runs with `enable-file-validation`, so they fail
+  there (`referential-integrity`).
 - **Cheap revision.** No per-file metadata command exists: `get-file-info`
   returns only id/deleted-at; `get-file-stats` and `get-file-summary` load
   the whole file server side; `get-file-stats` has no `vern`.
@@ -96,3 +101,25 @@ details}}` instead of failing. Plain `changes` fail as a whole. If the
   that does not match. We sniff first (PNG, JPEG, GIF, WebP, SVG).
 - **Errors** are `PenpotApiError {method, status, type, code, hint, body}`
   with a readable message; transport failures are `PenpotNetworkError`.
+
+## Penpot versions
+
+The client works against Penpot 2.19 (latest stable, Docker images,
+probably design.penpot.app) and main / 2.20 (the devenv). It detects
+capabilities by probing, never by version number (the backend's
+`/api/main/doc/openapi.json` says `2.17` on the devenv). Differences found by
+running every live suite against both (`pnpm test:conformance`):
+
+| What                        | 2.19.5                                                                         | main / 2.20                                    | Client                                                                                                                                                                                                                                                                                                                                                                                          |
+| --------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Partial saves (`commit-id`) | `changes-with-metadata` is applied as one unit; a bad commit fails the request | longest valid prefix saved, rest in `rejected` | On a failing multi-commit save, `supportsPartialSaves()` probes once (an `update-file` on a random file id with a malformed `commit-id`: `params-validation` = supported, `object-not-found` = not) and, when unsupported, re-sends the commits one request each until one fails; same `acceptedCommitIds` / `rejected` answer plus `emulatedCommits: true`. Not atomic against other sessions. |
+| `get-file-tokens` (DTCG)    | missing (404, no `code`)                                                       | present                                        | Learned on the first 404; `getFile({ dtcg })` / `getFileTokensDtcg` build the same document from the decoded library and `tokensStatus` (`tokensLibToDtcg`).                                                                                                                                                                                                                                    |
+| Failing commit error type   | `server-error` (500) for an invalid typed attr                                 | `assertion`                                    | Both count as a commit failure (400 or a Penpot 500 body).                                                                                                                                                                                                                                                                                                                                      |
+| `update-file` response      | `{revn, lagged}`                                                               | same, plus `rejected`                          | —                                                                                                                                                                                                                                                                                                                                                                                               |
+| Team features               | no `text-editor-wasm/v1-html-paste`                                            | has it (frontend-only, never checked)          | —                                                                                                                                                                                                                                                                                                                                                                                               |
+
+Not in the client (engine or suites), see the conformance report: on 2.19 a
+metadata-only `mod-component` / `del-component` leaves a deleted
+component's stored `objects` different from main, and `add-page` with a
+whole page is not validated (main validates every shape of it). The
+devenv also runs with `enable-file-validation`, which Docker images do not.

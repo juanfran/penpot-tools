@@ -44,9 +44,10 @@ Preconditions:
 ## Gotchas
 
 - Last proof run (2026-11-24, MCP `00088f6`) failed every `components.*` check:
-  no MCP tool creates components, and `create_design_from_html` ignores
-  `data-component` and `data-variant`. When a tool for this lands, add its call
-  to `fixtures/pricing-card/steps.json`; do not loosen the spec.
+  no MCP tool created components then. The `components` tool now does
+  (create, instantiate, variants, overrides); `write_markup` import still
+  ignores `data-component` / `data-variant`. Add the `components` calls the
+  spec needs to `fixtures/pricing-card/steps.json`; do not loosen the spec.
 - `get-file` lists deleted components with `deleted: true`; the audit skips
   them.
 - A main component placed inside the card would pass `defined` but fail

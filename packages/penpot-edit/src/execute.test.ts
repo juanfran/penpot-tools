@@ -219,6 +219,59 @@ describe('executeWrite', () => {
     expect(local.revn).toBe(2);
   });
 
+  it('ingests foreign lagged rows that carry no session id; ours is applied once', async () => {
+    const { common, client, store, p, a, b, f } = setup();
+    await store.get(f.id);
+    const realUpdate = client.updateFile.bind(client);
+    client.updateFile = async (args) => {
+      client.externalEdit(f.id, [rename(p, b.id, 'theirs')]);
+      const res = await realUpdate(args);
+      // a client that neither filters our row out nor reports session ids
+      return {
+        ...res,
+        lagged: [
+          ...res.lagged.map(({ sessionId: _s, ...l }) => l),
+          { revn: res.revn, changes: args.changes.map(() => ch({ type: 'echo' })) },
+        ],
+      };
+    };
+    const res = await executeWrite({
+      ...common,
+      plan: plan([
+        rename(p, a.id, 'ours'),
+        ch({ type: 'mov-objects', pageId: p, parentId: ROOT_ID, shapes: [a.id], index: 0 }),
+      ]),
+    });
+    expect(res.status).toBe('written');
+    const local = store.peek(f.id)!;
+    expect(objectsOf(local, p)[b.id]!['name']).toBe('theirs');
+    expect(objectsOf(local, p)[a.id]!['name']).toBe('ours');
+    expect(local.revn).toBe(client.server(f.id).revn);
+    // our echo (an unknown change type) was not applied: the replica is not stale
+    await store.get(f.id);
+    expect(store.fetches).toBe(1);
+    expect(objectsOf(local, p)[ROOT_ID]!['shapes']).toEqual(
+      objectsOf(client.server(f.id), p)[ROOT_ID]!['shapes'],
+    );
+  });
+
+  it('a lagged row the applier chokes on marks the replica stale; the write still succeeds', async () => {
+    const { common, client, store, p, a, f } = setup();
+    await store.get(f.id);
+    const realUpdate = client.updateFile.bind(client);
+    client.updateFile = async (args) => {
+      client.externalEdit(f.id, [rename(p, a.id, 'theirs')]);
+      const res = await realUpdate(args);
+      // malformed rows: operations missing (a TypeError inside the applier)
+      const bad = [ch({ type: 'mod-obj', pageId: p, id: a.id })];
+      return { ...res, lagged: res.lagged.map((l) => ({ ...l, changes: bad })) };
+    };
+    const res = await executeWrite({ ...common, plan: plan([rename(p, a.id, 'ours')]) });
+    expect(res.status).toBe('written');
+    await store.get(f.id);
+    expect(store.fetches).toBe(2);
+  });
+
   it('serialises concurrent writes to one file', async () => {
     const { common, client, p, a, f } = setup();
     const results = await Promise.all(

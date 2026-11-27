@@ -12,11 +12,11 @@
  * Penpot rewrote on open (auto-size heal, position-data refresh).
  *
  * Env: PENPOT_BASE_URL (default http://localhost:3450), PENPOT_TOKEN (default:
- * token in ~/.config/penpot-tools/state.json), PENPOT_PROJECT_ID.
+ * token in ~/.config/penpot-tools/state.json), PENPOT_TEST_PROJECT_ID.
  */
 import { writeFileSync } from 'node:fs';
 import { closeTextMeasurer, renderTextsToPng, type PositionDataEntry } from '../src/index.ts';
-import { BASE_URL, readToken, rpc } from './lib/penpot-rpc.mts';
+import { BASE_URL, PROJECT_ID, readToken, rpc } from './lib/penpot-rpc.mts';
 import { deepDiff } from './lib/verify-text.mts';
 import { screenshotWorkspace } from './lib/workspace-shot.mts';
 import { verifyTextRoundTrip } from './lib/verify-text.mts';
@@ -28,8 +28,7 @@ const value = (n: string) => {
   return i >= 0 ? argv[i + 1] : undefined;
 };
 
-const projectId =
-  value('project') ?? process.env['PENPOT_PROJECT_ID'] ?? '08e7d139-a774-812a-8009-01b8a3e029e3';
+const projectId = value('project') ?? PROJECT_ID;
 
 try {
   const workspacePng = value('workspace-png');

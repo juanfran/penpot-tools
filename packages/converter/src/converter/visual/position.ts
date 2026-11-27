@@ -6,17 +6,23 @@ import { px } from '../utils/css';
 import { decl } from '../decl';
 import { shapeBox } from '../utils/geometry';
 
+/**
+ * CSS `transform` reproducing a shape's own rotation / flip.
+ *
+ * Penpot stores the shape's box (`selrect`, x/y/width/height) UNROTATED, with
+ * the same centre as the visual shape, and renders it with
+ * `translate(center) · transform · translate(-center)`. The box is placed at
+ * the selrect and CSS's default `transform-origin: 50% 50%` is that same
+ * centre, so `matrix(transform)` alone reproduces Penpot's render — rotation
+ * (clockwise on screen, like CSS) and flips (negative scale) included.
+ *
+ * `rotation` is never used on its own: the matrix already contains it, and
+ * Penpot draws a shape with `rotation` but an identity (or missing) matrix
+ * unrotated, so no transform is emitted then either.
+ */
 export function combinedTransformStyle(shape: ShapeCommon): string {
-  const hasRotation = !!shape.rotation;
-  const hasMatrix = shape.transform !== undefined && !isIdentityMatrix(shape.transform);
-
-  if (!hasRotation && !hasMatrix) return '';
-
-  const parts: string[] = [];
-  if (hasRotation) parts.push(`rotate(${-(shape.rotation ?? 0)}deg)`);
-  if (hasMatrix) parts.push(matrixToCss(shape.transform!));
-
-  return decl.transform(parts.join(' '));
+  if (shape.transform === undefined || isIdentityMatrix(shape.transform)) return '';
+  return decl.transform(matrixToCss(shape.transform));
 }
 
 export function absolutePositionStyle(

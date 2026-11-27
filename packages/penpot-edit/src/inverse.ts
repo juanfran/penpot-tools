@@ -22,15 +22,17 @@ import type {
   SetTokenSetChange,
   SetTokenThemeChange,
 } from '@penpot-tools/penpot-model';
+import { toCamel } from '@penpot-tools/penpot-model';
 import { applyChanges } from './apply/index.ts';
-import type { AddComponentWire, ModComponentWire } from './apply/library.ts';
+import { pluginDataTarget, type AddComponentWire } from './apply/library.ts';
 import { setMaskSelrect, updateGroupSelrect } from './apply/geometry.ts';
 import { containerObjects, movObjectsInvalidReason, type ContainerRef } from './apply/shapes.ts';
 import { closeAttrs } from './apply/touched.ts';
 import {
   getTokensStatus,
   normalizeSetName,
-  splitSetName,
+  setsInGroup,
+  setTreeLevels,
   themePath,
   type MoveTokenSetChange,
 } from './apply/tokens.ts';
@@ -177,16 +179,25 @@ function prepare(pre: ReplicaFile, c: Change, inexact: string[]): Finish {
     case 'mod-component':
     case 'del-component':
     case 'restore-component':
-      return prepComponent(pre, c.id);
+      return prepComponent(pre, c, inexact);
     case 'set-token':
     case 'set-token-set':
     case 'set-token-theme':
     case 'set-tokens-status':
       return prepTokens(pre, c, inexact);
+    case 'set-guide':
+      return prepPageEntry(pre, c, 'guides', c.id, 'id');
+    case 'set-flow':
+      return prepPageEntry(pre, c, 'flows', c.id, 'id');
+    case 'set-default-grid':
+      return prepPageEntry(pre, c, 'defaultGrids', c.gridType, 'gridType');
+    case 'set-plugin-data':
+      return prepPluginData(pre, c);
     default: {
       const t = (c as { type: string }).type;
-      if (t === 'purge-component') return prepComponent(pre, (c as unknown as { id: Uuid }).id);
-      if (t === 'move-token-set') return prepTokens(pre, c, inexact);
+      if (t === 'purge-component') return prepComponent(pre, c, inexact);
+      if (t === 'move-token-set' || t === 'move-token-set-group' || t === 'rename-token-set-group')
+        return prepTokens(pre, c, inexact);
       throw new Error(`invertChanges: cannot invert change type '${t}'`);
     }
   }
@@ -317,8 +328,10 @@ function prepModObj(pre: ReplicaFile, c: ModObjChange): Finish {
   const shape = containerObjects(pre, c)?.[c.id];
   if (!shape) return () => [];
   const attrs: string[] = [];
-  for (const op of c.operations)
-    if (op.type === 'set' && !attrs.includes(op.attr)) attrs.push(op.attr);
+  for (const op of c.operations) {
+    const keys = op.type === 'set' ? [op.attr] : op.type === 'assign' ? Object.keys(op.value) : [];
+    for (const k of keys.map(toCamel)) if (!attrs.includes(k)) attrs.push(k);
+  }
   const prev = new Map(attrs.map((a) => [a, clone(shape[a])]));
   const prevTouched = clone(shape.touched);
   const prevRemote = shape.remoteSynced;
@@ -579,6 +592,41 @@ function prepPage(pre: ReplicaFile, c: Change): Finish {
   }
 }
 
+/** set-guide / set-flow / set-default-grid: put the previous entry back (or remove it). */
+function prepPageEntry(
+  pre: ReplicaFile,
+  c: Change,
+  map: 'guides' | 'flows' | 'defaultGrids',
+  key: string,
+  keyField: 'id' | 'gridType',
+): Finish {
+  const cc = c as unknown as Rec;
+  const pageId = cc['pageId'] as Uuid;
+  const page = pre.data.pagesIndex[pageId] as unknown as Rec | undefined;
+  if (!page) return () => [];
+  const prev = clone((page[map] as Rec | undefined)?.[key]);
+  return (post) => {
+    const now = (
+      (post.data.pagesIndex[pageId] as unknown as Rec | undefined)?.[map] as Rec | undefined
+    )?.[key];
+    if (deepEqual(prev ?? null, now ?? null)) return [];
+    return [asChange({ type: c.type, pageId, [keyField]: key, params: prev ?? null })];
+  };
+}
+
+function prepPluginData(pre: ReplicaFile, c: Change): Finish {
+  const cc = c as unknown as Rec;
+  const ns = cc['namespace'] as string;
+  const key = cc['key'] as string;
+  const read = (f: ReplicaFile) =>
+    ((pluginDataTarget(f, cc)?.['pluginData'] as Rec | undefined)?.[ns] as Rec | undefined)?.[key];
+  const prev = clone(read(pre));
+  return (post) => {
+    if (deepEqual(prev ?? null, read(post) ?? null)) return [];
+    return [asChange({ ...cc, value: prev ?? null })];
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Colors / typographies
 // ---------------------------------------------------------------------------
@@ -612,45 +660,131 @@ function prepTypography(pre: ReplicaFile, c: Change): Finish {
 // Components
 // ---------------------------------------------------------------------------
 
-function prepComponent(pre: ReplicaFile, id: Uuid): Finish {
-  const prev = clone((pre.data.components as Rec | undefined)?.[id]) as Rec | undefined;
+function componentsOf(f: ReplicaFile): Rec {
+  return ((f.data as unknown as Rec)['components'] as Rec | undefined) ?? {};
+}
+
+/** Component records equal, ignoring the server's `modifiedAt` stamp. */
+function sameComponent(a: unknown, b: unknown): boolean {
+  const strip = (x: unknown) => {
+    if (!x || typeof x !== 'object') return x ?? null;
+    const { modifiedAt: _m, ...rest } = x as Rec;
+    return rest;
+  };
+  return deepEqual(strip(a), strip(b));
+}
+
+function prepComponent(pre: ReplicaFile, c: Change, inexact: string[]): Finish {
+  const id = (c as unknown as { id: Uuid }).id;
+  const prev = clone(componentsOf(pre)[id]) as Rec | undefined;
   return (post) => {
-    const now = (post.data.components as Rec | undefined)?.[id];
-    if (deepEqual(prev, now)) return [];
+    const now = componentsOf(post)[id] as Rec | undefined;
+    if (sameComponent(prev, now)) return [];
     if (!prev) return [asChange({ type: 'del-component', id, skipUndelete: true })];
-    return restoreComponentRecord(prev);
+    const inv = restoreComponentRecord(prev, post);
+    if (!componentRestoredBy(post, inv, prev)) {
+      inexact.push(`undo of ${c.type} cannot restore component "${String(prev['name'])}" exactly`);
+    }
+    return inv;
   };
 }
 
-/** Changes that leave component `prev.id` exactly as `prev` (modulo server timestamps). */
-export function restoreComponentRecord(prev: Rec): Change[] {
-  const id = prev['id'] as Uuid;
-  const add: AddComponentWire = {
-    type: 'add-component',
-    id,
-    name: prev['name'] as string,
-    path: (prev['path'] as string | undefined) ?? '',
-    mainInstanceId: prev['mainInstanceId'] as Uuid,
-    mainInstancePage: prev['mainInstancePage'] as Uuid,
+/**
+ * Apply `changes` to a copy of `post`'s component records (page objects
+ * are shared, read only) and tell whether component `prev.id` ends up as
+ * `prev`.
+ */
+function componentRestoredBy(post: ReplicaFile, changes: Change[], prev: Rec): boolean {
+  const mini = componentScratch(post);
+  applyChanges(mini, changes);
+  return sameComponent(componentsOf(mini)[prev['id'] as string], prev);
+}
+
+function componentScratch(post: ReplicaFile): ReplicaFile {
+  return {
+    ...post,
+    data: { ...post.data, components: clone(componentsOf(post)) } as never,
   };
-  if (prev['annotation']) add.annotation = prev['annotation'] as string;
-  if (prev['variantId']) add.variantId = prev['variantId'] as Uuid;
-  if (prev['variantProperties']) add.variantProperties = clone(prev['variantProperties']) as never;
-  const out: Change[] = [asChange(add)];
-  if (prev['deleted']) out.push(asChange({ type: 'del-component', id }));
-  if (prev['deleted'] || prev['objects'] !== undefined) {
-    const mod: ModComponentWire = {
-      type: 'mod-component',
-      id,
-      name: add.name,
-      path: add.path,
-      objects: (clone(prev['objects']) as Record<string, unknown> | undefined) ?? null,
-      annotation: (prev['annotation'] as string | undefined) ?? null,
-    };
-    if (add.variantId) mod.variantId = add.variantId;
-    if (add.variantProperties) mod.variantProperties = add.variantProperties;
-    out.push(asChange(mod));
+}
+
+/**
+ * `mod-component` that sets every field of `prev` a mod-component can set.
+ * Penpot's mod-component removes `annotation` / `variantId` /
+ * `variantProperties` it does not carry, so they always travel.
+ */
+export function fullModComponent(prev: Rec, objects?: unknown, now?: Rec): Change {
+  const mod: Rec = {
+    type: 'mod-component',
+    id: prev['id'],
+    name: prev['name'],
+    path: (prev['path'] as string | undefined) ?? '',
+  };
+  // Not in Penpot's mod-component schema, so only Transit types them (over
+  // JSON they would be stored as strings): sent only when they must change.
+  for (const k of ['mainInstanceId', 'mainInstancePage']) {
+    if (prev[k] !== undefined && prev[k] !== null && (!now || now[k] !== prev[k])) mod[k] = prev[k];
   }
+  for (const k of ['annotation', 'variantId']) {
+    if (prev[k] !== undefined && prev[k] !== null) mod[k] = prev[k];
+  }
+  if (prev['variantProperties'] !== undefined && prev['variantProperties'] !== null)
+    mod['variantProperties'] = clone(prev['variantProperties']);
+  if (objects !== undefined) mod['objects'] = clone(objects);
+  return asChange(mod);
+}
+
+/**
+ * Changes that leave component `prev.id` exactly as `prev` (modulo server
+ * timestamps), starting from `post` (the file as it is when they apply; when
+ * omitted, the component is assumed absent). Uses Penpot's own pairs where
+ * they are exact: a live component soft-deleted comes back with
+ * `restore-component {id, pageId}` (what Penpot's undo sends), a deleted one
+ * restored goes back with a soft `del-component`; then a `mod-component`
+ * with every field (and the stored `objects` when they differ) only if still
+ * needed. `add-component` only when the record is gone (it replaces a
+ * record, which `simulate` flags on an existing one).
+ */
+export function restoreComponentRecord(prev: Rec, post?: ReplicaFile): Change[] {
+  const id = prev['id'] as Uuid;
+  const scratch: ReplicaFile = post
+    ? componentScratch(post)
+    : ({ data: { pages: [], pagesIndex: {}, components: {} }, tokens: null } as never);
+  const out: Change[] = [];
+  const push = (...cs: Change[]) => {
+    applyChanges(scratch, cs);
+    out.push(...cs);
+  };
+  const cur = () => componentsOf(scratch)[id] as Rec | undefined;
+  const done = () => sameComponent(cur(), prev);
+  let now = cur();
+  if (!now) {
+    const add: AddComponentWire = {
+      type: 'add-component',
+      id,
+      name: prev['name'] as string,
+      path: (prev['path'] as string | undefined) ?? '',
+      mainInstanceId: prev['mainInstanceId'] as Uuid,
+      mainInstancePage: prev['mainInstancePage'] as Uuid,
+    };
+    if (prev['annotation']) add.annotation = prev['annotation'] as string;
+    if (prev['variantId']) add.variantId = prev['variantId'] as Uuid;
+    if (prev['variantProperties'])
+      add.variantProperties = clone(prev['variantProperties']) as never;
+    push(asChange(add));
+    now = cur()!;
+  }
+  if (!!now['deleted'] !== !!prev['deleted']) {
+    push(
+      prev['deleted']
+        ? asChange({ type: 'del-component', id })
+        : asChange({ type: 'restore-component', id, pageId: prev['mainInstancePage'] as Uuid }),
+    );
+  }
+  if (done()) return out;
+  const objects = deepEqual(cur()?.['objects'] ?? null, prev['objects'] ?? null)
+    ? undefined
+    : (prev['objects'] ?? null);
+  push(fullModComponent(prev, objects, cur()));
   return out;
 }
 
@@ -751,8 +885,11 @@ function prepTokens(pre: ReplicaFile, c: Change, inexact: string[]): Finish {
       }
       default: {
         const mv = c as unknown as MoveTokenSetChange;
+        const t = (c as { type: string }).type;
         inv = [];
-        if (mv.type === 'move-token-set') {
+        if (t === 'rename-token-set-group' || t === 'move-token-set-group') {
+          inv = invSetGroup(preLib, postLib, c);
+        } else if (mv.type === 'move-token-set') {
           const from = mv.fromPath.join('/');
           const to = mv.toPath.join('/');
           const moved = preLib.sets.find((x) => x.name === from);
@@ -827,6 +964,54 @@ function invSetToken(preLib: TokensLibModel, postLib: TokensLibModel, c: SetToke
   ];
 }
 
+/**
+ * Undo of a group rename / move: the same change back (the group returns to
+ * its place: Penpot inserts the renamed sets where the old ones were), plus
+ * every set the forward change overwrote (a set already at a target name is
+ * replaced by the moved one). `setOrderFix` runs after it.
+ */
+function invSetGroup(preLib: TokensLibModel, postLib: TokensLibModel, c: Change): Change[] {
+  const cc = c as unknown as Rec;
+  let from: string[];
+  let to: string[];
+  if (cc['type'] === 'rename-token-set-group') {
+    from = cc['setGroupPath'] as string[];
+    to = [...from.slice(0, -1), cc['setGroupFname'] as string];
+  } else {
+    from = cc['fromPath'] as string[];
+    to = cc['toPath'] as string[];
+  }
+  const out: Change[] = [];
+  const moved = setsInGroup(preLib, from);
+  const fromStr = from.join('/');
+  const toStr = to.join('/');
+  if (moved.length && fromStr !== toStr && postLib.sets.some((s) => s.id === moved[0]!.id)) {
+    out.push(
+      cc['type'] === 'rename-token-set-group'
+        ? asChange({
+            type: 'rename-token-set-group',
+            setGroupPath: to,
+            setGroupFname: from.at(-1)!,
+          })
+        : asChange({
+            type: 'move-token-set-group',
+            fromPath: to,
+            toPath: from,
+            beforePath: null,
+            beforeGroup: null,
+          }),
+    );
+  }
+  const targets = new Set(moved.map((s) => toStr + s.name.slice(fromStr.length)));
+  const ids = new Set(moved.map((s) => s.id));
+  for (const clobbered of preLib.sets.filter((s) => targets.has(s.name) && !ids.has(s.id))) {
+    out.push(...restoreSetChanges(clobbered));
+    for (const t of themesReferencing(preLib, clobbered.name))
+      out.push(asChange({ type: 'set-token-theme', id: t.id, attrs: fullThemeAttrs(t) }));
+  }
+  return out;
+}
+
 function themesReferencing(lib: TokensLibModel, name: string): TokenThemeModel[] {
   return lib.themes.filter((t) => t.sets.includes(name));
 }
@@ -890,30 +1075,38 @@ function invSetTokenTheme(
   return [asChange({ type: 'set-token-theme', id: c.id, attrs: fullThemeAttrs(prev) })];
 }
 
-/** move-token-set changes that put sets back in `want`'s order (same-group moves only). */
+/**
+ * move-token-set / move-token-set-group changes that put the set tree back
+ * in `want`'s order, level by level: on every group whose children (sets
+ * and sub-groups) are the same but in another order, each child is placed,
+ * last to first, before its desired next sibling (a set before a group uses
+ * `beforeGroup: true`). Levels whose children differ are left alone (the
+ * caller reports what is still different).
+ */
 function setOrderFix(want: TokensLibModel, have: TokensLibModel): Change[] {
   const out: Change[] = [];
-  const wantNames = want.sets.map((s) => s.name);
-  const haveNames = have.sets.map((s) => s.name);
-  if (wantNames.length !== haveNames.length || deepEqual(wantNames, haveNames)) return out;
-  if (![...wantNames].sort().every((n, i) => n === [...haveNames].sort()[i])) return out;
-  // For each set in desired order, place it before its desired next sibling in the same group.
-  for (let i = wantNames.length - 1; i >= 0; i--) {
-    const name = wantNames[i]!;
-    const path = splitSetName(name);
-    const parent = path.slice(0, -1).join('/');
-    const next = wantNames
-      .slice(i + 1)
-      .find((n) => splitSetName(n).slice(0, -1).join('/') === parent);
-    // Penpot requires both keys, even when null.
-    const move: MoveTokenSetChange = {
-      type: 'move-token-set',
-      fromPath: path,
-      toPath: path,
-      beforePath: next ? splitSetName(next) : null,
-      beforeGroup: next ? false : null,
-    };
-    out.push(asChange(move));
+  const wantLevels = setTreeLevels(want);
+  const haveLevels = setTreeLevels(have);
+  for (const [level, keys] of wantLevels) {
+    const cur = haveLevels.get(level);
+    if (!cur || deepEqual(cur, keys)) continue;
+    if (cur.length !== keys.length || [...cur].sort().join('|') !== [...keys].sort().join('|'))
+      continue;
+    const base = level === '' ? [] : level.split('/');
+    for (let i = keys.length - 1; i >= 0; i--) {
+      const key = keys[i]!;
+      const next = keys[i + 1];
+      const path = [...base, key.slice(2)];
+      // Penpot requires both keys, even when null.
+      const move: MoveTokenSetChange = {
+        type: key.startsWith('G-') ? 'move-token-set-group' : 'move-token-set',
+        fromPath: path,
+        toPath: path,
+        beforePath: next ? [...base, next.slice(2)] : null,
+        beforeGroup: next ? next.startsWith('G-') : null,
+      };
+      out.push(asChange(move));
+    }
   }
   return out;
 }

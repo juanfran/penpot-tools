@@ -7,9 +7,10 @@
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges, type ApplyReport } from './apply/index.ts';
 import { containerObjects } from './apply/shapes.ts';
+import { setsInGroup } from './apply/tokens.ts';
 import { ROOT_ID, type Objects } from './apply/util.ts';
 import { InverseBuilder } from './inverse.ts';
-import type { ReplicaFile, Uuid } from './types.ts';
+import type { PlanIntent, ReplicaFile, Uuid } from './types.ts';
 
 export interface Simulation {
   post: ReplicaFile;
@@ -25,7 +26,16 @@ export interface Simulation {
 
 type Rec = Record<string, unknown>;
 
-export function simulate(file: ReplicaFile, changes: readonly Change[]): Simulation {
+export interface SimulateOptions {
+  /** Removals the plan declares as intended (not reported as hazards). */
+  intents?: readonly PlanIntent[];
+}
+
+export function simulate(
+  file: ReplicaFile,
+  changes: readonly Change[],
+  opts: SimulateOptions = {},
+): Simulation {
   const post = structuredClone(file);
   const builder = new InverseBuilder(file);
   const hazards: string[] = [];
@@ -34,7 +44,8 @@ export function simulate(file: ReplicaFile, changes: readonly Change[]): Simulat
   // does not put those tokens back afterwards (as our own inverses do).
   const wiped: Array<{ i: number; setId: Uuid; name: string; tokenIds: Uuid[] }> = [];
   changes.forEach((c, i) => {
-    for (const h of hazardsOf(post, c)) hazards.push(`change #${i} (${c.type}): ${h}`);
+    for (const h of hazardsOf(post, c, opts.intents))
+      hazards.push(`change #${i} (${c.type}): ${h}`);
     if (c.type === 'set-token-set' && c.attrs) {
       const set = post.tokens?.sets.find((s) => s.id === c.id);
       const given = (c.attrs as unknown as Rec)['tokens'];
@@ -77,14 +88,24 @@ export function simulate(file: ReplicaFile, changes: readonly Change[]): Simulat
  * removes `annotation` / `variantId` / `variantProperties` it does not carry,
  * `add-component` over an existing id replaces the whole record.
  */
-export function hazardsOf(file: ReplicaFile, c: Change): string[] {
+export function hazardsOf(
+  file: ReplicaFile,
+  c: Change,
+  intents: readonly PlanIntent[] = [],
+): string[] {
   const out: string[] = [];
   const cc = c as unknown as Rec;
   switch (c.type) {
     case 'mod-component': {
       const comp = (file.data.components as Rec | undefined)?.[c.id] as Rec | undefined;
       if (comp) {
+        const intended = new Set(
+          intents
+            .filter((x) => x.kind === 'drop-component-fields' && x.componentId === c.id)
+            .flatMap((x) => x.fields as string[]),
+        );
         for (const k of ['annotation', 'variantId', 'variantProperties']) {
+          if (intended.has(k)) continue;
           if (
             comp[k] !== undefined &&
             comp[k] !== null &&
@@ -110,6 +131,28 @@ export function hazardsOf(file: ReplicaFile, c: Change): string[] {
     case 'del-obj':
       if (c.id === ROOT_ID) out.push('would delete the root frame');
       break;
+    case 'rename-token-set-group':
+    case 'move-token-set':
+    case 'move-token-set-group': {
+      // Penpot puts the moved set(s) at the new name, replacing a set already there.
+      const lib = file.tokens;
+      if (!lib) break;
+      const group = c.type !== 'move-token-set';
+      const from = c.type === 'rename-token-set-group' ? c.setGroupPath : c.fromPath;
+      const to =
+        c.type === 'rename-token-set-group' ? [...from.slice(0, -1), c.setGroupFname] : c.toPath;
+      const fromStr = from.join('/');
+      const toStr = to.join('/');
+      if (fromStr === toStr) break;
+      const moved = group ? setsInGroup(lib, from) : lib.sets.filter((x) => x.name === fromStr);
+      const ids = new Set(moved.map((x) => x.id));
+      for (const m of moved) {
+        const target = group ? toStr + m.name.slice(fromStr.length) : toStr;
+        const hit = lib.sets.find((x) => x.name === target && !ids.has(x.id));
+        if (hit) out.push(`would replace token set "${hit.name}" (${hit.tokens.length} token(s))`);
+      }
+      break;
+    }
     default: {
       const t = (c as { type: string }).type;
       if (t === 'set-tokens-lib')

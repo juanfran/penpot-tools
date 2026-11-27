@@ -6,8 +6,8 @@ description: Verify that a design written by an LLM through the penpot-tools MCP
 # Verify a design written through the penpot-tools MCP
 
 The surface under test is the MCP's write path: an MCP client calls
-`create_token_set`, `create_design_from_html`, `apply_token`, `modify_shape`,
-`update_selection_from_html` or `upload_media`, and a Penpot file changes. The
+`write_markup` (import / patch), `edit`, `tokens`, `components`, `library`,
+`pages`, `upload_media` or `undo`, and a Penpot file changes. The
 harness plays the MCP client. The proof never comes from the MCP's own
 answer: it comes from the file Penpot stored, the picture Penpot itself
 renders, and the editor opening that file.
@@ -91,7 +91,7 @@ Single tool calls, for exploring or for a step a fixture lacks:
 ```bash
 $P mcp $R --list-tools
 $P mcp $R get_page_overview '{"maxDepth":3}'
-$P mcp $R modify_shape '{"shapeId":"${shape:Choose plan}","ops":{"radius":12}}'
+$P mcp $R edit '{"ops":[{"op":"set","ids":"${shape:Choose plan}","props":{"radius":12}}]}'
 ```
 
 The MCP runs as `node apps/mcp/bin/mcp.mjs` with `PENPOT_BASE_URL`,
@@ -166,9 +166,10 @@ Proof standards:
 - Look at `reference.png`, `render-*.png` and the diff yourself. The mismatch
   ratio is diluted by large flat fills: a missing word on a big card can stay
   under a few percent.
-- The MCP's `includeScreenshot` image and "Created board" text are claims, not
-  proof. Its screenshot is drawn by penpot-tools' own converter and can show
-  things Penpot does not render.
+- The MCP's `screenshot` image and its diff text are claims, not proof. The
+  image is Penpot's own render when the instance can render, otherwise a
+  converter preview captioned `APPROXIMATE` that can show things Penpot does
+  not render.
 - Report a failing check as a failure with its audit line. Never edit a spec
   to match what the MCP produced.
 

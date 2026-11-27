@@ -170,28 +170,72 @@ describe('resolvePositionOutput', () => {
   });
 });
 
+// A Penpot shape rotated `deg` degrees clockwise stores the rotation in its
+// centre-relative `transform` matrix: [cos, sin, -sin, cos, 0, 0].
+const rotationMatrix = (deg: number): GeomMatrix => {
+  const r = (deg * Math.PI) / 180;
+  return { a: Math.cos(r), b: Math.sin(r), c: -Math.sin(r), d: Math.cos(r), e: 0, f: 0 };
+};
+
+/** Applies a CSS `matrix(a, b, c, d, e, f)` string to a point. */
+const applyCssMatrix = (css: string, p: { x: number; y: number }) => {
+  const [a, b, c, d, e, f] = css
+    .match(/matrix\(([^)]*)\)/)![1]
+    .split(',')
+    .map(Number);
+  return { x: a * p.x + c * p.y + e, y: b * p.x + d * p.y + f };
+};
+
 describe('combinedTransformStyle', () => {
   it('returns empty string when no rotation and identity matrix', () => {
     expect(combinedTransformStyle(makeShape())).toBe('');
   });
 
-  it('returns rotate() when rotation is non-zero and matrix is identity', () => {
-    const result = combinedTransformStyle(makeShape({ rotation: 45 }));
-    expect(result).toContain('rotate(-45deg)');
-    expect(result).not.toContain('matrix');
-  });
-
-  it('returns matrix() when matrix is non-identity and no rotation', () => {
-    const nonIdentity: GeomMatrix = { a: 0.707, b: 0.707, c: -0.707, d: 0.707, e: 0, f: 0 };
-    const result = combinedTransformStyle(makeShape({ transform: nonIdentity }));
-    expect(result).toContain('matrix(');
+  it('emits the matrix alone for a Penpot shape rotated 30deg (no cancelling rotate())', () => {
+    const r30 = rotationMatrix(30);
+    const result = combinedTransformStyle(
+      makeShape({ rotation: 30, transform: r30, transformInverse: rotationMatrix(-30) }),
+    );
+    expect(result).toBe('transform: matrix(0.866, 0.5, -0.5, 0.866, 0, 0);');
     expect(result).not.toContain('rotate');
   });
 
-  it('combines rotation and non-identity matrix', () => {
-    const nonIdentity: GeomMatrix = { a: 0.707, b: 0.707, c: -0.707, d: 0.707, e: 0, f: 0 };
-    const result = combinedTransformStyle(makeShape({ rotation: 30, transform: nonIdentity }));
-    expect(result).toContain('rotate(-30deg)');
-    expect(result).toContain('matrix(');
+  it('rotates a 30deg Penpot shape clockwise on screen (y-down)', () => {
+    const result = combinedTransformStyle(
+      makeShape({ rotation: 30, transform: rotationMatrix(30) }),
+    );
+    // A point to the right of the centre moves DOWN (positive y) under a
+    // clockwise rotation — same as CSS rotate(30deg).
+    const p = applyCssMatrix(result, { x: 10, y: 0 });
+    expect(p.x).toBeCloseTo(10 * Math.cos(Math.PI / 6), 3);
+    expect(p.y).toBeCloseTo(10 * Math.sin(Math.PI / 6), 3);
+  });
+
+  it('emits a mirroring matrix for flipX', () => {
+    const flipX: GeomMatrix = { a: -1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+    const result = combinedTransformStyle(
+      makeShape({ flipX: true, transform: flipX, transformInverse: flipX }),
+    );
+    expect(result).toBe('transform: matrix(-1, 0, 0, 1, 0, 0);');
+  });
+
+  it('emits a mirroring matrix for flipY, even when Penpot reports rotation 180', () => {
+    const flipY: GeomMatrix = { a: 1, b: 0, c: 0, d: -1, e: 0, f: 0 };
+    const result = combinedTransformStyle(
+      makeShape({ flipY: true, rotation: 180, transform: flipY, transformInverse: flipY }),
+    );
+    expect(result).toBe('transform: matrix(1, 0, 0, -1, 0, 0);');
+  });
+
+  it('emits nothing for rotation with an identity matrix (Penpot draws it unrotated)', () => {
+    expect(combinedTransformStyle(makeShape({ rotation: 45 }))).toBe('');
+  });
+
+  it('emits nothing for rotation with no matrix', () => {
+    expect(combinedTransformStyle(makeShape({ rotation: 30, transform: undefined }))).toBe('');
+  });
+
+  it('ignores a whole-turn rotation with identity matrix', () => {
+    expect(combinedTransformStyle(makeShape({ rotation: 360 }))).toBe('');
   });
 });

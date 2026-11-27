@@ -459,7 +459,7 @@ export function applySetTokensStatus(
  * unused). Also the only JSON-safe way to rename a set that has tokens.
  */
 export interface MoveTokenSetChange {
-  type: 'move-token-set';
+  type: 'move-token-set' | 'move-token-set-group';
   fromPath: string[];
   toPath: string[];
   beforePath: string[] | null;
@@ -502,4 +502,96 @@ export function applyMoveTokenSet(
     lib.sets = leaves(dissocIn(placed, fromP));
     renameSetInThemes(lib, prevSet.name, set.name);
   }
+}
+
+function setFullPrefixed(path: readonly string[]): string[] {
+  return path.map((p, i) => (i === path.length - 1 ? `S-${p}` : `G-${p}`));
+}
+
+/** Sets inside the group at `path` (any depth), in tree order. */
+export function setsInGroup(lib: TokensLibModel, path: readonly string[]): TokenSetModel[] {
+  const prefix = `${path.join('/')}/`;
+  return lib.sets.filter((s) => s.name.startsWith(prefix));
+}
+
+/**
+ * Penpot `rename-set-group`: every set under `setGroupPath` gets the group
+ * part of its name replaced (`update-set` per set, in tree order, so the
+ * group keeps its place); themes follow each set's new name.
+ */
+export function applyRenameTokenSetGroup(
+  file: ReplicaFile,
+  c: { setGroupPath: string[]; setGroupFname: string },
+  ctx: ApplyContext,
+): void {
+  const lib = ensureLib(file);
+  if (!lib) return ctx.skip(c, 'file uses an external tokens source');
+  const from = c.setGroupPath.join('/');
+  const to = [...c.setGroupPath.slice(0, -1), c.setGroupFname].join('/');
+  const sets = setsInGroup(lib, c.setGroupPath);
+  if (sets.length === 0) return ctx.skip(c, `token set group ${from} not found`);
+  for (const set of sets) {
+    updateSet(lib, set.id, (x) => ({ ...x, name: to + x.name.slice(from.length) }));
+  }
+}
+
+/**
+ * Penpot `move-set-group`: from = to reorders the group among its siblings
+ * (before `beforePath`, or last); otherwise the group moves (before
+ * `beforePath` or appended) and its sets are renamed, themes following.
+ */
+export function applyMoveTokenSetGroup(
+  file: ReplicaFile,
+  c: MoveTokenSetChange,
+  ctx: ApplyContext,
+): void {
+  const lib = ensureLib(file);
+  if (!lib) return ctx.skip(c, 'file uses an external tokens source');
+  const tree = setTree(lib.sets);
+  const fromP = groupPrefixedPath(c.fromPath);
+  const toP = groupPrefixedPath(c.toPath);
+  let prev: unknown = tree;
+  for (const k of fromP) prev = isMap(prev) ? oget(prev as OMap<TokenSetModel>, k) : undefined;
+  if (!isMap<TokenSetModel>(prev)) return ctx.skip(c, 'set group to move not found');
+  const group = prev as unknown as TokenSetModel;
+  const before = c.beforePath
+    ? c.beforeGroup
+      ? groupPrefixedPath(c.beforePath)
+      : setFullPrefixed(c.beforePath)
+    : undefined;
+  if (fromP.join('\u0000') === toP.join('\u0000')) {
+    lib.sets = leaves(
+      oreorderBefore(tree, fromP.slice(0, -1), fromP[fromP.length - 1]!, group, before?.at(-1)),
+    );
+    return;
+  }
+  const fromStr = c.fromPath.join('/');
+  const toStr = c.toPath.join('/');
+  const renames = setsInGroup(lib, c.fromPath).map((x) => [
+    x.name,
+    toStr + x.name.slice(fromStr.length),
+  ]);
+  const placed = before ? oassocInBefore(tree, before, toP, group) : oassocIn(tree, toP, group);
+  const moved = leaves(dissocIn(placed, fromP));
+  const map = new Map(renames as Array<[string, string]>);
+  const ids = new Set(setsInGroup(lib, c.fromPath).map((x) => x.id));
+  lib.sets = moved.map((x) => (ids.has(x.id) ? { ...x, name: map.get(x.name) ?? x.name } : x));
+  for (const [a, b] of map) renameSetInThemes(lib, a, b);
+}
+
+/**
+ * Children of every group level of the set tree, in order, as `S-name` /
+ * `G-name` keys: `''` is the root, `'a/b'` the group a/b.
+ */
+export function setTreeLevels(lib: TokensLibModel): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const walk = (m: OMap<TokenSetModel>, path: string[]) => {
+    out.set(
+      path.join('/'),
+      m.entries.map(([k]) => k),
+    );
+    for (const [k, v] of m.entries) if (isMap<TokenSetModel>(v)) walk(v, [...path, k.slice(2)]);
+  };
+  walk(setTree(lib.sets), []);
+  return out;
 }

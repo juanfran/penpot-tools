@@ -1,0 +1,22 @@
+{
+  "name": "@penpot-tools/cli",
+  "version": "0.1.0",
+  "private": true,
+  "bin": {
+    "penpot-tools": "./bin/penpot-tools.mjs"
+  },
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/bin.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "test:conformance": "PENPOT_CONFORMANCE=1 vitest run src/live.conformance.test.ts"
+  },
+  "dependencies": {
+    "@penpot-tools/markup": "workspace:*",
+    "@penpot-tools/penpot-edit": "workspace:*",
+    "@penpot-tools/penpot-geom": "workspace:*",
+    "@penpot-tools/penpot-model": "workspace:*",
+    "@penpot-tools/penpot-text": "workspace:*"
+  }
+}

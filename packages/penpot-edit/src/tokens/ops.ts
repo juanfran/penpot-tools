@@ -312,11 +312,7 @@ function checkValue(
 }
 
 function warnIfInactive(b: PlanBuilder, set: TokenSetModel, what: string): void {
-  if (!status(b).activeSetIds.includes(set.id)) {
-    b.warn(
-      `${what} is in set "${set.name}", which is not active: it will not resolve until the set (or a theme with it) is active`,
-    );
-  }
+  if (!status(b).activeSetIds.includes(set.id)) b.noteInactiveSet(set.id, set.name, what);
 }
 
 // ---------------------------------------------------------------------------
@@ -752,6 +748,10 @@ function updateTheme(b: PlanBuilder, op: Extract<TokenOp, { op: 'update-theme' }
   };
   if (next.name !== cur.name || next.group !== cur.group)
     checkThemeName(b, next.group, next.name, cur.id);
+  // Nothing changes (set order carries no meaning): write nothing.
+  const key = (t: TokenThemeModel) =>
+    JSON.stringify({ ...themeAttrs(t), sets: [...t.sets].sort() });
+  if (key(next) === key(cur)) return false;
   b.emit({ type: 'set-token-theme', id: cur.id, attrs: themeAttrs(next) } as unknown as Change);
   // Penpot `generate-update-token-theme`: re-sync the active sets.
   const st = status(b);

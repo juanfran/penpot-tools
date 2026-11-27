@@ -10,10 +10,8 @@
  * on each other.
  */
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { conformanceEnv } from '../testing/conformance-env.ts';
 import {
   encodePathData,
   pathDataToString,
@@ -25,18 +23,13 @@ import type { Uuid } from '@penpot-tools/converter/types';
 import type { ReplicaFile } from '../types.ts';
 import { PenpotClient, type CreatedFile, type UploadedMedia } from './client.ts';
 
-const enabled = process.env['PENPOT_CONFORMANCE'] === '1';
-const BASE = process.env['PENPOT_BASE_URL'] ?? 'http://localhost:3450';
-const PROJECT = (process.env['PENPOT_TEST_PROJECT_ID'] ??
-  '08e7d139-a774-812a-8009-01b8a3e029e3') as Uuid;
+const CONF = conformanceEnv();
+const enabled = CONF.enabled;
+const BASE = CONF.baseUrl;
+const PROJECT = CONF.projectId as Uuid;
 
 function readToken(): string {
-  if (process.env['PENPOT_TOKEN']) return process.env['PENPOT_TOKEN'];
-  const state = JSON.parse(
-    readFileSync(join(homedir(), '.config/penpot-tools/state.json'), 'utf8'),
-  ) as { token?: string };
-  if (!state.token) throw new Error('no Penpot token in PENPOT_TOKEN or state.json');
-  return state.token;
+  return CONF.token();
 }
 
 const id = () => randomUUID() as Uuid;

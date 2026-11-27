@@ -8,17 +8,17 @@
  * (default: the devenv test team's Drafts). Creates one throwaway file and
  * deletes it at the end.
  */
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { conformanceEnv } from '../testing/conformance-env.ts';
 import type { Change } from '@penpot-tools/penpot-model';
+import { applyChanges } from '../apply/index.ts';
 import { getTokensStatus } from '../apply/tokens.ts';
+import { compareReplicas } from '../conformance/compare.ts';
 import { ROOT_ID } from '../apply/util.ts';
 import { PenpotClient, type CreatedFile } from '../client/index.ts';
 import { executeWrite } from '../execute.ts';
 import { ReplicaStore } from '../replica.ts';
-import { frame, rect } from '../testing/index.ts';
+import { frame, rect, uuid } from '../testing/index.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { planLibrary } from '../library/index.ts';
 import { planApplyToken } from './apply.ts';
@@ -27,20 +27,13 @@ import { resolveTokens } from './resolve.ts';
 import { measureTextChanges } from './text-layout.ts';
 import { textShape } from './testing.ts';
 
-const enabled = process.env['PENPOT_CONFORMANCE'] === '1';
-const BASE = process.env['PENPOT_BASE_URL'] ?? 'http://localhost:3450';
-const PROJECT = (process.env['PENPOT_TEST_PROJECT_ID'] ??
-  '08e7d139-a774-812a-8009-01b8a3e029e3') as Uuid;
+const CONF = conformanceEnv();
+const enabled = CONF.enabled;
+const BASE = CONF.baseUrl;
+const PROJECT = CONF.projectId as Uuid;
 
 function readToken(): string {
-  if (process.env['PENPOT_TOKEN']) return process.env['PENPOT_TOKEN'];
-  const state = JSON.parse(
-    readFileSync(join(homedir(), '.config/penpot-tools/state.json'), 'utf8'),
-  ) as {
-    token?: string;
-  };
-  if (!state.token) throw new Error('no Penpot token in PENPOT_TOKEN or state.json');
-  return state.token;
+  return CONF.token();
 }
 
 type Rec = Record<string, any>;
@@ -504,4 +497,95 @@ describe.skipIf(!enabled)('tokens + library conformance (real Penpot)', () => {
     );
     void ROOT_ID;
   });
+  it('set tree edits: group rename / move and set-order restores match the backend, and undo', async () => {
+    const ids = { a: uuid(), gx: uuid(), gy: uuid(), b: uuid(), th: uuid(), tok: uuid() };
+    const raw = (changes: unknown[]): WritePlan => ({
+      changes: changes as Change[],
+      inverse: [],
+      preconditions: [],
+      diff: [],
+      warnings: [],
+      rootIds: [],
+    });
+    await write(
+      raw([
+        { type: 'set-token-set', id: ids.a, attrs: { id: ids.a, name: 'OrdA', description: '' } },
+        {
+          type: 'set-token-set',
+          id: ids.gx,
+          attrs: { id: ids.gx, name: 'OrdG/x', description: '' },
+        },
+        {
+          type: 'set-token-set',
+          id: ids.gy,
+          attrs: { id: ids.gy, name: 'OrdG/y', description: '' },
+        },
+        { type: 'set-token-set', id: ids.b, attrs: { id: ids.b, name: 'OrdB', description: '' } },
+        {
+          type: 'set-token',
+          setId: ids.gx,
+          tokenId: ids.tok,
+          attrs: { id: ids.tok, name: 'ord.bg', type: 'color', value: '#ffffff', description: '' },
+        },
+        {
+          type: 'set-token-theme',
+          id: ids.th,
+          attrs: {
+            id: ids.th,
+            name: 'Ord',
+            group: 'ord',
+            sets: ['OrdA', 'OrdG/x'],
+            description: '',
+            isSource: false,
+          },
+        },
+      ]),
+      'tree seed',
+    );
+    const steps: Array<[string, unknown[]]> = [
+      [
+        'rename group',
+        [{ type: 'rename-token-set-group', setGroupPath: ['OrdG'], setGroupFname: 'OrdH' }],
+      ],
+      [
+        'reorder group',
+        [
+          {
+            type: 'move-token-set-group',
+            fromPath: ['OrdG'],
+            toPath: ['OrdG'],
+            beforePath: ['OrdA'],
+            beforeGroup: false,
+          },
+        ],
+      ],
+      [
+        'move group',
+        [
+          {
+            type: 'move-token-set-group',
+            fromPath: ['OrdG'],
+            toPath: ['OrdZ', 'OrdG'],
+            beforePath: null,
+            beforeGroup: null,
+          },
+        ],
+      ],
+      [
+        'delete a root set that sits before a group',
+        [{ type: 'set-token-set', id: ids.a, attrs: null }],
+      ],
+    ];
+    for (const [label, changes] of steps) {
+      const before = await read();
+      const res = await write(raw(changes), label);
+      const local = structuredClone(before);
+      applyChanges(local, changes as Change[]);
+      const after = await read();
+      expect(compareReplicas(local, after), label).toEqual([]);
+      expect(res.warnings ?? [], label).not.toContainEqual(expect.stringMatching(/cannot restore/));
+      await write(raw(res.plan.inverse), `undo ${label}`);
+      expect(compareReplicas(before, await read()), `undo ${label}`).toEqual([]);
+    }
+  }, 120_000);
 });

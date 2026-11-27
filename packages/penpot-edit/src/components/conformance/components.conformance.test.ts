@@ -17,10 +17,8 @@
  * PENPOT_TEST_PROJECT_ID (default: the devenv test team and its Drafts).
  */
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { conformanceEnv, frontendInfo, resolveTeamId } from '../../testing/conformance-env.ts';
 import type { Change } from '@penpot-tools/penpot-model';
 import { PenpotClient } from '../../client/index.ts';
 import { executeWrite } from '../../execute.ts';
@@ -53,19 +51,23 @@ import type { Objects, Rec } from '../model.ts';
 import { PenpotOracle } from './oracle.ts';
 import { compareComponents, compareTrees, IdMap } from './twins.ts';
 
-const enabled = process.env['PENPOT_CONFORMANCE'] === '1';
-const BASE = (process.env['PENPOT_BASE_URL'] ?? 'http://localhost:3450').replace(/\/+$/, '');
-const TEAM = process.env['PENPOT_TEST_TEAM_ID'] ?? '08e7d139-a774-812a-8009-01b8a3df1943';
-const PROJECT = (process.env['PENPOT_TEST_PROJECT_ID'] ??
-  '08e7d139-a774-812a-8009-01b8a3e029e3') as Uuid;
+const CONF = conformanceEnv();
+const enabled = CONF.enabled;
+const BASE = CONF.baseUrl;
+const PROJECT = CONF.projectId as Uuid;
 
 function token(): string {
-  if (process.env['PENPOT_TOKEN']) return process.env['PENPOT_TOKEN'];
-  const s = JSON.parse(
-    readFileSync(join(homedir(), '.config/penpot-tools/state.json'), 'utf8'),
-  ) as { token?: string };
-  if (!s.token) throw new Error('no Penpot token');
-  return s.token;
+  return CONF.token();
+}
+
+// The oracle drives Penpot's own editor through the namespaces a shadow-cljs
+// development build exposes; release images (Docker tags, design.penpot.app)
+// do not, so there is nothing to compare against there.
+const devBuild = enabled && (await frontendInfo(BASE)).devBuild;
+if (enabled && !devBuild) {
+  console.warn(
+    `[components conformance] skipped: ${BASE} serves a release frontend build; the editor oracle needs a development build (devenv).`,
+  );
 }
 
 const id = () => randomUUID() as Uuid;
@@ -126,7 +128,7 @@ function twin(shapes: Shape[], ids: IdMap): Shape[] {
   });
 }
 
-describe.skipIf(!enabled)('component planners vs the Penpot editor', () => {
+describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
   let client: PenpotClient;
   let store: ReplicaStore;
   let oracle: PenpotOracle;
@@ -140,7 +142,12 @@ describe.skipIf(!enabled)('component planners vs the Penpot editor', () => {
   beforeAll(async () => {
     client = new PenpotClient({ baseUrl: BASE, token: token() });
     store = new ReplicaStore(client);
-    oracle = new PenpotOracle({ baseUrl: BASE, token: token(), teamId: TEAM, timeoutMs: 40_000 });
+    oracle = new PenpotOracle({
+      baseUrl: BASE,
+      token: token(),
+      teamId: await resolveTeamId(CONF),
+      timeoutMs: 40_000,
+    });
     F = (await client.createFile(PROJECT, `conformance-components-${new Date().toISOString()}`)).id;
     L = (await client.createFile(PROJECT, `conformance-components-lib-${new Date().toISOString()}`))
       .id;
@@ -737,7 +744,31 @@ describe.skipIf(!enabled)('component planners vs the Penpot editor', () => {
     await ours(F, () => undo(inst));
     const after = await client.getFile(F);
     expect(changedShapes(before, after)).toEqual([]);
-  }, 120_000);
+
+    // Soft delete / restore and their undos: restore-component and a soft
+    // del-component (+ mod-component with the stored objects), as Penpot's undo.
+    const comp = (f: ReplicaFile) => {
+      const { modifiedAt: _m, ...c } = ((f.data as unknown as Rec)['components'] as Rec)[
+        K['otherComp']!
+      ] as Rec;
+      return c;
+    };
+    const del = await ours(F, (f) => planDeleteComponent(f, K['otherComp']!));
+    const deleted = await client.getFile(F);
+    const res = await ours(F, (f) => planRestoreComponent(f, K['otherComp']!));
+    expect(res.inverse.map((c) => c.type)).toContain('del-component');
+    await ours(F, () => undo(res));
+    const reDeleted = await client.getFile(F);
+    expect(comp(reDeleted)).toEqual(comp(deleted));
+    expect(changedShapes(deleted, reDeleted)).toEqual([]);
+    expect(del.inverse).toContainEqual(
+      expect.objectContaining({ type: 'restore-component', id: K['otherComp'] }),
+    );
+    await ours(F, () => undo(del));
+    const restored = await client.getFile(F);
+    expect(comp(restored)).toEqual(comp(after));
+    expect(changedShapes(after, restored)).toEqual([]);
+  }, 180_000);
 
   it('the file opens in the editor: valid, no errors, no auto-repair', async () => {
     for (const [fileId, pageId] of [

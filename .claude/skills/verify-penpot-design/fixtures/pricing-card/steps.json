@@ -1,10 +1,11 @@
 [
   {
-    "tool": "create_token_set",
+    "tool": "tokens",
     "args": {
-      "sets": [
+      "ops": [
         {
-          "setName": "core",
+          "op": "create-set",
+          "name": "core",
           "tokens": [
             { "name": "color.surface", "type": "color", "value": "#0f172a" },
             { "name": "color.on-surface", "type": "color", "value": "#f8fafc" },
@@ -21,12 +22,13 @@
     }
   },
   {
-    "tool": "create_design_from_html",
+    "tool": "write_markup",
     "args": {
+      "mode": "import",
       "name": "Pricing card",
       "position": { "x": 400, "y": 0 },
-      "html": { "$file": "design.html" },
-      "includeScreenshot": true
+      "markup": { "$file": "design.html" },
+      "screenshot": true
     }
   }
 ]

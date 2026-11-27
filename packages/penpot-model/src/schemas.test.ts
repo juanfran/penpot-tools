@@ -6,6 +6,7 @@ import {
   validateShape,
 } from './schemas.ts';
 import { ROOT_ID } from './changes.ts';
+import { encodeUpdateFileBody } from './wire.ts';
 
 const PAGE = '11111111-1111-4111-8111-111111111111';
 const ID = '22222222-2222-4222-8222-222222222222';
@@ -286,5 +287,80 @@ describe('validateShape', () => {
       'layoutGap.rowGap: expected a number >= 0',
       `layoutGridCells.${ID}.position: expected one of auto|manual|area, got "nowhere"`,
     ]);
+  });
+});
+
+describe('component changes carry the fields Penpot reads', () => {
+  const COMP = '33333333-3333-4333-8333-333333333333';
+  it('mod-component: annotation, main instance, variant fields, objects (map or null)', () => {
+    const mod = {
+      type: 'mod-component',
+      id: COMP,
+      name: 'Button',
+      path: 'ui',
+      mainInstanceId: ID,
+      mainInstancePage: PAGE,
+      annotation: 'Primary action',
+      variantId: ID,
+      variantProperties: [{ name: 'State', value: 'On' }],
+      objects: { [ID]: rect() },
+    };
+    expect(validateChanges([mod])).toEqual({ ok: true });
+    expect(validateChanges([{ ...mod, objects: null, annotation: null, variantId: null }])).toEqual(
+      { ok: true },
+    );
+    expect(validateChanges([{ ...mod, annotations: 'typo' }]).ok).toBe(false);
+    // untyped over JSON (not in Penpot's schema): stored as strings
+    const json = validateChanges([mod], { wire: 'json' });
+    expect(json.ok ? [] : json.errors).toHaveLength(3);
+    expect(
+      validateChanges([
+        {
+          type: 'add-component',
+          id: COMP,
+          name: 'B',
+          path: '',
+          mainInstanceId: ID,
+          mainInstancePage: PAGE,
+          annotation: 'note',
+        },
+      ]),
+    ).toEqual({ ok: true });
+  });
+
+  it('the Transit encoder types the new fields (uuid keys, shape records)', () => {
+    const body = JSON.parse(
+      encodeUpdateFileBody(
+        {
+          id: PAGE,
+          sessionId: ID,
+          revn: 1,
+          vern: 0,
+          changes: [
+            {
+              type: 'mod-component',
+              id: COMP,
+              name: 'Button',
+              path: '',
+              mainInstanceId: ID,
+              mainInstancePage: PAGE,
+              annotation: 'note',
+              objects: { [ID]: rect() },
+            },
+            { type: 'mod-component', id: COMP, name: 'Button', path: '', objects: null },
+          ] as never,
+        },
+        { verbose: true },
+      ),
+    );
+    const [withObjects, dropObjects] = body['~:changes'];
+    expect(withObjects['~:main-instance-id']).toBe(`~u${ID}`);
+    expect(withObjects['~:annotation']).toBe('note');
+    const objects = withObjects['~:objects'];
+    expect(JSON.stringify(objects)).toContain(`~u${ID}`);
+    expect(JSON.stringify(objects)).toContain('~#shape');
+    expect(dropObjects['~:objects']).toBeNull();
+    // absent stays absent (Penpot keeps the stored shapes)
+    expect('~:annotation' in dropObjects).toBe(false);
   });
 });

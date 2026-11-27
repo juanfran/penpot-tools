@@ -8,6 +8,8 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+// Waiting and seeding are shared with scripts/penpot-docker.mjs (CI conformance).
+import { seedBot, tokenIsBot, waitForPenpot } from '../../../../scripts/lib/penpot-instance.mjs';
 
 const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = path.resolve(SKILL_DIR, '../../..');
@@ -166,58 +168,34 @@ async function cmdUp() {
   const up = compose(['up', '-d'], { stdio: 'inherit' });
   if (up.status !== 0) die('docker compose up failed');
   process.stderr.write(`waiting for Penpot ${VERSION} at ${BASE} `);
-  let ok = false;
-  for (let i = 0; i < 100; i++) {
-    try {
-      const res = await rpc('get-profile', {}, { raw: true });
-      const front = await fetch(`${BASE}/`);
-      if (res.status === 200 && front.ok) {
-        ok = true;
-        break;
-      }
-    } catch {
-      /* not up yet */
-    }
-    process.stderr.write('.');
-    await sleep(3000);
-  }
+  const ok = await waitForPenpot(BASE, { onTick: () => process.stderr.write('.') });
   process.stderr.write('\n');
   if (!ok) die('Penpot did not become ready; see `ppv logs`');
 
   if (fs.existsSync(INSTANCE_FILE)) {
     const inst = readJson(INSTANCE_FILE);
-    const res = await rpc('get-profile', {}, { token: inst.token, raw: true });
-    if (res.ok && (await res.json()).email === BOT.email) {
+    if (await tokenIsBot(BASE, inst.token, BOT)) {
       console.log(`READY ${BASE} (existing seed, team ${inst.teamId})`);
       return;
     }
     console.error('stale .instance.json; reseeding');
   }
 
-  const prep = await rpc('prepare-register-profile', BOT, { raw: true });
-  const prepBody = await prep.json();
-  if (prep.ok) {
-    await rpc('register-profile', { token: prepBody.token });
-  } else if (prepBody.code !== 'email-already-exists') {
-    die(`register failed: ${JSON.stringify(prepBody)}`);
-  }
-  const cookie = await login();
-  const { token } = await rpc('create-access-token', { name: `ppv-${Date.now()}` }, { cookie });
-  const profile = await rpc('get-profile', {}, { token });
+  const seed = await seedBot(BASE, BOT);
   writeJson(
     INSTANCE_FILE,
     {
       baseUrl: BASE,
       version: VERSION,
       email: BOT.email,
-      profileId: profile.id,
-      teamId: profile.defaultTeamId,
-      token,
+      profileId: seed.profileId,
+      teamId: seed.teamId,
+      token: seed.token,
       seededAt: new Date().toISOString(),
     },
     0o600,
   );
-  console.log(`READY ${BASE} (seeded, team ${profile.defaultTeamId})`);
+  console.log(`READY ${BASE} (seeded, team ${seed.teamId})`);
 }
 
 async function cmdDoctor() {

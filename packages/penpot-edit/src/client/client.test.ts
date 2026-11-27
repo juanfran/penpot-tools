@@ -282,6 +282,39 @@ describe('PenpotClient.getFile', () => {
     expect((f.data as unknown as Record<string, unknown>)['tokensLib']).toEqual({ Core: {} });
   });
 
+  it('builds the DTCG export itself when the backend has no get-file-tokens (< 2.20)', async () => {
+    const { c, calls } = client({
+      'get-file': [{ transit: transitFile() }],
+      // Unknown command: 404 without a code.
+      'get-file-tokens': [{ status: 404, body: { type: 'not-found' } }],
+    });
+    const f = await c.getFile(FILE, { dtcg: true });
+    expect((f.data as unknown as Record<string, unknown>)['tokensLib']).toEqual({
+      Core: { radius: { m: { $value: '8', $type: 'borderRadius', $description: '' } } },
+      $themes: [
+        {
+          name: 'Dark',
+          selectedTokenSets: { Core: 'enabled' },
+          id: 'ext-1',
+          group: 'Mode',
+          description: '',
+          isSource: false,
+        },
+      ],
+      $metadata: { tokenSetOrder: ['Core'], activeThemes: ['Mode/Dark'], activeSets: [] },
+    });
+    // Learned: the next export does not ask again.
+    await c.getFile(FILE, { dtcg: true });
+    expect(calls.filter((x) => x.method === 'get-file-tokens')).toHaveLength(1);
+  });
+
+  it('keeps a missing file a missing file for get-file-tokens', async () => {
+    const { c } = client({
+      'get-file-tokens': [{ status: 404, body: { type: 'not-found', code: 'object-not-found' } }],
+    });
+    await expect(c.getFileTokensDtcg(FILE)).rejects.toMatchObject({ code: 'object-not-found' });
+  });
+
   it('negotiates features from feature-not-supported and reuses them for writes', async () => {
     const warnings: string[] = [];
     const notSupported = {
@@ -507,6 +540,139 @@ describe('PenpotClient.updateFile', () => {
       commits: [{ changes: [rectChange()] }],
     });
     expect(r).toMatchObject({ saved: false, revn: 2, acceptedCommitIds: [] });
+  });
+
+  it('emulates the prefix save on a backend without partial saves (< 2.20)', async () => {
+    const warnings: string[] = [];
+    const sent: string[][] = [];
+    let stored = 2;
+    const { c, calls } = client(
+      {
+        'update-file': ({ body }) => {
+          const b = body as {
+            id: string;
+            revn: number;
+            changesWithMetadata?: Array<{ commitId: string; changes: Change[] }>;
+          };
+          // The probe: a random file with a malformed commit-id.
+          if (b.id !== FILE)
+            return { status: 404, body: { type: 'not-found', code: 'object-not-found' } };
+          const ids = b.changesWithMetadata!.map((x) => x.commitId);
+          sent.push(ids);
+          if (ids.includes('bad'))
+            return {
+              status: 400,
+              body: {
+                type: 'validation',
+                code: 'referential-integrity',
+                hint: 'bad parent',
+                details: [1],
+              },
+            };
+          stored++;
+          return {
+            body: {
+              revn: stored - 1,
+              lagged: [
+                { id: `row-${stored}`, revn: stored, fileId: FILE, sessionId: 's', changes: [] },
+              ],
+            },
+          };
+        },
+      },
+      warnings,
+    );
+    const r = await c.updateFile({
+      fileId: FILE,
+      revn: 2,
+      vern: 0,
+      features: [],
+      changes: [],
+      sessionId: 's',
+      commits: [
+        { changes: [rectChange()], commitId: 'c1' as Uuid },
+        { changes: [rectChange()], commitId: 'c2' as Uuid },
+        { changes: [rectChange()], commitId: 'bad' as Uuid },
+        { changes: [rectChange()], commitId: 'c4' as Uuid },
+      ],
+    });
+    // atomic try, probe (not recorded in `sent`), then c1, c2, bad.
+    expect(sent).toEqual([['c1', 'c2', 'bad', 'c4'], ['c1'], ['c2'], ['bad']]);
+    expect(calls.filter((x) => x.method === 'update-file')).toHaveLength(5);
+    expect(r).toMatchObject({
+      saved: true,
+      emulatedCommits: true,
+      previousRevn: 2,
+      revn: 4,
+      acceptedCommitIds: ['c1', 'c2'],
+      rejected: {
+        commitIds: ['bad', 'c4'],
+        failedCommitId: 'bad',
+        error: {
+          type: 'validation',
+          code: 'referential-integrity',
+          hint: 'bad parent',
+          details: [1],
+        },
+      },
+    });
+    expect(r.lagged).toEqual([]);
+    expect(warnings.join('\n')).toMatch(/no partial saves/);
+
+    // Probed once: a second failing save goes straight to one-by-one.
+    sent.length = 0;
+    const r2 = await c.updateFile({
+      fileId: FILE,
+      revn: 4,
+      vern: 0,
+      features: [],
+      changes: [],
+      sessionId: 's',
+      commits: [{ changes: [rectChange()], commitId: 'bad' as Uuid }],
+    });
+    expect(sent).toEqual([['bad']]);
+    expect(r2).toMatchObject({
+      saved: false,
+      revn: 4,
+      acceptedCommitIds: [],
+      emulatedCommits: true,
+    });
+  });
+
+  it('rethrows a failing multi-commit save when the backend has partial saves', async () => {
+    const { c } = client({
+      'update-file': ({ body }) =>
+        (body as { id: string }).id !== FILE
+          ? { status: 400, body: { type: 'validation', code: 'params-validation' } }
+          : { status: 500, body: { type: 'internal', code: 'boom' } },
+    });
+    await expect(
+      c.updateFile({
+        fileId: FILE,
+        revn: 2,
+        vern: 0,
+        features: [],
+        changes: [],
+        commits: [{ changes: [rectChange()] }, { changes: [rectChange()] }],
+      }),
+    ).rejects.toMatchObject({ status: 500, code: 'boom' });
+  });
+
+  it('never emulates around conflicts', async () => {
+    const { c, calls } = client({
+      'update-file': [{ status: 400, body: { type: 'validation', code: 'revn-conflict' } }],
+    });
+    await expect(
+      c.updateFile({
+        fileId: FILE,
+        revn: 9,
+        vern: 0,
+        features: [],
+        changes: [],
+        commits: [{ changes: [rectChange()] }, { changes: [rectChange()] }],
+      }),
+    ).rejects.toMatchObject({ code: 'revn-conflict' });
+    expect(calls).toHaveLength(1);
   });
 
   it('surfaces revn/vern conflicts as typed errors', async () => {

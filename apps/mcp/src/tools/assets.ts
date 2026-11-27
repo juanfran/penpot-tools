@@ -1,8 +1,10 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Page, Shape } from '@penpot-tools/converter/types';
-import { fetchPage, getPenpotBase, imageUrlFor } from '../penpot-api.ts';
+import { getPenpotBase, imageUrlFor } from '../penpot-api.ts';
+import { loadPage as fetchPage } from '../runtime.ts';
 import { requireToken, resolvePage } from '../state.ts';
+import { READ_ANNOTATIONS } from './write/schemas.ts';
 
 const MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024;
 
@@ -106,9 +108,10 @@ export function registerAssetTools(server: McpServer): void {
       description:
         'Enumerates every unique image media referenced by the current page (image shapes, fill images, stroke images). Returns id, mediaType, dimensions, the Penpot asset URL, and the shapes that reference it. Use this before "download_asset" to know which ids are available.',
       inputSchema: {
-        fileId: z.string().uuid().optional(),
-        pageId: z.string().uuid().optional(),
+        fileId: z.string().optional(),
+        pageId: z.string().optional(),
       },
+      annotations: READ_ANNOTATIONS,
     },
     async ({ fileId, pageId }) => {
       const token = await requireToken();
@@ -140,6 +143,7 @@ export function registerAssetTools(server: McpServer): void {
           .optional()
           .describe('Optional file id; falls back to the viewer selection.'),
       },
+      annotations: READ_ANNOTATIONS,
     },
     async ({ id }) => {
       const token = await requireToken();

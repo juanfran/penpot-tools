@@ -110,6 +110,21 @@ export interface DiffEntry {
   attrs?: string[];
 }
 
+/**
+ * Something a plan does on purpose that the data-loss checks (`simulate`
+ * hazards) would otherwise refuse as accidental.
+ *
+ * - `drop-component-fields`: a `mod-component` of `componentId` that does
+ *   not carry these fields removes them on purpose (Penpot's mod-component
+ *   drops what it does not carry), e.g. a variant restored as a plain
+ *   component once its variant set is gone.
+ */
+export type PlanIntent = {
+  kind: 'drop-component-fields';
+  componentId: Uuid;
+  fields: Array<'annotation' | 'variantId' | 'variantProperties'>;
+};
+
 /** Output of every planner. Pure data: nothing has been sent yet. */
 export interface WritePlan {
   changes: Change[];
@@ -126,6 +141,8 @@ export interface WritePlan {
    * instead of dropping the failing shapes' changes.
    */
   atomic?: boolean;
+  /** Data removals the plan intends (see {@link PlanIntent}); honoured by the hazard check. */
+  intents?: PlanIntent[];
 }
 
 export interface WriteResult {

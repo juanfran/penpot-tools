@@ -12,12 +12,13 @@ import type {
   RegObjectsChange,
   ReorderChildrenChange,
 } from '@penpot-tools/penpot-model';
-import { toCamel } from '@penpot-tools/penpot-model';
+import { parseSvgPath, toCamel } from '@penpot-tools/penpot-model';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import { setMaskSelrect, updateGroupSelrect } from './geometry.ts';
 import { setShapeAttr } from './touched.ts';
 import {
   appendAtTheEnd,
+  deepEqual,
   getChildrenIds,
   getParentIds,
   inComponentCopy,
@@ -90,11 +91,28 @@ export function applyModObj(file: ReplicaFile, c: ModObjChange, ctx: ApplyContex
       case 'set':
         // Our changes use camelCase attrs; lagged changes from the backend
         // come with Penpot's own kebab-case keyword (`applied-tokens`).
+        flagUnparsedPath(shape, toCamel(op.attr), op.val, ctx);
         setShapeAttr(shape, toCamel(op.attr), op.val, {
           ignoreTouched: op.ignoreTouched,
           ignoreGeometry: op.ignoreGeometry,
         });
         break;
+      case 'assign': {
+        // Penpot: decode `value` with the shape schema, then one `set` per
+        // key whose value differs, with the same flags.
+        for (const [k, v] of Object.entries(op.value)) {
+          if (v === undefined) continue;
+          const attr = toCamel(k);
+          const cur = shape[attr];
+          if ((v ?? null) === null ? (cur ?? null) === null : deepEqual(v, cur)) continue;
+          flagUnparsedPath(shape, attr, v, ctx);
+          setShapeAttr(shape, attr, v, {
+            ignoreTouched: op.ignoreTouched,
+            ignoreGeometry: op.ignoreGeometry,
+          });
+        }
+        break;
+      }
       case 'set-touched': {
         const t = op.touched;
         if (!inComponentCopy(shape) || !t || t.length === 0) delete shape.touched;
@@ -109,6 +127,17 @@ export function applyModObj(file: ReplicaFile, c: ModObjChange, ctx: ApplyContex
         ctx.unsupported(`mod-obj operation ${(op as { type: string }).type}`);
     }
   }
+}
+
+/**
+ * Penpot parses a path `content` given as an SVG string; arcs and
+ * quadratics become curves we do not reproduce, so the replica keeps the
+ * string and is flagged approximate (refetched before it is trusted).
+ */
+function flagUnparsedPath(shape: ShapeRecord, attr: string, val: unknown, ctx: ApplyContext) {
+  if (attr !== 'content' || typeof val !== 'string') return;
+  if (shape.type !== 'path' && shape.type !== 'bool') return;
+  if (!parseSvgPath(val)) ctx.approximate(`path ${String(shape.id)}: SVG content parsed by Penpot`);
 }
 
 // --- del-obj ----------------------------------------------------------------

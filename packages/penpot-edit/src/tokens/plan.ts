@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { validateChanges, type Change, type ShapeType } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
+import { getTokensStatus } from '../apply/tokens.ts';
 import { deepEqual, ROOT_ID, type Objects, type ShapeRecord } from '../apply/util.ts';
 import { diffOf } from '../diff.ts';
 import { PlanContext, PlanError } from '../ops/context.ts';
@@ -47,6 +48,35 @@ export class PlanBuilder {
   ) {
     this.work = structuredClone(original);
     this.newId = opts.newId ?? (() => randomUUID() as Uuid);
+  }
+
+  /** New tokens in sets that were inactive when created, checked once more at `finish`. */
+  private readonly inactive = new Map<Uuid, { name: string; what: string[]; label: string }>();
+
+  /**
+   * `what` lands in a set that is not active now. Reported once per set by
+   * `finish`, and only if the set is still inactive at the end of the plan
+   * (a later op of the same plan may activate it, e.g. through a theme).
+   */
+  noteInactiveSet(setId: Uuid, setName: string, what: string): void {
+    const e = this.inactive.get(setId) ?? { name: setName, what: [], label: this.label };
+    e.name = setName;
+    if (!e.what.includes(what)) e.what.push(what);
+    this.inactive.set(setId, e);
+  }
+
+  private inactiveWarnings(): string[] {
+    const active = new Set(getTokensStatus(this.work)?.activeSetIds ?? []);
+    const out: string[] = [];
+    for (const [id, e] of this.inactive) {
+      if (active.has(id) || !this.work.tokens?.sets.some((x) => x.id === id)) continue;
+      const msg =
+        e.what.length === 1
+          ? `${e.what[0]} is in set "${e.name}", which is not active: it will not resolve until the set (or a theme with it) is active`
+          : `set "${e.name}" is not active: its ${e.what.length} new token(s) will not resolve until the set (or a theme with it) is active`;
+      out.push(e.label ? `${e.label}: ${msg}` : msg);
+    }
+    return out;
   }
 
   warn(msg: string): void {
@@ -159,6 +189,7 @@ export class PlanBuilder {
       diff: diffOf(original, sim.post, changes),
       warnings: [
         ...this.warnings,
+        ...this.inactiveWarnings(),
         ...sim.report.approximate.map((a) => `local preview is approximate: ${a}`),
         ...sim.inexact,
       ],

@@ -1040,6 +1040,9 @@ export const changeSchemas: Record<string, z.ZodType> = {
     ]),
   ),
   'del-media': z.strictObject({ type: z.literal('del-media'), id: uuid }),
+  // Penpot's malli maps are open and `ctkl/add-component` / `mod-component`
+  // read more keys than the schema lists (`annotation`, and for mod-component
+  // `main-instance-*`, `objects`, `modified-at`); they travel as given.
   'add-component': z.strictObject({
     type: z.literal('add-component'),
     id: uuid,
@@ -1047,16 +1050,30 @@ export const changeSchemas: Record<string, z.ZodType> = {
     path: z.string(),
     mainInstanceId: uuid,
     mainInstancePage: uuid,
+    annotation: z.string().nullable().optional(),
     variantId: uuid.optional(),
     variantProperties: z.array(variantProperty).optional(),
   }),
+  /**
+   * Penpot `mod-component` REMOVES `annotation`, `variantId` and
+   * `variantProperties` when the change does not carry them (absent or nil),
+   * so planners always send the values to keep. `objects`: absent = keep the
+   * stored shapes of a deleted component, null = drop them, a map = replace.
+   */
   'mod-component': z.strictObject({
     type: z.literal('mod-component'),
     id: uuid,
     name: z.string().optional(),
     path: z.string().optional(),
-    variantId: uuid.optional(),
-    variantProperties: z.array(variantProperty).optional(),
+    mainInstanceId: uuid.optional(),
+    mainInstancePage: uuid.optional(),
+    annotation: z.string().nullable().optional(),
+    variantId: uuid.nullable().optional(),
+    variantProperties: z.array(variantProperty).nullable().optional(),
+    objects: wire(z.record(z.string(), anyShapeSchema), { kind: 'map', keys: 'uuid' })
+      .nullable()
+      .optional(),
+    modifiedAt: instant.optional(),
   }),
   'del-component': z.strictObject({
     type: z.literal('del-component'),
@@ -1411,6 +1428,16 @@ export function validateChanges(
       errors.push(
         `${label}: skipUndelete cannot be sent over JSON (Penpot reads :skip-undelete?, JSON gives :skip-undelete); send it over Transit`,
       );
+    }
+
+    if (type === 'mod-component' && (opts.wire ?? 'transit') === 'json') {
+      for (const k of ['mainInstanceId', 'mainInstancePage', 'objects']) {
+        if (change[k] !== undefined && change[k] !== null) {
+          errors.push(
+            `${label}: ${k} cannot be sent over JSON (outside Penpot's mod-component schema, it would be stored untyped); send it over Transit`,
+          );
+        }
+      }
     }
 
     for (const key of ['del-obj', 'mov-objects', 'reorder-children', 'reg-objects', 'fix-obj']) {

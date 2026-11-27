@@ -1,0 +1,290 @@
+/**
+ * The one path every write tool takes: (complete texts) → `executeWrite`
+ * (queue, lockfile, preconditions, validation, Transit wire, journal) →
+ * compact response (writeId, diff, ALL warnings, failed preconditions, revn)
+ * → optional screenshot.
+ */
+import {
+  executeWrite,
+  measureTextChanges,
+  simulate,
+  touchedIds,
+  type DiffEntry,
+  type ReplicaFile,
+  type TokenWritePlan,
+  type WritePlan,
+  type WriteResult,
+} from '@penpot-tools/penpot-edit';
+import {
+  advanceSnapshots,
+  getJournal,
+  lockOptions,
+  rememberWrite,
+  textOptions,
+  type EngineContext,
+} from '../../runtime.ts';
+import { shotContent, takeShot } from '../../shots.ts';
+import type { McpContentBlock } from '../../screenshot.ts';
+import type { ToolResult } from '../result.ts';
+
+export interface WriteCall {
+  /** Tool label, e.g. `edit` or `write_markup patch`. */
+  tool: string;
+  ctx: EngineContext;
+  fileId: string;
+  pageId: string;
+  /** File the plan was computed from (for text measurement and previews). */
+  base: ReplicaFile;
+  plan: WritePlan;
+  dryRun?: boolean;
+  screenshot?: boolean;
+  /** Where the target came from, echoed back (the selection is read once per call). */
+  targetLine: string;
+  /** Extra lines after the diff (per-op results, ids…). */
+  extra?: string[];
+  /** Extra warnings found before planning. */
+  warnings?: string[];
+}
+
+const MAX_DIFF_LINES = 40;
+
+/** Planner notes about text position data that `completeTexts` re-measured. */
+const CLEARED_PD = /position[- ]?data (is )?cleared|lays the text out again/i;
+
+/**
+ * Texts the plan leaves without `positionData` (edited text, resized text,
+ * text overrides…) are measured with penpot-text so the file is complete
+ * without opening the editor. On failure the plan is kept and a warning says
+ * Penpot will lay them out on open.
+ */
+export async function completeTexts(
+  ctx: EngineContext,
+  file: ReplicaFile,
+  plan: WritePlan,
+  pageId: string,
+): Promise<{ plan: WritePlan; warnings: string[] }> {
+  if (plan.changes.length === 0) return { plan, warnings: [] };
+  let post: ReplicaFile;
+  try {
+    post = simulate(file, plan.changes, { intents: plan.intents }).post;
+  } catch {
+    return { plan, warnings: [] };
+  }
+  const ids = touchedIds(plan.changes);
+  const texts: Array<{ pageId: string; id: string }> = [];
+  for (const pid of post.data.pages) {
+    const objects = (post.data.pagesIndex[pid]?.objects ?? {}) as unknown as Record<
+      string,
+      Record<string, unknown>
+    >;
+    for (const id of ids) {
+      const s = objects[id];
+      if (!s || s['type'] !== 'text') continue;
+      const pd = s['positionData'];
+      if (!Array.isArray(pd) || pd.length === 0) texts.push({ pageId: pid, id });
+    }
+  }
+  if (texts.length === 0) return { plan, warnings: [] };
+  const opts = textOptions(ctx);
+  if (!opts) {
+    return {
+      plan,
+      warnings: [
+        `${texts.length} text(s) left without position data (measurement off): Penpot lays them out when the file is opened`,
+      ],
+    };
+  }
+  try {
+    const measured = await measureTextChanges(
+      file,
+      { ...plan, textsToMeasure: texts } as unknown as TokenWritePlan,
+      opts,
+    );
+    // Keep what the measured plan does not carry (intents, per-op results…).
+    const out: WritePlan = {
+      ...plan,
+      ...measured,
+      ...(plan.intents ? { intents: plan.intents } : {}),
+      // The texts now have position data: drop the planners' "cleared" notes.
+      warnings: measured.warnings.filter((w) => !CLEARED_PD.test(w)),
+    };
+    return { plan: out, warnings: [] };
+  } catch (err) {
+    void pageId;
+    return {
+      plan,
+      warnings: [
+        `could not measure ${texts.length} edited text(s) (${(err as Error).message}); Penpot lays them out when the file is opened`,
+      ],
+    };
+  }
+}
+
+function kindCounts(diff: readonly DiffEntry[]): string {
+  const c = { created: 0, modified: 0, deleted: 0, moved: 0 };
+  for (const d of diff) c[d.kind]++;
+  return `${c.created} created · ${c.modified} modified · ${c.deleted} deleted · ${c.moved} moved`;
+}
+
+const SIGIL: Record<DiffEntry['kind'], string> = {
+  created: '+',
+  modified: '~',
+  deleted: '-',
+  moved: '↕',
+};
+
+/**
+ * Created/deleted layers inside a created/deleted parent are folded into it
+ * (`(+N inside)`): a duplicated board is one line, not one per layer.
+ */
+function fold(entries: readonly DiffEntry[]): Array<DiffEntry & { inside?: number }> {
+  const byLen = [...entries].sort((a, b) => a.path.length - b.path.length);
+  const tops: Array<DiffEntry & { inside?: number }> = [];
+  for (const d of byLen) {
+    const parent = tops.find((t) => t.path && d.path.startsWith(`${t.path} / `));
+    if (parent) parent.inside = (parent.inside ?? 0) + 1;
+    else tops.push({ ...d });
+  }
+  return entries.flatMap((d) => tops.filter((t) => t.id === d.id));
+}
+
+export function formatDiff(diff: readonly DiffEntry[]): string[] {
+  const lines: string[] = [];
+  const order: DiffEntry['kind'][] = ['created', 'deleted', 'moved', 'modified'];
+  const sorted = order.flatMap((k) => {
+    const of = diff.filter((d) => d.kind === k);
+    return k === 'created' || k === 'deleted' ? fold(of) : of;
+  });
+  for (const d of sorted.slice(0, MAX_DIFF_LINES)) {
+    const path = d.path || d.name || d.id;
+    const attrs = d.attrs?.length ? ` [${d.attrs.join(', ')}]` : '';
+    const id = d.kind === 'created' ? ` ${d.id}` : '';
+    const inside = 'inside' in d && d.inside ? ` (+${d.inside} inside)` : '';
+    lines.push(`${SIGIL[d.kind]} ${path}${attrs}${id}${inside}`);
+  }
+  if (sorted.length > MAX_DIFF_LINES) {
+    const rest = sorted.slice(MAX_DIFF_LINES);
+    const by = new Map<string, number>();
+    for (const d of rest) by.set(d.kind, (by.get(d.kind) ?? 0) + 1);
+    lines.push(
+      `… and ${rest.length} more (${[...by].map(([k, n]) => `${n} ${k}`).join(', ')}) — use find/get_page_overview for details`,
+    );
+  }
+  return lines;
+}
+
+function changeSummary(plan: WritePlan): string {
+  const by = new Map<string, number>();
+  for (const c of plan.changes) by.set(c.type, (by.get(c.type) ?? 0) + 1);
+  return [...by].map(([t, n]) => `${n} ${t}`).join(', ');
+}
+
+const STATUS_TEXT: Record<NonNullable<WriteResult['status']>, string> = {
+  written: 'written',
+  'dry-run': 'dry run (nothing written)',
+  noop: 'nothing to write',
+  refused: 'REFUSED (nothing written)',
+  rejected: 'REJECTED by Penpot (nothing written)',
+};
+
+/** Top-level boards that contain the diff's shapes (for the screenshot). */
+export function shotIds(file: ReplicaFile, pageId: string, plan: WritePlan): string[] {
+  const objects = (file.data.pagesIndex[pageId]?.objects ?? {}) as Record<
+    string,
+    { parentId?: string; id: string }
+  >;
+  const ROOT = '00000000-0000-0000-0000-000000000000';
+  const top = (id: string): string | undefined => {
+    let cur = objects[id];
+    let guard = 0;
+    while (cur && cur.parentId && cur.parentId !== ROOT && guard++ < 200)
+      cur = objects[cur.parentId];
+    return cur && cur.id !== ROOT ? cur.id : undefined;
+  };
+  const out = new Set<string>();
+  const seeds = plan.rootIds.length ? plan.rootIds : plan.diff.map((d) => d.id);
+  for (const id of seeds) {
+    const t = top(id);
+    if (t) out.add(t);
+    if (out.size >= 6) break;
+  }
+  return [...out];
+}
+
+export async function runWrite(call: WriteCall): Promise<ToolResult> {
+  const { ctx, fileId, pageId } = call;
+  const measured = await completeTexts(ctx, call.base, call.plan, pageId);
+  const res = await executeWrite({
+    client: ctx.client,
+    store: ctx.store,
+    fileId: fileId as never,
+    plan: measured.plan,
+    dryRun: call.dryRun,
+    journal: getJournal(),
+    lock: lockOptions(),
+    label: call.tool,
+  });
+  if (res.status === 'written') {
+    advanceSnapshots(fileId, res.plan.changes);
+    rememberWrite(res.writeId, fileId);
+  }
+  const status = res.status ?? 'written';
+  const failed = status === 'refused' || status === 'rejected';
+  const lines: string[] = [];
+  lines.push(
+    `${call.tool}: ${STATUS_TEXT[status]}` +
+      (status === 'written' ? ` · writeId ${res.writeId}` : '') +
+      ` · revn ${res.revn}`,
+  );
+  lines.push(call.targetLine);
+  if (res.plan.changes.length && status !== 'noop') {
+    lines.push(`changes: ${changeSummary(res.plan)}`);
+  }
+  const diff = status === 'refused' || status === 'rejected' ? call.plan.diff : res.plan.diff;
+  if (diff.length) {
+    lines.push(`${failed ? 'planned (not written)' : 'diff'}: ${kindCounts(diff)}`);
+    lines.push(...formatDiff(diff));
+  }
+  if (call.extra?.length) lines.push(...call.extra);
+  if (res.failedPreconditions.length) {
+    lines.push(`failed preconditions (${res.failedPreconditions.length}):`);
+    for (const f of res.failedPreconditions) lines.push(`- ${f.reason}`);
+  }
+  const warnings = [
+    ...new Set([
+      ...(call.warnings ?? []),
+      ...measured.warnings,
+      ...res.plan.warnings,
+      ...(res.warnings ?? []),
+    ]),
+  ];
+  if (warnings.length) {
+    lines.push(`warnings (${warnings.length}):`);
+    for (const w of warnings) lines.push(`- ${w}`);
+  }
+  if (res.rejected) lines.push(`penpot: ${JSON.stringify(res.rejected).slice(0, 600)}`);
+  if (status === 'dry-run') lines.push('dry run: send the same call without dryRun to write it.');
+
+  const content: McpContentBlock[] = [{ type: 'text', text: lines.join('\n') }];
+  if (call.screenshot && (status === 'written' || status === 'dry-run' || status === 'noop')) {
+    const file =
+      status === 'dry-run' ? res.preview! : (ctx.store.peek(fileId as never) ?? call.base);
+    const ids = shotIds(file, pageId, res.plan.diff.length ? res.plan : call.plan);
+    try {
+      const shot = await takeShot({
+        ctx,
+        fileId,
+        pageId,
+        ids,
+        file,
+        ...(status === 'dry-run'
+          ? { approximateOnly: 'dry run: nothing saved for Penpot to render' }
+          : {}),
+      });
+      content.push(...shotContent(shot, 'screenshot'));
+    } catch (err) {
+      content.push({ type: 'text', text: `screenshot failed: ${(err as Error).message}` });
+    }
+  }
+  return failed ? { content, isError: true } : { content };
+}

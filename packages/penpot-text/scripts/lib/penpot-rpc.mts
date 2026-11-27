@@ -1,24 +1,18 @@
 /**
- * Minimal Penpot RPC client for the package scripts (JSON API). Reads the
- * token from $PENPOT_TOKEN or ~/.config/penpot-tools/state.json and never
- * prints it.
+ * Minimal Penpot RPC client for the package scripts (JSON API). Instance,
+ * token and project come from the shared conformance configuration
+ * (penpot-edit/src/testing/conformance-env.ts); the token is never printed.
  */
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { conformanceEnv } from '../../../penpot-edit/src/testing/conformance-env.ts';
 
-export const BASE_URL = (process.env['PENPOT_BASE_URL'] ?? 'http://localhost:3450').replace(
-  /\/$/,
-  '',
-);
+/** Instance root (shared conformance configuration: PENPOT_BASE_URL, default the devenv). */
+export const BASE_URL = conformanceEnv().baseUrl;
+
+/** Project for throwaway files (PENPOT_TEST_PROJECT_ID; devenv Drafts by default). */
+export const PROJECT_ID = conformanceEnv().projectId;
 
 export function readToken(): string {
-  if (process.env['PENPOT_TOKEN']) return process.env['PENPOT_TOKEN'];
-  const state = JSON.parse(
-    readFileSync(join(homedir(), '.config/penpot-tools/state.json'), 'utf8'),
-  ) as { token?: string };
-  if (!state.token) throw new Error('No Penpot token (set PENPOT_TOKEN or open the viewer)');
-  return state.token;
+  return conformanceEnv().token();
 }
 
 export const DEFAULT_FEATURES = [

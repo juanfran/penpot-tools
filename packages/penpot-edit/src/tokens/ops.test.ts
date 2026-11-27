@@ -18,10 +18,9 @@ function post(file: ReplicaFile, changes: unknown[]) {
 }
 
 /**
- * The plan's inverse brings the file back (shapes, library and status).
- * `setOrder: false` for plans with `move-token-set`: the engine's inverse
- * cannot always restore the set order (see the engine bug in the report);
- * the sets, tokens and themes still come back.
+ * The plan's inverse brings the file back (shapes, library and status),
+ * set order included. `setOrder: false` only compares sets, tokens and
+ * themes regardless of order.
  */
 function expectInvertible(file: ReplicaFile, changes: unknown[], o: { setOrder?: boolean } = {}) {
   const sim = simulate(file, changes as never);
@@ -125,7 +124,7 @@ describe('planTokens: sets', () => {
       'mode/day',
     ]);
     expect(after.tokens!.sets[1]!.tokens).toHaveLength(2);
-    expectInvertible(file, plan.changes, { setOrder: false });
+    expectInvertible(file, plan.changes);
 
     const moved = post(
       file,
@@ -143,7 +142,7 @@ describe('planTokens: sets', () => {
     const plan = planTokens(file, { op: 'rename-set-group', path: 'mode', newName: 'scheme' });
     const after = post(file, plan.changes);
     expect(after.tokens!.sets.map((s) => s.name)).toEqual(['core', 'scheme/light', 'scheme/dark']);
-    expectInvertible(file, plan.changes, { setOrder: false });
+    expectInvertible(file, plan.changes);
   });
 });
 
@@ -413,6 +412,56 @@ describe('planTokens: DTCG import', () => {
     expect(plan.warnings.join('\n')).toMatch(/unsupported type "cubicBezier"/);
     expect(plan.warnings.join('\n')).toMatch(/missing are not in the document/);
     expectInvertible(file, plan.changes);
+  });
+});
+
+describe('planTokens: import-dtcg is idempotent and warns once per inactive set', () => {
+  const doc = () => ({
+    core: { space: { $type: 'spacing', xl: { $value: '32' } } },
+    'brand/acme': {
+      color: {
+        $type: 'color',
+        a: { $value: '#ff0000' },
+        b: { $value: '#00ff00' },
+        c: { $value: '#0000ff' },
+      },
+    },
+    'brand/off': { size: { $type: 'sizing', s: { $value: '4' }, m: { $value: '8' } } },
+    $themes: [
+      {
+        name: 'Acme',
+        group: 'brand',
+        selectedTokenSets: { core: 'enabled', 'brand/acme': 'enabled' },
+      },
+    ],
+    $metadata: {
+      tokenSetOrder: ['core', 'brand/acme', 'brand/off'],
+      activeThemes: ['brand/Acme'],
+      activeSets: [],
+    },
+  });
+
+  it('a set activated by a theme of the same import gets no warning; an inactive one gets one', () => {
+    const { file } = themedFile();
+    const plan = planTokens(file, { op: 'import-dtcg', json: doc() });
+    const inactive = plan.warnings.filter((w) => /not active/.test(w));
+    expect(inactive).toHaveLength(1);
+    expect(inactive[0]).toMatch(/set "brand\/off" is not active: its 2 new token/);
+  });
+
+  it('importing the same document again writes nothing', () => {
+    const { file } = themedFile();
+    const once = post(file, planTokens(file, { op: 'import-dtcg', json: doc() }).changes);
+    const again = planTokens(once, { op: 'import-dtcg', json: doc() });
+    expect(again.changes).toEqual([]);
+    // an update-theme that changes nothing (sets in another order) is a no-op too
+    const t = once.tokens!.themes.find((x) => x.name === 'Acme')!;
+    const same = planTokens(once, {
+      op: 'update-theme',
+      theme: t.id,
+      sets: [...t.sets].reverse(),
+    });
+    expect(same.changes).toEqual([]);
   });
 });
 

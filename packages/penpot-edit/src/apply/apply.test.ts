@@ -154,6 +154,53 @@ describe('mod-obj', () => {
     expect(s['remoteSynced']).toBeUndefined();
   });
 
+  it('assign = one set per key that differs, same flags (Penpot process-operation :assign)', () => {
+    const f = makeFile();
+    const fills = [{ fillColor: '#ff0000', fillOpacity: 1 }];
+    const a = rect({ shapeRef: uuid(), fills, hidden: true, opacity: 1 });
+    const b = rect({ shapeRef: uuid(), fills });
+    seed(f, f.pageId, [a, b]);
+    applyChanges(f, [
+      ch({
+        type: 'mod-obj',
+        pageId: f.pageId,
+        id: a.id,
+        operations: [
+          // fills equal → no set, no touched; hidden null removes it; r1 differs
+          { type: 'assign', value: { fills: structuredClone(fills), hidden: null, r1: 8 } },
+        ],
+      }),
+      ch({
+        type: 'mod-obj',
+        pageId: f.pageId,
+        id: b.id,
+        operations: [{ type: 'assign', value: { r2: 3 }, ignoreTouched: true }],
+      }),
+    ]);
+    const sa = objectsOf(f, f.pageId)[a.id]!;
+    expect(sa['r1']).toBe(8);
+    expect(sa['hidden']).toBeUndefined();
+    expect(sa['touched']).toEqual(['visibility-group', 'radius-group']);
+    const sb = objectsOf(f, f.pageId)[b.id]!;
+    expect(sb['r2']).toBe(3);
+    expect(sb['touched']).toBeUndefined();
+  });
+
+  it('assign of an SVG path Penpot parses itself (arcs) flags the replica approximate', () => {
+    const f = makeFile();
+    const p = { ...rect({}), type: 'path', content: 'M0,0L10,0Z' };
+    seed(f, f.pageId, [p as never]);
+    const r = applyChanges(f, [
+      ch({
+        type: 'mod-obj',
+        pageId: f.pageId,
+        id: p.id,
+        operations: [{ type: 'assign', value: { content: 'M0,0 A5,5 0 0 1 10,0' } }],
+      }),
+    ]);
+    expect(r.approximate).toHaveLength(1);
+  });
+
   it('does not touch for equal values, sub-pixel geometry, ignoreTouched, ignoreGeometry or positionData', () => {
     const f = makeFile();
     const a = rect({ shapeRef: uuid(), x: 10 });

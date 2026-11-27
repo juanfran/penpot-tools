@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import type { Change } from '@penpot-tools/penpot-model';
+import { applyChanges } from './apply/index.ts';
+import { diffOf } from './diff.ts';
+import { frame, makeFile, rect, seed } from './testing/fixtures.ts';
+
+const ch = (c: unknown) => c as Change;
+
+function scene() {
+  const f = makeFile();
+  const a = frame({ name: 'A' });
+  const b = frame({ name: 'B', x: 500 });
+  const r = rect({ name: 'R', parentId: a.id, frameId: a.id });
+  seed(f, f.pageId, [a, b, r]);
+  return { f, p: f.pageId, a, b, r };
+}
+
+function diff(f: ReturnType<typeof scene>['f'], changes: Change[]) {
+  const post = structuredClone(f);
+  applyChanges(post, changes);
+  return diffOf(f, post, changes).map(({ kind, name, attrs, path }) => ({
+    kind,
+    name,
+    path,
+    ...(attrs ? { attrs } : {}),
+  }));
+}
+
+describe('diffOf', () => {
+  it('a shape modified then moved in the same plan reports both', () => {
+    const s = scene();
+    const set = ch({
+      type: 'mod-obj',
+      pageId: s.p,
+      id: s.r.id,
+      operations: [{ type: 'set', attr: 'name', val: 'R2' }],
+    });
+    const mov = ch({ type: 'mov-objects', pageId: s.p, parentId: s.b.id, shapes: [s.r.id] });
+    const both = [
+      { kind: 'modified', name: 'R2', path: 'B / R2', attrs: ['name'] },
+      { kind: 'moved', name: 'R2', path: 'B / R2' },
+    ];
+    expect(diff(s.f, [set, mov])).toEqual(both);
+    expect(diff(s.f, [mov, set])).toEqual([both[1], both[0]]);
+  });
+
+  it('assign keys count as modified attrs; created / deleted shapes report only that', () => {
+    const s = scene();
+    const n = rect({ name: 'N', parentId: s.a.id, frameId: s.a.id });
+    expect(
+      diff(s.f, [
+        ch({
+          type: 'mod-obj',
+          pageId: s.p,
+          id: s.a.id,
+          operations: [{ type: 'assign', value: { opacity: 0.5, hidden: true } }],
+        }),
+        ch({ type: 'add-obj', pageId: s.p, id: n.id, obj: n, parentId: s.a.id, frameId: s.a.id }),
+        ch({ type: 'mov-objects', pageId: s.p, parentId: s.b.id, shapes: [n.id] }),
+        ch({
+          type: 'mod-obj',
+          pageId: s.p,
+          id: s.r.id,
+          operations: [{ type: 'set', attr: 'name', val: 'gone' }],
+        }),
+        ch({ type: 'mov-objects', pageId: s.p, parentId: s.b.id, shapes: [s.r.id] }),
+        ch({ type: 'del-obj', pageId: s.p, id: s.r.id }),
+      ]),
+    ).toEqual([
+      { kind: 'modified', name: 'A', path: 'A', attrs: ['opacity', 'hidden'] },
+      { kind: 'created', name: 'N', path: 'B / N' },
+      { kind: 'deleted', name: 'R', path: 'A / R' },
+    ]);
+  });
+});

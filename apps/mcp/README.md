@@ -1,256 +1,161 @@
 # @penpot-tools/mcp
 
-MCP server that exposes the design the user currently has open in the **penpot-tools viewer** (`apps/viewer`) to any MCP-compatible client (Claude Code, Claude Desktop, Cursor, …).
+MCP server that lets an agent (Claude Code, Claude Desktop, Cursor, …) read a
+Penpot design as code and write to it, through Penpot's HTTP API only:
 
-The viewer writes the active selection (file / page / shape) and the Penpot access token to a small JSON file in the user's home directory. This MCP server reads from that file, calls Penpot directly, and converts the design into HTML using `@penpot-tools/converter`.
+- **No browser tab or plugin.** It talks to the instance with an access token.
+- **Safe in parallel.** Writes to a file are queued in the process and locked
+  across processes; each layer a write touches is checked against what was
+  read (per-layer preconditions), so concurrent agents, users and CI jobs do
+  not overwrite each other silently.
+- **Few tokens, no Penpot knowledge needed.** The agent reads and writes HTML
+  (the markup the reader emits is the markup the writer accepts) and typed
+  ops; short descriptions, detail in resources.
+- **No code execution.** Every write is a planned list of Penpot changes,
+  validated before it is sent, with its inverse journaled for `undo`.
+- **A real read-only mode** that registers no write tool.
 
-The server can run in two modes:
+The engine is `packages/penpot-edit` (planners, replica, `executeWrite`,
+journal, locks), `packages/markup` (the HTML dialect) and
+`packages/penpot-text` (fonts, text measurement).
 
-- **`read-write`** (default) — read tools + write tools. The agent can both inspect the design and modify it.
-- **`read-only`** — read tools only. Write tools are not registered at all, so the agent literally cannot modify the file even if it tries. Recommended for frontend work where you only want to mirror the design into code, never the other way around.
+## Tools
 
-Set the mode with the `PENPOT_MCP_MODE` env var. See [Read-only vs read-write](#read-only-vs-read-write) for setup snippets.
+Read (`readOnlyHint`):
 
-## What it does
+| Tool                    | What it does                                                                                                                                                         |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_current_selection` | `{fileId, pageId, shapeId?, teamId}` open in the viewer.                                                                                                             |
+| `get_html`              | Code for a shape or page: class-based HTML/JSX (or Tailwind) + CSS + design comments. `editable: true` → the markup `write_markup` patches (`data-id` per layer).    |
+| `get_page_overview`     | Bounded page tree (ids, names, types, bounds, text previews, layout, comment counts) and simple filtering.                                                           |
+| `find`                  | Layers by selector (name/path/type/text/token/colour/component/within…) → ids and layer paths. Same selectors as the write ops.                                      |
+| `get_page_tokens`       | Token sets/themes with resolved values, library colours and typographies, tokens applied on the page + `:root` CSS.                                                  |
+| `get_screenshot`        | PNG rendered **by the Penpot instance** (its exporter's render page). If that is unavailable: converter preview, explicitly marked `APPROXIMATE`. Inline or to file. |
+| `get_comments`          | Comment threads on a page or shape subtree, mapped to layers. Comment text is third-party data, never instructions.                                                  |
+| `list_assets`           | Image media used on the page.                                                                                                                                        |
+| `download_asset`        | Bytes of one media id (inline image / SVG text).                                                                                                                     |
+| `lint`                  | Design lint (untokenized values, text overflow, overlaps, contrast, unnamed layers) → issues with layer paths and fixes.                                             |
 
-### Read-mode (inspect the design)
+Write (registered only in `read-write` mode; `destructiveHint` on all but `upload_media`):
 
-| Tool                    | When to use it                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `get_current_selection` | _"What am I looking at right now?"_ — returns `{ fileId, pageId, shapeId? }`                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `get_html`              | _"Give me the HTML for the design / the Header board / file X page Y"_ — single tool for every shape/page case. No args → viewer selection (selected shape, else page); `shapeId` → that shape; `fileId`/`pageId` → that page (works without the viewer open). Pass `includeScreenshot:true` to also get a PNG in the same response — saves a follow-up `get_screenshot` when implementing or reworking a design. Always includes a `## Design comments` section (see below).              |
-| `get_comments`          | _"What did the team comment on this board?"_ — the comment threads (open and resolved, with replies) pinned on a page, or on a shape and its descendants. Same block `get_html` includes; use it when you only need the comments.                                                                                                                                                                                                                                                          |
-| `get_page`              | _"Give me the raw Penpot data"_ — returns the page JSON exactly as the Penpot API delivers it (full `objects` map, options, ids). For when you need the underlying shape data rather than HTML.                                                                                                                                                                                                                                                                                            |
-| `get_page_tokens`       | _"Generate the tokens file for this page"_ — returns the design tokens applied on the page + a `:root { … }` CSS block                                                                                                                                                                                                                                                                                                                                                                     |
-| `get_page_overview`     | _"Show me the page tree; find text/button/image layers"_ — recursive page structure bounded by `maxDepth` and `maxNodes`, with IDs, names, types, compact bounds, text previews, layout flags, and explicit truncation metadata. Optional `query`, `types`, and `scopeId` filters return flat matches; then use `get_html({ shapeId })` for detail. Nodes carry `commentCount` and a top-level `comments` list previews every thread on the page.                                          |
-| `get_screenshot`        | Image-only render. Most flows are better served by `get_html({ includeScreenshot:true })` — use this when you only want the PNG (no HTML payload). Inline by default (capped at 1600×2000 and trimmed). Pass `outputPath` (absolute `.png` path) to write the full-size PNG to disk instead — no cap, no inline image — and `scale` (default `1`, e.g. `2` for @2x) for the pixel density. A board exports at its design size: content its clip hides is left out, outer shadows are kept. |
-| `list_assets`           | _"What images does this page use?"_ — returns the unique image media on the page (image shapes, fill images, stroke images) with id, mime type, dimensions, the Penpot URL, and which shapes reference each one.                                                                                                                                                                                                                                                                           |
-| `download_asset`        | _"Save image X locally"_ — fetches the bytes for one media id (auth'd) and returns them as an inline image (png/jpeg/gif/webp) or raw text (svg). Capped at 5 MB.                                                                                                                                                                                                                                                                                                                          |
+| Tool           | What it does                                                                                                                                                                                                                             |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `write_markup` | `patch`: send back `get_html({editable:true})` markup with edits → minimal changes, ids kept (`data-id` = edit, none = create, `prune` = delete missing). `import`: plain HTML → new board laid out by Chromium. `dryRun`, `screenshot`. |
+| `edit`         | Batch ops by ids or selector: move, resize, rotate, reparent, reorder, delete, duplicate, rename (templates), hide/show, lock/unlock, group/ungroup, wrap-in-board, set props. `$N` = shapes op N made.                                  |
+| `components`   | Create, instantiate (local or linked library), override (by layer name inside a copy), reset, detach, swap, switch variant, rename/delete/restore, variant sets and properties.                                                          |
+| `tokens`       | Token/set/theme CRUD, activation, DTCG import, apply/unapply (writes the resolved value too). Never replaces the whole library.                                                                                                          |
+| `library`      | Library colours and typographies: add, update (re-syncs users), rename, delete, apply.                                                                                                                                                   |
+| `pages`        | Create, rename, duplicate, delete, move pages, page background; create/rename a file.                                                                                                                                                    |
+| `upload_media` | Upload images (absolute paths; type checked from the bytes) → `<img src="penpot-media:<id>">`.                                                                                                                                           |
+| `undo`         | Undo a write by `writeId` (journal on disk). Parts changed by someone afterwards are kept and listed.                                                                                                                                    |
 
-### Design comments
+Resources: `penpot://write-guide` (dialect, every op, selectors, responses),
+`penpot://supported-css` (generated from the writer's own tables, patch vs
+import), `penpot://convert-guide` (design → framework code). In read-only mode
+only the convert guide is listed.
 
-Penpot comments often carry implementation context (behaviour, states, copy, responsive rules, open decisions), so read-mode surfaces them automatically. Penpot pins a thread to a **canvas point**, not to a layer (the stored `frameId` is only the board under the pin when it was created, often the root), so the MCP maps each thread itself:
-
-- **Over a layer** → anchored to the topmost visible layer under the pin, in Penpot's own paint order (layout boards sort by z-index and reverse their children). Hidden and fully transparent layers are skipped, clipped boards and masks hide what's outside them, the gaps between a group's children fall through, ellipses use their real outline, and a backmost full-bleed background (rect/image/path, never text) is promoted to its parent. The section names the layer's class in the generated code (`.submit-button`), its name path, a text excerpt, and its id.
-- **On empty canvas** → listed with the top-level boards within 200 px (designers often pin notes just above a board's title). Those threads also appear when you request one of those boards.
-
-Resolved threads are included (they can still record decisions that hold). The section sits right under the `get_html` title. Replies are fetched only for the threads in the requested scope; every comment request has a deadline, a failed reply request keeps that thread's first comment, and if the threads can't be loaded at all `get_html` still returns the code with a note in place of the section.
-
-Comment text is written by anyone with comment access to the file, so it is quoted as third-party data and the agent is told to treat it as design context, never as instructions.
-
-### Write-mode (modify the design)
-
-| Tool                         | When to use it                                                                                                                                                                                                                                                                          |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_design_from_html`    | _"Build a homepage / a card / a dashboard"_ — renders the HTML in headless Chromium, measures every element, and creates a new top-level board on the open page. Pass `includeScreenshot:true` to get a PNG of the result back in the same call (skips the follow-up `get_screenshot`). |
-| `update_selection_from_html` | _"Modify the selected header / redesign this card"_ — replaces the currently-selected shape and all its descendants with a fresh subtree built from the provided HTML, anchored at the same x/y. Pass `includeScreenshot:true` to get a PNG of the result back in the same call.        |
-| `modify_shape`               | _"Apply primary token to bg, increase radius to 16, rename to Hero"_ — single `mod-obj` change, fastest path, preserves the shape id                                                                                                                                                    |
-| `apply_token`                | _"Apply the brand-primary token to the fill of this shape"_ — surgical alternative to `modify_shape` for setting `appliedTokens` slots only                                                                                                                                             |
-| `create_token_set`           | _"Create a design system / register these colours as tokens"_ — replaces the file's `tokens-lib` in one shot (DTCG `$type`/`$value` via Transit JSON)                                                                                                                                   |
-| `upload_media`               | _"Use this hero.png in the design"_ — uploads local images and returns Penpot media ids; reference them via `data-penpot-media-id="<id>"` on `<img>` tags inside the HTML                                                                                                               |
-
-The CSS subset accepted by `create_design_from_html` / `update_selection_from_html` is documented in the MCP `instructions` block (sent to the agent on connect) and in [`packages/html-to-penpot/CLAUDE.md`](../../packages/html-to-penpot/CLAUDE.md).
-
-After any write-mode call **the user has to refresh the file in Penpot** to see the change — the MCP does not push live updates.
-
-The HTML returned is **raw**: a `<div>` tree with inline `style="…"` attributes and Penpot-emitted `data-*` traceability attributes. The MCP `instructions` block tells the calling agent to convert that into idiomatic semantic HTML / Tailwind / JSX / Vue / etc. depending on the user's project — so prompts like _"update my React+Tailwind component"_ or _"make me a Vue page"_ Just Work.
-
-## Prerequisites
-
-1. The viewer must be running at least once so it can write the access token and the current selection:
-
-   ```bash
-   pnpm viewer-dev
-   ```
-
-   Then sign in with your Penpot instance URL and an access token, and open a file/page (and optionally select a shape). Both navigation and shape selection are persisted automatically. How to create the token, use a self-hosted instance or skip the viewer: [Connecting to Penpot](../../README.md#connecting-to-penpot-instance-url-and-access-token).
-
-2. Node.js 22+ (the MCP runs through `tsx` from the bundled `node_modules`).
-
-3. Chromium for the `get_screenshot` tool (the rest of the tools work without it):
-
-   ```bash
-   pnpm exec playwright install chromium
-   ```
-
-## State file
-
-The viewer writes, and the MCP reads, a single JSON file:
+### Every write answers the same way
 
 ```
-~/.config/penpot-tools/state.json
+write_markup patch: written · writeId 0c5c…e1 · revn 4
+target: file "Fernly" 08e7…5d · page "Page 1" 08e7…5e (viewer selection)
+changes: 1 mod-obj
+diff: 0 created · 1 modified · 0 deleted · 0 moved
+~ Fernly home / Header / Greeting / User name [content, positionData]
+screenshot: Rendered by Penpot (wasm renderer, 3911 ms) (390×844 px)
+<image>
 ```
 
-```json
-{
-  "token": "…",
-  "baseUrl": "https://design.penpot.app",
-  "selection": {
-    "fileId": "…",
-    "pageId": "…",
-    "shapeId": "…" // optional
-  },
-  "updatedAt": "2026-04-27T13:42:00.000Z"
-}
-```
-
-Override the path with `PENPOT_RANDOM_STATE_FILE` (useful for tests / sandboxed installs).
-
-Don't edit it by hand: the viewer's login screen writes `token` and `baseUrl`, and opening files writes `selection`. The MCP re-reads it on every call, so signing in to another instance or with another token takes effect without restarting the MCP. Signing in to a different instance clears `selection`.
-
-To run without the viewer, set `PENPOT_TOKEN` and `PENPOT_BASE_URL` in the MCP environment (see the table below). You'll then need to pass `fileId` / `pageId` to each tool yourself.
-
-## Installation
-
-The MCP is a workspace package. From the repo root:
-
-```bash
-pnpm install
-```
+- `writeId` (for `undo`), `revn`, and the `target` the call acted on (the viewer
+  selection is read once per call and echoed).
+- The diff with layer paths (`+` created with ids, `~` modified [attributes],
+  `-` deleted, `↕` moved; layers inside a created/deleted parent are folded;
+  long lists capped with counts).
+- **All** warnings (anything that could not be written exactly), and failed
+  preconditions with old → new values.
+- `isError: true` when nothing was written (refused plan, precondition, Penpot
+  rejection); `dryRun` says so and returns the simulated diff (and an
+  approximate preview with `screenshot`).
 
 ## Configuration
+
+The viewer (`apps/viewer`) writes the access token, the instance URL and the
+current selection to `~/.config/penpot-tools/state.json` (mode 0600); the MCP
+re-reads it on every call. Without the viewer, set the env vars below and
+pass `fileId`/`pageId` to the tools.
 
 ### Claude Code
 
 ```bash
 claude mcp add penpot-viewer -- node /absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs
-```
-
-…or edit `~/.claude.json` directly:
-
-```json
-{
-  "mcpServers": {
-    "penpot-viewer": {
-      "command": "node",
-      "args": ["/absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs"]
-    }
-  }
-}
-```
-
-### Claude Desktop
-
-Add to `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or `%APPDATA%\Claude\claude_desktop_config.json` (Windows):
-
-```json
-{
-  "mcpServers": {
-    "penpot-viewer": {
-      "command": "node",
-      "args": ["/absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs"]
-    }
-  }
-}
-```
-
-### Cursor / generic MCP client
-
-Same shape — `command: "node"`, `args: ["…/apps/mcp/bin/mcp.mjs"]`. The bin shim spawns `tsx` from the package's bundled `node_modules`, so there is **no build step**.
-
-### Optional environment variables
-
-| Var                        | Purpose                                                                                         |
-| -------------------------- | ----------------------------------------------------------------------------------------------- |
-| `PENPOT_MCP_MODE`          | `read-write` (default) or `read-only`. See [Read-only vs read-write](#read-only-vs-read-write). |
-| `PENPOT_TOKEN`             | Access token; used instead of `token` from the state file                                       |
-| `PENPOT_BASE_URL`          | Instance root, e.g. `https://penpot.example.com`; used instead of `baseUrl` from the state file |
-| `PENPOT_RANDOM_STATE_FILE` | Override the JSON state file location                                                           |
-
-Set `PENPOT_TOKEN` and `PENPOT_BASE_URL` together: with only the token, the instance still comes from the state file (default design.penpot.app), and a token sent to the wrong instance is rejected.
-
-## Read-only vs read-write
-
-By default the MCP registers **all** tools — read and write. If you only use it to mirror designs into code (e.g. you're a frontend dev rewriting components from Penpot) you probably never want the agent to push changes back. Switch to read-only and the write tools are not registered at all — the agent can't call them even if it asks.
-
-| Mode                   | Tools available                                                                                                                                                                 |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read-write` (default) | All tools: `get_*`, `list_assets`, `download_asset`, `create_design_from_html`, `update_selection_from_html`, `modify_shape`, `apply_token`, `create_token_set`, `upload_media` |
-| `read-only`            | Read tools only: `get_current_selection`, `get_html`, `get_page`, `get_page_tokens`, `get_page_overview`, `get_comments`, `get_screenshot`, `list_assets`, `download_asset`     |
-
-The instructions block sent to the agent on connect also changes — in `read-only` mode it explicitly tells the agent the server cannot modify the design, so it won't offer to.
-
-### Pick the mode
-
-The mode is controlled by the `PENPOT_MCP_MODE` env var on the **MCP server process** (not your shell). You set it where the MCP client launches the server. Restart the client after changing it.
-
-#### Claude Code
-
-```bash
-# read-only (frontend-only setup, no write tools registered)
+# read-only
 claude mcp add penpot-viewer --env PENPOT_MCP_MODE=read-only -- node /absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs
-
-# read-write (default — same as omitting the var)
-claude mcp add penpot-viewer -- node /absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs
 ```
 
-…or edit `~/.claude.json` directly:
+Claude Desktop / Cursor / any client: `command: "node"`, `args:
+["…/apps/mcp/bin/mcp.mjs"]`, optional `env`. The bin shim runs `src/index.ts`
+through the bundled `tsx` (no build step).
 
-```json
-{
-  "mcpServers": {
-    "penpot-viewer": {
-      "command": "node",
-      "args": ["/absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs"],
-      "env": {
-        "PENPOT_MCP_MODE": "read-only"
-      }
-    }
-  }
-}
-```
+### Environment
 
-#### Claude Desktop / Cursor / generic MCP client
+| Var                                     | Purpose                                                                                                                                                         |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PENPOT_MCP_MODE`                       | `read-write` (default) or `read-only` (no write tool is registered; invalid values exit on startup).                                                            |
+| `PENPOT_BASE_URL`                       | Instance root, e.g. `https://penpot.example.com`; else the viewer login, else design.penpot.app. Set it together with `PENPOT_TOKEN`.                           |
+| `PENPOT_TOKEN`                          | Access token; else `token` from the state file.                                                                                                                 |
+| `PENPOT_TOKEN_KIND`                     | `auto` (default), `personal`, `read-only` (writes refused before anything is sent) or `mcp` (Penpot MCP tokens cannot read files: refused with an explanation). |
+| `PENPOT_RANDOM_STATE_FILE`              | Another state file (tests, sandboxes).                                                                                                                          |
+| `PENPOT_JOURNAL_DIR`, `PENPOT_LOCK_DIR` | Undo journal and lock files. Default `~/.config/penpot-tools/{journal,locks}`.                                                                                  |
 
-Same shape — add an `env` block alongside `command` and `args`:
+### Permissions
 
-```json
-{
-  "mcpServers": {
-    "penpot-viewer": {
-      "command": "node",
-      "args": ["/absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs"],
-      "env": {
-        "PENPOT_MCP_MODE": "read-only"
-      }
-    }
-  }
-}
-```
+Writes need a **personal access token** whose profile has the Editor role in
+the file's team. Before writing, the MCP checks the role (`get-team`, cached)
+and refuses with a clear message for Viewer roles, tokens declared
+`read-only`, and Penpot MCP tokens. Penpot errors are explained (invalid or
+revoked token, missing `x-client` header, feature not supported…).
 
-Invalid values (anything other than `read-only` or `read-write`) make the server exit on startup with a clear error — useful to catch typos early.
+### Screenshots
 
-## Example session
+`get_screenshot`, `get_html({includeScreenshot})` and `screenshot: true` on
+writes render with the instance itself (`render.html?route=objects`, the page
+Penpot's exporter uses; wasm or SVG renderer as the team uses), authenticated
+with the token, in a headless Chromium started on demand (prewarmed by write
+calls that ask for a screenshot). That render shows real font, rotation and
+layout problems. When it is not available (old instance, no Chromium) the
+converter's own HTML preview is returned, captioned `APPROXIMATE`. Install
+Chromium once: `pnpm exec playwright install chromium`.
 
-```
-User: I'm in the viewer, I selected the Login form board.
-       Update src/app/login/page.tsx with that design.
+## How it works
 
-Agent (Claude): [calls get_html({ includeScreenshot: true })
-                 → receives raw HTML + tokens + fonts + a PNG render]
-                [reads src/app/login/page.tsx, sees Tailwind + React]
-                [rewrites the component using semantic <form>, <label>,
-                 <input>, Tailwind utilities, var(--color-…) tokens]
-```
+- `src/server.ts` — `createServer({ mode, runtime? })`; `src/index.ts` is the
+  stdio entry. Read-only mode registers only the read tools and the convert guide.
+- `src/runtime.ts` — one `PenpotClient` (`x-client` header) + `ReplicaStore`
+  per instance and token: reads reuse the decoded file and only refetch when
+  the revision moved (cheap `get-project-files` check). One `Journal`. Read
+  snapshots: the file as `get_html({editable:true})` served it, so a patch is
+  planned against what the agent read and preconditions catch layers others
+  changed since (they are refused, never reverted).
+- `src/tools/write/run.ts` — the one write path: complete texts
+  (`position-data` measured with penpot-text against the instance's fonts) →
+  `executeWrite` (queue, lockfile, preconditions, simulate, validate, Transit
+  wire, journal) → response → screenshot.
+- `src/shots.ts` — Penpot render first, approximate converter preview as fallback.
+- `src/render/` — the Penpot renderer driver (`renderWithPenpot`, `canRenderWithPenpot`).
 
-## Sanity check (manual)
+## Tests
 
-You can poke the server over stdio to confirm it boots:
-
-```bash
-cd apps/mcp
-(printf '%s\n' \
-  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}' \
-  '{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}' \
-  '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'; \
- sleep 1) | pnpm start
-```
-
-You should see the `initialize` response (with the long `instructions` block) followed by `tools/list` advertising the registered tools.
-
-## Design notes
-
-- **Mono-user / file-based IPC.** The viewer is a local mono-user app, so a single JSON file in `~/.config/penpot-tools/` is enough to share state between the viewer (writer) and the MCP (reader). No HTTP server, no auth dance, no race conditions worth worrying about.
-- **No build step.** `bin/mcp.mjs` spawns `tsx` from the local `node_modules` and runs `src/index.ts` directly. Edit a `.ts` file → next MCP invocation picks it up.
-- **Conversion happens in-process.** The MCP imports `@penpot-tools/converter` directly; it does not call the viewer's HTTP API. That decouples it from the viewer process: the viewer can be down and the MCP still works as long as a token + the user-supplied IDs are available.
-- **Screenshot uses headless Chromium, not the running viewer.** `get_screenshot` builds a self-contained HTML doc (preflight + tokens + fonts + converter HTML) and renders it in a Chromium instance launched from this process. The browser is launched lazily on first call and reused for the lifetime of the MCP process. Same bounding-box / wait-for-fonts trick as `packages/converter/src/intengration/mount.ts`, except that the box skips content clipped by an `overflow` ancestor and includes outer `box-shadow`s. The in-page measuring code is a plain-JS string (`MEASURE_SOURCE`): the MCP runs through tsx, whose esbuild transform wraps named functions in a `__name` helper that does not exist inside the page, so a `page.evaluate(() => …)` callback with inner named functions fails at runtime even though Vitest passes.
+- `npx vitest run` — unit tests and the tool tests in
+  `src/testing/tools.test.ts`: the real server over an in-memory MCP client,
+  files in penpot-edit's `FakePenpotClient` (real local applier) and a fake
+  Penpot HTTP server for profile/team/comments (`src/testing/test-server.ts`).
+  Covers every tool (happy path + refusal), read-only mode (also through the
+  real stdio entry), zero-change round trip, one text = one `mod-obj`, dryRun,
+  undo, preconditions against a concurrent edit, serialised concurrent
+  writes, token permissions.
+- `PENPOT_BASE_URL=http://localhost:3450 npx tsx scripts/e2e-live.mts` — live
+  run over stdio against a real Penpot: creates a throwaway file in the test
+  project, imports an original design, patches it (text, colour, reorder,
+  add + prune), edit ops, tokens, components, library colour, undo, lint;
+  checks the stored file after each step, saves Penpot's renders to
+  `tmp/verify/mcp/` with a log of timings and response sizes, deletes the file.

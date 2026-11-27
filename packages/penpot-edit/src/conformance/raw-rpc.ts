@@ -1,13 +1,11 @@
 /**
  * Minimal raw RPC helper for the applier conformance suite. Deliberately
  * independent of `client/` (written in parallel): plain `fetch`, JSON in,
- * Transit or JSON out. The token is read from `PENPOT_TOKEN` or the viewer's
- * `~/.config/penpot-tools/state.json`; it is never logged.
+ * Transit or JSON out. Instance, token and project come from the shared
+ * conformance configuration (`testing/conformance-env.ts`); the token is
+ * never logged.
  */
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import {
   JSON_COMPAT,
   kw,
@@ -18,22 +16,15 @@ import {
 } from '@penpot-tools/penpot-model';
 import type { Change } from '@penpot-tools/penpot-model';
 import { tokensLibFromTransit } from '../client/tokens.ts';
+import { conformanceEnv } from '../testing/conformance-env.ts';
 import type { FileData, ReplicaFile, Uuid } from '../types.ts';
 
-export const BASE = (process.env['PENPOT_BASE_URL'] ?? 'http://localhost:3450').replace(/\/+$/, '');
-export const TEST_PROJECT = (process.env['PENPOT_TEST_PROJECT'] ??
-  '08e7d139-a774-812a-8009-01b8a3e029e3') as Uuid;
+const CONF = conformanceEnv();
+export const BASE = CONF.baseUrl;
+export const TEST_PROJECT = CONF.projectId as Uuid;
 
 function token(): string {
-  const env = process.env['PENPOT_TOKEN'];
-  if (env) return env;
-  const state = JSON.parse(
-    readFileSync(join(homedir(), '.config', 'penpot-tools', 'state.json'), 'utf8'),
-  ) as {
-    token?: string;
-  };
-  if (!state.token) throw new Error('no Penpot token (PENPOT_TOKEN or state.json)');
-  return state.token;
+  return CONF.token();
 }
 
 export async function rpc<T = Record<string, unknown>>(

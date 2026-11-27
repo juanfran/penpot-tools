@@ -10,7 +10,8 @@ import {
 } from '@penpot-tools/converter/shape-code';
 import { readSemanticsFromDisk } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
-import { fetchPage, getPenpotBase, imageUrlFor } from './penpot-api.ts';
+import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
+import { loadPage as fetchPage } from './runtime.ts';
 import { commentCountsBySubtree, type DesignCommentThread } from '@penpot-tools/converter/comments';
 import { loadPageThreads, resolveDesignComments } from './comments.ts';
 

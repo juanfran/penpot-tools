@@ -6,13 +6,11 @@
  *
  * Instance and token: `PENPOT_BASE_URL` / `PENPOT_TOKEN`, else the viewer's
  * state file (~/.config/penpot-tools/state.json). The throwaway file goes to
- * `PENPOT_CONFORMANCE_PROJECT` (default: the penpot-tools test Drafts
+ * `PENPOT_TEST_PROJECT_ID` (default: the penpot-tools test Drafts
  * project) and is deleted afterwards.
  */
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { conformanceEnv } from '../../../../packages/penpot-edit/src/testing/conformance-env.ts';
 import { canRenderWithPenpot } from './capabilities.ts';
 import { createFixtureFile, deleteFixtureFile, type FixtureFile } from './conformance-fixture.ts';
 import {
@@ -24,27 +22,12 @@ import {
 } from './penpot-render.ts';
 import { decodePng, pixelAt, type DecodedPng } from './png.ts';
 
-const ENABLED = process.env['PENPOT_CONFORMANCE'] === '1';
-const PROJECT_ID =
-  process.env['PENPOT_CONFORMANCE_PROJECT'] ?? '08e7d139-a774-812a-8009-01b8a3e029e3';
+const CONF = conformanceEnv();
+const ENABLED = CONF.enabled;
+const PROJECT_ID = CONF.projectId;
 
 function credentials(): { baseUrl: string; token: string } {
-  let state: { token?: string; baseUrl?: string } = {};
-  try {
-    const file =
-      process.env['PENPOT_RANDOM_STATE_FILE'] ?? join(homedir(), '.config/penpot-tools/state.json');
-    state = JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
-    /* env only */
-  }
-  const token = process.env['PENPOT_TOKEN'] ?? state.token;
-  const baseUrl = (
-    process.env['PENPOT_BASE_URL'] ??
-    state.baseUrl ??
-    'http://localhost:3450'
-  ).replace(/\/+$/, '');
-  if (!token) throw new Error('No Penpot token (PENPOT_TOKEN or the viewer state file).');
-  return { baseUrl, token };
+  return { baseUrl: CONF.baseUrl, token: CONF.token() };
 }
 
 type Rgba = [number, number, number, number];

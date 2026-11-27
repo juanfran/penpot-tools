@@ -154,16 +154,9 @@ export function applyModMedia(file: ReplicaFile, c: { object: { id: Uuid } }): v
 
 // --- components -------------------------------------------------------------
 
-/** Fields `mod-component` may carry beyond our `ModComponentChange` type (Penpot's map is open). */
-export type ModComponentWire = ModComponentChange & {
-  mainInstanceId?: Uuid;
-  mainInstancePage?: Uuid;
-  objects?: Record<string, unknown> | null;
-  annotation?: string | null;
-  modifiedAt?: string;
-};
-
-export type AddComponentWire = AddComponentChange & { annotation?: string | null };
+/** Kept for callers: the model's change types now carry every field Penpot reads. */
+export type ModComponentWire = ModComponentChange;
+export type AddComponentWire = AddComponentChange;
 
 export function applyAddComponent(file: ReplicaFile, c: AddComponentWire): void {
   const comp: Rec = {
@@ -274,22 +267,23 @@ export function applyPurgeComponent(file: ReplicaFile, c: { id: Uuid }): void {
 
 // --- plugin data, guides, flows, grids (accepted so lagged changes apply) -----
 
-export function applySetPluginData(file: ReplicaFile, c: Rec, ctx: ApplyContext): void {
+/**
+ * The record a `set-plugin-data` change writes into (file data, page, shape,
+ * library entry), or undefined when it does not exist (Penpot then does
+ * nothing). Throws for an object type we do not know.
+ */
+export function pluginDataTarget(file: ReplicaFile, c: Rec, ctx?: ApplyContext): Rec | undefined {
   const data = file.data as unknown as Rec;
-  let target: Rec | undefined;
   const oid = c['objectId'] as string;
   switch (c['objectType']) {
     case 'file':
-      target = data;
-      break;
+      return data;
     case 'page':
-      target = (data['pagesIndex'] as Rec | undefined)?.[oid] as Rec | undefined;
-      break;
+      return (data['pagesIndex'] as Rec | undefined)?.[oid] as Rec | undefined;
     case 'shape':
-      target = ((file.data.pagesIndex[c['pageId'] as string]?.objects ?? {}) as Rec)[oid] as
+      return ((file.data.pagesIndex[c['pageId'] as string]?.objects ?? {}) as Rec)[oid] as
         | Rec
         | undefined;
-      break;
     case 'color':
     case 'typography':
     case 'component': {
@@ -299,20 +293,26 @@ export function applySetPluginData(file: ReplicaFile, c: Rec, ctx: ApplyContext)
           : c['objectType'] === 'typography'
             ? 'typographies'
             : 'components';
-      target = (data[key] as Rec | undefined)?.[oid] as Rec | undefined;
-      break;
+      return (data[key] as Rec | undefined)?.[oid] as Rec | undefined;
     }
     default:
-      return ctx.unsupported(`set-plugin-data object-type ${String(c['objectType'])}`);
+      if (ctx) return ctx.unsupported(`set-plugin-data object-type ${String(c['objectType'])}`);
+      throw new Error(`set-plugin-data object-type ${String(c['objectType'])}`);
   }
+}
+
+/** Penpot: a value assoc-in's `[:plugin-data ns key]`; nil dissoc's the key (the ns map stays). */
+export function applySetPluginData(file: ReplicaFile, c: Rec, ctx: ApplyContext): void {
+  const target = pluginDataTarget(file, c, ctx);
   if (!target) return;
   const ns = c['namespace'] as string;
   const key = c['key'] as string;
-  const pd = (target['pluginData'] ??= {}) as Rec;
   if (c['value'] !== null && c['value'] !== undefined) {
+    const pd = (target['pluginData'] ??= {}) as Rec;
     ((pd[ns] ??= {}) as Rec)[key] = c['value'];
-  } else if (pd[ns]) {
-    delete (pd[ns] as Rec)[key];
+  } else {
+    const nsMap = (target['pluginData'] as Rec | undefined)?.[ns] as Rec | undefined;
+    if (nsMap) delete nsMap[key];
   }
 }
 

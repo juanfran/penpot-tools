@@ -11,3 +11,13 @@ export {
   type BoxOpts,
   type FileOpts,
 } from './fixtures.ts';
+export {
+  conformanceEnabled,
+  conformanceEnv,
+  DEVENV_BASE_URL,
+  DEVENV_DRAFTS_PROJECT_ID,
+  DEVENV_TEST_TEAM_ID,
+  readConformanceEnv,
+  resolveTeamId,
+  type ConformanceEnv,
+} from './conformance-env.ts';

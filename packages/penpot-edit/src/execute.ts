@@ -152,7 +152,7 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
     }
 
     // 2. simulate: inverse, hazards, structure ----------------------------
-    const sim = simulate(replica, changes);
+    const sim = simulate(replica, changes, { intents: args.plan.intents });
     if (sim.hazards.length) {
       warnings.push(...sim.hazards.map((h) => `refused, would lose data: ${h}`));
       return refused(args, writeId, replica, warnings, failed);
@@ -247,7 +247,7 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
           `another session edited ${both.length} of the same item(s) while this write was in flight: ${both.slice(0, 10).join(', ')}`,
         );
       }
-      const now = store.peek(fileId);
+      const now = ingest.needsRefetch ? undefined : store.peek(fileId);
       if (now) {
         finalConditions = postconditions.map((p) =>
           captureEntityPrecondition(now, p.kind ?? 'shape', p.pageId, p.shapeId, p.attrs),

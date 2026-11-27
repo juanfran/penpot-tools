@@ -95,6 +95,17 @@ export function changeDeps(file: ReplicaFile, change: Change): Deps {
       if (c['mainInstanceId'] && c['mainInstancePage'])
         refs.push(shapeKey(c['mainInstancePage'], c['mainInstanceId']));
       break;
+    case 'set-guide':
+    case 'set-flow':
+    case 'set-default-grid':
+      refs.push(`page|${String(c['pageId'])}`);
+      break;
+    case 'set-plugin-data': {
+      const kind = c['objectType'] as string;
+      if (kind === 'shape') refs.push(shapeKey(page, c['objectId']));
+      else if (kind !== 'file') refs.push(`${kind}|${String(c['objectId'])}`);
+      break;
+    }
     case 'set-token':
       refs.push(
         `token|${String(c['setId'])}|${String(c['tokenId'])}`,

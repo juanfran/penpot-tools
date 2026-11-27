@@ -2,14 +2,14 @@
  * Conformance against a live Penpot (devenv). Skipped unless
  * PENPOT_CONFORMANCE=1. Uses PENPOT_BASE_URL (default http://localhost:3450),
  * PENPOT_TOKEN (default: ~/.config/penpot-tools/state.json) and
- * PENPOT_PROJECT_ID (a project where throwaway files may be created).
+ * PENPOT_TEST_PROJECT_ID (a project where throwaway files may be created).
  *
  * Reference numbers below are what Penpot's WASM renderer itself wrote as
  * position-data / size for the same content (recorded by opening files written
  * by scripts/verify-text-roundtrip.mts in the workspace, Nov 2026).
  */
 import { afterAll, describe, expect, it } from 'vitest';
-import { BASE_URL, readToken } from '../scripts/lib/penpot-rpc.mts';
+import { BASE_URL, PROJECT_ID, readToken } from '../scripts/lib/penpot-rpc.mts';
 import { DEFAULT_CASES, verifyTextRoundTrip } from '../scripts/lib/verify-text.mts';
 import { closeTextMeasurer } from './browser.ts';
 import { buildTextContent } from './content.ts';
@@ -19,7 +19,7 @@ import { fontFileFor } from './fonts/urls.ts';
 import { measureTexts } from './measure.ts';
 
 const enabled = process.env['PENPOT_CONFORMANCE'] === '1';
-const projectId = process.env['PENPOT_PROJECT_ID'] ?? '08e7d139-a774-812a-8009-01b8a3e029e3';
+const projectId = PROJECT_ID;
 
 /** [text, x - shape.x, y - shape.y, width, height] as Penpot (WASM) stored them. */
 const WASM_REFERENCE: Record<
