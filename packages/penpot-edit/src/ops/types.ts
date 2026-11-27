@@ -1,0 +1,239 @@
+/**
+ * Input of `planEdit`: a batch of structural and property edits on one page.
+ * See README.md next to this file for the semantics of each op.
+ */
+import type { Selector } from '../find/selector.ts';
+import type { Uuid } from '../types.ts';
+
+/**
+ * Which shapes an op applies to: `ids` (one or many) or a `selector`
+ * (evaluated on the page as the previous ops left it). An id may also be
+ * `$N` (every shape created by op #N of the batch, 0-based) or `$N.k`
+ * (the k-th one).
+ */
+export interface Target {
+  ids?: Uuid | string | Array<Uuid | string>;
+  selector?: Selector;
+}
+
+/** Fixed point of a resize, in the shape's own (rotated) axes. */
+export type Anchor =
+  | 'top-left'
+  | 'top'
+  | 'top-right'
+  | 'left'
+  | 'center'
+  | 'right'
+  | 'bottom-left'
+  | 'bottom'
+  | 'bottom-right';
+
+export interface MoveOp extends Target {
+  op: 'move';
+  /** Relative move. */
+  dx?: number;
+  dy?: number;
+  /** Absolute position of the selrect's top-left (either or both). */
+  x?: number;
+  y?: number;
+  /** Frame of reference for `x`/`y`: the parent board (default, like Penpot's X/Y fields) or the page. */
+  relativeTo?: 'parent' | 'page';
+}
+
+export interface ResizeOp extends Target {
+  op: 'resize';
+  width?: number;
+  height?: number;
+  /** Default `top-left` (Penpot's measures panel). */
+  anchor?: Anchor;
+  /** Keep the aspect ratio when only one of width/height is given (default: the shape's `proportionLock`). */
+  keepAspect?: boolean;
+}
+
+export interface RotateOp extends Target {
+  op: 'rotate';
+  /** Rotate by this many degrees (clockwise). */
+  by?: number;
+  /** Rotate to this absolute angle. */
+  to?: number;
+}
+
+/** Where a shape lands in its parent's layer list. */
+export interface Placement {
+  /**
+   * Position in Penpot's child list: 0 = backmost (bottom of the layer
+   * panel), larger = in front. Negative counts from the front (-1 = topmost).
+   */
+  index?: number;
+  /** Put it right above (in front of) this sibling. */
+  above?: Uuid | string;
+  /** Put it right below (behind) this sibling. */
+  below?: Uuid | string;
+}
+
+export interface ReparentOp extends Target, Placement {
+  op: 'reparent';
+  /** New parent: a board, group or the page root (`root`). */
+  parent: Uuid | string | 'root';
+  /** Place at this position relative to the new parent (default: keep where it is on the page). */
+  x?: number;
+  y?: number;
+}
+
+export interface ReorderOp extends Target, Placement {
+  op: 'reorder';
+  to?: 'front' | 'back' | 'forward' | 'backward';
+}
+
+export interface DeleteOp extends Target {
+  op: 'delete';
+  /** Also delete main component instances (their components are soft-deleted, restorable). */
+  force?: boolean;
+}
+
+export interface DuplicateOp extends Target {
+  op: 'duplicate';
+  /** Offset of each copy from the previous one. Default: boards at the root level go 50px to the right of the original (Penpot), everything else stays in place. */
+  dx?: number;
+  dy?: number;
+  /** Same place as the original (overrides the default board offset). */
+  inPlace?: boolean;
+  /** How many copies (default 1). */
+  count?: number;
+  /** Name template for the copies: `{name}`, `{index}` (1..count). Default: same name. */
+  name?: string;
+}
+
+export interface RenameOp extends Target {
+  op: 'rename';
+  /**
+   * New name or template: `{name}` current name, `{text}` text content (of
+   * the shape, or of its first text descendant), `{index}` 1-based position
+   * among the op's targets (layer-panel order), `{type}`.
+   */
+  name: string;
+}
+
+export interface FlagOp extends Target {
+  op: 'hide' | 'show' | 'lock' | 'unlock';
+}
+
+export interface GroupOp extends Target {
+  op: 'group';
+  name?: string;
+}
+
+export interface UngroupOp extends Target {
+  op: 'ungroup';
+}
+
+export interface WrapInBoardOp extends Target {
+  op: 'wrap-in-board';
+  name?: string;
+  /** Turn the new board into a flex/grid container (props as in `set`). */
+  layout?: 'flex' | 'grid';
+  props?: SetProps;
+}
+
+/**
+ * Typed subset of shape attributes `set` accepts. Values are validated with
+ * penpot-model's shape schemas; unknown keys are rejected.
+ */
+export interface SetProps {
+  name?: string;
+  hidden?: boolean;
+  blocked?: boolean;
+  fills?: unknown[];
+  strokes?: unknown[];
+  /** Penpot `shadow` (alias `shadows`). */
+  shadow?: unknown[];
+  shadows?: unknown[];
+  blur?: unknown;
+  opacity?: number;
+  blendMode?: string;
+  /** All four corners, or [top-left, top-right, bottom-right, bottom-left]. */
+  radius?: number | [number, number, number, number];
+  r1?: number;
+  r2?: number;
+  r3?: number;
+  r4?: number;
+  constraintsH?: string;
+  constraintsV?: string;
+  /** Replace a text's content, keeping the style of its first run. `\n` starts a paragraph. */
+  text?: string;
+  /** Merged key by key into the shape's applied tokens; `null` removes a key. */
+  appliedTokens?: Record<string, string | null>;
+  // layout container (boards)
+  layout?: 'flex' | 'grid' | null;
+  layoutFlexDir?: string;
+  layoutGap?: { rowGap?: number; columnGap?: number };
+  layoutGapType?: string;
+  layoutWrapType?: string;
+  layoutPadding?: { p1: number; p2: number; p3: number; p4: number };
+  layoutPaddingType?: string;
+  layoutJustifyContent?: string;
+  layoutJustifyItems?: string;
+  layoutAlignContent?: string;
+  layoutAlignItems?: string;
+  layoutGridDir?: string;
+  layoutGridRows?: unknown[];
+  layoutGridColumns?: unknown[];
+  // layout item (children of flex/grid boards)
+  layoutItemHSizing?: 'fill' | 'fix' | 'auto';
+  layoutItemVSizing?: 'fill' | 'fix' | 'auto';
+  layoutItemMinW?: number | null;
+  layoutItemMaxW?: number | null;
+  layoutItemMinH?: number | null;
+  layoutItemMaxH?: number | null;
+  layoutItemAlignSelf?: string | null;
+  layoutItemAbsolute?: boolean;
+  layoutItemZIndex?: number | null;
+  layoutItemMargin?: { m1?: number; m2?: number; m3?: number; m4?: number };
+  layoutItemMarginType?: string;
+  proportionLock?: boolean;
+}
+
+export interface SetOp extends Target {
+  op: 'set';
+  props: SetProps;
+}
+
+export type EditOp =
+  | MoveOp
+  | ResizeOp
+  | RotateOp
+  | ReparentOp
+  | ReorderOp
+  | DeleteOp
+  | DuplicateOp
+  | RenameOp
+  | FlagOp
+  | GroupOp
+  | UngroupOp
+  | WrapInBoardOp
+  | SetOp;
+
+export type EditOpKind = EditOp['op'];
+
+export interface PlanEditInput {
+  pageId: Uuid;
+  ops: EditOp[];
+  /**
+   * All-or-nothing when a precondition fails at send time. Default: true
+   * when the batch changes the layer tree (anything but move/resize/rotate/
+   * rename/flags/set), false otherwise.
+   */
+  atomic?: boolean;
+}
+
+export interface PlanEditOptions {
+  /** Id generator for new shapes (tests). */
+  newId?: () => Uuid;
+}
+
+/** What one op did, for the caller (`created` feeds `$N` references). */
+export interface OpResult {
+  op: EditOpKind;
+  targets: Uuid[];
+  created: Uuid[];
+}

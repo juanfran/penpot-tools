@@ -1,0 +1,719 @@
+/**
+ * Text elements of the dialect ⇄ Penpot text `content`.
+ *
+ * A text element is `<div data-type="text">` (or a new element holding only
+ * inline content) whose `<p>` children are paragraphs and whose `<span>`s
+ * (and b/strong/i/em/u/s) are styled runs. Editing an existing text works on
+ * a copy of its stored `content`: only the leaves and paragraph attributes
+ * whose text or declarations changed are rewritten, so font ids, typography
+ * refs, keys and everything else untouched survive byte for byte.
+ */
+import { randomUUID } from 'node:crypto';
+import {
+  buildTextContent,
+  penpotFontCatalog,
+  resolveFont,
+  type FontCatalog,
+  type TextModel,
+  type TextParagraphModel,
+  type TextStyle,
+} from '@penpot-tools/penpot-text';
+import {
+  parseColor,
+  parseNumber,
+  parsePx,
+  parseStyle,
+  parseVar,
+  round,
+  splitTopLevel,
+  valuesEqual,
+  type DeclMap,
+} from './css.ts';
+import { INHERITED_TEXT_PROPS, PARAGRAPH_PROPS, TEXT_PROPS } from './dialect.ts';
+import type { MElement, MNode } from './html.ts';
+import { resolveVars, type TokenResolver } from './map.ts';
+import type { Rec } from './shapes.ts';
+
+export interface TextLeafM {
+  text: string;
+  /** Effective declarations (paragraph ⊕ inline elements). */
+  decls: DeclMap;
+}
+
+export interface TextParaM {
+  decls: DeclMap;
+  leaves: TextLeafM[];
+}
+
+const INLINE_TAGS = new Set([
+  'span',
+  'b',
+  'strong',
+  'i',
+  'em',
+  'u',
+  's',
+  'del',
+  'strike',
+  'a',
+  'small',
+  'code',
+  'mark',
+  'label',
+  'sub',
+  'sup',
+  'font',
+]);
+const PARA_TAGS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'div', 'blockquote']);
+/** Block tags that read as paragraphs of a new text (not div: a div of divs is a board). */
+const TEXT_BLOCK_TAGS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote']);
+
+export function isInlineTag(tag: string): boolean {
+  return INLINE_TAGS.has(tag.toLowerCase()) || tag.toLowerCase() === 'br';
+}
+
+/** True when an element only holds inline content (text, spans, br). */
+export function isInlineOnly(el: MElement): boolean {
+  return el.children.every((c) => c.type === 'text' || (isInlineTag(c.tag) && isInlineOnly(c)));
+}
+
+/** True when the element looks like text: inline-only content with some text, or `<p>`s of it. */
+export function looksLikeText(el: MElement): boolean {
+  const hasText = (n: MNode): boolean =>
+    n.type === 'text' ? n.text.trim() !== '' : n.children.some(hasText);
+  if (!hasText(el)) return false;
+  if (isInlineOnly(el)) return true;
+  // `<div><p>…</p><p>…</p></div>`: paragraphs of one text (the reader's own form).
+  return el.children.every(
+    (c) =>
+      (c.type === 'text' && !c.text.trim()) ||
+      (c.type === 'element' &&
+        (isInlineTag(c.tag) ||
+          (TEXT_BLOCK_TAGS.has(c.tag) &&
+            isInlineOnly(c) &&
+            (hasText(c) || c.children.some((x) => x.type === 'element' && x.tag === 'br'))))),
+  );
+}
+
+function textDecls(style: DeclMap, only: ReadonlySet<string> = TEXT_PROPS): DeclMap {
+  const out: DeclMap = new Map();
+  for (const [k, v] of style)
+    if (only.has(k)) out.set(k === 'text-decoration-line' ? 'text-decoration' : k, v);
+  return out;
+}
+
+const TAG_STYLE: Record<string, Array<[string, string]>> = {
+  b: [['font-weight', '700']],
+  strong: [['font-weight', '700']],
+  i: [['font-style', 'italic']],
+  em: [['font-style', 'italic']],
+  u: [['text-decoration', 'underline']],
+  s: [['text-decoration', 'line-through']],
+  del: [['text-decoration', 'line-through']],
+  strike: [['text-decoration', 'line-through']],
+};
+
+/**
+ * Paragraphs of a text element. `inherited` = text declarations cascading
+ * from ancestors (new texts); the element's own text declarations apply too.
+ */
+export function readTextParagraphs(el: MElement, inherited: DeclMap = new Map()): TextParaM[] {
+  const base = new Map([
+    ...inherited,
+    ...textDecls(parseStyle(el.attrs.get('style')), INHERITED_TEXT_PROPS),
+  ]);
+  const paras: TextParaM[] = [];
+  const hasBlocks = el.children.some(
+    (c) => c.type === 'element' && PARA_TAGS.has(c.tag) && !isInlineTag(c.tag),
+  );
+  if (!hasBlocks) {
+    paras.push(...inlineParagraphs(el.children, base));
+    return paras;
+  }
+  let loose: MNode[] = [];
+  const flush = () => {
+    if (loose.some((n) => n.type === 'element' || n.text.trim()))
+      paras.push(...inlineParagraphs(loose, base));
+    loose = [];
+  };
+  for (const c of el.children) {
+    if (c.type === 'element' && PARA_TAGS.has(c.tag) && !isInlineTag(c.tag)) {
+      flush();
+      const pd = new Map([...base, ...textDecls(parseStyle(c.attrs.get('style')))]);
+      paras.push(...inlineParagraphs(c.children, pd));
+    } else loose.push(c);
+  }
+  flush();
+  return paras;
+}
+
+function inlineParagraphs(nodes: readonly MNode[], pDecls: DeclMap): TextParaM[] {
+  const paras: TextParaM[] = [{ decls: pDecls, leaves: [] }];
+  const walk = (list: readonly MNode[], decls: DeclMap) => {
+    list.forEach((n, i) => {
+      if (n.type === 'text') {
+        if (n.text) paras[paras.length - 1]!.leaves.push({ text: n.text, decls });
+        return;
+      }
+      const tag = n.tag.toLowerCase();
+      if (tag === 'br') {
+        // A trailing <br> does not open a new line (HTML semantics).
+        const trailing = list.slice(i + 1).every((x) => x.type === 'text' && !x.text.trim());
+        if (!trailing) paras.push({ decls: pDecls, leaves: [] });
+        return;
+      }
+      const own = new Map(decls);
+      for (const [k, v] of TAG_STYLE[tag] ?? []) own.set(k, v);
+      for (const [k, v] of textDecls(parseStyle(n.attrs.get('style')))) own.set(k, v);
+      walk(n.children, own);
+    });
+  };
+  walk(nodes, pDecls);
+  return paras;
+}
+
+/** Whitespace-collapsed text, for comparisons. */
+export function normText(s: string): string {
+  return s.replace(/[ \t\r\n\f]+/g, ' ');
+}
+
+function declsEqual(a: DeclMap, b: DeclMap, props: ReadonlySet<string>): boolean {
+  for (const p of props) if (!valuesEqual(p, a.get(p), b.get(p))) return false;
+  return true;
+}
+
+const LEAF_PROPS = new Set(
+  [...TEXT_PROPS].filter((p) => !PARAGRAPH_PROPS.has(p) && p !== 'text-decoration-line'),
+);
+
+/** Collapse whitespace like the browser (`white-space: normal`) across a paragraph's leaves. */
+function collapseParagraph(leaves: TextLeafM[]): TextLeafM[] {
+  const out = leaves.map((l) => ({ ...l, text: normText(l.text) }));
+  for (let i = 1; i < out.length; i++) {
+    if (out[i - 1]!.text.endsWith(' ') && out[i]!.text.startsWith(' '))
+      out[i]!.text = out[i]!.text.slice(1);
+  }
+  if (out[0]) out[0].text = out[0].text.replace(/^ /, '');
+  const last = out[out.length - 1];
+  if (last) last.text = last.text.replace(/ $/, '');
+  return out;
+}
+
+export function textsEqual(a: TextParaM[], b: TextParaM[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((pa, i) => {
+    const pb = b[i]!;
+    if (!declsEqual(pa.decls, pb.decls, PARAGRAPH_PROPS)) return false;
+    const la = collapseParagraph(pa.leaves).filter((l) => l.text !== '');
+    const lb = collapseParagraph(pb.leaves).filter((l) => l.text !== '');
+    if (la.length !== lb.length) {
+      // Same visible text and styles split differently (adjacent runs) is equal.
+      return mergeRuns(la) === mergeRuns(lb);
+    }
+    return la.every(
+      (l, j) => l.text === lb[j]!.text && declsEqual(l.decls, lb[j]!.decls, LEAF_PROPS),
+    );
+  });
+}
+
+function mergeRuns(leaves: TextLeafM[]): string {
+  return leaves
+    .map((l) => `${[...LEAF_PROPS].map((p) => l.decls.get(p) ?? '').join('|')}::${l.text}`)
+    .join('§');
+}
+
+// ---------------------------------------------------------------------------
+// CSS → text style values
+// ---------------------------------------------------------------------------
+
+export interface TextMapContext {
+  tokens: TokenResolver;
+  label: string;
+  errors: string[];
+  warnings: string[];
+  catalog?: FontCatalog;
+}
+
+function px(v: string, ctx: TextMapContext, prop: string, fontSize?: number): number | null {
+  const r = resolveVars(v, ctx);
+  const n = parsePx(r);
+  if (n !== null) return n;
+  const em = /^(-?[\d.]+)em$/.exec(r.trim());
+  if (em && fontSize) return parseFloat(em[1]!) * fontSize;
+  ctx.errors.push(`${ctx.label}: ${prop} "${v}" must be px`);
+  return null;
+}
+
+function weightOf(v: string): string {
+  const s = v.trim().toLowerCase();
+  if (s === 'bold' || s === 'bolder') return '700';
+  if (s === 'normal') return '400';
+  if (s === 'lighter') return '300';
+  return String(parseNumber(s) ?? 400);
+}
+
+function lineHeightOf(v: string, fontSize: number, ctx: TextMapContext): number | null {
+  const r = resolveVars(v, ctx).trim();
+  if (r === 'normal') return 1.2;
+  const n = parseNumber(r);
+  if (n !== null) return n;
+  const p = parsePx(r);
+  if (p !== null && fontSize > 0) return round(p / fontSize, 3);
+  if (r.endsWith('%')) return parseFloat(r) / 100;
+  ctx.errors.push(`${ctx.label}: line-height "${v}" must be unitless, px or %`);
+  return null;
+}
+
+function fontFamilyOf(v: string, ctx: TextMapContext): string {
+  return splitTopLevel(resolveVars(v, ctx), ',')
+    .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+    .filter(Boolean)
+    .join(', ');
+}
+
+function colorFill(v: string, ctx: TextMapContext): Rec | null {
+  const c = parseColor(resolveVars(v, ctx));
+  if (!c) {
+    ctx.errors.push(`${ctx.label}: color "${v}" is not a colour`);
+    return null;
+  }
+  return { fillColor: c.hex, fillOpacity: round(c.alpha) };
+}
+
+/** Neutral text style for a new text (penpot-text resolves fonts). */
+export function declsToTextStyle(decls: DeclMap, ctx: TextMapContext): TextStyle {
+  const s: TextStyle = {};
+  const fs = decls.get('font-size');
+  if (fs !== undefined) {
+    const n = px(fs, ctx, 'font-size');
+    if (n !== null) s.fontSize = n;
+  }
+  const size = s.fontSize ?? 14;
+  const ff = decls.get('font-family');
+  if (ff !== undefined) s.fontFamily = fontFamilyOf(ff, ctx);
+  const fw = decls.get('font-weight');
+  if (fw !== undefined) s.fontWeight = weightOf(resolveVars(fw, ctx));
+  const fst = decls.get('font-style');
+  if (fst !== undefined) s.fontStyle = /italic|oblique/.test(fst) ? 'italic' : 'normal';
+  const lh = decls.get('line-height');
+  if (lh !== undefined) {
+    const n = lineHeightOf(lh, size, ctx);
+    if (n !== null) s.lineHeight = n;
+  }
+  const ls = decls.get('letter-spacing');
+  if (ls !== undefined && ls !== 'normal') {
+    const n = px(ls, ctx, 'letter-spacing', size);
+    if (n !== null) s.letterSpacing = n;
+  }
+  const td = decls.get('text-decoration');
+  if (td !== undefined)
+    s.textDecoration = /underline/.test(td)
+      ? 'underline'
+      : /line-through/.test(td)
+        ? 'line-through'
+        : 'none';
+  const tt = decls.get('text-transform');
+  if (tt !== undefined)
+    s.textTransform = (
+      ['uppercase', 'lowercase', 'capitalize'].includes(tt) ? tt : 'none'
+    ) as TextStyle['textTransform'];
+  const c = decls.get('color');
+  if (c !== undefined) {
+    const f = colorFill(c, ctx);
+    if (f) s.fills = [{ color: f['fillColor'] as string, opacity: f['fillOpacity'] as number }];
+  }
+  return s;
+}
+
+function alignOf(v: string | undefined): TextParagraphModel['align'] | undefined {
+  if (v === undefined) return undefined;
+  if (v === 'center' || v === 'right' || v === 'justify') return v;
+  if (v === 'end') return 'right';
+  return 'left';
+}
+
+/** Content of a new text from its paragraphs. */
+export function buildNewTextContent(
+  paras: TextParaM[],
+  opts: {
+    verticalAlign?: 'top' | 'center' | 'bottom';
+    growType: 'auto-width' | 'auto-height' | 'fixed';
+  },
+  ctx: TextMapContext,
+): { content: Rec; fillToken?: string } {
+  let fillToken: string | undefined;
+  const model: TextModel = {
+    growType: opts.growType,
+    ...(opts.verticalAlign ? { verticalAlign: opts.verticalAlign } : {}),
+    paragraphs: paras.map((p) => {
+      const leaves = collapseParagraph(p.leaves).filter(
+        (l, i, all) => l.text !== '' || all.length === 1,
+      );
+      for (const l of leaves) {
+        const ref = l.decls.has('color') ? parseVar(l.decls.get('color')!) : null;
+        if (ref) fillToken = ctx.tokens.tokenName(ref.name);
+      }
+      const pStyle = declsToTextStyle(p.decls, ctx);
+      return {
+        ...(alignOf(p.decls.get('text-align'))
+          ? { align: alignOf(p.decls.get('text-align')) }
+          : {}),
+        style: pStyle,
+        leaves: leaves.length
+          ? leaves.map((l) => ({ text: l.text, style: declsToTextStyle(l.decls, ctx) }))
+          : [{ text: '' }],
+      };
+    }),
+  };
+  const built = buildTextContent(model, ctx.catalog ? { catalog: ctx.catalog } : {});
+  for (const w of built.warnings) ctx.warnings.push(`${ctx.label}: ${w}`);
+  return { content: built.content as unknown as Rec, ...(fillToken ? { fillToken } : {}) };
+}
+
+// ---------------------------------------------------------------------------
+// Editing existing content
+// ---------------------------------------------------------------------------
+
+type Node = Rec & { children?: Node[]; text?: string };
+
+function paragraphsOf(content: Node): Array<{ set: Node; para: Node }> {
+  const out: Array<{ set: Node; para: Node }> = [];
+  for (const set of content.children ?? [])
+    for (const para of set.children ?? []) out.push({ set, para });
+  return out;
+}
+
+/**
+ * Which content leaves render each baseline leaf: the converter merges
+ * adjacent unstyled leaves into one text run, so one markup leaf can stand for
+ * several stored leaves. Null when the texts do not line up.
+ */
+function groupLeaves(leaves: Node[], base: TextLeafM[]): number[][] | null {
+  const groups: number[][] = [];
+  let k = 0;
+  for (const b of base) {
+    const g: number[] = [];
+    let acc = '';
+    while (k < leaves.length && (acc.length < b.text.length || (b.text === '' && g.length === 0))) {
+      acc += String(leaves[k]!.text ?? '');
+      g.push(k++);
+    }
+    if (acc !== b.text) return null;
+    groups.push(g);
+  }
+  if (groups.length === 0) return leaves.length ? [leaves.map((_, i) => i)] : [];
+  while (k < leaves.length) {
+    if (String(leaves[k]!.text ?? '') !== '') return null;
+    groups[groups.length - 1]!.push(k++);
+  }
+  return groups;
+}
+
+const newKey = () => randomUUID().replace(/-/g, '').slice(0, 11);
+
+export interface TextEditResult {
+  content: Rec;
+  /** appliedTokens.fill edit: token name, null = remove, undefined = untouched. */
+  fillToken?: string | null;
+}
+
+/**
+ * Apply the difference `basePars → newPars` to a copy of `content`.
+ * `basePars` is how the current content reads in the markup.
+ */
+export function editTextContent(
+  content: Rec,
+  basePars: TextParaM[],
+  newPars: TextParaM[],
+  ctx: TextMapContext,
+): TextEditResult {
+  const root = structuredClone(content) as Node;
+  const slots = paragraphsOf(root);
+  if (slots.length === 0) {
+    const built = buildNewTextContent(newPars, { growType: 'fixed' }, ctx);
+    return { content: built.content, fillToken: built.fillToken ?? null };
+  }
+  let fillToken: string | null | undefined;
+  const outParas: Array<{ set: Node; para: Node }> = [];
+  newPars.forEach((np, i) => {
+    const si = Math.min(i, slots.length - 1);
+    const bi = Math.min(i, basePars.length - 1);
+    const slot = slots[si]!;
+    const bp = basePars[bi] ?? { decls: new Map(), leaves: [] };
+    const para = structuredClone(slot.para);
+    const origLeaves = (slot.para.children ?? []) as Node[];
+    const groups = groupLeaves(origLeaves, bp.leaves) ?? [origLeaves.map((_, j) => j)];
+    if (i >= slots.length && para['key']) para['key'] = newKey();
+    // paragraph-level declarations
+    for (const prop of PARAGRAPH_PROPS) {
+      if (valuesEqual(prop, np.decls.get(prop), bp.decls.get(prop))) continue;
+      applyParagraphProp(para, prop, np.decls.get(prop), np, ctx);
+    }
+    const samePosition = i < slots.length && i < basePars.length;
+    const nLeaves = collapseParagraphKeep(np.leaves, bp.leaves);
+    const leavesOut: Node[] = [];
+    nLeaves.forEach((nl, j) => {
+      const gj = Math.min(j, groups.length - 1);
+      const bl = bp.leaves[Math.min(j, bp.leaves.length - 1)];
+      const group = groups[gj] ?? [];
+      const unchanged =
+        samePosition &&
+        j < bp.leaves.length &&
+        j < groups.length &&
+        bl !== undefined &&
+        normText(bl.text) === normText(nl.text) &&
+        declsEqual(bl.decls, nl.decls, LEAF_PROPS);
+      if (unchanged && group.length) {
+        for (const k of group) leavesOut.push(structuredClone(origLeaves[k]!));
+        return;
+      }
+      const tplIdx = group.find((k) => String(origLeaves[k]!.text ?? '') !== '') ?? group[0] ?? 0;
+      const leaf = structuredClone(origLeaves[tplIdx] ?? origLeaves[0] ?? {}) as Node;
+      leaf.text = nl.text;
+      if (!unchanged && leaf['key'] && (j >= groups.length || !samePosition))
+        leaf['key'] = newKey();
+      const baseDecls = bl?.decls ?? bp.decls;
+      for (const prop of LEAF_PROPS) {
+        if (valuesEqual(prop, nl.decls.get(prop), baseDecls.get(prop))) continue;
+        const r = applyLeafProp(leaf, prop, nl.decls.get(prop), nl.decls, ctx);
+        if (r !== undefined) fillToken = r;
+      }
+      leavesOut.push(leaf);
+    });
+    if (leavesOut.length === 0) {
+      const leaf = structuredClone(origLeaves[0] ?? {}) as Node;
+      leaf.text = '';
+      leavesOut.push(leaf);
+    }
+    para.children = leavesOut;
+    // The paragraph mirrors its first leaf's font set (Penpot editor rule).
+    const first = leavesOut[0]!;
+    for (const k of [
+      'fontId',
+      'fontFamily',
+      'fontVariantId',
+      'fontSize',
+      'fontWeight',
+      'fontStyle',
+      'letterSpacing',
+      'textDecoration',
+      'textTransform',
+      'fills',
+      'typographyRefId',
+      'typographyRefFile',
+    ]) {
+      if (k in para && k in first && JSON.stringify(para[k]) !== JSON.stringify(first[k])) {
+        const firstOrig = (slot.para.children as Node[] | undefined)?.[0];
+        // Only follow when the leaf's attribute was edited.
+        if (!firstOrig || JSON.stringify(firstOrig[k]) !== JSON.stringify(first[k]))
+          para[k] = structuredClone(first[k]);
+      }
+    }
+    outParas.push({ set: slot.set, para });
+  });
+  // Rebuild sets: keep the original set objects in order.
+  const sets = (root.children ?? []) as Node[];
+  if (newPars.length === slots.length) {
+    for (const set of sets) set.children = [];
+    for (const { set, para } of outParas) set.children!.push(para);
+    root.children = sets.filter((s) => (s.children ?? []).length > 0);
+  } else {
+    const set = sets[0]!;
+    set.children = outParas.map((p) => p.para);
+    root.children = [set];
+  }
+  return { content: root, ...(fillToken !== undefined ? { fillToken } : {}) };
+}
+
+/** Collapse whitespace of edited leaves only; leaves identical to the base keep their text. */
+function collapseParagraphKeep(leaves: TextLeafM[], base: TextLeafM[]): TextLeafM[] {
+  const collapsed = collapseParagraph(leaves);
+  return leaves
+    .map((l, j) => {
+      const b = base[j];
+      if (b && normText(b.text) === normText(l.text)) return { ...l, text: b.text };
+      return collapsed[j]!;
+    })
+    .filter((l, j, all) => l.text !== '' || all.length === 1 || leaves[j]!.text === '');
+}
+
+function applyParagraphProp(
+  para: Node,
+  prop: string,
+  value: string | undefined,
+  np: TextParaM,
+  ctx: TextMapContext,
+): void {
+  if (prop === 'text-align') {
+    para['textAlign'] = alignOf(value) ?? 'left';
+  } else if (prop === 'line-height') {
+    const size =
+      Number(
+        np.leaves[0]?.decls.get('font-size')
+          ? parsePx(np.leaves[0]!.decls.get('font-size')!)
+          : para['fontSize'],
+      ) || 14;
+    const n = value === undefined ? 1.2 : lineHeightOf(value, size, ctx);
+    if (n === null) return;
+    para['lineHeight'] = String(n);
+    for (const leaf of (para.children ?? []) as Node[])
+      if ('lineHeight' in leaf) leaf['lineHeight'] = String(n);
+  }
+}
+
+function detachTypography(leaf: Node): void {
+  if (leaf['typographyRefId'] !== undefined) {
+    leaf['typographyRefId'] = null;
+    leaf['typographyRefFile'] = null;
+  }
+}
+
+/** Returns a fill token edit for `color`, else undefined. */
+function applyLeafProp(
+  leaf: Node,
+  prop: string,
+  value: string | undefined,
+  all: DeclMap,
+  ctx: TextMapContext,
+): string | null | undefined {
+  const catalog = ctx.catalog ?? penpotFontCatalog();
+  switch (prop) {
+    case 'font-size': {
+      if (value === undefined) return;
+      const n = px(value, ctx, 'font-size');
+      if (n !== null) leaf['fontSize'] = String(n);
+      detachTypography(leaf);
+      return;
+    }
+    case 'letter-spacing': {
+      const n =
+        value === undefined || value === 'normal'
+          ? 0
+          : px(value, ctx, 'letter-spacing', Number(leaf['fontSize']) || 14);
+      if (n !== null) leaf['letterSpacing'] = String(n);
+      detachTypography(leaf);
+      return;
+    }
+    case 'text-decoration':
+      leaf['textDecoration'] =
+        value === undefined
+          ? 'none'
+          : /underline/.test(value)
+            ? 'underline'
+            : /line-through/.test(value)
+              ? 'line-through'
+              : 'none';
+      return;
+    case 'text-transform':
+      leaf['textTransform'] =
+        value && ['uppercase', 'lowercase', 'capitalize'].includes(value) ? value : 'none';
+      detachTypography(leaf);
+      return;
+    case 'color': {
+      if (value === undefined) return;
+      const f = colorFill(value, ctx);
+      if (f) leaf['fills'] = [f];
+      const ref = parseVar(value);
+      return ref ? ctx.tokens.tokenName(ref.name) : null;
+    }
+    case 'font-family':
+    case 'font-weight':
+    case 'font-style': {
+      const family =
+        prop === 'font-family' && value
+          ? fontFamilyOf(value, ctx)
+          : String(leaf['fontFamily'] ?? 'sourcesanspro');
+      const weight =
+        prop === 'font-weight'
+          ? weightOf(value ?? '400')
+          : all.get('font-weight')
+            ? weightOf(all.get('font-weight')!)
+            : String(leaf['fontWeight'] ?? '400');
+      const style =
+        prop === 'font-style'
+          ? value && /italic|oblique/.test(value)
+            ? 'italic'
+            : 'normal'
+          : String(leaf['fontStyle'] ?? 'normal');
+      const custom = String(leaf['fontId'] ?? '').startsWith('custom-');
+      if (custom && prop !== 'font-family') {
+        // Team fonts are not in the builtin catalog unless the caller passed it.
+        const r = ctx.catalog ? resolveFont({ family, weight, style }, catalog) : null;
+        if (r && r.fontId === leaf['fontId']) setFont(leaf, r);
+        else {
+          leaf['fontWeight'] = weight;
+          leaf['fontStyle'] = style;
+          ctx.warnings.push(
+            `${ctx.label}: team font "${family}" ${weight} ${style}: variant not verified (pass the team font catalog)`,
+          );
+        }
+      } else {
+        const r = resolveFont({ family, weight, style }, catalog);
+        if (r.warning) ctx.warnings.push(`${ctx.label}: ${r.warning}`);
+        setFont(leaf, r);
+      }
+      detachTypography(leaf);
+      return;
+    }
+  }
+  return undefined;
+}
+
+function setFont(
+  leaf: Node,
+  r: {
+    fontId: string;
+    fontFamily: string;
+    fontVariantId: string;
+    fontWeight: string;
+    fontStyle: string;
+  },
+): void {
+  leaf['fontId'] = r.fontId;
+  leaf['fontFamily'] = r.fontFamily;
+  leaf['fontVariantId'] = r.fontVariantId;
+  leaf['fontWeight'] = r.fontWeight;
+  leaf['fontStyle'] = r.fontStyle;
+}
+
+/** Apply a library typography to every leaf. */
+export function applyTypography(content: Rec, typo: Rec, fileId: string): Rec {
+  const root = structuredClone(content) as Node;
+  const fields = [
+    'fontId',
+    'fontFamily',
+    'fontVariantId',
+    'fontSize',
+    'fontWeight',
+    'fontStyle',
+    'lineHeight',
+    'letterSpacing',
+    'textTransform',
+  ];
+  for (const { para } of paragraphsOf(root)) {
+    for (const leaf of [para, ...((para.children ?? []) as Node[])]) {
+      for (const f of fields)
+        if (typo[f] !== undefined && (f !== 'lineHeight' || leaf === para || 'lineHeight' in leaf))
+          leaf[f] = typo[f];
+      leaf['typographyRefId'] = typo['id'];
+      leaf['typographyRefFile'] = fileId;
+    }
+  }
+  return root;
+}
+
+export function removeTypography(content: Rec): Rec {
+  const root = structuredClone(content) as Node;
+  for (const { para } of paragraphsOf(root))
+    for (const leaf of [para, ...((para.children ?? []) as Node[])]) detachTypography(leaf);
+  return root;
+}
+
+/** `content.verticalAlign` from the text element's flex trio. */
+export function verticalAlignOf(decls: DeclMap): 'top' | 'center' | 'bottom' {
+  if (decls.get('display') !== 'flex') return 'top';
+  const jc = decls.get('justify-content');
+  if (jc === 'center') return 'center';
+  if (jc === 'flex-end' || jc === 'end') return 'bottom';
+  return 'top';
+}

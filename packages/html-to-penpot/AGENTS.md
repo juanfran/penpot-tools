@@ -1,244 +1,175 @@
 # html-to-penpot architecture
 
-Inverse of `@penpot-tools/converter`: takes an HTML+CSS document, renders it in
-headless Chromium to compute exact layout, and emits Penpot `update-file`
-changes that recreate the same visual on the canvas.
+HTML+CSS → Penpot shapes, exactly as Penpot stores them. It is the `import`
+mode of the write engine and the shape builder the markup `patch` engine
+(`packages/markup`) diffs against a file. Headless Chromium lays the HTML out;
+geometry comes from `penpot-geom`, text from `penpot-text`, every bundle is
+checked against `penpot-model`'s schemas in tests. Penpot's source is a spec
+only.
 
-For the high-level design rationale see [`MCP_WRITE_PLAN.md`](../../MCP_WRITE_PLAN.md)
-at the repo root.
+Design rationale: [`tmp/MCP_WRITE_PLAN.md`](../../tmp/MCP_WRITE_PLAN.md).
 
-## Source layout
+## API
 
+```ts
+buildShapesFromHtml(html, ctx): Promise<BuiltShapes>
+  // { shapes, rootIds, rootShapeId, rootShapeName, nodeToShape, shapeToNode,
+  //   warnings, measured, referencedTokens, groupIds }   — no changes
+htmlToChanges(html, ctx): Promise<ChangeBundle>
+  // add-obj per shape + reg-objects(roots, groups); also returns `shapes`, `rootIds`
+buildTree(input) / measureTextJobs(shapes, jobs, opts)   // the sync + async halves
+placeFreeSpot(objects, w, h, { parentId?, gap? })        // right of the page content
+shapesToAddChanges(shapes, pageId, { rootIds, index? }) / regObjectsChange
+penpotFontsCss(html, baseUrl) / PREFLIGHT_CSS             // render HTML like the measurer
 ```
-packages/html-to-penpot/src/
-  index.ts                — htmlToChanges(html, ctx) → ChangeBundle
-  types.ts                — MeasuredNode, BuildContext, ChangeBundle
 
-  measure/
-    walk.ts               — In-page DOM walker (string-injected into Chromium)
-    headless.ts           — Playwright driver (singleton browser, mounts the doc)
-
-  build/
-    css.ts                — parsePx / parseNumber / parseColor
-    selrect.ts            — selrect + points + identity matrix
-    shape-id.ts           — UUID v4 generation
-    text-content.ts       — DOM text leaf → Penpot rich-text content tree
-    tree.ts               — MeasuredNode[] → Shape[]   (the hot path)
-
-  visual/
-    fills.ts              — solid + gradient stacked
-    gradients.ts          — linear/radial CSS → Penpot Gradient
-    strokes.ts            — uniform border + outer (box-shadow:0 0 0 Npx)
-    shadows.ts            — multi box-shadow parser
-    radius.ts             — per-corner
-
-  layout/
-    flex.ts               — flexLayoutFromComputed (display, dir, gap, padding, ...)
-    grid.ts               — gridLayoutFromComputed (template-cols/rows, cells)
-    layout-item.ts        — layoutItemFromComputed (fill / fix / auto sizing)
-
-  tokens/
-    extract.ts            — parse var(--name) in inline style → appliedTokens
-
-  changes/
-    builder.ts            — shapesToAddChanges + regObjectsChange
-```
+`BuildContext` (all optional but `pageId`): `parentId`, `frameId` (defaults
+to `parentId`; pass it when the parent is a group), `index` (root slot;
+omitted = appended = on top), `rootName`, `rootPosition` (else placed right
+of `existingObjects`, else 0,0), `existingObjects` (page objects), `wrap`
+(`auto` | `never`), `preserveIds`, `penpotBaseUrl` + `penpotToken` +
+`fontCatalog` + `textRenderer` (fonts and text measurement from the
+instance), `tokensCss`, `fontsCss`, `autoLoadFonts`, `background`,
+`maxWidth/Height`.
 
 ## Pipeline
 
-```
-HTML+CSS ──▶ headless Chromium ──▶ MeasuredNode[] ──▶ buildTree ──▶ Shape[]
-                                                                       │
-                                                          ┌────────────┴────────────┐
-                                                          ▼                         ▼
-                                                shapesToAddChanges          regObjectsChange
-                                                          │                         │
-                                                          └────────────┬────────────┘
-                                                                       ▼
-                                                                 FileChange[]
-```
+1. `measure/` (sandboxed: no JS, no network but the font/media allowlist —
+   `measure/sandbox.ts`). The walker reads each element's CSS transform
+   (`translate`·`rotate`·`scale`·`transform` + origin), switches every
+   transform off and reads `getBoundingClientRect()`: `rect` is the
+   **untransformed layout box**. It also collects computed styles, the
+   _authored_ width/height/min/max/flex-basis/line-height/grid templates
+   (CSSOM rules by specificity + inline), and for text elements the styled
+   runs, line count and natural width. Preflight `line-height` is 1.2
+   (Penpot's default). With `penpotBaseUrl` the page uses the instance's own
+   font files (`build/fonts.ts`): unknown families map to Penpot's
+   substitute, unstyled text to `sourcesanspro`.
+2. `build/tree.ts` → shapes in DOM order (parents first); each parent's
+   `shapes` holds the paint order. Geometry (`build/geometry.ts`): ancestor ·
+   own matrices applied to the box; rotation/flip via `computeShapeGeometry`
+   (rotation snapped, clockwise-positive in [0, 360): CSS `rotate(-7deg)` →
+   353), scale/skew via `geometryFromMatrix` (warned). Colours lower-case.
+3. `build/measure-texts.ts` (only with `penpotBaseUrl`): penpot-text measures
+   every text the way Penpot does → `positionData` and the auto-width /
+   auto-height size. A single Chromium line stays single (box widened by at
+   most 4px / 5%).
+4. `changes/builder.ts`: one `add-obj` per shape. Children need no `index`
+   (Penpot's `add-shape` keeps a parent `shapes` list that already names
+   them). Roots get one only with `ctx.index`; otherwise they are appended,
+   i.e. painted on top (Penpot `(conj shapes id)`, same in penpot-edit's
+   applier). `reg-objects` names the roots and groups.
 
-1. `measureHtml` mounts the HTML in a positioned `#penpot-inner` wrapper, waits
-   for `document.fonts.ready` and `<img>` loads, then runs the `WALKER_SOURCE`
-   string in-page. The walker collects one `MeasuredNode` per element with its
-   `getBoundingClientRect()`-derived rect (already shifted so the bounding box
-   sits at `(0, 0)`), a curated subset of `getComputedStyle(...)`, the inline
-   `style` attribute string, and any `data-*` attributes.
+## Element → shape
 
-2. `buildTree` allocates a UUID per node, picks the right Penpot shape type
-   (frame / rect / text / image), extracts visual properties, applies layout
-   fields when the node is a flex/grid container, applies layout-item sizing
-   when its parent is, and detects `var(--token, fallback)` references in the
-   inline `style` attribute. Children of flex containers are stored
-   reverse-of-DOM-order to match Penpot's back-to-front Z-order convention
-   (the converter reverses again on render — see "Flex child ordering" in
-   the converter's CLAUDE.md).
+| HTML                                                  | Penpot                                                            |
+| ----------------------------------------------------- | ----------------------------------------------------------------- |
+| element with element children                         | `frame` (`data-type="group"` → `group`: no visuals, union box)    |
+| text, `<br>`, inline `<b> <em> <a> <u> <s> <span>`…   | one `text`, one leaf per styled run                               |
+| block of plain `<p>`s (no box, margins or attributes) | one `text`, one paragraph each                                    |
+| text leaf with box visuals (bg/border/shadow)         | `frame` + `"<name> text"` child (`build/chip-split.ts`)           |
+| empty leaf                                            | `rect` (`data-type`: `circle`, `frame`)                           |
+| `<img data-penpot-media-id>`                          | `rect` with `fillImage` (`data-type="image"` → `image` shape)     |
+| inline `<svg>`                                        | `group` of `path`/`rect`/`circle` (penpot-geom `svgToShapeSpecs`) |
 
-3. `shapesToAddChanges` emits one `add-obj` per shape in document order
-   (parents before children — required for Penpot to resolve `parentId` /
-   `frameId`). A final `reg-objects` makes Penpot recompute the synthetic
-   board's bounding box.
+Inline children with `data-name`/`data-id`/`data-type` stay layers of their
+own unless loose text surrounds them; `data-type="text"` forces one text.
 
-## Layer naming
+`data-*`: `data-name` (layer name; else the tag, `Image` for pictures),
+`data-id` (with `preserveIds`; malformed/duplicate → new id + warning),
+`data-type`, `data-sizing="<h> <v>"` (fix | auto | fill), `data-hidden`,
+`data-locked` / `data-penpot-blocked` → `blocked`, `data-penpot-locked` →
+`locked`, `data-grow-type`.
 
-Every shape's `name` is taken from `data-name="..."` if present, otherwise it
-falls back to `node.semanticTag` (so a `<div>` becomes a layer literally named
-"div", a `<section>` becomes "section", etc.). Image shapes fall back to
-`"Image"` instead of the tag. The mapping happens in `build/tree.ts` for all
-four shape branches (frame / image / text / rect). The walker preserves every
-`data-*` attribute verbatim — no whitelist — so additional `data-*` fields are
-free for downstream uses.
+## Text
 
-## Visual subset
+Leaves carry `resolveFont` ids (`gfont-inter` / `700italic`…), size,
+weight, style, letter-spacing, `textDecoration` (underline / line-through),
+`textTransform` (stored, not applied to the glyphs — like Penpot) and fills;
+a `background-clip:text` gradient becomes the text fill. Paragraphs carry
+`textAlign`, direction and `lineHeight` (computed px / font size).
+Unavailable fonts, per-span backgrounds, sub/super, overline → warnings.
 
-| HTML / CSS                                      | Penpot                                         |
-| ----------------------------------------------- | ---------------------------------------------- |
-| `<header>/<section>/<button>/<div>` w/children  | `frame`                                        |
-| Leaf element with text                          | `text`                                         |
-| Leaf element no text                            | `rect`                                         |
-| `<img data-penpot-media-id="...">`              | `image` (media must be uploaded first)         |
-| `display: flex`                                 | `frame` with `layoutType: 'flex'` + flex props |
-| `display: grid`                                 | `frame` with `layoutType: 'grid'` + cells      |
-| `background-color` / `background-image`         | solid fill / gradient fill (stacked)           |
-| `border: Npx solid color` (uniform)             | stroke `inner`                                 |
-| `box-shadow: 0 0 0 Npx color`                   | stroke `outer`                                 |
-| `box-shadow` (otherwise, incl. inset / -spread) | shadow                                         |
-| `border-radius` incl. per-corner                | `r1..r4`                                       |
+Grow type (`build/text.ts` `inferGrowType`), first match wins:
 
-## Box-shadow parsing
+1. `data-grow-type`.
+2. `fixed`: the box is taller than its lines (explicit height, stretched
+   item, vertical centring), or authored width + height with overflow clip.
+3. `auto-width`: `white-space: nowrap | pre`.
+4. `auto-height`: the text wrapped (more line boxes than paragraphs).
+5. `auto-width`: the box hugs its single line.
+6. `auto-height`: the box is wider than its line (authored or stretched width).
 
-Chrome's computed `box-shadow` puts the color at the START
-(`rgba(0,0,0,0.4) 0px 4px 12px 0px`) — authored CSS usually puts it at the
-END. `visual/shadows.ts` accepts both. Negative `spread` is preserved
-(common pattern: `0 30px 60px -20px rgba(...)` for a soft contained shadow).
-Inset shadows survive as Penpot `inner-shadow`. Outer-stroke detection
-(`0 0 0 Npx color`) runs first in `visual/strokes.ts` and consumes those
-entries before they reach the shadow parser.
+A text element that is itself a flex box maps `align-items` /
+`justify-content` to `verticalAlign` / `textAlign`. Padding moves the text box
+inward (and becomes `layoutItemMargin` inside a layout).
 
-## Document unwrapping
+## Visuals
 
-The headless driver auto-strips `<!DOCTYPE>` / `<html>` / `<body>` wrappers
-before mounting the user HTML inside `#penpot-inner` (see `unwrapDocument`
-in `measure/headless.ts`). LLMs often wrap fragments in those tags by
-habit; without unwrapping we'd end up with stray nodes or a same-size
-duplicate frame.
+- Fills: every `background-image` layer (linear/radial; angles and radii
+  exact for the box) then `background-color` — Penpot paints `fills[0]` on
+  top. `url()`, conic, `background-size`, repeating → warnings.
+- Strokes: border → `inner` (per-side widths → `strokeWidthTop/Right/Bottom/Left`,
+  Penpot's `stroke-per-side`; mixed colours warned), outline → `outer`,
+  `box-shadow: [inset] 0 0 0 N` → `outer` / `inner`. Other box-shadows →
+  `shadow[]` (inset first or last); `text-shadow` → shadows of the text.
+- `filter: blur()` → `blur` (layer-blur), `drop-shadow()` → shadow,
+  `backdrop-filter: blur()` → `backgroundBlur`, other functions warned;
+  `opacity`; `mix-blend-mode` → `blendMode`; `visibility:hidden` → `hidden`;
+  `overflow` ≠ visible → `showContent: false`; `clip-path` / `mask` warned.
+- Radius per corner, `%` against `min(w, h)`.
+- `object-fit`: cover → `keepAspectRatio`; contain / scale-down / none →
+  `fillImage.transform`.
 
-## Promoted-top board (single-root mode)
+## Layout
 
-When the fragment has exactly **one** top-level element AND that element has
-element children (no `<img>` / `<svg>`), the builder skips its synthetic
-"New design" wrapper and uses the user's element directly as the board.
-That element's `background` / `border-radius` / `box-shadow` / dimensions
-flow onto the board's chrome — exactly what the LLM authored.
+- Flex: `layoutFlexDir`, `layoutWrapType`, justify / align items / content,
+  `layoutGap`, `layoutPadding` = padding + border (strokes take no room).
+- **Flex child order:** the DOM order reversed, for every direction. Penpot
+  lays out the last of `shapes` first for `row`/`column`
+  (`layout_data.cljc`); real files show `row-reverse` children with ascending
+  x (first = leftmost), i.e. CSS `row-reverse`'s reversed DOM.
+- Grid: tracks from the authored template (`repeat`, `fr`, `%`, `auto`;
+  `minmax` → its max, warned); CSS placement re-run (explicit lines, spans,
+  `grid-template-areas` → `position: 'area'` cells, sparse auto flow); cells
+  tile the whole grid (free slots get empty `auto` cells); implicit tracks
+  from `grid-auto-rows/columns`; `justify-items`; per-cell align/justify-self.
+- Children of flex/grid boards (`layout/layout-item.ts`): fill (grow,
+  stretch) · fix (authored length, leaves, SVGs, absolute) · auto (hug);
+  min/max, margins, `align-self`, `position:absolute` → `layoutItemAbsolute`,
+  `z-index` → `layoutItemZIndex`. Outside layouts `z-index` orders `shapes`.
+- Positions and sizes are Chromium's.
 
-Without this promotion an outer card written as
-`<div data-name="Card" style="background:#FAF7F2; border-radius:18px;
-box-shadow:…;">…</div>` got buried under a synthetic 100% white frame
-hardcoded in `tree.ts`, and Penpot's `reg-objects` resized that synthetic
-to fit children-only — so a designer's 40px breathing room around the
-content also vanished. The promoted-top mode preserves both the chrome
-and the wrapper's full declared dimensions.
+## Root
 
-Naming priority for the root shape:
+A single top-level container or text is the root itself (name: `rootName` >
+`data-name` > `New design`); several get a synthetic white board.
+`wrap: 'never'` makes every top-level element a root under `parentId`.
 
-1. `BuildContext.rootName` — typically the MCP `name` parameter.
-2. The promoted top's `data-name`.
-3. The literal `'New design'`.
+## Warnings
 
-Sibling top-level elements (no shared wrapper) still get the synthetic
-frame as their parent so they stay grouped on the page.
+Every CSS value or element not mapped exactly is reported, grouped per
+element (`"Name": a; b.`), plus walker warnings (orphan text, sandbox
+blocks), occlusion and tight-flex-row warnings.
 
-## Border-radius percentage resolution
+## Tests
 
-Browsers preserve `%` in the _computed_ value of `border-radius` (e.g.
-`border-radius:50%` returns `"50%"` from `getComputedStyle`, not the
-resolved px). `visual/radius.ts` gets the element's untransformed dimensions
-from the build site and resolves percentages against `min(width, height)` —
-Penpot stores a single scalar per corner, so clamping to the smaller side
-keeps the corner from exceeding either half-cap. A 46×46 badge with
-`border-radius:50%` round-trips to `r=23` (a circle); a 100×40 element with
-`border-radius:50%` becomes `r=20` (a stadium on the short axis).
+- Unit: `build/*.test.ts`, `visual/*.test.ts`, `layout/*.test.ts`,
+  `changes/builder.test.ts` (fixtures in `__fixtures__/`).
+- Chromium: `*.integration.test.ts`; `builder.integration.test.ts` runs
+  `validateChanges` on every bundle.
+- Live: `PENPOT_CONFORMANCE=1 npx vitest run src/conformance.test.ts` writes
+  `__fixtures__/settings-panel.ts` (+ an uploaded image) into a throwaway
+  file in the test project next to an existing shape, checks the stored
+  attributes, renders it with Penpot (`apps/mcp/src/render/penpot-render.ts`)
+  and diffs it against Chromium (≤ 4 %). Images go to `tmp/verify/builder/`;
+  the file is deleted.
 
-## Occlusion warning
+## Penpot wire gotchas
 
-`build/occlusion.ts` walks the built shape tree and warns when a shape is
-fully covered by a later-painting (DOM-later) sibling/cousin with an opaque
-fill — the most common silent-design bug LLMs ship. Heuristic is conservative
-on purpose: skip rotated shapes, skip ancestor/descendant pairs (a frame's
-own bg doesn't occlude its children), skip semi-transparent gradients, and
-require the occluder to FULLY cover the occluded bbox. Each warning names
-both shapes so the LLM can act without re-investigating.
-
-## Flex shrink rescue for thin leaves
-
-Chrome's flex algorithm shrinks every child (including a `width:1px`
-separator) when the row's natural content overflows the container. The
-authored width is the design intent — `build/tree.ts` reads
-`width:Npx` / `height:Npx` from the inline style and restores the larger
-of measured-vs-authored on leaves only (so we don't fight `auto` containers).
-
-## Token extraction
-
-Computed style values lose `var(...)` references after browser resolution, so
-we scan the **inline `style` attribute string** for each element. For every
-declaration containing `var(--name[, fallback])`, the parser maps the CSS
-property to the corresponding Penpot `appliedTokens` slot:
-
-| CSS property                                      | Penpot slot(s)                  |
-| ------------------------------------------------- | ------------------------------- |
-| `background-color`, `background`                  | `fill`                          |
-| `color`                                           | `fill` (text)                   |
-| `border-color`, `border-top-color`                | `strokeColor`                   |
-| `border-radius`                                   | `r1`, `r2`, `r3`, `r4`          |
-| `border-top-left-radius` (etc.)                   | `r1` (etc.)                     |
-| `border-width`                                    | `strokeWidth`                   |
-| `padding`                                         | `p1`, `p2`, `p3`, `p4`          |
-| `padding-top` (etc.)                              | `p1` (etc.)                     |
-| `gap`                                             | `rowGap`, `columnGap`           |
-| `width` / `height` / `min-width` / etc.           | `width` / `height` / ...        |
-| `font-size` / `font-family` / `line-height` / ... | `fontSize` / `fontFamily` / ... |
-
-The fallback in `var(--name, fallback)` is what the browser renders, so the
-geometry we measure is correct even when the token isn't (yet) defined in the
-file's tokens-lib.
-
-## Penpot wire schema gotchas
-
-- Field names on `update-file` use **camelCase** in JSON. The `:type` value is
-  a kebab-case string (`'add-obj'`, `'mod-obj'`, `'reg-objects'`,
-  `'set-tokens-lib'`).
-- `update-file` requires `revn` AND `vern` in the request body — the OpenAPI
-  TS types in `@penpot-tools/converter/types` only mention `revn`.
-- `add-obj` is **singular**, not the `add-objects` plural in the OpenAPI types.
-  Each change carries one shape under `obj` plus `pageId`/`parentId`/`frameId`.
-- `layout-wrap-type` accepts `'wrap'` or `'nowrap'` (one word). The OpenAPI
-  types claim `'no-wrap'` (with hyphen) — that's wrong.
-- `set-tokens-lib` accepts a DTCG payload with `$type`/`$value` keys, but
-  ONLY via `Content-Type: application/transit+json`. Penpot's regular JSON
-  decoder strips `$` from object keys, so plain JSON silently corrupts the
-  payload. See `apps/mcp/src/transit.ts` for the minimal Transit encoder.
-- Required feature flags on every read/write: `design-tokens/v1`, `variants/v1`,
-  `components/v2`, `styles/v2`, `fdata/objects-map`, `fdata/path-data`,
-  `fdata/shape-data-type`, `layout/grid`, `plugins/runtime`. Missing one
-  returns a 400 `:feature-not-supported` error.
-
-## Adding a new visual property
-
-1. Pick the matching Penpot field on `Shape` (or one of the shape subtypes).
-2. Add a reader in `visual/<area>.ts` that takes a `PickedComputedStyle` (or a
-   subset) and returns the Penpot value (or `undefined` if not present).
-3. Spread the result into the appropriate shape constructor in `build/tree.ts`.
-4. If the property can be tokenised (e.g. it has a CSS custom property variant),
-   add the CSS property → Penpot slot mapping in `tokens/extract.ts:PROPERTY_MAP`.
-5. Add a unit test in `<area>.test.ts` and, if the change is non-trivial, a
-   smoke against the live Penpot file (`apps/mcp/scripts/smoke-write-real-*.mts`).
-
-## Adding a new shape type
-
-1. Detect the new node shape in `build/tree.ts` (e.g. an `<svg>` outer HTML or
-   an attribute hint).
-2. Build the shape inside `tree.ts` — keep the existing layout-item /
-   appliedTokens spreads. Don't extract a new file unless the constructor is
-   non-trivial.
-3. The `MeasuredNode` already captures `svgOuter`, `imageMediaId`, etc. — add a
-   field if you need more than what the walker collects today.
+- `add-obj` is singular; JSON keys camelCase; `update-file` needs `revn` + `vern`.
+- `layout` (not `layoutType`), `layoutGap: { rowGap, columnGap }` (not
+  `layoutRowGap`), `layoutWrapType: 'nowrap'`.
+- Paths: `x/y/width/height` null; `selrect`/`points` are ours (the backend
+  doesn't compute them). Groups are recomputed by `reg-objects`.
+- Never `set-tokens-lib` (penpot-model refuses it).

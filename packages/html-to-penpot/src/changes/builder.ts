@@ -1,11 +1,9 @@
 import type { FileChange, Shape, Uuid } from '@penpot-tools/converter/types';
 
 /**
- * Penpot's actual `update-file` change schema is `:add-obj` (singular) per
- * shape, not the `:add-objects` plural shape that lives in the OpenAPI types.
- * The change carries the placement (`pageId`, `parentId`, `frameId`, optional
- * `index`) at the top level — duplicated on `obj` for legacy reasons but
- * authoritative at the change level.
+ * Penpot's `update-file` change is `:add-obj` (singular) per shape. The
+ * change carries the placement (`pageId`, `parentId`, `frameId`, optional
+ * `index`) at the top level.
  */
 interface AddObjChange {
   type: 'add-obj';
@@ -24,13 +22,35 @@ interface RegObjectsChange {
   shapes: Uuid[];
 }
 
+export interface AddChangesOptions {
+  /** Shapes added straight under their (existing) parent: the bundle roots. */
+  rootIds?: readonly Uuid[];
+  /**
+   * Insertion index of the roots in their parent's `shapes`. Omitted =
+   * appended, which Penpot paints on top of every sibling (`add-shape`:
+   * `(conj shapes id)` when `index` is nil). Several roots are inserted in
+   * order from that index.
+   */
+  index?: number;
+}
+
 /**
- * Emit one `add-obj` change per shape, in topological order (parents before
- * children). The input `shapes` array is already in document order from the
- * tree builder, so a straight map preserves that.
+ * One `add-obj` per shape, parents before children (the input order).
+ *
+ * Layer order: a new parent is sent with its final `shapes` list, and
+ * Penpot's `add-shape` keeps a list that already names the child, so the
+ * children need no `index`. Only the roots, which land in an existing
+ * parent, get one — and only when the caller asks for a position;
+ * otherwise they are appended, i.e. on top.
  */
-export function shapesToAddChanges(shapes: Shape[], pageId: Uuid): FileChange[] {
-  return shapes.map((shape, index) => {
+export function shapesToAddChanges(
+  shapes: Shape[],
+  pageId: Uuid,
+  opts: AddChangesOptions = {},
+): FileChange[] {
+  const roots = new Set(opts.rootIds ?? []);
+  let next = opts.index;
+  return shapes.map((shape) => {
     const change: AddObjChange = {
       type: 'add-obj',
       id: shape.id,
@@ -38,8 +58,8 @@ export function shapesToAddChanges(shapes: Shape[], pageId: Uuid): FileChange[] 
       parentId: shape.parentId,
       frameId: shape.frameId,
       obj: shape,
-      index,
     };
+    if (roots.has(shape.id) && next !== undefined) change.index = next++;
     return change as unknown as FileChange;
   });
 }

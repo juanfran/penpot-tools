@@ -1,0 +1,194 @@
+/**
+ * The markup dialect: the `data-*` attributes that carry what CSS cannot
+ * express, and how CSS properties are classified by the patch planner.
+ */
+
+export const ATTR = {
+  id: 'data-id',
+  type: 'data-type',
+  name: 'data-name',
+  /** `"<h> <v>"`, each `fix | fill | auto` (layoutItemHSizing / VSizing). Absent = `fix fix`. */
+  sizing: 'data-sizing',
+  /** Text grow type: `auto-width | auto-height | fixed`. Absent = `fixed`. */
+  grow: 'data-grow',
+  /** Library typography applied to the whole text (path / name). */
+  typography: 'data-typography',
+  /** Component name on a component instance root (main or copy). Read-only. */
+  component: 'data-component',
+  /** Present on a main component instance. Read-only. */
+  main: 'data-main',
+  /** Variant properties `"Prop=Value, Prop2=Value2"`. Read-only. */
+  variant: 'data-variant',
+  hidden: 'data-hidden',
+  locked: 'data-locked',
+  /** Applied tokens the style cannot show: `"slot:token-name, slot:token-name"`. */
+  tokens: 'data-tokens',
+} as const;
+
+export const READ_ONLY_ATTRS = new Set<string>([ATTR.component, ATTR.main, ATTR.variant]);
+
+/** Value used for elided path data (`d="…"`): unchanged on patch. */
+export const ELIDED = '…';
+
+export const LEGEND =
+  '<!-- penpot markup: data-id = existing layer (keep it to edit; omit it on new elements). ' +
+  'data-type: shape kind (read-only). data-sizing="h v" fix|fill|auto (flex/grid children, hug). ' +
+  'data-grow: text auto-width|auto-height. data-hidden, data-locked: flags. ' +
+  'data-typography: library typography. data-component/data-main/data-variant: read-only. ' +
+  'data-tokens="slot:token": applied tokens; var(--token, value) applies a token. ' +
+  'd="…": path data elided (leave it as is). Children of display:flex are listed in visual order. -->';
+
+/** Properties that only paint: changing them never moves anything. */
+export const PAINT_PROPS = new Set([
+  'background',
+  'background-color',
+  'background-image',
+  'background-size',
+  'background-position',
+  'background-repeat',
+  'border',
+  'border-color',
+  'border-style',
+  'border-width',
+  'border-top',
+  'border-right',
+  'border-bottom',
+  'border-left',
+  'box-shadow',
+  'border-radius',
+  'border-top-left-radius',
+  'border-top-right-radius',
+  'border-bottom-right-radius',
+  'border-bottom-left-radius',
+  'opacity',
+  'mix-blend-mode',
+  'filter',
+  'backdrop-filter',
+  'overflow',
+  'color',
+  'cursor',
+]);
+
+/** Text properties (read on `<p>` / `<span>` inside a text element). */
+export const TEXT_PROPS = new Set([
+  'font-family',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'line-height',
+  'letter-spacing',
+  'text-align',
+  'text-decoration',
+  'text-decoration-line',
+  'text-transform',
+  'color',
+]);
+
+/** Inheritable text properties (cascade from ancestors for new text). */
+export const INHERITED_TEXT_PROPS = new Set([
+  'font-family',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'line-height',
+  'letter-spacing',
+  'text-align',
+  'text-transform',
+  'color',
+]);
+
+/** Paragraph-level text properties in Penpot. */
+export const PARAGRAPH_PROPS = new Set(['text-align', 'line-height']);
+
+/** Geometry: resolved by measuring, never mapped directly. */
+export const GEOMETRY_PROPS = new Set([
+  'left',
+  'top',
+  'right',
+  'bottom',
+  'width',
+  'height',
+  'position',
+  'transform',
+  'flex-shrink',
+  'flex-basis',
+  'white-space',
+  'box-sizing',
+]);
+
+export const LAYOUT_CONTAINER_PROPS = new Set([
+  'display',
+  'flex-direction',
+  'flex-wrap',
+  'align-items',
+  'align-content',
+  'justify-content',
+  'justify-items',
+  'gap',
+  'row-gap',
+  'column-gap',
+  'padding',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'grid-template-columns',
+  'grid-template-rows',
+  'grid-auto-flow',
+]);
+
+export const LAYOUT_ITEM_PROPS = new Set([
+  'flex',
+  'flex-grow',
+  'align-self',
+  'justify-self',
+  'margin',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
+  'min-width',
+  'max-width',
+  'min-height',
+  'max-height',
+  'z-index',
+  'grid-row-start',
+  'grid-row-end',
+  'grid-column-start',
+  'grid-column-end',
+  'grid-row',
+  'grid-column',
+  'grid-area',
+]);
+
+export type Sizing = 'fix' | 'fill' | 'auto';
+
+export function parseSizing(v: string | undefined): [Sizing, Sizing] | null {
+  if (v === undefined) return null;
+  const parts = v.trim().split(/\s+/);
+  const ok = (s: string | undefined): s is Sizing => s === 'fix' || s === 'fill' || s === 'auto';
+  if (parts.length === 1 && ok(parts[0])) return [parts[0], parts[0]];
+  if (parts.length === 2 && ok(parts[0]) && ok(parts[1])) return [parts[0], parts[1]];
+  return null;
+}
+
+/** `"slot:name, slot:name"` ⇄ record. */
+export function parseTokenList(v: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!v) return out;
+  for (const part of v.split(',')) {
+    const idx = part.indexOf(':');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    const name = part.slice(idx + 1).trim();
+    if (k && name) out[k] = name;
+  }
+  return out;
+}
+
+export function formatTokenList(rec: Record<string, string>): string {
+  return Object.keys(rec)
+    .sort()
+    .map((k) => `${k}:${rec[k]}`)
+    .join(', ');
+}

@@ -80,7 +80,7 @@ describe('integration — property-card root promotion', () => {
     expect(wrapper.width).toBe(560);
     expect(wrapper.height).toBe(720);
     expect(wrapper.fills).toEqual(
-      expect.arrayContaining([expect.objectContaining({ fillColor: '#FAF7F2' })]),
+      expect.arrayContaining([expect.objectContaining({ fillColor: '#faf7f2' })]),
     );
     expect(wrapper.r1).toBe(18);
     expect(wrapper.shadow).toBeDefined();

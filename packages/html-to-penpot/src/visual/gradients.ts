@@ -60,10 +60,17 @@ function splitTopLevel(input: string): string[] {
   return out;
 }
 
-function parseStop(part: string, fallbackOffset: number): GradientStop | null {
+export interface GradientBox {
+  width: number;
+  height: number;
+}
+
+const SQUARE: GradientBox = { width: 1, height: 1 };
+
+function parseStop(part: string, fallbackOffset: number, lengthPx: number): GradientStop | null {
   const trimmed = part.trim();
   // Try "<color> <position>" — find the boundary by pulling the trailing token.
-  const m = trimmed.match(/^(.+?)\s+(-?\d+(?:\.\d+)?(?:%|px))?$/);
+  const m = trimmed.match(/^(.+?)\s+(-?\d+(?:\.\d+)?(?:%|px))(?:\s+-?\d+(?:\.\d+)?(?:%|px))?$/);
   let colorStr: string;
   let posStr: string | undefined;
   if (m && m[2]) {
@@ -76,43 +83,51 @@ function parseStop(part: string, fallbackOffset: number): GradientStop | null {
   if (!color) return null;
   let offset = fallbackOffset;
   if (posStr?.endsWith('%')) offset = Number(posStr.slice(0, -1)) / 100;
-  // px positions can't be normalized without knowing the shape size — treat
-  // them as fallback for now (rare in LLM output).
-  return { color: color.hex, opacity: color.opacity, offset };
+  else if (posStr?.endsWith('px') && lengthPx > 0) offset = Number(posStr.slice(0, -2)) / lengthPx;
+  return { color: color.hex, opacity: color.opacity, offset: Math.min(1, Math.max(0, offset)) };
 }
 
-function parseStops(parts: string[]): GradientStop[] {
+function parseStops(parts: string[], lengthPx = 0): GradientStop[] {
   const stops: GradientStop[] = [];
   for (let i = 0; i < parts.length; i++) {
     const fallback = parts.length === 1 ? 0 : i / (parts.length - 1);
-    const stop = parseStop(parts[i]!, fallback);
+    const stop = parseStop(parts[i]!, fallback, lengthPx);
     if (stop) stops.push(stop);
+  }
+  // CSS clamps a stop that comes before the previous one up to it.
+  for (let i = 1; i < stops.length; i++) {
+    if (stops[i]!.offset < stops[i - 1]!.offset) stops[i]!.offset = stops[i - 1]!.offset;
   }
   return stops;
 }
 
 /**
- * Project an angle (radians, CSS convention: 0 = up, clockwise) onto a unit
- * box centred at (0.5, 0.5). Keeps the magnitude at 1 — the `width` field on
- * the gradient is set to 1.
+ * Endpoints of a CSS gradient line in the shape's unit box. The line goes
+ * through the centre at `angle` (0 = to top, clockwise) and is
+ * `|w·sin θ| + |h·cos θ|` px long, so its ends touch the box corners exactly
+ * as in CSS, whatever the aspect ratio.
  */
-function angleToEndpoints(angleRad: number): {
-  startX: number;
-  startY: number;
-  endX: number;
-  endY: number;
-} {
-  const dx = Math.sin(angleRad);
-  const dy = -Math.cos(angleRad);
+function angleToEndpoints(
+  angleRad: number,
+  box: GradientBox,
+): { startX: number; startY: number; endX: number; endY: number; lengthPx: number } {
+  const w = Math.max(box.width, 1e-6);
+  const h = Math.max(box.height, 1e-6);
+  const sin = Math.sin(angleRad);
+  const cos = Math.cos(angleRad);
+  const len = Math.abs(w * sin) + Math.abs(h * cos);
+  const dx = (sin * len) / 2 / w;
+  const dy = (-cos * len) / 2 / h;
   return {
-    startX: 0.5 - 0.5 * dx,
-    startY: 0.5 - 0.5 * dy,
-    endX: 0.5 + 0.5 * dx,
-    endY: 0.5 + 0.5 * dy,
+    startX: 0.5 - dx,
+    startY: 0.5 - dy,
+    endX: 0.5 + dx,
+    endY: 0.5 + dy,
+    lengthPx: len,
   };
 }
 
-function parseLinearGradient(args: string): Gradient | null {
+function parseLinearGradient(args: string, box: GradientBox): Gradient | null {
   const parts = splitTopLevel(args);
   if (parts.length === 0) return null;
 
@@ -122,18 +137,29 @@ function parseLinearGradient(args: string): Gradient | null {
 
   if (first.startsWith('to ')) {
     const dir = first.slice(3).trim();
-    const deg = KEYWORD_DEG[dir];
-    if (deg !== undefined) angleRad = (deg * Math.PI) / 180;
+    const words = new Set(dir.split(/\s+/));
+    if (words.size === 2) {
+      // Corner keywords: the 50% line joins the two other corners, so the
+      // angle depends on the aspect ratio.
+      const a = Math.atan2(box.height, box.width);
+      const up = words.has('top');
+      const right = words.has('right');
+      angleRad = up ? (right ? a : -a) : right ? Math.PI - a : Math.PI + a;
+    } else {
+      const deg = KEYWORD_DEG[dir];
+      if (deg !== undefined) angleRad = (deg * Math.PI) / 180;
+    }
     stopParts = parts.slice(1);
-  } else if (/^-?\d/.test(first) && /(deg|rad|turn)$/.test(first)) {
-    angleRad = angleToRadians(first);
+  } else if (/^-?\d/.test(first) && /(deg|rad|turn|grad)$/.test(first)) {
+    angleRad = first.endsWith('grad')
+      ? (Number(first.slice(0, -4)) * 0.9 * Math.PI) / 180
+      : angleToRadians(first);
     stopParts = parts.slice(1);
   }
 
-  const stops = parseStops(stopParts);
+  const { startX, startY, endX, endY, lengthPx } = angleToEndpoints(angleRad, box);
+  const stops = parseStops(stopParts, lengthPx);
   if (stops.length === 0) return null;
-
-  const { startX, startY, endX, endY } = angleToEndpoints(angleRad);
   return {
     type: 'linear',
     startX,
@@ -145,54 +171,117 @@ function parseLinearGradient(args: string): Gradient | null {
   };
 }
 
-function parseRadialGradient(args: string): Gradient | null {
+function lengthOrPct(token: string, base: number): number | null {
+  const px = token.match(/^(-?\d+(?:\.\d+)?)px$/);
+  if (px) return Number(px[1]);
+  const pct = token.match(/^(-?\d+(?:\.\d+)?)%$/);
+  if (pct) return (Number(pct[1]) / 100) * base;
+  return null;
+}
+
+const POS_KEYWORDS: Record<string, number> = { left: 0, top: 0, center: 0.5, right: 1, bottom: 1 };
+
+/**
+ * Penpot radial gradient (gradients.cljs): a circle of radius |end − start|
+ * in the unit box, its axis along start→end, the perpendicular axis scaled by
+ * `width`. We put `end` on the vertical radius and `width` = rx/ry.
+ */
+function parseRadialGradient(args: string, box: GradientBox): Gradient | null {
   const parts = splitTopLevel(args);
   if (parts.length === 0) return null;
-  // First arg may be a shape/position spec (`circle at 50% 50%`). Everything
-  // else is stops. We only need an approximate centre — Penpot reconstructs
-  // the radius from `endX/Y - startX/Y`.
+  const w = Math.max(box.width, 1e-6);
+  const h = Math.max(box.height, 1e-6);
   let stopStart = 0;
   let cx = 0.5;
   let cy = 0.5;
-  if (/(circle|ellipse|at\s)/i.test(parts[0]!)) {
-    const atMatch = parts[0]!.match(/at\s+(-?\d+(?:\.\d+)?)%\s+(-?\d+(?:\.\d+)?)%/i);
-    if (atMatch) {
-      cx = Number(atMatch[1]) / 100;
-      cy = Number(atMatch[2]) / 100;
-    }
+  let circle = false;
+  let size = 'farthest-corner';
+  const explicit: number[] = [];
+  const head = parts[0]!.trim();
+  if (/^(circle|ellipse|closest|farthest|at\s|-?\d)/i.test(head) && !/^(rgb|hsl|#)/i.test(head)) {
     stopStart = 1;
+    const [shapePart, posPart] = head.split(/\s+at\s+|^at\s+/i);
+    for (const tok of (shapePart ?? '').trim().split(/\s+/).filter(Boolean)) {
+      if (tok === 'circle') circle = true;
+      else if (tok === 'ellipse') circle = false;
+      else if (/^(closest|farthest)-(side|corner)$/.test(tok)) size = tok;
+      else {
+        const v = lengthOrPct(tok, explicit.length === 0 ? w : h);
+        if (v !== null) explicit.push(v);
+      }
+    }
+    if (explicit.length === 1) circle = true;
+    if (posPart) {
+      const toks = posPart.trim().split(/\s+/);
+      const x = toks[0] ?? 'center';
+      const y = toks[1] ?? 'center';
+      cx = x in POS_KEYWORDS ? POS_KEYWORDS[x]! : (lengthOrPct(x, w) ?? w / 2) / w;
+      cy = y in POS_KEYWORDS ? POS_KEYWORDS[y]! : (lengthOrPct(y, h) ?? h / 2) / h;
+    }
   }
-  const stops = parseStops(parts.slice(stopStart));
+  // Radii in px.
+  const px = cx * w;
+  const py = cy * h;
+  const sideX = size.startsWith('closest') ? Math.min(px, w - px) : Math.max(px, w - px);
+  const sideY = size.startsWith('closest') ? Math.min(py, h - py) : Math.max(py, h - py);
+  let rx: number;
+  let ry: number;
+  if (explicit.length >= 1) {
+    rx = explicit[0]!;
+    ry = explicit[1] ?? explicit[0]!;
+  } else if (circle) {
+    const r = size.endsWith('corner')
+      ? Math.hypot(sideX, sideY)
+      : size.startsWith('closest')
+        ? Math.min(sideX, sideY)
+        : Math.max(sideX, sideY);
+    rx = r;
+    ry = r;
+  } else if (size.endsWith('corner')) {
+    rx = sideX * Math.SQRT2;
+    ry = sideY * Math.SQRT2;
+  } else {
+    rx = sideX;
+    ry = sideY;
+  }
+  const stops = parseStops(parts.slice(stopStart), Math.max(rx, ry));
   if (stops.length === 0) return null;
+  const ryU = Math.max(ry, 1e-6) / h;
+  const rxU = rx / w;
   return {
     type: 'radial',
     startX: cx,
     startY: cy,
-    endX: cx + 0.5,
-    endY: cy,
-    width: 1,
+    endX: cx,
+    endY: cy + ryU,
+    width: rxU / ryU,
     stops: stops as [GradientStop, ...GradientStop[]],
   };
 }
 
 /**
- * Parse a CSS computed `background-image` value into a Penpot gradient Fill.
- * Returns null when there's no gradient (e.g. plain `none`, or `url(...)`).
+ * One CSS `<image>` layer → Penpot gradient fill, or null when it is not a
+ * linear/radial gradient. `box` (the element's untransformed size) makes
+ * angles and radii exact for non-square boxes; it defaults to a square.
  */
-export function gradientFillFromBackgroundImage(value: string): Fill | null {
+export function gradientFillFromBackgroundImage(
+  value: string,
+  box: GradientBox = SQUARE,
+): Fill | null {
   if (!value || value === 'none') return null;
   const trimmed = value.trim();
   let m = trimmed.match(/^linear-gradient\(([\s\S]+)\)$/);
   if (m) {
-    const g = parseLinearGradient(m[1]!);
+    const g = parseLinearGradient(m[1]!, box);
     return g ? { fillColorGradient: g } : null;
   }
   m = trimmed.match(/^radial-gradient\(([\s\S]+)\)$/);
   if (m) {
-    const g = parseRadialGradient(m[1]!);
+    const g = parseRadialGradient(m[1]!, box);
     return g ? { fillColorGradient: g } : null;
   }
   return null;
 }
 
+export { splitTopLevel };
 export type { HexColor };

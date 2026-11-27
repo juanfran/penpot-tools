@@ -21,6 +21,45 @@ import { z } from 'zod';
 import type { Change } from './changes.ts';
 
 // ---------------------------------------------------------------------------
+// Wire annotations: how a value is typed on Penpot's side. Read by wire.ts
+// to encode a change for Transit (keywords, uuids, records, sets). Kept on
+// the same schemas the validator uses so the two cannot drift apart.
+// ---------------------------------------------------------------------------
+
+export type WireAnnotation =
+  /** String → `~u` uuid. */
+  | { kind: 'uuid' }
+  /** String → `~:` keyword (enums Penpot stores as keywords). */
+  | { kind: 'keyword' }
+  /** ISO string / ms / Date → `~m` instant. */
+  | { kind: 'instant' }
+  /** Map → tagged record (`rect`, `matrix`, `point`, `shape`, `penpot/token`). */
+  | { kind: 'record'; tag: string; defaults?: () => Record<string, unknown> }
+  /** Array → `~#set`. */
+  | { kind: 'set' }
+  /** Object map with typed keys (default keyword keys). */
+  | { kind: 'map'; keys: 'keyword' | 'uuid' | 'string'; ordered?: boolean }
+  /** Path / bool content → `~#penpot/path-data` bytes. */
+  | { kind: 'path-content' }
+  /** A full shape: per-type schema, tagged `shape`. */
+  | { kind: 'shape' }
+  /** Optional for us, required-but-nullable for Penpot: sent as nil when absent. */
+  | { kind: 'nil-if-absent' };
+
+const WIRE = new WeakMap<z.ZodType, WireAnnotation>();
+
+/** Annotate `schema` (the exact instance: `.refine()`/`.min()` return new ones). */
+function wire<T extends z.ZodType>(schema: T, ann: WireAnnotation): T {
+  WIRE.set(schema, ann);
+  return schema;
+}
+
+/** Wire annotation of a schema instance, if any. */
+export function wireAnnotation(schema: z.ZodType): WireAnnotation | undefined {
+  return WIRE.get(schema);
+}
+
+// ---------------------------------------------------------------------------
 // Primitives
 // ---------------------------------------------------------------------------
 
@@ -32,7 +71,7 @@ export const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}){1,2}$/;
 /** Token names: `color.primary`, `space-2`… (no leading `$`, no trailing dot). */
 export const TOKEN_NAME_RE = /^[a-zA-Z0-9_-][a-zA-Z0-9$_-]*(\.[a-zA-Z0-9$_-]+)*$/;
 
-const uuid = z.string().regex(UUID_RE, { message: 'expected a uuid' });
+const uuid = wire(z.string().regex(UUID_RE, { message: 'expected a uuid' }), { kind: 'uuid' });
 const safeNumber = z
   .number({ message: 'expected a number' })
   .min(MIN_SAFE, { message: `expected a number >= ${MIN_SAFE}` })
@@ -48,8 +87,15 @@ const hexColor = z.string().regex(HEX_COLOR_RE, { message: 'expected a hex color
 const text = z
   .string()
   .refine((s) => s.trim().length > 0, { message: 'expected a non-blank string' });
-const instant = z.union([z.string(), z.number(), z.date()]);
-const oneOf = <const T extends readonly [string, ...string[]]>(values: T) => z.enum(values);
+const instant = wire(z.union([z.string(), z.number(), z.date()]), { kind: 'instant' });
+/** Enum stored as a keyword by Penpot. */
+const oneOf = <const T extends readonly [string, ...string[]]>(values: T) =>
+  wire(z.enum(values), { kind: 'keyword' });
+/** Literal stored as a keyword by Penpot. */
+const kwLiteral = <const T extends string>(value: T) => wire(z.literal(value), { kind: 'keyword' });
+/** A string Penpot stores as a keyword (free-form, e.g. a plugin namespace). */
+const kwString = () => wire(z.string().min(1), { kind: 'keyword' });
+const kwSet = (item: z.ZodType) => wire(z.array(item), { kind: 'set' });
 
 // ---------------------------------------------------------------------------
 // Enums (exported so planners can reuse them)
@@ -156,25 +202,34 @@ export const TOKEN_TYPES = [
 // Geometry
 // ---------------------------------------------------------------------------
 
-export const pointSchema = z.looseObject({ x: safeNumber, y: safeNumber });
-export const matrixSchema = z.looseObject({
-  a: safeNumber,
-  b: safeNumber,
-  c: safeNumber,
-  d: safeNumber,
-  e: safeNumber,
-  f: safeNumber,
+export const pointSchema = wire(z.looseObject({ x: safeNumber, y: safeNumber }), {
+  kind: 'record',
+  tag: 'point',
 });
-export const rectSchema = z.looseObject({
-  x: safeNumber,
-  y: safeNumber,
-  width: safeNumber,
-  height: safeNumber,
-  x1: safeNumber,
-  y1: safeNumber,
-  x2: safeNumber,
-  y2: safeNumber,
-});
+export const matrixSchema = wire(
+  z.looseObject({
+    a: safeNumber,
+    b: safeNumber,
+    c: safeNumber,
+    d: safeNumber,
+    e: safeNumber,
+    f: safeNumber,
+  }),
+  { kind: 'record', tag: 'matrix' },
+);
+export const rectSchema = wire(
+  z.looseObject({
+    x: safeNumber,
+    y: safeNumber,
+    width: safeNumber,
+    height: safeNumber,
+    x1: safeNumber,
+    y1: safeNumber,
+    x2: safeNumber,
+    y2: safeNumber,
+  }),
+  { kind: 'record', tag: 'rect' },
+);
 const points = z.array(pointSchema).length(4, { message: 'expected exactly 4 points' });
 
 // ---------------------------------------------------------------------------
@@ -271,13 +326,13 @@ export const shadowSchema = z.looseObject({
 
 export const blurSchema = z.looseObject({
   id: uuid,
-  type: z.literal('layer-blur'),
+  type: kwLiteral('layer-blur'),
   value: nonNegative,
   hidden: z.boolean(),
 });
 export const backgroundBlurSchema = z.looseObject({
   id: uuid,
-  type: z.literal('background-blur'),
+  type: kwLiteral('background-blur'),
   value: nonNegative,
   hidden: z.boolean(),
 });
@@ -285,13 +340,13 @@ export const backgroundBlurSchema = z.looseObject({
 const gridColor = z.looseObject({ color: hexColor, opacity: safeNumber });
 export const gridSchema = z.discriminatedUnion('type', [
   z.looseObject({
-    type: z.literal('square'),
+    type: kwLiteral('square'),
     display: z.boolean(),
     params: z.looseObject({ size: safeNumber.nullable().optional(), color: gridColor }),
   }),
   ...(['column', 'row'] as const).map((t) =>
     z.looseObject({
-      type: z.literal(t),
+      type: kwLiteral(t),
       display: z.boolean(),
       params: z.looseObject({
         color: gridColor,
@@ -311,7 +366,35 @@ export const exportSchema = z.looseObject({
   suffix: z.string(),
 });
 
+const animationSchema = z.looseObject({
+  animationType: oneOf(['dissolve', 'slide', 'push']),
+  duration: safeInt,
+  easing: oneOf(['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out']),
+  way: oneOf(['in', 'out']).optional(),
+  direction: oneOf(['right', 'left', 'up', 'down']).optional(),
+  offsetEffect: z.boolean().optional(),
+});
+
 export const interactionSchema = z.looseObject({
+  destination: uuid.nullable().optional(),
+  positionRelativeTo: uuid.nullable().optional(),
+  overlayPosition: pointSchema.optional(),
+  overlayPosType: oneOf([
+    'manual',
+    'center',
+    'top-left',
+    'top-right',
+    'top-center',
+    'bottom-left',
+    'bottom-right',
+    'bottom-center',
+  ]).optional(),
+  animation: animationSchema.optional(),
+  preserveScroll: z.boolean().optional(),
+  closeClickOutside: z.boolean().optional(),
+  backgroundOverlay: z.boolean().optional(),
+  url: z.string().optional(),
+  delay: safeNumber.optional(),
   eventType: oneOf([
     'click',
     'mouse-press',
@@ -331,14 +414,21 @@ export const interactionSchema = z.looseObject({
 });
 
 /** Map of token slot (`fill`, `r1`, `rowGap`…) → token name. */
-export const appliedTokensSchema = z.record(
-  z.string(),
-  z.string().regex(TOKEN_NAME_RE, {
-    message: 'expected a token name like color.primary',
-  }),
+export const appliedTokensSchema = wire(
+  z.record(
+    z.string(),
+    z.string().regex(TOKEN_NAME_RE, {
+      message: 'expected a token name like color.primary',
+    }),
+  ),
+  { kind: 'map', keys: 'keyword' },
 );
 
-export const pluginDataSchema = z.record(z.string(), z.record(z.string(), z.string()));
+/** Namespace (keyword) → key (string) → value (string). */
+export const pluginDataSchema = wire(
+  z.record(z.string(), wire(z.record(z.string(), z.string()), { kind: 'map', keys: 'string' })),
+  { kind: 'map', keys: 'keyword' },
+);
 
 // ---------------------------------------------------------------------------
 // Text content
@@ -422,11 +512,14 @@ const pathSegment = z.discriminatedUnion('command', [
   }),
   z.looseObject({ command: z.literal('close-path') }),
 ]);
-export const pathContentSchema = z.union([z.string(), z.array(pathSegment)], {
-  message: 'expected path content as an SVG path string or an array of segments',
-});
+export const pathContentSchema = wire(
+  z.union([z.string(), z.array(pathSegment)], {
+    message: 'expected path content as an SVG path string or an array of segments',
+  }),
+  { kind: 'path-content' },
+);
 
-const svgRawContent = z.union([z.string(), z.looseObject({ tag: z.string() })]);
+const svgRawContent = z.union([z.string(), z.looseObject({ tag: kwString() })]);
 
 // ---------------------------------------------------------------------------
 // Shape attributes
@@ -488,7 +581,7 @@ const genericAttrs = {
   mainInstance: z.boolean().optional(),
   remoteSynced: z.boolean().optional(),
   shapeRef: uuid.optional(),
-  touched: z.array(z.string()).nullable().optional(),
+  touched: kwSet(kwString()).nullable().optional(),
   blocked: z.boolean().optional(),
   collapsed: z.boolean().optional(),
   locked: z.boolean().optional(),
@@ -562,7 +655,7 @@ const layoutAttrs = {
   layoutGridDir: oneOf(GRID_DIRECTIONS).optional(),
   layoutGridRows: z.array(gridTrack).optional(),
   layoutGridColumns: z.array(gridTrack).optional(),
-  layoutGridCells: z.record(z.string(), gridCell).optional(),
+  layoutGridCells: wire(z.record(z.string(), gridCell), { kind: 'map', keys: 'uuid' }).optional(),
 };
 
 const variantAttrs = {
@@ -630,6 +723,15 @@ export const shapeSchemas: Record<ShapeType, z.ZodObject> = {
   }),
 };
 
+/**
+ * A shape of any type, for the wire encoder: dispatches on `type` to the
+ * per-type schema and tags the result `shape`. Validation of the full shape
+ * is done by {@link validateShape}.
+ */
+export const anyShapeSchema = wire(z.looseObject({ type: oneOf(SHAPE_TYPES) }), {
+  kind: 'shape',
+});
+
 /** Every attribute any shape type declares, with its schema (for `mod-obj`). */
 const contentByType: Partial<Record<ShapeType, z.ZodType>> = {
   text: textContentSchema.nullable(),
@@ -654,7 +756,7 @@ export const shapeAttrSchemas: Record<string, z.ZodType> = (() => {
   return out;
 })();
 
-function attrSchemaFor(attr: string, type: ShapeType | undefined): z.ZodType | undefined {
+export function attrSchemaFor(attr: string, type: ShapeType | undefined): z.ZodType | undefined {
   if (attr === 'content' && type) return contentByType[type] ?? z.undefined();
   if (type && attr in shapeSchemas[type].shape) {
     return unwrapOptional(shapeSchemas[type].shape[attr] as z.ZodType);
@@ -717,12 +819,24 @@ const tokenSetName = z
     message: 'expected a set name like Brand/Light (no empty or padded segments)',
   });
 
+/** A token inside a set's `tokens` map: Penpot wants full `Token` records there. */
+const tokenRecordSchema = wire(z.looseObject({ ...tokenAttrsSchema.shape }), {
+  kind: 'record',
+  tag: 'penpot/token',
+  defaults: () => ({ description: '', modifiedAt: new Date() }),
+});
+
 export const tokenSetAttrsSchema = z.looseObject({
   id: uuid,
   name: tokenSetName,
   description: z.string().optional(),
   modifiedAt: instant.optional(),
-  tokens: z.record(z.string(), tokenAttrsSchema).optional(),
+  /** Token name → token, in order (an `ordered-map` on Penpot's side). */
+  tokens: wire(z.record(z.string(), tokenRecordSchema), {
+    kind: 'map',
+    keys: 'string',
+    ordered: true,
+  }).optional(),
 });
 
 export const tokenThemeAttrsSchema = z.looseObject({
@@ -733,7 +847,7 @@ export const tokenThemeAttrsSchema = z.looseObject({
   isSource: z.boolean().optional(),
   externalId: z.string().optional(),
   modifiedAt: instant.optional(),
-  sets: z.array(z.string()).optional(),
+  sets: wire(z.array(z.string()), { kind: 'set' }).optional(),
 });
 
 const variantProperty = z.strictObject({ name: z.string().max(60), value: z.string().max(60) });
@@ -746,20 +860,62 @@ const containerRef = { pageId: uuid.optional(), componentId: uuid.optional() };
 
 const operationSchema = z.discriminatedUnion('type', [
   z.strictObject({
+    type: z.literal('assign'),
+    /** Attributes to set (camelCase keys); Penpot decodes them with its shape schema. */
+    value: z.record(z.string(), z.unknown()),
+    ignoreTouched: z.boolean().optional(),
+    ignoreGeometry: z.boolean().optional(),
+  }),
+  z.strictObject({
     type: z.literal('set'),
     attr: z.string().min(1),
     val: z.unknown(),
     ignoreTouched: z.boolean().optional(),
     ignoreGeometry: z.boolean().optional(),
   }),
-  z.strictObject({ type: z.literal('set-touched'), touched: z.array(z.string()).nullable() }),
+  z.strictObject({ type: z.literal('set-touched'), touched: kwSet(kwString()).nullable() }),
   z.strictObject({
     type: z.literal('set-remote-synced'),
     remoteSynced: z.boolean().nullable().optional(),
   }),
 ]);
 
-const uuidSet = z.array(uuid);
+const uuidSet = kwSet(uuid);
+
+const guideSchema = z.looseObject({
+  id: uuid,
+  axis: oneOf(['x', 'y']),
+  position: safeNumber,
+  frameId: uuid.nullable().optional(),
+  color: hexColor.nullable().optional(),
+});
+const flowSchema = z.looseObject({ id: uuid, name: z.string(), startingFrame: uuid });
+const defaultGridParams = z.looseObject({
+  color: gridColor,
+  type: oneOf(['stretch', 'left', 'center', 'right']).optional(),
+});
+
+/** A full page (add-page `page`): Penpot does not decode it, so it travels fully typed. */
+export const pageSchema = z.looseObject({
+  id: uuid,
+  name: z.string(),
+  index: safeInt.optional(),
+  objects: wire(z.record(z.string(), anyShapeSchema), { kind: 'map', keys: 'uuid' }),
+  flows: wire(z.record(z.string(), flowSchema), { kind: 'map', keys: 'uuid' }).optional(),
+  guides: wire(z.record(z.string(), guideSchema), { kind: 'map', keys: 'uuid' }).optional(),
+  defaultGrids: z
+    .looseObject({
+      square: defaultGridParams.optional(),
+      column: defaultGridParams.optional(),
+      row: defaultGridParams.optional(),
+    })
+    .optional(),
+  pluginData: pluginDataSchema.optional(),
+  background: hexColor.optional(),
+  backgroundToken: z.string().nullable().optional(),
+  pixelGridColor: hexColor.optional(),
+  pixelGridOpacity: safeNumber.optional(),
+});
 const strPath = z.array(z.string());
 
 /** Envelope schemas per change type (shape payloads are checked separately). */
@@ -767,7 +923,7 @@ export const changeSchemas: Record<string, z.ZodType> = {
   'add-obj': z.strictObject({
     type: z.literal('add-obj'),
     id: uuid,
-    obj: z.looseObject({ type: oneOf(SHAPE_TYPES) }),
+    obj: anyShapeSchema,
     frameId: uuid,
     parentId: uuid.nullable().optional(),
     index: safeInt.nullable().optional(),
@@ -789,7 +945,7 @@ export const changeSchemas: Record<string, z.ZodType> = {
   'fix-obj': z.strictObject({
     type: z.literal('fix-obj'),
     id: uuid,
-    fix: z.string().optional(),
+    fix: kwString().optional(),
     ...containerRef,
   }),
   'mov-objects': z.strictObject({
@@ -819,7 +975,7 @@ export const changeSchemas: Record<string, z.ZodType> = {
     type: z.literal('add-page'),
     id: uuid.optional(),
     name: z.string().optional(),
-    page: z.unknown().optional(),
+    page: pageSchema.optional(),
   }),
   'mod-page': z.strictObject({
     type: z.literal('mod-page'),
@@ -836,27 +992,19 @@ export const changeSchemas: Record<string, z.ZodType> = {
     type: z.literal('set-guide'),
     pageId: uuid,
     id: uuid,
-    params: z
-      .looseObject({
-        id: uuid,
-        axis: oneOf(['x', 'y']),
-        position: safeNumber,
-        frameId: uuid.nullable().optional(),
-        color: hexColor.nullable().optional(),
-      })
-      .nullable(),
+    params: guideSchema.nullable(),
   }),
   'set-flow': z.strictObject({
     type: z.literal('set-flow'),
     pageId: uuid,
     id: uuid,
-    params: z.looseObject({ id: uuid, name: z.string(), startingFrame: uuid }).nullable(),
+    params: flowSchema.nullable(),
   }),
   'set-default-grid': z.strictObject({
     type: z.literal('set-default-grid'),
     pageId: uuid,
     gridType: oneOf(['square', 'column', 'row']),
-    params: z.looseObject({ color: gridColor }).nullable(),
+    params: defaultGridParams.nullable(),
   }),
   'set-plugin-data': z
     .strictObject({
@@ -864,7 +1012,7 @@ export const changeSchemas: Record<string, z.ZodType> = {
       objectType: oneOf(['file', 'page', 'shape', 'color', 'typography', 'component']),
       objectId: uuid.optional(),
       pageId: uuid.optional(),
-      namespace: z.string().min(1),
+      namespace: kwString(),
       key: z.string(),
       value: z.string().nullable(),
     })
@@ -914,13 +1062,8 @@ export const changeSchemas: Record<string, z.ZodType> = {
     type: z.literal('del-component'),
     id: uuid,
     delta: pointSchema.optional(),
-    skipUndelete: z
-      .boolean()
-      .optional()
-      .refine((v) => v === undefined, {
-        message:
-          'cannot be sent over JSON (Penpot reads :skip-undelete?, JSON gives :skip-undelete); send this change over Transit',
-      }),
+    /** Penpot's `:skip-undelete?`; only expressible over Transit (see validateChanges). */
+    skipUndelete: z.boolean().optional(),
   }),
   'restore-component': z.strictObject({
     type: z.literal('restore-component'),
@@ -990,8 +1133,9 @@ export const changeSchemas: Record<string, z.ZodType> = {
         type: z.literal(t),
         fromPath: strPath,
         toPath: strPath,
-        beforePath: strPath.nullable(),
-        beforeGroup: z.boolean().nullable(),
+        /** Absent = nil (the wire encoder sends the key, Penpot requires it). */
+        beforePath: wire(strPath.nullable().optional(), { kind: 'nil-if-absent' }),
+        beforeGroup: wire(z.boolean().nullable().optional(), { kind: 'nil-if-absent' }),
       }),
     ]),
   ),
@@ -1021,6 +1165,12 @@ export interface ValidateOptions {
   shapeName?: (id: string) => string | undefined;
   /** Accept attributes no Penpot schema declares (default false: they are errors). */
   allowUnknownAttrs?: boolean;
+  /**
+   * Wire the changes will travel on (default `transit`). Over `json` a few
+   * things cannot be expressed and are reported (e.g. `del-component`
+   * `skipUndelete`, whose Penpot key is `:skip-undelete?`).
+   */
+  wire?: 'transit' | 'json';
 }
 
 export type ValidationResult = { ok: true } | { ok: false; errors: string[] };
@@ -1198,11 +1348,9 @@ export function validateChanges(
     if (type === 'mod-obj' && Array.isArray(change['operations'])) {
       const id = String(change['id']);
       const shapeType = addedTypes.get(id) ?? opts.shapeType?.(id);
-      (change['operations'] as Array<Record<string, unknown>>).forEach((op, j) => {
-        if (op?.['type'] !== 'set' || typeof op['attr'] !== 'string') return;
-        const attr = op['attr'];
+      const checkAttr = (where: string, attr: string, val: unknown) => {
         if (attr === 'id' || attr === 'type') {
-          errors.push(`${label}: operations[${j}]: attr ${attr} cannot be changed`);
+          errors.push(`${label}: ${where}: attr ${attr} cannot be changed`);
           return;
         }
         const s = attrSchemaFor(attr, shapeType);
@@ -1214,23 +1362,55 @@ export function validateChanges(
           }
           return;
         }
-        // `val: null` removes the attribute: always allowed, except on
+        // `null` removes the attribute: always allowed, except on
         // required base attributes.
-        if (op['val'] === null || op['val'] === undefined) {
+        if (val === null || val === undefined) {
           if (attr in baseAttrs) errors.push(`${label}: attr ${attr}: cannot be removed`);
           return;
         }
-        const r = s.safeParse(op['val'], { reportInput: true });
+        const r = s.safeParse(val, { reportInput: true });
         if (!r.success) {
           for (const { path, msg } of describeIssues(r.error)) {
             const sub = path ? (path.startsWith('[') ? path : '.' + path) : '';
             errors.push(`${label}: attr ${attr}${sub}: ${msg}`);
           }
         }
+      };
+      (change['operations'] as Array<Record<string, unknown>>).forEach((op, j) => {
+        if (op?.['type'] === 'set' && typeof op['attr'] === 'string') {
+          checkAttr(`operations[${j}]`, op['attr'], op['val']);
+        } else if (op?.['type'] === 'assign' && op['value'] && typeof op['value'] === 'object') {
+          for (const [attr, val] of Object.entries(op['value'] as Record<string, unknown>)) {
+            checkAttr(`operations[${j}].value`, attr, val);
+          }
+        }
       });
       if (change['pageId'] === undefined && change['componentId'] === undefined) {
         errors.push(`${label}: needs pageId (or componentId)`);
       }
+    }
+
+    if (type === 'add-page' && change['page'] && typeof change['page'] === 'object') {
+      const objects = (change['page'] as { objects?: unknown }).objects;
+      if (objects && typeof objects === 'object') {
+        for (const [oid, obj] of Object.entries(objects as Record<string, unknown>)) {
+          for (const m of validateShape(obj, opts).errors)
+            errors.push(`${label}: page.objects.${oid}.${m}`);
+        }
+      }
+      if (change['id'] !== undefined || change['name'] !== undefined) {
+        errors.push(`${label}: send either page, or id + name, not both`);
+      }
+    }
+
+    if (
+      type === 'del-component' &&
+      change['skipUndelete'] !== undefined &&
+      (opts.wire ?? 'transit') === 'json'
+    ) {
+      errors.push(
+        `${label}: skipUndelete cannot be sent over JSON (Penpot reads :skip-undelete?, JSON gives :skip-undelete); send it over Transit`,
+      );
     }
 
     for (const key of ['del-obj', 'mov-objects', 'reorder-children', 'reg-objects', 'fix-obj']) {

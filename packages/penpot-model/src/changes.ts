@@ -35,6 +35,21 @@ export interface SetOperation {
   ignoreGeometry?: boolean;
 }
 
+/**
+ * Set several attributes at once. Penpot decodes `value` with its shape
+ * schema (so plain JSON values are fine even over the JSON API), then runs a
+ * `set` for every key whose value differs from the current one, with the
+ * same `ignoreTouched` / `ignoreGeometry`: touched bookkeeping is identical
+ * to one `set` per changed key.
+ */
+export interface AssignOperation {
+  type: 'assign';
+  /** camelCase attr → value; `null` removes the attribute. */
+  value: Record<string, unknown>;
+  ignoreTouched?: boolean;
+  ignoreGeometry?: boolean;
+}
+
 export interface SetTouchedOperation {
   type: 'set-touched';
   /** Touched groups, e.g. `['fill-group', 'text-content-text']`, or null. */
@@ -46,7 +61,11 @@ export interface SetRemoteSyncedOperation {
   remoteSynced?: boolean | null;
 }
 
-export type ObjOperation = SetOperation | SetTouchedOperation | SetRemoteSyncedOperation;
+export type ObjOperation =
+  | SetOperation
+  | AssignOperation
+  | SetTouchedOperation
+  | SetRemoteSyncedOperation;
 
 // ---------------------------------------------------------------------------
 // Shape changes
@@ -196,9 +215,10 @@ export interface DelComponentChange {
   type: 'del-component';
   id: Uuid;
   /**
-   * Penpot's key is `:skip-undelete?`. Over the JSON API `skipUndelete`
-   * kebab-cases to `:skip-undelete` (no `?`), which Penpot ignores, so
-   * `validateChanges` rejects it: send this change over Transit instead.
+   * Penpot's key is `:skip-undelete?`. The Transit encoder writes it as
+   * such; over the JSON API `skipUndelete` would become `:skip-undelete`
+   * (no `?`), which Penpot ignores, so `validateChanges({wire:'json'})`
+   * rejects it.
    */
   skipUndelete?: boolean;
   delta?: { x: number; y: number };
@@ -316,8 +336,9 @@ export interface MoveTokenSetChange {
   type: 'move-token-set' | 'move-token-set-group';
   fromPath: string[];
   toPath: string[];
-  beforePath: string[] | null;
-  beforeGroup: boolean | null;
+  /** Set/group to land before; absent or null = at the end. Sent as nil when absent. */
+  beforePath?: string[] | null;
+  beforeGroup?: boolean | null;
 }
 
 export interface SetBaseFontSizeChange {

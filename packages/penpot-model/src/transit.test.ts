@@ -279,8 +279,26 @@ describe('transit encode', () => {
       '~:tags',
       ['~#set', ['~:fill-group']],
       '~:list',
-      ['^5'],
+      // `~#set` (^5) is written before `~:fill-group`, so the keyword is ^6.
+      ['^6'],
     ]);
+  });
+
+  it('caches a tag before the contents of its value (reader order)', () => {
+    // Regression: the tag took its cache code after its value's strings, so
+    // Penpot resolved later `^` codes to the wrong keys.
+    const point = (x: number) => withTag('point', { x, y: 0 });
+    const value = {
+      selrect: withTag('rect', { x: 0, width: 10 }),
+      points: [point(1), point(2), point(3)],
+      transform: withTag('matrix', { a: 1, b: 0 }),
+      transformInverse: withTag('matrix', { a: 1, b: 0 }),
+      tags: new Set([kw('fill-group')]),
+      again: [kw('fill-group'), kw('point')],
+    };
+    const compact = stringify(value);
+    expect(compact).toContain('"^');
+    expect(parse(compact, LOSSLESS)).toEqual(parse(stringify(value, { verbose: true }), LOSSLESS));
   });
 
   it('escapes strings and quotes top-level scalars', () => {

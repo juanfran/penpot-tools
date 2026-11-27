@@ -1,0 +1,329 @@
+/**
+ * `findShapes`: run a {@link Selector} over one page (or all pages) of a
+ * replica and return compact matches, in layer-panel order (top layer
+ * first, parents before children).
+ */
+import { ROOT_ID, type Objects, type ShapeRecord } from '../apply/util.ts';
+import type { ReplicaFile, Uuid } from '../types.ts';
+import {
+  checkSelector,
+  colorMatcher,
+  compilePathPattern,
+  compilePattern,
+  compileTextPattern,
+  normalizeKind,
+  type Selector,
+} from './selector.ts';
+
+export interface FindMatch {
+  id: Uuid;
+  name: string;
+  type: string;
+  /** Layer path from the page root, `Board / Group / Shape`. */
+  path: string;
+  pageId: Uuid;
+  page: string;
+  /** Text shapes: their text (first 80 characters). */
+  text?: string;
+  /** Component instances: `main` or `copy`. */
+  component?: 'main' | 'copy';
+}
+
+export interface FindResult {
+  matches: FindMatch[];
+  /** Matches before `limit`. */
+  total: number;
+  truncated: boolean;
+}
+
+export interface FindArgs {
+  /** Restrict to one page. Default: every page. */
+  pageId?: Uuid;
+  selector: Selector;
+  /** Overrides `selector.limit`. */
+  limit?: number;
+}
+
+export class SelectorError extends Error {
+  readonly errors: string[];
+  constructor(errors: string[]) {
+    super(`Invalid selector:\n  - ${errors.join('\n  - ')}`);
+    this.name = 'SelectorError';
+    this.errors = errors;
+  }
+}
+
+type Rec = Record<string, unknown>;
+
+export function findShapes(file: ReplicaFile, args: FindArgs): FindResult {
+  const errors = checkSelector(args.selector);
+  if (errors.length) throw new SelectorError(errors);
+  const pageIds = args.pageId ? [args.pageId] : file.data.pages;
+  const all: FindMatch[] = [];
+  for (const pageId of pageIds) {
+    const page = file.data.pagesIndex[pageId];
+    if (!page) {
+      if (args.pageId) throw new SelectorError([`page ${pageId} not found`]);
+      continue;
+    }
+    const q = new PageQuery(file, pageId);
+    for (const id of q.select(args.selector, { ignoreLimit: true })) all.push(q.describe(id));
+  }
+  const limit = args.limit ?? args.selector.limit;
+  const matches = limit !== undefined ? all.slice(0, limit) : all;
+  return { matches, total: all.length, truncated: matches.length < all.length };
+}
+
+/** Selector evaluation over one page, with per-page caches. */
+export class PageQuery {
+  readonly objects: Objects;
+  private orderCache: Uuid[] | null = null;
+  private pathCache = new Map<Uuid, string[]>();
+  private textCache = new Map<Uuid, string>();
+
+  constructor(
+    readonly file: ReplicaFile,
+    readonly pageId: Uuid,
+  ) {
+    this.objects = (file.data.pagesIndex[pageId]?.objects ?? {}) as Objects;
+  }
+
+  /** Every shape of the page (root excluded) in layer-panel order. */
+  order(): Uuid[] {
+    if (this.orderCache) return this.orderCache;
+    const out: Uuid[] = [];
+    const seen = new Set<string>();
+    const walk = (id: Uuid) => {
+      const kids = (this.objects[id]?.['shapes'] as Uuid[] | undefined) ?? [];
+      for (let i = kids.length - 1; i >= 0; i--) {
+        const k = kids[i]!;
+        if (seen.has(k) || !this.objects[k]) continue;
+        seen.add(k);
+        out.push(k);
+        walk(k);
+      }
+    };
+    walk(ROOT_ID);
+    this.orderCache = out;
+    return out;
+  }
+
+  /** Layer names from the page root down to `id` (root frame excluded). */
+  names(id: Uuid): string[] {
+    const hit = this.pathCache.get(id);
+    if (hit) return hit;
+    const s = this.objects[id];
+    if (!s || id === ROOT_ID) return [];
+    const pid = s.parentId as Uuid | undefined;
+    const parent = pid && pid !== id && pid !== ROOT_ID ? this.names(pid) : [];
+    const out = [...parent, String(s.name ?? '')];
+    this.pathCache.set(id, out);
+    return out;
+  }
+
+  text(id: Uuid): string {
+    const hit = this.textCache.get(id);
+    if (hit !== undefined) return hit;
+    const t = shapeText(this.objects[id]);
+    this.textCache.set(id, t);
+    return t;
+  }
+
+  describe(id: Uuid): FindMatch {
+    const s = this.objects[id]!;
+    const m: FindMatch = {
+      id,
+      name: String(s.name ?? ''),
+      type: String(s.type),
+      path: this.names(id).join(' / '),
+      pageId: this.pageId,
+      page: String(this.file.data.pagesIndex[this.pageId]?.name ?? ''),
+    };
+    if (s.type === 'text') m.text = this.text(id).slice(0, 80);
+    const kind = componentKind(s);
+    if (kind) m.component = kind;
+    return m;
+  }
+
+  /** Ids matching `sel`, layer-panel order, `limit` applied unless `ignoreLimit`. */
+  select(sel: Selector, opts: { ignoreLimit?: boolean } = {}): Uuid[] {
+    const test = this.compile(sel);
+    const out: Uuid[] = [];
+    for (const id of this.order()) {
+      if (test(id)) {
+        out.push(id);
+        if (!opts.ignoreLimit && sel.limit !== undefined && out.length >= sel.limit) break;
+      }
+    }
+    return out;
+  }
+
+  private ref(v: Uuid | Selector): (id: Uuid) => boolean {
+    if (typeof v === 'string') return (id) => id === v;
+    const set = new Set(this.select(v, { ignoreLimit: true }));
+    return (id) => set.has(id);
+  }
+
+  compile(sel: Selector): (id: Uuid) => boolean {
+    const tests: Array<(id: Uuid, s: ShapeRecord) => boolean> = [];
+    if (sel.name !== undefined) {
+      const p = compilePattern(sel.name);
+      tests.push((_, s) => p(String(s.name ?? '')));
+    }
+    if (sel.path !== undefined) {
+      const p = compilePathPattern(sel.path);
+      tests.push((id) => p(this.names(id)));
+    }
+    if (sel.type !== undefined) {
+      const kinds = new Set((Array.isArray(sel.type) ? sel.type : [sel.type]).map(normalizeKind));
+      tests.push((_, s) => kinds.has(String(s.type)));
+    }
+    if (sel.text !== undefined) {
+      const p = compileTextPattern(sel.text);
+      tests.push((id, s) => s.type === 'text' && p(this.text(id)));
+    }
+    if (sel.token !== undefined || sel.tokenAttr !== undefined) {
+      const p = sel.token !== undefined ? compilePattern(sel.token) : () => true;
+      const attr = sel.tokenAttr;
+      tests.push((_, s) => {
+        const applied = s['appliedTokens'] as Record<string, unknown> | undefined;
+        if (!applied) return false;
+        return Object.entries(applied).some(
+          ([k, v]) => (attr === undefined || k === attr) && typeof v === 'string' && p(v),
+        );
+      });
+    }
+    if (sel.fill !== undefined) {
+      const m = colorMatcher(sel.fill);
+      tests.push((_, s) => fillColors(s).some(m));
+    }
+    if (sel.stroke !== undefined) {
+      const m = colorMatcher(sel.stroke);
+      tests.push((_, s) => strokeColors(s).some(m));
+    }
+    if (sel.color !== undefined) {
+      const m = colorMatcher(sel.color);
+      tests.push((_, s) => fillColors(s).some(m) || strokeColors(s).some(m));
+    }
+    if (sel.component !== undefined) {
+      const q =
+        sel.component === true
+          ? { kind: 'any' as const }
+          : typeof sel.component === 'string'
+            ? { kind: sel.component }
+            : sel.component;
+      const namePat = q.name !== undefined ? compilePattern(q.name) : null;
+      const comps = (this.file.data.components ?? {}) as unknown as Record<string, Rec>;
+      tests.push((_, s) => {
+        const kind = componentKind(s);
+        if (!kind) return false;
+        if (q.kind && q.kind !== 'any' && q.kind !== kind) return false;
+        if (q.componentId && s.componentId !== q.componentId) return false;
+        if (namePat) {
+          const c = comps[String(s.componentId)];
+          if (!c) return false;
+          const name = String(c['name'] ?? '');
+          const path = String(c['path'] ?? '').trim();
+          const full = path ? `${path} / ${name}` : name;
+          if (!namePat(name) && !namePat(full)) return false;
+        }
+        return true;
+      });
+    }
+    if (sel.within !== undefined) {
+      const isAnc = this.ref(sel.within);
+      tests.push((id) => {
+        let cur = this.objects[id];
+        const seen = new Set<string>([id]);
+        while (cur) {
+          const pid = cur.parentId as Uuid | undefined;
+          if (!pid || seen.has(pid) || pid === ROOT_ID) return false;
+          if (isAnc(pid)) return true;
+          seen.add(pid);
+          cur = this.objects[pid];
+        }
+        return false;
+      });
+    }
+    if (sel.childOf !== undefined) {
+      const isParent = this.ref(sel.childOf);
+      tests.push((_, s) => isParent(s.parentId as Uuid));
+    }
+    if (sel.hidden !== undefined) {
+      const want = sel.hidden;
+      tests.push((_, s) => (s['hidden'] === true) === want);
+    }
+    if (sel.locked !== undefined) {
+      const want = sel.locked;
+      tests.push((_, s) => (s['blocked'] === true) === want);
+    }
+    if (sel.any !== undefined) {
+      const subs = sel.any.map((x) => this.compile(x));
+      tests.push((id) => subs.some((t) => t(id)));
+    }
+    return (id) => {
+      const s = this.objects[id];
+      if (!s || id === ROOT_ID) return false;
+      return tests.every((t) => t(id, s));
+    };
+  }
+}
+
+export function componentKind(s: ShapeRecord | undefined): 'main' | 'copy' | undefined {
+  if (!s || !s.componentId) return undefined;
+  if (s.mainInstance === true) return 'main';
+  if (s.componentRoot === true && s.shapeRef) return 'copy';
+  // nested copy heads inside another component carry componentId without componentRoot
+  if (s.shapeRef) return 'copy';
+  return undefined;
+}
+
+type AnyNode = Rec & { children?: AnyNode[] };
+
+/** Plain text of a text shape (paragraphs joined with `\n`), '' otherwise. */
+export function shapeText(s: ShapeRecord | undefined): string {
+  if (!s || s.type !== 'text') return '';
+  const root = s['content'] as AnyNode | null | undefined;
+  if (!root) return '';
+  const paras: string[] = [];
+  for (const set of root.children ?? []) {
+    for (const p of set.children ?? []) {
+      paras.push(
+        (p.children ?? []).map((l) => (typeof l['text'] === 'string' ? l['text'] : '')).join(''),
+      );
+    }
+  }
+  return paras.join('\n');
+}
+
+function colorsOf(list: unknown, key: 'fillColor' | 'strokeColor'): string[] {
+  if (!Array.isArray(list)) return [];
+  const out: string[] = [];
+  for (const f of list as Rec[]) {
+    if (typeof f?.[key] === 'string') out.push(f[key] as string);
+    const grad = (
+      f?.[key === 'fillColor' ? 'fillColorGradient' : 'strokeColorGradient'] as Rec | undefined
+    )?.['stops'];
+    if (Array.isArray(grad))
+      for (const st of grad as Rec[]) if (typeof st['color'] === 'string') out.push(st['color']);
+  }
+  return out;
+}
+
+/** Fill colors of a shape; for texts also the fills of every paragraph and leaf. */
+export function fillColors(s: ShapeRecord): string[] {
+  const out = colorsOf(s['fills'], 'fillColor');
+  if (s.type === 'text') {
+    const walk = (n: AnyNode | null | undefined) => {
+      if (!n) return;
+      out.push(...colorsOf(n['fills'], 'fillColor'));
+      for (const c of n.children ?? []) walk(c);
+    };
+    walk(s['content'] as AnyNode | null | undefined);
+  }
+  return out;
+}
+
+export function strokeColors(s: ShapeRecord): string[] {
+  return colorsOf(s['strokes'], 'strokeColor');
+}

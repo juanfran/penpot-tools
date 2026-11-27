@@ -1,0 +1,169 @@
+import type { Shape, Uuid } from '@penpot-tools/converter/types';
+import {
+  applyToPoints,
+  geometryFromPoints,
+  groupGeometry,
+  pathGeometry,
+  svgToShapeSpecs,
+  transformPathContent,
+  type Matrix,
+  type Points,
+  type ShapeSpec,
+} from '@penpot-tools/penpot-geom';
+import { newShapeId } from './shape-id';
+
+export interface SvgBuildInput {
+  svg: string;
+  /** Untransformed page box of the `<svg>` element. */
+  box: { x: number; y: number; width: number; height: number };
+  /** Page transform of the element (rotation/flip), or null. */
+  matrix: Matrix | null;
+  /** Id and name for the root shape (the element's own). */
+  id: Uuid;
+  name: string;
+  parentId: Uuid;
+  frameId: Uuid;
+  /** CSS `color` of the element (`currentColor`). */
+  currentColor?: string;
+  /** `data-type` of the element: `path`/`bool` collapse a single-path SVG into that path. */
+  forcedType?: string;
+}
+
+export interface SvgBuildResult {
+  /** Root first, then descendants (parents before children). */
+  shapes: Record<string, unknown>[];
+  rootId: Uuid;
+  warnings: string[];
+}
+
+function lower(c: string): string {
+  return c.toLowerCase();
+}
+
+/**
+ * Inline `<svg>` → real Penpot shapes (group + path / rect / circle) through
+ * penpot-geom's `svgToShapeSpecs`: paths get `content` + the selrect/points
+ * Penpot doesn't compute itself (`pathGeometry`), and unsupported SVG features
+ * come back as warnings. A transformed `<svg>` (CSS rotate/flip) has the
+ * matrix baked into every child: path content is transformed, rects and
+ * circles get rotated geometry, groups are the union of their children.
+ */
+export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
+  const { root, warnings } = svgToShapeSpecs(input.svg, input.box, {
+    ...(input.currentColor ? { currentColor: input.currentColor } : {}),
+    name: input.name,
+  });
+  const shapes: Record<string, unknown>[] = [];
+  const m = input.matrix;
+
+  const fillsOf = (s: ShapeSpec) => s.fills.map((f) => ({ ...f, fillColor: lower(f.fillColor) }));
+  const strokesOf = (s: ShapeSpec) =>
+    s.strokes.map((st) => ({ ...st, strokeColor: lower(st.strokeColor) }));
+  const common = (s: ShapeSpec) => ({
+    ...(s.opacity !== undefined && s.opacity < 1 ? { opacity: s.opacity } : {}),
+    ...(s.hidden ? { hidden: true } : {}),
+    ...(s.blendMode && s.blendMode !== 'normal' ? { blendMode: s.blendMode } : {}),
+    ...(s.svgAttrs && Object.keys(s.svgAttrs).length ? { svgAttrs: s.svgAttrs } : {}),
+  });
+
+  /** Returns the built shape (already pushed, children after it). */
+  const build = (
+    spec: ShapeSpec,
+    id: Uuid,
+    name: string,
+    parentId: Uuid,
+  ): Record<string, unknown> => {
+    if (spec.kind === 'path') {
+      const content = m ? transformPathContent(spec.content, m) : spec.content;
+      const shape = {
+        id,
+        name,
+        type: 'path',
+        parentId,
+        frameId: input.frameId,
+        // Penpot keeps x/y/width/height null on paths; the box is the selrect.
+        x: null,
+        y: null,
+        width: null,
+        height: null,
+        ...pathGeometry(content),
+        content,
+        fills: fillsOf(spec),
+        strokes: strokesOf(spec),
+        proportionLock: false,
+        ...common(spec),
+      };
+      shapes.push(shape);
+      return shape;
+    }
+    if (spec.kind === 'rect' || spec.kind === 'circle') {
+      const g = m
+        ? geometryFromPoints(applyToPoints(m, [...spec.geometry.points] as Points))
+        : spec.geometry;
+      const shape = {
+        id,
+        name,
+        type: spec.kind,
+        parentId,
+        frameId: input.frameId,
+        ...g,
+        fills: fillsOf(spec),
+        strokes: strokesOf(spec),
+        proportionLock: false,
+        ...(spec.kind === 'rect' && spec.radius
+          ? { r1: spec.radius, r2: spec.radius, r3: spec.radius, r4: spec.radius }
+          : {}),
+        ...common(spec),
+      };
+      shapes.push(shape);
+      return shape;
+    }
+    // group
+    const shape: Record<string, unknown> = {
+      id,
+      name,
+      type: 'group',
+      parentId,
+      frameId: input.frameId,
+      fills: [],
+      strokes: [],
+      proportionLock: false,
+      shapes: [] as Uuid[],
+      ...common(spec),
+    };
+    shapes.push(shape);
+    const kids = spec.children.map((c) => build(c, newShapeId(), c.name, id));
+    // SVG paints later children on top; Penpot paints the last of `shapes` on top.
+    shape['shapes'] = kids.map((k) => k['id']);
+    Object.assign(shape, groupGeometry(kids.map((k) => ({ points: k['points'] as Points }))));
+    return shape;
+  };
+
+  if (root.children.length === 0) {
+    warnings.push(`<svg> "${input.name}" has no drawable content; skipped`);
+    return { shapes: [], rootId: input.id, warnings };
+  }
+  const single =
+    root.children.length === 1 && root.children[0]!.kind !== 'group' ? root.children[0]! : null;
+  if (input.forcedType === 'bool') {
+    warnings.push(
+      `"${input.name}": boolean shapes are imported as their resulting path/group, not as a live boolean`,
+    );
+  }
+  if (
+    single &&
+    (input.forcedType === 'path' || input.forcedType === 'bool' || input.forcedType === single.kind)
+  ) {
+    build(
+      { ...single, opacity: root.opacity ?? single.opacity },
+      input.id,
+      input.name,
+      input.parentId,
+    );
+    return { shapes, rootId: input.id, warnings };
+  }
+  build(root, input.id, input.name, input.parentId);
+  return { shapes, rootId: input.id, warnings };
+}
+
+export type { Shape };

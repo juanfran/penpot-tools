@@ -1,0 +1,405 @@
+/**
+ * `toEditableMarkup`: the HTML `get_html({ editable: true })` returns and
+ * `write_markup` accepts back.
+ *
+ * It is the converter's own output (same CSS, same structure, so every
+ * improvement of the reader improves the writer) post-processed into the
+ * dialect: declarations de-duplicated, hidden/locked flags and the Penpot
+ * attributes CSS cannot carry moved into `data-*`, tokens shown as
+ * `var(--token, value)`, span styles reduced to what differs from their
+ * paragraph, long path data elided, compact formatting.
+ *
+ * The patch planner renders the current file with this same function and
+ * diffs declarations, so the output must be deterministic for a given file.
+ */
+import { convertShape, type ConverterContext } from '@penpot-tools/converter';
+import { extractTokens, tokenToCssVarName } from '@penpot-tools/converter/tokens';
+import type { Shape } from '@penpot-tools/converter/types';
+import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
+import { parseStyle, serializeStyle, splitTopLevel, type DeclMap } from './css.ts';
+import { ATTR, ELIDED, LEGEND, formatTokenList } from './dialect.ts';
+import { escapeAttr, escapeText, parseHtml, VOID_TAGS, type MElement, type MNode } from './html.ts';
+import { layoutOf, pageObjects, rootIdOf, type Objects, type ShapeRec } from './shapes.ts';
+
+export interface EditableMarkupOptions {
+  /** Page of `file` (default: the first page). Ignored when `source` is an objects map. */
+  pageId?: Uuid;
+  /** URL for an image media id. Default `penpot-media:<id>`. */
+  resolveImageUrl?: (id: string) => string;
+  /** token name → CSS value (default: `extractTokens(objects)`, like `get_html`). */
+  tokens?: Map<string, string>;
+  /** Prepend the legend comment. Default true. */
+  legend?: boolean;
+  /** Path `d` longer than this is elided (`d="…"`). Default 400. `Infinity` keeps all. */
+  maxPathLength?: number;
+  /** Newline + one-space indent per level. Default true. */
+  indent?: boolean;
+}
+
+export interface MarkupSource {
+  objects: Objects;
+  /** Library data, for typography / component names. */
+  file?: ReplicaFile;
+}
+
+export const DEFAULT_IMAGE_URL = (id: string) => `penpot-media:${id}`;
+
+function sourceOf(
+  source: ReplicaFile | MarkupSource | { objects: unknown },
+  pageId?: Uuid,
+): MarkupSource {
+  if ('data' in source && (source as ReplicaFile).data?.pagesIndex) {
+    const file = source as ReplicaFile;
+    const pid = pageId ?? file.data.pages[0]!;
+    return { objects: pageObjects(file, pid), file };
+  }
+  return source as MarkupSource;
+}
+
+/**
+ * Editable markup for `rootIds` (shape ids; the page's root frame id or an
+ * empty list = the whole page).
+ */
+export async function toEditableMarkup(
+  source: ReplicaFile | MarkupSource | { objects: unknown },
+  rootIds: readonly string[],
+  opts: EditableMarkupOptions = {},
+): Promise<string> {
+  const nodes = await editableNodes(sourceOf(source, opts.pageId), rootIds, opts);
+  const body = printNodes(nodes, opts.indent !== false ? 0 : -1);
+  return opts.legend === false ? body : `${LEGEND}\n${body}`;
+}
+
+/** The dialect AST (no legend) — what the planner diffs against. */
+export async function editableNodes(
+  src: MarkupSource,
+  rootIds: readonly string[],
+  opts: EditableMarkupOptions = {},
+): Promise<MNode[]> {
+  const { objects } = src;
+  const rootId = rootIdOf(objects);
+  const pageMode = rootIds.length === 0 || rootIds.includes(rootId);
+  // Render with every shape visible: `hidden` becomes `data-hidden` instead
+  // of `display:none` (which would overwrite `display:flex`).
+  const visible: Record<string, Shape> = {};
+  for (const [id, s] of Object.entries(objects)) {
+    visible[id] = (s['hidden'] ? { ...s, hidden: false } : s) as unknown as Shape;
+  }
+  const ctx: ConverterContext = {
+    resolveImageUrl: opts.resolveImageUrl ?? DEFAULT_IMAGE_URL,
+    tokens: opts.tokens ?? extractTokens(objects as unknown as Record<string, Shape>),
+    format: false,
+  };
+  const ids = pageMode ? [rootId] : [...rootIds];
+  let html = '';
+  for (const id of ids) {
+    const shape = visible[id];
+    if (!shape) throw new Error(`shape ${id} not found`);
+    html += (await convertShape(shape, visible, ctx)).html;
+  }
+  const parsed = parseHtml(html);
+  const deco = new Decorator(src, opts);
+  for (const n of parsed.nodes) if (n.type === 'element') deco.element(n, null);
+  return parsed.nodes;
+}
+
+// ---------------------------------------------------------------------------
+
+const TEXTISH_SKIP_TAGS = new Set(['p', 'span']);
+
+class Decorator {
+  constructor(
+    private readonly src: MarkupSource,
+    private readonly opts: EditableMarkupOptions,
+  ) {}
+
+  element(el: MElement, parentShape: ShapeRec | null): void {
+    const id = el.attrs.get(ATTR.id);
+    const shape = id ? this.src.objects[id] : undefined;
+    if (!shape) {
+      // Inner content of an svg / defs: only elide paths.
+      this.content(el);
+      return;
+    }
+    this.shape(el, shape, parentShape);
+    if (shape.type === 'text') {
+      this.text(el);
+      return;
+    }
+    if (el.tag === 'svg' || shape.type === 'svg-raw') {
+      for (const c of el.children) if (c.type === 'element') this.content(c);
+      return;
+    }
+    for (const c of el.children) if (c.type === 'element') this.element(c, shape);
+  }
+
+  private content(el: MElement): void {
+    if (el.tag === 'path') {
+      const d = el.attrs.get('d');
+      const max = this.opts.maxPathLength ?? 400;
+      if (d && d.length > max) el.attrs.set('d', ELIDED);
+    }
+    for (const c of el.children) if (c.type === 'element') this.content(c);
+  }
+
+  private shape(el: MElement, shape: ShapeRec, parent: ShapeRec | null): void {
+    const style = parseStyle(el.attrs.get('style'));
+    const old = el.attrs;
+    const attrs = new Map<string, string>();
+    attrs.set(ATTR.id, shape.id);
+    attrs.set(ATTR.type, shape.type);
+    const name = old.get(ATTR.name);
+    if (name !== undefined) attrs.set(ATTR.name, name);
+    if (shape['hidden']) attrs.set(ATTR.hidden, '');
+    if (shape['blocked']) attrs.set(ATTR.locked, '');
+
+    const parentLayout = layoutOf(parent ?? undefined);
+    const ownLayout = layoutOf(shape);
+    const h = shape['layoutItemHSizing'] as string | undefined;
+    const v = shape['layoutItemVSizing'] as string | undefined;
+    if ((parentLayout || ownLayout) && ((h && h !== 'fix') || (v && v !== 'fix'))) {
+      attrs.set(ATTR.sizing, `${h ?? 'fix'} ${v ?? 'fix'}`);
+    }
+    if (shape.type === 'text') {
+      const g = shape['growType'] as string | undefined;
+      if (g === 'auto-width' || g === 'auto-height') attrs.set(ATTR.grow, g);
+      const typo = this.typographyName(shape);
+      if (typo) attrs.set(ATTR.typography, typo);
+    }
+    const comp = this.componentInfo(shape);
+    if (comp) {
+      attrs.set(ATTR.component, comp.name);
+      if (shape['mainInstance']) attrs.set(ATTR.main, '');
+      if (comp.variant) attrs.set(ATTR.variant, comp.variant);
+    }
+
+    // Style clean-up.
+    tidyStyle(style);
+    const subtreeStyles = shape.type === 'text' ? collectStyles(el.children) : '';
+    const unexpressed = applyTokenVars(shape, style, subtreeStyles);
+    if (Object.keys(unexpressed).length) attrs.set(ATTR.tokens, formatTokenList(unexpressed));
+
+    for (const [k, val] of old) {
+      if (k.startsWith('data-') || k === 'style') continue;
+      if (k === 'xmlns' || k === 'alt') continue;
+      if (k === 'overflow' && el.tag === 'svg') continue;
+      if ((k === 'width' || k === 'height') && (el.tag === 'img' || el.tag === 'svg')) continue;
+      attrs.set(k, val);
+    }
+    const s = serializeStyle(style);
+    if (s) attrs.set('style', s);
+    el.attrs = attrs;
+  }
+
+  private text(el: MElement): void {
+    for (const p of el.children) {
+      if (p.type !== 'element') continue;
+      const pStyle = parseStyle(p.attrs.get('style'));
+      tidyStyle(pStyle);
+      setStyle(p, pStyle);
+      for (const span of p.children) {
+        if (span.type !== 'element' || !TEXTISH_SKIP_TAGS.has(span.tag)) continue;
+        const sStyle = parseStyle(span.attrs.get('style'));
+        tidyStyle(sStyle);
+        for (const [k, val] of [...sStyle]) {
+          if (pStyle.get(k) === val) sStyle.delete(k);
+        }
+        // Paragraph-level properties on a span are inert.
+        sStyle.delete('text-align');
+        sStyle.delete('line-height');
+        setStyle(span, sStyle);
+      }
+      // A span that restates its paragraph is just text.
+      p.children = p.children.flatMap((c) =>
+        c.type === 'element' && c.tag === 'span' && c.attrs.size === 0 ? c.children : [c],
+      );
+    }
+  }
+
+  private typographyName(shape: ShapeRec): string | undefined {
+    const content = shape['content'] as { children?: unknown[] } | undefined;
+    const ids = new Set<string>();
+    let leaves = 0;
+    const walk = (n: unknown) => {
+      if (!n || typeof n !== 'object') return;
+      const r = n as Record<string, unknown>;
+      if (typeof r['text'] === 'string') {
+        leaves++;
+        ids.add(String(r['typographyRefId'] ?? ''));
+        return;
+      }
+      for (const c of (r['children'] as unknown[] | undefined) ?? []) walk(c);
+    };
+    walk(content);
+    if (leaves === 0 || ids.size !== 1) return undefined;
+    const id = [...ids][0]!;
+    if (!id) return undefined;
+    const typo = this.src.file?.data.typographies?.[id];
+    return typo ? joinPath(typo.path, typo.name) : `id:${id}`;
+  }
+
+  private componentInfo(shape: ShapeRec): { name: string; variant?: string } | undefined {
+    const cid = shape['componentId'] as string | undefined;
+    if (!cid || !shape['componentRoot']) return undefined;
+    const comp = this.src.file?.data.components?.[cid] as
+      | (Record<string, unknown> & { name?: string; path?: string })
+      | undefined;
+    const name = comp?.name ? joinPath(comp.path, comp.name) : `id:${cid}`;
+    const props = comp?.['variantProperties'] as Array<{ name: string; value: string }> | undefined;
+    const variant = props?.length ? props.map((p) => `${p.name}=${p.value}`).join(', ') : undefined;
+    return variant ? { name, variant } : { name };
+  }
+}
+
+function joinPath(path: string | null | undefined, name: string): string {
+  const p = (path ?? '').trim();
+  return p ? `${p} / ${name}` : name;
+}
+
+function setStyle(el: MElement, style: DeclMap): void {
+  const s = serializeStyle(style);
+  if (s) el.attrs.set('style', s);
+  else el.attrs.delete('style');
+}
+
+/** Declarations that only restate CSS / Penpot defaults. */
+function tidyStyle(style: DeclMap): void {
+  if (style.get('border-radius') === '0px') style.delete('border-radius');
+  if (style.get('text-transform') === 'none') style.delete('text-transform');
+  if (style.get('display') === 'none') style.delete('display');
+  for (const p of ['margin', 'padding', 'gap']) if (style.get(p) === '0px') style.delete(p);
+}
+
+// ---------------------------------------------------------------------------
+// Tokens shown as var()
+// ---------------------------------------------------------------------------
+
+const cssVar = (name: string, fallback: string) => `var(--${tokenToCssVarName(name)}, ${fallback})`;
+
+/**
+ * Rewrite declarations to `var(--token, value)` for the applied tokens the
+ * converter does not express (it handles `fill` and `strokeColor`). Returns
+ * the applied tokens still not visible in the style.
+ */
+function collectStyles(nodes: readonly MNode[]): string {
+  let out = '';
+  for (const n of nodes) {
+    if (n.type !== 'element') continue;
+    out += `${n.attrs.get('style') ?? ''};${collectStyles(n.children)}`;
+  }
+  return out;
+}
+
+function applyTokenVars(shape: ShapeRec, style: DeclMap, extraStyles = ''): Record<string, string> {
+  const applied = { ...((shape['appliedTokens'] as Record<string, string> | undefined) ?? {}) };
+  const left: Record<string, string> = {};
+  const has = (prop: string) => style.has(prop) && !/var\(/.test(style.get(prop)!);
+  const take = (...slots: string[]) => slots.forEach((s) => delete applied[s]);
+  const same = (...slots: string[]) => {
+    const v = applied[slots[0]!];
+    return v !== undefined && slots.every((s) => applied[s] === v) ? v : undefined;
+  };
+
+  // fill / strokeColor: visible when the converter emitted a var().
+  const styleText = `${[...style.values()].join(';')};${extraStyles}`;
+  for (const slot of ['fill', 'strokeColor']) {
+    const t = applied[slot];
+    if (t && styleText.includes(`var(--${tokenToCssVarName(t)}`)) take(slot);
+  }
+  const r = same('r1', 'r2', 'r3', 'r4');
+  if (r && has('border-radius') && splitTopLevel(style.get('border-radius')!, ' ').length === 1) {
+    style.set('border-radius', cssVar(r, style.get('border-radius')!));
+    take('r1', 'r2', 'r3', 'r4');
+  }
+  const gap = same('rowGap', 'columnGap');
+  if (gap && has('gap')) {
+    style.set('gap', cssVar(gap, style.get('gap')!));
+    take('rowGap', 'columnGap');
+  }
+  if (applied['rowGap'] && has('row-gap')) {
+    style.set('row-gap', cssVar(applied['rowGap'], style.get('row-gap')!));
+    take('rowGap');
+  }
+  if (applied['columnGap'] && has('column-gap')) {
+    style.set('column-gap', cssVar(applied['columnGap'], style.get('column-gap')!));
+    take('columnGap');
+  }
+  const pad = same('p1', 'p2', 'p3', 'p4');
+  if (pad && has('padding') && splitTopLevel(style.get('padding')!, ' ').length === 1) {
+    style.set('padding', cssVar(pad, style.get('padding')!));
+    take('p1', 'p2', 'p3', 'p4');
+  }
+  const simple: Array<[string, string]> = [
+    ['opacity', 'opacity'],
+    ['width', 'width'],
+    ['height', 'height'],
+    ['layoutItemMinW', 'min-width'],
+    ['layoutItemMaxW', 'max-width'],
+    ['layoutItemMinH', 'min-height'],
+    ['layoutItemMaxH', 'max-height'],
+  ];
+  for (const [slot, prop] of simple) {
+    const t = applied[slot];
+    if (t && has(prop) && /px$|^\d/.test(style.get(prop)!)) {
+      style.set(prop, cssVar(t, style.get(prop)!));
+      take(slot);
+    }
+  }
+  const sw = applied['strokeWidth'];
+  if (sw && has('border')) {
+    const parts = splitTopLevel(style.get('border')!, ' ');
+    if (parts.length >= 1 && /px$/.test(parts[0]!)) {
+      parts[0] = cssVar(sw, parts[0]!);
+      style.set('border', parts.join(' '));
+      take('strokeWidth');
+    }
+  }
+  for (const [k, v] of Object.entries(applied)) if (v) left[k] = v;
+  return left;
+}
+
+// ---------------------------------------------------------------------------
+// Printing
+// ---------------------------------------------------------------------------
+
+/** Print the AST; `depth < 0` = no newlines. Text content is printed inline. */
+export function printNodes(nodes: readonly MNode[], depth = 0): string {
+  let out = '';
+  for (const n of nodes) out += printNode(n, depth);
+  return depth >= 0 ? out.replace(/^\n/, '') : out;
+}
+
+function attrsOf(el: MElement): string {
+  let s = '';
+  for (const [k, v] of el.attrs)
+    s += v === '' && k !== 'style' ? ` ${k}` : ` ${k}="${escapeAttr(v)}"`;
+  return s;
+}
+
+function printInline(n: MNode): string {
+  if (n.type === 'text') return escapeText(n.text);
+  const lower = n.tag.toLowerCase();
+  if (VOID_TAGS.has(lower)) return `<${n.tag}${attrsOf(n)}>`;
+  if (
+    n.children.length === 0 &&
+    /^(path|circle|ellipse|rect|line|polyline|polygon|stop|use|image)$/i.test(n.tag)
+  ) {
+    return `<${n.tag}${attrsOf(n)}/>`;
+  }
+  return `<${n.tag}${attrsOf(n)}>${n.children.map(printInline).join('')}</${n.tag}>`;
+}
+
+function printNode(n: MNode, depth: number): string {
+  if (n.type === 'text') return n.text.trim() ? escapeText(n.text) : '';
+  const isShape = n.attrs.has(ATTR.id);
+  const inlineBody =
+    !isShape ||
+    n.attrs.get(ATTR.type) === 'text' ||
+    n.tag === 'svg' ||
+    n.attrs.get(ATTR.type) === 'svg-raw' ||
+    n.children.every((c) => c.type === 'text');
+  const nl = depth >= 0 ? `\n${' '.repeat(depth)}` : '';
+  if (inlineBody) return `${nl}${printInline(n)}`;
+  const inner = n.children.map((c) => printNode(c, depth >= 0 ? depth + 1 : -1)).join('');
+  return `${nl}<${n.tag}${attrsOf(n)}>${inner}${nl}</${n.tag}>`;
+}

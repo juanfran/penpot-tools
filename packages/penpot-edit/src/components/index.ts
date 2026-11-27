@@ -1,0 +1,73 @@
+/**
+ * Component and variant planners: pure `(file, input) → WritePlan`
+ * functions that reproduce what the Penpot editor writes for each
+ * operation. Send the plans with `executeWrite`. See README.md.
+ */
+export {
+  ComponentError,
+  libraryMap,
+  componentsOf,
+  getComponent,
+  findRefShape,
+  findSwapSlot,
+  splitGroupName,
+  mergePathItem,
+  normalizePathName,
+  componentFullName,
+  type ComponentRecord,
+  type Libraries,
+} from './model.ts';
+export {
+  planCreateComponent,
+  planRenameComponent,
+  planDeleteComponent,
+  planRestoreComponent,
+  type CreateComponentOptions,
+} from './create.ts';
+export { planInstantiate, SWAP_KEEP_ATTRS, type InstantiateOptions } from './instantiate.ts';
+export {
+  planOverride,
+  planResetOverrides,
+  planDetach,
+  replaceTextKeepingStyle,
+  UPDATABLE_ATTRS,
+  type OverrideOptions,
+} from './overrides.ts';
+export { planSwap, type SwapOptions } from './swap.ts';
+export {
+  planCombineAsVariants,
+  planCreateVariantSet,
+  planAddVariant,
+  planAddVariantProperty,
+  planRenameVariantProperty,
+  planSetVariantPropertyValue,
+  planRemoveVariantProperty,
+  planRenameVariantSet,
+  planSwitchVariant,
+  planCreateVariantSetFromShapes,
+  variantComponents,
+  propertiesToName,
+  propertiesToFormula,
+  formulaToProperties,
+  propertiesDistance,
+  sanitizePropertiesSet,
+  type CombineOptions,
+  type SwitchVariantOptions,
+  type VariantSetFromShapesOptions,
+  type VariantProperty,
+} from './variants.ts';
+export {
+  resolveComponentRef,
+  mapOverrides,
+  type ComponentRef,
+  type ResolvedComponent,
+  type OverrideTargets,
+} from './refs.ts';
+export { composePlans } from './builder.ts';
+export {
+  loadLinkedLibraries,
+  setFileShared,
+  linkLibrary,
+  unlinkLibrary,
+  type LibraryClient,
+} from './libraries.ts';

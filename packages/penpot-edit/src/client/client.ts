@@ -6,8 +6,11 @@
  *   - `get-file` is read ONCE, in Transit, and decoded with `JSON_COMPAT`:
  *     identical to the JSON API's `data` (checked on a 12 MB file), ~2× less
  *     server time, and it keeps the token library ids the JSON API drops.
- *   - writes go as JSON (`update-file` decodes JSON params through Penpot's
- *     schemas, which turn strings into keywords/uuids where needed).
+ *   - writes go as Transit, typed by `encodeUpdateFileBody` (penpot-model
+ *     wire.ts): several `update-file` slots are `::sm/any` and get no
+ *     decoding, so over JSON they silently store strings (mod-obj `set`
+ *     values, mov-objects `shapes`, add-page `page`). `wire: 'json'` keeps
+ *     the JSON body as a fallback.
  *   - feature flags are negotiated per file (features.ts).
  *   - every request carries `x-client: penpot-tools/<version>` (Penpot's
  *     `client-header-check` middleware 403s requests without it when that
@@ -20,7 +23,10 @@ import {
   parse as parseTransit,
   stringify as stringifyTransit,
   type Change,
+  encodeUpdateFileBody,
+  toKebab,
   type DecodeOptions,
+  type ShapeType,
   type ValidateOptions,
 } from '@penpot-tools/penpot-model';
 import type { FileData, Page, Uuid } from '@penpot-tools/converter/types';
@@ -53,6 +59,8 @@ export interface PenpotClientOptions {
   timeoutMs?: number;
   /** Non-fatal notices (e.g. the team uses a feature we do not know). */
   onWarning?: (message: string) => void;
+  /** Encoding of `update-file` bodies (default `transit`; see {@link UpdateFileArgs.wire}). */
+  wire?: 'transit' | 'json';
 }
 
 export interface RpcOptions {
@@ -63,6 +71,8 @@ export interface RpcOptions {
   /** Decode options for a Transit response. Default {@link JSON_COMPAT}. */
   decode?: DecodeOptions;
   headers?: Record<string, string>;
+  /** Body already encoded (sent as is, with the `transit` content type when `transit` is set). */
+  rawBody?: string;
 }
 
 interface RawResponse<T> {
@@ -97,6 +107,19 @@ export interface UpdateFileArgs {
   commits?: Commit[];
   /** Options for the local validation, or `false` to skip it. */
   validate?: ValidateOptions | false;
+  /**
+   * `transit` (default): typed with `encodeUpdateFileBody`, every change
+   * type works. `json`: the plain JSON body (only `mod-obj` attrs are
+   * kebab-cased); mov-objects / reorder-children, typed `set` values,
+   * add-page with a page and set-token-set with tokens do not survive it.
+   */
+  wire?: 'transit' | 'json';
+  /**
+   * Type of an existing shape, used to type `mod-obj` `content`. Default:
+   * the types seen in this client's last `getFile` of the file, then
+   * inferred from the value.
+   */
+  shapeType?: (id: string) => ShapeType | undefined;
 }
 
 /** Commits Penpot did not save: the first one that failed and every later one. */
@@ -197,6 +220,8 @@ interface FileInfo {
   revn?: number;
   vern?: number;
   etag?: string;
+  /** Shape id → type, from the last read plus what we added since. */
+  shapeTypes?: Map<string, ShapeType>;
 }
 
 export class PenpotClient implements PenpotWriteClient {
@@ -208,6 +233,7 @@ export class PenpotClient implements PenpotWriteClient {
   private readonly maxFeatureRetries: number;
   private readonly timeoutMs: number | undefined;
   private readonly warn: (m: string) => void;
+  private readonly wire: 'transit' | 'json';
   private readonly files = new Map<Uuid, FileInfo>();
   /** Features learned from any negotiation, used as the start for files never seen. */
   private readonly learned = new Set<string>();
@@ -223,6 +249,7 @@ export class PenpotClient implements PenpotWriteClient {
     this.maxFeatureRetries = opts.maxFeatureRetries ?? 3;
     this.timeoutMs = opts.timeoutMs;
     this.warn = opts.onWarning ?? (() => {});
+    this.wire = opts.wire ?? 'transit';
   }
 
   // -------------------------------------------------------------------------
@@ -262,7 +289,10 @@ export class PenpotClient implements PenpotWriteClient {
       : transitIn
         ? 'application/transit+json'
         : 'application/json';
-    const payload = opts.form ?? (transitIn ? stringifyTransit(body) : JSON.stringify(body ?? {}));
+    const payload =
+      opts.form ??
+      opts.rawBody ??
+      (transitIn ? stringifyTransit(body) : JSON.stringify(body ?? {}));
     let res: Response;
     try {
       res = await this.fetchImpl(`${this.baseUrl}/api/rpc/command/${method}`, {
@@ -415,6 +445,7 @@ export class PenpotClient implements PenpotWriteClient {
     info.revn = file.revn;
     info.vern = file.vern;
     info.etag = res.headers.get('etag') ?? undefined;
+    info.shapeTypes = collectShapeTypes(file.data);
     return file;
   }
 
@@ -465,31 +496,49 @@ export class PenpotClient implements PenpotWriteClient {
       throw new Error('updateFile: pass either `changes` or `commits`, not both');
     }
     const all = commits ? commits.flatMap((c) => c.changes) : args.changes;
-    if (args.validate !== false) assertValidChanges(all, args.validate ?? {});
+    const wire = args.wire ?? this.wire;
+    const info = this.info(args.fileId);
+    const shapeType = args.shapeType ?? ((id: string) => info.shapeTypes?.get(id));
+    if (args.validate !== false) {
+      assertValidChanges(all, { shapeType, ...args.validate, wire });
+    }
 
-    const body: Record<string, unknown> = {
-      id: args.fileId,
-      revn: args.revn,
-      vern: args.vern,
-      sessionId,
-    };
-    if (commits) {
-      body['changesWithMetadata'] = commits.map((c) => ({
-        changes: c.changes,
-        commitId: c.commitId,
-        ...(c.hintOrigin ? { hintOrigin: c.hintOrigin } : {}),
-      }));
-    } else body['changes'] = args.changes;
-
-    const raw = await this.negotiate(args.fileId, args.features, (features) =>
-      this.rpc<{ revn: number; lagged?: LaggedEntry[]; rejected?: RejectedCommits }>(
-        'update-file',
-        {
-          ...body,
-          features,
-        },
-      ),
-    );
+    type Raw = { revn: number; lagged?: LaggedEntry[]; rejected?: RejectedCommits };
+    const raw = await this.negotiate(args.fileId, args.features, (features) => {
+      if (wire === 'transit') {
+        const text = encodeUpdateFileBody(
+          {
+            id: args.fileId,
+            sessionId,
+            revn: args.revn,
+            vern: args.vern,
+            features,
+            ...(commits ? { changesWithMetadata: commits } : { changes: args.changes }),
+          },
+          { shapeType },
+        );
+        return this.rpc<Raw>('update-file', undefined, {
+          transit: true,
+          rawBody: text,
+          accept: 'json',
+        });
+      }
+      const body: Record<string, unknown> = {
+        id: args.fileId,
+        revn: args.revn,
+        vern: args.vern,
+        sessionId,
+        features,
+      };
+      if (commits) {
+        body['changesWithMetadata'] = commits.map((c) => ({
+          changes: c.changes.map(toJsonWire),
+          commitId: c.commitId,
+          ...(c.hintOrigin ? { hintOrigin: c.hintOrigin } : {}),
+        }));
+      } else body['changes'] = args.changes.map(toJsonWire);
+      return this.rpc<Raw>('update-file', body);
+    });
 
     const allLagged = raw.lagged ?? [];
     const rejected = raw.rejected ?? undefined;
@@ -502,10 +551,23 @@ export class PenpotClient implements PenpotWriteClient {
     const maxLagged = allLagged.reduce((m, l) => Math.max(m, l.revn), previousRevn);
     const revn = saved ? Math.max(maxLagged, previousRevn + 1) : previousRevn;
 
-    const info = this.info(args.fileId);
     info.revn = revn;
     info.vern = args.vern;
     info.etag = undefined;
+    if (saved && info.shapeTypes) {
+      const rejectedSet = new Set(rejected?.commitIds ?? []);
+      const savedChanges = commits
+        ? commits.filter((c) => !rejectedSet.has(c.commitId)).flatMap((c) => c.changes)
+        : args.changes;
+      for (const c of savedChanges) {
+        if (c.type === 'add-obj') info.shapeTypes.set(c.id, c.obj.type as ShapeType);
+        if (c.type === 'add-page' && c.page) {
+          for (const [id, o] of Object.entries(c.page.objects ?? {})) {
+            info.shapeTypes.set(id, (o as { type: ShapeType }).type);
+          }
+        }
+      }
+    }
 
     const result: PenpotUpdateResult = {
       revn,
@@ -623,6 +685,37 @@ export class PenpotClient implements PenpotWriteClient {
     return (await this.request<UploadedMedia>('upload-file-media-object', undefined, { form }))
       .data;
   }
+}
+
+/**
+ * JSON fallback: Penpot kebab-cases JSON map *keys* but `mod-obj`'s `attr`
+ * is a value, so `appliedTokens` would create a bogus `:appliedTokens`.
+ */
+function toJsonWire(c: Change): Change {
+  if (c.type !== 'mod-obj') return c;
+  return {
+    ...c,
+    operations: c.operations.map((op) =>
+      op.type === 'set' ? { ...op, attr: toKebab(op.attr) } : op,
+    ),
+  };
+}
+
+/** Shape id → type for every page and component of a file. */
+function collectShapeTypes(data: FileData): Map<string, ShapeType> {
+  const out = new Map<string, ShapeType>();
+  const add = (objects: Record<string, { type?: unknown }> | undefined) => {
+    for (const [id, o] of Object.entries(objects ?? {})) {
+      if (typeof o?.type === 'string') out.set(id, o.type as ShapeType);
+    }
+  };
+  for (const page of Object.values(data.pagesIndex ?? {})) add(page.objects as never);
+  for (const comp of Object.values(
+    (data as { components?: Record<string, { objects?: unknown }> }).components ?? {},
+  )) {
+    add(comp.objects as never);
+  }
+  return out;
 }
 
 function normalizeMime(m: string): ImageType | string {

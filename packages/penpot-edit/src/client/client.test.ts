@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { InvalidChangesError, ROOT_ID, type Change } from '@penpot-tools/penpot-model';
+import {
+  InvalidChangesError,
+  JSON_COMPAT,
+  parse,
+  ROOT_ID,
+  type Change,
+} from '@penpot-tools/penpot-model';
 import type { Uuid } from '@penpot-tools/converter/types';
 import { PenpotClient, REPAIR_SESSION_ID } from './client.ts';
 import { PenpotApiError } from './errors.ts';
@@ -34,8 +40,11 @@ function fakeFetch(routes: Record<string, Reply[] | ((call: Call) => Reply)>) {
     const headers = new Headers(init?.headers);
     const raw = init?.body;
     let body: unknown = raw;
+    // Transit bodies are decoded JSON-style, so assertions read the same for both wires.
     if (typeof raw === 'string')
-      body = headers.get('content-type')?.includes('transit') ? raw : JSON.parse(raw);
+      body = headers.get('content-type')?.includes('transit')
+        ? parse(raw, JSON_COMPAT)
+        : JSON.parse(raw);
     const call = { method, headers, body, raw };
     calls.push(call);
     const route = routes[method];
@@ -524,6 +533,103 @@ describe('PenpotClient.updateFile', () => {
     const args = { fileId: FILE, revn: 99, vern: 0, features: [], changes: [rectChange()] };
     await expect(c.updateFile(args)).rejects.toMatchObject({ status: 400, code: 'revn-conflict' });
     await expect(c.updateFile(args)).rejects.toMatchObject({ status: 409, code: 'vern-conflict' });
+  });
+});
+
+describe('PenpotClient.updateFile wire', () => {
+  const movAndSet: Change[] = [
+    { type: 'mov-objects', pageId: PAGE, parentId: ROOT_ID, shapes: [SHAPE], index: 0 },
+    {
+      type: 'mod-obj',
+      id: SHAPE,
+      pageId: PAGE,
+      operations: [{ type: 'set', attr: 'appliedTokens', val: { r1: 'radius.m' } }],
+    },
+  ];
+
+  it('sends typed Transit by default', async () => {
+    const { c, calls } = client({ 'update-file': [{ body: { revn: 0, lagged: [] } }] });
+    await c.updateFile({ fileId: FILE, revn: 0, vern: 0, features: [], changes: movAndSet });
+    const call = calls[0]!;
+    expect(call.headers.get('content-type')).toBe('application/transit+json');
+    expect(call.headers.get('accept')).toBe('application/json');
+    const raw = call.raw as string;
+    expect(raw).toContain(`"~u${SHAPE}"`);
+    expect(raw).toContain('"~:mov-objects"');
+    expect(raw).toContain('"~:applied-tokens"');
+    // Decoded back JSON-style: `attr` is a keyword value, so it stays kebab.
+    expect(call.body).toMatchObject({
+      id: FILE,
+      revn: 0,
+      changes: [
+        movAndSet[0],
+        {
+          ...movAndSet[1],
+          operations: [{ type: 'set', attr: 'applied-tokens', val: { r1: 'radius.m' } }],
+        },
+      ],
+    });
+  });
+
+  it('keeps a JSON fallback (attrs kebab-cased), per client or per call', async () => {
+    const f = fakeFetch({ 'update-file': [{ body: { revn: 0, lagged: [] } }] });
+    const c = new PenpotClient({
+      baseUrl: 'http://penpot.test',
+      token: 't',
+      fetch: f.impl,
+      wire: 'json',
+    });
+    await c.updateFile({ fileId: FILE, revn: 0, vern: 0, features: [], changes: movAndSet });
+    expect(f.calls[0]!.headers.get('content-type')).toBe('application/json');
+    const sent = f.calls[0]!.body as { changes: Array<{ operations?: Array<{ attr: string }> }> };
+    expect(sent.changes[1]!.operations![0]!.attr).toBe('applied-tokens');
+    await c.updateFile({
+      fileId: FILE,
+      revn: 0,
+      vern: 0,
+      features: [],
+      changes: movAndSet,
+      wire: 'transit',
+    });
+    expect(f.calls[1]!.headers.get('content-type')).toBe('application/transit+json');
+  });
+
+  it('rejects skipUndelete only over JSON', async () => {
+    const { c, calls } = client({ 'update-file': [{ body: { revn: 0, lagged: [] } }] });
+    const del = [{ type: 'del-component', id: SHAPE, skipUndelete: true }] as Change[];
+    await expect(
+      c.updateFile({ fileId: FILE, revn: 0, vern: 0, features: [], changes: del, wire: 'json' }),
+    ).rejects.toThrow(/skipUndelete cannot be sent over JSON/);
+    await c.updateFile({ fileId: FILE, revn: 0, vern: 0, features: [], changes: del });
+    expect(calls[0]!.raw).toContain('"~:skip-undelete?",true');
+  });
+
+  it('types content with the shape types of the last read', async () => {
+    const pathId = '08e7d139-0000-4000-8000-0000000000aa';
+    const file = JSON.parse(transitFile()) as Record<string, any>;
+    file['~:data']['~:pages-index'][`~u${PAGE}`]['~:objects'] = {
+      [`~u${pathId}`]: { '~:id': `~u${pathId}`, '~:type': '~:path', '~:name': 'p' },
+    };
+    const { c, calls } = client({
+      'get-file': [{ transit: JSON.stringify(file) }],
+      'update-file': [{ body: { revn: 3, lagged: [] } }],
+    });
+    await c.getFile(FILE);
+    await c.updateFile({
+      fileId: FILE,
+      revn: 3,
+      vern: 0,
+      features: [],
+      changes: [
+        {
+          type: 'mod-obj',
+          id: pathId as Uuid,
+          pageId: PAGE,
+          operations: [{ type: 'set', attr: 'content', val: 'M0,0L1,1' }],
+        },
+      ],
+    });
+    expect(calls[1]!.raw).toContain('"~#penpot/path-data"');
   });
 });
 

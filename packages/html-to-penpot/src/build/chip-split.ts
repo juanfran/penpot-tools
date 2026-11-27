@@ -35,11 +35,14 @@ export function splitChipPatterns(nodes: MeasuredNode[]): MeasuredNode[] {
     if (parent.textContent === undefined) continue;
     if (parent.childIndices.length > 0) continue;
     if (!hasChipVisuals(parent.computedStyle)) continue;
+    // A forced type (patch mode) names exactly one shape: don't invent a frame.
+    if (parent.dataAttrs['data-type'] && parent.dataAttrs['data-type'] !== 'frame') continue;
 
     const child = synthesizeTextChild(parent, out.length);
     out.push(child);
     parent.childIndices = [child.index];
     parent.textContent = undefined;
+    parent.textRuns = undefined;
   }
 
   return out;
@@ -179,6 +182,12 @@ function synthesizeTextChild(parent: MeasuredNode, childIndex: number): Measured
     // author originally declared on the chip.
     inlineStyle: parent.inlineStyle ?? '',
     textContent: parent.textContent,
+    ...(parent.textRuns ? { textRuns: parent.textRuns } : {}),
+    ...(parent.textLines !== undefined ? { textLines: parent.textLines } : {}),
+    ...(parent.textWidth !== undefined ? { textWidth: parent.textWidth } : {}),
+    ...(parent.dataAttrs['data-grow-type']
+      ? { dataAttrs: { ...dataAttrs, 'data-grow-type': parent.dataAttrs['data-grow-type'] } }
+      : {}),
     ...(centering.verticalAlign ? { textVerticalAlign: centering.verticalAlign } : {}),
     _chipSplitChild: true,
   };

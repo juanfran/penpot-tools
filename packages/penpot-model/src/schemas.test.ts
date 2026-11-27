@@ -197,9 +197,12 @@ describe('validateChanges', () => {
     expect(errorsOf([{ type: 'set-tokens-lib', tokensLib: {} }])[0]).toMatch(
       /replaces the whole token library/,
     );
-    expect(errorsOf([{ type: 'del-component', id: ID, skipUndelete: true }])[0]).toMatch(
-      /send this change over Transit/,
-    );
+    const del = [{ type: 'del-component', id: ID, skipUndelete: true }];
+    expect(validateChanges(del)).toEqual({ ok: true });
+    const r = validateChanges(del, { wire: 'json' });
+    expect(r.ok ? [] : r.errors).toEqual([
+      expect.stringMatching(/skipUndelete cannot be sent over JSON.*send it over Transit/),
+    ]);
   });
 
   it('validates token changes', () => {

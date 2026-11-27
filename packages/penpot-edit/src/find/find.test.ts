@@ -1,0 +1,234 @@
+import { describe, expect, it } from 'vitest';
+import { findShapes, SelectorError } from './find.ts';
+import { compilePathPattern, compilePattern } from './selector.ts';
+import { frame, makeFile, rect, seed, text, uuid } from '../ops/test-helpers.ts';
+import type { Uuid } from '../types.ts';
+
+function fixture() {
+  const f = makeFile();
+  const p = f.pageId;
+  const card = frame({ name: 'Card', x: 0, y: 0, width: 300, height: 200 });
+  const header = frame({
+    name: 'Header',
+    parentId: card.id,
+    frameId: card.id,
+    x: 0,
+    y: 0,
+    width: 300,
+    height: 40,
+  });
+  const title = text({
+    name: 'Title',
+    text: 'Team Apple',
+    parentId: header.id,
+    frameId: header.id,
+    x: 10,
+    y: 10,
+    width: 100,
+    height: 20,
+  });
+  const sub = text({
+    name: 'Subtitle',
+    text: 'Grow faster',
+    color: '#343434',
+    parentId: card.id,
+    frameId: card.id,
+    x: 10,
+    y: 60,
+    width: 100,
+    height: 20,
+  });
+  const btn = rect({
+    name: 'btn-1',
+    parentId: card.id,
+    frameId: card.id,
+    x: 10,
+    y: 150,
+    width: 80,
+    height: 30,
+    fills: [{ fillColor: '#FF0000', fillOpacity: 1 }],
+    strokes: [
+      {
+        strokeColor: '#00ff00',
+        strokeOpacity: 1,
+        strokeWidth: 1,
+        strokeAlignment: 'inner',
+        strokeStyle: 'solid',
+      },
+    ],
+    appliedTokens: { fill: 'color.primary', r1: 'radius.m' },
+    hidden: true,
+  });
+  const other = frame({ name: 'Other', x: 400, y: 0, width: 100, height: 100 });
+  const otherTitle = text({
+    name: 'Title',
+    text: 'Elsewhere',
+    parentId: other.id,
+    frameId: other.id,
+    x: 410,
+    y: 10,
+    width: 50,
+    height: 20,
+    blocked: true,
+  });
+  seed(f, p, [card, header, title, sub, btn, other, otherTitle]);
+  const ids = {
+    card: card.id,
+    header: header.id,
+    title: title.id,
+    sub: sub.id,
+    btn: btn.id,
+    other: other.id,
+    otherTitle: otherTitle.id,
+  };
+  return { f, p, ids };
+}
+
+const names = (r: { matches: Array<{ name: string }> }) => r.matches.map((m) => m.name);
+
+describe('patterns', () => {
+  it('exact, glob, regex', () => {
+    expect(compilePattern('Card')('Card')).toBe(true);
+    expect(compilePattern('Card')('card')).toBe(false);
+    expect(compilePattern('btn-*')('btn-12')).toBe(true);
+    expect(compilePattern('b?n')('btn')).toBe(true);
+    expect(compilePattern('Icon/(x)*')('Icon/(x)arrow')).toBe(true); // regex chars escaped in globs
+    expect(compilePattern('/^btn-\\d+$/')('btn-1')).toBe(true);
+    expect(compilePattern('/^BTN/i')('btn-1')).toBe(true);
+  });
+
+  it('paths: suffix match, ** and anchoring', () => {
+    const p = compilePathPattern('Card / Header / *');
+    expect(p(['Card', 'Header', 'Title'])).toBe(true);
+    expect(p(['Page', 'Card', 'Header', 'Title'])).toBe(true);
+    expect(p(['Card', 'Header'])).toBe(false);
+    expect(compilePathPattern('/Card / *')(['X', 'Card', 'Y'])).toBe(false);
+    expect(compilePathPattern('/Card / *')(['Card', 'Y'])).toBe(true);
+    expect(compilePathPattern('Card / ** / Title')(['Card', 'Header', 'Title'])).toBe(true);
+    expect(compilePathPattern('Card / ** / Title')(['Card', 'Title'])).toBe(true);
+    // a bare slash is part of a layer name
+    expect(compilePathPattern('Icon/arrow')(['Bar', 'Icon/arrow'])).toBe(true);
+  });
+});
+
+describe('findShapes', () => {
+  it('by name, in layer-panel order (front first, parents before children)', () => {
+    const { f, p } = fixture();
+    const r = findShapes(f, { pageId: p, selector: { name: 'Title' } });
+    expect(r.matches.map((m) => m.path)).toEqual(['Other / Title', 'Card / Header / Title']);
+    expect(r.matches[1]).toMatchObject({
+      type: 'text',
+      text: 'Team Apple',
+      page: 'Page 1',
+      pageId: p,
+    });
+  });
+
+  it('by path, type alias and text', () => {
+    const { f, p, ids } = fixture();
+    expect(
+      findShapes(f, { selector: { path: 'Card / Header / *' } }).matches.map((m) => m.id),
+    ).toEqual([ids.title]);
+    expect(names(findShapes(f, { selector: { type: 'board' } }))).toEqual([
+      'Other',
+      'Card',
+      'Header',
+    ]);
+    expect(names(findShapes(f, { selector: { text: 'apple' } }))).toEqual(['Title']);
+    expect(names(findShapes(f, { selector: { text: '/^Grow/' } }))).toEqual(['Subtitle']);
+    expect(
+      findShapes(f, { pageId: p, selector: { type: ['rect', 'text'], within: ids.card } }).total,
+    ).toBe(3);
+  });
+
+  it('by applied token and color (text fills, tolerance, strokes)', () => {
+    const { f } = fixture();
+    expect(names(findShapes(f, { selector: { token: 'color.*' } }))).toEqual(['btn-1']);
+    expect(names(findShapes(f, { selector: { token: 'color.primary', tokenAttr: 'r1' } }))).toEqual(
+      [],
+    );
+    expect(names(findShapes(f, { selector: { tokenAttr: 'r1' } }))).toEqual(['btn-1']);
+    expect(names(findShapes(f, { selector: { fill: '#ff0000' } }))).toEqual(['btn-1']);
+    expect(names(findShapes(f, { selector: { fill: '#333' } }))).toEqual(['Title', 'Title']);
+    expect(names(findShapes(f, { selector: { fill: { color: '#333', tolerance: 3 } } }))).toEqual([
+      'Title',
+      'Subtitle',
+      'Title',
+    ]);
+    expect(names(findShapes(f, { selector: { stroke: '#0F0' } }))).toEqual(['btn-1']);
+    expect(names(findShapes(f, { selector: { color: '#0f0' } }))).toEqual(['btn-1']);
+  });
+
+  it('within / childOf with selectors, flags, any, limit', () => {
+    const { f, ids } = fixture();
+    expect(names(findShapes(f, { selector: { type: 'text', within: { name: 'Card' } } }))).toEqual([
+      'Subtitle',
+      'Title',
+    ]);
+    expect(names(findShapes(f, { selector: { type: 'text', childOf: { name: 'Card' } } }))).toEqual(
+      ['Subtitle'],
+    );
+    expect(names(findShapes(f, { selector: { hidden: true } }))).toEqual(['btn-1']);
+    expect(names(findShapes(f, { selector: { locked: true } }))).toEqual(['Title']);
+    expect(
+      names(findShapes(f, { selector: { any: [{ name: 'Header' }, { name: 'Other' }] } })),
+    ).toEqual(['Other', 'Header']);
+    const lim = findShapes(f, { selector: { type: 'text', limit: 1 } });
+    expect(lim).toMatchObject({ total: 3, truncated: true });
+    expect(lim.matches).toHaveLength(1);
+    expect(findShapes(f, { selector: { within: ids.other } }).matches.map((m) => m.id)).toEqual([
+      ids.otherTitle,
+    ]);
+  });
+
+  it('components: main / copy / by name', () => {
+    const { f, p, ids } = fixture();
+    const compId = uuid() as Uuid;
+    const objs = f.data.pagesIndex[p]!.objects as unknown as Record<
+      string,
+      Record<string, unknown>
+    >;
+    Object.assign(objs[ids.header]!, {
+      componentId: compId,
+      componentFile: f.id,
+      componentRoot: true,
+      mainInstance: true,
+    });
+    Object.assign(objs[ids.other]!, {
+      componentId: compId,
+      componentFile: f.id,
+      componentRoot: true,
+      shapeRef: ids.header,
+    });
+    (f.data as unknown as Record<string, unknown>)['components'] = {
+      [compId]: {
+        id: compId,
+        name: 'Header',
+        path: 'Layout',
+        mainInstanceId: ids.header,
+        mainInstancePage: p,
+      },
+    };
+    expect(names(findShapes(f, { selector: { component: 'main' } }))).toEqual(['Header']);
+    expect(names(findShapes(f, { selector: { component: 'copy' } }))).toEqual(['Other']);
+    expect(names(findShapes(f, { selector: { component: { name: 'Layout / Header' } } }))).toEqual([
+      'Other',
+      'Header',
+    ]);
+    expect(names(findShapes(f, { selector: { component: true, name: 'Other' } }))).toEqual([
+      'Other',
+    ]);
+    expect(findShapes(f, { selector: { component: 'copy' } }).matches[0]!.component).toBe('copy');
+  });
+
+  it('rejects bad selectors with readable errors', () => {
+    const { f } = fixture();
+    expect(() => findShapes(f, { selector: { nmae: 'x' } as never })).toThrow(/unknown key "nmae"/);
+    expect(() => findShapes(f, { selector: { name: '/(/' } })).toThrow(SelectorError);
+    expect(() => findShapes(f, { selector: { fill: 'red' } })).toThrow(/hex color/);
+    expect(() => findShapes(f, { selector: { type: 'square' as never } })).toThrow(
+      /unknown shape type/,
+    );
+    expect(() => findShapes(f, { pageId: uuid() as Uuid, selector: {} })).toThrow(/not found/);
+  });
+});

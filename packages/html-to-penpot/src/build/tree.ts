@@ -1,44 +1,61 @@
-import type {
-  FrameShape,
-  HexColor,
-  ImageShape,
-  RectShape,
-  Shape,
-  TextShape,
-  Uuid,
-} from '@penpot-tools/converter/types';
-import type { MeasuredNode } from '../types';
+import type { Shape, Uuid } from '@penpot-tools/converter/types';
+import { groupGeometry, type Matrix, type Points } from '@penpot-tools/penpot-geom';
+import type { FontCatalog, GrowType, PenpotTextContent } from '@penpot-tools/penpot-text';
+import type { MeasuredNode, MeasuredRect } from '../types';
 import { fillsFromComputed } from '../visual/fills';
 import { splitBoxShadowList, strokesFromComputed } from '../visual/strokes';
 import { shadowsFromBoxShadowList } from '../visual/shadows';
 import { radiusFromComputed } from '../visual/radius';
-import { flexLayoutFromComputed } from '../layout/flex';
+import { effectsFromComputed, textShadows } from '../visual/effects';
+import { flexChildrenReversed, flexLayoutFromComputed, isFlex, isGrid } from '../layout/flex';
 import { gridLayoutFromComputed } from '../layout/grid';
-import { layoutItemFromComputed } from '../layout/layout-item';
+import { layoutItemFromComputed, type LayoutItemOptions } from '../layout/layout-item';
 import { tokensInInlineStyle } from '../tokens/extract';
-import { buildTextContent } from './text-content';
-import { buildSelrect, identityMatrix, snapCoord } from './selrect';
 import { newShapeId } from './shape-id';
-import { parseCssTransform } from './transform';
+import { allocateIds } from './ids';
+import { matrixScale, nodeMatrices, shapeGeometry } from './geometry';
+import { buildText } from './text';
+import { buildSvgShapes } from './svg';
 import { splitChipPatterns } from './chip-split';
-import { extractInlinePx } from './css';
+import { extractInlinePx, parseNumber } from './css';
 import { detectOcclusions } from './occlusion';
 import { detectTightFlexRows } from './tight-flex';
+
+export const ROOT_ID = '00000000-0000-0000-0000-000000000000' as Uuid;
 
 export interface BuildTreeInput {
   nodes: MeasuredNode[];
   pageId: Uuid;
-  /** Page-absolute origin where the top-level board should be placed. */
+  /** Page-absolute origin where the content's top-left should be placed. */
   rootOffset: { x: number; y: number };
   /**
    * Name applied to the root board. When undefined, the builder prefers the
-   * top element's `data-name`, falling back to a generic default. This lets
-   * the MCP layer pass the caller's `name` parameter through verbatim
-   * (including when the caller omits it).
+   * top element's `data-name`, falling back to a generic default.
    */
   rootName?: string;
-  /** Parent of the new top-level board (page root by default). */
+  /** Parent of the new top-level shape(s) (page root by default). */
   parentBoardId?: Uuid;
+  /** Frame of the new top-level shape(s). Defaults to `parentBoardId`. */
+  frameId?: Uuid;
+  /** Use `data-id` as shape ids (see `allocateIds`). */
+  preserveIds?: boolean;
+  /** `auto`: single top element is the root, else a synthetic board. `never`: no synthetic board. */
+  wrap?: 'auto' | 'never';
+  /** Font catalog for text content (default Penpot's). */
+  fontCatalog?: FontCatalog;
+}
+
+/** A text shape whose size/position-data the async pass measures. */
+export interface TextJob {
+  /** Index in `shapes`. */
+  shapeIndex: number;
+  growType: GrowType;
+  /** Untransformed page box. */
+  box: MeasuredRect;
+  matrix: Matrix | null;
+  content: PenpotTextContent;
+  /** Chromium kept every paragraph on one line: keep it so in Penpot too. */
+  singleLine: boolean;
 }
 
 export interface BuildTreeResult {
@@ -46,46 +63,123 @@ export interface BuildTreeResult {
   rootShapeId: Uuid;
   /** Resolved name on the root shape (caller name > data-name > default). */
   rootShapeName: string;
+  /** Top-level shapes (children of the parent), in paint order. */
+  rootIds: Uuid[];
+  nodeToShape: Map<number, Uuid>;
+  shapeToNode: Map<Uuid, number>;
   warnings: string[];
   /** Distinct token names referenced via `var(--...)` across the tree. */
   referencedTokens: string[];
+  /** Texts to measure (`measureTextJobs`). */
+  textJobs: TextJob[];
+  /** Groups, for `reg-objects` (the backend recomputes their bounds). */
+  groupIds: Uuid[];
+  /** The nodes after chip splitting (synthetic text children appended). */
+  nodes: MeasuredNode[];
 }
 
-/**
- * Convert a flat `MeasuredNode[]` (preorder) into Penpot `Shape`s wrapped in
- * a synthetic top-level frame ("board") at the requested page-absolute origin.
- *
- * v1 supports:
- *   - frame    (any element with element children)
- *   - rect     (leaf element with no text)
- *   - text     (leaf element with `textContent`)
- *
- * Layouts (flex/grid), images, svg, gradients, multi-run text and tokens
- * are deferred to the next phases — the tree builder records a warning when
- * it encounters them.
- */
+type ShapeRecord = Record<string, unknown> & { id: Uuid; type: string; name: string };
+
 /** Human label for a node — `data-name` if present, otherwise `<tag>`. */
 function nodeLabel(node: MeasuredNode): string {
   const name = node.dataAttrs['data-name'];
   return name ? `"${name}"` : `<${node.semanticTag}>`;
 }
 
+const SIZINGS = new Set(['fix', 'fill', 'auto']);
+const FORCED_TYPES = new Set([
+  'frame',
+  'group',
+  'rect',
+  'circle',
+  'text',
+  'image',
+  'path',
+  'bool',
+  'svg-raw',
+]);
+
+function truthy(v: string | undefined): boolean {
+  return v !== undefined && v !== 'false' && v !== '0';
+}
+
+type Kind = 'frame' | 'group' | 'rect' | 'circle' | 'text' | 'image' | 'svg';
+
+function kindOf(node: MeasuredNode, warn: (w: string) => void): Kind {
+  const forcedRaw = node.dataAttrs['data-type'];
+  const forced = forcedRaw && FORCED_TYPES.has(forcedRaw) ? forcedRaw : undefined;
+  if (forcedRaw && !forced)
+    warn(`unknown data-type "${forcedRaw}"; inferred the type from the element`);
+  if (node.svgOuter) return 'svg';
+  if (node.imageMediaId) return 'image';
+  const hasChildren = node.childIndices.length > 0;
+  const isText = node.textContent !== undefined && !hasChildren;
+  if (forced === 'group' || forced === 'bool') {
+    if (hasChildren) {
+      if (forced === 'bool') warn('data-type="bool" is imported as a group of its operands');
+      return 'group';
+    }
+    warn(`data-type="${forced}" needs child elements; created a ${isText ? 'text' : 'rect'}`);
+  }
+  if (forced === 'rect' || forced === 'circle') {
+    if (hasChildren || isText) {
+      warn(
+        `data-type="${forced}" cannot hold ${hasChildren ? 'children' : 'text'}; created a ${hasChildren ? 'frame' : 'text'}`,
+      );
+    } else return forced;
+  }
+  if (forced === 'frame' && !isText) return 'frame';
+  if (forced === 'text' && !isText)
+    warn('data-type="text" on an element without text content; created a frame/rect');
+  if (forced === 'image')
+    warn('data-type="image" needs <img data-penpot-media-id>; created a rect');
+  if (forced === 'path' || forced === 'svg-raw')
+    warn(`data-type="${forced}" needs an <svg> element`);
+  if (isText) return 'text';
+  if (hasChildren) return 'frame';
+  return 'rect';
+}
+
+function lowerColors(shape: Record<string, unknown>): void {
+  const fix = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(fix);
+    if (v && typeof v === 'object') {
+      const o = v as Record<string, unknown>;
+      for (const k of Object.keys(o)) {
+        if (
+          (k === 'fillColor' || k === 'strokeColor' || k === 'color') &&
+          typeof o[k] === 'string'
+        ) {
+          o[k] = (o[k] as string).toLowerCase();
+        } else if (k !== 'content' && k !== 'positionData') o[k] = fix(o[k]);
+      }
+    }
+    return v;
+  };
+  for (const k of ['fills', 'strokes', 'shadow']) if (shape[k]) fix(shape[k]);
+}
+
+/**
+ * Convert a flat `MeasuredNode[]` (preorder) into Penpot shapes, exactly as
+ * Penpot stores them: geometry from penpot-geom (`selrect`, `points`,
+ * `transform`, `transformInverse`, rotation, flips), text content from
+ * penpot-text, inline SVG as real paths, layout attributes with Penpot's
+ * names. See the package CLAUDE.md for the mapping table.
+ */
 export function buildTree(input: BuildTreeInput): BuildTreeResult {
   const warnings: string[] = [];
-  // Chip pattern: a leaf element with text content + box visuals (background,
-  // border, shadow) maps poorly to a Penpot text shape — text shapes don't
-  // render shape-level fills/strokes when the read-mode converter produces
-  // HTML, so the pill background is silently lost. Split the leaf into a
-  // frame (carrying the box visuals) plus a child text shape positioned at
-  // the inner content-box so padding survives the round-trip.
   const nodes = splitChipPatterns(input.nodes);
+  const measuredCount = input.nodes.length;
   const { rootOffset, rootName } = input;
-  const parentBoardId = (input.parentBoardId ?? '00000000-0000-0000-0000-000000000000') as Uuid;
+  const parentBoardId = (input.parentBoardId ?? ROOT_ID) as Uuid;
+  const rootFrameId = (input.frameId ?? parentBoardId) as Uuid;
 
-  const shapes: Shape[] = [];
+  const { ids, warnings: idWarnings } = allocateIds(nodes, { preserveIds: input.preserveIds });
+  warnings.push(...idWarnings);
+
   const referencedTokens = new Set<string>();
-
   const tops = nodes.filter((n) => n.parentIndex === null);
+
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -103,372 +197,514 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     maxX = 1;
     maxY = 1;
   }
-  const boardWidth = Math.max(1, Math.ceil(maxX - minX));
-  const boardHeight = Math.max(1, Math.ceil(maxY - minY));
+  const offset = { x: rootOffset.x - minX, y: rootOffset.y - minY };
+  const matrices = nodeMatrices(nodes, offset);
 
-  // "Promote top to board" mode: when the user supplies a single top-level
-  // element, use it directly as the root shape. This drops the otherwise-
-  // redundant synthetic frame that swallowed the user's background, radius,
-  // and shadow on every previous run, and avoids the "ghost wrapper" trap
-  // where Penpot's reg-objects then resized the synthetic to fit children-
-  // only and visually buried the user's chrome.
-  //
-  // Promotion fires for both:
-  //   • a container with element children → root becomes a frame
-  //   • a single text-only element       → root becomes a text shape
-  //     (common in update_selection_from_html when the LLM is replacing just
-  //     a label — without this it got buried under a synthetic white frame)
+  const nodeWarnings = new Map<number, string[]>();
+  const warnFor = (n: MeasuredNode) => (w: string) => {
+    const list = nodeWarnings.get(n.index) ?? [];
+    if (!list.includes(w)) list.push(w);
+    nodeWarnings.set(n.index, list);
+  };
+  const kinds = nodes.map((n) => kindOf(n, warnFor(n)));
+
+  // "Promote top to board": a single top-level container or text IS the root.
+  const wrapNever = input.wrap === 'never';
   const onlyTop = tops.length === 1 ? tops[0]! : null;
   const promotedTop =
+    !wrapNever &&
     onlyTop &&
-    !onlyTop.imageMediaId &&
-    !onlyTop.svgOuter &&
+    kinds[onlyTop.index] !== 'svg' &&
+    kinds[onlyTop.index] !== 'image' &&
     (onlyTop.childIndices.length > 0 || onlyTop.textContent !== undefined)
       ? onlyTop
       : null;
+  const synthetic = !wrapNever && !promotedTop;
+  const rootShapeId = synthetic ? newShapeId() : ids[(promotedTop ?? tops[0] ?? nodes[0])!.index]!;
+  const topDataName = promotedTop?.dataAttrs['data-name'];
+  const rootShapeName =
+    rootName ??
+    topDataName ??
+    (wrapNever ? (tops[0]?.dataAttrs['data-name'] ?? 'New design') : 'New design');
 
-  const idByIndex = new Map<number, Uuid>();
-  const shapeIdsForNode: Uuid[] = nodes.map((n) => {
-    const id = (n.preserveId as Uuid) ?? newShapeId();
-    idByIndex.set(n.index, id);
-    return id;
-  });
+  const shapes: ShapeRecord[] = [];
+  const nodeToShape = new Map<number, Uuid>();
+  const shapeToNode = new Map<Uuid, number>();
+  const textJobs: TextJob[] = [];
+  const groupIds: Uuid[] = [];
+  const byId = new Map<Uuid, ShapeRecord>();
+  const push = (s: ShapeRecord) => {
+    shapes.push(s);
+    byId.set(s.id, s);
+  };
 
-  const rootShapeId = promotedTop ? shapeIdsForNode[promotedTop.index]! : newShapeId();
-
-  // Penpot stores flex children in back-to-front Z-order — the renderer
-  // reverses the array on the way out (see converter CLAUDE.md "Flex child
-  // ordering"). DOM order is visual order, so we reverse for any flex
-  // container regardless of `flex-direction`. Non-flex frames keep DOM order.
-  const isFlexContainer = (n: MeasuredNode) =>
-    n.computedStyle.display === 'flex' || n.computedStyle.display === 'inline-flex';
-  const isGridContainer = (n: MeasuredNode) =>
-    n.computedStyle.display === 'grid' || n.computedStyle.display === 'inline-grid';
-  const childOrder = (n: MeasuredNode): number[] =>
-    isFlexContainer(n) ? [...n.childIndices].reverse() : n.childIndices;
-
-  if (!promotedTop) {
-    // Synthetic board path: needed when there are zero, multiple, or non-
-    // container top-level elements. Its fill is transparent so any sibling
-    // top-level element painted on top isn't visually buried by an unrelated
-    // white plate.
-    const boardRect = buildSelrect({
-      x: rootOffset.x,
-      y: rootOffset.y,
-      width: boardWidth,
-      height: boardHeight,
-    });
-    const board: FrameShape = {
+  const orderTops = (list: MeasuredNode[]) => stackOrder(list);
+  if (synthetic) {
+    const board: ShapeRecord = {
       id: rootShapeId,
-      name: rootName ?? 'New design',
+      name: rootShapeName,
       type: 'frame',
       parentId: parentBoardId,
-      frameId: parentBoardId,
-      x: rootOffset.x,
-      y: rootOffset.y,
-      width: boardWidth,
-      height: boardHeight,
-      selrect: boardRect.selrect,
-      points: boardRect.points,
-      transform: identityMatrix(),
-      transformInverse: identityMatrix(),
-      rotation: 0,
-      fills: [{ fillColor: '#FFFFFF' as HexColor, fillOpacity: 1 }],
+      frameId: rootFrameId,
+      ...shapeGeometry(
+        {
+          x: rootOffset.x,
+          y: rootOffset.y,
+          width: Math.max(1, Math.ceil(maxX - minX)),
+          height: Math.max(1, Math.ceil(maxY - minY)),
+        },
+        null,
+      ),
+      fills: [{ fillColor: '#ffffff', fillOpacity: 1 }],
       strokes: [],
       proportionLock: false,
       showContent: true,
       hideFillOnExport: false,
-      shapes: tops.map((n) => shapeIdsForNode[n.index]!),
+      shapes: orderTops(tops).map((n) => ids[n.index]!),
     };
-    shapes.push(board);
+    push(board);
   }
 
-  for (const node of nodes) {
-    const id = shapeIdsForNode[node.index]!;
-    // Top-level nodes attach to the parent board. With `promotedTop`, the top
-    // node IS the root shape, so it must parent to `parentBoardId` directly
-    // (otherwise it would become its own parent). Non-top nodes always parent
-    // to their measured DOM parent.
-    const isPromotedTop = promotedTop !== null && node.index === promotedTop.index;
-    const parent =
-      node.parentIndex === null
-        ? promotedTop
-          ? parentBoardId
-          : rootShapeId
-        : shapeIdsForNode[node.parentIndex]!;
+  /** Paint order of a container's children: Penpot paints the last of `shapes` on top. */
+  function stackOrder(children: MeasuredNode[], parent?: MeasuredNode): MeasuredNode[] {
+    if (parent && isFlex(parent.computedStyle) && kinds[parent.index] === 'frame') {
+      return flexChildrenReversed(parent.computedStyle) ? [...children].reverse() : [...children];
+    }
+    // CSS: positioned children with a z-index paint by z-index, ties in DOM order.
+    const z = (n: MeasuredNode) => {
+      if (!n.computedStyle.position || n.computedStyle.position === 'static') return 0;
+      return parseNumber(n.computedStyle.zIndex ?? '') ?? 0;
+    };
+    return children
+      .map((n, i) => ({ n, i, z: z(n) }))
+      .sort((a, b) => a.z - b.z || a.i - b.i)
+      .map((e) => e.n);
+  }
 
-    // CSS `transform` produces an axis-aligned bounding box larger than the
-    // element's own box. Penpot stores the unrotated rect plus a separate
-    // `rotation` field — recover the unrotated dimensions from
-    // `offsetWidth/Height` and centre them on the bbox centre. This assumes
-    // CSS `transform-origin: 50% 50%` (the default).
-    const parsedTransform = parseCssTransform(node.computedStyle.transform);
-    const hasRotation = parsedTransform !== null && parsedTransform.rotationDeg !== 0;
-    const useUnrotatedBox = hasRotation;
-    const bboxCenterX = node.rect.x + node.rect.width / 2;
-    const bboxCenterY = node.rect.y + node.rect.height / 2;
-    let localWidth = useUnrotatedBox ? node.offsetWidth : node.rect.width;
-    let localHeight = useUnrotatedBox ? node.offsetHeight : node.rect.height;
-    let localX = useUnrotatedBox ? bboxCenterX - localWidth / 2 : node.rect.x;
-    let localY = useUnrotatedBox ? bboxCenterY - localHeight / 2 : node.rect.y;
+  const frameOf = (parentId: Uuid): Uuid => {
+    if (parentId === parentBoardId) return rootFrameId;
+    const p = byId.get(parentId);
+    if (!p) return rootFrameId;
+    return p.type === 'frame' ? p.id : (p['frameId'] as Uuid);
+  };
 
-    // Flex shrink can crush a leaf with explicit `width:Npx` below N (a 1px
-    // separator inside an over-constrained flex row gets shrunk to 0). The
-    // authored `width:Npx` is the design intent — recover it when the measured
-    // box is smaller than what the inline style asked for. We only do this for
-    // leaves (no element children) so we don't fight `auto` containers.
-    if (node.childIndices.length === 0 && !node.imageMediaId && !node.svgOuter) {
+  const visit = (node: MeasuredNode, parentId: Uuid) => {
+    const id = ids[node.index]!;
+    const kind = kinds[node.index]!;
+    const warn = warnFor(node);
+    const cs = node.computedStyle;
+    const frameId = frameOf(parentId);
+    const matrix = matrices[node.index] ?? null;
+    const isRoot = node.parentIndex === null;
+    const parentNode = node.parentIndex !== null ? nodes[node.parentIndex] : undefined;
+    nodeToShape.set(node.index, id);
+    if (node.index < measuredCount) shapeToNode.set(id, node.index);
+
+    if (node.transform3d) warn('3D transform: only its 2D part is kept');
+    const { sx, sy } = matrixScale(matrix);
+    if (Math.abs(sx - 1) > 1e-3 || Math.abs(sy - 1) > 1e-3) {
+      warn('scale() resizes the box but not its fonts, strokes or radii in Penpot');
+    }
+
+    // Box (page coordinates, untransformed). Flex shrink can crush a leaf
+    // with an explicit `width:Npx` below N; the authored size is the intent.
+    let box = {
+      x: node.rect.x + offset.x,
+      y: node.rect.y + offset.y,
+      width: node.rect.width,
+      height: node.rect.height,
+    };
+    if (node.childIndices.length === 0 && kind !== 'svg' && kind !== 'image' && kind !== 'text') {
       const inlineW = extractInlinePx(node.inlineStyle ?? '', 'width');
       const inlineH = extractInlinePx(node.inlineStyle ?? '', 'height');
-      if (inlineW !== null && inlineW > localWidth) {
-        localX -= (inlineW - localWidth) / 2;
-        localWidth = inlineW;
+      if (inlineW !== null && inlineW > box.width) {
+        box.x -= (inlineW - box.width) / 2;
+        box.width = inlineW;
       }
-      if (inlineH !== null && inlineH > localHeight) {
-        localY -= (inlineH - localHeight) / 2;
-        localHeight = inlineH;
+      if (inlineH !== null && inlineH > box.height) {
+        box.y -= (inlineH - box.height) / 2;
+        box.height = inlineH;
       }
     }
-    const drops: string[] = [];
-    if (parsedTransform?.hasUnsupportedComponent) {
-      drops.push('transform (only rotate() supported)');
-    }
-    if (node.computedStyle.filter && node.computedStyle.filter !== 'none') {
-      drops.push('filter');
-    }
-    if (node.computedStyle.mixBlendMode && node.computedStyle.mixBlendMode !== 'normal') {
-      drops.push('mix-blend-mode');
-    }
 
-    // Page-absolute coordinates for every shape, offset by the board origin.
-    // Snap to 0.01px to strip the trigonometric jitter that
-    // `getBoundingClientRect` introduces on rotated elements (else `x` lands
-    // at e.g. 97.81249809265137 — visually identical, diff-hostile, and a
-    // pain for any equality test downstream).
-    const x = snapCoord(rootOffset.x + localX - minX);
-    const y = snapCoord(rootOffset.y + localY - minY);
-    const w = snapCoord(Math.max(0, localWidth));
-    const h = snapCoord(Math.max(0, localHeight));
-    const rotation = parsedTransform?.rotationDeg ?? 0;
-    const rect = buildSelrect({ x, y, width: w, height: h }, rotation);
+    const name =
+      isRoot && (promotedTop || (wrapNever && tops.length === 1))
+        ? (rootName ?? node.dataAttrs['data-name'] ?? 'New design')
+        : (node.dataAttrs['data-name'] ?? (kind === 'image' ? 'Image' : node.semanticTag));
 
-    const fills = fillsFromComputed(node.computedStyle);
-    const strokeResult = strokesFromComputed(node.computedStyle);
-    const strokes = strokeResult.strokes;
-    const shadowEntries = splitBoxShadowList(node.computedStyle.boxShadow);
-    const shadowList = shadowsFromBoxShadowList(shadowEntries, strokeResult.consumedShadowIndices);
-    const shadow = shadowList.length ? shadowList : undefined;
-    // The author wrote `box-shadow: …` but nothing survived parsing or stroke
-    // extraction. Warn explicitly — silent drops here cost designers
-    // depth/elevation cues.
-    const expectedShadows = shadowEntries.length - strokeResult.consumedShadowIndices.size;
-    if (expectedShadows > 0 && shadowList.length === 0) {
-      drops.push('box-shadow (parse failed)');
-    }
-    if (drops.length > 0) {
-      warnings.push(`${nodeLabel(node)}: dropped ${drops.join(', ')}.`);
-    }
-    // Use the unrotated dimensions (offsetWidth/Height) so a `border-radius:50%`
-    // on a rotated element still resolves against the element's own box, not
-    // the inflated bounding box of the rotated rect.
-    const radius = radiusFromComputed(node.computedStyle, {
-      width: node.offsetWidth || node.rect.width,
-      height: node.offsetHeight || node.rect.height,
-    });
-
-    // Layout-item fields if the parent is a flex container.
-    const parentNode = node.parentIndex !== null ? nodes[node.parentIndex] : undefined;
-    const layoutItem =
-      parentNode && isFlexContainer(parentNode)
-        ? layoutItemFromComputed(parentNode.computedStyle, node.computedStyle)
-        : {};
+    // Shared attributes.
+    const effects = effectsFromComputed(cs, nodeWarningsList(node));
+    const flags: Record<string, unknown> = {};
+    if (effects.opacity !== undefined) flags['opacity'] = effects.opacity;
+    if (effects.blendMode) flags['blendMode'] = effects.blendMode;
+    if (effects.blur) flags['blur'] = effects.blur;
+    if (effects.backgroundBlur) flags['backgroundBlur'] = effects.backgroundBlur;
+    if (effects.hidden || truthy(node.dataAttrs['data-hidden'])) flags['hidden'] = true;
+    if (truthy(node.dataAttrs['data-locked']) || truthy(node.dataAttrs['data-penpot-blocked']))
+      flags['blocked'] = true;
+    if (truthy(node.dataAttrs['data-penpot-locked'])) flags['locked'] = true;
 
     const { appliedTokens, tokenNames } = tokensInInlineStyle(node.inlineStyle ?? '');
     for (const t of tokenNames) referencedTokens.add(t);
-    const tokenFields = Object.keys(appliedTokens).length > 0 ? { appliedTokens } : {};
+    if (Object.keys(appliedTokens).length > 0) flags['appliedTokens'] = appliedTokens;
 
-    if (node.svgOuter) {
-      warnings.push(`${nodeLabel(node)}: inline <svg> is not supported and was skipped.`);
-      continue;
-    }
-
-    const isImage = !!node.imageMediaId;
-    if (node.imageSrc && !node.imageMediaId) {
-      warnings.push(
-        `${nodeLabel(node)}: <img src="…"> needs data-penpot-media-id (call upload_media first). Falling back to a plain rect.`,
-      );
-    }
-    const isText = node.textContent !== undefined && node.childIndices.length === 0;
-    const isContainer = node.childIndices.length > 0 && !isImage;
-
-    if (isImage) {
-      const image: ImageShape = {
-        id,
-        name: node.dataAttrs['data-name'] ?? 'Image',
-        type: 'image',
-        parentId: parent,
-        frameId: parent,
-        x,
-        y,
-        width: w,
-        height: h,
-        selrect: rect.selrect,
-        points: rect.points,
-        transform: identityMatrix(),
-        transformInverse: identityMatrix(),
-        rotation,
-        proportionLock: false,
-        metadata: {
-          id: node.imageMediaId as Uuid,
-          width: node.imageNaturalWidth ?? Math.round(w),
-          height: node.imageNaturalHeight ?? Math.round(h),
-          mtype: node.imageMediaType ?? 'image/png',
-        },
-        ...layoutItem,
-        ...tokenFields,
+    // Layout item fields when the parent lays this child out.
+    const layoutParent =
+      parentNode &&
+      kinds[parentNode.index] === 'frame' &&
+      (isFlex(parentNode.computedStyle) || isGrid(parentNode.computedStyle))
+        ? parentNode
+        : undefined;
+    const itemFields = (opts: LayoutItemOptions): Record<string, unknown> => {
+      if (!layoutParent) return {};
+      const f: Record<string, unknown> = {
+        ...layoutItemFromComputed(layoutParent.computedStyle, cs, node, {
+          ...opts,
+          grid: isGrid(layoutParent.computedStyle),
+        }),
       };
-      shapes.push(image);
-    } else if (isContainer) {
-      const flex = flexLayoutFromComputed(node.computedStyle);
-      const gridChildren = isGridContainer(node)
-        ? node.childIndices.map((i) => ({ node: nodes[i]!, shapeId: shapeIdsForNode[i]! }))
-        : [];
-      const grid = isGridContainer(node)
-        ? gridLayoutFromComputed(node.computedStyle, gridChildren)
-        : null;
-      // Root-shape naming: explicit caller name (MCP `name` param) wins, then
-      // `data-name`, then a generic fallback so the layer panel never shows a
-      // bare semantic tag for the board. Non-root nodes keep
-      // `data-name` > tag (the tag is informative inside the tree).
-      const frameName = isPromotedTop
-        ? (rootName ?? node.dataAttrs['data-name'] ?? 'New design')
-        : (node.dataAttrs['data-name'] ?? node.semanticTag);
-      const frame: FrameShape = {
+      const sizing = node.dataAttrs['data-sizing'];
+      if (sizing) {
+        const [h, v] = sizing.trim().split(/\s+/);
+        if (h && SIZINGS.has(h)) f['layoutItemHSizing'] = h;
+        if (v && SIZINGS.has(v)) f['layoutItemVSizing'] = v;
+        if (!h || !SIZINGS.has(h) || (v && !SIZINGS.has(v)))
+          warn(`data-sizing="${sizing}" must be "<fix|auto|fill> <fix|auto|fill>"`);
+      }
+      return f;
+    };
+    if (!layoutParent && node.dataAttrs['data-sizing']) {
+      warn('data-sizing only applies to children of a flex/grid board; ignored');
+    }
+
+    if (kind === 'svg') {
+      const color = cs.color;
+      const res = buildSvgShapes({
+        svg: node.svgOuter!,
+        box,
+        matrix,
         id,
-        name: frameName,
-        type: 'frame',
-        parentId: parent,
-        frameId: parent,
-        x,
-        y,
-        width: w,
-        height: h,
-        selrect: rect.selrect,
-        points: rect.points,
-        transform: identityMatrix(),
-        transformInverse: identityMatrix(),
-        rotation,
-        fills,
-        strokes,
-        ...(shadow ? { shadow } : {}),
+        name: node.dataAttrs['data-name'] ?? 'svg',
+        parentId,
+        frameId,
+        ...(color ? { currentColor: color } : {}),
+        ...(node.dataAttrs['data-type'] ? { forcedType: node.dataAttrs['data-type'] } : {}),
+      });
+      for (const w of res.warnings) warn(w);
+      if (res.shapes.length === 0) {
+        nodeToShape.delete(node.index);
+        shapeToNode.delete(id);
+        return false;
+      }
+      const root = res.shapes[0]! as ShapeRecord;
+      const svgItem = itemFields({ childKind: 'leaf' });
+      // An SVG is drawn at its own size: never stretch it unless asked.
+      if (layoutParent && !node.dataAttrs['data-sizing']) {
+        svgItem['layoutItemHSizing'] = 'fix';
+        svgItem['layoutItemVSizing'] = 'fix';
+      }
+      Object.assign(root, flags, svgItem);
+      if (root.type === 'group') groupIds.push(root.id);
+      for (const s of res.shapes) {
+        if (s['type'] === 'group' && s !== root) groupIds.push(s['id'] as Uuid);
+        push(s as ShapeRecord);
+      }
+      return true;
+    }
+
+    const radiusBase = { width: box.width, height: box.height };
+    if (kind === 'text') {
+      const t = buildText(node, {
+        ...(input.fontCatalog ? { catalog: input.fontCatalog } : {}),
+        ...(node.textVerticalAlign ? { verticalAlign: node.textVerticalAlign } : {}),
+      });
+      for (const w of t.warnings) warn(w);
+      const tBox = {
+        x: t.box.x + offset.x,
+        y: t.box.y + offset.y,
+        width: t.box.width,
+        height: t.box.height,
+      };
+      if (t.growType === 'auto-width') tBox.width = Math.ceil(tBox.width);
+      const shadow = [
+        ...textShadows(cs.textShadow, nodeWarningsList(node)),
+        ...(effects.filterShadows ?? []),
+      ];
+      const fields: ShapeRecord = {
+        id,
+        name,
+        type: 'text',
+        parentId,
+        frameId,
+        ...shapeGeometry(tBox, matrix),
+        growType: t.growType,
+        content: t.content,
         proportionLock: false,
-        showContent: true,
+        ...(shadow.length ? { shadow } : {}),
+        ...flags,
+        ...itemFields({
+          childKind:
+            t.growType === 'auto-width'
+              ? 'text-auto-width'
+              : t.growType === 'auto-height'
+                ? 'text-auto-height'
+                : 'text-fixed',
+          extraMargin: t.padding,
+        }),
+      };
+      // Visual box properties a text shape can't carry (they would be split
+      // into a frame by chip-split unless the type was forced).
+      const fills = fillsFromComputed(cs, radiusBase);
+      if (fills.length && cs.backgroundClip !== 'text')
+        warn('a forced text cannot carry a background; dropped');
+      push(fields);
+      textJobs.push({
+        shapeIndex: shapes.length - 1,
+        growType: t.growType,
+        box: tBox,
+        matrix,
+        content: t.content,
+        singleLine: !t.wrapped,
+      });
+      return true;
+    }
+
+    // Box visuals (frame / rect / circle / image).
+    const visualWarnings = nodeWarningsList(node);
+    const fills: Record<string, unknown>[] =
+      kind === 'group'
+        ? []
+        : (fillsFromComputed(cs, radiusBase, visualWarnings) as unknown as Record<
+            string,
+            unknown
+          >[]);
+    const strokeResult =
+      kind === 'group'
+        ? { strokes: [], consumedShadowIndices: new Set<number>() }
+        : strokesFromComputed(cs, visualWarnings);
+    const shadowEntries = kind === 'group' ? [] : splitBoxShadowList(cs.boxShadow);
+    const shadowList = [
+      ...shadowsFromBoxShadowList(shadowEntries, strokeResult.consumedShadowIndices),
+      ...(effects.filterShadows ?? []),
+    ];
+    const expectedShadows = shadowEntries.length - strokeResult.consumedShadowIndices.size;
+    if (expectedShadows > 0 && shadowList.length < expectedShadows)
+      warn('box-shadow (parse failed)');
+    const radius =
+      kind === 'rect' || kind === 'frame' || kind === 'image'
+        ? radiusFromComputed(cs, radiusBase)
+        : {};
+    if (
+      kind === 'group' &&
+      (fillsFromComputed(cs).length ||
+        strokesFromComputed(cs).strokes.length ||
+        cs.boxShadow !== 'none')
+    ) {
+      warn('a group has no fills, strokes or shadows of its own; its box visuals were dropped');
+    }
+
+    const base: ShapeRecord = {
+      id,
+      name,
+      type: kind === 'image' ? 'rect' : kind,
+      parentId,
+      frameId,
+      ...shapeGeometry(box, matrix),
+      fills,
+      strokes: strokeResult.strokes,
+      ...(shadowList.length ? { shadow: shadowList } : {}),
+      proportionLock: false,
+      ...radius,
+      ...flags,
+    };
+
+    if (kind === 'image') {
+      const fit = cs.objectFit || 'fill';
+      const natW = node.imageNaturalWidth ?? Math.round(box.width);
+      const natH = node.imageNaturalHeight ?? Math.round(box.height);
+      const fillImage: Record<string, unknown> = {
+        id: node.imageMediaId,
+        width: natW,
+        height: natH,
+        mtype: node.imageMediaType ?? 'image/png',
+        keepAspectRatio: fit === 'cover',
+      };
+      if (fit === 'contain' || fit === 'scale-down' || fit === 'none') {
+        // Penpot fills the box (or covers it); place the image in the box like CSS.
+        const scale =
+          fit === 'none'
+            ? 1
+            : fit === 'scale-down'
+              ? Math.min(1, box.width / natW, box.height / natH)
+              : Math.min(box.width / natW, box.height / natH);
+        const w = (natW * scale) / box.width;
+        const h = (natH * scale) / box.height;
+        if (fit === 'none' && (w > 1 || h > 1))
+          warn('object-fit: none with an image larger than its box is approximated');
+        fillImage['transform'] = {
+          x: (1 - Math.min(1, w)) / 2,
+          y: (1 - Math.min(1, h)) / 2,
+          width: Math.min(1, w),
+          height: Math.min(1, h),
+        };
+      }
+      if (cs.objectPosition && cs.objectPosition !== '50% 50%' && fit !== 'fill') {
+        warn(`object-position "${cs.objectPosition}" is not supported; the image is centred`);
+      }
+      if (node.dataAttrs['data-type'] === 'image') {
+        base.type = 'image';
+        base['metadata'] = {
+          id: node.imageMediaId,
+          width: natW,
+          height: natH,
+          mtype: node.imageMediaType ?? 'image/png',
+        };
+      } else {
+        base['fills'] = [{ fillOpacity: 1, fillImage }, ...fills];
+      }
+      Object.assign(base, itemFields({ childKind: 'leaf' }));
+      push(base);
+      return true;
+    }
+
+    if (kind === 'rect' || kind === 'circle') {
+      if (node.imageSrc && !node.imageMediaId) {
+        warn(
+          '<img src="…"> needs data-penpot-media-id (call upload_media first); created a plain rect',
+        );
+      }
+      if (kind === 'circle') {
+        delete base['r1'];
+        delete base['r2'];
+        delete base['r3'];
+        delete base['r4'];
+      }
+      Object.assign(base, itemFields({ childKind: 'leaf' }));
+      push(base);
+      return true;
+    }
+
+    // frame / group with children.
+    const children = node.childIndices.map((i) => nodes[i]!);
+    if (kind === 'group') {
+      for (const k of ['fills', 'strokes', 'shadow', 'r1', 'r2', 'r3', 'r4']) delete base[k];
+      base['fills'] = [];
+      base['strokes'] = [];
+      Object.assign(base, itemFields({ childKind: 'frame' }));
+      push(base);
+      groupIds.push(id);
+    } else {
+      const overflow =
+        (cs.overflowX && cs.overflowX !== 'visible') ||
+        (cs.overflowY && cs.overflowY !== 'visible');
+      const layoutWarnings = nodeWarningsList(node);
+      const flex = flexLayoutFromComputed(cs, layoutWarnings);
+      const inFlow = children.filter(
+        (c) => c.computedStyle.position !== 'absolute' && c.computedStyle.position !== 'fixed',
+      );
+      const grid = isGrid(cs)
+        ? gridLayoutFromComputed(
+            cs,
+            inFlow.map((c) => ({ node: c, shapeId: ids[c.index]! })),
+            { authored: node.authored ?? {}, warnings: layoutWarnings },
+          )
+        : null;
+      Object.assign(base, {
+        showContent: !overflow,
         hideFillOnExport: false,
-        ...radius,
-        ...layoutItem,
-        ...tokenFields,
         ...flex,
         ...grid,
-        shapes: childOrder(node).map((i) => shapeIdsForNode[i]!),
-      };
-      shapes.push(frame);
-    } else if (isText) {
-      // Penpot's text engine and headless Chromium disagree on glyph metrics
-      // by a fraction of a pixel (font-shaping, sub-pixel rounding, trailing
-      // letter-spacing). A width measured tight to the headless render
-      // sometimes wraps to a second line in Penpot. A small slack absorbs the
-      // delta without visibly affecting layout — the text shape is anchored
-      // top-left, so 2 extra px on the right is invisible.
-      const textWidth = Math.ceil(w) + 2;
-      // Rebuild selrect/points with the slack-inflated width so the text
-      // shape's `width` and `selrect.width` agree — otherwise the audit shows
-      // ~2.4px drift (selrect 63.59 vs width 66) and click targets miss the
-      // visible right edge.
-      const textRect = buildSelrect({ x, y, width: textWidth, height: h }, rotation);
-      const textName = isPromotedTop
-        ? (rootName ?? node.dataAttrs['data-name'] ?? 'New design')
-        : (node.dataAttrs['data-name'] ?? node.semanticTag);
-      const text: TextShape = {
-        id,
-        name: textName,
-        type: 'text',
-        parentId: parent,
-        frameId: parent,
-        x,
-        y,
-        width: textWidth,
-        height: h,
-        selrect: textRect.selrect,
-        points: textRect.points,
-        transform: identityMatrix(),
-        transformInverse: identityMatrix(),
-        rotation,
-        growType: 'fixed',
-        content: buildTextContent(node.textContent!, node.computedStyle, {
-          verticalAlign: node.textVerticalAlign,
-          inlineStyle: node.inlineStyle,
-        }),
-        // `fills` / `strokes` / `shadow` / `radius` are kept as a defensive
-        // belt — chip-pattern leaves are split into frame+text by
-        // `splitChipPatterns()` before reaching here, so a text shape arriving
-        // with a background fill is unusual but harmless.
-        fills,
-        strokes,
-        ...(shadow ? { shadow } : {}),
-        ...radius,
-        proportionLock: false,
-        ...layoutItem,
-        ...tokenFields,
-      };
-      shapes.push(text);
-    } else {
-      const rectShape: RectShape = {
-        id,
-        name: node.dataAttrs['data-name'] ?? node.semanticTag,
-        type: 'rect',
-        parentId: parent,
-        frameId: parent,
-        x,
-        y,
-        width: w,
-        height: h,
-        selrect: rect.selrect,
-        points: rect.points,
-        transform: identityMatrix(),
-        transformInverse: identityMatrix(),
-        rotation,
-        fills,
-        strokes,
-        ...(shadow ? { shadow } : {}),
-        proportionLock: false,
-        ...radius,
-        ...layoutItem,
-        ...tokenFields,
-      };
-      shapes.push(rectShape);
+        ...itemFields({ childKind: 'frame' }),
+        shapes: [] as Uuid[],
+      });
+      push(base);
     }
+
+    // Shapes come out in DOM order; the parent's `shapes` carries the paint order.
+    const built = new Set<number>();
+    for (const child of children) if (visit(child, id)) built.add(child.index);
+    const placed = stackOrder(children, node)
+      .filter((c) => built.has(c.index))
+      .map((c) => nodeToShape.get(c.index)!);
+    base['shapes'] = placed;
+    if (grid_cellsDropMissing(base, placed)) {
+      /* cells referencing skipped children were cleaned */
+    }
+    return true;
+  };
+
+  function nodeWarningsList(node: MeasuredNode): string[] {
+    let list = nodeWarnings.get(node.index);
+    if (!list) {
+      list = [];
+      nodeWarnings.set(node.index, list);
+    }
+    return list;
   }
 
-  // Surface design-time bugs the LLM can act on without re-investigating:
-  //   - a layer the author placed but a later sibling completely hides;
-  //   - a flex row that silently wraps a text child (the most common
-  //     "looked fine in HTML, broke in Penpot" failure mode).
-  const occlusionWarnings = detectOcclusions(shapes, rootShapeId);
-  // `nodes` was post-chip-split; pass it directly so synthesized text shapes
-  // are inspected too (the chip-split text shape is what actually wraps).
+  const rootIds: Uuid[] = [];
+  const topParent = synthetic ? rootShapeId : parentBoardId;
+  const builtTops = new Set<number>();
+  for (const top of tops) if (visit(top, topParent)) builtTops.add(top.index);
+  if (!synthetic) {
+    for (const top of orderTops(tops))
+      if (builtTops.has(top.index)) rootIds.push(nodeToShape.get(top.index)!);
+  }
+  if (synthetic) {
+    rootIds.push(rootShapeId);
+    const board = byId.get(rootShapeId)!;
+    board['shapes'] = (board['shapes'] as Uuid[]).filter((s) => byId.has(s));
+  }
+
+  // Groups: bounds are the union of their children (bottom-up).
+  for (const gid of [...groupIds].reverse()) {
+    const g = byId.get(gid);
+    if (!g) continue;
+    const kids = ((g['shapes'] as Uuid[]) ?? [])
+      .map((k) => byId.get(k))
+      .filter((k): k is ShapeRecord => !!k);
+    if (kids.length)
+      Object.assign(g, groupGeometry(kids.map((k) => ({ points: k['points'] as Points }))));
+  }
+
+  for (const s of shapes) lowerColors(s);
+
+  for (const n of nodes) {
+    const list = nodeWarnings.get(n.index);
+    if (!list || list.length === 0) continue;
+    warnings.push(`${nodeLabel(n)}: ${list.join('; ')}.`);
+  }
+
+  const occlusionWarnings = detectOcclusions(shapes as unknown as Shape[], rootShapeId);
   const tightFlexWarnings = detectTightFlexRows(nodes);
 
-  // Root shape name precedence: explicit caller name > top element data-name
-  // > generic fallback. Mirrors what the per-node loop applied to the
-  // promoted-top frame so the MCP can report it without re-deriving.
-  const topDataName = promotedTop?.dataAttrs['data-name'];
-  const rootShapeName = rootName ?? topDataName ?? 'New design';
-
   return {
-    shapes,
-    rootShapeId,
+    shapes: shapes as unknown as Shape[],
+    rootShapeId: rootIds[0] ?? rootShapeId,
     rootShapeName,
+    rootIds,
+    nodeToShape,
+    shapeToNode,
     warnings: [...warnings, ...tightFlexWarnings, ...occlusionWarnings],
     referencedTokens: Array.from(referencedTokens),
+    textJobs,
+    groupIds,
+    nodes,
   };
+}
+
+/** Drop grid cell references to children that produced no shape. */
+function grid_cellsDropMissing(frame: Record<string, unknown>, placed: Uuid[]): boolean {
+  const cells = frame['layoutGridCells'] as Record<string, { shapes: Uuid[] }> | undefined;
+  if (!cells) return false;
+  const ok = new Set(placed);
+  let changed = false;
+  for (const cell of Object.values(cells)) {
+    const kept = cell.shapes.filter((s) => ok.has(s));
+    if (kept.length !== cell.shapes.length) {
+      cell.shapes = kept;
+      changed = true;
+    }
+  }
+  return changed;
 }

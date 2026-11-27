@@ -1,0 +1,177 @@
+/**
+ * Plan assembly for the component planners. Every change is applied to a
+ * scratch copy of the file as soon as it is emitted (the way Penpot's
+ * changes builder applies changes locally while it builds), so later steps
+ * of one operation see the state the earlier ones leave. `finish()` turns
+ * the result into a {@link WritePlan}: inverse, preconditions, diff.
+ */
+import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
+import { applyChanges } from '../apply/index.ts';
+import { diffOf } from '../diff.ts';
+import { invertChangesWithReport } from '../inverse.ts';
+import { ALL_ATTRS, captureEntityPrecondition } from '../preconditions.ts';
+import type { Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import { clone, type Objects, type Rec, type ShapeRecord } from './model.ts';
+
+const asChange = (c: unknown) => c as Change;
+
+export class PlanBuilder {
+  readonly scratch: ReplicaFile;
+  readonly changes: Change[] = [];
+  readonly warnings: string[] = [];
+  readonly rootIds: Uuid[] = [];
+
+  constructor(readonly file: ReplicaFile) {
+    this.scratch = structuredClone(file);
+  }
+
+  objects(pageId: Uuid): Objects {
+    return (this.scratch.data.pagesIndex[pageId]?.objects ?? {}) as unknown as Objects;
+  }
+
+  shape(pageId: Uuid, id: Uuid): ShapeRecord | undefined {
+    return this.objects(pageId)[id];
+  }
+
+  warn(msg: string): void {
+    if (!this.warnings.includes(msg)) this.warnings.push(msg);
+  }
+
+  emit(...cs: unknown[]): void {
+    for (const c of cs) {
+      const ch = asChange(c);
+      applyChanges(this.scratch, [ch]);
+      this.changes.push(ch);
+    }
+  }
+
+  /** `mod-obj` with `set` operations for the attrs of `attrs` that differ from the scratch state. */
+  setAttrs(
+    pageId: Uuid,
+    id: Uuid,
+    attrs: Rec,
+    opts: { ignoreTouched?: boolean; ignoreGeometry?: boolean; force?: boolean } = {},
+  ): boolean {
+    const shape = this.shape(pageId, id);
+    if (!shape) return false;
+    const ops: ObjOperation[] = [];
+    for (const [attr, val] of Object.entries(attrs)) {
+      if (!opts.force && sameValue(shape[attr], val)) continue;
+      const op: ObjOperation = { type: 'set', attr, val: val === undefined ? null : clone(val) };
+      if (opts.ignoreTouched) op.ignoreTouched = true;
+      if (opts.ignoreGeometry) op.ignoreGeometry = true;
+      ops.push(op);
+    }
+    if (ops.length === 0) return false;
+    this.emit({ type: 'mod-obj', pageId, id, operations: ops });
+    return true;
+  }
+
+  ops(pageId: Uuid, id: Uuid, operations: ObjOperation[]): void {
+    if (operations.length) this.emit({ type: 'mod-obj', pageId, id, operations });
+  }
+
+  /**
+   * Build the plan. Preconditions: every pre-existing shape the plan
+   * modifies, moves or deletes must still have the values the plan was
+   * computed from; new ids must still be free; touched components must be
+   * unchanged. Component plans are atomic: half of a component operation is
+   * a broken component.
+   */
+  finish(extraPreconditions: Precondition[] = []): WritePlan {
+    const { inverse, inexact } = invertChangesWithReport(this.file, this.changes);
+    const warnings = [...this.warnings, ...inexact];
+    return {
+      changes: this.changes,
+      inverse,
+      preconditions: [...preconditionsFor(this.file, this.changes), ...extraPreconditions],
+      diff: diffOf(this.file, this.scratch, this.changes),
+      warnings,
+      rootIds: [...new Set(this.rootIds)],
+      atomic: true,
+    };
+  }
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Preconditions for the entities `changes` touch, read from `file` (before the changes). */
+export function preconditionsFor(file: ReplicaFile, changes: readonly Change[]): Precondition[] {
+  const shapeAttrs = new Map<string, { pageId: Uuid; id: Uuid; attrs: Set<string> }>();
+  const components = new Set<Uuid>();
+  const add = (pageId: Uuid | undefined, id: Uuid, attrs: string[]) => {
+    if (!pageId) return;
+    const key = `${pageId}/${id}`;
+    const e = shapeAttrs.get(key) ?? { pageId, id, attrs: new Set<string>() };
+    for (const a of attrs) e.attrs.add(a);
+    shapeAttrs.set(key, e);
+  };
+  for (const c of changes as unknown as Rec[]) {
+    const pageId = c['pageId'] as Uuid | undefined;
+    switch (c['type']) {
+      case 'mod-obj': {
+        const attrs: string[] = [];
+        for (const op of c['operations'] as Rec[]) {
+          if (op['type'] === 'set') attrs.push(String(op['attr']));
+          else if (op['type'] === 'assign') attrs.push(...Object.keys(op['value'] as Rec));
+          else if (op['type'] === 'set-touched') attrs.push('touched');
+          else if (op['type'] === 'set-remote-synced') attrs.push('remoteSynced');
+        }
+        add(pageId, c['id'] as Uuid, attrs);
+        break;
+      }
+      case 'del-obj':
+        add(pageId, c['id'] as Uuid, [ALL_ATTRS]);
+        break;
+      case 'add-obj':
+        add(pageId, c['id'] as Uuid, []);
+        // The parent must exist; its child list matters only for an explicit index.
+        if (c['parentId'])
+          add(pageId, c['parentId'] as Uuid, typeof c['index'] === 'number' ? ['shapes'] : []);
+        break;
+      case 'mov-objects':
+        add(pageId, c['parentId'] as Uuid, typeof c['index'] === 'number' ? ['shapes'] : []);
+        for (const id of c['shapes'] as Uuid[]) add(pageId, id, ['parentId']);
+        break;
+      case 'add-component':
+      case 'mod-component':
+      case 'del-component':
+      case 'restore-component':
+        components.add(c['id'] as Uuid);
+        break;
+    }
+  }
+  const out: Precondition[] = [];
+  for (const { pageId, id, attrs } of shapeAttrs.values()) {
+    const exists = !!file.data.pagesIndex[pageId]?.objects?.[id];
+    // New shapes: "must not exist yet" (hash null); existing: the attrs we read.
+    out.push(captureEntityPrecondition(file, 'shape', pageId, id, exists ? [...attrs] : []));
+  }
+  for (const id of components)
+    out.push(captureEntityPrecondition(file, 'component', '' as Uuid, id));
+  return out;
+}
+
+/**
+ * Chain planners: each step plans against the file as the previous steps
+ * leave it; the result is one atomic plan (changes concatenated, inverse and
+ * preconditions computed against the original file).
+ */
+export function composePlans(
+  file: ReplicaFile,
+  steps: ReadonlyArray<(current: ReplicaFile) => WritePlan>,
+): WritePlan {
+  const b = new PlanBuilder(file);
+  const warnings: string[] = [];
+  for (const step of steps) {
+    const plan = step(b.scratch);
+    b.emit(...plan.changes);
+    warnings.push(...plan.warnings.filter((w) => !warnings.includes(w)));
+    b.rootIds.push(...plan.rootIds);
+  }
+  for (const w of warnings) b.warn(w);
+  return b.finish();
+}

@@ -1,73 +1,155 @@
+import type { Uuid } from '@penpot-tools/converter/types';
 import { measureHtml } from './measure/headless';
 import { prevalidateHtml } from './measure/prevalidate';
-import { buildTree } from './build/tree';
+import { buildTree, ROOT_ID } from './build/tree';
+import { measureTextJobs } from './build/measure-texts';
+import { penpotFontsCss } from './build/fonts';
+import { placeFreeSpot } from './build/placement';
 import { regObjectsChange, shapesToAddChanges } from './changes/builder';
-import type { BuildContext, ChangeBundle } from './types';
+import type { BuildContext, BuiltShapes, ChangeBundle, MeasuredNode } from './types';
 
-export type { BuildContext, ChangeBundle, MeasuredNode } from './types';
-export { measureHtml } from './measure/headless';
+export type {
+  BuildContext,
+  BuiltShapes,
+  ChangeBundle,
+  ExistingObject,
+  MeasuredNode,
+  TextRun,
+  TextRunStyle,
+} from './types';
+export { measureHtml, PREFLIGHT_CSS } from './measure/headless';
 export { prevalidateHtml } from './measure/prevalidate';
-export { buildTree } from './build/tree';
+export {
+  buildTree,
+  ROOT_ID,
+  type BuildTreeInput,
+  type BuildTreeResult,
+  type TextJob,
+} from './build/tree';
+export { measureTextJobs } from './build/measure-texts';
+export { placeFreeSpot, PLACEMENT_GAP } from './build/placement';
+export { penpotFontsCss, familiesInHtml } from './build/fonts';
+export { inferGrowType, buildText } from './build/text';
+export { shapesToAddChanges, regObjectsChange } from './changes/builder';
+
+/** Content bounds of the measured nodes (what the root board will cover). */
+function contentSize(nodes: MeasuredNode[]): { width: number; height: number } {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const n of nodes) {
+    if (n.rect.width === 0 && n.rect.height === 0) continue;
+    minX = Math.min(minX, n.rect.x);
+    minY = Math.min(minY, n.rect.y);
+    maxX = Math.max(maxX, n.rect.x + n.rect.width);
+    maxY = Math.max(maxY, n.rect.y + n.rect.height);
+  }
+  return Number.isFinite(minX)
+    ? { width: maxX - minX, height: maxY - minY }
+    : { width: 1, height: 1 };
+}
 
 /**
- * Translate an HTML document into a list of Penpot `update-file` changes.
+ * Render `html` in the sandboxed Chromium and build the Penpot shapes it
+ * describes, without emitting changes (what the markup `patch` engine diffs).
  *
- * Pipeline:
- *   1. Render `html` in headless Chromium (with optional tokens / fonts).
- *   2. Walk the DOM, collecting `MeasuredNode`s with computed styles.
- *   3. Build a tree of Penpot `Shape`s wrapped in a synthetic top-level board.
- *   4. Emit `add-objects` changes (one per shape, parent-first) plus a final
- *      `reg-objects` so Penpot recomputes the parent's bounding box.
- *
- * The caller is responsible for sending the changes to Penpot via update-file
- * and supplying the current `revn`. Changes do not include media uploads —
- * those are handled separately by `upload_media`.
+ * - With `ctx.penpotBaseUrl`, layout is measured with the instance's fonts and
+ *   every text gets Penpot's own size and `positionData`.
+ * - Without `ctx.rootPosition`, the content goes to a free spot right of
+ *   `ctx.existingObjects` (page root only), else to (0, 0).
  */
-export async function htmlToChanges(html: string, ctx: BuildContext): Promise<ChangeBundle> {
-  // Cheap regex sanity-check before paying the Chromium boot cost — failures
-  // here are foot-guns the LLM can fix without seeing a half-built design.
+export async function buildShapesFromHtml(html: string, ctx: BuildContext): Promise<BuiltShapes> {
   const prevalidation = prevalidateHtml(html);
   if (prevalidation.errors.length > 0) {
     throw new Error(`htmlToChanges: ${prevalidation.errors.join(' ')}`);
   }
+  const baseUrl = ctx.penpotBaseUrl?.replace(/\/+$/, '');
+  const fontsCss =
+    ctx.fontsCss ?? (baseUrl ? penpotFontsCss(html, baseUrl, ctx.fontCatalog) : undefined);
 
   const { nodes, warnings: walkerWarnings } = await measureHtml({
     html,
     tokensCss: ctx.tokensCss,
-    fontsCss: ctx.fontsCss,
-    autoLoadFonts: ctx.autoLoadFonts,
+    fontsCss,
+    autoLoadFonts: baseUrl ? false : ctx.autoLoadFonts,
     background: ctx.background,
     maxWidth: ctx.maxWidth,
     maxHeight: ctx.maxHeight,
+    ...(baseUrl ? { network: { penpotBaseUrl: baseUrl } } : {}),
   });
 
-  const {
-    shapes,
-    rootShapeId,
-    rootShapeName,
-    warnings: buildWarnings,
-    referencedTokens,
-  } = buildTree({
+  const parentId = (ctx.parentId ?? ROOT_ID) as Uuid;
+  let rootOffset = ctx.rootPosition;
+  if (!rootOffset) {
+    const size = contentSize(nodes);
+    rootOffset = ctx.existingObjects
+      ? placeFreeSpot(ctx.existingObjects, size.width, size.height, { parentId })
+      : { x: 0, y: 0 };
+  }
+
+  const tree = buildTree({
     nodes,
     pageId: ctx.pageId,
-    rootOffset: ctx.rootPosition ?? { x: 0, y: 0 },
-    // Pass undefined through when the caller didn't supply a name — the
-    // builder will then prefer the top element's `data-name` so user
-    // intent (e.g. `<div data-name="Pricing card">`) survives untouched.
+    rootOffset,
+    // Undefined when the caller didn't name it: the builder then prefers the
+    // top element's `data-name`.
     rootName: ctx.rootName,
-    parentBoardId: ctx.parentId,
+    parentBoardId: parentId,
+    ...(ctx.frameId ? { frameId: ctx.frameId } : {}),
+    ...(ctx.preserveIds ? { preserveIds: true } : {}),
+    ...(ctx.wrap ? { wrap: ctx.wrap } : {}),
+    ...(ctx.fontCatalog ? { fontCatalog: ctx.fontCatalog } : {}),
   });
 
-  const addChanges = shapesToAddChanges(shapes, ctx.pageId);
-  const regChange = regObjectsChange(ctx.pageId, [rootShapeId]);
-  const createdShapeIds = shapes.map((s) => s.id);
+  const textWarnings = baseUrl
+    ? await measureTextJobs(tree.shapes, tree.textJobs, {
+        baseUrl,
+        ...(ctx.penpotToken ? { token: ctx.penpotToken } : {}),
+        ...(ctx.fontCatalog ? { catalog: ctx.fontCatalog } : {}),
+        ...(ctx.textRenderer ? { renderer: ctx.textRenderer } : {}),
+      })
+    : [];
 
   return {
+    shapes: tree.shapes,
+    rootIds: tree.rootIds,
+    rootShapeId: tree.rootShapeId,
+    rootShapeName: tree.rootShapeName,
+    nodeToShape: tree.nodeToShape,
+    shapeToNode: tree.shapeToNode,
+    warnings: [...prevalidation.warnings, ...walkerWarnings, ...tree.warnings, ...textWarnings],
+    measured: nodes,
+    referencedTokens: tree.referencedTokens,
+    groupIds: tree.groupIds,
+  };
+}
+
+/**
+ * Translate an HTML document into Penpot `update-file` changes: one
+ * `add-obj` per shape (parents first; roots appended on top of their new
+ * siblings unless `ctx.index` is given) and a final `reg-objects` for the
+ * roots and groups so Penpot recomputes their bounds.
+ *
+ * The caller sends the changes (and supplies `revn`/`vern`). Media uploads
+ * are separate (`upload_media`).
+ */
+export async function htmlToChanges(html: string, ctx: BuildContext): Promise<ChangeBundle> {
+  const built = await buildShapesFromHtml(html, ctx);
+  const groupIds = built.groupIds;
+  const addChanges = shapesToAddChanges(built.shapes, ctx.pageId, {
+    rootIds: built.rootIds,
+    ...(ctx.index !== undefined ? { index: ctx.index } : {}),
+  });
+  const regChange = regObjectsChange(ctx.pageId, [...built.rootIds, ...groupIds]);
+  return {
     changes: [...addChanges, regChange],
-    rootShapeId,
-    rootShapeName,
-    createdShapeIds,
-    warnings: [...prevalidation.warnings, ...walkerWarnings, ...buildWarnings],
-    referencedTokens,
+    rootShapeId: built.rootShapeId,
+    rootIds: built.rootIds,
+    rootShapeName: built.rootShapeName,
+    createdShapeIds: built.shapes.map((s) => s.id),
+    shapes: built.shapes,
+    warnings: built.warnings,
+    referencedTokens: built.referencedTokens,
   };
 }

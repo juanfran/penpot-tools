@@ -13,6 +13,9 @@
   },
   "dependencies": {
     "@penpot-tools/converter": "workspace:*",
+    "@penpot-tools/penpot-geom": "workspace:*",
+    "@penpot-tools/penpot-model": "workspace:*",
+    "@penpot-tools/penpot-text": "workspace:*",
     "playwright": "^1.59.1"
   },
   "devDependencies": {

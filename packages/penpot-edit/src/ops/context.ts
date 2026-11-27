@@ -1,0 +1,258 @@
+/**
+ * Working state of a planner: a scratch copy of the replica that every
+ * emitted change is applied to right away, so each op (and each step inside
+ * an op) sees the result of the previous ones. `finalizePlan` then turns the
+ * collected changes into a {@link WritePlan} against the untouched original.
+ */
+import { randomUUID } from 'node:crypto';
+import { validateChanges, type Change, type ShapeType } from '@penpot-tools/penpot-model';
+import { applyChanges } from '../apply/index.ts';
+import {
+  getChildrenIds,
+  getParentIds,
+  ROOT_ID,
+  type Objects,
+  type ShapeRecord,
+} from '../apply/util.ts';
+import { diffOf } from '../diff.ts';
+import { ALL_ATTRS, captureEntityPrecondition } from '../preconditions.ts';
+import { simulate } from '../simulate.ts';
+import type { Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
+
+export class PlanError extends Error {
+  readonly errors: string[];
+  constructor(errors: string[]) {
+    super(errors.length === 1 ? errors[0]! : `Cannot plan the edit:\n  - ${errors.join('\n  - ')}`);
+    this.name = 'PlanError';
+    this.errors = errors;
+  }
+}
+
+export class PlanContext {
+  readonly work: ReplicaFile;
+  readonly changes: Change[] = [];
+  readonly warnings: string[] = [];
+  readonly rootIds: Uuid[] = [];
+  /** Label prefixed to messages of the op being planned (`op #2 (move)`). */
+  label = '';
+  readonly newId: () => Uuid;
+
+  constructor(
+    readonly original: ReplicaFile,
+    readonly pageId: Uuid,
+    opts: { newId?: () => Uuid } = {},
+  ) {
+    this.work = structuredClone(original);
+    this.newId = opts.newId ?? (() => randomUUID() as Uuid);
+    if (pageId && !original.data.pagesIndex[pageId]) {
+      throw new PlanError([`page ${pageId} not found in file "${original.name}"`]);
+    }
+  }
+
+  objects(): Objects {
+    return (this.work.data.pagesIndex[this.pageId]?.objects ?? {}) as Objects;
+  }
+
+  shape(id: Uuid): ShapeRecord | undefined {
+    return this.objects()[id];
+  }
+
+  /** The shape or a PlanError naming it. */
+  need(id: Uuid): ShapeRecord {
+    const s = this.shape(id);
+    if (!s || id === ROOT_ID) this.fail(`shape ${id} not found on page "${this.pageName()}"`);
+    return s!;
+  }
+
+  /** Like {@link need}, but the page root frame is allowed. */
+  need0(id: Uuid): ShapeRecord {
+    const s = this.shape(id);
+    if (!s) this.fail(`shape ${id} not found on page "${this.pageName()}"`);
+    return s!;
+  }
+
+  pageName(): string {
+    return String(this.work.data.pagesIndex[this.pageId]?.name ?? this.pageId);
+  }
+
+  /** `"Name" (id…)` for messages. */
+  describe(id: Uuid): string {
+    const s =
+      this.shape(id) ??
+      (this.original.data.pagesIndex[this.pageId]?.objects as Objects | undefined)?.[id];
+    return s ? `"${String(s.name)}"` : id;
+  }
+
+  warn(msg: string): void {
+    this.warnings.push(this.label ? `${this.label}: ${msg}` : msg);
+  }
+
+  fail(msg: string): never {
+    throw new PlanError([this.label ? `${this.label}: ${msg}` : msg]);
+  }
+
+  /** Append changes and apply them to the working copy. */
+  emit(...changes: Change[]): void {
+    if (changes.length === 0) return;
+    const report = applyChanges(this.work, changes);
+    for (const s of report.skipped) {
+      // A change our own planner built that Penpot would ignore is a planner bug.
+      this.fail(`internal: ${s.type} would have no effect (${s.reason})`);
+    }
+    this.changes.push(...changes);
+  }
+
+  mod(id: Uuid, attrs: Record<string, unknown>, opts: { ignoreTouched?: boolean } = {}): void {
+    const s = this.need(id);
+    const ops = Object.entries(attrs)
+      .filter(([k, v]) => !sameValue(s[k], v))
+      .map(([attr, val]) => ({
+        type: 'set' as const,
+        attr,
+        val: val === undefined ? null : val,
+        ...(opts.ignoreTouched ? { ignoreTouched: true } : {}),
+      }));
+    if (ops.length === 0) return;
+    this.emit({ type: 'mod-obj', pageId: this.pageId, id, operations: ops } as Change);
+  }
+
+  parentOf(id: Uuid): ShapeRecord | undefined {
+    const pid = this.shape(id)?.parentId as Uuid | undefined;
+    return pid ? this.shape(pid) : undefined;
+  }
+
+  children(id: Uuid): Uuid[] {
+    return [...((this.shape(id)?.['shapes'] as Uuid[] | undefined) ?? [])];
+  }
+
+  descendants(id: Uuid): Uuid[] {
+    return getChildrenIds(this.objects(), id);
+  }
+
+  ancestors(id: Uuid): Uuid[] {
+    return getParentIds(this.objects(), id);
+  }
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Attribute names a change reads/writes on each existing shape, for preconditions. */
+function preconditionTargets(
+  original: ReplicaFile,
+  changes: readonly Change[],
+): Map<string, { pageId: Uuid; id: Uuid; attrs: Set<string> }> {
+  const out = new Map<string, { pageId: Uuid; id: Uuid; attrs: Set<string> }>();
+  const exists = (pageId: Uuid, id: Uuid) =>
+    !!(original.data.pagesIndex[pageId]?.objects as Objects | undefined)?.[id];
+  const add = (
+    pageId: Uuid | undefined,
+    id: Uuid | undefined,
+    attrs: string[],
+    mustExist = true,
+  ) => {
+    if (!pageId || !id) return;
+    if (mustExist && !exists(pageId, id)) return;
+    const key = `${pageId}|${id}`;
+    const t = out.get(key) ?? { pageId, id, attrs: new Set<string>() };
+    for (const a of attrs) t.attrs.add(a);
+    out.set(key, t);
+  };
+  for (const c of changes as unknown as Array<Record<string, unknown>>) {
+    const pageId = c['pageId'] as Uuid | undefined;
+    switch (c['type']) {
+      case 'add-obj':
+        // must not exist yet (hash null) unless the shape is re-added
+        if (pageId && !exists(pageId, c['id'] as Uuid)) add(pageId, c['id'] as Uuid, [], false);
+        add(pageId, (c['parentId'] ?? c['frameId']) as Uuid, []);
+        break;
+      case 'mod-obj':
+        add(
+          pageId,
+          c['id'] as Uuid,
+          (c['operations'] as Array<Record<string, unknown>>)
+            .filter((o) => o['type'] === 'set')
+            .map((o) => o['attr'] as string),
+        );
+        break;
+      case 'del-obj': {
+        add(pageId, c['id'] as Uuid, [ALL_ATTRS]);
+        const objs = (pageId && original.data.pagesIndex[pageId]?.objects) as Objects | undefined;
+        if (objs && objs[c['id'] as string]) {
+          // what the delete takes with it must still be what we saw
+          for (const d of getChildrenIds(objs, c['id'] as Uuid)) add(pageId, d, ['shapes']);
+        }
+        break;
+      }
+      case 'mov-objects':
+        for (const id of c['shapes'] as Uuid[]) add(pageId, id, ['parentId']);
+        add(pageId, c['parentId'] as Uuid, []);
+        break;
+      case 'reorder-children':
+        add(pageId, c['parentId'] as Uuid, ['shapes']);
+        break;
+    }
+  }
+  return out;
+}
+
+export interface FinalizeOptions {
+  atomic?: boolean;
+  extraPreconditions?: Precondition[];
+}
+
+/**
+ * Validate, simulate (inverse, hazards, structure), diff and capture
+ * preconditions. Throws {@link PlanError} with readable messages when the
+ * changes are invalid or would damage the file.
+ */
+export function finalizePlan(
+  original: ReplicaFile,
+  changes: Change[],
+  warnings: string[],
+  rootIds: Uuid[],
+  opts: FinalizeOptions = {},
+): WritePlan {
+  const lookup = (id: string) => {
+    for (const pid of original.data.pages) {
+      const s = (original.data.pagesIndex[pid]?.objects as Objects | undefined)?.[id];
+      if (s) return s;
+    }
+    return undefined;
+  };
+  const v = validateChanges(changes, {
+    shapeType: (id) => lookup(id)?.type as ShapeType | undefined,
+    shapeName: (id) => lookup(id)?.name as string | undefined,
+  });
+  if (!v.ok) throw new PlanError(v.errors.map((e) => `invalid change: ${e}`));
+  const sim = simulate(original, changes);
+  if (sim.hazards.length) throw new PlanError(sim.hazards.map((h) => `would lose data: ${h}`));
+  if (sim.structure.length) {
+    throw new PlanError([
+      'internal: the plan would break the layer tree',
+      ...sim.structure.slice(0, 10),
+    ]);
+  }
+  const preconditions: Precondition[] = [];
+  for (const t of preconditionTargets(original, changes).values()) {
+    const attrs = t.attrs.has(ALL_ATTRS) ? [ALL_ATTRS] : [...t.attrs];
+    preconditions.push(captureEntityPrecondition(original, 'shape', t.pageId, t.id, attrs));
+  }
+  preconditions.push(...(opts.extraPreconditions ?? []));
+  const plan: WritePlan = {
+    changes,
+    inverse: sim.inverse,
+    preconditions,
+    diff: diffOf(original, sim.post, changes),
+    warnings: [
+      ...warnings,
+      ...sim.report.approximate.map((a) => `local preview is approximate: ${a}`),
+      ...sim.inexact,
+    ],
+    rootIds: [...new Set(rootIds)],
+  };
+  if (opts.atomic) plan.atomic = true;
+  return plan;
+}

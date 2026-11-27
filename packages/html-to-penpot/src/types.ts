@@ -1,4 +1,5 @@
 import type { FileChange, Shape, Uuid } from '@penpot-tools/converter/types';
+import type { FontCatalog } from '@penpot-tools/penpot-text';
 
 /**
  * Subset of CSSStyleDeclaration that the builder reads. The headless walker
@@ -67,6 +68,90 @@ export interface PickedComputedStyle {
   flexBasis: string;
   width: string;
   height: string;
+
+  // ── Added for the write engine. Optional so hand-built fixtures stay small;
+  //    the walker always fills them. ──────────────────────────────────────
+  backdropFilter?: string;
+  visibility?: string;
+  whiteSpace?: string;
+  overflowX?: string;
+  overflowY?: string;
+  textDecorationLine?: string;
+  textOverflow?: string;
+  textShadow?: string;
+  direction?: string;
+  verticalAlign?: string;
+  flexWrap?: string;
+  alignContent?: string;
+  alignSelf?: string;
+  justifyItems?: string;
+  justifySelf?: string;
+  gridRowEnd?: string;
+  gridColumnEnd?: string;
+  gridTemplateAreas?: string;
+  gridAutoRows?: string;
+  gridAutoColumns?: string;
+  zIndex?: string;
+  minWidth?: string;
+  maxWidth?: string;
+  minHeight?: string;
+  maxHeight?: string;
+  marginTop?: string;
+  marginRight?: string;
+  marginBottom?: string;
+  marginLeft?: string;
+  objectFit?: string;
+  objectPosition?: string;
+  backgroundSize?: string;
+  backgroundPosition?: string;
+  backgroundRepeat?: string;
+  backgroundClip?: string;
+  borderRightColor?: string;
+  borderBottomColor?: string;
+  borderLeftColor?: string;
+  borderRightStyle?: string;
+  borderBottomStyle?: string;
+  borderLeftStyle?: string;
+  outlineWidth?: string;
+  outlineStyle?: string;
+  outlineColor?: string;
+  outlineOffset?: string;
+  clipPath?: string;
+  maskImage?: string;
+  boxSizing?: string;
+}
+
+/** One styled run of a text element (an inline `<span>`, `<b>`, `<a>`… or a bare text node). */
+export interface TextRunStyle {
+  fontFamily: string;
+  fontSize: string;
+  fontWeight: string;
+  fontStyle: string;
+  color: string;
+  letterSpacing: string;
+  textTransform: string;
+  /** Union of `text-decoration-line` from the run's element up to the text root. */
+  textDecoration: string;
+  /** Background of an inline ancestor below the text root (not representable). */
+  inlineBackground?: string;
+  /** `vertical-align` of an inline ancestor (`sub` / `super` are not representable). */
+  inlineVerticalAlign?: string;
+}
+
+export interface TextRun {
+  /** `'\n'` alone is a paragraph break (`<br>` or a paragraph boundary). */
+  text: string;
+  style: TextRunStyle;
+}
+
+/** Affine matrix, CSS order: x' = a·x + c·y + e, y' = b·x + d·y + f. */
+export interface CssMatrix {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
 }
 
 export type SemanticTag =
@@ -117,8 +202,28 @@ export interface MeasuredNode {
   childIndices: number[];
 
   semanticTag: SemanticTag;
-  /** Bounding rect, already shifted so the root sits at (0, 0). */
+  /**
+   * Layout (border) box with every CSS transform disabled, shifted so the
+   * content's top-left sits at (0, 0). Transforms are in `transform` and are
+   * applied on top of this box by the builder (penpot-geom).
+   */
   rect: MeasuredRect;
+  /**
+   * The element's own CSS transform (`translate` · `rotate` · `scale` ·
+   * `transform`), absent when it has none. Applied around `transformOrigin`.
+   */
+  transform?: CssMatrix;
+  /** `transform-origin` in px relative to the border box's top-left. */
+  transformOrigin?: { x: number; y: number };
+  /** True when the element had a 3D transform (only its 2D part is kept). */
+  transform3d?: boolean;
+  /**
+   * Authored (specified) values for the properties whose computed value hides
+   * intent (width/height/min/max, grid templates, line-height…): inline style
+   * wins over the best-matching stylesheet rule. Only set keys are present;
+   * the walker always fills it (absent only in hand-built fixtures).
+   */
+  authored?: Record<string, string>;
   /**
    * Untransformed dimensions (`offsetWidth`/`offsetHeight`). When the element
    * has a CSS `transform`, `rect` is the axis-aligned bounding box of the
@@ -129,8 +234,17 @@ export interface MeasuredNode {
   offsetHeight: number;
   computedStyle: PickedComputedStyle;
 
-  /** Text content if this element has only a single text node child (no element children). */
+  /**
+   * Text of a text element (only text, `<br>` and inline elements inside, or
+   * paragraphs collapsed into one text). `\n` separates paragraphs.
+   */
   textContent?: string;
+  /** Styled runs of `textContent` (absent in hand-built fixtures: the element style applies). */
+  textRuns?: TextRun[];
+  /** Number of line boxes Chromium laid the text out in. */
+  textLines?: number;
+  /** Width of the widest line box (the text's natural width when it does not wrap). */
+  textWidth?: number;
 
   /** `data-*` attributes preserved verbatim. */
   dataAttrs: Record<string, string>;
@@ -143,7 +257,7 @@ export interface MeasuredNode {
    */
   inlineStyle?: string;
 
-  /** Set when the author already provided a stable id via `data-penpot-id`. */
+  /** Legacy: the `data-penpot-id` attribute (only honoured with `preserveIds`). */
   preserveId?: string;
 
   /** Image source for `<img>` elements. */
@@ -180,29 +294,85 @@ export interface MeasuredNode {
   _chipSplitChild?: boolean;
 }
 
+/** A page object as `get-file` returns it; only what placement needs. */
+export interface ExistingObject {
+  id: Uuid;
+  type?: string;
+  parentId?: Uuid;
+  frameId?: Uuid;
+  selrect?: { x: number; y: number; width: number; height: number };
+  points?: ReadonlyArray<{ x: number; y: number }>;
+  x?: number | null;
+  y?: number | null;
+  width?: number | null;
+  height?: number | null;
+  shapes?: Uuid[];
+}
+
 /**
- * Optional context for `htmlToChanges`. Most fields default to sensible values
- * — `pageId` is the only one a caller normally has to set.
+ * Context for `htmlToChanges` / `buildShapesFromHtml`. `pageId` is the only
+ * field a caller normally has to set.
  */
 export interface BuildContext {
   pageId: Uuid;
-  /** Parent under which the new top-level shape is attached. Defaults to the page root. */
+  /** Parent under which the new top-level shape(s) are attached. Defaults to the page root. */
   parentId?: Uuid;
-  /** `frame-id` for the new top-level shape. Defaults to the page root. */
+  /**
+   * `frameId` of the new top-level shape(s): the nearest board containing
+   * `parentId`. Defaults to `parentId` (right when the parent is a board or
+   * the page root; pass it when the parent is a group).
+   */
   frameId?: Uuid;
+  /**
+   * Position of the root(s) in the parent's `shapes`. Omitted (default) =
+   * appended, i.e. painted ON TOP of every existing sibling.
+   */
+  index?: number;
   /** Name applied to the top-level board created by `create_design_from_html`. */
   rootName?: string;
-  /** Position of the top-level board on the page. Defaults to (0, 0). */
+  /**
+   * Page-absolute position of the content's top-left corner. When omitted,
+   * the board goes to a free spot to the right of `existingObjects` (see
+   * `placeFreeSpot`), or (0, 0) when they are not given.
+   */
   rootPosition?: { x: number; y: number };
+  /**
+   * Objects of the target page (`page.objects`). Used to place the new board
+   * where it neither covers nor is covered by existing content.
+   */
+  existingObjects?: Record<string, ExistingObject>;
+  /**
+   * `auto` (default): one top-level element becomes the root itself,
+   * several get a synthetic "New design" board. `never`: every top-level
+   * element is a root of its own (what the markup `patch` engine wants).
+   */
+  wrap?: 'auto' | 'never';
+  /**
+   * Use `data-id="<uuid>"` (or legacy `data-penpot-id`) as the shape id.
+   * Malformed or duplicated ids get a fresh id and a warning.
+   */
+  preserveIds?: boolean;
+  /**
+   * Penpot instance (e.g. `http://localhost:3450`). When set: the HTML is
+   * measured with the instance's own font files, and every text gets
+   * `positionData` and its auto-grow size from penpot-text's measurer, so
+   * texts are complete without anyone opening the file.
+   */
+  penpotBaseUrl?: string;
+  /** Token for team (custom) fonts served under `/assets`. */
+  penpotToken?: string;
+  /** Font catalog (default: Penpot builtin + Google fonts; add team fonts with `catalogWithTeamFonts`). */
+  fontCatalog?: FontCatalog;
+  /** Which Penpot renderer text measurement agrees with. Default `wasm`. */
+  textRenderer?: 'wasm' | 'svg';
   /** Optional :root { ... } CSS injected before measuring (token resolution). */
   tokensCss?: string;
   /** Optional @font-face CSS injected before measuring. */
   fontsCss?: string;
   /**
-   * When `fontsCss` is omitted, scan the HTML for `font-family` declarations
-   * and auto-fetch matching `@font-face` rules from Google Fonts so geometry
-   * is measured against the real font. Default true. Set to `false` to keep
-   * measurement fully offline (used by the test suite).
+   * When `fontsCss` is omitted and there is no `penpotBaseUrl`, scan the HTML
+   * for `font-family` declarations and auto-fetch matching `@font-face` rules
+   * from Google Fonts. Default true. `false` keeps measurement offline.
    */
   autoLoadFonts?: boolean;
   /** Background of the headless document; only matters for measuring. */
@@ -212,20 +382,45 @@ export interface BuildContext {
   maxHeight?: number;
 }
 
+/** What `buildShapesFromHtml` returns: shapes, no changes. */
+export interface BuiltShapes {
+  /** Every shape, parents before children (document order). */
+  shapes: Shape[];
+  /** Top-level shapes (children of `ctx.parentId`), in paint order (last = on top). */
+  rootIds: Uuid[];
+  /** The single root (`rootIds[0]`); kept for `wrap: 'auto'` callers. */
+  rootShapeId: Uuid;
+  /** Resolved name of the root: caller's `rootName` > top element's `data-name` > `New design`. */
+  rootShapeName: string;
+  /** Walker node index → shape id (the element's own shape). */
+  nodeToShape: Map<number, Uuid>;
+  /** Shape id → walker node index of the element it came from (absent for synthetic shapes). */
+  shapeToNode: Map<Uuid, number>;
+  warnings: string[];
+  /** The walker output the shapes were built from (indices match `nodeToShape`). */
+  measured: MeasuredNode[];
+  /** Distinct token names referenced via `var(--...)`. */
+  referencedTokens: string[];
+  /** Group shapes (send them in a `reg-objects` so Penpot recomputes their bounds). */
+  groupIds: Uuid[];
+}
+
 export interface ChangeBundle {
   /** Penpot file changes to send to update-file. */
   changes: FileChange[];
   /** Top-level shape created (board/frame). */
   rootShapeId: Uuid;
+  /** All top-level shapes created (one unless `wrap: 'never'`). */
+  rootIds: Uuid[];
   /**
    * Resolved name applied to the root shape: caller's `rootName` if provided,
    * otherwise the top element's `data-name`, otherwise a sensible default.
-   * Lets the MCP layer report the actual name without duplicating the fallback
-   * chain.
    */
   rootShapeName: string;
   /** Every shape created by this bundle, in document order. */
   createdShapeIds: Uuid[];
+  /** The shapes behind the `add-obj` changes. */
+  shapes: Shape[];
   /** Warnings about CSS we couldn't translate (LLM should fix). */
   warnings: string[];
   /** Distinct token names referenced via `var(--...)`. */

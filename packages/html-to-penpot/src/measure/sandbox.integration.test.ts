@@ -144,7 +144,7 @@ describe('measurement sandbox', () => {
 
   it.skipIf(!FONT_PATH)('still loads fonts from the Penpot instance allowlist', async () => {
     const html = `<div data-name="Root" style="width:600px;">
-      <span data-name="Text" style="font-family:'SandboxMono'; font-size:20px;">iiiiiiiiii</span>
+      <span data-name="Text" style="display:inline-block; font-family:'SandboxMono'; font-size:20px;">iiiiiiiiii</span>
     </div>`;
     const fontsCss = `@font-face { font-family: 'SandboxMono'; src: url(${penpot.origin}/fonts/mono.ttf); }`;
 

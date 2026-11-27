@@ -1,0 +1,343 @@
+/**
+ * Apply / unapply tokens to shapes, and propagate token values.
+ *
+ * Applying a token (Penpot `apply-token` + the type's `on-update-shape`):
+ *   - `appliedTokens` is edited key by key: the token name goes on each
+ *     requested attribute, the other keys stay. Composite and atomic
+ *     typography exclude each other (applying `typography` drops
+ *     `fontSize`…, applying `fontSize` drops `typography`).
+ *   - the resolved value is written into the shape (fills, radius, size,
+ *     text content…), see `write.ts`.
+ * Unapplying removes the keys only; the shape keeps its values.
+ * Propagating re-writes the resolved value of every applied token (what
+ * Penpot does after a theme / set / value change).
+ *
+ * Several ops in one call run in order on a scratch copy, so they compose.
+ */
+import type { FontCatalog } from '@penpot-tools/penpot-text';
+import { type ShapeRecord } from '../apply/util.ts';
+import { findShapes } from '../find/index.ts';
+import type { Selector } from '../find/index.ts';
+import type { ReplicaFile, Uuid } from '../types.ts';
+import {
+  appliableAttrs,
+  GAP_KEYS,
+  isTokenAttr,
+  MARGIN_KEYS,
+  normalizeAttrs,
+  TOKEN_TYPE_INFO,
+  TYPOGRAPHY_ATOMIC_KEYS,
+  type TokenAttr,
+  type TokenType,
+} from './attributes.ts';
+import { PlanBuilder, PlanError, type TokenWritePlan } from './plan.ts';
+import { resolveTokens, type ResolvedToken } from './resolve.ts';
+import { writeTokenValue } from './write.ts';
+
+type Rec = Record<string, unknown>;
+
+/** Shapes to act on: ids (on `pageId`, or looked up on every page) or a selector. */
+export interface TokenTarget {
+  pageId?: Uuid;
+  shapeIds?: Uuid[];
+  selector?: Selector;
+  /**
+   * Groups take no tokens: apply to their children instead (Penpot does this
+   * for selected groups). Default true.
+   */
+  expandGroups?: boolean;
+}
+
+export interface ApplyTokenOp extends TokenTarget {
+  /** Token name (`color.primary`). Resolved through the active sets. */
+  token: string;
+  /**
+   * Token attributes (`fill`, `strokeColor`, `r1`, `width`, `p1`, …, or the
+   * aliases `radius`, `padding`, `margin`, `gap`, `strokeWidth`). Default:
+   * the type's defaults (`fill` for colours, all four corners for radius…).
+   */
+  attributes?: string[];
+}
+
+export interface UnapplyTokenOp extends TokenTarget {
+  /** Only remove keys holding this token name. Without it the attributes are cleared whatever they hold. */
+  token?: string;
+  /** Default: every attribute of the token's type (all keys when no token is given). */
+  attributes?: string[];
+}
+
+export interface TokenApplyOptions {
+  /** Font catalog with the team's fonts (default: Penpot's builtin + Google fonts). */
+  catalog?: FontCatalog;
+}
+
+// ---------------------------------------------------------------------------
+// Public planners
+// ---------------------------------------------------------------------------
+
+export function planApplyToken(
+  file: ReplicaFile,
+  op: ApplyTokenOp | ApplyTokenOp[],
+  opts: TokenApplyOptions = {},
+): TokenWritePlan {
+  const b = new PlanBuilder(file);
+  const ops = Array.isArray(op) ? op : [op];
+  ops.forEach((o, i) => {
+    b.label = ops.length > 1 ? `op #${i + 1} (apply ${o.token})` : '';
+    applyTokenInto(b, o, opts);
+  });
+  b.label = '';
+  return b.finish();
+}
+
+export function planUnapplyToken(
+  file: ReplicaFile,
+  op: UnapplyTokenOp | UnapplyTokenOp[],
+): TokenWritePlan {
+  const b = new PlanBuilder(file);
+  const ops = Array.isArray(op) ? op : [op];
+  ops.forEach((o, i) => {
+    b.label = ops.length > 1 ? `op #${i + 1} (unapply)` : '';
+    unapplyTokenInto(b, o);
+  });
+  b.label = '';
+  return b.finish();
+}
+
+/** Re-write the value of every applied token in the file (or in `pageIds`). */
+export function planPropagateTokens(
+  file: ReplicaFile,
+  opts: TokenApplyOptions & { pageIds?: Uuid[] } = {},
+): TokenWritePlan {
+  const b = new PlanBuilder(file);
+  propagateInto(b, opts);
+  return b.finish();
+}
+
+// ---------------------------------------------------------------------------
+// Building blocks (shared with ops.ts)
+// ---------------------------------------------------------------------------
+
+interface Target {
+  pageId: Uuid;
+  id: Uuid;
+}
+
+function hasLayout(s: ShapeRecord | undefined): boolean {
+  return s?.type === 'frame' && (s['layout'] === 'flex' || s['layout'] === 'grid');
+}
+
+export function resolveTargets(b: PlanBuilder, t: TokenTarget): Target[] {
+  const out: Target[] = [];
+  const seen = new Set<string>();
+  const push = (pageId: Uuid, id: Uuid) => {
+    const k = `${pageId}|${id}`;
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push({ pageId, id });
+    }
+  };
+  if (t.shapeIds?.length) {
+    for (const id of t.shapeIds) {
+      const pages = t.pageId ? [t.pageId] : b.work.data.pages;
+      const pageId = pages.find((p) => !!b.shape(p, id));
+      if (!pageId) b.fail(`shape ${id} not found${t.pageId ? ` on page ${t.pageId}` : ''}`);
+      push(pageId, id);
+    }
+  }
+  if (t.selector) {
+    const r = findShapes(b.work, {
+      ...(t.pageId ? { pageId: t.pageId } : {}),
+      selector: t.selector,
+    });
+    for (const m of r.matches) push(m.pageId, m.id);
+  }
+  if (!t.shapeIds?.length && !t.selector) b.fail('no target: give shapeIds or a selector');
+  if (t.expandGroups === false) return out;
+  const expanded: Target[] = [];
+  const seen2 = new Set<string>();
+  const add = (pageId: Uuid, id: Uuid) => {
+    const s = b.shape(pageId, id);
+    if (s?.type === 'group') {
+      for (const c of (s['shapes'] as Uuid[] | undefined) ?? []) add(pageId, c);
+      return;
+    }
+    const k = `${pageId}|${id}`;
+    if (!seen2.has(k)) {
+      seen2.add(k);
+      expanded.push({ pageId, id });
+    }
+  };
+  for (const x of out) add(x.pageId, x.id);
+  return expanded;
+}
+
+/** Resolve `name` for application: active sets; a token only in inactive sets is forced in (with a warning). */
+export function resolveForApply(b: PlanBuilder, name: string): ResolvedToken {
+  const active = resolveTokens(b.work);
+  let r = active.get(name);
+  if (!r) {
+    const owner = b.work.tokens?.sets.find((s) => s.tokens.some((t) => t.name === name));
+    if (!owner) b.fail(`token "${name}" does not exist in any set`);
+    const forced = resolveTokens(b.work, { forceSetId: owner.id });
+    r = forced.get(name)!;
+    b.warn(
+      `token "${name}" is only in the inactive set "${owner.name}": its value was written, but Penpot will not resolve it until that set (or a theme with it) is active`,
+    );
+  }
+  if (r.errors.length) b.fail(`token "${name}" does not resolve: ${r.errors.join('; ')}`);
+  for (const w of r.warnings) b.warn(`token "${name}": ${w}`);
+  return r;
+}
+
+export function applyTokenInto(
+  b: PlanBuilder,
+  op: ApplyTokenOp,
+  opts: TokenApplyOptions = {},
+): void {
+  const token = resolveForApply(b, op.token);
+  const type = token.type as TokenType;
+  const info = TOKEN_TYPE_INFO[type];
+  if (!info || info.all.length === 0)
+    b.fail(`tokens of type "${token.type}" cannot be applied to shapes`);
+  let explicit: TokenAttr[] | null = null;
+  if (op.attributes?.length) {
+    const { attrs, unknown } = normalizeAttrs(op.attributes);
+    if (unknown.length) b.fail(`unknown token attribute(s): ${unknown.join(', ')}`);
+    const bad = attrs.filter((a) => !info.all.includes(a));
+    if (bad.length) {
+      b.fail(`a ${type} token cannot go on ${bad.join(', ')} (allowed: ${info.all.join(', ')})`);
+    }
+    explicit = attrs;
+  }
+  const targets = resolveTargets(b, op);
+  if (targets.length === 0) b.warn(`no shapes matched; "${op.token}" was not applied`);
+  for (const t of targets) {
+    const s = b.shape(t.pageId, t.id);
+    if (!s) continue;
+    const parent = b.shape(t.pageId, s['parentId'] as Uuid);
+    const parentLayout = hasLayout(parent);
+    let wanted: TokenAttr[];
+    if (explicit) wanted = explicit;
+    else if (type === 'spacing') {
+      // Penpot `apply-spacing-token-separated`: children of a layout get margins, others gaps.
+      wanted = parentLayout ? [...MARGIN_KEYS] : [...GAP_KEYS];
+    } else wanted = [...info.defaults];
+    const attrs = appliableAttrs(wanted, s, parentLayout);
+    const dropped = wanted.filter((a) => !attrs.includes(a));
+    const label = `"${String(s.name)}" (${String(s.type)})`;
+    if (attrs.length === 0) {
+      b.warn(`${label} takes none of ${wanted.join(', ')}; "${op.token}" not applied to it`);
+      continue;
+    }
+    if (dropped.length)
+      b.warn(`${label} cannot take ${dropped.join(', ')}; applied to ${attrs.join(', ')} only`);
+    setAppliedTokens(b, t.pageId, t.id, type, attrs, token.name);
+    writeTokenValue(
+      b,
+      t.pageId,
+      t.id,
+      type,
+      attrs,
+      token.resolved!,
+      opts.catalog ? { catalog: opts.catalog } : {},
+    );
+  }
+}
+
+/** The `appliedTokens` edit of `apply-token`. */
+function setAppliedTokens(
+  b: PlanBuilder,
+  pageId: Uuid,
+  id: Uuid,
+  type: TokenType,
+  attrs: readonly TokenAttr[],
+  name: string,
+): void {
+  const s = b.shape(pageId, id)!;
+  const next: Rec = { ...(s['appliedTokens'] as Rec | undefined) };
+  const remove: string[] =
+    type === 'typography'
+      ? [...TYPOGRAPHY_ATOMIC_KEYS]
+      : attrs.some((a) => (TYPOGRAPHY_ATOMIC_KEYS as readonly string[]).includes(a))
+        ? ['typography']
+        : [];
+  for (const k of remove) delete next[k];
+  for (const a of attrs) next[a] = name;
+  b.mod(pageId, id, { appliedTokens: next });
+}
+
+export function unapplyTokenInto(b: PlanBuilder, op: UnapplyTokenOp): void {
+  let attrs: string[] | null = null;
+  if (op.attributes?.length) {
+    const n = normalizeAttrs(op.attributes);
+    if (n.unknown.length) b.fail(`unknown token attribute(s): ${n.unknown.join(', ')}`);
+    attrs = n.attrs;
+  } else if (op.token) {
+    const owner = b.work.tokens?.sets.flatMap((s) => s.tokens).find((t) => t.name === op.token);
+    attrs = owner ? [...(TOKEN_TYPE_INFO[owner.type as TokenType]?.all ?? [])] : null;
+  } else b.fail('unapply needs a token name or attributes');
+  for (const t of resolveTargets(b, op)) {
+    const s = b.shape(t.pageId, t.id);
+    const cur = (s?.['appliedTokens'] as Rec | undefined) ?? {};
+    const next: Rec = {};
+    for (const [k, v] of Object.entries(cur)) {
+      const inAttrs = attrs ? attrs.includes(k) : true;
+      const matches = op.token ? v === op.token : true;
+      if (!(inAttrs && matches)) next[k] = v;
+    }
+    if (Object.keys(next).length === Object.keys(cur).length) continue;
+    b.mod(t.pageId, t.id, { appliedTokens: Object.keys(next).length ? next : null });
+  }
+}
+
+/**
+ * Penpot `propagate-tokens`: for each shape with applied tokens, write the
+ * resolved value of each one (grouped by token so multi-attribute tokens
+ * such as radius write once). Unresolvable tokens are skipped with a warning.
+ */
+export function propagateInto(
+  b: PlanBuilder,
+  opts: TokenApplyOptions & { pageIds?: Uuid[] } = {},
+): void {
+  const resolved = resolveTokens(b.work);
+  const broken = new Set<string>();
+  for (const pageId of opts.pageIds ?? b.work.data.pages) {
+    const ids = Object.keys(b.objects(pageId)) as Uuid[];
+    for (const id of ids) {
+      const s = b.shape(pageId, id);
+      const applied = s?.['appliedTokens'] as Record<string, string> | undefined;
+      if (!applied) continue;
+      const byToken = new Map<string, TokenAttr[]>();
+      for (const [attr, name] of Object.entries(applied)) {
+        if (!isTokenAttr(attr)) continue;
+        const list = byToken.get(name) ?? [];
+        list.push(attr);
+        byToken.set(name, list);
+      }
+      for (const [name, attrs] of byToken) {
+        const r = resolved.get(name);
+        if (!r || r.errors.length || r.resolved === undefined) {
+          if (!broken.has(name)) {
+            broken.add(name);
+            b.warn(
+              `token "${name}" ${r ? `does not resolve (${r.errors[0] ?? 'no value'})` : 'is not in any active set'}; shapes using it keep their values`,
+            );
+          }
+          continue;
+        }
+        writeTokenValue(
+          b,
+          pageId,
+          id,
+          r.type,
+          attrs,
+          r.resolved,
+          opts.catalog ? { catalog: opts.catalog } : {},
+        );
+      }
+    }
+  }
+}
+
+export { PlanError };

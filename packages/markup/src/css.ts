@@ -1,0 +1,330 @@
+/**
+ * Inline-style helpers: parse `style=""` into ordered declarations, compare
+ * values the way the diff needs (insensitive to formatting), and read the
+ * value shapes the converter emits (px lengths, colours, `var()`).
+ */
+
+export interface Decl {
+  prop: string;
+  value: string;
+}
+
+/** Ordered map prop → value. Last declaration of a property wins (CSS cascade). */
+export type DeclMap = Map<string, string>;
+
+/** Split on `sep` at depth 0 (outside parentheses and quotes). */
+export function splitTopLevel(input: string, sep: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let quote: string | null = null;
+  let start = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]!;
+    if (quote) {
+      if (ch === quote && input[i - 1] !== '\\') quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && (sep === ' ' ? /\s/.test(ch) : ch === sep)) {
+      out.push(input.slice(start, i));
+      start = i + 1;
+    }
+  }
+  out.push(input.slice(start));
+  return sep === ' ' ? out.filter((s) => s.length > 0) : out;
+}
+
+export function parseStyle(style: string | undefined | null): DeclMap {
+  const map: DeclMap = new Map();
+  if (!style) return map;
+  for (const raw of splitTopLevel(style, ';')) {
+    const colon = raw.indexOf(':');
+    if (colon === -1) continue;
+    const prop = raw.slice(0, colon).trim().toLowerCase();
+    const value = raw
+      .slice(colon + 1)
+      .trim()
+      .replace(/\s*!important\s*$/i, '');
+    if (!prop || !value) continue;
+    // Keep the position of the last occurrence (cascade).
+    map.delete(prop);
+    map.set(prop, value);
+  }
+  return map;
+}
+
+export function serializeStyle(decls: DeclMap): string {
+  const parts: string[] = [];
+  for (const [p, v] of decls) parts.push(`${p}:${v}`);
+  return parts.join(';');
+}
+
+/**
+ * Canonical form of a value for comparison: collapsed whitespace, no spaces
+ * around `,` `(` `)` `/`, lower-case outside quotes and `url()`, hex colours
+ * lower-case, quotes stripped from font family names.
+ */
+export function normalizeValue(prop: string, value: string): string {
+  let v = value.trim().replace(/\s+/g, ' ');
+  v = v.replace(/\s*([,()/])\s*/g, '$1');
+  if (prop === 'font-family') v = v.replace(/["']/g, '');
+  // lower-case everything except url(...) contents
+  v = v
+    .split(/(url\([^)]*\))/i)
+    .map((part) => (/^url\(/i.test(part) ? part : part.toLowerCase()))
+    .join('');
+  // .5 → 0.5
+  v = v.replace(/(^|[^\d.])\.(\d)/g, (_m, pre: string, d: string) => `${pre}0.${d}`);
+  // 0px → 0
+  v = v.replace(/(^|[\s(,])-?0(?:\.0+)?(?:px|%|deg)?(?=$|[\s),])/g, (_m, pre: string) => `${pre}0`);
+  // numbers: drop trailing zeros
+  v = v.replace(/(\d+\.\d*?)0+(?=\D|$)/g, '$1').replace(/(\d)\.(?=\D|$)/g, '$1');
+  return v;
+}
+
+export function valuesEqual(prop: string, a: string | undefined, b: string | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return normalizeValue(prop, a) === normalizeValue(prop, b);
+}
+
+// ---------------------------------------------------------------------------
+// var()
+// ---------------------------------------------------------------------------
+
+export interface VarRef {
+  /** Custom property name without `--`. */
+  name: string;
+  fallback?: string;
+}
+
+/** `var(--name, fallback)` when the whole value is one var(), else null. */
+export function parseVar(value: string): VarRef | null {
+  const m = /^var\(\s*--([\w-]+)\s*(?:,\s*([\s\S]*))?\)$/.exec(value.trim());
+  if (!m) return null;
+  return { name: m[1]!, ...(m[2] !== undefined ? { fallback: m[2].trim() } : {}) };
+}
+
+/** Every var() inside a value (for multi-part values like `padding`). */
+export function findVars(value: string): VarRef[] {
+  const out: VarRef[] = [];
+  const re = /var\(\s*--([\w-]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(value))) {
+    // find the matching paren to extract the fallback
+    let depth = 0;
+    let end = m.index;
+    for (let i = m.index; i < value.length; i++) {
+      if (value[i] === '(') depth++;
+      else if (value[i] === ')') {
+        depth--;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    const inner = value.slice(m.index + 4, end);
+    const comma = splitTopLevel(inner, ',');
+    const ref: VarRef = { name: m[1]! };
+    if (comma.length > 1) ref.fallback = comma.slice(1).join(',').trim();
+    out.push(ref);
+  }
+  return out;
+}
+
+/**
+ * Replace every `var(--x, fallback)` by the resolved value (or fallback).
+ * `resolve` returns undefined for unknown tokens.
+ */
+export function substituteVars(
+  value: string,
+  resolve: (name: string) => string | undefined,
+  onMissing?: (name: string) => void,
+): string {
+  let out = value;
+  for (let guard = 0; guard < 20 && /var\(/.test(out); guard++) {
+    const idx = out.indexOf('var(');
+    let depth = 0;
+    let end = -1;
+    for (let i = idx; i < out.length; i++) {
+      if (out[i] === '(') depth++;
+      else if (out[i] === ')') {
+        depth--;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    if (end === -1) break;
+    const ref = parseVar(out.slice(idx, end + 1));
+    let rep = '';
+    if (ref) {
+      const r = resolve(ref.name);
+      if (r !== undefined) rep = r;
+      else if (ref.fallback !== undefined) rep = ref.fallback;
+      else onMissing?.(ref.name);
+    }
+    out = out.slice(0, idx) + rep + out.slice(end + 1);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Lengths and numbers
+// ---------------------------------------------------------------------------
+
+/** `12px` / `12` / `0` → 12. Anything else (%, em, auto, calc) → null. */
+export function parsePx(value: string | undefined): number | null {
+  if (value === undefined) return null;
+  const m = /^(-?\d*\.?\d+(?:e-?\d+)?)(px)?$/i.exec(value.trim());
+  if (!m) return null;
+  return parseFloat(m[1]!);
+}
+
+export function parseNumber(value: string | undefined): number | null {
+  if (value === undefined) return null;
+  const m = /^(-?\d*\.?\d+(?:e-?\d+)?)$/.exec(value.trim());
+  return m ? parseFloat(m[1]!) : null;
+}
+
+export function isPercent(value: string | undefined): boolean {
+  return !!value && /^-?\d*\.?\d+%$/.test(value.trim());
+}
+
+/** CSS box shorthand (1–4 values) → [top, right, bottom, left] strings. */
+export function expandBox(value: string): [string, string, string, string] | null {
+  const parts = splitTopLevel(value.trim(), ' ');
+  switch (parts.length) {
+    case 1:
+      return [parts[0]!, parts[0]!, parts[0]!, parts[0]!];
+    case 2:
+      return [parts[0]!, parts[1]!, parts[0]!, parts[1]!];
+    case 3:
+      return [parts[0]!, parts[1]!, parts[2]!, parts[1]!];
+    case 4:
+      return [parts[0]!, parts[1]!, parts[2]!, parts[3]!];
+    default:
+      return null;
+  }
+}
+
+/** Format like the converter's `px()`: two decimals at most, no trailing zeros. */
+export function fmtPx(n: number): string {
+  const r = Math.round(n * 100) / 100;
+  return `${Object.is(r, -0) ? 0 : r}px`;
+}
+
+// ---------------------------------------------------------------------------
+// Colours
+// ---------------------------------------------------------------------------
+
+export interface ParsedColor {
+  /** `#rrggbb`, lower-case. */
+  hex: string;
+  alpha: number;
+}
+
+const NAMED_COLORS: Record<string, string> = {
+  black: '#000000',
+  white: '#ffffff',
+  red: '#ff0000',
+  green: '#008000',
+  blue: '#0000ff',
+  yellow: '#ffff00',
+  orange: '#ffa500',
+  purple: '#800080',
+  gray: '#808080',
+  grey: '#808080',
+  silver: '#c0c0c0',
+  navy: '#000080',
+  teal: '#008080',
+  maroon: '#800000',
+  olive: '#808000',
+  lime: '#00ff00',
+  aqua: '#00ffff',
+  cyan: '#00ffff',
+  fuchsia: '#ff00ff',
+  magenta: '#ff00ff',
+  pink: '#ffc0cb',
+  brown: '#a52a2a',
+  gold: '#ffd700',
+  indigo: '#4b0082',
+  violet: '#ee82ee',
+  coral: '#ff7f50',
+  salmon: '#fa8072',
+  tomato: '#ff6347',
+  crimson: '#dc143c',
+  khaki: '#f0e68c',
+  beige: '#f5f5dc',
+  ivory: '#fffff0',
+  lavender: '#e6e6fa',
+  tan: '#d2b48c',
+  turquoise: '#40e0d0',
+  whitesmoke: '#f5f5f5',
+  gainsboro: '#dcdcdc',
+  lightgray: '#d3d3d3',
+  lightgrey: '#d3d3d3',
+  darkgray: '#a9a9a9',
+  darkgrey: '#a9a9a9',
+  dimgray: '#696969',
+  slategray: '#708090',
+};
+
+const hex2 = (n: number) =>
+  Math.round(Math.max(0, Math.min(255, n)))
+    .toString(16)
+    .padStart(2, '0');
+
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  const a = s * Math.min(l, 1 - l);
+  const f = (k: number) => {
+    const n = (k + h / 30) % 12;
+    return l - a * Math.max(-1, Math.min(n - 3, 9 - n, 1));
+  };
+  return [f(0) * 255, f(8) * 255, f(4) * 255];
+}
+
+/** `#rgb[a]`, `#rrggbb[aa]`, `rgb()/rgba()`, `hsl()/hsla()`, named, `transparent`. */
+export function parseColor(input: string): ParsedColor | null {
+  const s = input.trim().toLowerCase();
+  if (s === 'transparent') return { hex: '#000000', alpha: 0 };
+  if (NAMED_COLORS[s]) return { hex: NAMED_COLORS[s]!, alpha: 1 };
+  let m = /^#([0-9a-f]{3,4})$/.exec(s);
+  if (m) {
+    const [r, g, b, a] = m[1]!.split('').map((c) => parseInt(c + c, 16));
+    return { hex: `#${hex2(r!)}${hex2(g!)}${hex2(b!)}`, alpha: a === undefined ? 1 : a / 255 };
+  }
+  m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/.exec(s);
+  if (m) return { hex: `#${m[1]}`, alpha: m[2] ? round(parseInt(m[2], 16) / 255) : 1 };
+  m =
+    /^rgba?\(\s*([\d.]+)(%?)[\s,]+([\d.]+)(%?)[\s,]+([\d.]+)(%?)(?:[\s,/]+([\d.]+)(%?))?\s*\)$/.exec(
+      s,
+    );
+  if (m) {
+    const ch = (v: string, pct: string) => (pct ? (parseFloat(v) * 255) / 100 : parseFloat(v));
+    const a = m[7] === undefined ? 1 : m[8] ? parseFloat(m[7]) / 100 : parseFloat(m[7]);
+    return {
+      hex: `#${hex2(ch(m[1]!, m[2]!))}${hex2(ch(m[3]!, m[4]!))}${hex2(ch(m[5]!, m[6]!))}`,
+      alpha: a,
+    };
+  }
+  m =
+    /^hsla?\(\s*([\d.]+)(?:deg)?[\s,]+([\d.]+)%[\s,]+([\d.]+)%(?:[\s,/]+([\d.]+)(%?))?\s*\)$/.exec(
+      s,
+    );
+  if (m) {
+    const [r, g, b] = hslToRgb(+m[1]!, +m[2]! / 100, +m[3]! / 100);
+    const a = m[4] === undefined ? 1 : m[5] ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+    return { hex: `#${hex2(r)}${hex2(g)}${hex2(b)}`, alpha: a };
+  }
+  return null;
+}
+
+export function round(n: number, digits = 4): number {
+  const f = 10 ** digits;
+  const r = Math.round(n * f) / f;
+  return Object.is(r, -0) ? 0 : r;
+}

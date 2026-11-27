@@ -16,7 +16,7 @@ c.rpc(method, body, { transit?, accept?, decode?, headers? })
 c.getFile(fileId, { dtcg? })        // ReplicaFile (one Transit request)
 c.getFileIfChanged(fileId)          // ReplicaFile | null (304 via ETag)
 c.getRevision(fileId)               // { revn, vern }
-c.updateFile({ fileId, revn, vern, features, changes | commits, sessionId?, validate? })
+c.updateFile({ fileId, revn, vern, features, changes | commits, sessionId?, validate?, wire?, shapeType? })
 c.getPage(fileId, pageId, { objectId? })
 c.getProjectFiles(projectId) / c.createFile(projectId, name) / c.renameFile / c.deleteFile
 c.getFileLibraries(fileId) / c.getFontVariants(teamId) / c.getFileTokensDtcg(fileId)
@@ -72,6 +72,25 @@ details}}` instead of failing. Plain `changes` fail as a whole. If the
   not the DTCG one consumers know); use `file.tokens` and
   `data.tokensStatus`, or `getFile(id, { dtcg: true })` to add the DTCG export
   from `get-file-tokens`.
+- **Writes are Transit** (`encodeUpdateFileBody`, penpot-model `wire.ts`).
+  Over JSON, `mov-objects`/`reorder-children` silently do nothing, typed
+  `set` values are "invalid shape", `add-page` with a page and
+  `set-token-set` with tokens are rejected. `wire: 'json'` (client option
+  or per call) keeps the old body, with `mod-obj` attrs kebab-cased.
+  `content` is typed with the shape types of the last `getFile` (+ adds
+  since). `wire.conformance.test.ts` round-trips every change type.
+- **set vs assign.** `assign` decodes `value` with the shape schema, then
+  runs a `set` per key that differs, with the same `ignore-touched` /
+  `ignore-geometry`: touched groups are identical (verified on copies:
+  both mark `fill-group`, neither with `ignoreTouched`, neither for an
+  equal value). Geometry marks `geometry-group` unless `ignoreGeometry` or
+  the change is < 1px. Only difference: the editor's
+  `components-changed` looks at `:set` only, so an `assign` on a main
+  instance does not refresh its thumbnail in an open editor (copies are
+  never auto-synced from remote writes either way).
+- **mov-objects `index`** counts the parent's list _before_ the move
+  (moved shapes included): within the same parent, `index = length` puts
+  a shape on top, `length - 1` just below it.
 - **Media.** `upload-file-media-object` is multipart (`file-id`, `name`,
   `is-local`, `content`); Penpot sniffs the bytes and rejects a declared type
   that does not match. We sniff first (PNG, JPEG, GIF, WebP, SVG).

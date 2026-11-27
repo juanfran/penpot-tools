@@ -14,10 +14,11 @@ import {
 export type { MeasureNetworkPolicy } from './sandbox';
 
 /**
- * Tailwind v3 preflight reset, kept in sync with `apps/mcp/src/screenshot.ts`.
- * Same baseline so HTML measured here matches what the converter assumes.
+ * Tailwind v3 preflight reset (as `apps/mcp/src/screenshot.ts`), except for
+ * the root `line-height`: Penpot's default is 1.2, so unstyled text is
+ * measured with the line height Penpot will lay it out with.
  */
-const PREFLIGHT_CSS = `
+export const PREFLIGHT_CSS = `
 *, ::before, ::after {
   box-sizing: border-box;
   border-width: 0;
@@ -25,7 +26,7 @@ const PREFLIGHT_CSS = `
   border-color: currentColor;
 }
 html {
-  line-height: 1.5;
+  line-height: 1.2;
   -webkit-text-size-adjust: 100%;
   -moz-tab-size: 4;
   tab-size: 4;

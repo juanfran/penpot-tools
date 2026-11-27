@@ -1,0 +1,127 @@
+# Components and variants (`penpot-edit/src/components`)
+
+Pure planners `(file, input) → WritePlan` that write components, copies,
+overrides and variants exactly as the Penpot editor does. Nothing is sent:
+pass the plan to `executeWrite`. Every plan is `atomic` (half a component
+operation is a broken component) and carries its inverse, preconditions and
+diff.
+
+Penpot is the spec, never a dependency: the semantics were re-implemented
+from `common/src/app/common/logic/libraries.cljc`, `logic/variants.cljc`,
+`logic/variant_properties.cljc`, `types/component.cljc`, `types/container.cljc`,
+`types/file.cljc`, `types/variant.cljc`, `files/variant.cljc` and the editor
+events in `frontend/src/app/main/data/workspace/{libraries,variants}.cljs`,
+then fixed against the editor itself (see [Oracle](#oracle)).
+
+## API
+
+```ts
+// lifecycle (create.ts)
+planCreateComponent(file, { pageId, shapeIds, name?, componentId?, boardId? })  → plan & { componentId, mainId }
+planRenameComponent(file, componentId, 'Path / Name')        // variant → renames the whole set
+planDeleteComponent(file, componentId)                       // soft delete, like the editor
+planRestoreComponent(file, componentId, { pageId? })
+
+// copies (instantiate.ts, overrides.ts, swap.ts)
+planInstantiate(file, libraryFile | null, componentId, { pageId, parentId?, x?, y?, index?, id? }) → plan & { copyId }
+planOverride(file, copyShapeId, attrs, { positionData? })    // attrs: any shape attr + text / x / y / width / height
+planResetOverrides(file, libraries, copyHeadId)
+planDetach(file, libraries, copyHeadId)
+planSwap(file, libraries, copyHeadId, newComponentId, { libraryFileId?, keepTouched? })
+
+// variants (variants.ts)
+planCombineAsVariants(file, { pageId, mainIds, variantId? })        → plan & { variantId }
+planCreateVariantSet(file, { pageId, mainId, duplicate? })          → plan & { variantId }
+planCreateVariantSetFromShapes(file, { pageId, name, properties?, variants: [{ shapeIds, values }] })
+planAddVariant(file, componentId)                                   → plan & { componentId }
+planAddVariantProperty(file, variantId, { name?, value? })
+planRenameVariantProperty(file, variantId, pos, name)
+planSetVariantPropertyValue(file, componentId, pos, value)
+planRemoveVariantProperty(file, variantId, pos)
+planRenameVariantSet(file, variantId, 'Path / Name')
+planSwitchVariant(file, libraries, copyHeadId, { property: name | pos, value }) → plan & { componentId }
+
+// markup helpers (refs.ts)
+resolveComponentRef(file, libraries, { component: 'Button', variant?: 'Type=Primary, State=Default', fileId? })
+  → { componentId, fileId, component, variant?, warnings }
+mapOverrides(file, libraries, copyRootId, ['Label', 'Icon / Path']) → { ids, missing, ambiguous }
+
+// plumbing
+composePlans(file, [(f) => plan, …])          // chain planners into one atomic plan
+loadLinkedLibraries(client, fileId)           // replicas for the `libraries` arguments
+setFileShared(client, fileId) / linkLibrary(client, fileId, libraryId) / unlinkLibrary(…)
+```
+
+`libraries` is an array (or map by id) of `ReplicaFile`s: the libraries the
+file links (`loadLinkedLibraries`). The file itself is always included.
+Planners throw `ComponentError` for what Penpot refuses (main inside a main,
+shape inside a copy, nesting loops, detaching a nested copy, unknown variant
+value…) and list in `warnings` what they could not reproduce.
+
+## Attributes written
+
+All confirmed against the editor (the conformance suite compares every
+attribute of every shape and component record).
+
+| Operation                                 | What lands in the file                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| create (one board, not a copy)            | board keeps its id; `componentId`, `componentFile` (= file id), `componentRoot: true` (absent inside another instance), `mainInstance: true`; descendants lose `componentRoot`; name normalised to `path / name` (`Icons/Star` → `Icons / Star`) with `ignoreTouched`; `add-component {id, name, path, mainInstanceId, mainInstancePage}`                                                                                                                                                                                                                                                                                                                                                  |
+| create (several shapes, or one non-board) | new board inserted after the first selected shape, bounds of the selection, `fills: []`, `hideInViewer: true`, `showContent: true`, named after the single shape or `Component 1`; shapes moved in at index 0 (boards among them get `hideInViewer: true`), `constraintsH/V: scale`                                                                                                                                                                                                                                                                                                                                                                                                        |
+| instantiate                               | main tree cloned in pre-order with new ids, moved by `(x, y) − main root position` (selrect, points, x/y, path content, text position data); every shape `shapeRef` → the shape it copies in the **near** main (nested copies point to the nested copy inside the main), no `touched` / `mainInstance` / `variantId` / `variantName`; root `componentId`, `componentFile` (library id), `componentRoot: true` (absent inside a component), main name; nested heads keep their `componentId`/`componentFile`; root drops the swap-keep attrs (`layoutItem*`, `interactions`) except `auto` sizing on layout boards; frame ids remapped, grid cells remapped; appended on top unless `index` |
+| override                                  | plain `set` ops, no `ignoreTouched`: the **backend** adds the sync group to `touched` (verified; our applier mirrors it): `fills` → `fill-group`, `name` → `name-group`, text `content` → `content-group` + `text-content-text` / `-attribute` / `-structure`, geometry → `geometry-group`, … (table: `SYNC_ATTRS` in `apply/touched.ts`). `text` keeps every leaf style (font ids…); stale `positionData` is cleared unless given                                                                                                                                                                                                                                                         |
+| reset                                     | every synced attr (`UPDATABLE_ATTRS`) set back to the repositioned main value with `ignoreTouched`; extra children removed, missing ones re-added (`shapeRef`, `remoteSynced` per below), reordered; `appliedTokens` copied; `set-touched null`; `remoteSynced` cleared when resetting a top copy, `true` on every shape when resetting a nested copy; a swapped nested copy also resets its parent copy (un-swap)                                                                                                                                                                                                                                                                         |
+| detach                                    | copy root and plain children lose `componentId`, `componentFile`, `componentRoot`, `mainInstance`, `remoteSynced`, `shapeRef`, `touched`; nested heads stay copies: `componentRoot: true` when the root was a top copy, swap slot removed (`touched: []`), otherwise `shapeRef` advanced one level (to where the referenced shape pointed) and `touched` = own ∪ ref's normal groups (written even when empty, `[]`)                                                                                                                                                                                                                                                                       |
+| swap                                      | old subtree deleted, new copy cloned **with the old root id** at the old `x/y`, same parent and index; old `layoutItem*` restored (+ their touched groups); inside a component the root gets `touched: ['swap-slot-<id>']`, `<id>` = Penpot `find-swap-slot` (the near-main shape that slot belongs to)                                                                                                                                                                                                                                                                                                                                                                                    |
+| rename                                    | `mod-component {name, path}` (+ variant fields kept), main root `name: 'path / name'`, copies whose `name-group` is untouched follow (also through nested chains)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| delete                                    | `del-component` first (the record stores the main shapes: `deleted: true`, `objects`), then `del-obj` of the main (children first, `ignoreTouched`); empty groups / variant containers go too; copies are left pointing at the deleted component                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| restore                                   | stored shapes re-added (appended on top of their old parent, `componentRoot: true`), then `restore-component {id, pageId}`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| combine                                   | container board: bounds + 30 px margin, `r1–r4: 20`, `fills: []`, stroke `inner solid #bb97d8 2px`, `isVariantContainer: true`, named after the common path prefix (`Component` when none), appended to the common parent; mains moved in (reverse order), renamed to the set name, `variantId`, `variantName`, `constraintsH: left`, `constraintsV: top`, `fixedScroll: false`, boards `hideInViewer: true`; components `name`/`path` = `split(set name)`, `variantId`, `variantProperties` from the names (`Button / Primary` → `Property 1 = Primary`; blanks → `Value N`)                                                                                                              |
+| create set (one component)                | same container but flex row (`gap 20`, `padding 30`, auto sizing, `hideInViewer`, `showContent`), `Property 1 = Value 1` (or path items), duplicate variant `Value 2`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| add variant                               | main tree duplicated (new ids, same `variantId`), new component with the same properties and the last one set to `Value N` (N = distinct values + 1), placed at index 0 of the container; container widened (+ width + 20)                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| properties                                | add: `{name, ""}` to every variant (`Property N` by default, ` (n)` on clashes); rename: name at `pos`; value: one component + its main's `variantName`; remove: drop `pos` from every variant, then Penpot's `sanitize-properties-set` (later duplicates become `Secondary (1)`) and `variantName`                                                                                                                                                                                                                                                                                                                                                                                        |
+| switch                                    | swap to the nearest sibling (Penpot weighted distance) keeping overrides where both variants agree: an attr is copied only if touched, allowed for the type, and the old and new mains have the same value (`content` / `selrect` / `points` excepted, with Penpot's text rules)                                                                                                                                                                                                                                                                                                                                                                                                           |
+
+## Touched groups in short
+
+`touched` is a set of sync groups (`fill-group`, `name-group`,
+`content-group`, `text-content-text`, `geometry-group`, …) plus swap slots
+(`swap-slot-<uuid>`). The backend computes it for `set` / `assign` without
+`ignoreTouched` (verified live); planners use `ignoreTouched` exactly where
+Penpot does (instantiate, sync/reset, variant switch, swap bookkeeping) and
+`set-touched` / `set-remote-synced` where Penpot does.
+
+## Oracle
+
+`conformance/oracle.ts` loads the real Penpot workspace in headless Chromium
+(token injected as `Authorization: Token …` on same-origin `api/`/`assets/`,
+websockets closed), dispatches the editor's own events
+(`app.main.data.workspace.libraries/instantiate-component`, `…/reset-component`,
+`…variants/combine-as-variants`, …) on its store, waits for
+`debug.persistenceState().clean`, and reads the file back over RPC. That
+needs a development build (namespaces on `globalThis`), which the devenv
+serves.
+
+`conformance/components.conformance.test.ts` ("vuelta"): each case is built
+from identical twins in one file, once by our planner (through
+`executeWrite`) and once by the editor, and compared attribute by attribute
+(`twins.ts`: ids mapped, numbers ±1e-3, `touched` as a set with `[]` ≡
+absent, text `positionData` skipped). It also checks that opening the file
+does not rewrite our shapes, that the inverses undo on the real backend, and
+at the end that the editor validates the file (`debug.validate()` → `{}`), logs
+no error, does not save anything on open (revn unchanged) and that no
+`internal/repair` snapshot exists.
+
+```sh
+PENPOT_CONFORMANCE=1 npx vitest run src/components/conformance
+```
+
+## Limits (reported in `warnings` or as errors)
+
+- Keep-touched on a variant switch does not keep **swapped** nested copies
+  (they are replaced by the new variant's own), nor path overrides.
+- Copies placed in a grid layout are not assigned a cell; in a flex layout
+  siblings are not reflowed (use the layout engine).
+- Text position data is cleared on text overrides unless provided.
+- Main → copy propagation is done only for the names our planners change
+  (rename); other main edits still need Penpot's sync (on open).
+- Copies in other files are not touched (Penpot syncs them when opened).

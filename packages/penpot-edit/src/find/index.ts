@@ -1,0 +1,25 @@
+export {
+  findShapes,
+  PageQuery,
+  SelectorError,
+  componentKind,
+  shapeText,
+  fillColors,
+  strokeColors,
+  type FindArgs,
+  type FindMatch,
+  type FindResult,
+} from './find.ts';
+export {
+  checkSelector,
+  compilePattern,
+  compilePathPattern,
+  compileTextPattern,
+  colorMatcher,
+  parseHex,
+  normalizeKind,
+  type Selector,
+  type ShapeKind,
+  type ColorQuery,
+  type ComponentQuery,
+} from './selector.ts';

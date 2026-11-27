@@ -84,7 +84,7 @@ describe('strokesFromComputed', () => {
     ]);
   });
 
-  it('skips non-uniform borders', () => {
+  it('maps per-side borders to Penpot per-side stroke widths', () => {
     const r = strokesFromComputed(
       style({
         borderTopWidth: '2px',
@@ -93,7 +93,44 @@ describe('strokesFromComputed', () => {
         borderLeftWidth: '0px',
       }),
     );
-    expect(r.strokes).toEqual([]);
+    expect(r.strokes).toEqual([
+      {
+        strokeColor: '#000000',
+        strokeOpacity: 1,
+        strokeStyle: 'solid',
+        strokeWidth: 2,
+        strokeAlignment: 'inner',
+        strokeWidthTop: 2,
+        strokeWidthRight: 0,
+        strokeWidthBottom: 2,
+        strokeWidthLeft: 0,
+      },
+    ]);
+  });
+
+  it('maps an inset ring (Chrome puts inset last) to an inner stroke', () => {
+    const r = strokesFromComputed(style({ boxShadow: 'rgb(0, 0, 0) 0px 0px 0px 1px inset' }));
+    expect(r.strokes).toEqual([
+      {
+        strokeColor: '#000000',
+        strokeOpacity: 1,
+        strokeStyle: 'solid',
+        strokeWidth: 1,
+        strokeAlignment: 'inner',
+      },
+    ]);
+    expect(r.consumedShadowIndices.has(0)).toBe(true);
+  });
+
+  it('maps outline to an outer stroke', () => {
+    const r = strokesFromComputed(
+      style({ outlineStyle: 'solid', outlineWidth: '2px', outlineColor: 'rgb(255, 0, 0)' }),
+    );
+    expect(r.strokes[0]).toMatchObject({
+      strokeWidth: 2,
+      strokeAlignment: 'outer',
+      strokeColor: '#FF0000',
+    });
   });
 
   it('detects an outer stroke from the converter-style box-shadow', () => {

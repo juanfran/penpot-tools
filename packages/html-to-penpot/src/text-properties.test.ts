@@ -54,27 +54,21 @@ describe('integration — text typography round-trip', () => {
     expect(leaf?.letterSpacing).toBe('-2');
   }, 20_000);
 
-  it('pre-applies text-transform:uppercase so the stored glyphs are upper-cased', async () => {
-    // Pre-fix: Chromium normalises `text-transform` at render time; the
-    // walker only ever sees the authored "hello" glyphs and Penpot's
-    // textTransform field was hardcoded to 'none'. Result: a TOWNHOUSE chip
-    // authored as `<span style="text-transform:uppercase">townhouse</span>`
-    // landed in Penpot as lowercase. Now the build step applies the transform
-    // to the stored text so the chip reads correctly even after edits.
+  it('stores text-transform on the leaf and keeps the authored glyphs (as Penpot does)', async () => {
+    // Penpot keeps `textTransform` as a leaf attribute and applies it when
+    // rendering (penpot-text "textTransform is stored, not applied"), so the
+    // authored characters stay editable.
     const html = `<div data-name="Card" style="width:300px; height:40px;">
       <span data-name="Cap" style="font-size:14px; text-transform:uppercase;">hello</span>
     </div>`;
     const { changes, warnings } = await htmlToChanges(html, { pageId: PAGE_ID });
     const leaf = textLeaf(shapesFrom(changes).find((s) => s.name === 'Cap')!);
-    expect(leaf?.text).toBe('HELLO');
-    // We pre-applied, so the stored value is already upper-cased glyphs and
-    // no further transform must be re-applied by Penpot's text engine.
-    expect(leaf?.textTransform).toBe('none');
-    // No warning — the transform was honoured silently.
+    expect(leaf?.text).toBe('hello');
+    expect(leaf?.textTransform).toBe('uppercase');
     expect(warnings.find((w) => w.toLowerCase().includes('text-transform'))).toBeUndefined();
   }, 20_000);
 
-  it('pre-applies text-transform:lowercase and capitalize too', async () => {
+  it('stores lowercase and capitalize too', async () => {
     const html = `<div data-name="Card" style="width:600px; height:120px;">
       <span data-name="Down" style="font-size:14px; text-transform:lowercase;">SHOUTY</span>
       <span data-name="Cap" style="font-size:14px; text-transform:capitalize;">hello world</span>
@@ -82,7 +76,7 @@ describe('integration — text typography round-trip', () => {
     const { changes } = await htmlToChanges(html, { pageId: PAGE_ID });
     const down = textLeaf(shapesFrom(changes).find((s) => s.name === 'Down')!);
     const cap = textLeaf(shapesFrom(changes).find((s) => s.name === 'Cap')!);
-    expect(down?.text).toBe('shouty');
-    expect(cap?.text).toBe('Hello World');
+    expect(down).toMatchObject({ text: 'SHOUTY', textTransform: 'lowercase' });
+    expect(cap).toMatchObject({ text: 'hello world', textTransform: 'capitalize' });
   }, 20_000);
 });

@@ -108,8 +108,31 @@ On purpose stricter than Penpot:
   nothing); legacy ones real files still carry (`fillStyleId`, `isOrphan`,
   `componentPropertyReferences`, `strokeStyleId`) are allowed;
 - `set-tokens-lib` is refused (it replaces the whole library);
-- `del-component.skipUndelete` is refused over JSON: Penpot reads
-  `:skip-undelete?` and JSON's `skipUndelete` becomes `:skip-undelete`.
+- with `{ wire: 'json' }`, `del-component.skipUndelete` is refused: Penpot
+  reads `:skip-undelete?` and JSON's `skipUndelete` becomes `:skip-undelete`.
+
+## Typed Transit writes (`wire.ts`)
+
+`encodeUpdateFileBody({ id, sessionId, revn, vern, features?, changes |
+changesWithMetadata, skipValidate? }, { shapeType?, verbose? })` → Transit
+text for `update-file`. Also `updateFileBodyToTransit` / `changeToTransit`
+(typed trees), `shapeToTransit`, `attrToTransit`, `parseSvgPath`,
+`WireEncodeError`.
+
+Penpot decodes every body (JSON or Transit) with its schemas, but
+`mod-obj` `set` values, `add-page` `page` and mov/reorder `shapes` are
+`::sm/any`: nothing coerces them, so over JSON they store strings. The
+encoder types every value from the wire annotations on the zod schemas
+(`wireAnnotation`): uuids `~u`, enums and `type`/`attr` keywords, kebab
+keyword keys, `rect`/`matrix`/`point`/`shape` records, sets (`touched`,
+token status ids, theme sets), maps with uuid keys (grid cells, page
+objects/guides/flows), token-set `tokens` as an `ordered-map` of
+`penpot/token` records (with the `description`/`modified-at` Penpot
+requires), path content as `penpot/path-data` bytes, nil for
+required-but-nullable keys (`before-path`, shadow `id`), `:skip-undelete?`.
+`content` is typed by shape type (`shapeType`, shapes added in the same
+body, else inferred). A `set` of an SVG path using arcs/quadratics becomes
+an `assign` (Penpot parses it; same touched semantics).
 
 Not covered: referential integrity (parent/frame/page exist). Penpot only
 checks that with its `file-validation` flag, which the devenv does not
@@ -126,9 +149,12 @@ engine must check it against its replica.
   (nested) / `S-name` → token-set, `themes` is group → name → theme (always
   with the hidden theme `""/__PENPOT__HIDDEN__TOKEN__THEME__`, id 0).
   `get-file-tokens` returns DTCG with the _real_ activation.
-- Transit request bodies are not run through the JSON decoders: keywords and
-  uuids must be tagged (`kw`, `uuid`); JSON bodies get strings coerced by the
-  schemas. Writes are simplest as JSON.
+- Both JSON and Transit bodies go through the same schema decoder, which
+  only coerces typed slots (see "Typed Transit writes"). Transit map keys are
+  taken verbatim, so they must be kebab keywords.
+- In compact Transit a tag (`~#point`) takes its cache code before the
+  strings inside its value; getting this order wrong makes Penpot resolve
+  later `^` codes to other keys.
 - `ordered-map` payloads are vectors of `[k, v]` pairs; JS objects reorder
   integer-like keys, so use `orderedEntries(obj)` for the wire order.
 - Valid token types: `boolean border-radius color dimensions font-family

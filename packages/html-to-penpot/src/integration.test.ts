@@ -264,9 +264,9 @@ describe('integration — chip auto-split with circular radius', () => {
 
     expect(text).toBeDefined();
     expect(text!.content?.verticalAlign).toBe('center');
-    // Drill down to the leaf textAlign — paragraph-set → paragraph → leaf.
-    const leaf = text!.content?.children?.[0]?.children?.[0]?.children?.[0];
-    expect(leaf?.textAlign).toBe('center');
+    // textAlign is a paragraph attribute in Penpot (root → paragraph-set → paragraph).
+    const paragraph = text!.content?.children?.[0]?.children?.[0] as { textAlign?: string };
+    expect(paragraph?.textAlign).toBe('center');
   }, 20_000);
 
   it('keeps a non-flex chip with text-align:right anchored to the right', async () => {
@@ -296,8 +296,8 @@ describe('integration — chip auto-split with circular radius', () => {
 
     expect(text).toBeDefined();
     expect(text!.content?.verticalAlign).toBe('top');
-    const leaf = text!.content?.children?.[0]?.children?.[0]?.children?.[0];
-    expect(leaf?.textAlign).toBe('right');
+    const paragraph = text!.content?.children?.[0]?.children?.[0] as { textAlign?: string };
+    expect(paragraph?.textAlign).toBe('right');
   }, 20_000);
 });
 
@@ -341,9 +341,9 @@ describe('integration — editorial overlapping composition', () => {
     // Photo: 20px corners.
     expect(photo!.r1).toBe(20);
 
-    // Stamp rotation: CSS rotate(-7deg) → Penpot rotation +7 (sign-flipped per
-    // converter convention).
-    expect(stamp!.rotation).toBeCloseTo(7, 1);
+    // Stamp rotation: Penpot's rotation is clockwise-positive in [0, 360),
+    // like CSS: rotate(-7deg) → 353 (penpot-geom, checked against Penpot).
+    expect(stamp!.rotation).toBe(353);
 
     // Stats card: 14px radius + a parsed shadow.
     expect(stats!.r1).toBe(14);

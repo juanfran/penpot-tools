@@ -627,10 +627,16 @@ class Encoder {
     return this.str('~:' + (this.kebabKeys ? toKebab(k) : k), true);
   }
 
-  private tag(tag: string, rep: unknown): unknown {
+  /**
+   * A tagged value. `rep` is a thunk: the tag is written before its value,
+   * so it must take its cache code before anything inside the value does,
+   * or the reader resolves later `^` codes to the wrong strings.
+   */
+  private tag(tag: string, rep: () => unknown): unknown {
     const t = this.str('~#' + tag, false);
-    if (this.verbose) return { [t]: rep };
-    return [t, rep];
+    const value = rep();
+    if (this.verbose) return { [t]: value };
+    return [t, value];
   }
 
   private map(entries: Array<[unknown, unknown]>, plainKeys: boolean): unknown {
@@ -638,9 +644,11 @@ class Encoder {
     if (!plainKeys) {
       const composite = entries.some(([k]) => this.isComposite(k));
       if (composite) {
-        const flat: unknown[] = [];
-        for (const [k, v] of entries) flat.push(this.enc(k), this.enc(v));
-        return this.tag('cmap', flat);
+        return this.tag('cmap', () => {
+          const flat: unknown[] = [];
+          for (const [k, v] of entries) flat.push(this.enc(k), this.enc(v));
+          return flat;
+        });
       }
     }
     if (this.verbose) {
@@ -701,43 +709,33 @@ class Encoder {
     }
     if (o instanceof TaggedValue) {
       if (o.tag.length === 1 && typeof o.value === 'string') return this.scalarString(o, false);
-      return this.tag(o.tag, this.enc(o.value));
+      return this.tag(o.tag, () => this.enc(o.value));
     }
     const tag = (o as { [TRANSIT_TAG]?: string })[TRANSIT_TAG];
     if (o instanceof Set) {
-      const items = [...o].map((x) => this.enc(x));
-      return this.tag(tag ?? 'set', items);
+      return this.tag(tag ?? 'set', () => [...o].map((x) => this.enc(x)));
     }
     if (Array.isArray(o)) {
       if (tag === 'set' || tag === 'ordered-set' || tag === 'list' || tag === 'penpot/fills') {
-        return this.tag(
-          tag,
-          o.map((x) => this.enc(x)),
-        );
+        return this.tag(tag, () => o.map((x) => this.enc(x)));
       }
       return o.map((x) => this.enc(x));
     }
     if (o instanceof Map) {
       if (tag === 'ordered-map') {
-        return this.tag(
-          tag,
-          [...o].map(([k, val]) => [this.enc(k), this.enc(val)]),
-        );
+        return this.tag(tag, () => [...o].map(([k, val]) => [this.enc(k), this.enc(val)]));
       }
-      const rep = this.map([...o], false);
-      return tag ? this.tag(tag, rep) : rep;
+      return tag ? this.tag(tag, () => this.map([...o], false)) : this.map([...o], false);
     }
     if (isPlainObject(o) || tag !== undefined) {
       const entries = Object.entries(o).filter(([, val]) => val !== undefined);
       if (tag === 'ordered-map') {
         // Keys of an ordered-map are kept as given (Penpot uses string keys there).
-        return this.tag(
-          tag,
+        return this.tag(tag, () =>
           entries.map(([k, val]) => [this.str(escapeString(k), false), this.enc(val)]),
         );
       }
-      const rep = this.map(entries, true);
-      return tag ? this.tag(tag, rep) : rep;
+      return tag ? this.tag(tag, () => this.map(entries, true)) : this.map(entries, true);
     }
     throw new Error(`transit: cannot encode ${Object.prototype.toString.call(o)}`);
   }

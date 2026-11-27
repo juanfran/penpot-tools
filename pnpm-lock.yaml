@@ -266,6 +266,15 @@ importers:
       '@penpot-tools/converter':
         specifier: workspace:*
         version: link:../converter
+      '@penpot-tools/penpot-geom':
+        specifier: workspace:*
+        version: link:../penpot-geom
+      '@penpot-tools/penpot-model':
+        specifier: workspace:*
+        version: link:../penpot-model
+      '@penpot-tools/penpot-text':
+        specifier: workspace:*
+        version: link:../penpot-text
       playwright:
         specifier: ^1.59.1
         version: 1.59.1
@@ -2730,10 +2739,6 @@ packages:
   '@xmldom/xmldom@0.8.13':
     resolution: {integrity: sha512-KRYzxepc14G/CEpEGc3Yn+JKaAeT63smlDr+vjB8jRfgTBBI9wRj/nkQEO+ucV8p8I9bfKLWp37uHgFrbntPvw==}
     engines: {node: '>=10.0.0'}
-
-  '@xmldom/xmldom@0.9.10':
-    resolution: {integrity: sha512-A9gOqLdi6cV4ibazAjcQufGj0B1y/vDqYrcuP6d/6x8P27gRS8643Dj9o1dEKtB6O7fwxb2FgBmJS2mX7gpvdw==}
-    engines: {node: '>=14.6'}
 
   abbrev@4.0.0:
     resolution: {integrity: sha512-a1wflyaL0tHtJSmLSOVybYhy22vRih4eduhhrkcjgrWGnRfrZtovJ2FRjxuTtkkj47O/baf0R86QU5OuYpz8fA==}
@@ -7934,8 +7939,6 @@ snapshots:
 
   '@xmldom/xmldom@0.8.13': {}
 
-  '@xmldom/xmldom@0.9.10': {}
-
   abbrev@4.0.0: {}
 
   accepts@2.0.0:
@@ -10078,7 +10081,6 @@ snapshots:
 
   plist@3.1.1:
     dependencies:
-      '@xmldom/xmldom': 0.9.10
       base64-js: 1.5.1
       xmlbuilder: 15.1.1
 

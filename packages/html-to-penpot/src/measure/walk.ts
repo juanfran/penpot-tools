@@ -19,38 +19,273 @@ export const NON_RENDERABLE_TAGS = [
   'base',
 ] as const;
 
+/** Computed-style keys the walker copies onto every node (`PickedComputedStyle`). */
+export const STYLE_KEYS = [
+  'display',
+  'position',
+  'transform',
+  'opacity',
+  'mixBlendMode',
+  'filter',
+  'backdropFilter',
+  'visibility',
+  'backgroundColor',
+  'backgroundImage',
+  'backgroundSize',
+  'backgroundPosition',
+  'backgroundRepeat',
+  'backgroundClip',
+  'borderTopWidth',
+  'borderRightWidth',
+  'borderBottomWidth',
+  'borderLeftWidth',
+  'borderTopColor',
+  'borderRightColor',
+  'borderBottomColor',
+  'borderLeftColor',
+  'borderTopStyle',
+  'borderRightStyle',
+  'borderBottomStyle',
+  'borderLeftStyle',
+  'borderTopLeftRadius',
+  'borderTopRightRadius',
+  'borderBottomRightRadius',
+  'borderBottomLeftRadius',
+  'outlineWidth',
+  'outlineStyle',
+  'outlineColor',
+  'outlineOffset',
+  'boxShadow',
+  'boxSizing',
+  'clipPath',
+  'maskImage',
+  'flexDirection',
+  'flexWrap',
+  'justifyContent',
+  'alignItems',
+  'alignContent',
+  'alignSelf',
+  'justifyItems',
+  'justifySelf',
+  'rowGap',
+  'columnGap',
+  'paddingTop',
+  'paddingRight',
+  'paddingBottom',
+  'paddingLeft',
+  'marginTop',
+  'marginRight',
+  'marginBottom',
+  'marginLeft',
+  'gridTemplateColumns',
+  'gridTemplateRows',
+  'gridTemplateAreas',
+  'gridAutoRows',
+  'gridAutoColumns',
+  'gridRowStart',
+  'gridRowEnd',
+  'gridColumnStart',
+  'gridColumnEnd',
+  'gridAutoFlow',
+  'zIndex',
+  'fontFamily',
+  'fontSize',
+  'fontWeight',
+  'fontStyle',
+  'lineHeight',
+  'letterSpacing',
+  'color',
+  'textAlign',
+  'textTransform',
+  'textDecorationLine',
+  'textOverflow',
+  'textShadow',
+  'whiteSpace',
+  'direction',
+  'verticalAlign',
+  'overflowX',
+  'overflowY',
+  'objectFit',
+  'objectPosition',
+  'flexGrow',
+  'flexShrink',
+  'flexBasis',
+  'width',
+  'height',
+  'minWidth',
+  'maxWidth',
+  'minHeight',
+  'maxHeight',
+] as const;
+
+/**
+ * Properties whose *specified* value the builder needs (the computed value is
+ * always resolved px): an authored `width` means "fixed", none means "hug".
+ */
+export const AUTHORED_KEYS = [
+  'width',
+  'height',
+  'min-width',
+  'max-width',
+  'min-height',
+  'max-height',
+  'flex-basis',
+  'line-height',
+  'grid-template-columns',
+  'grid-template-rows',
+  'grid-template-areas',
+  'grid-auto-rows',
+  'grid-auto-columns',
+] as const;
+
 /**
  * Source of the in-page DOM walker. This file is read as a string by the
  * headless driver and injected into the page via `page.evaluate(walkSource)`.
  *
  * It MUST be self-contained — no imports, no closure references — because it
  * runs in the browser context where TypeScript types are erased and our
- * package's runtime is not available.
+ * package's runtime is not available. Page scripts never run (JavaScript is
+ * disabled for the page); `evaluate` still works through DevTools.
+ *
+ * Geometry: every element's CSS transform is read first, then all transforms
+ * are switched off so `getBoundingClientRect()` returns the untransformed
+ * layout box. Transforms do not take part in layout, so this changes no
+ * position, only what we read; an element that was a containing block only
+ * because of its transform gets `position: relative` to stay one. The builder
+ * re-applies each transform (around its origin) with penpot-geom.
  */
 export const WALKER_SOURCE = `
 (() => {
   const NON_RENDERABLE = ${JSON.stringify(NON_RENDERABLE_TAGS)};
-  const STYLE_KEYS = [
-    'display','position','transform','opacity','mixBlendMode','filter',
-    'backgroundColor','backgroundImage',
-    'borderTopWidth','borderRightWidth','borderBottomWidth','borderLeftWidth',
-    'borderTopColor','borderTopStyle',
-    'borderTopLeftRadius','borderTopRightRadius','borderBottomRightRadius','borderBottomLeftRadius',
-    'boxShadow',
-    'flexDirection','justifyContent','alignItems','rowGap','columnGap',
-    'paddingTop','paddingRight','paddingBottom','paddingLeft',
-    'gridTemplateColumns','gridTemplateRows','gridRowStart','gridColumnStart','gridAutoFlow',
-    'fontFamily','fontSize','fontWeight','fontStyle','lineHeight','letterSpacing',
-    'color','textAlign','textTransform',
-    'flexGrow','flexShrink','flexBasis',
-    'width','height'
-  ];
+  const STYLE_KEYS = ${JSON.stringify(STYLE_KEYS)};
+  const AUTHORED_KEYS = ${JSON.stringify(AUTHORED_KEYS)};
+  // Replaced elements: never text, never inside a text run.
+  const LEAF_TAGS = ['img','svg','input','select','textarea','video','canvas','iframe','object','embed','audio','math','picture'];
+  // Not part of a text run either (they are boxes of their own).
+  const NOT_INLINE_TAGS = LEAF_TAGS.concat(['button','table']);
 
   const inner = document.getElementById('penpot-inner');
   if (!inner) return { nodes: [], warnings: [], origin: { x: 0, y: 0 } };
-
-  // Compute the bounding rect across all visible descendants and use it as origin.
   const all = Array.from(inner.querySelectorAll('*'));
+
+  // ── 1. Transforms, read before switching them off. ────────────────────
+  function parseAngle(v) {
+    const m = String(v).match(/(-?[0-9.]+(?:e-?[0-9]+)?)(deg|rad|turn|grad)?/);
+    if (!m) return 0;
+    const n = parseFloat(m[1]);
+    const u = m[2] || 'deg';
+    if (u === 'rad') return n * 180 / Math.PI;
+    if (u === 'turn') return n * 360;
+    if (u === 'grad') return n * 0.9;
+    return n;
+  }
+  const transforms = new Map();
+  for (const el of all) {
+    const cs = getComputedStyle(el);
+    const t = cs.transform, tr = cs.translate, ro = cs.rotate, sc = cs.scale;
+    const has = (v) => v && v !== 'none';
+    if (!has(t) && !has(tr) && !has(ro) && !has(sc)) continue;
+    let m = new DOMMatrix();
+    let is3d = false;
+    const r = el.getBoundingClientRect();
+    if (has(tr)) {
+      const parts = tr.split(/ +/);
+      const len = (s, base) => s && s.endsWith('%') ? parseFloat(s) / 100 * base : parseFloat(s || '0');
+      if (parts[2] && parseFloat(parts[2]) !== 0) is3d = true;
+      m = m.translate(len(parts[0], el.offsetWidth) || 0, len(parts[1], el.offsetHeight) || 0);
+    }
+    if (has(ro)) {
+      const parts = ro.split(/ +/);
+      if (parts.length > 1 && parts[0] !== 'z') is3d = true;
+      m = m.rotate(parseAngle(parts[parts.length - 1]));
+    }
+    if (has(sc)) {
+      const parts = sc.split(/ +/).map(parseFloat);
+      m = m.scale(parts[0], parts.length > 1 ? parts[1] : parts[0]);
+    }
+    if (has(t)) {
+      const tm = new DOMMatrix(t);
+      if (!tm.is2D) is3d = true;
+      m = m.multiply(tm);
+    }
+    const o = cs.transformOrigin.split(/ +/).map(parseFloat);
+    transforms.set(el, {
+      m: { a: m.a, b: m.b, c: m.c, d: m.d, e: m.e, f: m.f },
+      origin: { x: o[0] || 0, y: o[1] || 0 },
+      is3d,
+      wasStatic: cs.position === 'static',
+    });
+  }
+  for (const [el, t] of transforms) {
+    // A transformed element is the containing block of its absolute/fixed
+    // descendants; keep it one once the transform is gone.
+    if (t.wasStatic) el.style.setProperty('position', 'relative');
+  }
+  const off = document.createElement('style');
+  off.setAttribute('data-penpot-walker', '');
+  off.textContent = '#penpot-inner, #penpot-inner * { transform: none !important; translate: none !important; rotate: none !important; scale: none !important; }';
+  document.head.appendChild(off);
+
+  // ── 2. Authored values from the CSSOM (inline style wins). ────────────
+  const rules = [];
+  function collectRules(list) {
+    for (const rule of Array.from(list || [])) {
+      if (rule.type === 1) rules.push(rule);
+      else if (rule.type === 4) {
+        try { if (window.matchMedia(rule.media.mediaText).matches) collectRules(rule.cssRules); } catch (e) {}
+      } else if (rule.cssRules) collectRules(rule.cssRules);
+    }
+  }
+  for (const sheet of Array.from(document.styleSheets)) {
+    const owner = sheet.ownerNode;
+    if (owner && owner.hasAttribute && (owner.hasAttribute('data-penpot-preflight') || owner.hasAttribute('data-penpot-walker') || owner.hasAttribute('data-penpot-fonts'))) continue;
+    try { collectRules(sheet.cssRules); } catch (e) {}
+  }
+  function specificity(sel) {
+    const s = sel.replace(/::?[a-zA-Z-]+\\(/g, '(');
+    const ids = (s.match(/#[\\w-]+/g) || []).length;
+    const cls = (s.match(/(\\.[\\w-]+|\\[[^\\]]*\\]|:[\\w-]+)/g) || []).length;
+    const tags = (s.replace(/#[\\w-]+|\\.[\\w-]+|\\[[^\\]]*\\]|:[\\w-]+/g, ' ').match(/[a-zA-Z][\\w-]*/g) || []).length;
+    return ids * 10000 + cls * 100 + tags;
+  }
+  function splitSelectors(text) {
+    const out = []; let depth = 0; let cur = '';
+    for (const ch of text) {
+      if (ch === '(' || ch === '[') depth++;
+      if (ch === ')' || ch === ']') depth--;
+      if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
+      cur += ch;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
+  function authoredOf(el) {
+    const best = {};
+    rules.forEach((rule, order) => {
+      let spec = -1;
+      for (const sel of splitSelectors(rule.selectorText || '')) {
+        try { if (el.matches(sel)) spec = Math.max(spec, specificity(sel)); } catch (e) {}
+      }
+      if (spec < 0) return;
+      for (const k of AUTHORED_KEYS) {
+        const v = rule.style.getPropertyValue(k);
+        if (!v) continue;
+        const imp = rule.style.getPropertyPriority(k) === 'important';
+        const rank = (imp ? 1e9 : 0) + spec * 1e4 + order;
+        if (!best[k] || best[k].rank <= rank) best[k] = { v: v.trim(), rank };
+      }
+    });
+    const out = {};
+    for (const k of AUTHORED_KEYS) {
+      const inline = el.style.getPropertyValue(k);
+      const inlineImp = el.style.getPropertyPriority(k) === 'important';
+      if (inline && (!best[k] || best[k].rank < 1e9 || inlineImp)) out[k] = inline.trim();
+      else if (best[k]) out[k] = best[k].v;
+    }
+    return out;
+  }
+
+  // ── 3. Origin: top-left of every visible layout box. ──────────────────
   let minLeft = Infinity, minTop = Infinity;
   for (const el of all) {
     const r = el.getBoundingClientRect();
@@ -67,43 +302,6 @@ export const WALKER_SOURCE = `
   const nodes = [];
   const warnings = [];
   const tagRe = /^[a-zA-Z][a-zA-Z0-9-]*$/;
-
-  // <br> is a structural line break inside a text run, NOT a separate child
-  // shape. The walker treats elements that mix text + <br> (and only <br>) as
-  // a single text leaf — the joined text carries explicit "\\n" markers that
-  // Penpot's text engine renders as paragraph breaks. Without this special-
-  // case the LLM-natural \`<div>Casa<br/>Olivar</div>\` lost both runs because
-  // the parent fell out of the text branch and the <br> became a 0-px rect.
-  function isLeafLikeForText(el) {
-    for (const child of Array.from(el.childNodes)) {
-      if (child.nodeType !== Node.ELEMENT_NODE) continue;
-      const tag = child.tagName ? child.tagName.toLowerCase() : '';
-      if (tag !== 'br') return false;
-    }
-    return true;
-  }
-
-  // Detects "orphan text": a non-whitespace text node living alongside element
-  // children (e.g. <p>Hello <span>world</span></p> — "Hello " is dropped because
-  // the walker only captures text on pure leaves). Returns the dropped runs so
-  // we can show them in the warning. <br>-only siblings don't count as
-  // "elements" here — those mix-with-text patterns are now captured.
-  function orphanTextRuns(el) {
-    let hasNonBrElementChild = false;
-    for (const c of Array.from(el.childNodes)) {
-      if (c.nodeType !== Node.ELEMENT_NODE) continue;
-      const tag = c.tagName ? c.tagName.toLowerCase() : '';
-      if (tag !== 'br') { hasNonBrElementChild = true; break; }
-    }
-    if (!hasNonBrElementChild) return null;
-    const runs = [];
-    for (const c of Array.from(el.childNodes)) {
-      if (c.nodeType !== Node.TEXT_NODE) continue;
-      const t = c.textContent;
-      if (t && t.trim().length > 0) runs.push(t.trim());
-    }
-    return runs.length ? runs : null;
-  }
 
   function pickStyle(el) {
     const cs = getComputedStyle(el);
@@ -122,53 +320,217 @@ export const WALKER_SOURCE = `
     return out;
   }
 
-  // Source HTML often carries newlines/indent inside the element open/close
-  // tags — these are visually collapsed by the browser but kept verbatim in
-  // \`textContent\`, so the stored Penpot string ends up with stray leading
-  // whitespace ("\\n    Tramuntana…\\n  "). Match the browser's default
-  // \`white-space: normal\`: collapse internal whitespace runs to one space and
-  // trim each line's edges. Authors who really want hard whitespace can use
-  // explicit characters or add a \`<pre>\` wrapper later.
-  function normalizeLine(line) {
-    return line.replace(/\\s+/g, ' ').replace(/^ | $/g, '');
+  function isTransparent(c) {
+    return !c || c === 'transparent' || c === 'rgba(0, 0, 0, 0)';
+  }
+  function hasBox(cs) {
+    if (!isTransparent(cs.backgroundColor) || (cs.backgroundImage && cs.backgroundImage !== 'none')) return true;
+    for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
+      if (parseFloat(cs['border' + side + 'Width']) > 0 && cs['border' + side + 'Style'] !== 'none') return true;
+      if (parseFloat(cs['padding' + side]) > 0) return true;
+    }
+    return cs.boxShadow && cs.boxShadow !== 'none';
+  }
+  function hasMargins(cs) {
+    return ['Top', 'Right', 'Bottom', 'Left'].some((s) => parseFloat(cs['margin' + s]) !== 0);
   }
 
-  function getTextContent(el) {
-    // Pure text leaf OR text + <br> only — both become a single text shape.
-    // Anything else means the element has real element children, so it must
-    // become a frame and its loose text runs (if any) are picked up as
-    // "orphan text" warnings instead.
-    let hasNonBrElement = false;
-    let hasBr = false;
-    for (const child of Array.from(el.childNodes)) {
-      if (child.nodeType !== Node.ELEMENT_NODE) continue;
-      const tag = child.tagName ? child.tagName.toLowerCase() : '';
-      if (tag === 'br') { hasBr = true; continue; }
-      hasNonBrElement = true;
-      break;
+  // Inline formatting content: text, <br> and inline elements (any depth).
+  // \`lenient\`: an inline element with its own box (a badge with a
+  // background) still counts; its box is lost (warned by the builder).
+  function isInlineEl(el, lenient) {
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'br') return true;
+    if (NOT_INLINE_TAGS.indexOf(tag) !== -1) return false;
+    if (NON_RENDERABLE.indexOf(tag) !== -1) return true;
+    const cs = getComputedStyle(el);
+    if (cs.display !== 'inline' && cs.display !== 'contents') return false;
+    if (!lenient && hasBox(cs)) return false;
+    return inlineOnly(el, lenient);
+  }
+  function inlineOnly(el, lenient) {
+    for (const c of Array.from(el.childNodes)) {
+      if (c.nodeType === 1 && !isInlineEl(c, lenient)) return false;
     }
-    if (hasNonBrElement) return undefined;
-
-    if (hasBr) {
-      // Walk childNodes in order, joining text runs with explicit "\\n" at
-      // every <br>. Penpot's text engine respects "\\n" once text-content.ts
-      // splits the joined value into paragraphs.
-      const buf = [''];
-      for (const child of Array.from(el.childNodes)) {
-        if (child.nodeType === Node.ELEMENT_NODE) {
-          const tag = child.tagName ? child.tagName.toLowerCase() : '';
-          if (tag === 'br') buf.push('');
-        } else if (child.nodeType === Node.TEXT_NODE) {
-          buf[buf.length - 1] += child.textContent || '';
-        }
+    return true;
+  }
+  function namedDescendant(el) {
+    return !!el.querySelector('[data-name], [data-id], [data-type]');
+  }
+  function hasLooseText(el) {
+    for (const c of Array.from(el.childNodes)) {
+      if (c.nodeType === 3 && (c.textContent || '').trim()) return true;
+    }
+    return false;
+  }
+  function hasText(el) {
+    return (el.textContent || '').trim().length > 0;
+  }
+  // Paragraph collapse: block children that are themselves plain text lines
+  // (no box, no margins) stack exactly like Penpot paragraphs do.
+  function paragraphChildren(el, forced) {
+    const kids = Array.from(el.children).filter((c) => NON_RENDERABLE.indexOf(c.tagName.toLowerCase()) === -1);
+    if (kids.length === 0) return null;
+    for (const c of Array.from(el.childNodes)) {
+      if (c.nodeType === 3 && (c.textContent || '').trim()) return null;
+    }
+    for (const k of kids) {
+      const cs = getComputedStyle(k);
+      if (cs.display !== 'block') return null;
+      if (!inlineOnly(k, true)) return null;
+      if (!forced && (k.tagName.toLowerCase() !== 'p' || hasBox(cs) || hasMargins(cs))) return null;
+      if (!forced && k.attributes.length > 0) {
+        // Anything with its own name/id/class is a layer the author wants.
+        for (const a of Array.from(k.attributes)) if (a.name !== 'style') return null;
       }
-      const joined = buf.map(normalizeLine).join('\\n');
-      return joined.replace(/^\\s+|\\s+$/g, '').length > 0 ? joined : undefined;
     }
+    return kids;
+  }
 
-    const t = el.textContent || '';
-    if (t.trim().length === 0) return undefined;
-    return normalizeLine(t);
+  function runStyle(el, root) {
+    const cs = getComputedStyle(el);
+    const deco = new Set();
+    let bg = '';
+    let va = '';
+    for (let cur = el; cur; cur = cur.parentElement) {
+      const ccs = getComputedStyle(cur);
+      for (const d of (ccs.textDecorationLine || '').split(' ')) if (d && d !== 'none') deco.add(d);
+      if (cur === root) break;
+      if (!bg && !isTransparent(ccs.backgroundColor)) bg = ccs.backgroundColor;
+      if (!va && ccs.verticalAlign && ccs.verticalAlign !== 'baseline') va = ccs.verticalAlign;
+    }
+    const out = {
+      fontFamily: cs.fontFamily,
+      fontSize: cs.fontSize,
+      fontWeight: cs.fontWeight,
+      fontStyle: cs.fontStyle,
+      color: cs.color,
+      letterSpacing: cs.letterSpacing,
+      textTransform: cs.textTransform,
+      textDecoration: Array.from(deco).join(' ') || 'none',
+    };
+    if (bg) out.inlineBackground = bg;
+    if (va) out.inlineVerticalAlign = va;
+    return out;
+  }
+
+  function collectRuns(el, root, runs, paragraphs) {
+    const ws = getComputedStyle(el).whiteSpace;
+    const keepSpaces = ws === 'pre' || ws === 'pre-wrap' || ws === 'break-spaces';
+    const keepBreaks = keepSpaces || ws === 'pre-line';
+    for (const c of Array.from(el.childNodes)) {
+      if (c.nodeType === 3) {
+        let t = c.textContent || '';
+        if (!keepBreaks) t = t.replace(/[ \\t\\n\\r\\f]+/g, ' ');
+        else if (!keepSpaces) t = t.replace(/[ \\t\\r\\f]+/g, ' ').replace(/ ?\\n ?/g, '\\n');
+        if (!t) continue;
+        const st = runStyle(el, root);
+        const lines = t.split('\\n');
+        lines.forEach((line, i) => {
+          if (i > 0) runs.push({ text: '\\n', style: st, hard: true });
+          if (line) runs.push({ text: line, style: st, collapse: !keepSpaces });
+        });
+      } else if (c.nodeType === 1) {
+        const tag = c.tagName.toLowerCase();
+        if (NON_RENDERABLE.indexOf(tag) !== -1) continue;
+        if (tag === 'br') { runs.push({ text: '\\n', style: runStyle(el, root), hard: true }); continue; }
+        if (paragraphs && paragraphs.indexOf(c) !== -1) {
+          if (runs.length) runs.push({ text: '\\n', style: runStyle(c, root), hard: true });
+          collectRuns(c, root, runs, null);
+          continue;
+        }
+        collectRuns(c, root, runs, null);
+      }
+    }
+  }
+
+  // CSS white-space collapsing across run boundaries + trimming at line edges.
+  function normalizeRuns(runs) {
+    const out = [];
+    let lineStart = true;
+    let prevSpace = false;
+    for (const r of runs) {
+      if (r.text === '\\n') { trimEnd(out); out.push({ text: '\\n', style: r.style }); lineStart = true; prevSpace = false; continue; }
+      let t = r.text;
+      if (r.collapse) {
+        if (lineStart || prevSpace) t = t.replace(/^ +/, '');
+      }
+      if (!t && r.text) continue;
+      out.push({ text: t, style: r.style, collapse: r.collapse });
+      if (t) { lineStart = false; prevSpace = r.collapse && t.endsWith(' '); }
+    }
+    trimEnd(out);
+    return out.filter((r) => r.text !== '').map((r) => ({ text: r.text, style: r.style }));
+    function trimEnd(list) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const r = list[i];
+        if (r.text === '\\n') break;
+        if (!r.collapse) break;
+        r.text = r.text.replace(/ +$/, '');
+        if (r.text) break;
+      }
+    }
+  }
+
+  function lineBoxes(el) {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 || r.height > 0);
+    const lines = [];
+    for (const r of rects) {
+      const hit = lines.find((l) => Math.min(l.bottom, r.bottom) - Math.max(l.top, r.top) > Math.min(l.bottom - l.top, r.height) / 2);
+      if (hit) {
+        hit.left = Math.min(hit.left, r.left); hit.right = Math.max(hit.right, r.right);
+        hit.top = Math.min(hit.top, r.top); hit.bottom = Math.max(hit.bottom, r.bottom);
+      } else lines.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+    }
+    return lines;
+  }
+
+  function textOf(el, forcedText) {
+    const tag = el.tagName.toLowerCase();
+    if (LEAF_TAGS.indexOf(tag) !== -1) return null;
+    if (!hasText(el)) return null;
+    // Inline children the author named are layers of their own, unless they
+    // sit in running text (loose text around them) or the type is forced.
+    if (!forcedText && !hasLooseText(el) && namedDescendant(el)) return null;
+    let paragraphs = null;
+    if (!inlineOnly(el, false) && !((hasLooseText(el) || forcedText) && inlineOnly(el, true))) {
+      paragraphs = paragraphChildren(el, forcedText);
+      if (!paragraphs) return null;
+    }
+    const raw = [];
+    collectRuns(el, el, raw, paragraphs);
+    const runs = normalizeRuns(raw);
+    const text = runs.map((r) => r.text).join('');
+    if (!text.replace(/\\n/g, '').trim()) return null;
+    const lines = lineBoxes(el);
+    return {
+      runs,
+      text,
+      lines: lines.length,
+      width: lines.reduce((m, l) => Math.max(m, l.right - l.left), 0),
+    };
+  }
+
+  // Detects "orphan text": a non-whitespace text node living alongside block
+  // children that are not paragraphs we can merge. Returns the dropped runs
+  // so we can show them in the warning.
+  function orphanTextRuns(el) {
+    const runs = [];
+    for (const c of Array.from(el.childNodes)) {
+      if (c.nodeType !== Node.TEXT_NODE) continue;
+      const t = c.textContent;
+      if (t && t.trim().length > 0) runs.push(t.trim());
+    }
+    return runs.length ? runs : null;
+  }
+
+  function warnNoBox(tag, dataAttrs) {
+    if (dataAttrs['data-id'] || dataAttrs['data-hidden'] !== undefined) {
+      const label = dataAttrs['data-name'] ? '"' + dataAttrs['data-name'] + '"' : '<' + tag + '>';
+      warnings.push(label + ' has no box (display:none or empty) and was skipped; a hidden layer needs a size: use visibility:hidden or data-hidden instead of display:none.');
+    }
   }
 
   function walk(el, parentIndex) {
@@ -177,10 +539,11 @@ export const WALKER_SOURCE = `
     if (NON_RENDERABLE.indexOf(tag) !== -1) return;
 
     const r = el.getBoundingClientRect();
+    const dataAttrs = pickDataAttrs(el);
     // Skip elements that the browser laid out as zero-area (display:none,
     // visibility:collapse, empty inline flow, etc.). They have no visual
     // contribution and shouldn't materialise as Penpot shapes.
-    if (r.width === 0 && r.height === 0) return;
+    if (r.width === 0 && r.height === 0) return warnNoBox(tag, dataAttrs);
 
     const rect = {
       x: r.left - minLeft,
@@ -189,7 +552,6 @@ export const WALKER_SOURCE = `
       height: r.height,
     };
 
-    const dataAttrs = pickDataAttrs(el);
     const inlineStyle = el.getAttribute('style') || '';
     const node = {
       index: nodes.length,
@@ -197,15 +559,23 @@ export const WALKER_SOURCE = `
       childIndices: [],
       semanticTag: tag,
       rect,
-      offsetWidth: el.offsetWidth || r.width,
-      offsetHeight: el.offsetHeight || r.height,
+      offsetWidth: r.width,
+      offsetHeight: r.height,
       computedStyle: pickStyle(el),
       dataAttrs,
       inlineStyle,
     };
+    const tf = transforms.get(el);
+    if (tf) {
+      node.transform = tf.m;
+      node.transformOrigin = tf.origin;
+      if (tf.is3d) node.transform3d = true;
+    }
+    node.authored = authoredOf(el);
 
     if (dataAttrs['data-penpot-id']) node.preserveId = dataAttrs['data-penpot-id'];
 
+    let isLeaf = false;
     if (tag === 'img') {
       const img = el;
       node.imageSrc = img.getAttribute('src') || '';
@@ -215,21 +585,31 @@ export const WALKER_SOURCE = `
       if (mediaType) node.imageMediaType = mediaType;
       if (img.naturalWidth) node.imageNaturalWidth = img.naturalWidth;
       if (img.naturalHeight) node.imageNaturalHeight = img.naturalHeight;
+      const w = parseInt(img.getAttribute('data-penpot-media-width') || '', 10);
+      const h = parseInt(img.getAttribute('data-penpot-media-height') || '', 10);
+      if (!node.imageNaturalWidth && w) node.imageNaturalWidth = w;
+      if (!node.imageNaturalHeight && h) node.imageNaturalHeight = h;
+      isLeaf = true;
     } else if (tag === 'svg') {
       node.svgOuter = el.outerHTML;
+      isLeaf = true;
     } else {
-      const text = getTextContent(el);
-      if (text !== undefined) node.textContent = text;
+      const forcedText = dataAttrs['data-type'] === 'text';
+      const text = textOf(el, forcedText);
+      if (text) {
+        node.textContent = text.text;
+        node.textRuns = text.runs;
+        node.textLines = text.lines;
+        node.textWidth = text.width;
+        isLeaf = true;
+      }
     }
 
     const myIndex = nodes.length;
     nodes.push(node);
     if (parentIndex !== null) nodes[parentIndex].childIndices.push(myIndex);
 
-    // Recurse only when this element has real element children (not just <br>
-    // line breaks). <svg>/<img> are leaves. Elements with text + <br>-only are
-    // captured as a single text leaf in getTextContent above.
-    if (tag !== 'svg' && tag !== 'img' && !isLeafLikeForText(el)) {
+    if (!isLeaf) {
       const orphans = orphanTextRuns(el);
       if (orphans) {
         const label = dataAttrs['data-name']
