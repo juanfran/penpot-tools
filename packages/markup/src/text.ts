@@ -11,6 +11,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   buildTextContent,
+  normalizeParagraphs,
   penpotFontCatalog,
   resolveFont,
   type FontCatalog,
@@ -232,7 +233,18 @@ export interface TextMapContext {
   errors: string[];
   warnings: string[];
   catalog?: FontCatalog;
+  /**
+   * Paragraphs whose line height is CSS `normal` (written, or left out on a
+   * new text / removed from an existing one, as in a browser). They hold
+   * Penpot's default 1.2 until the planner measures the font's normal line
+   * height (penpot-text `measureNormalLineHeights`, the importer's rule).
+   * `explicit`: `line-height: normal` was written.
+   */
+  normalLineHeights?: Array<{ para: Rec; explicit: boolean }>;
 }
+
+/** Penpot's default line height: the placeholder of a `normal` paragraph until it is measured. */
+export const PENPOT_DEFAULT_LINE_HEIGHT = 1.2;
 
 function px(v: string, ctx: TextMapContext, prop: string, fontSize?: number): number | null {
   const r = resolveVars(v, ctx);
@@ -252,9 +264,9 @@ function weightOf(v: string): string {
   return String(parseNumber(s) ?? 400);
 }
 
-function lineHeightOf(v: string, fontSize: number, ctx: TextMapContext): number | null {
+function lineHeightOf(v: string, fontSize: number, ctx: TextMapContext): number | 'normal' | null {
   const r = resolveVars(v, ctx).trim();
-  if (r === 'normal') return 1.2;
+  if (r === 'normal') return 'normal';
   const n = parseNumber(r);
   if (n !== null) return n;
   const p = parsePx(r);
@@ -298,7 +310,8 @@ export function declsToTextStyle(decls: DeclMap, ctx: TextMapContext): TextStyle
   const lh = decls.get('line-height');
   if (lh !== undefined) {
     const n = lineHeightOf(lh, size, ctx);
-    if (n !== null) s.lineHeight = n;
+    // `normal`: left to the paragraph (see buildNewTextContent)
+    if (n !== null && n !== 'normal') s.lineHeight = n;
   }
   const ls = decls.get('letter-spacing');
   if (ls !== undefined && ls !== 'normal') {
@@ -367,6 +380,26 @@ export function buildNewTextContent(
   };
   const built = buildTextContent(model, ctx.catalog ? { catalog: ctx.catalog } : {});
   for (const w of built.warnings) ctx.warnings.push(`${ctx.label}: ${w}`);
+  // Paragraphs without a line height of their own (none written, or
+  // `normal`) are CSS `normal`: queued for measurement, like the importer.
+  if (ctx.normalLineHeights) {
+    const out = paragraphsOf(built.content as unknown as Node);
+    let k = 0;
+    model.paragraphs.forEach((mp, i) => {
+      const n = normalizeParagraphs([mp]).length;
+      const decl = paras[i]!.decls.get('line-height');
+      const size = mp.style?.fontSize ?? 14;
+      const isNormal =
+        mp.style?.lineHeight === undefined &&
+        mp.leaves[0]?.style?.lineHeight === undefined &&
+        (decl === undefined || lineHeightOf(decl, size, ctx) === 'normal');
+      for (let j = 0; j < n; j++) {
+        const slot = out[k++];
+        if (slot && isNormal)
+          ctx.normalLineHeights!.push({ para: slot.para, explicit: decl !== undefined });
+      }
+    });
+  }
   return { content: built.content as unknown as Rec, ...(fillToken ? { fillToken } : {}) };
 }
 
@@ -553,8 +586,11 @@ function applyParagraphProp(
           ? parsePx(np.leaves[0]!.decls.get('font-size')!)
           : para['fontSize'],
       ) || 14;
-    const n = value === undefined ? 1.2 : lineHeightOf(value, size, ctx);
-    if (n === null) return;
+    const v = value === undefined ? 'normal' : lineHeightOf(value, size, ctx);
+    if (v === null) return;
+    // `normal` (written, or the declaration removed): measured by the planner.
+    const n = v === 'normal' ? PENPOT_DEFAULT_LINE_HEIGHT : v;
+    if (v === 'normal') ctx.normalLineHeights?.push({ para, explicit: value !== undefined });
     para['lineHeight'] = String(n);
     for (const leaf of (para.children ?? []) as Node[])
       if ('lineHeight' in leaf) leaf['lineHeight'] = String(n);

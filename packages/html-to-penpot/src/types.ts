@@ -245,9 +245,17 @@ export interface MeasuredNode {
   textLines?: number;
   /** Width of the widest line box (the text's natural width when it does not wrap). */
   textWidth?: number;
+  /**
+   * Line box height (px) Chromium used for each paragraph, set only when the
+   * text's computed `line-height` is `normal` (it has no number of its own).
+   */
+  textLineHeights?: number[];
 
   /** `data-*` attributes preserved verbatim. */
   dataAttrs: Record<string, string>;
+
+  /** Name sources for layers without `data-name`: `id`, `aria-label`, first class. */
+  nameHints?: { id?: string; ariaLabel?: string; className?: string };
 
   /**
    * Raw `style` attribute string (verbatim, before browser resolution). Used to

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mnode, style } from '../__fixtures__/style';
 import type { TextRunStyle } from '../types';
-import { buildText, inferGrowType, lineHeightRatio } from './text';
+import { buildText, inferGrowType, lineHeightRatio, paragraphLineHeights } from './text';
 
 const run = (over: Partial<TextRunStyle> = {}): TextRunStyle => ({
   fontFamily: 'Inter',
@@ -187,5 +187,112 @@ describe('lineHeightRatio', () => {
   it('converts the computed px value to a multiplier; normal → 1.2', () => {
     expect(lineHeightRatio(style({ lineHeight: '24px', fontSize: '16px' }))).toBe(1.5);
     expect(lineHeightRatio(style({ lineHeight: 'normal' }))).toBe(1.2);
+  });
+});
+
+describe('line-height: normal → the line box Chromium used', () => {
+  const textNode = (
+    textRuns: { text: string; style: TextRunStyle }[],
+    textLineHeights: number[] | undefined,
+    css: Record<string, string> = {},
+    height = 17,
+  ) =>
+    mnode(
+      {
+        index: 0,
+        parentIndex: null,
+        rect: { x: 0, y: 0, width: 200, height },
+        textContent: textRuns.map((r) => r.text).join(''),
+        textRuns,
+        textLines: textRuns.filter((r) => r.text === '\n').length + 1,
+        textWidth: 200,
+        ...(textLineHeights ? { textLineHeights } : {}),
+      },
+      { lineHeight: 'normal', fontSize: '14px', ...css },
+    );
+  const lineHeights = (c: unknown) =>
+    paragraphsOf(c as never).map((p) => (p as unknown as Leaf)['lineHeight']);
+
+  it('stores used px / font size, rounded to 3 decimals (Inter: 14→17, 13→16, 28→34, 32→39)', () => {
+    for (const [size, used, ratio] of [
+      [14, 17, '1.214'],
+      [13, 16, '1.231'],
+      [28, 34, '1.214'],
+      [32, 39, '1.219'],
+    ] as const) {
+      const n = textNode([{ text: 'Hi', style: run({ fontSize: `${size}px` }) }], [used], {
+        fontSize: `${size}px`,
+      });
+      expect(lineHeights(buildText(n).content)).toEqual([ratio]);
+    }
+  });
+
+  it('without a measured line box (hand-built nodes) falls back to 1.2', () => {
+    const n = textNode([{ text: 'Hi', style: run({ fontSize: '14px' }) }], undefined);
+    expect(lineHeights(buildText(n).content)).toEqual(['1.2']);
+  });
+
+  it('authored line heights ignore the measured box (px, unitless and % compute to px)', () => {
+    for (const lh of ['20px', '21px', '28px']) {
+      const n = textNode([{ text: 'Hi', style: run({ fontSize: '14px' }) }], [17], {
+        lineHeight: lh,
+      });
+      expect(lineHeights(buildText(n).content)).toEqual([
+        String(Math.round((parseFloat(lh) / 14) * 1000) / 1000),
+      ]);
+    }
+  });
+
+  it('mixed sizes: the line box over the largest run of the paragraph', () => {
+    const n = textNode(
+      [
+        { text: 'Total ', style: run({ fontSize: '14px' }) },
+        { text: '41%', style: run({ fontSize: '28px', fontWeight: '700' }) },
+      ],
+      [34],
+      {},
+      34,
+    );
+    // Penpot: lineHeight × 28 = 33.992 → a 34px line, like Chromium.
+    expect(lineHeights(buildText(n).content)).toEqual(['1.214']);
+  });
+
+  it('runs smaller than the block font keep the strut height', () => {
+    const n = textNode([{ text: 'small', style: run({ fontSize: '13px' }) }], [17]);
+    expect(lineHeights(buildText(n).content)).toEqual(['1.308']);
+  });
+
+  it('one ratio per paragraph when paragraphs differ', () => {
+    const n = textNode(
+      [
+        { text: 'Title', style: run({ fontSize: '28px' }) },
+        { text: '\n', style: run({ fontSize: '28px' }) },
+        { text: 'Body', style: run({ fontSize: '13px' }) },
+      ],
+      [34, 16],
+      { fontSize: '13px' },
+      50,
+    );
+    const t = buildText(n);
+    expect(lineHeights(t.content)).toEqual(['1.214', '1.231']);
+    // The box is exactly its lines: not taller → not fixed.
+    expect(t.growType).not.toBe('fixed');
+  });
+
+  it('paragraphLineHeights uses the largest leaf size of each paragraph', () => {
+    expect(
+      paragraphLineHeights(
+        [
+          {
+            leaves: [
+              { text: 'a', style: { fontSize: 14 } },
+              { text: 'b', style: { fontSize: 32 } },
+            ],
+          },
+          { leaves: [{ text: '', style: { fontSize: 14 } }] },
+        ],
+        [39, 17],
+      ),
+    ).toEqual([1.219, 1.214]);
   });
 });

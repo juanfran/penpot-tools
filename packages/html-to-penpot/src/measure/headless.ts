@@ -15,8 +15,10 @@ export type { MeasureNetworkPolicy } from './sandbox';
 
 /**
  * Tailwind v3 preflight reset (as `apps/mcp/src/screenshot.ts`), except for
- * the root `line-height`: Penpot's default is 1.2, so unstyled text is
- * measured with the line height Penpot will lay it out with.
+ * the root `line-height`, which stays the browser's `normal`: unstyled text
+ * lays out as in a plain page, and the walker records the line box Chromium
+ * used so the builder stores exactly that (`build/text.ts`
+ * `paragraphLineHeights`).
  */
 export const PREFLIGHT_CSS = `
 *, ::before, ::after {
@@ -26,7 +28,6 @@ export const PREFLIGHT_CSS = `
   border-color: currentColor;
 }
 html {
-  line-height: 1.2;
   -webkit-text-size-adjust: 100%;
   -moz-tab-size: 4;
   tab-size: 4;

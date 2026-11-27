@@ -52,8 +52,8 @@ const imp = await planMarkupImport({ file, pageId, markup: html, parentId?, posi
 `MarkupPatchInput`: `file`, `pageId`, `target` (shape id or `'page'`),
 `markup`, `prune?`, `tokens?` (values by CSS name or token name; beat the
 file's), `penpot?` (`{ baseUrl, token }` for penpot-text), `measureText?` /
-`measure?` (test doubles), `serialize?` (**must be the options `get_html`
-used**), `fontCatalog?` (team fonts).
+`measure?` / `measureNormalLineHeights?` (test doubles), `serialize?`
+(**must be the options `get_html` used**), `fontCatalog?` (team fonts).
 
 The plan is `atomic` (all or nothing on a failed precondition), carries
 `preconditions` for every attribute it writes (plus `shapes` of every parent
@@ -71,7 +71,8 @@ new top-level layers).
   data-name="Card"
   data-sizing="fix auto"
   style="position:relative;width:360px;height:290px;display:flex;flex-direction:column;
-            gap:16px;padding:24px;border-radius:var(--radius-m, 20px);background-color:#fdf6ec"
+            gap:16px;padding:24px;border-radius:var(--radius-m, 20px);background-color:#fdf6ec;
+            font-family:'Inter';color:#2b2118"
 >
   <div
     data-id="…"
@@ -79,7 +80,7 @@ new top-level layers).
     data-name="Title"
     data-sizing="fill auto"
     data-grow="auto-height"
-    style="height:26px;width:312px"
+    style="align-self:stretch"
   >
     <p style="font-size:22px;font-weight:700;font-family:'Inter';line-height:1.2;color:#2b2118">
       Morning routine
@@ -112,6 +113,18 @@ Conventions:
 - Texts: `<div data-type="text">` with one `<p>` per paragraph. `<span>`s
   carry only what differs from their paragraph. `<b>/<strong>/<i>/<em>/<u>/<s>`
   are accepted, `<br>` splits paragraphs.
+- **Sizes the layout decides are not pinned in px.** Inside a flex/grid
+  board, `fill` is `flex:1` on the main axis and `align-self:stretch` across
+  (no length); `auto` (hug) has no length on the main axis and `fit-content`
+  across. Text grow types count as hugging: auto-width texts have no
+  width/height, auto-height texts no height. Fixed sizes, absolutely
+  positioned children and children of plain boards keep px. So a longer
+  title widens the column that hugs it, exactly as in a browser.
+- **Inherited text style.** Each top-level element carries the dominant
+  `font-family` and `color` of its texts (by characters). On boards (any
+  non-text layer) these and the other inheritable text properties are
+  inheritance-only: a new text without its own value inherits them like CSS,
+  and nothing is ever stored on the board (changing them only warns).
 - Geometry is CSS: `position:absolute;left;top` inside plain boards,
   `transform:translate(x, y)` for page-level layers, flex/grid placement inside
   layout boards, `transform:rotate(-Ndeg)` for a rotation of N°.
@@ -178,21 +191,31 @@ existing content (top aligned with it).
    leaves; the planner maps them back by text), changed runs clone their
    original leaf and change only the edited attributes (fonts re-resolved with
    penpot-text's catalog, typography detached when its attributes change).
+   `line-height: normal` (written, left out on a new text, or a removed
+   declaration) means what it means on import: penpot-text
+   `measureNormalLineHeights` gives the ratio (without an instance it stays
+   1.2, warned when written). Unchanged declarations are never re-read, so
+   untouched texts never change line height.
    Then penpot-text measures size and `position-data`.
 4. **Differential measurement.** Only when something layout-affecting
    changed (non-paint declarations, sizing, hidden, structure, a text whose
-   size changed). Old and new documents are normalised the same way (paint
-   removed, `translate()` folded into left/top, hidden → `display:none`, hug
-   boards → `max-content`, non-`fill` flex children never shrink, cross-axis
-   fill → stretch, leaves get a placeholder of their content size, edited
-   texts their new size) and laid out by html-to-penpot's sandboxed
-   `measureHtml`. For every layer, `new box − old box` is applied to its
-   stored geometry with penpot-geom (resize around the centre, move, rotate),
-   so Chromium-vs-Penpot differences cancel. Layers not in the documents
+   size changed). Both documents are normalised the same way (paint removed,
+   `translate()` folded into left/top, hidden → `display:none`, non-`fill`
+   flex children never shrink, cross-axis fill → stretch, leaves get a
+   placeholder of their content size) and laid out by html-to-penpot's
+   sandboxed `measureHtml`. Hugging boards keep their stored size in the old
+   document (it reproduces the stored layout) and re-hug (`max-content`) in
+   the new one only where something inside changed. Texts whose width the
+   layout decides (fill/hug inside a flex/grid board) are first given their
+   natural one-line-per-paragraph width from penpot-text, then laid out
+   again at the width the layout gave them; when that changes their height
+   (a line wraps) the new document is measured once more. For every layer,
+   `new box − old box` is applied to its stored geometry with penpot-geom
+   (resize around the centre, move, rotate). Layers not in the documents
    (hidden, children of SVG-rendered groups) follow their nearest changed
-   ancestor (translation, or the full box map for SVG groups/bools); groups
-   and bools get a `reg-objects`. Moved texts get their `position-data`
-   translated. New layers take their measured box relative to their parent.
+   ancestor; groups and bools get a `reg-objects`. Texts the layout resized
+   get their `position-data` laid out again at the new box; moved texts get
+   it translated. New layers take their measured box relative to their parent.
 5. **Structure.** Final child order per container = markup order (reversed
    for flex) with kept layers re-inserted after their previous sibling. The
    children on a longest increasing subsequence stay; the rest move with
@@ -239,3 +262,6 @@ moves something, which is then correct).
   difference between the two engines (none seen in the conformance run).
 - Without `penpot`/`measureText`, edited texts keep their size and lose their
   `position-data` (Penpot lays them out again).
+- A hugging board grows with a text that got longer, but an unchanged text
+  that is stretched keeps holding the board at its stored width: a board does
+  not shrink when its widest text got shorter.

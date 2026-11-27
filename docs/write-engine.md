@@ -1,0 +1,83 @@
+# Write engine
+
+How penpot-tools writes to Penpot: the rules every write path keeps, which
+package owns what, and how a tool call becomes an `update-file`. Package
+internals live in each package's README / AGENTS.md; this file is the map.
+
+## Rules
+
+1. **No Penpot code.** Nothing compiled from or copied out of Penpot's
+   `common/` or `@penpot/library`. Penpot's source is read as a spec.
+2. **Penpot is the oracle, over HTTP.** Every behaviour we mirror (geometry,
+   text layout, touched groups, component sync, wire quirks) has a live
+   conformance test against a real instance (`pnpm test:conformance`).
+3. **No silent data loss.** Whatever cannot be expressed in Penpot goes to
+   `warnings`; nothing deletes more than was asked (`prune`, `force` are
+   explicit); `simulate` refuses accidental removals unless the plan declares
+   the intent (`WritePlan.intents`).
+4. **Writing is editing what was read.** The editable markup
+   (`get_html({editable:true})`) is the format `write_markup` patches, and an
+   unchanged round trip writes nothing.
+
+## Packages
+
+| Package                   | Owns                                                                                                                                                                        |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/penpot-model`   | Change and shape types, schemas (`validateChanges`), Transit codec and the typed `update-file` wire encoder                                                                 |
+| `packages/penpot-geom`    | Matrices, selrect/points/transform, move/resize/rotate patches, path parse/serialize, SVG → shape specs                                                                     |
+| `packages/penpot-text`    | Text content model, font catalog/resolution, position-data measurement matching Penpot's WASM renderer                                                                      |
+| `packages/html-to-penpot` | HTML+CSS → shapes (sandboxed Chromium measure, layout, visuals, text)                                                                                                       |
+| `packages/markup`         | Editable markup out (`toEditableMarkup`) and patches back in (`planMarkupPatch`, `planMarkupImport`)                                                                        |
+| `packages/penpot-edit`    | The engine: client, replica, planners (`ops`, `find`, `pages`, `tokens`, `library`, `components`), apply/inverse/simulate, preconditions, `executeWrite`/undo journal, lint |
+| `apps/mcp`                | MCP tools on top of the engine, Penpot-rendered screenshots (`src/render`)                                                                                                  |
+| `apps/cli`                | `penpot-tools` CLI (tokens/icons sync, markup, lint, undo, render) for scripts and CI                                                                                       |
+
+## A write, end to end
+
+1. **Read.** `PenpotClient.getFile` (one Transit request; keeps token ids the
+   JSON API drops) fills the `ReplicaStore`. Later reads cost a 304
+   (`getFileIfChanged`) or a `getRevision` while the revision is unchanged.
+2. **Plan.** A planner turns intent into a `WritePlan`: `changes`, their
+   `inverse`, `preconditions` (hashes of the attributes it read), a `diff` for
+   the caller, `warnings`, `rootIds`. Planners are pure: no I/O.
+3. **Simulate.** `simulate` applies the plan to a copy of the replica with the
+   local applier (`apply/`), checks postconditions and data-loss hazards.
+   `dryRun` stops here and returns the preview.
+4. **Send.** `executeWrite` takes the per-file lock (in-process queue + file
+   lock across processes), re-checks preconditions against the latest
+   revision (a shape changed by someone else since the read is refused with
+   old → new values; unrelated edits are kept), encodes the changes as
+   Transit and calls `update-file`.
+5. **Commit.** Other sessions' `lagged` changes are replayed into the replica,
+   ours applied once; the inverse goes to the undo journal under a `writeId`.
+   `undo({writeId})` is another `executeWrite` of the inverse, itself undoable.
+
+## Penpot facts the code depends on
+
+These are not visible in any config; each is pinned by a conformance test.
+
+- `update-file` accepts a stale `revn` (rejects one ahead of the server with
+  `revn-conflict`, a different `vern` with `vern-conflict`). The response
+  `revn` is the pre-save revision, and `lagged` includes our own row.
+- The JSON body breaks several change types (uuids in `mov-objects` left as
+  strings, kebab-cased `mod-obj` values, typed set ops, whole-page
+  `add-page`). Writes therefore go as Transit (`penpot-model/src/wire.ts`).
+- Never declare `fdata/pointer-map` or `fdata/objects-map`; `create-file`
+  declares no features. Unsupported features come back as
+  `feature-not-supported` and are negotiated per file.
+- The backend computes `touched` sync groups for copies (when
+  `ignoreTouched` is unset) but does not propagate main → copy edits, does
+  not recompute a path's selrect, and needs `reg-objects` for bool content.
+- `mov-objects` indexes count the parent's list before the move, the moved
+  shape included.
+- Penpot ≤ 2.19 has no partial saves (`rejected`) and no `get-file-tokens`;
+  the client emulates both (see `packages/penpot-edit/src/client/README.md`).
+
+## Tests
+
+- Unit: `pnpm test:unit` (every package, live suites forced off).
+- Live: `pnpm test:conformance` against `PENPOT_BASE_URL` (default the
+  devenv); `pnpm penpot:docker up` runs a released Penpot in Docker. CI runs
+  both a pinned release and `latest` (`.github/workflows/conformance.yml`).
+- End to end through the MCP: `apps/mcp/scripts/e2e-live.mts`, and the
+  `verify-penpot-design` skill for LLM-authored designs.

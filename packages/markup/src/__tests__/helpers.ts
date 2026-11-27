@@ -245,7 +245,13 @@ export const charWidthText: TextMeasurer = async (inputs) =>
     const w = i.growType === 'auto-width' ? txt.length * 10 : (i.width ?? 80);
     return {
       width: w,
-      height: i.height && i.growType === 'fixed' ? i.height : 20,
+      // auto-height wraps: one 20px line per `width` worth of characters
+      height:
+        i.height && i.growType === 'fixed'
+          ? i.height
+          : i.growType === 'auto-height' && i.width
+            ? 20 * Math.max(1, Math.ceil((txt.length * 10) / i.width - 1e-9))
+            : 20,
       contentWidth: w,
       contentHeight: 20,
       positionData: [{ x: 0, y: 20, width: w, height: 20, text: txt }] as never,

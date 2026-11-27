@@ -23,6 +23,7 @@ import {
 } from './css.ts';
 import {
   GEOMETRY_PROPS,
+  INHERITED_TEXT_PROPS,
   LAYOUT_CONTAINER_PROPS,
   LAYOUT_ITEM_PROPS,
   PAINT_PROPS,
@@ -152,7 +153,12 @@ PROP_GROUP['position'] = 'item-absolute';
 
 /** Props whose change needs a layout measurement. */
 export function isLayoutAffecting(prop: string): boolean {
-  return !PAINT_PROPS.has(prop);
+  return !PAINT_PROPS.has(prop) && !isInheritOnly(prop);
+}
+
+/** Inheritable text properties: inheritance-only on anything but a text. */
+export function isInheritOnly(prop: string): boolean {
+  return INHERITED_TEXT_PROPS.has(prop) || prop === 'text-decoration';
 }
 
 export function isKnownProp(prop: string): boolean {
@@ -174,10 +180,22 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
   const res: MapResult = { attrs: {}, tokens: {} };
   const groups = new Set<CssGroup>();
   const unknown: string[] = [];
+  const inheritOnly: string[] = [];
   for (const p of changed) {
+    // Text styles on a board only cascade to new texts inside it (the
+    // serializer's inherited-style hint); Penpot stores nothing for them.
+    if (ctx.type !== 'text' && isInheritOnly(p)) {
+      inheritOnly.push(p);
+      continue;
+    }
     const g = PROP_GROUP[p];
     if (!g) unknown.push(p);
     else groups.add(g);
+  }
+  if (inheritOnly.length && ctx.shape) {
+    ctx.warnings.push(
+      `${ctx.label}: ${inheritOnly.join(', ')} on a ${ctx.type} only styles new texts written inside it (inheritance); existing texts keep their style`,
+    );
   }
   if (unknown.length) {
     ctx.errors.push(

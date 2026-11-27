@@ -604,3 +604,115 @@ export async function measureText(
 ): Promise<MeasuredText> {
   return (await measureTexts([input], opts))[0]!;
 }
+
+// ---------------------------------------------------------------------------
+// CSS `line-height: normal`
+// ---------------------------------------------------------------------------
+
+export interface NormalLineHeight {
+  /** Line box height (px) Chromium gives the paragraph with `line-height: normal`. */
+  px: number;
+  /** Penpot `lineHeight`: `px` over the paragraph's largest leaf font size, 3 decimals. */
+  lineHeight: number;
+  warnings: string[];
+}
+
+/**
+ * What CSS `line-height: normal` means for Penpot paragraphs, which only
+ * store a multiplier. Each paragraph is laid out on one line in Chromium with
+ * Penpot's own font files: its own font (the strut) and every leaf's font and
+ * text (fallback glyphs included), `line-height: normal` everywhere. The line
+ * box height over the largest leaf size is the `lineHeight` that gives the
+ * same line in Penpot (each line is `lineHeight × size` of its largest run).
+ *
+ * Same rule as the HTML importer (html-to-penpot's walker probe and
+ * `paragraphLineHeights`), so `normal` means the same in patch and import.
+ * `paragraphs` are Penpot content paragraphs (`fontId`, `fontVariantId`,
+ * `fontSize`… and `children` leaves).
+ */
+export function measureNormalLineHeights(
+  paragraphs: readonly unknown[],
+  opts: TextMeasurerOptions,
+): Promise<NormalLineHeight[]> {
+  if (paragraphs.length === 0) return Promise.resolve([]);
+  const catalog = opts.catalog ?? penpotFontCatalog();
+  const faces = new Map<string, FaceUse>();
+  const perPara: string[][] = paragraphs.map(() => []);
+  const perParaFaces: Set<string>[] = paragraphs.map(() => new Set());
+  const maxSizes: number[] = [];
+  const font = (node: LeafLike, i: number) => {
+    const face = faceFor(node, catalog, perPara[i]!);
+    faces.set(faceKey(face), face);
+    perParaFaces[i]!.add(faceKey(face));
+    const size = parseFloat(s(node['fontSize'], '14')) || 14;
+    return {
+      size,
+      css: [
+        `font-family:${cssStr(face.font.family)}`,
+        `font-style:${face.variant.style}`,
+        `font-weight:${face.variant.weight}`,
+        `font-size:${size}px`,
+        `text-transform:${s(node['textTransform'], 'none')}`,
+        'line-height:normal',
+      ].join(';'),
+    };
+  };
+  const bodies = paragraphs.map((p, i) => {
+    const para = (p ?? {}) as LeafLike;
+    const leaves = ((para['children'] as LeafLike[] | undefined) ?? []).filter(
+      (l) => l && typeof l === 'object',
+    );
+    const strut = font(para, i);
+    let max = 0;
+    const spans = leaves.map((leaf) => {
+      const f = font(leaf, i);
+      max = Math.max(max, f.size);
+      const text = typeof leaf.text === 'string' && leaf.text !== '' ? leaf.text : '​';
+      return `<span style="${attr(f.css)};vertical-align:baseline">${esc(text)}</span>`;
+    });
+    maxSizes.push(max || strut.size);
+    return (
+      `<div class="nlh" style="${attr(strut.css)};position:absolute;left:0;top:0;white-space:pre;margin:0;padding:0">` +
+      `${spans.join('') || '​'}</div>`
+    );
+  });
+  const { css, source, missing } = prepareFonts(faces.values(), opts);
+  const html =
+    `<!doctype html><html><head><meta charset="utf-8"><style>${css}\nhtml,body{margin:0;padding:0}</style></head>` +
+    `<body>${bodies.join('')}</body></html>`;
+  return withPage(source, async (page) => {
+    await page.setContent(html, { waitUntil: 'load' });
+    const fontsToLoad = [...faces]
+      .filter(([k]) => !missing.has(k))
+      .map(([k, f]) => [k, fontDescriptor(f)] as [string, string]);
+    const out = (await page.evaluate(
+      `(async (fonts) => {
+        const failed = [];
+        await Promise.all(fonts.map(async ([key, desc]) => {
+          try {
+            const loaded = await document.fonts.load(desc);
+            if (loaded.length === 0 || loaded.some((f) => f.status !== 'loaded')) failed.push(key);
+          } catch (e) { failed.push(key); }
+        }));
+        await document.fonts.ready;
+        return {
+          failed,
+          heights: Array.from(document.querySelectorAll('.nlh')).map((el) => el.getBoundingClientRect().height),
+        };
+      })(${JSON.stringify(fontsToLoad)})`,
+    )) as { failed: string[]; heights: number[] };
+    const failed = new Set(out.failed);
+    return out.heights.map((px, i): NormalLineHeight => {
+      const warnings = [...perPara[i]!];
+      for (const k of perParaFaces[i]!) {
+        if (missing.has(k) || failed.has(k)) {
+          const f = faces.get(k)!;
+          warnings.push(
+            `line-height normal of ${f.font.name} ${f.variant.name} measured with a fallback font (font file unavailable)`,
+          );
+        }
+      }
+      return { px, lineHeight: Math.round((px / maxSizes[i]!) * 1000) / 1000, warnings };
+    });
+  });
+}

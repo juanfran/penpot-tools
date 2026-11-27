@@ -34,6 +34,16 @@ const IDLE_CLOSE_MS = 5 * 60_000;
 const MAX_CONTEXTS = 4;
 const MAX_CACHE_BYTES = 256 * 1024 * 1024;
 const WARM_TIMEOUT_MS = 60_000;
+/** Hides shadow-cljs' hot-reload HUD (development frontends only). */
+const HIDE_DEV_HUD_SOURCE = `(() => {
+  const add = () => {
+    const s = document.createElement('style');
+    s.textContent = '#shadow-connection-error, #shadow-hud-container, #shadow-hud-loading-container { display: none !important; }';
+    (document.head || document.documentElement).appendChild(s);
+  };
+  if (document.documentElement) add();
+  else document.addEventListener('DOMContentLoaded', add, { once: true });
+})();`;
 
 interface CachedResponse {
   status: number;
@@ -111,6 +121,9 @@ export class RenderContext {
     await this.context.routeWebSocket(/.*/, (ws) => {
       void ws.close({ code: 1008, reason: 'blocked by penpot-tools render isolation' });
     });
+    // Development frontends (shadow-cljs) show a hot-reload HUD that, with the
+    // websocket blocked above, keeps saying "Reconnecting…" over the render.
+    await this.context.addInitScript(HIDE_DEV_HUD_SOURCE);
   }
 
   private async handle(route: Route): Promise<void> {

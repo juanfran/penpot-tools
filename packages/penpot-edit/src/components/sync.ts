@@ -1,0 +1,853 @@
+/**
+ * Main → copy synchronisation inside one file: the changes the Penpot
+ * editor adds after any edit of a component main (its "component sync"),
+ * and the reset of overrides (the same algorithm with `reset`).
+ *
+ * The editor does this client side: after each local commit it looks for
+ * mains the commit changed (`components-changed` in files/changes.cljc),
+ * and for each one runs `generate-sync-file` (logic/libraries.cljc) on the
+ * current file: every copy head of that component, deepest first, is synced
+ * with `generate-sync-shape-direct` — attributes whose sync group the copy
+ * has not touched take the main's value (repositioned to the copy), children
+ * added / removed / reordered in the main are added / removed / reordered in
+ * the copy. Nested copies inside other mains are copies too, so a sync can
+ * change another main, which syncs its own copies next (copies of copies).
+ * Deleting a child of a main also deletes its counterparts in the copies
+ * right away (`propagated-copy-deletions` in logic/shapes.cljc).
+ *
+ * Opening a file in the editor does NOT run this (checked with the oracle):
+ * an edit that reaches the backend without it leaves the copies stale. So
+ * the engine adds it to every write (`withComponentSync`, used by
+ * `executeWrite`). Recorded editor output: see README "Component sync".
+ */
+import { randomUUID } from 'node:crypto';
+import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
+import { toCamel } from '@penpot-tools/penpot-model';
+import { closeAttrs, resolveSyncGroup, SYNC_ATTRS } from '../apply/touched.ts';
+import { deepEqual } from '../apply/util.ts';
+import { layerPath } from '../diff.ts';
+import type { DiffEntry, ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import { PlanBuilder, preconditionsFor } from './builder.ts';
+import { movedShape, selrectXY } from './geometry.ts';
+import { SWAP_KEEP_ATTRS } from './instantiate.ts';
+import {
+  childIds,
+  ComponentError,
+  componentContainer,
+  componentShape,
+  findRefShape,
+  findSwapSlot,
+  getChildrenIds,
+  getComponent,
+  getParentIds,
+  getSwapSlot,
+  hasLayout,
+  inCopy,
+  isInstanceHead,
+  isMainInstance,
+  libraryMap,
+  parentsOf,
+  ROOT_ID,
+  touchedOf,
+  type ComponentContainer,
+  type Libraries,
+  type Objects,
+  type Rec,
+  type ShapeRecord,
+} from './model.ts';
+import { textChangeValue } from './text.ts';
+
+/** Penpot `updatable-attrs`: synced attrs minus swap-keep ones and grid cells. */
+export const UPDATABLE_ATTRS: readonly string[] = Object.keys(SYNC_ATTRS).filter(
+  (a) => !(SWAP_KEEP_ATTRS as readonly string[]).includes(a) && a !== 'layoutGridCells',
+);
+export const FLEX_CHILD_ATTRS = SWAP_KEEP_ATTRS.filter((a) => a !== 'interactions');
+const DRIFTING = new Set(['x', 'y', 'width', 'height', 'selrect', 'points']);
+
+function closeNum(a: unknown, b: unknown): boolean {
+  return typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 0.001;
+}
+
+/** Penpot `position-data-close?`: entry by entry, numbers with tolerance, the rest exact. */
+function positionDataClose(a: unknown, b: unknown): boolean {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  return a.every((x: Rec, i) => {
+    const y = b[i] as Rec;
+    if (!x || !y) return x === y;
+    const keys = new Set([...Object.keys(x), ...Object.keys(y)]);
+    for (const k of keys) {
+      const u = x[k];
+      const v = y[k];
+      if (typeof u === 'number' && typeof v === 'number') {
+        if (!closeNum(u, v)) return false;
+      } else if (!deepEqual(u ?? null, v ?? null)) return false;
+    }
+    return true;
+  });
+}
+
+/** Penpot `attr-equal?` (libraries.cljc). */
+export function attrEqual(attr: string, origin: Rec, dest: Rec): boolean {
+  const a = origin[attr];
+  const b = dest[attr];
+  if (deepEqual(a ?? null, b ?? null)) return true;
+  if (attr === 'points') {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && closeAttrs(attr, a, b);
+  }
+  if (DRIFTING.has(attr)) return closeAttrs(attr, a, b);
+  if (attr === 'positionData') return positionDataClose(a, b);
+  if (attr === 'constraintsH') return (a ?? 'left') === (b ?? 'left');
+  if (attr === 'constraintsV') return (a ?? 'top') === (b ?? 'top');
+  return false;
+}
+
+/** Penpot `shape-attr->token-attrs` for the synced attrs. */
+function tokenAttrsOf(attr: string): string[] {
+  switch (attr) {
+    case 'fills':
+      return ['fill'];
+    case 'strokes':
+      return [
+        'strokeWidth',
+        'strokeWidthTop',
+        'strokeWidthRight',
+        'strokeWidthBottom',
+        'strokeWidthLeft',
+        'strokeColor',
+      ];
+    case 'layoutPadding':
+      return ['p1', 'p2', 'p3', 'p4'];
+    case 'layoutItemMargin':
+      return ['m1', 'm2', 'm3', 'm4'];
+    case 'fontSize':
+    case 'letterSpacing':
+    case 'fontFamily':
+    case 'fontWeight':
+      return [attr, 'typography'];
+    case 'lineHeight':
+      return ['lineHeight', 'typography'];
+    case 'r1':
+    case 'r2':
+    case 'r3':
+    case 'r4':
+    case 'shadow':
+    case 'width':
+    case 'height':
+    case 'layoutItemMinW':
+    case 'layoutItemMaxW':
+    case 'layoutItemMinH':
+    case 'layoutItemMaxH':
+    case 'opacity':
+    case 'rotation':
+    case 'x':
+    case 'y':
+      return [attr];
+    default:
+      return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// One copy: generate-sync-shape-direct
+// ---------------------------------------------------------------------------
+
+interface SyncCtx {
+  b: PlanBuilder;
+  pageId: Uuid;
+  libs: Map<Uuid, ReplicaFile>;
+  rootInst: ShapeRecord;
+  rootMain: ShapeRecord;
+  initialRoot: boolean;
+  reset: boolean;
+}
+
+function reposition(ctx: SyncCtx, main: ShapeRecord): ShapeRecord {
+  const a = selrectXY(ctx.rootMain);
+  const d = selrectXY(ctx.rootInst);
+  if (
+    touchedOf(ctx.rootInst).includes('geometry-group') &&
+    !deepEqual(ctx.rootInst.transform ?? null, ctx.rootMain.transform ?? null)
+  ) {
+    ctx.b.warn(
+      `copy "${String(ctx.rootInst.name)}" is rotated/flipped relative to its main: synced geometry is only translated`,
+    );
+  }
+  return movedShape(main, d.x - a.x, d.y - a.y);
+}
+
+function groupParents(objects: Objects, id: Uuid): Uuid[] {
+  return parentsOf(objects, id)
+    .filter((p) => p.type === 'group' || p.type === 'bool')
+    .map((p) => p.id as Uuid);
+}
+
+/** Penpot `update-attrs` (+ check-detached-main, check-swapped-main, tokens). */
+function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
+  const { b, pageId } = ctx;
+  const omit = !ctx.reset;
+  const origin = reposition(ctx, main) as Rec;
+  const dest = inst as Rec;
+  const touched = touchedOf(inst);
+  const ops: ObjOperation[] = [];
+  for (const attr of UPDATABLE_ATTRS) {
+    const group =
+      resolveSyncGroup(origin['type'] as string, attr) ?? resolveSyncGroup(inst.type, attr);
+    const isTouched = !!group && touched.includes(group);
+    const equal = attrEqual(attr, origin, dest);
+    const resetPos =
+      origin['type'] === 'text' &&
+      attr === 'positionData' &&
+      !equal &&
+      touched.includes('geometry-group');
+    const textChange = omit && origin['type'] === 'text' && attr === 'content' && isTouched;
+    if (equal || (isTouched && omit && !textChange)) continue;
+    const val = resetPos
+      ? null
+      : textChange
+        ? textChangeValue(dest['content'] as Rec, origin['content'] as Rec, touched)
+        : origin[attr];
+    if (deepEqual(val ?? null, dest[attr] ?? null)) continue;
+    if (textChange) ops.push({ type: 'set', attr: 'positionData', val: null, ignoreTouched: true });
+    ops.push({
+      type: 'set',
+      attr,
+      val: val === undefined ? null : structuredClone(val),
+      ignoreTouched: true,
+    });
+  }
+  if (ops.length) {
+    b.ops(pageId, inst.id as Uuid, ops);
+    const groups = groupParents(b.objects(pageId), inst.id as Uuid);
+    if (groups.length) b.emit({ type: 'reg-objects', pageId, shapes: groups });
+  }
+  // check-detached-main / check-swapped-main
+  if (
+    inst.shapeRef === main.id &&
+    isInstanceHead(inst) &&
+    !inst.componentRoot &&
+    !isInstanceHead(main)
+  ) {
+    b.setAttrs(
+      pageId,
+      inst.id as Uuid,
+      { componentRoot: null, componentFile: null, componentId: null, mainInstance: null },
+      { ignoreTouched: true },
+    );
+  } else if (
+    inst.shapeRef === main.id &&
+    isInstanceHead(inst) &&
+    isInstanceHead(main) &&
+    (inst.componentId !== main.componentId || inst.componentFile !== main.componentFile)
+  ) {
+    b.setAttrs(
+      pageId,
+      inst.id as Uuid,
+      { componentId: main.componentId, componentFile: main.componentFile },
+      { ignoreTouched: true },
+    );
+  }
+  // generate-update-tokens: token attrs of every synced attr whose group is not touched
+  const tokenAttrs = new Set<string>();
+  for (const attr of Object.keys(SYNC_ATTRS)) {
+    if (attr === 'layoutGridCells') continue;
+    const group = resolveSyncGroup(main.type, attr) ?? resolveSyncGroup(inst.type, attr);
+    if (omit && group && touched.includes(group)) continue;
+    for (const t of tokenAttrsOf(attr)) tokenAttrs.add(t);
+  }
+  const cur = b.shape(pageId, inst.id as Uuid)!;
+  const orig = (main['appliedTokens'] ?? {}) as Rec;
+  const now = (cur['appliedTokens'] ?? {}) as Rec;
+  const next: Rec = { ...now };
+  for (const t of tokenAttrs) {
+    if (deepEqual(orig[t] ?? null, now[t] ?? null)) continue;
+    if (orig[t] === undefined || orig[t] === null) delete next[t];
+    else next[t] = orig[t];
+  }
+  if (!deepEqual(next, now)) {
+    b.setAttrs(
+      pageId,
+      inst.id as Uuid,
+      { appliedTokens: next },
+      { ignoreTouched: true, force: true },
+    );
+  }
+}
+
+/** Penpot `propagate-attrs`: copy `attrs` from origin unless their group is touched (when omitting). */
+function propagate(
+  ctx: SyncCtx,
+  dest: ShapeRecord,
+  origin: ShapeRecord,
+  attrs: readonly string[],
+): void {
+  const touched = touchedOf(dest);
+  const patch: Rec = {};
+  for (const k of attrs) {
+    const g = resolveSyncGroup(origin.type, k) ?? resolveSyncGroup(dest.type, k);
+    if (!ctx.reset && g && touched.includes(g)) continue;
+    if (!deepEqual(dest[k] ?? null, origin[k] ?? null)) patch[k] = origin[k] ?? null;
+  }
+  ctx.b.setAttrs(ctx.pageId, dest.id as Uuid, patch, { ignoreTouched: true });
+}
+
+/** Penpot `update-flex-child-copy-attrs`. */
+function flexChildAttrs(
+  ctx: SyncCtx,
+  inst: ShapeRecord,
+  main: ShapeRecord,
+  mainCC: ComponentContainer,
+): void {
+  const { b, pageId } = ctx;
+  const sizing = ['layoutItemHSizing', 'layoutItemVSizing'].filter(
+    (k) => main[k] === 'auto' || main[k] === 'fix',
+  );
+  if (sizing.length) propagate(ctx, inst, main, sizing);
+  for (const cid of childIds(b.shape(pageId, inst.id as Uuid))) {
+    const child = b.shape(pageId, cid);
+    if (!child) continue;
+    const slot = getSwapSlot(child);
+    const childMain =
+      (child.shapeRef ? mainCC.objects[child.shapeRef as Uuid] : undefined) ??
+      (slot ? mainCC.objects[slot] : undefined);
+    if (childMain) propagate(ctx, child, childMain, FLEX_CHILD_ATTRS);
+  }
+}
+
+/** Penpot `add-shape-to-instance`. */
+function addShapeToInstance(
+  ctx: SyncCtx,
+  cm: ShapeRecord,
+  index: number,
+  mainCC: ComponentContainer,
+  parentInst: ShapeRecord,
+): void {
+  const { b, pageId } = ctx;
+  const a = selrectXY(ctx.rootMain);
+  const d = selrectXY(ctx.rootInst);
+  const order: Uuid[] = [];
+  const walk = (id: Uuid) => {
+    order.push(id);
+    for (const c of childIds(mainCC.objects[id])) walk(c);
+  };
+  walk(cm.id as Uuid);
+  const ids = new Map<Uuid, Uuid>(order.map((id) => [id, randomUUID() as Uuid]));
+  const created = new Map<Uuid, ShapeRecord>();
+  const setRemote = ctx.reset && !ctx.initialRoot;
+  order.forEach((mid, i) => {
+    const src = mainCC.objects[mid]!;
+    const n = movedShape(src, d.x - a.x, d.y - a.y) as ShapeRecord;
+    n.id = ids.get(mid)!;
+    n.shapeRef = mid;
+    delete n.touched;
+    if (setRemote) n.remoteSynced = true;
+    if (Array.isArray(n['shapes']))
+      n['shapes'] = (n['shapes'] as Uuid[]).map((c) => ids.get(c) ?? c);
+    if (i === 0) {
+      n.parentId = parentInst.id;
+      n.frameId = (parentInst.type === 'frame' ? parentInst.id : parentInst.frameId) as Uuid;
+    } else {
+      const mp = mainCC.objects[src.parentId as Uuid]!;
+      n.parentId = ids.get(mp.id as Uuid)!;
+      n.frameId =
+        mp.type === 'frame'
+          ? ids.get(mp.id as Uuid)!
+          : (created.get(n.parentId as Uuid)!.frameId as Uuid);
+    }
+    created.set(n.id as Uuid, n);
+    b.emit({
+      type: 'add-obj',
+      pageId,
+      id: n.id,
+      obj: n,
+      parentId: n.parentId,
+      frameId: n.frameId,
+      ...(i === 0 ? { index } : {}),
+      ignoreTouched: true,
+    });
+  });
+  const groups = [parentInst, ...parentsOf(b.objects(pageId), parentInst.id as Uuid)].filter(
+    (p) => p.type === 'group' || p.type === 'bool',
+  );
+  if (groups.length) b.emit({ type: 'reg-objects', pageId, shapes: groups.map((g) => g.id) });
+}
+
+/** Penpot `remove-shape`. */
+function removeShape(ctx: SyncCtx, ci: ShapeRecord): void {
+  const { b, pageId } = ctx;
+  const objects = b.objects(pageId);
+  const groups = groupParents(objects, ci.id as Uuid);
+  const ids = [ci.id as Uuid, ...getChildrenIds(objects, ci.id as Uuid)].reverse();
+  for (const id of ids) b.emit({ type: 'del-obj', pageId, id, ignoreTouched: true });
+  if (groups.length) b.emit({ type: 'reg-objects', pageId, shapes: groups });
+}
+
+/** Penpot `match-swap-slot?` (never during a reset). */
+function matchSwapSlot(
+  ctx: SyncCtx,
+  cm: ShapeRecord,
+  mainCC: ComponentContainer,
+  ci: ShapeRecord,
+): boolean {
+  if (ctx.reset) return false;
+  const slotInst = findSwapSlot(ctx.libs, ctx.b.objects(ctx.pageId), ci);
+  if (!slotInst) return false;
+  const slotMain = findSwapSlot(ctx.libs, mainCC.objects, cm);
+  return slotMain === slotInst || cm.id === slotInst;
+}
+
+function syncRec(
+  ctx: SyncCtx,
+  inst: ShapeRecord,
+  main: ShapeRecord,
+  mainCC: ComponentContainer,
+): void {
+  const { b, pageId } = ctx;
+  const omit = !ctx.reset;
+  const before = structuredClone(inst);
+  updateAttrs(ctx, inst, main);
+  if (hasLayout(main) === 'flex')
+    flexChildAttrs(ctx, b.shape(pageId, inst.id as Uuid)!, main, mainCC);
+  if (ctx.reset) {
+    const cur = b.shape(pageId, inst.id as Uuid)!;
+    const ops: ObjOperation[] = [];
+    if (touchedOf(cur).length) ops.push({ type: 'set-touched', touched: null });
+    const want = ctx.initialRoot ? null : true;
+    if ((cur.remoteSynced ?? null) !== want)
+      ops.push({ type: 'set-remote-synced', remoteSynced: want });
+    b.ops(pageId, inst.id as Uuid, ops);
+  }
+  const shapesTouched = omit && touchedOf(before).includes('shapes-group');
+  const resized =
+    !closeNum(before.width, b.shape(pageId, inst.id as Uuid)!.width) ||
+    !closeNum(before.height, b.shape(pageId, inst.id as Uuid)!.height);
+
+  // compare-children
+  let ci = childIds(b.shape(pageId, inst.id as Uuid))
+    .map((id) => b.shape(pageId, id))
+    .filter((x): x is ShapeRecord => !!x);
+  let cmList = childIds(main)
+    .map((id) => mainCC.objects[id])
+    .filter((x): x is ShapeRecord => !!x);
+  const mainOrder = [...cmList];
+  const isMainOf = (m: ShapeRecord, a: ShapeRecord) => a.shapeRef === m.id;
+  const matches = (m: ShapeRecord, a: ShapeRecord) =>
+    isMainOf(m, a) || matchSwapSlot(ctx, m, mainCC, a);
+  const both = (a: ShapeRecord, m: ShapeRecord) => {
+    const cur = b.shape(pageId, a.id as Uuid)!;
+    if (resized && omit && touchedOf(cur).includes('geometry-group')) {
+      b.warn(
+        `"${String(cur.name)}" keeps its geometry override; it does not follow the resized parent (constraints not applied)`,
+      );
+    }
+    syncRec(ctx, cur, m, mainCC);
+  };
+  const onlyMain = (m: ShapeRecord) => {
+    if (!shapesTouched)
+      addShapeToInstance(ctx, m, mainOrder.indexOf(m), mainCC, b.shape(pageId, inst.id as Uuid)!);
+  };
+  const onlyInst = (a: ShapeRecord) => {
+    if (!shapesTouched) removeShape(ctx, a);
+  };
+  const moved = (a: ShapeRecord, m: ShapeRecord) => {
+    if (shapesTouched) return;
+    b.emit({
+      type: 'mov-objects',
+      pageId,
+      parentId: a.parentId,
+      shapes: [a.id],
+      index: mainOrder.indexOf(m),
+      ignoreTouched: true,
+      allowAlteringCopies: true,
+    });
+  };
+  for (;;) {
+    const a = ci[0];
+    const m = cmList[0];
+    if (!a && !m) break;
+    if (!a) {
+      for (const mm of cmList) onlyMain(mm);
+      break;
+    }
+    if (!m) {
+      for (const aa of ci) onlyInst(aa);
+      break;
+    }
+    if (matches(m, a)) {
+      // a swapped child (slot match) only follows its parent: nothing to sync here
+      if (isMainOf(m, a)) both(a, m);
+      ci = ci.slice(1);
+      cmList = cmList.slice(1);
+      continue;
+    }
+    const a2 = ci.find((x) => matches(m, x));
+    const m2 = cmList.find((x) => matches(x, a));
+    if (!a2) {
+      onlyMain(m);
+      cmList = cmList.slice(1);
+    } else if (!m2) {
+      onlyInst(a);
+      ci = ci.slice(1);
+    } else {
+      // Penpot calls `is-main-of?` with the arguments swapped here, so a
+      // reordered child is moved but not synced in this pass.
+      moved(a2, m);
+      ci = ci.filter((x) => x.id !== a2.id);
+      cmList = cmList.slice(1);
+    }
+  }
+
+  // grid cells (update-grid-copy-attrs): main cells remapped to the copy's children
+  if (hasLayout(main) === 'grid' && !(omit && touchedOf(before).includes('layout-grid-cells'))) {
+    const now = b.shape(pageId, inst.id as Uuid)!;
+    const byRef = new Map(childIds(now).map((id) => [b.shape(pageId, id)?.shapeRef as Uuid, id]));
+    const cells = (main['layoutGridCells'] ?? {}) as Record<string, Rec>;
+    const remapped: Record<string, Rec> = {};
+    for (const [k, cell] of Object.entries(cells)) {
+      remapped[k] = {
+        ...cell,
+        shapes: ((cell['shapes'] as Uuid[] | undefined) ?? []).map((s) => byRef.get(s) ?? s),
+      };
+    }
+    b.setAttrs(pageId, inst.id as Uuid, { layoutGridCells: remapped }, { ignoreTouched: true });
+  }
+}
+
+/**
+ * Sync one copy head from its main. `reset` = Penpot's "reset overrides"
+ * (touched groups ignored and cleared); otherwise a normal sync that keeps
+ * the copy's overrides. Returns false when the main cannot be found.
+ */
+export function syncShapeDirect(
+  b: PlanBuilder,
+  libs: Map<Uuid, ReplicaFile>,
+  pageId: Uuid,
+  headId: Uuid,
+  reset: boolean,
+): boolean {
+  const objects = b.objects(pageId);
+  const inst = objects[headId];
+  if (!inst || !inCopy(inst) || !isInstanceHead(inst)) return false;
+  const ref = findRefShape(libs, objects, inst, false);
+  if (!ref) return false;
+  const ctx: SyncCtx = {
+    b,
+    pageId,
+    libs,
+    rootInst: inst,
+    rootMain: ref.shape,
+    initialRoot: inst.componentRoot === true,
+    reset,
+  };
+  syncRec(ctx, inst, ref.shape, ref.container);
+  return true;
+}
+
+/** Penpot `generate-reset-component`: reset, and un-swap a swapped head by resetting its parent copy. */
+export function resetInto(
+  b: PlanBuilder,
+  libs: Map<Uuid, ReplicaFile>,
+  pageId: Uuid,
+  headId: Uuid,
+  depth = 0,
+): void {
+  const inst = b.objects(pageId)[headId];
+  if (!inst) throw new ComponentError(`shape ${headId} not found`);
+  if (!inCopy(inst) || !isInstanceHead(inst)) {
+    throw new ComponentError(`"${String(inst.name)}" is not the root of a component copy`);
+  }
+  const slot = getSwapSlot(inst);
+  if (!syncShapeDirect(b, libs, pageId, headId, true)) {
+    throw new ComponentError(
+      `the main of "${String(inst.name)}" was not found (component deleted, or its library not passed / not linked)`,
+    );
+  }
+  if (slot && depth < 8) {
+    const parent = b.objects(pageId)[inst.parentId as Uuid];
+    const head = parent ? componentShape(b.objects(pageId), parent.id as Uuid) : undefined;
+    if (head) resetInto(b, libs, pageId, head.id as Uuid, depth + 1);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Which mains a change touches (Penpot `components-changed`)
+// ---------------------------------------------------------------------------
+
+const COMPONENT_ATTRS = new Set([
+  ...Object.keys(SYNC_ATTRS),
+  'shapeRef',
+  'appliedTokens',
+  'componentId',
+  'componentFile',
+  'componentRoot',
+]);
+
+function mainsAbove(objects: Objects, ids: Iterable<Uuid>): Set<Uuid> {
+  const out = new Set<Uuid>();
+  for (const id of ids) {
+    for (const x of [id, ...getParentIds(objects, id)]) {
+      const s = objects[x];
+      if (s && isMainInstance(s) && s.componentId) out.add(s.componentId as Uuid);
+    }
+  }
+  return out;
+}
+
+/** Component ids whose main `change` modifies, read on the state before it. */
+export function componentsChanged(file: ReplicaFile, change: Change): Set<Uuid> {
+  const c = change as unknown as Rec;
+  const pageId = c['pageId'] as Uuid | undefined;
+  if (!pageId) return new Set();
+  const objects = (file.data.pagesIndex[pageId]?.objects ?? {}) as unknown as Objects;
+  switch (c['type']) {
+    case 'mod-obj': {
+      const ops = (c['operations'] as Rec[]) ?? [];
+      const sync = ops.some(
+        (op) =>
+          (op['type'] === 'set' && COMPONENT_ATTRS.has(toCamel(String(op['attr'])))) ||
+          (op['type'] === 'assign' &&
+            Object.keys((op['value'] as Rec) ?? {}).some((k) => COMPONENT_ATTRS.has(toCamel(k)))),
+      );
+      return sync ? mainsAbove(objects, [c['id'] as Uuid]) : new Set();
+    }
+    case 'mov-objects': {
+      const out = mainsAbove(objects, [c['parentId'] as Uuid]);
+      for (const id of (c['shapes'] as Uuid[]) ?? []) {
+        for (const x of mainsAbove(objects, getParentIds(objects, id))) out.add(x);
+      }
+      return out;
+    }
+    case 'add-obj':
+      return mainsAbove(objects, [(c['parentId'] ?? c['frameId']) as Uuid]);
+    case 'del-obj':
+      return mainsAbove(objects, [c['id'] as Uuid]);
+    default:
+      return new Set();
+  }
+}
+
+/**
+ * Penpot `propagated-copy-deletions`: deleting a shape out of a main that
+ * survives deletes the shapes that copy it (in every page), transitively.
+ */
+function propagatedDeletions(file: ReplicaFile, change: Change): Array<{ pageId: Uuid; id: Uuid }> {
+  const c = change as unknown as Rec;
+  if (c['type'] !== 'del-obj' || !c['pageId']) return [];
+  const objects = (file.data.pagesIndex[c['pageId'] as Uuid]?.objects ?? {}) as unknown as Objects;
+  const id = c['id'] as Uuid;
+  if (!objects[id]) return [];
+  const deleted = new Set<Uuid>([id, ...getChildrenIds(objects, id)]);
+  const mutilates = (x: Uuid) =>
+    getParentIds(objects, x).some(
+      (p) => p !== ROOT_ID && isMainInstance(objects[p]) && !deleted.has(p),
+    );
+  let dangling = [...deleted].filter(mutilates);
+  if (!dangling.length) return [];
+  const refIndex = new Map<Uuid, Array<{ pageId: Uuid; id: Uuid }>>();
+  for (const pid of file.data.pages) {
+    for (const s of Object.values(
+      (file.data.pagesIndex[pid]?.objects ?? {}) as unknown as Objects,
+    )) {
+      if (s.shapeRef) {
+        const list = refIndex.get(s.shapeRef as Uuid) ?? [];
+        list.push({ pageId: pid, id: s.id as Uuid });
+        refIndex.set(s.shapeRef as Uuid, list);
+      }
+    }
+  }
+  const scheduled = new Set<Uuid>(deleted);
+  const roots: Array<{ pageId: Uuid; id: Uuid }> = [];
+  while (dangling.length) {
+    const hits = dangling.flatMap((d) => refIndex.get(d) ?? []).filter((h) => !scheduled.has(h.id));
+    const sub = (h: { pageId: Uuid; id: Uuid }) =>
+      getChildrenIds(file.data.pagesIndex[h.pageId]!.objects as unknown as Objects, h.id);
+    const nested = new Set(hits.flatMap(sub));
+    const tops = hits.filter((h) => !nested.has(h.id));
+    const next: Uuid[] = [];
+    for (const h of tops) {
+      if (roots.some((r) => r.id === h.id)) continue;
+      roots.push(h);
+      for (const x of [h.id, ...sub(h)]) {
+        scheduled.add(x);
+        next.push(x);
+      }
+    }
+    dangling = next;
+  }
+  return roots;
+}
+
+// ---------------------------------------------------------------------------
+// The sync pass over a whole write
+// ---------------------------------------------------------------------------
+
+export interface SyncedCopy {
+  pageId: Uuid;
+  /** Copy head that was synced. */
+  copyId: Uuid;
+  componentId: Uuid;
+  /** Attributes set on the copy subtree, plus `+children` / `-children` / `order`. */
+  attrs: string[];
+}
+
+export interface ComponentSyncResult {
+  /** The input changes, with the propagated deletions and the sync changes after them. */
+  changes: Change[];
+  /** Only what the sync added. */
+  added: Change[];
+  copies: SyncedCopy[];
+  /** Components whose copies were synced (names), in order. */
+  components: Array<{ id: Uuid; name: string }>;
+  warnings: string[];
+}
+
+function attrsOf(changes: readonly Change[]): string[] {
+  const out = new Set<string>();
+  for (const c of changes as unknown as Rec[]) {
+    if (c['type'] === 'mod-obj') {
+      for (const op of c['operations'] as Rec[])
+        if (op['type'] === 'set') out.add(String(op['attr']));
+    } else if (c['type'] === 'add-obj') out.add('+children');
+    else if (c['type'] === 'del-obj') out.add('-children');
+    else if (c['type'] === 'mov-objects') out.add('order');
+  }
+  out.delete('positionData');
+  return [...out];
+}
+
+/** Cheap pre-check: does any change target or land under a component main? */
+function mayTouchMains(file: ReplicaFile, changes: readonly Change[]): boolean {
+  for (const c of changes as unknown as Rec[]) {
+    const objects = (file.data.pagesIndex[c['pageId'] as Uuid]?.objects ??
+      {}) as unknown as Objects;
+    const ids = [c['id'], c['parentId'], ...(((c['shapes'] as unknown[]) ?? []) as unknown[])];
+    for (const id of ids) {
+      if (typeof id !== 'string' || !objects[id]) continue;
+      if ([id, ...getParentIds(objects, id as Uuid)].some((x) => isMainInstance(objects[x])))
+        return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Add to `changes` what the editor would add after them: deletions
+ * propagated to copies and the sync of every copy (in this file) of every
+ * main they touch, cascading through copies nested in other mains.
+ * Copies in other files are left alone (Penpot syncs them when the library
+ * update is accepted there).
+ */
+export function withComponentSync(
+  file: ReplicaFile,
+  changes: readonly Change[],
+  libraries: Libraries = [],
+): ComponentSyncResult {
+  if (!mayTouchMains(file, changes)) {
+    return { changes: [...changes], added: [], copies: [], components: [], warnings: [] };
+  }
+  const b = new PlanBuilder(file);
+  const libs = libraryMap(b.scratch, libraries);
+  libs.set(file.id, b.scratch);
+  const queue: Uuid[] = [];
+  const enqueue = (ids: Set<Uuid>) => {
+    for (const id of ids) {
+      const comp = getComponent(b.scratch, id);
+      if (comp && !queue.includes(id)) queue.push(id);
+    }
+  };
+  // Every change (ours and the sync's) is checked, on the state before it,
+  // for mains it modifies: a sync that changes a copy nested in another main
+  // makes that main's copies sync next (the editor's cascade of commits).
+  b.beforeEmit = (c, state) => enqueue(componentsChanged(state, c));
+  const inputs = new Set<Change>(changes);
+  for (const c of changes) {
+    const extra = propagatedDeletions(b.scratch, c);
+    b.emit(c);
+    for (const d of extra) {
+      if (!b.objects(d.pageId)[d.id]) continue;
+      b.emit({ type: 'del-obj', pageId: d.pageId, id: d.id, ignoreTouched: true });
+    }
+  }
+  const copies: SyncedCopy[] = [];
+  const components: Array<{ id: Uuid; name: string }> = [];
+  const runs = new Map<Uuid, number>();
+  while (queue.length) {
+    const compId = queue.shift()!;
+    const n = (runs.get(compId) ?? 0) + 1;
+    runs.set(compId, n);
+    if (n > 8) {
+      b.warn(`component sync stopped: "${compId}" kept changing (cycle?)`);
+      break;
+    }
+    const comp = getComponent(b.scratch, compId);
+    if (!comp) continue;
+    let synced = 0;
+    for (const pageId of b.scratch.data.pages) {
+      const objects = b.objects(pageId);
+      const heads = Object.values(objects)
+        .filter((s) => s.componentId === compId && s.componentFile === file.id && inCopy(s))
+        .map((s) => ({ id: s.id as Uuid, depth: getParentIds(objects, s.id as Uuid).length }))
+        .sort((x, y) => y.depth - x.depth);
+      for (const { id } of heads) {
+        const head = b.objects(pageId)[id];
+        if (!head) continue;
+        const ref = findRefShape(libs, b.objects(pageId), head, false);
+        if (!ref || ref.container.component.id !== compId) continue; // not a direct copy
+        const start = b.changes.length;
+        syncShapeDirect(b, libs, pageId, id, false);
+        const added = b.changes.slice(start);
+        if (!added.length) continue;
+        synced++;
+        copies.push({ pageId, copyId: id, componentId: compId, attrs: attrsOf(added) });
+      }
+    }
+    if (synced && !components.some((c) => c.id === compId)) {
+      components.push({ id: compId, name: comp.path ? `${comp.path} / ${comp.name}` : comp.name });
+    }
+  }
+  return {
+    changes: b.changes,
+    added: b.changes.filter((c) => !inputs.has(c)),
+    copies,
+    components,
+    warnings: [...b.warnings],
+  };
+}
+
+/**
+ * A plan with the component sync folded in: changes extended, inverse /
+ * preconditions / diff recomputed, the synced copies reported one entry
+ * per copy (`modified`, attrs `synced from "<component>"`, …).
+ */
+export function syncPlan(file: ReplicaFile, plan: WritePlan, libraries: Libraries = []): WritePlan {
+  const res = withComponentSync(file, plan.changes, libraries);
+  if (!res.added.length) return plan;
+  const b = new PlanBuilder(file);
+  b.emit(...res.changes);
+  const base = b.finish();
+  return {
+    ...plan,
+    changes: res.changes,
+    inverse: base.inverse,
+    preconditions: [...plan.preconditions, ...preconditionsFor(file, res.added)],
+    diff: [...plan.diff, ...syncDiff(b.scratch, res)],
+    warnings: [...plan.warnings, ...res.warnings.filter((w) => !plan.warnings.includes(w))],
+    componentSync: { copies: res.copies.length, components: res.components.map((c) => c.name) },
+  };
+}
+
+/** One diff entry per synced copy. */
+export function syncDiff(post: ReplicaFile, res: ComponentSyncResult): DiffEntry[] {
+  const names = new Map(res.components.map((c) => [c.id, c.name]));
+  return res.copies.map((c) => {
+    const objects = (post.data.pagesIndex[c.pageId]?.objects ?? {}) as unknown as Objects;
+    return {
+      kind: 'modified' as const,
+      id: c.copyId,
+      name: String(objects[c.copyId]?.name ?? c.copyId),
+      path: objects[c.copyId] ? layerPath(objects, c.copyId) : '',
+      attrs: [`synced from "${names.get(c.componentId) ?? c.componentId}"`, ...c.attrs],
+    };
+  });
+}
+
+export { componentContainer };

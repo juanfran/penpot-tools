@@ -90,6 +90,40 @@ attribute of every shape and component record).
 Penpot does (instantiate, sync/reset, variant switch, swap bookkeeping) and
 `set-touched` / `set-remote-synced` where Penpot does.
 
+## Component sync (main → copies)
+
+The editor syncs copies itself, right after each edit it makes to a main;
+**opening a file does not** (checked with the oracle: an edit written to the
+backend leaves the copies stale, revn unchanged after opening). So
+`executeWrite` runs `withComponentSync` (sync.ts) on every write
+(`componentSync: false` opts out). Recorded from the editor's own
+`update-file` bodies (`PenpotOracle.saves`) and reproduced:
+
+- which mains a change touches: Penpot `components-changed` — `set`/`assign`
+  of a synced attr (or `shapeRef`, `appliedTokens`, component links) on a
+  shape inside a main, `add-obj` / `del-obj` / `mov-objects` under a main;
+- for each such component, every copy head in the file (deepest first) that
+  is a direct copy is synced: attrs whose sync group the copy has not touched
+  take the main's value repositioned to the copy (`mod-obj`, `ignoreTouched`,
+  `reg-objects` of group parents); text with `content-group` touched keeps
+  what it overrode (Penpot `text-change-value`); tokens per untouched group;
+  children added (`add-obj` at the main's index, `shapeRef` to the main
+  child), removed, reordered (`mov-objects`); flex child attrs;
+- copies nested in other mains are copies too: their change makes that main
+  sync its own copies next (copies of copies), like the editor's cascade of
+  commits;
+- deleting a child of a main deletes its counterparts in every copy in the
+  same write (Penpot `propagated-copy-deletions`, `ignoreTouched`);
+- the inverse restores the copies, preconditions cover them, and the diff
+  reports one `modified` entry per synced copy (`synced from "<component>"`
+  - attrs); `plan.componentSync = { copies, components }`.
+
+Deliberate differences: the editor does not sync a pure **translation**
+inside a main until the component's next sync (its commit is flagged
+`translation?`); we sync it at once, which equals the editor's state after
+that next sync. The editor's `touch-component` (`mod-component` with a new
+`modifiedAt`) is not sent: the model's `mod-component` has no `modifiedAt`.
+
 ## Oracle
 
 `conformance/oracle.ts` loads the real Penpot workspace in headless Chromium
@@ -122,6 +156,9 @@ PENPOT_CONFORMANCE=1 npx vitest run src/components/conformance
 - Copies placed in a grid layout are not assigned a cell; in a flex layout
   siblings are not reflowed (use the layout engine).
 - Text position data is cleared on text overrides unless provided.
-- Main → copy propagation is done only for the names our planners change
-  (rename); other main edits still need Penpot's sync (on open).
-- Copies in other files are not touched (Penpot syncs them when opened).
+- Copies in other files are not synced (Penpot syncs them there when the
+  library update is accepted).
+- Component sync: a copy shape that keeps a geometry override does not
+  follow a resized parent through its constraints (warned); a copy rotated
+  relative to its main gets translated, not rotated, geometry (warned); grid
+  cells are taken from the main unless `layout-grid-cells` is touched.

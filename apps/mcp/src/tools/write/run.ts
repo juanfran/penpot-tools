@@ -201,14 +201,55 @@ export function shotIds(file: ReplicaFile, pageId: string, plan: WritePlan): str
       cur = objects[cur.parentId];
     return cur && cur.id !== ROOT ? cur.id : undefined;
   };
-  const out = new Set<string>();
+  const touched = new Set<string>();
   const seeds = plan.rootIds.length ? plan.rootIds : plan.diff.map((d) => d.id);
   for (const id of seeds) {
     const t = top(id);
-    if (t) out.add(t);
-    if (out.size >= 6) break;
+    if (t) touched.add(t);
+    if (touched.size >= 6) break;
   }
-  return [...out];
+  // Untouched top-level layers inside the touched area are drawn too: the
+  // composite places objects at page coordinates, so leaving a neighbour out
+  // would look like it was deleted.
+  type Box = { x: number; y: number; width: number; height: number };
+  const boxOf = (id: string): Box | undefined =>
+    (objects[id] as unknown as { selrect?: Box } | undefined)?.selrect;
+  let area: { x1: number; y1: number; x2: number; y2: number } | undefined;
+  for (const id of touched) {
+    const b = boxOf(id);
+    if (!b) continue;
+    area = area
+      ? {
+          x1: Math.min(area.x1, b.x),
+          y1: Math.min(area.y1, b.y),
+          x2: Math.max(area.x2, b.x + b.width),
+          y2: Math.max(area.y2, b.y + b.height),
+        }
+      : { x1: b.x, y1: b.y, x2: b.x + b.width, y2: b.y + b.height };
+  }
+  const rootOrder = (objects[ROOT] as unknown as { shapes?: string[] } | undefined)?.shapes ?? [];
+  const out: string[] = [];
+  for (const id of rootOrder) {
+    if (touched.has(id)) {
+      out.push(id);
+      continue;
+    }
+    const b = boxOf(id);
+    if (
+      area &&
+      b &&
+      out.length < 12 &&
+      b.x < area.x2 &&
+      b.x + b.width > area.x1 &&
+      b.y < area.y2 &&
+      b.y + b.height > area.y1
+    ) {
+      out.push(id);
+    }
+  }
+  // Touched shapes missing from the root list (should not happen) still count.
+  for (const id of touched) if (!out.includes(id)) out.push(id);
+  return out;
 }
 
 export async function runWrite(call: WriteCall): Promise<ToolResult> {
@@ -244,6 +285,12 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   if (diff.length) {
     lines.push(`${failed ? 'planned (not written)' : 'diff'}: ${kindCounts(diff)}`);
     lines.push(...formatDiff(diff));
+  }
+  const sync = res.plan.componentSync;
+  if (sync?.copies && !failed) {
+    lines.push(
+      `synced ${sync.copies} cop${sync.copies === 1 ? 'y' : 'ies'} of ${sync.components.map((n) => `"${n}"`).join(', ')} (component sync)`,
+    );
   }
   if (call.extra?.length) lines.push(...call.extra);
   if (res.failedPreconditions.length) {

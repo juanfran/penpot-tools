@@ -7,7 +7,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { closeTextMeasurer } from './browser.ts';
 import { buildTextContent } from './content.ts';
-import { measureTexts } from './measure.ts';
+import { measureNormalLineHeights, measureTexts } from './measure.ts';
 import type { TextModel } from './model.ts';
 
 const noFonts: typeof fetch = async () => new Response('nope', { status: 404 });
@@ -155,5 +155,56 @@ describe('measureTexts', () => {
       direction: 'ltr',
     });
     expect(r!.positionData[1]!.letterSpacing).toBe('2px');
+  });
+});
+
+describe('measureNormalLineHeights', () => {
+  const para = (size: number, leaves: { text: string; size: number }[]) =>
+    buildTextContent({
+      style: { fontFamily: 'Inter', fontSize: size },
+      paragraphs: [{ leaves: leaves.map((l) => ({ text: l.text, style: { fontSize: l.size } })) }],
+    }).content.children[0]!.children[0]!;
+
+  it('ratio = Chromium line box / largest leaf size; Penpot then lays the same line out', async () => {
+    const paras = [14, 32].map((s) => para(s, [{ text: 'Hg', size: s }]));
+    const res = await measureNormalLineHeights(paras, opts);
+    for (const [i, s] of [14, 32].entries()) {
+      const r = res[i]!;
+      expect(r.px).toBeGreaterThan(s);
+      expect(r.lineHeight).toBe(Math.round((r.px / s) * 1000) / 1000);
+      expect(r.warnings.join(' ')).toMatch(/fallback font/);
+      // the stored ratio reproduces the measured line (3-decimal rounding aside)
+      const [m] = await measureTexts(
+        [
+          {
+            content: buildTextContent({
+              style: { fontFamily: 'Inter', fontSize: s, lineHeight: r.lineHeight },
+              paragraphs: [{ leaves: [{ text: 'Hg' }] }],
+            }).content,
+            growType: 'auto-width',
+          },
+        ],
+        opts,
+      );
+      expect(Math.abs(m!.contentHeight - r.px)).toBeLessThan(0.02);
+    }
+  });
+
+  it('mixed sizes: the largest run sets the line; a larger paragraph font is the strut', async () => {
+    const [mixed, strut, alone] = await measureNormalLineHeights(
+      [
+        para(14, [
+          { text: 'Total ', size: 14 },
+          { text: '41%', size: 28 },
+        ]),
+        { ...para(12, [{ text: 'tiny', size: 12 }]), fontSize: '28' },
+        para(28, [{ text: 'big', size: 28 }]),
+      ],
+      opts,
+    );
+    expect(mixed!.px).toBeCloseTo(alone!.px, 0);
+    expect(mixed!.lineHeight).toBe(Math.round((mixed!.px / 28) * 1000) / 1000);
+    expect(strut!.px).toBeCloseTo(alone!.px, 0);
+    expect(strut!.lineHeight).toBe(Math.round((strut!.px / 12) * 1000) / 1000);
   });
 });

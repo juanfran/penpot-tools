@@ -1,0 +1,424 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import type { Change } from '@penpot-tools/penpot-model';
+import { applyChanges } from '../apply/index.ts';
+import { compareReplicas } from '../conformance/compare.ts';
+import { executeUndo, executeWrite } from '../execute.ts';
+import { invertChanges } from '../inverse.ts';
+import { Journal } from '../journal.ts';
+import { ReplicaStore } from '../replica.ts';
+import { simulate } from '../simulate.ts';
+import { FakePenpotClient, frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
+import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import {
+  planCombineAsVariants,
+  planCreateComponent,
+  planInstantiate,
+  planOverride,
+} from './index.ts';
+import { syncPlan, withComponentSync } from './sync.ts';
+
+type Rec = Record<string, any>;
+const ch = (c: unknown) => c as Change;
+
+function content(text: string, fontSize = '14') {
+  return {
+    type: 'root',
+    children: [
+      {
+        type: 'paragraph-set',
+        children: [
+          {
+            type: 'paragraph',
+            children: [
+              {
+                text,
+                fontId: 'sourcesanspro',
+                fontFamily: 'sourcesanspro',
+                fontVariantId: 'regular',
+                fontSize,
+                fontWeight: '400',
+                fontStyle: 'normal',
+                fills: [{ fillColor: '#000000', fillOpacity: 1 }],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function text(o: Rec): Shape {
+  const t: Rec = {
+    ...rect(o),
+    type: 'text',
+    growType: 'fixed',
+    content: content(o['text'] ?? 'Label'),
+  };
+  for (const k of ['r1', 'r2', 'r3', 'r4', 'proportion', 'proportionLock', 'text']) delete t[k];
+  return t as unknown as Shape;
+}
+
+function step(file: ReplicaFile, plan: WritePlan): ReplicaFile {
+  const post = structuredClone(file);
+  applyChanges(post, plan.changes);
+  return post;
+}
+
+/** Sync `changes`, apply, check the inverse restores everything (copies included). */
+function synced(file: ReplicaFile, changes: Change[]) {
+  const res = withComponentSync(file, changes);
+  const sim = simulate(file, res.changes);
+  expect(sim.hazards).toEqual([]);
+  expect(sim.structure).toEqual([]);
+  const post = structuredClone(file);
+  applyChanges(post, res.changes);
+  const back = structuredClone(post);
+  applyChanges(back, invertChanges(file, res.changes));
+  expect(compareReplicas(back, file)).toEqual([]);
+  return { res, post, o: objectsOf(post, (file as Rec)['pageId'] ?? file.data.pages[0]!) };
+}
+
+/**
+ * Button main (Bg, Label, Dot); Card main with a nested Button copy;
+ * copies: b1 (plain), b2 (Bg fill overridden, Label text overridden), c1 (Card).
+ */
+function kit() {
+  let file: ReplicaFile = makeFile();
+  const pageId = file.data.pages[0]!;
+  const btn = frame({ name: 'Button', x: 0, y: 0, width: 120, height: 40 });
+  const bg = rect({
+    name: 'Bg',
+    x: 0,
+    y: 0,
+    width: 120,
+    height: 40,
+    parentId: btn.id,
+    frameId: btn.id,
+  });
+  const lb = text({
+    name: 'Label',
+    x: 10,
+    y: 10,
+    width: 80,
+    height: 20,
+    parentId: btn.id,
+    frameId: btn.id,
+    text: 'Click',
+  });
+  const dot = rect({
+    name: 'Dot',
+    x: 100,
+    y: 5,
+    width: 10,
+    height: 10,
+    parentId: btn.id,
+    frameId: btn.id,
+  });
+  const card = frame({ name: 'Card', x: 0, y: 200, width: 300, height: 200 });
+  seed(file, pageId, [btn, bg, lb, dot, card]);
+  const bc = planCreateComponent(file, { pageId, shapeIds: [btn.id] });
+  file = step(file, bc);
+  const nested = planInstantiate(file, null, bc.componentId, {
+    pageId,
+    parentId: card.id,
+    x: 20,
+    y: 300,
+  });
+  file = step(file, nested);
+  const cc = planCreateComponent(file, { pageId, shapeIds: [card.id] });
+  file = step(file, cc);
+  const b1 = planInstantiate(file, null, bc.componentId, { pageId, x: 400, y: 0 });
+  file = step(file, b1);
+  const b2 = planInstantiate(file, null, bc.componentId, { pageId, x: 600, y: 0 });
+  file = step(file, b2);
+  const c1 = planInstantiate(file, null, cc.componentId, { pageId, x: 400, y: 200 });
+  file = step(file, c1);
+  const o = objectsOf(file, pageId);
+  const kids = (id: Uuid) => o[id]!['shapes'] as Uuid[];
+  file = step(
+    file,
+    planOverride(file, kids(b2.copyId)[0]!, { fills: [{ fillColor: '#00FF00', fillOpacity: 1 }] }),
+  );
+  file = step(file, planOverride(file, kids(b2.copyId)[1]!, { text: 'Buy' }));
+  const c1nested = kids(c1.copyId)[0]!;
+  return {
+    file,
+    pageId,
+    ids: {
+      btn: btn.id,
+      bg: bg.id,
+      lb: lb.id,
+      dot: dot.id,
+      card: card.id,
+      nested: nested.copyId,
+      b1: b1.copyId,
+      b2: b2.copyId,
+      c1: c1.copyId,
+      c1nested,
+    },
+    comps: { button: bc.componentId, card: cc.componentId },
+    part: (copy: Uuid, i: number) => kids(copy)[i]!,
+  };
+}
+
+const set = (pageId: Uuid, id: Uuid, attrs: Rec) =>
+  ch({
+    type: 'mod-obj',
+    pageId,
+    id,
+    operations: Object.entries(attrs).map(([attr, val]) => ({ type: 'set', attr, val })),
+  });
+
+describe('component sync: attributes', () => {
+  it('fills reach every copy, through nested copies and copies of copies; touched copies keep theirs', () => {
+    const k = kit();
+    const red = [{ fillColor: '#FF0000', fillOpacity: 1 }];
+    const { res, o } = synced(k.file, [set(k.pageId, k.ids.bg, { fills: red })]);
+    expect(o[k.part(k.ids.b1, 0)]!['fills']).toEqual(red);
+    expect(o[k.part(k.ids.b2, 0)]!['fills']).toEqual([{ fillColor: '#00FF00', fillOpacity: 1 }]);
+    expect(o[k.part(k.ids.nested, 0)]!['fills']).toEqual(red);
+    expect(o[k.part(k.ids.c1nested, 0)]!['fills']).toEqual(red);
+    // synced shapes are not marked touched
+    expect(o[k.part(k.ids.b1, 0)]!['touched']).toBeUndefined();
+    expect(res.components.map((c) => c.name)).toEqual(['Button', 'Card']);
+    expect(res.copies.map((c) => c.copyId).sort()).toEqual(
+      [k.ids.b1, k.ids.nested, k.ids.c1].sort(),
+    );
+    const mods = res.added.filter((c) => c.type === 'mod-obj') as Rec[];
+    expect(
+      mods.every((m) => m['operations'].every((op: Rec) => op['ignoreTouched'] === true)),
+    ).toBe(true);
+  });
+
+  it('text: a copy with its text overridden keeps the text and takes the new style', () => {
+    const k = kit();
+    const { o } = synced(k.file, [set(k.pageId, k.ids.lb, { content: content('Press', '20') })]);
+    const leaf = (id: Uuid) => (o[id]!['content'] as Rec)['children'][0].children[0].children[0];
+    expect(leaf(k.part(k.ids.b1, 1))).toMatchObject({
+      text: 'Press',
+      fontSize: '20',
+      fontId: 'sourcesanspro',
+    });
+    expect(leaf(k.part(k.ids.b2, 1))).toMatchObject({ text: 'Buy', fontSize: '20' });
+    expect(leaf(k.part(k.ids.c1nested, 1))).toMatchObject({ text: 'Press', fontSize: '20' });
+  });
+
+  it('geometry is synced relative to the copy root; touched geometry is kept', () => {
+    const k = kit();
+    const sr = { x: 90, y: 20, width: 30, height: 10, x1: 90, y1: 20, x2: 120, y2: 30 };
+    const pts = [
+      { x: 90, y: 20 },
+      { x: 120, y: 20 },
+      { x: 120, y: 30 },
+      { x: 90, y: 30 },
+    ];
+    const file = step(k.file, planOverride(k.file, k.part(k.ids.b2, 2), { x: 605, y: 2 }));
+    const { o } = synced(file, [
+      set(k.pageId, k.ids.dot, { x: 90, y: 20, width: 30, selrect: sr, points: pts }),
+    ]);
+    expect(o[k.part(k.ids.b1, 2)]).toMatchObject({ x: 490, y: 20, width: 30 });
+    expect(o[k.part(k.ids.b1, 2)]!['selrect']).toMatchObject({ x: 490, x2: 520 });
+    expect(o[k.part(k.ids.c1nested, 2)]).toMatchObject({ x: 510, y: 320, width: 30 });
+    expect(o[k.part(k.ids.b2, 2)]).toMatchObject({ x: 605, y: 2, width: 10 });
+  });
+
+  it('layout, visibility, radius and applied tokens', () => {
+    const k = kit();
+    const { o } = synced(k.file, [
+      set(k.pageId, k.ids.btn, {
+        layout: 'flex',
+        layoutFlexDir: 'row',
+        layoutGap: { rowGap: 0, columnGap: 8 },
+      }),
+      set(k.pageId, k.ids.dot, { hidden: true, r1: 4 }),
+      set(k.pageId, k.ids.bg, { appliedTokens: { fill: 'color.primary', r1: 'radius.m' } }),
+    ]);
+    expect(o[k.ids.b1]).toMatchObject({
+      layout: 'flex',
+      layoutFlexDir: 'row',
+      layoutGap: { rowGap: 0, columnGap: 8 },
+    });
+    expect(o[k.part(k.ids.b1, 2)]).toMatchObject({ hidden: true, r1: 4 });
+    expect(o[k.part(k.ids.b1, 0)]!['appliedTokens']).toEqual({
+      fill: 'color.primary',
+      r1: 'radius.m',
+    });
+    // b2 has fill-group touched: the fill token is not synced, the radius one is
+    expect(o[k.part(k.ids.b2, 0)]!['appliedTokens']).toEqual({ r1: 'radius.m' });
+  });
+
+  it('a variant main edit reaches its copies', () => {
+    let file: ReplicaFile = makeFile();
+    const pageId = file.data.pages[0]!;
+    const a = frame({ name: 'Tag / On', x: 0, y: 0, width: 50, height: 20 });
+    const b = frame({ name: 'Tag / Off', x: 100, y: 0, width: 50, height: 20 });
+    seed(file, pageId, [a, b]);
+    const ca = planCreateComponent(file, { pageId, shapeIds: [a.id] });
+    file = step(file, ca);
+    file = step(file, planCreateComponent(file, { pageId, shapeIds: [b.id] }));
+    file = step(file, planCombineAsVariants(file, { pageId, mainIds: [a.id, b.id] }));
+    const inst = planInstantiate(file, null, ca.componentId, { pageId, x: 0, y: 300 });
+    file = step(file, inst);
+    const { o } = synced(file, [
+      set(pageId, a.id, { fills: [{ fillColor: '#123456', fillOpacity: 1 }] }),
+    ]);
+    expect(o[inst.copyId]!['fills']).toEqual([{ fillColor: '#123456', fillOpacity: 1 }]);
+  });
+});
+
+const kid = (o: Record<string, Rec>, copy: Uuid, i: number) => (o[copy]!['shapes'] as Uuid[])[i]!;
+
+describe('component sync: structure', () => {
+  it('a child added to a main is added to every copy at the same index', () => {
+    const k = kit();
+    const bar = rect({
+      name: 'Bar',
+      x: 5,
+      y: 30,
+      width: 20,
+      height: 5,
+      parentId: k.ids.btn,
+      frameId: k.ids.btn,
+    });
+    const { o } = synced(k.file, [
+      ch({
+        type: 'add-obj',
+        pageId: k.pageId,
+        id: bar.id,
+        obj: bar,
+        parentId: k.ids.btn,
+        frameId: k.ids.btn,
+      }),
+    ]);
+    const b1kid = o[kid(o, k.ids.b1, 3)]!;
+    expect(b1kid).toMatchObject({
+      name: 'Bar',
+      shapeRef: bar.id,
+      x: 405,
+      y: 30,
+      parentId: k.ids.b1,
+      frameId: k.ids.b1,
+    });
+    expect(b1kid['touched']).toBeUndefined();
+    const nestedBar = o[kid(o, k.ids.nested, 3)]!;
+    expect(nestedBar).toMatchObject({ shapeRef: bar.id, x: 25, y: 330 });
+    // copy of a copy: references the Bar of the nested copy in the Card main
+    expect(o[kid(o, k.ids.c1nested, 3)]).toMatchObject({
+      shapeRef: nestedBar['id'],
+      x: 425,
+      y: 330,
+    });
+  });
+
+  it('a child removed from a main is removed from the copies (even overridden ones)', () => {
+    const k = kit();
+    const touchedBg = k.part(k.ids.b2, 0);
+    const { o } = synced(k.file, [ch({ type: 'del-obj', pageId: k.pageId, id: k.ids.bg })]);
+    expect(o[kid(o, k.ids.b1, 0)]!['name']).toBe('Label');
+    expect(o[touchedBg]).toBeUndefined();
+    expect((o[k.ids.c1nested]!['shapes'] as Uuid[]).length).toBe(2);
+  });
+
+  it('a reorder in the main reorders the copies', () => {
+    const k = kit();
+    const { res, o } = synced(k.file, [
+      ch({
+        type: 'mov-objects',
+        pageId: k.pageId,
+        parentId: k.ids.btn,
+        shapes: [k.ids.dot],
+        index: 0,
+      }),
+    ]);
+    expect(o[kid(o, k.ids.b1, 0)]!['name']).toBe('Dot');
+    expect(o[kid(o, k.ids.c1nested, 0)]!['name']).toBe('Dot');
+    expect(res.added.filter((c) => c.type === 'mov-objects')).toHaveLength(4);
+  });
+
+  it('nothing to do when no main is touched (and no clone of the file)', () => {
+    const k = kit();
+    const res = withComponentSync(k.file, [set(k.pageId, k.part(k.ids.b1, 0), { opacity: 0.5 })]);
+    expect(res.added).toEqual([]);
+  });
+});
+
+describe('component sync in executeWrite', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'penpot-sync-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('syncs, reports one diff entry per copy, guards the copies, and undo restores them', async () => {
+    const k = kit();
+    const client = new FakePenpotClient([k.file]);
+    const store = new ReplicaStore(client);
+    const journal = new Journal({ dir: join(dir, 'journal') });
+    const common = { client, store, fileId: k.file.id, journal, lock: { dir: join(dir, 'locks') } };
+    const plan: WritePlan = {
+      changes: [set(k.pageId, k.ids.bg, { fills: [{ fillColor: '#FF0000', fillOpacity: 1 }] })],
+      inverse: [],
+      preconditions: [],
+      diff: [],
+      warnings: [],
+      rootIds: [],
+    };
+    const res = await executeWrite({ ...common, plan });
+    expect(res.status).toBe('written');
+    expect(res.plan.componentSync).toEqual({ copies: 3, components: ['Button', 'Card'] });
+    const synced = res.plan.diff.filter((d) => d.attrs?.[0]?.startsWith('synced from'));
+    expect(synced.map((d) => d.id).sort()).toEqual([k.ids.b1, k.ids.nested, k.ids.c1].sort());
+    expect(synced.find((d) => d.id === k.ids.b1)!.attrs).toEqual(['synced from "Button"', 'fills']);
+    expect(res.plan.preconditions.some((p) => p.shapeId === k.part(k.ids.b1, 0))).toBe(true);
+    const server = objectsOf(client.server(k.file.id), k.pageId);
+    expect(server[k.part(k.ids.c1nested, 0)]!['fills']).toEqual([
+      { fillColor: '#FF0000', fillOpacity: 1 },
+    ]);
+    const undo = await executeUndo({ ...common, writeId: res.writeId });
+    expect(undo.status).toBe('written');
+    expect(
+      compareReplicas(client.server(k.file.id), k.file).filter((d) => !d.includes('revn')),
+    ).toEqual([]);
+  });
+
+  it('componentSync: false leaves the copies alone', async () => {
+    const k = kit();
+    const client = new FakePenpotClient([k.file]);
+    const store = new ReplicaStore(client);
+    const plan: WritePlan = {
+      changes: [set(k.pageId, k.ids.bg, { fills: [{ fillColor: '#FF0000', fillOpacity: 1 }] })],
+      inverse: [],
+      preconditions: [],
+      diff: [],
+      warnings: [],
+      rootIds: [],
+    };
+    const res = await executeWrite({
+      client,
+      store,
+      fileId: k.file.id,
+      plan,
+      journal: null,
+      lock: false,
+      componentSync: false,
+    });
+    expect(res.plan.changes).toHaveLength(1);
+    expect(res.plan.componentSync).toBeUndefined();
+  });
+
+  it('syncPlan folds the sync into a plan (dry planning)', () => {
+    const k = kit();
+    const plan = syncPlan(k.file, {
+      changes: [set(k.pageId, k.ids.dot, { hidden: true })],
+      inverse: [],
+      preconditions: [],
+      diff: [],
+      warnings: [],
+      rootIds: [],
+    });
+    expect(plan.componentSync?.copies).toBe(4);
+    const back = step(step(k.file, plan), { ...plan, changes: plan.inverse });
+    expect(compareReplicas(back, k.file)).toEqual([]);
+  });
+});

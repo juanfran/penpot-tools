@@ -23,8 +23,13 @@ import {
   type Uuid,
   type WritePlan,
 } from '@penpot-tools/penpot-edit';
-import type { MeasuredText, MeasureTextInput, FontCatalog } from '@penpot-tools/penpot-text';
-import { measureTexts } from '@penpot-tools/penpot-text';
+import type {
+  MeasuredText,
+  MeasureTextInput,
+  FontCatalog,
+  NormalLineHeight,
+} from '@penpot-tools/penpot-text';
+import { contentToText, measureNormalLineHeights, measureTexts } from '@penpot-tools/penpot-text';
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
 import { parseStyle, parsePx, splitTopLevel, valuesEqual, fmtPx, type DeclMap } from './css.ts';
 import {
@@ -116,6 +121,13 @@ export interface MarkupPatchInput {
   penpot?: { baseUrl: string; token?: string };
   /** Text measurer override (tests). Without it nor `penpot`, texts are not re-measured. */
   measureText?: TextMeasurer;
+  /**
+   * CSS `line-height: normal` resolver override (tests): Penpot content
+   * paragraphs → their normal line height. Default with `penpot`:
+   * penpot-text `measureNormalLineHeights`; without either, `normal` stays
+   * Penpot's default 1.2 (warned when written explicitly).
+   */
+  measureNormalLineHeights?: (paragraphs: Rec[]) => Promise<NormalLineHeight[]>;
   /** Layout measurer override (tests). Default: html-to-penpot's sandboxed Chromium. */
   measure?: MeasureFn;
   /** Must match the options `get_html` used to serialize. */
@@ -149,6 +161,12 @@ interface TNode {
 }
 
 const ALLOWED_NEW_TYPES = new Set(['frame', 'rect', 'circle', 'text', 'group', 'image', 'svg']);
+
+/** Penpot's name for a text layer: its text, one line, at most 280 characters. */
+export function textLayerName(text: string | undefined): string | undefined {
+  const one = (text ?? '').replace(/\s+/g, ' ').trim();
+  return one ? one.slice(0, 280) : undefined;
+}
 
 function shortId(id: string): string {
   return id.length > 12 ? id.slice(0, 8) : id;
@@ -412,11 +430,14 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
     return d === undefined || d.startsWith('row');
   };
   const tokens = tokenResolver(file, input.tokens, warnings);
+  /** Paragraphs whose line height is CSS `normal`, measured before the texts. */
+  const normalLineHeights: NonNullable<TextMapContext['normalLineHeights']> = [];
   const textCtx = (label: string): TextMapContext => ({
     tokens,
     label,
     errors,
     warnings,
+    normalLineHeights,
     ...(input.fontCatalog ? { catalog: input.fontCatalog } : {}),
   });
 
@@ -428,6 +449,14 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
     return e;
   };
   let layoutDirty = false;
+  /** Layers whose own change can move or resize others (their ancestors re-hug). */
+  const touched = new Map<Uuid, Set<'h' | 'v'>>();
+  /** `id` may change size on `axes`: its hugging ancestors re-hug on them. */
+  const touchAxes = (id: Uuid, axes: ReadonlyArray<'h' | 'v'> = ['h', 'v']) => {
+    let s = touched.get(id);
+    if (!s) touched.set(id, (s = new Set()));
+    for (const a of axes) s.add(a);
+  };
   const rotations = new Map<Uuid, number>();
   const textJobs: Array<{
     id: Uuid;
@@ -440,6 +469,8 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
 
   for (const t of newById.values()) {
     if (!t.existing) continue;
+    const dirtyBefore: boolean = layoutDirty;
+    layoutDirty = false;
     const b = baseById.get(t.key)!;
     const shape = objects[t.key]!;
     const parentT = t.parent ?? undefined;
@@ -519,6 +550,12 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
         textJobs.push({ ...job, id: t.key, isNew: false });
       }
     }
+    if (layoutDirty) touchAxes(t.key);
+    if (b.parent && b.parent.key !== t.parent?.key) {
+      touchAxes(b.parent.key);
+      if (t.parent) touchAxes(t.parent.key);
+    }
+    layoutDirty = layoutDirty || dirtyBefore;
   }
 
   // 3. structure: deletions, kept, final order ---------------------------------
@@ -612,10 +649,18 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
         cur,
         (finalKids.get(id) ?? []).filter((c) => objects[c]),
       )
-    )
+    ) {
       layoutDirty = true;
+      touchAxes(id);
+    }
   }
   if (deleted.length || [...newById.values()].some((t) => !t.existing)) layoutDirty = true;
+  for (const id of deleted) {
+    const p = objects[id]?.parentId as Uuid | undefined;
+    if (p) touchAxes(p);
+  }
+  for (const t of newById.values())
+    if (!t.existing) touchAxes(t.parent ? t.parent.key : parentKeyOf(t));
   if (errors.length) throw new MarkupError(errors);
 
   // 4. new layers: texts first (their size feeds the layout) ------------------
@@ -646,6 +691,42 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
   }
   if (errors.length) throw new MarkupError(errors);
 
+  // `line-height: normal` → the line box Chromium gives the paragraph's
+  // fonts (the importer's rule), before the texts are measured with it.
+  if (normalLineHeights.length) {
+    const resolveNormal =
+      input.measureNormalLineHeights ??
+      (input.penpot
+        ? (paras: Rec[]) =>
+            measureNormalLineHeights(paras, {
+              baseUrl: input.penpot!.baseUrl,
+              ...(input.penpot!.token ? { token: input.penpot!.token } : {}),
+              ...(input.fontCatalog ? { catalog: input.fontCatalog } : {}),
+            })
+        : null);
+    if (resolveNormal) {
+      const res = await resolveNormal(normalLineHeights.map((n) => n.para));
+      normalLineHeights.forEach(({ para }, i) => {
+        const r = res[i];
+        if (!r) return;
+        para['lineHeight'] = String(r.lineHeight);
+        for (const leaf of (para['children'] as Rec[] | undefined) ?? [])
+          if ('lineHeight' in leaf) leaf['lineHeight'] = String(r.lineHeight);
+        for (const w of r.warnings) if (!warnings.includes(w)) warnings.push(w);
+      });
+      // an edit that measured back to the stored content is no edit
+      for (const j of textJobs) {
+        const e = j.isNew ? undefined : edits.get(j.id);
+        if (e?.attrs['content'] && deepEqual(e.attrs['content'], objects[j.id]!['content']))
+          delete e.attrs['content'];
+      }
+    } else if (normalLineHeights.some((n) => n.explicit)) {
+      warnings.push(
+        'line-height: normal stored as Penpot’s default 1.2: no Penpot instance to measure the font’s normal line height',
+      );
+    }
+  }
+
   const textMeasurer: TextMeasurer | null =
     input.measureText ??
     (input.penpot
@@ -657,14 +738,33 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
           })
       : null);
   const textResults = new Map<Uuid, MeasuredText>();
+  /**
+   * Texts whose width the layout decides (fill, or hug, in a flex/grid board)
+   * and whose height follows the width: measured at their natural (one line
+   * per paragraph) width first; the layout pass gives the final width.
+   */
+  const flexibleText = new Set<Uuid>();
+  for (const j of textJobs) {
+    const t = newById.get(j.id);
+    if (!t || j.growType === 'auto-width') continue;
+    const pl = t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)]);
+    const row = rowOf(t.parent ?? undefined, parentKeyOf(t));
+    const s =
+      parseSizing(t.el.attrs.get(ATTR.sizing)) ??
+      (t.existing
+        ? null
+        : ([inferSizing(t.style, 'h', pl, row), inferSizing(t.style, 'v', pl, row)] as const));
+    const absolute = t.style.get('position') === 'absolute';
+    if (pl && !absolute && s && s[0] !== 'fix') flexibleText.add(j.id);
+  }
   if (textJobs.length) {
     if (textMeasurer) {
       const res = await textMeasurer(
         textJobs.map((j) => ({
           content: j.content as never,
-          growType: j.growType as 'fixed',
-          width: j.width || undefined,
-          height: j.height || undefined,
+          growType: (flexibleText.has(j.id) ? 'auto-width' : j.growType) as 'fixed',
+          width: flexibleText.has(j.id) ? undefined : j.width || undefined,
+          height: flexibleText.has(j.id) ? undefined : j.height || undefined,
           x: 0,
           y: 0,
         })),
@@ -686,21 +786,34 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
     const m = textResults.get(id);
     const job = textJobs.find((j) => j.id === id);
     if (!m || !job) return {};
+    if (flexibleText.has(id)) {
+      const fixedH = job.height || (objects[id] ? boxOf(objects[id]!).height : m.height);
+      return { width: m.width, height: job.growType === 'fixed' ? fixedH : m.height };
+    }
     if (job.growType === 'auto-width') return { width: m.width, height: m.height };
     if (job.growType === 'auto-height') return { height: m.height };
     return {};
   };
 
-  // A text whose box changes moves its neighbours.
+  // A text whose box changes moves its neighbours (and re-hugs its boards).
   for (const j of textJobs) {
     if (j.isNew) continue;
     const sz = textSize(j.id);
     const b = boxOf(objects[j.id]!);
-    if (
-      (sz.width !== undefined && Math.abs(sz.width - b.width) > 0.01) ||
-      (sz.height !== undefined && Math.abs(sz.height - b.height) > 0.01)
-    )
+    if (flexibleText.has(j.id)) {
+      // its width comes from the layout: measure; it only pushes a hugging
+      // board when it no longer fits on its lines
       layoutDirty = true;
+      if (sz.width !== undefined && sz.width > b.width + 0.5) touchAxes(j.id, ['h']);
+      continue;
+    }
+    const axes: Array<'h' | 'v'> = [];
+    if (sz.width !== undefined && Math.abs(sz.width - b.width) > 0.01) axes.push('h');
+    if (sz.height !== undefined && Math.abs(sz.height - b.height) > 0.01) axes.push('v');
+    if (axes.length) {
+      layoutDirty = true;
+      touchAxes(j.id, axes);
+    }
   }
 
   // 5. differential measurement -------------------------------------------------
@@ -709,7 +822,31 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
   const oldBoxes = new Map<Uuid, Box>();
   if (layoutDirty) {
     const measure = input.measure ?? defaultMeasure;
+    // Containers that may re-hug, per axis: the touched layers and their
+    // ancestors (a size change on one axis only grows hugs on that axis; a
+    // wrapping board turns a width change into a height change too).
+    const dirty = new Map<Uuid, Set<'h' | 'v'>>();
+    const markDirty = () => {
+      for (const [k, axes0] of touched) {
+        const axes = new Set(axes0);
+        const mark = (id: Uuid) => {
+          const s = objects[id] ?? undefined;
+          const tn = newById.get(id);
+          const wraps =
+            (tn ? tn.style.get('flex-wrap') === 'wrap' : false) || s?.['layoutWrapType'] === 'wrap';
+          if (wraps && axes.has('h')) axes.add('v');
+          let d = dirty.get(id);
+          if (!d) dirty.set(id, (d = new Set()));
+          for (const a of axes) d.add(a);
+        };
+        for (let t = newById.get(k); t; t = t.parent ?? undefined) mark(t.key);
+        if (objects[k]) for (const a of [k, ...ancestors(objects, k)]) mark(a);
+      }
+    };
+    markDirty();
     const sizingOf = (t: TNode): [Sizing, Sizing] => {
+      // auto-width texts take their content size on both axes
+      if (t.type === 'text' && t.el.attrs.get(ATTR.grow) === 'auto-width') return ['auto', 'auto'];
       const s = parseSizing(t.el.attrs.get(ATTR.sizing));
       if (s) return s;
       if (t.existing) return ['fix', 'fix'];
@@ -719,17 +856,21 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
         inferSizing(t.style, 'v', pl, rowOf(t.parent ?? undefined, parentKeyOf(t))),
       ];
     };
+    /** Content size of edited / new texts in the new document. */
+    const textOverride = new Map<Uuid, { width: number; height: number }>();
+    for (const j of textJobs) {
+      const sz = textSize(j.id);
+      const b = objects[j.id] ? boxOf(objects[j.id]!) : undefined;
+      const w = sz.width ?? b?.width;
+      const h = sz.height ?? b?.height;
+      if (w !== undefined && h !== undefined) textOverride.set(j.id, { width: w, height: h });
+    }
     /** Size a leaf layer has (its "content"), per document. */
     const leafSize = (t: TNode, side: 'old' | 'new'): { width: number; height: number } | null => {
+      if (side === 'new' && textOverride.has(t.key)) return textOverride.get(t.key)!;
       if (t.existing) {
         const b = boxOf(objects[t.key]!);
-        if (side === 'old' || t.type !== 'text') return { width: b.width, height: b.height };
-        const sz = textSize(t.key);
-        return { width: sz.width ?? b.width, height: sz.height ?? b.height };
-      }
-      if (t.type === 'text') {
-        const m = textResults.get(t.key);
-        return m ? { width: m.width, height: m.height } : null;
+        return { width: b.width, height: b.height };
       }
       return null;
     };
@@ -742,18 +883,28 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
       if (t.el.attrs.has(ATTR.hidden)) style.set('display', 'none');
       const [h, v] = sizingOf(t);
       const own = t.type === 'frame' ? layoutFromDecls(t.style) : null;
+      const stored = t.existing ? boxOf(objects[t.key]!) : null;
       if (own) {
-        if (h === 'auto') style.set('width', 'max-content');
-        if (v === 'auto') style.set('height', 'max-content');
+        // A hugging board re-hugs only where something inside changed; elsewhere
+        // (and always in the old document) it keeps the size Penpot stored, so
+        // the old document reproduces the stored layout.
+        const rehug = (axis: 'h' | 'v') =>
+          side === 'new' && (!t.existing || !!dirty.get(t.key)?.has(axis));
+        if (h === 'auto')
+          style.set('width', rehug('h') || !stored ? 'max-content' : fmtPx(stored.width));
+        if (v === 'auto')
+          style.set('height', rehug('v') || !stored ? 'max-content' : fmtPx(stored.height));
       }
       const parentFlex = t.parent ? finalLayout(t.parent) === 'flex' : false;
       if (parentFlex && t.parent) {
         // Penpot never shrinks fixed or hugging children: only `fill` ones share space.
-        const main = rowOf(t.parent) ? h : v;
+        const row = rowOf(t.parent);
+        const main = row ? h : v;
         if (main !== 'fill') style.set('flex-shrink', '0');
-        if (!rowOf(t.parent) && h === 'fill') {
-          style.delete('width');
-          style.set('align-self', 'stretch');
+        const cross = row ? v : h;
+        if (cross === 'fill') {
+          style.delete(row ? 'height' : 'width');
+          if (!style.has('align-self')) style.set('align-self', 'stretch');
         }
       }
       let html: string | undefined;
@@ -762,25 +913,47 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
         t.opaque ||
         (!own && t.children.length === 0 && t.type !== 'group')
       ) {
-        const size = leafSize(t, side);
-        if (size) {
+        const leaf = leafSize(t, side);
+        if (leaf) {
+          // An authored px length is the size (the converter writes the stored
+          // one, so an edit shows here); lengths the layout decides (hug,
+          // fit-content, grow types) take the content size.
+          const authored = (dim: 'width' | 'height') => {
+            const d = style.get(dim);
+            return d !== undefined ? parsePx(d) : null;
+          };
+          // A text's grow type makes its content decide some axes.
+          const grow = t.type === 'text' ? t.el.attrs.get(ATTR.grow) : undefined;
+          const fromContent = (axis: 'h' | 'v') =>
+            grow === 'auto-width' || (grow === 'auto-height' && axis === 'v');
+          const size = {
+            width: (!fromContent('h') && side === 'new' && authored('width')) || leaf.width,
+            height: (!fromContent('v') && side === 'new' && authored('height')) || leaf.height,
+          };
           // The leaf's content size (text runs are not mounted): what hugging
           // parents and indefinite % sizes resolve against.
           html = `<div style="width:${fmtPx(size.width)};height:${fmtPx(size.height)};flex:none"></div>`;
-          for (const [axis, dim] of [
-            ['h', 'width'],
-            ['v', 'height'],
-          ] as const) {
-            const decl = style.get(dim);
-            const sizing = axis === 'h' ? h : v;
-            if (sizing !== 'fill' && (decl === undefined || parsePx(decl) !== null))
-              style.set(dim, fmtPx(axis === 'h' ? size.width : size.height));
+          if (h !== 'fill') style.set('width', fmtPx(size.width));
+          if (v !== 'fill') style.set('height', fmtPx(size.height));
+          if (t.type === 'text') {
+            style.set('min-width', '0');
+            style.set('min-height', '0');
           }
         } else if (side === 'new' && t.type === 'text' && !t.existing) {
           // no text measurer: Chromium sizes the new text from its runs (approximate)
           html = serializeNodes(t.el.children);
           for (const [k, val] of parseStyle(t.el.attrs.get('style')))
             if (INHERITED_TEXT_PROPS.has(k) || k === 'white-space') style.set(k, val);
+          for (const [k, val] of inheritedTextDecls(t)) if (!style.has(k)) style.set(k, val);
+          // Laid out with the line height it is stored with.
+          const firstPara = (
+            newTexts.get(t.key)?.content as { children?: { children?: Rec[] }[] } | undefined
+          )?.children?.[0]?.children?.[0];
+          if (
+            firstPara?.['lineHeight'] !== undefined &&
+            (style.get('line-height') ?? 'normal') === 'normal'
+          )
+            style.set('line-height', String(firstPara['lineHeight']));
         }
       }
       if (!t.existing && t.type === 'image') {
@@ -819,13 +992,55 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
             .filter((x): x is TNode => !!x);
         })()
       : newTree;
-    const newDoc = topNew.map((t) =>
-      toMeasure(t, 'new', (x) => (newById.get(x.key) === x ? newKids(x) : x.children)),
-    );
-    const [o, n] = await Promise.all([
+    const newDocOf = () =>
+      topNew.map((t) =>
+        toMeasure(t, 'new', (x) => (newById.get(x.key) === x ? newKids(x) : x.children)),
+      );
+    const [o, first] = await Promise.all([
       measureBoxes(oldDoc, measure),
-      measureBoxes(newDoc, measure),
+      measureBoxes(newDocOf(), measure),
     ]);
+    let n = first;
+    // Texts whose width the layout decided: lay them out at that width (their
+    // height may change, e.g. a line wraps) and measure again if it did.
+    if (flexibleText.size && textMeasurer) {
+      const jobs = textJobs.filter((j) => flexibleText.has(j.id) && n.boxes.has(j.id));
+      const widths = jobs.map((j) => {
+        const nb = n.boxes.get(j.id)!;
+        const ob = o.boxes.get(j.id);
+        const st = objects[j.id] ? boxOf(objects[j.id]!) : undefined;
+        return ob && st ? st.width + (nb.width - ob.width) : nb.width;
+      });
+      const res = await textMeasurer(
+        jobs.map((j, i) => ({
+          content: j.content as never,
+          growType: j.growType as 'fixed',
+          width: widths[i],
+          height: j.growType === 'fixed' ? textOverride.get(j.id)?.height : undefined,
+          x: 0,
+          y: 0,
+        })),
+      );
+      let again = false;
+      jobs.forEach((j, i) => {
+        const m = res[i];
+        if (!m) return;
+        textResults.set(j.id, m);
+        const prev = textOverride.get(j.id);
+        const height = j.growType === 'auto-height' ? m.height : (prev?.height ?? m.height);
+        if (!prev || Math.abs(prev.height - height) > 0.5) again = true;
+        const st = objects[j.id] ? boxOf(objects[j.id]!) : undefined;
+        if (st && Math.abs(st.height - height) > 0.5 && !touched.get(j.id)?.has('v')) {
+          touchAxes(j.id, ['v']);
+          again = true;
+        }
+        textOverride.set(j.id, { width: n.boxes.get(j.id)!.width, height });
+      });
+      if (again) {
+        markDirty();
+        n = await measureBoxes(newDocOf(), measure);
+      }
+    }
     for (const w of n.warnings) warnings.push(`measure: ${w}`);
     for (const [k, b] of o.boxes) oldBoxes.set(k as Uuid, b);
     for (const [k, b] of n.boxes) newBoxes.set(k as Uuid, b);
@@ -903,6 +1118,41 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
   }
 
   // texts: content edits / position-data
+  // A text the layout resized (stretched, wider board) re-flows: lay it out
+  // again at its new box (its stored size stays what the layout gave it).
+  const reflowed = new Map<Uuid, MeasuredText>();
+  if (textMeasurer) {
+    const ids = scope.filter((id) => {
+      const s = objects[id]!;
+      const g = geomEdits.get(id);
+      return (
+        s.type === 'text' &&
+        !deletedSet.has(id) &&
+        !textResults.has(id) &&
+        !edits.get(id)?.attrs['content'] &&
+        !!s['content'] &&
+        !!g &&
+        (g['width'] !== undefined || g['height'] !== undefined)
+      );
+    });
+    if (ids.length) {
+      const res = await textMeasurer(
+        ids.map((id) => {
+          const g = geomEdits.get(id)!;
+          const b = boxOf(objects[id]!);
+          return {
+            content: objects[id]!['content'] as never,
+            growType: 'fixed' as const,
+            width: (g['width'] as number | undefined) ?? b.width,
+            height: (g['height'] as number | undefined) ?? b.height,
+            x: 0,
+            y: 0,
+          };
+        }),
+      );
+      ids.forEach((id, i) => res[i] && reflowed.set(id, res[i]!));
+    }
+  }
   for (const id of scope) {
     const shape = objects[id]!;
     if (shape.type !== 'text' || deletedSet.has(id)) continue;
@@ -910,20 +1160,17 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
     const e = edits.get(id);
     const content = e?.attrs['content'];
     const m = textResults.get(id);
-    const sz = textSize(id);
     const finalX = (g?.['x'] as number | undefined) ?? boxOf(shape).x;
     const finalY = (g?.['y'] as number | undefined) ?? boxOf(shape).y;
     if (content !== undefined) {
-      if (m) {
-        edit(id).attrs['positionData'] = translatePositionData(m.positionData, finalX, finalY);
-        if (
-          (sz.width !== undefined || sz.height !== undefined) &&
-          !geomEdits.has(id) &&
-          !layoutDirty
-        ) {
-          // size change without a layout pass (cannot happen: text jobs set layoutDirty)
-        }
-      } else if (shape['positionData']) edit(id).attrs['positionData'] = null;
+      if (m) edit(id).attrs['positionData'] = translatePositionData(m.positionData, finalX, finalY);
+      else if (shape['positionData']) edit(id).attrs['positionData'] = null;
+    } else if (reflowed.has(id)) {
+      edit(id).attrs['positionData'] = translatePositionData(
+        reflowed.get(id)!.positionData,
+        finalX,
+        finalY,
+      );
     } else if (g && shape['positionData']) {
       const b = boxOf(shape);
       edit(id).attrs['positionData'] = translatePositionData(
@@ -980,16 +1227,23 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
     const frameId = frameIdOf(pk, objects, newById);
     const rotM = /rotate\(\s*(-?[\d.]+)deg\s*\)/.exec(t.style.get('transform') ?? '');
     const rotation = rotM ? ((-parseFloat(rotM[1]!) % 360) + 360) % 360 : 0;
-    const name =
-      t.el.attrs.get(ATTR.name) ??
-      (t.type === 'text'
+    // Same rules as import: data-name, text content (Penpot: up to 280
+    // characters), id, aria-label, first class; else Penpot's default name.
+    const textName =
+      t.type === 'text'
         ? readTextParagraphs(t.el)
             .map((p) => p.leaves.map((l) => l.text).join(''))
             .join(' ')
             .replace(/\s+/g, ' ')
             .trim()
-            .slice(0, 40) || undefined
-        : undefined);
+            .slice(0, 280) || undefined
+        : undefined;
+    const name =
+      t.el.attrs.get(ATTR.name) ??
+      textName ??
+      (t.el.attrs.get('id')?.trim() || undefined) ??
+      (t.el.attrs.get('aria-label')?.trim() || undefined) ??
+      (t.el.attrs.get('class')?.trim().split(/\s+/)[0] || undefined);
     if (t.type === 'svg') {
       const shapes = svgShapes(t.el, box, name, pk, frameId, warnings);
       if (pLayout === 'flex' && shapes[0])
@@ -1390,6 +1644,9 @@ function planTextEdit(
   const basePars: TextParaM[] = readTextParagraphs(b.el);
   let content = shape['content'] as Rec | undefined;
   let contentChanged = false;
+  // A paragraph queued for `line-height: normal` holds a placeholder until
+  // it is measured: keep the edit (dropped later if it measures as stored).
+  const queuedBefore = ctx.normalLineHeights?.length ?? 0;
   if (!textsEqual(newPars, basePars)) {
     const r = editTextContent(content ?? {}, basePars, newPars, ctx);
     content = r.content;
@@ -1439,9 +1696,21 @@ function planTextEdit(
     }
   }
   if (growChanged) edit(t.key).attrs['growType'] = growType;
-  if (contentChanged && content && !deepEqual(content, shape['content']))
+  const queued = (ctx.normalLineHeights?.length ?? 0) > queuedBefore;
+  if (contentChanged && content && (queued || !deepEqual(content, shape['content']))) {
     edit(t.key).attrs['content'] = content;
-  else if (!growChanged && !changed.has('width') && !changed.has('height')) return null;
+    // Penpot renames a text after its content while the name was the
+    // generated one (`generate-shape-name`); an explicit rename wins.
+    const oldName = textLayerName(contentToText(shape['content'] as never));
+    if (
+      oldName !== undefined &&
+      shape.name === oldName &&
+      t.el.attrs.get(ATTR.name) === b.el.attrs.get(ATTR.name)
+    ) {
+      const next = textLayerName(contentToText(content as never));
+      if (next && next !== shape.name) edit(t.key).attrs['name'] = next;
+    }
+  } else if (!growChanged && !changed.has('width') && !changed.has('height')) return null;
   const box = boxOf(shape);
   const w = changed.has('width') ? (parsePx(t.style.get('width')) ?? box.width) : box.width;
   const h = changed.has('height') ? (parsePx(t.style.get('height')) ?? box.height) : box.height;

@@ -119,6 +119,8 @@ export class PenpotOracle {
   private context: PwContext | null = null;
   private page: PwPage | null = null;
   readonly errors: string[] = [];
+  /** Raw bodies (Transit) of every `update-file` the editor sent: what it writes, change by change. */
+  readonly saves: string[] = [];
   private readonly base: string;
   private readonly timeout: number;
 
@@ -159,6 +161,15 @@ export class PenpotOracle {
     const page = await this.context.newPage();
     this.page = page;
     page.on('pageerror', (e: Error) => this.errors.push(`pageerror: ${e.message.slice(0, 300)}`));
+    page.on('request', (req: { url(): string; method(): string; postData(): string | null }) => {
+      if (
+        req.method() === 'POST' &&
+        /\/api\/(rpc\/command\/|main\/methods\/)update-file/.test(req.url())
+      ) {
+        const body = req.postData();
+        if (body) this.saves.push(body);
+      }
+    });
     page.on('console', (m: { type(): string; text(): string }) => {
       if (m.type() !== 'error') return;
       const t = m.text();

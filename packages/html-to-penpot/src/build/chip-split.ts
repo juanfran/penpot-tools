@@ -185,6 +185,7 @@ function synthesizeTextChild(parent: MeasuredNode, childIndex: number): Measured
     ...(parent.textRuns ? { textRuns: parent.textRuns } : {}),
     ...(parent.textLines !== undefined ? { textLines: parent.textLines } : {}),
     ...(parent.textWidth !== undefined ? { textWidth: parent.textWidth } : {}),
+    ...(parent.textLineHeights ? { textLineHeights: parent.textLineHeights } : {}),
     ...(parent.dataAttrs['data-grow-type']
       ? { dataAttrs: { ...dataAttrs, 'data-grow-type': parent.dataAttrs['data-grow-type'] } }
       : {}),

@@ -1,5 +1,6 @@
 import {
   buildTextContent,
+  normalizeParagraphs,
   resolveFont,
   splitFamilyList,
   type FontCatalog,
@@ -59,7 +60,13 @@ function weightOf(w: string): number {
   return w === 'bold' ? 700 : 400;
 }
 
-/** CSS `line-height` (computed: `normal` or px) → Penpot unitless multiplier. */
+const round3 = (n: number) => Math.round(n * 1000) / 1000;
+
+/**
+ * CSS `line-height` (computed: `normal` or px) → Penpot unitless multiplier.
+ * `normal` has no number of its own: without the line box Chromium used
+ * ({@link paragraphLineHeights}) it falls back to Penpot's default, 1.2.
+ */
 export function lineHeightRatio(
   style: Pick<PickedComputedStyle, 'lineHeight' | 'fontSize'>,
 ): number {
@@ -67,9 +74,34 @@ export function lineHeightRatio(
   const lh = style.lineHeight;
   if (!lh || lh === 'normal') return 1.2;
   const p = parsePx(lh);
-  if (p !== null) return Math.round((p / size) * 1000) / 1000;
+  if (p !== null) return round3(p / size);
   const n = Number(lh);
   return Number.isFinite(n) ? n : 1.2;
+}
+
+/**
+ * Penpot `lineHeight` of each paragraph of a `line-height: normal` text, from
+ * the line box height Chromium used (`usedPx`, one per paragraph, measured by
+ * the walker with the paragraph's block font as strut and every run's font).
+ *
+ * Penpot gives each line `lineHeight × size` of its largest run (Skia's
+ * height override, per run), so the ratio is the used height over the
+ * paragraph's largest font size, rounded like the px path (3 decimals).
+ * Mixed sizes therefore keep Chromium's line height for lines that hold the
+ * largest run; a wrapped line holding only smaller runs gets proportionally
+ * less (Chromium keeps the strut there). A paragraph whose runs are all
+ * smaller than its block font keeps the strut's height (ratio > normal).
+ */
+export function paragraphLineHeights(
+  paragraphs: readonly { leaves: readonly TextLeafModel[] }[],
+  usedPx: readonly number[],
+): number[] {
+  return paragraphs.map((p, i) => {
+    const used = usedPx[Math.min(i, usedPx.length - 1)]!;
+    const sizes = p.leaves.map((l) => l.style?.fontSize ?? 14);
+    const size = Math.max(...sizes, 0) || 14;
+    return round3(used / size);
+  });
 }
 
 function decorationOf(deco: string, warn: (w: string) => void): TextStyle['textDecoration'] {
@@ -276,7 +308,6 @@ export function buildText(node: MeasuredNode, opts: BuildTextOptions = {}): Buil
     { text: node.textContent ?? '', style: runStyleOf(cs) },
   ];
   const rootStyle = leafStyle(runStyleOf(cs), gradientFills, () => undefined);
-  const lineHeight = lineHeightRatio(cs);
 
   // Runs → leaves (adjacent runs with the same style merged); `\n` = new paragraph.
   const leaves: TextLeafModel[] = [];
@@ -301,16 +332,27 @@ export function buildText(node: MeasuredNode, opts: BuildTextOptions = {}): Buil
 
   const flexAlign = flexTextAlignment(cs);
   const verticalAlign = opts.verticalAlign ?? flexAlign.verticalAlign ?? 'top';
+  const paragraph = {
+    align: alignOf(cs, flexAlign),
+    direction: cs.direction === 'rtl' ? ('rtl' as const) : ('ltr' as const),
+    leaves,
+  };
+  // Line height: the authored one (computed px / font size), or for
+  // `normal` the line box Chromium used, per paragraph.
+  const used =
+    (!cs.lineHeight || cs.lineHeight === 'normal') && node.textLineHeights?.length
+      ? node.textLineHeights
+      : null;
+  const split = used ? normalizeParagraphs([paragraph]) : null;
+  const ratios = split && used ? paragraphLineHeights(split, used) : [lineHeightRatio(cs)];
+  const lineHeight = ratios[0]!;
   const model: TextModel = {
     verticalAlign,
     style: { ...rootStyle, lineHeight },
-    paragraphs: [
-      {
-        align: alignOf(cs, flexAlign),
-        direction: cs.direction === 'rtl' ? 'rtl' : 'ltr',
-        leaves,
-      },
-    ],
+    paragraphs:
+      split && ratios.some((r) => r !== lineHeight)
+        ? split.map((p, i) => ({ ...p, style: { lineHeight: ratios[i]! } }))
+        : [paragraph],
   };
   // penpot-text names the family it fell back to; also name the one the
   // author asked for when a list skipped it (`"Brand Font", serif`).
@@ -342,7 +384,9 @@ export function buildText(node: MeasuredNode, opts: BuildTextOptions = {}): Buil
     width: Math.max(0.01, node.rect.width - padding.left - padding.right),
     height: Math.max(0.01, node.rect.height - padding.top - padding.bottom),
   };
-  const lineHeightPx = lineHeight * (px(cs.fontSize) || 14);
+  const lineHeightPx = used
+    ? used.reduce((a, b) => a + b, 0) / used.length
+    : lineHeight * (px(cs.fontSize) || 14);
   const growType = inferGrowType(node, box, paragraphs, lineHeightPx, verticalAlign);
   if (node.dataAttrs['data-typography']) {
     warn(

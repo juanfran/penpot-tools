@@ -43,9 +43,13 @@ export class PlanBuilder {
     if (!this.warnings.includes(msg)) this.warnings.push(msg);
   }
 
+  /** Called with each change and the state before it, just before it is applied. */
+  beforeEmit?: (change: Change, before: ReplicaFile) => void;
+
   emit(...cs: unknown[]): void {
     for (const c of cs) {
       const ch = asChange(c);
+      this.beforeEmit?.(ch, this.scratch);
       applyChanges(this.scratch, [ch]);
       this.changes.push(ch);
     }

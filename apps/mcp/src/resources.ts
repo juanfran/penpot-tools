@@ -87,7 +87,14 @@ Dialect (it is the converter's own output):
   Unknown or duplicated ids are errors. \`data-type\` is read-only.
 - \`data-name\` layer name · \`data-hidden\` · \`data-locked\`.
 - \`data-sizing="h v"\` with \`fix | fill | auto\` per axis (flex/grid children;
-  \`auto\` on a layout board = hug).
+  \`auto\` on a layout board = hug). Sizes the layout decides are written the
+  CSS way, not in px: \`fill\` = \`flex:1\` (main axis) / \`align-self:stretch\`
+  (cross axis), hug = no length (main axis) / \`fit-content\` (cross axis);
+  auto-width texts have no width/height, auto-height texts no height. Keep it
+  that way: a hugging board then grows with its content instead of wrapping.
+- The top-level element carries the design's dominant \`font-family\` and
+  \`color\`. On boards these are inheritance-only (never stored): new texts
+  without their own \`font-family\`/\`color\` inherit them, like CSS.
 - Texts: \`<div data-type="text">\` with one \`<p>\` per paragraph and \`<span>\`s
   that carry only what differs; \`<b> <i> <u> <s>\` work; \`<br>\` starts a new
   paragraph. \`data-grow="auto-width|auto-height"\` (absent = fixed).

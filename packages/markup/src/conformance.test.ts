@@ -312,12 +312,13 @@ describe.skipIf(!enabled)('write_markup conformance (real Penpot)', () => {
     const rr = byName(g, 'Row read');
     expect(added['parentId']).toBe(rr['parentId']);
     expect(added['y'] as number).toBeGreaterThan(rr['y'] as number);
-    // the hugging card grew by one row + gap, the CTA moved down with it
+    // the hugging card grew by one row + gap (8px), the CTA moved down with it
+    const grow = (rr['height'] as number) + 8;
     expect(
       (objectsOf(g)[boardId]!['height'] as number) - (objectsOf(f)[boardId]!['height'] as number),
-    ).toBeCloseTo(50, 0);
+    ).toBeCloseTo(grow, 0);
     expect((byName(g, 'CTA')['y'] as number) - (byName(f, 'CTA')['y'] as number)).toBeCloseTo(
-      50,
+      grow,
       0,
     );
     expect(byName(g, 'Title')['height']).toBe(byName(f, 'Title')['height']);

@@ -84,6 +84,12 @@ paragraph (that is what `<br>` is in Penpot).
 
 - `measureTexts(inputs: MeasureTextInput[], opts: TextMeasurerOptions): Promise<MeasuredText[]>`
 - `measureText(input, opts)`
+- `measureNormalLineHeights(paragraphs, opts): Promise<{ px, lineHeight, warnings }[]>`
+  — CSS `line-height: normal` for Penpot content paragraphs: the one-line
+  Chromium line box with Penpot's font files (paragraph font as strut, every
+  leaf's font and text), and `lineHeight = px / largest leaf size` (3
+  decimals). Same rule as html-to-penpot's importer; markup's patch planner
+  uses it for `normal`.
 - `closeTextMeasurer()` — close the shared Chromium (tests, CLIs).
 
 `MeasureTextInput = { content, growType, width?, height?, x?, y? }`;

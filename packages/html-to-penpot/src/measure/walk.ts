@@ -414,7 +414,10 @@ export const WALKER_SOURCE = `
     return out;
   }
 
-  function collectRuns(el, root, runs, paragraphs) {
+  // Every run remembers its element (\`el\`) and the block it is laid out in
+  // (\`block\`: the text root, or the collapsed paragraph it belongs to) so
+  // the used line height of each paragraph can be measured.
+  function collectRuns(el, root, runs, paragraphs, block) {
     const ws = getComputedStyle(el).whiteSpace;
     const keepSpaces = ws === 'pre' || ws === 'pre-wrap' || ws === 'break-spaces';
     const keepBreaks = keepSpaces || ws === 'pre-line';
@@ -427,19 +430,19 @@ export const WALKER_SOURCE = `
         const st = runStyle(el, root);
         const lines = t.split('\\n');
         lines.forEach((line, i) => {
-          if (i > 0) runs.push({ text: '\\n', style: st, hard: true });
-          if (line) runs.push({ text: line, style: st, collapse: !keepSpaces });
+          if (i > 0) runs.push({ text: '\\n', style: st, hard: true, el, block });
+          if (line) runs.push({ text: line, style: st, collapse: !keepSpaces, el, block });
         });
       } else if (c.nodeType === 1) {
         const tag = c.tagName.toLowerCase();
         if (NON_RENDERABLE.indexOf(tag) !== -1) continue;
-        if (tag === 'br') { runs.push({ text: '\\n', style: runStyle(el, root), hard: true }); continue; }
+        if (tag === 'br') { runs.push({ text: '\\n', style: runStyle(el, root), hard: true, el, block }); continue; }
         if (paragraphs && paragraphs.indexOf(c) !== -1) {
-          if (runs.length) runs.push({ text: '\\n', style: runStyle(c, root), hard: true });
-          collectRuns(c, root, runs, null);
+          if (runs.length) runs.push({ text: '\\n', style: runStyle(c, root), hard: true, el: c, block: c });
+          collectRuns(c, root, runs, null, c);
           continue;
         }
-        collectRuns(c, root, runs, null);
+        collectRuns(c, root, runs, null, block);
       }
     }
   }
@@ -450,17 +453,17 @@ export const WALKER_SOURCE = `
     let lineStart = true;
     let prevSpace = false;
     for (const r of runs) {
-      if (r.text === '\\n') { trimEnd(out); out.push({ text: '\\n', style: r.style }); lineStart = true; prevSpace = false; continue; }
+      if (r.text === '\\n') { trimEnd(out); out.push({ text: '\\n', style: r.style, block: r.block }); lineStart = true; prevSpace = false; continue; }
       let t = r.text;
       if (r.collapse) {
         if (lineStart || prevSpace) t = t.replace(/^ +/, '');
       }
       if (!t && r.text) continue;
-      out.push({ text: t, style: r.style, collapse: r.collapse });
+      out.push({ text: t, style: r.style, collapse: r.collapse, el: r.el, block: r.block });
       if (t) { lineStart = false; prevSpace = r.collapse && t.endsWith(' '); }
     }
     trimEnd(out);
-    return out.filter((r) => r.text !== '').map((r) => ({ text: r.text, style: r.style }));
+    return out.filter((r) => r.text !== '');
     function trimEnd(list) {
       for (let i = list.length - 1; i >= 0; i--) {
         const r = list[i];
@@ -500,17 +503,72 @@ export const WALKER_SOURCE = `
       if (!paragraphs) return null;
     }
     const raw = [];
-    collectRuns(el, el, raw, paragraphs);
+    collectRuns(el, el, raw, paragraphs, el);
     const runs = normalizeRuns(raw);
     const text = runs.map((r) => r.text).join('');
     if (!text.replace(/\\n/g, '').trim()) return null;
     const lines = lineBoxes(el);
-    return {
-      runs,
+    const out = {
+      runs: runs.map((r) => ({ text: r.text, style: r.style })),
       text,
       lines: lines.length,
       width: lines.reduce((m, l) => Math.max(m, l.right - l.left), 0),
     };
+    // \`line-height: normal\` has no number of its own: record the line box
+    // height Chromium used for each paragraph (the builder stores it as a
+    // ratio). Authored line heights keep their computed value.
+    if (getComputedStyle(el).lineHeight === 'normal') out.lineHeights = paragraphLineHeights(el, runs);
+    return out;
+  }
+
+  // Used line height of each paragraph of a \`line-height: normal\` text: a
+  // one-line probe with the paragraph's block font (the strut) and every
+  // run's font and text (fallback glyphs included), out of the layout.
+  let probeHost = null;
+  function copyFont(node, cs) {
+    const s = node.style;
+    s.fontFamily = cs.fontFamily;
+    s.fontSize = cs.fontSize;
+    s.fontWeight = cs.fontWeight;
+    s.fontStyle = cs.fontStyle;
+    s.fontStretch = cs.fontStretch;
+    s.fontVariant = cs.fontVariant;
+    s.fontVariationSettings = cs.fontVariationSettings;
+    s.fontFeatureSettings = cs.fontFeatureSettings;
+    s.lineHeight = cs.lineHeight;
+    s.textTransform = cs.textTransform;
+    s.letterSpacing = cs.letterSpacing;
+  }
+  function paragraphLineHeights(root, runs) {
+    if (!probeHost) {
+      probeHost = document.createElement('div');
+      probeHost.setAttribute('data-penpot-probe', '');
+      probeHost.setAttribute('style', 'position:absolute;left:0;top:0;width:max-content;visibility:hidden;pointer-events:none;margin:0;padding:0;border:0');
+      document.body.appendChild(probeHost);
+    }
+    const paras = [{ block: (runs[0] && runs[0].block) || root, runs: [] }];
+    for (const r of runs) {
+      if (r.text === '\\n') paras.push({ block: r.block || root, runs: [] });
+      else paras[paras.length - 1].runs.push(r);
+    }
+    return paras.map((p) => {
+      const line = document.createElement('div');
+      copyFont(line, getComputedStyle(p.block));
+      line.style.whiteSpace = 'pre';
+      line.style.display = 'block';
+      if (!p.runs.length) line.textContent = '\\u200b';
+      for (const r of p.runs) {
+        const span = document.createElement('span');
+        copyFont(span, getComputedStyle(r.el || p.block));
+        span.style.verticalAlign = 'baseline';
+        span.textContent = r.text;
+        line.appendChild(span);
+      }
+      probeHost.appendChild(line);
+      const h = line.getBoundingClientRect().height;
+      probeHost.removeChild(line);
+      return h;
+    });
   }
 
   // Detects "orphan text": a non-whitespace text node living alongside block
@@ -565,6 +623,16 @@ export const WALKER_SOURCE = `
       dataAttrs,
       inlineStyle,
     };
+    // Layer-name hints for elements without data-name (id > aria-label > first class).
+    const hintId = (el.getAttribute('id') || '').trim();
+    const hintAria = (el.getAttribute('aria-label') || '').trim();
+    const hintClass = (el.classList && el.classList.length ? el.classList[0] : '') || '';
+    if (hintId || hintAria || hintClass) {
+      node.nameHints = {};
+      if (hintId) node.nameHints.id = hintId;
+      if (hintAria) node.nameHints.ariaLabel = hintAria;
+      if (hintClass) node.nameHints.className = hintClass;
+    }
     const tf = transforms.get(el);
     if (tf) {
       node.transform = tf.m;
@@ -601,6 +669,7 @@ export const WALKER_SOURCE = `
         node.textRuns = text.runs;
         node.textLines = text.lines;
         node.textWidth = text.width;
+        if (text.lineHeights) node.textLineHeights = text.lineHeights;
         isLeaf = true;
       }
     }
@@ -625,6 +694,7 @@ export const WALKER_SOURCE = `
   }
 
   for (const child of Array.from(inner.children)) walk(child, null);
+  if (probeHost) probeHost.remove();
 
   return { nodes, warnings, origin: { x: minLeft, y: minTop } };
 })();

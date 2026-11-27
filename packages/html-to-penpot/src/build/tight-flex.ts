@@ -34,7 +34,8 @@ export function detectTightFlexRows(nodes: MeasuredNode[]): string[] {
     if (dir !== 'row' && dir !== 'row-reverse') continue;
 
     const fontSize = parsePx(n.computedStyle.fontSize) ?? 14;
-    const lineHeight = resolveLineHeightPx(n.computedStyle.lineHeight, fontSize);
+    const lineHeight =
+      n.textLineHeights?.[0] ?? resolveLineHeightPx(n.computedStyle.lineHeight, fontSize);
     // 1.5× threshold catches a real second line (≈2× fontSize) without
     // tripping on font-metric variance (line-gap, descender clamp, …).
     if (n.rect.height > lineHeight * 1.5) {

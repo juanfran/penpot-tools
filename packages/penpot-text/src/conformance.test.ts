@@ -16,7 +16,7 @@ import { buildTextContent } from './content.ts';
 import { penpotFontCatalog } from './fonts/catalog.ts';
 import { resolveFont } from './fonts/resolve.ts';
 import { fontFileFor } from './fonts/urls.ts';
-import { measureTexts } from './measure.ts';
+import { measureNormalLineHeights, measureTexts } from './measure.ts';
 
 const enabled = process.env['PENPOT_CONFORMANCE'] === '1';
 const projectId = PROJECT_ID;
@@ -91,6 +91,34 @@ describe.skipIf(!enabled)('conformance with a live Penpot', () => {
         expect(p.height).toBeCloseTo(h, 1);
       });
     });
+  });
+
+  it('line-height: normal of Inter is Chromium’s round(ascent) + round(descent), and Penpot keeps it', async () => {
+    const sizes = [13, 14, 28, 32];
+    const expected = [16, 17, 34, 39];
+    const contentOf = (size: number, lineHeight?: number) =>
+      buildTextContent({
+        style: { fontFamily: 'Inter', fontSize: size, ...(lineHeight ? { lineHeight } : {}) },
+        paragraphs: [{ leaves: [{ text: 'Grower 41%' }] }],
+      }).content;
+    const opts = { baseUrl: BASE_URL, token: readToken() };
+    const normal = await measureNormalLineHeights(
+      sizes.map((s) => contentOf(s).children[0]!.children[0]!),
+      opts,
+    );
+    expect(normal.map((n) => n.px)).toEqual(expected);
+    expect(normal.map((n) => n.lineHeight)).toEqual([1.231, 1.214, 1.214, 1.219]);
+    expect(normal.flatMap((n) => n.warnings)).toEqual([]);
+    // The WASM line model (lineHeight × size, rounded per line) gives the
+    // same line back: an auto-width text is exactly that tall.
+    const measured = await measureTexts(
+      sizes.map((s, i) => ({
+        content: contentOf(s, normal[i]!.lineHeight),
+        growType: 'auto-width' as const,
+      })),
+      opts,
+    );
+    expect(measured.map((m) => m.height)).toEqual(expected);
   });
 
   it('round-trips content + position-data through update-file', { timeout: 60_000 }, async () => {

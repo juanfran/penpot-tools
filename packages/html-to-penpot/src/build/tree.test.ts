@@ -64,6 +64,7 @@ interface NodeInput {
   dataAttrs?: Record<string, string>;
   textContent?: string;
   imageMediaId?: string;
+  nameHints?: MeasuredNode['nameHints'];
 }
 
 function node(input: NodeInput): MeasuredNode {
@@ -79,6 +80,7 @@ function node(input: NodeInput): MeasuredNode {
     dataAttrs: input.dataAttrs ?? {},
     textContent: input.textContent,
     imageMediaId: input.imageMediaId,
+    ...(input.nameHints ? { nameHints: input.nameHints } : {}),
   };
 }
 
@@ -216,8 +218,62 @@ describe('buildTree — layer naming via data-name', () => {
     });
     const sectionFrame = shapes.find((s) => s.type === 'frame' && s.name === 'section');
     expect(sectionFrame).toBeDefined();
+    // texts are named after their content, like Penpot
     const text = shapes.find((s) => s.type === 'text');
-    expect(text?.name).toBe('p');
+    expect(text?.name).toBe('body');
+  });
+
+  it('names layers without data-name: text content, then id, aria-label, class, tag', () => {
+    const nodes = [
+      node({ index: 0, parentIndex: null, childIndices: [1, 2, 3, 4, 5], semanticTag: 'div' }),
+      node({
+        index: 1,
+        parentIndex: 0,
+        childIndices: [6],
+        semanticTag: 'nav',
+        nameHints: { id: 'main-nav', ariaLabel: 'Main', className: 'nav' },
+      }),
+      node({
+        index: 2,
+        parentIndex: 0,
+        childIndices: [7],
+        semanticTag: 'aside',
+        nameHints: { ariaLabel: 'Filters', className: 'side' },
+      }),
+      node({
+        index: 3,
+        parentIndex: 0,
+        childIndices: [8],
+        semanticTag: 'section',
+        nameHints: { className: 'card' },
+      }),
+      node({
+        index: 4,
+        parentIndex: 0,
+        childIndices: [9],
+        semanticTag: 'section',
+        dataAttrs: { 'data-name': 'Explicit' },
+        nameHints: { id: 'ignored' },
+      }),
+      node({
+        index: 5,
+        parentIndex: 0,
+        semanticTag: 'p',
+        textContent: '  Good morning,\n   grower  ',
+      }),
+      node({ index: 6, parentIndex: 1, semanticTag: 'span', textContent: 'x'.repeat(300) }),
+      node({ index: 7, parentIndex: 2, semanticTag: 'span', textContent: 'a' }),
+      node({ index: 8, parentIndex: 3, semanticTag: 'span', textContent: 'b' }),
+      node({ index: 9, parentIndex: 4, semanticTag: 'span', textContent: 'c' }),
+    ];
+    const { shapes } = buildTree({ nodes, pageId: PAGE_ID, rootOffset: { x: 0, y: 0 } });
+    const names = shapes.map((s) => s.name);
+    expect(names).toEqual(
+      expect.arrayContaining(['main-nav', 'Filters', 'card', 'Explicit', 'Good morning, grower']),
+    );
+    expect(names).toContain('x'.repeat(280));
+    expect(names).not.toContain('div');
+    expect(names).not.toContain('span');
   });
 });
 

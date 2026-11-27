@@ -50,6 +50,9 @@ import {
 import type { Objects, Rec } from '../model.ts';
 import { PenpotOracle } from './oracle.ts';
 import { compareComponents, compareTrees, IdMap } from './twins.ts';
+// Main → copy sync cases (same suite: `pnpm test:conformance --only components`).
+import './sync.conformance.ts';
+import { sweepStale, trackFiles } from './cleanup.ts';
 
 const CONF = conformanceEnv();
 const enabled = CONF.enabled;
@@ -136,6 +139,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
   const K: Record<string, Uuid> = {};
   let F: Uuid;
   let L: Uuid;
+  let files: ReturnType<typeof trackFiles> | undefined;
   let page: Uuid;
   let libPage: Uuid;
 
@@ -148,9 +152,13 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       teamId: await resolveTeamId(CONF),
       timeoutMs: 40_000,
     });
+    await sweepStale(client, PROJECT);
+    files = trackFiles(client);
     F = (await client.createFile(PROJECT, `conformance-components-${new Date().toISOString()}`)).id;
+    files.add(F);
     L = (await client.createFile(PROJECT, `conformance-components-lib-${new Date().toISOString()}`))
       .id;
+    files.add(L);
     page = (await client.getFile(F)).data.pages[0]!;
     libPage = (await client.getFile(L)).data.pages[0]!;
     await client.rpc('set-file-shared', { id: L, isShared: true });
@@ -160,7 +168,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
 
   afterAll(async () => {
     await oracle?.stop();
-    for (const f of [F, L]) if (f) await client.deleteFile(f).catch(() => undefined);
+    await files?.release();
   }, 60_000);
 
   async function seed(fileId: Uuid, pageId: Uuid, shapes: Shape[]): Promise<void> {

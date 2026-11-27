@@ -141,6 +141,12 @@ export interface WritePlan {
    * instead of dropping the failing shapes' changes.
    */
   atomic?: boolean;
+  /**
+   * Set when the engine synced component copies with mains this plan
+   * changes (what the editor does after editing a main): how many copy
+   * heads, and which components.
+   */
+  componentSync?: { copies: number; components: string[] };
   /** Data removals the plan intends (see {@link PlanIntent}); honoured by the hazard check. */
   intents?: PlanIntent[];
 }

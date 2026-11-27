@@ -12,6 +12,8 @@
 import { randomUUID } from 'node:crypto';
 import * as model from '@penpot-tools/penpot-model';
 import type { Change } from '@penpot-tools/penpot-model';
+import { syncDiff, withComponentSync, type ComponentSyncResult } from './components/sync.ts';
+import { preconditionsFor } from './components/builder.ts';
 import { diffOf } from './diff.ts';
 import { Journal } from './journal.ts';
 import { acquireFileLock, type FileLock, type LockOptions } from './lock.ts';
@@ -62,6 +64,12 @@ export interface ExecuteWriteArgs {
    * `@penpot-tools/penpot-model` when that package exports it.
    */
   validate?: ChangeValidator | null;
+  /**
+   * Sync the copies (in this file) of every component main the plan edits,
+   * as the Penpot editor does after an edit (default true). Without it the
+   * copies stay stale: opening the file does not sync them.
+   */
+  componentSync?: boolean;
 }
 
 /** Default validator: penpot-model's `validateChanges`, if present (guarded so this compiles without it). */
@@ -151,7 +159,16 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       );
     }
 
-    // 2. simulate: inverse, hazards, structure ----------------------------
+    // 2. component sync: copies follow the mains the plan edits ----------
+    const planned = changes;
+    let sync: ComponentSyncResult | null = null;
+    if (args.componentSync !== false) {
+      sync = withComponentSync(replica, changes);
+      if (sync.added.length) changes = sync.changes;
+      else sync = null;
+    }
+
+    // 3. simulate: inverse, hazards, structure ----------------------------
     const sim = simulate(replica, changes, { intents: args.plan.intents });
     if (sim.hazards.length) {
       warnings.push(...sim.hazards.map((h) => `refused, would lose data: ${h}`));
@@ -167,7 +184,7 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       return refused(args, writeId, replica, warnings, failed);
     }
 
-    // 3. validate -----------------------------------------------------------
+    // 4. validate -----------------------------------------------------------
     const validator = args.validate === undefined ? defaultValidator : args.validate;
     if (validator) {
       const errors = await validator(changes, replica);
@@ -185,8 +202,20 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       ...args.plan,
       changes,
       inverse: sim.inverse,
-      diff: diffOf(replica, sim.post, changes),
-      warnings: [...args.plan.warnings],
+      // Synced copies are reported once per copy, not shape by shape.
+      diff: sync
+        ? [...diffOf(replica, sim.post, planned), ...syncDiff(sim.post, sync)]
+        : diffOf(replica, sim.post, changes),
+      warnings: [...args.plan.warnings, ...(sync?.warnings ?? [])],
+      ...(sync
+        ? {
+            preconditions: [...args.plan.preconditions, ...preconditionsFor(replica, sync.added)],
+            componentSync: {
+              copies: sync.copies.length,
+              components: sync.components.map((c) => c.name),
+            },
+          }
+        : {}),
     };
 
     if (dryRun) {
@@ -198,7 +227,7 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       });
     }
 
-    // 4. send ---------------------------------------------------------------
+    // 5. send ---------------------------------------------------------------
     const sessionId = args.sessionId ?? randomUUID();
     const postconditions = capturePostconditions(replica, sim.post, changes);
     const baseRevn = replica.revn;
@@ -228,7 +257,7 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       });
     }
 
-    // 5. install locally ------------------------------------------------------
+    // 6. install locally ------------------------------------------------------
     const ingest = store.commitWrite({
       fileId,
       baseRevn,
@@ -255,7 +284,7 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       }
     }
 
-    // 6. journal --------------------------------------------------------------
+    // 7. journal --------------------------------------------------------------
     const journal = args.journal === undefined ? new Journal() : args.journal;
     if (journal) {
       try {

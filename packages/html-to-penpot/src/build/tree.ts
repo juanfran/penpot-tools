@@ -1,4 +1,5 @@
 import type { Shape, Uuid } from '@penpot-tools/converter/types';
+import { hintName, layerName, nodeText, textLayerName } from './names';
 import { groupGeometry, type Matrix, type Points } from '@penpot-tools/penpot-geom';
 import type { FontCatalog, GrowType, PenpotTextContent } from '@penpot-tools/penpot-text';
 import type { MeasuredNode, MeasuredRect } from '../types';
@@ -79,6 +80,12 @@ export interface BuildTreeResult {
 }
 
 type ShapeRecord = Record<string, unknown> & { id: Uuid; type: string; name: string };
+
+/** Name of a root without data-name: text content, id/aria/class, else `New design`. */
+function rootFallbackName(node: MeasuredNode, kind: string): string {
+  if (kind === 'text') return textLayerName(nodeText(node)) ?? 'New design';
+  return hintName(node) ?? 'New design';
+}
 
 /** Human label for a node — `data-name` if present, otherwise `<tag>`. */
 function nodeLabel(node: MeasuredNode): string {
@@ -221,11 +228,17 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
       : null;
   const synthetic = !wrapNever && !promotedTop;
   const rootShapeId = synthetic ? newShapeId() : ids[(promotedTop ?? tops[0] ?? nodes[0])!.index]!;
-  const topDataName = promotedTop?.dataAttrs['data-name'];
+  const topDataName =
+    promotedTop &&
+    (promotedTop.dataAttrs['data-name'] ??
+      rootFallbackName(promotedTop, kinds[promotedTop.index] ?? 'frame'));
   const rootShapeName =
     rootName ??
     topDataName ??
-    (wrapNever ? (tops[0]?.dataAttrs['data-name'] ?? 'New design') : 'New design');
+    (wrapNever && tops[0]
+      ? (tops[0].dataAttrs['data-name'] ??
+        rootFallbackName(tops[0], kinds[tops[0].index] ?? 'frame'))
+      : 'New design');
 
   const shapes: ShapeRecord[] = [];
   const nodeToShape = new Map<number, Uuid>();
@@ -329,8 +342,8 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
 
     const name =
       isRoot && (promotedTop || (wrapNever && tops.length === 1))
-        ? (rootName ?? node.dataAttrs['data-name'] ?? 'New design')
-        : (node.dataAttrs['data-name'] ?? (kind === 'image' ? 'Image' : node.semanticTag));
+        ? (rootName ?? node.dataAttrs['data-name'] ?? rootFallbackName(node, kind))
+        : layerName(node, kind);
 
     // Shared attributes.
     const effects = effectsFromComputed(cs, nodeWarningsList(node));
@@ -384,7 +397,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         box,
         matrix,
         id,
-        name: node.dataAttrs['data-name'] ?? 'svg',
+        name: node.dataAttrs['data-name'] ?? hintName(node) ?? 'svg',
         parentId,
         frameId,
         ...(color ? { currentColor: color } : {}),

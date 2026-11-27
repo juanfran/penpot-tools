@@ -46,7 +46,8 @@ import {
   type Rec,
   type ShapeRecord,
 } from './model.ts';
-import { UPDATABLE_ATTRS } from './overrides.ts';
+import { UPDATABLE_ATTRS } from './sync.ts';
+import { copyAttrsKeys, copyTextKeys, equalAttrs, firstParagraphAttrs } from './text.ts';
 
 export interface SwapOptions {
   /** File of the new component. Default: the file of the copy's current component. */
@@ -284,47 +285,6 @@ function allowedSwitchAttr(attr: string, type: string): boolean {
     default:
       return generic;
   }
-}
-
-function firstParagraphAttrs(content: unknown): Rec {
-  const p = ((
-    ((content as Rec)?.['children'] as Rec[] | undefined)?.[0]?.['children'] as Rec[] | undefined
-  )?.[0] ?? {}) as Rec;
-  const { text: _t, type: _ty, key: _k, children: _c, ...rest } = p;
-  return rest;
-}
-
-function equalAttrs(item: Rec, attrs: Rec, ignore = true): boolean {
-  const { text: _t, type: _ty, key: _k, children, ...own } = item;
-  const ok = ignore || Object.keys(own).length === 0 || deepEqual(own, attrs);
-  return ok && ((children as Rec[] | undefined) ?? []).every((c) => equalAttrs(c, attrs, false));
-}
-
-function copyTextKeys(origin: Rec, destiny: Rec): Rec {
-  const out: Rec = {};
-  for (const k of Object.keys(destiny)) {
-    if (k === 'key') continue;
-    if (k === 'children') {
-      const o = (origin['children'] as Rec[] | undefined) ?? [];
-      const d = (destiny['children'] as Rec[] | undefined) ?? [];
-      out[k] = d.slice(0, Math.min(o.length, d.length)).map((x, i) => copyTextKeys(o[i]!, x));
-    } else if (k === 'text') out[k] = origin['text'];
-    else out[k] = destiny[k];
-  }
-  return out;
-}
-
-function copyAttrsKeys(content: Rec, attrs: Rec): Rec {
-  const out: Rec = {};
-  for (const [k, v] of Object.entries(content)) {
-    out[k] =
-      k === 'children'
-        ? (v as Rec[]).map((c) => copyAttrsKeys(c, attrs))
-        : k in attrs
-          ? attrs[k]
-          : v;
-  }
-  return out;
 }
 
 /** Penpot `switch-text-change-value`. */

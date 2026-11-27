@@ -19,7 +19,15 @@ import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
 import { parseStyle, serializeStyle, splitTopLevel, type DeclMap } from './css.ts';
 import { ATTR, ELIDED, LEGEND, formatTokenList } from './dialect.ts';
 import { escapeAttr, escapeText, parseHtml, VOID_TAGS, type MElement, type MNode } from './html.ts';
-import { layoutOf, pageObjects, rootIdOf, type Objects, type ShapeRec } from './shapes.ts';
+import {
+  descendants,
+  isRowFlex,
+  layoutOf,
+  pageObjects,
+  rootIdOf,
+  type Objects,
+  type ShapeRec,
+} from './shapes.ts';
 
 export interface EditableMarkupOptions {
   /** Page of `file` (default: the first page). Ignored when `source` is an objects map. */
@@ -100,6 +108,7 @@ export async function editableNodes(
   const parsed = parseHtml(html);
   const deco = new Decorator(src, opts);
   for (const n of parsed.nodes) if (n.type === 'element') deco.element(n, null);
+  for (const n of parsed.nodes) if (n.type === 'element') addInheritedTextHint(n, objects);
   return parsed.nodes;
 }
 
@@ -175,6 +184,7 @@ class Decorator {
 
     // Style clean-up.
     tidyStyle(style);
+    relaxLayoutSizes(style, shape, parent);
     const subtreeStyles = shape.type === 'text' ? collectStyles(el.children) : '';
     const unexpressed = applyTokenVars(shape, style, subtreeStyles);
     if (Object.keys(unexpressed).length) attrs.set(ATTR.tokens, formatTokenList(unexpressed));
@@ -249,6 +259,87 @@ class Decorator {
     const variant = props?.length ? props.map((p) => `${p.name}=${p.value}`).join(', ') : undefined;
     return variant ? { name, variant } : { name };
   }
+}
+
+/**
+ * Inside a flex/grid board, sizes the layout decides are written the CSS way
+ * instead of the converter's px: `fill` = `flex:1` on the main axis,
+ * `align-self:stretch` across (no length); `auto` (hug) = no length on the
+ * main axis, `fit-content` across. Text grow types count as hugging their
+ * content (auto-width: both axes, auto-height: the height). Fixed sizes,
+ * absolutely positioned children and children of plain boards keep px.
+ */
+function relaxLayoutSizes(style: DeclMap, shape: ShapeRec, parent: ShapeRec | null): void {
+  const pl = layoutOf(parent ?? undefined);
+  if (!pl || shape['layoutItemAbsolute']) return;
+  const row = pl === 'flex' && isRowFlex(parent ?? undefined);
+  const grow = shape.type === 'text' ? (shape['growType'] as string | undefined) : undefined;
+  for (const axis of ['h', 'v'] as const) {
+    const dim = axis === 'h' ? 'width' : 'height';
+    let sizing = String(shape[axis === 'h' ? 'layoutItemHSizing' : 'layoutItemVSizing'] ?? 'fix');
+    // An auto-width text is as wide and tall as its content, whatever its
+    // sizing says; an auto-height one as tall.
+    if (grow === 'auto-width' || (grow === 'auto-height' && axis === 'v' && sizing !== 'fill')) {
+      sizing = 'auto';
+    }
+    if (sizing === 'fix') continue;
+    const main = pl === 'flex' && (row ? axis === 'h' : axis === 'v');
+    if (sizing === 'fill') {
+      if (main) {
+        if (!style.has('flex')) style.set('flex', '1');
+        style.delete(dim);
+      } else {
+        style.delete(dim);
+        if (pl === 'flex' && !style.has('align-self')) style.set('align-self', 'stretch');
+      }
+    } else if (main) style.delete(dim);
+    else style.set(dim, 'fit-content');
+  }
+}
+
+/**
+ * The text style new layers inherit: the target's dominant `font-family` and
+ * `color` (by characters of its texts) on each top-level element, like CSS
+ * inheritance. On boards these declarations are inheritance-only: the patch
+ * planner never writes them.
+ */
+function addInheritedTextHint(el: MElement, objects: Objects): void {
+  const id = el.attrs.get(ATTR.id);
+  const shape = id ? objects[id] : undefined;
+  if (!shape || shape.type === 'text' || el.tag === 'svg') return;
+  const families = new Map<string, number>();
+  const colors = new Map<string, number>();
+  const add = (m: Map<string, number>, k: unknown, n: number) => {
+    if (typeof k === 'string' && k) m.set(k, (m.get(k) ?? 0) + n);
+  };
+  for (const d of descendants(objects, shape.id)) {
+    const s = objects[d];
+    if (s?.type !== 'text') continue;
+    const walk = (node: unknown) => {
+      if (!node || typeof node !== 'object') return;
+      const r = node as Record<string, unknown>;
+      if (typeof r['text'] === 'string') {
+        const n = r['text'].length;
+        add(families, r['fontFamily'], n);
+        const f = (r['fills'] as Array<Record<string, unknown>> | undefined)?.[0];
+        if (f?.['fillColor'] && (f['fillOpacity'] ?? 1) === 1)
+          add(colors, String(f['fillColor']).toLowerCase(), n);
+        return;
+      }
+      for (const c of (r['children'] as unknown[] | undefined) ?? []) walk(c);
+    };
+    walk(s['content']);
+  }
+  const top = (m: Map<string, number>) =>
+    [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0];
+  const family = top(families);
+  const color = top(colors);
+  if (!family && !color) return;
+  const style = parseStyle(el.attrs.get('style'));
+  if (family && !style.has('font-family'))
+    style.set('font-family', `'${family.replace(/'/g, '')}'`);
+  if (color && !style.has('color')) style.set('color', color);
+  el.attrs.set('style', serializeStyle(style));
 }
 
 function joinPath(path: string | null | undefined, name: string): string {

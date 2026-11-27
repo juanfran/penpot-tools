@@ -7,7 +7,7 @@ geometry comes from `penpot-geom`, text from `penpot-text`, every bundle is
 checked against `penpot-model`'s schemas in tests. Penpot's source is a spec
 only.
 
-Design rationale: [`tmp/MCP_WRITE_PLAN.md`](../../tmp/MCP_WRITE_PLAN.md).
+Engine rules and map: [`docs/write-engine.md`](../../docs/write-engine.md).
 
 ## API
 
@@ -41,8 +41,11 @@ instance), `tokensCss`, `fontsCss`, `autoLoadFonts`, `background`,
    **untransformed layout box**. It also collects computed styles, the
    _authored_ width/height/min/max/flex-basis/line-height/grid templates
    (CSSOM rules by specificity + inline), and for text elements the styled
-   runs, line count and natural width. Preflight `line-height` is 1.2
-   (Penpot's default). With `penpotBaseUrl` the page uses the instance's own
+   runs, line count and natural width. The preflight leaves `line-height`
+   at the browser's `normal`; for a text whose computed line height is
+   `normal` the walker records the line box Chromium used per paragraph
+   (`textLineHeights`: a one-line probe with the paragraph's block font as
+   strut and every run's font and text). With `penpotBaseUrl` the page uses the instance's own
    font files (`build/fonts.ts`): unknown families map to Penpot's
    substitute, unstyled text to `sourcesanspro`.
 2. `build/tree.ts` → shapes in DOM order (parents first); each parent's
@@ -75,7 +78,10 @@ instance), `tokensCss`, `fontsCss`, `autoLoadFonts`, `background`,
 Inline children with `data-name`/`data-id`/`data-type` stay layers of their
 own unless loose text surrounds them; `data-type="text"` forces one text.
 
-`data-*`: `data-name` (layer name; else the tag, `Image` for pictures),
+`data-*`: `data-name` (layer name; without it a text is named after its
+content — whitespace collapsed, at most 280 characters like Penpot's
+`generate-shape-name` — and other layers after their `id`, `aria-label`,
+first class, else the tag; `Image` for pictures; `build/names.ts`),
 `data-id` (with `preserveIds`; malformed/duplicate → new id + warning),
 `data-type`, `data-sizing="<h> <v>"` (fix | auto | fill), `data-hidden`,
 `data-locked` / `data-penpot-blocked` → `blocked`, `data-penpot-locked` →
@@ -87,7 +93,12 @@ Leaves carry `resolveFont` ids (`gfont-inter` / `700italic`…), size,
 weight, style, letter-spacing, `textDecoration` (underline / line-through),
 `textTransform` (stored, not applied to the glyphs — like Penpot) and fills;
 a `background-clip:text` gradient becomes the text fill. Paragraphs carry
-`textAlign`, direction and `lineHeight` (computed px / font size).
+`textAlign`, direction and `lineHeight`: authored → computed px / font
+size (unchanged); `normal` → the used line box / the paragraph's largest
+font size, per paragraph, 3 decimals (`paragraphLineHeights`; Inter 14px →
+17px → 1.214). Penpot draws each line `lineHeight × size` of its largest
+run, so a mixed-size line keeps Chromium's height; a wrapped line holding
+only smaller runs gets proportionally less (Chromium keeps the strut).
 Unavailable fonts, per-span backgrounds, sub/super, overline → warnings.
 
 Grow type (`build/text.ts` `inferGrowType`), first match wins:
