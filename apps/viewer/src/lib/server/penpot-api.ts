@@ -133,6 +133,8 @@ export const getPageHtmlFn = createServerFn({ method: 'GET' })
       resolveImageUrl: (id: Uuid) => `${getPenpotBaseUrl()}/assets/by-file-media-id/${id}`,
       tokens,
       format: false,
+      // Read-mode preview: keep drawing rows that Penpot laid out wrapped.
+      inferWrapFromPositions: true,
     };
     const { html, fonts } = await convertPage(page, ctx);
     return {
