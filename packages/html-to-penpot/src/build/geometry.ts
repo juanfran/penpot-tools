@@ -28,7 +28,17 @@ export function nodeMatrices(
   offset: { x: number; y: number },
 ): (Matrix | null)[] {
   const out: (Matrix | null)[] = nodes.map(() => null);
-  for (const n of nodes) {
+  const done = new Set<number>();
+  // Parents first, whatever their index (synthetic boards come after their children).
+  const order: MeasuredNode[] = [];
+  const add = (n: MeasuredNode) => {
+    if (done.has(n.index)) return;
+    done.add(n.index);
+    if (n.parentIndex !== null && nodes[n.parentIndex]) add(nodes[n.parentIndex]!);
+    order.push(n);
+  };
+  for (const n of nodes) add(n);
+  for (const n of order) {
     const parent = n.parentIndex === null ? null : out[n.parentIndex]!;
     let own: Matrix | null = null;
     if (n.transform) {

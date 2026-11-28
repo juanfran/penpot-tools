@@ -30,7 +30,9 @@ export {
   type TextMeasurer,
 } from './reflow.ts';
 export {
+  effectiveBoards,
   layoutDiff,
+  pruneNoopChanges,
   mayAffectLayout,
   reflowBoards,
   withLayout,

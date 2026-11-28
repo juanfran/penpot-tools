@@ -176,3 +176,26 @@ describe('new layout boards', () => {
     expect(issues).not.toMatch(/only boards/);
   });
 });
+
+describe('new flex children', () => {
+  it('align-self:stretch on the cross axis fills the parent', async () => {
+    const { file, ids } = cardFile();
+    const read = await toEditableMarkup(file, [], { pageId: file.pageId });
+    const anchor = new RegExp(`(<div data-id="${ids.c}"[^\\n]*)`);
+    const plan = await planMarkupPatch({
+      file,
+      pageId: file.pageId,
+      target: 'page',
+      markup: read.replace(
+        anchor,
+        '$1\n<div data-name="Bar" style="height:6px;align-self:stretch;background-color:#000000"></div>',
+      ),
+      measureText: sameSizeText,
+    });
+    const add = plan.changes.find(
+      (c) => c.type === 'add-obj' && (c as Add).obj['name'] === 'Bar',
+    ) as Add;
+    // List is a 260px column: the bar spans it
+    expect(add.obj).toMatchObject({ layoutItemHSizing: 'fill', width: 260, height: 6 });
+  });
+});

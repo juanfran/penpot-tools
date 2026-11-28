@@ -32,8 +32,9 @@ export const ELIDED = '…';
 
 export const LEGEND =
   '<!-- penpot markup: data-id = existing layer (keep it to edit; omit it on new elements). ' +
-  'data-type: shape kind (read-only). data-sizing="h v" fix|fill|auto (flex/grid children, hug). ' +
+  'data-type: shape kind (read-only; absent on an existing layer = board). data-sizing="h v" fix|fill|auto (flex/grid children, hug; implied auto auto for auto-width texts). ' +
   'data-grow: text auto-width|auto-height. data-hidden, data-locked: flags. ' +
+  'Omitted CSS = its CSS default (flex row, align-items stretch, justify-content flex-start, text-align left, font-weight 400). ' +
   'data-typography: library typography. data-component/data-main/data-variant: read-only. ' +
   'data-tokens="slot:token": applied tokens; var(--token, value) applies a token. ' +
   'd="…": path data elided (leave it as is). Children of display:flex are listed in visual order. -->';
@@ -54,6 +55,9 @@ export const PAINT_PROPS = new Set([
   'border-right',
   'border-bottom',
   'border-left',
+  ...['top', 'right', 'bottom', 'left'].flatMap((side) =>
+    ['width', 'style', 'color'].map((part) => `border-${side}-${part}`),
+  ),
   'box-shadow',
   'border-radius',
   'border-top-left-radius',

@@ -37,6 +37,13 @@ import type { EditOp } from '../ops/index.ts';
 import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../testing/conformance-env.ts';
 import { frame, rect } from '../testing/fixtures.ts';
+import {
+  multiply,
+  rotate,
+  scale,
+  transformShape,
+  type StoredGeometry,
+} from '@penpot-tools/penpot-geom';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
 import { reflowBoards } from './engine.ts';
 import type { TextMeasurer } from './reflow.ts';
@@ -602,14 +609,87 @@ const CASES: Case[] = [
       ours: (f, page, b) =>
         planEdit(f, {
           pageId: page,
-          ops: [{ op: 'reorder', ids: [b.ids['a']!], index: 2 } as EditOp],
+          ops: [{ op: 'reorder', ids: [b.ids['a']!], to: 'front' } as EditOp],
         }),
       editor: (b) => [`${SH}.relocate_shapes(P.set([${u(b.ids['a']!)}]), ${u(b.ids['B']!)}, 3)`],
     },
   },
   ...gridCases(),
   ...plannerCases(),
+  ...rotatedCases(),
 ];
+
+/** Rotate / flip a whole case around its root's centre (children turn with it, as in Penpot). */
+function turned(b: Built, deg: number, flipX = false): Built {
+  const root = b.shapes[0] as unknown as Rec;
+  const sr = root['selrect'] as { x: number; y: number; width: number; height: number };
+  const c = { x: sr.x + sr.width / 2, y: sr.y + sr.height / 2 };
+  let m = rotate(deg, c);
+  if (flipX) m = multiply(m, scale(-1, 1, c));
+  for (const sh of b.shapes) Object.assign(sh, transformShape(sh as unknown as StoredGeometry, m));
+  return b;
+}
+
+function rotatedCases(): Case[] {
+  return [
+    {
+      name: 'rotated 30° row: center, fill child, gap edited',
+      build: (x, y) => {
+        const r = board('B', x, y + 80, 360, 120, {
+          layoutGap: { rowGap: 0, columnGap: 8 },
+          layoutPadding: { p1: 5, p2: 15, p3: 25, p4: 35 },
+          layoutJustifyContent: 'center',
+          layoutAlignItems: 'center',
+        });
+        return turned(
+          built(r, [
+            kid('a', r, 40, 30),
+            kid('fill', r, 30, 50, { layoutItemHSizing: 'fill' }),
+            kid('c', r, 30, 20),
+          ]),
+          30,
+        );
+      },
+      edit: {
+        ours: setProps('B', { layoutGap: { rowGap: 0, columnGap: 20 } }),
+        editor: (b) => [
+          `${SL}.update_layout(P.c.vector(${u(b.ids['B']!)}), ${clj({ 'layout-gap': { 'row-gap': 0, 'column-gap': 20 } })})`,
+        ],
+      },
+    },
+    {
+      name: 'flipped column, align end; child resized',
+      build: (x, y) => {
+        const r = board('B', x, y, 160, 300, {
+          layoutFlexDir: 'column',
+          layoutGap: { rowGap: 10, columnGap: 0 },
+          layoutPadding: { p1: 10, p2: 10, p3: 10, p4: 30 },
+          layoutAlignItems: 'end',
+        });
+        return turned(
+          built(r, [kid('a', r, 40, 30), kid('b', r, 60, 50), kid('c', r, 30, 20)]),
+          0,
+          true,
+        );
+      },
+      edit: { ours: resize('b', 90), editor: resizeEd('b', 90) },
+    },
+    {
+      name: 'rotated 45° hug board re-hugs',
+      build: (x, y) => {
+        const r = board('Hug', x + 100, y + 100, 50, 50, {
+          layoutGap: { rowGap: 0, columnGap: 6 },
+          layoutPadding: { p1: 8, p2: 8, p3: 8, p4: 8 },
+          layoutItemHSizing: 'auto',
+          layoutItemVSizing: 'auto',
+          layoutAlignItems: 'center',
+        });
+        return turned(built(r, [kid('a', r, 40, 30), kid('b', r, 60, 20)]), 45);
+      },
+      edit: { ours: resize('a', 90, 40), editor: resizeEd('a', 90, 40) },
+    },
+  ];
+}
 
 /** The repros of the independent run, done through our planners. */
 function plannerCases(): Case[] {
@@ -668,6 +748,101 @@ function plannerCases(): Case[] {
             index: 1,
           }),
         editor: relayout('Row'),
+      },
+    },
+    {
+      name: 'planner: every child reparented out of a hug row',
+      build: (x, y) => {
+        const r = row(x, y, {
+          layoutItemHSizing: 'auto',
+          layoutItemVSizing: 'auto',
+          width: 150,
+          height: 60,
+        });
+        return built(r, [kid('a', r, 40, 40), kid('b', r, 60, 30)]);
+      },
+      edit: {
+        ours: (f, page, b) =>
+          planEdit(f, {
+            pageId: page,
+            ops: [{ op: 'reparent', ids: [b.ids['a']!, b.ids['b']!], parent: 'root' } as EditOp],
+          }),
+        editor: (b) => [
+          `${SH}.relocate_shapes(P.set([${u(b.ids['a']!)}, ${u(b.ids['b']!)}]), P.uuid('00000000-0000-0000-0000-000000000000'), 0)`,
+        ],
+      },
+    },
+    {
+      name: 'planner: wrap-in-board flex (editor: add flex layout to selection)',
+      build: (x, y) => {
+        const host = board('Case', x, y, 440, 200, { layout: null });
+        const k = [0, 1, 2].map((i) =>
+          rect({
+            id: id(),
+            name: `ib${i}`,
+            x: x + 20 + i * 44,
+            y: y + 40,
+            width: 32,
+            height: 32,
+            parentId: host.id,
+            frameId: host.id,
+          }),
+        );
+        return built(host, k, { boards: [] });
+      },
+      edit: {
+        ours: (f, page, b) =>
+          planEdit(f, {
+            pageId: page,
+            ops: [
+              {
+                op: 'wrap-in-board',
+                ids: ['ib0', 'ib1', 'ib2'].map((n) => b.ids[n]!),
+                layout: 'flex',
+              } as EditOp,
+            ],
+          }),
+        editor: (b) => [
+          `${SEL}.select_shapes(P.oset([${['ib0', 'ib1', 'ib2'].map((n) => u(b.ids[n]!)).join(', ')}]))`,
+          `${SL}.create_layout_from_selection(P.kw('flex'))`,
+        ],
+      },
+    },
+    {
+      name: 'planner: wrap-in-board flex with a gap inside a toolbar row',
+      build: (x, y) => {
+        const bar = board('Toolbar', x, y, 420, 60, {
+          layoutGap: { rowGap: 0, columnGap: 12 },
+          layoutPadding: { p1: 10, p2: 10, p3: 10, p4: 10 },
+          layoutAlignItems: 'center',
+        });
+        // shapes order: last is laid out first
+        return built(bar, [
+          kid('ib2', bar, 32, 32),
+          kid('ib1', bar, 32, 32),
+          kid('ib0', bar, 32, 32),
+          kid('title', bar, 120, 24),
+        ]);
+      },
+      edit: {
+        ours: (f, page, b) =>
+          planEdit(f, {
+            pageId: page,
+            ops: [
+              {
+                op: 'wrap-in-board',
+                ids: ['ib0', 'ib1', 'ib2'].map((n) => b.ids[n]!),
+                name: 'Board',
+                layout: 'flex',
+                props: { layoutGap: { rowGap: 0, columnGap: 2 } },
+              } as EditOp,
+            ],
+          }),
+        editor: (b) => [
+          `${SEL}.select_shapes(P.oset([${['ib0', 'ib1', 'ib2'].map((n) => u(b.ids[n]!)).join(', ')}]))`,
+          `${SL}.create_layout_from_selection(P.kw('flex'))`,
+          `(() => { const sel = P.c.first(P.c.get(P.c.get(P.state(), P.kw('workspace-local')), P.kw('selected'))); return ${SL}.update_layout(P.c.vector(sel), ${clj({ 'layout-gap': { 'row-gap': 0, 'column-gap': 2 } })}); })()`,
+        ],
       },
     },
     {
@@ -1025,6 +1200,10 @@ function geomDiff(o: Objects, t: Objects, a: string, b: string, out: string[], p
   const label = `${path}${path ? '/' : ''}${String(sa['name'])}`;
   if (sa['name'] !== sb['name'])
     out.push(`${label}: name ${String(sa['name'])} ≠ ${String(sb['name'])}`);
+  for (const k of ['layoutItemHSizing', 'layoutItemVSizing']) {
+    if ((sa[k] ?? 'fix') !== (sb[k] ?? 'fix'))
+      out.push(`${label}.${k}: ${String(sa[k])} ≠ ${String(sb[k])}`);
+  }
   const ra = sa['selrect'] as Rec;
   const rb = sb['selrect'] as Rec;
   for (const k of ['x', 'y', 'width', 'height']) {
@@ -1175,8 +1354,12 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
   }, 180_000);
 
   afterAll(async () => {
-    await oracle?.stop();
-    await files?.release();
+    // throwaway files go whatever else fails
+    try {
+      await oracle?.stop();
+    } finally {
+      await files?.release();
+    }
     if (report.length) {
       const dir = new URL('../../../../tmp/verify/layout/', import.meta.url);
       mkdirSync(dir, { recursive: true });
@@ -1261,6 +1444,9 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
         layout: { measureText: measure },
       });
       expect(res.status, `${c.name}: ${JSON.stringify(res.warnings)}`).toBe('written');
+      report.push(
+        `ours    ${c.name}: layout ${JSON.stringify(res.plan.layout ?? null)}${[...res.plan.warnings, ...(res.warnings ?? [])].map((w) => ` | ${w}`).join('')}`,
+      );
     }
     // theirs: planner steps without our layout pass, then the editor
     for (let i = 0; i < CASES.length; i++) {

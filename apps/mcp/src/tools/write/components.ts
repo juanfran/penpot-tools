@@ -6,7 +6,7 @@ import {
   findShapes,
   getComponent,
   loadLinkedLibraries,
-  mapOverrides,
+  resolveLayer,
   planAddVariant,
   planAddVariantProperty,
   planCombineAsVariants,
@@ -258,10 +258,7 @@ function planOne(
       const copy = shapeIds(file, pageId, op, outs)[0]!;
       let target = copy;
       if (typeof op['layer'] === 'string') {
-        const m = mapOverrides(file, libraries, copy, [op['layer']]);
-        const id = m.ids[op['layer']];
-        if (!id) throw new ComponentError(`layer "${op['layer']}" not found in copy ${copy}`);
-        target = id;
+        target = resolveLayer(file, libraries, copy, ref(op['layer'], outs, 'shape'));
       }
       const props = (op['props'] ?? {}) as Record<string, unknown>;
       if (!Object.keys(props).length) throw new ComponentError('override: "props" is required');

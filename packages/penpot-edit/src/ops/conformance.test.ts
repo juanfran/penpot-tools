@@ -324,7 +324,10 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
     const { after } = await writeAndCheck(plan, before);
     const objs = after.data.pagesIndex[pageId]!.objects as unknown as Record<string, Rec>;
     expect(objs[s['deep']!.id]).toMatchObject({ parentId: s['row']!.id, frameId: s['row']!.id });
-    expect((objs[s['row']!.id]!['shapes'] as Uuid[]).slice(0, 3)).toEqual([
+    // reparent into a flex row with no placement: last in the visual order,
+    // i.e. first of `shapes` (Penpot lays a row out from the end of `shapes`)
+    expect((objs[s['row']!.id]!['shapes'] as Uuid[]).slice(0, 4)).toEqual([
+      s['deep']!.id,
       s['c']!.id,
       s['a']!.id,
       s['b']!.id,

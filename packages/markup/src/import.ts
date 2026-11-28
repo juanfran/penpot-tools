@@ -98,6 +98,17 @@ const PX_TYPES = new Set([
   'letter-spacing',
 ]);
 
+/** A resolved token as a CSS value (px for dimension types), or null when it has none. */
+export function tokenCssValue(t: { type: string; resolved: unknown }): string | null {
+  const v = t.resolved;
+  let css: string | null = null;
+  if (typeof v === 'number') css = PX_TYPES.has(t.type) ? `${v}px` : String(v);
+  else if (typeof v === 'string') css = /^-?[\d.]+$/.test(v) && PX_TYPES.has(t.type) ? `${v}px` : v;
+  else if (Array.isArray(v) && t.type === 'font-family')
+    css = (v as string[]).map((f) => (/[\s,]/.test(f) ? JSON.stringify(f) : f)).join(', ');
+  return css === null || /[;{}]/.test(css) ? null : css;
+}
+
 /**
  * `:root { --<css name>: <resolved value> }` for the file's tokens, so a
  * `var(--x)` the builder links is laid out (and filled) with the token's own
@@ -108,15 +119,8 @@ export function tokensCssOf(file: ReplicaFile): string {
   // Active sets win; tokens only in inactive sets still lay out with their value.
   const all = new Map([...resolveTokens(file, { scope: 'all' }), ...resolveTokens(file)]);
   for (const t of all.values()) {
-    const v = t.resolved;
-    let css: string | null = null;
-    if (typeof v === 'number') css = PX_TYPES.has(t.type) ? `${v}px` : String(v);
-    else if (typeof v === 'string')
-      css = /^-?[\d.]+$/.test(v) && PX_TYPES.has(t.type) ? `${v}px` : v;
-    else if (Array.isArray(v) && t.type === 'font-family')
-      css = (v as string[]).map((f) => (/[\s,]/.test(f) ? JSON.stringify(f) : f)).join(', ');
-    if (css === null || /[;{}]/.test(css)) continue;
-    decls.push(`  --${tokenToCssVarName(t.name)}: ${css};`);
+    const css = tokenCssValue(t);
+    if (css !== null) decls.push(`  --${tokenToCssVarName(t.name)}: ${css};`);
   }
   return decls.length ? `:root {\n${decls.join('\n')}\n}` : '';
 }

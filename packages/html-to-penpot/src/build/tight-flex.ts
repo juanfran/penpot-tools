@@ -38,7 +38,10 @@ export function detectTightFlexRows(nodes: MeasuredNode[]): string[] {
       n.textLineHeights?.[0] ?? resolveLineHeightPx(n.computedStyle.lineHeight, fontSize);
     // 1.5× threshold catches a real second line (≈2× fontSize) without
     // tripping on font-metric variance (line-gap, descender clamp, …).
-    if (n.rect.height > lineHeight * 1.5) {
+    // The walker counts the line boxes: a stretched item is taller than its
+    // single line without wrapping. Without the count, fall back to the height.
+    const wrapped = n.textLines !== undefined ? n.textLines > 1 : n.rect.height > lineHeight * 1.5;
+    if (wrapped) {
       warnings.push(
         `Text "${preview(n.textContent)}" wrapped to multiple lines inside flex row ${labelOf(parent)}. ` +
           `Add more horizontal space (wider parent, smaller padding/gap, or shorter siblings) ` +

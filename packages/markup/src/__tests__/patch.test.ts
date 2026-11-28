@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyChanges,
   executeWrite,
+  planTokens,
   ReplicaStore,
   simulate,
   type Change,
@@ -413,8 +414,8 @@ describe('more edits', () => {
     const p = await plan(
       markup.slice(0, i) +
         inner
-          .replace('color:#111111', 'color:#cc0000')
-          .replace('font-weight:400', 'font-weight:700') +
+          // weight 400 is the CSS default: the markup omits it
+          .replace('color:#111111', 'color:#cc0000;font-weight:700') +
         markup.slice(end),
     );
     const content = (
@@ -518,19 +519,17 @@ describe('tokens', () => {
     void file;
   });
 
-  it('a token defined in the file wins over the fallback', async () => {
+  it('a token defined in an active set wins over the fallback', async () => {
     const { file, ids, markup } = await setup();
-    file.tokens = {
-      sets: [
-        {
-          id: 'set' as Uuid,
-          name: 'Base',
-          tokens: [{ id: 't' as Uuid, name: 'color.surface', type: 'color', value: '#f0f0f0' }],
-        },
-      ],
-      themes: [],
-      activeThemes: [],
-    };
+    applyChanges(
+      file,
+      planTokens(file, {
+        op: 'create-set',
+        name: 'Base',
+        active: true,
+        tokens: [{ name: 'color.surface', type: 'color', value: '#f0f0f0' }],
+      }).changes,
+    );
     const p = await planMarkupPatch({
       file,
       pageId: file.pageId,

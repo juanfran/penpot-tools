@@ -42,6 +42,7 @@ import {
   sortByZ,
 } from './tree.ts';
 import type { Placement, SetProps } from './types.ts';
+import { calculateFlexParams, type ParamShape } from '../layout/params.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -257,7 +258,7 @@ export function reorder(
     }
     if (isFlex(ctx.shape(pid))) {
       ctx.warn(
-        `${ctx.describe(pid)} has a flex layout: layer order is flow order (the front layer comes first)`,
+        `${ctx.describe(pid)} has a flex layout: index/above/below count in visual (flow) order`,
       );
     }
   }
@@ -747,7 +748,34 @@ export function wrapInBoard(
   for (const e of empty)
     if (ctx.shape(e)) ctx.emit({ type: 'del-obj', pageId: ctx.pageId, id: e } as Change);
   if (opts.layout || opts.props) {
-    applyProps(id, { ...(opts.layout ? { layout: opts.layout } : {}), ...opts.props });
+    // Penpot's "add flex layout" on a selection: direction, gap and padding
+    // from where the shapes are (the caller's props win), the new board
+    // hugs, and children that filled their old parent become fixed.
+    const params =
+      opts.layout === 'flex'
+        ? calculateFlexParams(
+            [...ordered].reverse().map((c) => ctx.need(c) as unknown as ParamShape),
+            { x: g.selrect.x, y: g.selrect.y },
+          )
+        : undefined;
+    applyProps(id, {
+      ...(opts.layout ? { layout: opts.layout } : {}),
+      ...(params as SetProps | undefined),
+      ...opts.props,
+    });
+    if (opts.layout) {
+      const sizing: Rec = {};
+      if (!opts.props?.layoutItemHSizing) sizing['layoutItemHSizing'] = 'auto';
+      if (!opts.props?.layoutItemVSizing) sizing['layoutItemVSizing'] = 'auto';
+      if (Object.keys(sizing).length) ctx.mod(id, sizing);
+      for (const c of ordered) {
+        const k = ctx.need(c);
+        const fix: Rec = {};
+        if (k['layoutItemHSizing'] === 'fill') fix['layoutItemHSizing'] = 'fix';
+        if (k['layoutItemVSizing'] === 'fill') fix['layoutItemVSizing'] = 'fix';
+        if (Object.keys(fix).length) ctx.mod(c, fix);
+      }
+    }
   }
   regObjects(ctx, [parentId]);
   return id;

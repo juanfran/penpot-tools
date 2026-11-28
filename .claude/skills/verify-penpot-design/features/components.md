@@ -34,11 +34,12 @@ Preconditions:
 - **Build the design.** Run `$P play $R $F/pricing-card/steps.json`. Prints
   `PLAY OK`.
 - **Make the buttons components.** Run
-  `$P play $R $F/pricing-card/components.json`. It moves `Choose plan` and
-  `Details` out of the card, makes each a `Button` main, combines them as
-  variants with a `Type` property (`Primary`, `Secondary`), then places a copy
-  of each variant back into `Actions` and names the copies `Choose plan` and
-  `Details`. Prints `PLAY OK`.
+  `$P play $R $F/pricing-card/components.json`. It makes `Choose plan` and
+  `Details` `Button` mains where they are, combines them as variants with a
+  `Type` property (`Primary`, `Secondary`), moves the variant set out of the
+  card (below it on the page) and sets `Actions` back to hug, then
+  instantiates a copy of each variant straight into `Actions` (index 0 and 1)
+  and names the copies `Choose plan` and `Details`. Prints `PLAY OK`.
 - **Record the result.** Run `$P snapshot $R after`.
 - **See it.** Run `$P render $R "Pricing card" card`; both buttons sit inside
   the card's `Actions` row.
@@ -51,26 +52,22 @@ Preconditions:
 
 ## Gotchas
 
-- Last proof run (2026-11-28, MCP `9b368f2`, run
-  `20261127-235938-components`, `AUDIT FAIL 3/5`): `components.defined.Button`
-  and `components.variants.Button` passed; both `components.instance.*`
-  failed (`no shape named "Choose plan"`). Two MCP bugs:
-  - `component: "$1"` (and the literal component id) in
-    `set-variant-property` changed the set's first variant, so the values
-    became `Secondary` and `Value 2`. The instantiate call was then refused:
-    `no variant Type=Primary in "Button" (Type: Secondary|Value 2)`.
-  - Driven by hand with the values addressed by `variant`
-    (`{"component": "Button", "variant": "Type=Value 2", …}`, run
-    `20261128-000002-components-by-hand`), all four `components.*` lines
-    passed, but the copies were stored at (1048, -30), outside the card:
-    `instantiate` into a flex board does not lay the copy out (the MCP warns
-    "reflow its siblings with the layout engine"; no tool does that). Penpot's
-    render and the editor both show the buttons outside the card;
-    `visual.card` 44.72 %.
-- `components.json` moves the buttons out of the card before creating the
-  components because `combine-as-variants` puts the variant set where the
-  mains are, and `edit` refuses to move a variant set ("moving it is a
-  components operation"); `components` has no move op.
+- Last proof run (2026-11-28, MCP `64d4c02`, run
+  `20261128-074717-components-v4`): `AUDIT PASS 5/5` for `components.`; the
+  full spec passes 52/53 (only `visual.card`, see layout-geometry.md).
+  `$N` references hit the variant they name, the copies are laid out in the
+  `Actions` row (Penpot's render and the editor agree), and the variant set
+  moves with `edit` `reparent`.
+- Moving the variant set out leaves `Actions` empty for a moment; the MCP
+  then turns it from hug to fixed at the set's height (97 px) and warns
+  "switched from auto to fixed sizing (its children fill it)". Without the
+  `set layoutItemVSizing: auto` op the row stays 97 px tall and overflows the
+  card. The engine ports Penpot's `change-v-sizing?`, whose `every?` is true
+  over no children, so Penpot likely does the same; the warning's reason is
+  wrong when no child is left.
+- Earlier run (2026-11-28, MCP `9b368f2`) failed: `$1` resolved to the first
+  variant, copies placed into a flex board were not laid out, and a variant
+  set could not be moved.
 - `write_markup` import ignores `data-component` / `data-variant` (no
   warning); the `components` calls do that work.
 - `get-file` lists deleted components with `deleted: true`; the audit skips

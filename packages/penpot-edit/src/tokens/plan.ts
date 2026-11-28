@@ -205,7 +205,7 @@ function same(a: unknown, b: unknown): boolean {
 }
 
 /** One precondition per existing shape a `mod-obj` touches, on the attributes it sets. */
-function shapeGuards(original: ReplicaFile, changes: readonly Change[]): Precondition[] {
+export function shapeGuards(original: ReplicaFile, changes: readonly Change[]): Precondition[] {
   const targets = new Map<string, { pageId: Uuid; id: Uuid; attrs: Set<string> }>();
   for (const c of changes) {
     if (c.type !== 'mod-obj' || !c.pageId) continue;

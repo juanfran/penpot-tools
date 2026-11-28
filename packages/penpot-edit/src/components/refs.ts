@@ -175,18 +175,97 @@ export function resolveComponentRef(
 }
 
 export interface OverrideTargets {
-  /** override name → copy shape id */
+  /** override name → copy shape id (only for names that matched exactly one shape) */
   ids: Record<string, Uuid>;
   missing: string[];
-  /** names that matched several shapes (the shallowest was taken) */
+  /** names that matched several shapes: not mapped; see `candidates` */
   ambiguous: string[];
+  /** for each ambiguous name, the shapes it matched (`path`, `id`) */
+  candidates: Record<string, Array<{ id: Uuid; path: string }>>;
+}
+
+interface LayerEntry {
+  id: Uuid;
+  depth: number;
+  mainName: string;
+  ownName: string;
+  /** main names from under the copy root */
+  path: string;
+  /** own (copy) names from under the copy root */
+  ownPath: string;
+}
+
+function layerEntries(file: ReplicaFile, libraries: Libraries, copyRootId: Uuid): LayerEntry[] {
+  const libs = libraryMap(file, libraries);
+  const { objects } = locateShape(file, copyRootId);
+  const entries: LayerEntry[] = [];
+  const walk = (id: Uuid, depth: number, path: string[], own: string[]) => {
+    for (const c of childIds(objects[id])) {
+      const s = objects[c] as ShapeRecord | undefined;
+      if (!s) continue;
+      const ref = findRefShape(libs, objects as Objects, s, true);
+      const mainName = String(ref?.shape.name ?? s.name ?? '');
+      const ownName = String(s.name ?? '');
+      const p = [...path, norm(mainName)];
+      const o = [...own, norm(ownName)];
+      entries.push({
+        id: c,
+        depth,
+        mainName,
+        ownName,
+        path: p.join(' / '),
+        ownPath: o.join(' / '),
+      });
+      walk(c, depth + 1, p, o);
+    }
+  };
+  walk(copyRootId, 0, [], []);
+  return entries;
+}
+
+/** The shapes of a copy a layer reference matches (by id, path or name), best tier only. */
+function matchLayer(entries: LayerEntry[], rootName: string, raw: string): LayerEntry[] {
+  const byId = entries.find((e) => e.id === raw);
+  if (byId) return [byId];
+  const n = norm(raw);
+  if (splitPath(raw).length > 1) {
+    const root = norm(rootName);
+    const tiers = [
+      (e: LayerEntry) =>
+        e.path === n ||
+        e.ownPath === n ||
+        `${root} / ${e.path}` === n ||
+        `${root} / ${e.ownPath}` === n,
+      (e: LayerEntry) => e.path.endsWith(` / ${n}`) || e.ownPath.endsWith(` / ${n}`),
+      (e: LayerEntry) =>
+        e.path.toLowerCase() === n.toLowerCase() || e.ownPath.toLowerCase() === n.toLowerCase(),
+    ];
+    for (const t of tiers) {
+      const found = entries.filter(t);
+      if (found.length) return found;
+    }
+    return [];
+  }
+  const tiers = [
+    (e: LayerEntry) => e.mainName === n || e.mainName === raw,
+    (e: LayerEntry) => e.ownName === raw || e.ownName === n,
+    (e: LayerEntry) =>
+      e.mainName.toLowerCase() === n.toLowerCase() || e.ownName.toLowerCase() === n.toLowerCase(),
+  ];
+  for (const t of tiers) {
+    const found = entries.filter(t);
+    if (found.length) return found;
+  }
+  return [];
 }
 
 /**
- * Map `data-override` names to the shapes of a copy. A name matches a copy
- * shape whose *main* counterpart has that name (copies keep the main's
- * names unless overridden, so this survives renames), or whose own name
- * is that; `A / B` matches by the path of main names under the copy root.
+ * Map `data-override` names to the shapes of a copy. A reference is a layer
+ * id inside the copy, a name — of the *main* counterpart (copies keep the
+ * main's names unless overridden, so this survives renames) or the copy
+ * layer's own — or a path (`Tag / Tag text`, optionally starting with the
+ * copy's name). A reference matching several layers is not mapped: it is
+ * reported in `ambiguous` with its `candidates`.
  */
 export function mapOverrides(
   file: ReplicaFile,
@@ -194,49 +273,41 @@ export function mapOverrides(
   copyRootId: Uuid,
   names: readonly string[],
 ): OverrideTargets {
-  const libs = libraryMap(file, libraries);
-  const { objects } = locateShape(file, copyRootId);
-  const entries: Array<{
-    id: Uuid;
-    depth: number;
-    mainName: string;
-    ownName: string;
-    path: string;
-  }> = [];
-  const walk = (id: Uuid, depth: number, path: string[]) => {
-    for (const c of childIds(objects[id])) {
-      const s = objects[c] as ShapeRecord | undefined;
-      if (!s) continue;
-      const ref = findRefShape(libs, objects as Objects, s, true);
-      const mainName = String(ref?.shape.name ?? s.name ?? '');
-      const p = [...path, mainName];
-      entries.push({ id: c, depth, mainName, ownName: String(s.name ?? ''), path: p.join(' / ') });
-      walk(c, depth + 1, p);
-    }
-  };
-  walk(copyRootId, 0, []);
-  const out: OverrideTargets = { ids: {}, missing: [], ambiguous: [] };
+  const entries = layerEntries(file, libraries, copyRootId);
+  const { shape } = locateShape(file, copyRootId);
+  const out: OverrideTargets = { ids: {}, missing: [], ambiguous: [], candidates: {} };
   for (const raw of names) {
-    const n = norm(raw);
-    const isPath = splitPath(raw).length > 1;
-    const tiers = [
-      (e: (typeof entries)[number]) =>
-        isPath ? e.path === n || e.path.endsWith(` / ${n}`) : e.mainName === n,
-      (e: (typeof entries)[number]) => e.ownName === raw || e.ownName === n,
-      (e: (typeof entries)[number]) => e.mainName.toLowerCase() === n.toLowerCase(),
-    ];
-    let found: typeof entries = [];
-    for (const t of tiers) {
-      found = entries.filter(t);
-      if (found.length) break;
-    }
-    if (!found.length) {
-      out.missing.push(raw);
-      continue;
-    }
-    found.sort((a, b) => a.depth - b.depth);
-    if (found.length > 1 && found[0]!.depth === found[1]!.depth) out.ambiguous.push(raw);
-    out.ids[raw] = found[0]!.id;
+    const found = matchLayer(entries, String(shape.name ?? ''), raw);
+    if (!found.length) out.missing.push(raw);
+    else if (found.length > 1) {
+      out.ambiguous.push(raw);
+      out.candidates[raw] = found.map((e) => ({
+        id: e.id,
+        path: `${String(shape.name)} / ${e.ownPath}`,
+      }));
+    } else out.ids[raw] = found[0]!.id;
   }
   return out;
+}
+
+/** One layer of a copy (id, path or name); refuses a missing or ambiguous reference. */
+export function resolveLayer(
+  file: ReplicaFile,
+  libraries: Libraries,
+  copyRootId: Uuid,
+  layer: string,
+): Uuid {
+  if (layer === copyRootId) return copyRootId;
+  const m = mapOverrides(file, libraries, copyRootId, [layer]);
+  const id = m.ids[layer];
+  if (id) return id;
+  const { shape } = locateShape(file, copyRootId);
+  if (m.ambiguous.length) {
+    throw new ComponentError(
+      `layer "${layer}" matches ${m.candidates[layer]!.length} layers in copy "${String(shape.name)}": ${m.candidates[layer]!.map((c) => `${c.path} (${c.id})`).join(', ')}; pass the layer id or a path`,
+    );
+  }
+  throw new ComponentError(
+    `layer "${layer}" not found in copy "${String(shape.name)}" (${copyRootId})`,
+  );
 }

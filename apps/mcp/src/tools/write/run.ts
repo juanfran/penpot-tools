@@ -149,6 +149,92 @@ function fold(entries: readonly DiffEntry[]): Array<DiffEntry & { inside?: numbe
   return entries.flatMap((d) => tops.filter((t) => t.id === d.id));
 }
 
+/** Attributes a re-layout changes (a path's `content` moves with it). */
+const LAYOUT_ATTRS = new Set([
+  'x',
+  'y',
+  'width',
+  'height',
+  'selrect',
+  'points',
+  'transform',
+  'transformInverse',
+  'rotation',
+  'flipX',
+  'flipY',
+  'positionData',
+]);
+
+type FoldObjects = Record<string, { parentId?: string; type?: string; name?: string }>;
+const ROOT_ID = '00000000-0000-0000-0000-000000000000';
+
+/**
+ * Layers a write only moved/resized (geometry and text layout, nothing the
+ * caller edited) are folded into the nearest ancestor that is not itself just
+ * moved: one `[reflowed N layers]` line per board instead of one per layer,
+ * like the layout engine's own report. Counts above stay per layer.
+ */
+export function foldLayoutOnly(diff: readonly DiffEntry[], objects: FoldObjects): DiffEntry[] {
+  const parentOf = (id: string) => {
+    const p = objects[id]?.parentId;
+    return p && p !== ROOT_ID && objects[p] ? p : undefined;
+  };
+  const isPath = (id: string) => ['path', 'bool'].includes(String(objects[id]?.type));
+  const layoutOnly = new Set(
+    diff
+      .filter(
+        (d) =>
+          d.kind === 'modified' &&
+          !!d.attrs?.length &&
+          d.attrs.every((a) => LAYOUT_ATTRS.has(a) || (a === 'content' && isPath(d.id))),
+      )
+      .map((d) => d.id as string),
+  );
+  const counts = new Map<string, number>();
+  const folded = new Set<string>();
+  for (const id of layoutOnly) {
+    let at = parentOf(id);
+    if (!at) continue;
+    while (layoutOnly.has(at) && parentOf(at)) at = parentOf(at)!;
+    folded.add(id);
+    counts.set(at, (counts.get(at) ?? 0) + 1);
+  }
+  // a target that is itself folded into a higher one passes its count up
+  for (const t of [...counts.keys()]) if (folded.has(t)) folded.delete(t);
+  if (folded.size < 2) return [...diff];
+  const note = (n: number) => `reflowed ${n} layer${n === 1 ? '' : 's'}`;
+  const out: DiffEntry[] = [];
+  for (const d of diff) {
+    if (folded.has(d.id)) continue;
+    const n = counts.get(d.id);
+    if (n === undefined) out.push(d);
+    else {
+      counts.delete(d.id);
+      // the layout engine may have reported this board already: one note, the larger count
+      const own = (d.attrs ?? []).filter((a) => !/^reflowed \d+ layers?$/.test(a));
+      const prev = Math.max(
+        0,
+        ...(d.attrs ?? []).map((a) => Number(/^reflowed (\d+) layers?$/.exec(a)?.[1] ?? 0)),
+      );
+      const total = Math.max(n, prev);
+      out.push({ ...d, attrs: layoutOnly.has(d.id) ? [note(total)] : [...own, note(total)] });
+    }
+  }
+  for (const [id, n] of counts) {
+    const names: string[] = [];
+    for (let at: string | undefined = id; at; at = parentOf(at))
+      names.unshift(String(objects[at]?.name ?? at));
+    out.push({
+      kind: 'modified',
+      id: id as DiffEntry['id'],
+      name: String(objects[id]?.name ?? id),
+      path: names.join(' / '),
+      attrs: [note(n)],
+    });
+  }
+  return out;
+}
+
 export function formatDiff(diff: readonly DiffEntry[]): string[] {
   const lines: string[] = [];
   const order: DiffEntry['kind'][] = ['created', 'deleted', 'moved', 'modified'];
@@ -204,7 +290,11 @@ export function shotIds(file: ReplicaFile, pageId: string, plan: WritePlan): str
   };
   const touched = new Set<string>();
   const seeds = plan.rootIds.length ? plan.rootIds : plan.diff.map((d) => d.id);
-  for (const id of seeds) {
+  // Copies synced from an edited main (component sync) changed too: show their screens.
+  const synced = plan.componentSync?.copies
+    ? plan.diff.filter((d) => d.attrs?.[0]?.startsWith('synced from')).map((d) => d.id)
+    : [];
+  for (const id of [...seeds, ...synced]) {
     const t = top(id);
     if (t) touched.add(t);
     if (touched.size >= 6) break;
@@ -290,7 +380,12 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   const diff = status === 'refused' || status === 'rejected' ? call.plan.diff : res.plan.diff;
   if (diff.length) {
     lines.push(`${failed ? 'planned (not written)' : 'diff'}: ${kindCounts(diff)}`);
-    lines.push(...formatDiff(diff));
+    // A markup patch re-lays out what an edit moves: fold those layers per board.
+    const objects = call.tool.startsWith('write_markup')
+      ? ((res.preview ?? ctx.store.peek(fileId as never) ?? call.base).data.pagesIndex[pageId]
+          ?.objects as unknown as FoldObjects | undefined)
+      : undefined;
+    lines.push(...formatDiff(objects ? foldLayoutOnly(diff, objects) : diff));
   }
   const sync = res.plan.componentSync;
   if (sync?.copies && !failed) {

@@ -326,6 +326,8 @@ export interface PageOverview {
     truncated: boolean;
     truncatedByDepth: boolean;
     truncatedByNodeLimit: boolean;
+    /** How `children` are ordered. */
+    childOrder: string;
   };
   fontsUsed: string[];
   tokenSummary: { name: string; category: string; usageCount: number }[];
@@ -386,8 +388,31 @@ const DEFAULT_TREE_MAX_NODES = 500;
 const TEXT_PREVIEW_CHARS = 80;
 const COMMENT_PREVIEW_CHARS = 140;
 
+const CHILD_ORDER =
+  'flex boards: visual (layout) order, first item first, as in the layers panel; other containers: back to front (paint order)';
+
 function childIds(shape: Shape): string[] {
   return 'shapes' in shape && Array.isArray(shape.shapes) ? shape.shapes : [];
+}
+
+/** Penpot stores the layout type as `layout` (the converter's types say `layoutType`). */
+function layoutOf(shape: Shape): 'flex' | 'grid' | undefined {
+  if (shape.type !== 'frame') return undefined;
+  const raw = (shape as { layout?: unknown }).layout ?? shape.layoutType;
+  return raw === 'flex' || raw === 'grid' ? raw : undefined;
+}
+
+/**
+ * Children in the order the tree lists them: a flex board's in visual
+ * (layout) order — Penpot stores row / column children last-first, which is
+ * also how its layers panel shows them; `*-reverse` already in visual order —
+ * any other container's back to front (paint order, as stored).
+ */
+function listedChildIds(shape: Shape): string[] {
+  const ids = childIds(shape);
+  if (layoutOf(shape) !== 'flex') return ids;
+  const dir = (shape as { layoutFlexDir?: string }).layoutFlexDir ?? 'row';
+  return dir.endsWith('-reverse') ? ids : [...ids].reverse();
 }
 
 function descendantCount(objects: Record<string, Shape>, shape: Shape): number {
@@ -414,8 +439,10 @@ function shapeFlags(shape: Shape): string[] | undefined {
 }
 
 function shapeLayout(shape: Shape): string | undefined {
-  if (shape.type !== 'frame' || !shape.layoutType) return undefined;
-  return shape.layoutType === 'flex' ? `flex:${shape.layoutFlexDir ?? 'row'}` : 'grid';
+  const layout = layoutOf(shape);
+  if (!layout) return undefined;
+  const dir = (shape as { layoutFlexDir?: string }).layoutFlexDir ?? 'row';
+  return layout === 'flex' ? `flex:${dir}` : 'grid';
 }
 
 function baseOverviewNode(
@@ -468,7 +495,7 @@ function buildTreeNode(
   const shape = objects[id];
   if (!shape) return null;
   state.returnedNodes += 1;
-  const childrenIds = childIds(shape);
+  const childrenIds = listedChildIds(shape);
   const node: PageTreeNode = {
     id: shape.id,
     name: shape.name,
@@ -723,6 +750,7 @@ export function buildPageOverview(
       truncated: state.returnedNodes < result.totalShapes,
       truncatedByDepth: state.truncatedByDepth,
       truncatedByNodeLimit: state.truncatedByNodeLimit,
+      childOrder: CHILD_ORDER,
     };
   }
 

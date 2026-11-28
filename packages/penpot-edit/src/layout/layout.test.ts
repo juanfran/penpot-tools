@@ -598,3 +598,74 @@ describe('executeWrite runs the layout pass', () => {
     void uuid;
   });
 });
+
+describe('second independent run fixes', () => {
+  it('calculateFlexParams: direction, gap and padding from the arrangement (front to back)', async () => {
+    const { calculateFlexParams } = await import('./params.ts');
+    const box = (x: number, y: number) => ({
+      id: uuid(),
+      selrect: { x, y, width: 32, height: 32 },
+    });
+    // front to back: rightmost first → the vector points left → row-reverse
+    const p = calculateFlexParams([box(108, 40), box(64, 40), box(20, 40)], { x: 20, y: 40 })!;
+    expect(p.layoutFlexDir).toBe('row-reverse');
+    expect(p.layoutGap.columnGap).toBeCloseTo(12, 9);
+    expect(p.layoutPadding).toEqual({ p1: 0, p2: 0, p3: 0, p4: 0 });
+    expect(calculateFlexParams([box(0, 100), box(0, 50), box(0, 0)])!.layoutFlexDir).toBe(
+      'column-reverse',
+    );
+  });
+
+  it('pruneNoopChanges drops engine sets that end where they started, never the plan’s', async () => {
+    const { pruneNoopChanges } = await import('./engine.ts');
+    const { applyChanges } = await import('../apply/index.ts');
+    const { f, p, a } = laidOut();
+    const planned = mod(p, a.id, { name: 'X' });
+    const there = mod(p, a.id, { width: 99 });
+    const back = mod(p, a.id, { width: 40, opacity: 0.5 });
+    const res = pruneNoopChanges(f, [planned, there, back], new Set([there, back]), applyChanges);
+    expect(res.changes).toHaveLength(2);
+    const kept = res.changes[1] as unknown as { operations: Array<{ attr: string }> };
+    expect(kept.operations.map((o) => o.attr)).toEqual(['opacity']);
+  });
+
+  it('lays a rotated board out in its own frame', async () => {
+    const G = await import('@penpot-tools/penpot-geom');
+    const f = makeFile();
+    const r = rowBoard({ width: 200, height: 60 });
+    const a = rect({ name: 'A', x: 3, y: 3, width: 40, height: 40, parentId: r.id, frameId: r.id });
+    const c = { x: 100, y: 30 };
+    for (const s of [r, a]) Object.assign(s, G.transformShape(s as never, G.rotate(30, c)));
+    seed(f, f.pageId, [r, a]);
+    const { reflowBoards } = await import('./engine.ts');
+    const res = await reflowBoards(f, f.pageId, [r.id]);
+    expect(res.warnings).toEqual([]);
+    const b = new (await import('../components/builder.ts')).PlanBuilder(f);
+    b.emit(...res.changes);
+    const o = objectsOf(b.scratch, f.pageId);
+    // in the board's frame A sits at the padding (10, 10); in page space that is the board's corner turned 30°
+    const local = G.applyToPoint(
+      G.invert(G.shapeRenderMatrix(o[r.id] as never))!,
+      (o[a.id]!['points'] as Array<{ x: number; y: number }>)[0]!,
+    );
+    expect(local.x).toBeCloseTo(10, 6);
+    expect(local.y).toBeCloseTo(10, 6);
+  });
+
+  it('one skew warning per write, naming the dirty boards only', async () => {
+    const f = makeFile();
+    const skewed = (name: string) => {
+      const s = rowBoard({ name }) as unknown as Record<string, unknown>;
+      s['transform'] = { a: 1, b: 0, c: 0.5, d: 1, e: 0, f: 0 };
+      return s as unknown as Shape;
+    };
+    const s1 = skewed('S1');
+    const s2 = skewed('S2');
+    const s3 = skewed('S3');
+    seed(f, f.pageId, [s1, s2, s3]);
+    const { reflowBoards } = await import('./engine.ts');
+    const res = await reflowBoards(f, f.pageId, [s1.id, s2.id]);
+    expect(res.warnings).toHaveLength(1);
+    expect(res.warnings[0]).toMatch(/boards "S1", "S2" have a skewed transform/);
+  });
+});

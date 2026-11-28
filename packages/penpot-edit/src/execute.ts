@@ -17,7 +17,9 @@ import { preconditionsFor } from './components/builder.ts';
 import { applyChanges } from './apply/index.ts';
 import { diffOf } from './diff.ts';
 import {
+  effectiveBoards,
   layoutDiff,
+  pruneNoopChanges,
   withLayout,
   type LayoutPassOptions,
   type ReflowedBoard,
@@ -239,6 +241,51 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       if (!layoutOn) break;
     }
 
+    // Net no-ops of the engine (a copy synced to its main's size and hugged
+    // back) are neither written nor reported.
+    let reflowedFinal = reflowed;
+    if (engineAdded.length) {
+      const pruned = pruneNoopChanges(replica, changes, new Set(engineAdded), applyChanges);
+      changes = pruned.changes;
+      engineAdded.splice(0, engineAdded.length, ...pruned.engine);
+      reflowedFinal = effectiveBoards(replica, pruned.post, reflowed);
+      if (sync) {
+        const objectsAt = (pageId: Uuid) =>
+          (pruned.post.data.pagesIndex[pageId]?.objects ?? {}) as unknown as Record<
+            string,
+            Record<string, unknown>
+          >;
+        const touchedAttrs = new Map<string, Set<string>>();
+        for (const c of pruned.engine as unknown as Array<Record<string, unknown>>) {
+          if (c['type'] !== 'mod-obj') continue;
+          const set = touchedAttrs.get(String(c['id'])) ?? new Set<string>();
+          for (const o of c['operations'] as Array<Record<string, unknown>>) {
+            if (typeof o['attr'] === 'string') set.add(o['attr']);
+            else if (o['value']) for (const k of Object.keys(o['value'] as object)) set.add(k);
+          }
+          touchedAttrs.set(String(c['id']), set);
+        }
+        const subtree = (
+          objects: Record<string, Record<string, unknown>>,
+          id: string,
+        ): string[] => [
+          id,
+          ...((objects[id]?.['shapes'] as string[] | undefined) ?? []).flatMap((k) =>
+            subtree(objects, k),
+          ),
+        ];
+        const copies = sync.copies
+          .map((c) => {
+            const attrs = new Set<string>();
+            for (const sid of subtree(objectsAt(c.pageId), c.copyId))
+              for (const a of touchedAttrs.get(sid) ?? []) attrs.add(a);
+            return { ...c, attrs: c.attrs.filter((a) => attrs.has(a)) };
+          })
+          .filter((c) => c.attrs.length > 0);
+        sync = copies.length ? { ...sync, copies } : null;
+      }
+    }
+
     // 3. simulate: inverse, hazards, structure ----------------------------
     const sim = simulate(replica, changes, { intents: args.plan.intents });
     if (sim.hazards.length) {
@@ -279,7 +326,7 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
         ? [
             ...diffOf(replica, sim.post, planned),
             ...(sync ? syncDiff(sim.post, sync) : []),
-            ...layoutDiff(sim.post, reflowed),
+            ...layoutDiff(sim.post, reflowedFinal),
           ]
         : diffOf(replica, sim.post, changes),
       warnings: [
@@ -297,11 +344,11 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
             },
           }
         : {}),
-      ...(reflowed.length
+      ...(reflowedFinal.length
         ? {
             layout: {
-              boards: new Set(reflowed.map((r) => r.boardId)).size,
-              layers: new Set(reflowed.flatMap((r) => r.items)).size,
+              boards: new Set(reflowedFinal.map((r) => r.boardId)).size,
+              layers: new Set(reflowedFinal.flatMap((r) => r.items)).size,
             },
           }
         : {}),

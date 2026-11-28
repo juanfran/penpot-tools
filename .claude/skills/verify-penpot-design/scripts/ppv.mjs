@@ -626,7 +626,11 @@ async function cmdReference(runId, htmlFile, label = 'reference') {
   console.log(`REFERENCE ${htmlFile} → ${path.relative(REPO, out)}`);
 }
 
-async function cmdCompare(runId, a, b, label = 'compare', threshold = '0.02') {
+// Default limit 4%, the same as html-to-penpot's conformance diff: Penpot stores
+// auto-width texts at ceil(w)+1 and draws with its own font files, so a card
+// that is laid out exactly still differs from Chromium by ~3% (glyph edges and
+// 1–2px wider buttons). Layout bugs (a shifted row, a wrong size) exceed it.
+async function cmdCompare(runId, a, b, label = 'compare', threshold = '0.04') {
   const dir = runDir(runId);
   const pa = path.resolve(dir, a);
   const pb = path.resolve(dir, b);

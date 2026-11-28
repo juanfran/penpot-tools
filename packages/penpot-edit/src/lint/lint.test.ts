@@ -635,7 +635,7 @@ describe('untokenized-value', () => {
     expect(t.severity).toBe('warning');
     expect(t.fix).toBeUndefined();
     expect(t.message).toBe(
-      'text colour #2a211c not tokenized: {color.surface} (Mode/Light: #ffffff) matches in Mode/Dark only; same value as {color.ink} in Mode/Light. Theme-specific: pick the token meant for every theme',
+      'text colour #2a211c not tokenized: {color.surface} (Mode/Light: #ffffff) matches in Mode/Dark only; same value as {color.ink} in Mode/Light (theme-specific: no fix)',
     );
     // A token with the same value in every theme is a safe fix.
     const c = issues.find((i) => i.name === 'Card')!;
@@ -776,5 +776,73 @@ describe('ordering', () => {
         ),
     );
     expect(issues.find((i) => i.shapeId === (t.id as Uuid))!.path).toBe('Board / Text');
+  });
+});
+
+describe('stale-token-value', () => {
+  function staleFile(shapes: Shape[]) {
+    const file = page(shapes);
+    withTokens(
+      file,
+      {
+        core: {
+          'color.primary': ['color', '#0b6e8a'],
+          'radius.m': ['border-radius', '8'],
+          'type.size': ['font-size', '16'],
+        },
+      },
+      { activeSets: ['core'] },
+    );
+    return lintDesign(file, { pageId: file.pageId, checks: ['stale-token-value'] }).issues;
+  }
+
+  it('flags a layer whose value is not its token value, with the re-apply fix', () => {
+    const ok = rect({
+      name: 'Ok',
+      fills: [{ fillColor: '#0B6E8A', fillOpacity: 1 }],
+      r1: 8,
+      r2: 8,
+      r3: 8,
+      r4: 8,
+      appliedTokens: {
+        fill: 'color.primary',
+        r1: 'radius.m',
+        r2: 'radius.m',
+        r3: 'radius.m',
+        r4: 'radius.m',
+      },
+    });
+    const stale = rect({
+      name: 'Switch',
+      fills: [{ fillColor: '#7a3fb8', fillOpacity: 1 }],
+      appliedTokens: { fill: 'color.primary' },
+    });
+    const label = text({ name: 'See all', color: '#7a3fb8', size: 16 });
+    (label as unknown as Rec)['appliedTokens'] = { fill: 'color.primary', fontSize: 'type.size' };
+    const issues = staleFile([ok, stale, label]);
+    expect(issues.map((i) => [i.name, i.severity, i.message, i.fix])).toEqual([
+      [
+        'Switch',
+        'warning',
+        'out of step with token {color.primary} (#0b6e8a in the active themes): fills #7a3fb8 → #0b6e8a',
+        're-apply token color.primary',
+      ],
+      [
+        'See all',
+        'warning',
+        'out of step with token {color.primary} (#0b6e8a in the active themes): text fills #7a3fb8 → #0b6e8a',
+        're-apply token color.primary',
+      ],
+    ]);
+  });
+
+  it('is quiet without tokens or for tokens that do not resolve', () => {
+    const r = rect({
+      name: 'Box',
+      fills: [{ fillColor: '#123456', fillOpacity: 1 }],
+      appliedTokens: { fill: 'color.missing' },
+    });
+    expect(staleFile([r])).toEqual([]);
+    expect(lint([r], 'stale-token-value')).toEqual([]);
   });
 });

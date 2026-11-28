@@ -88,7 +88,8 @@ Dialect (it is the converter's own output):
 
 - \`data-id\` = existing layer: keep it to edit; omit it on new elements.
   Unknown or duplicated ids are errors.
-- \`data-type\` cannot change on an existing layer. A new element's type comes
+- \`data-type\` cannot change on an existing layer; an existing layer without
+  it is a board. A new element's type comes
   from its markup: \`display:flex|grid\` (or any child element) = board,
   \`<img>\` = image, \`<svg>\` = paths, text only = text, else a rect;
   \`data-type="frame|rect|circle|text|group"\` forces it. An empty flex board
@@ -96,7 +97,8 @@ Dialect (it is the converter's own output):
   (give it a width/height to reserve space).
 - \`data-name\` layer name · \`data-hidden\` · \`data-locked\`.
 - \`data-sizing="h v"\` with \`fix | fill | auto\` per axis (flex/grid children;
-  \`auto\` on a layout board = hug). Sizes the layout decides are written the
+  \`auto\` on a layout board = hug; implied \`auto auto\` on auto-width texts).
+  Sizes the layout decides are written the
   CSS way, not in px: \`fill\` = \`flex:1\` (main axis) / \`align-self:stretch\`
   (cross axis), hug = no length (main axis) / \`fit-content\` (cross axis);
   auto-width texts have no width/height, auto-height texts no height. Keep it
@@ -110,7 +112,16 @@ Dialect (it is the converter's own output):
 - \`data-typography="Path / Name"\` applies a library typography to a text.
 - \`var(--token-name, value)\` applies a token (fill, stroke, radius, gap,
   padding, opacity, sizes, text colour); \`data-tokens="slot:name"\` lists
-  applied tokens CSS cannot show. Edited key by key.
+  applied tokens CSS cannot show. Edited key by key. The value written is the
+  token's in the ACTIVE sets/themes; a token not active there takes your
+  fallback (warned).
+- Omitted CSS is its default: flex \`row\`, \`align-items:stretch\`,
+  \`justify-content:flex-start\`, zero padding/gap, \`text-align:left\`,
+  \`font-weight:400\`. Boxes use the CSS shorthand (\`8px 12px\`).
+- Borders: \`border\` when every side is the same, else one
+  \`border-top|right|bottom|left\` per drawn side (Penpot's per-side stroke);
+  \`border-*-width\` longhands work. A stroke is removed only when you remove
+  its border declarations (or set them to \`none\`).
 - \`data-component\` / \`data-main\` / \`data-variant\` are read-only: use \`components\`.
 - \`d="…"\` is elided path data: leave it as is.
 - Children of \`display:flex\` are listed in visual order.
@@ -145,13 +156,19 @@ Read it back with \`get_html({shapeId, editable:true})\` before patching.
 a list, or \`"$N"\` = the shapes op N created or targeted, \`"$N.k"\` the k-th)
 or a \`selector\` (same as \`find\`, evaluated after the previous ops).
 
+**Placement (\`index\`, \`above\`, \`below\`, in every tool that takes them):** in a flex
+board they follow the visual order: \`index: 0\` = first item of the row/column, \`-1\` =
+last, \`above: X\` = right before X, \`below: X\` = right after X, default = last.
+Elsewhere they are layer order: \`index: 0\` = backmost, \`-1\` = frontmost, \`above\` =
+in front of X. Indexes are 0-based.
+
 | op | input |
 | --- | --- |
 | move | \`dx/dy\` or \`x/y\` (\`relativeTo: 'parent' \\| 'page'\`); inside flex = reorder |
 | resize | \`width\`, \`height\`, \`anchor\` (top-left…bottom-right), \`keepAspect\` |
 | rotate | \`by\` or \`to\` (degrees clockwise) |
-| reparent | \`parent\` (id / \`$N\` / \`root\`), \`index\` \\| \`above\` \\| \`below\`, \`x/y\` |
-| reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` |
+| reparent | \`parent\` (id / \`$N\` / \`root\`), \`index\` \\| \`above\` \\| \`below\` (see Placement), \`x/y\` |
+| reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` (see Placement) |
 | delete | \`force\` (needed for component mains) |
 | duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`) |
 | rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\`; with a selector \`{index}\` (1-based) is reading order: a flex board's visual order, a grid's cells row by row, elsewhere top-to-bottom then left-to-right; an \`ids\` list keeps its own order |
@@ -185,8 +202,8 @@ that exact component (a variant too); a variant set's name means the set: add
 | op | input |
 | --- | --- |
 | create | \`ids\` or \`selector\` (one board becomes the main; several get wrapped), \`name\` |
-| instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\`, \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (in a flex parent: flow position; default last in the flow), \`libraryFileId\` |
-| override | \`id\` (copy), \`layer\` (name/path inside the copy), \`props\` (any shape attr, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\`) |
+| instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\`, \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (see Placement), \`libraryFileId\` |
+| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\`) |
 | reset / detach | \`id\` (copy root) |
 | swap | \`id\`, \`component\`, \`variant\`, \`keepOverrides\` |
 | switch-variant | \`id\`, \`property\` (name), \`value\` |

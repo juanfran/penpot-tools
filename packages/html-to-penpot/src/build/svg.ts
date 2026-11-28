@@ -11,6 +11,7 @@ import {
   type ShapeSpec,
 } from '@penpot-tools/penpot-geom';
 import { newShapeId } from './shape-id';
+import { shapeGeometry } from './geometry';
 
 export interface SvgBuildInput {
   svg: string;
@@ -25,8 +26,13 @@ export interface SvgBuildInput {
   frameId: Uuid;
   /** CSS `color` of the element (`currentColor`). */
   currentColor?: string;
-  /** `data-type` of the element: `path`/`bool` collapse a single-path SVG into that path. */
+  /**
+   * `data-type` of the element: `path`/`bool` collapse a single-path SVG into
+   * that path, `group` keeps the legacy group sized to its paths.
+   */
   forcedType?: string;
+  /** The `<svg>` clips its content (CSS `overflow` not visible; the UA default). */
+  clip?: boolean;
 }
 
 export interface SvgBuildResult {
@@ -72,6 +78,7 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
     id: Uuid,
     name: string,
     parentId: Uuid,
+    frameId: Uuid = input.frameId,
   ): Record<string, unknown> => {
     if (spec.kind === 'path') {
       const content = m ? transformPathContent(spec.content, m) : spec.content;
@@ -80,7 +87,7 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
         name,
         type: 'path',
         parentId,
-        frameId: input.frameId,
+        frameId,
         // Penpot keeps x/y/width/height null on paths; the box is the selrect.
         x: null,
         y: null,
@@ -105,7 +112,7 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
         name,
         type: spec.kind,
         parentId,
-        frameId: input.frameId,
+        frameId,
         ...g,
         fills: fillsOf(spec),
         strokes: strokesOf(spec),
@@ -132,7 +139,7 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
       ...common(spec),
     };
     shapes.push(shape);
-    const kids = spec.children.map((c) => build(c, newShapeId(), c.name, id));
+    const kids = spec.children.map((c) => build(c, newShapeId(), c.name, id, frameId));
     // SVG paints later children on top; Penpot paints the last of `shapes` on top.
     shape['shapes'] = kids.map((k) => k['id']);
     Object.assign(shape, groupGeometry(kids.map((k) => ({ points: k['points'] as Points }))));
@@ -162,7 +169,31 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
     );
     return { shapes, rootId: input.id, warnings };
   }
-  build(root, input.id, input.name, input.parentId);
+  if (input.forcedType === 'group') {
+    build(root, input.id, input.name, input.parentId);
+    return { shapes, rootId: input.id, warnings };
+  }
+  // The <svg> keeps its CSS box: a board with no fill (clipping like the
+  // svg), the drawing inside placed by the viewBox, so the empty space of the
+  // icon still takes room in its row.
+  const board: Record<string, unknown> = {
+    id: input.id,
+    name: input.name,
+    type: 'frame',
+    parentId: input.parentId,
+    frameId: input.frameId,
+    ...shapeGeometry(input.box, m),
+    fills: [],
+    strokes: [],
+    proportionLock: false,
+    showContent: !input.clip,
+    hideFillOnExport: false,
+    shapes: [] as Uuid[],
+    ...common(root),
+  };
+  shapes.push(board);
+  const kids = root.children.map((c) => build(c, newShapeId(), c.name, input.id, input.id));
+  board['shapes'] = kids.map((k) => k['id']);
   return { shapes, rootId: input.id, warnings };
 }
 

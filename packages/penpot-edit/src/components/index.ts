@@ -59,6 +59,7 @@ export {
 export {
   resolveComponentRef,
   mapOverrides,
+  resolveLayer,
   type ComponentRef,
   type ResolvedComponent,
   type OverrideTargets,

@@ -209,7 +209,7 @@ the same.
 | `ppv snapshot <run> [label]`                            | Save the stored file (`get-file`)                   |
 | `ppv render <run> "<layer>" [label]`                    | Penpot render of one layer                          |
 | `ppv reference <run> <design.html> [label]`             | Intended render of the HTML                         |
-| `ppv compare <run> <a.png> <b.png> [label] [threshold]` | Pixel diff                                          |
+| `ppv compare <run> <a.png> <b.png> [label] [threshold]` | Pixel diff (default limit 4%: Penpot text widths)   |
 | `ppv editor <run>`                                      | Open the file in the editor, collect errors         |
 | `ppv audit <run> <spec.json> [label] [prefixes]`        | Check the stored file against a spec                |
 | `ppv clean-run <run>`                                   | Delete the run's project; keep evidence             |

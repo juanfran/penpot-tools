@@ -16,8 +16,10 @@
 import {
   capturePreconditions,
   diffOf,
+  resolveTokens,
   simulate,
   type Change,
+  type ResolvedToken,
   type Precondition,
   type ReplicaFile,
   type Uuid,
@@ -114,6 +116,7 @@ import {
 import { multiply, rotationFlipMatrix, type Matrix } from '@penpot-tools/penpot-geom';
 import { mergeKept, orderOps, type StructOp } from './structure.ts';
 import { baseShape, newId, svgShapes } from './build.ts';
+import { tokenCssValue } from './import.ts';
 
 export type TextMeasurer = (inputs: MeasureTextInput[]) => Promise<MeasuredText[]>;
 
@@ -382,38 +385,60 @@ function index(
 // Tokens
 // ---------------------------------------------------------------------------
 
+/**
+ * `var(--x, fallback)` in a patch: the token's value in the ACTIVE sets and
+ * themes, resolved by penpot-edit exactly as the tokens tool applies it. A
+ * token that exists only in inactive sets (or does not resolve there) has no
+ * value now: the author's fallback is used, with a warning. The reference
+ * itself is applied by name either way.
+ */
 function tokenResolver(
   file: ReplicaFile,
   extra: MarkupPatchInput['tokens'],
   warnings: string[],
 ): TokenResolver {
-  const byCss = new Map<string, { name: string; value: unknown }>();
-  for (const set of file.tokens?.sets ?? []) {
-    for (const t of set.tokens)
-      byCss.set(tokenToCssVarName(t.name), { name: t.name, value: t.value });
+  const active = new Map<string, ResolvedToken>();
+  const anyScope = new Map<string, string>();
+  try {
+    for (const t of resolveTokens(file, { scope: 'all' }).values())
+      anyScope.set(tokenToCssVarName(t.name), t.name);
+    for (const t of resolveTokens(file).values()) active.set(tokenToCssVarName(t.name), t);
+  } catch (err) {
+    warnings.push(`tokens could not be resolved (${(err as Error).message}): fallbacks used`);
   }
   const extraMap = extra instanceof Map ? extra : new Map(Object.entries(extra ?? {}));
   const warned = new Set<string>();
+  const warnOnce = (key: string, msg: string) => {
+    if (warned.has(key)) return;
+    warned.add(key);
+    warnings.push(msg);
+  };
   return {
     value(css) {
-      const e = extraMap.get(css) ?? extraMap.get(byCss.get(css)?.name ?? '\0');
+      const e = extraMap.get(css) ?? extraMap.get(anyScope.get(css) ?? '\0');
       if (e !== undefined) return e;
-      const t = byCss.get(css);
-      if (!t) return undefined;
-      const v = t.value;
-      if (typeof v === 'number') return `${v}px`;
-      if (typeof v === 'string' && !v.includes('{')) return /^-?[\d.]+$/.test(v) ? `${v}px` : v;
+      const t = active.get(css);
+      const v = t && t.errors.length === 0 ? tokenCssValue(t) : null;
+      if (v !== null) return v;
+      if (t)
+        warnOnce(
+          css,
+          `token "${t.name}" does not resolve in the active sets (${t.errors[0] ?? 'no CSS value'}): the fallback in var(--${css}, …) was used`,
+        );
+      else if (anyScope.has(css))
+        warnOnce(
+          css,
+          `token "${anyScope.get(css)}" is not in an active set or theme: the fallback in var(--${css}, …) was used (it is applied by name and resolves once its set is active)`,
+        );
       return undefined;
     },
     tokenName(css) {
-      const t = byCss.get(css);
-      if (t) return t.name;
-      if (!warned.has(css)) {
-        warned.add(css);
-        warnings.push(
-          `token --${css} is not defined in this file; applied by name "${css}" (create it with the tokens tool)`,
-        );
-      }
+      const t = anyScope.get(css);
+      if (t) return t;
+      warnOnce(
+        `name:${css}`,
+        `token --${css} is not defined in this file; applied by name "${css}" (create it with the tokens tool)`,
+      );
       return css;
     },
   };
@@ -1016,9 +1041,15 @@ async function planPatch(input: MarkupPatchInput): Promise<WritePlan> {
           // An authored px length is the size (the converter writes the stored
           // one, so an edit shows here); lengths the layout decides (hug,
           // fit-content, grow types) take the content size.
+          // Only a length the patch changed is an edit: the converter's box for
+          // some leaves (a zero-width line's svg, …) is not the stored size, and
+          // re-sending it unchanged must not resize the layer.
           const authored = (dim: 'width' | 'height') => {
             const d = style.get(dim);
-            return d !== undefined ? parsePx(d) : null;
+            if (d === undefined) return null;
+            const before = t.existing ? baseById.get(t.key)?.style.get(dim) : undefined;
+            if (before !== undefined && valuesEqual(dim, d, before)) return null;
+            return parsePx(d);
           };
           // A text's grow type makes its content decide some axes.
           const grow = t.type === 'text' ? t.el.attrs.get(ATTR.grow) : undefined;

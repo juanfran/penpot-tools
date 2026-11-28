@@ -55,10 +55,14 @@ export function textFitOverrides(tree: BuildTreeResult): SizeOverride[] {
     // The override is a CSS width/height: add padding + border for border-box.
     const border = el.computedStyle.boxSizing === 'border-box';
     const pad = layoutPadding(el.computedStyle);
-    if (fitW && Math.abs(width - job.box.width) > EPS)
-      o.width = width + (border ? pad.p2 + pad.p4 : 0);
-    if (fitH && Math.abs(height - job.box.height) > EPS)
-      o.height = height + (border ? pad.p1 + pad.p3 : 0);
+    const wDiff = fitW && Math.abs(width - job.box.width) > EPS;
+    const hDiff = fitH && Math.abs(height - job.box.height) > EPS;
+    // Both axes once either differs: a narrower box would otherwise wrap the
+    // line in Chromium and grow it.
+    if (wDiff || hDiff) {
+      if (fitW) o.width = width + (border ? pad.p2 + pad.p4 : 0);
+      if (fitH) o.height = height + (border ? pad.p1 + pad.p3 : 0);
+    }
     if (o.width !== undefined || o.height !== undefined) out.push(o);
   }
   if (!out.length) return out;
@@ -112,6 +116,8 @@ export function mergeFittedNodes(
       rect: b.rect,
       offsetWidth: b.offsetWidth,
       offsetHeight: b.offsetHeight,
+      // `transform-origin` (in px) follows the fitted box.
+      ...(b.transformOrigin ? { transformOrigin: b.transformOrigin } : {}),
       ...(g && !n.dataAttrs['data-grow-type']
         ? { dataAttrs: { ...n.dataAttrs, 'data-grow-type': g } }
         : {}),

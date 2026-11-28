@@ -57,6 +57,7 @@ export {
   type TokenTarget,
   type TokenApplyOptions,
 } from './apply.ts';
+export { withTokenResync, changesTokenLibrary } from './resync.ts';
 export {
   planTokens,
   type TokenOp,

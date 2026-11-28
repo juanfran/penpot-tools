@@ -13,6 +13,7 @@ import { entityKey, partitionChanges } from './partition.ts';
 import { checkPreconditions } from './preconditions.ts';
 import { simulate } from './simulate.ts';
 import { diffOf } from './diff.ts';
+import { withTokenResync } from './tokens/resync.ts';
 import type { Precondition, ReplicaFile, Uuid, WritePlan } from './types.ts';
 
 export interface JournalEntry {
@@ -121,7 +122,9 @@ export class Journal {
     const failedSet = new Set(failures.map((f) => entityKey(f)));
     const preconditions = entry.postconditions.filter((p) => !failedSet.has(entityKey(p)));
     const sim = simulate(file, kept);
-    return {
+    // An undone token value is re-applied to every layer that uses the token,
+    // the refused ones included, as update-token does.
+    return withTokenResync(file, {
       changes: kept,
       inverse: sim.inverse,
       preconditions,
@@ -130,6 +133,6 @@ export class Journal {
       rootIds: [],
       refused,
       atomic: false,
-    };
+    });
   }
 }

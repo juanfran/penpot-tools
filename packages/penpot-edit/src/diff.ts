@@ -82,5 +82,27 @@ export function diffOf(
         break;
     }
   }
+  // Deleted and re-added with the same id (a swap keeps the copy's id): it
+  // was replaced, not deleted; and an id that existed before is not "created".
+  for (const [key, e] of out) {
+    if (!key.endsWith('|life')) continue;
+    const pageOf = (f: ReplicaFile) =>
+      f.data.pages.find((p) => f.data.pagesIndex[p]?.objects?.[e.id]) as Uuid | undefined;
+    const pre0 = pageOf(pre);
+    const post0 = pageOf(post);
+    if (!pre0 || !post0) continue;
+    const a = objectsOf(pre, pre0)[e.id]!;
+    const b = objectsOf(post, post0)[e.id]!;
+    const attrs = ['replaced'];
+    if (a['componentId'] !== b['componentId']) attrs.push('componentId');
+    if (a['name'] !== b['name']) attrs.push('name');
+    out.set(key, {
+      kind: 'modified',
+      id: e.id,
+      name: String(b['name'] ?? e.id),
+      path: layerPath(objectsOf(post, post0), e.id),
+      attrs,
+    });
+  }
   return [...out.values()];
 }

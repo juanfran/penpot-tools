@@ -75,15 +75,15 @@ instance), `tokens` (the file's tokens: see Tokens), `tokensCss`,
 
 ## Element → shape
 
-| HTML                                                  | Penpot                                                            |
-| ----------------------------------------------------- | ----------------------------------------------------------------- |
-| element with element children                         | `frame` (`data-type="group"` → `group`: no visuals, union box)    |
-| text, `<br>`, inline `<b> <em> <a> <u> <s> <span>`…   | one `text`, one leaf per styled run                               |
-| block of plain `<p>`s (no box, margins or attributes) | one `text`, one paragraph each                                    |
-| text leaf with box visuals (bg/border/shadow)         | flex `frame` + `"<name> text"` child (`build/chip-split.ts`)      |
-| empty leaf                                            | `rect` (`data-type`: `circle`, `frame`)                           |
-| `<img data-penpot-media-id>`                          | `rect` with `fillImage` (`data-type="image"` → `image` shape)     |
-| inline `<svg>`                                        | `group` of `path`/`rect`/`circle` (penpot-geom `svgToShapeSpecs`) |
+| HTML                                                  | Penpot                                                                                                                                                                   |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| element with element children                         | `frame` (`data-type="group"` → `group`: no visuals, union box)                                                                                                           |
+| text, `<br>`, inline `<b> <em> <a> <u> <s> <span>`…   | one `text`, one leaf per styled run                                                                                                                                      |
+| block of plain `<p>`s (no box, margins or attributes) | one `text`, one paragraph each                                                                                                                                           |
+| text leaf with box visuals (bg/border/shadow)         | flex `frame` + `"<name> text"` child (`build/chip-split.ts`)                                                                                                             |
+| empty leaf                                            | `rect` (`data-type`: `circle`, `frame`); empty flex/grid → board                                                                                                         |
+| `<img data-penpot-media-id>`                          | `rect` with `fillImage` (`data-type="image"` → `image` shape)                                                                                                            |
+| inline `<svg>`                                        | board with the svg box (no fill, clips like the svg) of `path`/`rect`/`circle` placed by the viewBox (penpot-geom `svgToShapeSpecs`); `data-type="group"` → legacy group |
 
 Inline children with `data-name`/`data-id`/`data-type` stay layers of their
 own unless loose text surrounds them; `data-type="text"` forces one text.
@@ -195,12 +195,29 @@ reported, not linked. Without `ctx.tokens` the CSS name is the token name.
   hug), the box hugging (`auto`) where CSS sized it from its content. A
   chip text becomes a tight auto-width text (auto-height when it wraps),
   aligned by `text-align` or the chip's own flex alignment.
-  Outside a layout such a box hugs where CSS did (inline-block / absolute
-  without a width; a height that is not authored).
+- Flex/grid boards outside a layout or out of its flow (top level,
+  absolute) hug where CSS
+  sized them from their content: the height unless one (or a min-height) is
+  authored, the width when CSS shrink-wraps them (inline-block/-flex,
+  absolute) without an authored width; else they keep their size.
 - **`fill` in a hugging board** (`layout/fill-in-hug.ts`): Penpot sizes an
   `auto` board without its `fill` children (they count with their min,
   0.01). Main-axis `fill` there becomes content sizing; on the cross axis,
   when no other child reaches the line, the largest `fill` child does.
+- **Transformed items** of flex/grid boards (rotate, flip, scale,
+  translate): CSS lays them out by their untransformed box, Penpot by their
+  transformed bounds. The item becomes `<name> (layout box)`: an unrotated,
+  fixed, unfilled, unclipped board with the CSS box and the item's
+  layout-item fields, holding the transformed shape (its own name, out of
+  any layout) centred as in CSS. Absolute items and shapes outside layouts
+  stay as they are.
+- **Auto margins** (`build/auto-margin.ts`): Penpot has none. One auto start
+  margin on the main axis (`margin-left:auto` in a row; `margin-right:auto`
+  is the next item's) in a nowrap, start-justified line → the items from it
+  on move into a synthetic `End group` board (fill, `justify-content: end`,
+  the line's gap and alignment, min size = its content); on the first item
+  → the line justifies to the end. Cross-axis auto margins → `align-self`.
+  Anything else keeps the resolved px with a warning.
 - Positions and sizes are Chromium's (after text fitting).
 
 ## Root
@@ -213,7 +230,10 @@ A single top-level container or text is the root itself (name: `rootName` >
 
 Every CSS value or element not mapped exactly is reported, grouped per
 element (`"Name": a; b.`), plus walker warnings (orphan text, sandbox
-blocks), occlusion and tight-flex-row warnings.
+blocks), occlusion and tight-flex-row warnings. Tight-flex counts Chromium's
+line boxes (a stretched one-line text does not warn). Occlusion is one line
+per covering layer and skips a positioned (absolute/fixed) overlay over
+in-flow content (a modal); two positioned layers stacked still warn.
 
 ## Tests
 

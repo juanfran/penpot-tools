@@ -45,4 +45,23 @@ describe('shotIds', () => {
   it('a single touched root draws only what overlaps it', () => {
     expect(shotIds(fileWith(objects), 'p', plan(['far']))).toEqual(['far']);
   });
+
+  it('adds the screens of copies synced from an edited main', () => {
+    const o = { ...objects, copy: box('copy', 20, 20, 10, 10, 'far') };
+    const p = {
+      ...plan(['child']),
+      componentSync: { copies: 1, components: ['Button'] },
+      diff: [
+        {
+          kind: 'modified',
+          id: 'copy',
+          name: 'Button',
+          path: 'far / Button',
+          attrs: ['synced from "Button"', 'fills'],
+        },
+      ],
+    } as unknown as WritePlan;
+    expect(shotIds(fileWith(o), 'p', p)).toContain('far');
+    expect(shotIds(fileWith(o), 'p', p)).toContain('board');
+  });
 });

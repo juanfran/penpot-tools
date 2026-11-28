@@ -458,8 +458,13 @@ describe('group / ungroup / wrap-in-board', () => {
       type: 'frame',
       name: 'Row',
       layout: 'flex',
-      layoutFlexDir: 'row',
+      // Penpot derives the direction from the arrangement (checked with the
+      // editor): back shape on the left → row-reverse keeps the visual order
+      layoutFlexDir: 'row-reverse',
       layoutGap: { rowGap: 0, columnGap: 8 },
+      // and the new board hugs its content
+      layoutItemHSizing: 'auto',
+      layoutItemVSizing: 'auto',
       fills: [],
       hideInViewer: true,
     });
@@ -546,5 +551,42 @@ describe('targets', () => {
     expect(() => planEdit(s.f, { pageId: s.p, ops: [{ op: 'hide', ids: '$3' }] })).toThrow(
       /has not run yet/,
     );
+  });
+});
+
+describe('emptied hug board', () => {
+  it('moving every child out of a hugging row fixes its height and says why', () => {
+    const f = makeFile();
+    const row = frame({
+      name: 'Row',
+      x: 0,
+      y: 0,
+      width: 150,
+      height: 60,
+      layout: 'flex',
+      layoutFlexDir: 'row',
+      layoutItemHSizing: 'auto',
+      layoutItemVSizing: 'auto',
+    });
+    const a = rect({
+      name: 'a',
+      x: 0,
+      y: 0,
+      width: 40,
+      height: 40,
+      parentId: row.id,
+      frameId: row.id,
+    });
+    seed(f, f.pageId, [row, a]);
+    const plan = planEdit(f, {
+      pageId: f.pageId,
+      ops: [{ op: 'reparent', ids: [a.id], parent: 'root' }],
+    });
+    const post = simulate(f, plan.changes).post;
+    expect(obj(post, f.pageId, row.id)['layoutItemVSizing']).toBe('fix');
+    const w = plan.warnings.join('\n');
+    expect(w).toMatch(/"Row" is now empty: Penpot keeps a hugging board at its last size as fixed/);
+    expect(w).toMatch(/height fixed at 150×60/);
+    expect(w).toMatch(/edit set \{ layoutItemVSizing: 'auto' \}/);
   });
 });

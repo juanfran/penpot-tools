@@ -1,14 +1,5 @@
 [
   {
-    "tool": "edit",
-    "args": {
-      "ops": [
-        { "op": "reparent", "ids": "${shape:Choose plan}", "parent": "root", "x": 800, "y": 0 },
-        { "op": "reparent", "ids": "${shape:Details}", "parent": "root", "x": 800, "y": 60 }
-      ]
-    }
-  },
-  {
     "tool": "components",
     "args": {
       "ops": [
@@ -23,6 +14,22 @@
           "property": "Type",
           "value": "Secondary"
         }
+      ]
+    }
+  },
+  {
+    "tool": "edit",
+    "args": {
+      "ops": [
+        {
+          "op": "reparent",
+          "selector": { "type": "board", "name": "Button", "childOf": "${shape:Actions}" },
+          "parent": "root",
+          "below": "${shape:Pricing card}",
+          "x": 800,
+          "y": 0
+        },
+        { "op": "set", "ids": "${shape:Actions}", "props": { "layoutItemVSizing": "auto" } }
       ]
     }
   },

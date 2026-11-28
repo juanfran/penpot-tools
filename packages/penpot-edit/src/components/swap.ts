@@ -132,6 +132,9 @@ export function swapInto(
     y: Number(shape.y ?? selrectXY(shape).y),
     id: shape.id as Uuid,
     forceFrameId: shape.frameId as Uuid,
+    // Penpot appends the new copy, then moves it to the old index (checked
+    // with the editor, also in flex rows): same id, same place in the flow.
+    layerIndex: 'append',
   });
   const created = b.shape(pageId, rootId)!;
   const newTouched = new Set(touchedOf(created));

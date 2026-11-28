@@ -118,6 +118,21 @@ describe('detectTightFlexRows', () => {
     expect(detectTightFlexRows([parent, child])).toEqual([]);
   });
 
+  it('does not warn for a stretched single-line text (the walker counted one line)', () => {
+    const parent = node({
+      index: 0,
+      parentIndex: null,
+      childIndices: [1],
+      computedStyle: style({ display: 'flex' }),
+    });
+    const child = {
+      ...node({ index: 1, parentIndex: 0, textContent: 'Targeting', rectHeight: 40 }),
+      textLines: 1,
+    };
+    expect(detectTightFlexRows([parent, child])).toEqual([]);
+    expect(detectTightFlexRows([parent, { ...child, textLines: 2 }])).toHaveLength(1);
+  });
+
   it('does not warn when the parent is a flex column', () => {
     const parent = node({
       index: 0,

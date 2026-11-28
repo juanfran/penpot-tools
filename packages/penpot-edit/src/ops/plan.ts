@@ -365,6 +365,6 @@ function flexReorder(ctx: PlanContext, id: Uuid, dx: number, dy: number): void {
   const target = at > 0 ? rest.indexOf(newShapes[at - 1]!) + 1 : rest.indexOf(newShapes[1]!);
   ctx.emit(moveChange(ctx, pid, [id], target));
   ctx.warn(
-    `${ctx.describe(id)} is a flex item of ${ctx.describe(pid)}: the move became a reorder (now #${newFlow.indexOf(id) + 1} of ${newFlow.length} in the flow); the layout sets its exact position`,
+    `${ctx.describe(id)} is a flex item of ${ctx.describe(pid)}: the move became a reorder (now at index ${newFlow.indexOf(id)} of ${newFlow.length} in visual order, 0 = first); the layout sets its exact position`,
   );
 }

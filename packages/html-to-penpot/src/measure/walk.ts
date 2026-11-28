@@ -136,6 +136,10 @@ export const AUTHORED_KEYS = [
   'grid-template-areas',
   'grid-auto-rows',
   'grid-auto-columns',
+  'margin-top',
+  'margin-right',
+  'margin-bottom',
+  'margin-left',
 ] as const;
 
 /**

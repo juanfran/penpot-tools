@@ -280,7 +280,7 @@ function report(
       s,
       `${what} not tokenized: ${theme} match${matches.length > 1 ? '' : 'es'} in ${idx.current.label} only${
         elsewhereText ? `; same value as ${elsewhereText}` : ''
-      }. Theme-specific: pick the token meant for every theme`,
+      } (theme-specific: no fix)`,
       { attr },
     );
     return;

@@ -48,15 +48,24 @@ badge.rotation`, `generic.root-on-top`, `visual.card` and `editor.opens`
 
 ## Gotchas
 
-- Last proof run (2026-11-28, MCP `9b368f2`, run `20261127-235836-layout`,
-  `AUDIT FAIL 42/52`, the other failures are tokens/components lines): every
-  `layer.*` layout line, `generic.rotation-transform`, the `Popular badge`
-  rotation (352°, rotated transform), `generic.root-on-top`, `preserve.*`
-  and `editor.opens` passed. `visual.card` failed at 3.09 %:
-  the stored `Choose plan` board is 118 px wide, but its auto-width label is
-  87 px at left 16 with 16 px right padding (119 px); Penpot's render lays the
-  button out at 119 px and shifts `Details` by 1 px. The `Actions` row holds
-  about 80 % of the mismatching pixels; the rest is glyph antialiasing.
+- Last proof run (2026-11-28, MCP `64d4c02`, run `20261128-074243-layout-v2`,
+  `AUDIT FAIL 48/52`; the other three failures are the `components.` lines,
+  which need `components.json`): every `layer.*` layout line, rotation,
+  `generic.root-on-top`, `preserve.*` and `editor.opens` passed. Buttons now
+  import as hugging flex boards. `visual.card` failed at 6.07 % (worse than
+  the earlier 3.09 %), for two reasons:
+  - The import re-lays the card out with Penpot's flex rules, which size a
+    row around the rotated badge's bounding box: `Header` is 31.11 px tall
+    (28.8 in the browser, where transforms do not affect layout), so `Price`
+    and `Actions` move 2.31 px down. The card stays a fixed 190 px while its
+    content now needs 192.11 px, so the bottom padding shrinks to 21.9 px.
+  - Auto-width texts are stored at Penpot's size, `ceil(width) + 1`
+    (`Details` 47.2 → 49 px), so each hugging button is 1–2 px wider than in
+    the browser (`Choose plan` 119 vs 118, `Details` 81 vs 79).
+    Undoing the 2.31 px shift alone still leaves about 3 % mismatch, so the
+    2 % limit is out of reach for this card while Penpot rounds texts this way.
+- Earlier run (2026-11-28, MCP `9b368f2`): 3.09 %, from a 118 px button
+  around an 87 px label.
 - The spec names stored keys: Penpot keeps flex as `layout: "flex"` and gaps
   as `layoutGap: {rowGap, columnGap}` (there is no `layoutType`).
 - Penpot's rotation is clockwise on screen (`common/geom/matrix.cljc`

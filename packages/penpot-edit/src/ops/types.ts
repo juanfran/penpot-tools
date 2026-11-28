@@ -62,13 +62,15 @@ export interface RotateOp extends Target {
 /** Where a shape lands in its parent's layer list. */
 export interface Placement {
   /**
-   * Position in Penpot's child list: 0 = backmost (bottom of the layer
-   * panel), larger = in front. Negative counts from the front (-1 = topmost).
+   * Position among the parent's children: 0 = backmost (bottom of the layer
+   * panel), larger = in front; negative counts from the front (-1 = topmost).
+   * In a flex parent it is the visual order instead: 0 = first item of the
+   * row/column, -1 = last (default: last).
    */
   index?: number;
-  /** Put it right above (in front of) this sibling. */
+  /** Right above (in front of) this sibling; in a flex parent, right before it. */
   above?: Uuid | string;
-  /** Put it right below (behind) this sibling. */
+  /** Right below (behind) this sibling; in a flex parent, right after it. */
   below?: Uuid | string;
 }
 

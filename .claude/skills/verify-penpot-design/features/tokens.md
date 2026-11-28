@@ -47,17 +47,16 @@ Preconditions:
 
 ## Gotchas
 
-- Last proof run (2026-11-28, MCP `9b368f2`, run `20261127-235801-tokens`,
-  `AUDIT FAIL 12/18`): sets, the `Dark` theme, every token with its type and
-  value, `tokens.resolved.*` and every `preserve.token*` line passed. These
-  failed:
-  - every `tokens.applied.*` link written by `write_markup` import uses the
-    CSS name (`color-surface`, `radius-card`, `spacing-lg`), not the file's
-    token (`color.surface`), and no warning says so. The import never looks
-    at the file's tokens; the patch path does (`--color-accent` →
-    `color.accent`).
-  - `tokens.applied.Details.strokeColor`: `border: 1px solid var(--…)` (the
-    shorthand) links no token; only `border-color` does.
+- Last proof run (2026-11-28, MCP `64d4c02`, run `20261128-074228-tokens-v2`):
+  `AUDIT PASS 18/18`. The import links every `var(--x-y)` to the file's
+  token `x.y` (`color.surface`, `radius.card`, `spacing.lg`), the `border`
+  shorthand links `strokeColor`, and the card renders in the token colours
+  (`EDITOR PASS`). The import warns when it cannot link a token (here: the
+  `/month` run of `Price` has its own colour, so `--color-on-surface` is not
+  linked on that text).
+- Earlier run (2026-11-28, MCP `9b368f2`) failed every import link: dashed
+  CSS names (`color-surface`) with no warning, and no link from the
+  `border` shorthand.
 - `tokens.theme.Dark` comes from the `create-theme` op in
   `pricing-card/steps.json`; `core` is created with `active: true`, because a
   second set is inactive by default (Penpot behaviour; the MCP warns).

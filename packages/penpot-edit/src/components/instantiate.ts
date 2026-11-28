@@ -99,6 +99,8 @@ export function insertionIndex(
   const n = shapes.length;
   const flex = hasLayout(parent) === 'flex';
   const reversed = String(parent['layoutFlexDir'] ?? '').endsWith('-reverse');
+  // negative counts from the end (-1 = last), as in `edit`
+  const at = (i: number) => (i < 0 ? n + 1 + i : i);
   const sib = place.above ?? place.below;
   if (sib !== undefined && !shapes.includes(sib)) {
     throw new ComponentError(`${sib} is not a child of "${String(parent.name)}"`);
@@ -106,14 +108,14 @@ export function insertionIndex(
   if (!flex || reversed) {
     // layer order (= flow order for the reversed directions)
     if (place.above !== undefined) {
-      const at = shapes.indexOf(place.above);
-      return flex ? at : at + 1;
+      const i = shapes.indexOf(place.above);
+      return flex ? i : i + 1;
     }
     if (place.below !== undefined) {
-      const at = shapes.indexOf(place.below);
-      return flex ? at + 1 : at;
+      const i = shapes.indexOf(place.below);
+      return flex ? i + 1 : i;
     }
-    if (place.index !== undefined) return Math.max(0, Math.min(place.index, n));
+    if (place.index !== undefined) return Math.max(0, Math.min(at(place.index), n));
     return flex ? n : undefined;
   }
   // flex row/column: flow order is `shapes` reversed
@@ -121,7 +123,7 @@ export function insertionIndex(
   let v: number;
   if (place.above !== undefined) v = flow.indexOf(place.above);
   else if (place.below !== undefined) v = flow.indexOf(place.below) + 1;
-  else if (place.index !== undefined) v = Math.max(0, Math.min(place.index, n));
+  else if (place.index !== undefined) v = Math.max(0, Math.min(at(place.index), n));
   else v = n; // a new item goes last in the flow
   return n - v;
 }
@@ -177,7 +179,11 @@ export function cloneComponent(
   b: PlanBuilder,
   library: ReplicaFile,
   component: ComponentRecord,
-  opts: InstantiateOptions & { forceFrameId?: Uuid },
+  opts: InstantiateOptions & {
+    forceFrameId?: Uuid;
+    /** Raw `add-obj` index, bypassing the visual placement (`'append'`: none). */
+    layerIndex?: number | 'append';
+  },
 ): CloneResult {
   const cc = componentContainer(library, component);
   const mainRoot = cc.root;
@@ -243,7 +249,8 @@ export function cloneComponent(
     created.push(n);
   }
 
-  const index = insertionIndex(parent, opts);
+  const index =
+    opts.layerIndex === 'append' ? undefined : (opts.layerIndex ?? insertionIndex(parent, opts));
   const [root, ...rest] = created;
   b.emit({
     type: 'add-obj',

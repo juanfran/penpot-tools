@@ -55,12 +55,13 @@ Preconditions:
 
 ## Gotchas
 
-- Last proof run (2026-11-28, MCP `9b368f2`, run `20261127-235914-text`,
+- Last proof run (2026-11-28, MCP `64d4c02`, run `20261128-074258-text-v2`,
   `AUDIT FAIL 11/12`): every text line passed: fonts resolve to
   `gfont-inter`, `$24/month` is whole, texts carry position-data, layer names
   are the design's, and `Heading/L` exists and is linked to `Plan name`.
-  `visual.card` failed at 3.09 %, mostly from the 1 px wider `Choose plan`
-  button (see layout-geometry.md), not from the text itself.
+  `visual.card` failed at 6.07 %; the causes are layout ones (see
+  layout-geometry.md): the rotated badge makes `Header` taller, and texts are
+  stored at `ceil(width) + 1` as Penpot does.
 - `write_markup` import does not resolve `data-typography` (it warns);
   `library` `apply-typography` links it. The write guide says patch applies
   `data-typography`; no journey drives that yet.

@@ -34,5 +34,34 @@ export function solidStrokeToStyle(
   const borderStyle = stroke.strokeStyle
     ? (STROKE_STYLE_VALUE[stroke.strokeStyle] ?? 'solid')
     : 'solid';
-  return decl.border(`${width}px ${borderStyle} ${color}`);
+  const sides = strokeSideWidths(stroke);
+  if (sides.every((w) => w === sides[0]))
+    return decl.border(`${sides[0]}px ${borderStyle} ${color}`);
+  // Per-side widths (Penpot's stroke-per-side): one shorthand per drawn side.
+  const SIDE_DECL = [decl.borderTop, decl.borderRight, decl.borderBottom, decl.borderLeft];
+  return sides
+    .flatMap((w, i) => (w > 0 ? [SIDE_DECL[i]!(`${w}px ${borderStyle} ${color}`)] : []))
+    .join(' ');
+}
+
+/**
+ * Widths of the four sides (top, right, bottom, left): Penpot ≥ 2.19 stores
+ * `strokeWidthTop/Right/Bottom/Left` when they differ (`strokeWidth` is then
+ * the top one); otherwise every side is `strokeWidth`.
+ */
+export function strokeSideWidths(stroke: Stroke): [number, number, number, number] {
+  const w = stroke.strokeWidth ?? 1;
+  const keys = [
+    'strokeWidthTop',
+    'strokeWidthRight',
+    'strokeWidthBottom',
+    'strokeWidthLeft',
+  ] as const;
+  if (!keys.some((k) => typeof stroke[k] === 'number')) return [w, w, w, w];
+  return keys.map((k) => (typeof stroke[k] === 'number' ? stroke[k]! : w)) as [
+    number,
+    number,
+    number,
+    number,
+  ];
 }

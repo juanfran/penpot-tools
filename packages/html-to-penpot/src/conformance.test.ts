@@ -336,9 +336,10 @@ describe.skipIf(!ENABLED)('html-to-penpot live conformance', () => {
       expect(introLeaves.length).toBeGreaterThanOrEqual(5);
       expect(byName('Subtitle')['content']).toBeDefined();
 
-      // SVG → real paths with content.
+      // SVG → a board with the svg's box holding real paths with content.
       const gear = byName('Gear icon');
-      expect(gear['type']).toBe('group');
+      expect(gear['type']).toBe('frame');
+      expect(gear['fills']).toEqual([]);
       const kids = (gear['shapes'] as Uuid[]).map((id) => stored[id]!);
       expect(kids.some((k) => k['type'] === 'path' && k['content'])).toBe(true);
 
@@ -368,7 +369,11 @@ describe.skipIf(!ENABLED)('html-to-penpot live conformance', () => {
       // Flex layer order: Penpot lays out the LAST of `shapes` first.
       const header = byName('Header');
       const headerNames = (header['shapes'] as Uuid[]).map((id) => stored[id]!['name']);
-      expect(headerNames).toEqual(['Avatar', 'Titles', 'Gear icon']);
+      // The avatar's margin-left:auto → an End group filling the rest of the row.
+      expect(headerNames).toEqual(['End group', 'Titles', 'Gear icon']);
+      const endGroup = byName('End group');
+      expect(endGroup).toMatchObject({ layoutItemHSizing: 'fill', layoutJustifyContent: 'end' });
+      expect(byName('Avatar')['parentId']).toBe(endGroup['id']);
 
       // Visual comparison.
       mkdirSync(OUT_DIR, { recursive: true });

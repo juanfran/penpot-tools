@@ -475,3 +475,106 @@ export function layoutDiff(post: ReplicaFile, boards: readonly ReflowedBoard[]):
   }
   return out;
 }
+
+function closeValue(a: unknown, b: unknown): boolean {
+  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-3;
+  if (Array.isArray(a) && Array.isArray(b))
+    return a.length === b.length && a.every((x, i) => closeValue(x, b[i]));
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const ka = Object.keys(a as Rec);
+    const kb = Object.keys(b as Rec);
+    const keys = new Set([...ka, ...kb]);
+    for (const k of keys) if (!closeValue((a as Rec)[k], (b as Rec)[k])) return false;
+    return true;
+  }
+  return a === b;
+}
+
+export interface PruneResult {
+  changes: Change[];
+  /** Engine changes kept (pruned copies of the originals). */
+  engine: Change[];
+  /** Final state after `changes`. */
+  post: ReplicaFile;
+}
+
+/**
+ * Drop the attribute sets the engine (layout pass, component sync) added
+ * whose net effect is nothing: the attribute ends where it started (e.g. a
+ * sync gives a hugging copy its main's width and the reflow hugs it back).
+ * Attributes the plan itself sets are never touched.
+ */
+export function pruneNoopChanges(
+  file: ReplicaFile,
+  changes: readonly Change[],
+  engine: ReadonlySet<Change>,
+  apply: (f: ReplicaFile, cs: readonly Change[]) => void,
+): PruneResult {
+  const post = structuredClone(file);
+  apply(post, changes);
+  const planned = new Set<string>();
+  for (const c of changes as unknown as Rec[]) {
+    if (engine.has(c as unknown as Change) || c['type'] !== 'mod-obj') continue;
+    for (const a of opAttrs(c['operations'] as ObjOperation[]))
+      planned.add(`${String(c['id'])}|${a}`);
+  }
+  const out: Change[] = [];
+  const kept: Change[] = [];
+  for (const c of changes) {
+    if (!engine.has(c)) {
+      out.push(c);
+      continue;
+    }
+    const r = c as unknown as Rec;
+    if (r['type'] !== 'mod-obj') {
+      out.push(c);
+      kept.push(c);
+      continue;
+    }
+    const pageId = r['pageId'] as Uuid;
+    const id = r['id'] as Uuid;
+    const before = objectsOf(file, pageId)[id];
+    const after = objectsOf(post, pageId)[id];
+    const ops = (r['operations'] as ObjOperation[]).filter((o) => {
+      if (!before || !after || o.type !== 'set') return true;
+      if (planned.has(`${id}|${o.attr}`)) return true;
+      return !closeValue(before[o.attr], after[o.attr]);
+    });
+    if (!ops.length) continue;
+    const next =
+      ops.length === (r['operations'] as unknown[]).length
+        ? c
+        : ({ ...r, operations: ops } as unknown as Change);
+    out.push(next);
+    kept.push(next);
+  }
+  return { changes: out, engine: kept, post };
+}
+
+/** Boards whose reflow left a real change (items moved, own size changed). */
+export function effectiveBoards(
+  pre: ReplicaFile,
+  post: ReplicaFile,
+  boards: readonly ReflowedBoard[],
+): ReflowedBoard[] {
+  const moved = (pageId: Uuid, id: Uuid) => {
+    const a = objectsOf(pre, pageId)[id];
+    const b = objectsOf(post, pageId)[id];
+    return !a || !b || !closeValue(a['selrect'], b['selrect']);
+  };
+  const out: ReflowedBoard[] = [];
+  for (const r of boards) {
+    const items = r.items.filter((i) => moved(r.pageId, i));
+    const a = objectsOf(pre, r.pageId)[r.boardId]?.['selrect'] as unknown as Rec | undefined;
+    const b = objectsOf(post, r.pageId)[r.boardId]?.['selrect'] as unknown as Rec | undefined;
+    const hug =
+      r.hug &&
+      !!a &&
+      !!b &&
+      (Math.abs(Number(a['width']) - Number(b['width'])) > 0.01 ||
+        Math.abs(Number(a['height']) - Number(b['height'])) > 0.01);
+    if (items.length || hug) out.push({ ...r, items, hug });
+  }
+  return out;
+}

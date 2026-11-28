@@ -156,7 +156,8 @@ class Decorator {
     const old = el.attrs;
     const attrs = new Map<string, string>();
     attrs.set(ATTR.id, shape.id);
-    attrs.set(ATTR.type, shape.type);
+    // boards are the common case: an existing layer without data-type is one
+    if (shape.type !== 'frame') attrs.set(ATTR.type, shape.type);
     const name = old.get(ATTR.name);
     if (name !== undefined) attrs.set(ATTR.name, name);
     if (shape['hidden']) attrs.set(ATTR.hidden, '');
@@ -166,7 +167,15 @@ class Decorator {
     const ownLayout = layoutOf(shape);
     const h = shape['layoutItemHSizing'] as string | undefined;
     const v = shape['layoutItemVSizing'] as string | undefined;
-    if ((parentLayout || ownLayout) && ((h && h !== 'fix') || (v && v !== 'fix'))) {
+    // An auto-width text hugs its content on both axes whatever it says
+    // (data-grow): `auto auto` is implied and left out.
+    const impliedByGrow =
+      shape.type === 'text' && shape['growType'] === 'auto-width' && h === 'auto' && v === 'auto';
+    if (
+      (parentLayout || ownLayout) &&
+      ((h && h !== 'fix') || (v && v !== 'fix')) &&
+      !impliedByGrow
+    ) {
       attrs.set(ATTR.sizing, `${h ?? 'fix'} ${v ?? 'fix'}`);
     }
     if (shape.type === 'text') {
@@ -196,6 +205,7 @@ class Decorator {
       if ((k === 'width' || k === 'height') && (el.tag === 'img' || el.tag === 'svg')) continue;
       attrs.set(k, val);
     }
+    compactStyle(style);
     const s = serializeStyle(style);
     if (s) attrs.set('style', s);
     el.attrs = attrs;
@@ -223,6 +233,11 @@ class Decorator {
       p.children = p.children.flatMap((c) =>
         c.type === 'element' && c.tag === 'span' && c.attrs.size === 0 ? c.children : [c],
       );
+      // CSS defaults on the paragraph (after the spans were compared to it:
+      // a span that differs keeps its own value)
+      for (const [k, v] of TEXT_DEFAULTS) if (pStyle.get(k) === v) pStyle.delete(k);
+      compactStyle(pStyle);
+      setStyle(p, pStyle);
     }
   }
 
@@ -339,6 +354,7 @@ function addInheritedTextHint(el: MElement, objects: Objects): void {
   if (family && !style.has('font-family'))
     style.set('font-family', `'${family.replace(/'/g, '')}'`);
   if (color && !style.has('color')) style.set('color', color);
+  compactStyle(style);
   el.attrs.set('style', serializeStyle(style));
 }
 
@@ -351,6 +367,63 @@ function setStyle(el: MElement, style: DeclMap): void {
   const s = serializeStyle(style);
   if (s) el.attrs.set('style', s);
   else el.attrs.delete('style');
+}
+
+/**
+ * Paragraph declarations equal to the CSS initial value: the patch reads an
+ * absent one as that value (text-align left, weight 400, …).
+ */
+const TEXT_DEFAULTS: ReadonlyArray<[string, string]> = [
+  ['text-align', 'left'],
+  ['font-weight', '400'],
+  ['font-style', 'normal'],
+  ['letter-spacing', '0px'],
+  ['text-decoration', 'none'],
+];
+
+/** CSS generic families and keywords: a family with these names keeps its quotes. */
+const FAMILY_KEYWORDS =
+  /^(serif|sans-serif|monospace|cursive|fantasy|system-ui|math|emoji|fangsong|inherit|initial|unset|revert|default)$/i;
+
+/**
+ * Shorter, equivalent CSS (the token cost of every patch round trip):
+ * - flex boards drop what CSS already defaults to (`flex-direction:row`,
+ *   `justify-content:flex-start`, `align-items:stretch`, `flex-wrap:nowrap`);
+ * - 4-value boxes (padding, margin, border-radius, border-width) use the
+ *   CSS shorthand rules (`8px 12px 8px 12px` → `8px 12px`);
+ * - a single plain font family loses its quotes.
+ * The patch planner reads every omitted value back as the same default.
+ */
+export function compactStyle(style: DeclMap): void {
+  if (style.get('display') === 'flex') {
+    for (const [k, v] of [
+      ['flex-direction', 'row'],
+      ['justify-content', 'flex-start'],
+      ['align-items', 'stretch'],
+      ['flex-wrap', 'nowrap'],
+    ] as const)
+      if (style.get(k) === v) style.delete(k);
+  }
+  for (const k of ['padding', 'margin', 'border-radius', 'border-width']) {
+    const v = style.get(k);
+    if (v !== undefined) style.set(k, compactBox(v));
+  }
+  const ff = style.get('font-family');
+  if (ff) {
+    const m = /^'([A-Za-z][A-Za-z-]*)'$/.exec(ff);
+    if (m && !FAMILY_KEYWORDS.test(m[1]!)) style.set('font-family', m[1]!);
+  }
+}
+
+/** `a b a b` → `a b`, `a a a a` → `a` (CSS box shorthand rules). */
+function compactBox(v: string): string {
+  const p: string[] = splitTopLevel(v.trim(), ' ');
+  if (p.length !== 4) return v;
+  let n = 4;
+  if (p[1] === p[3]) n = 3;
+  if (n === 3 && p[0] === p[2]) n = 2;
+  if (n === 2 && p[0] === p[1]) n = 1;
+  return p.slice(0, n).join(' ');
 }
 
 /** Declarations that only restate CSS / Penpot defaults. */
@@ -453,6 +526,19 @@ function applyTokenVars(shape: ShapeRec, style: DeclMap, extraStyles = ''): Reco
       if (legacy === sw) take('strokeWidth');
     }
   }
+  // per-side borders (`border-bottom: 1px solid …`): each side's own token
+  ['top', 'right', 'bottom', 'left'].forEach((side, i) => {
+    const key = sides[i]!;
+    const t = applied[key];
+    const prop = `border-${side}`;
+    if (!t || !has(prop)) return;
+    const parts = splitTopLevel(style.get(prop)!, ' ');
+    if (parts.length >= 1 && parts[0]!.endsWith('px')) {
+      parts[0] = cssVar(t, parts[0]!);
+      style.set(prop, parts.join(' '));
+      take(key);
+    }
+  });
   for (const [k, v] of Object.entries(applied)) if (v) left[k] = v;
   return left;
 }

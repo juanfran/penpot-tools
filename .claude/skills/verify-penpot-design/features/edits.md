@@ -52,24 +52,20 @@ Preconditions:
 
 ## Gotchas
 
-- Last proof runs (2026-11-28, MCP `9b368f2`):
-  - `steps.json` (run `20261128-000038-edits`, `AUDIT FAIL 25/28`): ids kept,
-    both texts changed, `color.accent` added on both strokes without dropping
-    the `radius-button` / `fill` links, nothing else changed. Failed:
-    `layer.*.growType` (both labels went from `auto-width` to `fixed` after
-    `edit` `set` text, although the MCP warned "its box is resized by Penpot
-    when the page is opened") and `visual.card` 5.42 %: `Compare plans`
-    (105 px) overflows the 79 px `Details` button and `Choose plan` stays
-    118 px around `Start now`, in Penpot's render and in the editor.
-  - `patch-steps.json` (run `20261128-000124-edits-patch`, `AUDIT FAIL
-26/28`): the patch kept the ids of `Details` and `Details label`, linked
-    `--color-accent` to `color.accent`, and kept the label `auto-width`.
-    Failed: `layer.Choose plan label.growType` (the `edit` step, as above) and
-    `visual.card` 5.42 %: the patch widened the label but not the button.
-  - The buttons cannot follow their labels either way: `write_markup` import
-    stores the padded buttons as plain boards (no flex layout, absolute
-    label) with `layoutItemHSizing: "auto"`, and no write recomputes a
-    parent's size.
+- Last proof runs (2026-11-28, MCP `64d4c02`): `steps.json` (run
+  `20261128-074459-edits-steps-v2`) and `patch-steps.json` (run
+  `20261128-074516-edits-patch-steps-v2`) both `AUDIT FAIL 27/28`. Ids kept,
+  both labels changed and stayed `auto-width`, `color.accent` added without
+  dropping other links, nothing else changed, and both buttons now follow
+  their labels (`Choose plan` 119 → 99 px, `Details` 81 → 137 px), in
+  Penpot's render and in the editor. Only `visual.card` failed (7.16 %),
+  for the layout reasons in layout-geometry.md (taller `Header`, texts at
+  `ceil(width) + 1`).
+- The import now links `Details`' border to `color.primary`, so the edit
+  replaces that link on purpose: the spec lists `Details.strokeColor` in
+  `preserve.allowAppliedChanges`.
+- Earlier run (2026-11-28, MCP `9b368f2`) failed: `edit` `set` text turned
+  the labels `fixed`, and the buttons (plain boards then) did not resize.
 - Previous proof run (2026-11-24, MCP `00088f6`, old tools): `apply_token`
   dropped the button's `fill` and `r1..r4` links and
   `update_selection_from_html` recreated `Details` with new ids. Both are

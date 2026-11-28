@@ -98,6 +98,14 @@ export const PROP_GROUP: Record<string, CssGroup> = {
   'border-width': 'stroke',
   'border-style': 'stroke',
   'border-color': 'stroke',
+  ...Object.fromEntries(
+    ['top', 'right', 'bottom', 'left'].flatMap((side) =>
+      ['', '-width', '-style', '-color'].map((part) => [
+        `border-${side}${part}`,
+        'stroke' as const,
+      ]),
+    ),
+  ),
   'box-shadow': 'shadow',
   'border-radius': 'radius',
   'border-top-left-radius': 'radius',
@@ -618,43 +626,6 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
 // strokes, shadows
 // ---------------------------------------------------------------------------
 
-interface ParsedBorder {
-  width: number;
-  style: string;
-  color: { hex: string; alpha: number } | null;
-  colorRaw?: string;
-  widthRaw?: string;
-}
-
-function parseBorderValue(v: string, ctx: MapContext): ParsedBorder | null {
-  const toks = splitTopLevel(v, ' ');
-  if (toks.length === 1 && (toks[0] === 'none' || toks[0] === '0' || toks[0] === '0px'))
-    return null;
-  let width = 1;
-  let style = 'solid';
-  let color: ParsedBorder['color'] = null;
-  let colorRaw: string | undefined;
-  let widthRaw: string | undefined;
-  for (const tk of toks) {
-    const r = resolveVars(tk, ctx);
-    const px = parsePx(r);
-    if (px !== null) {
-      width = px;
-      widthRaw = tk;
-    } else if (/^(solid|dashed|dotted|double|none|hidden|groove|ridge|inset|outset)$/.test(r))
-      style = r;
-    else {
-      const c = parseColor(r);
-      if (c) {
-        color = c;
-        colorRaw = tk;
-      } else ctx.errors.push(`${ctx.label}: cannot read border part "${tk}"`);
-    }
-  }
-  if (style === 'none' || style === 'hidden' || width === 0) return null;
-  return { width, style, color, colorRaw, widthRaw };
-}
-
 const STROKE_STYLE: Record<string, string> = {
   solid: 'solid',
   dashed: 'dashed',
@@ -662,53 +633,140 @@ const STROKE_STYLE: Record<string, string> = {
   double: 'solid',
 };
 
+const SIDE_NAMES = ['top', 'right', 'bottom', 'left'] as const;
+const BORDER_STYLES = /^(solid|dashed|dotted|double|none|hidden|groove|ridge|inset|outset)$/;
+
+interface BorderSide {
+  width: number;
+  style: string;
+  color: { hex: string; alpha: number } | null;
+  widthRaw?: string;
+  colorRaw?: string;
+}
+
+/** 1–4 values for top, right, bottom, left (the CSS box shorthand rule). */
+function boxValues(v: string): [string, string, string, string] {
+  const t = splitTopLevel(v.trim(), ' ');
+  const [a, b = a, c = a, d = b] = t as [string, string?, string?, string?];
+  return [a, b!, c!, d!];
+}
+
+/**
+ * The four CSS border sides an element's declarations give, in declaration
+ * order (`border`, `border-width/style/color`, `border-<side>` and its
+ * longhands), or null when it declares no border at all.
+ */
+function borderSides(decls: DeclMap, ctx: MapContext): BorderSide[] | null {
+  const sides: BorderSide[] = SIDE_NAMES.map(() => ({ width: 3, style: 'none', color: null }));
+  // CSS initial values: medium (3px) width, style none, colour currentColor;
+  // a shorthand resets what it omits.
+  const setWidth = (i: number, raw: string) => {
+    const px = parsePx(resolveVars(raw, ctx));
+    if (px === null) ctx.errors.push(`${ctx.label}: cannot read border width "${raw}"`);
+    else {
+      sides[i]!.width = px;
+      sides[i]!.widthRaw = raw;
+    }
+  };
+  const setStyle = (i: number, raw: string) => {
+    const r = resolveVars(raw, ctx);
+    if (!BORDER_STYLES.test(r)) ctx.errors.push(`${ctx.label}: cannot read border style "${raw}"`);
+    else sides[i]!.style = r;
+  };
+  const setColor = (i: number, raw: string) => {
+    const c = parseColor(resolveVars(raw, ctx));
+    if (!c) ctx.errors.push(`${ctx.label}: cannot read border colour "${raw}"`);
+    else {
+      sides[i]!.color = c;
+      sides[i]!.colorRaw = raw;
+    }
+  };
+  const shorthand = (i: number, v: string) => {
+    sides[i] = { width: 3, style: 'none', color: null };
+    for (const tk of splitTopLevel(v.trim(), ' ')) {
+      const r = resolveVars(tk, ctx);
+      if (parsePx(r) !== null) setWidth(i, tk);
+      else if (BORDER_STYLES.test(r)) sides[i]!.style = r;
+      else if (parseColor(r)) setColor(i, tk);
+      else ctx.errors.push(`${ctx.label}: cannot read border part "${tk}"`);
+    }
+  };
+  let any = false;
+  for (const [prop, v] of decls) {
+    if (prop === 'border') {
+      any = true;
+      for (let i = 0; i < 4; i++) shorthand(i, v);
+    } else if (prop === 'border-width' || prop === 'border-style' || prop === 'border-color') {
+      any = true;
+      const vals = boxValues(v);
+      for (let i = 0; i < 4; i++) {
+        if (prop === 'border-width') setWidth(i, vals[i]!);
+        else if (prop === 'border-style') setStyle(i, vals[i]!);
+        else setColor(i, vals[i]!);
+      }
+    } else {
+      const m = /^border-(top|right|bottom|left)(?:-(width|style|color))?$/.exec(prop);
+      if (!m) continue;
+      any = true;
+      const i = SIDE_NAMES.indexOf(m[1] as (typeof SIDE_NAMES)[number]);
+      if (!m[2]) shorthand(i, v);
+      else if (m[2] === 'width') setWidth(i, v);
+      else if (m[2] === 'style') setStyle(i, v);
+      else setColor(i, v);
+    }
+  }
+  return any ? sides : null;
+}
+
+/**
+ * CSS borders → the first (inner/center) stroke, as the import does: one
+ * stroke; uniform widths in `strokeWidth`, differing ones in Penpot's
+ * per-side `strokeWidthTop/Right/Bottom/Left` (`strokeWidth` = the top).
+ * One colour and style per stroke: the widest drawn side's.
+ *
+ * A stroke is only removed when the markup says so: every border declaration
+ * gone, or every side `none`/`hidden`. A 0px border keeps its stroke (Penpot
+ * draws nothing, but the colour/style are data).
+ */
 function mapBorder(decls: DeclMap, ctx: MapContext, res: MapResult): void {
   const strokes = ((ctx.shape?.['strokes'] as Rec[] | undefined) ?? []).map((s) =>
     structuredClone(s),
   );
   const first = strokes[0];
   const firstIsBorder = first && first['strokeAlignment'] !== 'outer';
-  let b: ParsedBorder | null = null;
-  const v = decls.get('border');
-  if (v !== undefined) b = parseBorderValue(v, ctx);
-  else if (decls.has('border-width') || decls.has('border-color') || decls.has('border-style')) {
-    b = parseBorderValue(
-      [
-        decls.get('border-width') ?? '1px',
-        decls.get('border-style') ?? 'solid',
-        decls.get('border-color') ?? '#000000',
-      ].join(' '),
-      ctx,
-    );
-  }
-  if (b && b.style !== 'solid' && !STROKE_STYLE[b.style]) {
-    ctx.warnings.push(`${ctx.label}: border style "${b.style}" drawn as solid`);
-  }
-  if (!b) {
+  const sides = borderSides(decls, ctx);
+  const drawn = sides?.filter((s) => s.style !== 'none' && s.style !== 'hidden') ?? [];
+  if (!sides || drawn.length === 0) {
     if (firstIsBorder) strokes.shift();
     res.attrs['strokes'] = strokes;
     res.tokens['strokeColor'] = null;
     for (const k of STROKE_WIDTH_TOKEN_KEYS) res.tokens[k] = null;
     return;
   }
+  const widths = sides.map((s) => (s.style === 'none' || s.style === 'hidden' ? 0 : s.width));
+  const main = drawn.reduce((a, b) => (b.width > a.width ? b : a));
+  if (drawn.some((s) => s.style !== main.style || s.color?.hex !== main.color?.hex))
+    ctx.warnings.push(
+      `${ctx.label}: border sides differ in colour/style; Penpot has one per stroke, the widest side's is used`,
+    );
+  if (main.style !== 'solid' && !STROKE_STYLE[main.style])
+    ctx.warnings.push(`${ctx.label}: border style "${main.style}" drawn as solid`);
   const base: Rec = firstIsBorder ? first! : { strokeAlignment: 'inner' };
-  // per-side widths (Penpot ≥ 2.19) follow the CSS border width
-  const sideWidths = Object.fromEntries(
-    STROKE_SIDE_WIDTHS.filter((k) => base[k] !== undefined).map((k) => [k, b!.width]),
-  );
+  const uniform = widths.every((w) => w === widths[0]);
   const stroke: Rec = {
     ...base,
-    ...sideWidths,
-    strokeWidth: b.width,
-    strokeStyle: STROKE_STYLE[b.style] ?? 'solid',
-    strokeColor: b.color?.hex ?? (base['strokeColor'] as string | undefined) ?? '#000000',
-    strokeOpacity: b.color
-      ? round(b.color.alpha)
+    strokeWidth: widths[0],
+    strokeStyle: STROKE_STYLE[main.style] ?? 'solid',
+    strokeColor: main.color?.hex ?? (base['strokeColor'] as string | undefined) ?? '#000000',
+    strokeOpacity: main.color
+      ? round(main.color.alpha)
       : ((base['strokeOpacity'] as number | undefined) ?? 1),
   };
-  if (b.color) {
+  const hadSides = STROKE_SIDE_WIDTHS.some((k) => base[k] !== undefined);
+  if (!uniform || hadSides) STROKE_SIDE_WIDTHS.forEach((k, i) => (stroke[k] = widths[i]));
+  if (main.color) {
     const cur = firstIsBorder ? String(first!['strokeColor'] ?? '').toLowerCase() : '';
-    if (cur !== b.color.hex) {
+    if (cur !== main.color.hex) {
       delete stroke['strokeColorRefId'];
       delete stroke['strokeColorRefFile'];
     }
@@ -718,13 +776,15 @@ function mapBorder(decls: DeclMap, ctx: MapContext, res: MapResult): void {
   if (firstIsBorder) strokes[0] = stroke;
   else strokes.unshift(stroke);
   res.attrs['strokes'] = strokes;
-  const cref = b.colorRaw ? parseVar(b.colorRaw) : null;
+  const cref = main.colorRaw ? parseVar(main.colorRaw) : null;
   res.tokens['strokeColor'] = cref ? ctx.tokens.tokenName(cref.name) : null;
-  const wref = b.widthRaw ? parseVar(b.widthRaw) : null;
-  const wname = wref ? ctx.tokens.tokenName(wref.name) : null;
-  // Penpot ≥ 2.19 keys a border-width token per side (as the import does);
+  // Penpot ≥ 2.19 keys border-width tokens per side (as the import does);
   // the old single `strokeWidth` key is dropped.
-  for (const k of STROKE_WIDTH_TOKEN_KEYS) res.tokens[k] = k === 'strokeWidth' ? null : wname;
+  res.tokens['strokeWidth'] = null;
+  STROKE_SIDE_WIDTHS.forEach((k, i) => {
+    const ref = sides[i]!.widthRaw ? parseVar(sides[i]!.widthRaw!) : null;
+    res.tokens[k] = ref && widths[i]! > 0 ? ctx.tokens.tokenName(ref.name) : null;
+  });
 }
 
 interface ParsedShadow {
@@ -1036,7 +1096,8 @@ function mapLayout(
   if (!touched('align-items')) {
     /* unchanged */
   } else if (ai === undefined)
-    res.attrs['layoutAlignItems'] = layout === 'flex' ? 'start' : 'stretch';
+    // CSS: an absent align-items stretches (the editable markup omits it then)
+    res.attrs['layoutAlignItems'] = 'stretch';
   else if (ALIGN[ai]) res.attrs['layoutAlignItems'] = ALIGN[ai];
   else ctx.errors.push(`${ctx.label}: align-items "${ai}" has no Penpot equivalent`);
   const jc = decls.get('justify-content');
@@ -1330,6 +1391,11 @@ export function inferSizing(
           : 0;
     if (g > 0) return 'fill';
   }
+  // `align-self: stretch` on the cross axis of a flex parent fills it (the
+  // dialect's fill, as the import reads a stretched child)
+  const cross = parentLayout === 'flex' && (axis === 'h') !== parentRow;
+  if (cross && (dim === undefined || dim === 'auto') && decls.get('align-self') === 'stretch')
+    return 'fill';
   if (dim === undefined) return parentLayout ? 'auto' : 'fix';
   if (isPercent(dim) || dim === 'stretch') return 'fill';
   if (/^(auto|max-content|fit-content|min-content)$/.test(dim)) return 'auto';

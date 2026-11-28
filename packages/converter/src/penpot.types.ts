@@ -169,6 +169,11 @@ export interface StrokeAttrs {
   strokeOpacity?: number;
   strokeStyle?: StrokeStyle;
   strokeWidth?: number;
+  /** Penpot ≥ 2.19 `stroke-per-side`: one width per side (`strokeWidth` = the top one). */
+  strokeWidthTop?: number;
+  strokeWidthRight?: number;
+  strokeWidthBottom?: number;
+  strokeWidthLeft?: number;
   strokeAlignment?: StrokeAlignment;
   strokeCapStart?: StrokeCap;
   strokeCapEnd?: StrokeCap;

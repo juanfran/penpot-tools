@@ -86,14 +86,33 @@ export function placementIndex(
   moving: Uuid[],
 ): number {
   const rest = ctx.children(parentId).filter((x) => !moving.includes(x));
-  if (p.above !== undefined || p.below !== undefined) {
-    const sib = (p.above ?? p.below) as Uuid;
+  const parent = ctx.shape(parentId);
+  if (p.index !== undefined && !Number.isInteger(p.index)) {
+    ctx.fail(`index must be an integer, got ${p.index}`);
+  }
+  const sib = (p.above ?? p.below) as Uuid | undefined;
+  if (sib !== undefined && !rest.includes(sib)) {
+    ctx.fail(`${ctx.describe(sib)} is not a child of ${ctx.describe(parentId)}`);
+  }
+  if (isFlex(parent)) {
+    // Visual order: Penpot lays a flex row/column out from the end of
+    // `shapes` (left→right / top→bottom), the reversed directions from the
+    // start. `index` counts in that order (0 = first, -1 = last), `above` is
+    // right before a sibling and `below` right after; default: last.
+    const reverse = String(parent!['layoutFlexDir'] ?? 'row').endsWith('reverse');
+    const visual = reverse ? rest : [...rest].reverse();
+    let v: number;
+    if (sib !== undefined) v = visual.indexOf(sib) + (p.above !== undefined ? 0 : 1);
+    else if (p.index !== undefined) v = p.index < 0 ? visual.length + 1 + p.index : p.index;
+    else v = visual.length;
+    v = Math.max(0, Math.min(visual.length, v));
+    return reverse ? v : rest.length - v;
+  }
+  if (sib !== undefined) {
     const at = rest.indexOf(sib);
-    if (at < 0) ctx.fail(`${ctx.describe(sib)} is not a child of ${ctx.describe(parentId)}`);
     return p.above !== undefined ? at + 1 : at;
   }
   if (p.index !== undefined) {
-    if (!Number.isInteger(p.index)) ctx.fail(`index must be an integer, got ${p.index}`);
     const i = p.index < 0 ? rest.length + 1 + p.index : p.index;
     return Math.max(0, Math.min(rest.length, i));
   }
@@ -193,8 +212,20 @@ export function fixFlexSizing(ctx: PlanContext, parentId: Uuid): void {
   }
   if (Object.keys(attrs).length) {
     ctx.mod(parentId, attrs);
+    const axes = Object.keys(attrs).map((k) => (k === 'layoutItemHSizing' ? 'width' : 'height'));
+    const sr = p.selrect as unknown as { width: number; height: number } | undefined;
+    const size = sr ? ` at ${+sr.width.toFixed(2)}×${+sr.height.toFixed(2)}` : '';
+    const back = Object.keys(attrs)
+      .map((k) => `${k}: 'auto'`)
+      .join(', ');
+    // Penpot's rule (`change-h/v-sizing?`) also fires on an emptied board:
+    // "every child fills" holds when there are none.
+    const why =
+      inFlow.length === 0
+        ? 'is now empty: Penpot keeps a hugging board at its last size as fixed'
+        : `has children that fill its ${axes.join(' and ')}: Penpot switches a hugging board to fixed`;
     ctx.warn(
-      `${ctx.describe(parentId)} switched from auto to fixed sizing (its children fill it), as Penpot does`,
+      `${ctx.describe(parentId)} ${why} (${axes.join(' and ')} fixed${size}); to hug again: edit set { ${back} }`,
     );
   }
 }

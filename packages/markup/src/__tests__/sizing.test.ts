@@ -232,7 +232,7 @@ describe('new layers inherit the design text style', () => {
     const { file, ids } = dashboard();
     const markup = await toEditableMarkup(file, [ids.main], { pageId: file.pageId, legend: false });
     const root = new RegExp(`<div data-id="${ids.main}"[^>]*>`).exec(markup)![0];
-    expect(root).toContain("font-family:'Inter'");
+    expect(root).toContain('font-family:Inter');
     expect(root).toContain('color:#111111');
     const statsTag = new RegExp(`<div data-id="${ids.stats}"[^>]*></div>`).exec(markup)![0];
     const p = await planMarkupPatch({
@@ -265,7 +265,7 @@ describe('new layers inherit the design text style', () => {
       file,
       pageId: file.pageId,
       target: ids.main,
-      markup: markup.replace("font-family:'Inter'", "font-family:'Roboto'"),
+      markup: markup.replace('font-family:Inter', 'font-family:Roboto'),
       measureText: charWidthText,
     });
     expect(p.changes).toEqual([]);

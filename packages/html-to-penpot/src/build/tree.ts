@@ -19,7 +19,8 @@ import { matrixScale, nodeMatrices, shapeGeometry } from './geometry';
 import { buildText } from './text';
 import { buildSvgShapes } from './svg';
 import { splitChipPatterns } from './chip-split';
-import { planBoxLayouts } from './box-layout';
+import { hugOutsideLayout, planBoxLayouts } from './box-layout';
+import { planAutoMargins } from './auto-margin';
 import { resolveFillInHug } from '../layout/fill-in-hug';
 import { extractInlinePx, parseNumber } from './css';
 import { detectOcclusions } from './occlusion';
@@ -118,7 +119,7 @@ const FORCED_TYPES = new Set([
   'svg-raw',
 ]);
 
-/** Sizing of a padded box laid out as flex (`box-layout.ts`) outside any layout. */
+/** Sizing of a flex/grid board outside any layout. */
 function ownSizing(hug: { hugH: boolean; hugV: boolean }): Record<string, string> {
   return {
     layoutItemHSizing: hug.hugH ? 'auto' : 'fix',
@@ -164,6 +165,8 @@ function kindOf(node: MeasuredNode, warn: (w: string) => void): Kind {
     warn(`data-type="${forced}" needs an <svg> element`);
   if (isText) return 'text';
   if (hasChildren) return 'frame';
+  // A flex/grid container is a board even when empty (a slot to fill later).
+  if (isFlex(node.computedStyle) || isGrid(node.computedStyle)) return 'frame';
   return 'rect';
 }
 
@@ -195,7 +198,9 @@ function lowerColors(shape: Record<string, unknown>): void {
  */
 export function buildTree(input: BuildTreeInput): BuildTreeResult {
   const warnings: string[] = [];
-  const nodes = splitChipPatterns(input.nodes);
+  // Auto margins → what Penpot can express (an End group, align-self).
+  const autoMargins = planAutoMargins(splitChipPatterns(input.nodes));
+  const nodes = autoMargins.nodes;
   const measuredCount = input.nodes.length;
   const { rootOffset, rootName } = input;
   const parentBoardId = (input.parentBoardId ?? ROOT_ID) as Uuid;
@@ -232,9 +237,33 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     if (!list.includes(w)) list.push(w);
     nodeWarnings.set(n.index, list);
   };
+  for (const [i, w] of autoMargins.notes) warnFor(nodes[i]!)(w);
   const kinds = nodes.map((n) => kindOf(n, warnFor(n)));
   // Padded single-child boxes become flex boards that follow their content.
   planBoxLayouts(nodes, kinds);
+
+  // Transformed items of flex/grid boards get an unrotated wrapper board
+  // (see `visit`): their ids are known up front for grid cells and `shapes`.
+  const wrapperIds = new Map<number, Uuid>();
+  for (const n of nodes) {
+    const p = n.parentIndex !== null ? nodes[n.parentIndex] : undefined;
+    if (!p || kinds[p.index] !== 'frame') continue;
+    if (!isFlex(p.computedStyle) && !isGrid(p.computedStyle)) continue;
+    if (n.computedStyle.position === 'absolute' || n.computedStyle.position === 'fixed') continue;
+    const t = n.transform;
+    if (!t) continue;
+    const identity =
+      Math.abs(t.a - 1) < 1e-9 &&
+      Math.abs(t.d - 1) < 1e-9 &&
+      Math.abs(t.b) < 1e-9 &&
+      Math.abs(t.c) < 1e-9 &&
+      Math.abs(t.e) < 1e-9 &&
+      Math.abs(t.f) < 1e-9;
+    if (!identity) wrapperIds.set(n.index, newShapeId());
+  }
+  /** The shape a node puts in its parent's `shapes`: its wrapper, else itself. */
+  const slotOf = (index: number): Uuid | undefined =>
+    (byIdHas(wrapperIds.get(index)) ? wrapperIds.get(index) : undefined) ?? nodeToShape.get(index);
 
   // "Promote top to board": a single top-level container or text IS the root.
   const wrapNever = input.wrap === 'never';
@@ -267,6 +296,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
   const textJobs: TextJob[] = [];
   const groupIds: Uuid[] = [];
   const byId = new Map<Uuid, ShapeRecord>();
+  const byIdHas = (id: Uuid | undefined) => !!id && byId.has(id);
   const push = (s: ShapeRecord) => {
     shapes.push(s);
     byId.set(s.id, s);
@@ -327,7 +357,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     const kind = kinds[node.index]!;
     const warn = warnFor(node);
     const cs = node.computedStyle;
-    const frameId = frameOf(parentId);
+    let frameId = frameOf(parentId);
     const matrix = matrices[node.index] ?? null;
     const isRoot = node.parentIndex === null;
     const parentNode = node.parentIndex !== null ? nodes[node.parentIndex] : undefined;
@@ -379,7 +409,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     if (truthy(node.dataAttrs['data-penpot-locked'])) flags['locked'] = true;
 
     // Layout item fields when the parent lays this child out.
-    const layoutParent =
+    let layoutParent =
       parentNode &&
       kinds[parentNode.index] === 'frame' &&
       (isFlex(parentNode.computedStyle) || isGrid(parentNode.computedStyle))
@@ -403,7 +433,45 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
       }
       return f;
     };
-    if (!layoutParent && node.dataAttrs['data-sizing']) {
+    // A transformed item: CSS lays it out by its untransformed box, Penpot's
+    // flex/grid by its transformed bounds. An unrotated, fixed, unfilled,
+    // unclipped wrapper board with the CSS box takes its place in the layout
+    // (and its layout-item fields); the shape sits inside it as in CSS.
+    const wrapperId = wrapperIds.get(node.index);
+    let wrapper: ShapeRecord | null = null;
+    if (wrapperId && layoutParent) {
+      const parentMatrix = parentNode ? (matrices[parentNode.index] ?? null) : null;
+      wrapper = {
+        id: wrapperId,
+        name: `${name} (layout box)`,
+        type: 'frame',
+        parentId,
+        frameId,
+        ...shapeGeometry(
+          {
+            x: node.rect.x + offset.x,
+            y: node.rect.y + offset.y,
+            width: node.rect.width,
+            height: node.rect.height,
+          },
+          parentMatrix,
+        ),
+        fills: [],
+        strokes: [],
+        proportionLock: false,
+        showContent: true,
+        hideFillOnExport: false,
+        ...itemFields({ childKind: 'leaf' }),
+        layoutItemHSizing: 'fix',
+        layoutItemVSizing: 'fix',
+        shapes: [id],
+      };
+      push(wrapper);
+      parentId = wrapperId;
+      frameId = wrapperId;
+      layoutParent = undefined;
+    }
+    if (!layoutParent && !wrapper && node.dataAttrs['data-sizing']) {
       warn('data-sizing only applies to children of a flex/grid board; ignored');
     }
 
@@ -419,11 +487,16 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         frameId,
         ...(color ? { currentColor: color } : {}),
         ...(node.dataAttrs['data-type'] ? { forcedType: node.dataAttrs['data-type'] } : {}),
+        clip: (cs.overflowX ?? 'hidden') !== 'visible' || (cs.overflowY ?? 'hidden') !== 'visible',
       });
       for (const w of res.warnings) warn(w);
       if (res.shapes.length === 0) {
         nodeToShape.delete(node.index);
         shapeToNode.delete(id);
+        if (wrapper) {
+          shapes.splice(shapes.indexOf(wrapper), 1);
+          byId.delete(wrapper.id);
+        }
         return false;
       }
       const root = res.shapes[0]! as ShapeRecord;
@@ -649,7 +722,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
       const grid = isGrid(cs)
         ? gridLayoutFromComputed(
             cs,
-            inFlow.map((c) => ({ node: c, shapeId: ids[c.index]! })),
+            inFlow.map((c) => ({ node: c, shapeId: wrapperIds.get(c.index) ?? ids[c.index]! })),
             { authored: node.authored ?? {}, warnings: layoutWarnings },
           )
         : null;
@@ -658,9 +731,17 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         hideFillOnExport: false,
         ...flex,
         ...grid,
-        ...itemFields({ childKind: 'frame' }),
+        // An empty board has nothing to hug: it keeps its size (or fills).
+        ...itemFields({ childKind: children.length ? 'frame' : 'leaf' }),
         // A box laid out as flex hugs its content where CSS did, also outside layouts.
-        ...(!layoutParent && node.boxLayout ? ownSizing(node.boxLayout) : {}),
+        // Outside a layout (or out of its flow: absolute) a flex/grid board hugs
+        // where CSS sized it from its content, else keeps its size.
+        ...((!layoutParent ||
+          ((cs.position === 'absolute' || cs.position === 'fixed') &&
+            !node.dataAttrs['data-sizing'])) &&
+        (flex || grid)
+          ? ownSizing(node.boxLayout ?? hugOutsideLayout(node))
+          : {}),
         shapes: [] as Uuid[],
       });
       push(base);
@@ -671,7 +752,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     for (const child of children) if (visit(child, id)) built.add(child.index);
     const placed = stackOrder(children, node)
       .filter((c) => built.has(c.index))
-      .map((c) => nodeToShape.get(c.index)!);
+      .map((c) => slotOf(c.index)!);
     base['shapes'] = placed;
     if (grid_cellsDropMissing(base, placed)) {
       /* cells referencing skipped children were cleaned */
@@ -731,7 +812,14 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     warnings.push(`${nodeLabel(n)}: ${list.join('; ')}.`);
   }
 
-  const occlusionWarnings = detectOcclusions(shapes as unknown as Shape[], rootShapeId);
+  const overlays = new Set<Uuid>();
+  for (const n of nodes) {
+    const pos = n.computedStyle.position;
+    if (pos !== 'absolute' && pos !== 'fixed') continue;
+    const id = nodeToShape.get(n.index);
+    if (id) overlays.add(id);
+  }
+  const occlusionWarnings = detectOcclusions(shapes as unknown as Shape[], rootShapeId, overlays);
   const tightFlexWarnings = detectTightFlexRows(nodes);
 
   return {

@@ -13,15 +13,14 @@
  * Env: PENPOT_BASE_URL (default http://localhost:3450), PENPOT_TOKEN (default:
  * `token` of ~/.config/penpot-tools/state.json), PENPOT_TEST_PROJECT_ID.
  */
-import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { conformanceEnv } from '@penpot-tools/penpot-edit/testing';
 import {
   executeWrite,
   PenpotClient,
+  planTokens,
   ReplicaStore,
-  type Change,
   type ReplicaFile,
   type Uuid,
   type WritePlan,
@@ -215,17 +214,31 @@ describe.skipIf(!enabled)('write_markup conformance (real Penpot)', () => {
     await render('2-colour');
   }, 120_000);
 
-  it('makes the card hug its content (data-sizing)', async () => {
+  it('toggles the card between hugging and a fixed height (data-sizing)', async () => {
     const { f, markup } = await zeroChange();
-    const next = markup.replace(
-      `data-id="${boardId}" data-type="frame" data-name="Habit card"`,
-      `data-id="${boardId}" data-type="frame" data-name="Habit card" data-sizing="fix auto"`,
+    // The import may already make the card hug its content: flip whichever it is.
+    const hugs = markup.includes(
+      `data-id="${boardId}" data-name="Habit card" data-sizing="fix auto"`,
     );
+    const next = hugs
+      ? markup.replace(
+          `data-id="${boardId}" data-name="Habit card" data-sizing="fix auto"`,
+          `data-id="${boardId}" data-name="Habit card"`,
+        )
+      : markup.replace(
+          `data-id="${boardId}" data-name="Habit card"`,
+          `data-id="${boardId}" data-name="Habit card" data-sizing="fix auto"`,
+        );
     expect(next).not.toBe(markup);
     const plan = await planMarkupPatch({ file: f, pageId, target: boardId, markup: next, penpot });
     log.push(`hug plan: ${JSON.stringify(plan.changes)}`);
     expect(plan.changes).toHaveLength(1);
     expect(plan.changes[0]).toMatchObject({ type: 'mod-obj', id: boardId });
+    if (hugs) {
+      // planned only: the next cases need the card to keep hugging
+      expect(JSON.stringify(plan.changes[0])).toContain('"layoutItemVSizing"');
+      return;
+    }
     await write(plan, 'hug');
     const g = await fresh();
     expect(objectsOf(g)[boardId]).toMatchObject({ layoutItemVSizing: 'auto' });
@@ -233,35 +246,15 @@ describe.skipIf(!enabled)('write_markup conformance (real Penpot)', () => {
   }, 120_000);
 
   it('applies a file token through var(): value + appliedTokens key by key', async () => {
-    const setId = randomUUID() as Uuid;
-    const tokenId = randomUUID() as Uuid;
     const base = await store.get(fileId);
-    const tokenChanges = [
-      { type: 'set-token-set', id: setId, attrs: { id: setId, name: 'Brand', description: '' } },
-      {
-        type: 'set-token',
-        setId,
-        tokenId,
-        attrs: {
-          id: tokenId,
-          name: 'color.accent',
-          type: 'color',
-          value: '#c2410c',
-          description: '',
-        },
-      },
-    ] as unknown as Change[];
-    await write(
-      {
-        changes: tokenChanges,
-        inverse: [],
-        preconditions: [],
-        diff: [],
-        warnings: [],
-        rootIds: [],
-      },
-      'token set',
-    );
+    // an ACTIVE set: the patch resolves var() through the active sets/themes
+    const tokenPlan = planTokens(base, {
+      op: 'create-set',
+      name: 'Brand',
+      active: true,
+      tokens: [{ name: 'color.accent', type: 'color', value: '#c2410c' }],
+    });
+    await write(tokenPlan, 'token set');
     const { f, markup } = await zeroChange();
     void base;
     const cta = byName(f, 'CTA');

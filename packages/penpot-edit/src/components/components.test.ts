@@ -29,6 +29,7 @@ import {
   planSwap,
   planSwitchVariant,
   resolveComponentRef,
+  resolveLayer,
   sanitizePropertiesSet,
   variantComponents,
 } from './index.ts';
@@ -1081,5 +1082,92 @@ describe('instantiate into a flex parent: visual order', () => {
       index: 0,
     });
     expect(shapesOf(apply(k.file, plan), k.pageId, k.ids['host']!)[0]).toBe(plan.copyId);
+  });
+});
+
+describe('second verification run', () => {
+  it('swap in a flex row keeps the copy id and its place in the flow; the diff says replaced', () => {
+    const k = kit();
+    const r = frame({
+      name: 'Row',
+      x: 0,
+      y: 1000,
+      width: 600,
+      height: 100,
+      layout: 'flex',
+      layoutFlexDir: 'row',
+    });
+    seed(k.file, k.pageId, [r]);
+    let file: ReplicaFile = k.file;
+    const copies: Uuid[] = [];
+    for (let i = 0; i < 3; i++) {
+      const p = planInstantiate(file, null, k.ids['btnComp']!, {
+        pageId: k.pageId,
+        parentId: r.id,
+        x: 0,
+        y: 1000,
+      });
+      file = apply(file, p);
+      copies.push(p.copyId);
+    }
+    const before = objectsOf(file, k.pageId)[r.id]!['shapes'] as Uuid[];
+    const mid = before[1]!;
+    const plan = planSwap(file, [], mid, k.ids['otherComp']!);
+    const post = apply(file, plan);
+    expect(objectsOf(post, k.pageId)[r.id]!['shapes']).toEqual(before);
+    expect(objectsOf(post, k.pageId)[mid]!['componentId']).toBe(k.ids['otherComp']);
+    // what Penpot emits: del-obj, add-obj (appended), mov-objects to the old index
+    expect(
+      plan.changes.find((c) => c.type === 'add-obj' && (c as Rec)['id'] === mid),
+    ).not.toHaveProperty('index');
+    expect(plan.changes.some((c) => c.type === 'mov-objects' && (c as Rec)['index'] === 1)).toBe(
+      true,
+    );
+    const d = plan.diff.find((x) => x.id === mid)!;
+    expect(d).toMatchObject({ kind: 'modified' });
+    expect(d.attrs).toEqual(expect.arrayContaining(['replaced', 'componentId']));
+  });
+
+  it('a layer reference: refused when ambiguous (with candidates), by id, by path', () => {
+    const k = kit();
+    const inst = planInstantiate(k.file, null, k.ids['cardComp']!, {
+      pageId: k.pageId,
+      x: 0,
+      y: 2000,
+    });
+    const file = apply(k.file, inst);
+    const o = objectsOf(file, k.pageId);
+    const [title, nested] = o[inst.copyId]!['shapes'] as Uuid[];
+    const [bg, label] = o[nested!]!['shapes'] as Uuid[];
+    expect(resolveLayer(file, [], inst.copyId, label!)).toBe(label);
+    expect(resolveLayer(file, [], inst.copyId, 'Button / Label')).toBe(label);
+    expect(resolveLayer(file, [], inst.copyId, 'Card / Button / Bg')).toBe(bg);
+    expect(resolveLayer(file, [], inst.copyId, 'Title')).toBe(title);
+    // make two layers share a name
+    let renamed = apply(file, planOverride(file, label!, { name: 'Thing' }));
+    renamed = apply(renamed, planOverride(renamed, bg!, { name: 'Thing' }));
+    expect(() => resolveLayer(renamed, [], inst.copyId, 'Thing')).toThrow(
+      new RegExp(`matches 2 layers.*Card / Button / Thing \\(${bg}\\).*\\(${label}\\)`),
+    );
+    expect(() => resolveLayer(file, [], inst.copyId, k.ids['bg']!)).toThrow(/not found in copy/);
+    const m = mapOverrides(renamed, [], inst.copyId, ['Thing']);
+    expect(m.ids).toEqual({});
+    expect(m.candidates['Thing']!.map((c) => c.id).sort()).toEqual([bg, label].sort());
+  });
+
+  it('instantiate: a negative index counts from the end', () => {
+    const k = kit();
+    const a = rect({ parentId: k.ids['host'], frameId: k.ids['host'], x: 0, y: 600 });
+    seed(k.file, k.pageId, [a]);
+    const plan = planInstantiate(k.file, null, k.ids['btnComp']!, {
+      pageId: k.pageId,
+      parentId: k.ids['host'],
+      x: 0,
+      y: 600,
+      index: -1,
+    });
+    expect(
+      (objectsOf(apply(k.file, plan), k.pageId)[k.ids['host']!]!['shapes'] as Uuid[]).at(-1),
+    ).toBe(plan.copyId);
   });
 });

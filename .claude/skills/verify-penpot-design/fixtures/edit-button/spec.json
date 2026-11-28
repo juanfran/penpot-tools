@@ -38,7 +38,8 @@
   "preserve": {
     "from": "before-edit",
     "sameId": ["Choose plan", "Choose plan label", "Details", "Details label"],
-    "unchanged": ["Header", "Plan name", "Popular badge", "Price"]
+    "unchanged": ["Header", "Plan name", "Popular badge", "Price"],
+    "allowAppliedChanges": ["Details.strokeColor"]
   },
   "visual": ["card"],
   "editor": true

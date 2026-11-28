@@ -15,6 +15,7 @@ import type {
 import type { ReplicaFile } from '../types.ts';
 import { LintContext } from './context.ts';
 import { checkOutsideParent } from './bounds.ts';
+import { checkStaleTokens } from './stale.ts';
 import { checkContrast } from './contrast.ts';
 import { checkOverlap } from './overlap.ts';
 import { checkTextOverflow, type MeasuredSize } from './overflow.ts';
@@ -57,6 +58,7 @@ function run(
   if (checks.has('contrast')) checkContrast(ctx);
   if (checks.has('unnamed-layer')) checkUnnamed(ctx);
   if (checks.has('outside-parent')) checkOutsideParent(ctx);
+  if (checks.has('stale-token-value')) checkStaleTokens(ctx);
   // Stable order: severity, then layer order on the page.
   const order = new Map(ctx.scope.map((s, i) => [String(s['id']), i]));
   const issues = ctx.issues

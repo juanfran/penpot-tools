@@ -128,9 +128,9 @@ describe('toEditableMarkup', () => {
     const { file, ids } = cardFile();
     const out = await toEditableMarkup(file, [], { pageId: file.pageId });
     expect(out.startsWith('<!-- penpot markup')).toBe(true);
-    expect(out).toContain(
-      `data-id="${ids.card}" data-type="frame" data-name="Card" data-sizing="fix auto"`,
-    );
+    // boards carry no data-type (absent = board)
+    expect(out).toContain(`data-id="${ids.card}" data-name="Card" data-sizing="fix auto"`);
+    expect(out).toContain(`data-id="${ids.a}" data-type="rect"`);
     expect(out).toContain('border-radius:var(--radius-m, 12px)');
     expect(out).toContain('data-grow="auto-width"');
     // flex children in visual order
@@ -145,6 +145,10 @@ describe('toEditableMarkup', () => {
       expect(new Set(props).size).toBe(props.length);
     }
     expect(out).not.toMatch(/border-radius:0px|text-transform:none/);
+    // CSS defaults are left out; boxes use the shorthand
+    expect(out).not.toMatch(
+      /flex-direction:row[;"]|justify-content:flex-start|align-items:stretch|text-align:left|font-weight:400|padding:(\S+) \1 \1 \1[;"]/,
+    );
   });
 
   it('elides long path data and keeps shapes of one target only', async () => {

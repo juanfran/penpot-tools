@@ -135,14 +135,18 @@ describe('builder integration — geometry', () => {
 });
 
 describe('builder integration — SVG, grid, layout items, visuals', () => {
-  it('turns inline <svg> into a group of paths with computed geometry', async () => {
+  it('turns inline <svg> into a board with its CSS box holding paths with computed geometry', async () => {
     const { byName, shapes } =
       await build(`<div data-name="Root" style="display:flex; gap:8px; color:#334155">
       <svg data-name="Check" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6 9 17l-5-5"/><rect x="2" y="2" width="20" height="20" rx="4"/></svg>
       <span>Done</span></div>`);
     const icon = byName('Check');
     expect(icon).toMatchObject({
-      type: 'group',
+      type: 'frame',
+      width: 32,
+      height: 32,
+      fills: [],
+      showContent: false, // inline <svg> clips (UA overflow: hidden)
       layoutItemHSizing: 'fix',
       layoutItemVSizing: 'fix',
     });
@@ -152,6 +156,23 @@ describe('builder integration — SVG, grid, layout items, visuals', () => {
     expect((path['strokes'] as { strokeColor: string }[])[0]!.strokeColor).toBe('#334155');
     expect(path['selrect']).toBeDefined();
     expect(shapes.some((s) => s.type === 'svg-raw')).toBe(false);
+  }, 20_000);
+
+  it('imports an empty flex/grid container as a board, not a rect', async () => {
+    const { byName } =
+      await build(`<div data-name="Root" style="display:flex; flex-direction:column; gap:8px; width:300px">
+      <div data-name="Form" style="display:flex; flex-direction:column; gap:12px; height:120px; padding:8px; background:#f1f5f9"></div>
+      <div data-name="Results" style="display:grid; grid-template-columns:1fr 1fr; height:40px"></div>
+    </div>`);
+    expect(byName('Form')).toMatchObject({
+      type: 'frame',
+      layout: 'flex',
+      layoutFlexDir: 'column',
+      height: 120,
+      layoutItemVSizing: 'fix',
+      shapes: [],
+    });
+    expect(byName('Results')).toMatchObject({ type: 'frame', layout: 'grid', height: 40 });
   }, 20_000);
 
   it('maps grid spans/areas, absolute children in flex, margins and min sizes', async () => {

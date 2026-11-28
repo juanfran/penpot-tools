@@ -23,11 +23,15 @@
  */
 import {
   applyToPoint,
+  identity,
+  invert,
   isTranslation,
   matrix,
+  matrixEquals,
   moveShape,
   multiply,
   scale as scaleMatrix,
+  shapeRenderMatrix,
   transformShape,
   translate,
   type Matrix,
@@ -109,15 +113,25 @@ function aabb(points: ReadonlyArray<{ x: number; y: number }>): Box {
   return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
 }
 
-function isIdentityLinear(m: unknown): boolean {
+/** The shape's linear transform is a rotation and/or flip (no skew, no scale): layout can run in its frame. */
+function isRigid(m: unknown): boolean {
   const t = m as Matrix | undefined;
   if (!t) return true;
+  // The editor saves geometry through float32: allow its noise.
+  const tol = 1e-3;
+  const ortho = Math.abs(t.a * t.c + t.b * t.d) < tol;
   return (
-    Math.abs(t.a - 1) < 1e-9 &&
-    Math.abs(t.b) < 1e-9 &&
-    Math.abs(t.c) < 1e-9 &&
-    Math.abs(t.d - 1) < 1e-9
+    ortho && Math.abs(Math.hypot(t.a, t.b) - 1) < tol && Math.abs(Math.hypot(t.c, t.d) - 1) < tol
   );
+}
+
+/** Local (selrect) frame of a shape → page: T(c)·transform·T(−c). */
+function renderOf(s: ShapeRecord): Matrix {
+  return s.transform ? shapeRenderMatrix(s as unknown as StoredGeometry) : identity();
+}
+
+function invOrId(m: Matrix): Matrix {
+  return invert(m) ?? identity();
 }
 
 /** Per axis: the child interval after its parent went from [p0,p1] to [q0,q1]. */
@@ -175,6 +189,8 @@ export class LayoutWork {
   readonly textsUnmeasured = new Set<Uuid>();
   /** Boards laid out at least once. */
   readonly laidOut = new Set<Uuid>();
+  /** Dirty boards left alone (skewed transform). */
+  private skipped = new Set<Uuid>();
   private dirty = new Set<Uuid>();
   private measuredKey = new Map<Uuid, string>();
 
@@ -235,14 +251,17 @@ export class LayoutWork {
 
   // ------------------------------------------------------------------ bounds
 
-  /** Bounding box in page axes (groups: union of their children; masked: the mask). */
-  bounds(id: Uuid): Box {
+  /**
+   * Bounding box in the frame `inv` maps page points into (default: page
+   * axes). Groups: union of their children; masked groups: the mask.
+   */
+  bounds(id: Uuid, inv?: Matrix): Box {
     const s = this.objects[id]!;
     if (s.type === 'group') {
       const kids = this.children(id);
       if (kids.length) {
-        if (s['maskedGroup'] === true) return this.bounds(kids[0]!);
-        const boxes = kids.map((k) => this.bounds(k));
+        if (s['maskedGroup'] === true) return this.bounds(kids[0]!, inv);
+        const boxes = kids.map((k) => this.bounds(k, inv));
         return aabb(
           boxes.flatMap((b) => [
             { x: b.x, y: b.y },
@@ -252,7 +271,13 @@ export class LayoutWork {
       }
     }
     const pts = s.points as unknown as Array<{ x: number; y: number }> | undefined;
-    return pts && pts.length === 4 ? aabb(pts) : selrectOf(s);
+    if (pts && pts.length === 4) return aabb(inv ? pts.map((p) => applyToPoint(inv, p)) : pts);
+    const sr = selrectOf(s);
+    if (!inv) return sr;
+    return aabb([
+      applyToPoint(inv, { x: sr.x, y: sr.y }),
+      applyToPoint(inv, { x: sr.x + sr.width, y: sr.y + sr.height }),
+    ]);
   }
 
   // --------------------------------------------------------------- mutations
@@ -266,59 +291,62 @@ export class LayoutWork {
     Object.assign(this.objects[id]!, p);
   }
 
-  /** Apply the page-space matrix `m` to `id` and its subtree (with constraints for resizes). */
+  /**
+   * Apply the page-space matrix `m` to `id` and its subtree. Children of a
+   * resized shape follow their constraints in its own (unrotated) frame.
+   */
   transformTree(id: Uuid, m: Matrix): void {
     const s = this.objects[id];
     if (!s) return;
     const move = isTranslation(m, 1e-12);
-    const before = s.type === 'group' ? this.bounds(id) : this.bounds(id);
+    const isGroup = s.type === 'group' || s.type === 'bool';
+    const r0 = renderOf(s);
+    const r0inv = invOrId(r0);
+    // the box children are constrained to, in the shape's frame
+    const before = isGroup ? this.bounds(id, r0inv) : selrectOf(s);
     const oldSr = selrectOf(s);
-    if (s.type !== 'group') {
-      const g = move
-        ? moveShape(s as unknown as StoredGeometry, m.e, m.f)
-        : transformShape(s as unknown as StoredGeometry, m);
-      this.patch(id, g as unknown as Rec);
-      if (isTextShape(s)) {
-        const sr = selrectOf(s);
-        const sameSize =
-          Math.abs(sr.width - oldSr.width) < 1e-6 && Math.abs(sr.height - oldSr.height) < 1e-6;
-        const pd = s['positionData'];
-        if (sameSize && Array.isArray(pd)) {
-          const dx = sr.x - oldSr.x;
-          const dy = sr.y - oldSr.y;
-          if (dx || dy)
-            s['positionData'] = (pd as Rec[]).map((e) => ({
-              ...e,
-              x: Number(e['x']) + dx,
-              y: Number(e['y']) + dy,
-            }));
-        } else if (!sameSize) {
-          this.textsPending.add(id);
-          this.pdStale.add(id);
-        }
+    const g = move
+      ? moveShape(s as unknown as StoredGeometry, m.e, m.f)
+      : transformShape(s as unknown as StoredGeometry, m);
+    this.patch(id, g as unknown as Rec);
+    if (isTextShape(s)) {
+      const sr = selrectOf(s);
+      const sameSize =
+        Math.abs(sr.width - oldSr.width) < 1e-6 && Math.abs(sr.height - oldSr.height) < 1e-6;
+      const pd = s['positionData'];
+      if (sameSize && Array.isArray(pd)) {
+        const dx = sr.x - oldSr.x;
+        const dy = sr.y - oldSr.y;
+        if (dx || dy)
+          s['positionData'] = (pd as Rec[]).map((e) => ({
+            ...e,
+            x: Number(e['x']) + dx,
+            y: Number(e['y']) + dy,
+          }));
+      } else if (!sameSize) {
+        this.textsPending.add(id);
+        this.pdStale.add(id);
       }
-    } else {
-      const g = move
-        ? moveShape(s as unknown as StoredGeometry, m.e, m.f)
-        : transformShape(s as unknown as StoredGeometry, m);
-      this.patch(id, g as unknown as Rec);
     }
-    if (s.type === 'group' || s.type === 'bool') this.groups.add(id);
+    if (isGroup) this.groups.add(id);
     const kids = this.children(id);
     if (!kids.length) return;
     if (move) {
       for (const k of kids) this.transformTree(k, m);
       return;
     }
-    const after =
-      s.type === 'group' || s.type === 'bool'
-        ? aabb([
-            applyToPoint(m, { x: before.x, y: before.y }),
-            applyToPoint(m, { x: before.x + before.width, y: before.y + before.height }),
-          ])
-        : this.bounds(id);
+    const r1 = renderOf(s);
+    let after: Box;
+    if (isGroup) {
+      const local = multiply(invOrId(r1), m, r0);
+      after = aabb([
+        applyToPoint(local, { x: before.x, y: before.y }),
+        applyToPoint(local, { x: before.x + before.width, y: before.y + before.height }),
+      ]);
+    } else {
+      after = selrectOf(s);
+    }
     const layout = !!layoutKind(s);
-    const isGroup = s.type === 'group' || s.type === 'bool';
     for (const k of kids) {
       const c = this.objects[k]!;
       let ch: string;
@@ -337,7 +365,7 @@ export class LayoutWork {
         this.transformTree(k, m);
         continue;
       }
-      const cb = this.bounds(k);
+      const cb = this.bounds(k, r0inv);
       const [x0, x1] = constrainAxis(
         ch,
         before.x,
@@ -357,20 +385,23 @@ export class LayoutWork {
         cb.y + cb.height,
       );
       const target = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
-      const cm = boxMap(cb, target);
-      if (isTranslation(cm, 1e-9) && Math.abs(cm.e) < 1e-12 && Math.abs(cm.f) < 1e-12) continue;
+      const cm = multiply(r1, boxMap(cb, target), r0inv);
+      if (matrixEquals(cm, identity(), 1e-9)) continue;
       this.transformTree(k, cm);
     }
     if (layout) this.dirty.add(id);
   }
 
-  /** Resize `id` (unrotated box) keeping its top-left corner. */
+  /** Resize `id` in its own frame, keeping its (local) top-left corner. */
   resizeTo(id: Uuid, width: number, height: number): void {
-    const b = this.bounds(id);
+    const s = this.objects[id]!;
+    const r = renderOf(s);
+    const rinv = invOrId(r);
+    const b = s.type === 'group' ? this.bounds(id, rinv) : selrectOf(s);
     const sx = b.width > 1e-9 ? width / b.width : 1;
     const sy = b.height > 1e-9 ? height / b.height : 1;
-    const m = multiply(translate(b.x, b.y), scaleMatrix(sx, sy), translate(-b.x, -b.y));
-    this.transformTree(id, m);
+    const local = multiply(translate(b.x, b.y), scaleMatrix(sx, sy), translate(-b.x, -b.y));
+    this.transformTree(id, multiply(r, local, rinv));
   }
 
   // ------------------------------------------------------------------ layout
@@ -390,14 +421,17 @@ export class LayoutWork {
     const s = this.objects[id];
     const kind = layoutKind(s);
     if (!s || !kind) return false;
-    if (!isIdentityLinear(s.transform)) {
-      this.warn(
-        `board ${this.describe(id)} is rotated or flipped: its ${kind} layout was not re-laid out (Penpot does it on the next edit in the editor)`,
-      );
+    if (!isRigid(s.transform)) {
+      this.skipped.add(id);
       return false;
     }
     this.laidOut.add(id);
     const { props, it, kids, visible, box } = this.layoutInput(id);
+    // Lay out in the board's own frame (rotated / flipped boards included),
+    // then map every move and resize back through it.
+    const r = renderOf(s);
+    const rinv = invOrId(r);
+    const toPage = (local: Matrix) => multiply(r, local, rinv);
     let res: LayoutResult;
     if (kind === 'flex') {
       const inFlow = flexOrder(kids, props.dir.endsWith('reverse')).filter((k) => {
@@ -409,7 +443,7 @@ export class LayoutWork {
         props,
         autoW: visible.length > 0 && it.hSizing === 'auto',
         autoH: visible.length > 0 && it.vSizing === 'auto',
-        children: inFlow.map((k) => this.flexChild(k)),
+        children: inFlow.map((k) => this.flexChild(k, rinv)),
       });
       if (inFlow.length === 0) {
         res = { ...res, width: box.width, height: box.height };
@@ -444,7 +478,7 @@ export class LayoutWork {
         columns: tracks(s['layoutGridColumns']),
         rows: tracks(s['layoutGridRows']),
         cells,
-        children: kids.map((k) => this.flexChild(k)),
+        children: kids.map((k) => this.flexChild(k, rinv)),
       });
       if (placed.length === 0) res = { ...res, width: box.width, height: box.height };
     }
@@ -457,23 +491,28 @@ export class LayoutWork {
     };
     for (const p of res.children) {
       const k = p.id as Uuid;
-      const cur = this.bounds(k);
+      const cur = this.bounds(k, rinv);
       if (Math.abs(p.width - cur.width) > EPS || Math.abs(p.height - cur.height) > EPS) {
-        this.resizeTo(k, p.width, p.height);
+        const sx = cur.width > 1e-9 ? p.width / cur.width : 1;
+        const sy = cur.height > 1e-9 ? p.height / cur.height : 1;
+        this.transformTree(
+          k,
+          toPage(multiply(translate(cur.x, cur.y), scaleMatrix(sx, sy), translate(-cur.x, -cur.y))),
+        );
         this.markDirty(k);
         changed = true;
         record(k);
       }
-      const now = this.bounds(k);
+      const now = this.bounds(k, rinv);
       const dx = p.x - now.x;
       const dy = p.y - now.y;
       if (Math.abs(dx) > EPS || Math.abs(dy) > EPS) {
-        this.transformTree(k, translate(dx, dy));
+        this.transformTree(k, toPage(translate(dx, dy)));
         changed = true;
         record(k);
       }
     }
-    if (Math.abs(res.width - box.width) > 1e-6 || Math.abs(res.height - box.height) > 1e-6) {
+    if (Math.abs(res.width - box.width) > EPS || Math.abs(res.height - box.height) > EPS) {
       this.resizeTo(id, res.width, res.height);
       this.dirty.delete(id); // its children keep their offsets: no new layout of its own needed
       const b = this.boards.get(id) ?? { items: new Set<Uuid>(), hug: false };
@@ -485,12 +524,12 @@ export class LayoutWork {
     return changed;
   }
 
-  private flexChild(k: Uuid) {
+  private flexChild(k: Uuid, inv: Matrix) {
     const c = this.objects[k]!;
     const it = itemProps(c);
     const out = {
       id: k,
-      box: this.bounds(k),
+      box: this.bounds(k, inv),
       hFill: it.hSizing === 'fill',
       vFill: it.vSizing === 'fill',
       margin: it.margin,
@@ -618,6 +657,11 @@ export class LayoutWork {
       if (rounds > max) break;
       const resized = await this.measurePending();
       if (!resized && this.dirty.size === 0) break;
+    }
+    if (this.skipped.size) {
+      this.warn(
+        `${this.skipped.size === 1 ? 'board' : 'boards'} ${[...this.skipped].map((b) => this.describe(b)).join(', ')} ${this.skipped.size === 1 ? 'has' : 'have'} a skewed transform: not re-laid out (Penpot does it on the next edit in the editor)`,
+      );
     }
     // Texts whose box changed and could not be measured: their old
     // position-data would draw the old lines.

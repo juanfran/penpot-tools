@@ -37,6 +37,7 @@ import type {
 import { DTCG_TO_TOKEN_TYPE, isTokenType, type TokenType } from './attributes.ts';
 import { readDtcg, type DtcgReadOptions } from './dtcg.ts';
 import { propagateInto } from './apply.ts';
+import { changesTokenLibrary } from './resync.ts';
 import { PlanBuilder, type TokenWritePlan } from './plan.ts';
 import {
   baseFontSizeOf,
@@ -159,7 +160,13 @@ export function planTokens(
   if (valuesMayChange && opts.propagate !== false) {
     propagateInto(b, opts.catalog ? { catalog: opts.catalog } : {});
   }
-  return b.finish();
+  const plan = b.finish();
+  // A token value and the layers re-synced to it go together: if one of the
+  // layers changed since the read, writing the rest would leave the token
+  // saying one value and that layer showing another. Refuse it whole.
+  if (changesTokenLibrary(plan.changes) && plan.changes.some((c) => c.type === 'mod-obj'))
+    plan.atomic = true;
+  return plan;
 }
 
 // ---------------------------------------------------------------------------
@@ -400,6 +407,10 @@ function runOp(b: PlanBuilder, op: TokenOp): boolean {
     case 'import-dtcg':
       importDtcg(b, op);
       return true;
+    default:
+      // A typo or an apply/unapply op (those go through planApplyToken) must
+      // not plan nothing silently.
+      return b.fail(`unknown token op "${String((op as { op?: unknown }).op)}"`);
   }
 }
 

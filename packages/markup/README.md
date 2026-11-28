@@ -67,12 +67,11 @@ new top-level layers).
 <!-- penpot markup: … legend … -->
 <div
   data-id="b396…"
-  data-type="frame"
   data-name="Card"
   data-sizing="fix auto"
   style="position:relative;width:360px;height:290px;display:flex;flex-direction:column;
             gap:16px;padding:24px;border-radius:var(--radius-m, 20px);background-color:#fdf6ec;
-            font-family:'Inter';color:#2b2118"
+            font-family:Inter;color:#2b2118"
 >
   <div
     data-id="…"
@@ -82,7 +81,7 @@ new top-level layers).
     data-grow="auto-height"
     style="align-self:stretch"
   >
-    <p style="font-size:22px;font-weight:700;font-family:'Inter';line-height:1.2;color:#2b2118">
+    <p style="font-size:22px;font-weight:700;font-family:Inter;line-height:1.2;color:#2b2118">
       Morning routine
     </p>
   </div>
@@ -90,26 +89,38 @@ new top-level layers).
 </div>
 ```
 
-| Attribute                                     | Meaning                                                                                                                                                    | Patch                                                  |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `data-id`                                     | Existing layer. Omit it on new elements.                                                                                                                   | identity; unknown id = error; twice = error            |
-| `data-type`                                   | `frame rect circle text group path bool image svg-raw`                                                                                                     | read-only; may be set on a new element to force a type |
-| `data-name`                                   | Layer name                                                                                                                                                 | rename                                                 |
-| `data-sizing="h v"`                           | `fix \| fill \| auto` per axis (`layoutItemHSizing/VSizing`). Absent = `fix fix`. Shown on children of flex/grid boards and on layout boards (auto = hug). | sizing; changes trigger re-layout                      |
-| `data-grow`                                   | Text grow type `auto-width \| auto-height`; absent = `fixed`                                                                                               | grow type + re-measure                                 |
-| `data-hidden`                                 | Hidden layer (never `display:none`, which would lose `display:flex`)                                                                                       | hide / show                                            |
-| `data-locked`                                 | Blocked layer                                                                                                                                              | lock / unlock                                          |
-| `data-typography`                             | Library typography of the whole text (`path / name`, or `id:<uuid>`)                                                                                       | apply / remove                                         |
-| `data-component`, `data-main`, `data-variant` | Component instance root, main flag, variant properties                                                                                                     | read-only (components tool)                            |
-| `data-tokens="slot:name, …"`                  | Applied tokens the style cannot show                                                                                                                       | edited key by key                                      |
-| `var(--token, value)`                         | Applied token (`fill`, `strokeColor`, `strokeWidth`, `r1..r4`, `rowGap/columnGap`, `p1..p4`, `opacity`, `width/height`, `layoutItemMin/Max*`, text `fill`) | sets that `appliedTokens` key and writes the value     |
-| `d="…"`                                       | Elided path data                                                                                                                                           | leave as is                                            |
+| Attribute                                     | Meaning                                                                                                                                                                                        | Patch                                                  |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `data-id`                                     | Existing layer. Omit it on new elements.                                                                                                                                                       | identity; unknown id = error; twice = error            |
+| `data-type`                                   | `rect circle text group path bool image svg-raw`; absent on an existing layer = `frame` (board)                                                                                                | read-only; may be set on a new element to force a type |
+| `data-name`                                   | Layer name                                                                                                                                                                                     | rename                                                 |
+| `data-sizing="h v"`                           | `fix \| fill \| auto` per axis (`layoutItemHSizing/VSizing`). Absent = `fix fix` (`auto auto` on an auto-width text). Shown on children of flex/grid boards and on layout boards (auto = hug). | sizing; changes trigger re-layout                      |
+| `data-grow`                                   | Text grow type `auto-width \| auto-height`; absent = `fixed`                                                                                                                                   | grow type + re-measure                                 |
+| `data-hidden`                                 | Hidden layer (never `display:none`, which would lose `display:flex`)                                                                                                                           | hide / show                                            |
+| `data-locked`                                 | Blocked layer                                                                                                                                                                                  | lock / unlock                                          |
+| `data-typography`                             | Library typography of the whole text (`path / name`, or `id:<uuid>`)                                                                                                                           | apply / remove                                         |
+| `data-component`, `data-main`, `data-variant` | Component instance root, main flag, variant properties                                                                                                                                         | read-only (components tool)                            |
+| `data-tokens="slot:name, …"`                  | Applied tokens the style cannot show                                                                                                                                                           | edited key by key                                      |
+| `var(--token, value)`                         | Applied token (`fill`, `strokeColor`, `strokeWidth`, `r1..r4`, `rowGap/columnGap`, `p1..p4`, `opacity`, `width/height`, `layoutItemMin/Max*`, text `fill`)                                     | sets that `appliedTokens` key and writes the value     |
+| `d="…"`                                       | Elided path data                                                                                                                                                                               | leave as is                                            |
 
 Conventions:
 
 - **Children of `display:flex` are in visual order.** Penpot stores
   `row`/`column` children back to front; the engine reverses (see the
   converter's "Flex child ordering").
+- **Omitted declarations are CSS defaults**, and the patch reads them back as
+  such: on flex boards `flex-direction:row`, `align-items:stretch`,
+  `justify-content:flex-start`, `flex-wrap:nowrap`; zero `padding`/`gap`/
+  `margin`; on paragraphs `text-align:left`, `font-weight:400`,
+  `font-style:normal`, `letter-spacing:0`. Boxes use the CSS shorthand
+  (`8px 12px`), plain font families have no quotes. This keeps the markup of
+  a full screen about 15% shorter (every patch re-reads and re-sends it).
+- Borders: one stroke. Uniform widths are `border:…`; Penpot's per-side
+  widths (`strokeWidthTop/Right/Bottom/Left`) are one `border-<side>` per
+  drawn side. The patch reads `border`, `border-width/style/color` (1–4
+  values) and `border-<side>[-width|-style|-color]`; a stroke is removed only
+  when the border declarations are removed (or every side is `none`).
 - Texts: `<div data-type="text">` with one `<p>` per paragraph. `<span>`s
   carry only what differs from their paragraph. `<b>/<strong>/<i>/<em>/<u>/<s>`
   are accepted, `<br>` splits paragraphs.

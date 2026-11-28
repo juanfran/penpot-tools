@@ -10,6 +10,7 @@ import {
   LINT_CHECKS,
   lintDesign,
   type LintCheck,
+  type LintIssue,
   type ReplicaFile,
   type Selector,
   type Uuid,
@@ -22,6 +23,67 @@ import { pageName, pageOf, resolveIds } from './target.ts';
 import { READ_ANNOTATIONS } from './write/schemas.ts';
 
 const ROOT = '00000000-0000-0000-0000-000000000000';
+
+const LAYERS_PER_GROUP = 3;
+
+/**
+ * Lint issues as text, compact: errors one line each, in full. Warnings and
+ * infos with the same check, message and fix are grouped ("N layers: …",
+ * the first few layers named), and each check lists at most `maxPerCheck`
+ * such lines per severity, the rest counted. Infos are only counted unless
+ * `includeInfo`.
+ */
+export function formatLintIssues(
+  issues: readonly LintIssue[],
+  opts: { includeInfo?: boolean; maxPerCheck?: number } = {},
+): string[] {
+  const max = opts.maxPerCheck ?? 12;
+  const layer = (i: LintIssue) => `${i.path || i.name} (${i.shapeId})`;
+  const tail = (i: LintIssue) => `${i.message}${i.fix ? ` → ${i.fix}` : ''}`;
+  const lines: string[] = [];
+  for (const i of issues)
+    if (i.severity === 'error') lines.push(`error ${i.check} ${layer(i)}: ${tail(i)}`);
+
+  for (const severity of ['warning', 'info'] as const) {
+    const of = issues.filter((i) => i.severity === severity);
+    if (!of.length) continue;
+    if (severity === 'info' && !opts.includeInfo) {
+      const by = new Map<string, number>();
+      for (const i of of) by.set(i.check, (by.get(i.check) ?? 0) + 1);
+      lines.push(
+        `+ ${of.length} info (${[...by].map(([k, n]) => `${n} ${k}`).join(', ')}); includeInfo:true lists them`,
+      );
+      continue;
+    }
+    const checks = [...new Set(of.map((i) => i.check))];
+    for (const check of checks) {
+      const groups = new Map<string, LintIssue[]>();
+      for (const i of of.filter((x) => x.check === check)) {
+        const k = tail(i);
+        groups.set(k, [...(groups.get(k) ?? []), i]);
+      }
+      const list = [...groups.values()];
+      for (const g of list.slice(0, max)) {
+        const first = g[0]!;
+        if (g.length === 1) {
+          lines.push(`${severity} ${check} ${layer(first)}: ${tail(first)}`);
+          continue;
+        }
+        const named = g.slice(0, LAYERS_PER_GROUP).map(layer).join('; ');
+        const more = g.length > LAYERS_PER_GROUP ? `; +${g.length - LAYERS_PER_GROUP} more` : '';
+        lines.push(`${severity} ${check} ${g.length} layers: ${tail(first)} — ${named}${more}`);
+      }
+      if (list.length > max) {
+        const rest = list.slice(max);
+        const n = rest.reduce((a, g) => a + g.length, 0);
+        lines.push(
+          `… ${n} more ${check} ${severity}(s) in ${rest.length} group(s); checks:["${check}"] with maxPerCheck lists them`,
+        );
+      }
+    }
+  }
+  return lines;
+}
 
 export interface EditableRead {
   text: string;
@@ -122,6 +184,15 @@ export function registerEngineReadTools(server: McpServer): void {
           .boolean()
           .optional()
           .describe('List info-level issues too (default: counted only).'),
+        maxPerCheck: z
+          .number()
+          .int()
+          .min(1)
+          .max(500)
+          .optional()
+          .describe(
+            'Warning/info lines listed per check (default 12); errors are always listed in full.',
+          ),
         fileId: z.string().optional(),
         pageId: z.string().optional(),
       },
@@ -151,23 +222,11 @@ export function registerEngineReadTools(server: McpServer): void {
       });
       const lines = [
         `lint: ${res.issues.length} issue(s) in ${res.checked} layer(s) · page "${pageName(file, pageId)}"${rootIds ? ` · ${rootIds.length} subtree(s)` : ''}`,
+        ...formatLintIssues(res.issues, {
+          includeInfo: args.includeInfo,
+          ...(args.maxPerCheck ? { maxPerCheck: args.maxPerCheck } : {}),
+        }),
       ];
-      const shown = args.includeInfo ? res.issues : res.issues.filter((i) => i.severity !== 'info');
-      for (const i of shown.slice(0, 150)) {
-        lines.push(
-          `${i.severity} ${i.check} ${i.path || i.name} (${i.shapeId}): ${i.message}${i.fix ? ` → ${i.fix}` : ''}`,
-        );
-      }
-      if (shown.length > 150) lines.push(`… ${shown.length - 150} more`);
-      const hidden = res.issues.length - shown.length;
-      if (hidden) {
-        const by = new Map<string, number>();
-        for (const i of res.issues)
-          if (i.severity === 'info') by.set(i.check, (by.get(i.check) ?? 0) + 1);
-        lines.push(
-          `+ ${hidden} info (${[...by].map(([k, n]) => `${n} ${k}`).join(', ')}); includeInfo:true lists them`,
-        );
-      }
       return ok(lines.join('\n'));
     }),
   );

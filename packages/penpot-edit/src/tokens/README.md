@@ -58,7 +58,14 @@ applied in op 3 of another planner call on the result).
 After ops that can change resolved values (token edits, activation, deletes,
 imports) the applied tokens are propagated: their resolved values are
 written into the shapes again (Penpot `propagate-workspace-tokens`). Pass
-`propagate: false` to skip it.
+`propagate: false` to skip it. A plan that changes the library and re-syncs
+layers is `atomic`: if a layer changed since the read, nothing is written
+(never a token saying one value while some of its layers show another).
+
+`withTokenResync(file, plan)` (`resync.ts`) appends the same propagation to
+any plan that changes the token library outside `planTokens`; the journal's
+`planUndo` uses it, so undoing a token update also re-applies the restored
+value to the layers whose own undo was refused.
 
 Refs: a set by id or full name (`mode/dark`), a theme by id or
 `group/name` (`/name` or `name` without group).
