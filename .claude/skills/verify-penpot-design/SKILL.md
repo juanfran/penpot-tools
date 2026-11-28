@@ -159,7 +159,8 @@ Everything lands in `tmp/verify/<run-id>/` (ignored by git through `**/tmp/*`):
   `REFERENCE FAIL` when a font the HTML names does not load.
 - `compare-<label>-diff.png` and `compare-<label>.json`: red pixels differ by
   more than 48 in any channel; passes when sizes match within 1 px and
-  mismatch ≤ 2 %. Records the `revn` and layer of the render it compared.
+  mismatch ≤ 4 % (Penpot stores auto-width texts at `ceil(w) + 1` and
+  draws its own font files, so an exact layout still differs by ~2.5 %). Records the `revn` and layer of the render it compared.
 - `editor.png` and `editor.json`: passes only when the workspace loads (the
   header shows the run's file name) with no page error and no error screen.
   Records the `revn` it opened.

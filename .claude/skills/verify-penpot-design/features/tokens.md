@@ -47,13 +47,14 @@ Preconditions:
 
 ## Gotchas
 
-- Last proof run (2026-11-28, MCP `64d4c02`, run `20261128-074228-tokens-v2`):
+- Last proof run (2026-11-28, MCP `9882f0f`, run `20261128-090856-tokens-v3`):
   `AUDIT PASS 18/18`. The import links every `var(--x-y)` to the file's
   token `x.y` (`color.surface`, `radius.card`, `spacing.lg`), the `border`
-  shorthand links `strokeColor`, and the card renders in the token colours
-  (`EDITOR PASS`). The import warns when it cannot link a token (here: the
-  `/month` run of `Price` has its own colour, so `--color-on-surface` is not
-  linked on that text).
+  shorthand links `strokeColor`, and Penpot's render matches the reference
+  (`COMPARE PASS` 2.50 %), `EDITOR PASS`. The import warns when it cannot
+  link a token (the `/month` run of `Price` has its own colour, so
+  `--color-on-surface` is not linked on that text).
+- Same result at MCP `64d4c02`.
 - Earlier run (2026-11-28, MCP `9b368f2`) failed every import link: dashed
   CSS names (`color-surface`) with no warning, and no link from the
   `border` shorthand.

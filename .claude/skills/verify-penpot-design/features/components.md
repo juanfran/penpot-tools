@@ -52,19 +52,18 @@ Preconditions:
 
 ## Gotchas
 
-- Last proof run (2026-11-28, MCP `64d4c02`, run
-  `20261128-074717-components-v4`): `AUDIT PASS 5/5` for `components.`; the
-  full spec passes 52/53 (only `visual.card`, see layout-geometry.md).
-  `$N` references hit the variant they name, the copies are laid out in the
-  `Actions` row (Penpot's render and the editor agree), and the variant set
-  moves with `edit` `reparent`.
-- Moving the variant set out leaves `Actions` empty for a moment; the MCP
-  then turns it from hug to fixed at the set's height (97 px) and warns
-  "switched from auto to fixed sizing (its children fill it)". Without the
-  `set layoutItemVSizing: auto` op the row stays 97 px tall and overflows the
-  card. The engine ports Penpot's `change-v-sizing?`, whose `every?` is true
-  over no children, so Penpot likely does the same; the warning's reason is
-  wrong when no child is left.
+- Last proof run (2026-11-28, MCP `9882f0f`, run
+  `20261128-090941-components-v3`): the full pricing-card spec passes 53/53,
+  including `visual.card` (2.50 %) and `editor.opens`. `$N` references hit
+  the variant they name, the copies are laid out in the `Actions` row
+  (Penpot's render and the editor agree), and the variant set moves with
+  `edit` `reparent`.
+- Moving the variant set out leaves `Actions` empty for a moment; Penpot then
+  keeps the hugging row at its last size as fixed (97 px, the set's height).
+  The MCP says so ("`Actions` is now empty … to hug again: edit set {
+  layoutItemVSizing: 'auto' }"); the fixture's `set` op does that. Without it
+  the row stays 97 px tall and overflows the card.
+- Same component results at MCP `64d4c02`, where only `visual.card` failed.
 - Earlier run (2026-11-28, MCP `9b368f2`) failed: `$1` resolved to the first
   variant, copies placed into a flex board were not laid out, and a variant
   set could not be moved.

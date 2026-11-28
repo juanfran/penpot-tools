@@ -52,15 +52,15 @@ Preconditions:
 
 ## Gotchas
 
-- Last proof runs (2026-11-28, MCP `64d4c02`): `steps.json` (run
-  `20261128-074459-edits-steps-v2`) and `patch-steps.json` (run
-  `20261128-074516-edits-patch-steps-v2`) both `AUDIT FAIL 27/28`. Ids kept,
+- Last proof runs (2026-11-28, MCP `9882f0f`): `steps.json` (run
+  `20261128-091000-edits-steps-v3`) and `patch-steps.json` (run
+  `20261128-091019-edits-patch-steps-v3`) both `AUDIT PASS 28/28`. Ids kept,
   both labels changed and stayed `auto-width`, `color.accent` added without
-  dropping other links, nothing else changed, and both buttons now follow
-  their labels (`Choose plan` 119 → 99 px, `Details` 81 → 137 px), in
-  Penpot's render and in the editor. Only `visual.card` failed (7.16 %),
-  for the layout reasons in layout-geometry.md (taller `Header`, texts at
-  `ceil(width) + 1`).
+  dropping other links, nothing else changed, the buttons follow their
+  labels, and Penpot's render matches the edited design (`visual.card`
+  2.84 %); `EDITOR PASS`.
+- At MCP `64d4c02` the same runs failed only `visual.card` (7.16 %, the
+  rotated-badge row shift).
 - The import now links `Details`' border to `color.primary`, so the edit
   replaces that link on purpose: the spec lists `Details.strokeColor` in
   `preserve.allowAppliedChanges`.
