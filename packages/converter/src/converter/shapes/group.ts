@@ -2,11 +2,17 @@ import type { CircleShape, GroupShape, PathShape, Shape } from '../../penpot.typ
 import type { ConverterContext } from '../types';
 import { tag } from '../utils/html';
 import { mergeStyles } from '../utils/style';
-import { resolvePositionOutput } from '../visual/position';
+import {
+  combinedTransformStyle,
+  ownParentTransform,
+  resolvePositionOutput,
+} from '../visual/position';
+import { IDENTITY_MATRIX } from '../utils/transform';
 import { baseStylesNoTransform } from '../visual/base';
 import { hexOpacityToCss } from '../utils/color';
 import { renderShape } from './dispatch';
 import { shapeBox } from '../utils/geometry';
+import { pathContentToD } from '../utils/path-content';
 
 function isSvgOnlyGroup(children: Shape[]): boolean {
   const visible = children.filter((c) => !c.hidden);
@@ -38,7 +44,7 @@ function renderPathElement(shape: PathShape): string {
       | undefined) ?? {};
 
   return tag('path', {
-    d: shape.content,
+    d: pathContentToD(shape.content),
     fill: fillAttr,
     stroke: strokeAttr,
     'stroke-width': strokeWidthAttr,
@@ -107,7 +113,12 @@ function renderGroupAsSvg(shape: GroupShape, children: Shape[], ctx: ConverterCo
   const vw = shape.width;
   const vh = shape.height;
 
-  const base = baseStylesNoTransform(shape, ctx);
+  // The paths inside are drawn in world coordinates: no own transform, only
+  // the counter-transform of a transformed parent.
+  const base = mergeStyles(
+    baseStylesNoTransform(shape, ctx),
+    combinedTransformStyle(shape, ctx, IDENTITY_MATRIX),
+  );
   const posStyle = resolvePositionOutput(shape, ctx);
 
   const style = mergeStyles(posStyle, base);
@@ -148,7 +159,9 @@ export function renderGroup(
     return renderGroupAsSvg(shape, children, ctx);
   }
 
-  const base = baseStylesNoTransform(shape, ctx);
+  // Like a board: a rotated group draws rotated and lays its children out in
+  // its unrotated frame.
+  const base = mergeStyles(baseStylesNoTransform(shape, ctx), combinedTransformStyle(shape, ctx));
   const posStyle = resolvePositionOutput(shape, ctx);
   const maskStyle = shape.maskedGroup ? 'overflow: hidden;' : '';
 
@@ -172,6 +185,7 @@ export function renderGroup(
     _parentLayoutItemStyles: undefined,
     _offsetX: shapeBox(shape).x,
     _offsetY: shapeBox(shape).y,
+    _parentTransform: ownParentTransform(shape),
   };
   const inner = children.map((child) => renderShape(child, objects, childCtx)).join('');
 

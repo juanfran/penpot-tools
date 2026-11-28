@@ -521,6 +521,7 @@ export async function iconsSync(
     dryRun: !!v['dry-run'],
     journal: ctx.journal,
     ...(ctx.rt.lock ? { lock: ctx.rt.lock } : {}),
+    layout: ctx.layout,
     label: `cli icons sync ${dir}`,
   });
   const summary = summarize('icons sync', before, result);

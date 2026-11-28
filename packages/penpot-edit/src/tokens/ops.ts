@@ -135,6 +135,11 @@ export interface PlanTokensOptions {
   /** Re-write applied token values into shapes after value / activation changes. Default true. */
   propagate?: boolean;
   catalog?: FontCatalog;
+  /**
+   * Index of the first op in the caller's whole batch (messages say `op #N`,
+   * 0-based like `$N`). Given, every message is labelled even for one op.
+   */
+  firstOpIndex?: number;
 }
 
 export function planTokens(
@@ -145,8 +150,9 @@ export function planTokens(
   const b = new PlanBuilder(file);
   const list = Array.isArray(ops) ? ops : [ops];
   let valuesMayChange = false;
+  const base = opts.firstOpIndex;
   list.forEach((op, i) => {
-    b.label = list.length > 1 ? `op #${i + 1} (${op.op})` : '';
+    b.label = base !== undefined || list.length > 1 ? `op #${(base ?? 0) + i} (${op.op})` : '';
     if (runOp(b, op)) valuesMayChange = true;
   });
   b.label = '';

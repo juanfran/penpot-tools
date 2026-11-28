@@ -52,10 +52,11 @@ order: `Sub-features`, `How to get to it (user POV)`, `Driving it with ppv`,
 - [Design tokens](./tokens.md): token sets and themes, tokens applied to
   shapes, resolved values, nothing earlier lost.
 - [Components and variants](./components.md): repeated UI becomes components,
-  copies and variants.
+  copies and variants (`pricing-card/components.json`).
 - [Layout and geometry](./layout-geometry.md): flex layout, sizing, rotation,
   stacking order, visual match.
 - [Text and typography](./text-typography.md): fonts resolve, mixed runs
   survive, typographies are linked.
-- [Editing an existing design](./edits.md): edits keep layer ids and earlier
-  applied tokens.
+- [Editing an existing design](./edits.md): edits (by `edit` or by
+  `write_markup` patch) keep layer ids and earlier applied tokens, and
+  buttons follow their new labels.

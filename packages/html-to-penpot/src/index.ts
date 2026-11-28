@@ -3,6 +3,7 @@ import { measureHtml } from './measure/headless';
 import { prevalidateHtml } from './measure/prevalidate';
 import { buildTree, ROOT_ID } from './build/tree';
 import { measureTextJobs } from './build/measure-texts';
+import { mergeFittedNodes, textFitOverrides } from './build/text-fit';
 import { penpotFontsCss } from './build/fonts';
 import { placeFreeSpot } from './build/placement';
 import { regObjectsChange, shapesToAddChanges } from './changes/builder';
@@ -16,8 +17,10 @@ export type {
   MeasuredNode,
   TextRun,
   TextRunStyle,
+  CatalogToken,
+  TokenCatalog,
 } from './types';
-export { measureHtml, PREFLIGHT_CSS } from './measure/headless';
+export { measureHtml, PREFLIGHT_CSS, type SizeOverride } from './measure/headless';
 export { prevalidateHtml } from './measure/prevalidate';
 export {
   buildTree,
@@ -68,7 +71,7 @@ export async function buildShapesFromHtml(html: string, ctx: BuildContext): Prom
   const fontsCss =
     ctx.fontsCss ?? (baseUrl ? penpotFontsCss(html, baseUrl, ctx.fontCatalog) : undefined);
 
-  const { nodes, warnings: walkerWarnings } = await measureHtml({
+  const measureInput = {
     html,
     tokensCss: ctx.tokensCss,
     fontsCss,
@@ -77,39 +80,55 @@ export async function buildShapesFromHtml(html: string, ctx: BuildContext): Prom
     maxWidth: ctx.maxWidth,
     maxHeight: ctx.maxHeight,
     ...(baseUrl ? { network: { penpotBaseUrl: baseUrl } } : {}),
-  });
+  };
+  const { nodes: firstNodes, warnings: walkerWarnings } = await measureHtml(measureInput);
 
   const parentId = (ctx.parentId ?? ROOT_ID) as Uuid;
-  let rootOffset = ctx.rootPosition;
-  if (!rootOffset) {
-    const size = contentSize(nodes);
-    rootOffset = ctx.existingObjects
+  const offsetFor = (list: MeasuredNode[]) => {
+    if (ctx.rootPosition) return ctx.rootPosition;
+    const size = contentSize(list);
+    return ctx.existingObjects
       ? placeFreeSpot(ctx.existingObjects, size.width, size.height, { parentId })
       : { x: 0, y: 0 };
+  };
+  const build = (list: MeasuredNode[]) =>
+    buildTree({
+      nodes: list,
+      pageId: ctx.pageId,
+      rootOffset: offsetFor(list),
+      // Undefined when the caller didn't name it: the builder then prefers the
+      // top element's `data-name`.
+      rootName: ctx.rootName,
+      parentBoardId: parentId,
+      ...(ctx.frameId ? { frameId: ctx.frameId } : {}),
+      ...(ctx.preserveIds ? { preserveIds: true } : {}),
+      ...(ctx.wrap ? { wrap: ctx.wrap } : {}),
+      ...(ctx.fontCatalog ? { fontCatalog: ctx.fontCatalog } : {}),
+      ...(ctx.tokens ? { tokens: ctx.tokens } : {}),
+    });
+  const measureTexts = (t: ReturnType<typeof buildTree>) =>
+    measureTextJobs(t.shapes, t.textJobs, {
+      baseUrl: baseUrl!,
+      ...(ctx.penpotToken ? { token: ctx.penpotToken } : {}),
+      ...(ctx.fontCatalog ? { catalog: ctx.fontCatalog } : {}),
+      ...(ctx.textRenderer ? { renderer: ctx.textRenderer } : {}),
+    });
+
+  let nodes = firstNodes;
+  let tree = build(nodes);
+  let textWarnings = baseUrl ? await measureTexts(tree) : [];
+
+  // Text fitting: lay out again with Penpot's text sizes (`build/text-fit.ts`).
+  const overrides = baseUrl ? textFitOverrides(tree) : [];
+  if (overrides.length) {
+    const second = await measureHtml({ ...measureInput, sizeOverrides: overrides });
+    const merged = mergeFittedNodes(firstNodes, second.nodes, tree);
+    if (merged) {
+      nodes = merged;
+      tree = build(nodes);
+      textWarnings = await measureTexts(tree);
+    }
   }
-
-  const tree = buildTree({
-    nodes,
-    pageId: ctx.pageId,
-    rootOffset,
-    // Undefined when the caller didn't name it: the builder then prefers the
-    // top element's `data-name`.
-    rootName: ctx.rootName,
-    parentBoardId: parentId,
-    ...(ctx.frameId ? { frameId: ctx.frameId } : {}),
-    ...(ctx.preserveIds ? { preserveIds: true } : {}),
-    ...(ctx.wrap ? { wrap: ctx.wrap } : {}),
-    ...(ctx.fontCatalog ? { fontCatalog: ctx.fontCatalog } : {}),
-  });
-
-  const textWarnings = baseUrl
-    ? await measureTextJobs(tree.shapes, tree.textJobs, {
-        baseUrl,
-        ...(ctx.penpotToken ? { token: ctx.penpotToken } : {}),
-        ...(ctx.fontCatalog ? { catalog: ctx.fontCatalog } : {}),
-        ...(ctx.textRenderer ? { renderer: ctx.textRenderer } : {}),
-      })
-    : [];
 
   return {
     shapes: tree.shapes,

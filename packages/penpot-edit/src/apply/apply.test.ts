@@ -186,6 +186,72 @@ describe('mod-obj', () => {
     expect(sb['touched']).toBeUndefined();
   });
 
+  it('stores path content sent as segments in the form a fresh get-file returns (string)', () => {
+    const f = makeFile();
+    const segs = [
+      { command: 'move-to', params: { x: 0, y: 0 } },
+      { command: 'line-to', params: { x: 10.1, y: 0 } },
+      { command: 'close-path', params: {} },
+    ];
+    const p = { ...rect({}), type: 'path', content: segs };
+    applyChanges(f, [
+      ch({ type: 'add-obj', pageId: f.pageId, id: p.id, obj: p, frameId: ROOT_ID }),
+    ]);
+    const o = objectsOf(f, f.pageId);
+    // float32, printed like Penpot's JSON (Java Double.toString)
+    expect(o[p.id]!['content']).toBe('M0.0,0.0L10.100000381469727,0.0Z');
+    applyChanges(f, [
+      ch({
+        type: 'mod-obj',
+        pageId: f.pageId,
+        id: p.id,
+        operations: [
+          {
+            type: 'assign',
+            value: { content: [{ command: 'move-to', params: { x: 1, y: 2 } }] },
+          },
+        ],
+      }),
+    ]);
+    expect(o[p.id]!['content']).toBe('M1.0,2.0');
+    // a string is kept as sent
+    applyChanges(f, [
+      ch({
+        type: 'mod-obj',
+        pageId: f.pageId,
+        id: p.id,
+        operations: [{ type: 'set', attr: 'content', val: 'M1 2 L3 4' }],
+      }),
+    ]);
+    expect(o[p.id]!['content']).toBe('M1 2 L3 4');
+  });
+
+  it('sending the stored path again as segments is not a change (no touched on a copy)', () => {
+    const f = makeFile();
+    const p = { ...rect({ shapeRef: uuid() }), type: 'path', content: 'M0.0,0.0L10.0,0.0' };
+    seed(f, f.pageId, [p as never]);
+    applyChanges(f, [
+      ch({
+        type: 'mod-obj',
+        pageId: f.pageId,
+        id: p.id,
+        operations: [
+          {
+            type: 'set',
+            attr: 'content',
+            val: [
+              { command: 'move-to', params: { x: 0, y: 0 } },
+              { command: 'line-to', params: { x: 10, y: 0 } },
+            ],
+          },
+        ],
+      }),
+    ]);
+    const s = objectsOf(f, f.pageId)[p.id]!;
+    expect(s['content']).toBe('M0.0,0.0L10.0,0.0');
+    expect(s['touched']).toBeUndefined();
+  });
+
   it('assign of an SVG path Penpot parses itself (arcs) flags the replica approximate', () => {
     const f = makeFile();
     const p = { ...rect({}), type: 'path', content: 'M0,0L10,0Z' };

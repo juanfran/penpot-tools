@@ -53,7 +53,8 @@ const GROUP_INFO: Record<CssGroup, { penpot: string; notes?: string }> = {
   'grid-cell': { penpot: 'grid cell', notes: 'refused in patch mode (moving between cells)' },
   geometry: {
     penpot: 'x, y, width, height, rotation (measured)',
-    notes: '% sizes only inside flex/grid; translate() for page-level layers, rotate(-Ndeg) = N°',
+    notes:
+      '% sizes only inside flex/grid; translate() for page-level layers; matrix() / rotate(Ndeg) / scaleX(-1): rotation (clockwise) and flips, children of a rotated board in its unrotated frame',
   },
   'sizing-infer': { penpot: 'fill sizing', notes: 'flex:1 / width:100% on a flex child' },
   ignore: { penpot: '(ignored)' },

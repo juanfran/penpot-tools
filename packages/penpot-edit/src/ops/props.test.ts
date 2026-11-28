@@ -249,7 +249,201 @@ describe('bulk edits by selector (P2.21)', () => {
       ],
     });
     const post = roundTrip(s.f, plan);
-    expect(obj(post, s.p, s.body.id)).toMatchObject({ name: 'label-2', hidden: true });
-    expect(obj(post, s.p, s.note.id)).toMatchObject({ name: 'label-1', hidden: true });
+    // {index} follows reading order (Body is above Note), not the layer panel
+    expect(obj(post, s.p, s.body.id)).toMatchObject({ name: 'label-1', hidden: true });
+    expect(obj(post, s.p, s.note.id)).toMatchObject({ name: 'label-2', hidden: true });
+  });
+});
+
+describe('set on texts (content, not shape attributes)', () => {
+  const leaves = (t: Record<string, any>) =>
+    t.content.children[0].children.flatMap((p: any) => [p, ...p.children]);
+
+  it('fills recolour every paragraph and run, drop the shape fills, patch position-data in place', () => {
+    const s = scene();
+    const fills = [{ fillColor: '#6f6a5f', fillOpacity: 1 }];
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [{ op: 'set', selector: { name: 'Body', fill: '#333333' }, props: { fills } }],
+    });
+    const post = roundTrip(s.f, plan);
+    const t = obj(post, s.p, s.body.id);
+    for (const n of leaves(t)) expect(n.fills).toEqual(fills);
+    expect(t.positionData).toHaveLength(1);
+    expect(t.positionData[0]).toMatchObject({ fills, text: 'Hello', x: 10 });
+    expect(t.fills).toBeUndefined();
+    expect(plan.diff[0]!.attrs).toEqual(expect.arrayContaining(['content', 'positionData']));
+    expect(plan.warnings.join('\n')).not.toMatch(/position data cleared/);
+    // the selector now finds it by its new colour
+    const again = planEdit(post, {
+      pageId: s.p,
+      ops: [{ op: 'set', selector: { name: 'Body', fill: '#6f6a5f' }, props: { fills } }],
+    });
+    expect(again.changes).toEqual([]);
+  });
+
+  it('a text fill set by value unapplies its fill token', () => {
+    const s = scene();
+    const s2 = structuredClone(s.f);
+    (obj(s2, s.p, s.body.id) as any).appliedTokens = { fill: 'color.ink' };
+    const plan = planEdit(s2, {
+      pageId: s.p,
+      ops: [
+        { op: 'set', ids: s.body.id, props: { fills: [{ fillColor: '#111111', fillOpacity: 1 }] } },
+      ],
+    });
+    expect(obj(roundTrip(s2, plan), s.p, s.body.id).appliedTokens).toBeUndefined();
+  });
+
+  it('fontSize / fontWeight / fontFamily go into the runs with Penpot font ids; position-data is cleared for re-measuring', () => {
+    const s = scene();
+    const s2 = structuredClone(s.f);
+    const body = obj(s2, s.p, s.body.id) as any;
+    body.growType = 'auto-width';
+    body.appliedTokens = { typography: 'type.body', fill: 'color.ink' };
+    body.content.children[0].children[0].children[0].typographyRefId =
+      '7f3b32b9-4007-4796-bff9-000000000001';
+    const plan = planEdit(s2, {
+      pageId: s.p,
+      ops: [
+        {
+          op: 'set',
+          ids: s.body.id,
+          props: { fontSize: 18, fontWeight: 'bold', fontFamily: 'Inter', lineHeight: 1.4 },
+        },
+      ],
+    });
+    const post = roundTrip(s2, plan);
+    const t = obj(post, s.p, s.body.id);
+    const leaf = t.content.children[0].children[0].children[0];
+    expect(leaf).toMatchObject({
+      fontSize: '18',
+      fontId: 'gfont-inter',
+      fontFamily: 'Inter',
+      fontWeight: '700',
+      fontStyle: 'normal',
+      lineHeight: '1.4',
+      text: 'Hello',
+    });
+    expect(leaf.fontVariantId).toBe('700');
+    expect(leaf.typographyRefId).toBeUndefined();
+    expect(t.content.children[0].children[0].fontSize).toBe('18');
+    expect(t.positionData).toBeUndefined();
+    // the grow type is the text's: it is measured again, not fixed
+    expect(t.growType).toBe('auto-width');
+    // a typography token no longer describes the text; its fill token still does
+    expect(t.appliedTokens).toEqual({ fill: 'color.ink' });
+    expect(plan.warnings.join('\n')).toMatch(/position data cleared/);
+  });
+
+  it('fontWeight alone keeps the family and picks its variant', () => {
+    const s = scene();
+    const post = roundTrip(
+      s.f,
+      planEdit(s.f, {
+        pageId: s.p,
+        ops: [{ op: 'set', ids: s.body.id, props: { fontWeight: 700 } }],
+      }),
+    );
+    const leaf = obj(post, s.p, s.body.id).content.children[0].children[0].children[0];
+    expect(leaf).toMatchObject({
+      fontId: 'sourcesanspro',
+      fontWeight: '700',
+      fontVariantId: 'bold',
+    });
+  });
+
+  it('font props on a non-text are skipped with a warning; bad values are refused', () => {
+    const s = scene();
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [{ op: 'set', ids: [s.box.id, s.body.id], props: { fontSize: 20 } }],
+    });
+    expect(plan.warnings.join('\n')).toMatch(/fontSize not set on "Box": it is a rect/);
+    expect(
+      obj(roundTrip(s.f, plan), s.p, s.body.id).content.children[0].children[0].children[0]
+        .fontSize,
+    ).toBe('20');
+    expect(() =>
+      planEdit(s.f, { pageId: s.p, ops: [{ op: 'set', ids: s.body.id, props: { fontSize: -1 } }] }),
+    ).toThrow(/props.fontSize: expected a number > 0/);
+    expect(() =>
+      planEdit(s.f, {
+        pageId: s.p,
+        ops: [{ op: 'set', ids: s.body.id, props: { fontWeight: 'heavy' } }],
+      }),
+    ).toThrow(/props.fontWeight/);
+  });
+});
+
+describe('rename {index} in reading order', () => {
+  it('plain board: top-to-bottom, then left-to-right', () => {
+    const f = makeFile();
+    const p = f.pageId;
+    const card = frame({ name: 'Card', x: 0, y: 0, width: 300, height: 300 });
+    const at = (name: string, x: number, y: number) =>
+      rect({ name, parentId: card.id, frameId: card.id, x, y, width: 40, height: 40 });
+    // layer order (front first) deliberately unlike the visual one
+    const a = at('a', 0, 0);
+    const b = at('b', 100, 5);
+    const c = at('c', 0, 100);
+    const d = at('d', 100, 100);
+    seed(f, p, [card, c, a, d, b]);
+    const plan = planEdit(f, {
+      pageId: p,
+      ops: [{ op: 'rename', selector: { type: 'rect', within: card.id }, name: 'Cell {index}' }],
+    });
+    const post = roundTrip(f, plan);
+    expect([a, b, c, d].map((x) => obj(post, p, x.id).name)).toEqual([
+      'Cell 1',
+      'Cell 2',
+      'Cell 3',
+      'Cell 4',
+    ]);
+  });
+
+  it('flex board: the layout order; grid: by cell; explicit ids keep their order', () => {
+    const f = makeFile();
+    const p = f.pageId;
+    const row = frame({
+      name: 'Row',
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 40,
+      layout: 'flex',
+      layoutFlexDir: 'row-reverse',
+    });
+    const k = (name: string, x: number) =>
+      rect({ name, parentId: row.id, frameId: row.id, x, y: 0, width: 40, height: 40 });
+    // flex: `shapes` is back-to-front; visually (left-to-right) it is reversed
+    const k1 = k('k1', 0);
+    const k2 = k('k2', 50);
+    const k3 = k('k3', 100);
+    seed(f, p, [row, k3, k2, k1]);
+    const grid = frame({ name: 'Grid', x: 0, y: 100, width: 200, height: 200, layout: 'grid' });
+    const g = (name: string) =>
+      rect({ name, parentId: grid.id, frameId: grid.id, x: 0, y: 100, width: 10, height: 10 });
+    const g1 = g('g1');
+    const g2 = g('g2');
+    const g3 = g('g3');
+    (grid as any).layoutGridCells = {
+      c1: { id: 'c1', row: 1, column: 2, shapes: [g2.id] },
+      c2: { id: 'c2', row: 1, column: 1, shapes: [g1.id] },
+      c3: { id: 'c3', row: 2, column: 1, shapes: [g3.id] },
+    };
+    seed(f, p, [grid, g1, g3, g2]);
+    const plan = planEdit(f, {
+      pageId: p,
+      ops: [
+        { op: 'rename', selector: { childOf: row.id }, name: 'R{index}' },
+        { op: 'rename', selector: { childOf: grid.id }, name: 'G{index}' },
+        { op: 'rename', ids: [k3.id, k1.id], name: 'X{index}' },
+      ],
+    });
+    const post = roundTrip(f, plan);
+    expect(obj(post, p, k2.id).name).toBe('R2');
+    expect([g1, g2, g3].map((x) => obj(post, p, x.id).name)).toEqual(['G1', 'G2', 'G3']);
+    expect([k3, k1].map((x) => obj(post, p, x.id).name)).toEqual(['X1', 'X2']);
   });
 });

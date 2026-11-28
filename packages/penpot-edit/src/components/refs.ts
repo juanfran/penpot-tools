@@ -35,18 +35,27 @@ export interface ResolvedComponent {
   component: ComponentRecord;
   /** Set when the component is a variant: its properties as a formula. */
   variant?: string;
+  /**
+   * True when the reference named a whole variant set (its name) without a
+   * variant formula, so the set's default variant was taken. A warning says
+   * so. Never set for an exact component id.
+   */
+  defaulted?: boolean;
   warnings: string[];
 }
 
 const norm = (s: string) => splitPath(s).join(' / ');
 
 /**
- * Find the component a markup reference names. Looks in the file first,
- * then in the libraries (in the order given). Matching: exact `path / name`,
- * then the bare name, then case-insensitively. A variant set is matched by
- * its name and narrowed with `variant`; properties not given take the
- * values of the set's primary variant (the last one in the container, the
- * one Penpot shows first), and the closest variant wins.
+ * Find the component a reference names. Looks in the file first, then in
+ * the libraries (in the order given). An exact component id always resolves
+ * to that very component (with `variant`, to the closest variant of its set
+ * starting from its own values). Otherwise: exact `path / name`, then the
+ * bare name, then case-insensitively. A name shared by a variant set is a
+ * set-level reference: narrowed with `variant`, unlisted properties take the
+ * values of the set's default variant (the last one in the container, the
+ * one Penpot shows first) and the closest variant wins; without `variant`
+ * the default variant itself is returned, flagged `defaulted` with a warning.
  */
 export function resolveComponentRef(
   file: ReplicaFile,
@@ -106,7 +115,17 @@ export function resolveComponentRef(
     return { componentId: first.id, fileId: lib.id, component: first, warnings };
   }
   const comps = variantComponents(lib, first.variantId);
-  const primary = comps[0] ?? first;
+  if (byId && !ref.variant) {
+    return {
+      componentId: first.id,
+      fileId: lib.id,
+      component: first,
+      variant: propertiesToFormula(first.variantProperties ?? []),
+      warnings,
+    };
+  }
+  // the base the unlisted properties come from: the named component, or the set's default
+  const primary = byId ? first : (comps[0] ?? first);
   const asked = ref.variant ? formulaToProperties(ref.variant) : [];
   const names = (primary.variantProperties ?? []).map((p) => p.name);
   for (const a of asked) {
@@ -138,11 +157,19 @@ export function resolveComponentRef(
       0,
     );
   const best = exact.reduce((a, c) => (score(c) < score(a) ? c : a), exact[0]!);
+  const variant = propertiesToFormula(best.variantProperties ?? []);
+  const defaulted = !byId && !ref.variant;
+  if (defaulted) {
+    warnings.push(
+      `"${ref.component}" names the variant set "${componentFullName(first)}": no variant given, so its default variant ${variant} (${best.id}) was used; pass a variant formula or a component id to pick another`,
+    );
+  }
   return {
     componentId: best.id,
     fileId: lib.id,
     component: best,
-    variant: propertiesToFormula(best.variantProperties ?? []),
+    variant,
+    ...(defaulted ? { defaulted: true } : {}),
     warnings,
   };
 }

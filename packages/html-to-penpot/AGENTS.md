@@ -29,8 +29,8 @@ omitted = appended = on top), `rootName`, `rootPosition` (else placed right
 of `existingObjects`, else 0,0), `existingObjects` (page objects), `wrap`
 (`auto` | `never`), `preserveIds`, `penpotBaseUrl` + `penpotToken` +
 `fontCatalog` + `textRenderer` (fonts and text measurement from the
-instance), `tokensCss`, `fontsCss`, `autoLoadFonts`, `background`,
-`maxWidth/Height`.
+instance), `tokens` (the file's tokens: see Tokens), `tokensCss`,
+`fontsCss`, `autoLoadFonts`, `background`, `maxWidth/Height`.
 
 ## Pipeline
 
@@ -56,7 +56,17 @@ instance), `tokensCss`, `fontsCss`, `autoLoadFonts`, `background`,
 3. `build/measure-texts.ts` (only with `penpotBaseUrl`): penpot-text measures
    every text the way Penpot does → `positionData` and the auto-width /
    auto-height size. A single Chromium line stays single (box widened by at
-   most 4px / 5%).
+   most 4px / 5%). A chip text with a `textAnchor` is re-placed in its
+   board's content box as the flex layout would.
+   **Text fitting** (`build/text-fit.ts`): Chromium and Penpot size the same
+   text differently (Linux Chromium rounds glyph advances; Penpot stores
+   `ceil(w) + 1` / `ceil(h)`), so a box hugging a label would be a pixel or
+   two off what Penpot computes from its children. When any content-sized
+   text differs, the HTML is measured again with those sizes forced on the
+   text elements (or a chip's box) by `:nth-child` path (`domPath`,
+   `measureHtml({ sizeOverrides })`, hugging flex items `flex-shrink: 0` as
+   in Penpot); the tree is rebuilt from the second pass's boxes with the
+   first pass's grow types and the texts measured again.
 4. `changes/builder.ts`: one `add-obj` per shape. Children need no `index`
    (Penpot's `add-shape` keeps a parent `shapes` list that already names
    them). Roots get one only with `ctx.index`; otherwise they are appended,
@@ -70,7 +80,7 @@ instance), `tokensCss`, `fontsCss`, `autoLoadFonts`, `background`,
 | element with element children                         | `frame` (`data-type="group"` → `group`: no visuals, union box)    |
 | text, `<br>`, inline `<b> <em> <a> <u> <s> <span>`…   | one `text`, one leaf per styled run                               |
 | block of plain `<p>`s (no box, margins or attributes) | one `text`, one paragraph each                                    |
-| text leaf with box visuals (bg/border/shadow)         | `frame` + `"<name> text"` child (`build/chip-split.ts`)           |
+| text leaf with box visuals (bg/border/shadow)         | flex `frame` + `"<name> text"` child (`build/chip-split.ts`)      |
 | empty leaf                                            | `rect` (`data-type`: `circle`, `frame`)                           |
 | `<img data-penpot-media-id>`                          | `rect` with `fillImage` (`data-type="image"` → `image` shape)     |
 | inline `<svg>`                                        | `group` of `path`/`rect`/`circle` (penpot-geom `svgToShapeSpecs`) |
@@ -132,6 +142,34 @@ inward (and becomes `layoutItemMargin` inside a layout).
 - `object-fit`: cover → `keepAspectRatio`; contain / scale-down / none →
   `fillImage.transform`.
 
+## Tokens
+
+`var(--x)` in inline styles → `appliedTokens` (`tokens/extract.ts` claims,
+`tokens/link.ts` linker, `tokens/apply.ts` on the tree). Declarations are
+read in order (a later literal clears an earlier token); shorthands expand
+like CSS: `padding`/`margin` → `p1..p4`/`m1..m4`, `border-radius` →
+`r1..r4` (TL TR BR BL), `gap` → `rowGap`/`columnGap`, `border[-side]` /
+`outline` → `strokeColor` + `strokeWidthTop/Right/Bottom/Left` (a component
+without fallback is classified by its token type), `border-color`,
+`border[-side]-width`, a `box-shadow` ring → `strokeColor`, a whole
+`box-shadow: var()` → `shadow`, `width`/`height`/min/max, `opacity`,
+`rotate`. `color` and the font properties (`font-size`, `font-family`,
+`font-weight`, `line-height`, `letter-spacing`, `text-transform` →
+`textCase`, `text-decoration`) are inherited: they go on the texts at and
+below the element, and only when every run of the text has that value.
+Runs keep the inline styles between the text root and them
+(`TextRun.inlineStyles`: merged `<p>`s, inline `<span>`s); a text token is
+linked when every run ends up with it, else reported (`--x (color) on part
+of the text is not linked…`).
+
+With `ctx.tokens` (markup `import` passes the file's tokens and Penpot's
+applicability rules from penpot-edit), a name links only to a token whose
+CSS name (dots as dashes, `tokenToCssVarName`) matches, of a type that fits
+the attribute, on a layer that accepts it; anything else is a warning
+(`--x-y is not a token in this file; the value was used without a link`),
+never a dangling link. A `var()` inside a gradient / `calc()` / `font` is
+reported, not linked. Without `ctx.tokens` the CSS name is the token name.
+
 ## Layout
 
 - Flex: `layoutFlexDir`, `layoutWrapType`, justify / align items / content,
@@ -149,7 +187,21 @@ inward (and becomes `layoutItemMargin` inside a layout).
   stretch) · fix (authored length, leaves, SVGs, absolute) · auto (hug);
   min/max, margins, `align-self`, `position:absolute` → `layoutItemAbsolute`,
   `z-index` → `layoutItemZIndex`. Outside layouts `z-index` orders `shapes`.
-- Positions and sizes are Chromium's.
+- **Padded boxes** (`build/box-layout.ts`): a box with padding, background
+  or border around a single child (a button `<div>` around a `<p>`, or a
+  chip-split board + text) becomes a one-child flex column when the child
+  sits where that layout puts it: padding + border → `layoutPadding`, items
+  aligned where the child is (`stretch` when it spans a box that does not
+  hug), the box hugging (`auto`) where CSS sized it from its content. A
+  chip text becomes a tight auto-width text (auto-height when it wraps),
+  aligned by `text-align` or the chip's own flex alignment.
+  Outside a layout such a box hugs where CSS did (inline-block / absolute
+  without a width; a height that is not authored).
+- **`fill` in a hugging board** (`layout/fill-in-hug.ts`): Penpot sizes an
+  `auto` board without its `fill` children (they count with their min,
+  0.01). Main-axis `fill` there becomes content sizing; on the cross axis,
+  when no other child reaches the line, the largest `fill` child does.
+- Positions and sizes are Chromium's (after text fitting).
 
 ## Root
 

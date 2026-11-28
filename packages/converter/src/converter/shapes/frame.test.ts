@@ -375,42 +375,96 @@ describe('renderFrame', () => {
   // children already sit at their post-flip world coordinates (their
   // selrects encode the flip), so the extra CSS transform doubled it and
   // the icons inside rendered visibly mirrored.
-  describe('skips CSS transform on flipped / matrix-transformed frames', () => {
+  // Penpot's `transform` is the world matrix: a rotated / flipped board
+  // draws rotated, and its children carry the same matrix. The board emits
+  // its matrix; each child emits `P⁻¹ · own` and sits in the board's
+  // unrotated frame, so the CSS chain composes back to the stored world
+  // matrix. (An earlier model skipped the board's transform altogether,
+  // which left a rotated board's fill/border unrotated.)
+  describe('rotated / flipped frames draw like Penpot', () => {
     const flipYMatrix = { a: 1, b: 0, c: 0, d: -1, e: 0, f: 0 } as const;
-    const rotationMatrix = {
-      a: 0.7071067811865476,
-      b: 0.7071067811865475,
-      c: -0.7071067811865475,
-      d: 0.7071067811865476,
-      e: 0,
-      f: 0,
-    } as const;
+    const rot = (deg: number) => {
+      const r = (deg * Math.PI) / 180;
+      return { a: Math.cos(r), b: Math.sin(r), c: -Math.sin(r), d: Math.cos(r), e: 0, f: 0 };
+    };
 
-    it('does not emit `transform: matrix(...)` for a frame with flipY transform', () => {
-      const frame = makeFrame({
+    it('emits the stored matrix on a flipped / rotated board', () => {
+      const flipped = makeFrame({
         parentId: 'parent-frame' as Uuid,
         flipY: true,
         transform: { ...flipYMatrix },
         transformInverse: { ...flipYMatrix },
       });
-      const html = renderFrame(frame, [], {}, ctx);
-      expect(html).not.toMatch(/transform:\s*matrix\(/);
-      expect(html).not.toContain('0, -1');
+      expect(renderFrame(flipped, [], {}, ctx)).toContain('transform: matrix(1, 0, 0, -1, 0, 0);');
+      const rotated = makeFrame({ parentId: 'parent-frame' as Uuid, transform: rot(-12) });
+      expect(renderFrame(rotated, [], {}, ctx)).toContain(
+        'transform: matrix(0.9781, -0.2079, 0.2079, 0.9781, 0, 0);',
+      );
     });
 
-    it('does not emit `transform: matrix(...)` for a frame with flipX transform', () => {
-      const flipXMatrix = { a: -1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+    it('a child carrying the board rotation (stored data of a rotated stamp) draws untransformed inside it', () => {
+      // Stored by Penpot for `transform:rotate(-12deg)` on a 96×34 board:
+      // board and text share the matrix and the selrect.
+      const m = rot(-12);
       const frame = makeFrame({
+        id: 'stamp' as Uuid,
         parentId: 'parent-frame' as Uuid,
-        flipX: true,
-        transform: flipXMatrix,
-        transformInverse: flipXMatrix,
+        x: 200,
+        y: 40,
+        width: 96,
+        height: 34,
+        rotation: 348,
+        transform: m,
       });
-      const html = renderFrame(frame, [], {}, ctx);
-      expect(html).not.toMatch(/transform:\s*matrix\(/);
+      const text = {
+        ...makeChild('stamp-text'),
+        type: 'rect',
+        x: 200,
+        y: 40,
+        width: 96,
+        height: 34,
+        rotation: 348,
+        transform: m,
+        parentId: 'stamp' as Uuid,
+      } as unknown as Shape;
+      const html = renderFrame(frame, [text], { 'stamp-text': text }, ctx);
+      const frameOpen = html.match(/^<div [^>]*data-id="stamp"[^>]*>/)?.[0] ?? '';
+      expect(frameOpen).toContain('transform: matrix(0.9781, -0.2079, 0.2079, 0.9781, 0, 0);');
+      const child = html.match(/<div [^>]*data-id="stamp-text"[^>]*>/)?.[0] ?? '';
+      expect(child).toContain('left: 0px;');
+      expect(child).toContain('top: 0px;');
+      expect(child).not.toContain('transform');
     });
 
-    it('does not propagate the frame matrix to a child path (no double-flip)', () => {
+    it('an unrotated child of a rotated board is counter-rotated about its own centre, at its mapped centre', () => {
+      const frame = makeFrame({
+        id: 'b' as Uuid,
+        parentId: 'parent-frame' as Uuid,
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 100,
+        transform: rot(90),
+      });
+      // World centre (100, 0): 50 above the board centre (100, 50). In the
+      // board's frame (rotated 90° cw) that is 50 to the left of centre.
+      const child = {
+        ...makeChild('c'),
+        type: 'rect',
+        x: 90,
+        y: -10,
+        width: 20,
+        height: 20,
+        parentId: 'b' as Uuid,
+      } as unknown as Shape;
+      const html = renderFrame(frame, [child], { c: child }, ctx);
+      const el = html.match(/<div [^>]*data-id="c"[^>]*>/)?.[0] ?? '';
+      expect(el).toContain('left: 40px;');
+      expect(el).toContain('top: 40px;');
+      expect(el).toContain('transform: matrix(0, -1, 1, 0, 0, 0);');
+    });
+
+    it('a world-coordinate path inside a flipped board gets the counter-flip (no double flip)', () => {
       const frame = makeFrame({
         parentId: 'parent-frame' as Uuid,
         id: 'icon-board' as Uuid,
@@ -422,8 +476,6 @@ describe('renderFrame', () => {
         transform: { ...flipYMatrix },
         transformInverse: { ...flipYMatrix },
       });
-      // A path child whose selrect is in post-flip world coords — its `x`/`y`
-      // are null and `resolvePositionOutput` falls back to selrect.
       const pathChild: Shape = {
         id: 'icon-path' as Uuid,
         name: 'icon',
@@ -434,7 +486,6 @@ describe('renderFrame', () => {
         height: 40,
         selrect: { x: 50, y: 20, width: 30, height: 40 },
         points: [],
-        // The child's own transform also includes a flipY (inherited).
         transform: { ...flipYMatrix },
         transformInverse: { ...flipYMatrix },
         parentId: 'icon-board' as Uuid,
@@ -443,34 +494,12 @@ describe('renderFrame', () => {
         fills: [{ fillColor: '#123456' as HexColor }],
         flipY: true,
       } as unknown as Shape;
-      const objects: Record<string, Shape> = { 'icon-path': pathChild };
-
-      const html = renderFrame(frame, [pathChild], objects, ctx);
-
-      // The frame's own div must not carry a matrix transform.
-      const frameOpen = html.match(/^<div [^>]*data-id="icon-board"[^>]*>/)?.[0] ?? '';
-      expect(frameOpen).not.toMatch(/transform:\s*matrix\(/);
-
-      // The child path renders at its world-space selrect (offset by the frame's x/y == 0).
-      expect(html).toContain('left: 50px;');
-      expect(html).toContain('top: 20px;');
-    });
-
-    it('does not emit `transform: matrix(...)` for a frame with a 45° rotation matrix either', () => {
-      const frame = makeFrame({
-        parentId: 'parent-frame' as Uuid,
-        transform: { ...rotationMatrix },
-        transformInverse: {
-          a: rotationMatrix.a,
-          b: -rotationMatrix.b,
-          c: -rotationMatrix.c,
-          d: rotationMatrix.d,
-          e: 0,
-          f: 0,
-        },
-      });
-      const html = renderFrame(frame, [], {}, ctx);
-      expect(html).not.toMatch(/transform:\s*matrix\(/);
+      const html = renderFrame(frame, [pathChild], { 'icon-path': pathChild }, ctx);
+      const svg = html.match(/<svg [^>]*data-id="icon-path"[^>]*>/)?.[0] ?? '';
+      // centre (65, 40) is on the flip axis: same place, flipped back
+      expect(svg).toContain('left: 50px;');
+      expect(svg).toContain('top: 20px;');
+      expect(svg).toContain('transform: matrix(1, 0, 0, -1, 0, 0);');
     });
   });
 

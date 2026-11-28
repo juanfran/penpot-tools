@@ -874,3 +874,212 @@ describe('a variant set from scratch', () => {
     expect(r.variant).toBe('Type=Secondary, State=Default');
   });
 });
+
+describe('references resolve to the exact component', () => {
+  function set3() {
+    let file: ReplicaFile = makeFile();
+    const pageId = file.data.pages[0]!;
+    const a = frame({ name: 'Button / Primary', x: 0, y: 0, width: 100, height: 40 });
+    const b = frame({ name: 'Button / Secondary', x: 150, y: 0, width: 120, height: 40 });
+    seed(file, pageId, [a, b]);
+    const ca = planCreateComponent(file, { pageId, shapeIds: [a.id] });
+    file = apply(file, ca);
+    const cb = planCreateComponent(file, { pageId, shapeIds: [b.id] });
+    file = apply(file, cb);
+    file = apply(file, planCombineAsVariants(file, { pageId, mainIds: [a.id, b.id] }));
+    const add = planAddVariant(file, cb.componentId);
+    file = apply(file, add);
+    return {
+      file,
+      pageId,
+      primary: ca.componentId,
+      secondary: cb.componentId,
+      third: add.componentId,
+    };
+  }
+
+  it('an exact id is that component, never the set default', () => {
+    const s = set3();
+    for (const id of [s.secondary, s.third]) {
+      const r = resolveComponentRef(s.file, [], { component: id });
+      expect(r.componentId).toBe(id);
+      expect(r.defaulted).toBeUndefined();
+      expect(r.warnings).toEqual([]);
+    }
+  });
+
+  it('a set name without a variant takes the default variant and says so', () => {
+    const s = set3();
+    const r = resolveComponentRef(s.file, [], { component: 'Button' });
+    expect(r.componentId).toBe(s.primary);
+    expect(r.defaulted).toBe(true);
+    expect(r.warnings.join()).toMatch(/default variant/);
+  });
+
+  it('an id plus a variant narrows from that component', () => {
+    const s = set3();
+    const r = resolveComponentRef(s.file, [], {
+      component: s.third,
+      variant: 'Property 1=Secondary',
+    });
+    expect(r.componentId).toBe(s.secondary);
+  });
+
+  it('every op that takes a component acts on the one referenced', () => {
+    const s = set3();
+    // add-variant on Secondary duplicates Secondary
+    const add = planAddVariant(
+      s.file,
+      resolveComponentRef(s.file, [], { component: s.secondary }).componentId,
+    );
+    const post = apply(s.file, add);
+    const comps = post.data.components as Rec;
+    // the duplicate is Secondary's (120 wide), with a fresh value like the editor's
+    expect(objectsOf(post, s.pageId)[comps[add.componentId].mainInstanceId]!['width']).toBe(120);
+    expect(comps[add.componentId].variantProperties[0].value).toMatch(/^Value \d+$/);
+    // set-variant-property on the third variant changes the third variant
+    const third = resolveComponentRef(post, [], { component: s.third }).componentId;
+    const after = apply(post, planSetVariantPropertyValue(post, third, 0, 'Ghost'));
+    expect((after.data.components as Rec)[s.third].variantProperties[0].value).toBe('Ghost');
+    expect((after.data.components as Rec)[s.primary].variantProperties[0].value).toBe('Primary');
+    // rename, delete and instantiate by id
+    const inst = planInstantiate(
+      post,
+      null,
+      resolveComponentRef(post, [], { component: s.secondary }).componentId,
+      {
+        pageId: s.pageId,
+        x: 0,
+        y: 500,
+      },
+    );
+    expect(objectsOf(apply(post, inst), s.pageId)[inst.copyId]!['componentId']).toBe(s.secondary);
+    const del = apply(
+      post,
+      planDeleteComponent(post, resolveComponentRef(post, [], { component: s.third }).componentId),
+    );
+    expect((del.data.components as Rec)[s.third].deleted).toBe(true);
+    expect((del.data.components as Rec)[s.secondary].deleted).toBeUndefined();
+  });
+});
+
+describe('combine names', () => {
+  function two(names: [string, string]) {
+    let file: ReplicaFile = makeFile();
+    const pageId = file.data.pages[0]!;
+    const a = frame({ name: names[0], x: 0, y: 0, width: 100, height: 40 });
+    const b = frame({ name: names[1], x: 150, y: 0, width: 100, height: 40 });
+    seed(file, pageId, [a, b]);
+    file = apply(file, planCreateComponent(file, { pageId, shapeIds: [a.id] }));
+    file = apply(file, planCreateComponent(file, { pageId, shapeIds: [b.id] }));
+    return { file, pageId, a: a.id, b: b.id };
+  }
+
+  it('no common path: "Component", values from the names (as the editor)', () => {
+    const s = two(['Primary', 'Secondary']);
+    const c = planCombineAsVariants(s.file, { pageId: s.pageId, mainIds: [s.a, s.b] });
+    const o = objectsOf(apply(s.file, c), s.pageId);
+    expect(o[c.variantId]!['name']).toBe('Component');
+    expect([o[s.a]!['variantName'], o[s.b]!['variantName']]).toEqual(['Primary', 'Secondary']);
+  });
+
+  it('a given name names the set, the mains and the components', () => {
+    const s = two(['Primary', 'Secondary']);
+    const c = planCombineAsVariants(s.file, {
+      pageId: s.pageId,
+      mainIds: [s.a, s.b],
+      name: 'Forms / Button',
+    });
+    const post = apply(s.file, c);
+    const o = objectsOf(post, s.pageId);
+    expect(o[c.variantId]!['name']).toBe('Forms / Button');
+    expect([o[s.a]!['name'], o[s.b]!['name']]).toEqual(['Forms / Button', 'Forms / Button']);
+    expect([o[s.a]!['variantName'], o[s.b]!['variantName']]).toEqual(['Primary', 'Secondary']);
+    for (const comp of variantComponents(post, c.variantId))
+      expect([comp.path, comp.name]).toEqual(['Forms', 'Button']);
+  });
+});
+
+describe('instantiate into a flex parent: visual order', () => {
+  function row(dir = 'row') {
+    const k = kit();
+    const r = frame({
+      name: 'Row',
+      x: 0,
+      y: 1000,
+      width: 600,
+      height: 100,
+      layout: 'flex',
+      layoutFlexDir: dir,
+    });
+    const a = rect({
+      name: 'A',
+      parentId: r.id,
+      frameId: r.id,
+      x: 10,
+      y: 1010,
+      width: 20,
+      height: 20,
+    });
+    const b = rect({
+      name: 'B',
+      parentId: r.id,
+      frameId: r.id,
+      x: 40,
+      y: 1010,
+      width: 20,
+      height: 20,
+    });
+    seed(k.file, k.pageId, [r, a, b]);
+    return { ...k, row: r.id, a: a.id, b: b.id };
+  }
+  const shapesOf = (f: ReplicaFile, p: Uuid, id: Uuid) => objectsOf(f, p)[id]!['shapes'] as Uuid[];
+  const put = (s: ReturnType<typeof row>, opts: Rec) => {
+    const plan = planInstantiate(s.file, null, s.ids['btnComp']!, {
+      pageId: s.pageId,
+      parentId: s.row,
+      x: 0,
+      y: 1000,
+      ...opts,
+    });
+    return { list: shapesOf(apply(s.file, plan), s.pageId, s.row), id: plan.copyId };
+  };
+
+  it('row: Penpot lays out shapes last-first; a new copy goes visually last', () => {
+    const s = row();
+    // visual order now: B, A (shapes [A, B])
+    const d = put(s, {});
+    expect(d.list).toEqual([d.id, s.a, s.b]);
+    const first = put(s, { index: 0 });
+    expect(first.list).toEqual([s.a, s.b, first.id]);
+    const mid = put(s, { index: 1 });
+    expect(mid.list).toEqual([s.a, mid.id, s.b]);
+    // above = visually right before, below = visually right after
+    const before = put(s, { above: s.b });
+    expect(before.list).toEqual([s.a, s.b, before.id]);
+    const between = put(s, { above: s.a });
+    expect(between.list).toEqual([s.a, between.id, s.b]);
+    const after = put(s, { below: s.a });
+    expect(after.list).toEqual([after.id, s.a, s.b]);
+  });
+
+  it('row-reverse / column-reverse: visual order is shapes order', () => {
+    const s = row('row-reverse');
+    const d = put(s, {});
+    expect(d.list).toEqual([s.a, s.b, d.id]);
+    const first = put(s, { index: 0 });
+    expect(first.list).toEqual([first.id, s.a, s.b]);
+  });
+
+  it('no layout: index is the layer index (unchanged)', () => {
+    const k = kit();
+    const plan = planInstantiate(k.file, null, k.ids['btnComp']!, {
+      pageId: k.pageId,
+      parentId: k.ids['host'],
+      x: 0,
+      y: 600,
+      index: 0,
+    });
+    expect(shapesOf(apply(k.file, plan), k.pageId, k.ids['host']!)[0]).toBe(plan.copyId);
+  });
+});

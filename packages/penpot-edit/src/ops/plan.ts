@@ -72,7 +72,7 @@ export function planEdit(
       ctx.fail(`unknown op; expected one of ${[...OP_KINDS].join(', ')}`);
     }
     const targets = resolveTargets(ctx, op, results);
-    const created = runOp(ctx, op, targets, results);
+    const created = runOp(ctx, op, targets, results, opts);
     results.push({ op: op.op, targets, created });
     ctx.rootIds.push(...(created.length ? created : targets.filter((t) => ctx.shape(t))));
   });
@@ -149,7 +149,14 @@ function num(ctx: PlanContext, v: unknown, what: string): number | undefined {
   return v as number;
 }
 
-function runOp(ctx: PlanContext, op: EditOp, ids: Uuid[], results: OpResult[]): Uuid[] {
+function runOp(
+  ctx: PlanContext,
+  op: EditOp,
+  ids: Uuid[],
+  results: OpResult[],
+  opts: PlanEditOptions,
+): Uuid[] {
+  const setOpts = opts.fontCatalog ? { catalog: opts.fontCatalog } : {};
   switch (op.op) {
     case 'move':
       moveOp(ctx, ids, op);
@@ -236,7 +243,7 @@ function runOp(ctx: PlanContext, op: EditOp, ids: Uuid[], results: OpResult[]): 
         name: op.name,
       });
     case 'rename':
-      renameShapes(ctx, ids, op.name);
+      renameShapes(ctx, ids, op.name, op.selector !== undefined);
       return [];
     case 'hide':
     case 'show':
@@ -256,13 +263,13 @@ function runOp(ctx: PlanContext, op: EditOp, ids: Uuid[], results: OpResult[]): 
           ctx,
           ids,
           { name: op.name, layout: op.layout, props: props as never },
-          (id, p) => applySetProps(ctx, id, checkSetProps(ctx, p)),
+          (id, p) => applySetProps(ctx, id, checkSetProps(ctx, p), setOpts),
         ),
       ];
     }
     case 'set': {
       const props = checkSetProps(ctx, op.props);
-      for (const id of ids) applySetProps(ctx, id, props);
+      for (const id of ids) applySetProps(ctx, id, props, setOpts);
       return [];
     }
   }

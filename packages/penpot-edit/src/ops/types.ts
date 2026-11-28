@@ -2,6 +2,7 @@
  * Input of `planEdit`: a batch of structural and property edits on one page.
  * See README.md next to this file for the semantics of each op.
  */
+import type { FontCatalog } from '@penpot-tools/penpot-text';
 import type { Selector } from '../find/selector.ts';
 import type { Uuid } from '../types.ts';
 
@@ -161,6 +162,17 @@ export interface SetProps {
   constraintsV?: string;
   /** Replace a text's content, keeping the style of its first run. `\n` starts a paragraph. */
   text?: string;
+  // text style, written into every paragraph and run of a text's content
+  /** Family name or Penpot font id (`Inter`, `gfont-inter`); the variant closest to the weight/style. */
+  fontFamily?: string;
+  fontSize?: number | string;
+  /** 100…900, `normal` or `bold`. */
+  fontWeight?: number | string;
+  fontStyle?: 'normal' | 'italic';
+  /** Multiplier of the font size (Penpot's line height). */
+  lineHeight?: number | string;
+  /** px. */
+  letterSpacing?: number | string;
   /** Merged key by key into the shape's applied tokens; `null` removes a key. */
   appliedTokens?: Record<string, string | null>;
   // layout container (boards)
@@ -229,6 +241,8 @@ export interface PlanEditInput {
 export interface PlanEditOptions {
   /** Id generator for new shapes (tests). */
   newId?: () => Uuid;
+  /** Fonts `set` resolves `fontFamily` / `fontWeight` against (default: Penpot's builtin + Google fonts). */
+  fontCatalog?: FontCatalog;
 }
 
 /** What one op did, for the caller (`created` feeds `$N` references). */

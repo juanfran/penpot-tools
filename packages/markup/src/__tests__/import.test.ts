@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { simulate } from '@penpot-tools/penpot-edit';
+import { simulate, type Uuid } from '@penpot-tools/penpot-edit';
 import { planMarkupImport } from '../import.ts';
 import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
@@ -50,5 +50,53 @@ describe('planMarkupImport', () => {
       measureText: sameSizeText,
     });
     expect(again.changes).toEqual([]);
+  });
+
+  it('links var() references to the file tokens by CSS name, never to a missing one', async () => {
+    const { file } = cardFile();
+    file.tokens = {
+      sets: [
+        {
+          id: 'set' as Uuid,
+          name: 'core',
+          tokens: [
+            { id: 't1' as Uuid, name: 'color.surface', type: 'color', value: '#0f172a' },
+            { id: 't2' as Uuid, name: 'color.primary', type: 'color', value: '#6366f1' },
+            { id: 't3' as Uuid, name: 'spacing.md', type: 'spacing', value: '12' },
+          ],
+        },
+      ],
+      themes: [],
+      activeThemes: [],
+    };
+    const plan = await planMarkupImport({
+      file,
+      pageId: file.pageId,
+      markup: `<div data-name="Card" style="display:flex;width:200px;gap:var(--spacing-md, 8px);padding:var(--spacing-md);background:var(--color-surface, #000);border:1px solid var(--color-primary, #f00);border-radius:var(--radius-card, 16px)">
+  <p data-name="Label" style="color:var(--color-primary)">Hi</p>
+</div>`,
+      build: { autoLoadFonts: false },
+    });
+    const post = simulate(file, plan.changes).post;
+    const objects = pageObjects(post, file.pageId);
+    const card = objects[plan.rootIds[0]!]!;
+    expect(card['appliedTokens']).toEqual({
+      fill: 'color.surface',
+      strokeColor: 'color.primary',
+      rowGap: 'spacing.md',
+      columnGap: 'spacing.md',
+      p1: 'spacing.md',
+      p2: 'spacing.md',
+      p3: 'spacing.md',
+      p4: 'spacing.md',
+    });
+    // Laid out with the token value, not the fallback.
+    expect(card['fills']).toEqual([{ fillColor: '#0f172a', fillOpacity: 1 }]);
+    expect((card['layoutGap'] as { columnGap: number }).columnGap).toBe(12);
+    const text = Object.values(objects).find((o) => o['parentId'] === card.id)!;
+    expect(text['appliedTokens']).toEqual({ fill: 'color.primary' });
+    expect(plan.warnings.join('\n')).toContain(
+      '--radius-card is not a token in this file; the value was used without a link',
+    );
   });
 });

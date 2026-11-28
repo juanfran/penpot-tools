@@ -6,6 +6,7 @@
         {
           "op": "create-set",
           "name": "core",
+          "active": true,
           "tokens": [
             { "name": "color.surface", "type": "color", "value": "#0f172a" },
             { "name": "color.on-surface", "type": "color", "value": "#f8fafc" },
@@ -17,6 +18,23 @@
             { "name": "spacing.md", "type": "spacing", "value": "16" },
             { "name": "spacing.lg", "type": "spacing", "value": "24" }
           ]
+        },
+        { "op": "create-theme", "name": "Dark", "sets": ["core"] }
+      ]
+    }
+  },
+  {
+    "tool": "library",
+    "args": {
+      "ops": [
+        {
+          "op": "add-typography",
+          "name": "Heading/L",
+          "fontFamily": "Inter",
+          "fontWeight": "700",
+          "fontSize": "24",
+          "lineHeight": "1.2",
+          "letterSpacing": "0"
         }
       ]
     }
@@ -30,5 +48,14 @@
       "markup": { "$file": "design.html" },
       "screenshot": true
     }
+  },
+  {
+    "tool": "library",
+    "args": {
+      "ops": [
+        { "op": "apply-typography", "typography": "Heading/L", "ids": ["${shape:Plan name}"] }
+      ]
+    },
+    "continueOnError": true
   }
 ]

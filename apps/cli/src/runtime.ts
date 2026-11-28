@@ -10,6 +10,8 @@ import {
   Journal,
   PenpotClient,
   ReplicaStore,
+  penpotTextMeasurer,
+  type LayoutPassOptions,
   type LockOptions,
   type PenpotWriteClient,
   type ReplicaFile,
@@ -48,6 +50,8 @@ export interface Runtime {
   render?: RenderFn;
   /** Lock options for writes (tests point them to a temp dir). */
   lock?: LockOptions;
+  /** Layout pass options for writes (tests: a fake text measurer, or `false`). Default: penpot-text against the instance. */
+  layout?: LayoutPassOptions | false;
 }
 
 /** Bad invocation: exit code 2, usage hint. */
@@ -142,6 +146,12 @@ export class Context {
         : new PenpotClient({ ...cfg, clientName: 'penpot-tools-cli/0.1.0' });
     }
     return this.clientInstance;
+  }
+
+  /** What `executeWrite` re-lays out with: texts the layout resizes are measured with penpot-text. */
+  get layout(): LayoutPassOptions | false {
+    if (this.rt.layout !== undefined) return this.rt.layout;
+    return { measureText: penpotTextMeasurer({ baseUrl: this.baseUrl, token: this.getToken() }) };
   }
 
   get store(): ReplicaStore {

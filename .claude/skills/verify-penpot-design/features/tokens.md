@@ -36,8 +36,10 @@ Preconditions:
 - **Record the before state.** Run `$P snapshot $R before`. Prints
   `SNAPSHOT before`.
 - **Create tokens and the design.** Run `$P play $R $F/pricing-card/steps.json`.
-  Prints `TOOL-OK` for `tokens` and `write_markup`.
+  Prints `TOOL-OK` for `tokens`, `library` and `write_markup`.
 - **Record the after state.** Run `$P snapshot $R after`.
+- **See it.** Run `$P render $R "Pricing card" card` and `$P editor $R`
+  (after the snapshot). The card shows the token colours; `EDITOR PASS`.
 - **Audit.** Run
   `$P audit $R $F/pricing-card/spec.json after tokens.,preserve.token`. Every
   line reads `PASS` and the command prints `AUDIT PASS`; `audit-after.md`
@@ -45,18 +47,24 @@ Preconditions:
 
 ## Gotchas
 
-- The tools changed after the last proof run: `tokens` edits sets/tokens with
-  `set-token-set` / `set-token` (never `set-tokens-lib`) and can create
-  themes. Re-run before quoting a result.
-- Previous proof run (2026-11-24, MCP `00088f6`, old tools) failed this journey:
-  `preserve.token-sets` lost `legacy` (`create_token_set` sent
-  `set-tokens-lib`, which replaces the whole library), `radius.card` was
-  missing although `steps.json` asked for it, and every applied token used the
-  dashed CSS name (`color-surface`) instead of the token's name
-  (`color.surface`), so the links point at tokens that do not exist.
-- `tokens.theme.Dark` needs a `create-theme` op in the fixture steps; add it
-  rather than loosening the spec.
+- Last proof run (2026-11-28, MCP `9b368f2`, run `20261127-235801-tokens`,
+  `AUDIT FAIL 12/18`): sets, the `Dark` theme, every token with its type and
+  value, `tokens.resolved.*` and every `preserve.token*` line passed. These
+  failed:
+  - every `tokens.applied.*` link written by `write_markup` import uses the
+    CSS name (`color-surface`, `radius-card`, `spacing-lg`), not the file's
+    token (`color.surface`), and no warning says so. The import never looks
+    at the file's tokens; the patch path does (`--color-accent` →
+    `color.accent`).
+  - `tokens.applied.Details.strokeColor`: `border: 1px solid var(--…)` (the
+    shorthand) links no token; only `border-color` does.
+- `tokens.theme.Dark` comes from the `create-theme` op in
+  `pricing-card/steps.json`; `core` is created with `active: true`, because a
+  second set is inactive by default (Penpot behaviour; the MCP warns).
+- Active sets live in `data.tokensStatus` (set ids). `tokensLib.$metadata`
+  `activeSets` in `get-file` is the legacy copy and can list fewer sets.
 - `tokens.resolved.*` can pass while `tokens.applied.*` fails: the colour
   came from the CSS fallback, not from the token.
 - `tokensLib` in `get-file` JSON is DTCG: set names at the top level, nested
-  groups, `$value`/`$type` leaves, `$themes`, `$metadata`.
+  groups, `$value`/`$type` leaves (`borderRadius`, not `border-radius`; the
+  audit compares both spellings as one), `$themes`, `$metadata`.

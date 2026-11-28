@@ -140,6 +140,8 @@ export function registerWriteMarkupTool(server: McpServer): void {
         ...(penpot ? { penpot } : {}),
         serialize: { ...EDITABLE_OPTIONS, pageId: pageId as never },
         fontCatalog: catalog,
+        // `base` may be the (advanced) snapshot of an older read: refusals then say it is stale
+        currentRevn: current.revn,
       });
       if (plan.changes.length === 0) {
         return {

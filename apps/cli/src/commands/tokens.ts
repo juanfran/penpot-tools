@@ -146,6 +146,7 @@ export async function tokensSync(
     dryRun: !!v['dry-run'],
     journal: ctx.journal,
     ...(ctx.rt.lock ? { lock: ctx.rt.lock } : {}),
+    layout: ctx.layout,
     label: `cli tokens sync ${src}`,
   });
   const summary = summarize('tokens sync', before, res);

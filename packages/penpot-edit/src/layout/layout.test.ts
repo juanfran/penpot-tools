@@ -1,0 +1,600 @@
+import { mkdtempSync, promises as fs } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Change } from '@penpot-tools/penpot-model';
+import { afterEach, describe, expect, it } from 'vitest';
+import { executeUndo, executeWrite } from '../execute.ts';
+import { Journal } from '../journal.ts';
+import { ReplicaStore } from '../replica.ts';
+import { FakePenpotClient } from '../testing/fake-client.ts';
+import { frame, group, makeFile, objectsOf, rect, seed, uuid } from '../testing/fixtures.ts';
+import type { Shape, Uuid, WritePlan } from '../types.ts';
+import { flexOrder, solveFlex } from './flex.ts';
+import { solveGrid } from './grid.ts';
+import { containerProps, type ContainerProps } from './props.ts';
+import { mayAffectLayout, withLayout } from './engine.ts';
+
+const props = (o: Partial<ContainerProps> = {}): ContainerProps => ({
+  kind: 'flex',
+  dir: 'row',
+  rowGap: 0,
+  columnGap: 0,
+  padding: { top: 0, right: 0, bottom: 0, left: 0 },
+  justifyContent: 'stretch',
+  alignItems: 'start',
+  alignContent: 'stretch',
+  justifyItems: 'start',
+  wrap: false,
+  ...o,
+});
+const m0 = { top: 0, right: 0, bottom: 0, left: 0 };
+const child = (id: string, w: number, h: number, o: Record<string, unknown> = {}) => ({
+  id,
+  box: { x: 0, y: 0, width: w, height: h },
+  hFill: false,
+  vFill: false,
+  margin: m0,
+  ...o,
+});
+
+describe('solveFlex (numbers recorded from the Penpot editor)', () => {
+  it('row, center, uneven padding, fill child, align-self start falls back to align-items', () => {
+    // shapes [A, B, C] → laid out C, B, A
+    const res = solveFlex({
+      box: { x: 100, y: 100, width: 400, height: 200 },
+      props: props({
+        columnGap: 10,
+        padding: { top: 10, right: 20, bottom: 30, left: 40 },
+        justifyContent: 'center',
+        alignItems: 'center',
+      }),
+      autoW: false,
+      autoH: false,
+      children: flexOrder(
+        [
+          child('A', 50, 40),
+          child('B', 60, 80, { hFill: true }),
+          child('C', 30, 20, { alignSelf: 'start' }),
+        ],
+        false,
+      ),
+    });
+    const by = Object.fromEntries(res.children.map((c) => [c.id, c]));
+    expect(by['C']).toMatchObject({ x: 130, y: 180 });
+    expect(by['B']!.x).toBeCloseTo(170, 6);
+    expect(by['B']!.width).toBeCloseTo(240, 4);
+    expect(by['B']!.y).toBeCloseTo(150, 6);
+    expect(by['A']!.x).toBeCloseTo(420, 4);
+    expect(by['A']!.y).toBeCloseTo(170, 6);
+  });
+
+  it('hugging column: size from children, gaps and paddings; align end', () => {
+    const res = solveFlex({
+      box: { x: 100, y: 400, width: 10, height: 10 },
+      props: props({
+        dir: 'column',
+        rowGap: 8,
+        padding: { top: 5, right: 5, bottom: 5, left: 5 },
+        justifyContent: 'start',
+        alignItems: 'end',
+      }),
+      autoW: true,
+      autoH: true,
+      children: flexOrder([child('H1', 50, 40), child('H2', 80, 20)], false),
+    });
+    expect(res.width).toBeCloseTo(90, 6);
+    expect(res.height).toBeCloseTo(78, 6);
+    const by = Object.fromEntries(res.children.map((c) => [c.id, c]));
+    expect(by['H2']).toMatchObject({ x: 105, y: 405 });
+    expect(by['H1']).toMatchObject({ x: 135, y: 433 });
+  });
+
+  it('wraps rows and stacks lines', () => {
+    const res = solveFlex({
+      box: { x: 0, y: 0, width: 100, height: 100 },
+      props: props({ wrap: true, columnGap: 10, rowGap: 5, alignContent: 'start' }),
+      autoW: false,
+      autoH: false,
+      children: [child('a', 40, 10), child('b', 40, 20), child('c', 40, 10)],
+    });
+    expect(res.children.map((c) => [c.id, c.x, c.y])).toEqual([
+      ['a', 0, 0],
+      ['b', 50, 0],
+      ['c', 0, 25],
+    ]);
+  });
+
+  it('fill children share the space, capped by max', () => {
+    const res = solveFlex({
+      box: { x: 0, y: 0, width: 300, height: 50 },
+      props: props(),
+      autoW: false,
+      autoH: false,
+      children: [
+        child('a', 10, 10, { hFill: true, maxW: 50 }),
+        child('b', 10, 10, { hFill: true }),
+      ],
+    });
+    expect(res.children[0]!.width).toBeCloseTo(50, 3);
+    expect(res.children[1]!.width).toBeCloseTo(250, 3);
+  });
+
+  it('space-between keeps the ends on the paddings', () => {
+    const res = solveFlex({
+      box: { x: 0, y: 0, width: 200, height: 20 },
+      props: props({
+        justifyContent: 'space-between',
+        padding: { top: 0, right: 10, bottom: 0, left: 10 },
+      }),
+      autoW: false,
+      autoH: false,
+      children: [child('a', 20, 10), child('b', 20, 10), child('c', 20, 10)],
+    });
+    expect(res.children.map((c) => c.x)).toEqual([10, 90, 170]);
+  });
+});
+
+describe('solveGrid', () => {
+  it('fr, fixed and auto tracks; spans; hug', () => {
+    const res = solveGrid({
+      box: { x: 0, y: 0, width: 300, height: 100 },
+      props: props({
+        kind: 'grid',
+        columnGap: 10,
+        rowGap: 10,
+        justifyContent: 'start',
+        alignContent: 'start',
+      }),
+      autoW: false,
+      autoH: true,
+      columns: [
+        { type: 'fixed', value: 50 },
+        { type: 'flex', value: 1 },
+        { type: 'auto', value: 1 },
+      ],
+      rows: [
+        { type: 'auto', value: 1 },
+        { type: 'fixed', value: 30 },
+      ],
+      cells: [
+        { row: 1, column: 1, rowSpan: 1, columnSpan: 1, shape: 'a' },
+        { row: 1, column: 3, rowSpan: 1, columnSpan: 1, shape: 'b' },
+        { row: 2, column: 1, rowSpan: 1, columnSpan: 3, shape: 'c' },
+      ],
+      children: [child('a', 20, 40), child('b', 60, 20), child('c', 10, 10, { hFill: true })],
+    });
+    const by = Object.fromEntries(res.children.map((c) => [c.id, c]));
+    // columns: 50 | 300-50-60-20 = 170 | 60
+    expect(by['b']!.x).toBeCloseTo(240, 6);
+    expect(by['c']!.y).toBeCloseTo(50, 6);
+    expect(by['c']!.width).toBeCloseTo(300, 6);
+    expect(res.height).toBeCloseTo(80, 6);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// the pass
+
+const rowBoard = (o: Record<string, unknown> = {}) =>
+  frame({
+    name: 'Row',
+    x: 0,
+    y: 0,
+    width: 300,
+    height: 60,
+    layout: 'flex',
+    layoutFlexDir: 'row',
+    layoutGap: { rowGap: 0, columnGap: 10 },
+    layoutPadding: { p1: 10, p2: 10, p3: 10, p4: 10 },
+    layoutJustifyContent: 'start',
+    layoutAlignItems: 'start',
+    ...o,
+  });
+
+function laidOut() {
+  const f = makeFile();
+  const board = rowBoard();
+  // stored as Penpot leaves them: shapes [c, b, a] → a, b, c from the left
+  const a = rect({
+    name: 'A',
+    x: 10,
+    y: 10,
+    width: 40,
+    height: 40,
+    parentId: board.id,
+    frameId: board.id,
+  });
+  const b = rect({
+    name: 'B',
+    x: 60,
+    y: 10,
+    width: 40,
+    height: 40,
+    parentId: board.id,
+    frameId: board.id,
+  });
+  const c = rect({
+    name: 'C',
+    x: 110,
+    y: 10,
+    width: 40,
+    height: 40,
+    parentId: board.id,
+    frameId: board.id,
+  });
+  seed(f, f.pageId, [board, c, b, a]);
+  return { f, p: f.pageId, board, a, b, c };
+}
+
+const mod = (p: Uuid, id: Uuid, attrs: Record<string, unknown>) =>
+  ({
+    type: 'mod-obj',
+    pageId: p,
+    id,
+    operations: Object.entries(attrs).map(([attr, val]) => ({ type: 'set', attr, val })),
+  }) as unknown as Change;
+
+function resizeRect(s: Shape, w: number, h: number): Record<string, unknown> {
+  const x = Number(s['x' as never]);
+  const y = Number(s['y' as never]);
+  return {
+    width: w,
+    height: h,
+    selrect: { x, y, width: w, height: h, x1: x, y1: y, x2: x + w, y2: y + h },
+    points: [
+      { x, y },
+      { x: x + w, y },
+      { x: x + w, y: y + h },
+      { x, y: y + h },
+    ],
+  };
+}
+
+describe('withLayout', () => {
+  it('fast path: nothing layout-related returns the changes untouched', async () => {
+    const { f, p, a } = laidOut();
+    const changes = [mod(p, a.id, { name: 'X', fills: [] })];
+    expect(mayAffectLayout(f, changes)).toBe(false);
+    const res = await withLayout(f, changes);
+    expect(res.added).toEqual([]);
+  });
+
+  it('an already laid-out board yields no changes', async () => {
+    const { f, p, board } = laidOut();
+    const res = await withLayout(f, [
+      mod(p, board.id, { layoutGap: { rowGap: 0, columnGap: 10 } }),
+    ]);
+    expect(res.added).toEqual([]);
+  });
+
+  it('a wider child pushes its siblings; editor-like mod-objs with ignoreTouched', async () => {
+    const { f, p, a, b, c } = laidOut();
+    const res = await withLayout(f, [mod(p, a.id, resizeRect(a, 80, 40))]);
+    const moved = res.added.filter((x) => x.type === 'mod-obj') as unknown as Array<{
+      id: string;
+      operations: Array<{ attr: string; val: unknown; ignoreTouched?: boolean }>;
+    }>;
+    expect(moved.map((m) => m.id).sort()).toEqual([b.id, c.id].sort());
+    const bx = moved.find((m) => m.id === b.id)!.operations.find((o) => o.attr === 'x')!;
+    expect(bx.val).toBe(100);
+    expect(bx.ignoreTouched).toBe(true);
+    expect(res.boards[0]!.items.length).toBe(2);
+  });
+
+  it('deleting a child closes the gap; hug board shrinks and its layout parent reflows', async () => {
+    const f = makeFile();
+    const outer = frame({
+      name: 'Outer',
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 100,
+      layout: 'flex',
+      layoutFlexDir: 'column',
+      layoutGap: { rowGap: 5, columnGap: 0 },
+      layoutPadding: { p1: 0, p2: 0, p3: 0, p4: 0 },
+    });
+    const inner = rowBoard({
+      name: 'Inner',
+      x: 0,
+      y: 0,
+      width: 160,
+      height: 60,
+      parentId: outer.id,
+      frameId: outer.id,
+      layoutItemHSizing: 'auto',
+      layoutItemVSizing: 'auto',
+    });
+    const after = rect({
+      name: 'After',
+      x: 0,
+      y: 65,
+      width: 30,
+      height: 30,
+      parentId: outer.id,
+      frameId: outer.id,
+    });
+    const a = rect({
+      name: 'A',
+      x: 10,
+      y: 10,
+      width: 40,
+      height: 40,
+      parentId: inner.id,
+      frameId: inner.id,
+    });
+    const b = rect({
+      name: 'B',
+      x: 60,
+      y: 10,
+      width: 40,
+      height: 40,
+      parentId: inner.id,
+      frameId: inner.id,
+    });
+    const c = rect({
+      name: 'C',
+      x: 110,
+      y: 10,
+      width: 40,
+      height: 40,
+      parentId: inner.id,
+      frameId: inner.id,
+    });
+    seed(f, f.pageId, [outer, after, inner, c, b, a]);
+    const res = await withLayout(f, [
+      { type: 'del-obj', pageId: f.pageId, id: a.id } as unknown as Change,
+    ]);
+    const b2 = new (await import('../components/builder.ts')).PlanBuilder(f);
+    b2.emit(...res.changes);
+    const o = objectsOf(b2.scratch, f.pageId);
+    expect(o[b.id]!['x']).toBe(10);
+    expect(o[c.id]!['x']).toBe(60);
+    expect(o[inner.id]!['width']).toBe(110);
+    // 'After' was below Inner before: Outer lays [Inner, After] last-first
+    expect(res.boards.some((r) => r.boardId === inner.id && r.hug)).toBe(true);
+  });
+
+  it('a group in a flex row moves as a block and gets reg-objects', async () => {
+    const { f, p, a } = laidOut();
+    const g = group({
+      name: 'G',
+      x: 0,
+      y: 0,
+      width: 20,
+      height: 20,
+      parentId: objectsOf(f, p)[a.id]!['parentId'] as Uuid,
+      frameId: a.parentId,
+    });
+    const r = rect({
+      name: 'R',
+      x: 0,
+      y: 0,
+      width: 20,
+      height: 20,
+      parentId: g.id,
+      frameId: a.parentId,
+    });
+    const res = await withLayout(f, [
+      {
+        type: 'add-obj',
+        pageId: p,
+        id: g.id,
+        obj: g,
+        parentId: g.parentId,
+        frameId: g.frameId,
+        index: 0,
+      } as unknown as Change,
+      {
+        type: 'add-obj',
+        pageId: p,
+        id: r.id,
+        obj: r,
+        parentId: g.id,
+        frameId: g.frameId,
+      } as unknown as Change,
+    ]);
+    const b = new (await import('../components/builder.ts')).PlanBuilder(f);
+    b.emit(...res.changes);
+    const o = objectsOf(b.scratch, p);
+    // index 0 of shapes = last in the flow: after C (110 + 40 + 10)
+    expect(o[r.id]!['x']).toBe(160);
+    expect(o[r.id]!['y']).toBe(10);
+    expect(res.added.some((c) => c.type === 'reg-objects')).toBe(true);
+  });
+
+  it('texts resized by the layout: measured when a measurer is given, else position-data cleared and warned', async () => {
+    const f = makeFile();
+    const col = rowBoard({ name: 'Col', layoutFlexDir: 'column', width: 200, height: 100 });
+    const t = {
+      ...rect({
+        name: 'T',
+        x: 10,
+        y: 10,
+        width: 50,
+        height: 20,
+        parentId: col.id,
+        frameId: col.id,
+      }),
+      type: 'text',
+      growType: 'auto-height',
+      layoutItemHSizing: 'fill',
+      content: { type: 'root', children: [] },
+      positionData: [{ x: 10, y: 30, width: 40, height: 20, text: 'x' }],
+    } as unknown as Shape;
+    seed(f, f.pageId, [col, t]);
+    const plain = await withLayout(f, [
+      mod(f.pageId, col.id, { layoutPadding: { p1: 10, p2: 10, p3: 10, p4: 10 } }),
+    ]);
+    expect(plain.warnings.join()).toMatch(/not re-measured/);
+    const measured = await withLayout(
+      f,
+      [mod(f.pageId, col.id, { layoutPadding: { p1: 10, p2: 10, p3: 10, p4: 10 } })],
+      {
+        measureText: async (inputs) =>
+          inputs.map((i) => ({
+            width: i.width ?? 0,
+            height: 44,
+            positionData: [{ x: i.x ?? 0, y: i.y ?? 0, width: 1, height: 1, text: 'x' }],
+            warnings: [],
+          })),
+      },
+    );
+    const op = (
+      measured.added[0] as unknown as { operations: Array<{ attr: string; val: unknown }> }
+    ).operations;
+    expect(op.find((o) => o.attr === 'width')!.val).toBe(180);
+    expect(op.find((o) => o.attr === 'height')!.val).toBe(44);
+    expect(op.find((o) => o.attr === 'positionData')!.val).toEqual([
+      { x: 10, y: 10, width: 1, height: 1, text: 'x' },
+    ]);
+  });
+
+  it('a text edit that keeps the size causes no reflow and keeps the measured position-data', async () => {
+    const f = makeFile();
+    const row = rowBoard();
+    const t = {
+      ...rect({
+        name: 'T',
+        x: 10,
+        y: 10,
+        width: 50,
+        height: 20,
+        parentId: row.id,
+        frameId: row.id,
+      }),
+      type: 'text',
+      growType: 'auto-width',
+      content: { type: 'root', children: [] },
+      positionData: [{ x: 10, y: 30, width: 40, height: 20, text: 'new' }],
+    } as unknown as Shape;
+    // a stale sibling: a text edit alone must not re-lay the board out
+    const stale = rect({
+      name: 'S',
+      x: 200,
+      y: 33,
+      width: 10,
+      height: 10,
+      parentId: row.id,
+      frameId: row.id,
+    });
+    seed(f, f.pageId, [row, stale, t]);
+    const edit = mod(f.pageId, t.id, {
+      content: { type: 'root', children: [{ type: 'paragraph-set', children: [] }] },
+      positionData: [{ x: 10, y: 30, width: 40, height: 20, text: 'newer' }],
+    });
+    for (const opts of [{}, { measureText: async () => [] }]) {
+      const res = await withLayout(f, [edit], opts);
+      expect(res.added).toEqual([]);
+      expect(res.warnings).toEqual([]);
+    }
+  });
+
+  it('an auto-width text whose box was changed (e.g. by a sync) snaps back to its content width', async () => {
+    const f = makeFile();
+    const row = rowBoard({ layoutItemHSizing: 'auto', width: 120 });
+    const t = {
+      ...rect({
+        name: 'T',
+        x: 10,
+        y: 10,
+        width: 100,
+        height: 20,
+        parentId: row.id,
+        frameId: row.id,
+      }),
+      type: 'text',
+      growType: 'auto-width',
+      content: { type: 'root', children: [] },
+      positionData: [{ x: 10, y: 30, width: 100, height: 20, text: 'long' }],
+    } as unknown as Shape;
+    seed(f, f.pageId, [row, t]);
+    const res = await withLayout(f, [mod(f.pageId, t.id, resizeRect(t, 32, 20))], {
+      measureText: async (inputs) =>
+        inputs.map((i) => ({
+          width: 100,
+          height: 20,
+          positionData: [{ x: i.x ?? 0, y: i.y ?? 0, width: 100, height: 20, text: 'long' }],
+          warnings: [],
+        })),
+    });
+    const b = new (await import('../components/builder.ts')).PlanBuilder(f);
+    b.emit(...res.changes);
+    const o = objectsOf(b.scratch, f.pageId);
+    expect(o[t.id]!['width']).toBe(100);
+    expect(o[row.id]!['width']).toBe(120); // 10 + 100 + 10
+  });
+
+  it('reads board props like the editor (simple padding uses p1..p4 as stored)', () => {
+    const p = containerProps(
+      rowBoard({
+        layoutPaddingType: 'simple',
+        layoutPadding: { p1: 1, p2: 2, p3: 3, p4: 4 },
+      }) as never,
+    );
+    expect(p.padding).toEqual({ top: 1, right: 2, bottom: 3, left: 4 });
+    expect(p.justifyContent).toBe('start');
+  });
+});
+
+describe('executeWrite runs the layout pass', () => {
+  const dirs: string[] = [];
+  afterEach(async () => {
+    for (const d of dirs.splice(0)) await fs.rm(d, { recursive: true, force: true });
+  });
+
+  it('appends the reflow, folds it in the diff, guards it with preconditions, and undo restores', async () => {
+    const { f, p, a, b, c } = laidOut();
+    const client = new FakePenpotClient([f]);
+    const store = new ReplicaStore(client);
+    const dir = mkdtempSync(join(tmpdir(), 'penpot-layout-'));
+    dirs.push(dir);
+    const journal = new Journal({ dir: join(dir, 'j') });
+    const common = { client, store, fileId: f.id, journal, lock: { dir: join(dir, 'l') } } as const;
+    const plan: WritePlan = {
+      changes: [mod(p, a.id, resizeRect(a, 80, 40))],
+      inverse: [],
+      preconditions: [],
+      diff: [],
+      warnings: [],
+      rootIds: [],
+    };
+    const res = await executeWrite({ ...common, plan });
+    expect(res.status).toBe('written');
+    expect(res.plan.layout).toEqual({ boards: 1, layers: 2 });
+    expect(res.plan.diff.some((d) => d.attrs?.includes('reflowed 2 layers'))).toBe(true);
+    expect(res.plan.preconditions.some((x) => x.shapeId === b.id)).toBe(true);
+    const o = objectsOf(client.server(f.id), p);
+    expect(o[b.id]!['x']).toBe(100);
+    expect(o[c.id]!['x']).toBe(150);
+    const u = await executeUndo({ ...common, writeId: res.writeId });
+    expect(u.status).toBe('written');
+    const o2 = objectsOf(client.server(f.id), p);
+    expect(o2[b.id]!['x']).toBe(60);
+    expect(o2[a.id]!['width']).toBe(40);
+  });
+
+  it('layout: false keeps the plan as it is', async () => {
+    const { f, p, a } = laidOut();
+    const client = new FakePenpotClient([f]);
+    const store = new ReplicaStore(client);
+    const res = await executeWrite({
+      client,
+      store,
+      fileId: f.id,
+      journal: null,
+      lock: false,
+      layout: false,
+      plan: {
+        changes: [mod(p, a.id, resizeRect(a, 80, 40))],
+        inverse: [],
+        preconditions: [],
+        diff: [],
+        warnings: [],
+        rootIds: [],
+      },
+    });
+    expect(res.plan.changes.length).toBe(1);
+    void uuid;
+  });
+});

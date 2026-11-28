@@ -124,6 +124,7 @@ export async function markupApply(ctx: Context, pos: string[], v: MarkupValues):
     dryRun: !!v['dry-run'],
     journal: ctx.journal,
     ...(ctx.rt.lock ? { lock: ctx.rt.lock } : {}),
+    layout: ctx.layout,
     label: `cli markup apply ${mode} ${src}`,
   });
   const summary = summarize(`markup apply (${mode})`, before, res);

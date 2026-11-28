@@ -436,13 +436,21 @@ function applyTokenVars(shape: ShapeRec, style: DeclMap, extraStyles = ''): Reco
       take(slot);
     }
   }
-  const sw = applied['strokeWidth'];
+  // Border width: Penpot ≥ 2.19 keys it per side (`strokeWidthTop/Right/
+  // Bottom/Left`, as the import writes); older files use `strokeWidth`. One
+  // token on every side is the CSS `border` width.
+  const sides = ['strokeWidthTop', 'strokeWidthRight', 'strokeWidthBottom', 'strokeWidthLeft'];
+  const perSide = same(...sides);
+  const legacy = applied['strokeWidth'];
+  const sw = perSide ?? (sides.some((k) => applied[k]) ? undefined : legacy);
   if (sw && has('border')) {
     const parts = splitTopLevel(style.get('border')!, ' ');
     if (parts.length >= 1 && /px$/.test(parts[0]!)) {
       parts[0] = cssVar(sw, parts[0]!);
       style.set('border', parts.join(' '));
-      take('strokeWidth');
+      if (perSide) take(...sides);
+      // a legacy key naming another token stays visible in data-tokens
+      if (legacy === sw) take('strokeWidth');
     }
   }
   for (const [k, v] of Object.entries(applied)) if (v) left[k] = v;

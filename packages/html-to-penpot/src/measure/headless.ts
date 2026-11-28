@@ -94,6 +94,49 @@ export interface MeasureInput {
    * reported in `warnings`.
    */
   network?: MeasureNetworkPolicy;
+  /**
+   * CSS sizes (for the element's own `box-sizing`) forced on elements (by `MeasuredNode.domPath`) before
+   * measuring: the text-fitting pass gives texts the size Penpot's text layout
+   * computes, so boxes that hug them come out as Penpot lays them out. Not
+   * visible to the walker as authored values.
+   */
+  sizeOverrides?: ReadonlyArray<SizeOverride>;
+}
+
+export interface SizeOverride {
+  path: readonly number[];
+  width?: number;
+  height?: number;
+  /** `flex-shrink: 0` (a Penpot item that hugs never shrinks). */
+  noShrink?: boolean;
+}
+
+/** `:nth-child` selector of an element under `#penpot-inner`. */
+function pathSelector(path: readonly number[]): string {
+  return ['#penpot-inner', ...path.map((i) => `:nth-child(${Math.floor(i) + 1})`)].join(' > ');
+}
+
+/** The stylesheet forcing `overrides` (px `width`/`height`). */
+export function sizeOverridesCss(overrides: ReadonlyArray<SizeOverride>): string {
+  return overrides
+    .filter((o) => o.width !== undefined || o.height !== undefined || o.noShrink)
+    .map((o) => {
+      const decls: string[] = o.noShrink ? ['flex-shrink: 0 !important'] : [];
+      if (o.width !== undefined)
+        decls.push(
+          `width: ${o.width}px !important`,
+          'min-width: 0 !important',
+          'max-width: none !important',
+        );
+      if (o.height !== undefined)
+        decls.push(
+          `height: ${o.height}px !important`,
+          'min-height: 0 !important',
+          'max-height: none !important',
+        );
+      return `${pathSelector(o.path)} { ${decls.join('; ')}; }`;
+    })
+    .join('\n');
 }
 
 export interface MeasureOutput {
@@ -252,6 +295,17 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
         Array.from(document.images).map((img) => img.decode().catch(() => undefined)),
       );
     });
+
+    if (input.sizeOverrides?.length) {
+      // `data-penpot-walker`: the walker does not read it as authored CSS.
+      await page.evaluate((css) => {
+        const el = document.createElement('style');
+        el.setAttribute('data-penpot-walker', '');
+        el.textContent = css;
+        document.head.appendChild(el);
+        document.documentElement.getBoundingClientRect();
+      }, sizeOverridesCss(input.sizeOverrides));
+    }
 
     const result = (await page.evaluate(WALKER_SOURCE)) as {
       nodes: MeasuredNode[];

@@ -8,23 +8,55 @@
  * Not flagged: zero radius / gaps, fully transparent fills, values bound to
  * a library colour or typography, shapes inside component copies (their
  * values come from the main), hidden layers.
+ *
+ * Themes: a token that matches under the active theme may hold another
+ * value under the other themes of its group (`color.surface` is the dark
+ * ink in Dark and white in Light). The `fix` is only a token that matches
+ * under every theme switch; a match in the active theme only is reported
+ * without `fix`, naming the themes where it differs.
  */
 import { parseTokenColor } from '../tokens/color.ts';
-import { resolveTokens, type ResolvedToken, type ResolvedTypography } from '../tokens/resolve.ts';
+import {
+  baseFontSizeOf,
+  resolveTokenList,
+  type InputToken,
+  type ResolvedToken,
+  type ResolvedTypography,
+} from '../tokens/resolve.ts';
+import { activateTheme, activeSets, effectiveStatus } from '../tokens/status.ts';
+import { isHiddenTheme } from '../apply/tokens.ts';
+import type { TokenSetModel } from '../types.ts';
 import { hasLayout, type LintContext, type Rec } from './context.ts';
 import { textLeaves } from './text.ts';
 
 type Index = Map<string, string[]>;
 
-interface TokenIndex {
-  color: Index;
-  radius: Index;
-  spacing: Index;
-  strokeWidth: Index;
-  fontSize: Index;
-  fontFamily: Index;
-  fontWeight: Index;
-  typography: Index;
+type Kind =
+  | 'color'
+  | 'radius'
+  | 'spacing'
+  | 'strokeWidth'
+  | 'fontSize'
+  | 'fontFamily'
+  | 'fontWeight'
+  | 'typography';
+
+/** value key → token names, per kind. */
+type TokenIndex = Record<Kind, Index>;
+/** token name → { key, shown value }, per kind. */
+type NameIndex = Record<Kind, Map<string, { key: string; show: string }>>;
+
+interface ThemeIndex {
+  /** `Mode/Light`, or the active themes / sets for the current one. */
+  label: string;
+  byKey: TokenIndex;
+  byName: NameIndex;
+}
+
+/** The active resolution first, then one per theme the user could switch to. */
+export interface TokenIndexes {
+  current: ThemeIndex;
+  others: ThemeIndex[];
 }
 
 const num = (n: number) => String(Math.round(n * 1000) / 1000);
@@ -49,18 +81,40 @@ export function hasTokens(ctx: LintContext): boolean {
   return !!ctx.file.tokens?.sets.some((s) => s.tokens.length > 0);
 }
 
-export function buildTokenIndex(ctx: LintContext): TokenIndex {
-  let resolved = resolveTokens(ctx.file);
-  if (resolved.size === 0) resolved = resolveTokens(ctx.file, { scope: 'all' });
-  const idx: TokenIndex = {
-    color: new Map(),
-    radius: new Map(),
-    spacing: new Map(),
-    strokeWidth: new Map(),
-    fontSize: new Map(),
-    fontFamily: new Map(),
-    fontWeight: new Map(),
-    typography: new Map(),
+const KINDS: readonly Kind[] = [
+  'color',
+  'radius',
+  'spacing',
+  'strokeWidth',
+  'fontSize',
+  'fontFamily',
+  'fontWeight',
+  'typography',
+];
+
+function emptyIndex<T>(make: () => T): Record<Kind, T> {
+  return Object.fromEntries(KINDS.map((k) => [k, make()])) as Record<Kind, T>;
+}
+
+function inputTokens(sets: readonly TokenSetModel[]): InputToken[] {
+  return sets.flatMap((s) =>
+    s.tokens.map((t) => ({
+      name: t.name,
+      type: t.type,
+      value: t.value,
+      id: t.id,
+      setId: s.id,
+      setName: s.name,
+    })),
+  );
+}
+
+function indexOf(resolved: Map<string, ResolvedToken>, label: string): ThemeIndex {
+  const byKey: TokenIndex = emptyIndex(() => new Map());
+  const byName: NameIndex = emptyIndex(() => new Map());
+  const add = (kind: Kind, key: string, name: string, show: string) => {
+    put(byKey[kind], key, name);
+    if (!byName[kind].has(name)) byName[kind].set(name, { key, show });
   };
   const sorted = [...resolved.values()]
     .filter((t): t is ResolvedToken & { resolved: NonNullable<ResolvedToken['resolved']> } => {
@@ -78,47 +132,91 @@ export function buildTokenIndex(ctx: LintContext): TokenIndex {
     switch (t.type) {
       case 'color': {
         const c = typeof v === 'string' ? parseTokenColor(v) : null;
-        if (c) put(idx.color, colorKey(c.hex, c.opacity), t.name);
+        if (c) add('color', colorKey(c.hex, c.opacity), t.name, showColor(c));
         break;
       }
       case 'border-radius':
-        if (typeof v === 'number') put(idx.radius, num(v), t.name);
+        if (typeof v === 'number') add('radius', num(v), t.name, `${num(v)}px`);
         break;
       case 'spacing':
-        if (typeof v === 'number') put(idx.spacing, num(v), t.name);
+        if (typeof v === 'number') add('spacing', num(v), t.name, `${num(v)}px`);
         break;
       case 'stroke-width':
-        if (typeof v === 'number') put(idx.strokeWidth, num(v), t.name);
+        if (typeof v === 'number') add('strokeWidth', num(v), t.name, `${num(v)}px`);
         break;
       case 'dimensions':
         if (typeof v === 'number') {
-          put(idx.spacing, num(v), t.name);
-          put(idx.radius, num(v), t.name);
-          put(idx.strokeWidth, num(v), t.name);
+          for (const k of ['spacing', 'radius', 'strokeWidth'] as const)
+            add(k, num(v), t.name, `${num(v)}px`);
         }
         break;
       case 'font-size':
-        if (typeof v === 'number') put(idx.fontSize, num(v), t.name);
+        if (typeof v === 'number') add('fontSize', num(v), t.name, `${num(v)}px`);
         break;
       case 'font-family': {
         const first = Array.isArray(v) ? v[0] : typeof v === 'string' ? v.split(',')[0] : undefined;
         if (typeof first !== 'string') break;
-        put(idx.fontFamily, familyKey(first), t.name);
+        add('fontFamily', familyKey(first), t.name, first);
         break;
       }
       case 'font-weight':
         if (typeof v === 'string' || typeof v === 'number')
-          put(idx.fontWeight, weightKey(v), t.name);
+          add('fontWeight', weightKey(v), t.name, String(v));
         break;
       case 'typography': {
         const ty = v as ResolvedTypography;
         if (ty.fontSize !== undefined && ty.fontFamily?.[0] && ty.fontWeight)
-          put(idx.typography, typoKey(ty.fontSize, ty.fontFamily[0], ty.fontWeight), t.name);
+          add(
+            'typography',
+            typoKey(ty.fontSize, ty.fontFamily[0], ty.fontWeight),
+            t.name,
+            `${num(ty.fontSize)}px ${ty.fontFamily[0]} ${ty.fontWeight}`,
+          );
         break;
       }
     }
   }
-  return idx;
+  return { label, byKey, byName };
+}
+
+/**
+ * Token indexes for the active themes / sets, and for every theme the user
+ * can switch to (Penpot `activate-theme`: one theme per group).
+ */
+export function buildTokenIndexes(ctx: LintContext): TokenIndexes {
+  const file = ctx.file;
+  const lib = file.tokens;
+  const base = { baseFontSize: baseFontSizeOf(file) };
+  if (!lib) {
+    return { current: indexOf(new Map(), 'active sets'), others: [] };
+  }
+  const status = effectiveStatus(file);
+  const themes = lib.themes.filter((t) => !isHiddenTheme(t));
+  const themeLabel = (t: { group?: string; name: string }) =>
+    t.group ? `${t.group}/${t.name}` : t.name;
+  let sets = activeSets(lib, status);
+  let resolved = resolveTokenList(inputTokens(sets), base);
+  if (resolved.size === 0) {
+    sets = [...lib.sets];
+    resolved = resolveTokenList(inputTokens(sets), base);
+  }
+  const activeNames = themes.filter((t) => status.activeThemeIds.includes(t.id)).map(themeLabel);
+  const current = indexOf(
+    resolved,
+    activeNames.length ? activeNames.join(' + ') : `sets ${sets.map((s) => s.name).join(', ')}`,
+  );
+  const others: ThemeIndex[] = [];
+  const seen = new Set([sets.map((s) => s.id).join('|')]);
+  for (const t of themes) {
+    if (status.activeThemeIds.includes(t.id)) continue;
+    const st = activateTheme(status, lib, t.id);
+    const tsets = activeSets(lib, st);
+    const key = tsets.map((s) => s.id).join('|');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    others.push(indexOf(resolveTokenList(inputTokens(tsets), base), themeLabel(t)));
+  }
+  return { current, others };
 }
 
 function tokenOf(s: Rec, key: string): string | undefined {
@@ -134,31 +232,68 @@ function tokenOf(s: Rec, key: string): string | undefined {
  */
 function report(
   ctx: LintContext,
+  idx: TokenIndexes,
   s: Rec,
   attr: string,
   what: string,
-  kind: Index,
+  kind: Kind,
   key: string | undefined,
 ): void {
-  if (kind.size === 0) return;
-  const matches = key === undefined ? undefined : kind.get(key);
-  if (matches?.length) {
-    const more = matches.length > 1 ? ` (or ${matches.slice(1, 4).join(', ')})` : '';
+  if (idx.current.byKey[kind].size === 0) return;
+  const matches = key === undefined ? [] : (idx.current.byKey[kind].get(key) ?? []);
+  // Same value under every theme the user can switch to.
+  const stable = matches.filter((n) => idx.others.every((o) => o.byName[kind].get(n)?.key === key));
+  if (stable.length) {
+    const more = stable.length > 1 ? ` (or ${stable.slice(1, 4).join(', ')})` : '';
     ctx.report(
       'untokenized-value',
       'warning',
       s,
-      `${what} not tokenized: use {${matches[0]}}${more}`,
-      {
-        attr,
-        fix: matches[0]!,
-      },
+      `${what} not tokenized: use {${stable[0]}}${more}`,
+      { attr, fix: stable[0]! },
     );
-  } else {
-    ctx.report('untokenized-value', 'info', s, `${what} not tokenized (no token has this value)`, {
-      attr,
-    });
+    return;
   }
+  // Tokens with this value in another theme only.
+  const elsewhere =
+    key === undefined
+      ? []
+      : idx.others
+          .map((o) => ({ label: o.label, names: o.byKey[kind].get(key) ?? [] }))
+          .filter((o) => o.names.length);
+  const elsewhereText = elsewhere
+    .map((o) => `{${o.names.slice(0, 3).join('}, {')}} in ${o.label}`)
+    .join('; ');
+  if (matches.length) {
+    const differs = (n: string) =>
+      idx.others
+        .filter((o) => o.byName[kind].get(n)?.key !== key)
+        .map((o) => `${o.label}: ${o.byName[kind].get(n)?.show ?? 'not defined'}`)
+        .join(', ');
+    const theme = matches
+      .slice(0, 3)
+      .map((n) => `{${n}} (${differs(n)})`)
+      .join(', ');
+    ctx.report(
+      'untokenized-value',
+      'warning',
+      s,
+      `${what} not tokenized: ${theme} match${matches.length > 1 ? '' : 'es'} in ${idx.current.label} only${
+        elsewhereText ? `; same value as ${elsewhereText}` : ''
+      }. Theme-specific: pick the token meant for every theme`,
+      { attr },
+    );
+    return;
+  }
+  ctx.report(
+    'untokenized-value',
+    'info',
+    s,
+    elsewhereText
+      ? `${what} not tokenized (no token has this value in ${idx.current.label}; ${elsewhereText})`
+      : `${what} not tokenized (no token has this value)`,
+    { attr },
+  );
 }
 
 function solid(paint: Rec | undefined, colorKeyName: string, opacityKey: string) {
@@ -175,7 +310,7 @@ const showColor = (c: { hex: string; opacity: number }) =>
 
 export function checkUntokenized(ctx: LintContext): void {
   if (!hasTokens(ctx)) return;
-  const idx = buildTokenIndex(ctx);
+  const idx = buildTokenIndexes(ctx);
   for (const s of ctx.scope) {
     if (ctx.inCopy(s) || ctx.hidden(s)) continue;
     const type = s['type'];
@@ -190,10 +325,11 @@ export function checkUntokenized(ctx: LintContext): void {
       if (fill && !top?.['fillColorRefId'] && !tokenOf(s, 'fill') && fills.length === 1)
         report(
           ctx,
+          idx,
           s,
           'fill',
           `fill ${showColor(fill)}`,
-          idx.color,
+          'color',
           colorKey(fill.hex, fill.opacity),
         );
     }
@@ -204,10 +340,11 @@ export function checkUntokenized(ctx: LintContext): void {
       if (sc && !stroke['strokeColorRefId'] && !tokenOf(s, 'strokeColor'))
         report(
           ctx,
+          idx,
           s,
           'strokeColor',
           `stroke ${showColor(sc)}`,
-          idx.color,
+          'color',
           colorKey(sc.hex, sc.opacity),
         );
       const w = Number(stroke['strokeWidth'] ?? 0);
@@ -219,7 +356,7 @@ export function checkUntokenized(ctx: LintContext): void {
         'strokeWidthLeft',
       ].some((k) => tokenOf(s, k));
       if (w > 0 && !widthToken)
-        report(ctx, s, 'strokeWidth', `stroke width ${num(w)}px`, idx.strokeWidth, num(w));
+        report(ctx, idx, s, 'strokeWidth', `stroke width ${num(w)}px`, 'strokeWidth', num(w));
     }
 
     if (type === 'rect' || type === 'frame' || type === 'image') {
@@ -231,10 +368,11 @@ export function checkUntokenized(ctx: LintContext): void {
         const key = values.length === 1 ? values[0] : undefined;
         report(
           ctx,
+          idx,
           s,
           'radius',
           `radius ${values.map((v) => `${v}px`).join('/')}`,
-          idx.radius,
+          'radius',
           key,
         );
       }
@@ -249,10 +387,11 @@ export function checkUntokenized(ctx: LintContext): void {
         const values = [...new Set(gaps.map((k) => num(Number(gap[k]))))];
         report(
           ctx,
+          idx,
           s,
           'layoutGap',
           `gap ${values.map((v) => `${v}px`).join('/')}`,
-          idx.spacing,
+          'spacing',
           values.length === 1 ? values[0] : undefined,
         );
       }
@@ -264,10 +403,11 @@ export function checkUntokenized(ctx: LintContext): void {
         const values = [...new Set(pads.map((k) => num(Number(pad[k]))))];
         report(
           ctx,
+          idx,
           s,
           'layoutPadding',
           `padding ${values.map((v) => `${v}px`).join('/')}`,
-          idx.spacing,
+          'spacing',
           values.length === 1 ? values[0] : undefined,
         );
       }
@@ -284,7 +424,7 @@ function relevantGap(s: Rec, k: 'rowGap' | 'columnGap'): boolean {
   return row ? k === 'columnGap' || wraps : k === 'rowGap' || wraps;
 }
 
-function checkText(ctx: LintContext, idx: TokenIndex, s: Rec): void {
+function checkText(ctx: LintContext, idx: TokenIndexes, s: Rec): void {
   const leaves = textLeaves(s).filter((l) => l.text.replace(/[\s ​]/g, ''));
   if (!leaves.length) return;
   const typoBound = !!tokenOf(s, 'typography');
@@ -303,10 +443,18 @@ function checkText(ctx: LintContext, idx: TokenIndex, s: Rec): void {
       ].filter((x): x is string => !!x);
       if (!unbound.length) continue;
       const what = `typography ${num(l.fontSize)}px ${family} ${l.fontWeight}`;
-      if (idx.typography.size) {
-        report(ctx, s, 'typography', what, idx.typography, key);
+      if (idx.current.byKey.typography.size) {
+        report(ctx, idx, s, 'typography', what, 'typography', key);
       } else if (unbound.includes('fontSize')) {
-        report(ctx, s, 'fontSize', `font size ${num(l.fontSize)}px`, idx.fontSize, num(l.fontSize));
+        report(
+          ctx,
+          idx,
+          s,
+          'fontSize',
+          `font size ${num(l.fontSize)}px`,
+          'fontSize',
+          num(l.fontSize),
+        );
       }
     }
   }
@@ -319,7 +467,7 @@ function checkText(ctx: LintContext, idx: TokenIndex, s: Rec): void {
       const key = colorKey(c.hex, c.opacity);
       if (seen.has(key)) continue;
       seen.add(key);
-      report(ctx, s, 'fill', `text colour ${showColor(c)}`, idx.color, key);
+      report(ctx, idx, s, 'fill', `text colour ${showColor(c)}`, 'color', key);
     }
   }
 }

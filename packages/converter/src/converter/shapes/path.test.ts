@@ -32,6 +32,20 @@ describe('renderPath', () => {
     expect(html).toMatch(/<\/svg>$/);
   });
 
+  it('accepts content as a segment array (engine replica form)', () => {
+    const html = renderPath(
+      makePath({
+        content: [
+          { command: 'move-to', params: { x: 0, y: 0 } },
+          { command: 'line-to', params: { x: 100, y: 0 } },
+          { command: 'close-path' },
+        ],
+      }),
+      ctx,
+    );
+    expect(html).toContain('d="M0,0L100,0Z"');
+  });
+
   it('includes data-id attribute', () => {
     const html = renderPath(makePath({ id: 'my-path' as Uuid }), ctx);
     expect(html).toContain('data-id="my-path"');

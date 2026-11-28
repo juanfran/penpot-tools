@@ -509,7 +509,18 @@ export const WALKER_SOURCE = `
     if (!text.replace(/\\n/g, '').trim()) return null;
     const lines = lineBoxes(el);
     const out = {
-      runs: runs.map((r) => ({ text: r.text, style: r.style })),
+      runs: runs.map((r) => {
+        const run = { text: r.text, style: r.style };
+        // Inline styles between the text root and the run (outermost first):
+        // the builder reads their var() tokens.
+        const styles = [];
+        for (let e = r.el; e && e !== el; e = e.parentElement) {
+          const st = e.getAttribute && e.getAttribute('style');
+          if (st) styles.unshift(st);
+        }
+        if (styles.length) run.inlineStyles = styles;
+        return run;
+      }),
       text,
       lines: lines.length,
       width: lines.reduce((m, l) => Math.max(m, l.right - l.left), 0),
@@ -591,7 +602,7 @@ export const WALKER_SOURCE = `
     }
   }
 
-  function walk(el, parentIndex) {
+  function walk(el, parentIndex, path) {
     const tag = el.tagName ? el.tagName.toLowerCase() : 'div';
     if (!tagRe.test(tag)) return;
     if (NON_RENDERABLE.indexOf(tag) !== -1) return;
@@ -622,6 +633,7 @@ export const WALKER_SOURCE = `
       computedStyle: pickStyle(el),
       dataAttrs,
       inlineStyle,
+      domPath: path,
     };
     // Layer-name hints for elements without data-name (id > aria-label > first class).
     const hintId = (el.getAttribute('id') || '').trim();
@@ -689,11 +701,11 @@ export const WALKER_SOURCE = `
           \`Text dropped from \${label}: "\${preview}". Wrap the text in its own element (e.g. <span>) so it isn't lost between sibling tags.\`,
         );
       }
-      for (const child of Array.from(el.children)) walk(child, myIndex);
+      Array.from(el.children).forEach((child, i) => walk(child, myIndex, path.concat(i)));
     }
   }
 
-  for (const child of Array.from(inner.children)) walk(child, null);
+  Array.from(inner.children).forEach((child, i) => walk(child, null, [i]));
   if (probeHost) probeHost.remove();
 
   return { nodes, warnings, origin: { x: minLeft, y: minTop } };

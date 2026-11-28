@@ -7,6 +7,7 @@
 import {
   executeWrite,
   measureTextChanges,
+  penpotTextMeasurer,
   simulate,
   touchedIds,
   type DiffEntry,
@@ -264,6 +265,11 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     journal: getJournal(),
     lock: lockOptions(),
     label: call.tool,
+    // Texts the layout pass resizes are measured like completeTexts does.
+    layout: (() => {
+      const t = textOptions(ctx);
+      return t ? { measureText: penpotTextMeasurer(t) } : {};
+    })(),
   });
   if (res.status === 'written') {
     advanceSnapshots(fileId, res.plan.changes);
@@ -297,6 +303,8 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     lines.push(`failed preconditions (${res.failedPreconditions.length}):`);
     for (const f of res.failedPreconditions) lines.push(`- ${f.reason}`);
   }
+  // A failed precondition is listed once, above; the engine also repeats it as a warning.
+  const listed = new Set(res.failedPreconditions.map((f) => `precondition failed: ${f.reason}`));
   const warnings = [
     ...new Set([
       ...(call.warnings ?? []),
@@ -304,7 +312,7 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
       ...res.plan.warnings,
       ...(res.warnings ?? []),
     ]),
-  ];
+  ].filter((w) => !listed.has(w));
   if (warnings.length) {
     lines.push(`warnings (${warnings.length}):`);
     for (const w of warnings) lines.push(`- ${w}`);

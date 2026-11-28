@@ -77,19 +77,24 @@ export function registerTokensTool(server: McpServer): void {
       const catalog = await fontCatalog(ctx, file.teamId);
       // Consecutive library ops are planned together (they compose), apply /
       // unapply runs on the result of everything before them.
-      const runs: Array<{ kind: 'lib' | 'apply' | 'unapply'; ops: Op[] }> = [];
-      for (const op of args.ops as Op[]) {
+      // `first` = index of the run's first op in the call: messages say `op #N`
+      // (0-based, like `$N` in edit) for the whole call, not per run.
+      const runs: Array<{ kind: 'lib' | 'apply' | 'unapply'; ops: Op[]; first: number }> = [];
+      (args.ops as Op[]).forEach((op, i) => {
         const kind = op.op === 'apply' ? 'apply' : op.op === 'unapply' ? 'unapply' : 'lib';
         const last = runs[runs.length - 1];
         if (last && last.kind === kind) last.ops.push(op);
-        else runs.push({ kind, ops: [op] });
-      }
+        else runs.push({ kind, ops: [op], first: i });
+      });
+      const multi = (args.ops as Op[]).length > 1;
       const steps = runs.map((r) => (cur: ReplicaFile): WritePlan => {
-        if (r.kind === 'lib') return planTokens(cur, r.ops as unknown as TokenOp[], { catalog });
+        const firstOpIndex = multi ? r.first : undefined;
+        if (r.kind === 'lib')
+          return planTokens(cur, r.ops as unknown as TokenOp[], { catalog, firstOpIndex });
         const ops = r.ops.map((o) => targetOf(o, pageId));
         return r.kind === 'apply'
-          ? planApplyToken(cur, ops as unknown as ApplyTokenOp[], { catalog })
-          : planUnapplyToken(cur, ops as unknown as UnapplyTokenOp[]);
+          ? planApplyToken(cur, ops as unknown as ApplyTokenOp[], { catalog, firstOpIndex })
+          : planUnapplyToken(cur, ops as unknown as UnapplyTokenOp[], { firstOpIndex });
       });
       const plan = steps.length === 1 ? steps[0]!(file) : composePlans(file, steps);
       return runWrite({

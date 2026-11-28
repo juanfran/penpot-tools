@@ -107,7 +107,9 @@ export function registerComponentsTool(server: McpServer): void {
       const lines: string[] = [];
       const steps = ops.map((op, i) => (cur: ReplicaFile): WritePlan => {
         try {
+          resolveWarnings.length = 0;
           const { plan, out } = planOne(cur, libraries, pageId, op, outs);
+          for (const w of resolveWarnings) if (!plan.warnings.includes(w)) plan.warnings.push(w);
           outs[i] = out;
           lines.push(
             `op #${i} ${op.op}:` +
@@ -178,8 +180,12 @@ function componentOf(
     ...(typeof op['variant'] === 'string' ? { variant: op['variant'] } : {}),
     ...(typeof op['libraryFileId'] === 'string' ? { fileId: op['libraryFileId'] as Uuid } : {}),
   });
+  resolveWarnings.push(...r.warnings);
   return { componentId: r.componentId, fileId: r.fileId, warnings: r.warnings };
 }
+
+/** Warnings of the component references resolved by the op being planned. */
+const resolveWarnings: string[] = [];
 
 function shapeIds(file: ReplicaFile, pageId: Uuid, op: Op, outs: OpOut[]): Uuid[] {
   if (op['selector']) {
@@ -239,8 +245,13 @@ function planOne(
         ...(typeof op['x'] === 'number' ? { x: op['x'] } : {}),
         ...(typeof op['y'] === 'number' ? { y: op['y'] } : {}),
         ...(typeof op['index'] === 'number' ? { index: op['index'] } : {}),
+        ...(typeof op['above'] === 'string'
+          ? { above: ref(op['above'], outs, 'shape') as Uuid }
+          : {}),
+        ...(typeof op['below'] === 'string'
+          ? { below: ref(op['below'], outs, 'shape') as Uuid }
+          : {}),
       });
-      p.warnings.push(...c.warnings);
       return { plan: p, out: { componentId: c.componentId, ids: [p.copyId] } };
     }
     case 'override': {
@@ -272,7 +283,6 @@ function planOne(
         libraryFileId: c.fileId,
         ...(op['keepOverrides'] === true ? { keepTouched: true } : {}),
       });
-      p.warnings.push(...c.warnings);
       return { plan: p, out: { componentId: c.componentId, ids: [id] } };
     }
     case 'switch-variant': {
@@ -303,7 +313,11 @@ function planOne(
       };
     }
     case 'combine-as-variants': {
-      const p = planCombineAsVariants(file, { pageId, mainIds: shapeIds(file, pageId, op, outs) });
+      const p = planCombineAsVariants(file, {
+        pageId,
+        mainIds: shapeIds(file, pageId, op, outs),
+        ...(typeof op['name'] === 'string' ? { name: op['name'] } : {}),
+      });
       return { plan: p, out: { variantId: p.variantId, ids: p.rootIds } };
     }
     case 'create-variant-set': {

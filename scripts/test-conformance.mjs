@@ -38,6 +38,7 @@ export const SUITES = [
     dir: 'packages/penpot-edit',
     file: 'src/components/conformance/components.conformance.test.ts',
   },
+  { name: 'layout', dir: 'packages/penpot-edit', file: 'src/layout/conformance.test.ts' },
   { name: 'text', dir: 'packages/penpot-text', file: 'src/conformance.test.ts' },
   { name: 'html-to-penpot', dir: 'packages/html-to-penpot', file: 'src/conformance.test.ts' },
   { name: 'markup', dir: 'packages/markup', file: 'src/conformance.test.ts' },

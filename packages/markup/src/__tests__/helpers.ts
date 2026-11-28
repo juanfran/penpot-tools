@@ -58,7 +58,16 @@ export function text(opts: {
     growType,
     fills: [],
     content,
-    positionData: [{ x: base['x'], y: (base['y'] as number) + 20, width: 40, height: 20, text: t }],
+    positionData: [
+      {
+        x: base['x'],
+        y: (base['y'] as number) + 20,
+        width: 40,
+        height: 20,
+        text: t,
+        fills: [{ fillColor: color, fillOpacity: 1 }],
+      },
+    ],
   } as unknown as Shape;
 }
 

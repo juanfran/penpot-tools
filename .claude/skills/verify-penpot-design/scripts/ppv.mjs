@@ -351,9 +351,33 @@ function resolveRefs(value, ctx) {
   if (value && typeof value === 'object') {
     if (typeof value.$file === 'string')
       return fs.readFileSync(path.resolve(ctx.base, value.$file), 'utf8');
+    if (typeof value.$saved === 'string') return savedText(value, ctx);
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, resolveRefs(v, ctx)]));
   }
   return value;
+}
+
+// `{"$saved": "name", "from": "<!-- penpot", "replace": [["old", "new"], …]}`:
+// the text of an earlier step that had `"save": "name"`, cut from the first
+// `from` (to the end) and edited. `old` is a string or `/regex/`; every `old`
+// must occur, or the step fails.
+function savedText(spec, ctx) {
+  const saved = ctx.saved?.[spec.$saved];
+  if (saved === undefined) throw new Error(`nothing saved as "${spec.$saved}"`);
+  let text = saved;
+  if (spec.from !== undefined) {
+    const at = text.indexOf(spec.from);
+    if (at < 0) throw new Error(`"${spec.from}" not found in saved "${spec.$saved}"`);
+    text = text.slice(at);
+  }
+  for (const [oldStr, newStr] of spec.replace ?? []) {
+    const re = /^\/(.+)\/$/.exec(oldStr);
+    const pattern = re ? new RegExp(re[1], 'g') : null;
+    if (pattern ? !pattern.test(text) : !text.includes(oldStr))
+      throw new Error(`"${oldStr}" not found in saved "${spec.$saved}"`);
+    text = pattern ? text.replace(pattern, newStr) : text.split(oldStr).join(newStr);
+  }
+  return text;
 }
 
 async function callTool(client, dir, tool, args) {
@@ -435,10 +459,11 @@ async function cmdPlay(runId, fixtureDir) {
     if (f.endsWith('.html')) fs.copyFileSync(path.join(base, f), path.join(dir, `fixture-${f}`));
   const { client, close } = await mcpClient(dir);
   let failures = 0;
+  const saved = {};
   try {
     for (const [i, step] of steps.entries()) {
       let objects;
-      const ctx = { run, base, objects: () => objects };
+      const ctx = { run, base, saved, objects: () => objects };
       if (JSON.stringify(step.args ?? {}).includes('${shape:')) {
         objects = pageOf(await getFile(inst, run.fileId), run.pageId).objects;
       }
@@ -451,7 +476,8 @@ async function cmdPlay(runId, fixtureDir) {
         if (!step.continueOnError) break;
         continue;
       }
-      const { failed } = await callTool(client, dir, step.tool, args);
+      const { failed, texts } = await callTool(client, dir, step.tool, args);
+      if (step.save) saved[step.save] = texts.join('\n');
       if (failed) {
         failures++;
         if (!step.continueOnError) break;
@@ -824,6 +850,18 @@ function readTokensLib(lib) {
   return { sets, tokens, bySet, themes };
 }
 
+// Penpot's own type names (`border-radius`, `font-size`) travel as DTCG names
+// in get-file (`borderRadius`, `fontSizes`): compare them in one spelling.
+const DTCG_TYPES = {
+  fontSizes: 'font-size',
+  fontFamilies: 'font-family',
+  fontWeights: 'font-weight',
+};
+function tokenType(t) {
+  if (typeof t !== 'string') return t;
+  return DTCG_TYPES[t] ?? t.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+}
+
 function isIdentity(t) {
   return !t || (t.a === 1 && t.b === 0 && t.c === 0 && t.d === 1);
 }
@@ -1003,7 +1041,7 @@ async function cmdAudit(runId, specArg, label = 'after', only) {
     const got = allTokens[tok.name];
     const ok =
       got &&
-      (!tok.type || got.type === tok.type) &&
+      (!tok.type || tokenType(got.type) === tokenType(tok.type)) &&
       (tok.value === undefined || String(got.value) === String(tok.value));
     check(
       `tokens.token.${tok.name}`,

@@ -5,6 +5,12 @@
 import { effectiveStatus, resolveTokens, type ReplicaFile } from '@penpot-tools/penpot-edit';
 
 const MAX_TOKENS = 300;
+const HIDDEN_THEME = '__PENPOT__HIDDEN__TOKEN__THEME__';
+
+type Resolved = Map<
+  string,
+  { resolved?: unknown; errors?: unknown[]; setId?: string; setName?: string }
+>;
 
 function short(v: unknown): string {
   const s = typeof v === 'string' ? v : JSON.stringify(v);
@@ -18,33 +24,55 @@ export function librarySummary(file: ReplicaFile): string {
     const status = effectiveStatus(file);
     const activeSets = new Set(status.activeSetIds);
     const activeThemes = new Set(status.activeThemeIds);
-    let resolved: Map<string, { resolved?: unknown; errors?: unknown[] }> = new Map();
-    try {
-      resolved = resolveTokens(file, { scope: 'all' }) as never;
-    } catch {
-      /* values shown unresolved */
-    }
-    const themes = lib.themes.filter((t) => t.name !== '__PENPOT__HIDDEN__TOKEN__THEME__');
+    const themes = lib.themes.filter((t) => t.name !== HIDDEN_THEME);
+    const themeName = (t: (typeof themes)[number]) => `${t.group ? `${t.group}/` : ''}${t.name}`;
+    // Values are resolved the way Penpot applies a token: through the active
+    // sets, later sets winning. Say which ones those are first.
+    const activeThemeNames = themes.filter((t) => activeThemes.has(t.id)).map(themeName);
+    const activeSetNames = lib.sets.filter((s) => activeSets.has(s.id)).map((s) => s.name);
+    lines.push(
+      `active: theme ${activeThemeNames.length ? activeThemeNames.join(', ') : '(none)'} · sets ${
+        activeSetNames.length ? activeSetNames.join(', ') : '(none)'
+      }${activeSetNames.length > 1 ? ' (later sets win)' : ''}`,
+    );
     if (themes.length) {
       lines.push(
-        `themes: ${themes.map((t) => `${t.group ? `${t.group}/` : ''}${t.name}${activeThemes.has(t.id) ? ' (active)' : ''} [${t.sets.join(', ')}]`).join('; ')}`,
+        `themes: ${themes.map((t) => `${themeName(t)}${activeThemes.has(t.id) ? ' (active)' : ''} [${t.sets.join(', ')}]`).join('; ')}`,
       );
     }
+    const safeResolve = (opts: Parameters<typeof resolveTokens>[1]): Resolved => {
+      try {
+        return resolveTokens(file, opts) as Resolved;
+      } catch {
+        return new Map(); // values shown unresolved
+      }
+    };
+    // What applying a token resolves to now.
+    const applied = safeResolve({});
     let n = 0;
     for (const set of lib.sets) {
+      const active = activeSets.has(set.id);
       lines.push(
-        `set "${set.name}"${activeSets.has(set.id) ? ' (active)' : ''}: ${set.tokens.length} token(s)`,
+        `set "${set.name}" (${active ? 'active' : 'inactive'}): ${set.tokens.length} token(s)`,
       );
+      // This set's own values, with references resolved through the active
+      // sets (an inactive set as if it were switched on, winning).
+      const own = safeResolve({ forceSetId: set.id, editSetId: set.id });
       for (const t of set.tokens) {
         if (n++ >= MAX_TOKENS) break;
-        const r = resolved.get(t.name);
+        const r = own.get(t.name);
         const value = short(t.value);
         const res =
-          r && r.resolved !== undefined && short(r.resolved) !== value
+          r && r.resolved !== undefined && short(r.resolved).toLowerCase() !== value.toLowerCase()
             ? ` = ${short(r.resolved)}`
             : '';
         const err = r?.errors?.length ? ` (error: ${short(r.errors[0])})` : '';
-        lines.push(`  ${t.name} ${t.type} ${value}${res}${err}`);
+        const win = applied.get(t.name);
+        const note =
+          active && win?.setId && win.setId !== set.id
+            ? ` (overridden by set "${win.setName}"${win.resolved !== undefined ? ` → ${short(win.resolved)}` : ''})`
+            : '';
+        lines.push(`  ${t.name} ${t.type} ${value}${res}${err}${note}`);
       }
     }
     if (n > MAX_TOKENS) lines.push(`  … ${n - MAX_TOKENS} more tokens`);

@@ -23,7 +23,7 @@ function isRow(parentStyle: PickedComputedStyle): boolean {
 }
 
 /** An authored length that fixes the size (`120px`, `10rem`…; not `auto`/`%`/content keywords). */
-function isFixedLength(v: string | undefined): boolean {
+export function isFixedLength(v: string | undefined): boolean {
   if (!v) return false;
   const t = v.trim();
   if (/^(auto|initial|inherit|unset|revert|none|min-content|max-content|fit-content.*)$/.test(t))

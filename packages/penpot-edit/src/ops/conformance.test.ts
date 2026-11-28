@@ -588,3 +588,6 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
     await writeAndCheck(del, three);
   }, 120_000);
 });
+
+// `set` on texts compared with the editor (same suite: `--only ops`).
+import './text.conformance.ts';

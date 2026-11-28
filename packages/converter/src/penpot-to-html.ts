@@ -298,6 +298,7 @@ async function main(): Promise<void> {
   const ctx: ConverterContext = {
     resolveImageUrl: makeImageResolver(apiBase),
     tokens,
+    inferWrapFromPositions: true,
   };
 
   let body: string;

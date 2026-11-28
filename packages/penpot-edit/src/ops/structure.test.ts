@@ -148,7 +148,7 @@ describe('reparent', () => {
     expect(plan.warnings.join('\n')).toMatch(/left empty and was deleted/);
   });
 
-  it('into a flex board: becomes a flex item (warned); out of it: layout item data removed', () => {
+  it('into a flex board: becomes a flex item (the layout pass places it); out of it: layout item data removed', () => {
     const s = scene();
     const objs = s.f.data.pagesIndex[s.p]!.objects as unknown as Record<
       string,
@@ -163,7 +163,7 @@ describe('reparent', () => {
       ops: [{ op: 'reparent', ids: s.r1.id, parent: s.b.id }],
     });
     roundTrip(s.f, into);
-    expect(into.warnings.join('\n')).toMatch(/became flex item/);
+    expect(into.warnings.join('\n')).not.toMatch(/re-lays/);
     const out = roundTrip(
       s.f,
       planEdit(s.f, { pageId: s.p, ops: [{ op: 'reparent', ids: s.inner.id, parent: s.a.id }] }),
@@ -505,9 +505,9 @@ describe('rename and flags', () => {
       ],
     });
     const post = roundTrip(f, plan);
-    // layer-panel order: the front item first
-    expect(obj(post, p, items[1]!.id).name).toBe('1. Second item');
-    expect(obj(post, p, items[0]!.id).name).toBe('2. First item');
+    // reading order (top to bottom), not the layer panel's
+    expect(obj(post, p, items[0]!.id).name).toBe('1. First item');
+    expect(obj(post, p, items[1]!.id).name).toBe('2. Second item');
   });
 
   it('hide only the shape, lock the subtree', () => {

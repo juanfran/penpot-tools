@@ -105,10 +105,15 @@ function flexCentering(cs: PickedComputedStyle): {
 
 function synthesizeTextChild(parent: MeasuredNode, childIndex: number): MeasuredNode {
   const cs = parent.computedStyle;
-  const padTop = parsePxOr0(cs.paddingTop);
-  const padRight = parsePxOr0(cs.paddingRight);
-  const padBottom = parsePxOr0(cs.paddingBottom);
-  const padLeft = parsePxOr0(cs.paddingLeft);
+  // Content box: inside the padding AND the border.
+  const border = (w: string | undefined, st: string | undefined) =>
+    st === 'none' || st === 'hidden' ? 0 : parsePxOr0(w);
+  const css = cs as unknown as Record<string, string | undefined>;
+  const styleOf = (side: string) => css[`border${side}Style`] ?? cs.borderTopStyle;
+  const padTop = parsePxOr0(cs.paddingTop) + border(cs.borderTopWidth, styleOf('Top'));
+  const padRight = parsePxOr0(cs.paddingRight) + border(cs.borderRightWidth, styleOf('Right'));
+  const padBottom = parsePxOr0(cs.paddingBottom) + border(cs.borderBottomWidth, styleOf('Bottom'));
+  const padLeft = parsePxOr0(cs.paddingLeft) + border(cs.borderLeftWidth, styleOf('Left'));
 
   // When the parent has a CSS rotation, `parent.rect` is the rotated bbox.
   // The synthesized text child must be positioned in the parent's UNROTATED
@@ -159,6 +164,32 @@ function synthesizeTextChild(parent: MeasuredNode, childIndex: number): Measured
     paddingBottom: '0px',
     paddingLeft: '0px',
     transform: 'none',
+    // What belongs to the board, not to its text (else applied twice).
+    opacity: '1',
+    filter: 'none',
+    mixBlendMode: 'normal',
+    backdropFilter: 'none',
+    clipPath: 'none',
+    maskImage: 'none',
+    outlineWidth: '0px',
+    outlineStyle: 'none',
+    position: 'static',
+    zIndex: 'auto',
+    alignSelf: 'auto',
+    flexGrow: '0',
+    flexShrink: '1',
+    flexBasis: 'auto',
+    marginTop: '0px',
+    marginRight: '0px',
+    marginBottom: '0px',
+    marginLeft: '0px',
+    minWidth: '0px',
+    maxWidth: 'none',
+    minHeight: '0px',
+    maxHeight: 'none',
+    overflowX: 'visible',
+    overflowY: 'visible',
+    visibility: cs.visibility === 'hidden' ? 'visible' : cs.visibility,
     // Override text-align only when the parent's flex centring requested it.
     // Otherwise honour the inherited value (e.g. an explicit `text-align: left`).
     textAlign: centering.textAlign ?? cs.textAlign,
@@ -177,6 +208,8 @@ function synthesizeTextChild(parent: MeasuredNode, childIndex: number): Measured
     offsetHeight: innerH,
     computedStyle: childStyle,
     dataAttrs,
+    // Nothing authored on the anonymous text: its size comes from the text.
+    authored: {},
     // Forward the parent's inline style so downstream consumers (e.g.
     // `buildTextContent`'s line-height detection) can still see what the
     // author originally declared on the chip.

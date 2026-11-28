@@ -47,7 +47,10 @@ export async function measureTextChanges(
       (Math.abs(m.width - sr.width) > 0.01 || Math.abs(m.height - sr.height) > 0.01)
     ) {
       const width = grow === 'auto-width' ? m.width : sr.width;
-      b.geometry(t.pageId, (edit) => edit.resize(t.id, width, m.height, 'top-left'));
+      // Its own size, not a hand resize: the grow type stays.
+      b.geometry(t.pageId, (edit) =>
+        edit.resize(t.id, width, m.height, 'top-left', { fitText: true }),
+      );
       // The resize moved the old position data; replace it with the measured one at the new box.
     }
     const now = b.shape(t.pageId, t.id)!;

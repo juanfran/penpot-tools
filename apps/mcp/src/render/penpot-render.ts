@@ -148,7 +148,7 @@ class NetTracker {
         } catch {
           /* ignore */
         }
-      } else if (isMeaningfulFailure(req.url(), this.loc)) {
+      } else if (isMeaningfulFailure(req.url(), this.loc, text)) {
         this.warnings.add(`${req.method()} ${shortUrl(req.url())} failed (${text}).`);
       }
       this.done(req);

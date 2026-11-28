@@ -606,6 +606,42 @@ describe('untokenized-value', () => {
     ]);
   });
 
+  it('prefers tokens that match under every theme; a dark-only match has no fix', () => {
+    // The independent run: Dark active, a title coloured #2a211c (Light's
+    // ink) was told to use color.surface — white in Light.
+    const title = text({ name: 'Card title', color: '#2a211c' });
+    const card = rect({ name: 'Card', fills: [{ fillColor: '#ff5500', fillOpacity: 1 }] });
+    const file = page([title, card]);
+    withTokens(
+      file,
+      {
+        core: { 'color.accent': ['color', '#ff5500'] },
+        'mode/light': {
+          'color.surface': ['color', '#ffffff'],
+          'color.ink': ['color', '#2a211c'],
+        },
+        'mode/dark': {
+          'color.surface': ['color', '#2a211c'],
+          'color.ink': ['color', '#f3e9de'],
+        },
+      },
+      {
+        themes: { 'Mode/Light': ['core', 'mode/light'], 'Mode/Dark': ['core', 'mode/dark'] },
+        activeThemes: ['Mode/Dark'],
+      },
+    );
+    const issues = lintDesign(file, { pageId: file.pageId, checks: ['untokenized-value'] }).issues;
+    const t = issues.find((i) => i.name === 'Card title')!;
+    expect(t.severity).toBe('warning');
+    expect(t.fix).toBeUndefined();
+    expect(t.message).toBe(
+      'text colour #2a211c not tokenized: {color.surface} (Mode/Light: #ffffff) matches in Mode/Dark only; same value as {color.ink} in Mode/Light. Theme-specific: pick the token meant for every theme',
+    );
+    // A token with the same value in every theme is a safe fix.
+    const c = issues.find((i) => i.name === 'Card')!;
+    expect([c.severity, c.fix]).toEqual(['warning', 'color.accent']);
+  });
+
   it('skips shapes inside component copies', () => {
     const copy = rect({
       name: 'Copy',
@@ -613,6 +649,106 @@ describe('untokenized-value', () => {
       fills: [{ fillColor: '#3366ff', fillOpacity: 1 }],
     });
     expect(tokenized([copy])).toEqual([]);
+  });
+});
+
+describe('outside-parent', () => {
+  const run = (shapes: Shape[]) =>
+    lint(shapes, 'outside-parent').map((i) => [i.name, i.severity, i.message]);
+
+  it('flags a flow child that sticks out of its layout board', () => {
+    const row = frame({
+      name: 'Row',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 40,
+      layout: 'flex',
+      layoutFlexDir: 'row',
+    });
+    const ok = rect({
+      name: 'Fits',
+      x: 0,
+      y: 0,
+      width: 50,
+      height: 40,
+      parentId: row.id,
+      frameId: row.id,
+    });
+    const wide = rect({
+      name: 'Wide',
+      x: 50,
+      y: 0,
+      width: 80,
+      height: 41,
+      parentId: row.id,
+      frameId: row.id,
+    });
+    expect(run([row, ok, wide])).toEqual([
+      ['Wide', 'warning', 'sticks out of layout board "Row" (30px right): the overflow is clipped'],
+    ]);
+  });
+
+  it('flags absolute children cut by, or outside, the board that clips them', () => {
+    const b = frame({ name: 'Card', x: 0, y: 0, width: 100, height: 100 });
+    const inside = rect({
+      name: 'In',
+      x: 10,
+      y: 10,
+      width: 20,
+      height: 20,
+      parentId: b.id,
+      frameId: b.id,
+    });
+    const cut = rect({
+      name: 'Cut',
+      x: 90,
+      y: 10,
+      width: 20,
+      height: 20,
+      parentId: b.id,
+      frameId: b.id,
+    });
+    const gone = rect({
+      name: 'Gone',
+      x: 150,
+      y: 10,
+      width: 20,
+      height: 20,
+      parentId: b.id,
+      frameId: b.id,
+    });
+    const free = frame({ name: 'Free', x: 300, y: 0, width: 100, height: 100, showContent: true });
+    const out = rect({
+      name: 'Out',
+      x: 380,
+      y: 0,
+      width: 40,
+      height: 20,
+      parentId: free.id,
+      frameId: free.id,
+    });
+    expect(run([b, inside, cut, gone, free, out])).toEqual([
+      ['Gone', 'error', 'outside board "Card" that clips it: invisible'],
+      ['Cut', 'warning', 'clipped by board "Card" (10px right cut off)'],
+    ]);
+  });
+
+  it('an absolute item of a layout board is checked against the clip, not the flow', () => {
+    const row = frame({ name: 'Row', x: 0, y: 0, width: 100, height: 40, layout: 'flex' });
+    const badge = rect({
+      name: 'Badge',
+      x: 90,
+      y: -10,
+      width: 20,
+      height: 20,
+      layoutItemAbsolute: true,
+      parentId: row.id,
+      frameId: row.id,
+    });
+    expect(run([row, badge])).toEqual([
+      ['Badge', 'warning', 'clipped by board "Row" (10px right, 10px above cut off)'],
+    ]);
   });
 });
 

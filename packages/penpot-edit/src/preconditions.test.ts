@@ -183,3 +183,70 @@ describe('hashShape: wire-normalised values hash equal', () => {
     expect(hashShape({ name: '#ABC' })).not.toBe(hashShape({ name: '#abc' }));
   });
 });
+
+describe('conflict messages', () => {
+  it('name the semantic change once: text old → new, size once (not width + selrect + points)', () => {
+    const f = makeFile();
+    const t = rect({ name: 'Title', width: 207, height: 36 }) as unknown as Record<string, unknown>;
+    t['type'] = 'text';
+    const content = (words: string) => ({
+      type: 'root',
+      children: [
+        {
+          type: 'paragraph-set',
+          children: [{ type: 'paragraph', children: [{ text: words, fontSize: '30' }] }],
+        },
+      ],
+    });
+    t['content'] = content('Saturday walk');
+    seed(f, f.pageId, [t as never]);
+    const attrs = ['width', 'selrect', 'points', 'content', 'positionData'];
+    const pre = capturePreconditions(f, f.pageId, [t['id'] as never], attrs);
+    const sr = t['selrect'] as Record<string, number>;
+    applyChanges(f, [
+      ch({
+        type: 'mod-obj',
+        pageId: f.pageId,
+        id: t['id'] as never,
+        operations: [
+          { type: 'set', attr: 'content', val: content('Saturday mushroom walk') },
+          { type: 'set', attr: 'width', val: 185 },
+          { type: 'set', attr: 'selrect', val: { ...sr, width: 185, x2: sr['x1']! + 185 } },
+          {
+            type: 'set',
+            attr: 'points',
+            val: [
+              { x: 0, y: 0 },
+              { x: 185, y: 0 },
+              { x: 185, y: 36 },
+              { x: 0, y: 36 },
+            ],
+          },
+        ],
+      }),
+    ]);
+    const [fail] = checkPreconditions(f, pre);
+    expect(fail!.changedAttrs).toEqual(['width', 'selrect', 'points', 'content']);
+    expect(fail!.reason).toMatch(
+      /changed since it was read: text: "Saturday walk" → "Saturday mushroom walk"; width: 207 → 185$/,
+    );
+  });
+
+  it('a style-only text change and fills read as such', () => {
+    const f = makeFile();
+    const r = rect({ name: 'Card' });
+    seed(f, f.pageId, [r]);
+    const pre = capturePreconditions(f, f.pageId, [r.id], ['fills']);
+    applyChanges(f, [
+      ch({
+        type: 'mod-obj',
+        pageId: f.pageId,
+        id: r.id,
+        operations: [
+          { type: 'set', attr: 'fills', val: [{ fillColor: '#000000', fillOpacity: 0.5 }] },
+        ],
+      }),
+    ]);
+    expect(checkPreconditions(f, pre)[0]!.reason).toMatch(/fills: #B1B2B5 → #000000 50%$/);
+  });
+});

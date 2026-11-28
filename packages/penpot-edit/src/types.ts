@@ -147,6 +147,11 @@ export interface WritePlan {
    * heads, and which components.
    */
   componentSync?: { copies: number; components: string[] };
+  /**
+   * Set when the engine re-laid out flex / grid boards after the plan (what
+   * the editor does after an edit): how many boards and layers it moved.
+   */
+  layout?: { boards: number; layers: number };
   /** Data removals the plan intends (see {@link PlanIntent}); honoured by the hazard check. */
   intents?: PlanIntent[];
 }

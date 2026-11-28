@@ -1,7 +1,7 @@
 /**
  * Design lint (plan P2.22): values not bound to tokens, text that does not
  * fit its box or is clipped, unintended overlaps, low contrast, default
- * layer names. Read-only; see README.md for every rule.
+ * layer names, layers outside / clipped by their board. Read-only; see README.md for every rule.
  *
  * `lintDesign` is synchronous and uses only what the file stores.
  * `lintDesignAsync` also measures texts that have no `positionData` with
@@ -14,6 +14,7 @@ import type {
 } from '@penpot-tools/penpot-text';
 import type { ReplicaFile } from '../types.ts';
 import { LintContext } from './context.ts';
+import { checkOutsideParent } from './bounds.ts';
 import { checkContrast } from './contrast.ts';
 import { checkOverlap } from './overlap.ts';
 import { checkTextOverflow, type MeasuredSize } from './overflow.ts';
@@ -55,6 +56,7 @@ function run(
   if (checks.has('unintended-overlap')) checkOverlap(ctx);
   if (checks.has('contrast')) checkContrast(ctx);
   if (checks.has('unnamed-layer')) checkUnnamed(ctx);
+  if (checks.has('outside-parent')) checkOutsideParent(ctx);
   // Stable order: severity, then layer order on the page.
   const order = new Map(ctx.scope.map((s, i) => [String(s['id']), i]));
   const issues = ctx.issues

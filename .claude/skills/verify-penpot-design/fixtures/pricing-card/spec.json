@@ -10,7 +10,7 @@
         "type": "frame",
         "layoutFlexDir": "column",
         "width": 320,
-        "layoutType": "flex"
+        "layout": "flex"
       }
     },
     {
@@ -18,16 +18,15 @@
       "attrs": {
         "layoutFlexDir": "row",
         "layoutJustifyContent": "space-between",
-        "layoutType": "flex"
+        "layout": "flex"
       }
     },
     {
       "name": "Actions",
       "attrs": {
         "layoutFlexDir": "row",
-        "layoutType": "flex",
-        "layoutRowGap": 12,
-        "layoutColumnGap": 12
+        "layout": "flex",
+        "layoutGap": { "rowGap": 12, "columnGap": 12 }
       }
     },
     {

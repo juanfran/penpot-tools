@@ -1,4 +1,4 @@
-import type { ShapeCommon, Uuid } from '../penpot.types';
+import type { GeomMatrix, ShapeCommon, Uuid } from '../penpot.types';
 
 /** Information about a font used in the converted output */
 export interface FontInfo {
@@ -12,6 +12,12 @@ export interface FontInfo {
 export interface ConvertResult {
   html: string;
   fonts: FontInfo[];
+}
+
+export interface ParentTransform {
+  matrix: GeomMatrix;
+  cx: number;
+  cy: number;
 }
 
 export interface ConverterContext {
@@ -37,6 +43,13 @@ export interface ConverterContext {
   _offsetX?: number;
   /** @internal Page-absolute Y offset of the nearest positioned ancestor (for relative positioning) */
   _offsetY?: number;
+  /**
+   * @internal World transform of the container the shape is rendered in
+   * (`transform` about its selrect centre), set when that container emits
+   * its own CSS transform. Children then emit their transform relative to it
+   * and place their box in its unrotated frame (see `visual/position.ts`).
+   */
+  _parentTransform?: ParentTransform;
   /** @internal When true, the shape is a direct child of the root canvas frame and must use translate-based positioning */
   _isCanvasTopLevel?: boolean;
   /** @internal Collects font info during rendering; populated by text renderers */
@@ -50,6 +63,13 @@ export interface ConverterContext {
    * "shape X is a button" rules and returns `'button'` for that shape.
    */
   tagOverride?: (shape: ShapeCommon) => string | undefined;
+  /**
+   * Read-mode HTML only: also emit `flex-wrap: wrap` when the stored child
+   * positions of a `nowrap` flex frame span several rows/columns (see
+   * `frameWillWrap`). Off by default so the editable markup states exactly
+   * what is stored.
+   */
+  inferWrapFromPositions?: boolean;
   /** When true (default), format the output HTML with oxfmt */
   format?: boolean;
 }

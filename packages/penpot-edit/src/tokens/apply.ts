@@ -69,6 +69,11 @@ export interface UnapplyTokenOp extends TokenTarget {
 export interface TokenApplyOptions {
   /** Font catalog with the team's fonts (default: Penpot's builtin + Google fonts). */
   catalog?: FontCatalog;
+  /**
+   * Index of the first op in the caller's whole batch (messages say `op #N`,
+   * 0-based like `$N`). Given, every message is labelled even for one op.
+   */
+  firstOpIndex?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -82,8 +87,10 @@ export function planApplyToken(
 ): TokenWritePlan {
   const b = new PlanBuilder(file);
   const ops = Array.isArray(op) ? op : [op];
+  const base = opts.firstOpIndex;
   ops.forEach((o, i) => {
-    b.label = ops.length > 1 ? `op #${i + 1} (apply ${o.token})` : '';
+    b.label =
+      base !== undefined || ops.length > 1 ? `op #${(base ?? 0) + i} (apply ${o.token})` : '';
     applyTokenInto(b, o, opts);
   });
   b.label = '';
@@ -93,11 +100,13 @@ export function planApplyToken(
 export function planUnapplyToken(
   file: ReplicaFile,
   op: UnapplyTokenOp | UnapplyTokenOp[],
+  opts: Pick<TokenApplyOptions, 'firstOpIndex'> = {},
 ): TokenWritePlan {
   const b = new PlanBuilder(file);
   const ops = Array.isArray(op) ? op : [op];
+  const base = opts.firstOpIndex;
   ops.forEach((o, i) => {
-    b.label = ops.length > 1 ? `op #${i + 1} (unapply)` : '';
+    b.label = base !== undefined || ops.length > 1 ? `op #${(base ?? 0) + i} (unapply)` : '';
     unapplyTokenInto(b, o);
   });
   b.label = '';

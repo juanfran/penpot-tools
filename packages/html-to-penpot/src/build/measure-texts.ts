@@ -64,6 +64,12 @@ export async function measureTextJobs(
     const shape = shapes[job.shapeIndex] as unknown as Record<string, unknown>;
     const box = { x: job.box.x, y: job.box.y, width: m.width, height: m.height };
     if (job.growType === 'fixed') box.height = job.box.height;
+    if (job.anchor) {
+      // Where the board's flex layout puts a text of this size.
+      const a = job.anchor;
+      box.x = a.box.x + (a.box.width - box.width) * a.x;
+      box.y = a.box.y + (a.box.height - box.height) * a.y;
+    }
     const g = shapeGeometry(box, job.matrix);
     // Position-data is absolute and unrotated, anchored at the selrect: a
     // transformed text's selrect is centred on its rotated centre, not at

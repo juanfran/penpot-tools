@@ -5,7 +5,8 @@ export type LintCheck =
   | 'text-overflow'
   | 'unintended-overlap'
   | 'contrast'
-  | 'unnamed-layer';
+  | 'unnamed-layer'
+  | 'outside-parent';
 
 export const LINT_CHECKS: readonly LintCheck[] = [
   'untokenized-value',
@@ -13,6 +14,7 @@ export const LINT_CHECKS: readonly LintCheck[] = [
   'unintended-overlap',
   'contrast',
   'unnamed-layer',
+  'outside-parent',
 ];
 
 export interface LintIssue {

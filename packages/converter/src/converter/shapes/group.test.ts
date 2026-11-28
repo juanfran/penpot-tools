@@ -125,23 +125,28 @@ describe('renderGroup', () => {
     expect(outerOpen).not.toContain('position: absolute');
   });
 
-  // See frame.test.ts → "skips CSS transform on flipped / matrix-transformed
-  // frames" for the original regression. Groups follow the same model:
-  // children sit at post-transform world coordinates, so applying the group's
-  // own matrix on top would double the transformation.
-  it('skips `transform: matrix(...)` for a group with flipY transform (no double-flip)', () => {
+  // Same model as boards (frame.test.ts → "rotated / flipped frames draw
+  // like Penpot"): the group emits its world matrix and a child carrying the
+  // same matrix draws untransformed inside it.
+  it('a flipped group emits its matrix; its flipped child does not flip twice', () => {
     const flipYMatrix = { a: 1, b: 0, c: 0, d: -1, e: 0, f: 0 };
+    const child = { ...makeRect('r'), x: 10, y: 20, transform: flipYMatrix } as Shape;
     const html = renderGroup(
       makeGroup({
         flipY: true,
         transform: flipYMatrix,
         transformInverse: flipYMatrix,
       }),
-      [],
-      {},
+      [child],
+      { r: child },
       ctx,
     );
-    expect(html).not.toMatch(/transform:\s*matrix\(/);
+    const outer = html.match(/^<div [^>]*data-id="group-1"[^>]*>/)?.[0] ?? '';
+    expect(outer).toContain('transform: matrix(1, 0, 0, -1, 0, 0);');
+    const inner = html.match(/<div [^>]*data-id="r"[^>]*>/)?.[0] ?? '';
+    expect(inner).not.toContain('transform');
+    // world centre (35, 45) mirrored about the group centre (110, 70) → (35, 95)
+    expect(inner).toContain('top: 50px;');
   });
 
   it('does not add position: relative when it is a flex child with no children', () => {

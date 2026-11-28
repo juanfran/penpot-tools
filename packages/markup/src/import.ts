@@ -4,13 +4,20 @@
  * placed on top of its siblings, in a free spot right of the existing content
  * when no position is given.
  */
-import { htmlToChanges, type BuildContext } from '@penpot-tools/html-to-penpot';
+import { htmlToChanges, type BuildContext, type TokenCatalog } from '@penpot-tools/html-to-penpot';
+import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
 import {
+  appliableAttrs,
   capturePreconditions,
   diffOf,
+  isTokenType,
+  resolveTokens,
   simulate,
+  tokensInScope,
+  TOKEN_TYPE_INFO,
   type Change,
   type ReplicaFile,
+  type TokenAttr,
   type Uuid,
   type WritePlan,
 } from '@penpot-tools/penpot-edit';
@@ -57,6 +64,63 @@ export function freeSpot(objects: Record<string, Rec>, parentId: Uuid): { x: num
   return { x: Math.round(maxX + IMPORT_GAP), y: Math.round(minY) };
 }
 
+/**
+ * The file's tokens for the builder: `var(--x)` links only to one of these,
+ * of a type that fits the attribute, on a layer that accepts it (Penpot's
+ * `apply-token` rules, from penpot-edit).
+ */
+export function tokenCatalogOf(file: ReplicaFile): TokenCatalog {
+  const seen = new Set<string>();
+  const tokens: TokenCatalog['tokens'][number][] = [];
+  for (const t of tokensInScope(file, { scope: 'all' })) {
+    if (seen.has(t.name)) continue;
+    seen.add(t.name);
+    tokens.push({
+      name: t.name,
+      type: t.type,
+      attrs: isTokenType(t.type) ? TOKEN_TYPE_INFO[t.type].all : [],
+    });
+  }
+  return {
+    tokens,
+    appliable: (attrs, shape, parentHasLayout) =>
+      appliableAttrs(attrs as TokenAttr[], shape, parentHasLayout),
+  };
+}
+
+const PX_TYPES = new Set([
+  'spacing',
+  'sizing',
+  'dimensions',
+  'border-radius',
+  'stroke-width',
+  'font-size',
+  'letter-spacing',
+]);
+
+/**
+ * `:root { --<css name>: <resolved value> }` for the file's tokens, so a
+ * `var(--x)` the builder links is laid out (and filled) with the token's own
+ * value, not the author's fallback.
+ */
+export function tokensCssOf(file: ReplicaFile): string {
+  const decls: string[] = [];
+  // Active sets win; tokens only in inactive sets still lay out with their value.
+  const all = new Map([...resolveTokens(file, { scope: 'all' }), ...resolveTokens(file)]);
+  for (const t of all.values()) {
+    const v = t.resolved;
+    let css: string | null = null;
+    if (typeof v === 'number') css = PX_TYPES.has(t.type) ? `${v}px` : String(v);
+    else if (typeof v === 'string')
+      css = /^-?[\d.]+$/.test(v) && PX_TYPES.has(t.type) ? `${v}px` : v;
+    else if (Array.isArray(v) && t.type === 'font-family')
+      css = (v as string[]).map((f) => (/[\s,]/.test(f) ? JSON.stringify(f) : f)).join(', ');
+    if (css === null || /[;{}]/.test(css)) continue;
+    decls.push(`  --${tokenToCssVarName(t.name)}: ${css};`);
+  }
+  return decls.length ? `:root {\n${decls.join('\n')}\n}` : '';
+}
+
 export async function planMarkupImport(input: MarkupImportInput): Promise<WritePlan> {
   const { file, pageId } = input;
   const objects = pageObjects(file, pageId);
@@ -67,8 +131,11 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<WriteP
   // inside a board we place right of its children.
   const position =
     input.position ?? (parentId === rootId ? undefined : freeSpot(objects as never, parentId));
+  const tokensCss = tokensCssOf(file);
   const bundle = await htmlToChanges(input.markup, {
     autoLoadFonts: !input.penpot,
+    tokens: tokenCatalogOf(file),
+    ...(tokensCss ? { tokensCss } : {}),
     ...input.build,
     pageId,
     parentId,

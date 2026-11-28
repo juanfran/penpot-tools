@@ -409,4 +409,86 @@ describe.skipIf(!ENABLED)('html-to-penpot live conformance', () => {
       await client.deleteFile(fileId).catch(() => undefined);
     }
   }, 180_000);
+
+  it('stores padded buttons as hugging flex boards that match their labels', async () => {
+    const { baseUrl, token } = credentials();
+    const client = new PenpotClient({ baseUrl, token });
+    const created = await client.createFile(
+      PROJECT_ID as Uuid,
+      `html-to-penpot buttons ${new Date().toISOString()}`,
+    );
+    const fileId = created.id;
+    try {
+      let file = await client.getFile(fileId);
+      const pageId = file.data.pages[0] as Uuid;
+      const html = `<div data-name="Actions" style="width:360px; display:flex; gap:12px; padding:16px; background:#0f172a; font-family:Inter">
+  <div data-name="Choose plan" style="padding:10px 16px; border-radius:8px; background:#6366f1"><p data-name="Choose plan label" style="font-weight:700; font-size:14px; line-height:1.2; color:#fff">Choose plan</p></div>
+  <a data-name="Details" style="padding:9px 15px; border:1px solid #6366f1; border-radius:8px; color:#6366f1; font-weight:700; font-size:14px; line-height:1.2">Details</a>
+  <div data-name="Badge" style="padding:4px 10px; border-radius:999px; background:#f59e0b; transform:rotate(-8deg); align-self:center"><p data-name="Badge label" style="font-weight:700; font-size:12px; color:#111827">Popular</p></div>
+</div>`;
+      const bundle = await htmlToChanges(html, {
+        pageId,
+        penpotBaseUrl: baseUrl,
+        penpotToken: token,
+        rootPosition: { x: 0, y: 0 },
+      });
+      expect(validateChanges(bundle.changes)).toEqual({ ok: true });
+      await client.updateFile({
+        fileId,
+        revn: file.revn,
+        vern: file.vern,
+        features: file.features,
+        changes: bundle.changes as never,
+      });
+      file = await client.getFile(fileId);
+      const stored = (
+        file.data.pagesIndex[pageId] as unknown as {
+          objects: Record<string, Record<string, unknown>>;
+        }
+      ).objects;
+      const byName = (name: string) => Object.values(stored).find((o) => o['name'] === name)!;
+      const n = (o: Record<string, unknown>, k: string) => o[k] as number;
+      const pad = (o: Record<string, unknown>) =>
+        o['layoutPadding'] as { p1: number; p2: number; p3: number; p4: number };
+
+      // Each button is a one-child flex board that hugs its label: its stored
+      // size is what Penpot computes from the label plus the padding.
+      for (const [name, label] of [
+        ['Choose plan', 'Choose plan label'],
+        ['Details', 'Details text'],
+        ['Badge', 'Badge label'],
+      ] as const) {
+        const b = byName(name);
+        const t = byName(label);
+        expect(b).toMatchObject({ layout: 'flex', layoutItemHSizing: 'auto' });
+        expect(t).toMatchObject({ growType: 'auto-width', layoutItemHSizing: 'auto' });
+        expect(n(b, 'width')).toBeCloseTo(n(t, 'width') + pad(b).p2 + pad(b).p4, 6);
+        expect(n(t, 'x') - n(b, 'x')).toBeCloseTo(pad(b).p4, 6);
+      }
+      // The row follows: each button starts gap px after the previous one.
+      const choose = byName('Choose plan');
+      expect(n(byName('Details'), 'x')).toBeCloseTo(n(choose, 'x') + n(choose, 'width') + 12, 6);
+
+      mkdirSync(OUT_DIR, { recursive: true });
+      const htmlPng = await screenshotHtml(html, baseUrl);
+      const render = await renderWithPenpot({
+        baseUrl,
+        token,
+        fileId,
+        pageId,
+        objectId: bundle.rootShapeId,
+        scale: 1,
+      });
+      writeFileSync(join(OUT_DIR, 'buttons.html.png'), htmlPng);
+      writeFileSync(join(OUT_DIR, 'buttons.penpot.png'), render.png);
+      const diff = await pixelDiff(htmlPng, render.png, { x: -1, y: -1 });
+      writeFileSync(join(OUT_DIR, 'buttons.diff.png'), diff.diffPng);
+      console.log(`buttons diff=${(diff.ratio * 100).toFixed(2)}% (${diff.width}×${diff.height})`);
+      // A small image that is mostly glyph edges, and the buttons are where
+      // Penpot's wider label metrics put them (1–3px right of Chromium's).
+      expect(diff.ratio).toBeLessThan(0.06);
+    } finally {
+      await client.deleteFile(fileId).catch(() => undefined);
+    }
+  }, 180_000);
 });

@@ -94,14 +94,24 @@ import {
   type TextParaM,
 } from './text.ts';
 import {
+  affinePatch,
+  aroundPoint,
   boxMap,
+  cssLinearTransform,
   deltaPatch,
+  invertLinear,
+  isIdentityLinear,
   isZeroDelta,
+  linearOf,
+  mapVector,
   matrixPatch,
+  rotationOf,
+  sameLinear,
   translatePositionData,
   translationMap,
   type Delta,
 } from './geometry.ts';
+import { multiply, rotationFlipMatrix, type Matrix } from '@penpot-tools/penpot-geom';
 import { mergeKept, orderOps, type StructOp } from './structure.ts';
 import { baseShape, newId, svgShapes } from './build.ts';
 
@@ -133,6 +143,12 @@ export interface MarkupPatchInput {
   /** Must match the options `get_html` used to serialize. */
   serialize?: EditableMarkupOptions;
   fontCatalog?: FontCatalog;
+  /**
+   * The file's latest revision, when `file` is an older read (the snapshot
+   * the markup's header `rev=` names, possibly advanced by one's own writes).
+   * Markup read before it is stale: refusals then say so first.
+   */
+  currentRevn?: number;
 }
 
 /** The markup cannot be applied; `issues` says why (all of them). */
@@ -190,6 +206,9 @@ function inferNewType(el: MElement): string {
   const tag = el.tag.toLowerCase();
   if (tag === 'img') return 'image';
   if (tag === 'svg') return 'svg';
+  // a layout container is a board, even before it has children
+  if (/^(inline-)?(flex|grid)$/.test(parseStyle(el.attrs.get('style')).get('display') ?? ''))
+    return 'frame';
   if (looksLikeText(el) && !hasBoxStyle(el)) return 'text';
   if (el.children.some((c) => c.type === 'element')) return 'frame';
   return 'rect';
@@ -244,6 +263,46 @@ function splitBoxedText(nodes: MNode[], warnings: string[]): void {
     if (!n.attrs.has(ATTR.id) || n.attrs.get(ATTR.type) !== 'text')
       splitBoxedText(n.children, warnings);
   }
+}
+
+const NUMBER_RE = /-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
+
+/**
+ * The content of an `<svg>` / `<img>` is the same as stored, up to number
+ * formatting and a translation. An `<svg>` is written in page coordinates
+ * (its `viewBox` origin and every path point), so markup read before the
+ * layer moved (a write of one's own that re-laid it out, a reflow) repeats
+ * the old coordinates: the drawing is unchanged, only shifted with its
+ * `viewBox`, and where it sits comes from the layout / CSS anyway.
+ */
+function sameOpaqueContent(a: MElement, b: MElement): boolean {
+  if ((a.attrs.get('src') ?? '') !== (b.attrs.get('src') ?? '')) return false;
+  const vb = (el: MElement) =>
+    (el.attrs.get('viewBox') ?? '')
+      .trim()
+      .split(/[\s,]+/)
+      .map(Number);
+  const va = vb(a);
+  const vbb = vb(b);
+  let dx = 0;
+  let dy = 0;
+  if (va.length === 4 && vbb.length === 4 && [...va, ...vbb].every(Number.isFinite)) {
+    if (Math.abs(va[2]! - vbb[2]!) > 1e-3 || Math.abs(va[3]! - vbb[3]!) > 1e-3) return false;
+    dx = va[0]! - vbb[0]!;
+    dy = va[1]! - vbb[1]!;
+  } else if ((a.attrs.get('viewBox') ?? '') !== (b.attrs.get('viewBox') ?? '')) return false;
+  const norm = (el: MElement) => serializeNodes(el.children).replace(/\s+/g, ' ').trim();
+  const sa = norm(a);
+  const sb = norm(b);
+  if (sa.replace(NUMBER_RE, '#') !== sb.replace(NUMBER_RE, '#')) return false;
+  const na = sa.match(NUMBER_RE) ?? [];
+  const nb = sb.match(NUMBER_RE) ?? [];
+  if (na.length !== nb.length) return false;
+  const eps = 1e-3;
+  return na.every((x, i) => {
+    const d = Number(x) - Number(nb[i]);
+    return Math.abs(d) < eps || Math.abs(d - dx) < eps || Math.abs(d - dy) < eps;
+  });
 }
 
 function buildTree(
@@ -369,7 +428,31 @@ interface ShapeEdit {
   tokens: Record<string, string | null>;
 }
 
+const HEADER_REV_RE = /<!--\s*penpot\b[^>]*?\brev=(\d+)/;
+
+/** The revision the markup's `<!-- penpot … rev=N -->` header says it was read at. */
+export function markupReadRev(markup: string): number | undefined {
+  const m = HEADER_REV_RE.exec(markup);
+  return m ? Number(m[1]) : undefined;
+}
+
 export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePlan> {
+  try {
+    return await planPatch(input);
+  } catch (err) {
+    const read = markupReadRev(input.markup);
+    const now = Math.max(input.currentRevn ?? -1, input.file.revn ?? -1);
+    if (err instanceof MarkupError && read !== undefined && read < now) {
+      throw new MarkupError([
+        `markup is stale: it was read at rev ${read} and the file is at rev ${now} (its own earlier writes count). Re-read with get_html({editable:true}) and redo the edits on the fresh markup; the refusals below may only come from the old values`,
+        ...err.issues,
+      ]);
+    }
+    throw err;
+  }
+}
+
+async function planPatch(input: MarkupPatchInput): Promise<WritePlan> {
   const { file, pageId } = input;
   const objects = pageObjects(file, pageId);
   const rootId = rootIdOf(objects);
@@ -457,7 +540,11 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
     if (!s) touched.set(id, (s = new Set()));
     for (const a of axes) s.add(a);
   };
-  const rotations = new Map<Uuid, number>();
+  /**
+   * Layers whose own CSS transform (rotation / flips, relative to their
+   * parent's frame) changed: old and new linear part, as written in markup.
+   */
+  const turns = new Map<Uuid, { from: Matrix; to: Matrix }>();
   const textJobs: Array<{
     id: Uuid;
     content: Rec;
@@ -511,9 +598,11 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
       if ([...mapped].some(isLayoutAffecting)) layoutDirty = true;
     }
     if (changed.has('transform')) {
-      const rot = /rotate\(\s*(-?[\d.]+)deg\s*\)/.exec(t.style.get('transform') ?? '');
-      const r = rot ? ((-parseFloat(rot[1]!) % 360) + 360) % 360 : 0;
-      rotations.set(t.key, r);
+      const from = cssLinearTransform(b.style.get('transform'));
+      const to = cssLinearTransform(t.style.get('transform'));
+      if ('error' in to) errors.push(`${t.label}: ${to.error}`);
+      else if ('m' in from && !sameLinear(from.m, to.m))
+        turns.set(t.key, { from: from.m, to: to.m });
       layoutDirty = true;
     }
     // data-* attributes
@@ -531,7 +620,7 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
       changed,
     );
     // opaque content
-    if (t.opaque && t.type !== 'text') {
+    if (t.opaque && t.type !== 'text' && !sameOpaqueContent(t.el, b.el)) {
       const norm = (el: MElement) => serializeNodes(el.children).replace(/\s+/g, ' ').trim();
       if (norm(t.el) !== norm(b.el)) {
         errors.push(
@@ -856,6 +945,8 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
         inferSizing(t.style, 'v', pl, rowOf(t.parent ?? undefined, parentKeyOf(t))),
       ];
     };
+    /** New layout boards with no children yet that hug on some axis. */
+    const emptyHugs = new Set<Uuid>();
     /** Content size of edited / new texts in the new document. */
     const textOverride = new Map<Uuid, { width: number; height: number }>();
     for (const j of textJobs) {
@@ -894,6 +985,13 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
           style.set('width', rehug('h') || !stored ? 'max-content' : fmtPx(stored.width));
         if (v === 'auto')
           style.set('height', rehug('v') || !stored ? 'max-content' : fmtPx(stored.height));
+        if (!t.existing && kidsOf(t).length === 0) {
+          // Nothing to hug yet (Penpot keeps an empty layout board's size):
+          // at least 1px on a hugging axis, so it is created and measurable.
+          if (h === 'auto' && !style.has('min-width')) style.set('min-width', '1px');
+          if (v === 'auto' && !style.has('min-height')) style.set('min-height', '1px');
+          if ((h === 'auto' || v === 'auto') && side === 'new') emptyHugs.add(t.key);
+        }
       }
       const parentFlex = t.parent ? finalLayout(t.parent) === 'flex' : false;
       if (parentFlex && t.parent) {
@@ -1044,6 +1142,13 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
     for (const w of n.warnings) warnings.push(`measure: ${w}`);
     for (const [k, b] of o.boxes) oldBoxes.set(k as Uuid, b);
     for (const [k, b] of n.boxes) newBoxes.set(k as Uuid, b);
+    for (const k of emptyHugs) {
+      const b = newBoxes.get(k);
+      if (b)
+        warnings.push(
+          `${newById.get(k)!.label}: empty layout board, nothing to hug yet: created ${snap(b.width)}×${snap(b.height)}; it grows with the children you add (give it a width/height to reserve space)`,
+        );
+    }
     for (const [k, nb] of newBoxes) {
       const ob = oldBoxes.get(k);
       if (!ob) continue;
@@ -1069,6 +1174,52 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
   const scope = pageMode
     ? descendants(objects, rootId)
     : [targetId, ...descendants(objects, targetId)];
+  // Deltas are measured without transforms. Inside a rotated / flipped board
+  // (children are written in its unrotated frame) a layer moves in that
+  // board's frame: its corner follows the board's corner plus the board's
+  // transform applied to its move relative to the board, and it grows along
+  // the board's axes. A transformed layer outside such a board grows along
+  // its own axes from its corner, as Penpot resizes it.
+  const inScope = new Set(scope);
+  const corners = new Map<Uuid, { x: number; y: number }>();
+  const measured = new Map(deltas);
+  const docMove = (id: Uuid) => measured.get(id) ?? { dx: 0, dy: 0, dw: 0, dh: 0 };
+  const frameOf = (id: Uuid): Matrix | null => {
+    const pid = objects[id]?.parentId as Uuid | undefined;
+    if (!pid || pid === rootId || !inScope.has(pid) || !objects[pid]) return null;
+    const F = linearOf(objects[pid]!['transform']);
+    return isIdentityLinear(F, 1e-9) ? null : F;
+  };
+  const cornerShift = (id: Uuid): { x: number; y: number } => {
+    const memo = corners.get(id);
+    if (memo) return memo;
+    const d = docMove(id);
+    const F = frameOf(id);
+    let out = { x: d.dx, y: d.dy };
+    if (F) {
+      const pid = objects[id]!.parentId as Uuid;
+      const pd = docMove(pid);
+      const pc = cornerShift(pid);
+      const rel = mapVector(F, d.dx - pd.dx, d.dy - pd.dy);
+      out = { x: pc.x + rel.x, y: pc.y + rel.y };
+    }
+    corners.set(id, out);
+    return out;
+  };
+  for (const [id, d] of measured) {
+    if (!objects[id]) continue;
+    const F = frameOf(id);
+    const own = linearOf(objects[id]!['transform']);
+    if (!F && isIdentityLinear(own, 1e-9)) continue;
+    const corner = cornerShift(id);
+    const grow = mapVector(F ?? own, d.dw / 2, d.dh / 2);
+    // deltaPatch moves the centre by (dx + dw/2, dy + dh/2)
+    deltas.set(id, {
+      ...d,
+      dx: corner.x + grow.x - d.dw / 2,
+      dy: corner.y + grow.y - d.dh / 2,
+    });
+  }
   // parents first (scope is depth-first from the root)
   const inherited = new Map<Uuid, ReturnType<typeof translationMap> | null>();
   for (const id of scope) {
@@ -1085,7 +1236,7 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
       });
       const groupLike = shape.type === 'group' || shape.type === 'bool';
       if (!groupLike) {
-        const p = deltaPatch(shape, d, rotations.get(id));
+        const p = deltaPatch(shape, d);
         if (p) geomEdits.set(id, p);
       }
       const passOn = isZeroDelta(d)
@@ -1115,6 +1266,37 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
   }
   if (!pageMode) {
     // the target's own parent never moves
+  }
+
+  // turns: a new rotation / flip of a layer turns it and its whole subtree
+  // around its centre (Penpot stores world transforms: children carry it).
+  for (const id of scope) {
+    const turn = turns.get(id);
+    if (!turn || deletedSet.has(id) || !objects[id]) continue;
+    const current = (x: Uuid): Rec => ({ ...objects[x]!, ...geomEdits.get(x) });
+    const self = current(id);
+    const pid = self['parentId'] as Uuid | undefined;
+    // the frame the markup's transform is relative to: the parent's (new) world transform
+    const F =
+      pid && pid !== rootId && objects[pid] ? linearOf(current(pid)['transform']) : linearOf(null);
+    // new world = F · (the markup's matrix, snapped to its rotation and flips)
+    const to = rotationFlipMatrix(
+      rotationOf(turn.to).rotation,
+      rotationOf(turn.to).flipX,
+      rotationOf(turn.to).flipY,
+    );
+    const D = multiply(F, to, invertLinear(linearOf(self['transform'])));
+    const sr = self['selrect'] as Box | undefined;
+    const b = sr ?? boxOf(self as ShapeRec);
+    const m = aroundPoint(D, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
+    for (const x of [id, ...descendants(objects, id)]) {
+      if (deletedSet.has(x) || !objects[x]) continue;
+      const p = affinePatch(objects[x]!, geomEdits.get(x), m);
+      if (p) geomEdits.set(x, p);
+      else geomEdits.delete(x);
+      const nb = (p?.['selrect'] as Box | undefined) ?? undefined;
+      if (nb) pageBoxNew.set(x, { x: nb.x, y: nb.y, width: nb.width, height: nb.height });
+    }
   }
 
   // texts: content edits / position-data
@@ -1225,8 +1407,21 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
       }
     }
     const frameId = frameIdOf(pk, objects, newById);
-    const rotM = /rotate\(\s*(-?[\d.]+)deg\s*\)/.exec(t.style.get('transform') ?? '');
-    const rotation = rotM ? ((-parseFloat(rotM[1]!) % 360) + 360) % 360 : 0;
+    const own = cssLinearTransform(t.style.get('transform'));
+    if ('error' in own) {
+      errors.push(`${t.label}: ${own.error}`);
+      continue;
+    }
+    if (
+      (objects[pk] && pk !== rootId && !isIdentityLinear(linearOf(objects[pk]!['transform']))) ||
+      turns.has(pk)
+    ) {
+      errors.push(
+        `${t.label}: adding a layer inside a rotated or flipped board is not supported in patch mode yet; add it before rotating the board, or with import`,
+      );
+      continue;
+    }
+    const { rotation } = rotationOf(own.m);
     // Same rules as import: data-name, text content (Penpot: up to 280
     // characters), id, aria-label, first class; else Penpot's default name.
     const textName =

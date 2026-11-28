@@ -154,10 +154,28 @@ function resolveTokenValue(
       const v = shape.strokes?.[0]?.strokeColor;
       return v ? { category: 'color', value: v } : undefined;
     }
-    case 'strokeWidth': {
+    case 'strokeWidth':
+    case 'strokeWidthTop':
+    case 'strokeWidthRight':
+    case 'strokeWidthBottom':
+    case 'strokeWidthLeft': {
       const n = shape.strokes?.[0]?.strokeWidth;
       const v = pxOrUndefined(n);
       return v ? { category: 'stroke', value: v, numericValue: n } : undefined;
+    }
+    case 'x':
+    case 'y': {
+      const n = (shape as { x?: number; y?: number })[attribute];
+      const v = pxOrUndefined(n);
+      return v ? { category: 'dimension', value: v, numericValue: n } : undefined;
+    }
+    case 'opacity': {
+      const n = shape.opacity ?? 1;
+      return { category: 'dimension', value: String(n), numericValue: n };
+    }
+    case 'shadow': {
+      const sh = (shape as { shadow?: Array<{ color?: { color?: string } }> }).shadow?.[0];
+      return { category: 'color', value: sh?.color?.color ?? '' };
     }
     case 'r1':
     case 'r2':
@@ -188,13 +206,18 @@ function resolveTokenValue(
       const v = pxOrUndefined(n);
       return v ? { category: 'dimension', value: v, numericValue: n } : undefined;
     }
-    case 'rowGap': {
-      const n = (shape as { layoutRowGap?: number }).layoutRowGap;
-      const v = pxOrUndefined(n);
-      return v ? { category: 'spacing', value: v, numericValue: n } : undefined;
-    }
+    case 'rowGap':
     case 'columnGap': {
-      const n = (shape as { layoutColumnGap?: number }).layoutColumnGap;
+      // Penpot stores gaps as `layoutGap: {rowGap, columnGap}`.
+      const sh = shape as {
+        layoutGap?: { rowGap?: number; columnGap?: number };
+        layoutRowGap?: number;
+        layoutColumnGap?: number;
+      };
+      const n =
+        attribute === 'rowGap'
+          ? (sh.layoutGap?.rowGap ?? sh.layoutRowGap)
+          : (sh.layoutGap?.columnGap ?? sh.layoutColumnGap);
       const v = pxOrUndefined(n);
       return v ? { category: 'spacing', value: v, numericValue: n } : undefined;
     }
@@ -222,7 +245,18 @@ function resolveTokenValue(
         ? { category: 'rotation', value: `${n}deg`, numericValue: n }
         : undefined;
     }
+    case 'typography': {
+      if (shape.type !== 'text') return undefined;
+      const text = shape as TextShape;
+      const family = findFirstLeaf(text, 'fontFamily' as keyof TextLeaf);
+      const size = findFirstLeaf(text, 'fontSize' as keyof TextLeaf);
+      const value = [family, size !== undefined ? `${String(size)}px` : undefined]
+        .filter((x) => x !== undefined && x !== null && x !== '')
+        .join(' ');
+      return { category: 'typography', value };
+    }
     case 'fontSize':
+    case 'fontWeight':
     case 'lineHeight':
     case 'letterSpacing':
     case 'fontFamily':
@@ -278,8 +312,12 @@ export function extractAllTokens(objects: Record<string, Shape>): TokenInfo[] {
         continue;
       }
 
-      const resolved = resolveTokenValue(attribute, shape);
-      if (!resolved) continue;
+      // Every applied attribute is listed, even when its value cannot be
+      // previewed (unknown attribute, value missing on the shape).
+      const resolved = resolveTokenValue(attribute, shape) ?? {
+        category: 'dimension' as const,
+        value: '',
+      };
 
       acc.set(key, {
         category: resolved.category,

@@ -3,13 +3,15 @@ import type { ConverterContext } from '../types';
 import { tag } from '../utils/html';
 import { mergeStyles } from '../utils/style';
 import { decl } from '../decl';
-import { resolvePositionOutput } from '../visual/position';
+import { combinedTransformStyle, resolvePositionOutput } from '../visual/position';
+import { IDENTITY_MATRIX } from '../utils/transform';
 import { blendModeToStyle, opacityToStyle, hiddenToStyle } from '../visual/blend';
 import { blurToStyle } from '../visual/blur';
 import { shadowsToStyle } from '../visual/shadows';
 import { radiusToStyle } from '../visual/radius';
 import { hexOpacityToCss } from '../utils/color';
 import { shapeBox } from '../utils/geometry';
+import { pathContentToD } from '../utils/path-content';
 
 function buildMarkerDef(capType: StrokeCap, color: string, id: string): string | null {
   if (!capType || capType === 'round' || capType === 'square') return null;
@@ -194,7 +196,7 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
   const pathStyle = pathStyleParts.length ? pathStyleParts.join(';') : undefined;
 
   const pathEl = tag('path', {
-    d: shape.content,
+    d: pathContentToD(shape.content),
     fill: fillAttr,
     stroke: strokeColor,
     'stroke-width': strokeWidthAttr,
@@ -217,9 +219,11 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
   const posStyle = resolvePositionOutput(effectiveShape, ctx);
 
   // Path coordinates in `content` are already in page-absolute space — rotation
-  // and matrix are baked into the path data. Applying transform styles would
-  // double-transform and distort the shape. Only apply visual styles (not transform).
+  // and matrix are baked into the path data, so the shape's own matrix is not
+  // applied (it would double-transform). Inside a transformed container only
+  // its counter-transform is.
   const baseNoTransform = mergeStyles(
+    combinedTransformStyle(shape, ctx, IDENTITY_MATRIX),
     opacityToStyle(shape.opacity),
     blendModeToStyle(shape.blendMode),
     hiddenToStyle(shape.hidden),

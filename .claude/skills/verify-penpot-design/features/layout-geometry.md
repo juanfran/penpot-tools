@@ -48,11 +48,17 @@ badge.rotation`, `generic.root-on-top`, `visual.card` and `editor.opens`
 
 ## Gotchas
 
-- Last proof run (2026-11-24, MCP `00088f6`): flex direction, gaps, padding
-  and size passed. These failed: the badge was stored as 8° (wrong
-  direction) with an identity transform, so Penpot draws it unrotated;
-  `Legacy note` stayed above the new card; and the compare failed at 7.46 %
-  because of text (see text-typography.md).
+- Last proof run (2026-11-28, MCP `9b368f2`, run `20261127-235836-layout`,
+  `AUDIT FAIL 42/52`, the other failures are tokens/components lines): every
+  `layer.*` layout line, `generic.rotation-transform`, the `Popular badge`
+  rotation (352°, rotated transform), `generic.root-on-top`, `preserve.*`
+  and `editor.opens` passed. `visual.card` failed at 3.09 %:
+  the stored `Choose plan` board is 118 px wide, but its auto-width label is
+  87 px at left 16 with 16 px right padding (119 px); Penpot's render lays the
+  button out at 119 px and shifts `Details` by 1 px. The `Actions` row holds
+  about 80 % of the mismatching pixels; the rest is glyph antialiasing.
+- The spec names stored keys: Penpot keeps flex as `layout: "flex"` and gaps
+  as `layoutGap: {rowGap, columnGap}` (there is no `layoutType`).
 - Penpot's rotation is clockwise on screen (`common/geom/matrix.cljc`
   `rotate-matrix`), the same as CSS, so CSS `rotate(-8deg)` is 352°.
 - `ppv reference` uses `scripts/reference-base.css`. Without the preflight

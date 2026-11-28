@@ -123,7 +123,12 @@ async function converterShot(
   const page = file.data.pagesIndex[req.pageId as never] as unknown as Page | undefined;
   if (!page) throw new Error(`page ${req.pageId} not found`);
   const tokens = extractTokens(page.objects);
-  const cctx: ConverterContext = { resolveImageUrl: imageUrlFor, tokens, format: false };
+  const cctx: ConverterContext = {
+    resolveImageUrl: imageUrlFor,
+    tokens,
+    format: false,
+    inferWrapFromPositions: true,
+  };
   const shape = req.ids.length === 1 ? (page.objects[req.ids[0]!] as Shape | undefined) : undefined;
   const { html, fonts } = shape
     ? await convertShape(shape, page.objects, cctx)

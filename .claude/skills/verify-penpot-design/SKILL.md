@@ -109,16 +109,26 @@ A fixture is a folder in `fixtures/`:
   support yet (`data-component`, `data-variant`, `data-typography`); the spec
   decides whether that intent must show up in Penpot.
 - `seed.json` (optional) and `steps.json`: lists of
-  `{"tool", "args", "continueOnError"?}`. In args, `{"$file": "x.html"}` inlines
-  a file from the fixture folder; `${fileId}`, `${pageId}`, `${teamId}` and
-  `${shape:<layer name>}` are replaced before the call (layer names must be
-  unique on the page).
+  `{"tool", "args", "continueOnError"?, "save"?}`. In args, `{"$file": "x.html"}`
+  inlines a file from the fixture folder; `${fileId}`, `${pageId}`, `${teamId}`
+  and `${shape:<layer name>}` are replaced before the call (layer names must be
+  unique on the page). A step with `"save": "name"` keeps its answer text;
+  a later step's `{"$saved": "name", "from": "<!-- penpot ", "replace": [[old, new], …]}`
+  becomes that text, cut from `from` and edited (`old` is a string or
+  `/regex/`; a miss fails the step). That is how a fixture sends a
+  `get_html({editable:true})` read back through `write_markup` (patch).
+- Extra step lists sit next to `steps.json` and are played by name
+  (`pricing-card/components.json`, `edit-button/patch-steps.json`). The
+  feature file of each journey says which ones it plays.
 - `spec.json`: what a perfect translation looks like in the stored file.
   Keys: `root` (layer name), `generic` (turn off a generic check with
   `false`: `rootOnTop`, `layerNames`, `fonts`, `rotation`, `positionData`),
-  `layers` (`attrs` compared after lower-casing hex colours, `text` leaf
-  attributes, `content`, `rotation` in CSS degrees, `fill`), `tokens`
-  (`sets`, `themes`, `tokens`, `applied` with optional `resolved`),
+  `layers` (`attrs`: stored shape keys as `get-file` returns them, such as
+  `layout`, `layoutGap` or `growType`, compared after lower-casing hex
+  colours; `text` leaf attributes, `content`, `rotation` in CSS degrees,
+  `fill`), `tokens`
+  (`sets`, `themes`, `tokens` with `type` in Penpot's spelling such as
+  `border-radius`, `applied` with optional `resolved`),
   `components` (`defined` with `variants`, `instances` with optional
   `variant`), `typographies` (`name`, `usedBy`), `colors`, `preserve` (`from`
   snapshot label, `sameId`, `unchanged`, `allowDeleted`,

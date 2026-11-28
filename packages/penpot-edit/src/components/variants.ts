@@ -368,6 +368,14 @@ export interface CombineOptions {
   /** Main instance roots of plain (non-variant) components; their order is the variants' order. */
   mainIds: Uuid[];
   variantId?: Uuid;
+  /**
+   * Name for the set (`path / name`). Without it Penpot's rule applies: the
+   * common path prefix of the mains' names, or `Component` when they share
+   * none (e.g. mains named `Primary` and `Secondary`). With it the result is
+   * what the editor leaves after "Combine as variants" + renaming the set:
+   * property values still come from the mains' names.
+   */
+  name?: string;
 }
 
 /**
@@ -489,6 +497,11 @@ export function planCombineAsVariants(
     b.emit(modComponent(m.comp, { name: cn, path: cp, variantId, variantProperties: props }));
   }
   b.emit({ type: 'reg-objects', pageId, shapes: [variantId] });
+  if (opts.name !== undefined) {
+    const clean = normalizePathName(opts.name);
+    if (!clean) throw new ComponentError(`invalid variant set name "${opts.name}"`);
+    if (clean !== name) renameVariantSetInto(b, variantId, clean, pageId);
+  }
   b.rootIds.push(variantId);
   return { ...b.finish(), variantId };
 }

@@ -54,10 +54,39 @@ function refuseCopyStructure(ctx: PlanContext, id: Uuid, what: string): void {
   }
 }
 
-function refuseVariant(ctx: PlanContext, id: Uuid, what: string): void {
+/**
+ * Variant sets are edited with the `components` tool. A variant set
+ * container itself is a plain board for moving/reordering (the editor allows
+ * it), so callers pass `allowContainer` where that holds.
+ */
+function refuseVariant(
+  ctx: PlanContext,
+  id: Uuid,
+  what: string,
+  opts: { allowContainer?: boolean } = {},
+): void {
   const s = ctx.need(id);
-  if (s['isVariantContainer'] === true || (s['variantId'] && s.mainInstance)) {
-    ctx.fail(`${ctx.describe(id)} is part of a variant set: ${what} it is a components operation`);
+  const container = s['isVariantContainer'] === true;
+  const main = !!s['variantId'] && s.mainInstance === true;
+  if (!container && !main) return;
+  if (container && opts.allowContainer) return;
+  const cid = String(s.componentId ?? '');
+  const hint = container
+    ? `use the \`components\` tool on its variants (e.g. {op:"rename-variant-set"}, {op:"add-variant"}); move or reorder the set with \`edit\` {op:"reparent"|"reorder"|"move"} on the container`
+    : `use the \`components\` tool: {op:"delete", component:"${cid}"} removes this variant, {op:"add-variant", component:"${cid}"} adds one; reorder it inside its set with \`edit\` {op:"reorder"}, or move the whole set by its container ${String(s.parentId)}`;
+  ctx.fail(
+    `${ctx.describe(id)} is ${container ? 'a variant set' : 'a variant of a set'}: ${what} it is not an \`edit\` operation; ${hint}`,
+  );
+}
+
+/** Penpot: a main (or anything holding one) cannot be nested in a component. */
+function refuseMainIntoComponent(ctx: PlanContext, id: Uuid, parentId: Uuid): void {
+  if (parentId === ROOT_ID) return;
+  const holdsMain = [id, ...ctx.descendants(id)].some((x) => ctx.shape(x)?.mainInstance === true);
+  if (holdsMain && inAnyComponent(ctx, parentId)) {
+    ctx.fail(
+      `${ctx.describe(id)} holds a component main: it cannot go inside ${ctx.describe(parentId)}, which is part of a component`,
+    );
   }
 }
 
@@ -79,9 +108,12 @@ export function reparent(
     );
   }
   if (parent['isVariantContainer'] === true) {
-    ctx.fail(
-      `${ctx.describe(parentId)} is a variant set: adding variants is a components operation`,
-    );
+    const foreign = ids.filter((id) => ctx.need(id).parentId !== parentId);
+    if (foreign.length) {
+      ctx.fail(
+        `${ctx.describe(parentId)} is a variant set: adding shapes to it is not an \`edit\` operation; use the \`components\` tool ({op:"add-variant"} to duplicate a variant, {op:"combine-as-variants"} to merge components into a set)`,
+      );
+    }
   }
   if (parentId !== ROOT_ID && (inComponentCopy(parent) || hasCopyAncestor(ctx, parentId))) {
     ctx.fail(`${ctx.describe(parentId)} is inside a component copy: its structure cannot change`);
@@ -92,7 +124,10 @@ export function reparent(
       ctx.fail(`cannot move ${ctx.describe(id)} into itself or one of its children`);
     }
     refuseCopyStructure(ctx, id, 'moving it out');
-    refuseVariant(ctx, id, 'moving');
+    // the set container moves like any board; a variant may only move inside its own set
+    if (ctx.need(id).parentId !== parentId)
+      refuseVariant(ctx, id, 'moving it out of its set', { allowContainer: true });
+    refuseMainIntoComponent(ctx, id, parentId);
   }
   const oldParents = [...new Set(ids.map((id) => ctx.need(id).parentId as Uuid))];
   const index = placementIndex(ctx, parentId, placement, ids);
@@ -149,14 +184,6 @@ export function reparent(
   }
   if (isGrid(parent)) for (const id of ids) assignGridCell(ctx, parentId, id);
   for (const p of new Set([...oldParents, parentId])) if (ctx.shape(p)) fixFlexSizing(ctx, p);
-  if (intoLayout) {
-    const flow = ids.filter((id) => ctx.shape(id)?.['layoutItemAbsolute'] !== true);
-    if (flow.length) {
-      ctx.warn(
-        `${flow.map((id) => ctx.describe(id)).join(', ')} became ${String(parent['layout'])} item(s) of ${ctx.describe(parentId)}: their position is set by the layout (stored coordinates are kept until Penpot re-lays the board out on the next edit)`,
-      );
-    }
-  }
   if (pos && (pos.x !== undefined || pos.y !== undefined)) {
     const origin = parentId === ROOT_ID ? { x: 0, y: 0 } : selrect(ctx.need(parentId));
     const box = joinSelrects(ids.map((id) => ctx.need(id)));
@@ -720,12 +747,7 @@ export function wrapInBoard(
   for (const e of empty)
     if (ctx.shape(e)) ctx.emit({ type: 'del-obj', pageId: ctx.pageId, id: e } as Change);
   if (opts.layout || opts.props) {
-    applyProps(id, { ...(opts.layout ? { layout: opts.layout } : {}), ...(opts.props ?? {}) });
-    if (opts.layout) {
-      ctx.warn(
-        `new board ${ctx.describe(id)} has a ${opts.layout} layout: its children keep their current positions until Penpot re-lays it out on the next edit in the editor`,
-      );
-    }
+    applyProps(id, { ...(opts.layout ? { layout: opts.layout } : {}), ...opts.props });
   }
   regObjects(ctx, [parentId]);
   return id;

@@ -153,8 +153,8 @@ PENPOT_CONFORMANCE=1 npx vitest run src/components/conformance
 
 - Keep-touched on a variant switch does not keep **swapped** nested copies
   (they are replaced by the new variant's own), nor path overrides.
-- Copies placed in a grid layout are not assigned a cell; in a flex layout
-  siblings are not reflowed (use the layout engine).
+- Copies placed in a grid layout are not assigned a cell. (In a flex layout
+  `executeWrite`'s layout pass places the copy and reflows its siblings.)
 - Text position data is cleared on text overrides unless provided.
 - Copies in other files are not synced (Penpot syncs them there when the
   library update is accepted).

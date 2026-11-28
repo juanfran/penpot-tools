@@ -55,6 +55,24 @@ describe('converter fixtures', () => {
             expect(name, `${i.path}: ${i.message}`).toBe('path-image-fill.json');
             expect(i.message).toBe('text outside board "Board" that clips it: invisible');
             break;
+          case 'outside-parent': {
+            // Reviewed, all real: the overflow fixtures overflow on purpose
+            // (grid items past a fixed grid that clips them, a fixed
+            // grandchild wider than its fill column); flex-absolute-item's
+            // Container runs 100px below the 600px Root that clips it;
+            // path-image-fill's fixed-height "Menu group" boards hold taller
+            // hugging children, and its dashboard rows run below the
+            // "Board" that clips them (see text-overflow above).
+            const expected: Record<string, RegExp> = {
+              'example1.json': /^grid \+ stroke \+ shadow \+ overflow \/ /,
+              'grid-stroke-shadow-overflow.json': /^grid \+ stroke \+ shadow \+ overflow \/ /,
+              'flex-absolute-item.json': /^Root \/ Container$/,
+              'flex-fill-cross-overflow.json': /Fill Child \/ Fixed Grandchild$/,
+              'path-image-fill.json': /(Menu group \/ Projects$|^Dashboard \/ Board \/ )/,
+            };
+            expect(i.path, `${name}: ${i.path}: ${i.message}`).toMatch(expected[name] ?? /^(?!)/);
+            break;
+          }
           default:
             // contrast, overlap: none on these pages; untokenized: no tokens.
             throw new Error(`unexpected ${i.check} on ${name}: ${i.path}: ${i.message}`);

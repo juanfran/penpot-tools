@@ -328,8 +328,15 @@ export function readPngSize(png: Uint8Array): { width: number; height: number } 
   return { width: view.getUint32(16), height: view.getUint32(20) };
 }
 
-/** Requests whose failure changes what the render shows (worth a warning). */
-export function isMeaningfulFailure(url: string, loc: PenpotLocation): boolean {
+/**
+ * Requests whose failure changes what the render shows (worth a warning).
+ *
+ * A font request the page itself cancelled (`net::ERR_ABORTED`: Penpot's
+ * workspace drops its `gfonts/css` fetch when the canvas takes over) is not
+ * one: the render loads the faces it draws with on its own, and a face that
+ * really fails is reported by the font check after the render.
+ */
+export function isMeaningfulFailure(url: string, loc: PenpotLocation, errorText = ''): boolean {
   let u: URL;
   try {
     u = new URL(url);
@@ -338,6 +345,8 @@ export function isMeaningfulFailure(url: string, loc: PenpotLocation): boolean {
   }
   if (u.origin !== loc.origin) return true;
   const rel = u.pathname.slice(loc.basePath.length);
+  const font = rel.startsWith('internal/gfonts/') || rel.startsWith('fonts/');
+  if (font && /ERR_ABORTED/i.test(errorText)) return false;
   return (
     rel.startsWith('api/') ||
     rel.startsWith('assets/') ||

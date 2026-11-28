@@ -14,6 +14,7 @@ const PLACEHOLDER_IMAGE =
 const ctx: ConverterContext = {
   resolveImageUrl: () => PLACEHOLDER_IMAGE,
   format: false,
+  inferWrapFromPositions: true,
 };
 
 describe('integration', () => {

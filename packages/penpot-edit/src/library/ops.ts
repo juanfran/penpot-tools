@@ -96,7 +96,7 @@ export function planLibrary(
   const list = Array.isArray(ops) ? ops : [ops];
   const catalog = opts.catalog ?? penpotFontCatalog();
   list.forEach((op, i) => {
-    b.label = list.length > 1 ? `op #${i + 1} (${op.op})` : '';
+    b.label = list.length > 1 ? `op #${i} (${op.op})` : '';
     runOp(b, op, catalog);
   });
   b.label = '';

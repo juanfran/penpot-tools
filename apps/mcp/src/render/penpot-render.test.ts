@@ -238,6 +238,19 @@ describe('isMeaningfulFailure', () => {
     );
     expect(isMeaningfulFailure('http://localhost:3450/js/config-render.js', local)).toBe(false);
   });
+
+  it('a font request the page aborted is not a failure (complete renders carried the note)', () => {
+    const css = 'http://localhost:3450/internal/gfonts/css?family=Fraunces:600';
+    expect(isMeaningfulFailure(css, local, 'net::ERR_ABORTED')).toBe(false);
+    expect(isMeaningfulFailure(css, local, 'net::ERR_CONNECTION_REFUSED')).toBe(true);
+    expect(
+      isMeaningfulFailure(
+        'http://localhost:3450/api/main/methods/get-file',
+        local,
+        'net::ERR_ABORTED',
+      ),
+    ).toBe(true);
+  });
 });
 
 describe('PNG helpers', () => {

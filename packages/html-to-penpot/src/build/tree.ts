@@ -11,13 +11,16 @@ import { effectsFromComputed, textShadows } from '../visual/effects';
 import { flexChildrenReversed, flexLayoutFromComputed, isFlex, isGrid } from '../layout/flex';
 import { gridLayoutFromComputed } from '../layout/grid';
 import { layoutItemFromComputed, type LayoutItemOptions } from '../layout/layout-item';
-import { tokensInInlineStyle } from '../tokens/extract';
+import { linkTreeTokens } from '../tokens/apply';
+import type { TokenCatalog } from '../tokens/link';
 import { newShapeId } from './shape-id';
 import { allocateIds } from './ids';
 import { matrixScale, nodeMatrices, shapeGeometry } from './geometry';
 import { buildText } from './text';
 import { buildSvgShapes } from './svg';
 import { splitChipPatterns } from './chip-split';
+import { planBoxLayouts } from './box-layout';
+import { resolveFillInHug } from '../layout/fill-in-hug';
 import { extractInlinePx, parseNumber } from './css';
 import { detectOcclusions } from './occlusion';
 import { detectTightFlexRows } from './tight-flex';
@@ -44,6 +47,8 @@ export interface BuildTreeInput {
   wrap?: 'auto' | 'never';
   /** Font catalog for text content (default Penpot's). */
   fontCatalog?: FontCatalog;
+  /** The target file's tokens (`var(--x)` links only to these; see `tokens/link.ts`). */
+  tokens?: TokenCatalog;
 }
 
 /** A text shape whose size/position-data the async pass measures. */
@@ -57,6 +62,13 @@ export interface TextJob {
   content: PenpotTextContent;
   /** Chromium kept every paragraph on one line: keep it so in Penpot too. */
   singleLine: boolean;
+  /** Index of the node in `BuildTreeResult.nodes`. */
+  nodeIndex: number;
+  /**
+   * Place the measured text in `box` (page coordinates, untransformed) at
+   * these fractions (0 start, 0.5 centre, 1 end), as its flex board would.
+   */
+  anchor?: { x: number; y: number; box: MeasuredRect };
 }
 
 export interface BuildTreeResult {
@@ -105,6 +117,14 @@ const FORCED_TYPES = new Set([
   'bool',
   'svg-raw',
 ]);
+
+/** Sizing of a padded box laid out as flex (`box-layout.ts`) outside any layout. */
+function ownSizing(hug: { hugH: boolean; hugV: boolean }): Record<string, string> {
+  return {
+    layoutItemHSizing: hug.hugH ? 'auto' : 'fix',
+    layoutItemVSizing: hug.hugV ? 'auto' : 'fix',
+  };
+}
 
 function truthy(v: string | undefined): boolean {
   return v !== undefined && v !== 'false' && v !== '0';
@@ -184,7 +204,6 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
   const { ids, warnings: idWarnings } = allocateIds(nodes, { preserveIds: input.preserveIds });
   warnings.push(...idWarnings);
 
-  const referencedTokens = new Set<string>();
   const tops = nodes.filter((n) => n.parentIndex === null);
 
   let minX = Infinity;
@@ -214,6 +233,8 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     nodeWarnings.set(n.index, list);
   };
   const kinds = nodes.map((n) => kindOf(n, warnFor(n)));
+  // Padded single-child boxes become flex boards that follow their content.
+  planBoxLayouts(nodes, kinds);
 
   // "Promote top to board": a single top-level container or text IS the root.
   const wrapNever = input.wrap === 'never';
@@ -357,10 +378,6 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
       flags['blocked'] = true;
     if (truthy(node.dataAttrs['data-penpot-locked'])) flags['locked'] = true;
 
-    const { appliedTokens, tokenNames } = tokensInInlineStyle(node.inlineStyle ?? '');
-    for (const t of tokenNames) referencedTokens.add(t);
-    if (Object.keys(appliedTokens).length > 0) flags['appliedTokens'] = appliedTokens;
-
     // Layout item fields when the parent lays this child out.
     const layoutParent =
       parentNode &&
@@ -473,11 +490,25 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
       push(fields);
       textJobs.push({
         shapeIndex: shapes.length - 1,
+        nodeIndex: node.index,
         growType: t.growType,
         box: tBox,
         matrix,
         content: t.content,
         singleLine: !t.wrapped,
+        ...(node.textAnchor
+          ? {
+              anchor: {
+                x: node.textAnchor.x,
+                y: node.textAnchor.y,
+                box: {
+                  ...node.textAnchor.box,
+                  x: node.textAnchor.box.x + offset.x,
+                  y: node.textAnchor.box.y + offset.y,
+                },
+              },
+            }
+          : {}),
       });
       return true;
     }
@@ -628,6 +659,8 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         ...flex,
         ...grid,
         ...itemFields({ childKind: 'frame' }),
+        // A box laid out as flex hugs its content where CSS did, also outside layouts.
+        ...(!layoutParent && node.boxLayout ? ownSizing(node.boxLayout) : {}),
         shapes: [] as Uuid[],
       });
       push(base);
@@ -681,6 +714,16 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
   }
 
   for (const s of shapes) lowerColors(s);
+  // Penpot sizes a hugging board without its `fill` children (see the module).
+  resolveFillInHug(shapes);
+
+  const referencedTokens = linkTreeTokens({
+    nodes,
+    nodeToShape,
+    byId,
+    catalog: input.tokens,
+    warnFor,
+  });
 
   for (const n of nodes) {
     const list = nodeWarnings.get(n.index);
@@ -699,7 +742,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     nodeToShape,
     shapeToNode,
     warnings: [...warnings, ...tightFlexWarnings, ...occlusionWarnings],
-    referencedTokens: Array.from(referencedTokens),
+    referencedTokens,
     textJobs,
     groupIds,
     nodes,

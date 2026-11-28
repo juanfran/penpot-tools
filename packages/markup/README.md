@@ -127,7 +127,11 @@ Conventions:
   and nothing is ever stored on the board (changing them only warns).
 - Geometry is CSS: `position:absolute;left;top` inside plain boards,
   `transform:translate(x, y)` for page-level layers, flex/grid placement inside
-  layout boards, `transform:rotate(-Ndeg)` for a rotation of N°.
+  layout boards, `transform:matrix(a, b, c, d, 0, 0)` for rotation and flips
+  (`rotate(Ndeg)` = N° clockwise, `scaleX(-1)`); children of a rotated board
+  carry none: they are laid out in its unrotated frame, measured there, and
+  their moves mapped through the board's transform. Changing a matrix turns
+  the layer and its subtree around its centre.
 
 ### CSS in patch mode
 

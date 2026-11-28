@@ -40,15 +40,24 @@ internals live in each package's README / AGENTS.md; this file is the map.
 2. **Plan.** A planner turns intent into a `WritePlan`: `changes`, their
    `inverse`, `preconditions` (hashes of the attributes it read), a `diff` for
    the caller, `warnings`, `rootIds`. Planners are pure: no I/O.
-3. **Simulate.** `simulate` applies the plan to a copy of the replica with the
+3. **Layout + component sync.** What the editor does client side after an
+   edit, and the backend never does: `withLayout` (`penpot-edit/src/layout`)
+   re-lays out every flex/grid board the changes affect and its hugging
+   ancestors (the editor's WASM layout, re-implemented; texts it resizes are
+   measured with penpot-text), then `withComponentSync` makes copies follow
+   the mains, then layout again on what the sync changed, until stable. Both
+   append ordinary `mod-obj`s (`ignoreTouched`, as the editor) that the
+   inverse, preconditions and diff cover; the diff folds them per board
+   ("reflowed N layers") and per copy. Undo never re-lays out.
+4. **Simulate.** `simulate` applies the plan to a copy of the replica with the
    local applier (`apply/`), checks postconditions and data-loss hazards.
    `dryRun` stops here and returns the preview.
-4. **Send.** `executeWrite` takes the per-file lock (in-process queue + file
+5. **Send.** `executeWrite` takes the per-file lock (in-process queue + file
    lock across processes), re-checks preconditions against the latest
    revision (a shape changed by someone else since the read is refused with
    old → new values; unrelated edits are kept), encodes the changes as
    Transit and calls `update-file`.
-5. **Commit.** Other sessions' `lagged` changes are replayed into the replica,
+6. **Commit.** Other sessions' `lagged` changes are replayed into the replica,
    ours applied once; the inverse goes to the undo journal under a `writeId`.
    `undo({writeId})` is another `executeWrite` of the inverse, itself undoable.
 
@@ -68,6 +77,13 @@ These are not visible in any config; each is pinned by a conformance test.
 - The backend computes `touched` sync groups for copies (when
   `ignoreTouched` is unset) but does not propagate main → copy edits, does
   not recompute a path's selrect, and needs `reg-objects` for bool content.
+- The backend never lays out flex/grid boards; the editor does after each
+  edit, and from a stale state it lays a parent out once per update (a
+  nested hug may need a second update). Its WASM layout differs from the
+  older CLJS one: `center` ignores uneven paddings, `align-self: start`
+  falls back to `align-items`, children go last-of-`shapes` first, and grid
+  boards get their `shapes` re-sorted in reverse cell order
+  (`reorder-children`).
 - `mov-objects` indexes count the parent's list before the move, the moved
   shape included.
 - Penpot ≤ 2.19 has no partial saves (`rejected`) and no `get-file-tokens`;

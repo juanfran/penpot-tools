@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { toEditableMarkup } from '@penpot-tools/markup';
 import {
   findShapes,
+  LINT_CHECKS,
   lintDesign,
   type LintCheck,
   type ReplicaFile,
@@ -65,14 +66,6 @@ export async function editableMarkup(args: {
   return { text, file, pageId, target };
 }
 
-const LINT_CHECKS = [
-  'untokenized-value',
-  'text-overflow',
-  'unintended-overlap',
-  'contrast',
-  'unnamed-layer',
-] as const;
-
 export function registerEngineReadTools(server: McpServer): void {
   server.registerTool(
     'find',
@@ -117,14 +110,14 @@ export function registerEngineReadTools(server: McpServer): void {
     'lint',
     {
       title: 'Design lint',
-      description:
-        'Check a page or subtrees: untokenized-value, text-overflow, unintended-overlap, contrast, unnamed-layer. Returns issues with layer paths and fixes.',
+      description: `Check a page or subtrees: ${LINT_CHECKS.join(', ')}. Returns issues with layer paths and fixes.`,
       inputSchema: {
+        shapeId: z.string().optional().describe('Subtree to check (like the other tools).'),
         shapeIds: z
           .array(z.string())
           .optional()
           .describe('Subtrees to check. Default: the selection, else the page.'),
-        checks: z.array(z.enum(LINT_CHECKS)).optional(),
+        checks: z.array(z.enum(LINT_CHECKS as [LintCheck, ...LintCheck[]])).optional(),
         includeInfo: z
           .boolean()
           .optional()
@@ -135,12 +128,19 @@ export function registerEngineReadTools(server: McpServer): void {
       annotations: { ...READ_ANNOTATIONS, title: 'Lint' },
     },
     guard('lint', async (args) => {
-      const ids = await resolveIds({ fileId: args.fileId, pageId: args.pageId });
+      const ids = await resolveIds({
+        fileId: args.fileId,
+        pageId: args.pageId,
+        ...(args.shapeId ? { shapeId: args.shapeId } : {}),
+      });
       const ctx = await engine(await requireToken());
       const file = await ctx.store.get(ids.fileId as Uuid);
       const pageId = pageOf(file, ids.pageId);
-      const rootIds = args.shapeIds?.length
-        ? args.shapeIds
+      const explicit = [
+        ...new Set([...(args.shapeId ? [args.shapeId] : []), ...(args.shapeIds ?? [])]),
+      ];
+      const rootIds = explicit.length
+        ? explicit
         : ids.shapeId && ids.shapeId !== ROOT
           ? [ids.shapeId]
           : undefined;

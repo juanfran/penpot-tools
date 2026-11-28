@@ -8,6 +8,8 @@
  * measured (see measure.ts).
  */
 import { randomUUID } from 'node:crypto';
+import { gradientToImageValue } from '@penpot-tools/converter';
+import type { Gradient } from '@penpot-tools/converter/types';
 import {
   expandBox,
   findVars,
@@ -398,37 +400,21 @@ interface Fill extends Rec {
   fillImage?: Rec;
 }
 
-function stopCss(s: Rec): string {
-  const c = String(s['color']);
-  const o = s['opacity'] as number | undefined;
-  const color = o === undefined || o === 1 ? c : rgba(c, o);
-  return `${color} ${Math.round((s['offset'] as number) * 100)}%`;
-}
+const STROKE_SIDE_WIDTHS = [
+  'strokeWidthTop',
+  'strokeWidthRight',
+  'strokeWidthBottom',
+  'strokeWidthLeft',
+] as const;
+/** Applied-token keys of a border width: per side, plus the pre-2.19 single key. */
+const STROKE_WIDTH_TOKEN_KEYS = [...STROKE_SIDE_WIDTHS, 'strokeWidth'] as const;
 
-function rgba(hex: string, opacity: number): string {
-  const h = hex.replace('#', '');
-  const full = h.length === 3 ? h.replace(/(.)/g, '$1$1') : h;
-  const r = parseInt(full.slice(0, 2), 16);
-  const g = parseInt(full.slice(2, 4), 16);
-  const b = parseInt(full.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, ${opacity})`;
-}
-
-/** Same text the converter writes for a gradient (to keep unchanged ones exactly). */
-export function gradientCss(g: Rec): string {
-  const stops = ((g['stops'] as Rec[] | undefined) ?? []).map(stopCss).join(', ');
-  const dx = (g['endX'] as number) - (g['startX'] as number);
-  const dy = (g['endY'] as number) - (g['startY'] as number);
-  if (g['type'] === 'linear') {
-    const deg = Math.round(Math.atan2(dx, -dy) * (180 / Math.PI));
-    return `linear-gradient(${((deg % 360) + 360) % 360}deg, ${stops})`;
-  }
-  const r = Math.sqrt(dx * dx + dy * dy);
-  const cx = Math.round((g['startX'] as number) * 100);
-  const cy = Math.round((g['startY'] as number) * 100);
-  return r === 0
-    ? `radial-gradient(circle at 50% 50%, ${stops})`
-    : `radial-gradient(circle at ${cx}% ${cy}%, ${stops})`;
+/**
+ * Same text the converter writes for a gradient on a `box` (its own
+ * `gradientToImageValue`), so an unchanged one is kept exactly.
+ */
+export function gradientCss(g: Rec, box?: { width: number; height: number }): string {
+  return gradientToImageValue(g as unknown as Gradient, box);
 }
 
 const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
@@ -482,15 +468,21 @@ function parseGradient(layer: string, ctx: MapContext): Rec | null {
     }
     const stops = parseStops(args, ctx);
     if (!stops) return null;
+    // CSS: the gradient line goes through the centre in pixel space, with
+    // length |w·sinθ| + |h·cosθ|; Penpot stores its ends as box fractions
+    // (the inverse of the converter's `linearGradientCss`).
+    const w = ctx.size.width > 0 ? ctx.size.width : 1;
+    const h = ctx.size.height > 0 ? ctx.size.height : 1;
     const a = (deg * Math.PI) / 180;
-    const dx = Math.sin(a) * 0.5;
-    const dy = -Math.cos(a) * 0.5;
+    const ux = Math.sin(a);
+    const uy = -Math.cos(a);
+    const half = (Math.abs(w * ux) + Math.abs(h * uy)) / 2;
     return {
       type: 'linear',
-      startX: round(0.5 - dx),
-      startY: round(0.5 - dy),
-      endX: round(0.5 + dx),
-      endY: round(0.5 + dy),
+      startX: (w / 2 - ux * half) / w,
+      startY: (h / 2 - uy * half) / h,
+      endX: (w / 2 + ux * half) / w,
+      endY: (h / 2 + uy * half) / h,
       width: 1,
       stops,
     };
@@ -578,7 +570,7 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
       continue;
     }
     const keep = current.find(
-      (f) => f.fillColorGradient && norm(gradientCss(f.fillColorGradient)) === norm(l),
+      (f) => f.fillColorGradient && norm(gradientCss(f.fillColorGradient, ctx.size)) === norm(l),
     );
     if (keep) {
       fills.push(structuredClone(keep));
@@ -696,12 +688,17 @@ function mapBorder(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     if (firstIsBorder) strokes.shift();
     res.attrs['strokes'] = strokes;
     res.tokens['strokeColor'] = null;
-    res.tokens['strokeWidth'] = null;
+    for (const k of STROKE_WIDTH_TOKEN_KEYS) res.tokens[k] = null;
     return;
   }
   const base: Rec = firstIsBorder ? first! : { strokeAlignment: 'inner' };
+  // per-side widths (Penpot ≥ 2.19) follow the CSS border width
+  const sideWidths = Object.fromEntries(
+    STROKE_SIDE_WIDTHS.filter((k) => base[k] !== undefined).map((k) => [k, b!.width]),
+  );
   const stroke: Rec = {
     ...base,
+    ...sideWidths,
     strokeWidth: b.width,
     strokeStyle: STROKE_STYLE[b.style] ?? 'solid',
     strokeColor: b.color?.hex ?? (base['strokeColor'] as string | undefined) ?? '#000000',
@@ -724,7 +721,10 @@ function mapBorder(decls: DeclMap, ctx: MapContext, res: MapResult): void {
   const cref = b.colorRaw ? parseVar(b.colorRaw) : null;
   res.tokens['strokeColor'] = cref ? ctx.tokens.tokenName(cref.name) : null;
   const wref = b.widthRaw ? parseVar(b.widthRaw) : null;
-  res.tokens['strokeWidth'] = wref ? ctx.tokens.tokenName(wref.name) : null;
+  const wname = wref ? ctx.tokens.tokenName(wref.name) : null;
+  // Penpot ≥ 2.19 keys a border-width token per side (as the import does);
+  // the old single `strokeWidth` key is dropped.
+  for (const k of STROKE_WIDTH_TOKEN_KEYS) res.tokens[k] = k === 'strokeWidth' ? null : wname;
 }
 
 interface ParsedShadow {

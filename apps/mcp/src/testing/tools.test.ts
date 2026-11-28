@@ -207,6 +207,56 @@ describe('get_html editable → write_markup patch', () => {
     const names = Object.values(objectsOf(server(), fx.file.pageId)).map((s) => s['name']);
     expect(names).toEqual(expect.arrayContaining(['Timer', 'Bar']));
   }, 60_000);
+
+  it('an import with an inline <svg><path> reads back in the same session (editable and not)', async () => {
+    await setup();
+    const res = await h!.callTool('write_markup', {
+      mode: 'import',
+      markup:
+        '<div data-name="Bell card" style="display:flex;padding:8px;width:120px;background:#fff">' +
+        '<svg data-name="Bell" width="24" height="24" viewBox="0 0 24 24"><path d="M2 2 L22 2 L12 20 Z" fill="#e4572e"/></svg>' +
+        '</div>',
+    });
+    expect(res.isError, res.text).toBe(false);
+    const objs = Object.values(objectsOf(server(), fx.file.pageId));
+    const board = objs.find((s) => s['name'] === 'Bell card')!;
+    expect(objs.some((s) => s['type'] === 'path')).toBe(true);
+    const editable = await readEditable(board['id'] as string);
+    expect(editable).toMatch(/<path[^>]* d="M/);
+    const page = await h!.callTool('get_html', { editable: true });
+    expect(page.isError, page.text).toBe(false);
+    const code = await h!.callTool('get_html', { shapeId: board['id'] as string });
+    expect(code.isError, code.text).toBe(false);
+    // and the unchanged markup is still a no-op patch
+    const again = await h!.callTool('write_markup', { markup: editable });
+    expect(again.isError, again.text).toBe(false);
+    expect(again.text).toMatch(/nothing to write/);
+  }, 60_000);
+
+  it('import → editable read-back keeps a rotated board and a gradient angle exact', async () => {
+    await setup();
+    const res = await h!.callTool('write_markup', {
+      mode: 'import',
+      markup:
+        '<div data-name="Probe" style="position:relative;width:360px;height:300px;background:#20304a">' +
+        '<div data-name="Stamp" style="position:absolute;left:200px;top:40px;width:96px;height:34px;border:2px solid #fff;display:flex;align-items:center;justify-content:center;transform:rotate(-12deg)"><div data-name="Seal" style="width:8px;height:8px;background:#fff"></div></div>' +
+        '<div data-name="Grad" style="position:absolute;left:20px;top:120px;width:300px;height:100px;background:linear-gradient(160deg,#ff0000,#0000ff)"></div>' +
+        '</div>',
+    });
+    expect(res.isError, res.text).toBe(false);
+    const objs = Object.values(objectsOf(server(), fx.file.pageId));
+    const id = (name: string) => objs.find((s) => s['name'] === name)!['id'] as string;
+    const markup = await readEditable(id('Probe'));
+    const tagOf = (name: string) =>
+      new RegExp(`<div[^>]*data-id="${id(name)}"[^>]*>`).exec(markup)![0];
+    expect(tagOf('Grad')).toContain('linear-gradient(160deg, #ff0000 0%, #0000ff 100%)');
+    // The board carries the rotation (as Penpot draws it); its child, rotated
+    // with it in the stored data, does not repeat it.
+    expect(tagOf('Stamp')).toMatch(/transform:matrix\(0\.9781, -0\.2079, 0\.2079, 0\.9781, 0, 0\)/);
+    expect(tagOf('Seal')).not.toContain('transform');
+    const again = await h!.callTool('write_markup', { markup });
+    expect(again.text).toMatch(/nothing to write/);
+  }, 60_000);
 });
 
 describe('edit', () => {
@@ -468,6 +518,25 @@ describe('read tools', () => {
     const res = await h!.callTool('lint', {});
     expect(res.isError, res.text).toBe(false);
     expect(res.text).toMatch(/^lint: \d+ issue\(s\) in \d+ layer\(s\)/);
+  });
+
+  it('lint takes shapeId like every other tool (and shapeIds)', async () => {
+    await setup();
+    const one = await h!.callTool('lint', { fileId: fx.file.id, shapeId: fx.ids.button });
+    expect(one.isError, one.text).toBe(false);
+    expect(one.text).toMatch(/in 2 layer\(s\) .* 1 subtree\(s\)/);
+    const many = await h!.callTool('lint', { fileId: fx.file.id, shapeIds: [fx.ids.button] });
+    expect(many.text.split('\n')[0]).toBe(one.text.split('\n')[0]);
+  });
+
+  it('refuses arguments a tool does not take, naming the accepted ones', async () => {
+    await setup();
+    const res = await h!.callTool('find', { selector: { type: 'text' }, shapeIds: ['x'] });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/unknown argument\(s\) shapeIds; this tool takes: selector, allPages/);
+    const w = await h!.callTool('edit', { ops: [], bogus: 1 });
+    expect(w.isError).toBe(true);
+    expect(w.text).toMatch(/unknown argument\(s\) bogus;/);
   });
 
   it('reads reuse the replica: no refetch while the revision does not move', async () => {

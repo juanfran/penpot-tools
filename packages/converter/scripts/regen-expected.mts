@@ -12,7 +12,10 @@ function getPage(name: string): Page {
   return JSON.parse(readFileSync(join(intDir, `${name}.json`), 'utf-8')) as Page;
 }
 
-const ctx = { resolveImageUrl: (id: string) => `https://assets.example.com/${id}` };
+const ctx = {
+  resolveImageUrl: (id: string) => `https://assets.example.com/${id}`,
+  inferWrapFromPositions: true,
+};
 
 const cases: [string, string, typeof ctx][] = [
   ['example1', '00000000-0000-0000-0000-000000000000', ctx],

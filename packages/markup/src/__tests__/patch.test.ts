@@ -281,9 +281,11 @@ describe('CSS-space diff → minimal changes', () => {
 
   it('a rotation through transform: rotate()', async () => {
     const { file, ids, markup, plan } = await setup();
-    const p = await plan(withStyle(markup, ids.dot, (s) => `${s};transform:rotate(-30deg)`));
+    // clockwise, like the matrix get_html writes for Penpot's rotation
+    const p = await plan(withStyle(markup, ids.dot, (s) => `${s};transform:rotate(30deg)`));
     const post = pageObjects(simulate(file, p.changes).post, file.pageId);
     expect(post[ids.dot]!['rotation']).toBeCloseTo(30);
+    expect(post[ids.dot]!['transform']).toMatchObject({ b: expect.closeTo(0.5, 6) });
     expect(post[ids.dot]!['selrect']).toMatchObject({ x: 520, y: 120, width: 20, height: 20 });
   });
 

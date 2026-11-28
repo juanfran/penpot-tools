@@ -60,6 +60,7 @@ export async function convertPageToHtml(
     resolveImageUrl: imageUrlFor,
     tokens,
     format: false,
+    inferWrapFromPositions: true,
   };
   const { html, fonts } = await convertPage(page, ctx);
   return {
@@ -93,6 +94,7 @@ export async function convertShapeToHtml(
     resolveImageUrl: imageUrlFor,
     tokens,
     format: false,
+    inferWrapFromPositions: true,
   };
   const { html, fonts } = await convertShape(shape, page.objects, ctx);
   return {

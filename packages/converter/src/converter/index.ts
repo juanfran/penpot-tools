@@ -6,6 +6,8 @@ import { buildTree, getChildren } from './tree';
 export { buildPenpotFontsCss } from './utils/fonts';
 export type { BuildPenpotFontsCssOptions } from './utils/fonts';
 export { decl, SUPPORTED_PROPS } from './decl';
+export { gradientToImageValue, linearGradientCss } from './visual/fills';
+export type { GradientBox } from './visual/fills';
 export type { Length, Box4 } from './decl';
 
 async function formatHtml(html: string): Promise<string> {

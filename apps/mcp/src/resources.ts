@@ -80,11 +80,20 @@ preconditions), validates them, sends them, and journals their inverse.
    revision you read, so concurrent edits are detected instead of reverted.
 3. Unchanged markup = "nothing to write". Only what you changed is written;
    ids, components, comments and prototypes are kept.
+4. After a write, re-read before patching again (new layers get ids, layouts
+   move things). Markup read before the file's current revision is stale:
+   its refusals start with "markup is stale" — re-read and redo the edits.
 
 Dialect (it is the converter's own output):
 
 - \`data-id\` = existing layer: keep it to edit; omit it on new elements.
-  Unknown or duplicated ids are errors. \`data-type\` is read-only.
+  Unknown or duplicated ids are errors.
+- \`data-type\` cannot change on an existing layer. A new element's type comes
+  from its markup: \`display:flex|grid\` (or any child element) = board,
+  \`<img>\` = image, \`<svg>\` = paths, text only = text, else a rect;
+  \`data-type="frame|rect|circle|text|group"\` forces it. An empty flex board
+  is created 1px on the axes it hugs and grows with the children you add
+  (give it a width/height to reserve space).
 - \`data-name\` layer name · \`data-hidden\` · \`data-locked\`.
 - \`data-sizing="h v"\` with \`fix | fill | auto\` per axis (flex/grid children;
   \`auto\` on a layout board = hug). Sizes the layout decides are written the
@@ -107,8 +116,12 @@ Dialect (it is the converter's own output):
 - Children of \`display:flex\` are listed in visual order.
 - Geometry: \`position:absolute;left;top\` inside plain boards (Penpot has no
   document flow: a new element there needs it), flex/grid placement inside
-  layout boards, \`transform:translate(x,y)\` for page-level layers,
-  \`transform:rotate(-Ndeg)\` = N°.
+  layout boards, \`transform:translate(x,y)\` for page-level layers.
+- Rotation / flips: \`transform:matrix(a,b,c,d,0,0)\` (as read; \`rotate(Ndeg)\` =
+  N° clockwise, \`scaleX(-1)\` = flip also work). Children of a rotated board
+  carry no transform: they are laid out in its unrotated frame, and turning
+  the board turns them with it. No scale/skew; no new layers inside a
+  rotated board in patch mode.
 - \`prune: true\` deletes layers of the target missing from the markup (without
   it they are kept and warned).
 - Not in patch: margins outside flex/grid, % sizes outside flex/grid, floats,
@@ -141,12 +154,15 @@ or a \`selector\` (same as \`find\`, evaluated after the previous ops).
 | reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` |
 | delete | \`force\` (needed for component mains) |
 | duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`) |
-| rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\` |
+| rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\`; with a selector \`{index}\` (1-based) is reading order: a flex board's visual order, a grid's cells row by row, elsewhere top-to-bottom then left-to-right; an \`ids\` list keeps its own order |
 | hide / show / lock / unlock | — |
 | group / ungroup / wrap-in-board | \`name\`; wrap-in-board: \`layout: flex\\|grid\`, \`props\` |
-| set | \`props\`: name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH/V text appliedTokens layout layoutFlexDir layoutGap layoutPadding layoutJustifyContent layoutAlignItems layoutWrapType layoutGrid* layoutItemHSizing/VSizing layoutItemMin/Max* layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin proportionLock |
+| set | \`props\`: name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH/V text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutPadding layoutJustifyContent layoutAlignItems layoutWrapType layoutGrid* layoutItemHSizing/VSizing layoutItemMin/Max* layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin proportionLock |
 
 Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fills:[{fillColor:'#111111', fillOpacity:1}]}}\`.
+On a text, \`fills\` and the font props are written into every paragraph and
+run (as Penpot's editor does); a font change re-measures the text and keeps
+its grow type. Messages name ops \`op #N\`, 0-based like \`$N\` (in every tool).
 Fills are \`{fillColor, fillOpacity}\` (or \`fillColorGradient\`); strokes
 \`{strokeColor, strokeOpacity, strokeWidth, strokeAlignment: inner|center|outer, strokeStyle}\`.
 
@@ -162,24 +178,26 @@ list), \`text\`, \`token\`, \`tokenAttr\`, \`fill\`/\`stroke\`/\`color\` (hex or
 ## components
 
 \`components({ ops })\`, in order; \`component\` = name (\`Path / Name\`), id, or
-\`"$N"\` (made by op N); \`ids\`/\`id\` = shapes (or \`"$N"\`).
+\`"$N"\` (made by op N); \`ids\`/\`id\` = shapes (or \`"$N"\`). An id or \`"$N"\` is
+that exact component (a variant too); a variant set's name means the set: add
+\`variant\` ("Prop=Value") or the default variant is used (a warning says so).
 
 | op | input |
 | --- | --- |
 | create | \`ids\` or \`selector\` (one board becomes the main; several get wrapped), \`name\` |
-| instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\`, \`x\`, \`y\`, \`index\`, \`libraryFileId\` |
+| instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\`, \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (in a flex parent: flow position; default last in the flow), \`libraryFileId\` |
 | override | \`id\` (copy), \`layer\` (name/path inside the copy), \`props\` (any shape attr, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\`) |
 | reset / detach | \`id\` (copy root) |
 | swap | \`id\`, \`component\`, \`variant\`, \`keepOverrides\` |
 | switch-variant | \`id\`, \`property\` (name), \`value\` |
 | rename / delete / restore | \`component\` (+ \`name\`) |
-| combine-as-variants | \`ids\` (mains) |
+| combine-as-variants | \`ids\` (mains), \`name\` (set name; default: the mains' common path, else "Component") |
 | create-variant-set / add-variant | \`component\` |
 | add-variant-property | \`component\`, \`name\`, \`value\` |
 | rename-variant-property / set-variant-property / remove-variant-property | \`component\`, \`property\`, \`name\` / \`value\` |
 | rename-variant-set | \`component\`, \`name\` |
 
-Edit a main directly (patch or edit): copies follow when Penpot syncs them.
+Edit a main directly (patch or edit): its copies in the same file are synced in the same write.
 
 ## tokens
 

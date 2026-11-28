@@ -5,6 +5,7 @@ import { mergeStyles } from '../utils/style';
 import { resolvePositionOutput } from '../visual/position';
 import { baseStyles } from '../visual/base';
 import { fillsToOutput } from '../visual/fills';
+import { shapeBox } from '../utils/geometry';
 import { solidStrokeToStyle } from '../visual/strokes';
 
 export function renderRect(
@@ -13,7 +14,7 @@ export function renderRect(
   ctx: ConverterContext,
 ): string {
   const base = baseStyles(shape, ctx);
-  const fills = fillsToOutput(shape.fills, ctx, shape.appliedTokens?.fill);
+  const fills = fillsToOutput(shape.fills, ctx, shape.appliedTokens?.fill, shapeBox(shape));
   const posStyle = resolvePositionOutput(shape, ctx);
   const firstStroke = (shape.strokes ?? [])[0];
   const stroke = firstStroke

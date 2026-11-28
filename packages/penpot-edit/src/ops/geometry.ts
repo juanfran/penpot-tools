@@ -99,7 +99,6 @@ function hasLayout(s: ShapeRecord | undefined): boolean {
 export class GeometryEdit {
   private readonly patches = new Map<Uuid, Rec>();
   private readonly order: Uuid[] = [];
-  private layoutWarned = new Set<Uuid>();
 
   constructor(private readonly ctx: PlanContext) {}
 
@@ -113,11 +112,15 @@ export class GeometryEdit {
   set(id: Uuid, patch: Rec): void {
     const prev = this.patches.get(id);
     if (!prev) this.order.push(id);
-    this.patches.set(id, { ...(prev ?? {}), ...patch });
+    this.patches.set(id, { ...prev, ...patch });
   }
 
-  /** Patch for `s` after `patch`, with text position-data kept consistent. */
-  private withText(s: ShapeRecord, patch: GeometryPatch): Rec {
+  /**
+   * Patch for `s` after `patch`, with text position-data kept consistent.
+   * `fit`: the size is the text's own (measured content of an auto-width /
+   * auto-height text), not a hand resize, so the grow type is kept.
+   */
+  private withText(s: ShapeRecord, patch: GeometryPatch, fit = false): Rec {
     const out: Rec = { ...patch };
     if (s.type !== 'text') return out;
     const old = s.selrect as unknown as { x: number; y: number; width: number; height: number };
@@ -139,6 +142,7 @@ export class GeometryEdit {
       }
     } else {
       if (pd !== undefined && pd !== null) out['positionData'] = null;
+      if (fit) return out;
       const grow = s['growType'];
       const wChanged = Math.abs(old.width - sr.width) >= 1e-6;
       const hChanged = Math.abs(old.height - sr.height) >= 1e-6;
@@ -178,8 +182,19 @@ export class GeometryEdit {
     for (const child of this.ctx.children(id)) this.rotateTree(child, delta, center);
   }
 
-  /** Resize `id` to `width`×`height` keeping `anchor` fixed; children follow (see module doc). */
-  resize(id: Uuid, width: number, height: number, anchor: Anchor | undefined): void {
+  /**
+   * Resize `id` to `width`×`height` keeping `anchor` fixed; children follow
+   * (see module doc). A hand resize makes an auto-sized text `fixed` (as
+   * Penpot's handles do); `fitText` is a text taking its measured size
+   * instead, which keeps its grow type.
+   */
+  resize(
+    id: Uuid,
+    width: number,
+    height: number,
+    anchor: Anchor | undefined,
+    opts: { fitText?: boolean } = {},
+  ): void {
     const s = this.current(id);
     const old = s.selrect as unknown as { width: number; height: number };
     let patch = resizeShape(asStored(s), width, height, { anchor: 'origin' });
@@ -193,7 +208,7 @@ export class GeometryEdit {
       const moved = moveShape({ ...asStored(s), ...patch } as StoredGeometry, shift.x, shift.y);
       patch = { ...patch, ...moved };
     }
-    this.set(id, this.withText(s, patch));
+    this.set(id, this.withText(s, patch, opts.fitText === true));
     const next = this.current(id);
     if (s.type === 'frame') this.propagateFrame(id, s, next);
     else if (s.type === 'group' || s.type === 'bool') {
@@ -225,12 +240,6 @@ export class GeometryEdit {
         return;
       }
       const inFlow = layout && !viaGroup && c['layoutItemAbsolute'] !== true;
-      if (inFlow && !this.layoutWarned.has(frameId)) {
-        this.layoutWarned.add(frameId);
-        this.ctx.warn(
-          `board ${this.ctx.describe(frameId)} has a ${String(oldF['layout'])} layout: its children were kept relative to its top-left; Penpot re-lays them out on the next edit in the editor`,
-        );
-      }
       const ch = inFlow
         ? 'left'
         : ((c['constraintsH'] as string | undefined) ?? (viaGroup ? 'scale' : 'left'));

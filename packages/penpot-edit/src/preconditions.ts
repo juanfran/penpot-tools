@@ -143,9 +143,94 @@ export function shortForm(value: unknown, max = 60): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
+const num = (n: unknown) => (typeof n === 'number' ? String(Math.round(n * 100) / 100) : '?');
+
+/** Plain text of a text `content` (paragraphs joined with ⏎). */
+function contentText(content: unknown): string {
+  const paras: string[] = [];
+  const walk = (n: unknown, into: string[] | null) => {
+    if (!n || typeof n !== 'object') return;
+    const r = n as Rec;
+    if (r['type'] === 'paragraph') {
+      const line: string[] = [];
+      for (const c of (r['children'] as unknown[] | undefined) ?? []) walk(c, line);
+      paras.push(line.join(''));
+      return;
+    }
+    if (typeof r['text'] === 'string' && into) into.push(r['text']);
+    for (const c of (r['children'] as unknown[] | undefined) ?? []) walk(c, into);
+  };
+  walk(content, null);
+  return paras.join('⏎');
+}
+
+/**
+ * Printable form of one attribute, as the reader thinks of it: a text's
+ * words (plus a digest, so a style-only change still shows), fills as
+ * colours, a selrect as size and position.
+ */
+function attrForm(attr: string, value: unknown): string {
+  if (value === undefined || value === null) return '∅';
+  if (attr === 'content' && typeof value === 'object' && !Array.isArray(value)) {
+    const t = contentText(value);
+    if (t || (value as Rec)['type'] === 'root')
+      return `${shortForm(t, 50)} #${digest(value).slice(0, 8)}`;
+  }
+  if ((attr === 'fills' || attr === 'strokes') && Array.isArray(value)) {
+    if (value.length === 0) return 'none';
+    const key = attr === 'fills' ? 'fill' : 'stroke';
+    return value
+      .map((f) => {
+        const r = (f ?? {}) as Rec;
+        const c =
+          (r[`${key}Color`] as string | undefined) ??
+          (r[`${key}ColorGradient`] ? 'gradient' : r[`${key}Image`] ? 'image' : '?');
+        const o = r[`${key}Opacity`];
+        return typeof o === 'number' && o < 1 ? `${c} ${Math.round(o * 100)}%` : c;
+      })
+      .join(', ');
+  }
+  if (attr === 'selrect' && typeof value === 'object') {
+    const r = value as Rec;
+    return `${num(r['width'])}×${num(r['height'])} at (${num(r['x'])}, ${num(r['y'])})`;
+  }
+  if (attr === 'positionData' && Array.isArray(value))
+    return `${value.length} line box(es) #${digest(value).slice(0, 8)}`;
+  return shortForm(value);
+}
+
 function snapshotOf(obj: Rec, attrs: readonly string[]): Record<string, unknown> | undefined {
   if (attrs.length === 0 || attrs.includes(ALL_ATTRS)) return undefined;
-  return Object.fromEntries(attrs.map((a) => [a, shortForm(obj[a])]));
+  return Object.fromEntries(attrs.map((a) => [a, attrForm(a, obj[a])]));
+}
+
+const GEOMETRY_PRIMARY = ['x', 'y', 'width', 'height', 'selrect'];
+/** Attributes that only restate others (shown only when nothing they derive from changed). */
+const DERIVED: Record<string, readonly string[]> = {
+  points: GEOMETRY_PRIMARY,
+  transform: ['rotation'],
+  transformInverse: ['rotation', 'transform'],
+  selrect: ['x', 'y', 'width', 'height'],
+  positionData: ['content', ...GEOMETRY_PRIMARY],
+};
+/** What the reader calls an attribute in a conflict message. */
+const ATTR_LABEL: Record<string, string> = {
+  content: 'text',
+  positionData: 'text layout',
+};
+/** Order of the details: what the content is first, then where it is. */
+const ATTR_RANK = ['content', 'name', 'fills', 'strokes', 'hidden', 'opacity'];
+
+/** `old → new` for one changed attribute. */
+function changeDetail(attr: string, then: string, now: string): string {
+  const label = ATTR_LABEL[attr] ?? attr;
+  if (attr === 'content') {
+    const words = (f: string) => f.replace(/ #[0-9a-f]{8}$/, '');
+    if (words(then) === words(now)) return `${label}: style changed (same words ${words(now)})`;
+    return `${label}: ${words(then)} → ${words(now)}`;
+  }
+  if (attr === 'positionData') return `${label} changed`;
+  return `${label}: ${then} → ${now}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -281,23 +366,33 @@ function checkOne(file: ReplicaFile, p: Precondition): PreconditionFailure | nul
     return { ...p, reason: `${what} changed since it was read` };
   }
   const changed: string[] = [];
-  const details: string[] = [];
+  const forms = new Map<string, [string, string]>();
   for (const a of p.attrs) {
-    const now = shortForm(entity[a]);
     const then = p.snapshot[a];
-    if (then !== undefined && now !== then) {
+    if (then === undefined) continue;
+    const now = attrForm(a, entity[a]);
+    if (now !== then) {
       changed.push(a);
-      details.push(`${a}: ${String(then)} → ${now}`);
+      forms.set(a, [String(then), now]);
     }
   }
   if (changed.length === 0) {
     return { ...p, reason: `${what} changed since it was read (${p.attrs.join(', ')})` };
   }
+  const shown = changed
+    .filter((a) => !(DERIVED[a] ?? []).some((d) => changed.includes(d)))
+    .sort((a, b) => rank(a) - rank(b));
+  const details = shown.map((a) => changeDetail(a, ...forms.get(a)!));
   return {
     ...p,
     changedAttrs: changed,
-    reason: `${what} changed since it was read: ${details.join('; ')}`,
+    reason: `${what} changed since it was read: ${[...new Set(details)].join('; ')}`,
   };
+}
+
+function rank(attr: string): number {
+  const i = ATTR_RANK.indexOf(attr);
+  return i < 0 ? ATTR_RANK.length : i;
 }
 
 // ---------------------------------------------------------------------------

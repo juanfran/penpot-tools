@@ -14,7 +14,14 @@ import * as model from '@penpot-tools/penpot-model';
 import type { Change } from '@penpot-tools/penpot-model';
 import { syncDiff, withComponentSync, type ComponentSyncResult } from './components/sync.ts';
 import { preconditionsFor } from './components/builder.ts';
+import { applyChanges } from './apply/index.ts';
 import { diffOf } from './diff.ts';
+import {
+  layoutDiff,
+  withLayout,
+  type LayoutPassOptions,
+  type ReflowedBoard,
+} from './layout/index.ts';
 import { Journal } from './journal.ts';
 import { acquireFileLock, type FileLock, type LockOptions } from './lock.ts';
 import { entityKey, partitionChanges } from './partition.ts';
@@ -70,6 +77,14 @@ export interface ExecuteWriteArgs {
    * copies stay stale: opening the file does not sync them.
    */
   componentSync?: boolean;
+  /**
+   * Re-lay out the flex / grid boards the plan affects, as the Penpot editor
+   * does after an edit (default on; `false` turns it off). Pass a text
+   * measurer so texts the layout resizes get their height and position-data
+   * (without one they are cleared and Penpot lays them out on open). Undo
+   * never re-lays out: the inverse restores the exact previous geometry.
+   */
+  layout?: LayoutPassOptions | false;
 }
 
 /** Default validator: penpot-model's `validateChanges`, if present (guarded so this compiles without it). */
@@ -159,13 +174,69 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       );
     }
 
-    // 2. component sync: copies follow the mains the plan edits ----------
+    // 2. layout + component sync: what the editor does after an edit -------
+    // Layout on the edited shapes, then copies follow the mains (which the
+    // reflow may have changed), then layout on what the sync changed, until
+    // nothing new comes out.
     const planned = changes;
     let sync: ComponentSyncResult | null = null;
-    if (args.componentSync !== false) {
-      sync = withComponentSync(replica, changes);
-      if (sync.added.length) changes = sync.changes;
-      else sync = null;
+    const layoutOn = args.layout !== false && !args.undoOf;
+    const layoutOpts: LayoutPassOptions =
+      args.layout && typeof args.layout === 'object' ? args.layout : {};
+    const reflowed: ReflowedBoard[] = [];
+    const engineAdded: Change[] = [];
+    const engineWarnings: string[] = [];
+    let seed: readonly Change[] = changes;
+    for (let round = 0; ; round++) {
+      if (round >= 4) {
+        engineWarnings.push(
+          'layout and component sync kept changing each other after 4 rounds; the result may differ from what the editor saves',
+        );
+        break;
+      }
+      // Later rounds sync only the mains the latest reflow changed, from the
+      // state before it: a full re-sync would undo the reflow of the copies.
+      let syncBase: ReplicaFile = replica;
+      let syncInput: readonly Change[] = changes;
+      if (layoutOn) {
+        const lay = await withLayout(replica, changes, layoutOpts, seed);
+        for (const w of lay.warnings) if (!engineWarnings.includes(w)) engineWarnings.push(w);
+        if (lay.added.length) {
+          if (round > 0) {
+            syncBase = structuredClone(replica);
+            applyChanges(syncBase, changes);
+            syncInput = lay.added;
+          }
+          changes = lay.changes;
+          engineAdded.push(...lay.added);
+          reflowed.push(...lay.boards);
+          if (round === 0) syncInput = changes;
+        }
+        if (round > 0 && !lay.added.length) break;
+      }
+      if (args.componentSync === false) break;
+      const s0 = withComponentSync(syncBase, syncInput);
+      const s: ComponentSyncResult =
+        syncBase === replica ? s0 : { ...s0, changes: [...changes, ...s0.added] };
+      for (const w of s.warnings) if (!engineWarnings.includes(w)) engineWarnings.push(w);
+      if (!s.added.length) break;
+      changes = s.changes;
+      engineAdded.push(...s.added);
+      sync = sync
+        ? {
+            ...s,
+            copies: [
+              ...sync.copies.filter((c) => !s.copies.some((x) => x.copyId === c.copyId)),
+              ...s.copies,
+            ],
+            components: [
+              ...sync.components,
+              ...s.components.filter((c) => !sync!.components.some((x) => x.id === c.id)),
+            ],
+          }
+        : s;
+      seed = s.added;
+      if (!layoutOn) break;
     }
 
     // 3. simulate: inverse, hazards, structure ----------------------------
@@ -202,17 +273,35 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       ...args.plan,
       changes,
       inverse: sim.inverse,
-      // Synced copies are reported once per copy, not shape by shape.
-      diff: sync
-        ? [...diffOf(replica, sim.post, planned), ...syncDiff(sim.post, sync)]
+      // Synced copies are reported once per copy, reflowed boards once per
+      // board, not shape by shape.
+      diff: engineAdded.length
+        ? [
+            ...diffOf(replica, sim.post, planned),
+            ...(sync ? syncDiff(sim.post, sync) : []),
+            ...layoutDiff(sim.post, reflowed),
+          ]
         : diffOf(replica, sim.post, changes),
-      warnings: [...args.plan.warnings, ...(sync?.warnings ?? [])],
+      warnings: [
+        ...args.plan.warnings,
+        ...engineWarnings.filter((w) => !args.plan.warnings.includes(w)),
+      ],
+      ...(engineAdded.length
+        ? { preconditions: [...args.plan.preconditions, ...preconditionsFor(replica, engineAdded)] }
+        : {}),
       ...(sync
         ? {
-            preconditions: [...args.plan.preconditions, ...preconditionsFor(replica, sync.added)],
             componentSync: {
               copies: sync.copies.length,
               components: sync.components.map((c) => c.name),
+            },
+          }
+        : {}),
+      ...(reflowed.length
+        ? {
+            layout: {
+              boards: new Set(reflowed.map((r) => r.boardId)).size,
+              layers: new Set(reflowed.flatMap((r) => r.items)).size,
             },
           }
         : {}),

@@ -67,10 +67,63 @@ export interface InstantiateOptions {
   /** Top-left of the copy. Default: to the right of the page's content. */
   x?: number;
   y?: number;
-  /** Index in the parent's children (higher = on top). Default: on top. */
+  /**
+   * Position among the parent's children. In a flex parent it is the visual
+   * position (0 = leftmost / topmost item); elsewhere the layer index
+   * (higher = on top). Default: visually last in a flex parent, on top
+   * elsewhere.
+   */
   index?: number;
+  /**
+   * Right above this sibling in the layers panel; `below`, right under it.
+   * In a flex parent they are visual: right before / right after it.
+   */
+  above?: Uuid;
+  below?: Uuid;
   /** Id for the copy root (default: a new one). */
   id?: Uuid;
+}
+
+/**
+ * Index in `parent.shapes` (Penpot `insert-at-index` semantics) for a new
+ * child. Penpot lays a flex row/column out from the last of `shapes` to the
+ * first (left→right / top→bottom; the layers panel order), and
+ * `row-reverse`/`column-reverse` in `shapes` order (checked with the
+ * editor). Visual positions are converted here.
+ */
+export function insertionIndex(
+  parent: ShapeRecord,
+  place: { index?: number; above?: Uuid; below?: Uuid },
+): number | undefined {
+  const shapes = childIds(parent);
+  const n = shapes.length;
+  const flex = hasLayout(parent) === 'flex';
+  const reversed = String(parent['layoutFlexDir'] ?? '').endsWith('-reverse');
+  const sib = place.above ?? place.below;
+  if (sib !== undefined && !shapes.includes(sib)) {
+    throw new ComponentError(`${sib} is not a child of "${String(parent.name)}"`);
+  }
+  if (!flex || reversed) {
+    // layer order (= flow order for the reversed directions)
+    if (place.above !== undefined) {
+      const at = shapes.indexOf(place.above);
+      return flex ? at : at + 1;
+    }
+    if (place.below !== undefined) {
+      const at = shapes.indexOf(place.below);
+      return flex ? at + 1 : at;
+    }
+    if (place.index !== undefined) return Math.max(0, Math.min(place.index, n));
+    return flex ? n : undefined;
+  }
+  // flex row/column: flow order is `shapes` reversed
+  const flow = [...shapes].reverse();
+  let v: number;
+  if (place.above !== undefined) v = flow.indexOf(place.above);
+  else if (place.below !== undefined) v = flow.indexOf(place.below) + 1;
+  else if (place.index !== undefined) v = Math.max(0, Math.min(place.index, n));
+  else v = n; // a new item goes last in the flow
+  return n - v;
 }
 
 export interface CloneResult {
@@ -190,6 +243,7 @@ export function cloneComponent(
     created.push(n);
   }
 
+  const index = insertionIndex(parent, opts);
   const [root, ...rest] = created;
   b.emit({
     type: 'add-obj',
@@ -198,7 +252,7 @@ export function cloneComponent(
     obj: root,
     parentId: root!.parentId,
     frameId: root!.frameId,
-    ...(opts.index !== undefined ? { index: opts.index } : {}),
+    ...(index !== undefined ? { index } : {}),
     ignoreTouched: true,
   });
   for (const s of rest) {
@@ -216,10 +270,6 @@ export function cloneComponent(
   if (hasLayout(parent) === 'grid') {
     b.warn(
       `parent "${String(parent.name)}" is a grid layout: the copy was not assigned to a grid cell (Penpot assigns cells in the editor)`,
-    );
-  } else if (hasLayout(parent) === 'flex' && !root!['layoutItemAbsolute']) {
-    b.warn(
-      `parent "${String(parent.name)}" has flex layout: the copy is placed at (${x}, ${y}); reflow its siblings with the layout engine`,
     );
   }
   if (library.id !== b.file.id && order.some((id) => cc.objects[id]?.['appliedTokens'])) {

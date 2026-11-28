@@ -90,6 +90,49 @@ async function renderComments(
   });
 }
 
+/**
+ * A tool's argument shape as a strict object: an argument the tool does not
+ * take (`shapeId` on a tool that wants `shapeIds`, a typo) is refused with
+ * the list of accepted ones instead of being silently dropped.
+ */
+export function strictArgs(shape: z.ZodRawShape): z.ZodObject {
+  const accepted = Object.keys(shape);
+  return z.strictObject(shape, {
+    error: (iss) =>
+      iss.code === 'unrecognized_keys'
+        ? `unknown argument(s) ${iss.keys.join(', ')}; this tool takes: ${
+            accepted.length ? accepted.join(', ') : 'no arguments'
+          }`
+        : undefined,
+  });
+}
+
+function isRawShape(v: unknown): v is z.ZodRawShape {
+  return (
+    !!v &&
+    typeof v === 'object' &&
+    !(v instanceof z.ZodType) &&
+    Object.values(v).every((x) => x instanceof z.ZodType)
+  );
+}
+
+/** Every tool registered on `server` gets {@link strictArgs}. */
+function withStrictArgs(server: McpServer): void {
+  const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
+  (server as { registerTool: unknown }).registerTool = (
+    name: string,
+    config: { inputSchema?: unknown },
+    cb: unknown,
+  ) =>
+    register(
+      name,
+      isRawShape(config.inputSchema)
+        ? { ...config, inputSchema: strictArgs(config.inputSchema) }
+        : config,
+      cb,
+    );
+}
+
 export function createServer(opts: CreateServerOptions): McpServer {
   if (opts.runtime) configureRuntime(opts.runtime);
   const writable = opts.mode === 'read-write';
@@ -97,6 +140,7 @@ export function createServer(opts: CreateServerOptions): McpServer {
     { name: 'penpot-viewer', version: '0.2.0' },
     { instructions: writable ? READ_WRITE_INSTRUCTIONS : READ_ONLY_INSTRUCTIONS },
   );
+  withStrictArgs(server);
   registerReadTools(server);
   registerAssetTools(server);
   registerEngineReadTools(server);

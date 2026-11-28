@@ -1,5 +1,8 @@
 import type { FileChange, Shape, Uuid } from '@penpot-tools/converter/types';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
+import type { TokenCatalog } from './tokens/link';
+
+export type { CatalogToken, TokenCatalog } from './tokens/link';
 
 /**
  * Subset of CSSStyleDeclaration that the builder reads. The headless walker
@@ -142,6 +145,12 @@ export interface TextRun {
   /** `'\n'` alone is a paragraph break (`<br>` or a paragraph boundary). */
   text: string;
   style: TextRunStyle;
+  /**
+   * `style` attributes of the elements between the text root and the run
+   * (a merged `<p>`, an inline `<span>`…), outermost first; only their
+   * `var()` tokens are read (`tokens/apply.ts`).
+   */
+  inlineStyles?: string[];
 }
 
 /** Affine matrix, CSS order: x' = a·x + c·y + e, y' = b·x + d·y + f. */
@@ -300,6 +309,27 @@ export interface MeasuredNode {
    * tight-flex detector would warn on every chip / pill / avatar.
    */
   _chipSplitChild?: boolean;
+
+  /**
+   * Element child indices from `#penpot-inner` down to this element (the
+   * walker fills it; `:nth-child` path for the second, text-fitting pass).
+   */
+  domPath?: number[];
+
+  /**
+   * Set by `build/box-layout.ts` on a padded box with a single child that is
+   * stored as a flex board reproducing the CSS box (its `computedStyle` then
+   * reads as that flex container). `hugH`/`hugV`: the box takes its content
+   * size on that axis (Penpot "fit content").
+   */
+  boxLayout?: { hugH: boolean; hugV: boolean };
+
+  /**
+   * Where a synthesized chip text sits inside its board's content box, per
+   * axis (0 start, 0.5 centre, 1 end): after penpot-text sizes it, the text
+   * is placed there, as the board's flex layout would.
+   */
+  textAnchor?: { x: number; y: number; box: MeasuredRect };
 }
 
 /** A page object as `get-file` returns it; only what placement needs. */
@@ -375,6 +405,13 @@ export interface BuildContext {
   textRenderer?: 'wasm' | 'svg';
   /** Optional :root { ... } CSS injected before measuring (token resolution). */
   tokensCss?: string;
+  /**
+   * The target file's tokens. With it, `var(--x)` links only to a token whose
+   * CSS name (dots as dashes) is `x` and whose type fits the attribute;
+   * anything else is used by value with a warning. Without it, `x` itself is
+   * the token name (no check).
+   */
+  tokens?: TokenCatalog;
   /** Optional @font-face CSS injected before measuring. */
   fontsCss?: string;
   /**

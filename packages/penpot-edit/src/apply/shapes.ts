@@ -12,7 +12,13 @@ import type {
   RegObjectsChange,
   ReorderChildrenChange,
 } from '@penpot-tools/penpot-model';
-import { parseSvgPath, toCamel } from '@penpot-tools/penpot-model';
+import {
+  encodePathData,
+  parseSvgPath,
+  pathDataToString,
+  toCamel,
+  type PathSegment,
+} from '@penpot-tools/penpot-model';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import { setMaskSelrect, updateGroupSelrect } from './geometry.ts';
 import { setShapeAttr } from './touched.ts';
@@ -64,6 +70,7 @@ export function applyAddObj(file: ReplicaFile, c: AddObjChange, ctx: ApplyContex
   shape.frameId = frameId;
   shape.parentId = parentId;
   shape.id = c.id;
+  if ('content' in shape) shape['content'] = readFormContent(shape.type, shape['content']);
   objects[c.id] = shape;
 
   const parent = objects[parentId];
@@ -92,7 +99,7 @@ export function applyModObj(file: ReplicaFile, c: ModObjChange, ctx: ApplyContex
         // Our changes use camelCase attrs; lagged changes from the backend
         // come with Penpot's own kebab-case keyword (`applied-tokens`).
         flagUnparsedPath(shape, toCamel(op.attr), op.val, ctx);
-        setShapeAttr(shape, toCamel(op.attr), op.val, {
+        setShapeAttr(shape, toCamel(op.attr), attrReadForm(shape, toCamel(op.attr), op.val), {
           ignoreTouched: op.ignoreTouched,
           ignoreGeometry: op.ignoreGeometry,
         });
@@ -100,9 +107,10 @@ export function applyModObj(file: ReplicaFile, c: ModObjChange, ctx: ApplyContex
       case 'assign': {
         // Penpot: decode `value` with the shape schema, then one `set` per
         // key whose value differs, with the same flags.
-        for (const [k, v] of Object.entries(op.value)) {
-          if (v === undefined) continue;
+        for (const [k, raw] of Object.entries(op.value)) {
+          if (raw === undefined) continue;
           const attr = toCamel(k);
+          const v = attrReadForm(shape, attr, raw);
           const cur = shape[attr];
           if ((v ?? null) === null ? (cur ?? null) === null : deepEqual(v, cur)) continue;
           flagUnparsedPath(shape, attr, v, ctx);
@@ -138,6 +146,24 @@ function flagUnparsedPath(shape: ShapeRecord, attr: string, val: unknown, ctx: A
   if (attr !== 'content' || typeof val !== 'string') return;
   if (shape.type !== 'path' && shape.type !== 'bool') return;
   if (!parseSvgPath(val)) ctx.approximate(`path ${String(shape.id)}: SVG content parsed by Penpot`);
+}
+
+/**
+ * Store path / bool `content` given as segments the way a fresh `get-file`
+ * returns it: Penpot keeps binary float32 segments and the read decodes them
+ * to its JSON string (`M10.0,10.0L…`). Our changes carry segments; without
+ * this the replica held an array where a re-read holds a string, and readers
+ * that expect the read form broke (`get_html` after an import with a path).
+ * A string is kept as sent (Penpot parses it itself; see flagUnparsedPath).
+ */
+function readFormContent(type: unknown, v: unknown): unknown {
+  if (type !== 'path' && type !== 'bool') return v;
+  if (!Array.isArray(v) || !v.every((x) => x && typeof x === 'object' && 'command' in x)) return v;
+  return pathDataToString(encodePathData(v as PathSegment[]));
+}
+
+function attrReadForm(shape: ShapeRecord, attr: string, v: unknown): unknown {
+  return attr === 'content' ? readFormContent(shape.type, v) : v;
 }
 
 // --- del-obj ----------------------------------------------------------------
