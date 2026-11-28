@@ -124,6 +124,20 @@ describe('findShapes', () => {
     });
   });
 
+  it('a component root named with its path also matches the bare component name', () => {
+    const f = makeFile();
+    const p = f.pageId;
+    const main = frame({ name: 'Cards / Desk card', x: 0, y: 0, width: 100, height: 50 });
+    (main as unknown as Record<string, unknown>)['mainInstance'] = true;
+    const plain = frame({ name: 'Cards / Desk card', x: 200, y: 0, width: 100, height: 50 });
+    seed(f, p, [main, plain]);
+    const r = findShapes(f, { pageId: p, selector: { name: 'Desk card' } });
+    expect(r.matches.map((m) => m.id)).toEqual([main.id]);
+    expect(
+      findShapes(f, { pageId: p, selector: { name: 'Cards / Desk card' } }).matches,
+    ).toHaveLength(2);
+  });
+
   it('by path, type alias and text', () => {
     const { f, p, ids } = fixture();
     expect(

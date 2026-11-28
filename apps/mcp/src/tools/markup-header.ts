@@ -16,10 +16,13 @@ export interface MarkupHeader {
   /** Shape id or `page`. */
   target?: string;
   rev?: number;
+  /** Which read this markup is (the server keeps its snapshot; see runtime `readSnapshot`). */
+  read?: string;
 }
 
-export function markupHeader(h: Required<MarkupHeader>): string {
-  return `<!-- penpot file=${h.fileId} page=${h.pageId} target=${h.target} rev=${h.rev} -->`;
+export function markupHeader(h: Required<Omit<MarkupHeader, 'read'>> & { read?: string }): string {
+  const read = h.read ? ` read=${h.read}` : '';
+  return `<!-- penpot file=${h.fileId} page=${h.pageId} target=${h.target} rev=${h.rev}${read} -->`;
 }
 
 const HEADER_RE = /<!--\s*penpot\s+([^>]*?)-->/;
@@ -35,6 +38,7 @@ export function parseMarkupHeader(markup: string): MarkupHeader {
     else if (k === 'page') out.pageId = v;
     else if (k === 'target') out.target = v;
     else if (k === 'rev' && /^\d+$/.test(v)) out.rev = Number(v);
+    else if (k === 'read' && /^[0-9a-f]{4,32}$/.test(v)) out.read = v;
   }
   return out;
 }

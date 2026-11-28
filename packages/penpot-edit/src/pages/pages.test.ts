@@ -154,6 +154,32 @@ describe('planPages', () => {
     expect(post.data.pages).toHaveLength(1);
   });
 
+  it('$N names the page an earlier op made; summaries say what each op did, new names included', () => {
+    const s = scene();
+    const plan = planPages(s.f, [
+      { op: 'create', name: 'Repro' },
+      { op: 'duplicate', pageId: s.p, name: 'Home copy' },
+      { op: 'rename', pageId: '$0' as Uuid, name: 'Scratch' },
+      { op: 'move', pageId: '$1' as Uuid, index: 0 },
+      { op: 'rename', pageId: s.p, name: 'Home' },
+    ]);
+    const [created, dup] = plan.pages;
+    expect(plan.pages[2]).toBe(created);
+    expect(plan.pages[3]).toBe(dup);
+    expect(plan.summaries).toEqual([
+      `op #0 created page "Repro" ${created}`,
+      `op #1 duplicated page "Page 1" as "Home copy" ${dup} (4 layer(s); layer ids are kept, as in Penpot: pass pageId with them)`,
+      `op #2 renamed page "Repro" to "Scratch" ${created}`,
+      'op #3 moved page "Home copy" to position 0 (0 = first)',
+      `op #4 renamed page "Page 1" to "Home" ${s.p}`,
+    ]);
+    // the duplicate's layers are created on the new page, not "replaced"
+    expect(plan.diff.every((d) => d.kind === 'created' && d.pageId === dup)).toBe(true);
+    expect(() => planPages(s.f, [{ op: 'rename', pageId: '$0' as Uuid, name: 'x' }])).toThrow(
+      /op #0 \(rename\): pageId \$0: \$N refers to the page of an earlier op/,
+    );
+  });
+
   it('input errors', () => {
     const s = scene();
     expect(() => planPages(s.f, [{ op: 'rename', pageId: uuid() as Uuid, name: 'x' }])).toThrow(

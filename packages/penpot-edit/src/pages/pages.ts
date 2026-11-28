@@ -33,6 +33,8 @@ export type PageOp =
 export interface PagesPlan extends WritePlan {
   /** Per op: the page it acted on (the new page for create/duplicate). */
   pages: Uuid[];
+  /** Per op: one line saying what it did, with the names after the op. */
+  summaries: string[];
 }
 
 export interface PlanPagesOptions {
@@ -67,6 +69,7 @@ export function planPages(
   const changes: Change[] = [];
   const warnings: string[] = [];
   const pages: Uuid[] = [];
+  const summaries: string[] = [];
   const extra: Precondition[] = [];
   const emit = (...cs: Change[]) => {
     const report = applyChanges(work, cs);
@@ -78,11 +81,24 @@ export function planPages(
     changes.push(...cs);
   };
 
-  ops.forEach((op, i) => {
-    const label = `op #${i} (${String((op as { op?: unknown })?.op)})`;
+  ops.forEach((input, i) => {
+    let op = input;
+    const label = `op #${i} (${String((input as { op?: unknown })?.op)})`;
     const fail = (m: string): never => {
       throw new PlanError([`${label}: ${m}`]);
     };
+    // `$N`: the page op #N acted on (the new page of a create / duplicate).
+    const ref = (input as { pageId?: unknown })?.pageId;
+    if (typeof ref === 'string' && ref.startsWith('$')) {
+      const n = /^\$(\d+)$/.exec(ref) ? Number(ref.slice(1)) : NaN;
+      if (!Number.isInteger(n) || n >= i)
+        fail(
+          `pageId ${ref}: $N refers to the page of an earlier op of this call (op #0…#${i - 1})`,
+        );
+      op = { ...input, pageId: pages[n]! } as PageOp;
+    }
+    const nameOf = (id: Uuid) => `"${String(work.data.pagesIndex[id]?.name ?? id)}"`;
+    const say = (line: string) => summaries.push(`op #${i} ${line}`);
     const page = (id: Uuid) => {
       const p = work.data.pagesIndex[id] as unknown as Rec | undefined;
       if (!p) fail(`page ${id} not found`);
@@ -105,14 +121,17 @@ export function planPages(
         emit({ type: 'add-page', id, name } as Change);
         if (op.index !== undefined) landAt(id, op.index);
         pages.push(id);
+        say(`created page ${nameOf(id)} ${id}`);
         break;
       }
       case 'rename': {
         page(op.pageId);
         if (typeof op.name !== 'string' || !op.name.trim())
           fail('name: expected a non-empty string');
+        const old = nameOf(op.pageId);
         emit({ type: 'mod-page', id: op.pageId, name: op.name } as Change);
         pages.push(op.pageId);
+        say(`renamed page ${old} to ${nameOf(op.pageId)} ${op.pageId}`);
         break;
       }
       case 'set-background': {
@@ -122,6 +141,7 @@ export function planPages(
         }
         emit({ type: 'mod-page', id: op.pageId, background: op.color } as Change);
         pages.push(op.pageId);
+        say(`set background of page ${nameOf(op.pageId)} to ${op.color ?? 'default'}`);
         break;
       }
       case 'move': {
@@ -130,6 +150,9 @@ export function planPages(
           fail('index: expected an integer (0 = first page, -1 = last)');
         landAt(op.pageId, op.index);
         pages.push(op.pageId);
+        say(
+          `moved page ${nameOf(op.pageId)} to position ${work.data.pages.indexOf(op.pageId)} (0 = first)`,
+        );
         break;
       }
       case 'delete': {
@@ -157,8 +180,11 @@ export function planPages(
           );
           emit({ type: 'del-component', id: m.componentId as Uuid } as Change);
         }
+        const layers = Object.keys(objects).filter((k) => k !== ROOT_ID).length;
+        const deletedName = nameOf(op.pageId);
         emit({ type: 'del-page', id: op.pageId } as Change);
         pages.push(op.pageId);
+        say(`deleted page ${deletedName} ${op.pageId} (${layers} layer(s))`);
         break;
       }
       case 'duplicate': {
@@ -187,6 +213,10 @@ export function planPages(
         const srcIndex = work.data.pages.indexOf(op.pageId);
         landAt(id, op.index ?? srcIndex + 1);
         pages.push(id);
+        const layers = built.ordered.filter((x) => x.id !== ROOT_ID).length;
+        say(
+          `duplicated page ${nameOf(op.pageId)} as ${nameOf(id)} ${id} (${layers} layer(s); layer ids are kept, as in Penpot: pass pageId with them)`,
+        );
         break;
       }
       default:
@@ -197,7 +227,7 @@ export function planPages(
     atomic: true,
     extraPreconditions: extra,
   });
-  return { ...plan, pages };
+  return { ...plan, pages, summaries };
 }
 
 /**

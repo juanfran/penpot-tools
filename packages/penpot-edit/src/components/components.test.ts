@@ -9,6 +9,7 @@ import { FakePenpotClient } from '../testing/fake-client.ts';
 import { frame, makeFile, objectsOf, rect, ROOT_ID, seed, uuid } from '../testing/index.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
 import {
+  composePlans,
   mapOverrides,
   planAddVariant,
   planAddVariantProperty,
@@ -1169,5 +1170,43 @@ describe('second verification run', () => {
     expect(
       (objectsOf(apply(k.file, plan), k.pageId)[k.ids['host']!]!['shapes'] as Uuid[]).at(-1),
     ).toBe(plan.copyId);
+  });
+});
+
+describe('third verification run: no noise', () => {
+  function set2() {
+    let file: ReplicaFile = makeFile();
+    const pageId = file.data.pages[0]!;
+    const a = frame({ name: 'Button / Primary', x: 0, y: 0, width: 100, height: 40 });
+    const b = frame({ name: 'Button / Secondary', x: 150, y: 0, width: 100, height: 40 });
+    seed(file, pageId, [a, b]);
+    const ca = planCreateComponent(file, { pageId, shapeIds: [a.id] });
+    file = apply(file, ca);
+    const cb = planCreateComponent(file, { pageId, shapeIds: [b.id] });
+    file = apply(file, cb);
+    const comb = planCombineAsVariants(file, { pageId, mainIds: [a.id, b.id] });
+    file = apply(file, comb);
+    return { file, pageId, a: ca.componentId, b: cb.componentId, set: comb.variantId };
+  }
+
+  it('a set-level reference does not warn about the default variant', () => {
+    const s = set2();
+    expect(resolveComponentRef(s.file, [], { component: 'Button', scope: 'set' }).warnings).toEqual(
+      [],
+    );
+    expect(resolveComponentRef(s.file, [], { component: 'Button' }).warnings).toHaveLength(1);
+  });
+
+  it('variant set validity is checked on the final state of the plan', () => {
+    const s = set2();
+    // one op that leaves two equal variants: warned
+    const bad = planSetVariantPropertyValue(s.file, s.b, 0, 'Primary');
+    expect(bad.warnings.join()).toMatch(/has two variants with Property 1=Primary/);
+    // the same, fixed by a later op of the same plan: no warning
+    const fixed = composePlans(s.file, [
+      (f) => planSetVariantPropertyValue(f, s.b, 0, 'Primary'),
+      (f) => planSetVariantPropertyValue(f, s.a, 0, 'Brand'),
+    ]);
+    expect(fixed.warnings.filter((w) => /two variants/.test(w))).toEqual([]);
   });
 });

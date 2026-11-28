@@ -6,8 +6,8 @@
 import { isBoard, type LintContext, type Rec } from './context.ts';
 import { textOf } from './text.ts';
 
-const DEFAULT_NAMES = [
-  // Penpot / other design tools
+/** Penpot / other design tools: matched in any case (`Rectangle`, `board 3`). */
+const TOOL_NAMES = [
   'rectangle',
   'rect',
   'board',
@@ -27,8 +27,14 @@ const DEFAULT_NAMES = [
   'flatten',
   'svg',
   'vector',
-  // html-to-penpot names layers after their tag without data-name (semantic
-  // tags such as `header` or `button` are meaningful names and are kept)
+];
+
+/**
+ * html-to-penpot names a layer after its tag when it has no data-name, in
+ * lower case. Matched only that way: `A`, `P` or `Li` are names someone
+ * typed (semantic tags such as `header` or `button` are meaningful and kept).
+ */
+const TAG_NAMES = [
   'div',
   'span',
   'p',
@@ -45,13 +51,14 @@ const DEFAULT_NAMES = [
   'h6',
 ];
 
-const DEFAULT_RE = new RegExp(
-  `^(?:${DEFAULT_NAMES.join('|')})(?:[\\s_-]*\\(?\\d+\\)?)?(?:\\s+copy(?:\\s+\\d+)?)?$`,
-  'i',
-);
+const SUFFIX = '(?:[\\s_-]*\\(?\\d+\\)?)?(?:\\s+copy(?:\\s+\\d+)?)?$';
+const TOOL_RE = new RegExp(`^(?:${TOOL_NAMES.join('|')})${SUFFIX}`, 'i');
+const TAG_RE = new RegExp(`^(?:${TAG_NAMES.join('|')})${SUFFIX}`);
 
 export function isDefaultName(name: unknown): boolean {
-  return typeof name === 'string' && (name.trim() === '' || DEFAULT_RE.test(name.trim()));
+  if (typeof name !== 'string') return false;
+  const n = name.trim();
+  return n === '' || TOOL_RE.test(n) || TAG_RE.test(n);
 }
 
 /** A better name: a text's own content, a container's first text. */

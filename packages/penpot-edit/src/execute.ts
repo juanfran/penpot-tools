@@ -15,7 +15,8 @@ import type { Change } from '@penpot-tools/penpot-model';
 import { syncDiff, withComponentSync, type ComponentSyncResult } from './components/sync.ts';
 import { preconditionsFor } from './components/builder.ts';
 import { applyChanges } from './apply/index.ts';
-import { diffOf } from './diff.ts';
+import { deepEqual } from './apply/util.ts';
+import { diffOf, mergeDiff } from './diff.ts';
 import {
   effectiveBoards,
   layoutDiff,
@@ -83,8 +84,9 @@ export interface ExecuteWriteArgs {
    * Re-lay out the flex / grid boards the plan affects, as the Penpot editor
    * does after an edit (default on; `false` turns it off). Pass a text
    * measurer so texts the layout resizes get their height and position-data
-   * (without one they are cleared and Penpot lays them out on open). Undo
-   * never re-lays out: the inverse restores the exact previous geometry.
+   * (without one they are cleared and Penpot lays them out on open).
+   * `executeUndo` turns it off for an exact undo (its inverse restores the
+   * previous geometry) and keeps it for a partial or out-of-order one.
    */
   layout?: LayoutPassOptions | false;
 }
@@ -176,13 +178,26 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       );
     }
 
+    // Set operations that write the value already there (e.g. `show` on a
+    // visible layer) are not changes.
+    changes = dropNoopSets(replica, changes);
+    if (changes.length === 0) {
+      return result(
+        args,
+        writeId,
+        replica.revn,
+        { ...args.plan, changes: [], inverse: [], diff: [] },
+        { status: 'noop', failedPreconditions: failed, warnings },
+      );
+    }
+
     // 2. layout + component sync: what the editor does after an edit -------
     // Layout on the edited shapes, then copies follow the mains (which the
     // reflow may have changed), then layout on what the sync changed, until
     // nothing new comes out.
     const planned = changes;
     let sync: ComponentSyncResult | null = null;
-    const layoutOn = args.layout !== false && !args.undoOf;
+    const layoutOn = args.layout !== false;
     const layoutOpts: LayoutPassOptions =
       args.layout && typeof args.layout === 'object' ? args.layout : {};
     const reflowed: ReflowedBoard[] = [];
@@ -323,11 +338,11 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       // Synced copies are reported once per copy, reflowed boards once per
       // board, not shape by shape.
       diff: engineAdded.length
-        ? [
+        ? mergeDiff([
             ...diffOf(replica, sim.post, planned),
             ...(sync ? syncDiff(sim.post, sync) : []),
             ...layoutDiff(sim.post, reflowedFinal),
-          ]
+          ])
         : diffOf(replica, sim.post, changes),
       warnings: [
         ...args.plan.warnings,
@@ -478,7 +493,18 @@ export async function executeUndo(
   const journal = args.journal ?? new Journal();
   const file = await args.store.get(args.fileId);
   const plan = await journal.planUndo(file, args.writeId);
-  const res = await executeWrite({ ...args, journal, plan, undoOf: args.writeId });
+  // An exact undo (nothing refused, nothing written since) restores the
+  // geometry the layout had: no re-layout. A partial or out-of-order one
+  // re-lays out the boards its inverse touches, as the editor would.
+  const entry = (await journal.list(args.fileId)).find((e) => e.writeId === args.writeId);
+  const exact = !!entry && plan.refused.length === 0 && file.revn === entry.revn;
+  const res = await executeWrite({
+    ...args,
+    journal,
+    plan,
+    undoOf: args.writeId,
+    layout: exact ? false : (args.layout ?? {}),
+  });
   const status = res.status === 'noop' && plan.refused.length ? 'refused' : res.status;
   return {
     ...res,
@@ -486,4 +512,62 @@ export async function executeUndo(
     warnings: [...plan.refused, ...(res.warnings ?? [])],
     refused: plan.refused,
   };
+}
+
+/**
+ * Drop `set` operations whose value is already the shape's, for attributes
+ * no other change of the plan touches (so the comparison with the file
+ * before the plan is exact); `mod-obj`s left empty go too.
+ */
+const FALSE_FLAGS = new Set(['hidden', 'blocked']);
+
+function dropNoopSets(file: ReplicaFile, changes: readonly Change[]): Change[] {
+  const touches = new Map<string, number>();
+  const structural = new Set<string>();
+  for (const c of changes as unknown as Array<Record<string, unknown>>) {
+    if (c['type'] === 'mod-obj') {
+      for (const o of c['operations'] as Array<Record<string, unknown>>) {
+        const attrs =
+          o['type'] === 'set'
+            ? [String(o['attr'])]
+            : o['type'] === 'assign'
+              ? Object.keys(o['value'] as object)
+              : ['*'];
+        for (const a of attrs) {
+          const k = `${String(c['id'])}|${a}`;
+          touches.set(k, (touches.get(k) ?? 0) + 1);
+        }
+      }
+    } else if (typeof c['id'] === 'string') structural.add(c['id']);
+    for (const id of (c['shapes'] as string[] | undefined) ?? []) structural.add(id);
+  }
+  const out: Change[] = [];
+  for (const c of changes) {
+    const r = c as unknown as Record<string, unknown>;
+    if (r['type'] !== 'mod-obj' || structural.has(String(r['id']))) {
+      out.push(c);
+      continue;
+    }
+    const shape = (
+      file.data.pagesIndex[r['pageId'] as Uuid]?.objects as unknown as
+        | Record<string, Record<string, unknown>>
+        | undefined
+    )?.[String(r['id'])];
+    if (!shape) {
+      out.push(c);
+      continue;
+    }
+    const ops = (r['operations'] as Array<Record<string, unknown>>).filter((o) => {
+      if (o['type'] !== 'set') return true;
+      const attr = String(o['attr']);
+      if (touches.get(`${String(r['id'])}|${attr}`) !== 1) return true;
+      if (touches.has(`${String(r['id'])}|*`)) return true;
+      // flags whose absence means false (a visible layer may store no `hidden`)
+      const norm = (v: unknown) => (v === false && FALSE_FLAGS.has(attr) ? null : (v ?? null));
+      return !deepEqual(norm(shape[attr]), norm(o['val']));
+    });
+    if (ops.length === (r['operations'] as unknown[]).length) out.push(c);
+    else if (ops.length) out.push({ ...r, operations: ops } as unknown as Change);
+  }
+  return out;
 }

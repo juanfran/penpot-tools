@@ -90,7 +90,12 @@ export class PlanBuilder {
    */
   finish(extraPreconditions: Precondition[] = []): WritePlan {
     const { inverse, inexact } = invertChangesWithReport(this.file, this.changes);
-    const warnings = [...this.warnings, ...inexact];
+    // Checked on the final state only (composePlans drops the steps' own).
+    const warnings = [
+      ...this.warnings,
+      ...inexact,
+      ...variantSetWarnings(this.scratch, this.changes),
+    ];
     return {
       changes: this.changes,
       inverse,
@@ -181,9 +186,50 @@ export function composePlans(
     const plan = step(b.scratch);
     b.emit(...plan.changes);
     for (const i of plan.intents ?? []) b.intend(i);
-    warnings.push(...plan.warnings.filter((w) => !warnings.includes(w)));
+    warnings.push(
+      ...plan.warnings.filter((w) => !warnings.includes(w) && !w.startsWith(VARIANT_SET_WARNING)),
+    );
     b.rootIds.push(...plan.rootIds);
   }
   for (const w of warnings) b.warn(w);
   return b.finish();
+}
+
+/** Prefix of the end-of-plan variant set checks (see `variantSetWarnings`). */
+export const VARIANT_SET_WARNING = 'variant set "';
+
+/**
+ * Problems Penpot flags on the variant sets `changes` touched, read on the
+ * final state: two variants with the same property values.
+ */
+export function variantSetWarnings(post: ReplicaFile, changes: readonly Change[]): string[] {
+  const comps = ((post.data as unknown as Rec)['components'] ?? {}) as Record<string, Rec>;
+  const sets = new Set<string>();
+  for (const c of changes as unknown as Rec[]) {
+    if (c['type'] === 'add-component' || c['type'] === 'mod-component') {
+      const v = comps[c['id'] as string]?.['variantId'];
+      if (v) sets.add(String(v));
+    }
+  }
+  const out: string[] = [];
+  for (const vid of sets) {
+    const members = Object.values(comps).filter((c) => c['variantId'] === vid && !c['deleted']);
+    const seen = new Map<string, Rec>();
+    for (const m of members) {
+      const props = (m['variantProperties'] ?? []) as Array<{ name: string; value: string }>;
+      const key = JSON.stringify(props.map((p) => p.value));
+      const other = seen.get(key);
+      if (other) {
+        const formula = props
+          .filter((p) => p.value.trim() !== '')
+          .map((p) => `${p.name}=${p.value}`)
+          .join(', ');
+        const name = m['path'] ? `${String(m['path'])} / ${String(m['name'])}` : String(m['name']);
+        out.push(
+          `${VARIANT_SET_WARNING}${name}" has two variants with ${formula || 'the same values'} (${String(other['id'])}, ${String(m['id'])}); Penpot flags the set as invalid until one changes`,
+        );
+      } else seen.set(key, m);
+    }
+  }
+  return out;
 }

@@ -27,6 +27,12 @@ export interface ComponentRef {
   variant?: string;
   /** Restrict the search to one file (the local file or a library). */
   fileId?: Uuid;
+  /**
+   * `set`: the caller acts on the whole variant set (rename it, edit its
+   * properties), so picking its default variant is not worth a warning.
+   * Default `component`.
+   */
+  scope?: 'component' | 'set';
 }
 
 export interface ResolvedComponent {
@@ -159,7 +165,7 @@ export function resolveComponentRef(
   const best = exact.reduce((a, c) => (score(c) < score(a) ? c : a), exact[0]!);
   const variant = propertiesToFormula(best.variantProperties ?? []);
   const defaulted = !byId && !ref.variant;
-  if (defaulted) {
+  if (defaulted && ref.scope !== 'set') {
     warnings.push(
       `"${ref.component}" names the variant set "${componentFullName(first)}": no variant given, so its default variant ${variant} (${best.id}) was used; pass a variant formula or a component id to pick another`,
     );

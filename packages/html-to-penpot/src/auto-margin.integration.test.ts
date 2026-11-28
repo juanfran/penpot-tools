@@ -23,7 +23,10 @@ const ROW = (
 describe('auto margins', () => {
   it('turns margin-left:auto into an End group that fills the rest of the row', async () => {
     const { byName, warnings } = await build(ROW('margin-left:auto'));
-    expect(warnings).toEqual([]);
+    // The invented wrapper is announced.
+    expect(warnings).toEqual([
+      '"End group": added to keep margin-left:auto of "Count" (Penpot has no auto margins): it fills the rest of the line and packs them at its end; its align-items follows the line\'s, change both to realign.',
+    ]);
     const group = byName('End group');
     expect(group).toMatchObject({
       type: 'frame',

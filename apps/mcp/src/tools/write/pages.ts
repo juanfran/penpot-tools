@@ -25,7 +25,7 @@ export function registerPagesTool(server: McpServer): void {
     {
       title: 'Pages and files',
       description:
-        "Page ops in order: create {name?, index?} rename {pageId, name} duplicate {pageId, name?} delete {pageId, force?} move {pageId, index} set-background {pageId, color}. File ops (alone): create-file {name, projectId?} (default: the current file's project), rename-file {name}.",
+        'Page ops in order: create {name?, index?} rename {pageId, name} duplicate {pageId, name?} delete {pageId, force?} move {pageId, index} set-background {pageId, color}. pageId "$N" = the page of op N of this call (e.g. the page a create made). A duplicate keeps the layer ids (as Penpot): pass pageId with them. File ops (alone): create-file {name, projectId?} (default: the current file\'s project), rename-file {name}.',
       inputSchema: {
         ops: z.array(opSchema(PAGE_OPS)).min(1).max(50),
         fileId: writeCommon.fileId,
@@ -68,10 +68,9 @@ export function registerPagesTool(server: McpServer): void {
           file.data.pagesIndex[pageId as Uuid] ? pageId : (file.data.pages[0] as string),
           ids,
         ),
-        extra: plan.pages.map(
-          (p, i) =>
-            `op #${i} ${ops[i]!.op}: page ${p}${file.data.pagesIndex[p as Uuid] ? ` "${pageName(file, p)}"` : ''}`,
-        ),
+        extra: plan.summaries,
+        // a created / duplicated page is its op's summary line, not one line per layer
+        summarisedPages: new Set(plan.pages.filter((p) => !file.data.pagesIndex[p as Uuid])),
       });
     }),
   );

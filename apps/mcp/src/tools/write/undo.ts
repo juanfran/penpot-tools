@@ -1,18 +1,13 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { executeUndo, UndoNotFoundError, type Uuid } from '@penpot-tools/penpot-edit';
-import {
-  engine,
-  fileOfWrite,
-  getJournal,
-  lockOptions,
-  advanceSnapshots,
-  rememberWrite,
-} from '../../runtime.ts';
+import { engine, fileOfWrite, getJournal, lockOptions, rememberWrite } from '../../runtime.ts';
 import { requireWriteToken } from '../../state.ts';
 import { fail, guard } from '../result.ts';
 import { resolveIds } from '../target.ts';
-import { formatDiff } from './run.ts';
+import type { McpContentBlock } from '../../screenshot.ts';
+import { shotContent, takeShot } from '../../shots.ts';
+import { formatDiffBlock, shotIds } from './run.ts';
 import { WRITE_ANNOTATIONS } from './schemas.ts';
 
 export function registerUndoTool(server: McpServer): void {
@@ -26,10 +21,14 @@ export function registerUndoTool(server: McpServer): void {
         writeId: z.string().min(1),
         fileId: z.string().optional().describe('Needed only for writes made by another process.'),
         dryRun: z.boolean().optional(),
+        screenshot: z
+          .boolean()
+          .optional()
+          .describe("Return Penpot's render of the boards the undo changed."),
       },
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Undo' },
     },
-    guard('undo', async ({ writeId, fileId, dryRun }) => {
+    guard('undo', async ({ writeId, fileId, dryRun, screenshot }) => {
       const target = fileId ?? fileOfWrite(writeId) ?? (await resolveIds({})).fileId;
       const token = await requireWriteToken(target);
       const ctx = await engine(token);
@@ -53,23 +52,50 @@ export function registerUndoTool(server: McpServer): void {
         throw err;
       }
       if (res.status === 'written') {
-        advanceSnapshots(target, res.plan.changes);
         rememberWrite(res.writeId, target);
       }
       const status = res.status ?? 'written';
       const lines = [
         `undo ${writeId}: ${status === 'written' ? `undone · writeId ${res.writeId} (undo it to redo)` : status} · revn ${res.revn}`,
       ];
-      if (res.plan.diff.length) lines.push(...formatDiff(res.plan.diff));
+      const post =
+        status === 'dry-run' ? res.preview : (ctx.store.peek(target as Uuid) ?? undefined);
+      lines.push(
+        ...formatDiffBlock(res.plan.diff, {
+          label: status === 'written' || status === 'dry-run' ? 'diff' : 'planned (not written)',
+          // created/deleted subtrees and layers that only moved fold, like the other writes
+          objectsOf: (pid) => post?.data.pagesIndex[pid as Uuid]?.objects as never,
+        }),
+      );
       const warnings = [...new Set([...(res.warnings ?? []), ...res.plan.warnings])];
       if (warnings.length) {
         lines.push(`warnings (${warnings.length}):`);
         for (const w of warnings) lines.push(`- ${w}`);
       }
-      const text = lines.join('\n');
-      return status === 'refused' || status === 'rejected'
-        ? fail(text)
-        : { content: [{ type: 'text', text }] };
+      const failed = status === 'refused' || status === 'rejected';
+      const content: McpContentBlock[] = [{ type: 'text', text: lines.join('\n') }];
+      const shotPage = res.plan.diff.find((d) => d.pageId)?.pageId;
+      if (screenshot && !failed && post && shotPage) {
+        try {
+          const shot = await takeShot({
+            ctx,
+            fileId: target,
+            pageId: shotPage,
+            ids: shotIds(post, shotPage, {
+              ...res.plan,
+              diff: res.plan.diff.filter((d) => d.pageId === shotPage),
+            }),
+            file: post,
+            ...(status === 'dry-run'
+              ? { approximateOnly: 'dry run: nothing saved for Penpot to render' }
+              : {}),
+          });
+          content.push(...shotContent(shot, 'screenshot'));
+        } catch (err) {
+          content.push({ type: 'text', text: `screenshot failed: ${(err as Error).message}` });
+        }
+      }
+      return failed ? { content, isError: true } : { content };
     }),
   );
 }

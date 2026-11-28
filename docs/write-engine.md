@@ -48,7 +48,8 @@ internals live in each package's README / AGENTS.md; this file is the map.
    the mains, then layout again on what the sync changed, until stable. Both
    append ordinary `mod-obj`s (`ignoreTouched`, as the editor) that the
    inverse, preconditions and diff cover; the diff folds them per board
-   ("reflowed N layers") and per copy. Undo never re-lays out.
+   ("reflowed N layers") and per copy. An exact undo does not re-lay out
+   (its inverse restores the old geometry); a partial or out-of-order one does.
 4. **Simulate.** `simulate` applies the plan to a copy of the replica with the
    local applier (`apply/`), checks postconditions and data-loss hazards.
    `dryRun` stops here and returns the preview.

@@ -537,6 +537,12 @@ async function planPatch(input: MarkupPatchInput): Promise<WritePlan> {
     const d = t.style.get('flex-direction');
     return d === undefined || d.startsWith('row');
   };
+  /** `t`'s parent's CSS `align-items` (absent in markup = CSS `stretch`). */
+  const alignItemsOf = (t: TNode): string => {
+    if (t.parent) return t.parent.style.get('align-items') ?? 'stretch';
+    const a = objects[parentKeyOf(t)]?.['layoutAlignItems'];
+    return a === 'stretch' ? 'stretch' : 'flex-start';
+  };
   const tokens = tokenResolver(file, input.tokens, warnings);
   /** Paragraphs whose line height is CSS `normal`, measured before the texts. */
   const normalLineHeights: NonNullable<TextMapContext['normalLineHeights']> = [];
@@ -643,6 +649,7 @@ async function planPatch(input: MarkupPatchInput): Promise<WritePlan> {
       rowOf(parentT, parentKeyOf(t)),
       () => (layoutDirty = true),
       changed,
+      alignItemsOf(t),
     );
     // opaque content
     if (t.opaque && t.type !== 'text' && !sameOpaqueContent(t.el, b.el)) {
@@ -867,7 +874,10 @@ async function planPatch(input: MarkupPatchInput): Promise<WritePlan> {
       parseSizing(t.el.attrs.get(ATTR.sizing)) ??
       (t.existing
         ? null
-        : ([inferSizing(t.style, 'h', pl, row), inferSizing(t.style, 'v', pl, row)] as const));
+        : ([
+            inferSizing(t.style, 'h', pl, row, alignItemsOf(t)),
+            inferSizing(t.style, 'v', pl, row, alignItemsOf(t)),
+          ] as const));
     const absolute = t.style.get('position') === 'absolute';
     if (pl && !absolute && s && s[0] !== 'fix') flexibleText.add(j.id);
   }
@@ -966,8 +976,20 @@ async function planPatch(input: MarkupPatchInput): Promise<WritePlan> {
       if (t.existing) return ['fix', 'fix'];
       const pl = t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)]);
       return [
-        inferSizing(t.style, 'h', pl, rowOf(t.parent ?? undefined, parentKeyOf(t))),
-        inferSizing(t.style, 'v', pl, rowOf(t.parent ?? undefined, parentKeyOf(t))),
+        inferSizing(
+          t.style,
+          'h',
+          pl,
+          rowOf(t.parent ?? undefined, parentKeyOf(t)),
+          alignItemsOf(t),
+        ),
+        inferSizing(
+          t.style,
+          'v',
+          pl,
+          rowOf(t.parent ?? undefined, parentKeyOf(t)),
+          alignItemsOf(t),
+        ),
       ];
     };
     /** New layout boards with no children yet that hug on some axis. */
@@ -1473,7 +1495,7 @@ async function planPatch(input: MarkupPatchInput): Promise<WritePlan> {
     if (t.type === 'svg') {
       const shapes = svgShapes(t.el, box, name, pk, frameId, warnings);
       if (pLayout === 'flex' && shapes[0])
-        Object.assign(shapes[0], layoutItemAttrs(t, pLayout, rowOf(parentT, pk)));
+        Object.assign(shapes[0], layoutItemAttrs(t, pLayout, rowOf(parentT, pk), alignItemsOf(t)));
       newShapes.set(t.key, shapes);
       continue;
     }
@@ -1515,7 +1537,8 @@ async function planPatch(input: MarkupPatchInput): Promise<WritePlan> {
       shape['layoutFlexDir'] = 'row';
     if (t.el.attrs.has(ATTR.hidden)) shape['hidden'] = true;
     if (t.el.attrs.has(ATTR.locked)) shape['blocked'] = true;
-    if (pLayout) Object.assign(shape, layoutItemAttrs(t, pLayout, rowOf(parentT, pk)));
+    if (pLayout)
+      Object.assign(shape, layoutItemAttrs(t, pLayout, rowOf(parentT, pk), alignItemsOf(t)));
     for (const a of READ_ONLY_ATTRS) {
       if (t.el.attrs.has(a))
         errors.push(
@@ -1730,10 +1753,15 @@ function inheritedTextDecls(t: TNode): DeclMap {
   return out;
 }
 
-function layoutItemAttrs(t: TNode, pLayout: 'flex' | 'grid', parentRow: boolean): Rec {
+function layoutItemAttrs(
+  t: TNode,
+  pLayout: 'flex' | 'grid',
+  parentRow: boolean,
+  parentAlign: string,
+): Rec {
   const s = parseSizing(t.el.attrs.get(ATTR.sizing)) ?? [
-    inferSizing(t.style, 'h', pLayout, parentRow),
-    inferSizing(t.style, 'v', pLayout, parentRow),
+    inferSizing(t.style, 'h', pLayout, parentRow, parentAlign),
+    inferSizing(t.style, 'v', pLayout, parentRow, parentAlign),
   ];
   return { layoutItemHSizing: s[0], layoutItemVSizing: s[1] };
 }
@@ -1786,6 +1814,7 @@ function diffDataAttrs(
   parentRow: boolean,
   dirty: () => void,
   changedProps: Set<string>,
+  parentAlign: string,
 ): void {
   const get = (n: TNode, a: string) => n.el.attrs.get(a);
   const name = get(t, ATTR.name);
@@ -1834,7 +1863,7 @@ function diffDataAttrs(
       String(shape['layoutItemVSizing'] ?? 'fix'),
     ];
     (['h', 'v'] as const).forEach((axis, i) => {
-      const inferred = inferSizing(t.style, axis, pLayout, parentRow);
+      const inferred = inferSizing(t.style, axis, pLayout, parentRow, parentAlign);
       const attr = axis === 'h' ? 'layoutItemHSizing' : 'layoutItemVSizing';
       const dimChanged = changedProps.has(axis === 'h' ? 'width' : 'height');
       if (inferred === 'fill' && cur[i] !== 'fill') edit(t.key).attrs[attr] = 'fill';

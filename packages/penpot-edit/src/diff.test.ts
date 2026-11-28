@@ -73,3 +73,20 @@ describe('diffOf', () => {
     ]);
   });
 });
+
+describe('diffOf across pages (a duplicated page keeps the shape ids)', () => {
+  it('a layer deleted on one page is "deleted", though its id lives on in another page', () => {
+    const { f, p, r } = scene();
+    const other = 'dup-page' as never;
+    const pre = structuredClone(f);
+    applyChanges(pre, [ch({ type: 'add-page', id: other, name: 'Copy' })]);
+    const copy = structuredClone(f.data.pagesIndex[p]!.objects);
+    (pre.data.pagesIndex[other] as { objects: unknown }).objects = copy;
+    const changes = [ch({ type: 'del-obj', pageId: p, id: r.id })];
+    const post = structuredClone(pre);
+    applyChanges(post, changes);
+    expect(diffOf(pre, post, changes)).toEqual([
+      { kind: 'deleted', id: r.id, name: 'R', path: 'A / R', pageId: p },
+    ]);
+  });
+});

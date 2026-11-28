@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyChanges, type Uuid } from '@penpot-tools/penpot-edit';
 import { frame, makeFile, rect, seed, uuid } from '@penpot-tools/penpot-edit/testing';
+import { gradientFillFromBackgroundImage } from '@penpot-tools/html-to-penpot';
 import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects } from '../shapes.ts';
@@ -72,6 +73,29 @@ describe('gradients in patch mode', () => {
     applyChanges(file, p.changes);
     const g = (pageObjects(file, file.pageId)[banner]!['fills'] as any[])[0].fillColorGradient;
     expect(g.stops.map((s: any) => s.offset)).toEqual([0, 0.35, 1]);
+    const again = await toEditableMarkup(file, [], { pageId: file.pageId });
+    expect(again).toContain(css);
+    expect((await plan(file, again)).changes).toEqual([]);
+  });
+
+  it('a circle radial gradient on a non-square box stays a circle and round-trips', async () => {
+    const { file, banner } = scene();
+    const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
+    const css = 'radial-gradient(circle at 50% 50%, #ff0000 0%, #0000ff 100%)';
+    const p = await plan(file, markup.replace(/linear-gradient\(160deg[^)]*\)/, css));
+    applyChanges(file, p.changes);
+    const g = (pageObjects(file, file.pageId)[banner]!['fills'] as any[])[0].fillColorGradient;
+    // exactly the import's mapping on the 300×100 box
+    const imported = gradientFillFromBackgroundImage(
+      'radial-gradient(circle at 50% 50%, rgb(255, 0, 0) 0%, rgb(0, 0, 255) 100%)',
+      { width: 300, height: 100 },
+    )!.fillColorGradient as any;
+    expect(g).toEqual({
+      ...imported,
+      stops: imported.stops.map((s: any) => ({ ...s, color: s.color.toLowerCase() })),
+    });
+    // a circle in pixels on 300×100: rx/ry in box units = (r/300)/(r/100)
+    expect(g.width).toBeCloseTo(1 / 3, 6);
     const again = await toEditableMarkup(file, [], { pageId: file.pageId });
     expect(again).toContain(css);
     expect((await plan(file, again)).changes).toEqual([]);

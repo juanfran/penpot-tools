@@ -204,13 +204,48 @@ async function main() {
     check(/nothing to write/.test(same.text), 'unchanged markup = nothing to write');
 
     // 3. patch: text ----------------------------------------------------------
-    const t = expectOk(
+    const before = await objects();
+    expectOk(
       await call('patch text', 'write_markup', {
         markup: markup.replace('Maya Okafor', 'Maya O.'),
         screenshot: true,
       }),
     );
-    check(/changes: 1 mod-obj/.test(t.text), 'text edit = 1 mod-obj');
+    {
+      // The edited text and the boards hugging it may change; nothing else.
+      const after = new Map((await objects()).map((o) => [o['id'], o]));
+      const byId = new Map(before.map((o) => [o['id'], o]));
+      const edited = before.find((o) => o['name'] === 'User name')!;
+      const hugging = new Set<unknown>([edited['id']]);
+      for (let p = byId.get(edited['parentId']); p && p['layoutItemHSizing'] === 'auto'; ) {
+        hugging.add(p['id']);
+        p = byId.get(p['parentId']);
+      }
+      const header = before.find((o) => o['name'] === 'Header')!;
+      const inside = (o: Record<string, unknown>): boolean =>
+        o['id'] === header['id'] ||
+        (!!o['parentId'] && o['parentId'] !== o['id'] && inside(byId.get(o['parentId'])!));
+      const box = ['x', 'y', 'width', 'height'] as const;
+      const changed = before.filter((o) => {
+        const n = after.get(o['id']);
+        return !!n && box.some((k) => Math.abs(Number(o[k] ?? 0) - Number(n[k] ?? 0)) > 0.01);
+      });
+      const names = (l: Record<string, unknown>[]) => l.map((o) => o['name']).join(', ') || 'none';
+      check(
+        changed.every((o) => hugging.has(o['id'])),
+        `text edit changes only the text and its hugging ancestors (${names(changed)})`,
+      );
+      check(
+        !changed.some((o) => !inside(o)),
+        `text edit moves nothing outside Header (${names(changed.filter((o) => !inside(o)))})`,
+      );
+      check(
+        changed.every(
+          (o) => Math.abs(Number(o['height']) - Number(after.get(o['id'])!['height'])) <= 0.01,
+        ),
+        'text edit changes no height',
+      );
+    }
     check(
       JSON.stringify((await byName('User name'))['content']).includes('Maya O.'),
       'text stored',

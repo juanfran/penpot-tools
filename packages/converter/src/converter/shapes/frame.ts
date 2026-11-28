@@ -184,9 +184,15 @@ export function renderFrame(
       .map((child) => {
         const cell = findCellForShape(shape, child.id);
         const cellStyle = cell ? gridCellStyle(cell) : '';
+        // Reset the flex-child flags this frame may have inherited as a flex
+        // item itself: a grid child is sized by its own box, whatever the
+        // grid's parent is (else a read rooted higher up wrote `width:100%`).
         const gridCtx: ConverterContext = {
           ...ctx,
           _forceRelative: true,
+          _parentIsLayout: false,
+          _parentIsLayoutAutoW: undefined,
+          _parentIsLayoutAutoH: undefined,
           _parentLayoutItemStyles: cellStyle || undefined,
           _parentTransform: childTransform,
         };

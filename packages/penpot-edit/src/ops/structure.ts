@@ -32,7 +32,6 @@ import {
   inAnyComponent,
   inCopyNotHead,
   instanceRoot,
-  isFlex,
   isGrid,
   isGroupLike,
   layoutItemCleanup,
@@ -255,11 +254,6 @@ export function reorder(
       }
       if (pos === cur) continue;
       ctx.emit(moveChange(ctx, pid, [id], pos));
-    }
-    if (isFlex(ctx.shape(pid))) {
-      ctx.warn(
-        `${ctx.describe(pid)} has a flex layout: index/above/below count in visual (flow) order`,
-      );
     }
   }
 }

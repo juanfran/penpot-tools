@@ -63,6 +63,11 @@ export function textFitOverrides(tree: BuildTreeResult): SizeOverride[] {
       if (fitW) o.width = width + (border ? pad.p2 + pad.p4 : 0);
       if (fitH) o.height = height + (border ? pad.p1 + pad.p3 : 0);
     }
+    // A text sized to its content where CSS stretched it (`tree.ts`): placed
+    // by its text-align, as Penpot will.
+    const self = shape['layoutItemAlignSelf'];
+    if (o.width !== undefined && !node._chipSplitChild && (self === 'center' || self === 'end'))
+      o.alignSelf = self === 'center' ? 'center' : 'flex-end';
     if (o.width !== undefined || o.height !== undefined) out.push(o);
   }
   if (!out.length) return out;
@@ -119,7 +124,10 @@ export function mergeFittedNodes(
       // `transform-origin` (in px) follows the fitted box.
       ...(b.transformOrigin ? { transformOrigin: b.transformOrigin } : {}),
       ...(g && !n.dataAttrs['data-grow-type']
-        ? { dataAttrs: { ...n.dataAttrs, 'data-grow-type': g } }
+        ? n.textContent !== undefined
+          ? { pinnedGrowType: g as MeasuredNode['pinnedGrowType'] }
+          : // a chip's box: chip-split hands it to the synthesized text
+            { dataAttrs: { ...n.dataAttrs, 'data-grow-type': g } }
         : {}),
     };
   });

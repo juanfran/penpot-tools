@@ -669,3 +669,134 @@ describe('second independent run fixes', () => {
     expect(res.warnings[0]).toMatch(/boards "S1", "S2" have a skewed transform/);
   });
 });
+
+describe('third independent run fixes', () => {
+  const dirs: string[] = [];
+  afterEach(async () => {
+    for (const d of dirs.splice(0)) await fs.rm(d, { recursive: true, force: true });
+  });
+  function env(f: ReturnType<typeof makeFile>) {
+    const client = new FakePenpotClient([f]);
+    const store = new ReplicaStore(client);
+    const dir = mkdtempSync(join(tmpdir(), 'penpot-layout3-'));
+    dirs.push(dir);
+    const journal = new Journal({ dir: join(dir, 'j') });
+    return {
+      client,
+      store,
+      journal,
+      common: { client, store, fileId: f.id, journal, lock: { dir: join(dir, 'l') } },
+    };
+  }
+  const plan = (changes: Change[]): WritePlan => ({
+    changes,
+    inverse: [],
+    preconditions: [],
+    diff: [],
+    warnings: [],
+    rootIds: [],
+  });
+
+  it('a fill auto-width text keeps its content width: no fill ↔ measure ping-pong', async () => {
+    const f = makeFile();
+    const col = rowBoard({
+      name: 'Info',
+      layoutFlexDir: 'column',
+      width: 200,
+      height: 40,
+      layoutItemVSizing: 'auto',
+    });
+    const t = {
+      ...rect({
+        name: 'Status',
+        x: 10,
+        y: 10,
+        width: 103,
+        height: 15,
+        parentId: col.id,
+        frameId: col.id,
+      }),
+      type: 'text',
+      growType: 'auto-width',
+      layoutItemHSizing: 'fill',
+      content: { type: 'root', children: [] },
+      positionData: [{ x: 10, y: 25, width: 103, height: 15, text: 'x' }],
+    } as unknown as Shape;
+    seed(f, f.pageId, [col, t]);
+    const { reflowBoards } = await import('./engine.ts');
+    const res = await reflowBoards(f, f.pageId, [col.id], {
+      measureText: async (inputs) =>
+        inputs.map((i) => ({
+          width: 103,
+          height: 15,
+          positionData: [{ x: i.x ?? 0, y: i.y ?? 0, width: 103, height: 15, text: 'x' }],
+          warnings: [],
+        })),
+    });
+    expect(res.warnings).toEqual([]);
+    const b = new (await import('../components/builder.ts')).PlanBuilder(f);
+    b.emit(...res.changes);
+    expect(objectsOf(b.scratch, f.pageId)[t.id]!['width']).toBe(103);
+  });
+
+  it('undo: an exact undo adds no layout changes; an out-of-order one re-lays the board out', async () => {
+    const { f, p, a, b, c } = laidOut();
+    const { client, common } = env(f);
+    const w1 = await executeWrite({ ...common, plan: plan([mod(p, a.id, resizeRect(a, 80, 40))]) });
+    // exact, in order
+    const u1 = await executeUndo({ ...common, writeId: w1.writeId });
+    expect(u1.plan.layout).toBeUndefined();
+    expect(u1.plan.changes.length).toBe(w1.plan.inverse.length);
+    expect(objectsOf(client.server(f.id), p)[b.id]!['x']).toBe(60);
+    // out of order: resize A, then C; undo the first one
+    const w2 = await executeWrite({ ...common, plan: plan([mod(p, a.id, resizeRect(a, 80, 40))]) });
+    const cNow = objectsOf(client.server(f.id), p)[c.id]! as unknown as Shape;
+    await executeWrite({ ...common, plan: plan([mod(p, c.id, resizeRect(cNow, 20, 40))]) });
+    const u2 = await executeUndo({ ...common, writeId: w2.writeId });
+    expect(u2.status).toBe('written');
+    const o = objectsOf(client.server(f.id), p);
+    expect(o[a.id]!['width']).toBe(40);
+    expect(o[b.id]!['x']).toBe(60);
+    expect(o[c.id]!['x']).toBe(110); // re-laid out after the partial undo
+    expect(o[c.id]!['width']).toBe(20); // the later write is kept
+  });
+
+  it('diff: no-op sets are dropped, create+delete nets out, unchanged attrs and duplicates go', async () => {
+    const { f, p, a, b } = laidOut();
+    const { common } = env(f);
+    // `show` on a visible layer: nothing to write
+    const noop = await executeWrite({
+      ...common,
+      plan: plan([mod(p, a.id, { hidden: false, name: 'A' })]),
+    });
+    expect(noop.status).toBe('noop');
+    // group + ungroup in one plan: no created layer reported
+    const { diffOf } = await import('../diff.ts');
+    const { PlanBuilder } = await import('../components/builder.ts');
+    const g = group({ name: '', parentId: a.parentId, frameId: a.parentId });
+    const changes = [
+      {
+        type: 'add-obj',
+        pageId: p,
+        id: g.id,
+        obj: g,
+        parentId: g.parentId,
+        frameId: g.frameId,
+      } as unknown as Change,
+      { type: 'del-obj', pageId: p, id: g.id } as unknown as Change,
+      mod(p, b.id, { x: 60, name: 'B2' }),
+    ];
+    const pb = new PlanBuilder(f);
+    pb.emit(...changes);
+    const d = diffOf(f, pb.scratch, changes);
+    expect(d.filter((e) => e.id === g.id)).toEqual([]);
+    expect(d.find((e) => e.id === b.id)!.attrs).toEqual(['name']);
+    const { mergeDiff } = await import('../diff.ts');
+    const merged = mergeDiff([
+      { kind: 'modified', id: b.id, name: 'B', path: 'B', attrs: ['x'] },
+      { kind: 'modified', id: b.id, name: 'B', path: 'B', attrs: ['reflowed 1 layer'] },
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.attrs).toEqual(['x', 'reflowed 1 layer']);
+  });
+});

@@ -242,7 +242,7 @@ export function inferGrowType(
   lineHeightPx: number,
   verticalAlign: VerticalAlign,
 ): GrowType {
-  const explicit = node.dataAttrs['data-grow-type'];
+  const explicit = node.dataAttrs['data-grow-type'] ?? node.pinnedGrowType;
   if (explicit === 'auto-width' || explicit === 'auto-height' || explicit === 'fixed')
     return explicit;
   const cs = node.computedStyle;

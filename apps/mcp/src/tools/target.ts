@@ -59,6 +59,44 @@ export function pageOf(file: ReplicaFile, pageId: string | undefined): string {
   return file.data.pages[0] as string;
 }
 
+/**
+ * The page to read `shapeIds` on. An explicit `pageId` wins. Otherwise the
+ * pages holding the shape decide: one page → that page; several (a
+ * duplicated page keeps the layer ids, as in Penpot) → the viewer's page if
+ * it is one of them (`note` says so), else an error asking for `pageId`.
+ * Without shape ids: the viewer's page, else the first page.
+ */
+export function pageForShapes(
+  file: ReplicaFile,
+  explicitPageId: string | undefined,
+  shapeIds: readonly string[],
+  viewerPageId?: string,
+): { pageId: string; note?: string } {
+  if (explicitPageId) return { pageId: pageOf(file, explicitPageId) };
+  const viewer =
+    viewerPageId && file.data.pagesIndex[viewerPageId as never] ? viewerPageId : undefined;
+  const ids = shapeIds.filter((id) => id && id !== ROOT_SHAPE);
+  if (!ids.length) return { pageId: viewer ?? (file.data.pages[0] as string) };
+  const has = (p: string) =>
+    ids.every(
+      (id) => !!(file.data.pagesIndex[p as never]?.objects as Record<string, unknown>)?.[id],
+    );
+  const pages = (file.data.pages as string[]).filter(has);
+  if (pages.length === 0) return { pageId: viewer ?? (file.data.pages[0] as string) };
+  if (pages.length === 1) return { pageId: pages[0]! };
+  const list = pages.map((p) => `"${pageName(file, p)}" ${p}`).join(', ');
+  if (viewer && pages.includes(viewer))
+    return {
+      pageId: viewer,
+      note: `layer ${ids[0]} is on ${pages.length} pages (${list}); read on the viewer's page "${pageName(file, viewer)}" — pass pageId for another`,
+    };
+  throw new Error(
+    `Layer ${ids[0]} is on ${pages.length} pages of file "${file.name}" (a duplicated page keeps the layer ids): ${list}. Pass pageId.`,
+  );
+}
+
+const ROOT_SHAPE = '00000000-0000-0000-0000-000000000000';
+
 export function pageName(file: ReplicaFile, pageId: string): string {
   return String(
     (file.data.pagesIndex[pageId as never] as { name?: string } | undefined)?.name ?? '?',

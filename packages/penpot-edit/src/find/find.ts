@@ -168,7 +168,15 @@ export class PageQuery {
     const tests: Array<(id: Uuid, s: ShapeRecord) => boolean> = [];
     if (sel.name !== undefined) {
       const p = compilePattern(sel.name);
-      tests.push((_, s) => p(String(s.name ?? '')));
+      tests.push((_, s) => {
+        const name = String(s.name ?? '');
+        if (p(name)) return true;
+        // A component's main and copies are named with its path
+        // (`Cards / Desk card`); the bare component name matches too.
+        const isComponentRoot = s['componentRoot'] === true || s['mainInstance'] === true;
+        const cut = name.lastIndexOf(' / ');
+        return isComponentRoot && cut >= 0 && p(name.slice(cut + 3));
+      });
     }
     if (sel.path !== undefined) {
       const p = compilePathPattern(sel.path);

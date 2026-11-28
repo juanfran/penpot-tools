@@ -21,6 +21,7 @@ import { configureRuntime, engine, loadPage, type RuntimeConfig } from './runtim
 import { shotContent, takeShot } from './shots.ts';
 import { registerAssetTools } from './tools/assets.ts';
 import { editableMarkup, registerEngineReadTools } from './tools/engine-read.ts';
+import { pageForShapes } from './tools/target.ts';
 import { librarySummary } from './tools/library-summary.ts';
 import { guard, ok, type ToolResult } from './tools/result.ts';
 import { READ_ANNOTATIONS } from './tools/write/schemas.ts';
@@ -227,6 +228,15 @@ function registerReadTools(server: McpServer): void {
         pageId: args.pageId,
         shapeId: args.shapeId,
       });
+      // A layer id without pageId: the page that has it (a duplicated page
+      // keeps the ids, so several may: refused unless the viewer shows one).
+      let pageNote = '';
+      if (target.shapeId && !args.pageId) {
+        const file = await (await engine(token)).store.get(target.fileId as never);
+        const r = pageForShapes(file, undefined, [target.shapeId], target.pageId);
+        target.pageId = r.pageId;
+        if (r.note) pageNote = `note: ${r.note}\n`;
+      }
       const commentThreads = loadPageThreads(token, target.fileId, target.pageId);
       const needFontsCss = !!args.includeFontsCss;
       let text: string;
@@ -248,11 +258,13 @@ function registerReadTools(server: McpServer): void {
           scopeLabel: `shape "${bundle.shapeName}"`,
           classByShapeId: bundle.classByShapeId,
         });
-        text = describeShapeCodeBundle(bundle, {
-          includeFontsCss: needFontsCss,
-          fontsCss,
-          comments,
-        });
+        text =
+          pageNote +
+          describeShapeCodeBundle(bundle, {
+            includeFontsCss: needFontsCss,
+            fontsCss,
+            comments,
+          });
       } else {
         const bundle = await convertPageToCode(token, target.fileId, target.pageId, {
           format: args.format,

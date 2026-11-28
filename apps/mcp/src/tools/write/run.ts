@@ -17,7 +17,7 @@ import {
   type WriteResult,
 } from '@penpot-tools/penpot-edit';
 import {
-  advanceSnapshots,
+  advanceMarkupSnapshot,
   getJournal,
   lockOptions,
   rememberWrite,
@@ -45,6 +45,16 @@ export interface WriteCall {
   extra?: string[];
   /** Extra warnings found before planning. */
   warnings?: string[];
+  /**
+   * A `write_markup` patch: the markup it came from (header revision and
+   * target). Only this advances that markup's read snapshot.
+   */
+  markup?: { rev: number; read: string };
+  /**
+   * Pages whose layers are summarised by `extra` instead of listed in the
+   * diff (a duplicated page: one line, not one per layer).
+   */
+  summarisedPages?: ReadonlySet<string>;
 }
 
 const MAX_DIFF_LINES = 40;
@@ -260,6 +270,32 @@ export function formatDiff(diff: readonly DiffEntry[]): string[] {
   return lines;
 }
 
+/**
+ * The diff of a write as lines: the created / deleted / moved / modified
+ * counts, then the entries, folded — created/deleted subtrees into their
+ * root, and layers that only moved or re-flowed into their board (per page,
+ * with `objectsOf(pageId)`).
+ */
+export function formatDiffBlock(
+  diff: readonly DiffEntry[],
+  opts: { label?: string; objectsOf?: (pageId: string) => FoldObjects | undefined } = {},
+): string[] {
+  if (!diff.length) return [];
+  let entries: DiffEntry[] = [...diff];
+  if (opts.objectsOf) {
+    const byPage = new Map<string, DiffEntry[]>();
+    for (const d of diff) {
+      const k = d.pageId ?? '';
+      byPage.set(k, [...(byPage.get(k) ?? []), d]);
+    }
+    entries = [...byPage].flatMap(([pid, list]) => {
+      const objects = pid ? opts.objectsOf!(pid) : undefined;
+      return objects ? foldLayoutOnly(list, objects) : list;
+    });
+  }
+  return [`${opts.label ?? 'diff'}: ${kindCounts(diff)}`, ...formatDiff(entries)];
+}
+
 function changeSummary(plan: WritePlan): string {
   const by = new Map<string, number>();
   for (const c of plan.changes) by.set(c.type, (by.get(c.type) ?? 0) + 1);
@@ -362,7 +398,8 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     })(),
   });
   if (res.status === 'written') {
-    advanceSnapshots(fileId, res.plan.changes);
+    if (call.markup)
+      advanceMarkupSnapshot(fileId, call.markup.rev, call.markup.read, call.base, res.plan.changes);
     rememberWrite(res.writeId, fileId);
   }
   const status = res.status ?? 'written';
@@ -377,7 +414,9 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   if (res.plan.changes.length && status !== 'noop') {
     lines.push(`changes: ${changeSummary(res.plan)}`);
   }
-  const diff = status === 'refused' || status === 'rejected' ? call.plan.diff : res.plan.diff;
+  const diff = (
+    status === 'refused' || status === 'rejected' ? call.plan.diff : res.plan.diff
+  ).filter((d) => !d.pageId || !call.summarisedPages?.has(d.pageId));
   if (diff.length) {
     lines.push(`${failed ? 'planned (not written)' : 'diff'}: ${kindCounts(diff)}`);
     // A markup patch re-lays out what an edit moves: fold those layers per board.

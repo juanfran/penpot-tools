@@ -33,6 +33,7 @@ export { measureTextJobs } from './build/measure-texts';
 export { placeFreeSpot, PLACEMENT_GAP } from './build/placement';
 export { penpotFontsCss, familiesInHtml } from './build/fonts';
 export { inferGrowType, buildText } from './build/text';
+export { gradientFillFromBackgroundImage, type GradientBox } from './visual/gradients';
 export { shapesToAddChanges, regObjectsChange } from './changes/builder';
 
 /** Content bounds of the measured nodes (what the root board will cover). */
@@ -62,7 +63,24 @@ function contentSize(nodes: MeasuredNode[]): { width: number; height: number } {
  * - Without `ctx.rootPosition`, the content goes to a free spot right of
  *   `ctx.existingObjects` (page root only), else to (0, 0).
  */
-export async function buildShapesFromHtml(html: string, ctx: BuildContext): Promise<BuiltShapes> {
+/**
+ * `var(--color.accent)`: a dot is not valid in a CSS custom property name, so
+ * Chromium drops the whole declaration (not even the fallback is used). Token
+ * names are written with dots, so references are rewritten to the CSS name
+ * the converter and `tokensCss` use (`tokenToCssVarName`: dots as dashes);
+ * the token linker maps both spellings to the same token.
+ */
+export function normalizeVarNames(html: string): string {
+  return html.replace(/var\(\s*--([A-Za-z0-9_\-.]+)/g, (m, name: string) =>
+    name.includes('.') ? m.replace(name, name.replace(/\./g, '-')) : m,
+  );
+}
+
+export async function buildShapesFromHtml(
+  rawHtml: string,
+  ctx: BuildContext,
+): Promise<BuiltShapes> {
+  const html = normalizeVarNames(rawHtml);
   const prevalidation = prevalidateHtml(html);
   if (prevalidation.errors.length > 0) {
     throw new Error(`htmlToChanges: ${prevalidation.errors.join(' ')}`);

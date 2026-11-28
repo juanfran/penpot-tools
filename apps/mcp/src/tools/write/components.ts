@@ -179,10 +179,20 @@ function componentOf(
     component: raw,
     ...(typeof op['variant'] === 'string' ? { variant: op['variant'] } : {}),
     ...(typeof op['libraryFileId'] === 'string' ? { fileId: op['libraryFileId'] as Uuid } : {}),
+    ...(SET_LEVEL_OPS.has(op.op) ? { scope: 'set' as const } : {}),
   });
   resolveWarnings.push(...r.warnings);
   return { componentId: r.componentId, fileId: r.fileId, warnings: r.warnings };
 }
+
+/** Ops that act on a whole variant set: any variant of it identifies the set. */
+const SET_LEVEL_OPS = new Set([
+  'rename',
+  'add-variant-property',
+  'rename-variant-property',
+  'remove-variant-property',
+  'rename-variant-set',
+]);
 
 /** Warnings of the component references resolved by the op being planned. */
 const resolveWarnings: string[] = [];

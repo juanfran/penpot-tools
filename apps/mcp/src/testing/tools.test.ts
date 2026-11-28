@@ -259,6 +259,153 @@ describe('get_html editable → write_markup patch', () => {
   }, 60_000);
 });
 
+describe('a patch from markup read before other writes of this session', () => {
+  const fill = (id: string) =>
+    (shape(id)['fills'] as Array<{ fillColor: string }>)[0]!.fillColor.toLowerCase();
+  const titleLeaf = () =>
+    (shape(fx.ids.title)['content'] as any).children[0].children[0].children[0] as Record<
+      string,
+      unknown
+    >;
+  const patchTitle = async (markup: string) =>
+    h!.callTool('write_markup', { markup: markup.replace('Lemon risotto', 'Pea risotto') });
+
+  it('a layer another tool changed since the read is refused, never reverted (edit set → patch)', async () => {
+    await setup();
+    const markup = await readEditable(fx.ids.card);
+    expect(markup).toMatch(/rev=\d+ read=[0-9a-f]+ -->/);
+    const ed = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.title, props: { fontSize: 30 } }],
+    });
+    expect(ed.isError, ed.text).toBe(false);
+    const before = updates().length;
+    const res = await patchTitle(markup);
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/REFUSED/);
+    expect(res.text).toMatch(/Title\) changed since it was read/);
+    expect(res.text).toMatch(/Re-read with get_html\(\{editable:true\}\)/);
+    expect(updates()).toHaveLength(before);
+    expect(titleLeaf()['fontSize']).toBe('30');
+    expect(JSON.stringify(shape(fx.ids.title)['content'])).toContain('Lemon risotto');
+  }, 60_000);
+
+  const others: Array<[string, () => Promise<void>, () => void]> = [
+    [
+      'edit',
+      async () => {
+        const r = await h!.callTool('edit', {
+          ops: [
+            {
+              op: 'set',
+              ids: fx.ids.button,
+              props: { fills: [{ fillColor: '#000000', fillOpacity: 1 }] },
+            },
+          ],
+        });
+        expect(r.isError, r.text).toBe(false);
+      },
+      () => expect(fill(fx.ids.button)).toBe('#000000'),
+    ],
+    [
+      'tokens',
+      async () => {
+        const r = await h!.callTool('tokens', {
+          ops: [
+            {
+              op: 'create-set',
+              name: 'Kitchen',
+              tokens: [{ name: 'color.brand', type: 'color', value: '#1d6f42' }],
+            },
+            { op: 'apply', ids: [fx.ids.button], token: 'color.brand' },
+          ],
+        });
+        expect(r.isError, r.text).toBe(false);
+      },
+      () => {
+        expect(fill(fx.ids.button)).toBe('#1d6f42');
+        expect(shape(fx.ids.button)['appliedTokens']).toMatchObject({ fill: 'color.brand' });
+      },
+    ],
+    [
+      'library',
+      async () => {
+        const r = await h!.callTool('library', {
+          ops: [
+            { op: 'add-color', name: 'Saffron', color: '#f4c430' },
+            { op: 'apply-color', color: 'Saffron', ids: [fx.ids.button] },
+          ],
+        });
+        expect(r.isError, r.text).toBe(false);
+      },
+      () => expect(fill(fx.ids.button)).toBe('#f4c430'),
+    ],
+    [
+      'components',
+      async () => {
+        const r = await h!.callTool('components', {
+          ops: [{ op: 'create', ids: fx.ids.button, name: 'Buttons / Cook' }],
+        });
+        expect(r.isError, r.text).toBe(false);
+      },
+      () => {
+        expect(shape(fx.ids.button)['mainInstance']).toBe(true);
+        expect(shape(fx.ids.button)['componentId']).toBeTruthy();
+      },
+    ],
+    [
+      'write_markup from another read',
+      async () => {
+        const fresh = await readEditable(fx.ids.card);
+        const r = await h!.callTool('write_markup', {
+          markup: fresh.replace('#e4572e', '#2e86e4'),
+        });
+        expect(r.isError, r.text).toBe(false);
+      },
+      () => expect(fill(fx.ids.button)).toBe('#2e86e4'),
+    ],
+  ];
+  for (const [tool, write, kept] of others) {
+    it(`${tool}, then a patch of other layers from the older markup: written, the ${tool} change kept`, async () => {
+      await setup();
+      const markup = await readEditable(fx.ids.card);
+      await write();
+      kept();
+      const res = await patchTitle(markup);
+      expect(res.isError, res.text).toBe(false);
+      expect(res.text).toMatch(/written/);
+      expect(JSON.stringify(shape(fx.ids.title)['content'])).toContain('Pea risotto');
+      kept();
+    }, 60_000);
+  }
+
+  it('the same markup can be edited further and sent again', async () => {
+    await setup();
+    const markup = await readEditable(fx.ids.card);
+    const once = markup.replace('Lemon risotto', 'Pea risotto');
+    expect((await h!.callTool('write_markup', { markup: once })).isError).toBe(false);
+    const twice = await h!.callTool('write_markup', { markup: once.replace('#e4572e', '#2e86e4') });
+    expect(twice.isError, twice.text).toBe(false);
+    expect(JSON.stringify(shape(fx.ids.title)['content'])).toContain('Pea risotto');
+    expect(fill(fx.ids.button)).toBe('#2e86e4');
+  }, 60_000);
+
+  it('older markup this server did not keep is refused as stale', async () => {
+    await setup();
+    const markup = await readEditable(fx.ids.card);
+    for (const c of ['#000000', '#111111'])
+      await h!.callTool('edit', {
+        ops: [{ op: 'set', ids: fx.ids.dot, props: { fills: [{ fillColor: c, fillOpacity: 1 }] } }],
+      });
+    const rev = Number(/rev=(\d+)/.exec(markup)![1]);
+    const unknown = markup.replace(/rev=\d+ read=[0-9a-f]+/, `rev=${rev + 1}`);
+    const before = updates().length;
+    const res = await patchTitle(unknown);
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/markup is stale/);
+    expect(updates()).toHaveLength(before);
+  }, 60_000);
+});
+
 describe('edit', () => {
   it('renames by selector in one call (bulk) and reports per-op results', async () => {
     await setup();
@@ -333,6 +480,23 @@ describe('undo', () => {
     const res = await h!.callTool('undo', { writeId: 'nope' });
     expect(res.isError).toBe(true);
   });
+  it('undo of a duplicate: counts, folded subtrees, "deleted" (not replaced), screenshot accepted', async () => {
+    await setup();
+    const res = await h!.callTool('edit', { ops: [{ op: 'duplicate', ids: fx.ids.card }] });
+    expect(res.isError, res.text).toBe(false);
+    const undo = await h!.callTool('undo', { writeId: writeIdOf(res.text)!, screenshot: true });
+    expect(undo.isError, undo.text).toBe(false);
+    expect(undo.text).toMatch(/^diff: 0 created · 0 modified · \d+ deleted · 0 moved$/m);
+    // the copy's subtree is one line, labelled as deleted
+    const deleted = undo.text.split('\n').filter((l) => l.startsWith('- '));
+    expect(deleted).toHaveLength(1);
+    expect(deleted[0]).toMatch(/\(\+\d+ inside\)$/);
+    expect(undo.text).not.toMatch(/\[replaced\]/);
+    // the screenshot was attempted (the fallback render answers in tests)
+    expect(undo.content.some((c) => c.type === 'image') || /screenshot/i.test(undo.text)).toBe(
+      true,
+    );
+  }, 60_000);
 });
 
 describe('components', () => {
@@ -474,6 +638,55 @@ describe('pages', () => {
     await setup();
     const res = await h!.callTool('pages', { ops: [{ op: 'delete' }] });
     expect(res.isError).toBe(true);
+  });
+  it("duplicate is one line; $N names an earlier op's page; renames print the new name", async () => {
+    await setup();
+    const p0 = fx.file.pageId;
+    const res = await h!.callTool('pages', {
+      ops: [
+        { op: 'duplicate', pageId: p0, name: 'Recipes copy' },
+        { op: 'move', pageId: '$0', index: 0 },
+        { op: 'rename', pageId: p0, name: 'Recipes' },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    const dup = server().data.pages[0]!;
+    expect(res.text).toContain(
+      `op #0 duplicated page "Page 1" as "Recipes copy" ${dup} (10 layer(s); layer ids are kept, as in Penpot: pass pageId with them)`,
+    );
+    expect(res.text).toContain(`op #2 renamed page "Page 1" to "Recipes" ${p0}`);
+    expect(res.text).not.toMatch(/\[replaced\]|^diff:/m);
+    expect(res.text.split('\n').length).toBeLessThan(10);
+
+    // the same layer id is now on two pages: no silent pick
+    const sel = { fileId: fx.file.id, pageId: p0 };
+    await h!.writeState({ baseUrl: h!.penpot.url, selection: sel } as never);
+    const viaViewer = await h!.callTool('get_html', { shapeId: fx.ids.card, editable: true });
+    expect(viaViewer.isError, viaViewer.text).toBe(false);
+    expect(viaViewer.text).toMatch(
+      /note: layer .* is on 2 pages .* read on the viewer's page "Recipes"/,
+    );
+    await h!.writeState({
+      baseUrl: h!.penpot.url,
+      selection: { fileId: 'other-file', pageId: 'other-page' },
+    } as never);
+    const ambiguous = await h!.callTool('get_html', { fileId: fx.file.id, shapeId: fx.ids.card });
+    expect(ambiguous.isError).toBe(true);
+    expect(ambiguous.text).toMatch(/is on 2 pages .*Pass pageId/);
+    const explicit = await h!.callTool('lint', {
+      fileId: fx.file.id,
+      pageId: dup,
+      shapeId: fx.ids.card,
+    });
+    expect(explicit.isError, explicit.text).toBe(false);
+    expect(explicit.text).toMatch(/page "Recipes copy"/);
+  });
+
+  it('a bad $N says which ops it may name', async () => {
+    await setup();
+    const res = await h!.callTool('pages', { ops: [{ op: 'rename', pageId: '$3', name: 'x' }] });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/\$N refers to the page of an earlier op/);
   });
 });
 

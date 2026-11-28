@@ -108,6 +108,8 @@ export interface DiffEntry {
   path: string;
   /** For `modified`: attribute names that changed. */
   attrs?: string[];
+  /** Page of the layer (shape ids are per page: a duplicated page keeps them). */
+  pageId?: Uuid;
 }
 
 /**

@@ -9,6 +9,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { gradientToImageValue } from '@penpot-tools/converter';
+import { gradientFillFromBackgroundImage } from '@penpot-tools/html-to-penpot';
 import type { Gradient } from '@penpot-tools/converter/types';
 import {
   expandBox,
@@ -236,7 +237,18 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
         break;
       case 'stroke':
         if (t === 'group') ctx.errors.push(`${ctx.label}: groups have no stroke in Penpot`);
-        else mapBorder(decls, ctx, res);
+        else {
+          mapBorder(decls, ctx, res);
+          // the padding is measured from inside the border: when the border
+          // widths change, the stored padding follows
+          if (
+            t === 'frame' &&
+            ctx.ownLayout &&
+            !groups.has('padding') &&
+            borderWidths(decls, ctx).some((w, i) => w !== storedBorderWidths(ctx.shape)[i])
+          )
+            mapPadding(decls, ctx, res);
+        }
         break;
       case 'shadow':
         mapShadows(decls, ctx, res);
@@ -427,95 +439,43 @@ export function gradientCss(g: Rec, box?: { width: number; height: number }): st
 
 const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
 
-function parseStops(parts: string[], ctx: MapContext): Rec[] | null {
-  const stops: Rec[] = [];
-  parts.forEach((p, i) => {
-    const toks = splitTopLevel(p.trim(), ' ');
-    const colorTok = toks[0]!;
-    const c = parseColor(colorTok);
-    if (!c) return;
-    const off = toks[1] && isPercent(toks[1]) ? parseFloat(toks[1]) / 100 : undefined;
-    stops.push({
-      color: c.hex,
-      opacity: round(c.alpha),
-      offset: off ?? (parts.length > 1 ? i / (parts.length - 1) : 0),
-    });
-  });
-  if (stops.length < 2) {
-    ctx.errors.push(`${ctx.label}: gradient needs at least two colour stops`);
+/**
+ * A CSS gradient layer → a Penpot gradient, exactly as the import maps it
+ * (html-to-penpot's `gradientFillFromBackgroundImage`, on the layer's own
+ * box): angles and radii are exact on non-square boxes, `circle` stays a
+ * circle. Null when the layer is not a gradient.
+ */
+function parseGradient(layer: string, ctx: MapContext): Rec | null {
+  const m = /^((?:linear|radial)-gradient)\(([\s\S]*)\)$/i.exec(layer.trim());
+  if (!m) return null;
+  // The importer reads computed styles: colours as rgb()/rgba().
+  const args = splitTopLevel(m[2]!, ',').map((part) =>
+    splitTopLevel(part.trim(), ' ')
+      .map((tok) => {
+        if (/^rgba?\(/i.test(tok)) return tok;
+        const c = parseColor(tok);
+        if (!c) return tok;
+        const h = c.hex.replace('#', '');
+        const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+        return `rgba(${r}, ${g}, ${b}, ${round(c.alpha)})`;
+      })
+      .join(' '),
+  );
+  const fill = gradientFillFromBackgroundImage(`${m[1]}(${args.join(', ')})`, ctx.size);
+  const g = fill?.fillColorGradient as Rec | undefined;
+  const stops = (g?.['stops'] as Rec[] | undefined) ?? [];
+  if (!g || stops.length < 2) {
+    ctx.errors.push(
+      `${ctx.label}: cannot read gradient "${layer.trim()}" (needs at least two colour stops)`,
+    );
     return null;
   }
-  return stops;
-}
-
-function parseGradient(layer: string, ctx: MapContext): Rec | null {
-  const m = /^(linear|radial)-gradient\(([\s\S]*)\)$/i.exec(layer.trim());
-  if (!m) return null;
-  const kind = m[1]!.toLowerCase();
-  const args = splitTopLevel(m[2]!, ',').map((s) => s.trim());
-  if (kind === 'linear') {
-    let deg = 180;
-    if (/^-?[\d.]+deg$/.test(args[0]!)) deg = parseFloat(args.shift()!);
-    else if (/^to /.test(args[0]!)) {
-      const dir = args.shift()!.slice(3).trim();
-      deg =
-        {
-          top: 0,
-          right: 90,
-          bottom: 180,
-          left: 270,
-          'top right': 45,
-          'right top': 45,
-          'bottom right': 135,
-          'right bottom': 135,
-          'bottom left': 225,
-          'left bottom': 225,
-          'top left': 315,
-          'left top': 315,
-        }[dir] ?? 180;
-    }
-    const stops = parseStops(args, ctx);
-    if (!stops) return null;
-    // CSS: the gradient line goes through the centre in pixel space, with
-    // length |w·sinθ| + |h·cosθ|; Penpot stores its ends as box fractions
-    // (the inverse of the converter's `linearGradientCss`).
-    const w = ctx.size.width > 0 ? ctx.size.width : 1;
-    const h = ctx.size.height > 0 ? ctx.size.height : 1;
-    const a = (deg * Math.PI) / 180;
-    const ux = Math.sin(a);
-    const uy = -Math.cos(a);
-    const half = (Math.abs(w * ux) + Math.abs(h * uy)) / 2;
-    return {
-      type: 'linear',
-      startX: (w / 2 - ux * half) / w,
-      startY: (h / 2 - uy * half) / h,
-      endX: (w / 2 + ux * half) / w,
-      endY: (h / 2 + uy * half) / h,
-      width: 1,
-      stops,
-    };
-  }
-  let cx = 0.5;
-  let cy = 0.5;
-  const at = /(?:^|\s)at\s+(-?[\d.]+)%\s+(-?[\d.]+)%/.exec(args[0] ?? '');
-  if (/^(circle|ellipse)|^at\s/.test(args[0] ?? '')) {
-    if (at) {
-      cx = parseFloat(at[1]!) / 100;
-      cy = parseFloat(at[2]!) / 100;
-    }
-    args.shift();
-  }
-  const stops = parseStops(args, ctx);
-  if (!stops) return null;
-  return {
-    type: 'radial',
-    startX: cx,
-    startY: cy,
-    endX: cx,
-    endY: round(cy + 0.5),
-    width: 1,
-    stops,
-  };
+  const out = structuredClone(g);
+  out['stops'] = (out['stops'] as Rec[]).map((st) => ({
+    ...st,
+    color: String(st['color']).toLowerCase(),
+  }));
+  return out;
 }
 
 /** CSS background layers, top first, as Penpot fills (bottom first). */
@@ -716,6 +676,26 @@ function borderSides(decls: DeclMap, ctx: MapContext): BorderSide[] | null {
     }
   }
   return any ? sides : null;
+}
+
+/** Per-side widths of a shape's border stroke (its first inner/center stroke), else zeros. */
+function storedBorderWidths(shape: ShapeRec | undefined): number[] {
+  const st = (shape?.['strokes'] as Rec[] | undefined)?.[0];
+  if (!st || st['strokeAlignment'] === 'outer') return [0, 0, 0, 0];
+  const w = (st['strokeWidth'] as number | undefined) ?? 1;
+  return STROKE_SIDE_WIDTHS.map((k) => (typeof st[k] === 'number' ? (st[k] as number) : w));
+}
+
+/** Per-side CSS border widths (0 where none), read quietly (mapBorder reports problems). */
+export function borderWidths(decls: DeclMap, ctx: MapContext): [number, number, number, number] {
+  const sides = borderSides(decls, { ...ctx, errors: [], warnings: [] });
+  if (!sides) return [0, 0, 0, 0];
+  return sides.map((s) => (s.style === 'none' || s.style === 'hidden' ? 0 : s.width)) as [
+    number,
+    number,
+    number,
+    number,
+  ];
 }
 
 /**
@@ -1193,6 +1173,7 @@ function mapPadding(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     return;
   }
   const vals = [0, 0, 0, 0];
+  const viaToken = [false, false, false, false];
   const slots = ['p1', 'p2', 'p3', 'p4'] as const;
   const raw = decls.get('padding');
   if (raw !== undefined) {
@@ -1205,6 +1186,7 @@ function mapPadding(decls: DeclMap, ctx: MapContext, res: MapResult): void {
         if (n === null) ctx.errors.push(`${ctx.label}: padding "${b}" must be px`);
         else vals[i] = n;
         const vr = parseVar(b);
+        viaToken[i] = !!vr;
         res.tokens[slots[i]!] = vr ? ctx.tokens.tokenName(vr.name) : null;
       });
   } else for (const s of slots) res.tokens[s] = null;
@@ -1215,7 +1197,14 @@ function mapPadding(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     if (n === null) ctx.errors.push(`${ctx.label}: ${p} "${v}" must be px`);
     else vals[i] = n;
     const vr = parseVar(v);
+    viaToken[i] = !!vr;
     res.tokens[slots[i]!] = vr ? ctx.tokens.tokenName(vr.name) : null;
+  });
+  // Penpot's strokes take no layout space, a CSS border (border-box) does:
+  // a literal padding sits inside the border (as the import stores it). A
+  // token's padding is the token's value.
+  borderWidths(decls, ctx).forEach((b, i) => {
+    if (!viaToken[i]) vals[i] = vals[i]! + b;
   });
   const cur = (ctx.shape?.['layoutPadding'] as Rec | undefined) ?? {};
   res.attrs['layoutPadding'] = { ...cur, p1: vals[0], p2: vals[1], p3: vals[2], p4: vals[3] };
@@ -1377,6 +1366,8 @@ export function inferSizing(
   axis: 'h' | 'v',
   parentLayout: 'flex' | 'grid' | null,
   parentRow: boolean,
+  /** The parent's CSS `align-items` (absent = CSS default, `stretch`). */
+  parentAlignItems?: string,
 ): 'fix' | 'fill' | 'auto' {
   const dim = decls.get(axis === 'h' ? 'width' : 'height');
   const main = parentLayout === 'flex' && (axis === 'h') === parentRow;
@@ -1393,9 +1384,14 @@ export function inferSizing(
   }
   // `align-self: stretch` on the cross axis of a flex parent fills it (the
   // dialect's fill, as the import reads a stretched child)
+  // A flex child with no cross size stretches when its own `align-self` (or,
+  // without one, the parent's `align-items`, CSS default `stretch`) says so.
   const cross = parentLayout === 'flex' && (axis === 'h') !== parentRow;
-  if (cross && (dim === undefined || dim === 'auto') && decls.get('align-self') === 'stretch')
-    return 'fill';
+  const self = decls.get('align-self');
+  const stretches =
+    self === 'stretch' ||
+    ((self === undefined || self === 'auto') && (parentAlignItems ?? 'stretch') === 'stretch');
+  if (cross && (dim === undefined || dim === 'auto') && stretches) return 'fill';
   if (dim === undefined) return parentLayout ? 'auto' : 'fix';
   if (isPercent(dim) || dim === 'stretch') return 'fill';
   if (/^(auto|max-content|fit-content|min-content)$/.test(dim)) return 'auto';

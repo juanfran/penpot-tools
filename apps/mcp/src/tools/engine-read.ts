@@ -19,7 +19,12 @@ import { engine, rememberRead } from '../runtime.ts';
 import { requireToken } from '../state.ts';
 import { EDITABLE_OPTIONS, markupHeader } from './markup-header.ts';
 import { guard, ok } from './result.ts';
-import { pageName, pageOf, resolveIds } from './target.ts';
+import { pageForShapes, pageName, pageOf, resolveIds, type Target } from './target.ts';
+
+/** The viewer's page, when the viewer shows this file. */
+function viewerPage(t: Target, fileId: string): string | undefined {
+  return t.selection?.fileId === fileId ? t.selection.pageId : undefined;
+}
 import { READ_ANNOTATIONS } from './write/schemas.ts';
 
 const ROOT = '00000000-0000-0000-0000-000000000000';
@@ -101,7 +106,12 @@ export async function editableMarkup(args: {
   const ids = await resolveIds(args);
   const ctx = await engine(await requireToken());
   const file = await ctx.store.get(ids.fileId as Uuid);
-  const pageId = pageOf(file, ids.pageId);
+  const { pageId, note } = pageForShapes(
+    file,
+    args.pageId,
+    args.shapeId ? [args.shapeId] : [],
+    viewerPage(ids, file.id),
+  );
   const objects = file.data.pagesIndex[pageId as Uuid]!.objects as Record<
     string,
     { name?: string; type?: string }
@@ -110,7 +120,7 @@ export async function editableMarkup(args: {
   if (target !== 'page' && !objects[target]) {
     throw new Error(`Shape ${target} not found on page "${pageName(file, pageId)}" ${pageId}`);
   }
-  rememberRead(file);
+  const read = rememberRead(file);
   const markup = await toEditableMarkup(file, target === 'page' ? [] : [target], {
     ...EDITABLE_OPTIONS,
     pageId: pageId as Uuid,
@@ -122,7 +132,8 @@ export async function editableMarkup(args: {
   const text = [
     `# Editable markup — ${what} · revn ${file.revn}`,
     'Edit and send to write_markup as is (keep the header and data-id; new elements have none). Dialect: penpot://write-guide.',
-    markupHeader({ fileId: file.id, pageId, target, rev: file.revn }),
+    ...(note ? [`note: ${note}`] : []),
+    markupHeader({ fileId: file.id, pageId, target, rev: file.revn, read }),
     markup,
   ].join('\n');
   return { text, file, pageId, target };
@@ -206,10 +217,15 @@ export function registerEngineReadTools(server: McpServer): void {
       });
       const ctx = await engine(await requireToken());
       const file = await ctx.store.get(ids.fileId as Uuid);
-      const pageId = pageOf(file, ids.pageId);
       const explicit = [
         ...new Set([...(args.shapeId ? [args.shapeId] : []), ...(args.shapeIds ?? [])]),
       ];
+      const { pageId, note } = pageForShapes(
+        file,
+        args.pageId,
+        explicit.length ? explicit : ids.shapeId ? [ids.shapeId] : [],
+        viewerPage(ids, file.id),
+      );
       const rootIds = explicit.length
         ? explicit
         : ids.shapeId && ids.shapeId !== ROOT
@@ -222,6 +238,7 @@ export function registerEngineReadTools(server: McpServer): void {
       });
       const lines = [
         `lint: ${res.issues.length} issue(s) in ${res.checked} layer(s) · page "${pageName(file, pageId)}"${rootIds ? ` · ${rootIds.length} subtree(s)` : ''}`,
+        ...(note ? [`note: ${note}`] : []),
         ...formatLintIssues(res.issues, {
           includeInfo: args.includeInfo,
           ...(args.maxPerCheck ? { maxPerCheck: args.maxPerCheck } : {}),

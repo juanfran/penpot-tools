@@ -187,7 +187,14 @@ describe('executeWrite', () => {
     expect(objectsOf(res.preview!, p)[a.id]!['name']).toBe('Preview');
     expect(res.plan.inverse).toHaveLength(1);
     expect(res.plan.diff).toEqual([
-      { kind: 'modified', id: a.id, name: 'Preview', path: 'Board / Preview', attrs: ['name'] },
+      {
+        kind: 'modified',
+        id: a.id,
+        name: 'Preview',
+        path: 'Board / Preview',
+        attrs: ['name'],
+        pageId: p,
+      },
     ]);
     expect(client.calls.filter((c) => c.method === 'updateFile')).toHaveLength(0);
     expect(objectsOf(client.server(f.id), p)[a.id]!['name']).toBe('A');

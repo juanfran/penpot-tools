@@ -117,13 +117,17 @@ export function registerWriteMarkupTool(server: McpServer): void {
         target = sel && sel.fileId === ids.fileId && sel.shapeId ? sel.shapeId : 'page';
       }
       if (target === ROOT) target = 'page';
+      // The markup is diffed against what it was read from (plus the patches
+      // sent from it): edits made since by any other write — edit, tokens,
+      // components, another markup, another session — then fail their
+      // preconditions with old → new instead of being reverted.
       let base = current;
-      if (header.rev !== undefined && header.rev !== current.revn) {
-        const snap = readSnapshot(ids.fileId, header.rev);
+      if (header.rev !== undefined) {
+        const snap = readSnapshot(ids.fileId, header.rev, header.read);
         if (snap) base = withUploads(structuredClone(snap));
-        else
-          warnings.push(
-            `markup was read at revn ${header.rev}, file is at ${current.revn} and that read is no longer cached: planned against the current file, so values others changed since may be reverted where your markup repeats the old ones. Re-read with get_html({editable:true}) when in doubt.`,
+        else if (header.rev !== current.revn)
+          return fail(
+            `write_markup: markup is stale: it was read at revn ${header.rev}, the file is at ${current.revn}, and that read is not kept by this server (another session, a restart, or too old). Planning it against the current file could revert changes made since, so nothing was written. Re-read with get_html({editable:true}) and redo the edits on the fresh markup.`,
           );
       }
       if (target !== 'page' && !base.data.pagesIndex[pageId as never]?.objects[target as never]) {
@@ -157,7 +161,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           ],
         };
       }
-      return runWrite({
+      const result = await runWrite({
         tool: 'write_markup patch',
         ctx,
         fileId: ids.fileId,
@@ -168,12 +172,23 @@ export function registerWriteMarkupTool(server: McpServer): void {
         screenshot: args.screenshot,
         targetLine: targetLine(current, pageId, ids, ` · target ${target}`),
         warnings,
+        ...(header.rev !== undefined && header.read
+          ? { markup: { rev: header.rev, read: header.read } }
+          : {}),
         extra: plan.diff.some((d) => d.kind === 'created')
           ? [
               'new layers have ids now: re-read with get_html({editable:true}) before patching them.',
             ]
           : [],
       });
+      // Layers changed since this markup was read (by any tool, this session
+      // or another) are refused, never reverted: say how to go on.
+      const first = result.content[0];
+      if (result.isError && first?.type === 'text' && /failed preconditions/.test(first.text)) {
+        first.text +=
+          '\nnext: these layers changed since your markup was read (by another write in this session or by someone else). Re-read with get_html({editable:true}) and redo your edits on the fresh markup.';
+      }
+      return result;
     }),
   );
 }

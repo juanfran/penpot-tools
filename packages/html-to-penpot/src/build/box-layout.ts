@@ -123,7 +123,8 @@ function alignFactor(v: string): number | 'stretch' {
   return 0;
 }
 
-function textAlignFactor(cs: PickedComputedStyle): number {
+/** Where `text-align` puts a line in its box: 0 start, 0.5 centre, 1 end. */
+export function textAlignFactor(cs: PickedComputedStyle): number {
   const a = cs.textAlign;
   const rtl = cs.direction === 'rtl';
   if (a === 'center' || a === '-webkit-center') return 0.5;

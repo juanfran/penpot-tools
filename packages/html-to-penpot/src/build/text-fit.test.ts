@@ -52,12 +52,12 @@ describe('mergeFittedNodes', () => {
 
   it('takes the boxes of the second pass and pins the grow types', () => {
     const merged = mergeFittedNodes(
-      [n(0, 'div', 0), n(1, 'p', 0)],
-      [n(0, 'div', 5), n(1, 'p', 7)],
+      [n(0, 'div', 0), n(1, 'p', 0, { textContent: 'Hi' })],
+      [n(0, 'div', 5), n(1, 'p', 7, { textContent: 'Hi' })],
       tree,
     )!;
     expect(merged.map((m) => m.rect.x)).toEqual([5, 7]);
-    expect(merged[1]!.dataAttrs['data-grow-type']).toBe('auto-width');
+    expect(merged[1]!.pinnedGrowType).toBe('auto-width');
     // A chip text is pinned through its box (chip-split passes it on).
     expect(merged[0]!.dataAttrs['data-grow-type']).toBe('auto-height');
   });

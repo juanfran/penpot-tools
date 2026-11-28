@@ -109,6 +109,8 @@ export interface SizeOverride {
   height?: number;
   /** `flex-shrink: 0` (a Penpot item that hugs never shrinks). */
   noShrink?: boolean;
+  /** `align-self` (a text sized to its content, placed like its text-align). */
+  alignSelf?: string;
 }
 
 /** `:nth-child` selector of an element under `#penpot-inner`. */
@@ -119,9 +121,10 @@ function pathSelector(path: readonly number[]): string {
 /** The stylesheet forcing `overrides` (px `width`/`height`). */
 export function sizeOverridesCss(overrides: ReadonlyArray<SizeOverride>): string {
   return overrides
-    .filter((o) => o.width !== undefined || o.height !== undefined || o.noShrink)
+    .filter((o) => o.width !== undefined || o.height !== undefined || o.noShrink || o.alignSelf)
     .map((o) => {
       const decls: string[] = o.noShrink ? ['flex-shrink: 0 !important'] : [];
+      if (o.alignSelf) decls.push(`align-self: ${o.alignSelf} !important`);
       if (o.width !== undefined)
         decls.push(
           `width: ${o.width}px !important`,

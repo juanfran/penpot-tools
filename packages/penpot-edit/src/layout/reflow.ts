@@ -192,6 +192,8 @@ export class LayoutWork {
   /** Dirty boards left alone (skewed transform). */
   private skipped = new Set<Uuid>();
   private dirty = new Set<Uuid>();
+  /** Debug trace of rounds and measurement phases (tests). */
+  readonly trace: string[] = [];
   private measuredKey = new Map<Uuid, string>();
 
   constructor(
@@ -527,11 +529,16 @@ export class LayoutWork {
   private flexChild(k: Uuid, inv: Matrix) {
     const c = this.objects[k]!;
     const it = itemProps(c);
+    // An auto-sized text keeps its content size along its grow axes: the
+    // editor's layout snaps it back right after a fill resize and does not
+    // lay it out again (render-wasm `propagate_transform`), so `fill` has no
+    // effect there. Honouring it would ping-pong fill ↔ measurement.
+    const grow = c.type === 'text' ? c['growType'] : undefined;
     const out = {
       id: k,
       box: this.bounds(k, inv),
-      hFill: it.hSizing === 'fill',
-      vFill: it.vSizing === 'fill',
+      hFill: it.hSizing === 'fill' && grow !== 'auto-width',
+      vFill: it.vSizing === 'fill' && grow !== 'auto-width' && grow !== 'auto-height',
       margin: it.margin,
       ...(it.minW !== undefined ? { minW: it.minW } : {}),
       ...(it.maxW !== undefined ? { maxW: it.maxW } : {}),
@@ -638,25 +645,39 @@ export class LayoutWork {
   async run(seeds: Iterable<Uuid>): Promise<void> {
     for (const s of seeds) this.markDirty(s);
     const max = this.opts.maxRounds ?? 24;
+    const maxPhases = 12;
     let rounds = 0;
+    let phases = 0;
+    let stuck = false;
     // texts the plan edited go first: their size feeds the layout
     await this.measurePending();
     for (;;) {
+      // One phase: lay out until nothing is dirty, then measure the texts it
+      // resized. Rounds count per phase (a deep tree needs one per level).
+      rounds = 0;
       while (this.dirty.size) {
         if (++rounds > max) {
+          stuck = true;
           this.warn(
-            `layout did not settle after ${max} rounds (boards ${[...this.dirty].map((d) => this.describe(d)).join(', ')}); the result may differ from Penpot's`,
+            `layout did not settle after ${max} rounds (boards ${[...new Set([...this.dirty].map((d) => this.describe(d)))].join(', ')} kept changing); the result may differ from Penpot's`,
           );
           this.dirty.clear();
           break;
         }
         const batch = [...this.dirty].sort((a, b) => this.depth(b) - this.depth(a));
+        this.trace.push(`round ${rounds}: ${batch.map((b) => this.describe(b)).join(' ')}`);
         this.dirty.clear();
         for (const id of batch) this.layoutOnce(id);
       }
-      if (rounds > max) break;
+      if (stuck) break;
       const resized = await this.measurePending();
       if (!resized && this.dirty.size === 0) break;
+      if (++phases >= maxPhases) {
+        this.warn(
+          `layout and text measurement did not settle after ${maxPhases} passes; the result may differ from Penpot's`,
+        );
+        break;
+      }
     }
     if (this.skipped.size) {
       this.warn(

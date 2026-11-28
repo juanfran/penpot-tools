@@ -162,3 +162,29 @@ describe('components tool: component references', () => {
     expect(flow).toEqual([ids(3), ids(4), s.ids.r1, ids(1), ids(2)]);
   });
 });
+
+describe('components tool: warnings only when they apply', () => {
+  it('set-level ops by set name: no default-variant warning; a fixed clash: no invalid-set warning', async () => {
+    const s = scene();
+    const { res } = await run(s.file, [
+      ...SET_OPS(s),
+      { op: 'rename-variant-property', component: 'Button', property: 'Property 1', name: 'Kind' },
+      { op: 'add-variant-property', component: 'Button', name: 'Size', value: 'M' },
+      { op: 'set-variant-property', component: '$3', property: 'Kind', value: 'Primary' },
+      { op: 'set-variant-property', component: '$3', property: 'Size', value: 'L' },
+    ]);
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).not.toMatch(/default variant/);
+    expect(res.text).not.toMatch(/two variants/);
+  });
+
+  it('a clash left at the end is reported once', async () => {
+    const s = scene();
+    const { res } = await run(s.file, [
+      ...SET_OPS(s),
+      { op: 'set-variant-property', component: '$3', property: 'Property 1', value: 'Primary' },
+    ]);
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text.match(/has two variants with Property 1=Primary/g)).toHaveLength(1);
+  });
+});

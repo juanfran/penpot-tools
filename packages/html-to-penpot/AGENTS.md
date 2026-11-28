@@ -144,6 +144,11 @@ inward (and becomes `layoutItemMargin` inside a layout).
 
 ## Tokens
 
+`var(--color.accent)`: a dot is not valid in a CSS custom property name
+(Chromium drops the whole declaration, fallback included), so references
+are rewritten to the dashed CSS name first (`normalizeVarNames`), which the
+file's `tokensCss` defines and the linker maps back to the dotted token.
+
 `var(--x)` in inline styles → `appliedTokens` (`tokens/extract.ts` claims,
 `tokens/link.ts` linker, `tokens/apply.ts` on the tree). Declarations are
 read in order (a later literal clears an earlier token); shorthands expand
@@ -184,7 +189,9 @@ reported, not linked. Without `ctx.tokens` the CSS name is the token name.
   tile the whole grid (free slots get empty `auto` cells); implicit tracks
   from `grid-auto-rows/columns`; `justify-items`; per-cell align/justify-self.
 - Children of flex/grid boards (`layout/layout-item.ts`): fill (grow,
-  stretch) · fix (authored length, leaves, SVGs, absolute) · auto (hug);
+  stretch — also across wrapped lines: Penpot's `fill` takes the line's
+  cross size like CSS stretch) · fix (authored length, leaves, SVGs,
+  absolute) · auto (hug);
   min/max, margins, `align-self`, `position:absolute` → `layoutItemAbsolute`,
   `z-index` → `layoutItemZIndex`. Outside layouts `z-index` orders `shapes`.
 - **Padded boxes** (`build/box-layout.ts`): a box with padding, background
@@ -202,8 +209,20 @@ reported, not linked. Without `ctx.tokens` the CSS name is the token name.
   absolute) without an authored width; else they keep their size.
 - **`fill` in a hugging board** (`layout/fill-in-hug.ts`): Penpot sizes an
   `auto` board without its `fill` children (they count with their min,
-  0.01). Main-axis `fill` there becomes content sizing; on the cross axis,
-  when no other child reaches the line, the largest `fill` child does.
+  0.01), so a sibling's edit would squeeze them. CSS sizes the line from
+  every child's content (max-content) and then stretches. The import keeps
+  that behaviour:
+  - main axis: no free space to grow into → content sizing;
+  - a stretched **text** (cross axis) is imported at its content size
+    (auto-width; a wrapped one keeps its width as auto-height/fix), placed by
+    its `text-align` (`align-self: center | end`) — it looks the same and a
+    sibling's edit cannot wrap it;
+  - a stretched **board without a box** (no fill, stroke, shadow) whose
+    content starts at the start → content sizing;
+  - anything else (rows with a background: equal widths are the point)
+    keeps `fill` with `layoutItemMinW/H` = its content size (computed from
+    its children, never the stretched size), so the hugging parent is at
+    least that large — the CSS line — and the child still stretches.
 - **Transformed items** of flex/grid boards (rotate, flip, scale,
   translate): CSS lays them out by their untransformed box, Penpot by their
   transformed bounds. The item becomes `<name> (layout box)`: an unrotated,
@@ -217,7 +236,12 @@ reported, not linked. Without `ctx.tokens` the CSS name is the token name.
   on move into a synthetic `End group` board (fill, `justify-content: end`,
   the line's gap and alignment, min size = its content); on the first item
   → the line justifies to the end. Cross-axis auto margins → `align-self`.
-  Anything else keeps the resolved px with a warning.
+  Anything else keeps the resolved px with a warning. The invented wrapper
+  is announced in the warnings; its `align-items` copies the line's and it
+  stretches across it, so to realign the items change `align-items` on the
+  line _and_ on its End group (or move the items back and delete the group).
+- Empty flex/grid boards hug where CSS sized them from their (empty)
+  content, so children added later grow them; authored sizes stay fixed.
 - Positions and sizes are Chromium's (after text fitting).
 
 ## Root

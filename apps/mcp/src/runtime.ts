@@ -13,7 +13,7 @@
  * Tests replace the client factory and the directories with
  * `configureRuntime`.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   applyChanges,
   Journal,
@@ -72,6 +72,7 @@ export function configureRuntime(next: RuntimeConfig): void {
   contexts.clear();
   journal = null;
   snapshots.clear();
+  patched.clear();
   uploads.clear();
   writeFiles.clear();
   catalogs.clear();
@@ -164,43 +165,68 @@ export async function loadPage(token: string, fileId: string, pageId: string): P
 // ---------------------------------------------------------------------------
 
 const MAX_SNAPSHOTS = 6;
-/** `${fileId}@${revn}` → the file as read (advanced by our own later writes). */
+/** `${fileId}@${revn}` → the file exactly as `get_html({editable:true})` read it. */
 const snapshots = new Map<string, ReplicaFile>();
+/**
+ * Read id (the markup header's `read=`) → that read plus the writes of the
+ * `write_markup` patches made FROM that markup, and nothing else.
+ */
+const patched = new Map<string, ReplicaFile>();
 
 const snapKey = (fileId: string, revn: number) => `${fileId}@${revn}`;
 
-/** Keep a copy of `file` at its current revision (no-op when already kept). */
-export function rememberRead(file: ReplicaFile): void {
-  const key = snapKey(file.id, file.revn);
-  if (snapshots.has(key)) {
-    // refresh LRU position
-    const f = snapshots.get(key)!;
-    snapshots.delete(key);
-    snapshots.set(key, f);
-    return;
-  }
-  snapshots.set(key, structuredClone(file));
-  while (snapshots.size > MAX_SNAPSHOTS) snapshots.delete(snapshots.keys().next().value!);
+function touch<V>(map: Map<string, V>, key: string, value: V): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > MAX_SNAPSHOTS) map.delete(map.keys().next().value!);
 }
 
-/** The file as it was read at `revn` (plus our own writes since), if still kept. */
-export function readSnapshot(fileId: string, revn: number): ReplicaFile | undefined {
+/**
+ * Keep a copy of `file` at its current revision and return a new read id
+ * for the markup served from it (written in its header as `read=`).
+ */
+export function rememberRead(file: ReplicaFile): string {
+  const key = snapKey(file.id, file.revn);
+  touch(snapshots, key, snapshots.get(key) ?? structuredClone(file));
+  return randomBytes(4).toString('hex');
+}
+
+/**
+ * What markup read at `revn` was read from: the file at that revision plus
+ * the patches written from that same markup (`readId`). Writes by any other
+ * tool, markup or session are not in it, so a patch from this markup diffs
+ * only its own edits, and the per-shape preconditions refuse what changed
+ * since (old → new) instead of reverting it.
+ */
+export function readSnapshot(
+  fileId: string,
+  revn: number,
+  readId?: string,
+): ReplicaFile | undefined {
+  const own = readId ? patched.get(readId) : undefined;
+  if (own && own.id === fileId) return own;
   return snapshots.get(snapKey(fileId, revn));
 }
 
 /**
- * After one of our writes landed, apply it to every kept snapshot of that
- * file, so markup read before the write and edited further still diffs only
- * the agent's new edits. A snapshot the changes do not apply to is dropped.
+ * A `write_markup` patch from the markup `readId` (read at `revn`) landed:
+ * that markup's snapshot moves forward by the write, so the same markup can
+ * be edited and sent again. Nothing else ever advances a snapshot.
  */
-export function advanceSnapshots(fileId: string, changes: readonly Change[]): void {
-  for (const [key, file] of snapshots) {
-    if (!key.startsWith(`${fileId}@`)) continue;
-    try {
-      applyChanges(file, structuredClone(changes as Change[]));
-    } catch {
-      snapshots.delete(key);
-    }
+export function advanceMarkupSnapshot(
+  fileId: string,
+  revn: number,
+  readId: string,
+  base: ReplicaFile,
+  changes: readonly Change[],
+): void {
+  const from = readSnapshot(fileId, revn, readId) ?? base;
+  const next = structuredClone(from);
+  try {
+    applyChanges(next, structuredClone(changes as Change[]));
+    touch(patched, readId, next);
+  } catch {
+    patched.delete(readId);
   }
 }
 

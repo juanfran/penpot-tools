@@ -99,10 +99,11 @@ export function layoutItemFromComputed(
     const row = isRow(parentStyle);
     const mainFixed = (row ? fixedW : fixedH) || basisFixed;
     const crossFixed = row ? fixedH : fixedW;
-    const wrapping = parentStyle.flexWrap === 'wrap' || parentStyle.flexWrap === 'wrap-reverse';
     const main: LayoutItemSizing = grow > 0 ? 'fill' : mainFixed || leaf ? 'fix' : 'auto';
     const cross: LayoutItemSizing =
-      crossStretch && !crossFixed && !wrapping ? 'fill' : crossFixed || leaf ? 'fix' : 'auto';
+      // Wrapping lines too: CSS stretches an item to its line, and so does
+      // Penpot's `fill` (`calc-fill-height-data`: the line's cross size).
+      crossStretch && !crossFixed ? 'fill' : crossFixed || leaf ? 'fix' : 'auto';
     h = row ? main : cross;
     v = row ? cross : main;
   }

@@ -221,6 +221,13 @@ export function planAutoMargins(input: readonly MeasuredNode[]): AutoMarginResul
       inlineStyle: '',
     };
     nodes.push(group);
+    const movedNames = moved
+      .map((m) => `"${m.dataAttrs['data-name'] ?? m.semanticTag}"`)
+      .join(', ');
+    notes.push([
+      index,
+      `added to keep ${label(a.side)} of ${movedNames} (Penpot has no auto margins): it fills the rest of the line and packs them at its end; its align-items follows the line's, change both to realign`,
+    ]);
     const movedSet = new Set(moved.map((m) => m.index));
     // The group takes the place of the first moved item (DOM order kept).
     const list: number[] = [];

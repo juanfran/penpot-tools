@@ -85,8 +85,14 @@ describe('unnamed-layer', () => {
       'Header',
       'Board of directors',
       'Icons / Star',
+      // short names someone typed, not html-to-penpot's lower-case tag names
+      'A',
+      'P',
+      'Li',
+      'Div 2',
     ])
       expect(isDefaultName(n), n).toBe(false);
+    for (const n of ['a', 'p', 'li', 'div 2', 'span-3']) expect(isDefaultName(n), n).toBe(true);
   });
 
   it('flags default names, suggests one from the text, skips inner icon paths', () => {

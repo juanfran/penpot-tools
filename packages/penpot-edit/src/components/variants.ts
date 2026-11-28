@@ -753,16 +753,6 @@ export function planSetVariantPropertyValue(
   const next = props.map((p, i) => (i === pos ? { ...p, value: v } : p));
   const b = new PlanBuilder(file);
   setComponentProps(b, c, next, c.mainInstancePage);
-  const clash = variantComponents(file, c.variantId).find(
-    (o) =>
-      o.id !== c.id &&
-      JSON.stringify((o.variantProperties ?? []).map((p) => p.value)) ===
-        JSON.stringify(next.map((p) => p.value)),
-  );
-  if (clash)
-    b.warn(
-      `another variant already has ${propertiesToFormula(next)}; Penpot flags the set as invalid until one changes`,
-    );
   b.rootIds.push(c.mainInstanceId);
   return b.finish();
 }

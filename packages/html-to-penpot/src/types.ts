@@ -330,6 +330,9 @@ export interface MeasuredNode {
    * is placed there, as the board's flex layout would.
    */
   textAnchor?: { x: number; y: number; box: MeasuredRect };
+
+  /** Grow type decided by the first pass (text fitting); not authored (`data-grow-type` is). */
+  pinnedGrowType?: 'auto-width' | 'auto-height' | 'fixed';
 }
 
 /** A page object as `get-file` returns it; only what placement needs. */

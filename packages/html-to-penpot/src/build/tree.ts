@@ -19,7 +19,7 @@ import { matrixScale, nodeMatrices, shapeGeometry } from './geometry';
 import { buildText } from './text';
 import { buildSvgShapes } from './svg';
 import { splitChipPatterns } from './chip-split';
-import { hugOutsideLayout, planBoxLayouts } from './box-layout';
+import { hugOutsideLayout, planBoxLayouts, textAlignFactor } from './box-layout';
 import { planAutoMargins } from './auto-margin';
 import { resolveFillInHug } from '../layout/fill-in-hug';
 import { extractInlinePx, parseNumber } from './css';
@@ -533,6 +533,48 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         ...textShadows(cs.textShadow, nodeWarningsList(node)),
         ...(effects.filterShadows ?? []),
       ];
+      let growType = t.growType;
+      let stretchedAnchor: TextJob['anchor'];
+      const item = itemFields({
+        childKind:
+          growType === 'auto-width'
+            ? 'text-auto-width'
+            : growType === 'auto-height'
+              ? 'text-auto-height'
+              : 'text-fixed',
+        extraMargin: t.padding,
+      });
+      // A text stretched across a board that hugs that axis: Penpot sizes the
+      // board without its `fill` children, so one sibling's edit would
+      // squeeze (and wrap) it. Its content size, placed where its text-align
+      // puts the line, looks the same and behaves like CSS.
+      const ps = layoutParent ? byId.get(parentId) : undefined;
+      if (
+        ps &&
+        ps['layout'] === 'flex' &&
+        !node.dataAttrs['data-grow-type'] &&
+        !node.dataAttrs['data-sizing']
+      ) {
+        const rowParent = String(ps['layoutFlexDir'] ?? 'row').startsWith('row');
+        const crossKey = rowParent ? 'layoutItemVSizing' : 'layoutItemHSizing';
+        if (item[crossKey] === 'fill' && ps[crossKey] === 'auto') {
+          if (rowParent) item[crossKey] = growType === 'fixed' ? 'fix' : 'auto';
+          else if (!t.wrapped && node.textWidth !== undefined) {
+            const natural = Math.min(Math.ceil(node.textWidth), Math.ceil(tBox.width));
+            const f = textAlignFactor(cs);
+            // Re-placed once penpot-text sizes it (`measure-texts.ts`).
+            if (f) stretchedAnchor = { x: f, y: 0, box: { ...tBox } };
+            tBox.x += (tBox.width - natural) * f;
+            tBox.width = natural;
+            growType = 'auto-width';
+            item['layoutItemHSizing'] = 'auto';
+            if (item['layoutItemVSizing'] === 'fix' && t.growType !== 'fixed')
+              item['layoutItemVSizing'] = 'auto';
+            if (f === 0.5) item['layoutItemAlignSelf'] = 'center';
+            else if (f === 1) item['layoutItemAlignSelf'] = 'end';
+          } else item[crossKey] = 'fix';
+        }
+      }
       const fields: ShapeRecord = {
         id,
         name,
@@ -540,20 +582,12 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         parentId,
         frameId,
         ...shapeGeometry(tBox, matrix),
-        growType: t.growType,
+        growType,
         content: t.content,
         proportionLock: false,
         ...(shadow.length ? { shadow } : {}),
         ...flags,
-        ...itemFields({
-          childKind:
-            t.growType === 'auto-width'
-              ? 'text-auto-width'
-              : t.growType === 'auto-height'
-                ? 'text-auto-height'
-                : 'text-fixed',
-          extraMargin: t.padding,
-        }),
+        ...item,
       };
       // Visual box properties a text shape can't carry (they would be split
       // into a frame by chip-split unless the type was forced).
@@ -564,11 +598,12 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
       textJobs.push({
         shapeIndex: shapes.length - 1,
         nodeIndex: node.index,
-        growType: t.growType,
+        growType,
         box: tBox,
         matrix,
         content: t.content,
         singleLine: !t.wrapped,
+        ...(stretchedAnchor ? { anchor: stretchedAnchor } : {}),
         ...(node.textAnchor
           ? {
               anchor: {
@@ -731,8 +766,9 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         hideFillOnExport: false,
         ...flex,
         ...grid,
-        // An empty board has nothing to hug: it keeps its size (or fills).
-        ...itemFields({ childKind: children.length ? 'frame' : 'leaf' }),
+        // An empty board hugs where CSS sized it from its (empty) content, so
+        // children added later make it grow.
+        ...itemFields({ childKind: 'frame' }),
         // A box laid out as flex hugs its content where CSS did, also outside layouts.
         // Outside a layout (or out of its flow: absolute) a flex/grid board hugs
         // where CSS sized it from its content, else keeps its size.
