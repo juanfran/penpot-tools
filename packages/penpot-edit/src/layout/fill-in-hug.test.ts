@@ -84,7 +84,7 @@ function scene() {
   return { file, p, row: row.id as Uuid, cards, titles };
 }
 
-async function write(file: ReplicaFile, plan: (f: ReplicaFile) => WritePlan) {
+async function write(file: ReturnType<typeof makeFile>, plan: (f: ReplicaFile) => WritePlan) {
   const client = new FakePenpotClient([file]);
   const store = new ReplicaStore(client);
   const res = await executeWrite({
