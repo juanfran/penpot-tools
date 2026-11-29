@@ -97,12 +97,14 @@ export function planEdit(
     ? { remeasure: [{ pageId: input.pageId, ids: remeasure.filter((id) => ctx.shape(id)) }] }
     : {};
   if (ctx.changes.length === 0) {
+    // a remeasure writes only once executed: the other ops are still named
+    const noop = remeasure.length ? noopOpsWarning(noops, input.ops.length) : ALL_NOOP;
     return {
       changes: [],
       inverse: [],
       preconditions: [],
       diff: [],
-      warnings: remeasure.length ? [...ctx.warnings] : [...ctx.warnings, ALL_NOOP],
+      warnings: noop ? [...ctx.warnings, noop] : [...ctx.warnings],
       rootIds: [...new Set(ctx.rootIds)],
       results,
       ...extra,

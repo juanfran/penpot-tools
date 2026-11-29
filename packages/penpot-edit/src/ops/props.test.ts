@@ -577,4 +577,18 @@ describe('no-op ops in a batch', () => {
     const none = planEdit(s.f, { pageId: s.p, ops: [{ op: 'show', ids: s.body.id }] });
     expect(none.warnings).toEqual(['nothing to change: every op was already satisfied']);
   });
+
+  it('are named next to a remeasure (which writes only once executed)', () => {
+    const s = scene();
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [
+        { op: 'show', ids: s.body.id },
+        { op: 'remeasure', ids: s.card.id },
+      ],
+    });
+    expect(plan.changes).toEqual([]);
+    expect(plan.remeasure).toHaveLength(1);
+    expect(plan.warnings).toEqual(['nothing to change in 1 of 2 ops: #0 show "Body"']);
+  });
 });
