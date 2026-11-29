@@ -251,7 +251,9 @@ describe('swap keeps overrides by role', () => {
     const o = objectsOf(post, k.pageId);
     expect(box(o[k.ids['icon']!]!)).toMatchObject({ w: 32, h: 32 });
     expect(kids(o, kids(o, k.ids['icon']!)[0]!['id'])[0]!['strokes']).toEqual(strokes(ACCENT));
-    expect(plan.warnings).toContainEqual(expect.stringMatching(/the copy not kept.*width/));
+    expect(plan.warnings).toContainEqual(
+      expect.stringMatching(/overrides on "Stat \/ Icon \/ Wind" not kept.*width/),
+    );
   });
 
   it('a plain swap (keepTouched off) stays Penpot’s: main size and paint', () => {
@@ -454,5 +456,87 @@ describe('variant switch: what the old variant’s own layers carried is not an 
     const head = kids(o, copy.copyId)[0]!;
     expect(head['componentId']).toBe(sw.componentId);
     expect(box(head)).toMatchObject({ w: 18, h: 18 });
+  });
+});
+
+describe('swap keeps a whole-icon recolour', () => {
+  /** Icon / Alert: two stroked paths and a filled "!" dot, all in the ink token. */
+  function alertIcon(x: number): Shape[] {
+    const shapes = icon('Alert', x, 2);
+    const inner = shapes[1]!;
+    const dot: Rec = rect({
+      name: 'dot',
+      x: x + 11,
+      y: 18,
+      width: 2,
+      height: 2,
+      parentId: inner.id,
+      frameId: inner.id,
+      fills: [{ fillColor: INK, fillOpacity: 1 }],
+      strokes: [],
+      appliedTokens: { fill: 'color.text' },
+    });
+    dot['type'] = 'circle';
+    return [...shapes, dot as Shape];
+  }
+
+  /** The accent sits on the Stat main's nested Wind: the copy inherits it. */
+  function kit() {
+    const k = statKit();
+    const alert = alertIcon(900);
+    seed(k.file, k.pageId, alert);
+    const c = component(k.file, k.pageId, alert[0]!.id);
+    return { ...k, file: c.file, alert: c.componentId };
+  }
+
+  it('the inherited accent lands on every vector paint of the new icon, dot included', () => {
+    const k = kit();
+    const plan = planSwap(k.file, [], k.ids['icon']!, k.alert, { keepTouched: true });
+    expect(plan.warnings.filter((w) => /not kept/.test(w))).toEqual([]);
+    const o = objectsOf(apply(k.file, plan), k.pageId);
+    const layers = kids(o, kids(o, k.ids['icon']!)[0]!['id']);
+    expect(layers.map((l) => l['type'])).toEqual(['rect', 'rect', 'circle']);
+    for (const p of layers.slice(0, 2)) {
+      expect(p['strokes']).toEqual(strokes(ACCENT));
+      expect(p['appliedTokens']).toEqual({ strokeColor: 'color.accent' });
+    }
+    expect(layers[2]!['fills']).toEqual([{ fillColor: ACCENT, fillOpacity: 1 }]);
+    expect(layers[2]!['appliedTokens']).toEqual({ fill: 'color.accent' });
+    expect(layers[2]!['touched']).toContain('fill-group');
+    const note = plan.diff.find((d) => d.id === k.ids['icon'])!.attrs!.join(' ');
+    expect(note).toContain('the colour color.accent (every vector layer)');
+  });
+
+  it('an explicit recolour follows in the same write (recolored): paint neither carried nor warned', () => {
+    const k = kit();
+    const plan = planSwap(k.file, [], k.ids['icon']!, k.alert, {
+      keepTouched: true,
+      recolored: true,
+    });
+    expect(plan.warnings.filter((w) => /not kept/.test(w))).toEqual([]);
+    const o = objectsOf(apply(k.file, plan), k.pageId);
+    const layers = kids(o, kids(o, k.ids['icon']!)[0]!['id']);
+    // the new main's paint, for the caller's override to replace
+    expect(layers[0]!['strokes']).toEqual(strokes(INK));
+    expect(layers[2]!['fills']).toEqual([{ fillColor: INK, fillOpacity: 1 }]);
+  });
+
+  it('paint mixed across the layers keeps the per-layer rules; warnings name the copy', () => {
+    const k = kit();
+    let file = apply(
+      k.file,
+      planSwap(k.file, [], k.ids['icon']!, k.ids['swell']!, { keepTouched: true }),
+    );
+    let o = objectsOf(file, k.pageId);
+    const second = kids(o, kids(o, k.ids['icon']!)[0]!['id'])[1]!;
+    file = apply(file, planOverride(file, second['id'], { strokes: strokes('#FF0000') }));
+    const plan = planSwap(file, [], k.ids['icon']!, k.alert, { keepTouched: true });
+    o = objectsOf(apply(file, plan), k.pageId);
+    const layers = kids(o, kids(o, k.ids['icon']!)[0]!['id']);
+    expect(layers[0]!['strokes']).toEqual(strokes(ACCENT));
+    expect(layers[1]!['strokes']).toEqual(strokes('#FF0000'));
+    expect(layers[2]!['fills']).toEqual([{ fillColor: INK, fillOpacity: 1 }]);
+    for (const w of plan.warnings.filter((x) => /not kept/.test(x)))
+      expect(w).toMatch(/in "Stat \/ Icon \/ Swell"/);
   });
 });

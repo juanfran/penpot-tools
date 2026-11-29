@@ -204,7 +204,7 @@ describe('swap keeping overrides (a nested icon in a card)', () => {
     expect(glyph['strokes']).toEqual(stroke('#FF0000'));
     expect(plan.warnings).toContainEqual(
       expect.stringMatching(
-        /overrides on "Glyph" not kept in "Icon \/ Red": strokes \(the two components differ in it\)/,
+        /overrides on "Glyph" in "Stat \/ Icon \/ Wind" not kept in "Icon \/ Red": strokes \(the two components differ in it\)/,
       ),
     );
   });
@@ -343,7 +343,9 @@ describe('variant switch keeps swapped nested copies', () => {
       value: 'Ghost',
     });
     expect(sw2.warnings).toContainEqual(
-      expect.stringMatching(/overrides on "Bg" not kept in "Button \[Property 1=Ghost\]": fills/),
+      expect.stringMatching(
+        /overrides on "Bg" in "Button" not kept in "Button \[Property 1=Ghost\]": fills/,
+      ),
     );
   });
 

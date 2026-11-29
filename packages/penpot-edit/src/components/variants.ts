@@ -19,7 +19,7 @@ import { makeSelrect, rectToPoints } from '@penpot-tools/penpot-geom';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { composePlans, PlanBuilder } from './builder.ts';
 import { modComponent, planCreateComponent, renameVariantSetInto, wrapperBoard } from './create.ts';
-import { movedShape } from './geometry.ts';
+import { boundsOf, movedShape } from './geometry.ts';
 import { swapInto } from './swap.ts';
 import { VARIANT_STROKE } from './variant-chrome.ts';
 import {
@@ -611,10 +611,48 @@ export function planCombineAsVariants(
     if (!clean) throw new ComponentError(`invalid variant set name "${opts.name}"`);
     if (clean !== name) renameVariantSetInto(b, variantId, clean, pageId);
   }
+  warnOverlaps(b, pageId, variantId, commonParent, ids);
   b.rootIds.push(variantId);
   const properties = variantSetProperties(b.scratch, variantId);
   const summary = describeVariantSet(b.scratch, variantId);
   return { ...b.finish(), variantId, properties, summary };
+}
+
+/**
+ * Penpot wraps the mains where they are (their bounds + 30 px, no layout),
+ * so the new set can cover layers next to them (another specimen, a section
+ * rule): each one it overlaps is warned, with how to fix it.
+ */
+function warnOverlaps(
+  b: PlanBuilder,
+  pageId: Uuid,
+  variantId: Uuid,
+  parentId: Uuid,
+  mainIds: Uuid[],
+): void {
+  const objects = b.objects(pageId);
+  const set = objects[variantId];
+  // in a flex / grid board the layout pass places the set as one more item
+  if (hasLayout(objects[parentId])) return;
+  if (!set) return;
+  const box = boundsOf([set]);
+  const mains = new Set<string>(mainIds);
+  const hits: string[] = [];
+  for (const id of childIds(objects[parentId])) {
+    if (id === variantId || mains.has(id)) continue;
+    const s = objects[id];
+    if (!s || s['hidden'] === true) continue;
+    const o = boundsOf([s]);
+    const w = Math.min(box.x + box.width, o.x + o.width) - Math.max(box.x, o.x);
+    const h = Math.min(box.y + box.height, o.y + o.height) - Math.max(box.y, o.y);
+    if (w > 0.5 && h > 0.5)
+      hits.push(`"${String(s.name)}" ${id} (${Math.round(w)}×${Math.round(h)} px)`);
+  }
+  if (!hits.length) return;
+  const r = (n: number) => Math.round(n);
+  b.warn(
+    `the new variant set "${String(set.name)}" (its mains wrapped in place, as Penpot: their bounds + 30 px, at ${r(box.x)},${r(box.y)} ${r(box.width)}×${r(box.height)}) overlaps ${hits.length} layer${hits.length === 1 ? '' : 's'} next to them: ${hits.slice(0, 8).join(', ')}${hits.length > 8 ? ', …' : ''}; move them or the set (edit move), or declare the set in write_markup (data-variants) to lay it out`,
+  );
 }
 
 /**
@@ -1107,4 +1145,150 @@ export function planCreateVariantSetFromShapes(
     steps.push((f) => planRenameVariantProperty(f, variantId, pos, name));
   });
   return { ...composePlans(file, steps), variantId };
+}
+
+// ---------------------------------------------------------------------------
+// A board as the set (markup `data-variants`)
+// ---------------------------------------------------------------------------
+
+export interface DefineVariantSetOptions {
+  pageId: Uuid;
+  /**
+   * The board that becomes the set, its children the variants, laid out as
+   * they are (its layout, fills and strokes stay). An existing set takes
+   * the new variants in.
+   */
+  boardId: Uuid;
+  /** Set name (`path / name`). Required for a new set; an existing set keeps its own. */
+  name?: string;
+  /** Mains of plain components, children of the board, and their property values. */
+  variants: Array<{ mainId: Uuid; properties: VariantProperty[] }>;
+}
+
+/**
+ * Make `boardId` a variant set whose children are the given mains, with the
+ * property values given (what Penpot's combine ends with: container flagged
+ * `isVariantContainer` and named after the set, mains and components named
+ * after it with `variantId` / `variantName` / `variantProperties`), without
+ * moving anything: the board keeps its place, size, layout and paint. On an
+ * existing set the mains are added to it (Penpot: moving a main into a set);
+ * a property the set lacks is added to every variant with an empty value.
+ * Penpot's property rules apply (`sanitize-properties-set`), each change
+ * warned. Every child of the board must be one of its variants.
+ */
+export function planDefineVariantSet(
+  file: ReplicaFile,
+  opts: DefineVariantSetOptions,
+): WritePlan & CombineResult & { variants: CreatedVariant[] } {
+  const { pageId, boardId } = opts;
+  const objects = file.data.pagesIndex[pageId]?.objects as unknown as Objects | undefined;
+  const board = objects?.[boardId];
+  if (!objects || !board) throw new ComponentError(`board ${boardId} not found on page ${pageId}`);
+  if (!isFrame(board)) throw new ComponentError(`"${String(board.name)}" is not a board`);
+  const existing = isVariantContainer(board);
+  if (
+    !existing &&
+    (isInstanceHead(board) ||
+      inCopy(board) ||
+      parentsOf(objects, boardId).some((p) => isMainInstance(p) || inCopy(p)))
+  )
+    throw new ComponentError(
+      `"${String(board.name)}": a variant set cannot be a component nor sit inside one`,
+    );
+  if (!opts.variants.length) throw new ComponentError('a variant set needs at least one variant');
+  const mains = mainsOf(
+    file,
+    pageId,
+    opts.variants.map((v) => v.mainId),
+  );
+  const kids = childIds(board);
+  for (const m of mains)
+    if (m.shape.parentId !== boardId)
+      throw new ComponentError(
+        `"${String(m.shape.name)}" is not a child of "${String(board.name)}"`,
+      );
+  const given = new Map(opts.variants.map((v) => [v.mainId as string, v.properties]));
+  for (const id of kids) {
+    const s = objects[id];
+    if (!s || given.has(id) || (existing && s.variantId === boardId)) continue;
+    throw new ComponentError(
+      `"${String(s.name)}" in variant set "${String(board.name)}" is not a variant: every child of a set is a component main with property values`,
+    );
+  }
+  let name: string;
+  if (existing) {
+    name = String(board.name);
+    const asked = opts.name === undefined ? undefined : normalizePathName(opts.name);
+    if (asked && asked !== name)
+      throw new ComponentError(
+        `"${name}" is a variant set already; rename it with components rename-set, not "${opts.name}"`,
+      );
+  } else {
+    const clean = opts.name === undefined ? null : normalizePathName(opts.name);
+    if (!clean) throw new ComponentError(`invalid variant set name "${opts.name ?? ''}"`);
+    name = clean;
+  }
+  const b = new PlanBuilder(file);
+  // Penpot's layers-panel order (top first) = the set's component order.
+  const order = [...kids].reverse().filter((id) => objects[id]);
+  const rows = order.map((id) => {
+    const props = given.get(id);
+    if (props) return props.map((p) => ({ name: p.name, value: p.value }));
+    const c = getComponent(file, objects[id]!.componentId as Uuid, true);
+    return structuredClone(c?.variantProperties ?? []);
+  });
+  const sanitized = sanitizePropertiesSet(rows);
+  if (!sanitized.some((r) => r.length))
+    throw new ComponentError(
+      `variant set "${name}" needs at least one property (data-variant="Prop=Value")`,
+    );
+  const [cp, cn] = splitGroupName(name);
+  if (!existing) b.setAttrs(pageId, boardId, { isVariantContainer: true, name });
+  order.forEach((id, i) => {
+    const props = sanitized[i]!;
+    const shape = objects[id]!;
+    const asked = given.get(id);
+    if (!asked) {
+      // an existing variant: a property the new ones brought, with an empty value
+      const c = liveComponent(b, shape.componentId as Uuid);
+      if (!deepEqualProps(c.variantProperties ?? [], props)) setComponentProps(b, c, props, pageId);
+      return;
+    }
+    const label = `"${propertiesToFormula(asked) || String(shape.name)}"`;
+    asked.forEach((p, j) => {
+      const stored = props.find((q, k) => k === j || q.name === p.name);
+      if (!stored) return;
+      noteStored(b, `${label}: property name`, p.name, stored.name);
+      noteStored(b, `${label}: value of ${stored.name}`, p.value, stored.value);
+    });
+    const comp = liveComponent(b, shape.componentId as Uuid);
+    if (isFrame(shape)) b.setAttrs(pageId, id, { hideInViewer: true });
+    b.setAttrs(pageId, id, {
+      name,
+      variantId: boardId,
+      variantName: propertiesToName(props),
+      constraintsH: 'left',
+      constraintsV: 'top',
+      fixedScroll: false,
+    });
+    b.emit(
+      modComponent(comp, { name: cn, path: cp, variantId: boardId, variantProperties: props }),
+    );
+  });
+  b.rootIds.push(boardId);
+  return {
+    ...b.finish(),
+    variantId: boardId,
+    properties: variantSetProperties(b.scratch, boardId),
+    summary: describeVariantSet(b.scratch, boardId),
+    variants: opts.variants.map((v) =>
+      createdVariant(b, b.shape(pageId, v.mainId)!.componentId as Uuid),
+    ),
+  };
+}
+
+function deepEqualProps(a: readonly VariantProperty[], b: readonly VariantProperty[]): boolean {
+  return (
+    a.length === b.length && a.every((p, i) => p.name === b[i]!.name && p.value === b[i]!.value)
+  );
 }

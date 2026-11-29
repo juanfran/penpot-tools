@@ -57,6 +57,13 @@ import {
   type InstanceSpec,
 } from './instances.ts';
 import { MarkupError, tokenResolver } from './patch.ts';
+import {
+  DECL_ATTR,
+  declarationSteps,
+  declaredFile,
+  extractDeclarations,
+  type Declarations,
+} from './declare.ts';
 
 export interface MarkupImportInput {
   file: ReplicaFile;
@@ -184,6 +191,12 @@ export interface MarkupImportPlan extends WritePlan {
   landed: string[];
   /** Component copies made from `data-component` elements (absent when none). */
   instances?: InstanceReport;
+  /**
+   * Components and variant sets declared with `data-main` / `data-variants`
+   * (absent when none): `component "Icon / Wave" <id> (main <id>)`,
+   * `variant set <id> · Button: Kind=Primary|Ghost · Kind=Primary (component <id>, main <id>); …`.
+   */
+  components?: string[];
 }
 
 export async function planMarkupImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
@@ -222,13 +235,27 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<Markup
   let specs: InstanceSpec[] = [];
   /** Only instances at the top level: each is a root (a lone copy is not wrapped). */
   let onlySlots = false;
-  if (/data-(component|variant)/i.test(markup)) {
+  let decls: Declarations | null = null;
+  const intoSet = intoBoard && parent['isVariantContainer'] === true;
+  if (/data-(component|variant|main)/i.test(markup) || intoSet) {
     const parsed = parseHtml(markup);
     const before = serializeNodes(parsed.nodes);
+    // `data-main` / `data-variants`: new components (declare.ts)
+    if (/data-(main|variants)/i.test(markup) || intoSet) {
+      const errors: string[] = [];
+      decls = extractDeclarations(
+        parsed.nodes,
+        { file, pageId, ...(intoSet ? { intoSet: parentId } : {}) },
+        errors,
+        warnings,
+      );
+      if (errors.length) throw new MarkupError(errors);
+    }
     specs = extractInstances(
       parsed.nodes,
       {
-        file,
+        ...(decls ? { declared: decls.elements } : {}),
+        file: decls ? declaredFile(file, pageId, decls) : file,
         ...(input.libraries ? { libraries: input.libraries } : {}),
         topLayout: {
           layout: intoBoard ? layoutOf(parent as never) : null,
@@ -304,8 +331,8 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<Markup
     warnings.push(...ctx.warnings);
     all = ctx.changes;
   }
-  if (specs.length)
-    return importWithInstances(input, all, built, specs, warnings, parentId, rootId);
+  if (specs.length || decls)
+    return importWithInstances(input, all, built, specs, warnings, parentId, rootId, decls);
   const sim = simulate(file, all);
   for (const h of sim.hazards) warnings.push(`hazard: ${h}`);
   return {
@@ -388,20 +415,72 @@ function landedLines(
 /** The import plan with its slots replaced by component copies (one plan). */
 async function importWithInstances(
   input: MarkupImportInput,
-  changes: Change[],
+  changes0: Change[],
   built: Awaited<ReturnType<typeof buildShapesFromHtml>>,
   specs: InstanceSpec[],
   warnings: string[],
   parentId: Uuid,
   pageRoot: Uuid,
+  decls: Declarations | null = null,
 ): Promise<MarkupImportPlan> {
   const { file, pageId } = input;
+  let changes = changes0;
   const byKey = new Map(specs.map((s) => [s.key as string, s]));
   const slots = new Map<Uuid, InstanceSpec>();
   for (const [shapeId, node] of built.shapeToNode) {
+    // the element's own shape (an svg stand-in's inner shapes map to it too)
+    if (built.nodeToShape.get(node) !== shapeId) continue;
     const key = built.measured[node]?.dataAttrs[INSTANCE_ATTR];
     const spec = key ? byKey.get(key) : undefined;
     if (spec) slots.set(shapeId as Uuid, spec);
+  }
+  // A copy of a component declared here was measured as a clone of its main:
+  // only its root (the slot) is kept, the copy replaces it.
+  const parentOf = new Map(
+    built.shapes.map((s) => [s.id as string, (s as unknown as Rec)['parentId'] as string]),
+  );
+  const inside = (id: Uuid, rootId: Uuid): boolean => {
+    for (let cur: string | undefined = id, i = 0; cur && i < 256; i++) {
+      if (cur === rootId) return true;
+      const next = parentOf.get(cur);
+      if (next === cur) break;
+      cur = next;
+    }
+    return false;
+  };
+  const dropped = new Set<string>();
+  for (const s of built.shapes)
+    for (const slot of slots.keys())
+      if (s.id !== slot && inside(s.id as Uuid, slot)) dropped.add(s.id);
+  if (dropped.size) {
+    changes = changes
+      .filter((c) => !(c.type === 'add-obj' && dropped.has((c as unknown as Rec)['id'] as string)))
+      .map((c) =>
+        c.type === 'reg-objects'
+          ? ({
+              ...c,
+              shapes: ((c as unknown as Rec)['shapes'] as string[]).filter((x) => !dropped.has(x)),
+            } as unknown as Change)
+          : c,
+      );
+  }
+  let steps: ReturnType<typeof declarationSteps> | undefined;
+  if (decls) {
+    const shapeOfKey = new Map<string, Uuid>();
+    for (const [node, shapeId] of built.nodeToShape) {
+      const key = built.measured[node]?.dataAttrs[DECL_ATTR];
+      if (key && !dropped.has(shapeId)) shapeOfKey.set(key, shapeId as Uuid);
+    }
+    const errors: string[] = [];
+    steps = declarationSteps(
+      decls,
+      pageId,
+      (k) => shapeOfKey.get(k),
+      new Map([...slots].map(([id, s]) => [id, s.resolved.componentId])),
+      inside,
+      errors,
+    );
+    if (errors.length) throw new MarkupError(errors);
   }
   for (const s of specs)
     if (![...slots.values()].includes(s))
@@ -429,13 +508,16 @@ async function importWithInstances(
     slots,
     tokens: tokenResolver(file, undefined, warnings),
     ...(input.build?.fontCatalog ? { catalog: input.build.fontCatalog } : {}),
+    ...(steps ? { steps } : {}),
   });
   if (plan.errors.length) throw new MarkupError(plan.errors);
-  const { errors: _e, ...rest } = plan;
+  const { errors: _e, components, instances, ...rest } = plan;
   void _e;
   const post = simulate(file, plan.changes, plan.intents ? { intents: plan.intents } : {}).post;
   return {
     ...rest,
+    ...(specs.length ? { instances } : {}),
+    ...(components.length ? { components } : {}),
     landed: landedLines(pageObjects(post, pageId), parentId, plan.rootIds, pageRoot),
   };
 }

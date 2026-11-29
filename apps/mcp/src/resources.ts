@@ -134,7 +134,9 @@ Dialect (it is the converter's own output):
 - Copies (nested ones too) print \`data-component\` (+ \`data-variant\`): changing \`data-variant\`
   switches the variant, a new \`data-component\` swaps (alone: nothing inside
   that copy may change in the same patch). Text / \`data-hidden\` / colour
-  edits inside a copy are overrides. \`data-main\` is read-only. A new element
+  edits inside a copy are overrides. Mains print \`data-main="Name"\`, variant
+  sets \`data-variants="Set"\` and their variants \`data-main\` +
+  \`data-variant\`: read-only in patch (new ones: import). A new element
   with \`data-component\` is a new copy (see Component copies).
 - Paths: one \`<svg data-type="path">\` each (page-space \`viewBox\`, one
   \`<path>\`, gradients in \`<defs>\`). Edit its \`d\`, fill, stroke or gradient
@@ -209,7 +211,8 @@ visible stroke and solid fill of the vector layers inside (currentColor;
 nothing to recolour is warned); removing a fill/stroke the main has
 is warned; a
 nested \`data-component\` swaps that nested copy (keeping its overrides, as
-\`components swap\`); nest overrides inside it to
+\`components swap\`; an icon recoloured as a whole, by the copy or its main,
+stays so; \`color\` on it recolours the new one); nest overrides inside it to
 reach its layers. A px size on a copy resizes it through its children's
 constraints (scale, left/right, center…). Text directly on the element fills a copy with one text.
 Unknown components (made as plain layers) and layers are warned. One write;
@@ -223,6 +226,29 @@ the response lists \`copies: "Day" ×7 (Day cell / State=Default) · 9 overrides
   </div>
   <div data-component="Button" data-variant="Type=Primary">Save</div>
 </div>
+\`\`\`
+
+### Components and variant sets in markup (import)
+
+\`data-main="Path / Name"\` makes an element a component main.
+\`data-variants="Set"\` makes a board a variant set laid out as the HTML lays
+it out; every child is a variant: \`data-main\` (empty) +
+\`data-variant="Prop=Value, …"\` (nothing else inside a set: labels go
+outside). Copies of them may follow in the same markup. Import into an
+existing set (\`target\` = its id) adds variants to it. The response lists
+\`created component "Icon / Wave" <id> (main <id>)\` and
+\`created variant set <id> · Button: Kind=Primary|Ghost · Kind=Primary (component <id>, main <id>); …\`.
+Read back prints the same attributes.
+
+\`\`\`html
+<div data-main="Icon / Wave" style="display:flex;width:24px;height:24px"><svg …></svg></div>
+<div data-variants="Button" style="display:flex;gap:16px;padding:16px">
+  <div data-main data-variant="Kind=Primary" style="display:flex;padding:8px 16px;background:var(--color-accent)">
+    <div data-name="Icon" data-component="Icon / Wave"></div><span data-name="Label">Save</span>
+  </div>
+  <div data-main data-variant="Kind=Ghost" style="display:flex;padding:8px 16px">…</div>
+</div>
+<div data-component="Button" data-variant="Kind=Ghost"><span data-name="Label">Later</span></div>
 \`\`\`
 
 ## edit
@@ -290,7 +316,7 @@ that exact component (a variant too); a variant set's name means the set: add
 | swap | \`id\` (copy), \`layer\` (nested copy inside it, as override), \`component\`, \`variant\`, \`keepOverrides\` (default true; false = plain swap) |
 | switch-variant | \`id\`, \`layer\`, \`property\` (name), \`value\` |
 | rename / delete / restore | \`component\` (+ \`name\`) |
-| combine-as-variants | \`ids\` (mains), \`name\` (set name; default: the mains' common path, else "Component"), \`properties\` (names for the value columns the mains' paths make: \`Nav / Active / Row\` + \`["State","Layout"]\`; default \`Property N\`). The op line lists the set: \`Nav: State=Active\\|Inactive, …\` |
+| combine-as-variants | \`ids\` (mains), \`name\` (set name; default: the mains' common path, else "Component"), \`properties\` (names for the value columns the mains' paths make: \`Nav / Active / Row\` + \`["State","Layout"]\`; default \`Property N\`). The op line lists the set: \`Nav: State=Active\\|Inactive, …\`. As Penpot, the set wraps the mains where they are (+30 px, no layout): layers it overlaps are warned (\`data-variants\` in write_markup lays a set out instead) |
 | create-variant-set / add-variant | \`component\`; create-variant-set \`duplicate\` (default true: like Penpot, a second variant is added). The op line lists each variant made (properties, ids) |
 | add-variant-property | \`component\`, \`name\`, \`value\` |
 | rename-variant-property / set-variant-property / remove-variant-property | \`component\`, \`property\`, \`name\` / \`value\` |

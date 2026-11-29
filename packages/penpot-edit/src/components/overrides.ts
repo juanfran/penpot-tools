@@ -110,7 +110,7 @@ export function recolorVectorsInto(
   const paint = (p: Rec, kind: 'stroke' | 'fill'): Rec => {
     const out: Rec = { ...p, [`${kind}Color`]: c.hex };
     if (c.opacity < 1) out[`${kind}Opacity`] = c.opacity;
-    if (String(p[`${kind}Color`]).toLowerCase() !== c.hex) {
+    if (String(p[`${kind}Color`]).toLowerCase() !== c.hex.toLowerCase()) {
       delete out[`${kind}ColorRefId`];
       delete out[`${kind}ColorRefFile`];
     }
