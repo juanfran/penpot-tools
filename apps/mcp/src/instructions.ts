@@ -1,7 +1,8 @@
 /**
  * Server instructions: sent in every session, so short and exact. Detail
- * lives in the resources (`penpot://write-guide`, `penpot://supported-css`,
- * `penpot://convert-guide`).
+ * lives in the resources (`penpot://write-guide` and the topics it indexes,
+ * `penpot://supported-css`, `penpot://convert-guide`). Arguments every write
+ * tool takes (`dryRun`, `screenshot`) are explained here, not per tool.
  */
 
 const COMMON = `
@@ -28,13 +29,16 @@ This server is READ-ONLY: it has no write tools, so do not offer to modify the d
 
 export const READ_WRITE_INSTRUCTIONS = `${COMMON}
 
-Write (read penpot://write-guide first):
+Write (read penpot://write-guide first; it indexes penpot://guide/<topic>):
 - write_markup: import = plain HTML → new board; patch = send back
   get_html({editable:true}) markup with your edits (keep its first line and
   data-id; new elements have none). Unchanged markup writes nothing.
 - edit: move/resize/rotate/reparent/reorder/delete/duplicate/rename/group/set…,
-  by ids or selector (bulk). components, tokens, library, pages: typed ops.
+  by ids or selector (bulk). components, tokens, library, pages: typed ops
+  (fields: penpot://ops/<tool>).
 - upload_media → <img src="penpot-media:<id>">. undo({writeId}) reverts a write.
 Every write returns writeId, a diff, ALL warnings (read them) and failed
-preconditions; dryRun:true simulates; screenshot:true returns Penpot's render.
-isError = nothing was written. The user refreshes Penpot to see changes.`;
+preconditions. dryRun:true plans and simulates (diff + warnings, nothing
+written); screenshot:true returns Penpot's render of what changed (dry run:
+an approximate preview). isError = nothing was written. The user refreshes
+Penpot to see changes.`;

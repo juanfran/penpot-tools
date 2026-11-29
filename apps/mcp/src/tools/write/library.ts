@@ -19,7 +19,7 @@ export function registerLibraryTool(server: McpServer): void {
     {
       title: 'Library colours and typographies',
       description:
-        'Ops in order: add-color update-color rename-color delete-color apply-color add-typography update-typography rename-typography delete-typography apply-typography. Refer to an asset by id, name or "path / name"; apply-* take ids or selector. Updates re-sync the shapes that use it. Reference: penpot://write-guide#library.',
+        'Library colour / typography ops in order. An asset = id, name or "path / name"; apply-* take ids or selector; updates re-sync the shapes that use it. Fields: penpot://ops/library.',
       inputSchema: {
         ops: z.array(opSchema(LIBRARY_OPS)).min(1).max(200),
         ...writeCommon,

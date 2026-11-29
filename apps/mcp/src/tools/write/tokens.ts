@@ -47,7 +47,7 @@ export function registerTokensTool(server: McpServer): void {
     {
       title: 'Design tokens',
       description:
-        'Ops in order: create-token update-token rename-token delete-token create-set rename-set update-set delete-set move-set rename-set-group delete-set-group create-theme update-theme delete-theme activate-theme deactivate-theme activate-set deactivate-set import-dtcg apply unapply link-matching. apply/unapply take ids or selector + token (+ attributes); applying writes the resolved value too. link-matching {ids?|selector?, kinds?, library?} links every hand-set value that equals exactly one theme-safe token (else a library colour / typography), lists ambiguous ones. Never replaces the whole library. Reference: penpot://write-guide#tokens.',
+        'Ops in order; never replaces the whole library. apply/unapply: ids or selector + token (+ attributes); applying writes the resolved value too. link-matching links every hand-set value equal to exactly one theme-safe token (else a library colour / typography) and lists ambiguous ones. Fields: penpot://ops/tokens; rules: penpot://guide/tokens.',
       inputSchema: {
         ops: z.array(opSchema(TOKEN_OPS)).min(1).max(200),
         ...writeCommon,

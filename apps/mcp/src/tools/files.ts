@@ -166,7 +166,7 @@ export function registerFilesTool(server: McpServer): void {
     {
       title: 'Teams, projects and files',
       description:
-        "Teams → projects → files the token can open (id, name, last modified), most recent first; marks Drafts, libraries and the viewer selection. teamId: one team; projectId: all of one project's files.",
+        "Teams → projects → files the token can open (id, name, last modified), newest first; marks Drafts, libraries and the viewer selection. teamId: one team; projectId: all of one project's files.",
       inputSchema: {
         teamId: z.string().optional(),
         projectId: z.string().optional(),

@@ -34,6 +34,45 @@ Call \`get_html({ includeScreenshot: true })\` to get the code and Penpot's own
 render in one round trip.
 `;
 
+/**
+ * The write guide: a short core (`penpot://write-guide`, read once per
+ * writing session) and one resource per topic (`penpot://guide/<topic>`),
+ * read when the task needs it. A rule lives in exactly one of them; refusals
+ * point at the topic (`topicFor` in tools/result.ts).
+ */
+export const GUIDE_TOPICS = {
+  markup: {
+    title: 'Markup dialect details',
+    when: 'texts, borders, paths/SVG, rotation, inheritance, what patch refuses, import details',
+  },
+  layout: {
+    title: 'Layout, sizing and placement',
+    when: 'fill/hug/fixed sizing, absolute positions and constraints, index/above/below, grid tracks, `layout:` warnings',
+  },
+  components: {
+    title: 'Components and variants',
+    when: 'copies in markup (`data-component`, overrides), mains and variant sets, the components ops, swap rules',
+  },
+  tokens: {
+    title: 'Tokens and library',
+    when: '`var(--token)` and `data-typography` in markup, `tokenize`, the tokens and library ops, token types',
+  },
+  edit: {
+    title: 'edit and pages ops',
+    when: 'move/resize/…/set ops and their props (fills, strokes, gradients), page and file ops',
+  },
+  selectors: {
+    title: 'Selectors',
+    when: 'every selector key (find, edit, tokens, library, get_html), `op #N scope:` lines',
+  },
+} as const;
+
+export type GuideTopic = keyof typeof GUIDE_TOPICS;
+
+const topicIndex = (Object.keys(GUIDE_TOPICS) as GuideTopic[])
+  .map((t) => `- \`penpot://guide/${t}\`: ${GUIDE_TOPICS[t].when}.`)
+  .join('\n');
+
 const WRITE_GUIDE = `# Writing to Penpot
 
 Every write goes through one engine: it plans minimal changes, checks that
@@ -47,10 +86,6 @@ preconditions), validates them, sends them, and journals their inverse.
 - \`dryRun: true\` plans and simulates without writing (diff + warnings, and an
   APPROXIMATE preview with \`screenshot:true\`). Ids of layers it would create
   are provisional: the real write makes new ones.
-- \`layout:\` warnings: after the layout pass (dryRun too: preview a resize),
-  layers the write pushed out of their layout / clipping board, and fill
-  children of a hugging parent (Penpot sizes them by their min or siblings,
-  not their content).
 - \`screenshot: true\` returns Penpot's own render of the boards you touched.
 - \`undo({ writeId })\` undoes a write (journaled on disk). Parts whose layers
   someone changed afterwards are kept and listed. A token edit is undone in
@@ -58,13 +93,20 @@ preconditions), validates them, sends them, and journals their inverse.
 - Refused writes (\`isError\`) wrote nothing: fix what they list and retry.
   Op fields are checked first (\`op #N <op>: <field> must be …\`); the fields of
   every op: \`penpot://ops/<tool>\` (edit, components, tokens, library, pages).
-- \`op #N scope:\` = a selector matched layers in several top-level boards or
-  inside component copies (listed): check it reached only what you meant.
+  Messages name ops \`op #N\`, 0-based like \`$N\` (in every tool); one warning
+  lists the ops of a batch that changed nothing.
 - Several agents/processes can write at once: writes to one file are queued
   and locked; a layer changed by someone else since you read it is refused
   with the old → new values (re-read and retry).
 - The viewer selection is read once per call and echoed (\`target:\` line).
   The user must refresh Penpot to see remote changes.
+
+## Topics
+
+Read one when the task needs it (refusals name the one that applies):
+
+${topicIndex}
+- \`penpot://supported-css\`: the CSS write_markup accepts, patch vs import.
 
 ## Choosing a tool
 
@@ -97,7 +139,7 @@ preconditions), validates them, sends them, and journals their inverse.
    move things). Markup read before the file's current revision is stale:
    its refusals start with "markup is stale" — re-read and redo the edits.
 
-Dialect (it is the converter's own output):
+Dialect (it is the converter's own output; the rest: \`penpot://guide/markup\`):
 
 - \`data-id\` = existing layer: keep it to edit; omit it on new elements.
   Unknown or duplicated ids are errors.
@@ -106,49 +148,67 @@ Dialect (it is the converter's own output):
   from its markup: \`display:flex|grid\` (or any child element) = board,
   \`<img>\` = image, \`<svg>\` = a clipping board of paths (as import), text
   only = text, else a rect;
-  \`data-type="frame|rect|circle|text|group"\` forces it. An empty flex board
-  is created 1px on the axes it hugs and grows with the children you add
-  (give it a width/height to reserve space).
+  \`data-type="frame|rect|circle|text|group"\` forces it.
 - \`data-name\` layer name · \`data-hidden\` · \`data-locked\`.
-- \`data-sizing="h v"\` with \`fix | fill | auto\` per axis (flex/grid children;
-  \`auto\` on a layout board = hug; implied \`auto auto\` on auto-width texts).
-  Sizes the layout decides are written the
-  CSS way, not in px: \`fill\` = \`flex:1\` (main axis) / \`align-self:stretch\`
-  (cross axis), hug = no length (main axis) / \`fit-content\` (cross axis);
-  auto-width texts have no width/height, auto-height texts no height. Keep it
-  that way: a hugging board then grows with its content instead of wrapping.
-- The top-level element carries the design's dominant \`font-family\` and
-  \`color\`. On boards these are inheritance-only (never stored): new texts
-  without their own \`font-family\`/\`color\` inherit them, like CSS.
 - Texts: \`<div data-type="text">\` with one \`<p>\` per paragraph and \`<span>\`s
   that carry only what differs; \`<b> <i> <u> <s>\` work; \`<br>\` starts a new
-  paragraph. \`data-grow="auto-width|auto-height"\` (absent = fixed); a \`fill\`
-  axis takes precedence (auto-width + fill width → auto-height, as import).
-- \`data-typography="Path / Name"\` applies a library typography to a text;
-  a font, size, weight, line-height, spacing or case set by value detaches it
-  (warned, as Penpot).
+  paragraph.
 - \`var(--token-name, value)\` applies a token (fill, stroke, radius, gap,
   padding, opacity, sizes, text colour), per side in shorthands
   (\`padding:var(--a, 12px) var(--b, 20px)\`); lengths may be px, rem or
-  \`calc()\`, as in import; \`data-tokens="slot:name"\` lists
-  applied tokens CSS cannot show. Edited key by key. The value written is the
-  token's in the ACTIVE sets/themes; a token not active there takes your
-  fallback (warned).
+  \`calc()\`, as in import.
 - Omitted CSS is its default: flex \`row\`, \`align-items:stretch\`,
   \`justify-content:flex-start\`, zero padding/gap, \`text-align:left\`,
   \`font-weight:400\`. Boxes use the CSS shorthand (\`8px 12px\`).
+- Geometry: \`position:absolute;left;top\` inside plain boards (Penpot has no
+  document flow: a new element there needs it; \`fixed\` is placed as
+  \`absolute\`, warned), flex/grid placement inside
+  layout boards, \`transform:translate(x,y)\` for page-level layers.
+- \`prune: true\` deletes layers of the target missing from the markup (without
+  it they are kept and warned).
+- Copies print \`data-component\`, mains \`data-main\`: \`penpot://guide/components\`.
+
+### import (plain HTML → new layers)
+
+\`mode:'import'\` (the default when the markup has no \`data-id\`). Chromium lays
+it out. On the page: one top-level element becomes the board (several are
+wrapped in one; \`name\` overrides its name), on top, at a free spot right of
+the content unless \`position\`. Into \`target\` (a board id): each top-level
+element is its own child, in document order: the last items of a flex board,
+the next free cells of a grid, on top elsewhere; \`index\`/\`above\`/\`below\`
+as in Placement (\`penpot://guide/layout\`). Each \`created\` line ends with the bounds it got (\`at x,y w×h\`,
+relative to its parent). Give every top-level element a width (or stretch it
+in a flex/grid target: \`flex:1\`, \`align-self:stretch\`, \`%\`): without one
+it spans the 2400px import viewport (warned). Put \`data-name\` on every element. Use
+flex/grid for structure, \`position:absolute\` for overlaps; later siblings
+paint on top. Inline styles and \`<style>\` blocks (in \`<head>\` or the body)
+both work; external stylesheets, \`@import\` and scripts are not loaded.
+Google Fonts families and Penpot fonts load automatically.
+Read it back with \`get_html({shapeId, editable:true})\` before patching.
+
+## Images
+
+\`upload_media({ paths: ['/abs/hero.png'] })\` → ids. Use
+\`<img src="penpot-media:<id>" style="width:…;height:…">\` in markup (both modes).
+`;
+
+const MARKUP_GUIDE = `# Markup dialect details
+
+The core rules are in \`penpot://write-guide\`; the CSS table in
+\`penpot://supported-css\`.
+
+## patch
+
+- The top-level element carries the design's dominant \`font-family\` and
+  \`color\`. On boards these are inheritance-only (never stored): new texts
+  without their own \`font-family\`/\`color\` inherit them, like CSS.
+- Texts: \`data-grow="auto-width|auto-height"\` (absent = fixed); a \`fill\`
+  axis takes precedence (auto-width + fill width → auto-height, as import).
 - Borders: \`border\` when every side is the same, else one
   \`border-top|right|bottom|left\` per drawn side (Penpot's per-side stroke);
   \`border-*-width\` longhands work. A stroke is removed only when you remove
   its border declarations (or set them to \`none\`). Padding is stored as
   written: a border (Penpot's inner stroke) takes no room.
-- Copies (nested ones too) print \`data-component\` (+ \`data-variant\`): changing \`data-variant\`
-  switches the variant (several properties: one switch), a new \`data-component\` swaps (alone: nothing inside
-  that copy may change in the same patch; a copy-root edit the new one differs in is dropped, warned). Text / \`data-hidden\` / colour
-  edits inside a copy are overrides. Mains print \`data-main="Name"\`, variant
-  sets \`data-variants="Set"\` and their variants \`data-main\` +
-  \`data-variant\`: read-only in patch (new ones: import). A new element
-  with \`data-component\` is a new copy (see Component copies).
 - Paths: one \`<svg data-type="path">\` each (page-space \`viewBox\`, one
   \`<path>\`, gradients in \`<defs>\`). Edit its \`d\`, fill, stroke or gradient
   in place: same layer, tokens of untouched attributes kept. A new \`viewBox\`
@@ -161,64 +221,88 @@ Dialect (it is the converter's own output):
   opacity: value kept, not linked, warned); gradient stops take the value only
   (warned). \`d="…"\` is
   elided path data (\`fullPaths:true\` shows it): leave it or write a full one.
-- Children of \`display:flex\` are listed in visual order.
-- Geometry: \`position:absolute;left;top\` inside plain boards (Penpot has no
-  document flow: a new element there needs it; \`fixed\` is placed as
-  \`absolute\`, warned), flex/grid placement inside
-  layout boards, \`transform:translate(x,y)\` for page-level layers.
 - Rotation / flips: \`transform:matrix(a,b,c,d,0,0)\` (as read; \`rotate(Ndeg)\` =
   N° clockwise, \`scaleX(-1)\` = flip also work). Children of a rotated board
   carry no transform: they are laid out in its unrotated frame, and turning
   the board turns them with it. No scale/skew; no new layers inside a
   rotated board in patch mode.
-- A new \`grid-template-columns\`/\`-rows\` count adds/removes tracks at the end:
-  added tracks are empty cells, children of cut cells move to free cells in
-  reading order; tracks they still need go on the axis you left alone (unlike
-  the editor), warned. Children the same patch deletes or moves out need none.
-- \`prune: true\` deletes layers of the target missing from the markup (without
-  it they are kept and warned).
 - Not in patch: margins outside flex/grid, % sizes outside flex/grid, floats,
   editing inside an \`<img>\` or a non-path \`<svg>\` (replace it), grid cell moves, adding to
   a grid board, structure changes inside component copies. These are refused
   with every reason listed; nothing is written. Full table: \`penpot://supported-css\`.
 
-### import (plain HTML → new layers)
+## import
 
-\`mode:'import'\` (the default when the markup has no \`data-id\`). Chromium lays
-it out. On the page: one top-level element becomes the board (several are
-wrapped in one; \`name\` overrides its name), on top, at a free spot right of
-the content unless \`position\`. Into \`target\` (a board id): each top-level
-element is its own child, in document order: the last items of a flex board,
-the next free cells of a grid, on top elsewhere; \`index\`/\`above\`/\`below\`
-as in Placement (edit). Into a board without layout, \`position:absolute;
+A text with a \`width\` keeps it (fixed width, its \`text-align\`); only
+shrink-to-fit text becomes auto-width. Padding next to a border is stored as
+written (one note per write).
+`;
+
+const LAYOUT_GUIDE = `# Layout, sizing and placement
+
+## Placement (\`index\`, \`above\`, \`below\`, in every tool that takes them)
+
+In a flex
+board they follow the visual order: \`index: 0\` = first item of the row/column, \`-1\` =
+last, \`above: X\` = right before X, \`below: X\` = right after X, default = last.
+Elsewhere they are layer order: \`index: 0\` = backmost, \`-1\` = frontmost, \`above\` =
+in front of X. Indexes are 0-based.
+
+## Sizing and order in markup (patch)
+
+- \`data-sizing="h v"\` with \`fix | fill | auto\` per axis (flex/grid children;
+  \`auto\` on a layout board = hug; implied \`auto auto\` on auto-width texts).
+  Sizes the layout decides are written the
+  CSS way, not in px: \`fill\` = \`flex:1\` (main axis) / \`align-self:stretch\`
+  (cross axis), hug = no length (main axis) / \`fit-content\` (cross axis);
+  auto-width texts have no width/height, auto-height texts no height. Keep it
+  that way: a hugging board then grows with its content instead of wrapping.
+- An empty flex board
+  is created 1px on the axes it hugs and grows with the children you add
+  (give it a width/height to reserve space).
+- Children of \`display:flex\` are listed in visual order.
+- A new \`grid-template-columns\`/\`-rows\` count adds/removes tracks at the end:
+  added tracks are empty cells, children of cut cells move to free cells in
+  reading order; tracks they still need go on the axis you left alone (unlike
+  the editor), warned. Children the same patch deletes or moves out need none.
+
+## Positions in import
+
+Into a board without layout, \`position:absolute;
 left;top\` (or \`right\`/\`bottom\`) places an element in that board's box, as
-CSS (\`fixed\` too: placed as \`absolute\`, warned). Each \`created\` line ends with the bounds it got (\`at x,y w×h\`,
-relative to its parent). Give every top-level element a width (or stretch it
-in a flex/grid target: \`flex:1\`, \`align-self:stretch\`, \`%\`): without one
-it spans the 2400px import viewport (warned). An absolute element stays where
+CSS (\`fixed\` too: placed as \`absolute\`, warned). An absolute element stays where
 the browser drew it, inside its parent: one whose containing block is another
 box is warned (add \`position:relative\` to the parent). \`right\`/\`bottom\`, both
 insets, or \`left:50%\`+\`translate(-50%)\` become Penpot constraints (right,
-bottom, leftright/topbottom, center), so it stays anchored when the board resizes. Put \`data-name\` on every element. Use
-flex/grid for structure, \`position:absolute\` for overlaps; later siblings
-paint on top. Inline styles and \`<style>\` blocks (in \`<head>\` or the body)
-both work; external stylesheets, \`@import\` and scripts are not loaded.
-Google Fonts families and Penpot fonts load automatically.
-A text with a \`width\` keeps it (fixed width, its \`text-align\`); only
-shrink-to-fit text becomes auto-width. Padding next to a border is stored as
-written (one note per write). Penpot's fill cannot grow past a fixed board's
+bottom, leftright/topbottom, center), so it stays anchored when the board resizes.
+Penpot's fill cannot grow past a fixed board's
 padding, so a stretched layer with a negative margin is imported fixed
 (warned).
-\`data-typography="Path / Name"\` (on a text or a box) links its texts to that
-library typography: laid out and stored with its values, inline font styles
-it overrides are warned. \`tokenize: true\` also links, in the same write,
-every literal of the new layers that equals exactly one theme-safe token (else
-one library colour / typography), like \`tokens\` \`link-matching\`; values
-that also equal a theme alias (\`color.accent\`) are listed: relink those to
-follow the theme. \`var(--token)\` stays the way to say which token you mean.
-Read it back with \`get_html({shapeId, editable:true})\` before patching.
 
-### Component copies in markup (both modes)
+## Layout rules in every write
+
+- \`layout:\` warnings: after the layout pass (dryRun too: preview a resize),
+  layers the write pushed out of their layout / clipping board, and fill
+  children of a hugging parent (Penpot sizes them by their min or siblings,
+  not their content).
+- As in the editor, a parent that hugs an axis a child now fills becomes \`fix\` at its size (and a board set to hug fixes its fill children), warned.
+`;
+
+const COMPONENTS_GUIDE = `# Components and variants
+
+## Copies and mains in patch
+
+Copies (nested ones too) print \`data-component\` (+ \`data-variant\`): changing \`data-variant\`
+switches the variant (several properties: one switch), a new \`data-component\` swaps (alone: nothing inside
+that copy may change in the same patch; a copy-root edit the new one differs in is dropped, warned). Text / \`data-hidden\` / colour
+edits inside a copy are overrides. Mains print \`data-main="Name"\`, variant
+sets \`data-variants="Set"\` and their variants \`data-main\` +
+\`data-variant\`: read-only in patch (new ones: import). A new element
+with \`data-component\` is a new copy (see Component copies).
+
+Edit a main directly (patch or edit): its copies in the same file are synced in the same write (values and their tokens, except what a copy overrode).
+
+## Component copies in markup (both modes)
 
 \`data-component="Name | Path / Name | id"\` (+ \`data-variant="Prop=Value, …"\`)
 makes that element a copy of the component (local or linked library), placed
@@ -252,7 +336,7 @@ the response lists \`copies: "Day" ×7 (Day cell / State=Default) · 9 overrides
 </div>
 \`\`\`
 
-### Components and variant sets in markup (import)
+## Components and variant sets in markup (import)
 
 \`data-main="Path / Name"\` makes an element a component main.
 \`data-variants="Set"\` makes a board a variant set laid out as the HTML lays
@@ -277,61 +361,13 @@ Read back prints the same attributes.
 <div data-component="Button" data-variant="Kind=Ghost"><span data-name="Label">Later</span></div>
 \`\`\`
 
-## edit
-
-\`edit({ ops: [...] })\`: ops run in order on one page; each targets \`ids\` (an id,
-a list, or \`"$N"\` = the shapes op N created or targeted, \`"$N.k"\` the k-th)
-or a \`selector\` (same as \`find\`, evaluated after the previous ops).
-
-**Placement (\`index\`, \`above\`, \`below\`, in every tool that takes them):** in a flex
-board they follow the visual order: \`index: 0\` = first item of the row/column, \`-1\` =
-last, \`above: X\` = right before X, \`below: X\` = right after X, default = last.
-Elsewhere they are layer order: \`index: 0\` = backmost, \`-1\` = frontmost, \`above\` =
-in front of X. Indexes are 0-based.
-
-| op | input |
-| --- | --- |
-| move | \`dx/dy\` or \`x/y\` (\`relativeTo: 'parent' \\| 'page'\`); inside flex = reorder |
-| resize | \`width\`, \`height\`, \`anchor\` (top-left…bottom-right), \`keepAspect\`, \`scale\` (true = scale the content, Penpot's K: whole subtree, strokes, radii, fonts, gaps; default: children follow constraints; the layers that won't follow are listed) |
-| rotate | \`by\` or \`to\` (degrees clockwise) |
-| reparent | \`parent\` (id / \`$N\` / \`root\`), \`index\` \\| \`above\` \\| \`below\` (see Placement), \`x/y\` |
-| reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` (see Placement) |
-| delete | \`force\` (needed for component mains) |
-| duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`) |
-| rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\`; with a selector \`{index}\` (1-based) is reading order: a flex board's visual order, a grid's cells row by row, elsewhere top-to-bottom then left-to-right; an \`ids\` list keeps its own order |
-| hide / show / lock / unlock | — |
-| group / ungroup / wrap-in-board | \`name\`; wrap-in-board: \`layout: flex\\|grid\`, \`props\` |
-| remeasure | — re-measures every text in the targets (fresh line layout, auto sizes) and re-lays out their boards; a fallback when a text looks stale |
-| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock |
-
-Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fills:[{fillColor:'#111111', fillOpacity:1}]}}\`.
-On a text, \`fills\` and the font props are written into every paragraph and
-run (as Penpot's editor does); a font change re-measures the text and keeps
-its grow type. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizing to
-\`fill\` (Penpot stretches by fill only). As in the editor, a parent that hugs an axis a child now fills becomes \`fix\` at its size (and a board set to hug fixes its fill children), warned. Messages name ops \`op #N\`, 0-based like \`$N\` (in every tool); one warning lists the ops of a batch that changed nothing.
-Fills are \`{fillColor, fillOpacity}\` (or \`fillColorGradient\`); strokes
-\`{strokeColor, strokeOpacity, strokeWidth, strokeAlignment: inner|center|outer, strokeStyle}\`.
-Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius tip, \`width\` = other/that radius × H/W; strokes take \`strokeColorGradient\`): \`{fillColorGradient:{type:'linear', startX:0.5, startY:0, endX:0.5, endY:1, width:1, stops:[{color:'#ffd166', opacity:1, offset:0}, {color:'#ef476f', opacity:1, offset:1}]}, fillOpacity:1}\`.
-
-## Selector (find / edit / tokens / library)
-
-Keys are ANDed: \`id\` / \`ids\` (exact layer ids), \`name\` (whole layer name, exact: \`Forecast\` ≠ \`Nav / Forecast\`; glob \`Icon/*\`, \`/regex/i\`, or a list: any), \`path\`
-(\`Card / * / Title\`, \`**\` = any depth, leading \`/\` anchors at the page; a
-layer named \`Cards / Desk card\` matches its parts too),
-\`type\` (board, group, rect, ellipse, path, text, image, bool, svg-raw; or a
-list), \`text\`, \`token\`, \`tokenAttr\`, \`fill\`/\`stroke\`/\`color\` (hex or
-\`{color, tolerance}\`), \`component\` (true, main, copy, \`{name}\`; false = not a main/copy head nor
-inside a copy), \`within\` / \`childOf\` (id or selector), \`has\` (a descendant
-matches: \`{component:{name:'Row'}, has:{text:'Sun 6'}}\`), \`hidden\`, \`locked\`,
-\`any\` (list, ORed: alternatives for the same layer), \`limit\`.
-\`find\` pages with \`offset\` (a cut list ends with \`next: offset N\`).
-
 ## components
 
 \`components({ ops })\`, up to 200 ops, in order; \`component\` = name (\`Path / Name\`), id, or
 \`"$N"\` (made by op N); \`ids\`/\`id\` = shapes (or \`"$N"\`). An id or \`"$N"\` is
 that exact component (a variant too); a variant set's name means the set: add
 \`variant\` ("Prop=Value") or the default variant is used (a warning says so).
+Placement: \`penpot://guide/layout\`.
 
 | op | input |
 | --- | --- |
@@ -365,8 +401,90 @@ A swapped copy takes its component's name, as in Penpot (the diff notes
 The diff notes \`kept overrides: …\` on the copy; a warning names each
 override that could not be kept (the components differ there, no
 matching layer).
+`;
 
-Edit a main directly (patch or edit): its copies in the same file are synced in the same write (values and their tokens, except what a copy overrode).
+const EDIT_GUIDE = `# edit and pages ops
+
+Placement (\`index\`, \`above\`, \`below\`): \`penpot://guide/layout\`. Selectors:
+\`penpot://guide/selectors\`.
+
+## edit
+
+\`edit({ ops: [...] })\`: ops run in order on one page; each targets \`ids\` (an id,
+a list, or \`"$N"\` = the shapes op N created or targeted, \`"$N.k"\` the k-th)
+or a \`selector\` (same as \`find\`, evaluated after the previous ops).
+
+| op | input |
+| --- | --- |
+| move | \`dx/dy\` or \`x/y\` (\`relativeTo: 'parent' \\| 'page'\`); inside flex = reorder |
+| resize | \`width\`, \`height\`, \`anchor\` (top-left…bottom-right), \`keepAspect\`, \`scale\` (true = scale the content, Penpot's K: whole subtree, strokes, radii, fonts, gaps; default: children follow constraints; the layers that won't follow are listed) |
+| rotate | \`by\` or \`to\` (degrees clockwise) |
+| reparent | \`parent\` (id / \`$N\` / \`root\`), \`index\` \\| \`above\` \\| \`below\` (see Placement), \`x/y\` |
+| reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` (see Placement) |
+| delete | \`force\` (needed for component mains) |
+| duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`) |
+| rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\`; with a selector \`{index}\` (1-based) is reading order: a flex board's visual order, a grid's cells row by row, elsewhere top-to-bottom then left-to-right; an \`ids\` list keeps its own order |
+| hide / show / lock / unlock | — |
+| group / ungroup / wrap-in-board | \`name\`; wrap-in-board: \`layout: flex\\|grid\`, \`props\` |
+| remeasure | — re-measures every text in the targets (fresh line layout, auto sizes) and re-lays out their boards; a fallback when a text looks stale |
+| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock |
+
+Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fills:[{fillColor:'#111111', fillOpacity:1}]}}\`.
+On a text, \`fills\` and the font props are written into every paragraph and
+run (as Penpot's editor does); a font change re-measures the text and keeps
+its grow type. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizing to
+\`fill\` (Penpot stretches by fill only).
+Fills are \`{fillColor, fillOpacity}\` (or \`fillColorGradient\`); strokes
+\`{strokeColor, strokeOpacity, strokeWidth, strokeAlignment: inner|center|outer, strokeStyle}\`.
+Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius tip, \`width\` = other/that radius × H/W; strokes take \`strokeColorGradient\`): \`{fillColorGradient:{type:'linear', startX:0.5, startY:0, endX:0.5, endY:1, width:1, stops:[{color:'#ffd166', opacity:1, offset:0}, {color:'#ef476f', opacity:1, offset:1}]}, fillOpacity:1}\`.
+
+## pages
+
+\`pages({ ops })\`: create {name?, index?}, rename {pageId, name}, duplicate
+{pageId, name?}, delete {pageId, force?}, move {pageId, index},
+set-background {pageId, color}. Alone in a call: create-file {name,
+projectId?} (default: the current file's project), rename-file {name}.
+\`pageId: "$N"\` = the page of op N of this call (e.g. the page a create
+made). A duplicate keeps the layer ids (as Penpot): pass \`pageId\` with them.
+\`list_files\` lists projects.
+`;
+
+const SELECTORS_GUIDE = `# Selectors (find / edit / tokens / library / get_html)
+
+Keys are ANDed: \`id\` / \`ids\` (exact layer ids), \`name\` (whole layer name, exact: \`Forecast\` ≠ \`Nav / Forecast\`; glob \`Icon/*\`, \`/regex/i\`, or a list: any), \`path\`
+(\`Card / * / Title\`, \`**\` = any depth, leading \`/\` anchors at the page; a
+layer named \`Cards / Desk card\` matches its parts too),
+\`type\` (board, group, rect, ellipse, path, text, image, bool, svg-raw; or a
+list), \`text\`, \`token\`, \`tokenAttr\`, \`fill\`/\`stroke\`/\`color\` (hex or
+\`{color, tolerance}\`), \`component\` (true, main, copy, \`{name}\`; false = not a main/copy head nor
+inside a copy), \`within\` / \`childOf\` (id or selector), \`has\` (a descendant
+matches: \`{component:{name:'Row'}, has:{text:'Sun 6'}}\`), \`hidden\`, \`locked\`,
+\`any\` (list, ORed: alternatives for the same layer), \`limit\`.
+\`find\` pages with \`offset\` (a cut list ends with \`next: offset N\`).
+
+\`op #N scope:\` = a selector matched layers in several top-level boards or
+inside component copies (listed): check it reached only what you meant.
+`;
+
+const TOKENS_GUIDE = `# Tokens and library
+
+## In markup
+
+- \`var(--token-name, value)\` (core rule: \`penpot://write-guide\`):
+  \`data-tokens="slot:name"\` lists
+  applied tokens CSS cannot show. Edited key by key. The value written is the
+  token's in the ACTIVE sets/themes; a token not active there takes your
+  fallback (warned).
+- \`data-typography="Path / Name"\` applies a library typography to a text;
+  a font, size, weight, line-height, spacing or case set by value detaches it
+  (warned, as Penpot).
+- Import: \`data-typography="Path / Name"\` (on a text or a box) links its texts to that
+  library typography: laid out and stored with its values, inline font styles
+  it overrides are warned. \`tokenize: true\` also links, in the same write,
+  every literal of the new layers that equals exactly one theme-safe token (else
+  one library colour / typography), like \`tokens\` \`link-matching\`; values
+  that also equal a theme alias (\`color.accent\`) are listed: relink those to
+  follow the theme. \`var(--token)\` stays the way to say which token you mean.
 
 ## tokens
 
@@ -404,19 +522,16 @@ apply-color {color, ids|selector, to: fill|stroke}; add-typography {name,
 fontFamily, fontWeight, fontSize, lineHeight, letterSpacing, textTransform},
 update-typography, rename-typography, delete-typography, apply-typography
 {typography, ids|selector}. Assets by id, name or \`path / name\`.
-
-## pages
-
-\`pages({ ops })\`: create {name?, index?}, rename {pageId, name}, duplicate
-{pageId, name?}, delete {pageId, force?}, move {pageId, index},
-set-background {pageId, color}. Alone in a call: create-file {name,
-projectId?} (default: the current file's project), rename-file {name}.
-
-## Images
-
-\`upload_media({ paths: ['/abs/hero.png'] })\` → ids. Use
-\`<img src="penpot-media:<id>" style="width:…;height:…">\` in markup (both modes).
 `;
+
+const GUIDES: Record<GuideTopic, string> = {
+  markup: MARKUP_GUIDE,
+  layout: LAYOUT_GUIDE,
+  components: COMPONENTS_GUIDE,
+  tokens: TOKENS_GUIDE,
+  edit: EDIT_GUIDE,
+  selectors: SELECTORS_GUIDE,
+};
 
 export function registerGuideResources(server: McpServer, options: { writable: boolean }): void {
   const text = (uri: string, body: () => string) => async () => ({
@@ -432,17 +547,34 @@ export function registerGuideResources(server: McpServer, options: { writable: b
     },
     text('penpot://convert-guide', () => CONVERT_GUIDE),
   );
+  const topic = (t: GuideTopic) => {
+    const uri = `penpot://guide/${t}`;
+    server.registerResource(
+      `guide-${t}`,
+      uri,
+      {
+        title: GUIDE_TOPICS[t].title,
+        description: GUIDE_TOPICS[t].when,
+        mimeType: 'text/markdown',
+      },
+      text(uri, () => GUIDES[t]),
+    );
+  };
+  // find and get_html take selectors in read-only mode too
+  topic('selectors');
   if (!options.writable) return;
   server.registerResource(
     'write-guide',
     'penpot://write-guide',
     {
       title: 'Writing to Penpot',
-      description: 'The markup dialect, every write tool and op, selectors, responses, undo.',
+      description:
+        'Read first: write responses, choosing a tool, patch and import basics, the topic index.',
       mimeType: 'text/markdown',
     },
     text('penpot://write-guide', () => WRITE_GUIDE),
   );
+  for (const t of Object.keys(GUIDES) as GuideTopic[]) if (t !== 'selectors') topic(t);
   server.registerResource(
     'supported-css',
     'penpot://supported-css',
@@ -468,4 +600,4 @@ export function registerGuideResources(server: McpServer, options: { writable: b
   }
 }
 
-export const _guides = { CONVERT_GUIDE, WRITE_GUIDE };
+export const _guides = { CONVERT_GUIDE, WRITE_GUIDE, ...GUIDES };

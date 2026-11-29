@@ -83,7 +83,7 @@ export function registerComponentsTool(server: McpServer): void {
     {
       title: 'Components and variants',
       description:
-        'Up to 200 ops, in order: create instantiate override reset detach swap switch-variant rename delete restore combine-as-variants create-variant-set add-variant add-variant-property rename-variant-property set-variant-property remove-variant-property rename-variant-set. component = name ("Path / Name"), id or "$N" (made by op N). override / reset / swap / switch-variant take `layer` (name or "A / B" path inside the copy `id`) for a nested copy. swap and switch-variant keep compatible overrides (text, fills/strokes and their tokens, hidden, swapped nested copies); the diff says what was kept, warnings what was not. Reference: penpot://write-guide#components.',
+        'Ops in order. component = name ("Path / Name"), id or "$N" (made by op N). override/reset/swap/switch-variant take `layer` (name or "A / B" path inside the copy `id`) for a nested copy. swap and switch-variant keep compatible overrides: the diff says what was kept, warnings what was not. Fields: penpot://ops/components; rules: penpot://guide/components.',
       inputSchema: {
         ops: z.array(opSchema(COMPONENT_OPS)).min(1).max(MAX_OPS),
         ...writeCommon,

@@ -34,14 +34,14 @@ export function registerEditTool(server: McpServer): void {
     {
       title: 'Batch layer edits',
       description:
-        'Ops in order on one page: move resize rotate reparent reorder delete duplicate rename hide show lock unlock group ungroup wrap-in-board set remeasure. Each takes ids (id, list, "$N" = shapes op N made) or selector (as find). Reference: penpot://write-guide#edit.',
+        'Ops in order on one page, each on ids (id, list, "$N" = shapes op N made) or a selector (as find). Fields: penpot://ops/edit; semantics, set props: penpot://guide/edit.',
       inputSchema: {
         ops: z.array(opSchema(EDIT_OPS)).min(1).max(200),
         atomic: z
           .boolean()
           .optional()
           .describe(
-            'All or nothing if a shape changed meanwhile. Default: true when the tree changes.',
+            'All or nothing if a shape changed meanwhile (default: when the tree changes).',
           ),
         ...writeCommon,
       },

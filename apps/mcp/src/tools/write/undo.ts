@@ -28,15 +28,12 @@ export function registerUndoTool(server: McpServer): void {
     {
       title: 'Undo a write',
       description:
-        'Undo a write by its writeId (from any write response, kept in the journal across restarts). Parts whose layers changed after that write are not undone and are listed; a token edit is undone in the library and its layers re-resolved.',
+        'Undo a write by its writeId (journaled across restarts). Parts whose layers changed since are not undone and are listed; a token edit is undone in the library and its layers re-resolved.',
       inputSchema: {
         writeId: z.string().min(1),
-        fileId: z.string().optional().describe('Needed only for writes made by another process.'),
+        fileId: z.string().optional().describe('Only for writes made by another process.'),
         dryRun: z.boolean().optional(),
-        screenshot: z
-          .boolean()
-          .optional()
-          .describe("Return Penpot's render of the boards the undo changed."),
+        screenshot: z.boolean().optional(),
       },
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Undo' },
     },

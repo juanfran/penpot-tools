@@ -514,12 +514,21 @@ export function signature(tool: OpsTool, name: string): string {
   return `{${fields}}${rules.length ? ` (${rules.join('; ')})` : ''}`;
 }
 
+/** The `penpot://guide/<topic>` that explains each tool's ops. */
+const OPS_TOPIC: Record<OpsTool, string> = {
+  edit: 'edit',
+  pages: 'edit',
+  components: 'components',
+  tokens: 'tokens',
+  library: 'tokens',
+};
+
 /** `penpot://ops/<tool>`: one line per op with its fields. */
 export function opsHelp(tool: OpsTool): string {
   return [
     `# ${tool} ops`,
     '',
-    'Fields per op (`?` = optional). Semantics: penpot://write-guide.',
+    `Fields per op (\`?\` = optional). Semantics: penpot://guide/${OPS_TOPIC[tool]}.`,
     '',
     ...Object.keys(OP_SPECS[tool]).map((n) => `- ${n} ${signature(tool, n)}`),
     '',

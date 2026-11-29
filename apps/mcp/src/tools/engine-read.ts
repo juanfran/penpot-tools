@@ -213,12 +213,12 @@ export function registerEngineReadTools(server: McpServer): void {
     {
       title: 'Find layers by selector',
       description:
-        'Layers matching a selector (keys ANDed): id, ids, name, path ("Card / * / Title", ** = any depth), type, text, token, tokenAttr, fill, stroke, color ({color, tolerance}), component (false = plain layers), within, childOf, has (descendant matches), hidden, locked, any (list, ORed), limit. Names: whole layer name exact, glob, /regex/ or a list. Returns id, type, layer path. The same selector works in edit/tokens/library ops.',
+        'Layers matching a selector (keys ANDed): id, ids, name (whole name exact, glob, /regex/ or a list), path ("Card / * / Title", ** = any depth), type, text, token, tokenAttr, fill, stroke, color ({color, tolerance}), component (false = plain layers), within, childOf, has (descendant matches), hidden, locked, any (list, ORed), limit. Returns id, type, layer path. Same selector in edit/tokens/library ops; details: penpot://guide/selectors.',
       inputSchema: {
         selector: z.record(z.string(), z.unknown()),
-        allPages: z.boolean().optional().describe('Search every page. Default: one page.'),
+        allPages: z.boolean().optional(),
         limit: z.number().int().min(1).max(500).optional().describe('Default 50.'),
-        offset: z.number().int().min(0).optional().describe('Skip this many matches (paging).'),
+        offset: z.number().int().min(0).optional(),
         fileId: z.string().optional(),
         pageId: z.string().optional(),
       },
@@ -260,27 +260,23 @@ export function registerEngineReadTools(server: McpServer): void {
     'lint',
     {
       title: 'Design lint',
-      description: `Check a page or subtrees: ${LINT_CHECKS.join(', ')}. Returns issues with layer paths and fixes.`,
+      description:
+        'Check a page or subtrees (default: every check). Returns issues with layer paths and fixes.',
       inputSchema: {
-        shapeId: z.string().optional().describe('Subtree to check (like the other tools).'),
+        shapeId: z.string().optional(),
         shapeIds: z
           .array(z.string())
           .optional()
-          .describe('Subtrees to check. Default: the selection, else the page.'),
+          .describe('Subtrees (default: the selection, else the page).'),
         checks: z.array(z.enum(LINT_CHECKS as [LintCheck, ...LintCheck[]])).optional(),
-        includeInfo: z
-          .boolean()
-          .optional()
-          .describe('List info-level issues too (default: counted only).'),
+        includeInfo: z.boolean().optional().describe('List info issues (default: counted only).'),
         maxPerCheck: z
           .number()
           .int()
           .min(1)
           .max(500)
           .optional()
-          .describe(
-            'Warning/info lines listed per check (default 12); errors are always listed in full.',
-          ),
+          .describe('Warning/info lines per check (default 12); errors: all.'),
         fileId: z.string().optional(),
         pageId: z.string().optional(),
       },

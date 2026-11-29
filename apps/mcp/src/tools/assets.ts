@@ -106,7 +106,7 @@ export function registerAssetTools(server: McpServer): void {
     {
       title: 'List image assets used on the current Penpot page',
       description:
-        'Enumerates every unique image media referenced by the current page (image shapes, fill images, stroke images). Returns id, mediaType, dimensions, the Penpot asset URL, and the shapes that reference it. Use this before "download_asset" to know which ids are available.',
+        'Every image the page uses (image shapes, fill and stroke images), once each: id (for download_asset), mediaType, dimensions, Penpot asset URL, the shapes that use it.',
       inputSchema: {
         fileId: z.string().optional(),
         pageId: z.string().optional(),
@@ -134,14 +134,10 @@ export function registerAssetTools(server: McpServer): void {
     {
       title: 'Download a Penpot image asset by id',
       description:
-        'Fetches the bytes of a single image asset (the "id" returned by list_assets). Returns an inline image for png/jpeg/gif/webp, raw markup for svg, and an error for anything else. Capped at 5 MB.',
+        'The bytes of one image asset (id from list_assets): an inline image for png/jpeg/gif/webp, the markup for svg, an error for anything else. Max 5 MB.',
       inputSchema: {
-        id: z.string().describe('The media id (from list_assets entries).'),
-        fileId: z
-          .string()
-          .uuid()
-          .optional()
-          .describe('Optional file id; falls back to the viewer selection.'),
+        id: z.string(),
+        fileId: z.string().optional(),
       },
       annotations: READ_ANNOTATIONS,
     },

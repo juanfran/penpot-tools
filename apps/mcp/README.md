@@ -50,12 +50,28 @@ Write (registered only in `read-write` mode; `destructiveHint` on all but `uploa
 | `upload_media` | Upload images (absolute paths; type checked from the bytes) → `<img src="penpot-media:<id>">`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `undo`         | Undo a write by `writeId` (journal on disk). Parts changed by someone afterwards are kept and listed (layout positions / text layout are recomputed, not conflicts); a token edit is undone in the library, its layers re-resolved.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
-Resources: `penpot://write-guide` (dialect, every op, selectors, responses),
-`penpot://ops/<tool>` (the fields of each op of edit, components, tokens,
-library, pages; generated from the table that validates them),
-`penpot://supported-css` (generated from the writer's own tables, patch vs
-import), `penpot://convert-guide` (design → framework code). In read-only mode
-only the convert guide is listed.
+Resources (all in `src/resources.ts`; each rule lives in exactly one):
+
+| URI                         | Read when                                                                                        |
+| --------------------------- | ------------------------------------------------------------------------------------------------ |
+| `penpot://write-guide`      | First, once per writing session: responses, choosing a tool, patch/import basics, topic index.   |
+| `penpot://guide/markup`     | Texts, borders, paths/SVG, rotation, inheritance, what patch refuses, import details.            |
+| `penpot://guide/layout`     | Fill/hug/fixed sizing, absolute positions and constraints, `index`/`above`/`below`, grid tracks. |
+| `penpot://guide/components` | Copies in markup (`data-component`, overrides), mains and variant sets, the components ops.      |
+| `penpot://guide/tokens`     | `var(--token)` / `data-typography` in markup, `tokenize`, the tokens and library ops.            |
+| `penpot://guide/edit`       | edit ops and `set` props (fills, strokes, gradients), pages and file ops.                        |
+| `penpot://guide/selectors`  | Every selector key (find, edit, tokens, library, get_html), `op #N scope:` lines.                |
+| `penpot://ops/<tool>`       | The fields of each op of edit, components, tokens, library, pages (from the validating table).   |
+| `penpot://supported-css`    | The CSS write_markup accepts, patch vs import (generated from the writer's own tables).          |
+| `penpot://convert-guide`    | Design → framework code (get_html output).                                                       |
+
+In read-only mode only the convert guide and the selectors guide are listed.
+Refusals end with `see: <uri>` naming the resource that explains them, and
+`layout:` warnings point at `penpot://guide/layout`. The tool listing
+(descriptions + schemas) and the instructions have a size budget
+(`src/listing-budget.test.ts`): `dryRun`/`screenshot` are explained once in the
+instructions, op lists live in the `op` enum, and the listing drops the
+`$schema` URI and ±2^53 integer bounds.
 
 Ops are checked before anything is planned: an unknown field, a missing
 required one or a wrong type is refused with the op index, the field and the
@@ -147,7 +163,7 @@ Chromium once: `pnpm exec playwright install chromium`.
 ## How it works
 
 - `src/server.ts` — `createServer({ mode, runtime? })`; `src/index.ts` is the
-  stdio entry. Read-only mode registers only the read tools and the convert guide.
+  stdio entry. Read-only mode registers only the read tools, the convert guide and the selectors guide.
 - `src/runtime.ts` — one `PenpotClient` (`x-client` header) + `ReplicaStore`
   per instance and token: reads reuse the decoded file and only refetch when
   the revision moved (cheap `get-project-files` check). One `Journal`. Read

@@ -34,6 +34,35 @@ function issuesOf(err: unknown): string[] | undefined {
 export const LIST_FILES_HINT =
   'If the file was deleted or the viewer selection is stale, list_files lists the files this token can open (pass fileId/pageId).';
 
+/** The guide topic of each write tool's refusals (`penpot://guide/<topic>`). */
+const TOOL_TOPIC: Record<string, string> = {
+  write_markup: 'markup',
+  edit: 'edit',
+  pages: 'edit',
+  components: 'components',
+  tokens: 'tokens',
+  library: 'tokens',
+};
+
+/**
+ * `see: …` after a refusal: the resource that explains it, so the agent
+ * reads one topic instead of guessing (op fields, selector keys, the
+ * markup dialect, components).
+ */
+export function seeAlso(tool: string, err: unknown, text: string): string {
+  const name = (err as Error | undefined)?.name;
+  const refs: string[] = [];
+  if (name === 'OpsInputError') refs.push(`penpot://ops/${tool}`);
+  else if (name === 'SelectorError') refs.push('penpot://guide/selectors');
+  else if (TOOL_TOPIC[tool]) {
+    refs.push(`penpot://guide/${TOOL_TOPIC[tool]}`);
+    if (name === 'MarkupError') refs.push('penpot://supported-css');
+    if (tool !== 'components' && /\b(component|copy|copies|variants?)\b/i.test(text))
+      refs.push('penpot://guide/components');
+  }
+  return refs.length ? `\nsee: ${refs.join(', ')}` : '';
+}
+
 export function errorText(err: unknown, tool: string): string {
   if (err instanceof PenpotAccessError) return `${tool}: ${err.message}`;
   if (err instanceof PenpotApiError) {
@@ -54,8 +83,11 @@ export function errorText(err: unknown, tool: string): string {
       name === 'MarkupError'
         ? 'the markup cannot be applied (nothing written)'
         : 'refused (nothing written)';
-    return `${tool}: ${what}:\n${issues.map((i) => `- ${i}`).join('\n')}`;
+    const listed = issues.map((i) => `- ${i}`).join('\n');
+    return `${tool}: ${what}:\n${listed}${seeAlso(tool, err, listed)}`;
   }
+  if (err instanceof Error && err.name === 'ComponentError')
+    return `${tool}: ${err.message}${seeAlso(tool, err, err.message)}`;
   // A runtime error is a bug or input of a shape nothing checked: say which.
   if (err instanceof TypeError || err instanceof RangeError || err instanceof ReferenceError)
     return `${tool}: unexpected error (${err.name}: ${err.message}); nothing written`;

@@ -18,7 +18,7 @@ export function registerPagesTool(server: McpServer): void {
     {
       title: 'Pages and files',
       description:
-        'Page ops in order: create {name?, index?} rename {pageId, name} duplicate {pageId, name?} delete {pageId, force?} move {pageId, index} set-background {pageId, color}. pageId "$N" = the page of op N of this call (e.g. the page a create made). A duplicate keeps the layer ids (as Penpot): pass pageId with them. File ops (alone): create-file {name, projectId?} (default: the current file\'s project; list_files lists projects), rename-file {name}.',
+        'Page ops in order; pageId "$N" = the page of op N (e.g. one a create made). A duplicate keeps the layer ids: pass pageId with them. create-file (default: this file\'s project) / rename-file go alone. Fields: penpot://ops/pages.',
       inputSchema: {
         ops: z.array(opSchema(PAGE_OPS)).min(1).max(50),
         fileId: writeCommon.fileId,
