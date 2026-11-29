@@ -31,7 +31,9 @@ of `existingObjects`, else 0,0), `existingObjects` (page objects), `wrap`
 `fontCatalog` + `textRenderer` (fonts and text measurement from the
 instance), `tokens` (the file's tokens: see Tokens), `typographies`
 (the file's library typographies, `{ fileId, typographies }`), `tokensCss`,
-`fontsCss`, `autoLoadFonts`, `background`, `maxWidth/Height`.
+`fontsCss`, `autoLoadFonts`, `background`, `maxWidth/Height` (the measuring
+viewport), `cssParent` (page box of the plain board the top-level elements
+go into: positioned ones keep their CSS coordinates in it, see Root).
 
 ## Pipeline
 
@@ -277,6 +279,15 @@ reported, not linked. Without `ctx.tokens` the CSS name is the token name.
 A single top-level container or text is the root itself (name: `rootName` >
 `data-name` > `New design`); several get a synthetic white board.
 `wrap: 'never'` makes every top-level element a root under `parentId`.
+
+With `cssParent` (markup import into a board without layout) the measure
+page treats the top-level elements as children of that board
+(`MeasureInput.container`): a static one with `left`/`top` becomes
+`position:absolute` (warned: a plain board has no flow), and when any is
+positioned (absolute/fixed, offset relative) the content's containing block
+takes the board's size and the shapes keep their CSS coordinates from the
+board's top-left (`MeasureOutput.origin` + `placed`), instead of
+`rootPosition`.
 
 The measuring viewport is `maxWidth` wide (`DEFAULT_VIEWPORT_WIDTH`, 2400;
 markup import: `build.maxWidth`; `write_markup` does not expose it). A

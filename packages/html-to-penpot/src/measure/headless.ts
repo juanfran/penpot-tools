@@ -111,6 +111,14 @@ export interface MeasureInput {
    * visible to the walker as authored values.
    */
   sizeOverrides?: ReadonlyArray<SizeOverride>;
+  /**
+   * The top-level elements are children of a board of this size without a
+   * layout (no flow in Penpot): a static one with `left`/`top` is measured as
+   * `position:absolute` (marked `data-penpot-placed`), and when any top-level
+   * element is positioned the content's containing block takes this size, so
+   * `right`/`bottom`/`%` resolve against the board (`MeasureOutput.placed`).
+   */
+  container?: { width: number; height: number };
 }
 
 export interface SizeOverride {
@@ -162,6 +170,10 @@ export interface MeasureOutput {
   warnings: string[];
   /** URLs the sandbox refused to load, deduplicated, in request order. */
   blockedRequests: string[];
+  /** Where the content's top-left (every `rect` is relative to it) is in its containing block. */
+  origin: { x: number; y: number };
+  /** With `container`: a top-level element is positioned, so CSS coordinates place it. */
+  placed: boolean;
 }
 
 /**
@@ -357,6 +369,31 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
       );
     });
 
+    const placed = input.container
+      ? await page.evaluate(({ width, height }) => {
+          const inner = document.getElementById('penpot-inner');
+          if (!inner) return false;
+          let positioned = false;
+          for (const el of Array.from(inner.children) as HTMLElement[]) {
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none') continue;
+            const offsets = cs.left !== 'auto' || cs.top !== 'auto';
+            if (cs.position === 'static' && offsets) {
+              el.style.setProperty('position', 'absolute');
+              el.setAttribute('data-penpot-placed', '');
+            }
+            if (cs.position !== 'static' && (cs.position !== 'relative' || offsets))
+              positioned = true;
+          }
+          if (positioned) {
+            inner.style.width = `${width}px`;
+            inner.style.height = `${height}px`;
+          }
+          document.documentElement.getBoundingClientRect();
+          return positioned;
+        }, input.container)
+      : false;
+
     if (input.sizeOverrides?.length) {
       // `data-penpot-walker`: the walker does not read it as authored CSS.
       await page.evaluate((css) => {
@@ -389,6 +426,8 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
         ...(result.warnings ?? []),
       ],
       blockedRequests: [...blocked],
+      origin: result.origin ?? { x: 0, y: 0 },
+      placed,
     };
   } finally {
     await context.close();

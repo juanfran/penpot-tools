@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { planMarkupImport, planMarkupPatch } from '@penpot-tools/markup';
+import { describeLanded, planMarkupImport, planMarkupPatch } from '@penpot-tools/markup';
 import {
   composePlans,
   planLinkMatching,
@@ -115,7 +115,12 @@ export function registerWriteMarkupTool(server: McpServer): void {
           ...(penpot ? { penpot } : {}),
           build: { fontCatalog: catalog },
         });
-        const created = plan.landed.map((l) => `created ${l}`);
+        // Where each root landed, read from the written file (after the layout pass).
+        const created = (written: ReplicaFile | undefined) =>
+          (written
+            ? describeLanded(written, pageId as Uuid, plan.rootIds, parentId as Uuid | undefined)
+            : plan.landed
+          ).map((l) => `created ${l}`);
         let link: LinkReport | undefined;
         const write: WritePlan = args.tokenize
           ? composePlans(current, [
@@ -141,8 +146,8 @@ export function registerWriteMarkupTool(server: McpServer): void {
           dryRun: args.dryRun,
           screenshot: args.screenshot,
           targetLine: targetLine(current, pageId, ids, parentId ? ` · into ${parentId}` : ''),
-          extra: [
-            ...created,
+          extra: (written) => [
+            ...created(written),
             ...(link ? [`tokenize: ${(link as LinkReport).summary}`] : []),
             'next: get_html({shapeId, editable:true}) to read it back for patch edits.',
           ],

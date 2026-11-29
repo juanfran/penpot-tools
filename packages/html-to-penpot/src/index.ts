@@ -116,6 +116,20 @@ function viewportWidthWarnings(
   return out;
 }
 
+/** Static top-level elements with `left`/`top` measured as absolute (`MeasureInput.container`). */
+function placedWarnings(nodes: readonly MeasuredNode[], tree: ReturnType<typeof buildTree>) {
+  const out: string[] = [];
+  for (const n of nodes) {
+    if (n.parentIndex !== null || n.dataAttrs['data-penpot-placed'] === undefined) continue;
+    const id = tree.nodeToShape.get(n.index);
+    const shape = id ? tree.shapes.find((s) => s.id === id) : undefined;
+    out.push(
+      `${JSON.stringify(shape?.name ?? n.semanticTag)}: left/top without position: placed as position:absolute (a board without layout has no flow)`,
+    );
+  }
+  return out;
+}
+
 export async function buildShapesFromHtml(
   rawHtml: string,
   ctx: BuildContext,
@@ -155,11 +169,19 @@ export async function buildShapesFromHtml(
     maxWidth: ctx.maxWidth,
     maxHeight: ctx.maxHeight,
     ...(baseUrl ? { network: { penpotBaseUrl: baseUrl } } : {}),
+    ...(ctx.cssParent
+      ? { container: { width: ctx.cssParent.width, height: ctx.cssParent.height } }
+      : {}),
   };
-  const { nodes: firstNodes, warnings: walkerWarnings } = await measureHtml(measureInput);
+  const first = await measureHtml(measureInput);
+  const { nodes: firstNodes, warnings: walkerWarnings } = first;
+  let measured = first;
 
   const parentId = (ctx.parentId ?? ROOT_ID) as Uuid;
   const offsetFor = (list: MeasuredNode[]) => {
+    // Positioned top-level elements: their CSS coordinates in the parent box.
+    if (ctx.cssParent && measured.placed)
+      return { x: ctx.cssParent.x + measured.origin.x, y: ctx.cssParent.y + measured.origin.y };
     if (ctx.rootPosition) return ctx.rootPosition;
     const size = contentSize(list);
     return ctx.existingObjects
@@ -200,6 +222,7 @@ export async function buildShapesFromHtml(
     const second = await measureHtml({ ...measureInput, sizeOverrides: overrides });
     const merged = mergeFittedNodes(firstNodes, second.nodes, tree);
     if (merged) {
+      measured = second;
       nodes = merged;
       tree = build(nodes);
       textWarnings = await measureTexts(tree);
@@ -218,6 +241,7 @@ export async function buildShapesFromHtml(
       ...walkerWarnings,
       ...tree.warnings,
       ...viewportWidthWarnings(nodes, tree, viewportWidth(ctx.maxWidth)),
+      ...placedWarnings(nodes, tree),
       ...textWarnings,
     ],
     measured: nodes,

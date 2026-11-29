@@ -47,8 +47,13 @@ describe('write_markup import into a flex board', () => {
       markup: box('N1') + box('N2'),
     });
     expect(res.isError, res.text).toBe(false);
-    expect(res.text).toMatch(/created "N1" [0-9a-f-]{36}: item 2 of 3 of flex row "Row"/);
-    expect(res.text).toMatch(/created "N2" [0-9a-f-]{36}: item 3 of 3 of flex row "Row"/);
+    // bounds after the layout pass, relative to the board
+    expect(res.text).toMatch(
+      /created "N1" [0-9a-f-]{36}: item 2 of 3 of flex row "Row" · at 30,0 40×40/,
+    );
+    expect(res.text).toMatch(
+      /created "N2" [0-9a-f-]{36}: item 3 of 3 of flex row "Row" · at 80,0 40×40/,
+    );
     let objs = objectsOf(h.penpotClient.server(s.file.id), s.file.pageId);
     const id = (name: string) => String(Object.values(objs).find((o) => o['name'] === name)!['id']);
     const flow = () => [...(objs[s.row]!['shapes'] as string[])].reverse();
@@ -66,5 +71,24 @@ describe('write_markup import into a flex board', () => {
     objs = objectsOf(h.penpotClient.server(s.file.id), s.file.pageId);
     expect(flow()).toEqual([id('N0'), s.r1, id('N1'), id('N2')]);
     expect(objs[s.r1]!['x']).toBe(50);
+  });
+});
+
+describe('write_markup import into a board without layout', () => {
+  it('places position:absolute elements at their left/top in the board', async () => {
+    const file = makeFile();
+    const plain = frame({ name: 'Plain', x: 200, y: 100, width: 300, height: 200 });
+    seed(file, file.pageId, [plain]);
+    h = await createTestServer({ files: [file] });
+    const res = await h.callTool('write_markup', {
+      mode: 'import',
+      target: plain.id,
+      markup: `<div data-name="Badge" style="position:absolute;left:24px;top:16px;width:40px;height:20px;background:#00f"></div>`,
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/created "Badge" [0-9a-f-]{36}: on top in "Plain" · at 24,16 40×20/);
+    const objs = objectsOf(h.penpotClient.server(file.id), file.pageId);
+    const badge = Object.values(objs).find((o) => o['name'] === 'Badge')!;
+    expect([badge['x'], badge['y']]).toEqual([224, 116]);
   });
 });

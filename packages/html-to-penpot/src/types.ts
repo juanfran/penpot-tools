@@ -379,6 +379,15 @@ export interface BuildContext {
    */
   rootPosition?: { x: number; y: number };
   /**
+   * Page box of the board without layout the top-level elements become
+   * children of (markup import into a plain board). When one of them is
+   * positioned (`position:absolute|fixed`, offset `relative`, or `left`/`top`
+   * on a static one: measured as absolute, warned), the content keeps its CSS
+   * coordinates in that box (`left`/`top`/`right`/`bottom`/`%` against it)
+   * instead of going to `rootPosition`.
+   */
+  cssParent?: { x: number; y: number; width: number; height: number };
+  /**
    * Objects of the target page (`page.objects`). Used to place the new board
    * where it neither covers nor is covered by existing content.
    */
