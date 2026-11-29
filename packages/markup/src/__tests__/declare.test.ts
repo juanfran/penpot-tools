@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { simulate, type ReplicaFile, type Uuid, type WritePlan } from '@penpot-tools/penpot-edit';
-import { makeFile } from '@penpot-tools/penpot-edit/testing';
+import {
+  applyChanges,
+  simulate,
+  type ReplicaFile,
+  type Uuid,
+  type WritePlan,
+} from '@penpot-tools/penpot-edit';
+import { compareReplicas, makeFile } from '@penpot-tools/penpot-edit/testing';
 import { planMarkupImport } from '../import.ts';
 import { MarkupError, planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
@@ -9,9 +15,14 @@ import { sameSizeText } from './helpers.ts';
 
 type Rec = Record<string, any>;
 
+/** Simulate the plan (no hazard, a sound structure), and check its inverse undoes it exactly. */
 function applyPlan(file: ReplicaFile, plan: WritePlan): ReplicaFile {
   const sim = simulate(file, plan.changes, plan.intents ? { intents: plan.intents } : {});
   expect(sim.hazards).toEqual([]);
+  expect(sim.structure).toEqual([]);
+  const back = structuredClone(sim.post);
+  applyChanges(back, plan.inverse);
+  expect(compareReplicas(back, file)).toEqual([]);
   return sim.post;
 }
 
@@ -180,6 +191,61 @@ describe('data-main / data-variants on import', () => {
         .map((k) => k['variantName'])
         .sort(),
     ).toEqual(['Ghost', 'Outline', 'Primary']);
+  });
+
+  it('a new variant duplicating an existing value is the one renamed; the old copies keep theirs', async () => {
+    const { post, pageId, objects: o } = await importSystem();
+    const set = byName(o, 'Button').find((s) => s['isVariantContainer'])!;
+    const primary = kids(o, set['id']).find((k) => k['variantName'] === 'Primary')!;
+    const plan = await planMarkupImport({
+      file: post,
+      pageId,
+      parentId: set['id'],
+      markup: `<div data-main data-variant="Kind=Primary" style="display:flex;padding:4px"><span data-name="Label">Dup</span></div>`,
+      build: { autoLoadFonts: false },
+    });
+    expect(plan.warnings.join('\n')).toMatch(
+      /"Kind=Primary": value of Kind "Primary" stored as "Primary \(1\)"/,
+    );
+    expect(plan.components?.[0]).toMatch(/Kind=Primary \(1\)/);
+    const after = applyPlan(post, plan);
+    const comps = after.data.components as Rec;
+    expect(comps[primary['componentId'] as string]['variantProperties']).toEqual([
+      { name: 'Kind', value: 'Primary' },
+    ]);
+    const ao = pageObjects(after, pageId) as Objects;
+    expect(
+      kids(ao, set['id'])
+        .map((k) => k['variantName'])
+        .sort(),
+    ).toEqual(['Ghost', 'Primary', 'Primary (1)']);
+  });
+
+  it('two new mains with one value: the second is renamed and copies resolve to what is stored', async () => {
+    const file: ReplicaFile = makeFile();
+    const pageId = (file as ReplicaFile & { pageId: Uuid }).pageId;
+    const plan = await planMarkupImport({
+      file,
+      pageId,
+      position: { x: 0, y: 0 },
+      markup: `<div data-name="Root" style="display:flex;flex-direction:column;gap:16px">
+        <div data-variants="Tag" style="display:flex;gap:8px;padding:8px">
+          <div data-main data-variant="Kind=A" style="display:flex;padding:4px;background:#111111"><span data-name="Label">First</span></div>
+          <div data-main data-variant="Kind=A" style="display:flex;padding:4px;background:#222222"><span data-name="Label">Second</span></div>
+        </div>
+        <div data-component="Tag" data-variant="Kind=A" data-name="Use"></div>
+      </div>`,
+      build: { autoLoadFonts: false },
+    });
+    expect(plan.warnings.join('\n')).toMatch(/value of Kind "A" stored as "A \(1\)"/);
+    const post = applyPlan(file, plan);
+    const o = pageObjects(post, pageId) as Objects;
+    const comps = Object.values(post.data.components ?? {}) as unknown as Rec[];
+    const stored = (v: string) =>
+      comps.find((c) => (c['variantProperties'] as Rec[])[0]!['value'] === v)!;
+    const first = o[stored('A')['mainInstanceId']]!;
+    expect(first['fills']).toEqual([{ fillColor: '#111111', fillOpacity: 1 }]);
+    expect(byName(o, 'Use')[0]!['componentId']).toBe(stored('A')['id']);
   });
 
   it('a <style>, comments and whitespace are not variants (the style still applies)', async () => {

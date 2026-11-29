@@ -139,8 +139,8 @@ Dialect (it is the converter's own output):
   its border declarations (or set them to \`none\`). Padding is stored as
   written: a border (Penpot's inner stroke) takes no room.
 - Copies (nested ones too) print \`data-component\` (+ \`data-variant\`): changing \`data-variant\`
-  switches the variant, a new \`data-component\` swaps (alone: nothing inside
-  that copy may change in the same patch). Text / \`data-hidden\` / colour
+  switches the variant (several properties: one switch), a new \`data-component\` swaps (alone: nothing inside
+  that copy may change in the same patch; a copy-root edit the new one differs in is dropped, warned). Text / \`data-hidden\` / colour
   edits inside a copy are overrides. Mains print \`data-main="Name"\`, variant
   sets \`data-variants="Set"\` and their variants \`data-main\` +
   \`data-variant\`: read-only in patch (new ones: import). A new element
@@ -247,7 +247,9 @@ the response lists \`copies: "Day" ×7 (Day cell / State=Default) · 9 overrides
 it out; every child is a variant: \`data-main\` (empty) +
 \`data-variant="Prop=Value, …"\` (nothing else inside a set: labels go
 outside). Copies of them may follow in the same markup. Import into an
-existing set (\`target\` = its id) adds variants to it. The response lists
+existing set (\`target\` = its id) adds variants to it (a duplicate value is
+renamed on the new variant, never an existing one; changes to existing
+variants are warned). The response lists
 \`created component "Icon / Wave" <id> (main <id>)\` and
 \`created variant set <id> · Button: Kind=Primary|Ghost · Kind=Primary (component <id>, main <id>); …\`.
 Read back prints the same attributes.
@@ -323,10 +325,10 @@ that exact component (a variant too); a variant set's name means the set: add
 | --- | --- |
 | create | \`ids\` or \`selector\` (one board becomes the main; several get wrapped), \`name\` |
 | instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\` (default: the \`above\`/\`below\` sibling's), \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (see Placement), \`libraryFileId\`. Many copies: \`data-component\` in \`write_markup\` |
-| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (children follow constraints), \`color\` (hex or colour token name: recolours the vector layers inside, token bound)) |
+| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (children follow constraints), \`color\` (hex or colour token name: recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)) |
 | reset / detach | \`id\` (copy root), \`layer\` (reset: a nested copy inside it) |
 | swap | \`id\` (copy), \`layer\` (nested copy inside it, as override), \`component\`, \`variant\`, \`keepOverrides\` (default true; false = plain swap) |
-| switch-variant | \`id\`, \`layer\`, \`property\` (name), \`value\` |
+| switch-variant | \`id\`, \`layer\`, \`property\` (name), \`value\` (several: \`data-variant\` in write_markup) |
 | rename / delete / restore | \`component\` (+ \`name\`) |
 | combine-as-variants | \`ids\` (mains), \`name\` (set name; default: the mains' common path, else "Component"), \`properties\` (names for the value columns the mains' paths make: \`Nav / Active / Row\` + \`["State","Layout"]\`; default \`Property N\`). The op line lists the set: \`Nav: State=Active\\|Inactive, …\`. As Penpot, the set wraps the mains where they are (+30 px, no layout): layers it overlaps are warned (\`data-variants\` in write_markup lays a set out instead) |
 | create-variant-set / add-variant | \`component\`; create-variant-set \`duplicate\` (default true: like Penpot, a second variant is added). The op line lists each variant made (properties, ids) |
@@ -340,9 +342,12 @@ swap and switch-variant carry the old copy's overrides to the layers that
 correspond (same main name and parent path; else, for paint and swapped
 copies, the same type and place among siblings: the n-th path of another
 icon): text, fills / strokes and their tokens, hidden, swapped nested
-copies… where both components agree. A resized copy keeps its size when
-both mains have the same size (children follow constraints). A text whose
-mains differ in text keeps its letters with the new styles (\`text, restyled\`).
+copies… where both components agree. Only what the copy overrode counts:
+the old variant's own design (its main's overrides) gives way. A resized
+copy keeps its size when both mains have the same size (children follow
+constraints; a layer moved inside it is warned). A text the copy changed
+whose mains differ in text keeps its letters with the new styles and their
+tokens (\`text, restyled\`).
 A swapped copy takes its component's name, as in Penpot (the diff notes
 \`renamed "old" → "new"\`).
 The diff notes \`kept overrides: …\` on the copy; a warning names each

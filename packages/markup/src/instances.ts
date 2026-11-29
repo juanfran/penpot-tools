@@ -22,6 +22,7 @@ import {
   ComponentError,
   componentFullName,
   composePlans,
+  formulaToProperties,
   mapOverrides,
   planInstantiate,
   planOverride,
@@ -29,6 +30,7 @@ import {
   planSwitchVariant,
   resolveComponentRef,
   simulate,
+  UPDATABLE_ATTRS,
   type Change,
   type ComponentRecord,
   type ReplicaFile,
@@ -177,10 +179,12 @@ export function extractInstances(
       const style = parseStyle(n.attrs.get('style'));
       const ref = n.attrs.get(ATTR.component);
       const isNew = opts.mode === 'import' || !n.attrs.has(ATTR.id);
+      const inner = () => ({
+        layout: layoutFromDecls(style),
+        row: (style.get('flex-direction') ?? 'row').startsWith('row'),
+      });
       if (ref === undefined || !isNew) {
-        const layout = layoutFromDecls(style);
-        const dir = style.get('flex-direction') ?? 'row';
-        visit(n.children, { layout, row: dir.startsWith('row') });
+        visit(n.children, inner());
         continue;
       }
       const label0 = n.attrs.get(ATTR.name) ?? ref;
@@ -196,7 +200,7 @@ export function extractInstances(
         warnings.push(`"${label0}": ${err.message}; created as plain layers`);
         n.attrs.delete(ATTR.component);
         n.attrs.delete(ATTR.variant);
-        visit(n.children, { layout: layoutFromDecls(style), row: true });
+        visit(n.children, inner());
         continue;
       }
       for (const w of resolved.warnings) warnings.push(`"${label0}": ${w}`);
@@ -591,6 +595,15 @@ async function instanceOverrides(run: Run, spec: InstanceSpec, id: Uuid, slot: R
       }
       if (want && (copy[attr] ?? 'fix') !== want) attrs[attr] = want;
     }
+  } else {
+    // no layout parent: a copy root that hugs its content (the main's `auto`)
+    // would shrink back from an authored size; fixed on that axis instead
+    for (const [axis, attr] of [
+      ['w', 'layoutItemHSizing'],
+      ['h', 'layoutItemVSizing'],
+    ] as const) {
+      if (spec.authored[axis] && copy[attr] === 'auto') attrs[attr] = 'fix';
+    }
   }
   // fill axes are sized by the layout pass; px sizes resize the copy
   const sb = boxOf(slot as ShapeRec);
@@ -914,9 +927,70 @@ async function textOverride(
 /**
  * Patch: an existing copy whose `data-component` / `data-variant` changed.
  * A new component is a swap keeping the overrides; a new variant formula is
- * one `planSwitchVariant` per changed property (Penpot's switch, keeping
- * overrides where both variants agree).
+ * one `planSwitchVariant` with every changed property (Penpot's switch,
+ * keeping overrides where both variants agree).
  */
+/** Copy-root attrs a switch replaces that this patch may have edited (geometry and name excepted: the copy keeps its place, the rename is noted). */
+const EDITABLE_ROOT_ATTRS = UPDATABLE_ATTRS.filter(
+  (a) =>
+    ![
+      'x',
+      'y',
+      'width',
+      'height',
+      'selrect',
+      'points',
+      'transform',
+      'transformInverse',
+      'positionData',
+      'name',
+      'shapes',
+      'content',
+    ].includes(a),
+);
+
+/**
+ * Push a swap / variant switch of copy `id`: an edit this same patch made to
+ * the copy root that the switch does not keep (the new component differs
+ * there) is warned as the user's edit dropped, instead of the switch's
+ * generic "overrides … not kept" about the root.
+ */
+function pushSwitch(
+  run: Run,
+  id: Uuid,
+  label: string,
+  plan: WritePlan,
+  target: ComponentRecord | undefined,
+  changed: 'variant' | 'component',
+): void {
+  const orig = pageObjects(run.file, run.pageId)[id] as Rec | undefined;
+  const before = objectsOf(run)[id];
+  const edited = EDITABLE_ROOT_ATTRS.filter(
+    (a) => orig && before && !deepEqual(orig[a] ?? null, before[a] ?? null),
+  );
+  const from = run.warnings.length;
+  push(run, plan);
+  const after = objectsOf(run)[id];
+  const dropped = edited.filter((a) => !deepEqual(after?.[a] ?? null, before?.[a] ?? null));
+  if (!dropped.length) return;
+  const named = new Set(dropped);
+  // the switch's own warning about the root, when it lists only these attrs
+  const rootLoss = /^overrides on "[^"]*" not kept in "[^"]*": (.*)$/;
+  const added = run.warnings.splice(from).filter((w) => {
+    const m = rootLoss.exec(w);
+    return !m || !m[1]!.split('; ').every((l) => named.has(l.split(' ')[0]!));
+  });
+  run.warnings.push(...added);
+  const props = (target?.variantProperties ?? []).map((p) => `${p.name}=${p.value}`).join(', ');
+  const name = target
+    ? `${componentFullName(target)}${props ? ` [${props}]` : ''}`
+    : 'the new component';
+  const what = dropped.map((a) => (a === 'appliedTokens' ? 'tokens' : a)).join(', ');
+  run.warnings.push(
+    `${label}: your edit to ${what} was dropped: "${name}" differs there and a switch keeps an override only where both variants agree; change data-${changed} alone, then re-read and edit`,
+  );
+}
+
 function switchCopy(run: Run, sw: CopySwitch): string | undefined {
   const shape = objectsOf(run)[sw.id];
   if (!shape) return undefined;
@@ -929,26 +1003,37 @@ function switchCopy(run: Run, sw: CopySwitch): string | undefined {
       });
       for (const w of r.warnings) run.warnings.push(`${label}: ${w}`);
       if (r.componentId === shape['componentId']) return undefined;
-      push(
+      pushSwitch(
         run,
+        sw.id,
+        label,
         planSwap(run.scratch, run.libs, sw.id, r.componentId, {
           libraryFileId: r.fileId,
           keepTouched: true,
         }),
+        r.component,
+        'component',
       );
       return `${label} swapped to ${componentFullName(r.component)}${r.variant ? ` / ${r.variant}` : ''}`;
     }
-    const want = parseFormula(sw.variant ?? '');
-    const was = parseFormula(sw.oldVariant ?? '');
+    const want = new Map(formulaToProperties(sw.variant ?? '').map((p) => [p.name, p.value]));
+    const was = new Map(formulaToProperties(sw.oldVariant ?? '').map((p) => [p.name, p.value]));
     let componentId = shape['componentId'] as Uuid;
-    for (const [prop, value] of want) {
-      if (was.get(prop) === value) continue;
-      const p = planSwitchVariant(run.scratch, run.libs, sw.id, { property: prop, value });
-      push(run, p);
+    // every changed property in one switch (a hop per property would go
+    // through intermediate variants, dropping overrides the old and the
+    // final variant agree on)
+    const values = [...want]
+      .filter(([prop, value]) => was.get(prop) !== value)
+      .map(([property, value]) => ({ property, value }));
+    const lib = run.libs.find((l) => l.id === shape['componentFile']) ?? run.scratch;
+    const compOf = (id: Uuid) =>
+      (lib.data.components ?? {})[id] as unknown as ComponentRecord | undefined;
+    if (values.length) {
+      const p = planSwitchVariant(run.scratch, run.libs, sw.id, { values });
+      pushSwitch(run, sw.id, label, p, compOf(p.componentId), 'variant');
       componentId = p.componentId;
     }
-    const lib = run.libs.find((l) => l.id === shape['componentFile']) ?? run.scratch;
-    const comp = (lib.data.components ?? {})[componentId] as unknown as ComponentRecord | undefined;
+    const comp = compOf(componentId);
     const got = new Map((comp?.variantProperties ?? []).map((p) => [p.name, p.value]));
     const off = [...want].filter(([k, v]) => got.get(k) !== v);
     if (off.length)
@@ -961,15 +1046,4 @@ function switchCopy(run: Run, sw: CopySwitch): string | undefined {
     run.errors.push(`${label}: ${err.message}`);
     return undefined;
   }
-}
-
-function parseFormula(s: string): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const part of s.split(',')) {
-    const i = part.indexOf('=');
-    if (i < 0) continue;
-    const k = part.slice(0, i).trim();
-    if (k) out.set(k, part.slice(i + 1).trim());
-  }
-  return out;
 }

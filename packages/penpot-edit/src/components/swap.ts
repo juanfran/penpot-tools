@@ -28,7 +28,7 @@ import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { PlanBuilder } from './builder.ts';
 import { movedShape, resizeWithConstraints, selrectXY } from './geometry.ts';
 import { cloneComponent, SWAP_KEEP_ATTRS } from './instantiate.ts';
-import { recolorVectorsInto, type Recolor } from './overrides.ts';
+import { recolorVectorsInto, VECTOR_TYPES, type Recolor } from './overrides.ts';
 import {
   childIds,
   ComponentError,
@@ -381,17 +381,20 @@ function allowedSwitchAttr(attr: string, type: string): boolean {
  * Penpot `switch-text-change-value`, plus one deliberate difference: when
  * Penpot keeps nothing (the two mains differ in their text, usually also in
  * their styles: "Primary" in white, "Ghost" in teal) but the copy changed the
- * letters, the letters are kept with the new main's styles (`restyled`).
- * Only the copy's own style overrides are then lost (`lostStyle`).
+ * letters itself (`ownText`: not the old main's own label, which the new
+ * variant replaces), the letters are kept with the new main's styles
+ * (`restyled`). Only the copy's own style overrides are then lost
+ * (`lostStyle`).
  */
 function switchTextValue(
   prev: Rec,
   current: Rec,
   ref: Rec,
   touched: string[],
+  ownText: boolean,
 ): { value: Rec; restyled?: boolean; lostStyle?: boolean } {
   const value = penpotSwitchText(prev, current, ref, touched);
-  if (value !== current || !touched.includes('text-content-text')) return { value };
+  if (value !== current || !ownText || !touched.includes('text-content-text')) return { value };
   const lostStyle = touched.includes('text-content-attribute');
   if (!textContentDiffType(prev, current).has('text-content-structure'))
     return { value: copyTextKeys(prev, current), restyled: true, lostStyle };
@@ -496,8 +499,13 @@ function updateAttrsOnSwitch(
   filter: {
     skip?: ReadonlySet<string>;
     only?: ReadonlySet<string>;
-    /** Groups whose loss is warned (default all). */
-    warn?: ReadonlySet<string>;
+    /**
+     * Groups the copy overrode itself (`KeepSet.own`; default all): only their
+     * loss is warned, and only they get the deliberate differences (a text
+     * kept restyled, a same-value token carried). The rest is the old main's
+     * own design, which the new variant replaces.
+     */
+    own?: ReadonlySet<string>;
   } = {},
 ): PairResult {
   const pr = selrectXY(prevRoot);
@@ -519,10 +527,11 @@ function updateAttrsOnSwitch(
   let restyled = false;
   /** Paint attrs carried as a recolour only (their other tokens stay the new main's). */
   const colorOnly = new Set<string>();
+  const isOwn = (g: string) => !filter.own || filter.own.has(g);
   const loss = (attr: string, why: string) => {
     if (DERIVED.has(attr) || (textAuto && (attr === 'width' || attr === 'height'))) return;
     const g = resolveSyncGroup(previousRaw.type, attr);
-    if (filter.warn && g && !filter.warn.has(g)) return;
+    if (g && !isOwn(g)) return;
     if (!overridden(attr)) return;
     lost.push(`${attr === 'content' && current.type === 'text' ? 'text' : attr} (${why})`);
   };
@@ -539,7 +548,7 @@ function updateAttrsOnSwitch(
       !deepEqual(ref[attr] ?? null, cur[attr] ?? null);
     const typeChange = attr === 'content' && previousRaw.type !== current.type;
     if (equal) {
-      if (allowed && !disagree && !typeChange) sameValue.add(attr);
+      if (allowed && !disagree && !typeChange && isOwn(group)) sameValue.add(attr);
       continue;
     }
     if (equalGeometry(previous, ref, attr)) continue;
@@ -581,10 +590,11 @@ function updateAttrsOnSwitch(
         cur['content'] as Rec,
         ref['content'] as Rec,
         touched,
+        isOwn('text-content-text'),
       );
       val = t.value;
       restyled = t.restyled === true;
-      if (t.lostStyle && (!filter.warn || filter.warn.has('text-content-attribute')))
+      if (t.lostStyle && isOwn('text-content-attribute'))
         lost.push('text styles (the two components differ in them)');
     } else if (pathChange) {
       if (attr === 'content') loss('content', 'path edits are not carried (not implemented)');
@@ -644,6 +654,8 @@ function updateAttrsOnSwitch(
   const carried: string[] = [];
   const tokenGroups = new Set<string>();
   const carry = (attr: string, removeMissing: boolean) => {
+    // a text kept restyled has the new main's styles: their tokens stay the new main's
+    if (attr === 'content' && restyled) return;
     for (const t of tokenAttrsOf(attr)) {
       if (colorOnly.has(attr) && t !== 'fill' && t !== 'strokeColor') continue;
       const p = prevTokens[t];
@@ -958,6 +970,16 @@ function keepTouched(
   const skip = new Set(size ? ['geometry-group'] : []);
   const paintSkip = new Set([...skip, ...PAINT_GROUPS]);
   if (size) kept.push(`the copy (size ${round2(size.width)}×${round2(size.height)})`);
+  /**
+   * With the size kept, the new copy's layers take their constraint places
+   * (geometry is not carried): a layer the copy moved, resized or rotated
+   * inside itself loses that, said in the warnings.
+   */
+  const reshaped = size ? reshapedInside(libs, before, original, base, size) : undefined;
+  const geometryLost = (s: ShapeRecord, own: Set<string>) =>
+    !!reshaped && s.id !== original.id && own.has('geometry-group') && reshaped(s);
+  const GEOMETRY_LOST =
+    'position / size (the copy keeps its size: its layers take their constraint places)';
   const related = new Set<Uuid>([newRootId]);
   const pair = (
     s: ShapeRecord,
@@ -981,7 +1003,7 @@ function keepTouched(
       base.root,
       {
         skip: skipPaint(s) || skipPaint(into) ? paintSkip : skip,
-        warn: own,
+        own,
         ...(only ? { only } : {}),
       },
     );
@@ -992,13 +1014,14 @@ function keepTouched(
         !(s.id === original.id && l.startsWith('name ')) &&
         !(quietPaint(s) && /^(fills|strokes) /.test(l)),
     );
+    if (!only && geometryLost(s, own)) lost.push(GEOMETRY_LOST);
     if (lost.length) b.warn(`overrides on ${where(s)} not kept in "${target}": ${lost.join('; ')}`);
   };
   const notKept = (s: ShapeRecord, groups: string[], own: Set<string>) => {
     const normal = groups.filter(
       (t) =>
         !t.startsWith(SWAP_SLOT_PREFIX) &&
-        !skip.has(t) &&
+        (!skip.has(t) || (t === 'geometry-group' && geometryLost(s, own))) &&
         own.has(t) &&
         !(quietPaint(s) && PAINT_GROUPS.has(t)),
     );
@@ -1098,13 +1121,12 @@ function keepTouched(
   if (kept.length) b.note(pageId, newRootId, `kept overrides: ${kept.join('; ')}`);
 }
 
-/** Layers a whole-copy recolour paints (`recolorVectorsInto`'s). */
-const VECTOR_TYPES = new Set(['path', 'bool', 'rect', 'circle']);
-
 /**
  * The one paint (colour, opacity, token) of every visible stroke and solid
  * fill of the vector layers of `rootId`'s tree; undefined when they differ
- * or there is none.
+ * or there is none. Hidden layers are not looked at (their paint shows
+ * nowhere); `recolorVectorsInto` still recolours them, as CSS `currentColor`
+ * would, so they match once shown.
  */
 function uniformPaint(objects: Objects, rootId: Uuid): Recolor | undefined {
   const seen = new Map<string, Recolor>();
@@ -1246,6 +1268,64 @@ function sizeToKeep(
   if (close(o.w, m.w) && close(o.h, m.h)) return undefined;
   if (!close(n.w, m.w) || !close(n.h, m.h)) return undefined;
   return { width: o.w, height: o.h };
+}
+
+/**
+ * For a switch that keeps the copy's size: which layers of the old copy sit
+ * elsewhere than the old main's layer would after the same resize (its
+ * constraints followed, in a scratch copy of the main): moved, resized or
+ * rotated by the copy itself. Compared relative to the copy root.
+ */
+function reshapedInside(
+  libs: Map<Uuid, ReplicaFile>,
+  before: Objects,
+  original: ShapeRecord,
+  base: { root: ShapeRecord; objects: Objects },
+  size: { width: number; height: number },
+): (s: ShapeRecord) => boolean {
+  const rootId = base.root.id as Uuid;
+  const pageId = 'probe' as Uuid;
+  const objects: Record<string, Rec> = {
+    [ROOT_ID]: { id: ROOT_ID, type: 'frame', name: 'Root', parentId: ROOT_ID, frameId: ROOT_ID },
+  };
+  for (const id of [rootId, ...getChildrenIds(base.objects, rootId)])
+    objects[id] = structuredClone(base.objects[id]) as Rec;
+  objects[rootId] = { ...objects[rootId], parentId: ROOT_ID, frameId: ROOT_ID };
+  objects[ROOT_ID]!['shapes'] = [rootId];
+  const probe = new PlanBuilder({
+    id: 'probe' as Uuid,
+    name: 'probe',
+    revn: 0,
+    vern: 0,
+    features: [],
+    data: { pages: [pageId], pagesIndex: { [pageId]: { id: pageId, name: 'probe', objects } } },
+    tokens: null,
+  } as unknown as ReplicaFile);
+  let ok = true;
+  try {
+    resizeWithConstraints(probe, pageId, rootId, size.width, size.height);
+  } catch {
+    ok = false;
+  }
+  const rel = (s: ShapeRecord | undefined, root: ShapeRecord | undefined) => {
+    const o = selrectXY(root);
+    return ((s?.points as Array<{ x: number; y: number }> | undefined) ?? []).map((p) => ({
+      x: p.x - o.x,
+      y: p.y - o.y,
+    }));
+  };
+  return (s) => {
+    // under a flex / grid board the layout places the layer, not its geometry
+    const up = parentsOf(before, s.id as Uuid);
+    const stop = up.findIndex((p) => p.id === original.id);
+    if ((stop < 0 ? up : up.slice(0, stop + 1)).some((p) => hasLayout(p))) return false;
+    const ref = refChildOf(libs, before, s, rootId);
+    if (!ok || !ref) return true;
+    const a = rel(s, original);
+    const e = rel(probe.shape(pageId, ref.shape.id as Uuid), probe.shape(pageId, rootId));
+    if (a.length !== e.length) return true;
+    return a.some((p, i) => Math.abs(p.x - e[i]!.x) > 1e-2 || Math.abs(p.y - e[i]!.y) > 1e-2);
+  };
 }
 
 /**

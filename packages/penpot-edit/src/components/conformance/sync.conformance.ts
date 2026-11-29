@@ -26,6 +26,7 @@ import {
   planCreateComponent,
   planInstantiate,
   planOverride,
+  planSwitchVariant,
 } from '../index.ts';
 import type { Objects, Rec } from '../model.ts';
 import { PenpotOracle } from './oracle.ts';
@@ -40,6 +41,7 @@ const id = () => randomUUID() as Uuid;
 const u = (x: string) => `P.uuid('${x}')`;
 const SH = `P.ns('app.main.data.workspace.shapes')`;
 const TR = `P.ns('app.main.data.workspace.transforms')`;
+const VAR = `P.ns('app.main.data.workspace.variants')`;
 
 function content(text: string, fontSize = '14') {
   return {
@@ -557,6 +559,107 @@ describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', ()
     expect(o[ours.copy]!['fills']).toEqual([{ fillColor: '#123456', fillOpacity: 1 }]);
     expect(compareTrees(o, ours.copy, o, theirs.copy, ids)).toEqual([]);
   }, 240_000);
+
+  it('a switch between mains that override a nested label: the copy shows the new text', async () => {
+    // Tag (a board with a Label); Chip / Primary and Chip / Ghost each hold a
+    // Tag copy whose label the main overrides ("Buy" / "Learn"); an untouched
+    // copy of Primary is switched to Ghost. Both sides built by our planners,
+    // the switch done by us and by the editor.
+    const side = async (dx: number) => {
+      const tag = frame({ id: id(), name: 'Tag', x: dx + 400, y: 1400, width: 100, height: 30 });
+      const lb = text({
+        id: id(),
+        name: 'Label',
+        x: dx + 410,
+        y: 1405,
+        width: 80,
+        height: 20,
+        parentId: tag.id,
+        frameId: tag.id,
+        text: 'Tag',
+      });
+      const pm = frame({
+        id: id(),
+        name: 'Chip / Primary',
+        x: dx,
+        y: 1400,
+        width: 120,
+        height: 40,
+      });
+      const gm = frame({ id: id(), name: 'Chip / Ghost', x: dx, y: 1500, width: 120, height: 40 });
+      const f = await client.getFile(F);
+      await client.updateFile({
+        fileId: F,
+        revn: f.revn,
+        vern: f.vern,
+        features: f.features,
+        changes: [tag, lb, pm, gm].map(
+          (s) =>
+            ({
+              type: 'add-obj',
+              pageId: page,
+              id: s.id,
+              obj: s,
+              parentId: s.parentId,
+              frameId: s.frameId,
+            }) as unknown as Change,
+        ),
+      });
+      const tc = (await write((x) =>
+        planCreateComponent(x, { pageId: page, shapeIds: [tag.id] }),
+      )) as WritePlan & { componentId: Uuid };
+      for (const [m, word] of [
+        [pm, 'Buy'],
+        [gm, 'Learn'],
+      ] as const) {
+        const c = (await write((x) =>
+          planInstantiate(x, null, tc.componentId, {
+            pageId: page,
+            parentId: m.id,
+            x: Number(m['x']) + 5,
+            y: Number(m['y']) + 5,
+          }),
+        )) as WritePlan & { copyId: Uuid };
+        const inner = ((await objs())[c.copyId]!['shapes'] as Uuid[])[0]!;
+        await write((x) => planOverride(x, inner, { text: word }));
+      }
+      const pc = (await write((x) =>
+        planCreateComponent(x, { pageId: page, shapeIds: [pm.id] }),
+      )) as WritePlan & { componentId: Uuid };
+      await write((x) => planCreateComponent(x, { pageId: page, shapeIds: [gm.id] }));
+      await write((x) => planCombineAsVariants(x, { pageId: page, mainIds: [pm.id, gm.id] }));
+      const inst = (await write((x) =>
+        planInstantiate(x, null, pc.componentId, { pageId: page, x: dx, y: 1700 }),
+      )) as WritePlan & { copyId: Uuid };
+      return { tag: tag.id, pm: pm.id, gm: gm.id, copy: inst.copyId };
+    };
+    const ours = await side(0);
+    const theirs = await side(0);
+    let o = await objs();
+    for (const k of ['tag', 'pm', 'gm', 'copy'] as const) ids.pairTrees(o, ours[k], o, theirs[k]);
+    const f = await client.getFile(F);
+    const comps = Object.values((f.data as unknown as Rec)['components'] as Record<string, Rec>);
+    for (const c of comps) {
+      const twin = comps.find((x) => x['mainInstanceId'] === ids.get(String(c['mainInstanceId'])));
+      if (twin) ids.set(String(c['id']), String(twin['id']));
+    }
+    ids.set(String(o[ours.pm]!['variantId']), String(o[theirs.pm]!['variantId']));
+    await write((x) =>
+      planSwitchVariant(x, [], ours.copy, { property: 'Property 1', value: 'Ghost' }),
+    );
+    await editor(
+      `${VAR}.variants_switch(P.map({ shapes: P.c.vector(P.c.get(P.objects(), ${u(theirs.copy)})), pos: 0, val: 'Ghost' }))`,
+    );
+    await oracle.waitIdle(1500);
+    o = await objs();
+    const label = (copy: Uuid) => {
+      const tagCopy = (o[copy]!['shapes'] as Uuid[])[0]!;
+      return JSON.stringify(o[(o[tagCopy]!['shapes'] as Uuid[])[0]!]!['content']);
+    };
+    expect(label(theirs.copy)).toContain('Learn');
+    expect(label(ours.copy)).toContain('Learn');
+    expect(compareTrees(o, ours.copy, o, theirs.copy, ids)).toEqual([]);
+  }, 300_000);
 
   it('the file opens in the editor: valid, nothing re-synced on open', async () => {
     const before = await client.getFile(F);

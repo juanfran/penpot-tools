@@ -21,3 +21,4 @@ export {
   resolveTeamId,
   type ConformanceEnv,
 } from './conformance-env.ts';
+export { compareReplicas } from '../conformance/compare.ts';

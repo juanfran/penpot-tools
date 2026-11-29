@@ -168,14 +168,22 @@ export function propertiesToFormula(props: readonly VariantProperty[]): string {
     .join(', ');
 }
 
+/**
+ * `Type=Primary, Size=` → properties, in order: the one parser of variant
+ * formulas (markup `data-variant`, component refs). A part without `=` or
+ * without a name is skipped; an empty value (`Size=`, or `Size=""` as
+ * `describeVariantSet` prints it) is kept as the blank value Penpot stores.
+ */
 export function formulaToProperties(s: string): VariantProperty[] {
-  return s
-    .split(',')
-    .map((part) => {
-      const i = part.indexOf('=');
-      return i < 0 ? null : { name: part.slice(0, i).trim(), value: part.slice(i + 1).trim() };
-    })
-    .filter((p): p is VariantProperty => !!p && p.value !== '');
+  const out: VariantProperty[] = [];
+  for (const part of s.split(',')) {
+    const i = part.indexOf('=');
+    if (i < 0) continue;
+    const name = part.slice(0, i).trim();
+    const raw = part.slice(i + 1).trim();
+    if (name) out.push({ name, value: raw === '""' ? '' : raw });
+  }
+  return out;
 }
 
 export function nextPropertyNumber(props: readonly { name: string }[]): number {
@@ -1004,16 +1012,23 @@ export function planRenameVariantSet(file: ReplicaFile, variantId: Uuid, name: s
 // Switch the variant of a copy
 // ---------------------------------------------------------------------------
 
-export interface SwitchVariantOptions {
+export interface PropertyValue {
   /** Property name or position. */
   property: string | number;
   value: string;
 }
 
+/** One property, or several at once (`values`: one switch, never through intermediate variants). */
+export type SwitchVariantOptions = PropertyValue | { values: PropertyValue[] };
+
 /**
  * Switch a variant copy to the sibling variant with `property = value`
  * (the nearest by Penpot's weighted distance on the other properties), as
- * a swap that keeps the overrides both variants agree on.
+ * a swap that keeps the overrides both variants agree on. With `values`,
+ * the variant with every value given (else the nearest to them all), in
+ * one swap: a hop per property would go through intermediate variants,
+ * losing (and warning about) overrides the old and the final variant agree
+ * on.
  */
 export function planSwitchVariant(
   file: ReplicaFile,
@@ -1035,32 +1050,42 @@ export function planSwitchVariant(
   if (!comp.variantId)
     throw new ComponentError(`"${String(shape.name)}" is not a copy of a variant`);
   const props = comp.variantProperties ?? [];
-  const pos =
-    typeof opts.property === 'number' ? opts.property : propertyIndex(props, opts.property);
-  if (pos < 0 || pos >= props.length)
-    throw new ComponentError(
-      `no property ${String(opts.property)} in "${comp.name}" (${props.map((p) => p.name).join(', ')})`,
-    );
-  const b = new PlanBuilder(file);
-  // The caller's spelling, or the form Penpot stored it in (no "," / "=").
   const all = variantComponents(lib, comp.variantId);
-  const value = all.some((c) => c.variantProperties?.[pos]?.value === opts.value)
-    ? opts.value
-    : normalizePropertyText(opts.value);
-  if (props[pos]!.value === value) {
-    b.warn('the copy already has that value');
+  const asked = 'values' in opts ? opts.values : [opts];
+  if (!asked.length) throw new ComponentError('switch: no property given');
+  const wanted = new Map<number, string>();
+  for (const a of asked) {
+    const pos = typeof a.property === 'number' ? a.property : propertyIndex(props, a.property);
+    if (pos < 0 || pos >= props.length)
+      throw new ComponentError(
+        `no property ${String(a.property)} in "${comp.name}" (${props.map((p) => p.name).join(', ')})`,
+      );
+    // The caller's spelling, or the form Penpot stored it in (no "," / "=").
+    const value = all.some((c) => c.variantProperties?.[pos]?.value === a.value)
+      ? a.value
+      : normalizePropertyText(a.value);
+    if (!all.some((c) => c.variantProperties?.[pos]?.value === value)) {
+      const values = [...new Set(all.map((c) => c.variantProperties?.[pos]?.value))];
+      throw new ComponentError(
+        `no variant with ${props[pos]!.name}=${a.value} (values: ${values.join(', ')})`,
+      );
+    }
+    wanted.set(pos, value);
+  }
+  const b = new PlanBuilder(file);
+  if ([...wanted].every(([pos, v]) => props[pos]!.value === v)) {
+    b.warn(`the copy already has ${wanted.size > 1 ? 'those values' : 'that value'}`);
     return { ...b.finish(), componentId: comp.id };
   }
-  const target = props.map((p, i) => (i === pos ? { ...p, value } : p));
-  const valid = all
-    .filter((c) => c.id !== comp.id && c.variantProperties?.[pos]?.value === value)
-    .reverse();
-  if (!valid.length) {
-    const values = [...new Set(all.map((c) => c.variantProperties?.[pos]?.value))];
-    throw new ComponentError(
-      `no variant with ${props[pos]!.name}=${opts.value} (values: ${values.join(', ')})`,
-    );
-  }
+  const target = props.map((p, i) => (wanted.has(i) ? { ...p, value: wanted.get(i)! } : p));
+  const has = (c: ComponentRecord) =>
+    [...wanted].every(([pos, v]) => c.variantProperties?.[pos]?.value === v);
+  const others = all.filter((c) => c.id !== comp.id);
+  // Penpot's switch: the variants with that value (several values: with
+  // them all, or failing that every other variant), nearest first.
+  const exact = others.filter(has);
+  const valid = (exact.length ? exact : others).slice().reverse();
+  if (!valid.length) throw new ComponentError(`no other variant in "${comp.name}"`);
   // clojure min-key: the last of the minima
   let nearest = valid[0]!;
   for (const c of valid) {
@@ -1229,8 +1254,12 @@ export function planDefineVariantSet(
     name = clean;
   }
   const b = new PlanBuilder(file);
-  // Penpot's layers-panel order (top first) = the set's component order.
-  const order = [...kids].reverse().filter((id) => objects[id]);
+  // Penpot's layers-panel order (top first) = the set's component order. On
+  // an existing set its variants go first, so Penpot's dedupe renames the
+  // newcomer, never a value copies already use (markup declare.ts
+  // `storedProperties` resolves copies in the same order).
+  const panel = [...kids].reverse().filter((id) => objects[id]);
+  const order = [...panel.filter((id) => !given.has(id)), ...panel.filter((id) => given.has(id))];
   const rows = order.map((id) => {
     const props = given.get(id);
     if (props) return props.map((p) => ({ name: p.name, value: p.value }));
@@ -1251,7 +1280,13 @@ export function planDefineVariantSet(
     if (!asked) {
       // an existing variant: a property the new ones brought, with an empty value
       const c = liveComponent(b, shape.componentId as Uuid);
-      if (!deepEqualProps(c.variantProperties ?? [], props)) setComponentProps(b, c, props, pageId);
+      const was = c.variantProperties ?? [];
+      if (deepEqualProps(was, props)) return;
+      setComponentProps(b, c, props, pageId);
+      const gained = props.length > was.length && was.every((p, k) => p.value === props[k]?.value);
+      b.warn(
+        `variant "${propertiesToFormula(was) || String(shape.name)}" of "${name}" now reads ${formulaWithBlanks(props)}${gained ? ' (the set gained a property)' : ''}`,
+      );
       return;
     }
     const label = `"${propertiesToFormula(asked) || String(shape.name)}"`;
@@ -1285,6 +1320,11 @@ export function planDefineVariantSet(
       createdVariant(b, b.shape(pageId, v.mainId)!.componentId as Uuid),
     ),
   };
+}
+
+/** `Kind=Primary, Size=""`: every property, blanks shown. */
+function formulaWithBlanks(props: readonly VariantProperty[]): string {
+  return props.map((p) => `${p.name}=${p.value === '' ? '""' : p.value}`).join(', ');
 }
 
 function deepEqualProps(a: readonly VariantProperty[], b: readonly VariantProperty[]): boolean {

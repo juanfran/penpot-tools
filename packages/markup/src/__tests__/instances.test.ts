@@ -7,6 +7,7 @@ import {
   planInstantiate,
   planOverride,
   simulate,
+  withLayout,
   type ReplicaFile,
   type Uuid,
   type WritePlan,
@@ -580,5 +581,138 @@ describe('data-component on patch', () => {
     const o = objectsAfter(k.file, k.pageId, plan);
     expect(textOf(o[k.label])).toBe('Stop');
     expect(o[k.label]!['touched']).toContain('content-group');
+  });
+});
+
+describe('data-variant on patch: several properties at once', () => {
+  /**
+   * Btn: Kind=Primary|Ghost × Size=S|L, each a board with a Dot. Ghost,S
+   * draws its Dot red (the others black) and Ghost,L has another
+   * background. A Primary,S copy in Host with its Dot overridden blue.
+   */
+  async function btnKit() {
+    let file: ReplicaFile = makeFile();
+    const pageId = (file as ReplicaFile & { pageId: Uuid }).pageId;
+    const host = frame({ id: uuid(), name: 'Host', x: 0, y: 1000, width: 600, height: 100 });
+    const variant = (n: string, x: number, bg: string, dot: string) => {
+      const f = frame({ id: uuid(), name: n, x, y: 0, width: 60, height: 24, fills: fill(bg) });
+      const d = rect({
+        id: uuid(),
+        name: 'Dot',
+        x: x + 5,
+        y: 2,
+        width: 6,
+        height: 6,
+        parentId: f.id,
+        frameId: f.id,
+        fills: fill(dot),
+      });
+      return [f, d];
+    };
+    const ps = variant('PS', 0, '#eeeeee', '#000000');
+    const pl = variant('PL', 100, '#eeeeee', '#000000');
+    const gs = variant('GS', 200, '#eeeeee', '#ff0000');
+    const gl = variant('GL', 300, '#dddddd', '#000000');
+    seed(file, pageId, [host, ...ps, ...pl, ...gs, ...gl]);
+    const set = planCreateVariantSetFromShapes(file, {
+      pageId,
+      name: 'Btn',
+      properties: ['Kind', 'Size'],
+      variants: [
+        { shapeIds: [ps[0]!.id], values: ['Primary', 'S'] },
+        { shapeIds: [pl[0]!.id], values: ['Primary', 'L'] },
+        { shapeIds: [gs[0]!.id], values: ['Ghost', 'S'] },
+        { shapeIds: [gl[0]!.id], values: ['Ghost', 'L'] },
+      ],
+    });
+    file = applyPlan(file, set);
+    const comps = Object.values(file.data.components ?? {}) as unknown as Rec[];
+    const byValues = (v: string) =>
+      comps.find(
+        (c) =>
+          (c['variantProperties'] as Array<{ value: string }>).map((p) => p.value).join(',') === v,
+      )!['id'] as Uuid;
+    const c = planInstantiate(file, null, byValues('Primary,S'), {
+      pageId,
+      parentId: host.id,
+      x: 0,
+      y: 1000,
+    });
+    file = applyPlan(file, c);
+    const dot = (pageObjects(file, pageId) as Objects)[c.copyId]!['shapes'] as Uuid[];
+    file = applyPlan(file, planOverride(file, dot[0]!, { fills: fill('#0000ff') }));
+    const markup = await toEditableMarkup(file, [host.id], { pageId, legend: false });
+    const patch = (m: string) =>
+      planMarkupPatch({ file, pageId, target: host.id, markup: m, measureText: sameSizeText });
+    return { file, pageId, copyId: c.copyId, markup, patch, ghostL: byValues('Ghost,L') };
+  }
+
+  it('one switch to the final variant: no hop through Ghost,S losing the Dot override', async () => {
+    const k = await btnKit();
+    const plan = await k.patch(k.markup.replace('Kind=Primary, Size=S', 'Kind=Ghost, Size=L'));
+    const o = objectsAfter(k.file, k.pageId, plan);
+    const copy = o[k.copyId]!;
+    expect(copy['componentId']).toBe(k.ghostL);
+    expect(o[(copy['shapes'] as Uuid[])[0]!]!['fills']).toEqual(fill('#0000ff'));
+    expect(plan.warnings.filter((w) => /not kept|Ghost, Size=S/.test(w))).toEqual([]);
+    expect(plan.diffNotes?.filter((n) => /kept overrides/.test(n.note)).map((n) => n.note)).toEqual(
+      ['kept overrides: "Dot" (fills)'],
+    );
+  });
+
+  it('a copy-root edit the switch cannot keep is said to be dropped', async () => {
+    const k = await btnKit();
+    const plan = await k.patch(
+      k.markup.replace('Kind=Primary, Size=S', 'Kind=Ghost, Size=L').replace('#eeeeee', '#00ff00'),
+    );
+    const o = objectsAfter(k.file, k.pageId, plan);
+    expect(o[k.copyId]!['fills']).toEqual(fill('#dddddd'));
+    expect(plan.warnings.filter((w) => /"Btn"/.test(w))).toEqual([
+      '"Btn": your edit to fills was dropped: "Btn [Kind=Ghost, Size=L]" differs there and a switch keeps an override only where both variants agree; change data-variant alone, then re-read and edit',
+    ]);
+  });
+});
+
+describe('authored size on a copy of a hugging component', () => {
+  async function importChip(wrap: string) {
+    const file: ReplicaFile = makeFile();
+    const pageId = (file as ReplicaFile & { pageId: Uuid }).pageId;
+    const markup = `<div data-name="Root" style="display:flex;flex-direction:column;gap:20px;width:600px">
+      <div data-main="Chip" style="display:inline-flex;align-self:flex-start;padding:4px 8px;background:#eeeeee"><span data-name="Label">Hi</span></div>
+      ${wrap}
+    </div>`;
+    const plan = await planMarkupImport({
+      file,
+      pageId,
+      position: { x: 0, y: 0 },
+      markup,
+      build: { autoLoadFonts: false },
+    });
+    const lay = await withLayout(file, plan.changes, {});
+    const o = pageObjects(simulate(file, lay.changes).post, pageId) as Objects;
+    return Object.values(o).find((s) => s['name'] === 'Wide')!;
+  }
+
+  it('keeps its width in a parent without layout (fixed on that axis)', async () => {
+    const wide = await importChip(
+      `<div data-name="Wrap" style="position:relative;width:400px;height:100px"><div data-component="Chip" data-name="Wide" style="position:absolute;left:0;top:0;width:200px"></div></div>`,
+    );
+    expect(wide['width']).toBeCloseTo(200);
+    expect(wide['layoutItemHSizing']).toBe('fix');
+  });
+
+  it('a copy growing in an unknown component’s column fills its height, not its width', async () => {
+    const tall = await importChip(
+      `<div data-component="Nope" style="display:flex;flex-direction:column;width:300px;height:200px"><div data-component="Chip" data-name="Wide" style="flex:1"></div></div>`,
+    );
+    expect(tall['layoutItemVSizing']).toBe('fill');
+    expect(tall['layoutItemHSizing']).not.toBe('fill');
+  });
+
+  it('and in a flex parent', async () => {
+    const wide = await importChip(
+      `<div data-name="Wrap" style="display:flex;width:400px"><div data-component="Chip" data-name="Wide" style="width:200px"></div></div>`,
+    );
+    expect(wide['width']).toBeCloseTo(200);
   });
 });
