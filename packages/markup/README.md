@@ -32,17 +32,17 @@ const res = await executeWrite({ client, store, fileId: file.id, plan, dryRun })
 const { html, tokensCss } = await previewMarkup(plan, file, { pageId });
 
 // import mode
-const imp = await planMarkupImport({ file, pageId, markup: html, parentId?, position?, name? });
+const imp = await planMarkupImport({ file, pageId, markup: html, parentId?, position?, name?, index?, above?, below? });
 ```
 
 ## API
 
-| Function           | Signature                                                                                                                                                            |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `toEditableMarkup` | `(source: ReplicaFile \| { objects, file? }, rootIds: string[], opts?: EditableMarkupOptions) → Promise<string>`. `rootIds` empty or the root frame id = whole page. |
-| `planMarkupPatch`  | `(input: MarkupPatchInput) → Promise<WritePlan>`; throws `MarkupError { issues: string[] }` listing **every** problem.                                               |
-| `planMarkupImport` | `(input: MarkupImportInput) → Promise<WritePlan>`                                                                                                                    |
-| `previewMarkup`    | `(plan, file, { pageId }) → Promise<{ html, tokensCss, approximate: true, file }>`                                                                                   |
+| Function           | Signature                                                                                                                                                                                                                                                                                                            |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `toEditableMarkup` | `(source: ReplicaFile \| { objects, file? }, rootIds: string[], opts?: EditableMarkupOptions) → Promise<string>`. `rootIds` empty or the root frame id = whole page.                                                                                                                                                 |
+| `planMarkupPatch`  | `(input: MarkupPatchInput) → Promise<WritePlan>`; throws `MarkupError { issues: string[] }` listing **every** problem.                                                                                                                                                                                               |
+| `planMarkupImport` | `(input: MarkupImportInput) → Promise<MarkupImportPlan>` (`landed`: where each root went). Page: one root, on top. Into a board: one child per top-level element, document order — last items of a flex board, next free cells of a grid, on top elsewhere; `index`/`above`/`below` as penpot-edit `placementIndex`. |
+| `previewMarkup`    | `(plan, file, { pageId }) → Promise<{ html, tokensCss, approximate: true, file }>`                                                                                                                                                                                                                                   |
 
 `EditableMarkupOptions`: `pageId`, `resolveImageUrl` (default
 `penpot-media:<id>`), `tokens` (default `extractTokens(objects)`, as

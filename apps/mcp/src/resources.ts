@@ -143,9 +143,12 @@ Dialect (it is the converter's own output):
 ### import (plain HTML → new layers)
 
 \`mode:'import'\` (the default when the markup has no \`data-id\`). Chromium lays
-it out; one top-level element becomes the board (\`name\` overrides its name);
-it lands on top, at a free spot right of the content unless \`position\`, or
-inside \`target\` (a board id). Put \`data-name\` on every element. Use
+it out. On the page: one top-level element becomes the board (several are
+wrapped in one; \`name\` overrides its name), on top, at a free spot right of
+the content unless \`position\`. Into \`target\` (a board id): each top-level
+element is its own child, in document order: the last items of a flex board,
+the next free cells of a grid, on top elsewhere; \`index\`/\`above\`/\`below\`
+as in Placement (edit). Put \`data-name\` on every element. Use
 flex/grid for structure, \`position:absolute\` for overlaps; later siblings
 paint on top. Inline styles and \`<style>\` blocks (in \`<head>\` or the body)
 both work; external stylesheets, \`@import\` and scripts are not loaded.
