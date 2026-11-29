@@ -59,6 +59,18 @@ export {
 } from './apply.ts';
 export { withTokenResync, changesTokenLibrary } from './resync.ts';
 export {
+  planLinkMatching,
+  linkMatchingInto,
+  LINK_KINDS,
+  type LinkKind,
+  type LinkMatchingOp,
+  type LinkMatchingOptions,
+  type LinkMatchingPlan,
+  type LinkReport,
+  type LinkedValue,
+  type UnlinkedValue,
+} from './link-matching.ts';
+export {
   planTokens,
   type TokenOp,
   type TokenInput,

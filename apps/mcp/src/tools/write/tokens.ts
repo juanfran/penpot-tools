@@ -3,9 +3,12 @@ import { z } from 'zod';
 import {
   composePlans,
   planApplyToken,
+  planLinkMatching,
   planTokens,
   planUnapplyToken,
   type ApplyTokenOp,
+  type LinkMatchingOp,
+  type LinkReport,
   type ReplicaFile,
   type TokenOp,
   type UnapplyTokenOp,
@@ -42,6 +45,7 @@ const TOKEN_OPS = [
   'import-dtcg',
   'apply',
   'unapply',
+  'link-matching',
 ] as const;
 
 type Op = { op: string } & Record<string, unknown>;
@@ -60,7 +64,7 @@ export function registerTokensTool(server: McpServer): void {
     {
       title: 'Design tokens',
       description:
-        'Ops in order: create-token update-token rename-token delete-token create-set rename-set update-set delete-set move-set rename-set-group delete-set-group create-theme update-theme delete-theme activate-theme deactivate-theme activate-set deactivate-set import-dtcg apply unapply. apply/unapply take ids or selector + token (+ attributes); applying writes the resolved value too. Never replaces the whole library. Reference: penpot://write-guide#tokens.',
+        'Ops in order: create-token update-token rename-token delete-token create-set rename-set update-set delete-set move-set rename-set-group delete-set-group create-theme update-theme delete-theme activate-theme deactivate-theme activate-set deactivate-set import-dtcg apply unapply link-matching. apply/unapply take ids or selector + token (+ attributes); applying writes the resolved value too. link-matching {ids?|selector?, kinds?, library?} links every hand-set value that equals exactly one theme-safe token (else a library colour / typography), lists ambiguous ones. Never replaces the whole library. Reference: penpot://write-guide#tokens.',
       inputSchema: {
         ops: z.array(opSchema(TOKEN_OPS)).min(1).max(200),
         ...writeCommon,
@@ -79,18 +83,34 @@ export function registerTokensTool(server: McpServer): void {
       // unapply runs on the result of everything before them.
       // `first` = index of the run's first op in the call: messages say `op #N`
       // (0-based, like `$N` in edit) for the whole call, not per run.
-      const runs: Array<{ kind: 'lib' | 'apply' | 'unapply'; ops: Op[]; first: number }> = [];
+      type Kind = 'lib' | 'apply' | 'unapply' | 'link';
+      const runs: Array<{ kind: Kind; ops: Op[]; first: number }> = [];
       (args.ops as Op[]).forEach((op, i) => {
-        const kind = op.op === 'apply' ? 'apply' : op.op === 'unapply' ? 'unapply' : 'lib';
+        const kind: Kind =
+          op.op === 'apply'
+            ? 'apply'
+            : op.op === 'unapply'
+              ? 'unapply'
+              : op.op === 'link-matching'
+                ? 'link'
+                : 'lib';
         const last = runs[runs.length - 1];
-        if (last && last.kind === kind) last.ops.push(op);
+        // link-matching reads the file as everything before it left it: one per run
+        if (last && last.kind === kind && kind !== 'link') last.ops.push(op);
         else runs.push({ kind, ops: [op], first: i });
       });
+      const reports: string[] = [];
       const multi = (args.ops as Op[]).length > 1;
       const steps = runs.map((r) => (cur: ReplicaFile): WritePlan => {
         const firstOpIndex = multi ? r.first : undefined;
         if (r.kind === 'lib')
           return planTokens(cur, r.ops as unknown as TokenOp[], { catalog, firstOpIndex });
+        if (r.kind === 'link') {
+          const op = targetOf(r.ops[0]!, pageId) as unknown as LinkMatchingOp;
+          const p = planLinkMatching(cur, op, { catalog });
+          reports.push(linkLine(p.link, firstOpIndex));
+          return p;
+        }
         const ops = r.ops.map((o) => targetOf(o, pageId));
         return r.kind === 'apply'
           ? planApplyToken(cur, ops as unknown as ApplyTokenOp[], { catalog, firstOpIndex })
@@ -107,7 +127,13 @@ export function registerTokensTool(server: McpServer): void {
         dryRun: args.dryRun,
         screenshot: args.screenshot,
         targetLine: targetLine(file, pageId, ids),
+        extra: reports,
       });
     }),
   );
+}
+
+/** `link-matching: linked 23 values: {color.action} ×12, …` (`op #N` in a batch). */
+export function linkLine(report: LinkReport, opIndex?: number): string {
+  return `${opIndex !== undefined ? `op #${opIndex} ` : ''}link-matching: ${report.summary}`;
 }

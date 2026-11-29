@@ -388,11 +388,6 @@ export function buildText(node: MeasuredNode, opts: BuildTextOptions = {}): Buil
     ? used.reduce((a, b) => a + b, 0) / used.length
     : lineHeight * (px(cs.fontSize) || 14);
   const growType = inferGrowType(node, box, paragraphs, lineHeightPx, verticalAlign);
-  if (node.dataAttrs['data-typography']) {
-    warn(
-      `data-typography="${node.dataAttrs['data-typography']}" is not resolved by the HTML importer; the text keeps its own styles`,
-    );
-  }
   return {
     content: built.content,
     growType,

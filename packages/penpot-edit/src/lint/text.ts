@@ -8,9 +8,23 @@ export interface LeafStyle {
   fontWeight: number;
   fontFamily?: string;
   typographyRefId?: unknown;
+  /** The rest of the cascaded style, as stored (`lineHeight`, `letterSpacing`, `fontStyle`, `fontId`, …). */
+  style: Rec;
 }
 
-const STYLE_KEYS = ['fills', 'fontSize', 'fontWeight', 'fontFamily', 'typographyRefId'] as const;
+const STYLE_KEYS = [
+  'fills',
+  'fontSize',
+  'fontWeight',
+  'fontFamily',
+  'typographyRefId',
+  'fontId',
+  'fontStyle',
+  'lineHeight',
+  'letterSpacing',
+  'textTransform',
+  'textDecoration',
+] as const;
 
 /** Every leaf of a text `content`, styles cascaded paragraph → leaf. */
 export function textLeaves(shape: Rec): LeafStyle[] {
@@ -31,6 +45,7 @@ export function textLeaves(shape: Rec): LeafStyle[] {
         fontWeight: Number.isFinite(weight) ? weight : 400,
         ...(style['fontFamily'] !== undefined ? { fontFamily: String(style['fontFamily']) } : {}),
         ...(style['typographyRefId'] ? { typographyRefId: style['typographyRefId'] } : {}),
+        style,
       });
       return;
     }

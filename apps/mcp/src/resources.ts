@@ -153,6 +153,12 @@ flex/grid for structure, \`position:absolute\` for overlaps; later siblings
 paint on top. Inline styles and \`<style>\` blocks (in \`<head>\` or the body)
 both work; external stylesheets, \`@import\` and scripts are not loaded.
 Google Fonts families and Penpot fonts load automatically.
+\`data-typography="Path / Name"\` (on a text or a box) links its texts to that
+library typography: laid out and stored with its values, inline font styles
+it overrides are warned. \`tokenize: true\` also links, in the same write,
+every literal of the new layers that equals exactly one theme-safe token (else
+one library colour / typography), like \`tokens\` \`link-matching\`;
+\`var(--token)\` stays the way to say which token you mean.
 Read it back with \`get_html({shapeId, editable:true})\` before patching.
 
 ## edit
@@ -239,6 +245,7 @@ In markup a token is \`var(--name)\` with every \`.\` of its name turned into
 | import-dtcg | \`json\` (DTCG / Tokens Studio document) |
 | apply | \`ids\` or \`selector\`, \`token\`, \`attributes\` (default per type: fill, r1..r4, …) |
 | unapply | \`ids\` or \`selector\`, \`token\` and/or \`attributes\` |
+| link-matching | \`ids\`/\`selector\` (subtrees; default the page), \`kinds\` (color radius spacing stroke-width typography font-size), \`library\` (default true): links each hand-set value lint reports with a single fix — exactly one token, same value in every theme; else one library colour / typography whose values every run has. Nothing visible changes. Ambiguous, theme-specific and mixed values are listed, not linked |
 
 Types: color, dimension, sizing, spacing, border-radius, stroke-width,
 opacity, rotation, number, font-size, font-family, font-weight,

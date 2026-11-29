@@ -26,6 +26,8 @@ planUnapplyToken(file, op | op[])                      // op: { pageId?, shapeId
 planPropagateTokens(file, { pageIds?, catalog? })      // re-write every applied token's value
 planTokens(file, op | op[], { propagate? = true, catalog? })
 planLibrary(file, op | op[], { catalog? })
+planLinkMatching(file, { pageId?, shapeIds? | selector?, kinds?, library? = true }, { catalog? })
+  → TokenWritePlan & { link: { linked, skipped, summary } }
 measureTextChanges(file, plan, { baseUrl, token?, renderer? }) → Promise<plan>  // fills positionData
 readDtcg(json, { format?, setName? })                  // DTCG / Tokens Studio document → sets/tokens/themes
 ```
@@ -89,6 +91,23 @@ library (Penpot `make-tokens-status-from-lib`).
 | `apply-typography {typography, pageId?, shapeIds? \| selector?}`                                                             | `mod-obj content`              | paragraphs and leaves get the typography's attributes + `typographyRefId/File`; every typography token is unapplied.                                             |
 
 A colour / typography is referenced by id, name or `path / name`.
+
+### `planLinkMatching` (`link-matching.ts`)
+
+Binds hand-set values that already equal a token, with lint's own matching
+(`lint/untokenized.ts` `valueSites` + `buildTokenIndexes` + `matchToken`):
+a value is linked when exactly one token holds it under every theme the user
+can switch to and it is the whole attribute (one text colour, one radius
+value…); a typography token must also match the text's style, line height,
+letter spacing, case and decoration. Without a token, a library colour of
+exactly that colour/opacity, or a library typography every run has (family,
+size, weight, style, line height, letter spacing, case; tried before a
+font-size token), is linked (`apply-color` / `linkTypographyInto`, which
+keeps `positionData`). Skipped and listed: `ambiguous` (several tokens or
+assets), `theme-specific`, `mixed`, `differs`. Component copies, hidden
+layers and bound values are never touched. `summary`: `linked 23 values:
+{color.action} ×12, typography "Text / Body" ×3; 2 ambiguous …: "Card" fill
+#ffffff ({color.surface}, {color.white})`.
 
 ## Token type → shape attributes
 

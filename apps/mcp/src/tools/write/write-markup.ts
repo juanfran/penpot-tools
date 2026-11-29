@@ -1,7 +1,14 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { planMarkupImport, planMarkupPatch } from '@penpot-tools/markup';
-import type { ReplicaFile } from '@penpot-tools/penpot-edit';
+import {
+  composePlans,
+  planLinkMatching,
+  type LinkReport,
+  type ReplicaFile,
+  type Uuid,
+  type WritePlan,
+} from '@penpot-tools/penpot-edit';
 import { engine, fontCatalog, readSnapshot, textOptions, uploadedMedia } from '../../runtime.ts';
 import { prewarmRenderer } from '../../shots.ts';
 import { readState, requireWriteToken } from '../../state.ts';
@@ -59,6 +66,12 @@ export function registerWriteMarkupTool(server: McpServer): void {
           .describe('import: slot in target, as edit (flex: visual, 0 first, -1 last).'),
         above: z.string().optional().describe('import: sibling id; flex: right before it.'),
         below: z.string().optional().describe('import: sibling id; flex: right after it.'),
+        tokenize: z
+          .boolean()
+          .optional()
+          .describe(
+            'import: in the same write, link every value of the new layers that equals exactly one theme-safe token (else one library colour / typography), like tokens link-matching. Default false.',
+          ),
         ...writeCommon,
       },
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Write markup' },
@@ -103,18 +116,34 @@ export function registerWriteMarkupTool(server: McpServer): void {
           build: { fontCatalog: catalog },
         });
         const created = plan.landed.map((l) => `created ${l}`);
+        let link: LinkReport | undefined;
+        const write: WritePlan = args.tokenize
+          ? composePlans(current, [
+              () => plan,
+              (cur) => {
+                const p = planLinkMatching(
+                  cur,
+                  { pageId: pageId as Uuid, shapeIds: plan.rootIds },
+                  { catalog },
+                );
+                link = p.link;
+                return p;
+              },
+            ])
+          : plan;
         return runWrite({
           tool: 'write_markup import',
           ctx,
           fileId: ids.fileId,
           pageId,
           base: current,
-          plan,
+          plan: write,
           dryRun: args.dryRun,
           screenshot: args.screenshot,
           targetLine: targetLine(current, pageId, ids, parentId ? ` · into ${parentId}` : ''),
           extra: [
             ...created,
+            ...(link ? [`tokenize: ${(link as LinkReport).summary}`] : []),
             'next: get_html({shapeId, editable:true}) to read it back for patch edits.',
           ],
         });

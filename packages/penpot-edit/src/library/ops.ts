@@ -156,6 +156,11 @@ function parseColor(
 // Ops
 // ---------------------------------------------------------------------------
 
+/** One library op on `b` (planners that compose library ops with others: `link-matching`). */
+export function runLibraryOp(b: PlanBuilder, op: LibraryOp, catalog?: FontCatalog): void {
+  runOp(b, op, catalog ?? penpotFontCatalog());
+}
+
 function runOp(b: PlanBuilder, op: LibraryOp, catalog: FontCatalog): void {
   switch (op.op) {
     case 'add-color': {
@@ -515,6 +520,8 @@ function writeTypography(
   t: Typography,
   only: (node: Rec) => boolean,
   ignoreTouched: boolean,
+  /** The text already shows the typography's values (a link): its glyphs do not move. */
+  keepLayout = false,
 ): void {
   const s = b.shape(pageId, id)!;
   const attrs = typographyAttrs(t, b.work.id);
@@ -527,9 +534,20 @@ function writeTypography(
   });
   if (!changed) return;
   const patch: Rec = { content };
-  if (s['positionData'] !== undefined && s['positionData'] !== null) patch['positionData'] = null;
+  if (!keepLayout && s['positionData'] !== undefined && s['positionData'] !== null)
+    patch['positionData'] = null;
   b.mod(pageId, id, patch, ignoreTouched ? { ignoreTouched: true } : {});
-  b.measureLater(pageId, id);
+  if (!keepLayout) b.measureLater(pageId, id);
+}
+
+/**
+ * Link a text whose every run already has the values of library typography
+ * `t` to it (`typographyRefId` / `typographyRefFile` on every paragraph and
+ * leaf, as `apply-typography`), keeping its layout.
+ */
+export function linkTypographyInto(b: PlanBuilder, pageId: Uuid, id: Uuid, t: Typography): void {
+  unapply(b, pageId, id, TYPOGRAPHY_KEYS);
+  writeTypography(b, pageId, id, t, () => true, false, true);
 }
 
 function applyTypography(b: PlanBuilder, op: Extract<LibraryOp, { op: 'apply-typography' }>): void {

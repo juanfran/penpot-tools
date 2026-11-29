@@ -208,6 +208,38 @@ describe('get_html editable → write_markup patch', () => {
     expect(names).toEqual(expect.arrayContaining(['Timer', 'Bar']));
   }, 60_000);
 
+  it('import with tokenize links the new layers to the file tokens in the same write', async () => {
+    await setup();
+    const t = await h!.callTool('tokens', {
+      ops: [
+        {
+          op: 'create-set',
+          name: 'Core',
+          tokens: [
+            { name: 'color.ink', type: 'color', value: '#222222' },
+            { name: 'space.s', type: 'spacing', value: '8' },
+          ],
+        },
+      ],
+    });
+    expect(t.isError, t.text).toBe(false);
+    const before = updates().length;
+    const res = await h!.callTool('write_markup', {
+      tokenize: true,
+      markup:
+        '<div data-name="Timer" style="display:flex;gap:8px;padding:12px;width:200px;background:#222"><div data-name="Bar" style="width:40px;height:8px;background:#0f0"></div></div>',
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(updates().length).toBe(before + 1);
+    expect(res.text).toContain('tokenize: linked 2 values: {color.ink} ×1, {space.s} ×1');
+    const timer = Object.values(objectsOf(server(), fx.file.pageId)).find(
+      (s) => s['name'] === 'Timer',
+    )!;
+    expect(timer['appliedTokens']).toEqual({ fill: 'color.ink', columnGap: 'space.s' });
+    // The button (#e4572e) outside the import is left alone.
+    expect(shape(fx.ids.button)['appliedTokens']).toBeUndefined();
+  }, 60_000);
+
   it('an import with an inline <svg><path> reads back in the same session (editable and not)', async () => {
     await setup();
     const res = await h!.callTool('write_markup', {
@@ -578,6 +610,29 @@ describe('tokens', () => {
     const tokens = await h!.callTool('get_page_tokens');
     expect(tokens.text).toMatch(/set "Kitchen" \(active\)/);
     expect(tokens.text).toMatch(/color\.brand var\(--color-brand\) color #1d6f42/);
+  });
+
+  it('link-matching links the values equal to one token and lists ambiguous ones', async () => {
+    await setup();
+    const res = await h!.callTool('tokens', {
+      ops: [
+        {
+          op: 'create-set',
+          name: 'Kitchen',
+          tokens: [
+            { name: 'color.action', type: 'color', value: '#e4572e' },
+            { name: 'color.leaf', type: 'color', value: '#3a7d44' },
+            { name: 'color.herb', type: 'color', value: '#3a7d44' },
+          ],
+        },
+        { op: 'link-matching' },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(shape(fx.ids.button)['appliedTokens']).toEqual({ fill: 'color.action' });
+    expect(shape(fx.ids.dot)['appliedTokens']).toBeUndefined();
+    expect(res.text).toContain('op #1 link-matching: linked 1 value: {color.action} ×1');
+    expect(res.text).toContain('"Dot" fill #3a7d44 ({color.herb}, {color.leaf})');
   });
 
   it('refuses to apply a token that does not exist', async () => {

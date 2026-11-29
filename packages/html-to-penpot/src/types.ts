@@ -1,6 +1,7 @@
 import type { FileChange, Shape, Uuid } from '@penpot-tools/converter/types';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import type { TokenCatalog } from './tokens/link';
+import type { TypographyCatalog } from './build/typography';
 
 export type { CatalogToken, TokenCatalog } from './tokens/link';
 
@@ -415,6 +416,12 @@ export interface BuildContext {
    * the token name (no check).
    */
   tokens?: TokenCatalog;
+  /**
+   * The target file's library typographies. With it, `data-typography="<path /
+   * name>"` (or `id:<uuid>`) lays the element out with that typography and
+   * links its texts to it (`typographyRefId`); unknown names are warned.
+   */
+  typographies?: TypographyCatalog;
   /** Optional @font-face CSS injected before measuring. */
   fontsCss?: string;
   /**

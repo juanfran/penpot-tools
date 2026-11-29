@@ -32,6 +32,7 @@ import type {
   NormalLineHeight,
 } from '@penpot-tools/penpot-text';
 import { contentToText, measureNormalLineHeights, measureTexts } from '@penpot-tools/penpot-text';
+import { findTypography as findTypographyIn } from '@penpot-tools/html-to-penpot';
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
 import { parseStyle, parsePx, splitTopLevel, valuesEqual, fmtPx, type DeclMap } from './css.ts';
 import {
@@ -1767,18 +1768,8 @@ function layoutItemAttrs(
 }
 
 function findTypography(file: ReplicaFile, name: string): Rec | undefined {
-  const all = Object.values(file.data.typographies ?? {}) as unknown as Rec[];
-  if (name.startsWith('id:')) return all.find((t) => t['id'] === name.slice(3));
-  const norm = (s: string) =>
-    s
-      .replace(/\s*\/\s*/g, '/')
-      .trim()
-      .toLowerCase();
-  return all.find(
-    (t) =>
-      norm(t['path'] ? `${t['path']}/${t['name']}` : String(t['name'])) === norm(name) ||
-      norm(String(t['name'])) === norm(name),
-  );
+  const all = Object.values(file.data.typographies ?? {});
+  return findTypographyIn(all, name) as unknown as Rec | undefined;
 }
 
 function findImageMeta(

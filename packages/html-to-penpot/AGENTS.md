@@ -29,7 +29,8 @@ omitted = appended = on top), `rootName`, `rootPosition` (else placed right
 of `existingObjects`, else 0,0), `existingObjects` (page objects), `wrap`
 (`auto` | `never`), `preserveIds`, `penpotBaseUrl` + `penpotToken` +
 `fontCatalog` + `textRenderer` (fonts and text measurement from the
-instance), `tokens` (the file's tokens: see Tokens), `tokensCss`,
+instance), `tokens` (the file's tokens: see Tokens), `typographies`
+(the file's library typographies, `{ fileId, typographies }`), `tokensCss`,
 `fontsCss`, `autoLoadFonts`, `background`, `maxWidth/Height`.
 
 ## Pipeline
@@ -95,7 +96,17 @@ first class, else the tag; `Image` for pictures; `build/names.ts`),
 `data-id` (with `preserveIds`; malformed/duplicate → new id + warning),
 `data-type`, `data-sizing="<h> <v>"` (fix | auto | fill), `data-hidden`,
 `data-locked` / `data-penpot-blocked` → `blocked`, `data-penpot-locked` →
-`locked`, `data-grow-type`.
+`locked`, `data-grow-type`, `data-typography` (below).
+
+`data-typography="<path / name | name | id:uuid>"` with `ctx.typographies`
+(`build/typography.ts`): the element and everything in it are measured with
+the typography's family / size / weight / style / line height / spacing /
+case forced (`!important` CSS, a nested `data-typography` wins for its
+subtree), and each text at or below it gets the typography's exact values
+and `typographyRefId` / `typographyRefFile` on every paragraph and leaf (what
+markup patch writes). Inline font declarations it overrides are warned;
+typography tokens on those texts are dropped (warned, as Penpot unapplies
+them); an unknown name is warned and the text keeps its styles.
 
 ## Text
 

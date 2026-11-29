@@ -1,5 +1,6 @@
 import type { Uuid } from '@penpot-tools/converter/types';
-import { measureHtml } from './measure/headless';
+import { penpotFontCatalog } from '@penpot-tools/penpot-text';
+import { familyHint, measureHtml } from './measure/headless';
 import { prevalidateHtml } from './measure/prevalidate';
 import { buildTree, ROOT_ID } from './build/tree';
 import { measureTextJobs } from './build/measure-texts';
@@ -7,6 +8,7 @@ import { mergeFittedNodes, textFitOverrides } from './build/text-fit';
 import { penpotFontsCss } from './build/fonts';
 import { placeFreeSpot } from './build/placement';
 import { regObjectsChange, shapesToAddChanges } from './changes/builder';
+import { resolveTypographies, typographyFamily } from './build/typography';
 import type { BuildContext, BuiltShapes, ChangeBundle, MeasuredNode } from './types';
 
 export type {
@@ -33,6 +35,13 @@ export { measureTextJobs } from './build/measure-texts';
 export { placeFreeSpot, PLACEMENT_GAP } from './build/placement';
 export { penpotFontsCss, familiesInHtml } from './build/fonts';
 export { inferGrowType, buildText } from './build/text';
+export {
+  applyTypographyToContent,
+  findTypography,
+  resolveTypographies,
+  TYPOGRAPHY_FIELDS,
+  type TypographyCatalog,
+} from './build/typography';
 export { gradientFillFromBackgroundImage, type GradientBox } from './visual/gradients';
 export { shapesToAddChanges, regObjectsChange } from './changes/builder';
 
@@ -86,13 +95,30 @@ export async function buildShapesFromHtml(
     throw new Error(`htmlToChanges: ${prevalidation.errors.join(' ')}`);
   }
   const baseUrl = ctx.penpotBaseUrl?.replace(/\/+$/, '');
+  // `data-typography`: laid out with the library typography's values (`build/typography.ts`).
+  const typographies = resolveTypographies(
+    html,
+    ctx.typographies,
+    ctx.fontCatalog ?? penpotFontCatalog(),
+  );
+  const typoFamilies = [
+    ...new Set(
+      [...typographies.resolved.values()].map((t) =>
+        typographyFamily(t, ctx.fontCatalog ?? penpotFontCatalog()),
+      ),
+    ),
+  ];
   const fontsCss =
-    ctx.fontsCss ?? (baseUrl ? penpotFontsCss(html, baseUrl, ctx.fontCatalog) : undefined);
+    ctx.fontsCss ??
+    (baseUrl
+      ? penpotFontsCss([html, ...typoFamilies.map(familyHint)].join('\n'), baseUrl, ctx.fontCatalog)
+      : undefined);
 
   const measureInput = {
     html,
     tokensCss: ctx.tokensCss,
     fontsCss,
+    ...(typographies.css ? { extraCss: typographies.css, extraFamilies: typoFamilies } : {}),
     autoLoadFonts: baseUrl ? false : ctx.autoLoadFonts,
     background: ctx.background,
     maxWidth: ctx.maxWidth,
@@ -123,6 +149,7 @@ export async function buildShapesFromHtml(
       ...(ctx.wrap ? { wrap: ctx.wrap } : {}),
       ...(ctx.fontCatalog ? { fontCatalog: ctx.fontCatalog } : {}),
       ...(ctx.tokens ? { tokens: ctx.tokens } : {}),
+      typographies: { resolved: typographies.resolved, fileId: ctx.typographies?.fileId },
     });
   const measureTexts = (t: ReturnType<typeof buildTree>) =>
     measureTextJobs(t.shapes, t.textJobs, {

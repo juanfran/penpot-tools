@@ -31,7 +31,7 @@ import { textLeaves } from './text.ts';
 
 type Index = Map<string, string[]>;
 
-type Kind =
+export type Kind =
   | 'color'
   | 'radius'
   | 'spacing'
@@ -51,6 +51,8 @@ interface ThemeIndex {
   label: string;
   byKey: TokenIndex;
   byName: NameIndex;
+  /** Token name → names its value references directly. */
+  refs: Map<string, string[]>;
 }
 
 /** The active resolution first, then one per theme the user could switch to. */
@@ -116,6 +118,8 @@ function indexOf(resolved: Map<string, ResolvedToken>, label: string): ThemeInde
     put(byKey[kind], key, name);
     if (!byName[kind].has(name)) byName[kind].set(name, { key, show });
   };
+  const refs = new Map<string, string[]>();
+  for (const t of resolved.values()) if (t.references.length) refs.set(t.name, t.references);
   const sorted = [...resolved.values()]
     .filter((t): t is ResolvedToken & { resolved: NonNullable<ResolvedToken['resolved']> } => {
       return t.resolved !== undefined && t.errors.length === 0;
@@ -176,7 +180,7 @@ function indexOf(resolved: Map<string, ResolvedToken>, label: string): ThemeInde
       }
     }
   }
-  return { label, byKey, byName };
+  return { label, byKey, byName, refs };
 }
 
 /**
@@ -226,41 +230,107 @@ function tokenOf(s: Rec, key: string): string | undefined {
 }
 
 /**
- * Report one value. `kind` is the index of the token type that would bind
- * it; a file without any token of that type gets no issue (a file with only
- * colour tokens is not asked to tokenize its radii).
+ * A value set by hand that a token could bind (one lint issue). Shared by the
+ * lint check and the `link-matching` planner (`tokens/link-matching.ts`).
  */
-function report(
-  ctx: LintContext,
-  idx: TokenIndexes,
-  s: Rec,
-  attr: string,
-  what: string,
-  kind: Kind,
-  key: string | undefined,
-): void {
-  if (idx.current.byKey[kind].size === 0) return;
+export interface ValueSite {
+  shape: Rec;
+  /** Lint `attr`: `fill`, `strokeColor`, `strokeWidth`, `radius`, `layoutGap`, `layoutPadding`, `typography`, `fontSize`. */
+  attr: string;
+  /** `fill #3366ff`, `radius 8px`… */
+  what: string;
+  kind: Kind;
+  /** Value key in the token index (undefined: mixed values, nothing can match). */
+  key: string | undefined;
+  /** `appliedTokens` keys a link sets (`r1 r2` for the corners that have the radius…). */
+  keys: string[];
+  /**
+   * The value is all the attribute holds, so linking it changes nothing
+   * visible. False for one of several text colours / typographies, a stroke
+   * whose sides differ, a text partly bound to a library typography.
+   */
+  whole: boolean;
+  /** The colour, for colour sites. */
+  color?: { hex: string; opacity: number };
+}
+
+/** Tokens holding a site's value. */
+export interface TokenMatch {
+  /** In the active themes / sets. */
+  matches: string[];
+  /** Of `matches`, the ones with the same value under every theme the user can switch to. */
+  stable: string[];
+  /** Tokens with this value in another theme only. */
+  elsewhere: Array<{ label: string; names: string[] }>;
+  /**
+   * The one `stable` token to use, if any: the only one, or the only one no
+   * other candidate refers to (`color.action = {color.blue.500}` → the
+   * alias, the name a design system means you to use).
+   */
+  pick?: string;
+}
+
+export function matchToken(idx: TokenIndexes, kind: Kind, key: string | undefined): TokenMatch {
   const matches = key === undefined ? [] : (idx.current.byKey[kind].get(key) ?? []);
-  // Same value under every theme the user can switch to.
   const stable = matches.filter((n) => idx.others.every((o) => o.byName[kind].get(n)?.key === key));
-  if (stable.length) {
-    const more = stable.length > 1 ? ` (or ${stable.slice(1, 4).join(', ')})` : '';
-    ctx.report(
-      'untokenized-value',
-      'warning',
-      s,
-      `${what} not tokenized: use {${stable[0]}}${more}`,
-      { attr, fix: stable[0]! },
-    );
-    return;
-  }
-  // Tokens with this value in another theme only.
   const elsewhere =
     key === undefined
       ? []
       : idx.others
           .map((o) => ({ label: o.label, names: o.byKey[kind].get(key) ?? [] }))
           .filter((o) => o.names.length);
+  return { matches, stable, elsewhere, ...pickOf(idx.current.refs, stable) };
+}
+
+function pickOf(refs: Map<string, string[]>, stable: string[]): { pick?: string } {
+  if (stable.length === 1) return { pick: stable[0]! };
+  if (stable.length < 2) return {};
+  // Everything a candidate reaches through its alias chain.
+  const reached = new Set<string>();
+  for (const n of stable) {
+    const seen = new Set<string>();
+    const walk = (name: string) => {
+      for (const r of refs.get(name) ?? []) {
+        if (seen.has(r)) continue;
+        seen.add(r);
+        reached.add(r);
+        walk(r);
+      }
+    };
+    walk(n);
+  }
+  const top = stable.filter((n) => !reached.has(n));
+  return top.length === 1 ? { pick: top[0]! } : {};
+}
+
+/** The file has tokens of this kind (a file with only colour tokens is not asked to tokenize its radii). */
+export function hasKind(idx: TokenIndexes, kind: Kind): boolean {
+  return idx.current.byKey[kind].size > 0;
+}
+
+/** Report one value. */
+function report(ctx: LintContext, idx: TokenIndexes, site: ValueSite): void {
+  const { shape: s, attr, what, kind, key } = site;
+  if (!hasKind(idx, kind)) return;
+  const { matches, stable, elsewhere, pick } = matchToken(idx, kind, key);
+  if (stable.length) {
+    const first = pick ?? stable[0]!;
+    const rest = stable.filter((n) => n !== first);
+    const more = rest.length ? ` (or ${rest.slice(0, 3).join(', ')})` : '';
+    const how = !site.whole
+      ? ''
+      : pick
+        ? '; tokens op link-matching links it'
+        : '; several match: link one with tokens op apply';
+    ctx.report(
+      'untokenized-value',
+      'warning',
+      s,
+      `${what} not tokenized: use {${first}}${more}${how}`,
+      { attr, fix: first },
+    );
+    return;
+  }
   const elsewhereText = elsewhere
     .map((o) => `{${o.names.slice(0, 3).join('}, {')}} in ${o.label}`)
     .join('; ');
@@ -308,55 +378,74 @@ function solid(paint: Rec | undefined, colorKeyName: string, opacityKey: string)
 const showColor = (c: { hex: string; opacity: number }) =>
   c.opacity >= 1 ? c.hex : `${c.hex} @ ${Math.round(c.opacity * 100)}%`;
 
+export { colorKey, showColor, familyKey, weightKey, num as numKey };
+
 export function checkUntokenized(ctx: LintContext): void {
   if (!hasTokens(ctx)) return;
   const idx = buildTokenIndexes(ctx);
+  for (const site of valueSites(ctx, idx)) report(ctx, idx, site);
+}
+
+const STROKE_SIDES = ['strokeWidthTop', 'strokeWidthRight', 'strokeWidthBottom', 'strokeWidthLeft'];
+
+/**
+ * Every hand-set value of the shapes in scope that a token could bind, in
+ * layer order (what `untokenized-value` reports). Shapes inside component
+ * copies, hidden layers, groups and svg-raw are skipped; library colour /
+ * typography refs and applied tokens count as bound.
+ */
+export function valueSites(ctx: LintContext, idx: TokenIndexes): ValueSite[] {
+  const out: ValueSite[] = [];
   for (const s of ctx.scope) {
     if (ctx.inCopy(s) || ctx.hidden(s)) continue;
     const type = s['type'];
     if (type === 'group' || type === 'svg-raw') continue;
+    const site = (v: Omit<ValueSite, 'shape'>) => out.push({ shape: s, ...v });
 
     if (type === 'text') {
-      checkText(ctx, idx, s);
+      textSites(idx, s, site);
     } else {
       const fills = (s['fills'] as Rec[] | null | undefined) ?? [];
       const top = fills[fills.length - 1];
       const fill = solid(top, 'fillColor', 'fillOpacity');
       if (fill && !top?.['fillColorRefId'] && !tokenOf(s, 'fill') && fills.length === 1)
-        report(
-          ctx,
-          idx,
-          s,
-          'fill',
-          `fill ${showColor(fill)}`,
-          'color',
-          colorKey(fill.hex, fill.opacity),
-        );
+        site({
+          attr: 'fill',
+          what: `fill ${showColor(fill)}`,
+          kind: 'color',
+          key: colorKey(fill.hex, fill.opacity),
+          keys: ['fill'],
+          whole: true,
+          color: fill,
+        });
     }
 
     const stroke = ((s['strokes'] as Rec[] | undefined) ?? [])[0];
     if (stroke) {
       const sc = solid(stroke, 'strokeColor', 'strokeOpacity');
       if (sc && !stroke['strokeColorRefId'] && !tokenOf(s, 'strokeColor'))
-        report(
-          ctx,
-          idx,
-          s,
-          'strokeColor',
-          `stroke ${showColor(sc)}`,
-          'color',
-          colorKey(sc.hex, sc.opacity),
-        );
+        site({
+          attr: 'strokeColor',
+          what: `stroke ${showColor(sc)}`,
+          kind: 'color',
+          key: colorKey(sc.hex, sc.opacity),
+          keys: ['strokeColor'],
+          whole: true,
+          color: sc,
+        });
       const w = Number(stroke['strokeWidth'] ?? 0);
-      const widthToken = [
-        'strokeWidth',
-        'strokeWidthTop',
-        'strokeWidthRight',
-        'strokeWidthBottom',
-        'strokeWidthLeft',
-      ].some((k) => tokenOf(s, k));
-      if (w > 0 && !widthToken)
-        report(ctx, idx, s, 'strokeWidth', `stroke width ${num(w)}px`, 'strokeWidth', num(w));
+      const widthToken = ['strokeWidth', ...STROKE_SIDES].some((k) => tokenOf(s, k));
+      if (w > 0 && !widthToken) {
+        const sides = STROKE_SIDES.map((k) => stroke[k]).filter((v) => typeof v === 'number');
+        site({
+          attr: 'strokeWidth',
+          what: `stroke width ${num(w)}px`,
+          kind: 'strokeWidth',
+          key: num(w),
+          keys: [...STROKE_SIDES],
+          whole: sides.every((v) => num(v as number) === num(w)),
+        });
+      }
     }
 
     if (type === 'rect' || type === 'frame' || type === 'image') {
@@ -365,16 +454,14 @@ export function checkUntokenized(ctx: LintContext): void {
         .filter((r) => r.v > 0 && !tokenOf(s, r.k));
       if (rs.length) {
         const values = [...new Set(rs.map((r) => num(r.v)))];
-        const key = values.length === 1 ? values[0] : undefined;
-        report(
-          ctx,
-          idx,
-          s,
-          'radius',
-          `radius ${values.map((v) => `${v}px`).join('/')}`,
-          'radius',
-          key,
-        );
+        site({
+          attr: 'radius',
+          what: `radius ${values.map((v) => `${v}px`).join('/')}`,
+          kind: 'radius',
+          key: values.length === 1 ? values[0] : undefined,
+          keys: rs.map((r) => r.k),
+          whole: values.length === 1,
+        });
       }
     }
 
@@ -385,15 +472,14 @@ export function checkUntokenized(ctx: LintContext): void {
       );
       if (gaps.length) {
         const values = [...new Set(gaps.map((k) => num(Number(gap[k]))))];
-        report(
-          ctx,
-          idx,
-          s,
-          'layoutGap',
-          `gap ${values.map((v) => `${v}px`).join('/')}`,
-          'spacing',
-          values.length === 1 ? values[0] : undefined,
-        );
+        site({
+          attr: 'layoutGap',
+          what: `gap ${values.map((v) => `${v}px`).join('/')}`,
+          kind: 'spacing',
+          key: values.length === 1 ? values[0] : undefined,
+          keys: [...gaps],
+          whole: values.length === 1,
+        });
       }
       const pad = (s['layoutPadding'] as Record<string, number> | undefined) ?? {};
       const pads = (['p1', 'p2', 'p3', 'p4'] as const).filter(
@@ -401,18 +487,18 @@ export function checkUntokenized(ctx: LintContext): void {
       );
       if (pads.length) {
         const values = [...new Set(pads.map((k) => num(Number(pad[k]))))];
-        report(
-          ctx,
-          idx,
-          s,
-          'layoutPadding',
-          `padding ${values.map((v) => `${v}px`).join('/')}`,
-          'spacing',
-          values.length === 1 ? values[0] : undefined,
-        );
+        site({
+          attr: 'layoutPadding',
+          what: `padding ${values.map((v) => `${v}px`).join('/')}`,
+          kind: 'spacing',
+          key: values.length === 1 ? values[0] : undefined,
+          keys: [...pads],
+          whole: values.length === 1,
+        });
       }
     }
   }
+  return out;
 }
 
 /** A flex row only uses columnGap (rowGap only when wrapping), a column the opposite. */
@@ -424,42 +510,63 @@ function relevantGap(s: Rec, k: 'rowGap' | 'columnGap'): boolean {
   return row ? k === 'columnGap' || wraps : k === 'rowGap' || wraps;
 }
 
-function checkText(ctx: LintContext, idx: TokenIndexes, s: Rec): void {
-  const leaves = textLeaves(s).filter((l) => l.text.replace(/[\s ​]/g, ''));
+/** The non-blank leaves of a text, cascaded (what the text checks compare). */
+export function visibleLeaves(s: Rec) {
+  return textLeaves(s).filter((l) => l.text.replace(/[\s ​]/g, ''));
+}
+
+function textSites(idx: TokenIndexes, s: Rec, site: (v: Omit<ValueSite, 'shape'>) => void): void {
+  const leaves = visibleLeaves(s);
   if (!leaves.length) return;
   const typoBound = !!tokenOf(s, 'typography');
   if (!typoBound) {
     const free = leaves.filter((l) => !l.typographyRefId);
+    const allFree = free.length === leaves.length;
+    const unbound = [
+      !tokenOf(s, 'fontSize') ? 'fontSize' : null,
+      !tokenOf(s, 'fontFamily') ? 'fontFamily' : null,
+      !tokenOf(s, 'fontWeight') ? 'fontWeight' : null,
+    ].filter((x): x is string => !!x);
+    const keyOf = (l: (typeof leaves)[number]) =>
+      typoKey(l.fontSize, l.fontFamily ?? 'sourcesanspro', l.fontWeight);
+    const keys = new Set(free.map(keyOf));
+    const sizes = new Set(leaves.map((l) => num(l.fontSize)));
     const seen = new Set<string>();
     for (const l of free) {
       const family = l.fontFamily ?? 'sourcesanspro';
-      const key = typoKey(l.fontSize, family, l.fontWeight);
+      const key = keyOf(l);
       if (seen.has(key)) continue;
       seen.add(key);
-      const unbound = [
-        !tokenOf(s, 'fontSize') ? 'fontSize' : null,
-        !tokenOf(s, 'fontFamily') ? 'fontFamily' : null,
-        !tokenOf(s, 'fontWeight') ? 'fontWeight' : null,
-      ].filter((x): x is string => !!x);
       if (!unbound.length) continue;
       const what = `typography ${num(l.fontSize)}px ${family} ${l.fontWeight}`;
-      if (idx.current.byKey.typography.size) {
-        report(ctx, idx, s, 'typography', what, 'typography', key);
+      if (hasKind(idx, 'typography')) {
+        site({
+          attr: 'typography',
+          what,
+          kind: 'typography',
+          key,
+          keys: ['typography'],
+          whole: allFree && keys.size === 1 && unbound.length === 3,
+        });
       } else if (unbound.includes('fontSize')) {
-        report(
-          ctx,
-          idx,
-          s,
-          'fontSize',
-          `font size ${num(l.fontSize)}px`,
-          'fontSize',
-          num(l.fontSize),
-        );
+        site({
+          attr: 'fontSize',
+          what: `font size ${num(l.fontSize)}px`,
+          kind: 'fontSize',
+          key: num(l.fontSize),
+          keys: ['fontSize'],
+          whole: allFree && sizes.size === 1,
+        });
       }
     }
   }
   if (!tokenOf(s, 'fill')) {
     const seen = new Set<string>();
+    const colours = leaves.map((l) => {
+      const top = l.fills?.[l.fills.length - 1];
+      const c = solid(top, 'fillColor', 'fillOpacity');
+      return c && !top?.['fillColorRefId'] && l.fills?.length === 1 ? c : null;
+    });
     for (const l of leaves) {
       const top = l.fills?.[l.fills.length - 1];
       const c = solid(top, 'fillColor', 'fillOpacity');
@@ -467,7 +574,15 @@ function checkText(ctx: LintContext, idx: TokenIndexes, s: Rec): void {
       const key = colorKey(c.hex, c.opacity);
       if (seen.has(key)) continue;
       seen.add(key);
-      report(ctx, idx, s, 'fill', `text colour ${showColor(c)}`, 'color', key);
+      site({
+        attr: 'fill',
+        what: `text colour ${showColor(c)}`,
+        kind: 'color',
+        key,
+        keys: ['fill'],
+        whole: colours.every((x) => x && colorKey(x.hex, x.opacity) === key),
+        color: c,
+      });
     }
   }
 }

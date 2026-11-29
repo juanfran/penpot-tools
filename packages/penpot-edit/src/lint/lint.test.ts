@@ -576,10 +576,17 @@ describe('untokenized-value', () => {
         'Box',
         'warning',
         'fill',
-        'fill #3366ff not tokenized: use {color.brand} (or color.ink)',
-        'color.brand',
+        // color.ink = {color.brand}: the alias is the one to use.
+        'fill #3366ff not tokenized: use {color.ink} (or color.brand); tokens op link-matching links it',
+        'color.ink',
       ],
-      ['Box', 'warning', 'radius', 'radius 8px not tokenized: use {radius.m}', 'radius.m'],
+      [
+        'Box',
+        'warning',
+        'radius',
+        'radius 8px not tokenized: use {radius.m}; tokens op link-matching links it',
+        'radius.m',
+      ],
       ['Odd', 'info', 'fill', 'fill #123456 not tokenized (no token has this value)', undefined],
     ]);
   });
