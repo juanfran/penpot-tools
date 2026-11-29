@@ -207,7 +207,8 @@ Chromium and boxes are copied. `planMarkupImport` passes the file's tokens and
 library typographies, so `var(--token)` and `data-typography` link like in
 patch mode (an unknown typography is warned and the text keeps its styles). The new board is appended on top of its
 siblings (no `index`) and, without `position`, placed 100px right of the
-existing content (top aligned with it).
+existing content (top aligned with it). A `parentId` that is not a board or
+a group (a rect, a path…) is refused: Penpot draws no children there.
 
 Into a board **without layout** (no `position` given), a top-level element
 that is positioned (`position:absolute|fixed`, `relative` with offsets, or

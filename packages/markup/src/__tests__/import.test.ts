@@ -12,6 +12,19 @@ const HTML = `<div data-name="Promo" style="display:flex;flex-direction:column;g
 </div>`;
 
 describe('planMarkupImport', () => {
+  it('refuses a target that cannot hold layers (a rect): Penpot would not draw them', async () => {
+    const { file, ids } = cardFile();
+    await expect(
+      planMarkupImport({
+        file,
+        pageId: file.pageId,
+        parentId: ids.dot,
+        markup: '<div data-name="X" style="width:10px;height:10px;background:#f00"></div>',
+        build: { autoLoadFonts: false },
+      }),
+    ).rejects.toThrow(/is a rect: import into a board or a group/);
+  });
+
   it('creates a new board on top, right of the existing content', async () => {
     const { file } = cardFile();
     const plan = await planMarkupImport({

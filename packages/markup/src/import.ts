@@ -226,6 +226,10 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const parent = objects[parentId];
   if (!parent) throw new Error(`parent ${parentId} is not a layer of page ${pageId}`);
   const intoBoard = parentId !== rootId;
+  if (intoBoard && parent['type'] !== 'frame' && parent['type'] !== 'group')
+    throw new Error(
+      `target "${String(parent['name'])}" ${parentId} is a ${String(parent['type'])}: import into a board or a group (Penpot draws no children of a ${String(parent['type'])})`,
+    );
   const flex = parent['layout'] === 'flex';
   const reverse = flex && String(parent['layoutFlexDir'] ?? 'row').endsWith('reverse');
   const grid = parent['layout'] === 'grid';
