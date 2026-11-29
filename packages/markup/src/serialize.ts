@@ -106,6 +106,8 @@ export async function editableNodes(
     resolveImageUrl: opts.resolveImageUrl ?? DEFAULT_IMAGE_URL,
     tokens: opts.tokens ?? extractTokens(objects as unknown as Record<string, Shape>),
     format: false,
+    // every path keeps its own element and data-id (edited in place)
+    svgGroups: false,
   };
   const ids = pageMode ? [rootId] : [...rootIds];
   let html = '';

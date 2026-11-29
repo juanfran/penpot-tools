@@ -41,8 +41,8 @@ export interface ComponentQuery {
 }
 
 export interface Selector {
-  /** Layer name pattern. */
-  name?: string;
+  /** Layer name pattern, or a list of them (any matches). */
+  name?: string | string[];
   /**
    * Layer path pattern, segments separated by ` / ` with spaces (e.g.
    * `Card / Header / *`; a bare `/` stays part of a layer name).
@@ -145,12 +145,20 @@ export function checkSelector(sel: unknown, where = 'selector'): string[] {
   for (const k of ['name', 'path', 'text', 'token', 'tokenAttr'] as const) {
     const v = s[k];
     if (v === undefined) continue;
-    if (typeof v !== 'string') errors.push(`${where}.${k}: expected a string`);
-    else {
-      try {
-        compilePattern(v);
-      } catch (e) {
-        errors.push(`${where}.${k}: ${(e as Error).message}`);
+    const list = k === 'name' && Array.isArray(v) ? (v as unknown[]) : [v];
+    if (k === 'name' && Array.isArray(v) && v.length === 0)
+      errors.push(`${where}.name: expected a name or a non-empty list of names`);
+    for (const x of list) {
+      if (typeof x !== 'string')
+        errors.push(
+          `${where}.${k}: expected a string${k === 'name' ? ' or a list of strings' : ''}`,
+        );
+      else {
+        try {
+          compilePattern(x);
+        } catch (e) {
+          errors.push(`${where}.${k}: ${(e as Error).message}`);
+        }
       }
     }
   }
@@ -242,6 +250,13 @@ export function compilePattern(p: string): Pattern {
   }
   patternCache.set(p, fn);
   return fn;
+}
+
+/** A name pattern or a list of them: matches when any does. */
+export function compileNamePattern(p: string | readonly string[]): Pattern {
+  if (typeof p === 'string') return compilePattern(p);
+  const ps = p.map(compilePattern);
+  return (s) => ps.some((f) => f(s));
 }
 
 /** Text queries: substring (case-insensitive) unless written as `/regex/`. */

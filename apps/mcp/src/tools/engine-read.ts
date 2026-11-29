@@ -103,6 +103,7 @@ export async function editableMarkup(args: {
   fileId?: string;
   pageId?: string;
   shapeId?: string;
+  maxPathLength?: number;
 }): Promise<EditableRead> {
   const ids = await resolveIds(args);
   const ctx = await engine(await requireToken());
@@ -124,6 +125,7 @@ export async function editableMarkup(args: {
   const read = rememberRead(file);
   const markup = await toEditableMarkup(file, target === 'page' ? [] : [target], {
     ...EDITABLE_OPTIONS,
+    ...(args.maxPathLength ? { maxPathLength: args.maxPathLength } : {}),
     pageId: pageId as Uuid,
   });
   const what =
@@ -146,13 +148,48 @@ export async function editableMarkup(args: {
   return { text, file, pageId, target };
 }
 
+/**
+ * The one layer a selector names (`get_html({selector})`): on `pageId`,
+ * else on every page. Several matches are refused with the list (ids and
+ * paths) so the caller picks one.
+ */
+export async function selectOne(args: {
+  fileId?: string;
+  pageId?: string;
+  selector?: Record<string, unknown>;
+}): Promise<{ fileId: string; pageId: string; shapeId: string }> {
+  const ids = await resolveIds({ fileId: args.fileId, pageId: args.pageId });
+  const file = await (await engine(await requireToken())).store.get(ids.fileId as Uuid);
+  const pageId = args.pageId ? pageOf(file, args.pageId) : undefined;
+  const res = findShapes(file, {
+    ...(pageId ? { pageId: pageId as Uuid } : {}),
+    selector: args.selector as Selector,
+    limit: 10,
+  });
+  const where = pageId ? `page "${pageName(file, pageId)}"` : 'any page';
+  const cap = args.selector?.['limit'];
+  const total = typeof cap === 'number' ? Math.min(res.total, cap) : res.total;
+  if (total === 0)
+    throw new Error(
+      `selector matched no layer on ${where}${res.suggestions ? `. ${didYouMean(res.suggestions)}` : ''}`,
+    );
+  if (total > 1) {
+    const list = res.matches.map((m) => `${m.id} ${m.type} ${m.path} @${m.page}`).join('\n');
+    throw new Error(
+      `selector matched ${res.total} layers on ${where}; pass one shapeId (or narrow the selector, limit:1 = the first):\n${list}${res.truncated ? '\n…' : ''}`,
+    );
+  }
+  const m = res.matches[0]!;
+  return { fileId: file.id, pageId: m.pageId, shapeId: m.id };
+}
+
 export function registerEngineReadTools(server: McpServer): void {
   server.registerTool(
     'find',
     {
       title: 'Find layers by selector',
       description:
-        'Layers matching a selector (keys ANDed): name, path ("Card / * / Title", ** = any depth), type, text, token, tokenAttr, fill, stroke, color ({color, tolerance}), component, within, childOf, hidden, locked, any, limit. Names: exact, glob or /regex/. Returns id, type, layer path. The same selector works in edit/tokens/library ops.',
+        'Layers matching a selector (keys ANDed): name, path ("Card / * / Title", ** = any depth), type, text, token, tokenAttr, fill, stroke, color ({color, tolerance}), component, within, childOf, hidden, locked, any, limit. Names: exact, glob, /regex/ or a list. Returns id, type, layer path. The same selector works in edit/tokens/library ops.',
       inputSchema: {
         selector: z.record(z.string(), z.unknown()),
         allPages: z.boolean().optional().describe('Search every page. Default: one page.'),

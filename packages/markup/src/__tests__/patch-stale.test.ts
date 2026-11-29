@@ -46,7 +46,9 @@ describe('markup read before a write of its own', () => {
     });
     applyChanges(file, moved.changes);
     const now = await toEditableMarkup(file, [], { pageId: file.pageId });
-    const svgOf = (m: string) => new RegExp(`<svg data-id="${icon}"[^]*?</svg>`).exec(m)![0];
+    // the group's path: its own <svg> (page coordinates)
+    const glyph = (pageObjects(file, file.pageId)[icon]!['shapes'] as string[])[0]!;
+    const svgOf = (m: string) => new RegExp(`<svg data-id="${glyph}"[^]*?</svg>`).exec(m)![0];
     expect(svgOf(now)).not.toBe(svgOf(read));
     // the old markup, with one real edit (a colour), is accepted: only the colour is written
     const edited = read.replace(/background-color:#ff0000/, 'background-color:#00ff00');
@@ -60,23 +62,31 @@ describe('markup read before a write of its own', () => {
     });
     const touched = plan.changes.filter((c) => c.type === 'mod-obj').map((c) => (c as Add).id);
     expect(touched).not.toContain(icon);
+    // the path follows the card back like every layer (the stale markup's
+    // position), but its drawing is not an edit: no paint written
+    const glyphOps = plan.changes
+      .filter((c) => c.type === 'mod-obj' && (c as Add).id === glyph)
+      .flatMap((c) => (c as unknown as { operations: Array<{ attr: string }> }).operations)
+      .map((o) => o.attr);
+    expect(glyphOps).not.toContain('strokes');
+    expect(glyphOps).not.toContain('fills');
     expect(plan.changes.length).toBeGreaterThan(0);
   });
 
-  it('a real edit inside an <svg> is still refused', async () => {
-    const { file } = await withIcon();
+  it('a real edit inside the <svg> of a path is written on that path, in place', async () => {
+    const { file, icon } = await withIcon();
+    const glyph = (pageObjects(file, file.pageId)[icon]!['shapes'] as string[])[0]!;
     const read = await toEditableMarkup(file, [], { pageId: file.pageId });
     const edited = read.replace(/stroke="#00aa00"/, 'stroke="#ff0000"');
     expect(edited).not.toBe(read);
-    await expect(
-      planMarkupPatch({
-        file,
-        pageId: file.pageId,
-        target: 'page',
-        markup: edited,
-        measureText: sameSizeText,
-      }),
-    ).rejects.toThrow(/editing the inside of an <svg>/);
+    const plan = await planMarkupPatch({
+      file,
+      pageId: file.pageId,
+      target: 'page',
+      markup: edited,
+      measureText: sameSizeText,
+    });
+    expect(plan.changes.map((c) => [c.type, (c as Add).id])).toEqual([['mod-obj', glyph]]);
   });
 
   it('refusals of markup older than the file say it is stale first', async () => {

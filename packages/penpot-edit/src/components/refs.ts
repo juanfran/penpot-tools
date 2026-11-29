@@ -199,13 +199,23 @@ interface LayerEntry {
   path: string;
   /** own (copy) names from under the copy root */
   ownPath: string;
+  /** the same, one entry per layer (names as stored) */
+  segs: string[];
+  ownSegs: string[];
 }
 
 function layerEntries(file: ReplicaFile, libraries: Libraries, copyRootId: Uuid): LayerEntry[] {
   const libs = libraryMap(file, libraries);
   const { objects } = locateShape(file, copyRootId);
   const entries: LayerEntry[] = [];
-  const walk = (id: Uuid, depth: number, path: string[], own: string[]) => {
+  const walk = (
+    id: Uuid,
+    depth: number,
+    path: string[],
+    own: string[],
+    segs: string[],
+    ownSegs: string[],
+  ) => {
     for (const c of childIds(objects[id])) {
       const s = objects[c] as ShapeRecord | undefined;
       if (!s) continue;
@@ -214,34 +224,79 @@ function layerEntries(file: ReplicaFile, libraries: Libraries, copyRootId: Uuid)
       const ownName = String(s.name ?? '');
       const p = [...path, norm(mainName)];
       const o = [...own, norm(ownName)];
-      entries.push({
+      const e: LayerEntry = {
         id: c,
         depth,
         mainName,
         ownName,
         path: p.join(' / '),
         ownPath: o.join(' / '),
-      });
-      walk(c, depth + 1, p, o);
+        segs: [...segs, mainName.trim()],
+        ownSegs: [...ownSegs, ownName.trim()],
+      };
+      entries.push(e);
+      walk(c, depth + 1, p, o, e.segs, e.ownSegs);
     }
   };
-  walk(copyRootId, 0, [], []);
+  walk(copyRootId, 0, [], [], [], []);
   return entries;
 }
+
+/**
+ * A path written with `\/` (a slash inside one layer name): its segments,
+ * split on the other slashes. Null when the reference has no escape.
+ */
+function escapedSegments(raw: string): string[] | null {
+  if (!raw.includes('\\/')) return null;
+  return raw
+    .split(/(?<!\\)\//)
+    .map((x) => x.replace(/\\\//g, '/').trim())
+    .filter((x) => x.length > 0);
+}
+
+const endsWith = (a: readonly string[], b: readonly string[], fold = false) =>
+  b.length <= a.length &&
+  b.every((x, i) => {
+    const y = a[a.length - b.length + i]!;
+    return fold ? x.toLowerCase() === y.toLowerCase() : x === y;
+  });
 
 /** The shapes of a copy a layer reference matches (by id, path or name), best tier only. */
 function matchLayer(entries: LayerEntry[], rootName: string, raw: string): LayerEntry[] {
   const byId = entries.find((e) => e.id === raw);
   if (byId) return [byId];
+  // `\/` = a slash inside a layer name: one segment per layer, exactly
+  const esc = escapedSegments(raw);
+  if (esc) {
+    const root = rootName.trim();
+    const tiers = [
+      (e: LayerEntry) =>
+        [e.segs, e.ownSegs].some(
+          (s) =>
+            (s.length === esc.length && endsWith(s, esc)) ||
+            (s.length + 1 === esc.length && endsWith([root, ...s], esc)),
+        ),
+      (e: LayerEntry) => endsWith(e.segs, esc) || endsWith(e.ownSegs, esc),
+      (e: LayerEntry) => endsWith(e.segs, esc, true) || endsWith(e.ownSegs, esc, true),
+    ];
+    for (const t of tiers) {
+      const found = entries.filter(t);
+      if (found.length) return found;
+    }
+    return [];
+  }
   const n = norm(raw);
   if (splitPath(raw).length > 1) {
     const root = norm(rootName);
+    const lit = raw.trim();
     const tiers = [
       (e: LayerEntry) =>
         e.path === n ||
         e.ownPath === n ||
         `${root} / ${e.path}` === n ||
         `${root} / ${e.ownPath}` === n,
+      // a layer named exactly so (`Icon / Wind`), at any depth, before suffixes
+      (e: LayerEntry) => e.mainName.trim() === lit || e.ownName.trim() === lit,
       (e: LayerEntry) => e.path.endsWith(` / ${n}`) || e.ownPath.endsWith(` / ${n}`),
       (e: LayerEntry) =>
         e.path.toLowerCase() === n.toLowerCase() || e.ownPath.toLowerCase() === n.toLowerCase(),

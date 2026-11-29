@@ -44,7 +44,14 @@ import {
   parseTokenList,
   type Sizing,
 } from './dialect.ts';
-import { cloneNode, parseHtml, serializeNodes, type MElement, type MNode } from './html.ts';
+import {
+  cloneNode,
+  parseHtml,
+  serializeNodes,
+  walkElements,
+  type MElement,
+  type MNode,
+} from './html.ts';
 import {
   inferSizing,
   isLayoutAffecting,
@@ -117,6 +124,7 @@ import {
 import { multiply, rotationFlipMatrix, type Matrix } from '@penpot-tools/penpot-geom';
 import { mergeKept, orderOps, type StructOp } from './structure.ts';
 import { baseShape, newId, svgShapes } from './build.ts';
+import { checkPathSvg, planPathEdit, viewBoxOf } from './path-edit.ts';
 import { tokenCssValue } from './import.ts';
 import {
   extractInstances,
@@ -319,6 +327,20 @@ function sameOpaqueContent(a: MElement, b: MElement): boolean {
   });
 }
 
+/** `d="…"` (elided on read) inside an opaque element = the base's path data, by position. */
+function fillElided(el: MElement, base: MElement): void {
+  const paths = (root: MElement) => {
+    const out: MElement[] = [];
+    walkElements(root.children, (c) => void (c.tag.toLowerCase() === 'path' && out.push(c)));
+    return out;
+  };
+  const from = paths(base);
+  paths(el).forEach((p, i) => {
+    const d = from[i]?.attrs.get('d');
+    if (p.attrs.get('d') === ELIDED && d !== undefined) p.attrs.set('d', d);
+  });
+}
+
 function buildTree(
   nodes: readonly MNode[],
   objects: Objects,
@@ -501,7 +523,13 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   const pageMode = targetId === rootId;
   const errors: string[] = [];
   const warnings: string[] = [];
-  const sopts: EditableMarkupOptions = { ...input.serialize, legend: false };
+  // the base keeps every path's data: a `d="…"` in the markup reads as it
+  // (fillElided), whatever elision the read used
+  const sopts: EditableMarkupOptions = {
+    ...input.serialize,
+    legend: false,
+    maxPathLength: Infinity,
+  };
   const resolveImageUrl = sopts.resolveImageUrl ?? DEFAULT_IMAGE_URL;
 
   // 1. baseline + new tree ----------------------------------------------------
@@ -558,6 +586,10 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       errors.push(`${t.label}: data-type cannot change (${t.type} → ${dt})`);
   }
   if (errors.length) throw new MarkupError(errors);
+  for (const t of newById.values()) {
+    const b = t.existing && t.opaque ? baseById.get(t.key) : undefined;
+    if (b) fillElided(t.el, b.el);
+  }
 
   const parentKeyOf = (t: TNode): Uuid =>
     t.parent ? t.parent.key : pageMode ? rootId : (objects[targetId]!.parentId as Uuid);
@@ -618,6 +650,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     isNew: boolean;
   }> = [];
 
+  /** Path layers whose own <svg> changed: written after the geometry pass. */
+  const pathEdits: Array<{ t: TNode; b: TNode }> = [];
   for (const t of newById.values()) {
     if (!t.existing) continue;
     const dirtyBefore: boolean = layoutDirty;
@@ -689,15 +723,20 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       const sw = copySwitch(t, b, shape, errors);
       if (sw) switches.push(sw);
     }
-    // opaque content
+    // opaque content; a path's own <svg> is edited in place (path-edit.ts)
     if (t.opaque && t.type !== 'text' && !sameOpaqueContent(t.el, b.el)) {
       const norm = (el: MElement) => serializeNodes(el.children).replace(/\s+/g, ' ').trim();
-      if (norm(t.el) !== norm(b.el)) {
+      if (t.type === 'path' && t.el.tag === 'svg' && b.el.tag === 'svg') {
+        const problems = checkPathSvg(t.el);
+        if (!viewBoxOf(t.el)) problems.push('its <svg> needs a viewBox');
+        for (const pr of problems) errors.push(`${t.label}: ${pr}`);
+        if (!problems.length) pathEdits.push({ t, b });
+      } else if (norm(t.el) !== norm(b.el)) {
         errors.push(
           `${t.label}: editing the inside of an <${t.el.tag}> is not supported in patch mode; delete it and add a new one (without data-id)`,
         );
       }
-      for (const a of ['src', 'viewBox']) {
+      for (const a of t.type === 'path' ? ['src'] : ['src', 'viewBox']) {
         if ((t.el.attrs.get(a) ?? '') !== (b.el.attrs.get(a) ?? ''))
           errors.push(`${t.label}: ${a} cannot be edited in patch mode`);
       }
@@ -1357,6 +1396,48 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   }
   if (!pageMode) {
     // the target's own parent never moves
+  }
+
+  // paths edited in place: the svg's viewBox lands on the layer's box as it
+  // moved / resized; the new drawing replaces the geometry pass's.
+  for (const { t, b } of pathEdits) {
+    const id = t.key;
+    if (deletedSet.has(id)) continue;
+    const turned = (a: Uuid) =>
+      a !== rootId && !isIdentityLinear(linearOf(objects[a]?.['transform']), 1e-9);
+    if (ancestors(objects, id).some(turned)) {
+      errors.push(
+        `${t.label}: editing a path inside a rotated or flipped layer is not supported; delete it and add a new <svg> (without data-id)`,
+      );
+      continue;
+    }
+    const vb = viewBoxOf(b.el)!;
+    const d = measured.get(id) ?? { dx: 0, dy: 0, dw: 0, dh: 0 };
+    const r = planPathEdit({
+      shape: objects[id]!,
+      el: t.el,
+      base: b.el,
+      target: { x: vb.x + d.dx, y: vb.y + d.dy, width: vb.width + d.dw, height: vb.height + d.dh },
+      label: t.label,
+    });
+    if (r.error) {
+      errors.push(r.error);
+      continue;
+    }
+    warnings.push(...r.warnings);
+    if (r.geometry) {
+      geomEdits.delete(id);
+      const sr = r.attrs['selrect'] as Box;
+      pageBoxNew.set(id, { x: sr.x, y: sr.y, width: sr.width, height: sr.height });
+    }
+    Object.assign(edit(id).attrs, r.attrs);
+    const applied = (objects[id]!['appliedTokens'] as Record<string, string> | undefined) ?? {};
+    for (const slot of r.unbind) {
+      // a token the markup itself rebinds (data-tokens) wins
+      if (!applied[slot] || edit(id).tokens[slot] !== undefined) continue;
+      edit(id).tokens[slot] = null;
+      warnings.push(`${t.label}: ${slot} changed, token "${applied[slot]}" unbound`);
+    }
   }
 
   // turns: a new rotation / flip of a layer turns it and its whole subtree
