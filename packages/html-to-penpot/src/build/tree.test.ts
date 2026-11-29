@@ -64,6 +64,7 @@ interface NodeInput {
   dataAttrs?: Record<string, string>;
   textContent?: string;
   imageMediaId?: string;
+  nameHints?: MeasuredNode['nameHints'];
 }
 
 function node(input: NodeInput): MeasuredNode {
@@ -79,6 +80,7 @@ function node(input: NodeInput): MeasuredNode {
     dataAttrs: input.dataAttrs ?? {},
     textContent: input.textContent,
     imageMediaId: input.imageMediaId,
+    ...(input.nameHints ? { nameHints: input.nameHints } : {}),
   };
 }
 
@@ -190,8 +192,14 @@ describe('buildTree — layer naming via data-name', () => {
       rootOffset: { x: 0, y: 0 },
       rootName: 'Board',
     });
-    const image = shapes.find((s) => s.type === 'image');
-    expect(image?.name).toBe('Logo');
+    // Penpot stores pictures as a rect with an image fill (what its editor
+    // creates on drop); `data-type="image"` keeps the legacy image shape.
+    const image = shapes.find((s) => s.name === 'Logo') as unknown as {
+      type: string;
+      fills: { fillImage?: { id: string } }[];
+    };
+    expect(image.type).toBe('rect');
+    expect(image.fills[0]!.fillImage?.id).toBe('11111111-1111-1111-1111-111111111111');
   });
 
   it('falls back to the semantic tag when data-name is missing on inner nodes', () => {
@@ -210,28 +218,90 @@ describe('buildTree — layer naming via data-name', () => {
     });
     const sectionFrame = shapes.find((s) => s.type === 'frame' && s.name === 'section');
     expect(sectionFrame).toBeDefined();
+    // texts are named after their content, like Penpot
     const text = shapes.find((s) => s.type === 'text');
-    expect(text?.name).toBe('p');
+    expect(text?.name).toBe('body');
+  });
+
+  it('names layers without data-name: text content, then id, aria-label, class, tag', () => {
+    const nodes = [
+      node({ index: 0, parentIndex: null, childIndices: [1, 2, 3, 4, 5], semanticTag: 'div' }),
+      node({
+        index: 1,
+        parentIndex: 0,
+        childIndices: [6],
+        semanticTag: 'nav',
+        nameHints: { id: 'main-nav', ariaLabel: 'Main', className: 'nav' },
+      }),
+      node({
+        index: 2,
+        parentIndex: 0,
+        childIndices: [7],
+        semanticTag: 'aside',
+        nameHints: { ariaLabel: 'Filters', className: 'side' },
+      }),
+      node({
+        index: 3,
+        parentIndex: 0,
+        childIndices: [8],
+        semanticTag: 'section',
+        nameHints: { className: 'card' },
+      }),
+      node({
+        index: 4,
+        parentIndex: 0,
+        childIndices: [9],
+        semanticTag: 'section',
+        dataAttrs: { 'data-name': 'Explicit' },
+        nameHints: { id: 'ignored' },
+      }),
+      node({
+        index: 5,
+        parentIndex: 0,
+        semanticTag: 'p',
+        textContent: '  Good morning,\n   grower  ',
+      }),
+      node({ index: 6, parentIndex: 1, semanticTag: 'span', textContent: 'x'.repeat(300) }),
+      node({ index: 7, parentIndex: 2, semanticTag: 'span', textContent: 'a' }),
+      node({ index: 8, parentIndex: 3, semanticTag: 'span', textContent: 'b' }),
+      node({ index: 9, parentIndex: 4, semanticTag: 'span', textContent: 'c' }),
+    ];
+    const { shapes } = buildTree({ nodes, pageId: PAGE_ID, rootOffset: { x: 0, y: 0 } });
+    const names = shapes.map((s) => s.name);
+    expect(names).toEqual(
+      expect.arrayContaining(['main-nav', 'Filters', 'card', 'Explicit', 'Good morning, grower']),
+    );
+    expect(names).toContain('x'.repeat(280));
+    expect(names).not.toContain('div');
+    expect(names).not.toContain('span');
   });
 });
 
 describe('buildTree — CSS rotation', () => {
-  it('extracts rotation from a 2D matrix and uses unrotated dims', () => {
-    // CSS rotate(-4deg) ⇒ matrix(cos -sin sin cos 0 0) → Penpot rotation +4
-    const cos = Math.cos((-4 * Math.PI) / 180);
-    const sin = Math.sin((-4 * Math.PI) / 180);
-    const transform = `matrix(${cos}, ${sin}, ${-sin}, ${cos}, 0, 0)`;
+  it('applies the CSS transform around the untransformed box (penpot-geom geometry)', () => {
+    // The walker reports the untransformed layout box plus the element's own
+    // CSS matrix. CSS rotate(-4deg) is 4° counter-clockwise; Penpot's
+    // rotation is clockwise-positive in [0, 360) → 356.
+    const rad = (-4 * Math.PI) / 180;
     const nodes: MeasuredNode[] = [
       {
         index: 0,
         parentIndex: null,
         childIndices: [],
         semanticTag: 'div',
-        // bbox of a 100×30 box rotated 4° is slightly larger; fake it small.
-        rect: { x: 0, y: 0, width: 102, height: 36 },
+        rect: { x: 0, y: 0, width: 100, height: 30 },
         offsetWidth: 100,
         offsetHeight: 30,
-        computedStyle: style({ transform }),
+        transform: {
+          a: Math.cos(rad),
+          b: Math.sin(rad),
+          c: -Math.sin(rad),
+          d: Math.cos(rad),
+          e: 0,
+          f: 0,
+        },
+        transformOrigin: { x: 50, y: 15 },
+        computedStyle: style(),
         dataAttrs: { 'data-name': 'Tag' },
         textContent: 'OCEAN VIEW',
       },
@@ -242,14 +312,23 @@ describe('buildTree — CSS rotation', () => {
       rootOffset: { x: 0, y: 0 },
       rootName: 'Board',
     });
-    const text = shapes.find((s) => s.type === 'text')!;
-    expect(text.rotation).toBeCloseTo(4, 3);
-    // Width carries +2px slack to absorb font-shaping deltas (see tree.ts).
-    expect(text.width).toBe(102);
-    expect(text.height).toBe(30);
-    // Unrotated rect centred on the bbox centre (51, 18).
-    expect(text.x).toBe(1);
-    expect(text.y).toBe(3);
+    const text = shapes.find((s) => s.type === 'text')! as unknown as {
+      rotation: number;
+      selrect: { x: number; y: number; width: number; height: number };
+      transform: { a: number; b: number };
+      points: { x: number; y: number }[];
+    };
+    expect(text.rotation).toBeCloseTo(356, 6);
+    // selrect is the unrotated box; the rotation lives in transform/points.
+    expect(text.selrect.x).toBeCloseTo(0, 6);
+    expect(text.selrect.y).toBeCloseTo(0, 6);
+    expect(text.selrect.width).toBeCloseTo(100, 6);
+    expect(text.selrect.height).toBeCloseTo(30, 6);
+    expect(text.transform.a).toBeCloseTo(Math.cos(rad), 9);
+    expect(text.transform.b).toBeCloseTo(Math.sin(rad), 9);
+    // Top-left corner rotated around the centre (50, 15).
+    expect(text.points[0]!.x).toBeCloseTo(50 - 50 * Math.cos(rad) + 15 * Math.sin(rad), 6);
+    expect(text.points[0]!.y).toBeCloseTo(15 - 50 * Math.sin(rad) - 15 * Math.cos(rad), 6);
   });
 
   it('keeps rotation 0 and bbox dims when transform is "none"', () => {
@@ -262,8 +341,9 @@ describe('buildTree — CSS rotation', () => {
     });
     const text = shapes.find((s) => s.type === 'text')!;
     expect(text.rotation).toBe(0);
-    // +2px slack on text widths (see tree.ts).
-    expect(text.width).toBe(102);
+    // No slack any more: sizes come from penpot-text's measurer when a
+    // Penpot instance is given, else from Chromium as is.
+    expect(text.width).toBe(100);
     expect(text.height).toBe(50);
   });
 });
@@ -370,7 +450,7 @@ describe('buildTree — chip pattern is split into frame + text', () => {
     const frame = shapes.find((s) => s.type === 'frame' && s.name === 'Chip');
     expect(frame).toBeDefined();
     // Frame carries the box visuals: background, radius.
-    expect(frame!.fills).toEqual([{ fillColor: '#F5F1EA', fillOpacity: 1 }]);
+    expect(frame!.fills).toEqual([{ fillColor: '#f5f1ea', fillOpacity: 1 }]);
     expect(frame!.r1).toBe(99);
 
     const text = shapes.find((s) => s.type === 'text');
@@ -378,8 +458,8 @@ describe('buildTree — chip pattern is split into frame + text', () => {
     // Text is positioned at the inner content-box.
     expect(text!.x).toBe(8);
     expect(text!.y).toBe(4);
-    // Width = inner box width + 2px slack.
-    expect(text!.width).toBe(66); // (80 - 8 - 8) + 2
+    // Width = inner box width.
+    expect(text!.width).toBe(64); // 80 - 8 - 8
     // Text inherits the chip's data-name with a "text" suffix.
     expect(text!.name).toBe('Chip text');
   });

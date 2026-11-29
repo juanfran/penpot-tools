@@ -5,7 +5,12 @@ import { mergeStyles } from '../utils/style';
 import { baseStylesNoTransform } from '../visual/base';
 import { fillsToOutput } from '../visual/fills';
 import { solidStrokeToStyle } from '../visual/strokes';
-import { resolvePositionOutput } from '../visual/position';
+import {
+  combinedTransformStyle,
+  ownParentTransform,
+  parentFrameShift,
+  resolvePositionOutput,
+} from '../visual/position';
 import { flexContainerStyle, flexSpacingStyle, frameWillWrap } from '../layout/flex';
 import {
   layoutItemSizingStyle,
@@ -57,8 +62,12 @@ export function renderFrame(
   const rawLayout = (shape as unknown as { layout?: string }).layout;
   const isFlex = shape.layoutType === 'flex' || rawLayout === 'flex';
   const isGrid = shape.layoutType === 'grid' || rawLayout === 'grid';
-  const base = baseStylesNoTransform(shape, ctx);
-  const fills = fillsToOutput(shape.fills, ctx, shape.appliedTokens?.fill);
+  // A rotated / flipped board draws rotated: it emits its matrix (relative to
+  // a transformed parent), and its children are laid out in its unrotated
+  // frame (`_parentTransform`).
+  const base = mergeStyles(baseStylesNoTransform(shape, ctx), combinedTransformStyle(shape, ctx));
+  const childTransform = isRoot ? undefined : ownParentTransform(shape);
+  const fills = fillsToOutput(shape.fills, ctx, shape.appliedTokens?.fill, shapeBox(shape));
   const clipStyle =
     shape.clipContent !== false && !shape.showContent ? decl.overflow('hidden') : '';
   const firstStroke = (shape.strokes ?? [])[0];
@@ -79,7 +88,10 @@ export function renderFrame(
 
   let layoutStyle = '';
   if (isFlex) {
-    layoutStyle = mergeStyles(flexContainerStyle(shape, children), flexSpacingStyle(shape));
+    layoutStyle = mergeStyles(
+      flexContainerStyle(shape, children, ctx.inferWrapFromPositions),
+      flexSpacingStyle(shape),
+    );
   } else if (isGrid) {
     const spacing = flexSpacingStyle(shape);
     const colStyle = gridTracksToStyle(shape.layoutGridColumns ?? [], 'columns');
@@ -136,7 +148,7 @@ export function renderFrame(
     const isReverseDir = flexDir === 'row-reverse' || flexDir === 'column-reverse';
     const { x: frameOffsetX, y: frameOffsetY } = shapeBox(shape);
     const orderedChildren = isReverseDir ? [...children] : [...children].reverse();
-    const parentWraps = frameWillWrap(shape, children);
+    const parentWraps = frameWillWrap(shape, children, ctx.inferWrapFromPositions);
     inner = orderedChildren
       .map((child) => {
         // Absolute flex items are removed from flex flow; `flex: 1` / `height: 100%`
@@ -147,13 +159,14 @@ export function renderFrame(
         const autoW = isAbsolute || child.layoutItemHSizing === 'auto';
         const autoH = isAbsolute || child.layoutItemVSizing === 'auto';
         const sizingStyle = isAbsolute ? '' : layoutItemSizingStyle(child, shape, parentWraps);
+        const shift = parentFrameShift(child, { _parentTransform: childTransform });
         const itemStyle = mergeStyles(
           sizingStyle,
           layoutItemMarginStyle(child),
           layoutItemAlignSelfStyle(child),
           layoutItemMinMaxStyle(child),
           layoutItemZIndexStyle(child),
-          layoutItemAbsoluteStyle(child, frameOffsetX, frameOffsetY),
+          layoutItemAbsoluteStyle(child, frameOffsetX - shift.dx, frameOffsetY - shift.dy),
         );
         const flexCtx: ConverterContext = {
           ...ctx,
@@ -161,6 +174,7 @@ export function renderFrame(
           _parentIsLayoutAutoW: autoW || undefined,
           _parentIsLayoutAutoH: autoH || undefined,
           _parentLayoutItemStyles: itemStyle || undefined,
+          _parentTransform: childTransform,
         };
         return renderShape(child, objects, flexCtx);
       })
@@ -169,11 +183,21 @@ export function renderFrame(
     inner = children
       .map((child) => {
         const cell = findCellForShape(shape, child.id);
-        const cellStyle = cell ? gridCellStyle(cell) : '';
+        const cellStyle = mergeStyles(
+          cell ? gridCellStyle(cell) : '',
+          layoutItemMarginStyle(child),
+        );
+        // Reset the flex-child flags this frame may have inherited as a flex
+        // item itself: a grid child is sized by its own box, whatever the
+        // grid's parent is (else a read rooted higher up wrote `width:100%`).
         const gridCtx: ConverterContext = {
           ...ctx,
           _forceRelative: true,
+          _parentIsLayout: false,
+          _parentIsLayoutAutoW: undefined,
+          _parentIsLayoutAutoH: undefined,
           _parentLayoutItemStyles: cellStyle || undefined,
+          _parentTransform: childTransform,
         };
         return renderShape(child, objects, gridCtx);
       })
@@ -190,6 +214,7 @@ export function renderFrame(
       _parentLayoutItemStyles: undefined,
       _offsetX: shapeBox(shape).x,
       _offsetY: shapeBox(shape).y,
+      _parentTransform: childTransform,
     };
     inner = children.map((child) => renderShape(child, objects, childCtx)).join('');
   }

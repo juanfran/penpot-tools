@@ -80,8 +80,8 @@ describe('renderImage', () => {
     );
   });
 
-  it('includes rotation in transform style when rotation is set', () => {
-    expect(renderImage(makeImage({ rotation: 45 }), ctx)).toContain('rotate(-45deg)');
+  it('ignores rotation without a matrix (Penpot draws it unrotated)', () => {
+    expect(renderImage(makeImage({ rotation: 45 }), ctx)).not.toContain('rotate(');
   });
 
   it('includes display: none when hidden', () => {

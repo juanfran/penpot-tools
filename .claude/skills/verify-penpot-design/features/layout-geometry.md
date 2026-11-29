@@ -19,8 +19,8 @@ Penpot's own render matches the HTML the LLM wrote.
 
 ## How to get to it (user POV)
 
-- Ask the agent to "build this card in Penpot": it calls
-  `create_design_from_html`.
+- Ask the agent to "build this card in Penpot": it calls `write_markup`
+  (import).
 
 ## Driving it with ppv
 
@@ -48,11 +48,24 @@ badge.rotation`, `generic.root-on-top`, `visual.card` and `editor.opens`
 
 ## Gotchas
 
-- Last proof run (2026-11-24, MCP `00088f6`): flex direction, gaps, padding
-  and size passed. These failed: the badge was stored as 8° (wrong
-  direction) with an identity transform, so Penpot draws it unrotated;
-  `Legacy note` stayed above the new card; and the compare failed at 7.46 %
-  because of text (see text-typography.md).
+- Last proof run (2026-11-28, MCP `9882f0f`, run `20261128-090911-layout-v3`,
+  `AUDIT FAIL 49/52`; the three failures are the `components.` lines, which
+  need `components.json`): every layout line, rotation, `generic.root-on-top`,
+  `preserve.*`, `editor.opens` and `visual.card` (2.50 %, limit 4 %) passed.
+  `Header` is 29 px tall again (28.8 in Chromium): the rotated badge sits in
+  an unrotated board named `Popular badge (layout box)`, so Penpot's flex
+  sizes the row by the box, not by the rotated bounding box. The card hugs
+  its content (190 px). The remaining mismatch is glyph edges and buttons
+  1–2 px wider than Chromium's (texts at `ceil(width) + 1`).
+- Earlier runs (2026-11-28): 6.07 % at `64d4c02` (the rotated badge made
+  `Header` 31.11 px tall and pushed the rows down 2.31 px; fixed-height card
+  overflowed), 3.09 % at `9b368f2` (a 118 px button around an 87 px label).
+- The import adds one layer the HTML does not have: the `(layout box)` board
+  around each rotated flex item. `generic.layer-names` accepts it.
+- `ppv compare` passes at ≤ 4 % by default. A shifted row or a wrong size
+  goes above it; glyph edges and Penpot's text rounding stay under it.
+- The spec names stored keys: Penpot keeps flex as `layout: "flex"` and gaps
+  as `layoutGap: {rowGap, columnGap}` (there is no `layoutType`).
 - Penpot's rotation is clockwise on screen (`common/geom/matrix.cljc`
   `rotate-matrix`), the same as CSS, so CSS `rotate(-8deg)` is 352°.
 - `ppv reference` uses `scripts/reference-base.css`. Without the preflight

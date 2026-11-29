@@ -237,9 +237,8 @@ describe('integration — chip auto-split with circular radius', () => {
     // `text-align: start` and the default `verticalAlign: 'top'`, so the glyph
     // sat at the top-left of the circle instead of the middle.
     //
-    // After the fix, chip-split reads the parent's flex centring and writes
-    // it onto the synthesized child as `textAlign: 'center'` plus
-    // `verticalAlign: 'center'` on the rich-text root.
+    // The board keeps its flex centring and the text is a tight auto-width
+    // layer that the layout centres (it stays centred when the label changes).
     const html = `<div data-name="Frame" style="width:200px; height:200px;">
       <div data-name="Avatar" style="width:44px; height:44px; border-radius:50%; background:#1E2128; color:#B6F09C; font-size:14px; font-weight:700; display:flex; align-items:center; justify-content:center;">JF</div>
     </div>`;
@@ -247,26 +246,42 @@ describe('integration — chip auto-split with circular radius', () => {
     const { changes, warnings } = await htmlToChanges(html, { pageId: PAGE_ID });
     expect(warnings).toEqual([]);
 
-    const text = changes
+    type Obj = {
+      name?: string;
+      type?: string;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      growType?: string;
+      layout?: string;
+      layoutJustifyContent?: string;
+      layoutAlignItems?: string;
+      layoutItemHSizing?: string;
+      layoutItemVSizing?: string;
+      content?: { children?: { children?: { textAlign?: string }[] }[] };
+    };
+    const objs = changes
       .filter((c) => (c as { type: string }).type === 'add-obj')
-      .map(
-        (c) =>
-          (c as unknown as { obj: unknown }).obj as {
-            name?: string;
-            type?: string;
-            content?: {
-              verticalAlign?: string;
-              children?: { children?: { children?: { textAlign?: string }[] }[] }[];
-            };
-          },
-      )
-      .find((s) => s.name === 'Avatar text' && s.type === 'text');
-
-    expect(text).toBeDefined();
-    expect(text!.content?.verticalAlign).toBe('center');
-    // Drill down to the leaf textAlign — paragraph-set → paragraph → leaf.
-    const leaf = text!.content?.children?.[0]?.children?.[0]?.children?.[0];
-    expect(leaf?.textAlign).toBe('center');
+      .map((c) => (c as unknown as { obj: Obj }).obj);
+    const board = objs.find((s) => s.name === 'Avatar')!;
+    const text = objs.find((s) => s.name === 'Avatar text' && s.type === 'text')!;
+    expect(board).toMatchObject({
+      layout: 'flex',
+      layoutJustifyContent: 'center',
+      layoutAlignItems: 'center',
+      width: 44,
+      height: 44,
+    });
+    expect(text.growType).toBe('auto-width');
+    expect(text.layoutItemHSizing).toBe('auto');
+    expect(text.layoutItemVSizing).toBe('auto');
+    // Centred in the 44×44 box.
+    expect(Math.abs(text.x + text.width / 2 - (board.x + 22))).toBeLessThan(0.6);
+    expect(Math.abs(text.y + text.height / 2 - (board.y + 22))).toBeLessThan(0.6);
+    // textAlign is a paragraph attribute in Penpot (root → paragraph-set → paragraph).
+    const paragraph = text.content?.children?.[0]?.children?.[0] as { textAlign?: string };
+    expect(paragraph?.textAlign).toBe('center');
   }, 20_000);
 
   it('keeps a non-flex chip with text-align:right anchored to the right', async () => {
@@ -296,8 +311,8 @@ describe('integration — chip auto-split with circular radius', () => {
 
     expect(text).toBeDefined();
     expect(text!.content?.verticalAlign).toBe('top');
-    const leaf = text!.content?.children?.[0]?.children?.[0]?.children?.[0];
-    expect(leaf?.textAlign).toBe('right');
+    const paragraph = text!.content?.children?.[0]?.children?.[0] as { textAlign?: string };
+    expect(paragraph?.textAlign).toBe('right');
   }, 20_000);
 });
 
@@ -313,7 +328,9 @@ describe('integration — editorial overlapping composition', () => {
     </div>`;
 
     const { changes, warnings } = await htmlToChanges(html, { pageId: PAGE_ID });
-    expect(warnings).toEqual([]);
+    expect(warnings).toEqual([
+      "padding stored as written on 1 board with a border: Penpot's inner stroke takes no room, so the content sits up to 2px closer to the edge than in the browser (a hugging board is that much smaller per side).",
+    ]);
 
     const shapes = changes
       .filter((c) => (c as { type: string }).type === 'add-obj')
@@ -341,9 +358,9 @@ describe('integration — editorial overlapping composition', () => {
     // Photo: 20px corners.
     expect(photo!.r1).toBe(20);
 
-    // Stamp rotation: CSS rotate(-7deg) → Penpot rotation +7 (sign-flipped per
-    // converter convention).
-    expect(stamp!.rotation).toBeCloseTo(7, 1);
+    // Stamp rotation: Penpot's rotation is clockwise-positive in [0, 360),
+    // like CSS: rotate(-7deg) → 353 (penpot-geom, checked against Penpot).
+    expect(stamp!.rotation).toBe(353);
 
     // Stats card: 14px radius + a parsed shadow.
     expect(stats!.r1).toBe(14);

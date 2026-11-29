@@ -100,6 +100,24 @@ const page = {
 } as unknown as Page;
 
 describe('buildPageOverview', () => {
+  it('lists flex children in visual order (the stored `layout` key, reverse directions as stored)', () => {
+    const mk = (dir: string) =>
+      ({
+        ...page,
+        objects: {
+          ...page.objects,
+          board: { ...board, layoutType: undefined, layout: 'flex', layoutFlexDir: dir },
+        },
+      }) as unknown as Page;
+    const ids = (p: Page) =>
+      (buildPageOverview(p, 'f', 'p').tree!.children![0]!.children ?? []).map((c) => c.id);
+    expect(ids(mk('row'))).toEqual(['sidebar', 'button-a', 'title']);
+    expect(ids(mk('row-reverse'))).toEqual(['title', 'button-a', 'sidebar']);
+    const out = buildPageOverview(mk('row'), 'f', 'p');
+    expect(out.tree!.children![0]!.layout).toBe('flex:row');
+    expect(out.treeMeta!.childOrder).toMatch(/flex boards: visual/);
+  });
+
   it('returns the page as a recursive tree by default', () => {
     const out = buildPageOverview(page, 'file-1', 'page-1');
 
@@ -118,13 +136,14 @@ describe('buildPageOverview', () => {
           id: 'board',
           name: 'Dashboard',
           layout: 'flex:column',
+          // flex column: visual order (Penpot stores it last-first)
           children: [
-            { id: 'title', text: 'Welcome back' },
-            { id: 'button-a' },
             {
               id: 'sidebar',
               children: [{ id: 'button-b', flags: ['hidden'] }, { id: 'photo' }],
             },
+            { id: 'button-a' },
+            { id: 'title', text: 'Welcome back' },
           ],
         },
       ],
@@ -173,7 +192,7 @@ describe('buildPageOverview', () => {
     expect(out.tree?.children?.[0]).toMatchObject({
       id: 'board',
       childrenOmitted: 2,
-      children: [{ id: 'title' }],
+      children: [{ id: 'sidebar' }],
     });
   });
 
@@ -214,6 +233,44 @@ describe('buildPageOverview', () => {
       types: ['rect'],
     });
     expect(scoped.matches?.map((match) => match.id)).toEqual(['button-b']);
+  });
+
+  it('scopeId roots the tree at that layer, depth counted from it', () => {
+    const out = buildPageOverview(page, 'file-1', 'page-1', { scopeId: 'sidebar', maxDepth: 1 });
+    expect(out.tree).toMatchObject({
+      id: 'sidebar',
+      type: 'frame',
+      children: [{ id: 'button-b' }, { id: 'photo' }],
+    });
+    expect(out.treeMeta).toMatchObject({
+      returnedNodes: 3,
+      totalNodes: 3,
+      truncated: false,
+      truncatedByDepth: false,
+      scope: { id: 'sidebar', parentId: 'board', path: 'Dashboard > Sidebar' },
+    });
+    // scopeId alone is the tree, not a flat list too
+    expect(out).not.toHaveProperty('matches');
+    // with types it still filters inside the scope
+    const rects = buildPageOverview(page, 'file-1', 'page-1', {
+      scopeId: 'board',
+      types: ['rect'],
+    });
+    expect(rects.tree!.id).toBe('board');
+    expect(rects.matches?.map((m) => m.id)).toEqual(['button-a', 'button-b']);
+  });
+
+  it('says where maxDepth stopped, with the ids to scope into', () => {
+    const out = buildPageOverview(page, 'file-1', 'page-1', { maxDepth: 2 });
+    expect(out.treeMeta).toMatchObject({
+      truncatedByDepth: true,
+      depthCutIds: ['sidebar'],
+      depthCutTotal: 1,
+      next: expect.stringMatching(/scopeId/),
+    });
+    const deeper = buildPageOverview(page, 'file-1', 'page-1', { scopeId: 'sidebar' });
+    expect(deeper.tree!.children!.map((c) => c.id)).toEqual(['button-b', 'photo']);
+    expect(deeper.treeMeta).not.toHaveProperty('depthCutIds');
   });
 
   it('caps matches and reports truncation', () => {

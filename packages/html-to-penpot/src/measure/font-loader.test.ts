@@ -4,7 +4,10 @@ import {
   autoFontsCssFor,
   detectFontFamilies,
   fetchGoogleFontsCss,
+  buildGoogleFontsUrl,
 } from './font-loader';
+
+const STYLES = '100,100i,200,200i,300,300i,400,400i,500,500i,600,600i,700,700i,800,800i,900,900i';
 
 describe('detectFontFamilies', () => {
   it('extracts the first non-generic family from inline styles', () => {
@@ -50,9 +53,17 @@ describe('fetchGoogleFontsCss (mocked fetch)', () => {
     };
     const css = await fetchGoogleFontsCss(['Inter'], { fetch: fakeFetch });
     expect(css).toContain('@font-face');
-    expect(calledUrl).toContain('https://fonts.googleapis.com/css2');
+    expect(calledUrl).toContain('https://fonts.googleapis.com/css?');
+    expect(calledUrl).toContain('family=Inter:100,100i,200,200i');
     expect(calledUrl).toContain('family=Inter');
     expect(calledUrl).toContain('display=block');
+  });
+
+  it('requests every family in one v1 `family` param', () => {
+    const url = buildGoogleFontsUrl(['Inter', 'Roboto Mono']);
+    expect(new URL(url).searchParams.getAll('family')).toEqual([
+      `Inter:${STYLES}|Roboto Mono:${STYLES}`,
+    ]);
   });
 
   it('encodes spaces in family names as +', async () => {

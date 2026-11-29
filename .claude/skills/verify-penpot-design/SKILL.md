@@ -6,8 +6,8 @@ description: Verify that a design written by an LLM through the penpot-tools MCP
 # Verify a design written through the penpot-tools MCP
 
 The surface under test is the MCP's write path: an MCP client calls
-`create_token_set`, `create_design_from_html`, `apply_token`, `modify_shape`,
-`update_selection_from_html` or `upload_media`, and a Penpot file changes. The
+`write_markup` (import / patch), `edit`, `tokens`, `components`, `library`,
+`pages`, `upload_media` or `undo`, and a Penpot file changes. The
 harness plays the MCP client. The proof never comes from the MCP's own
 answer: it comes from the file Penpot stored, the picture Penpot itself
 renders, and the editor opening that file.
@@ -91,7 +91,7 @@ Single tool calls, for exploring or for a step a fixture lacks:
 ```bash
 $P mcp $R --list-tools
 $P mcp $R get_page_overview '{"maxDepth":3}'
-$P mcp $R modify_shape '{"shapeId":"${shape:Choose plan}","ops":{"radius":12}}'
+$P mcp $R edit '{"ops":[{"op":"set","ids":"${shape:Choose plan}","props":{"radius":12}}]}'
 ```
 
 The MCP runs as `node apps/mcp/bin/mcp.mjs` with `PENPOT_BASE_URL`,
@@ -109,16 +109,26 @@ A fixture is a folder in `fixtures/`:
   support yet (`data-component`, `data-variant`, `data-typography`); the spec
   decides whether that intent must show up in Penpot.
 - `seed.json` (optional) and `steps.json`: lists of
-  `{"tool", "args", "continueOnError"?}`. In args, `{"$file": "x.html"}` inlines
-  a file from the fixture folder; `${fileId}`, `${pageId}`, `${teamId}` and
-  `${shape:<layer name>}` are replaced before the call (layer names must be
-  unique on the page).
+  `{"tool", "args", "continueOnError"?, "save"?}`. In args, `{"$file": "x.html"}`
+  inlines a file from the fixture folder; `${fileId}`, `${pageId}`, `${teamId}`
+  and `${shape:<layer name>}` are replaced before the call (layer names must be
+  unique on the page). A step with `"save": "name"` keeps its answer text;
+  a later step's `{"$saved": "name", "from": "<!-- penpot ", "replace": [[old, new], …]}`
+  becomes that text, cut from `from` and edited (`old` is a string or
+  `/regex/`; a miss fails the step). That is how a fixture sends a
+  `get_html({editable:true})` read back through `write_markup` (patch).
+- Extra step lists sit next to `steps.json` and are played by name
+  (`pricing-card/components.json`, `edit-button/patch-steps.json`). The
+  feature file of each journey says which ones it plays.
 - `spec.json`: what a perfect translation looks like in the stored file.
   Keys: `root` (layer name), `generic` (turn off a generic check with
   `false`: `rootOnTop`, `layerNames`, `fonts`, `rotation`, `positionData`),
-  `layers` (`attrs` compared after lower-casing hex colours, `text` leaf
-  attributes, `content`, `rotation` in CSS degrees, `fill`), `tokens`
-  (`sets`, `themes`, `tokens`, `applied` with optional `resolved`),
+  `layers` (`attrs`: stored shape keys as `get-file` returns them, such as
+  `layout`, `layoutGap` or `growType`, compared after lower-casing hex
+  colours; `text` leaf attributes, `content`, `rotation` in CSS degrees,
+  `fill`), `tokens`
+  (`sets`, `themes`, `tokens` with `type` in Penpot's spelling such as
+  `border-radius`, `applied` with optional `resolved`),
   `components` (`defined` with `variants`, `instances` with optional
   `variant`), `typographies` (`name`, `usedBy`), `colors`, `preserve` (`from`
   snapshot label, `sameId`, `unchanged`, `allowDeleted`,
@@ -149,7 +159,8 @@ Everything lands in `tmp/verify/<run-id>/` (ignored by git through `**/tmp/*`):
   `REFERENCE FAIL` when a font the HTML names does not load.
 - `compare-<label>-diff.png` and `compare-<label>.json`: red pixels differ by
   more than 48 in any channel; passes when sizes match within 1 px and
-  mismatch ≤ 2 %. Records the `revn` and layer of the render it compared.
+  mismatch ≤ 4 % (Penpot stores auto-width texts at `ceil(w) + 1` and
+  draws its own font files, so an exact layout still differs by ~2.5 %). Records the `revn` and layer of the render it compared.
 - `editor.png` and `editor.json`: passes only when the workspace loads (the
   header shows the run's file name) with no page error and no error screen.
   Records the `revn` it opened.
@@ -166,9 +177,10 @@ Proof standards:
 - Look at `reference.png`, `render-*.png` and the diff yourself. The mismatch
   ratio is diluted by large flat fills: a missing word on a big card can stay
   under a few percent.
-- The MCP's `includeScreenshot` image and "Created board" text are claims, not
-  proof. Its screenshot is drawn by penpot-tools' own converter and can show
-  things Penpot does not render.
+- The MCP's `screenshot` image and its diff text are claims, not proof. The
+  image is Penpot's own render when the instance can render, otherwise a
+  converter preview captioned `APPROXIMATE` that can show things Penpot does
+  not render.
 - Report a failing check as a failure with its audit line. Never edit a spec
   to match what the MCP produced.
 
@@ -198,7 +210,7 @@ the same.
 | `ppv snapshot <run> [label]`                            | Save the stored file (`get-file`)                   |
 | `ppv render <run> "<layer>" [label]`                    | Penpot render of one layer                          |
 | `ppv reference <run> <design.html> [label]`             | Intended render of the HTML                         |
-| `ppv compare <run> <a.png> <b.png> [label] [threshold]` | Pixel diff                                          |
+| `ppv compare <run> <a.png> <b.png> [label] [threshold]` | Pixel diff (default limit 4%: Penpot text widths)   |
 | `ppv editor <run>`                                      | Open the file in the editor, collect errors         |
 | `ppv audit <run> <spec.json> [label] [prefixes]`        | Check the stored file against a spec                |
 | `ppv clean-run <run>`                                   | Delete the run's project; keep evidence             |

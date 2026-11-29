@@ -1,357 +1,471 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { SUPPORTED_PROPS } from '@penpot-tools/converter';
+import { supportedCssMarkdown } from '@penpot-tools/markup';
+import { OP_SPECS, opsHelp, type OpsTool } from './tools/write/op-specs.ts';
 
 /**
- * Long-form guides that used to live in `SERVER_INSTRUCTIONS`. The instructions
- * block is loaded into the system prompt of every conversation, so we keep it
- * tiny and put framework-conversion / write-mode / wire-format detail behind
- * MCP resources the model can fetch on demand.
+ * Long-form guides. The server instructions are sent in every session, so
+ * they stay short and point here; the agent fetches these on demand.
  */
 
-const CONVERT_GUIDE = `# Converting Penpot HTML to your target framework
+const CONVERT_GUIDE = `# Converting Penpot designs to your target framework
 
-The HTML returned by \`get_*_html\` tools is intentionally low-level: a <div>
-tree with inline \`style="..."\`, \`var(--token, fallback)\` for design tokens,
-and a compact \`fontsUsed\` summary listing the (family, weight, italic) tuples
-in play. The full \`@font-face\` block is omitted by default — pass
-\`includeFontsCss:true\` if you actually need the raw CSS (e.g. to forward to
-another tool); otherwise rely on the summary plus your target framework's own
-font loading.
+\`get_html\` (default mode) returns class-based HTML or JSX (CSS classes named
+after the layers, or Tailwind utilities with \`styling:'tailwind'\`), the
+matching CSS, \`var(--token, fallback)\` for design tokens, a \`fontsUsed\`
+summary and the design comments. Pass \`includeFontsCss:true\` only if you need
+the raw \`@font-face\` block.
 
-Do NOT paste it verbatim. Always:
+It mirrors the Penpot layer tree literally. Do NOT paste it verbatim:
 
-1. Detect the target. Look at file extension, package.json, surrounding code.
-   - .tsx / React           -> JSX with className
-   - .vue                   -> <template> with class=
-   - .html / .astro / etc.  -> semantic HTML
-   - tailwind.config        -> Tailwind utility classes; inline only when no
-                               utility exists (custom transforms, exact px
-                               offsets the design depends on)
-   - shadcn / ui kit        -> map common patterns (button, input, card) to
-                               the kit's components when the visual matches
+1. Detect the target (file extension, package.json, surrounding code): React
+   → JSX/className, Vue → template, Tailwind config → utilities, a UI kit →
+   its components when the visual matches.
+2. Replace generic \`<div>\`s with semantic tags (header, nav, main, section,
+   h1–h6, p, ul/li, button, a, input, label, form). Drop wrappers that only
+   group layers in the designer. The response's \`## Notes\` lists candidates.
+3. Keep the layout intent (flex, grid, spacing) in the target's idiom.
+4. Keep design tokens: port the \`:root\` block (or the Tailwind theme) and
+   reference \`var(--token)\`; never inline a hex when a token exists.
+5. Prefer normal flow + flex/grid over the absolute positions a canvas needs;
+   keep \`position:absolute\` only where the design overlaps things.
+6. Images: use the project's asset mechanism (\`download_asset\` gets the bytes).
 
-2. Replace generic <div>s with semantic tags: <header>, <nav>, <main>,
-   <section>, <article>, <aside>, <footer>, <h1>..<h6>, <p>, <ul>/<li>,
-   <button>, <a>, <input>, <label>, <form>. Strip wrapper divs that only
-   exist for grouping in the designer (type "frame"/"group" with no styling
-   beyond layout).
-
-3. Preserve layout intent (flex, grid, spacing) but express it idiomatically
-   for the target.
-
-4. Keep design tokens. Port the \`tokensCss\` :root block into a globals
-   stylesheet and reference \`var(--token-name)\` (or the Tailwind theme
-   equivalent). Do not inline raw hex values when a token name is available.
-
-5. Drop unnecessary positioning. The converter emits position:absolute /
-   translate(...) because Penpot is canvas-based. In production code, prefer
-   normal flow + flex/grid; only keep absolute positioning when a visual
-   overlap requires it.
-
-6. For images, replace <img src="..."> with the project's preferred
-   mechanism (local asset, next/image, etc.). The Penpot URL is included so
-   you can download the asset.
-
-When implementing or reworking a design, call
-\`get_html({ includeScreenshot: true })\` so the HTML and a PNG render arrive
-in one round trip. The screenshot tells you visual hierarchy (what is a
-button vs a badge vs a card, where icons go); the HTML tells you the exact
-tokens, fonts, sizes, structure.
+Call \`get_html({ includeScreenshot: true })\` to get the code and Penpot's own
+render in one round trip.
 `;
 
-const WRITE_GUIDE = `# Authoring HTML for the write-mode tools
+const WRITE_GUIDE = `# Writing to Penpot
 
-Headless Chromium renders your HTML; the resulting geometry / fills / fonts /
-shadows become Penpot shapes. Anything the converter can't translate is
-dropped, and **every drop is reported in the tool response under
-\`## Warnings\`**. Always scan that list before declaring the design done —
-it's where you catch silent degradations (filters, blend modes, unparseable
-shadows, missing media ids, scale/skew transforms, occluded layers, …).
+Every write goes through one engine: it plans minimal changes, checks that
+the layers it touches did not change since they were read (per-layer
+preconditions), validates them, sends them, and journals their inverse.
 
-## Pick the right tool
+- Every write answers: status, \`writeId\`, \`revn\`, a diff (\`+\` created,
+  \`~\` modified [attributes], \`-\` deleted, \`↕\` moved, with layer paths),
+  ALL warnings and any failed precondition. Read the warnings: nothing is
+  dropped silently, and anything that could not be written is listed there.
+- \`dryRun: true\` plans and simulates without writing (diff + warnings, and an
+  APPROXIMATE preview with \`screenshot:true\`). Ids of layers it would create
+  are provisional: the real write makes new ones.
+- \`layout:\` warnings: after the layout pass (dryRun too: preview a resize),
+  layers the write pushed out of their layout / clipping board, and fill
+  children of a hugging parent (Penpot sizes them by their min or siblings,
+  not their content).
+- \`screenshot: true\` returns Penpot's own render of the boards you touched.
+- \`undo({ writeId })\` undoes a write (journaled on disk). Parts whose layers
+  someone changed afterwards are kept and listed. A token edit is undone in
+  the library and its layers re-resolved, so later layout changes never block it.
+- Refused writes (\`isError\`) wrote nothing: fix what they list and retry.
+  Op fields are checked first (\`op #N <op>: <field> must be …\`); the fields of
+  every op: \`penpot://ops/<tool>\` (edit, components, tokens, library, pages).
+- \`op #N scope:\` = a selector matched layers in several top-level boards or
+  inside component copies (listed): check it reached only what you meant.
+- Several agents/processes can write at once: writes to one file are queued
+  and locked; a layer changed by someone else since you read it is refused
+  with the old → new values (re-read and retry).
+- The viewer selection is read once per call and echoed (\`target:\` line).
+  The user must refresh Penpot to see remote changes.
 
-| Intent                            | Tool                                              |
-| --------------------------------- | ------------------------------------------------- |
-| "Create / build / design X"       | create_design_from_html                           |
-| "Modify the selected header"      | update_selection_from_html                        |
-| "Change a single attribute"       | modify_shape                                      |
-| "Apply this color token"          | apply_token                                       |
-| "Register a design system"        | create_token_set                                  |
-| "Use hero.png"                    | upload_media → \`<img data-penpot-media-id="…">\` |
+## Choosing a tool
 
-## What you send
+| Intent | Tool |
+| --- | --- |
+| New screen / component from HTML | \`write_markup\` (import) |
+| Edit text, colours, spacing, layout, add/remove/reorder layers | \`get_html({editable:true})\` → \`write_markup\` (patch) |
+| Move, resize, rotate, duplicate, group, rename, delete, bulk changes by selector | \`edit\` |
+| Find layer ids | \`find\`, \`get_page_overview\` |
+| Screens built from components (copies + overrides) | \`write_markup\` with \`data-component\` |
+| Components, variants, swaps, resets | \`components\` |
+| Token sets, themes, tokens; apply a token | \`tokens\` |
+| Library colours / typographies | \`library\` |
+| Pages; new file | \`pages\` |
+| Images | \`upload_media\` → \`<img src="penpot-media:<id>">\` |
+| Check the result | \`lint\`, \`get_screenshot\` (\`region\` = a full-scale slice of a long page) |
 
-- Send a fragment, not a full document — \`<!DOCTYPE>\`, \`<html>\`, \`<body>\`
-  are auto-stripped.
-- **Author one outer wrapper.** When the fragment has a single top-level
-  element, THAT element becomes the Penpot board: its background / radius /
-  padding / shadow / dimensions land on the board's chrome (no separate
-  synthetic frame). The board's name is the MCP \`name\` param if you pass
-  one, otherwise the wrapper's \`data-name\`. With multiple sibling top-level
-  elements, the converter falls back to a synthetic wrapper named after
-  \`name\`.
-- Set \`data-name="…"\` on **every** element. Without it, layers are named
-  after the tag (\`div\`, \`section\`, …) and the Penpot outline is unusable.
+## write_markup
 
-## Composition
+### patch (edit what you read)
 
-- **Stacked rows / columns:** \`display:flex\` (\`flex-direction\`, \`gap\`,
-  \`padding\`, \`justify-content\`, \`align-items\`) or \`display:grid\`
-  (\`grid-template-columns/rows\`: px / fr / auto / repeat).
-- **Editorial / overlapping:** \`position:relative\` parent + \`position:absolute;
-  left:N; top:N;\` children. \`right:\` and \`bottom:\` work too — they anchor
-  to the nearest positioned ancestor (the parent if it's \`position:relative\`).
-- **Z-order = DOM order.** Later siblings paint on top of earlier ones. If
-  layer A should appear on top of layer B, put A AFTER B in the DOM.
-- **Rotation:** \`transform: rotate(<deg>)\` rotates around the element centre.
+1. \`get_html({ shapeId, editable: true })\` (or no shapeId: the page).
+2. Edit the markup and send it back **with its first line**
+   (\`<!-- penpot file=… page=… target=… rev=… -->\`): it pins the target and the
+   revision you read, so concurrent edits are detected instead of reverted.
+   Anything before that header is ignored (elements there are warned).
+3. Unchanged markup = "nothing to write". Only what you changed is written;
+   ids, components, comments and prototypes are kept.
+4. After a write, re-read before patching again (new layers get ids, layouts
+   move things). Markup read before the file's current revision is stale:
+   its refusals start with "markup is stale" — re-read and redo the edits.
 
-## Fonts (auto-loaded)
+Dialect (it is the converter's own output):
 
-Reference any **Google Fonts** family by name (\`font-family: 'Inter'\`,
-\`font-family: 'Source Sans 3'\`, \`font-family: 'Playfair Display'\`, …).
-Before measurement the converter scans your inline styles, fetches a
-matching \`@font-face\` block from \`fonts.googleapis.com\`, and injects it
-into the headless document. This means **text geometry is measured against
-the real font**, not a sans-serif fallback — chips and tight rows size
-correctly first try.
+- \`data-id\` = existing layer: keep it to edit; omit it on new elements.
+  Unknown or duplicated ids are errors.
+- \`data-type\` cannot change on an existing layer; an existing layer without
+  it is a board. A new element's type comes
+  from its markup: \`display:flex|grid\` (or any child element) = board,
+  \`<img>\` = image, \`<svg>\` = a clipping board of paths (as import), text
+  only = text, else a rect;
+  \`data-type="frame|rect|circle|text|group"\` forces it. An empty flex board
+  is created 1px on the axes it hugs and grows with the children you add
+  (give it a width/height to reserve space).
+- \`data-name\` layer name · \`data-hidden\` · \`data-locked\`.
+- \`data-sizing="h v"\` with \`fix | fill | auto\` per axis (flex/grid children;
+  \`auto\` on a layout board = hug; implied \`auto auto\` on auto-width texts).
+  Sizes the layout decides are written the
+  CSS way, not in px: \`fill\` = \`flex:1\` (main axis) / \`align-self:stretch\`
+  (cross axis), hug = no length (main axis) / \`fit-content\` (cross axis);
+  auto-width texts have no width/height, auto-height texts no height. Keep it
+  that way: a hugging board then grows with its content instead of wrapping.
+- The top-level element carries the design's dominant \`font-family\` and
+  \`color\`. On boards these are inheritance-only (never stored): new texts
+  without their own \`font-family\`/\`color\` inherit them, like CSS.
+- Texts: \`<div data-type="text">\` with one \`<p>\` per paragraph and \`<span>\`s
+  that carry only what differs; \`<b> <i> <u> <s>\` work; \`<br>\` starts a new
+  paragraph. \`data-grow="auto-width|auto-height"\` (absent = fixed); a \`fill\`
+  axis takes precedence (auto-width + fill width → auto-height, as import).
+- \`data-typography="Path / Name"\` applies a library typography to a text;
+  a font, size, weight, line-height, spacing or case set by value detaches it
+  (warned, as Penpot).
+- \`var(--token-name, value)\` applies a token (fill, stroke, radius, gap,
+  padding, opacity, sizes, text colour), per side in shorthands
+  (\`padding:var(--a, 12px) var(--b, 20px)\`); lengths may be px, rem or
+  \`calc()\`, as in import; \`data-tokens="slot:name"\` lists
+  applied tokens CSS cannot show. Edited key by key. The value written is the
+  token's in the ACTIVE sets/themes; a token not active there takes your
+  fallback (warned).
+- Omitted CSS is its default: flex \`row\`, \`align-items:stretch\`,
+  \`justify-content:flex-start\`, zero padding/gap, \`text-align:left\`,
+  \`font-weight:400\`. Boxes use the CSS shorthand (\`8px 12px\`).
+- Borders: \`border\` when every side is the same, else one
+  \`border-top|right|bottom|left\` per drawn side (Penpot's per-side stroke);
+  \`border-*-width\` longhands work. A stroke is removed only when you remove
+  its border declarations (or set them to \`none\`). Padding is stored as
+  written: a border (Penpot's inner stroke) takes no room.
+- Copies (nested ones too) print \`data-component\` (+ \`data-variant\`): changing \`data-variant\`
+  switches the variant (several properties: one switch), a new \`data-component\` swaps (alone: nothing inside
+  that copy may change in the same patch; a copy-root edit the new one differs in is dropped, warned). Text / \`data-hidden\` / colour
+  edits inside a copy are overrides. Mains print \`data-main="Name"\`, variant
+  sets \`data-variants="Set"\` and their variants \`data-main\` +
+  \`data-variant\`: read-only in patch (new ones: import). A new element
+  with \`data-component\` is a new copy (see Component copies).
+- Paths: one \`<svg data-type="path">\` each (page-space \`viewBox\`, one
+  \`<path>\`, gradients in \`<defs>\`). Edit its \`d\`, fill, stroke or gradient
+  in place: same layer, tokens of untouched attributes kept. A new \`viewBox\`
+  fits the box as the browser draws it (\`xMidYMid meet\`, or your
+  \`preserveAspectRatio\`; warned). Inside a rotated/flipped layer only solid
+  fill/stroke edits are accepted. In any \`<svg>\`,
+  \`fill\`/\`stroke\`/\`color\` = \`var(--token, fallback)\` draw the token's value and
+  link it (both modes; a token only in inactive sets: its set's value, warned);
+  not with a \`fill-opacity\`/\`stroke-opacity\` (a colour token sets the
+  opacity: value kept, not linked, warned); gradient stops take the value only
+  (warned). \`d="…"\` is
+  elided path data (\`fullPaths:true\` shows it): leave it or write a full one.
+- Children of \`display:flex\` are listed in visual order.
+- Geometry: \`position:absolute;left;top\` inside plain boards (Penpot has no
+  document flow: a new element there needs it; \`fixed\` is placed as
+  \`absolute\`, warned), flex/grid placement inside
+  layout boards, \`transform:translate(x,y)\` for page-level layers.
+- Rotation / flips: \`transform:matrix(a,b,c,d,0,0)\` (as read; \`rotate(Ndeg)\` =
+  N° clockwise, \`scaleX(-1)\` = flip also work). Children of a rotated board
+  carry no transform: they are laid out in its unrotated frame, and turning
+  the board turns them with it. No scale/skew; no new layers inside a
+  rotated board in patch mode.
+- A new \`grid-template-columns\`/\`-rows\` count adds/removes tracks at the end:
+  added tracks are empty cells, children of cut cells move to free cells in
+  reading order; tracks they still need go on the axis you left alone (unlike
+  the editor), warned. Children the same patch deletes or moves out need none.
+- \`prune: true\` deletes layers of the target missing from the markup (without
+  it they are kept and warned).
+- Not in patch: margins outside flex/grid, % sizes outside flex/grid, floats,
+  editing inside an \`<img>\` or a non-path \`<svg>\` (replace it), grid cell moves, adding to
+  a grid board, structure changes inside component copies. These are refused
+  with every reason listed; nothing is written. Full table: \`penpot://supported-css\`.
 
-If a family is not on Google Fonts (or the network call fails), you'll see
-a warning naming the unresolved families. The shape is still created;
-geometry just falls back to whatever the headless picks.
+### import (plain HTML → new layers)
 
-Generic families (\`sans-serif\`, \`serif\`, \`monospace\`, \`system-ui\`, …)
-are NOT fetched — they resolve to the headless's defaults like in any
-browser.
+\`mode:'import'\` (the default when the markup has no \`data-id\`). Chromium lays
+it out. On the page: one top-level element becomes the board (several are
+wrapped in one; \`name\` overrides its name), on top, at a free spot right of
+the content unless \`position\`. Into \`target\` (a board id): each top-level
+element is its own child, in document order: the last items of a flex board,
+the next free cells of a grid, on top elsewhere; \`index\`/\`above\`/\`below\`
+as in Placement (edit). Into a board without layout, \`position:absolute;
+left;top\` (or \`right\`/\`bottom\`) places an element in that board's box, as
+CSS (\`fixed\` too: placed as \`absolute\`, warned). Each \`created\` line ends with the bounds it got (\`at x,y w×h\`,
+relative to its parent). Give every top-level element a width (or stretch it
+in a flex/grid target: \`flex:1\`, \`align-self:stretch\`, \`%\`): without one
+it spans the 2400px import viewport (warned). An absolute element stays where
+the browser drew it, inside its parent: one whose containing block is another
+box is warned (add \`position:relative\` to the parent). \`right\`/\`bottom\`, both
+insets, or \`left:50%\`+\`translate(-50%)\` become Penpot constraints (right,
+bottom, leftright/topbottom, center), so it stays anchored when the board resizes. Put \`data-name\` on every element. Use
+flex/grid for structure, \`position:absolute\` for overlaps; later siblings
+paint on top. Inline styles and \`<style>\` blocks (in \`<head>\` or the body)
+both work; external stylesheets, \`@import\` and scripts are not loaded.
+Google Fonts families and Penpot fonts load automatically.
+A text with a \`width\` keeps it (fixed width, its \`text-align\`); only
+shrink-to-fit text becomes auto-width. Padding next to a border is stored as
+written (one note per write). Penpot's fill cannot grow past a fixed board's
+padding, so a stretched layer with a negative margin is imported fixed
+(warned).
+\`data-typography="Path / Name"\` (on a text or a box) links its texts to that
+library typography: laid out and stored with its values, inline font styles
+it overrides are warned. \`tokenize: true\` also links, in the same write,
+every literal of the new layers that equals exactly one theme-safe token (else
+one library colour / typography), like \`tokens\` \`link-matching\`; values
+that also equal a theme alias (\`color.accent\`) are listed: relink those to
+follow the theme. \`var(--token)\` stays the way to say which token you mean.
+Read it back with \`get_html({shapeId, editable:true})\` before patching.
 
-## What works, what's dropped
+### Component copies in markup (both modes)
 
-| Property                                            | Status                              |
-| --------------------------------------------------- | ----------------------------------- |
-| width / height / padding (per-side)                 | ✓                                   |
-| margin                                              | drop — use flex \`gap\`               |
-| border-radius — px or % (e.g. \`50%\` → circle)       | ✓ (% resolves against min(w, h))    |
-| \`border: Npx <solid\\|dashed\\|dotted> color\`         | uniform only — top side wins        |
-| opacity, color (rgb / rgba / #hex)                  | ✓                                   |
-| background: solid / linear-gradient / radial-gradient | ✓ (alpha in stops works)          |
-| conic-gradient, image \`url()\`, multiple bgs         | drop                                |
-| box-shadow (drop, inset, negative spread, multi)    | ✓                                   |
-| box-shadow \`0 0 0 Npx color\`                        | ✓ — emitted as outer stroke         |
-| font: family / size / weight / style / line-height  | ✓ — Google Fonts auto-loaded        |
-| letter-spacing, text-align                          | ✓                                   |
-| text-transform (uppercase / lowercase / capitalize) | ✓ — pre-applied to the stored glyphs|
-| white-space: nowrap (single-line text in tight rows)| ✓                                   |
-| transform: rotate                                   | ✓ — coords snapped to 0.01px        |
-| scale / skew / matrix / 3D / transform-origin       | drop                                |
-| display: flex / grid (incl. inline variants)        | ✓                                   |
-| position: fixed / sticky                            | drop (rendered as static)           |
-| filter, mix-blend-mode, clip-path, mask, outline    | drop                                |
-| \`::before\` / \`::after\`, transitions, animations    | drop                                |
-| currentColor, text-decoration colour                | drop                                |
-
-## Recipes
-
-**Chip / pill / button** — a leaf with text PLUS box visuals (\`background\` /
-\`border\` / \`box-shadow\`) is auto-split into a frame (carrying the visuals)
-plus a child text shape positioned at the inner content-box. So this is one
-authored element but two layers in Penpot:
+\`data-component="Name | Path / Name | id"\` (+ \`data-variant="Prop=Value, …"\`)
+makes that element a copy of the component (local or linked library), placed
+where the element sits: flex/grid slot, order, absolute position. Sizing from
+its CSS: \`flex:1\` / \`align-self:stretch\` / \`%\` = fill, px \`width\`/\`height\` =
+fixed at that size, nothing = the main's size. Its children override layers:
+\`data-name\` = a layer name (or \`A / B\` path) of the main (in names and
+\`layer\` refs, \`\\/\` is a slash inside one layer name: \`Badge / Icon \\/ Wind\`); their text replaces the
+text (main typography kept unless styled), \`data-hidden\` hides,
+\`background\`/\`border\`/\`opacity\` (with \`var(--token)\`) restyle; \`border-color\`
+or \`background-color\` alone change only that colour (width, caps, other fills
+kept), \`color\` recolours an icon path, and on a copy, board or group every
+visible stroke and solid fill of the vector layers inside (currentColor;
+nothing to recolour is warned); removing a fill/stroke the main has
+is warned; a
+nested \`data-component\` swaps that nested copy (keeping its overrides, as
+\`components swap\`; an icon recoloured as a whole, by the copy or its main,
+stays so; \`color\` on it recolours the new one); nest overrides inside it to
+reach its layers. A px size on a copy resizes it through its children's
+constraints (scale, left/right, center…). Text directly on the element fills a copy with one text.
+Unknown components (made as plain layers) and layers are warned. One write;
+the response lists \`copies: "Day" ×7 (Day cell / State=Default) · 9 overrides\`.
 
 \`\`\`html
-<div data-name="Chip" style="padding:6px 14px; border-radius:99px;
-     background:#1A1A1A; color:#FFF; font-size:12px; font-weight:600;">NEW</div>
-\`\`\`
-
-**Circular icon button** — \`border-radius:50%\` resolves to half the smaller
-side. The chip auto-split applies; the glyph is centred when the parent uses
-\`display:flex\` with \`align-items:center\` and \`justify-content:center\`
-(the centring is read off the parent and written onto the synthesized text
-shape — no need to set \`text-align:center\` yourself):
-
-\`\`\`html
-<div data-name="Save" style="width:46px; height:46px; border-radius:50%;
-     background:#000; color:#FFF; font-size:20px;
-     display:flex; align-items:center; justify-content:center;">+</div>
-\`\`\`
-
-Same recipe for **avatars** (\`JF\`), **counter badges** (\`12\`) and
-**single-character action buttons** (\`+\`, \`×\`).
-
-**Badge over an image** — paint order = DOM order, so the badge follows the
-image:
-
-\`\`\`html
-<div style="position:relative; width:420px; height:340px;">
-  <img data-name="Hero" data-penpot-media-id="…" style="width:100%; height:100%;">
-  <div data-name="New badge" style="position:absolute; right:-16px; top:-16px;
-       width:72px; height:72px; border-radius:50%; background:#C8553D;
-       color:#FFF; display:flex; align-items:center; justify-content:center;">NEW</div>
+<div style="display:flex;gap:8px">
+  <div data-component="Day cell" data-variant="State=Today" style="flex:1">
+    <span data-name="Day">Mon</span><span data-name="Count" style="color:var(--color-accent)">3</span>
+    <div data-name="Dot" data-hidden></div>
+  </div>
+  <div data-component="Button" data-variant="Type=Primary">Save</div>
 </div>
 \`\`\`
 
-**Rotated stamp:**
+### Components and variant sets in markup (import)
+
+\`data-main="Path / Name"\` makes an element a component main.
+\`data-variants="Set"\` makes a board a variant set laid out as the HTML lays
+it out; every child is a variant: \`data-main\` (empty) +
+\`data-variant="Prop=Value, …"\` (nothing else inside a set: labels go
+outside). Copies of them may follow in the same markup. Import into an
+existing set (\`target\` = its id) adds variants to it (a duplicate value is
+renamed on the new variant, never an existing one; changes to existing
+variants are warned). The response lists
+\`created component "Icon / Wave" <id> (main <id>)\` and
+\`created variant set <id> · Button: Kind=Primary|Ghost · Kind=Primary (component <id>, main <id>); …\`.
+Read back prints the same attributes.
 
 \`\`\`html
-<div data-name="Sold tag" style="position:absolute; left:24px; top:120px;
-     transform:rotate(-6deg); padding:6px 12px; background:#F5F1EA;
-     font-size:11px; font-weight:700; letter-spacing:3px;">SOLD</div>
+<div data-main="Icon / Wave" style="display:flex;width:24px;height:24px"><svg …></svg></div>
+<div data-variants="Button" style="display:flex;gap:16px;padding:16px">
+  <div data-main data-variant="Kind=Primary" style="display:flex;padding:8px 16px;background:var(--color-accent)">
+    <div data-name="Icon" data-component="Icon / Wave"></div><span data-name="Label">Save</span>
+  </div>
+  <div data-main data-variant="Kind=Ghost" style="display:flex;padding:8px 16px">…</div>
+</div>
+<div data-component="Button" data-variant="Kind=Ghost"><span data-name="Label">Later</span></div>
 \`\`\`
 
-**Soft floating shadow** (negative spread keeps it contained):
+## edit
 
-\`\`\`html
-<div data-name="Card" style="…; box-shadow:0 30px 60px -20px rgba(0,0,0,0.35);">
-\`\`\`
+\`edit({ ops: [...] })\`: ops run in order on one page; each targets \`ids\` (an id,
+a list, or \`"$N"\` = the shapes op N created or targeted, \`"$N.k"\` the k-th)
+or a \`selector\` (same as \`find\`, evaluated after the previous ops).
 
-**Photo darken overlay** — alpha in gradient stops; ≥0.5 for noticeable. The
-overlay is semi-transparent so it does NOT trigger an occlusion warning:
+**Placement (\`index\`, \`above\`, \`below\`, in every tool that takes them):** in a flex
+board they follow the visual order: \`index: 0\` = first item of the row/column, \`-1\` =
+last, \`above: X\` = right before X, \`below: X\` = right after X, default = last.
+Elsewhere they are layer order: \`index: 0\` = backmost, \`-1\` = frontmost, \`above\` =
+in front of X. Indexes are 0-based.
 
-\`\`\`html
-<div data-name="Shade" style="position:absolute; left:0; bottom:0;
-     width:100%; height:40%;
-     background:linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.5) 100%);"></div>
-\`\`\`
+| op | input |
+| --- | --- |
+| move | \`dx/dy\` or \`x/y\` (\`relativeTo: 'parent' \\| 'page'\`); inside flex = reorder |
+| resize | \`width\`, \`height\`, \`anchor\` (top-left…bottom-right), \`keepAspect\`, \`scale\` (true = scale the content, Penpot's K: whole subtree, strokes, radii, fonts, gaps; default: children follow constraints; the layers that won't follow are listed) |
+| rotate | \`by\` or \`to\` (degrees clockwise) |
+| reparent | \`parent\` (id / \`$N\` / \`root\`), \`index\` \\| \`above\` \\| \`below\` (see Placement), \`x/y\` |
+| reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` (see Placement) |
+| delete | \`force\` (needed for component mains) |
+| duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`) |
+| rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\`; with a selector \`{index}\` (1-based) is reading order: a flex board's visual order, a grid's cells row by row, elsewhere top-to-bottom then left-to-right; an \`ids\` list keeps its own order |
+| hide / show / lock / unlock | — |
+| group / ungroup / wrap-in-board | \`name\`; wrap-in-board: \`layout: flex\\|grid\`, \`props\` |
+| remeasure | — re-measures every text in the targets (fresh line layout, auto sizes) and re-lays out their boards; a fallback when a text looks stale |
+| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock |
 
-## Gotchas
+Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fills:[{fillColor:'#111111', fillOpacity:1}]}}\`.
+On a text, \`fills\` and the font props are written into every paragraph and
+run (as Penpot's editor does); a font change re-measures the text and keeps
+its grow type. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizing to
+\`fill\` (Penpot stretches by fill only). Messages name ops \`op #N\`, 0-based like \`$N\` (in every tool); one warning lists the ops of a batch that changed nothing.
+Fills are \`{fillColor, fillOpacity}\` (or \`fillColorGradient\`); strokes
+\`{strokeColor, strokeOpacity, strokeWidth, strokeAlignment: inner|center|outer, strokeStyle}\`.
+Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius tip, \`width\` = other/that radius × H/W; strokes take \`strokeColorGradient\`): \`{fillColorGradient:{type:'linear', startX:0.5, startY:0, endX:0.5, endY:1, width:1, stops:[{color:'#ffd166', opacity:1, offset:0}, {color:'#ef476f', opacity:1, offset:1}]}, fillOpacity:1}\`.
 
-- **Padding on a \`position:relative\` wrapper does NOT inset its absolutely-
-  positioned children.** Per HTML spec, abs children resolve their containing
-  block to the wrapper's *padding edge*, but their \`top:N\` / \`left:N\` are
-  still measured from that edge — there's no automatic offset. Two options:
-  (a) author child coordinates that already include the padding you want, or
-  (b) wrap the children in another \`position:relative\` div with no padding.
-- **Mixed text + element children loses prose.** \`<p>Hello <span>x</span></p>\`
-  drops "Hello ". Wrap every text run in its own element (\`<span>\` is fine).
-  Reported as a warning when it happens.
-- **Multi-paragraph text** (\`<br>\`, multiple \`<p>\`) is not supported. One
-  element per line.
-- **Padding only shows when the element has a background, border, or shadow.**
-  Otherwise the gap is invisible — use flex \`gap\` instead.
-- **Per-side borders collapse to the top side.** For a single-side rule,
-  build it as a 1-px rect.
-- **Sizing in tight flex rows.** When a row's natural content overflows the
-  container, Chrome's flex shrinks every child including thin separators
-  (\`width:1px\`). Authored \`width:Npx\` on a leaf is restored if flex shrunk
-  it below N — but if you want a column to keep its intrinsic width, leave
-  more room or set \`flex-shrink:0\`. **A text leaf that wraps to a second
-  line inside a flex row is reported under \`## Warnings\`** — fix it by
-  widening the parent, shrinking padding/gap, shortening siblings, or
-  adding \`white-space: nowrap\` to the text.
-- **Silent occlusion is reported.** If you place a small layer (e.g. a price
-  chip on a photo) and a later, larger element with an opaque fill lands on
-  top of it, that layer is invisible. The tool reports each fully-covered
-  shape under \`## Warnings\` — reorder the DOM (move the small layer to come
-  AFTER the occluder) or shift the occluder.
+## Selector (find / edit / tokens / library)
 
-## Tokens
+Keys are ANDed: \`id\` / \`ids\` (exact layer ids), \`name\` (whole layer name, exact: \`Forecast\` ≠ \`Nav / Forecast\`; glob \`Icon/*\`, \`/regex/i\`, or a list: any), \`path\`
+(\`Card / * / Title\`, \`**\` = any depth, leading \`/\` anchors at the page; a
+layer named \`Cards / Desk card\` matches its parts too),
+\`type\` (board, group, rect, ellipse, path, text, image, bool, svg-raw; or a
+list), \`text\`, \`token\`, \`tokenAttr\`, \`fill\`/\`stroke\`/\`color\` (hex or
+\`{color, tolerance}\`), \`component\` (true, main, copy, \`{name}\`; false = not a main/copy head nor
+inside a copy), \`within\` / \`childOf\` (id or selector), \`has\` (a descendant
+matches: \`{component:{name:'Row'}, has:{text:'Sun 6'}}\`), \`hidden\`, \`locked\`,
+\`any\` (list, ORed: alternatives for the same layer), \`limit\`.
+\`find\` pages with \`offset\` (a cut list ends with \`next: offset N\`).
 
-\`create_token_set\` takes DTCG sets:
+## components
 
-\`\`\`js
-sets: [{
-  setName: "theme",
-  tokens: [
-    { name: "brand-primary", type: "color", value: "#2E51C4" },
-    { name: "fg-on-brand",   type: "color", value: "#FFFFFF" },
-  ],
-}]
-\`\`\`
+\`components({ ops })\`, up to 200 ops, in order; \`component\` = name (\`Path / Name\`), id, or
+\`"$N"\` (made by op N); \`ids\`/\`id\` = shapes (or \`"$N"\`). An id or \`"$N"\` is
+that exact component (a variant too); a variant set's name means the set: add
+\`variant\` ("Prop=Value") or the default variant is used (a warning says so).
 
-Reference in HTML as \`var(--brand-primary, #2E51C4)\`. The fallback is
-**required** — the headless render uses it to compute exact pixels. The
-token name is recorded as an applied token on the shape so it stays live.
+| op | input |
+| --- | --- |
+| create | \`ids\` or \`selector\` (one board becomes the main; several get wrapped), \`name\` |
+| instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\` (default: the \`above\`/\`below\` sibling's), \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (see Placement), \`libraryFileId\`. Many copies: \`data-component\` in \`write_markup\` |
+| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (children follow constraints), \`color\` (hex or colour token name: recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)) |
+| reset / detach | \`id\` (copy root), \`layer\` (reset: a nested copy inside it) |
+| swap | \`id\` (copy), \`layer\` (nested copy inside it, as override), \`component\`, \`variant\`, \`keepOverrides\` (default true; false = plain swap) |
+| switch-variant | \`id\`, \`layer\`, \`property\` (name), \`value\` (several: \`data-variant\` in write_markup) |
+| rename / delete / restore | \`component\` (+ \`name\`) |
+| combine-as-variants | \`ids\` (mains), \`name\` (set name; default: the mains' common path, else "Component"), \`properties\` (names for the value columns the mains' paths make: \`Nav / Active / Row\` + \`["State","Layout"]\`; default \`Property N\`). The op line lists the set: \`Nav: State=Active\\|Inactive, …\`. As Penpot, the set wraps the mains where they are (+30 px, no layout): layers it overlaps are warned (\`data-variants\` in write_markup lays a set out instead) |
+| create-variant-set / add-variant | \`component\`; create-variant-set \`duplicate\` (default true: like Penpot, a second variant is added). The op line lists each variant made (properties, ids) |
+| add-variant-property | \`component\`, \`name\`, \`value\` |
+| rename-variant-property / set-variant-property / remove-variant-property | \`component\`, \`property\`, \`name\` / \`value\` |
+| rename-variant-set | \`component\`, \`name\` |
 
-## Concurrency
+Property names and values cannot hold \`,\` or \`=\` (max 60 chars): Penpot drops them (a warning gives the stored form); \`property\` finds it by either spelling.
 
-Each write tool reads the current \`revn\` before sending. On conflict the
-tool returns \`# update-file conflict\` — call \`get_current_selection\` and
-retry with the fresh revn, never the stale one.
+swap and switch-variant carry the old copy's overrides to the layers that
+correspond (same main name and parent path; else, for paint and swapped
+copies, the same type and place among siblings: the n-th path of another
+icon): text, fills / strokes and their tokens, hidden, swapped nested
+copies… where both components agree. Only what the copy overrode counts:
+the old variant's own design (its main's overrides) gives way. A resized
+copy keeps its size when both mains have the same size (children follow
+constraints; a layer moved inside it is warned). A text the copy changed
+whose mains differ in text keeps its letters with the new styles and their
+tokens (\`text, restyled\`).
+A swapped copy takes its component's name, as in Penpot (the diff notes
+\`renamed "old" → "new"\`).
+The diff notes \`kept overrides: …\` on the copy; a warning names each
+override that could not be kept (the components differ there, no
+matching layer).
+
+Edit a main directly (patch or edit): its copies in the same file are synced in the same write (values and their tokens, except what a copy overrode).
+
+## tokens
+
+\`tokens({ ops })\`: library ops never replace the whole library.
+In markup a token is \`var(--name)\` with every \`.\` of its name turned into
+\`-\` (\`color.black\` → \`var(--color-black)\`); get_page_tokens lists each one.
+
+| op | input |
+| --- | --- |
+| create-set | \`name\` (\`a/b\` = group), \`tokens: [{name, type, value, description?}]\`, \`active\` |
+| create-token / update-token / rename-token / delete-token | \`set\`, \`name\`, \`type\`, \`value\` / \`newName\` / \`unapply\` |
+| rename-set / delete-set / move-set / update-set | \`set\`, \`newName\` / \`before\` / \`description\` |
+| rename-set-group / delete-set-group | \`path\` (group, \`a/b\`), \`newName\` |
+| create-theme / update-theme / delete-theme | \`group\`, \`name\`, \`sets\` / \`theme\` |
+| activate-theme / deactivate-theme / activate-set / deactivate-set | \`theme\` (\`Group/Name\`, or \`Name\` when one group has it) / \`set\` |
+| import-dtcg | \`json\` (DTCG / Tokens Studio document) |
+| apply | \`ids\` or \`selector\`, \`token\`, \`attributes\` (default per type: fill, r1..r4, …) |
+| unapply | \`ids\` or \`selector\`, \`token\` and/or \`attributes\` |
+| link-matching | \`ids\`/\`selector\` (subtrees; default the page), \`kinds\` (color radius spacing stroke-width typography font-size), \`library\` (default true): links each hand-set value lint reports with a single fix — exactly one token, same value in every theme; else one library colour / typography whose values every run has. Nothing visible changes. Mixed sides (padding 32/40) link side by side. Ambiguous, theme-specific, mixed and translucent values (a colour token sets opacity too) are listed, not linked. \`lint\` ends with the exact call (\`fix: tokens(…)\`) |
+
+Types: color, dimension, sizing, spacing, border-radius, stroke-width,
+opacity, rotation, number, font-size, font-family, font-weight,
+letter-spacing, text-case, text-decoration, typography, shadow. Values may
+reference others (\`{color.brand}\`) and use math (\`{space.m} * 2\`). Applying a
+token also writes its resolved value; editing a token re-writes the shapes
+that use it. Attributes: fill, strokeColor, r1..r4 (radius), width, height,
+p1..p4 (padding), rowGap/columnGap (gap), m1..m4, opacity, strokeWidth,
+fontSize, fontFamily, fontWeight, lineHeight, letterSpacing, typography, shadow.
+
+## library
+
+\`library({ ops })\`: add-color {name, path?, color, opacity?}, update-color
+{color, value?, name?, opacity?} (re-syncs users), rename-color, delete-color,
+apply-color {color, ids|selector, to: fill|stroke}; add-typography {name,
+fontFamily, fontWeight, fontSize, lineHeight, letterSpacing, textTransform},
+update-typography, rename-typography, delete-typography, apply-typography
+{typography, ids|selector}. Assets by id, name or \`path / name\`.
+
+## pages
+
+\`pages({ ops })\`: create {name?, index?}, rename {pageId, name}, duplicate
+{pageId, name?}, delete {pageId, force?}, move {pageId, index},
+set-background {pageId, color}. Alone in a call: create-file {name,
+projectId?} (default: the current file's project), rename-file {name}.
+
+## Images
+
+\`upload_media({ paths: ['/abs/hero.png'] })\` → ids. Use
+\`<img src="penpot-media:<id>" style="width:…;height:…">\` in markup (both modes).
 `;
 
-/**
- * Render the converter's runtime CSS-property registry as a markdown list.
- * The mapping camelCase → kebab-case is what an agent needs when checking
- * "does the converter emit `transform`? what about `mask`?". Built on every
- * call so it always reflects the live `SUPPORTED_PROPS` array (no stale
- * doc to keep in sync).
- */
-function buildSupportedCssGuide(): string {
-  const camelToKebab = (s: string): string => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
-  const lines = [...SUPPORTED_PROPS]
-    .sort((a, b) => a.localeCompare(b))
-    .map((prop) => `- \`${camelToKebab(prop)}\` (\`decl.${prop}\`)`);
-  return [
-    '# CSS properties the converter emits',
-    '',
-    'Every inline `style="…"` in `get_html` output picks from this list.',
-    'When authoring HTML for `create_design_from_html` /',
-    '`update_selection_from_html`, only declarations in this set survive the',
-    'round-trip; anything else is dropped (and reported under `## Warnings`).',
-    '',
-    `Total: ${SUPPORTED_PROPS.length} properties.`,
-    '',
-    ...lines,
-  ].join('\n');
-}
-
 export function registerGuideResources(server: McpServer, options: { writable: boolean }): void {
+  const text = (uri: string, body: () => string) => async () => ({
+    contents: [{ uri, mimeType: 'text/markdown', text: body() }],
+  });
   server.registerResource(
     'convert-guide',
     'penpot://convert-guide',
     {
-      title: 'How to convert Penpot HTML to a target framework',
-      description:
-        'Long-form guidance for read-mode tools: framework detection, semantic-tag mapping, token porting, image handling. Fetch this when the user asks "convert this design to React/Vue/Tailwind" or similar.',
+      title: 'Converting Penpot designs to code',
+      description: 'Framework detection, semantic tags, tokens, images — for get_html output.',
       mimeType: 'text/markdown',
     },
-    async () => ({
-      contents: [
-        {
-          uri: 'penpot://convert-guide',
-          mimeType: 'text/markdown',
-          text: CONVERT_GUIDE,
-        },
-      ],
-    }),
+    text('penpot://convert-guide', () => CONVERT_GUIDE),
   );
-
-  server.registerResource(
-    'supported-css',
-    'penpot://supported-css',
-    {
-      title: 'CSS properties the converter emits',
-      description:
-        'Authoritative list (camelCase / kebab-case pairs) of every CSS declaration the converter ever produces. Useful when round-tripping designs into the write tools — `create_design_from_html` only honours this subset.',
-      mimeType: 'text/markdown',
-    },
-    async () => ({
-      contents: [
-        {
-          uri: 'penpot://supported-css',
-          mimeType: 'text/markdown',
-          text: buildSupportedCssGuide(),
-        },
-      ],
-    }),
-  );
-
   if (!options.writable) return;
-
   server.registerResource(
     'write-guide',
     'penpot://write-guide',
     {
-      title: 'How to author HTML for write-mode tools',
-      description:
-        'Long-form guidance for write-mode tools: supported CSS subset, token authoring, workflow per intent, concurrency. Fetch this before authoring HTML for create_design_from_html / update_selection_from_html when unsure what is supported.',
+      title: 'Writing to Penpot',
+      description: 'The markup dialect, every write tool and op, selectors, responses, undo.',
       mimeType: 'text/markdown',
     },
-    async () => ({
-      contents: [
-        {
-          uri: 'penpot://write-guide',
-          mimeType: 'text/markdown',
-          text: WRITE_GUIDE,
-        },
-      ],
-    }),
+    text('penpot://write-guide', () => WRITE_GUIDE),
   );
+  server.registerResource(
+    'supported-css',
+    'penpot://supported-css',
+    {
+      title: 'CSS accepted by write_markup',
+      description: "Patch vs import, generated from the writer's own tables.",
+      mimeType: 'text/markdown',
+    },
+    text('penpot://supported-css', supportedCssMarkdown),
+  );
+  for (const tool of Object.keys(OP_SPECS) as OpsTool[]) {
+    const uri = `penpot://ops/${tool}`;
+    server.registerResource(
+      `ops-${tool}`,
+      uri,
+      {
+        title: `${tool} op fields`,
+        description: `Fields of every ${tool} op.`,
+        mimeType: 'text/markdown',
+      },
+      text(uri, () => opsHelp(tool)),
+    );
+  }
 }
+
+export const _guides = { CONVERT_GUIDE, WRITE_GUIDE };

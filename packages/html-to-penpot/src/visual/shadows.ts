@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Shadow } from '@penpot-tools/converter/types';
 import { parseColor } from '../build/css';
 
@@ -17,10 +18,12 @@ import { parseColor } from '../build/css';
 export function parseSingleBoxShadow(entry: string): Shadow | null {
   if (!entry) return null;
   let s = entry.trim();
+  // Authored CSS usually writes `inset` first; Chrome's computed value puts
+  // it last (`rgb(0, 0, 0) 0px 2px 4px 0px inset`).
   let inset = false;
-  if (s.startsWith('inset ')) {
+  if (/(^|\s)inset(\s|$)/.test(s)) {
     inset = true;
-    s = s.slice('inset '.length).trim();
+    s = s.replace(/(^|\s)inset(\s|$)/, ' ').trim();
   }
 
   const COLOR_RE = /(rgba?\([^)]*\)|#[0-9a-fA-F]{3,8})/;
@@ -56,7 +59,7 @@ export function parseSingleBoxShadow(entry: string): Shadow | null {
   if (offsetX === null || offsetY === null) return null;
 
   return {
-    id: null,
+    id: randomUUID() as Shadow['id'],
     style: inset ? 'inner-shadow' : 'drop-shadow',
     offsetX,
     offsetY,

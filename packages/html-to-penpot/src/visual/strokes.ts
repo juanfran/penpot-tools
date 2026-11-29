@@ -45,27 +45,73 @@ export function splitBoxShadowList(value: string): string[] {
   return parts;
 }
 
-function uniformBorderStroke(style: PickedComputedStyle): Stroke | null {
-  const top = parsePx(style.borderTopWidth) ?? 0;
-  const right = parsePx(style.borderRightWidth) ?? 0;
-  const bottom = parsePx(style.borderBottomWidth) ?? 0;
-  const left = parsePx(style.borderLeftWidth) ?? 0;
-  const widths = [top, right, bottom, left];
-  const uniform = widths.every((w) => w === top);
-  if (!uniform || top === 0) return null;
-  const color = parseColor(style.borderTopColor);
+const SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const;
+
+/**
+ * CSS borders → one Penpot stroke, `inner` (borders sit inside a
+ * `border-box`). Uniform borders give a plain stroke; per-side widths use
+ * Penpot's `strokeWidthTop/Right/Bottom/Left` (the `stroke-per-side`
+ * feature: `strokeWidth` stays the top width, like Penpot writes it). Penpot
+ * has one colour/style per stroke, so differing side colours keep the widest
+ * side's colour and warn.
+ */
+function borderStroke(style: PickedComputedStyle, warnings?: string[]): Stroke | null {
+  const css = style as unknown as Record<string, string | undefined>;
+  const sides = SIDES.map((side) => {
+    const st = (css[`border${side}Style`] ?? style.borderTopStyle ?? 'solid').toLowerCase();
+    const width =
+      st === 'none' || st === 'hidden' ? 0 : (parsePx(css[`border${side}Width`] ?? '') ?? 0);
+    return { width, style: st, color: css[`border${side}Color`] ?? style.borderTopColor };
+  });
+  const visible = sides.filter((s) => s.width > 0);
+  if (visible.length === 0) return null;
+  const main = visible.reduce((a, b) => (b.width > a.width ? b : a));
+  const color = parseColor(main.color);
   if (!color) return null;
-  const styleKey = (style.borderTopStyle || 'solid').toLowerCase();
-  const strokeStyle = STROKE_STYLE[styleKey] ?? 'solid';
+  if (visible.some((s) => s.color !== main.color || s.style !== main.style)) {
+    warnings?.push(
+      'per-side border colours/styles differ; Penpot has one colour per stroke, used the widest side',
+    );
+  }
+  const strokeStyle = STROKE_STYLE[main.style];
+  if (!strokeStyle) {
+    warnings?.push(`border-style "${main.style}" is not supported; drawn solid`);
+  }
+  const stroke: Stroke = {
+    strokeColor: color.hex,
+    strokeOpacity: color.opacity,
+    strokeStyle: strokeStyle ?? 'solid',
+    strokeWidth: sides[0]!.width,
+    strokeAlignment: 'inner',
+  };
+  const uniform = sides.every((s) => s.width === sides[0]!.width);
+  if (!uniform) {
+    Object.assign(stroke, {
+      strokeWidthTop: sides[0]!.width,
+      strokeWidthRight: sides[1]!.width,
+      strokeWidthBottom: sides[2]!.width,
+      strokeWidthLeft: sides[3]!.width,
+    });
+  }
+  return stroke;
+}
+
+/** `outline` → an `outer` stroke (an offset can't be expressed; warned). */
+function outlineStroke(style: PickedComputedStyle, warnings?: string[]): Stroke | null {
+  const st = (style.outlineStyle ?? 'none').toLowerCase();
+  const width = parsePx(style.outlineWidth ?? '') ?? 0;
+  if (st === 'none' || width <= 0) return null;
+  const color = parseColor(style.outlineColor ?? '');
+  if (!color || color.opacity === 0) return null;
+  const offset = parsePx(style.outlineOffset ?? '0px') ?? 0;
+  if (offset !== 0)
+    warnings?.push(`outline-offset ${offset}px is not supported; outline drawn on the edge`);
   return {
     strokeColor: color.hex,
     strokeOpacity: color.opacity,
-    strokeStyle,
-    strokeWidth: top,
-    // CSS borders sit inside the element with `box-sizing: border-box`. The
-    // converter emits `border: ...` for both `inner` and `center` alignments
-    // — `inner` is the safe default for round-tripping.
-    strokeAlignment: 'inner',
+    strokeStyle: STROKE_STYLE[st] ?? 'solid',
+    strokeWidth: width,
+    strokeAlignment: 'outer',
   };
 }
 
@@ -73,23 +119,34 @@ function uniformBorderStroke(style: PickedComputedStyle): Stroke | null {
  * Inspect computed style and box-shadow list, returning Penpot strokes plus the
  * indices of box-shadow entries we consumed (so they don't double up as Shadows).
  *
- * - `border: Npx solid color` (uniform) → stroke `inner`
- * - `box-shadow: 0 0 0 Npx color` (no offset/blur, single entry) → stroke `outer`
+ * - `border` (uniform or per side) → stroke `inner`
+ * - `outline` → stroke `outer`
+ * - `box-shadow: 0 0 0 Npx color` → stroke `outer`
+ * - `box-shadow: inset 0 0 0 Npx color` → stroke `inner`
  *
- * Per-side borders and `center` alignment aren't recoverable from CSS without
- * extra hints (we'd need a sentinel attribute) — for now we only emit the
- * `inner` form when the border is uniform.
+ * Penpot paints strokes last-to-first like fills; CSS paints the box-shadow
+ * ring under the border, so the border comes first.
  */
-export function strokesFromComputed(style: PickedComputedStyle): StrokeExtraction {
+export function strokesFromComputed(
+  style: PickedComputedStyle,
+  warnings?: string[],
+): StrokeExtraction {
   const strokes: Stroke[] = [];
   const consumed = new Set<number>();
 
-  const inner = uniformBorderStroke(style);
-  if (inner) strokes.push(inner);
+  const border = borderStroke(style, warnings);
+  if (border) strokes.push(border);
+  const outline = outlineStroke(style, warnings);
+  if (outline) strokes.push(outline);
 
   const shadows = splitBoxShadowList(style.boxShadow);
   for (let i = 0; i < shadows.length; i++) {
-    const entry = shadows[i]!.trim();
+    let entry = shadows[i]!.trim();
+    let inset = false;
+    if (/(^|\s)inset(\s|$)/.test(entry)) {
+      inset = true;
+      entry = entry.replace(/(^|\s)inset(\s|$)/, ' ').trim();
+    }
     // Pull the color off (it can be at the start OR end depending on browser).
     // Chrome computed style puts it first; authored CSS often puts it last.
     let lengthsPart: string | null = null;
@@ -116,7 +173,7 @@ export function strokesFromComputed(style: PickedComputedStyle): StrokeExtractio
       strokeOpacity: color.opacity,
       strokeStyle: 'solid',
       strokeWidth: width,
-      strokeAlignment: 'outer',
+      strokeAlignment: inset ? 'inner' : 'outer',
     });
     consumed.add(i);
   }

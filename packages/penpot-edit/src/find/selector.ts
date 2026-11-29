@@ -1,0 +1,381 @@
+/**
+ * Shape selectors: the query language `find` and every `edit` op share.
+ * All criteria of one selector are ANDed; `any` ORs sub-selectors.
+ *
+ * String patterns (`name`, path segments, component and token names):
+ *   - `"Button"`      exact, case-sensitive
+ *   - `"Icon/*"`      glob: `*` matches any run of characters, `?` one
+ *   - `"/^btn-\d+$/i"` regular expression (JS syntax, flags allowed)
+ */
+import type { Uuid } from '../types.ts';
+
+export type ShapeKind =
+  | 'frame'
+  | 'board'
+  | 'group'
+  | 'bool'
+  | 'boolean'
+  | 'rect'
+  | 'rectangle'
+  | 'circle'
+  | 'ellipse'
+  | 'path'
+  | 'text'
+  | 'image'
+  | 'svg-raw'
+  | 'svg';
+
+export interface ColorQuery {
+  /** Hex, `#333` or `#333333` (case-insensitive). */
+  color: string;
+  /** Max Euclidean RGB distance (0–441). Default 0 = exact match. */
+  tolerance?: number;
+}
+
+export interface ComponentQuery {
+  /** `main` = a component's main instance root, `copy` = a copy head, `any` = either. */
+  kind?: 'main' | 'copy' | 'any';
+  componentId?: Uuid;
+  /** Component name (`Button`) or full path (`Forms / Button`), pattern. */
+  name?: string;
+}
+
+export interface Selector {
+  /** This layer (exact id). Mostly useful inside `any`. */
+  id?: Uuid;
+  /** One of these layers (exact ids). */
+  ids?: Uuid[];
+  /**
+   * Pattern over the whole layer name, or a list of them (any matches):
+   * `Forecast` does not match `Nav / Forecast` (use `path` or a glob for parts).
+   */
+  name?: string | string[];
+  /**
+   * Layer path pattern, segments separated by ` / ` with spaces (e.g.
+   * `Card / Header / *`; a bare `/` stays part of a layer name).
+   * `*` is any single layer name (or a glob inside a segment), `**` any number
+   * of layers. Matched against the end of the shape's path; start with `/`
+   * to anchor it at the page root. A layer named with ` / ` (`Cards / Desk
+   * card`) matches as one segment or as one segment per part.
+   */
+  path?: string;
+  /** Shape type(s). Aliases: board=frame, ellipse=circle, boolean=bool, svg=svg-raw, rectangle=rect. */
+  type?: ShapeKind | ShapeKind[];
+  /** Text content: substring (case-insensitive) or `/regex/`. Only text shapes match. */
+  text?: string;
+  /** Applied token name pattern (any attribute, or only `tokenAttr`). */
+  token?: string;
+  /** Restrict `token` to one applied-token attribute (`fill`, `r1`, `strokeColor`…). With no `token`: has any token on it. */
+  tokenAttr?: string;
+  /** Fill color (shape fills; for texts also the text fills). */
+  fill?: string | ColorQuery;
+  /** Stroke color. */
+  stroke?: string | ColorQuery;
+  /** Fill or stroke color. */
+  color?: string | ColorQuery;
+  /**
+   * Component instances. `true` = any instance head. `false` = plain layers:
+   * not a main or copy head and not inside a copy (layers inside a main match).
+   */
+  component?: boolean | 'main' | 'copy' | 'any' | ComponentQuery;
+  /** Has an ancestor (at any depth) with this id or matching this selector. */
+  within?: Uuid | Selector;
+  /** Has a descendant (at any depth) matching this selector. */
+  has?: Selector;
+  /** Direct parent is this id or matches this selector. */
+  childOf?: Uuid | Selector;
+  /** The shape's own `hidden` flag. */
+  hidden?: boolean;
+  /** The shape's own lock (`blocked`) flag. */
+  locked?: boolean;
+  /** Any of these sub-selectors (OR). */
+  any?: Selector[];
+  /** Keep at most this many matches (layer-panel order). */
+  limit?: number;
+}
+
+const ALIASES: Record<string, string> = {
+  board: 'frame',
+  ellipse: 'circle',
+  boolean: 'bool',
+  svg: 'svg-raw',
+  rectangle: 'rect',
+};
+
+export function normalizeKind(kind: string): string {
+  return ALIASES[kind] ?? kind;
+}
+
+const SELECTOR_KEYS = new Set([
+  'id',
+  'ids',
+  'name',
+  'path',
+  'type',
+  'text',
+  'token',
+  'tokenAttr',
+  'fill',
+  'stroke',
+  'color',
+  'component',
+  'within',
+  'childOf',
+  'has',
+  'hidden',
+  'locked',
+  'any',
+  'limit',
+]);
+
+const KINDS = new Set([
+  'frame',
+  'board',
+  'group',
+  'bool',
+  'boolean',
+  'rect',
+  'rectangle',
+  'circle',
+  'ellipse',
+  'path',
+  'text',
+  'image',
+  'svg-raw',
+  'svg',
+]);
+
+/** Readable problems with a selector (unknown keys, bad regex, bad colors). Empty = ok. */
+export function checkSelector(sel: unknown, where = 'selector'): string[] {
+  const errors: string[] = [];
+  if (!sel || typeof sel !== 'object' || Array.isArray(sel)) {
+    return [`${where}: expected an object`];
+  }
+  const s = sel as Record<string, unknown>;
+  for (const k of Object.keys(s)) {
+    if (!SELECTOR_KEYS.has(k)) {
+      errors.push(`${where}: unknown key "${k}" (known: ${[...SELECTOR_KEYS].join(', ')})`);
+    }
+  }
+  for (const k of ['name', 'path', 'text', 'token', 'tokenAttr'] as const) {
+    const v = s[k];
+    if (v === undefined) continue;
+    const list = k === 'name' && Array.isArray(v) ? (v as unknown[]) : [v];
+    if (k === 'name' && Array.isArray(v) && v.length === 0)
+      errors.push(`${where}.name: expected a name or a non-empty list of names`);
+    for (const x of list) {
+      if (typeof x !== 'string')
+        errors.push(
+          `${where}.${k}: expected a string${k === 'name' ? ' or a list of strings' : ''}`,
+        );
+      else {
+        try {
+          compilePattern(x);
+        } catch (e) {
+          errors.push(`${where}.${k}: ${(e as Error).message}`);
+        }
+      }
+    }
+  }
+  if (s['type'] !== undefined) {
+    const list = Array.isArray(s['type']) ? s['type'] : [s['type']];
+    for (const t of list) {
+      if (typeof t !== 'string' || !KINDS.has(t)) {
+        errors.push(`${where}.type: unknown shape type ${JSON.stringify(t)}`);
+      }
+    }
+  }
+  for (const k of ['fill', 'stroke', 'color'] as const) {
+    const v = s[k];
+    if (v === undefined) continue;
+    const hex = typeof v === 'string' ? v : (v as ColorQuery | null)?.color;
+    if (typeof hex !== 'string' || !parseHex(hex)) {
+      errors.push(`${where}.${k}: expected a hex color like #333 or #1a2b3c`);
+    }
+  }
+  if (s['id'] !== undefined && (typeof s['id'] !== 'string' || !s['id']))
+    errors.push(`${where}.id: expected a layer id`);
+  if (
+    s['ids'] !== undefined &&
+    (!Array.isArray(s['ids']) ||
+      s['ids'].length === 0 ||
+      s['ids'].some((x) => typeof x !== 'string' || !x))
+  )
+    errors.push(`${where}.ids: expected a non-empty list of layer ids`);
+  for (const k of ['hidden', 'locked'] as const) {
+    if (s[k] !== undefined && typeof s[k] !== 'boolean') {
+      errors.push(`${where}.${k}: expected true or false`);
+    }
+  }
+  if (s['limit'] !== undefined && (typeof s['limit'] !== 'number' || s['limit'] < 1)) {
+    errors.push(`${where}.limit: expected a positive number`);
+  }
+  for (const k of ['within', 'childOf'] as const) {
+    const v = s[k];
+    if (v !== undefined && typeof v !== 'string') errors.push(...checkSelector(v, `${where}.${k}`));
+  }
+  if (s['has'] !== undefined) {
+    if (typeof s['has'] === 'string')
+      errors.push(`${where}.has: expected a selector (use within/childOf for ids)`);
+    else errors.push(...checkSelector(s['has'], `${where}.has`));
+  }
+  if (s['any'] !== undefined) {
+    if (!Array.isArray(s['any'])) errors.push(`${where}.any: expected an array of selectors`);
+    else
+      (s['any'] as unknown[]).forEach((x, i) =>
+        errors.push(...checkSelector(x, `${where}.any[${i}]`)),
+      );
+  }
+  const c = s['component'];
+  if (
+    c !== undefined &&
+    typeof c !== 'boolean' &&
+    c !== 'main' &&
+    c !== 'copy' &&
+    c !== 'any' &&
+    (typeof c !== 'object' || c === null)
+  ) {
+    errors.push(`${where}.component: expected true, false, "main", "copy", "any" or an object`);
+  }
+  return errors;
+}
+
+// ---------------------------------------------------------------------------
+// Patterns
+// ---------------------------------------------------------------------------
+
+export type Pattern = (s: string) => boolean;
+
+const patternCache = new Map<string, Pattern>();
+
+/** Exact, glob (`*`, `?`) or `/regex/flags`. */
+export function compilePattern(p: string): Pattern {
+  const hit = patternCache.get(p);
+  if (hit) return hit;
+  let fn: Pattern;
+  const re = /^\/(.*)\/([a-z]*)$/s.exec(p);
+  if (re && p.length > 1) {
+    let rx: RegExp;
+    try {
+      rx = new RegExp(re[1]!, re[2]);
+    } catch (e) {
+      throw new Error(`invalid regular expression ${p}: ${(e as Error).message}`);
+    }
+    fn = (s) => {
+      rx.lastIndex = 0;
+      return rx.test(s);
+    };
+  } else if (/[*?]/.test(p)) {
+    const src = p
+      .split('')
+      .map((ch) =>
+        ch === '*' ? '.*' : ch === '?' ? '.' : ch.replace(/[.+^${}()|[\]\\/]/g, '\\$&'),
+      )
+      .join('');
+    const rx = new RegExp(`^${src}$`, 's');
+    fn = (s) => rx.test(s);
+  } else {
+    fn = (s) => s === p;
+  }
+  patternCache.set(p, fn);
+  return fn;
+}
+
+/** A name pattern or a list of them: matches when any does. */
+export function compileNamePattern(p: string | readonly string[]): Pattern {
+  if (typeof p === 'string') return compilePattern(p);
+  const ps = p.map(compilePattern);
+  return (s) => ps.some((f) => f(s));
+}
+
+/** Text queries: substring (case-insensitive) unless written as `/regex/`. */
+export function compileTextPattern(p: string): Pattern {
+  if (/^\/(.*)\/([a-z]*)$/s.test(p) && p.length > 1) return compilePattern(p);
+  const needle = p.toLowerCase();
+  return (s) => s.toLowerCase().includes(needle);
+}
+
+/** ` / ` (with spaces) separates path segments; a bare `/` is part of a name. */
+const SEG_SEP = /\s+\/\s+/;
+
+/**
+ * Path pattern → matcher over the list of layer names from the page root.
+ * Layer names may themselves contain ` / ` (component mains and copies are
+ * named with their path, `Cards / Desk card`): a run of pattern segments can
+ * match the parts of one such name, and the first layer of an unanchored
+ * match may be entered at any of its ` / ` parts (`Desk card / Title`).
+ */
+export function compilePathPattern(p: string): (names: string[]) => boolean {
+  const anchored = p.trimStart().startsWith('/');
+  const segs = (anchored ? p.trimStart().slice(1) : p)
+    .split(SEG_SEP)
+    .map((x) => x.trim())
+    .filter((x) => x.length > 0);
+  const pats = segs.map((s) => (s === '**' ? null : compilePattern(s)));
+  return (names) => {
+    const parts = names.map((n) => n.split(SEG_SEP));
+    const memo = new Map<number, boolean>();
+    // Layers i.. against segments j..; `off` > 0 enters layer i at its part `off`.
+    const from = (i: number, j: number, off = 0): boolean => {
+      const key = (i * (pats.length + 1) + j) * 64 + off;
+      const hit = memo.get(key);
+      if (hit !== undefined) return hit;
+      let r = false;
+      if (j === pats.length) r = i === names.length && off === 0;
+      else if (pats[j] === null) {
+        for (let k = i; k <= names.length && !r; k++) r = from(k, j + 1);
+      } else if (i < names.length) {
+        const ps = parts[i]!;
+        const whole = off === 0 ? names[i]! : ps.slice(off).join(' / ');
+        // one segment for the (rest of the) name…
+        r = pats[j]!(whole) && from(i + 1, j + 1);
+        // …or one segment per ` / ` part of it
+        const n = ps.length - off;
+        if (!r && n > 1 && j + n <= pats.length) {
+          let all = true;
+          for (let t = 0; t < n && all; t++)
+            all = pats[j + t] !== null && pats[j + t]!(ps[off + t]!);
+          r = all && from(i + 1, j + n);
+        }
+      }
+      memo.set(key, r);
+      return r;
+    };
+    if (anchored) return from(0, 0);
+    for (let i = 0; i <= names.length; i++) {
+      if (from(i, 0)) return true;
+      const n = i < names.length ? Math.min(parts[i]!.length, 64) : 0;
+      for (let off = 1; off < n; off++) if (from(i, 0, off)) return true;
+    }
+    return false;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Colors
+// ---------------------------------------------------------------------------
+
+export function parseHex(hex: string): [number, number, number] | null {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  let h = m[1]!;
+  if (h.length === 3)
+    h = h
+      .split('')
+      .map((c) => c + c)
+      .join('');
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+
+export function colorMatcher(q: string | ColorQuery): (hex: unknown) => boolean {
+  const query = typeof q === 'string' ? { color: q } : q;
+  const want = parseHex(query.color);
+  const tol = query.tolerance ?? 0;
+  return (hex) => {
+    if (!want || typeof hex !== 'string') return false;
+    const got = parseHex(hex);
+    if (!got) return false;
+    const d = Math.hypot(got[0] - want[0], got[1] - want[1], got[2] - want[2]);
+    return d <= tol + 1e-9;
+  };
+}

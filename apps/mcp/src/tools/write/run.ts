@@ -1,0 +1,499 @@
+/**
+ * The one path every write tool takes: (complete texts) → `executeWrite`
+ * (queue, lockfile, preconditions, validation, Transit wire, journal) →
+ * compact response (writeId, diff, ALL warnings, failed preconditions, revn)
+ * → optional screenshot.
+ */
+import {
+  executeWrite,
+  measureTextChanges,
+  penpotTextMeasurer,
+  simulate,
+  touchedIds,
+  type DiffEntry,
+  type ReplicaFile,
+  type TokenWritePlan,
+  type WritePlan,
+  type WriteResult,
+} from '@penpot-tools/penpot-edit';
+import {
+  advanceMarkupSnapshot,
+  getJournal,
+  lockOptions,
+  rememberWrite,
+  textOptions,
+  type EngineContext,
+} from '../../runtime.ts';
+import { shotContent, takeShot } from '../../shots.ts';
+import type { McpContentBlock } from '../../screenshot.ts';
+import type { ToolResult } from '../result.ts';
+
+export interface WriteCall {
+  /** Tool label, e.g. `edit` or `write_markup patch`. */
+  tool: string;
+  ctx: EngineContext;
+  fileId: string;
+  pageId: string;
+  /** File the plan was computed from (for text measurement and previews). */
+  base: ReplicaFile;
+  plan: WritePlan;
+  dryRun?: boolean;
+  screenshot?: boolean;
+  /** Where the target came from, echoed back (the selection is read once per call). */
+  targetLine: string;
+  /**
+   * Extra lines after the diff (per-op results, ids…). A function gets the
+   * file as written (after the layout pass; the preview on a dry run), or
+   * undefined when nothing was written.
+   */
+  extra?: string[] | ((written: ReplicaFile | undefined) => string[]);
+  /** Extra warnings found before planning. */
+  warnings?: string[];
+  /**
+   * A `write_markup` patch: the markup it came from (header revision and
+   * target). Only this advances that markup's read snapshot.
+   */
+  markup?: { rev: number; read: string };
+  /**
+   * Pages whose layers are summarised by `extra` instead of listed in the
+   * diff (a duplicated page: one line, not one per layer).
+   */
+  summarisedPages?: ReadonlySet<string>;
+}
+
+const MAX_DIFF_LINES = 40;
+
+/** Planner notes about text position data that `completeTexts` re-measured. */
+const CLEARED_PD = /position[- ]?data (is )?cleared|lays the text out again/i;
+
+/**
+ * Texts the plan leaves without `positionData` (edited text, resized text,
+ * text overrides…) are measured with penpot-text so the file is complete
+ * without opening the editor. On failure the plan is kept and a warning says
+ * Penpot will lay them out on open.
+ */
+export async function completeTexts(
+  ctx: EngineContext,
+  file: ReplicaFile,
+  plan: WritePlan,
+  pageId: string,
+): Promise<{ plan: WritePlan; warnings: string[] }> {
+  if (plan.changes.length === 0) return { plan, warnings: [] };
+  let post: ReplicaFile;
+  try {
+    post = simulate(file, plan.changes, { intents: plan.intents }).post;
+  } catch {
+    return { plan, warnings: [] };
+  }
+  const ids = touchedIds(plan.changes);
+  const texts: Array<{ pageId: string; id: string }> = [];
+  for (const pid of post.data.pages) {
+    const objects = (post.data.pagesIndex[pid]?.objects ?? {}) as unknown as Record<
+      string,
+      Record<string, unknown>
+    >;
+    for (const id of ids) {
+      const s = objects[id];
+      if (!s || s['type'] !== 'text') continue;
+      const pd = s['positionData'];
+      if (!Array.isArray(pd) || pd.length === 0) texts.push({ pageId: pid, id });
+    }
+  }
+  if (texts.length === 0) return { plan, warnings: [] };
+  const opts = textOptions(ctx);
+  if (!opts) {
+    return {
+      plan,
+      warnings: [
+        `${texts.length} text(s) left without position data (measurement off): Penpot lays them out when the file is opened`,
+      ],
+    };
+  }
+  try {
+    const measured = await measureTextChanges(
+      file,
+      { ...plan, textsToMeasure: texts } as unknown as TokenWritePlan,
+      opts,
+    );
+    // Keep what the measured plan does not carry (intents, per-op results…).
+    const out: WritePlan = {
+      ...plan,
+      ...measured,
+      ...(plan.intents ? { intents: plan.intents } : {}),
+      // The texts now have position data: drop the planners' "cleared" notes.
+      warnings: measured.warnings.filter((w) => !CLEARED_PD.test(w)),
+    };
+    return { plan: out, warnings: [] };
+  } catch (err) {
+    void pageId;
+    return {
+      plan,
+      warnings: [
+        `could not measure ${texts.length} edited text(s) (${(err as Error).message}); Penpot lays them out when the file is opened`,
+      ],
+    };
+  }
+}
+
+function kindCounts(diff: readonly DiffEntry[]): string {
+  const c = { created: 0, modified: 0, deleted: 0, moved: 0 };
+  for (const d of diff) c[d.kind]++;
+  return `${c.created} created · ${c.modified} modified · ${c.deleted} deleted · ${c.moved} moved`;
+}
+
+const SIGIL: Record<DiffEntry['kind'], string> = {
+  created: '+',
+  modified: '~',
+  deleted: '-',
+  moved: '↕',
+};
+
+/**
+ * Created/deleted layers inside a created/deleted parent are folded into it
+ * (`(+N inside)`): a duplicated board is one line, not one per layer.
+ */
+function fold(entries: readonly DiffEntry[]): Array<DiffEntry & { inside?: number }> {
+  const byLen = [...entries].sort((a, b) => a.path.length - b.path.length);
+  const tops: Array<DiffEntry & { inside?: number }> = [];
+  for (const d of byLen) {
+    const parent = tops.find((t) => t.path && d.path.startsWith(`${t.path} / `));
+    if (parent) parent.inside = (parent.inside ?? 0) + 1;
+    else tops.push({ ...d });
+  }
+  return entries.flatMap((d) => tops.filter((t) => t.id === d.id));
+}
+
+/** Attributes a re-layout changes (a path's `content` moves with it). */
+const LAYOUT_ATTRS = new Set([
+  'x',
+  'y',
+  'width',
+  'height',
+  'selrect',
+  'points',
+  'transform',
+  'transformInverse',
+  'rotation',
+  'flipX',
+  'flipY',
+  'positionData',
+]);
+
+type FoldObjects = Record<string, { parentId?: string; type?: string; name?: string }>;
+const ROOT_ID = '00000000-0000-0000-0000-000000000000';
+
+/**
+ * Layers a write only moved/resized (geometry and text layout, nothing the
+ * caller edited) are folded into the nearest ancestor that is not itself just
+ * moved: one `[reflowed N layers]` line per board instead of one per layer,
+ * like the layout engine's own report. Counts above stay per layer.
+ */
+export function foldLayoutOnly(diff: readonly DiffEntry[], objects: FoldObjects): DiffEntry[] {
+  const parentOf = (id: string) => {
+    const p = objects[id]?.parentId;
+    return p && p !== ROOT_ID && objects[p] ? p : undefined;
+  };
+  const isPath = (id: string) => ['path', 'bool'].includes(String(objects[id]?.type));
+  const layoutOnly = new Set(
+    diff
+      .filter(
+        (d) =>
+          d.kind === 'modified' &&
+          !!d.attrs?.length &&
+          d.attrs.every((a) => LAYOUT_ATTRS.has(a) || (a === 'content' && isPath(d.id))),
+      )
+      .map((d) => d.id as string),
+  );
+  const counts = new Map<string, number>();
+  const folded = new Set<string>();
+  for (const id of layoutOnly) {
+    let at = parentOf(id);
+    if (!at) continue;
+    while (layoutOnly.has(at) && parentOf(at)) at = parentOf(at)!;
+    folded.add(id);
+    counts.set(at, (counts.get(at) ?? 0) + 1);
+  }
+  // a target that is itself folded into a higher one passes its count up
+  for (const t of [...counts.keys()]) if (folded.has(t)) folded.delete(t);
+  if (folded.size < 2) return [...diff];
+  const note = (n: number) => `reflowed ${n} layer${n === 1 ? '' : 's'}`;
+  const out: DiffEntry[] = [];
+  for (const d of diff) {
+    if (folded.has(d.id)) continue;
+    const n = counts.get(d.id);
+    if (n === undefined) out.push(d);
+    else {
+      counts.delete(d.id);
+      // the layout engine may have reported this board already: one note, the larger count
+      const own = (d.attrs ?? []).filter((a) => !/^reflowed \d+ layers?$/.test(a));
+      const prev = Math.max(
+        0,
+        ...(d.attrs ?? []).map((a) => Number(/^reflowed (\d+) layers?$/.exec(a)?.[1] ?? 0)),
+      );
+      const total = Math.max(n, prev);
+      out.push({ ...d, attrs: layoutOnly.has(d.id) ? [note(total)] : [...own, note(total)] });
+    }
+  }
+  for (const [id, n] of counts) {
+    const names: string[] = [];
+    for (let at: string | undefined = id; at; at = parentOf(at))
+      names.unshift(String(objects[at]?.name ?? at));
+    out.push({
+      kind: 'modified',
+      id: id as DiffEntry['id'],
+      name: String(objects[id]?.name ?? id),
+      path: names.join(' / '),
+      attrs: [note(n)],
+    });
+  }
+  return out;
+}
+
+export function formatDiff(diff: readonly DiffEntry[]): string[] {
+  const lines: string[] = [];
+  const order: DiffEntry['kind'][] = ['created', 'deleted', 'moved', 'modified'];
+  const sorted = order.flatMap((k) => {
+    const of = diff.filter((d) => d.kind === k);
+    return k === 'created' || k === 'deleted' ? fold(of) : of;
+  });
+  for (const d of sorted.slice(0, MAX_DIFF_LINES)) {
+    const path = d.path || d.name || d.id;
+    const attrs = d.attrs?.length ? ` [${d.attrs.join(', ')}]` : '';
+    const id = d.kind === 'created' ? ` ${d.id}` : '';
+    const inside = 'inside' in d && d.inside ? ` (+${d.inside} inside)` : '';
+    lines.push(`${SIGIL[d.kind]} ${path}${attrs}${id}${inside}`);
+  }
+  if (sorted.length > MAX_DIFF_LINES) {
+    const rest = sorted.slice(MAX_DIFF_LINES);
+    const by = new Map<string, number>();
+    for (const d of rest) by.set(d.kind, (by.get(d.kind) ?? 0) + 1);
+    lines.push(
+      `… and ${rest.length} more (${[...by].map(([k, n]) => `${n} ${k}`).join(', ')}) — use find/get_page_overview for details`,
+    );
+  }
+  return lines;
+}
+
+/**
+ * The diff of a write as lines: the created / deleted / moved / modified
+ * counts, then the entries, folded — created/deleted subtrees into their
+ * root, and layers that only moved or re-flowed into their board (per page,
+ * with `objectsOf(pageId)`).
+ */
+export function formatDiffBlock(
+  diff: readonly DiffEntry[],
+  opts: { label?: string; objectsOf?: (pageId: string) => FoldObjects | undefined } = {},
+): string[] {
+  if (!diff.length) return [];
+  let entries: DiffEntry[] = [...diff];
+  if (opts.objectsOf) {
+    const byPage = new Map<string, DiffEntry[]>();
+    for (const d of diff) {
+      const k = d.pageId ?? '';
+      byPage.set(k, [...(byPage.get(k) ?? []), d]);
+    }
+    entries = [...byPage].flatMap(([pid, list]) => {
+      const objects = pid ? opts.objectsOf!(pid) : undefined;
+      return objects ? foldLayoutOnly(list, objects) : list;
+    });
+  }
+  return [`${opts.label ?? 'diff'}: ${kindCounts(diff)}`, ...formatDiff(entries)];
+}
+
+function changeSummary(plan: WritePlan): string {
+  const by = new Map<string, number>();
+  for (const c of plan.changes) by.set(c.type, (by.get(c.type) ?? 0) + 1);
+  return [...by].map(([t, n]) => `${n} ${t}`).join(', ');
+}
+
+const STATUS_TEXT: Record<NonNullable<WriteResult['status']>, string> = {
+  written: 'written',
+  'dry-run': 'dry run (nothing written)',
+  noop: 'nothing to write',
+  refused: 'REFUSED (nothing written)',
+  rejected: 'REJECTED by Penpot (nothing written)',
+};
+
+/** Top-level boards that contain the diff's shapes (for the screenshot). */
+export function shotIds(file: ReplicaFile, pageId: string, plan: WritePlan): string[] {
+  const objects = (file.data.pagesIndex[pageId]?.objects ?? {}) as Record<
+    string,
+    { parentId?: string; id: string }
+  >;
+  const ROOT = '00000000-0000-0000-0000-000000000000';
+  const top = (id: string): string | undefined => {
+    let cur = objects[id];
+    let guard = 0;
+    while (cur && cur.parentId && cur.parentId !== ROOT && guard++ < 200)
+      cur = objects[cur.parentId];
+    return cur && cur.id !== ROOT ? cur.id : undefined;
+  };
+  const touched = new Set<string>();
+  const seeds = plan.rootIds.length ? plan.rootIds : plan.diff.map((d) => d.id);
+  // Copies synced from an edited main (component sync) changed too: show their screens.
+  const synced = plan.componentSync?.copies
+    ? plan.diff.filter((d) => d.attrs?.[0]?.startsWith('synced from')).map((d) => d.id)
+    : [];
+  for (const id of [...seeds, ...synced]) {
+    const t = top(id);
+    if (t) touched.add(t);
+    if (touched.size >= 6) break;
+  }
+  // Untouched top-level layers inside the touched area are drawn too: the
+  // composite places objects at page coordinates, so leaving a neighbour out
+  // would look like it was deleted.
+  type Box = { x: number; y: number; width: number; height: number };
+  const boxOf = (id: string): Box | undefined =>
+    (objects[id] as unknown as { selrect?: Box } | undefined)?.selrect;
+  let area: { x1: number; y1: number; x2: number; y2: number } | undefined;
+  for (const id of touched) {
+    const b = boxOf(id);
+    if (!b) continue;
+    area = area
+      ? {
+          x1: Math.min(area.x1, b.x),
+          y1: Math.min(area.y1, b.y),
+          x2: Math.max(area.x2, b.x + b.width),
+          y2: Math.max(area.y2, b.y + b.height),
+        }
+      : { x1: b.x, y1: b.y, x2: b.x + b.width, y2: b.y + b.height };
+  }
+  const rootOrder = (objects[ROOT] as unknown as { shapes?: string[] } | undefined)?.shapes ?? [];
+  const out: string[] = [];
+  for (const id of rootOrder) {
+    if (touched.has(id)) {
+      out.push(id);
+      continue;
+    }
+    const b = boxOf(id);
+    if (
+      area &&
+      b &&
+      out.length < 12 &&
+      b.x < area.x2 &&
+      b.x + b.width > area.x1 &&
+      b.y < area.y2 &&
+      b.y + b.height > area.y1
+    ) {
+      out.push(id);
+    }
+  }
+  // Touched shapes missing from the root list (should not happen) still count.
+  for (const id of touched) if (!out.includes(id)) out.push(id);
+  return out;
+}
+
+export async function runWrite(call: WriteCall): Promise<ToolResult> {
+  const { ctx, fileId, pageId } = call;
+  const measured = await completeTexts(ctx, call.base, call.plan, pageId);
+  const res = await executeWrite({
+    client: ctx.client,
+    store: ctx.store,
+    fileId: fileId as never,
+    plan: measured.plan,
+    dryRun: call.dryRun,
+    journal: getJournal(),
+    lock: lockOptions(),
+    label: call.tool,
+    // Texts the layout pass resizes are measured like completeTexts does.
+    layout: (() => {
+      const t = textOptions(ctx);
+      return t ? { measureText: penpotTextMeasurer(t) } : {};
+    })(),
+  });
+  if (res.status === 'written') {
+    if (call.markup)
+      advanceMarkupSnapshot(fileId, call.markup.rev, call.markup.read, call.base, res.plan.changes);
+    rememberWrite(res.writeId, fileId);
+  }
+  const status = res.status ?? 'written';
+  const failed = status === 'refused' || status === 'rejected';
+  const lines: string[] = [];
+  lines.push(
+    `${call.tool}: ${STATUS_TEXT[status]}` +
+      (status === 'written' ? ` · writeId ${res.writeId}` : '') +
+      ` · revn ${res.revn}`,
+  );
+  lines.push(call.targetLine);
+  if (res.plan.changes.length && status !== 'noop') {
+    lines.push(`changes: ${changeSummary(res.plan)}`);
+  }
+  const diff = (
+    status === 'refused' || status === 'rejected' ? call.plan.diff : res.plan.diff
+  ).filter((d) => !d.pageId || !call.summarisedPages?.has(d.pageId));
+  if (diff.length) {
+    lines.push(`${failed ? 'planned (not written)' : 'diff'}: ${kindCounts(diff)}`);
+    // A markup patch re-lays out what an edit moves: fold those layers per board.
+    const objects = call.tool.startsWith('write_markup')
+      ? ((res.preview ?? ctx.store.peek(fileId as never) ?? call.base).data.pagesIndex[pageId]
+          ?.objects as unknown as FoldObjects | undefined)
+      : undefined;
+    lines.push(...formatDiff(objects ? foldLayoutOnly(diff, objects) : diff));
+  }
+  const sync = res.plan.componentSync;
+  if (sync?.copies && !failed) {
+    lines.push(
+      `synced ${sync.copies} cop${sync.copies === 1 ? 'y' : 'ies'} of ${sync.components.map((n) => `"${n}"`).join(', ')} (component sync)`,
+    );
+  }
+  const extra =
+    typeof call.extra === 'function'
+      ? call.extra(
+          status === 'dry-run'
+            ? res.preview
+            : status === 'written'
+              ? ctx.store.peek(fileId as never)
+              : undefined,
+        )
+      : call.extra;
+  if (extra?.length) lines.push(...extra);
+  if (res.failedPreconditions.length) {
+    lines.push(`failed preconditions (${res.failedPreconditions.length}):`);
+    for (const f of res.failedPreconditions) lines.push(`- ${f.reason}`);
+  }
+  // A failed precondition is listed once, above; the engine also repeats it as a warning.
+  const listed = new Set(res.failedPreconditions.map((f) => `precondition failed: ${f.reason}`));
+  const warnings = [
+    ...new Set([
+      ...(call.warnings ?? []),
+      ...measured.warnings,
+      ...res.plan.warnings,
+      ...(res.warnings ?? []),
+    ]),
+  ].filter((w) => !listed.has(w));
+  if (warnings.length) {
+    lines.push(`warnings (${warnings.length}):`);
+    for (const w of warnings) lines.push(`- ${w}`);
+  }
+  if (res.rejected) lines.push(`penpot: ${JSON.stringify(res.rejected).slice(0, 600)}`);
+  if (status === 'dry-run') {
+    // New layers get fresh ids on every plan: the dry run's are not the write's.
+    const made = res.plan.diff.some((d) => d.kind === 'created');
+    lines.push(
+      `dry run: send the same call without dryRun to write it.${made ? ' Ids of created layers are provisional: use the ids the write returns.' : ''}`,
+    );
+  }
+
+  const content: McpContentBlock[] = [{ type: 'text', text: lines.join('\n') }];
+  if (call.screenshot && (status === 'written' || status === 'dry-run' || status === 'noop')) {
+    const file =
+      status === 'dry-run' ? res.preview! : (ctx.store.peek(fileId as never) ?? call.base);
+    const ids = shotIds(file, pageId, res.plan.diff.length ? res.plan : call.plan);
+    try {
+      const shot = await takeShot({
+        ctx,
+        fileId,
+        pageId,
+        ids,
+        file,
+        ...(status === 'dry-run'
+          ? { approximateOnly: 'dry run: nothing saved for Penpot to render' }
+          : {}),
+      });
+      content.push(...shotContent(shot, 'screenshot'));
+    } catch (err) {
+      content.push({ type: 'text', text: `screenshot failed: ${(err as Error).message}` });
+    }
+  }
+  return failed ? { content, isError: true } : { content };
+}

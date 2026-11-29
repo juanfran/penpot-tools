@@ -3,13 +3,16 @@ import type { ConverterContext } from '../types';
 import { tag } from '../utils/html';
 import { mergeStyles } from '../utils/style';
 import { decl } from '../decl';
-import { resolvePositionOutput } from '../visual/position';
+import { combinedTransformStyle, resolvePositionOutput } from '../visual/position';
+import { IDENTITY_MATRIX } from '../utils/transform';
 import { blendModeToStyle, opacityToStyle, hiddenToStyle } from '../visual/blend';
 import { blurToStyle } from '../visual/blur';
 import { shadowsToStyle } from '../visual/shadows';
 import { radiusToStyle } from '../visual/radius';
 import { hexOpacityToCss } from '../utils/color';
 import { shapeBox } from '../utils/geometry';
+import { pathContentToD } from '../utils/path-content';
+import { svgGradient } from '../utils/svg-gradient';
 
 function buildMarkerDef(capType: StrokeCap, color: string, id: string): string | null {
   if (!capType || capType === 'round' || capType === 'square') return null;
@@ -143,15 +146,30 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
     );
     defsInner += patternEl;
     fillAttr = `url(#${patternId})`;
+  } else if (firstFill?.fillColorGradient) {
+    const gradId = `fill-grad-${shape.id}`;
+    defsInner += svgGradient(firstFill.fillColorGradient, shape, gradId);
+    fillAttr = `url(#${gradId})`;
   } else if (firstFill?.fillColor) {
     fillAttr = hexOpacityToCss(firstFill.fillColor, firstFill.fillOpacity);
   } else {
     fillAttr = 'none';
   }
+  const fillOpacityAttr =
+    firstFill?.fillColorGradient && (firstFill.fillOpacity ?? 1) < 1
+      ? String(firstFill.fillOpacity)
+      : undefined;
 
-  const strokeColor = firstStroke?.strokeColor
-    ? hexOpacityToCss(firstStroke.strokeColor, firstStroke.strokeOpacity)
-    : undefined;
+  let strokeColor: string | undefined;
+  let strokeOpacityAttr: string | undefined;
+  if (firstStroke?.strokeColorGradient) {
+    const gradId = `stroke-grad-${shape.id}`;
+    defsInner += svgGradient(firstStroke.strokeColorGradient, shape, gradId);
+    strokeColor = `url(#${gradId})`;
+    if ((firstStroke.strokeOpacity ?? 1) < 1) strokeOpacityAttr = String(firstStroke.strokeOpacity);
+  } else if (firstStroke?.strokeColor) {
+    strokeColor = hexOpacityToCss(firstStroke.strokeColor, firstStroke.strokeOpacity);
+  }
 
   const strokeWidthAttr = firstStroke?.strokeWidth ? String(firstStroke.strokeWidth) : undefined;
 
@@ -161,7 +179,12 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
 
   if (firstStroke) {
     const { strokeCapStart, strokeCapEnd } = firstStroke;
-    const markerColor = strokeColor ?? 'black';
+    // A marker has its own coordinate system: a page-space gradient would
+    // not land on it, so an arrow tip takes the gradient's last stop.
+    const lastStop = firstStroke.strokeColorGradient?.stops.at(-1);
+    const markerColor = lastStop
+      ? hexOpacityToCss(lastStop.color, lastStop.opacity)
+      : (strokeColor ?? 'black');
 
     const linecapCap = strokeCapStart ?? strokeCapEnd;
     if (linecapCap === 'round' || linecapCap === 'square') {
@@ -194,9 +217,11 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
   const pathStyle = pathStyleParts.length ? pathStyleParts.join(';') : undefined;
 
   const pathEl = tag('path', {
-    d: shape.content,
+    d: pathContentToD(shape.content),
     fill: fillAttr,
+    'fill-opacity': fillOpacityAttr,
     stroke: strokeColor,
+    'stroke-opacity': strokeOpacityAttr,
     'stroke-width': strokeWidthAttr,
     style: pathStyle,
   });
@@ -217,9 +242,11 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
   const posStyle = resolvePositionOutput(effectiveShape, ctx);
 
   // Path coordinates in `content` are already in page-absolute space — rotation
-  // and matrix are baked into the path data. Applying transform styles would
-  // double-transform and distort the shape. Only apply visual styles (not transform).
+  // and matrix are baked into the path data, so the shape's own matrix is not
+  // applied (it would double-transform). Inside a transformed container only
+  // its counter-transform is.
   const baseNoTransform = mergeStyles(
+    combinedTransformStyle(shape, ctx, IDENTITY_MATRIX),
     opacityToStyle(shape.opacity),
     blendModeToStyle(shape.blendMode),
     hiddenToStyle(shape.hidden),

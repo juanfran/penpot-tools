@@ -95,4 +95,36 @@ describe('solidStrokeToStyle', () => {
     };
     expect(solidStrokeToStyle(stroke)).toContain('rgba(255, 0, 0, 0.5)');
   });
+
+  it('per-side widths (stroke-per-side) become one border shorthand per drawn side', () => {
+    const underline: Stroke = {
+      strokeColor: '#e3e6ee' as HexColor,
+      strokeWidth: 0,
+      strokeWidthTop: 0,
+      strokeWidthRight: 0,
+      strokeWidthBottom: 1,
+      strokeWidthLeft: 0,
+      strokeAlignment: 'inner',
+      strokeStyle: 'solid',
+    };
+    expect(solidStrokeToStyle(underline)).toBe('border-bottom: 1px solid #e3e6ee;');
+    expect(
+      solidStrokeToStyle({ ...underline, strokeWidthTop: 2, strokeWidth: 2, strokeWidthLeft: 4 }),
+    ).toBe(
+      'border-top: 2px solid #e3e6ee; border-bottom: 1px solid #e3e6ee; border-left: 4px solid #e3e6ee;',
+    );
+  });
+
+  it('equal per-side widths are one border', () => {
+    const s: Stroke = {
+      strokeColor: '#000000' as HexColor,
+      strokeWidth: 2,
+      strokeWidthTop: 2,
+      strokeWidthRight: 2,
+      strokeWidthBottom: 2,
+      strokeWidthLeft: 2,
+      strokeAlignment: 'inner',
+    };
+    expect(solidStrokeToStyle(s)).toBe('border: 2px solid #000000;');
+  });
 });

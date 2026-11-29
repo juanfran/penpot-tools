@@ -1,0 +1,669 @@
+/**
+ * `executeWrite`: the one path every write takes.
+ *
+ *   queue (per file, in process) → lockfile (per file, across processes)
+ *   → refresh replica → check preconditions → drop the failing parts
+ *   → simulate (inverse, hazards, structure) → validate → send
+ *   → handle `rejected` → install the result locally → journal.
+ *
+ * With `dryRun` the plan is applied to a copy only and the resulting file is
+ * returned in `preview`; nothing is locked, sent or journaled.
+ */
+import { randomUUID } from 'node:crypto';
+import * as model from '@penpot-tools/penpot-model';
+import type { Change } from '@penpot-tools/penpot-model';
+import { syncDiff, withComponentSync, type ComponentSyncResult } from './components/sync.ts';
+import { preconditionsFor } from './components/builder.ts';
+import { applyChanges } from './apply/index.ts';
+import { deepEqual } from './apply/util.ts';
+import { diffOf, mergeDiff, withDiffNotes } from './diff.ts';
+import {
+  effectiveBoards,
+  layoutDiff,
+  pruneNoopChanges,
+  reflowBoards,
+  withLayout,
+  type LayoutPassOptions,
+  type ReflowedBoard,
+} from './layout/index.ts';
+import { Journal } from './journal.ts';
+import { layoutFitWarnings } from './lint/fit.ts';
+import { acquireFileLock, type FileLock, type LockOptions } from './lock.ts';
+import { entityKey, partitionChanges } from './partition.ts';
+import {
+  captureEntityPrecondition,
+  capturePostconditions,
+  checkPreconditions,
+  type PreconditionFailure,
+} from './preconditions.ts';
+import { defaultWriteQueue, type KeyedQueue } from './queue.ts';
+import { touchedIds, type ReplicaStore } from './replica.ts';
+import { simulate } from './simulate.ts';
+import type {
+  PenpotWriteClient,
+  Precondition,
+  ReplicaFile,
+  Uuid,
+  WritePlan,
+  WriteResult,
+} from './types.ts';
+
+export type ChangeValidator = (
+  changes: readonly Change[],
+  file: ReplicaFile,
+) => string[] | Promise<string[]>;
+
+export interface ExecuteWriteArgs {
+  client: PenpotWriteClient;
+  store: ReplicaStore;
+  fileId: Uuid;
+  plan: WritePlan;
+  dryRun?: boolean;
+  /** Where to record the write for undo. `null` = do not journal. Default: a `Journal` in the default dir. */
+  journal?: Journal | null;
+  /** In-process queue. Default: the process-wide one. */
+  queue?: KeyedQueue;
+  /** Cross-process lock options, or `false` to skip the lockfile. */
+  lock?: LockOptions | false;
+  /** Penpot session id for the update (default: random per write). */
+  sessionId?: string;
+  /** Free-form label stored in the journal. */
+  label?: string;
+  /** When this write undoes another one (journal bookkeeping). */
+  undoOf?: string;
+  /**
+   * Replace the change validator. Default: `validateChanges` from
+   * `@penpot-tools/penpot-model` when that package exports it.
+   */
+  validate?: ChangeValidator | null;
+  /**
+   * Sync the copies (in this file) of every component main the plan edits,
+   * as the Penpot editor does after an edit (default true). Without it the
+   * copies stay stale: opening the file does not sync them.
+   */
+  componentSync?: boolean;
+  /**
+   * Re-lay out the flex / grid boards the plan affects, as the Penpot editor
+   * does after an edit (default on; `false` turns it off). Pass a text
+   * measurer so texts the layout resizes get their height and position-data
+   * (without one they are cleared and Penpot lays them out on open).
+   * `executeUndo` turns it off for an exact undo (its inverse restores the
+   * previous geometry) and keeps it for a partial or out-of-order one.
+   */
+  layout?: LayoutPassOptions | false;
+  /**
+   * Warn about layout problems the write leaves (children sticking out of
+   * their layout / clipping board, fill children in a hugging parent), on
+   * the subtrees it touched or re-laid out (default: on when `layout` is).
+   */
+  layoutCheck?: boolean;
+}
+
+/** Default validator: penpot-model's `validateChanges`, if present (guarded so this compiles without it). */
+export const defaultValidator: ChangeValidator = (changes, file) => {
+  const fn = (model as unknown as Record<string, unknown>)['validateChanges'];
+  if (typeof fn !== 'function') return [];
+  const objectsFor = (id: string) => {
+    for (const pid of file.data.pages) {
+      const s = (
+        file.data.pagesIndex[pid]?.objects as
+          | Record<string, { type?: string; name?: string }>
+          | undefined
+      )?.[id];
+      if (s) return s;
+    }
+    return undefined;
+  };
+  const res = (fn as (c: readonly unknown[], o?: unknown) => unknown)(changes, {
+    shapeType: (id: string) => objectsFor(id)?.type,
+    shapeName: (id: string) => objectsFor(id)?.name,
+  });
+  if (res && typeof res === 'object' && 'ok' in res) {
+    const r = res as { ok: boolean; errors?: string[] };
+    return r.ok ? [] : (r.errors ?? ['invalid changes']);
+  }
+  if (Array.isArray(res)) return res.map(String);
+  return [];
+};
+
+export async function executeWrite(args: ExecuteWriteArgs): Promise<WriteResult> {
+  const queue = args.queue ?? defaultWriteQueue;
+  return queue.run(args.fileId, () => executeLocked(args));
+}
+
+function result(
+  args: ExecuteWriteArgs,
+  writeId: string,
+  revn: number,
+  plan: WritePlan,
+  extra: Partial<WriteResult>,
+): WriteResult {
+  return {
+    writeId,
+    fileId: args.fileId,
+    revn,
+    plan,
+    dryRun: !!args.dryRun,
+    failedPreconditions: [],
+    ...extra,
+  };
+}
+
+async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
+  const { client, store, fileId, dryRun } = args;
+  const writeId = randomUUID();
+  let lock: FileLock | null = null;
+  if (!dryRun && args.lock !== false) lock = await acquireFileLock(fileId, args.lock || {});
+  try {
+    const replica = await store.get(fileId);
+    const warnings: string[] = [];
+
+    // 1. preconditions ----------------------------------------------------
+    const failed: PreconditionFailure[] = checkPreconditions(replica, args.plan.preconditions);
+    let changes = args.plan.changes;
+    if (failed.length) {
+      for (const f of failed) warnings.push(`precondition failed: ${f.reason}`);
+      if (args.plan.atomic) {
+        warnings.push('plan is atomic: nothing was written');
+        return refused(args, writeId, replica, warnings, failed);
+      }
+      const part = partitionChanges(replica, changes, new Set(failed.map(entityKey)));
+      for (const d of part.dropped)
+        warnings.push(`skipped change #${d.index} (${d.change.type}): ${d.reason}`);
+      changes = part.kept;
+    }
+    const remeasure = args.plan.remeasure?.length ? args.plan.remeasure : null;
+    if (changes.length === 0 && !remeasure) {
+      return result(
+        args,
+        writeId,
+        replica.revn,
+        { ...args.plan, changes: [], inverse: [] },
+        {
+          status: failed.length ? 'refused' : 'noop',
+          failedPreconditions: failed,
+          warnings,
+        },
+      );
+    }
+
+    // Set operations that write the value already there (e.g. `show` on a
+    // visible layer) are not changes.
+    changes = dropNoopSets(replica, changes);
+    if (changes.length === 0 && !remeasure) {
+      return result(
+        args,
+        writeId,
+        replica.revn,
+        { ...args.plan, changes: [], inverse: [], diff: [] },
+        { status: 'noop', failedPreconditions: failed, warnings },
+      );
+    }
+
+    // 2. layout + component sync: what the editor does after an edit -------
+    // Layout on the edited shapes, then copies follow the mains (which the
+    // reflow may have changed), then layout on what the sync changed, until
+    // nothing new comes out.
+    const planned = changes;
+    let sync: ComponentSyncResult | null = null;
+    const layoutOn = args.layout !== false;
+    const layoutOpts: LayoutPassOptions =
+      args.layout && typeof args.layout === 'object' ? args.layout : {};
+    const reflowed: ReflowedBoard[] = [];
+    const engineAdded: Change[] = [];
+    const engineWarnings: string[] = [];
+    // `remeasure`: fresh text measurements and a full re-layout of the
+    // subtrees asked for, before the usual pass (which syncs their copies).
+    const remeasured = new Set<string>();
+    if (remeasure) {
+      const r = await remeasureSubtrees(replica, changes, remeasure, layoutOpts, layoutOn);
+      for (const w of r.warnings) if (!engineWarnings.includes(w)) engineWarnings.push(w);
+      changes = [...changes, ...r.added];
+      engineAdded.push(...r.added);
+      reflowed.push(...r.boards);
+      for (const id of r.texts) remeasured.add(id);
+    }
+    let seed: readonly Change[] = changes;
+    for (let round = 0; ; round++) {
+      if (round >= 4) {
+        engineWarnings.push(
+          'layout and component sync kept changing each other after 4 rounds; the result may differ from what the editor saves',
+        );
+        break;
+      }
+      // Later rounds sync only the mains the latest reflow changed, from the
+      // state before it: a full re-sync would undo the reflow of the copies.
+      let syncBase: ReplicaFile = replica;
+      let syncInput: readonly Change[] = changes;
+      if (layoutOn) {
+        const lay = await withLayout(replica, changes, layoutOpts, seed);
+        for (const w of lay.warnings) if (!engineWarnings.includes(w)) engineWarnings.push(w);
+        if (lay.added.length) {
+          if (round > 0) {
+            syncBase = structuredClone(replica);
+            applyChanges(syncBase, changes);
+            syncInput = lay.added;
+          }
+          changes = lay.changes;
+          engineAdded.push(...lay.added);
+          reflowed.push(...lay.boards);
+          if (round === 0) syncInput = changes;
+        }
+        if (round > 0 && !lay.added.length) break;
+      }
+      if (args.componentSync === false) break;
+      const s0 = withComponentSync(syncBase, syncInput);
+      const s: ComponentSyncResult =
+        syncBase === replica ? s0 : { ...s0, changes: [...changes, ...s0.added] };
+      for (const w of s.warnings) if (!engineWarnings.includes(w)) engineWarnings.push(w);
+      if (!s.added.length) break;
+      changes = s.changes;
+      engineAdded.push(...s.added);
+      sync = sync
+        ? {
+            ...s,
+            copies: [
+              ...sync.copies.filter((c) => !s.copies.some((x) => x.copyId === c.copyId)),
+              ...s.copies,
+            ],
+            components: [
+              ...sync.components,
+              ...s.components.filter((c) => !sync!.components.some((x) => x.id === c.id)),
+            ],
+          }
+        : s;
+      seed = s.added;
+      if (!layoutOn) break;
+    }
+
+    // Net no-ops of the engine (a copy synced to its main's size and hugged
+    // back) are neither written nor reported.
+    let reflowedFinal = reflowed;
+    if (engineAdded.length) {
+      const pruned = pruneNoopChanges(replica, changes, new Set(engineAdded), applyChanges);
+      changes = pruned.changes;
+      engineAdded.splice(0, engineAdded.length, ...pruned.engine);
+      reflowedFinal = effectiveBoards(replica, pruned.post, reflowed);
+      if (sync) {
+        const objectsAt = (pageId: Uuid) =>
+          (pruned.post.data.pagesIndex[pageId]?.objects ?? {}) as unknown as Record<
+            string,
+            Record<string, unknown>
+          >;
+        const touchedAttrs = new Map<string, Set<string>>();
+        for (const c of pruned.engine as unknown as Array<Record<string, unknown>>) {
+          if (c['type'] !== 'mod-obj') continue;
+          const set = touchedAttrs.get(String(c['id'])) ?? new Set<string>();
+          for (const o of c['operations'] as Array<Record<string, unknown>>) {
+            if (typeof o['attr'] === 'string') set.add(o['attr']);
+            else if (o['value']) for (const k of Object.keys(o['value'] as object)) set.add(k);
+          }
+          touchedAttrs.set(String(c['id']), set);
+        }
+        const subtree = (
+          objects: Record<string, Record<string, unknown>>,
+          id: string,
+        ): string[] => [
+          id,
+          ...((objects[id]?.['shapes'] as string[] | undefined) ?? []).flatMap((k) =>
+            subtree(objects, k),
+          ),
+        ];
+        const copies = sync.copies
+          .map((c) => {
+            const attrs = new Set<string>();
+            for (const sid of subtree(objectsAt(c.pageId), c.copyId))
+              for (const a of touchedAttrs.get(sid) ?? []) attrs.add(a);
+            return { ...c, attrs: c.attrs.filter((a) => attrs.has(a)) };
+          })
+          .filter((c) => c.attrs.length > 0);
+        sync = copies.length ? { ...sync, copies } : null;
+      }
+    }
+
+    if (changes.length === 0) {
+      // only a `remeasure` whose texts and layout were already up to date
+      return result(
+        args,
+        writeId,
+        replica.revn,
+        {
+          ...args.plan,
+          changes: [],
+          inverse: [],
+          diff: [],
+          warnings: [...args.plan.warnings, ...engineWarnings],
+        },
+        { status: 'noop', failedPreconditions: failed, warnings },
+      );
+    }
+
+    // 3. simulate: inverse, hazards, structure ----------------------------
+    const sim = simulate(replica, changes, { intents: args.plan.intents });
+    if (sim.hazards.length) {
+      warnings.push(...sim.hazards.map((h) => `refused, would lose data: ${h}`));
+      return refused(args, writeId, replica, warnings, failed);
+    }
+    if (sim.structure.length) {
+      warnings.push(
+        failed.length
+          ? 'refused the whole plan: applying only the parts whose preconditions hold would break the layer tree'
+          : 'refused: the plan would break the layer tree',
+        ...sim.structure.slice(0, 20),
+      );
+      return refused(args, writeId, replica, warnings, failed);
+    }
+
+    // 4. validate -----------------------------------------------------------
+    const validator = args.validate === undefined ? defaultValidator : args.validate;
+    if (validator) {
+      const errors = await validator(changes, replica);
+      if (errors.length) {
+        warnings.push(...errors.map((e) => `invalid: ${e}`));
+        return refused(args, writeId, replica, warnings, failed);
+      }
+    }
+    for (const s of sim.report.skipped)
+      warnings.push(`change #${s.index} (${s.type}) has no effect: ${s.reason}`);
+    for (const a of sim.report.approximate) warnings.push(`local preview is approximate: ${a}`);
+    for (const n of sim.inexact) warnings.push(n);
+    if (layoutOn && args.layoutCheck !== false) {
+      try {
+        warnings.push(...layoutFitWarnings(replica, sim.post, changes));
+      } catch {
+        // A sanity check: never fails the write.
+      }
+    }
+
+    const plan: WritePlan = {
+      ...args.plan,
+      changes,
+      inverse: sim.inverse,
+      // Synced copies are reported once per copy, reflowed boards once per
+      // board, not shape by shape.
+      diff: withDiffNotes(
+        engineAdded.length
+          ? mergeDiff([
+              ...diffOf(replica, sim.post, [
+                ...planned,
+                ...changes.filter(
+                  (c) => c.type === 'mod-obj' && remeasured.has((c as { id: string }).id),
+                ),
+              ]),
+              ...(sync ? syncDiff(sim.post, sync) : []),
+              ...layoutDiff(sim.post, reflowedFinal),
+            ])
+          : diffOf(replica, sim.post, changes),
+        args.plan.diffNotes,
+      ),
+      warnings: [
+        ...args.plan.warnings,
+        ...engineWarnings.filter((w) => !args.plan.warnings.includes(w)),
+      ],
+      ...(engineAdded.length
+        ? { preconditions: [...args.plan.preconditions, ...preconditionsFor(replica, engineAdded)] }
+        : {}),
+      ...(sync
+        ? {
+            componentSync: {
+              copies: sync.copies.length,
+              components: sync.components.map((c) => c.name),
+            },
+          }
+        : {}),
+      ...(reflowedFinal.length
+        ? {
+            layout: {
+              boards: new Set(reflowedFinal.map((r) => r.boardId)).size,
+              layers: new Set(reflowedFinal.flatMap((r) => r.items)).size,
+            },
+          }
+        : {}),
+    };
+
+    if (dryRun) {
+      return result(args, writeId, replica.revn, plan, {
+        status: 'dry-run',
+        failedPreconditions: failed,
+        warnings,
+        preview: sim.post,
+      });
+    }
+
+    // 5. send ---------------------------------------------------------------
+    const sessionId = args.sessionId ?? randomUUID();
+    const postconditions = capturePostconditions(replica, sim.post, changes);
+    const baseRevn = replica.revn;
+    let response;
+    try {
+      response = await client.updateFile({
+        fileId,
+        revn: baseRevn,
+        vern: replica.vern,
+        features: replica.features,
+        changes,
+        sessionId,
+      });
+    } catch (err) {
+      // We cannot know whether it landed: never trust the replica again.
+      store.invalidate(fileId);
+      throw err;
+    }
+    if (response.rejected) {
+      store.invalidate(fileId);
+      warnings.push('the backend rejected the changes; nothing was saved');
+      return result(args, writeId, baseRevn, plan, {
+        status: 'rejected',
+        failedPreconditions: failed,
+        rejected: response.rejected,
+        warnings,
+      });
+    }
+
+    // 6. install locally ------------------------------------------------------
+    const ingest = store.commitWrite({
+      fileId,
+      baseRevn,
+      sessionId,
+      changes,
+      post: sim.post,
+      response,
+      approximate: sim.report.approximate.length > 0,
+    });
+    let finalConditions: Precondition[] = postconditions;
+    if (ingest.foreignTouched.size) {
+      const ours = touchedIds(changes);
+      const both = [...ingest.foreignTouched].filter((id) => ours.has(id));
+      if (both.length) {
+        warnings.push(
+          `another session edited ${both.length} of the same item(s) while this write was in flight: ${both.slice(0, 10).join(', ')}`,
+        );
+      }
+      const now = ingest.needsRefetch ? undefined : store.peek(fileId);
+      if (now) {
+        finalConditions = postconditions.map((p) =>
+          captureEntityPrecondition(now, p.kind ?? 'shape', p.pageId, p.shapeId, p.attrs),
+        );
+      }
+    }
+
+    // 7. journal --------------------------------------------------------------
+    const journal = args.journal === undefined ? new Journal() : args.journal;
+    if (journal) {
+      try {
+        await journal.append({
+          writeId,
+          fileId,
+          timestamp: new Date().toISOString(),
+          baseRevn,
+          revn: ingest.revn,
+          sessionId,
+          changes,
+          inverse: sim.inverse,
+          postconditions: finalConditions,
+          ...(sim.inexact.length ? { inexact: sim.inexact } : {}),
+          ...(args.undoOf ? { undoOf: args.undoOf } : {}),
+          ...(args.label ? { label: args.label } : {}),
+        });
+      } catch (err) {
+        warnings.push(
+          `written, but could not be journaled (undo unavailable): ${(err as Error).message}`,
+        );
+      }
+    }
+
+    return result(args, writeId, ingest.revn, plan, {
+      status: 'written',
+      failedPreconditions: failed,
+      warnings,
+    });
+  } finally {
+    await lock?.release();
+  }
+}
+
+function refused(
+  args: ExecuteWriteArgs,
+  writeId: string,
+  replica: ReplicaFile,
+  warnings: string[],
+  failed: PreconditionFailure[],
+): WriteResult {
+  return result(
+    args,
+    writeId,
+    replica.revn,
+    { ...args.plan },
+    { status: 'refused', failedPreconditions: failed, warnings },
+  );
+}
+
+/**
+ * The `remeasure` request of a plan: every text in the subtrees measured
+ * again (position-data replaced, auto texts resized) and their boards re-laid
+ * out, on the file as `changes` leave it.
+ */
+async function remeasureSubtrees(
+  file: ReplicaFile,
+  changes: readonly Change[],
+  targets: NonNullable<WritePlan['remeasure']>,
+  opts: LayoutPassOptions,
+  layoutOn: boolean,
+): Promise<{ added: Change[]; boards: ReflowedBoard[]; warnings: string[]; texts: Set<string> }> {
+  const out = { added: [] as Change[], boards: [] as ReflowedBoard[], warnings: [] as string[] };
+  const texts = new Set<string>();
+  if (!layoutOn || !opts.measureText) {
+    out.warnings.push(
+      'remeasure: text measurement is off for this write, nothing was re-measured (the texts keep their stored layout)',
+    );
+    return { ...out, texts };
+  }
+  const post = structuredClone(file);
+  applyChanges(post, changes);
+  for (const t of targets) {
+    const r = await reflowBoards(post, t.pageId, t.ids, {
+      ...opts,
+      measureAllTexts: true,
+      forceTexts: true,
+    });
+    applyChanges(post, r.added);
+    out.added.push(...r.added);
+    out.boards.push(...r.boards);
+    for (const w of r.warnings) if (!out.warnings.includes(w)) out.warnings.push(w);
+    const objects = (post.data.pagesIndex[t.pageId]?.objects ?? {}) as unknown as Record<
+      string,
+      { type?: string }
+    >;
+    for (const c of r.added as unknown as Array<Record<string, unknown>>)
+      if (c['type'] === 'mod-obj' && objects[String(c['id'])]?.type === 'text')
+        texts.add(String(c['id']));
+  }
+  return { ...out, texts };
+}
+
+/** Plan + execute the undo of `writeId` in one call. */
+export async function executeUndo(
+  args: Omit<ExecuteWriteArgs, 'plan' | 'undoOf'> & { writeId: string; journal?: Journal },
+): Promise<WriteResult & { refused: string[]; tokenLevel?: string }> {
+  const journal = args.journal ?? new Journal();
+  const file = await args.store.get(args.fileId);
+  const plan = await journal.planUndo(file, args.writeId);
+  // An exact undo (nothing refused, nothing written since) restores the
+  // geometry the layout had: no re-layout. A partial or out-of-order one
+  // re-lays out the boards its inverse touches, as the editor would.
+  const entry = (await journal.list(args.fileId)).find((e) => e.writeId === args.writeId);
+  const exact = !!entry && plan.refused.length === 0 && file.revn === entry.revn;
+  const res = await executeWrite({
+    ...args,
+    journal,
+    plan,
+    undoOf: args.writeId,
+    layout: exact ? false : (args.layout ?? {}),
+  });
+  const status = res.status === 'noop' && plan.refused.length ? 'refused' : res.status;
+  return {
+    ...res,
+    status,
+    warnings: [...plan.refused, ...(res.warnings ?? [])],
+    refused: plan.refused,
+    ...(plan.tokenLevel ? { tokenLevel: plan.tokenLevel } : {}),
+  };
+}
+
+/**
+ * Drop `set` operations whose value is already the shape's, for attributes
+ * no other change of the plan touches (so the comparison with the file
+ * before the plan is exact); `mod-obj`s left empty go too.
+ */
+const FALSE_FLAGS = new Set(['hidden', 'blocked']);
+
+function dropNoopSets(file: ReplicaFile, changes: readonly Change[]): Change[] {
+  const touches = new Map<string, number>();
+  const structural = new Set<string>();
+  for (const c of changes as unknown as Array<Record<string, unknown>>) {
+    if (c['type'] === 'mod-obj') {
+      for (const o of c['operations'] as Array<Record<string, unknown>>) {
+        const attrs =
+          o['type'] === 'set'
+            ? [String(o['attr'])]
+            : o['type'] === 'assign'
+              ? Object.keys(o['value'] as object)
+              : ['*'];
+        for (const a of attrs) {
+          const k = `${String(c['id'])}|${a}`;
+          touches.set(k, (touches.get(k) ?? 0) + 1);
+        }
+      }
+    } else if (typeof c['id'] === 'string') structural.add(c['id']);
+    for (const id of (c['shapes'] as string[] | undefined) ?? []) structural.add(id);
+  }
+  const out: Change[] = [];
+  for (const c of changes) {
+    const r = c as unknown as Record<string, unknown>;
+    if (r['type'] !== 'mod-obj' || structural.has(String(r['id']))) {
+      out.push(c);
+      continue;
+    }
+    const shape = (
+      file.data.pagesIndex[r['pageId'] as Uuid]?.objects as unknown as
+        | Record<string, Record<string, unknown>>
+        | undefined
+    )?.[String(r['id'])];
+    if (!shape) {
+      out.push(c);
+      continue;
+    }
+    const ops = (r['operations'] as Array<Record<string, unknown>>).filter((o) => {
+      if (o['type'] !== 'set') return true;
+      const attr = String(o['attr']);
+      if (touches.get(`${String(r['id'])}|${attr}`) !== 1) return true;
+      if (touches.has(`${String(r['id'])}|*`)) return true;
+      // flags whose absence means false (a visible layer may store no `hidden`)
+      const norm = (v: unknown) => (v === false && FALSE_FLAGS.has(attr) ? null : (v ?? null));
+      return !deepEqual(norm(shape[attr]), norm(o['val']));
+    });
+    if (ops.length === (r['operations'] as unknown[]).length) out.push(c);
+    else if (ops.length) out.push({ ...r, operations: ops } as unknown as Change);
+  }
+  return out;
+}

@@ -1,0 +1,746 @@
+/**
+ * `set`, `rename`, `hide/show`, `lock/unlock`. One `mod-obj` per shape with
+ * only the attributes that change. Values are checked with penpot-model's
+ * shape attribute schemas before anything is emitted.
+ */
+import { formatIssues, shapeAttrSchemas } from '@penpot-tools/penpot-model';
+import {
+  parseFontStyle,
+  parseFontWeight,
+  penpotFontCatalog,
+  type FontCatalog,
+} from '@penpot-tools/penpot-text';
+import type { ShapeRecord } from '../apply/util.ts';
+import { resizeGridTracks } from '../layout/grid-cells.ts';
+import { PageQuery, shapeText } from '../find/find.ts';
+import {
+  mapTextNodes,
+  pickFamily,
+  pickWeight,
+  writeTextAttrs,
+  type TextWriteResult,
+} from '../tokens/text.ts';
+import type { Uuid } from '../types.ts';
+import type { PlanContext } from './context.ts';
+import { hasLayout, isFlex, isGrid, layoutItemCleanup } from './tree.ts';
+
+type Rec = Record<string, unknown>;
+
+const CONTAINER_KEYS = [
+  'layout',
+  'layoutFlexDir',
+  'layoutGap',
+  'layoutGapType',
+  'layoutWrapType',
+  'layoutPadding',
+  'layoutPaddingType',
+  'layoutJustifyContent',
+  'layoutJustifyItems',
+  'layoutAlignContent',
+  'layoutAlignItems',
+  'layoutGridDir',
+  'layoutGridRows',
+  'layoutGridColumns',
+] as const;
+
+const ITEM_KEYS = [
+  'layoutItemHSizing',
+  'layoutItemVSizing',
+  'layoutItemMinW',
+  'layoutItemMaxW',
+  'layoutItemMinH',
+  'layoutItemMaxH',
+  'layoutItemAlignSelf',
+  'layoutItemAbsolute',
+  'layoutItemZIndex',
+  'layoutItemMargin',
+  'layoutItemMarginType',
+] as const;
+
+const PLAIN_KEYS = [
+  'name',
+  'hidden',
+  'blocked',
+  'fills',
+  'strokes',
+  'shadow',
+  'blur',
+  'opacity',
+  'blendMode',
+  'r1',
+  'r2',
+  'r3',
+  'r4',
+  'constraintsH',
+  'constraintsV',
+  'proportionLock',
+] as const;
+
+/** Text style keys: written into the paragraphs and runs of a text's content. */
+const FONT_KEYS = [
+  'fontFamily',
+  'fontSize',
+  'fontWeight',
+  'fontStyle',
+  'lineHeight',
+  'letterSpacing',
+] as const;
+
+/** Every key `set` accepts, documented in README.md. */
+export const SET_KEYS: readonly string[] = [
+  ...PLAIN_KEYS,
+  'shadows',
+  'radius',
+  'text',
+  ...FONT_KEYS,
+  'appliedTokens',
+  ...CONTAINER_KEYS,
+  ...ITEM_KEYS,
+];
+
+const RADIUS_TYPES = new Set(['rect', 'frame', 'image']);
+
+/** Applied-token keys whose value an attribute overrides (Penpot unapplies them on a manual change). */
+const TOKEN_KEYS_OF: Record<string, string[]> = {
+  fills: ['fill'],
+  strokes: ['strokeColor', 'strokeWidth'],
+  r1: ['r1'],
+  r2: ['r2'],
+  r3: ['r3'],
+  r4: ['r4'],
+  opacity: ['opacity'],
+  shadow: ['shadow'],
+  layoutGap: ['rowGap', 'columnGap'],
+  layoutPadding: ['p1', 'p2', 'p3', 'p4'],
+  layoutItemMargin: ['m1', 'm2', 'm3', 'm4'],
+  layoutItemMinW: ['layoutItemMinW'],
+  layoutItemMaxW: ['layoutItemMaxW'],
+  layoutItemMinH: ['layoutItemMinH'],
+  layoutItemMaxH: ['layoutItemMaxH'],
+  // Penpot `shape-attr->token-attrs`: a text attribute also unapplies the typography token
+  fontSize: ['fontSize', 'typography'],
+  fontFamily: ['fontFamily', 'typography'],
+  fontWeight: ['fontWeight', 'typography'],
+  fontStyle: ['fontWeight', 'typography'],
+  lineHeight: ['lineHeight', 'typography'],
+  letterSpacing: ['letterSpacing', 'typography'],
+};
+
+/** Penpot's `initial-flex-layout` / `initial-grid-layout` (data/workspace/shape_layout.cljs). */
+const LAYOUT_DEFAULTS: Record<'flex' | 'grid', Rec> = {
+  flex: {
+    layoutFlexDir: 'row',
+    layoutGapType: 'multiple',
+    layoutGap: { rowGap: 0, columnGap: 0 },
+    layoutAlignItems: 'start',
+    layoutJustifyContent: 'start',
+    layoutAlignContent: 'stretch',
+    layoutWrapType: 'nowrap',
+    layoutPaddingType: 'simple',
+    layoutPadding: { p1: 0, p2: 0, p3: 0, p4: 0 },
+  },
+  grid: {
+    layoutGridDir: 'row',
+    layoutGapType: 'multiple',
+    layoutGap: { rowGap: 0, columnGap: 0 },
+    layoutAlignItems: 'start',
+    layoutJustifyItems: 'start',
+    layoutAlignContent: 'stretch',
+    layoutJustifyContent: 'stretch',
+    layoutPaddingType: 'simple',
+    layoutPadding: { p1: 0, p2: 0, p3: 0, p4: 0 },
+    layoutGridCells: {},
+    layoutGridRows: [],
+    layoutGridColumns: [],
+  },
+};
+
+/** Normalize and validate `props` once (shape-independent). Throws through `ctx.fail`. */
+export function checkSetProps(ctx: PlanContext, props: unknown): Rec {
+  if (!props || typeof props !== 'object' || Array.isArray(props))
+    ctx.fail('props: expected an object');
+  const p = { ...(props as Rec) };
+  const unknown = Object.keys(p).filter((k) => !SET_KEYS.includes(k));
+  if (unknown.length) {
+    ctx.fail(
+      `props: unknown key${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')} (accepted: ${SET_KEYS.join(', ')})`,
+    );
+  }
+  if (p['shadows'] !== undefined) {
+    if (p['shadow'] !== undefined) ctx.fail('props: give either shadow or shadows, not both');
+    p['shadow'] = p['shadows'];
+    delete p['shadows'];
+  }
+  if (p['radius'] !== undefined) {
+    const r = p['radius'];
+    const four = typeof r === 'number' ? [r, r, r, r] : r;
+    if (
+      !Array.isArray(four) ||
+      four.length !== 4 ||
+      four.some((x) => typeof x !== 'number' || x < 0)
+    ) {
+      ctx.fail('props.radius: expected a number >= 0 or [r1, r2, r3, r4]');
+    }
+    (four as number[]).forEach((x, i) => (p[`r${i + 1}`] ??= x));
+    delete p['radius'];
+  }
+  if (p['text'] !== undefined && typeof p['text'] !== 'string')
+    ctx.fail('props.text: expected a string');
+  checkFontProps(ctx, p);
+  if (p['name'] !== undefined && (typeof p['name'] !== 'string' || !(p['name'] as string).trim())) {
+    ctx.fail('props.name: expected a non-empty string');
+  }
+  if (p['appliedTokens'] !== undefined) {
+    const t = p['appliedTokens'];
+    if (!t || typeof t !== 'object' || Array.isArray(t))
+      ctx.fail('props.appliedTokens: expected { attr: tokenName | null }');
+    for (const [k, v] of Object.entries(t as Rec)) {
+      if (v !== null && typeof v !== 'string')
+        ctx.fail(`props.appliedTokens.${k}: expected a token name or null`);
+    }
+  }
+  const errors: string[] = [];
+  for (const [k, v] of Object.entries(p)) {
+    if (k === 'text' || k === 'appliedTokens' || v === null) continue;
+    if ((FONT_KEYS as readonly string[]).includes(k)) continue;
+    const schema = shapeAttrSchemas[k];
+    if (!schema) continue;
+    const r = schema.safeParse(v, { reportInput: true });
+    if (!r.success) for (const m of formatIssues(r.error)) errors.push(`props.${k}: ${m}`);
+  }
+  if (errors.length) ctx.fail(errors.join('; '));
+  return p;
+}
+
+/** Apply already-checked props to one shape. */
+export function applySetProps(
+  ctx: PlanContext,
+  id: Uuid,
+  props: Rec,
+  opts: { catalog?: FontCatalog } = {},
+): void {
+  const s = ctx.need(id);
+  const attrs: Rec = {};
+  /** Props set by value (they unapply the tokens on those attributes). */
+  const byValue = new Set<string>();
+  const skip = (key: string, why: string) =>
+    ctx.warn(`${key} not set on ${ctx.describe(id)}: ${why}`);
+  for (const k of PLAIN_KEYS) {
+    if (!(k in props)) continue;
+    if (/^r[1-4]$/.test(k) && !RADIUS_TYPES.has(String(s.type))) {
+      skip(k, `a ${String(s.type)} has no corner radius`);
+      continue;
+    }
+    // a text is painted by the fills of its runs: see writeText below
+    if (k === 'fills' && s.type === 'text') continue;
+    attrs[k] = props[k];
+    byValue.add(k);
+  }
+  // layout container
+  const containerKeys = CONTAINER_KEYS.filter((k) => k in props);
+  if (containerKeys.length) {
+    if (s.type !== 'frame') skip(containerKeys.join(', '), 'only boards have a layout');
+    else {
+      const layout = 'layout' in props ? props['layout'] : s['layout'];
+      if (layout === null || layout === undefined) {
+        if ('layout' in props && hasLayout(s)) {
+          // remove-layout: container attrs go, children lose their item data
+          for (const k of [...CONTAINER_KEYS, 'layoutGridCells'])
+            if (s[k] !== undefined) attrs[k] = null;
+          for (const kid of ctx.children(id)) ctx.mod(kid, layoutItemCleanup(ctx.need(kid)));
+        } else if (containerKeys.some((k) => k !== 'layout')) {
+          skip(
+            containerKeys.join(', '),
+            'the board has no layout (set layout: "flex" or "grid" too)',
+          );
+        }
+      } else {
+        if (layout !== s['layout']) {
+          for (const [k, v] of Object.entries(LAYOUT_DEFAULTS[layout as 'flex' | 'grid'])) {
+            if (s[k] === undefined) attrs[k] = structuredClone(v);
+          }
+          if (layout === 'grid' && ctx.children(id).length) {
+            ctx.warn(
+              `${ctx.describe(id)} became a grid with no tracks: Penpot creates rows/columns for its children on the next edit (or set layoutGridRows/layoutGridColumns)`,
+            );
+          }
+        }
+        for (const k of containerKeys) {
+          attrs[k] = props[k];
+          byValue.add(k);
+        }
+        if (layout === 'grid' && s['layout'] === 'grid') regrid(ctx, id, s, props, attrs);
+        if (props['layoutAlignItems'] === 'stretch' && layout === 'flex')
+          ctx.warn(
+            `${ctx.describe(id)}: layoutAlignItems stretch resizes no child in Penpot (laid out as start); give the children fill sizing on the cross axis`,
+          );
+      }
+    }
+  }
+  // layout item
+  const itemKeys = ITEM_KEYS.filter((k) => k in props);
+  if (itemKeys.length) {
+    if (!hasLayout(ctx.parentOf(id)) && !hasLayout(s)) {
+      ctx.warn(
+        `${itemKeys.join(', ')} on ${ctx.describe(id)} has no effect: its parent has no flex/grid layout`,
+      );
+    }
+    for (const k of itemKeys) {
+      attrs[k] = props[k];
+      byValue.add(k);
+    }
+    if (props['layoutItemAlignSelf'] === 'stretch') stretchSelf(ctx, id, s, props, attrs);
+  }
+  // text: content, fills of the runs, text style
+  const fontKeys = FONT_KEYS.filter((k) => k in props);
+  const textKeys = [
+    ...('text' in props ? ['text'] : []),
+    ...(s.type === 'text' && 'fills' in props ? ['fills'] : []),
+    ...fontKeys,
+  ];
+  if (textKeys.length) {
+    if (s.type !== 'text') {
+      if ('text' in props) skip('text', `it is a ${String(s.type)}, not a text`);
+      if (fontKeys.length) skip(fontKeys.join(', '), `it is a ${String(s.type)}, not a text`);
+    } else {
+      const r = writeText(ctx, id, s, props, fontKeys, opts.catalog);
+      Object.assign(attrs, r.attrs);
+      for (const k of r.byValue) byValue.add(k);
+    }
+  }
+  // applied tokens, key by key
+  const tokens = { ...(s['appliedTokens'] as Record<string, string> | undefined) };
+  let tokensChanged = false;
+  const given = (props['appliedTokens'] ?? {}) as Record<string, string | null>;
+  for (const [attr, keys] of Object.entries(TOKEN_KEYS_OF)) {
+    if (!byValue.has(attr)) continue;
+    for (const k of keys) {
+      if (k in tokens && !(k in given)) {
+        delete tokens[k];
+        tokensChanged = true;
+        ctx.warn(`${ctx.describe(id)}: token on ${k} unapplied because ${attr} was set by value`);
+      }
+    }
+  }
+  for (const [k, v] of Object.entries(given)) {
+    if (v === null) {
+      if (k in tokens) {
+        delete tokens[k];
+        tokensChanged = true;
+      }
+    } else if (tokens[k] !== v) {
+      tokens[k] = v;
+      tokensChanged = true;
+    }
+  }
+  if (Object.keys(given).some((k) => given[k] !== null)) {
+    ctx.warn(
+      `${ctx.describe(id)}: applied token names recorded; the shape keeps its current values until the tokens are resolved (use the tokens tool to apply with values)`,
+    );
+  }
+  if (tokensChanged) attrs['appliedTokens'] = Object.keys(tokens).length ? tokens : null;
+  ctx.mod(id, attrs);
+}
+
+/** A grid's track count changed: its cells follow (Penpot's add/remove track). */
+function regrid(ctx: PlanContext, id: Uuid, s: ShapeRecord, props: Rec, attrs: Rec): void {
+  const len = (v: unknown) => (Array.isArray(v) ? v.length : 0);
+  const next: { columns?: Rec[]; rows?: Rec[] } = {};
+  if (Array.isArray(props['layoutGridColumns'])) next.columns = props['layoutGridColumns'] as Rec[];
+  if (Array.isArray(props['layoutGridRows'])) next.rows = props['layoutGridRows'] as Rec[];
+  if (
+    (!next.columns || next.columns.length === len(s['layoutGridColumns'])) &&
+    (!next.rows || next.rows.length === len(s['layoutGridRows']))
+  )
+    return;
+  const r = resizeGridTracks(s, ctx.objects(), next, ctx.newId);
+  attrs['layoutGridColumns'] = r.layoutGridColumns;
+  attrs['layoutGridRows'] = r.layoutGridRows;
+  attrs['layoutGridCells'] = r.layoutGridCells;
+  for (const w of r.warnings) ctx.warn(`grid ${ctx.describe(id)}: ${w}`);
+}
+
+/**
+ * `layoutItemAlignSelf: stretch` resizes nothing in Penpot: its flex layout
+ * treats it as no align-self (the board's align-items applies) and the
+ * editor only offers start/center/end; a child spans the cross axis by
+ * `fill` sizing. So the cross-axis sizing becomes `fill` too (as the markup
+ * dialect reads `align-self: stretch`), unless the caller set it; noted
+ * either way. In a grid a child's alignment is its cell's.
+ */
+function stretchSelf(ctx: PlanContext, id: Uuid, s: ShapeRecord, props: Rec, attrs: Rec): void {
+  const parent = ctx.parentOf(id);
+  const absolute = (props['layoutItemAbsolute'] ?? s['layoutItemAbsolute']) === true;
+  if (!parent || absolute) return;
+  if (isGrid(parent)) {
+    ctx.warn(
+      `${ctx.describe(id)}: layoutItemAlignSelf stretch has no effect in a grid (alignment is the cell's); set layoutItemHSizing / layoutItemVSizing: fill to fill the cell`,
+    );
+    return;
+  }
+  if (!isFlex(parent)) return;
+  const key = String(parent['layoutFlexDir'] ?? 'row').startsWith('column')
+    ? 'layoutItemHSizing'
+    : 'layoutItemVSizing';
+  if (key in props) {
+    if (props[key] !== 'fill')
+      ctx.warn(
+        `${ctx.describe(id)}: layoutItemAlignSelf stretch does not stretch in Penpot (only ${key}: fill does); ${key} ${String(props[key])} kept as given`,
+      );
+    return;
+  }
+  if (s[key] === 'fill') return;
+  attrs[key] = 'fill';
+  ctx.warn(
+    `${ctx.describe(id)}: layoutItemAlignSelf stretch → ${key}: fill too (Penpot stretches a flex child by fill sizing, not align-self)`,
+  );
+}
+
+/** Validate and normalize the text style props in place. */
+function checkFontProps(ctx: PlanContext, p: Rec): void {
+  const positive = (k: string, allowZero = false, allowNegative = false) => {
+    const v = p[k];
+    if (v === undefined) return;
+    const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+    if (
+      typeof n !== 'number' ||
+      !Number.isFinite(n) ||
+      (!allowNegative && (allowZero ? n < 0 : n <= 0))
+    ) {
+      ctx.fail(`props.${k}: expected a number${allowNegative ? '' : allowZero ? ' >= 0' : ' > 0'}`);
+    }
+    p[k] = n;
+  };
+  positive('fontSize');
+  positive('lineHeight');
+  positive('letterSpacing', true, true);
+  if (p['fontFamily'] !== undefined) {
+    const f = p['fontFamily'];
+    if (typeof f !== 'string' || !f.trim()) ctx.fail('props.fontFamily: expected a family name');
+  }
+  if (p['fontWeight'] !== undefined) {
+    const w = p['fontWeight'];
+    const ok =
+      (typeof w === 'number' && w >= 1 && w <= 1000) ||
+      (typeof w === 'string' && /^(normal|bold|\d{1,4})$/i.test(w.trim()));
+    if (!ok) ctx.fail('props.fontWeight: expected 100…900, "normal" or "bold"');
+    p['fontWeight'] = String(parseFontWeight(w as string | number));
+  }
+  if (p['fontStyle'] !== undefined) {
+    const st = p['fontStyle'];
+    if (st !== 'normal' && st !== 'italic') ctx.fail('props.fontStyle: expected normal or italic');
+  }
+}
+
+/**
+ * `text`, `fills` and the text style of a text shape, the way Penpot's editor
+ * writes them (`update-text-with-function` / `update-text-attrs`): into
+ * every paragraph and run of the content, dropping the shape-level fills;
+ * the stored position-data keeps up (fills patched in place; anything that
+ * moves glyphs clears it so the text is measured again — the MCP measures it
+ * before sending, Penpot otherwise lays it out when the page opens).
+ */
+function writeText(
+  ctx: PlanContext,
+  id: Uuid,
+  s: ShapeRecord,
+  props: Rec,
+  fontKeys: ReadonlyArray<(typeof FONT_KEYS)[number]>,
+  catalog: FontCatalog = penpotFontCatalog(),
+): { attrs: Rec; byValue: string[] } {
+  const attrs: Rec = {};
+  const byValue: string[] = [];
+  let content: unknown = s['content'];
+  let relayout = false;
+  const step = (r: TextWriteResult) => {
+    content = r.content;
+    relayout ||= r.layoutChanged;
+  };
+  if ('text' in props) {
+    content = replaceText(s, props['text'] as string);
+    relayout = true;
+  }
+  let fills: Rec[] | undefined;
+  if ('fills' in props) {
+    fills = (props['fills'] as Rec[] | null) ?? [];
+    content = mapTextNodes(content, (node) => ({ ...node, fills: structuredClone(fills) }));
+    byValue.push('fills');
+  }
+  const warned = new Set<string>();
+  const warn = (m: string) => {
+    if (!warned.has(m)) ctx.warn(`${ctx.describe(id)}: ${m}`);
+    warned.add(m);
+  };
+  for (const k of ['fontSize', 'lineHeight', 'letterSpacing'] as const) {
+    if (!fontKeys.includes(k)) continue;
+    step(writeTextAttrs(content, { [k]: String(props[k]) }));
+    byValue.push(k);
+  }
+  const family = props['fontFamily'] as string | undefined;
+  const weight = props['fontWeight'] as string | undefined;
+  const style = props['fontStyle'] as 'normal' | 'italic' | undefined;
+  if (family !== undefined) {
+    step(
+      writeTextAttrs(content, (node) => {
+        const pick = pickFamily(
+          [family],
+          {
+            fontWeight: weight ?? node['fontWeight'] ?? '400',
+            fontStyle: style ?? node['fontStyle'] ?? 'normal',
+          },
+          catalog,
+          warn,
+        );
+        return pick ? { ...pick } : {};
+      }),
+    );
+    byValue.push('fontFamily');
+    if (weight !== undefined) byValue.push('fontWeight');
+    if (style !== undefined) byValue.push('fontStyle');
+  } else if (weight !== undefined || style !== undefined) {
+    step(
+      writeTextAttrs(content, (node) =>
+        pickWeight(
+          weight ?? String(node['fontWeight'] ?? '400'),
+          style ?? parseFontStyle(node['fontStyle'] as string | undefined),
+          node,
+          catalog,
+          warn,
+        ),
+      ),
+    );
+    if (weight !== undefined) byValue.push('fontWeight');
+    if (style !== undefined) byValue.push('fontStyle');
+  }
+  attrs['content'] = content;
+  warnDetached(ctx, id, s['content'], content, fontKeys);
+  // Penpot's `update-text-with-function` drops the shape-level fills of texts.
+  if (fills && s['fills'] !== undefined && s['fills'] !== null) attrs['fills'] = null;
+  const pd = s['positionData'];
+  if (relayout) {
+    if (pd !== undefined && pd !== null) attrs['positionData'] = null;
+    ctx.warn(
+      `text ${ctx.describe(id)}: position data cleared; Penpot lays the text out again when the page is opened${s['growType'] !== 'fixed' ? ` (and resizes its ${String(s['growType'] ?? 'auto')} box)` : ''}`,
+    );
+  } else if (fills && Array.isArray(pd)) {
+    attrs['positionData'] = (pd as unknown as Rec[]).map((e) => ({
+      ...e,
+      fills: structuredClone(fills),
+    }));
+  }
+  return { attrs, byValue };
+}
+
+/** `typographyRefId → typographyRefFile` of the paragraphs and runs of `content`. */
+function typographyRefs(content: unknown): Map<string, string | undefined> {
+  const out = new Map<string, string | undefined>();
+  mapTextNodes(content, (node) => {
+    const ref = node['typographyRefId'];
+    if (typeof ref === 'string') out.set(ref, node['typographyRefFile'] as string | undefined);
+    return node;
+  });
+  return out;
+}
+
+/**
+ * Setting a text style by value detaches the library typography from the
+ * runs it changes (Penpot only lets you edit those fields after "detach").
+ * Say which one, and how to link it again.
+ */
+function warnDetached(
+  ctx: PlanContext,
+  id: Uuid,
+  before: unknown,
+  after: unknown,
+  fontKeys: readonly string[],
+): void {
+  if (!fontKeys.length) return;
+  const was = typographyRefs(before);
+  if (!was.size) return;
+  const now = typographyRefs(after);
+  const typos = (
+    ctx.work.data as { typographies?: Record<string, { name?: string; path?: string }> }
+  ).typographies;
+  const names = [...was.keys()]
+    .filter((ref) => !now.has(ref))
+    .map((ref) => {
+      const t = typos?.[ref];
+      if (!t) return `typography ${ref}`;
+      const full = t.path ? `${t.path} / ${String(t.name ?? '')}` : String(t.name ?? ref);
+      return `typography "${full}"`;
+    });
+  if (!names.length) return;
+  ctx.warn(
+    `${ctx.describe(id)}: ${fontKeys.join(', ')} set by value detached it from ${names.join(', ')} (as Penpot's detach); library apply-typography links it again`,
+  );
+}
+
+type TextNode = Rec & { children?: TextNode[] };
+
+/** Text content with `text`, keeping the first paragraph's and first run's style. */
+export function replaceText(s: ShapeRecord, text: string): Rec {
+  const root = structuredClone((s['content'] as TextNode | null | undefined) ?? null);
+  const set = root?.children?.[0];
+  const para = set?.children?.[0];
+  const leaf = para?.children?.[0];
+  const strip = (n: TextNode | undefined): Rec => {
+    if (!n) return {};
+    const { children: _c, text: _t, key: _k, ...rest } = n;
+    return rest;
+  };
+  const paraAttrs = { ...strip(para), type: 'paragraph' };
+  const leafAttrs = strip(leaf);
+  const lines = text.split('\n');
+  return {
+    ...strip(root ?? undefined),
+    type: 'root',
+    children: [
+      {
+        ...strip(set),
+        type: 'paragraph-set',
+        children: lines.map((line) => ({ ...paraAttrs, children: [{ ...leafAttrs, text: line }] })),
+      },
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// rename
+// ---------------------------------------------------------------------------
+
+/**
+ * `{index}` numbers the targets in reading order when `byReadingOrder`
+ * (targets from a selector, whose own order is the layer panel's, front
+ * first); an explicit `ids` list keeps the order it was given in.
+ */
+export function renameShapes(
+  ctx: PlanContext,
+  ids: Uuid[],
+  template: string,
+  byReadingOrder = false,
+): void {
+  if (typeof template !== 'string' || !template.trim())
+    ctx.fail('name: expected a non-empty string');
+  const q = new PageQuery(ctx.work, ctx.pageId);
+  const ordered = byReadingOrder && template.includes('{index}') ? readingOrder(ctx, ids) : ids;
+  ordered.forEach((id, i) => {
+    const s = ctx.need(id);
+    let name = template;
+    if (name.includes('{text}')) {
+      let t = shapeText(s);
+      if (!t) {
+        const first = q
+          .order()
+          .find((d) => ctx.ancestors(d).includes(id) && ctx.shape(d)?.type === 'text');
+        t = first ? shapeText(ctx.shape(first)) : '';
+      }
+      t = t.replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!t) {
+        ctx.warn(`${ctx.describe(id)} has no text: {text} left as its current name`);
+        t = String(s.name);
+      }
+      name = name.replaceAll('{text}', t);
+    }
+    name = name
+      .replaceAll('{name}', String(s.name))
+      .replaceAll('{index}', String(i + 1))
+      .replaceAll('{type}', String(s.type));
+    ctx.mod(id, { name });
+  });
+}
+
+type Box = { x: number; y: number; width: number; height: number };
+
+/**
+ * `ids` in visual reading order. Each shape gets a path of positions from
+ * the page root down; at every container the children are ranked the way
+ * they are seen: a flex board in its visual order (left-to-right or
+ * top-to-bottom, whatever the direction), a grid by cell (row, then column),
+ * anything else top-to-bottom in lines, left-to-right within a line. An
+ * ancestor comes before its descendants.
+ */
+export function readingOrder(ctx: PlanContext, ids: readonly Uuid[]): Uuid[] {
+  const ranks = new Map<Uuid, Map<Uuid, number>>();
+  const rankIn = (parent: Uuid): Map<Uuid, number> => {
+    let r = ranks.get(parent);
+    if (!r)
+      ranks.set(parent, (r = new Map(childrenInReadingOrder(ctx, parent).map((k, i) => [k, i]))));
+    return r;
+  };
+  const pathOf = (id: Uuid): number[] => {
+    const chain = [...ctx.ancestors(id)].reverse().concat(id);
+    const out: number[] = [];
+    for (let i = 1; i < chain.length; i++) out.push(rankIn(chain[i - 1]!).get(chain[i]!) ?? 0);
+    return out;
+  };
+  const paths = new Map(ids.map((id) => [id, pathOf(id)]));
+  return [...ids].sort((a, b) => {
+    const pa = paths.get(a)!;
+    const pb = paths.get(b)!;
+    for (let i = 0; i < Math.min(pa.length, pb.length); i++)
+      if (pa[i] !== pb[i]) return pa[i]! - pb[i]!;
+    return pa.length - pb.length;
+  });
+}
+
+function childrenInReadingOrder(ctx: PlanContext, parentId: Uuid): Uuid[] {
+  const parent = ctx.shape(parentId);
+  const kids = ctx.children(parentId);
+  const boxOf = (id: Uuid): Box => {
+    const sr = ctx.shape(id)?.selrect as unknown as Box | undefined;
+    return sr ?? { x: 0, y: 0, width: 0, height: 0 };
+  };
+  const byGeometry = (list: Uuid[]): Uuid[] => {
+    // lines: a shape whose vertical centre falls inside the current line joins it
+    const sorted = [...list].sort((a, b) => boxOf(a).y - boxOf(b).y || boxOf(a).x - boxOf(b).x);
+    const lines: Array<{ bottom: number; ids: Uuid[] }> = [];
+    for (const id of sorted) {
+      const b = boxOf(id);
+      const line = lines[lines.length - 1];
+      if (line && b.y + b.height / 2 <= line.bottom) {
+        line.ids.push(id);
+        line.bottom = Math.max(line.bottom, b.y + b.height);
+      } else lines.push({ bottom: b.y + b.height, ids: [id] });
+    }
+    return lines.flatMap((l) => l.ids.sort((a, b) => boxOf(a).x - boxOf(b).x));
+  };
+  const absolute = (id: Uuid) => ctx.shape(id)?.['layoutItemAbsolute'] === true;
+  if (parent && parent['layout'] === 'flex') {
+    // Penpot's flow is `shapes` from the end (front layer first); a reverse
+    // direction flows `shapes` in order from the end edge (layout_data.cljc).
+    // Either way, read left-to-right / top-to-bottom it is `shapes` reversed.
+    const inFlow = kids.filter((k) => !absolute(k)).reverse();
+    return [...inFlow, ...byGeometry(kids.filter(absolute))];
+  }
+  if (parent && parent['layout'] === 'grid') {
+    const cells = Object.values(
+      (parent['layoutGridCells'] ?? {}) as Record<
+        string,
+        { row?: number; column?: number; shapes?: Uuid[] }
+      >,
+    );
+    const pos = new Map<Uuid, [number, number]>();
+    for (const c of cells)
+      for (const id of c.shapes ?? []) pos.set(id, [Number(c.row ?? 0), Number(c.column ?? 0)]);
+    const placed = kids.filter((k) => pos.has(k) && !absolute(k));
+    placed.sort((a, b) => pos.get(a)![0] - pos.get(b)![0] || pos.get(a)![1] - pos.get(b)![1]);
+    return [...placed, ...byGeometry(kids.filter((k) => !placed.includes(k)))];
+  }
+  return byGeometry(kids);
+}
+
+// ---------------------------------------------------------------------------
+// flags
+// ---------------------------------------------------------------------------
+
+/** hide/show touch only the shape; lock/unlock also its descendants (Penpot `update-shape-flags`). */
+export function setFlag(
+  ctx: PlanContext,
+  ids: Uuid[],
+  op: 'hide' | 'show' | 'lock' | 'unlock',
+): void {
+  for (const id of ids) {
+    if (op === 'hide' || op === 'show') ctx.mod(id, { hidden: op === 'hide' });
+    else for (const d of [id, ...ctx.descendants(id)]) ctx.mod(d, { blocked: op === 'lock' });
+  }
+}

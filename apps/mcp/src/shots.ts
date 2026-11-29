@@ -1,0 +1,208 @@
+/**
+ * Screenshots for tools: Penpot's own renderer first (the only image that
+ * shows our real mistakes: fonts, rotation, layout), the converter preview
+ * as a fallback, always labelled APPROXIMATE so the agent does not take it
+ * as proof.
+ */
+import { buildPenpotFontsCss, convertPage, convertShape } from '@penpot-tools/converter';
+import type { ConverterContext } from '@penpot-tools/converter';
+import { extractTokens, tokensToCss } from '@penpot-tools/converter/tokens';
+import type { Page, Shape } from '@penpot-tools/converter/types';
+import type { ReplicaFile } from '@penpot-tools/penpot-edit';
+import { imageUrlFor } from './penpot-api.ts';
+import { canRenderWithPenpot } from './render/capabilities.ts';
+import {
+  isPenpotRenderError,
+  prewarmPenpotRenderer,
+  renderWithPenpot,
+} from './render/penpot-render.ts';
+import type { RenderRegion } from './render/plan.ts';
+import type { EngineContext } from './runtime.ts';
+import {
+  DEFAULT_SCREENSHOT_MAX_HEIGHT,
+  DEFAULT_SCREENSHOT_MAX_WIDTH,
+  renderScreenshot,
+  sliceHint,
+  type McpContentBlock,
+  type ScreenshotOutput,
+} from './screenshot.ts';
+
+export interface ShotRequest {
+  ctx: EngineContext;
+  fileId: string;
+  pageId: string;
+  /** Objects to render; empty = every top-level layer of the page. */
+  ids: string[];
+  /** File for the converter fallback (default: the replica). Required for dry runs. */
+  file?: ReplicaFile;
+  /** Skip Penpot's renderer (dry runs: nothing is saved, Penpot cannot draw it). */
+  approximateOnly?: string;
+  maxWidth?: number;
+  maxHeight?: number;
+  /** Device px per design px. Default 1. */
+  scale?: number;
+  /** Ignore the caps (outputPath). */
+  fullSize?: boolean;
+  /** Only this window, in design px from the content's top-left. */
+  region?: RenderRegion;
+}
+
+export interface Shot {
+  output: ScreenshotOutput;
+  approximate: boolean;
+  /** One line: who rendered it, size, why approximate. */
+  caption: string;
+}
+
+/** Start Penpot's renderer in the background (write calls that will want a screenshot). */
+export function prewarmRenderer(ctx: EngineContext): void {
+  void canRenderWithPenpot(ctx.baseUrl, ctx.token)
+    .then((cap) => (cap.ok ? prewarmPenpotRenderer(ctx.baseUrl, ctx.token) : false))
+    .catch(() => false);
+}
+
+function pngSize(buf: Buffer): { width: number; height: number } {
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+}
+
+/** Penpot's canvas colour when a page has no background of its own. */
+export const PENPOT_CANVAS = '#E8E9EA';
+
+/**
+ * What a page or several layers are composed on: the page's background (else
+ * Penpot's canvas), as in the editor. Left transparent, the space between
+ * boards reads as black in most image viewers. One layer stays transparent,
+ * like a Penpot PNG export.
+ */
+export function shotBackground(
+  file: ReplicaFile,
+  pageId: string,
+  ids: readonly string[],
+): string | undefined {
+  if (ids.length === 1) return undefined;
+  const page = file.data.pagesIndex[pageId as never] as unknown as
+    | { background?: unknown; options?: { background?: unknown } }
+    | undefined;
+  const bg = page?.background ?? page?.options?.background;
+  return typeof bg === 'string' && /^#[0-9a-f]{3,8}$/i.test(bg) ? bg : PENPOT_CANVAS;
+}
+
+export async function takeShot(req: ShotRequest): Promise<Shot> {
+  const maxW = req.maxWidth ?? DEFAULT_SCREENSHOT_MAX_WIDTH;
+  const maxH = req.maxHeight ?? DEFAULT_SCREENSHOT_MAX_HEIGHT;
+  let reason = req.approximateOnly;
+  if (!reason) {
+    const cap = await canRenderWithPenpot(req.ctx.baseUrl, req.ctx.token);
+    if (!cap.ok) reason = `Penpot renderer unavailable: ${cap.reason}`;
+    else {
+      try {
+        const background =
+          req.ids.length === 1
+            ? undefined
+            : shotBackground(
+                req.file ?? (await req.ctx.store.get(req.fileId as never)),
+                req.pageId,
+                req.ids,
+              );
+        const r = await renderWithPenpot({
+          ...(background ? { background } : {}),
+          baseUrl: req.ctx.baseUrl,
+          token: req.ctx.token,
+          fileId: req.fileId,
+          pageId: req.pageId,
+          ...(req.ids.length === 1
+            ? { objectId: req.ids[0] }
+            : req.ids.length
+              ? { objectIds: req.ids }
+              : {}),
+          scale: req.scale ?? 1,
+          ...(req.fullSize ? {} : { maxSize: Math.max(maxW, maxH) }),
+          ...(req.region ? { region: req.region } : {}),
+        });
+        const { width, height } = pngSize(r.png);
+        const shrunk = r.scale < (req.scale ?? 1) - 1e-6;
+        const output: ScreenshotOutput = {
+          base64: r.png.toString('base64'),
+          width: Math.round(r.region?.width ?? width / r.scale),
+          height: Math.round(r.region?.height ?? height / r.scale),
+          fullWidth: Math.round(r.content.width),
+          fullHeight: Math.round(r.content.height),
+          trimmed: false,
+          ...(r.region ? { region: r.region } : {}),
+          scale: r.scale,
+          pixelWidth: width,
+          pixelHeight: height,
+        };
+        const hint = sliceHint(output, { shrunk, maxWidth: maxW, maxHeight: maxH });
+        return {
+          approximate: false,
+          output,
+          caption:
+            `Rendered by Penpot (${r.renderer} renderer, ${r.timings.totalMs} ms)` +
+            (shrunk ? `, scaled to ${r.scale.toFixed(2)}x to fit` : '') +
+            (hint ? `; ${hint}` : '') +
+            (r.warnings.length
+              ? ` — ${r.warnings.map((w) => (w.length > 160 ? `${w.slice(0, 157)}…` : w)).join('; ')}`
+              : ''),
+        };
+      } catch (err) {
+        // A region past the content's edge fails the same way in the fallback.
+        if (isPenpotRenderError(err) && err.code === 'invalid-input') throw err;
+        reason = `Penpot render failed: ${(err as Error).message}`;
+      }
+    }
+  }
+  const output = await converterShot(req, maxW, maxH);
+  const hint = sliceHint(output, { shrunk: false, maxWidth: maxW, maxHeight: maxH });
+  return {
+    approximate: true,
+    output,
+    caption:
+      `APPROXIMATE preview (penpot-tools converter, not Penpot's renderer; ${reason}) — do not treat it as proof` +
+      (hint ? `; ${hint}` : ''),
+  };
+}
+
+async function converterShot(
+  req: ShotRequest,
+  maxWidth: number,
+  maxHeight: number,
+): Promise<ScreenshotOutput> {
+  const file = req.file ?? (await req.ctx.store.get(req.fileId as never));
+  const page = file.data.pagesIndex[req.pageId as never] as unknown as Page | undefined;
+  if (!page) throw new Error(`page ${req.pageId} not found`);
+  const tokens = extractTokens(page.objects);
+  const cctx: ConverterContext = {
+    resolveImageUrl: imageUrlFor,
+    tokens,
+    format: false,
+    inferWrapFromPositions: true,
+  };
+  const shape = req.ids.length === 1 ? (page.objects[req.ids[0]!] as Shape | undefined) : undefined;
+  const { html, fonts } = shape
+    ? await convertShape(shape, page.objects, cctx)
+    : await convertPage(page, cctx);
+  const fontsCss = await buildPenpotFontsCss(fonts, { baseUrl: req.ctx.baseUrl }).catch(() => '');
+  return renderScreenshot({
+    html,
+    tokensCss: tokensToCss(tokens),
+    fontsCss,
+    maxWidth,
+    maxHeight,
+    scale: req.scale,
+    fullSize: req.fullSize,
+    region: req.region,
+  });
+}
+
+/** Caption + image blocks. */
+export function shotContent(shot: Shot, what: string): McpContentBlock[] {
+  const o = shot.output;
+  const size = o.trimmed
+    ? `${o.width}×${o.height} px, trimmed from ${o.fullWidth}×${o.fullHeight}`
+    : `${o.pixelWidth}×${o.pixelHeight} px`;
+  return [
+    { type: 'text', text: `${what}: ${shot.caption} (${size})` },
+    { type: 'image', data: o.base64, mimeType: 'image/png' },
+  ];
+}

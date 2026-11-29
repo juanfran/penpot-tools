@@ -15,6 +15,10 @@
     "@modelcontextprotocol/sdk": "^1.21.0",
     "@penpot-tools/converter": "workspace:*",
     "@penpot-tools/html-to-penpot": "workspace:*",
+    "@penpot-tools/markup": "workspace:*",
+    "@penpot-tools/penpot-edit": "workspace:*",
+    "@penpot-tools/penpot-model": "workspace:*",
+    "@penpot-tools/penpot-text": "workspace:*",
     "playwright": "^1.59.1",
     "tsx": "^4.21.0",
     "zod": "^4.3.6"

@@ -81,20 +81,26 @@ export function detectFontFamilies(html: string): string[] {
 }
 
 /**
- * The full Google Fonts weight axis. Asking for every weight for every family
- * keeps the request small (~1 HTTP call) and means an LLM can use 200..900
- * without us having to second-guess what the document actually uses.
+ * The full Google Fonts weight axis, upright and italic. Asking for every
+ * style keeps the request small (~1 HTTP call) and means an LLM can use
+ * 100..900 without us having to second-guess what the document uses.
+ *
+ * Uses the v1 `/css` endpoint on purpose: it returns whatever styles a family
+ * has and ignores the rest (and unknown families). `/css2` answers 400 as soon
+ * as one requested style does not exist (Pacifico has no 700, Roboto Mono no
+ * 900 italic...), so auto-loading silently failed for most families.
  */
-const ALL_WEIGHTS = '100;200;300;400;500;600;700;800;900';
-const ALL_ITALIC_WEIGHTS = `0,${ALL_WEIGHTS};1,${ALL_WEIGHTS}`;
+const ALL_STYLES = [100, 200, 300, 400, 500, 600, 700, 800, 900]
+  .flatMap((w) => [`${w}`, `${w}i`])
+  .join(',');
 
-function buildGoogleFontsUrl(families: readonly string[]): string {
-  const params = families
-    .map(
-      (f) => `family=${encodeURIComponent(f).replace(/%20/g, '+')}:ital,wght@${ALL_ITALIC_WEIGHTS}`,
-    )
-    .join('&');
-  return `https://fonts.googleapis.com/css2?${params}&display=block`;
+export function buildGoogleFontsUrl(families: readonly string[]): string {
+  // v1 takes ONE `family` param with `|`-separated families; repeated
+  // `family=` params silently keep only the first.
+  const family = families
+    .map((f) => `${encodeURIComponent(f).replace(/%20/g, '+')}:${ALL_STYLES}`)
+    .join('%7C');
+  return `https://fonts.googleapis.com/css?family=${family}&display=block`;
 }
 
 /**

@@ -19,10 +19,10 @@ there.
 ## How to get to it (user POV)
 
 - Ask the agent to "create these tokens and build the card with them": the
-  agent calls `create_token_set`, then `create_design_from_html` with
+  agent calls `tokens` (`create-set`), then `write_markup` (import) with
   `var(--…)` values.
-- Ask the agent to "apply token X to this layer": the agent calls
-  `apply_token` or `modify_shape` with `tokenName`.
+- Ask the agent to "apply token X to this layer": the agent calls `tokens`
+  with an `apply` op (or `var(--x, value)` in a `write_markup` patch).
 
 ## Driving it with ppv
 
@@ -36,8 +36,10 @@ Preconditions:
 - **Record the before state.** Run `$P snapshot $R before`. Prints
   `SNAPSHOT before`.
 - **Create tokens and the design.** Run `$P play $R $F/pricing-card/steps.json`.
-  Prints `TOOL-OK` for `create_token_set` and `create_design_from_html`.
+  Prints `TOOL-OK` for `tokens`, `library` and `write_markup`.
 - **Record the after state.** Run `$P snapshot $R after`.
+- **See it.** Run `$P render $R "Pricing card" card` and `$P editor $R`
+  (after the snapshot). The card shows the token colours; `EDITOR PASS`.
 - **Audit.** Run
   `$P audit $R $F/pricing-card/spec.json after tokens.,preserve.token`. Every
   line reads `PASS` and the command prints `AUDIT PASS`; `audit-after.md`
@@ -45,15 +47,24 @@ Preconditions:
 
 ## Gotchas
 
-- Last proof run (2026-11-24, MCP `00088f6`) failed this journey:
-  `preserve.token-sets` lost `legacy` (`create_token_set` sends
-  `set-tokens-lib`, which replaces the whole library), `radius.card` was
-  missing although `steps.json` asked for it, and every applied token used the
-  dashed CSS name (`color-surface`) instead of the token's name
-  (`color.surface`), so the links point at tokens that do not exist.
-- There is no MCP tool to create themes, so `tokens.theme.Dark` fails until
-  one exists.
+- Last proof run (2026-11-28, MCP `9882f0f`, run `20261128-090856-tokens-v3`):
+  `AUDIT PASS 18/18`. The import links every `var(--x-y)` to the file's
+  token `x.y` (`color.surface`, `radius.card`, `spacing.lg`), the `border`
+  shorthand links `strokeColor`, and Penpot's render matches the reference
+  (`COMPARE PASS` 2.50 %), `EDITOR PASS`. The import warns when it cannot
+  link a token (the `/month` run of `Price` has its own colour, so
+  `--color-on-surface` is not linked on that text).
+- Same result at MCP `64d4c02`.
+- Earlier run (2026-11-28, MCP `9b368f2`) failed every import link: dashed
+  CSS names (`color-surface`) with no warning, and no link from the
+  `border` shorthand.
+- `tokens.theme.Dark` comes from the `create-theme` op in
+  `pricing-card/steps.json`; `core` is created with `active: true`, because a
+  second set is inactive by default (Penpot behaviour; the MCP warns).
+- Active sets live in `data.tokensStatus` (set ids). `tokensLib.$metadata`
+  `activeSets` in `get-file` is the legacy copy and can list fewer sets.
 - `tokens.resolved.*` can pass while `tokens.applied.*` fails: the colour
   came from the CSS fallback, not from the token.
 - `tokensLib` in `get-file` JSON is DTCG: set names at the top level, nested
-  groups, `$value`/`$type` leaves, `$themes`, `$metadata`.
+  groups, `$value`/`$type` leaves (`borderRadius`, not `border-radius`; the
+  audit compares both spellings as one), `$themes`, `$metadata`.

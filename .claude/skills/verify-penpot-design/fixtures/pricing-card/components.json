@@ -1,0 +1,60 @@
+[
+  {
+    "tool": "components",
+    "args": {
+      "ops": [
+        { "op": "create", "ids": ["${shape:Choose plan}"], "name": "Button" },
+        { "op": "create", "ids": ["${shape:Details}"], "name": "Button" },
+        { "op": "combine-as-variants", "ids": ["$0", "$1"] },
+        { "op": "rename-variant-property", "component": "$0", "pos": 0, "name": "Type" },
+        { "op": "set-variant-property", "component": "$0", "property": "Type", "value": "Primary" },
+        {
+          "op": "set-variant-property",
+          "component": "$1",
+          "property": "Type",
+          "value": "Secondary"
+        }
+      ]
+    }
+  },
+  {
+    "tool": "edit",
+    "args": {
+      "ops": [
+        {
+          "op": "reparent",
+          "selector": { "type": "board", "name": "Button", "childOf": "${shape:Actions}" },
+          "parent": "root",
+          "below": "${shape:Pricing card}",
+          "x": 800,
+          "y": 0
+        },
+        { "op": "set", "ids": "${shape:Actions}", "props": { "layoutItemVSizing": "auto" } }
+      ]
+    }
+  },
+  {
+    "tool": "components",
+    "args": {
+      "ops": [
+        {
+          "op": "instantiate",
+          "component": "Button",
+          "variant": "Type=Primary",
+          "parent": "${shape:Actions}",
+          "index": 0
+        },
+        {
+          "op": "instantiate",
+          "component": "Button",
+          "variant": "Type=Secondary",
+          "parent": "${shape:Actions}",
+          "index": 1
+        },
+        { "op": "override", "id": "$0", "props": { "name": "Choose plan" } },
+        { "op": "override", "id": "$1", "props": { "name": "Details" } }
+      ],
+      "screenshot": true
+    }
+  }
+]

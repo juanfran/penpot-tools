@@ -15,7 +15,7 @@ PENPOT_TOKEN=<token> pnpm penpot-to-html \
   [--shape-id <uuid>] \
   [--output <path>] \
   [--cache] \
-  [--base-url https://your-instance.com/api/main]
+  [--base-url https://penpot.example.com]
 ```
 
 ### Authentication (pick one)
@@ -25,16 +25,20 @@ PENPOT_TOKEN=<token> pnpm penpot-to-html \
 | `PENPOT_TOKEN`                     | Access token from Penpot profile settings |
 | `PENPOT_EMAIL` + `PENPOT_PASSWORD` | Username/password login                   |
 
+The token must come from the instance you call. `PENPOT_BASE_URL` (or
+`--base-url`) picks that instance; see
+[Connecting to Penpot](../../docs/connecting-to-penpot.md).
+
 ### Options
 
-| Flag         | Required | Description                                                       |
-| ------------ | -------- | ----------------------------------------------------------------- |
-| `--file-id`  | yes      | UUID of the Penpot file                                           |
-| `--page-id`  | no       | UUID of the page (defaults to first page)                         |
-| `--shape-id` | no       | UUID of a specific shape to render (renders full page if omitted) |
-| `--output`   | no       | Path to write the HTML file (prints to stdout if omitted)         |
-| `--cache`    | no       | Use cached response from `cache/<file-id>.json` if available      |
-| `--base-url` | no       | API base URL (default: `https://design.penpot.app/api/main`)      |
+| Flag         | Required | Description                                                                                                                                                 |
+| ------------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--file-id`  | yes      | UUID of the Penpot file                                                                                                                                     |
+| `--page-id`  | no       | UUID of the page (defaults to first page)                                                                                                                   |
+| `--shape-id` | no       | UUID of a specific shape to render (renders full page if omitted)                                                                                           |
+| `--output`   | no       | Path to write the HTML file (prints to stdout if omitted)                                                                                                   |
+| `--cache`    | no       | Use cached response from `cache/<file-id>.json` if available                                                                                                |
+| `--base-url` | no       | Penpot instance, e.g. `https://penpot.example.com`. Overrides `PENPOT_BASE_URL`; default `https://design.penpot.app`. The old `…/api/main` form still works |
 
 ### Cache
 
@@ -56,7 +60,7 @@ PENPOT_TOKEN=xxx pnpm penpot-to-html --file-id <uuid> --page-id <uuid> --shape-i
 PENPOT_TOKEN=xxx pnpm penpot-to-html --file-id <uuid> --cache --output page.html
 
 # Self-hosted instance
-PENPOT_TOKEN=xxx pnpm penpot-to-html --file-id <uuid> --base-url https://your-instance.com/api/main --output page.html
+PENPOT_TOKEN=xxx pnpm penpot-to-html --file-id <uuid> --base-url https://penpot.example.com --output page.html
 ```
 
 ## Commands
@@ -77,21 +81,15 @@ Integration fixtures live in `src/intengration/` (the typo is intentional — ke
 3. Mounts the resulting HTML in the browser via `src/intengration/mount.ts`, which applies tokens, loads Google Fonts, and shifts the content to origin so root-frame fixtures render in view.
 4. Takes a screenshot and compares it against the reference in `src/intengration/__screenshots__/`.
 
-Screenshots are checked in. To regenerate them after an intentional output change:
+Screenshots are checked in. Text in them depends on the fonts the machine has, so they run only inside the pinned Playwright Docker image, both locally and in CI (`scripts/test-screenshots.mjs`); plain `pnpm test` skips them. From the repo root:
 
 ```bash
-rm -rf src/intengration/__screenshots__
-pnpm test --run
-pnpm test --run   # second pass confirms the new baselines match
+pnpm test:screenshots      # check against the baselines
+pnpm test:screenshots -u   # rewrite baselines after an intentional output change
+pnpm test:screenshots      # second pass confirms the new baselines are stable
 ```
 
-The first pass writes the new references (tests fail with "No existing reference screenshot found"). The second pass verifies everything is stable.
-
-Prerequisite (once per machine):
-
-```bash
-pnpm exec playwright install chromium
-```
+Prerequisite: Docker. The image tag follows the `playwright` version in the lockfile.
 
 ### Preview an integration fixture
 

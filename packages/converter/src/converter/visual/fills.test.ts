@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   solidFillToStyle,
   linearGradientToStyle,
+  linearGradientCss,
   radialGradientToStyle,
   imageFillToStyle,
   fillsToOutput,
@@ -88,6 +89,84 @@ describe('linearGradientToStyle', () => {
     const result = linearGradientToStyle(gradient);
     expect(result).toContain('rgba(255, 0, 0, 0.5) 0%');
     expect(result).toContain('#0000ff 100%');
+  });
+});
+
+describe('linearGradientCss (box-aware, exact)', () => {
+  // CSS → Penpot points, per the CSS spec (what the importer does): the
+  // gradient line goes through the centre with length |w·sinθ| + |h·cosθ|,
+  // and Penpot stores its ends as fractions of the box.
+  const fromCss = (deg: number, w: number, h: number, offsets = [0, 1]): Gradient => {
+    const r = (deg * Math.PI) / 180;
+    const ux = Math.sin(r);
+    const uy = -Math.cos(r);
+    const L = Math.abs(w * ux) + Math.abs(h * uy);
+    return {
+      type: 'linear',
+      startX: (w / 2 - (ux * L) / 2) / w,
+      startY: (h / 2 - (uy * L) / 2) / h,
+      endX: (w / 2 + (ux * L) / 2) / w,
+      endY: (h / 2 + (uy * L) / 2) / h,
+      width: 1,
+      stops: offsets.map((offset, i) => ({
+        color: (i % 2 ? '#0000ff' : '#ff0000') as HexColor,
+        opacity: 1,
+        offset,
+      })) as Gradient['stops'],
+    };
+  };
+
+  it('reads a 160deg import on a 300×100 box back as 160deg (stored data of the bug)', () => {
+    const stored: Gradient = {
+      type: 'linear',
+      startX: 0.3879454766391995,
+      startY: -0.42360181804464914,
+      endX: 0.6120545233608005,
+      endY: 1.423601818044649,
+      width: 1,
+      stops: [
+        { color: '#ff0000' as HexColor, opacity: 1, offset: 0 },
+        { color: '#0000ff' as HexColor, opacity: 1, offset: 1 },
+      ],
+    };
+    expect(linearGradientCss(stored, { width: 300, height: 100 })).toBe(
+      'linear-gradient(160deg, #ff0000 0%, #0000ff 100%)',
+    );
+  });
+
+  it('round-trips angles and stops on boxes of any aspect ratio', () => {
+    for (const [w, h] of [
+      [300, 100],
+      [100, 300],
+      [57, 57],
+      [480, 340],
+    ] as const) {
+      for (const deg of [0, 12, 45, 90, 135, 160, 170, 200, 271.5, 315]) {
+        const css = linearGradientCss(fromCss(deg, w, h, [0, 0.35, 1]), { width: w, height: h });
+        expect(css, `${deg}deg on ${w}×${h}`).toBe(
+          `linear-gradient(${deg}deg, #ff0000 0%, #0000ff 35%, #ff0000 100%)`,
+        );
+      }
+    }
+  });
+
+  it('re-projects stops when the stored ends are not the CSS line ends', () => {
+    // left → right over the middle half of a 200px-wide box
+    const g: Gradient = {
+      type: 'linear',
+      startX: 0.25,
+      startY: 0.5,
+      endX: 0.75,
+      endY: 0.5,
+      width: 1,
+      stops: [
+        { color: '#ff0000' as HexColor, opacity: 1, offset: 0 },
+        { color: '#0000ff' as HexColor, opacity: 1, offset: 1 },
+      ],
+    };
+    expect(linearGradientCss(g, { width: 200, height: 50 })).toBe(
+      'linear-gradient(90deg, #ff0000 25%, #0000ff 75%)',
+    );
   });
 });
 

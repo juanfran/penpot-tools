@@ -12,6 +12,11 @@ const child = spawn(tsxBin, [entry], {
   env: process.env,
 });
 
+// Pass termination on, so the server (and its headless browsers) never outlive the client.
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
+  process.on(sig, () => child.kill(sig));
+}
+
 child.on('exit', (code, signal) => {
   if (signal) process.kill(process.pid, signal);
   else process.exit(code ?? 0);

@@ -1,0 +1,378 @@
+/**
+ * `planPages(file, ops)`: page-level edits as one {@link WritePlan}, plus thin
+ * file helpers over the client. Spec (read, re-implemented):
+ * `create-page`, `duplicate-page`, `delete-page`, `rename-page` in Penpot's
+ * `frontend/src/app/main/data/workspace/pages.cljs`, `generate-unique-name`
+ * in `common/files/helpers.cljc`.
+ */
+import { randomUUID } from 'node:crypto';
+import type { Change } from '@penpot-tools/penpot-model';
+import {
+  getChildrenIds,
+  indexToLandAt,
+  ROOT_ID,
+  type Objects,
+  type ShapeRecord,
+} from '../apply/util.ts';
+import type { PenpotClient } from '../client/client.ts';
+import { captureEntityPrecondition } from '../preconditions.ts';
+import { applyChanges } from '../apply/index.ts';
+import { finalizePlan, PlanError, runLabelled } from '../ops/context.ts';
+import type { Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
+
+type Rec = Record<string, unknown>;
+
+export type PageOp =
+  | { op: 'create'; name?: string; index?: number; id?: Uuid }
+  | { op: 'rename'; pageId: Uuid; name: string }
+  | { op: 'duplicate'; pageId: Uuid; name?: string; index?: number }
+  | { op: 'delete'; pageId: Uuid; force?: boolean }
+  | { op: 'move'; pageId: Uuid; index: number }
+  | { op: 'set-background'; pageId: Uuid; color: string | null };
+
+export interface PagesPlan extends WritePlan {
+  /** Per op: the page it acted on (the new page for create/duplicate). */
+  pages: Uuid[];
+  /** Per op: one line saying what it did, with the names after the op. */
+  summaries: string[];
+}
+
+export interface PlanPagesOptions {
+  newId?: () => Uuid;
+}
+
+const HEX = /^#(?:[0-9a-fA-F]{3}){1,2}$/;
+
+/** Penpot `generate-unique-name`: `base`, or `base` + suffix(n) with the first free n. */
+export function uniqueName(
+  base: string,
+  used: Set<string>,
+  suffix: (n: number) => string,
+  immediate = false,
+): string {
+  if (!immediate && !used.has(base)) return base;
+  for (let n = 1; ; n++) {
+    const cand = base + suffix(n);
+    if (!used.has(cand)) return cand;
+  }
+}
+
+export function planPages(
+  file: ReplicaFile,
+  ops: PageOp[],
+  opts: PlanPagesOptions = {},
+): PagesPlan {
+  if (!Array.isArray(ops) || ops.length === 0)
+    throw new PlanError(['ops: expected a non-empty array of page ops']);
+  const newId = opts.newId ?? (() => randomUUID() as Uuid);
+  const work = structuredClone(file);
+  const changes: Change[] = [];
+  const warnings: string[] = [];
+  const pages: Uuid[] = [];
+  const summaries: string[] = [];
+  const extra: Precondition[] = [];
+  const emit = (...cs: Change[]) => {
+    const report = applyChanges(work, cs);
+    if (report.skipped.length) {
+      throw new PlanError(
+        report.skipped.map((s) => `internal: ${s.type} would have no effect (${s.reason})`),
+      );
+    }
+    changes.push(...cs);
+  };
+
+  ops.forEach((input, i) => {
+    const label = `op #${i} (${String((input as { op?: unknown })?.op)})`;
+    runLabelled(label, () => planPage(input, i, label));
+  });
+  function planPage(input: PageOp, i: number, label: string): void {
+    let op = input;
+    const fail = (m: string): never => {
+      throw new PlanError([`${label}: ${m}`]);
+    };
+    // `$N`: the page op #N acted on (the new page of a create / duplicate).
+    const ref = (input as { pageId?: unknown })?.pageId;
+    if (typeof ref === 'string' && ref.startsWith('$')) {
+      const n = /^\$(\d+)$/.exec(ref) ? Number(ref.slice(1)) : NaN;
+      if (!Number.isInteger(n) || n >= i)
+        fail(
+          `pageId ${ref}: $N refers to the page of an earlier op of this call (op #0…#${i - 1})`,
+        );
+      op = { ...input, pageId: pages[n]! } as PageOp;
+    }
+    const nameOf = (id: Uuid) => `"${String(work.data.pagesIndex[id]?.name ?? id)}"`;
+    const say = (line: string) => summaries.push(`op #${i} ${line}`);
+    const page = (id: Uuid) => {
+      const p = work.data.pagesIndex[id] as unknown as Rec | undefined;
+      if (!p) fail(`page ${id} not found`);
+      if (file.data.pagesIndex[id]) extra.push(captureEntityPrecondition(file, 'page', id, id, []));
+      return p!;
+    };
+    const usedNames = () =>
+      new Set(work.data.pages.map((p) => String(work.data.pagesIndex[p]?.name)));
+    const landAt = (id: Uuid, target: number) => {
+      const list = work.data.pages;
+      const cur = list.indexOf(id);
+      const t = Math.max(0, Math.min(list.length - 1, target < 0 ? list.length + target : target));
+      if (cur === t) return;
+      emit({ type: 'mov-page', id, index: indexToLandAt(cur, t) } as Change);
+    };
+    switch (op?.op) {
+      case 'create': {
+        const id = op.id ?? newId();
+        const name = op.name?.trim() || uniqueName('Page', usedNames(), (n) => ` ${n}`, true);
+        emit({ type: 'add-page', id, name } as Change);
+        if (op.index !== undefined) landAt(id, op.index);
+        pages.push(id);
+        say(`created page ${nameOf(id)} ${id}`);
+        break;
+      }
+      case 'rename': {
+        page(op.pageId);
+        if (typeof op.name !== 'string' || !op.name.trim())
+          fail('name: expected a non-empty string');
+        const old = nameOf(op.pageId);
+        emit({ type: 'mod-page', id: op.pageId, name: op.name } as Change);
+        pages.push(op.pageId);
+        say(`renamed page ${old} to ${nameOf(op.pageId)} ${op.pageId}`);
+        break;
+      }
+      case 'set-background': {
+        page(op.pageId);
+        if (op.color !== null && (typeof op.color !== 'string' || !HEX.test(op.color))) {
+          fail('color: expected a hex color like #F0F0F0, or null to reset');
+        }
+        emit({ type: 'mod-page', id: op.pageId, background: op.color } as Change);
+        pages.push(op.pageId);
+        say(`set background of page ${nameOf(op.pageId)} to ${op.color ?? 'default'}`);
+        break;
+      }
+      case 'move': {
+        page(op.pageId);
+        if (!Number.isInteger(op.index))
+          fail('index: expected an integer (0 = first page, -1 = last)');
+        landAt(op.pageId, op.index);
+        pages.push(op.pageId);
+        say(
+          `moved page ${nameOf(op.pageId)} to position ${work.data.pages.indexOf(op.pageId)} (0 = first)`,
+        );
+        break;
+      }
+      case 'delete': {
+        const p = page(op.pageId);
+        if (work.data.pages.length <= 1) fail('cannot delete the only page of the file');
+        const objects = p['objects'] as Objects;
+        const mains = Object.values(objects).filter(
+          (s) => s.mainInstance === true && s.componentId,
+        );
+        if (mains.length && !op.force) {
+          fail(
+            `page "${String(p['name'])}" holds ${mains.length} main component(s) (${mains
+              .slice(0, 5)
+              .map((m) => `"${String(m.name)}"`)
+              .join(
+                ', ',
+              )}${mains.length > 5 ? ', …' : ''}): deleting it deletes those components. Pass force: true to do it (they can be restored)`,
+          );
+        }
+        if (file.data.pagesIndex[op.pageId])
+          extra.push(captureEntityPrecondition(file, 'page', op.pageId, op.pageId));
+        for (const m of mains) {
+          warnings.push(
+            `${label}: component of main "${String(m.name)}" soft-deleted (restorable)`,
+          );
+          emit({ type: 'del-component', id: m.componentId as Uuid } as Change);
+        }
+        const layers = Object.keys(objects).filter((k) => k !== ROOT_ID).length;
+        const deletedName = nameOf(op.pageId);
+        emit({ type: 'del-page', id: op.pageId } as Change);
+        pages.push(op.pageId);
+        say(`deleted page ${deletedName} ${op.pageId} (${layers} layer(s))`);
+        break;
+      }
+      case 'duplicate': {
+        const src = page(op.pageId);
+        const id = newId();
+        const name =
+          op.name?.trim() ||
+          uniqueName(String(src['name']), usedNames(), (n) => ` (copy)${n > 1 ? ` ${n}` : ''}`);
+        const built = duplicatePageObjects(work, op.pageId, newId);
+        warnings.push(...built.warnings.map((w) => `${label}: ${w}`));
+        emit({ type: 'add-page', id, name } as Change);
+        if (src['background'])
+          emit({ type: 'mod-page', id, background: src['background'] } as Change);
+        // parents first so every add-obj finds its parent
+        for (const s of built.ordered) {
+          emit({
+            type: 'add-obj',
+            pageId: id,
+            id: s.id,
+            obj: s,
+            parentId: s.parentId,
+            frameId: s.frameId,
+          } as unknown as Change);
+        }
+        for (const c of built.components) emit({ ...c, mainInstancePage: id } as unknown as Change);
+        const srcIndex = work.data.pages.indexOf(op.pageId);
+        landAt(id, op.index ?? srcIndex + 1);
+        pages.push(id);
+        const layers = built.ordered.filter((x) => x.id !== ROOT_ID).length;
+        say(
+          `duplicated page ${nameOf(op.pageId)} as ${nameOf(id)} ${id} (${layers} layer(s); layer ids are kept, as in Penpot: pass pageId with them)`,
+        );
+        break;
+      }
+      default:
+        fail('unknown page op; expected create, rename, duplicate, delete, move or set-background');
+    }
+  }
+  const plan = finalizePlan(file, changes, warnings, [], {
+    atomic: true,
+    extraPreconditions: extra,
+  });
+  return { ...plan, pages, summaries };
+}
+
+/**
+ * Objects of a duplicated page, Penpot style: shape ids are kept (they are
+ * per page), main instances that are not variants become copies of their
+ * component (same ids, `shapeRef` → the main shape), variant mains get new
+ * ids and new components so the variant sets of the copy stay valid.
+ */
+function duplicatePageObjects(
+  file: ReplicaFile,
+  pageId: Uuid,
+  newId: () => Uuid,
+): { ordered: ShapeRecord[]; components: Rec[]; warnings: string[] } {
+  const page = file.data.pagesIndex[pageId] as unknown as Rec;
+  const objects = page['objects'] as Objects;
+  const warnings: string[] = [];
+  const out = new Map<Uuid, ShapeRecord>();
+  const mainRoots = Object.values(objects).filter(
+    (s) => s.mainInstance === true && s.componentId && !s['variantId'],
+  );
+  const inMain = new Map<Uuid, Uuid>();
+  for (const m of mainRoots)
+    for (const d of [m.id as Uuid, ...getChildrenIds(objects, m.id as Uuid)])
+      inMain.set(d, m.id as Uuid);
+  // variant ids remap: main root, component, container
+  const remap = new Map<string, string>();
+  const variantMains = Object.values(objects).filter(
+    (s) => s['variantId'] && s.mainInstance === true && s.componentId,
+  );
+  for (const v of variantMains) {
+    remap.set(v.id, newId());
+    remap.set(v.componentId as string, newId());
+    if (!remap.has(v['variantId'] as string)) remap.set(v['variantId'] as string, newId());
+  }
+  const r = (id: unknown) => (typeof id === 'string' ? (remap.get(id) ?? id) : id);
+  const components: Rec[] = [];
+  const comps = (file.data.components ?? {}) as unknown as Record<string, Rec>;
+  for (const v of variantMains) {
+    const comp = comps[v.componentId as string];
+    if (!comp) {
+      warnings.push(
+        `variant "${String(v.name)}" has no component record; duplicated as plain shapes`,
+      );
+      continue;
+    }
+    if (comp['annotation'])
+      warnings.push(
+        `annotation of component "${String(comp['name'])}" not copied to its duplicate`,
+      );
+    components.push({
+      type: 'add-component',
+      id: r(v.componentId),
+      name: comp['name'],
+      path: comp['path'] ?? '',
+      mainInstanceId: r(v.id),
+      mainInstancePage: '',
+      variantId: r(v['variantId']),
+      ...(comp['variantProperties']
+        ? { variantProperties: structuredClone(comp['variantProperties']) }
+        : {}),
+    });
+  }
+  for (const [id, s] of Object.entries(objects)) {
+    if (id === ROOT_ID) continue;
+    const n = structuredClone(s) as ShapeRecord;
+    delete n['useForThumbnail'];
+    const mainRoot = inMain.get(id as Uuid);
+    if (mainRoot) {
+      // make-component-instance with keep-ids
+      n.shapeRef = id as ShapeRecord['shapeRef'];
+      delete n.mainInstance;
+      delete n.touched;
+      delete n['variantName'];
+      if (mainRoot === id) {
+        n.componentRoot = true;
+        n.componentFile = (n.componentFile ?? file.id) as ShapeRecord['componentFile'];
+      } else delete n.componentRoot;
+    }
+    n.id = r(n.id) as ShapeRecord['id'];
+    n.parentId = r(n.parentId) as ShapeRecord['parentId'];
+    n.frameId = r(n.frameId) as ShapeRecord['frameId'];
+    if (Array.isArray(n['shapes']))
+      n['shapes'] = (n['shapes'] as string[]).map((x) => r(x) as string);
+    if (n['variantId']) (n as Rec)['variantId'] = r(n['variantId']);
+    if (n['variantId'] && n.componentId && s.mainInstance)
+      n.componentId = r(n.componentId) as ShapeRecord['componentId'];
+    out.set(n.id as Uuid, n);
+  }
+  if (mainRoots.length) {
+    warnings.push(
+      `${mainRoots.length} main component(s) on the page became copies in the duplicate (as Penpot does), e.g. "${String(mainRoots[0]!.name)}"`,
+    );
+  }
+  for (const k of ['flows', 'guides', 'defaultGrids'] as const) {
+    if (page[k] && Object.keys(page[k] as Rec).length) {
+      warnings.push(`page ${k} were not duplicated (no undoable change for them yet)`);
+    }
+  }
+  // preorder from the root keeps parents before children and the layer order
+  const ordered: ShapeRecord[] = [];
+  const walk = (id: Uuid) => {
+    const list =
+      id === ROOT_ID
+        ? ((objects[ROOT_ID]?.['shapes'] as Uuid[] | undefined) ?? [])
+        : ((out.get(id)?.['shapes'] as Uuid[] | undefined) ?? []);
+    for (const k0 of list) {
+      const k = r(k0) as Uuid;
+      const s = out.get(k);
+      if (!s) continue;
+      ordered.push(s);
+      walk(k);
+    }
+  };
+  walk(ROOT_ID);
+  if (ordered.length !== out.size)
+    warnings.push(
+      `${out.size - ordered.length} unreachable shape(s) of the page were not duplicated`,
+    );
+  // children are added after their parent: send parents with an empty child list
+  for (const s of ordered) if (Array.isArray(s['shapes'])) s['shapes'] = [];
+  return { ordered, components, warnings };
+}
+
+// ---------------------------------------------------------------------------
+// File helpers
+// ---------------------------------------------------------------------------
+
+/** Create an empty file in a project (one page, the team's features). */
+export async function createFileInProject(
+  client: Pick<PenpotClient, 'createFile'>,
+  projectId: Uuid,
+  name: string,
+) {
+  if (!name?.trim()) throw new PlanError(['name: expected a non-empty file name']);
+  return client.createFile(projectId, name.trim());
+}
+
+export async function renameFile(
+  client: Pick<PenpotClient, 'renameFile'>,
+  fileId: Uuid,
+  name: string,
+) {
+  if (!name?.trim()) throw new PlanError(['name: expected a non-empty file name']);
+  return client.renameFile(fileId, name.trim());
+}

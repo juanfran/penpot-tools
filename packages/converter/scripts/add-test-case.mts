@@ -67,6 +67,7 @@ const tokens = extractTokens(page.objects);
 const ctx = {
   resolveImageUrl: (id: string) => `https://assets.example.com/${id}`,
   tokens,
+  inferWrapFromPositions: true,
 };
 
 const { html } = await convertShape(shape, page.objects, ctx);

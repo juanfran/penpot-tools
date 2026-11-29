@@ -4,21 +4,60 @@ import { hexOpacityToCss } from '../utils/color';
 import { tokenToCssVar } from '../tokens';
 import { decl } from '../decl';
 
-function gradientStopToCss(stop: GradientStop): string {
+function gradientStopToCss(stop: GradientStop, offset = stop.offset): string {
   const color = hexOpacityToCss(stop.color, stop.opacity);
-  const offset = Math.round(stop.offset * 100);
-  return `${color} ${offset}%`;
+  return `${color} ${fmt2(offset * 100)}%`;
 }
 
-export function linearGradientToStyle(gradient: Gradient): string {
-  const dx = gradient.endX - gradient.startX;
-  const dy = gradient.endY - gradient.startY;
-  const angleRad = Math.atan2(dx, -dy);
-  const angleDeg = Math.round(angleRad * (180 / Math.PI));
-  const normalizedAngle = ((angleDeg % 360) + 360) % 360;
+/** Up to 2 decimals, no trailing zeros, no -0. */
+function fmt2(n: number): string {
+  const r = Math.round(n * 100) / 100;
+  return String(r === 0 ? 0 : r);
+}
 
-  const stops = gradient.stops.map(gradientStopToCss).join(', ');
-  return decl.background(`linear-gradient(${normalizedAngle}deg, ${stops})`);
+/** Size of the box a gradient paints (its start/end are fractions of it). */
+export interface GradientBox {
+  width: number;
+  height: number;
+}
+
+/**
+ * CSS `linear-gradient(...)` drawing exactly what Penpot draws.
+ *
+ * Penpot stores start/end as fractions of the shape's box and paints the
+ * gradient between those points in pixel space. A CSS angle is a pixel-space
+ * direction, and CSS places 0%/100% at the ends of a line through the centre
+ * of length |w·sinθ| + |h·cosθ|. So the angle is taken from the scaled
+ * vector (a `160deg` import on a 300×100 box stays 160deg, not the 173deg of
+ * the unscaled one) and each stop is re-projected onto the CSS line. Without
+ * a box, a unit square is assumed.
+ */
+export function linearGradientCss(gradient: Gradient, box?: GradientBox): string {
+  const w = box && box.width > 0 ? box.width : 1;
+  const h = box && box.height > 0 ? box.height : 1;
+  const sx = gradient.startX * w;
+  const sy = gradient.startY * h;
+  const dx = gradient.endX * w - sx;
+  const dy = gradient.endY * h - sy;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-9) {
+    return `linear-gradient(180deg, ${gradient.stops.map((st) => gradientStopToCss(st)).join(', ')})`;
+  }
+  const ux = dx / len;
+  const uy = dy / len;
+  const angle = ((Math.atan2(ux, -uy) * 180) / Math.PI + 360) % 360;
+  // CSS gradient line: through the centre, 0% at centre − u·L/2.
+  const L = Math.abs(w * ux) + Math.abs(h * uy);
+  const base = (sx - (w / 2 - (ux * L) / 2)) * ux + (sy - (h / 2 - (uy * L) / 2)) * uy;
+  const stops = gradient.stops
+    .map((st) => gradientStopToCss(st, (base + st.offset * len) / L))
+    .join(', ');
+  const deg = fmt2(angle) === '360' ? '0' : fmt2(angle);
+  return `linear-gradient(${deg}deg, ${stops})`;
+}
+
+export function linearGradientToStyle(gradient: Gradient, box?: GradientBox): string {
+  return decl.background(linearGradientCss(gradient, box));
 }
 
 export function radialGradientToStyle(gradient: Gradient): string {
@@ -29,7 +68,7 @@ export function radialGradientToStyle(gradient: Gradient): string {
   const centerX = Math.round(gradient.startX * 100);
   const centerY = Math.round(gradient.startY * 100);
 
-  const stops = gradient.stops.map(gradientStopToCss).join(', ');
+  const stops = gradient.stops.map((st) => gradientStopToCss(st)).join(', ');
 
   if (radius === 0) {
     return decl.background(`radial-gradient(circle at 50% 50%, ${stops})`);
@@ -56,16 +95,10 @@ export function imageFillToStyle(fill: Fill, ctx: ConverterContext): string {
   ].join(' ');
 }
 
-function gradientToImageValue(gradient: Gradient): string {
-  const stops = gradient.stops.map(gradientStopToCss).join(', ');
-  if (gradient.type === 'linear') {
-    const dx = gradient.endX - gradient.startX;
-    const dy = gradient.endY - gradient.startY;
-    const angleRad = Math.atan2(dx, -dy);
-    const angleDeg = Math.round(angleRad * (180 / Math.PI));
-    const normalizedAngle = ((angleDeg % 360) + 360) % 360;
-    return `linear-gradient(${normalizedAngle}deg, ${stops})`;
-  }
+/** CSS image value for a Penpot gradient fill (`box`: see {@link linearGradientCss}). */
+export function gradientToImageValue(gradient: Gradient, box?: GradientBox): string {
+  if (gradient.type === 'linear') return linearGradientCss(gradient, box);
+  const stops = gradient.stops.map((st) => gradientStopToCss(st)).join(', ');
   const dx = gradient.endX - gradient.startX;
   const dy = gradient.endY - gradient.startY;
   const radius = Math.sqrt(dx * dx + dy * dy);
@@ -88,10 +121,10 @@ interface BgLayer {
   repeat: string;
 }
 
-function fillToBgLayer(fill: Fill, ctx: ConverterContext): BgLayer | null {
+function fillToBgLayer(fill: Fill, ctx: ConverterContext, box?: GradientBox): BgLayer | null {
   if (fill.fillColorGradient) {
     return {
-      image: gradientToImageValue(fill.fillColorGradient),
+      image: gradientToImageValue(fill.fillColorGradient, box),
       size: 'auto',
       position: '0% 0%',
       repeat: 'repeat',
@@ -121,6 +154,7 @@ export function fillsToOutput(
   fills: Fill[] | null | undefined,
   ctx: ConverterContext,
   fillTokenName?: string,
+  box?: GradientBox,
 ): string {
   if (!fills || fills.length === 0) return '';
 
@@ -152,7 +186,7 @@ export function fillsToOutput(
     const fill = fills[0];
     if (fill.fillColorGradient) {
       return fill.fillColorGradient.type === 'linear'
-        ? linearGradientToStyle(fill.fillColorGradient)
+        ? linearGradientToStyle(fill.fillColorGradient, box)
         : radialGradientToStyle(fill.fillColorGradient);
     }
     if (fill.fillImage) return imageFillToStyle(fill, ctx);
@@ -165,7 +199,7 @@ export function fillsToOutput(
   // CSS background-image: the first value is on top — so reverse the array.
   const layers: BgLayer[] = [];
   for (const fill of [...fills].reverse()) {
-    const layer = fillToBgLayer(fill, ctx);
+    const layer = fillToBgLayer(fill, ctx, box);
     if (layer) layers.push(layer);
   }
 

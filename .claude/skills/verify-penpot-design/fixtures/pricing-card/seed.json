@@ -1,21 +1,23 @@
 [
   {
-    "tool": "create_token_set",
+    "tool": "tokens",
     "args": {
-      "sets": [
+      "ops": [
         {
-          "setName": "legacy",
+          "op": "create-set",
+          "name": "legacy",
           "tokens": [{ "name": "legacy.accent", "type": "color", "value": "#ff00aa" }]
         }
       ]
     }
   },
   {
-    "tool": "create_design_from_html",
+    "tool": "write_markup",
     "args": {
+      "mode": "import",
       "name": "Legacy note",
       "position": { "x": 0, "y": 0 },
-      "html": "<div data-name=\"Legacy note\" style=\"width: 200px; height: 80px; background: #fde68a; border-radius: 4px\"></div>"
+      "markup": "<div data-name=\"Legacy note\" style=\"width: 200px; height: 80px; background: #fde68a; border-radius: 4px\"></div>"
     }
   }
 ]

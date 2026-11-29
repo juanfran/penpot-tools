@@ -22,7 +22,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Shape, Uuid } from '@penpot-tools/converter/types';
 import { convertShape } from '@penpot-tools/converter';
-import { htmlToChanges } from './index';
+import { htmlToChanges, measureHtml } from './index';
 
 const PAGE_ID = '00000000-0000-0000-0000-000000000001' as Uuid;
 
@@ -115,17 +115,23 @@ describe('round-trip: line-height is not inflated by the preflight cascade', () 
     return m[1]!;
   }
 
-  it('text without an authored line-height defaults to 1.2 on read-back', async () => {
-    // Authored fragment intentionally omits `line-height` — the preflight
-    // cascades 1.5 down, so the bug was to capture 1.5 × 32px = 48px and
-    // store it on the leaf.
+  it('text without an authored line-height keeps the line box Chromium used (normal)', async () => {
+    // Authored fragment intentionally omits `line-height`. The old bug was to
+    // capture the preflight's cascaded 1.5 × 32px = 48px; then 1.2 was
+    // forced, 0.2–0.6px shorter than Chromium's `normal` per line.
     const html = `<div data-name="Card" style="position:relative; width:400px; height:200px; background:#FFF;">
       <div data-name="Headline" style="position:absolute; left:16px; top:16px; font-size:32px; font-weight:500;">Drift-free</div>
     </div>`;
 
+    const { nodes } = await measureHtml({ html });
+    const headline = nodes.find((n) => n.dataAttrs['data-name'] === 'Headline')!;
+    expect(headline.computedStyle.lineHeight).toBe('normal');
+    const used = headline.textLineHeights![0]!;
+    expect(headline.rect.height).toBe(used);
+
     const { rendered } = await roundtrip(html);
     const subtree = textSubtreeFor(rendered, 'Headline');
-    expect(subtree).toContain('line-height: 1.2;');
+    expect(subtree).toContain(`line-height: ${Math.round((used / 32) * 1000) / 1000};`);
     expect(subtree).not.toContain('line-height: 48px');
   }, 30_000);
 
@@ -238,7 +244,10 @@ describe('round-trip: single text-only wrapper promotes to a text shape (no synt
     const html = `<div data-name="Address" style="font-family:'Inter',sans-serif; font-size:13px; color:#1B1B1B;">Carrer de l'Olivera</div>`;
 
     const { shapes, warnings } = await roundtrip(html);
-    expect(warnings).toEqual([]);
+    // A block text without a width spans the viewport (auto-height): said so.
+    expect(warnings).toEqual([
+      '"Address": no width set: it took the 2400px import viewport; set a width (or width:fit-content)',
+    ]);
     expect(shapes.length).toBe(1);
     expect(shapes[0]!.type).toBe('text');
     expect(shapes[0]!.name).toBe('Address');

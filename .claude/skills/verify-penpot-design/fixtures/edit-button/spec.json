@@ -1,6 +1,6 @@
 {
   "name": "edit-button",
-  "about": "Edits on an existing design keep layer ids, component links and earlier applied tokens. Run after the pricing-card steps in the same run.",
+  "about": "Edits on an existing design keep layer ids, component links and earlier applied tokens, and the edited buttons still hug their new labels (design.html is the design after the edit). Run after the pricing-card steps in the same run.",
   "root": "Pricing card",
   "generic": {
     "rootOnTop": false
@@ -8,11 +8,17 @@
   "layers": [
     {
       "name": "Choose plan label",
-      "content": "Start now"
+      "content": "Start now",
+      "attrs": {
+        "growType": "auto-width"
+      }
     },
     {
       "name": "Details label",
-      "content": "Compare plans"
+      "content": "Compare plans",
+      "attrs": {
+        "growType": "auto-width"
+      }
     }
   ],
   "tokens": {
@@ -32,7 +38,9 @@
   "preserve": {
     "from": "before-edit",
     "sameId": ["Choose plan", "Choose plan label", "Details", "Details label"],
-    "unchanged": ["Header", "Plan name", "Popular badge", "Price"]
+    "unchanged": ["Header", "Plan name", "Popular badge", "Price"],
+    "allowAppliedChanges": ["Details.strokeColor"]
   },
+  "visual": ["card"],
   "editor": true
 }

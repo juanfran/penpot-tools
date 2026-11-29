@@ -135,7 +135,7 @@ Always `border-radius: 50%;` regardless of whether width equals height.
 
 ## Integration tests (visual regression)
 
-Tests run in Vitest browser mode (Playwright + Chromium) and compare screenshots. The live `convertShape()` output is mounted via `intengration/mount.ts`, which injects tokens, loads Google Fonts, waits for `document.fonts.ready` and images, then shifts the content to origin so root-frame fixtures render fully in view.
+Tests run in Vitest browser mode (Playwright + Chromium) and compare screenshots. The live `convertShape()` output is mounted via `intengration/mount.ts`, which injects tokens, loads Google Fonts, waits for `document.fonts.ready` and images, then shifts the content to origin so root-frame fixtures render fully in view. They run only in the pinned Playwright image (`pnpm test:screenshots` at the root), since text falls back to host fonts.
 
 - Workflow for adding a test and regenerating baselines: see [`README.md`](README.md#integration-tests-visual-regression).
 - `oxfmt` is imported dynamically in `converter/index.ts` because it uses `createRequire`, which would break the browser bundle. Integration tests pass `format: false` in the context.

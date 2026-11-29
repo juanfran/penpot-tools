@@ -1,0 +1,537 @@
+/**
+ * Per-shape (and per-entity) preconditions: a stable hash of the attributes
+ * a write is about to touch, captured when the plan is made and compared
+ * against a fresh replica right before sending (section 6 of the plan).
+ */
+import { createHash } from 'node:crypto';
+import { parseSvgPath, toCamel, type Change } from '@penpot-tools/penpot-model';
+import { getChildrenIds } from './apply/util.ts';
+import type { Precondition, PreconditionKind, ReplicaFile, Uuid } from './types.ts';
+
+/** `attrs: ['*']` in a precondition = every attribute of the shape/entity. */
+export const ALL_ATTRS = '*';
+
+export interface PreconditionFailure extends Precondition {
+  reason: string;
+  /** Attributes whose value differs (when the target still exists). */
+  changedAttrs?: string[];
+}
+
+type Rec = Record<string, unknown>;
+
+// ---------------------------------------------------------------------------
+// Hashing
+// ---------------------------------------------------------------------------
+
+/** Display form for messages: sorted keys, null dropped, numbers rounded; values as stored. */
+function plain(value: unknown): unknown {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? round(value) : String(value);
+  if (Array.isArray(value)) return value.map(plain);
+  if (typeof value === 'object') {
+    const out: Rec = {};
+    for (const k of Object.keys(value as Rec).sort()) {
+      const v = plain((value as Rec)[k]);
+      if (v !== null) out[k] = v;
+    }
+    return out;
+  }
+  return value;
+}
+
+const round = (n: number): number => {
+  const r = Math.round(n * 1e6) / 1e6;
+  return Object.is(r, -0) ? 0 : r;
+};
+
+/** Keys whose `false` means the same as absent (Penpot writes either). */
+const FALSE_IS_ABSENT = new Set(['flipX', 'flipY', 'hidden', 'blocked', 'hideInViewer']);
+/** Set-valued attributes (order carries no meaning). */
+const SET_VALUED = new Set(['touched']);
+
+/**
+ * Path / bool `content` in one form: the backend stores float32 segments and
+ * sends them as `M20.0,200.0…`; our writes may hold `M20,200 …` or
+ * `[{command, params}]`. Segments as `[cmd, …float32 params]`. Strings we
+ * cannot parse (arcs, garbage) are kept as they are.
+ */
+function canonicalPath(value: unknown): unknown[] | undefined {
+  let segs: Array<{ command?: string; params?: Record<string, unknown> }> | undefined;
+  if (typeof value === 'string') segs = parseSvgPath(value);
+  else if (Array.isArray(value) && value.every((x) => x && typeof x === 'object' && 'command' in x))
+    segs = value as typeof segs;
+  if (!segs) return undefined;
+  const f = (v: unknown) => (typeof v === 'number' ? round(Math.fround(v)) : null);
+  return segs.map((sg) => {
+    const p = sg.params ?? {};
+    switch (sg.command) {
+      case 'move-to':
+        return ['M', f(p['x']), f(p['y'])];
+      case 'line-to':
+        return ['L', f(p['x']), f(p['y'])];
+      case 'curve-to':
+        return ['C', f(p['c1x']), f(p['c1y']), f(p['c2x']), f(p['c2y']), f(p['x']), f(p['y'])];
+      case 'close-path':
+        return ['Z'];
+      default:
+        return [String(sg.command)];
+    }
+  });
+}
+
+/**
+ * Canonical form, so that a replica updated by our own writes hashes like a
+ * fresh `get-file` of the same state: sorted keys; null ≡ absent ≡ empty
+ * list/map; numbers rounded to 1e-6 (-0 → 0); path `content` as float32
+ * segments whatever its form; hex colours lower-case; `false` ≡ absent for
+ * flags Penpot writes either way; set-valued attributes sorted.
+ */
+export function canonical(value: unknown, key?: string): unknown {
+  if (value === null || value === undefined) return null;
+  if (key !== undefined && FALSE_IS_ABSENT.has(key) && value === false) return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? round(value) : String(value);
+  if (typeof value === 'string') {
+    if (key === 'content') return canonicalPath(value) ?? value;
+    if (key !== undefined && /color$/i.test(key) && /^#[0-9a-f]{3,8}$/i.test(value))
+      return value.toLowerCase();
+    return value;
+  }
+  if (Array.isArray(value)) {
+    if (key === 'content') {
+      const p = canonicalPath(value);
+      if (p !== undefined) return p.length ? p : null;
+    }
+    if (value.length === 0) return null;
+    const items = value.map((x) => canonical(x));
+    if (key !== undefined && SET_VALUED.has(key)) return items.map((x) => JSON.stringify(x)).sort();
+    return items;
+  }
+  if (typeof value === 'object') {
+    const out: Rec = {};
+    for (const k of Object.keys(value as Rec).sort()) {
+      const v = canonical((value as Rec)[k], k);
+      if (v !== null) out[k] = v;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  return value;
+}
+
+function digest(value: unknown): string {
+  return createHash('sha256')
+    .update(JSON.stringify(canonical(value)))
+    .digest('hex')
+    .slice(0, 20);
+}
+
+function pick(obj: Rec, attrs: readonly string[] | undefined): Rec {
+  if (!attrs || attrs.includes(ALL_ATTRS)) return obj;
+  const out: Rec = {};
+  for (const a of attrs) out[a] = obj[a] ?? null;
+  return out;
+}
+
+/** Stable hash of `shape` restricted to `attrs` (all attributes when omitted or `['*']`). */
+export function hashShape(shape: object, attrs?: readonly string[]): string {
+  return digest(pick(shape as Rec, attrs));
+}
+
+/** Short printable form of a value, for failure messages. */
+export function shortForm(value: unknown, max = 60): string {
+  if (value === undefined || value === null) return '∅';
+  const s = typeof value === 'string' ? JSON.stringify(value) : JSON.stringify(plain(value));
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+const num = (n: unknown) => (typeof n === 'number' ? String(Math.round(n * 100) / 100) : '?');
+
+/** Plain text of a text `content` (paragraphs joined with ⏎). */
+function contentText(content: unknown): string {
+  const paras: string[] = [];
+  const walk = (n: unknown, into: string[] | null) => {
+    if (!n || typeof n !== 'object') return;
+    const r = n as Rec;
+    if (r['type'] === 'paragraph') {
+      const line: string[] = [];
+      for (const c of (r['children'] as unknown[] | undefined) ?? []) walk(c, line);
+      paras.push(line.join(''));
+      return;
+    }
+    if (typeof r['text'] === 'string' && into) into.push(r['text']);
+    for (const c of (r['children'] as unknown[] | undefined) ?? []) walk(c, into);
+  };
+  walk(content, null);
+  return paras.join('⏎');
+}
+
+/**
+ * Printable form of one attribute, as the reader thinks of it: a text's
+ * words (plus a digest, so a style-only change still shows), fills as
+ * colours, a selrect as size and position.
+ */
+function attrForm(attr: string, value: unknown): string {
+  if (value === undefined || value === null) return '∅';
+  if (attr === 'content' && typeof value === 'object' && !Array.isArray(value)) {
+    const t = contentText(value);
+    if (t || (value as Rec)['type'] === 'root')
+      return `${shortForm(t, 50)} #${digest(value).slice(0, 8)}`;
+  }
+  if ((attr === 'fills' || attr === 'strokes') && Array.isArray(value)) {
+    if (value.length === 0) return 'none';
+    const key = attr === 'fills' ? 'fill' : 'stroke';
+    return value
+      .map((f) => {
+        const r = (f ?? {}) as Rec;
+        const c =
+          (r[`${key}Color`] as string | undefined) ??
+          (r[`${key}ColorGradient`] ? 'gradient' : r[`${key}Image`] ? 'image' : '?');
+        const o = r[`${key}Opacity`];
+        return typeof o === 'number' && o < 1 ? `${c} ${Math.round(o * 100)}%` : c;
+      })
+      .join(', ');
+  }
+  if (attr === 'selrect' && typeof value === 'object') {
+    const r = value as Rec;
+    return `${num(r['width'])}×${num(r['height'])} at (${num(r['x'])}, ${num(r['y'])})`;
+  }
+  if (attr === 'positionData' && Array.isArray(value))
+    return `${value.length} line box(es) #${digest(value).slice(0, 8)}`;
+  return shortForm(value);
+}
+
+function snapshotOf(obj: Rec, attrs: readonly string[]): Record<string, unknown> | undefined {
+  if (attrs.length === 0 || attrs.includes(ALL_ATTRS)) return undefined;
+  return Object.fromEntries(attrs.map((a) => [a, attrForm(a, obj[a])]));
+}
+
+const GEOMETRY_PRIMARY = ['x', 'y', 'width', 'height', 'selrect'];
+/** Attributes that only restate others (shown only when nothing they derive from changed). */
+const DERIVED: Record<string, readonly string[]> = {
+  points: GEOMETRY_PRIMARY,
+  transform: ['rotation'],
+  transformInverse: ['rotation', 'transform'],
+  selrect: ['x', 'y', 'width', 'height'],
+  positionData: ['content', ...GEOMETRY_PRIMARY],
+};
+/** What the reader calls an attribute in a conflict message. */
+const ATTR_LABEL: Record<string, string> = {
+  content: 'text',
+  positionData: 'text layout',
+};
+/** Order of the details: what the content is first, then where it is. */
+const ATTR_RANK = ['content', 'name', 'fills', 'strokes', 'hidden', 'opacity'];
+
+/** `old → new` for one changed attribute. */
+function changeDetail(attr: string, then: string, now: string): string {
+  const label = ATTR_LABEL[attr] ?? attr;
+  if (attr === 'content') {
+    const words = (f: string) => f.replace(/ #[0-9a-f]{8}$/, '');
+    if (words(then) === words(now)) return `${label}: style changed (same words ${words(now)})`;
+    return `${label}: ${words(then)} → ${words(now)}`;
+  }
+  if (attr === 'positionData') return `${label} changed`;
+  return `${label}: ${then} → ${now}`;
+}
+
+// ---------------------------------------------------------------------------
+// Entity lookup
+// ---------------------------------------------------------------------------
+
+/**
+ * The thing a precondition names, as a plain record, or undefined when it
+ * does not exist. Server timestamps (`modifiedAt`) are left out: they move
+ * on every save and say nothing about the content.
+ */
+export function lookupEntity(
+  file: ReplicaFile,
+  kind: PreconditionKind,
+  container: Uuid,
+  id: Uuid,
+): Rec | undefined {
+  const strip = (o: unknown): Rec | undefined => {
+    if (!o || typeof o !== 'object') return undefined;
+    const { modifiedAt: _m, ...rest } = o as Rec;
+    return rest;
+  };
+  switch (kind) {
+    case 'shape':
+      return (file.data.pagesIndex[container]?.objects as Rec | undefined)?.[id] as Rec | undefined;
+    case 'page': {
+      const page = file.data.pagesIndex[id] as unknown as Rec | undefined;
+      if (!page) return undefined;
+      const { objects: _o, ...rest } = page;
+      return rest;
+    }
+    case 'color':
+      return strip((file.data.colors as Rec | undefined)?.[id]);
+    case 'typography':
+      return strip((file.data.typographies as Rec | undefined)?.[id]);
+    case 'component':
+      return strip((file.data.components as Rec | undefined)?.[id]);
+    case 'token': {
+      const set = file.tokens?.sets.find((s) => s.id === container);
+      return strip(set?.tokens.find((t) => t.id === id));
+    }
+    case 'token-set': {
+      const set = file.tokens?.sets.find((s) => s.id === id);
+      return set ? (strip(set) as Rec) : undefined;
+    }
+    case 'token-theme': {
+      const t = file.tokens?.themes.find((x) => x.id === id);
+      return t ? { ...(strip(t) as Rec), sets: [...t.sets].sort() } : undefined;
+    }
+  }
+}
+
+function describeTarget(p: Precondition, file: ReplicaFile, entity?: Rec): string {
+  const kind = p.kind ?? 'shape';
+  const name =
+    (entity?.['name'] as string | undefined) ?? (p.snapshot?.['name'] as string | undefined);
+  const label = kind === 'shape' ? 'shape' : kind;
+  void file;
+  return `${label} ${p.shapeId}${name ? ` (${String(name).replace(/^"|"$/g, '')})` : ''}`;
+}
+
+// ---------------------------------------------------------------------------
+// Capture
+// ---------------------------------------------------------------------------
+
+/**
+ * One precondition per shape: the hash of `attrs` (a list for all shapes, or
+ * a function per shape). A shape that does not exist yields `hash: null`
+ * ("must still not exist"). `attrs: []` means "must exist".
+ */
+export function capturePreconditions(
+  file: ReplicaFile,
+  pageId: Uuid,
+  shapeIds: readonly Uuid[],
+  attrs: readonly string[] | ((shapeId: Uuid) => readonly string[]),
+): Precondition[] {
+  return shapeIds.map((shapeId) => {
+    const a = [...(typeof attrs === 'function' ? attrs(shapeId) : attrs)];
+    return captureEntityPrecondition(file, 'shape', pageId, shapeId, a);
+  });
+}
+
+/** Same as {@link capturePreconditions} for any {@link PreconditionKind}. */
+export function captureEntityPrecondition(
+  file: ReplicaFile,
+  kind: PreconditionKind,
+  container: Uuid,
+  id: Uuid,
+  attrs: string[] = [ALL_ATTRS],
+): Precondition {
+  const entity = lookupEntity(file, kind, container, id);
+  const p: Precondition = {
+    pageId: container,
+    shapeId: id,
+    attrs,
+    hash: entity ? hashShape(entity, attrs.length ? attrs : []) : null,
+  };
+  if (kind !== 'shape') p.kind = kind;
+  const snap = entity ? snapshotOf(entity, attrs) : undefined;
+  if (snap) p.snapshot = snap;
+  else if (entity && typeof entity['name'] === 'string') p.snapshot = { name: entity['name'] };
+  return p;
+}
+
+// ---------------------------------------------------------------------------
+// Check
+// ---------------------------------------------------------------------------
+
+export function checkPreconditions(
+  file: ReplicaFile,
+  preconditions: readonly Precondition[],
+): PreconditionFailure[] {
+  const failures: PreconditionFailure[] = [];
+  for (const p of preconditions) {
+    const f = checkOne(file, p);
+    if (f) failures.push(f);
+  }
+  return failures;
+}
+
+function checkOne(file: ReplicaFile, p: Precondition): PreconditionFailure | null {
+  const kind = p.kind ?? 'shape';
+  const entity = lookupEntity(file, kind, p.pageId, p.shapeId);
+  const what = describeTarget(p, file, entity);
+  if (p.hash === null) {
+    if (!entity) return null;
+    return { ...p, reason: `${what} exists now but did not when the plan was made` };
+  }
+  if (!entity) return { ...p, reason: `${what} was deleted since it was read` };
+  if (p.attrs.length === 0) return null;
+  if (hashShape(entity, p.attrs) === p.hash) return null;
+  if (p.attrs.includes(ALL_ATTRS) || !p.snapshot) {
+    return { ...p, reason: `${what} changed since it was read` };
+  }
+  const changed: string[] = [];
+  const forms = new Map<string, [string, string]>();
+  for (const a of p.attrs) {
+    const then = p.snapshot[a];
+    if (then === undefined) continue;
+    const now = attrForm(a, entity[a]);
+    if (now !== then) {
+      changed.push(a);
+      forms.set(a, [String(then), now]);
+    }
+  }
+  if (changed.length === 0) {
+    return { ...p, reason: `${what} changed since it was read (${p.attrs.join(', ')})` };
+  }
+  const shown = changed
+    .filter((a) => !(DERIVED[a] ?? []).some((d) => changed.includes(d)))
+    .sort((a, b) => rank(a) - rank(b));
+  const details = shown.map((a) => changeDetail(a, ...forms.get(a)!));
+  return {
+    ...p,
+    changedAttrs: changed,
+    reason: `${what} changed since it was read: ${[...new Set(details)].join('; ')}`,
+  };
+}
+
+function rank(attr: string): number {
+  const i = ATTR_RANK.indexOf(attr);
+  return i < 0 ? ATTR_RANK.length : i;
+}
+
+// ---------------------------------------------------------------------------
+// Post-write conditions (for undo)
+// ---------------------------------------------------------------------------
+
+interface Target {
+  kind: PreconditionKind;
+  container: Uuid;
+  id: Uuid;
+  attrs: Set<string>;
+}
+
+/**
+ * What every entity `changes` touched looks like in `post` (the file after
+ * the write). Undo is safe for an entity only while it still matches.
+ * `pre` is the file before the write (to know previous parents).
+ */
+export function capturePostconditions(
+  pre: ReplicaFile,
+  post: ReplicaFile,
+  changes: readonly Change[],
+): Precondition[] {
+  const targets = new Map<string, Target>();
+  const add = (kind: PreconditionKind, container: Uuid, id: Uuid, attrs: string[]) => {
+    const key = `${kind}|${container}|${id}`;
+    const t = targets.get(key) ?? { kind, container, id, attrs: new Set<string>() };
+    for (const a of attrs) t.attrs.add(a);
+    targets.set(key, t);
+  };
+  // pre-state parents for moves / deletes
+  for (const c of changes as unknown as Rec[]) {
+    const pageId = c['pageId'] as Uuid | undefined;
+    switch (c['type']) {
+      case 'add-obj':
+        if (pageId) add('shape', pageId, c['id'] as Uuid, [ALL_ATTRS]);
+        break;
+      case 'mod-obj':
+        if (pageId) {
+          const ops = (c['operations'] as Rec[]).flatMap((o) =>
+            o['type'] === 'set'
+              ? [toCamel(o['attr'] as string)]
+              : o['type'] === 'assign'
+                ? Object.keys(o['value'] as Rec).map(toCamel)
+                : o['type'] === 'set-touched'
+                  ? ['touched']
+                  : [],
+          );
+          add('shape', pageId, c['id'] as Uuid, ops);
+        }
+        break;
+      case 'del-obj':
+        if (pageId) {
+          const objs = (pre.data.pagesIndex[pageId]?.objects ?? {}) as Rec;
+          const target = objs[c['id'] as string] as Rec | undefined;
+          add('shape', pageId, c['id'] as Uuid, [ALL_ATTRS]);
+          for (const d of getChildrenIds(objs as never, c['id'] as Uuid))
+            add('shape', pageId, d, [ALL_ATTRS]);
+          const parent = (target?.['parentId'] ?? target?.['frameId']) as Uuid | undefined;
+          if (parent) add('shape', pageId, parent, []);
+        }
+        break;
+      case 'mov-objects':
+        if (pageId) {
+          const objs = (pre.data.pagesIndex[pageId]?.objects ?? {}) as Rec;
+          for (const id of c['shapes'] as Uuid[]) {
+            add('shape', pageId, id, ['parentId']);
+            const pp = (objs[id] as Rec | undefined)?.['parentId'] as Uuid | undefined;
+            if (pp) add('shape', pageId, pp, []);
+          }
+          add('shape', pageId, c['parentId'] as Uuid, []);
+        }
+        break;
+      case 'reorder-children':
+        if (pageId) add('shape', pageId, c['parentId'] as Uuid, ['shapes']);
+        break;
+      case 'reg-objects':
+        break;
+      case 'add-page':
+      case 'del-page':
+      case 'mod-page': {
+        const id = (c['id'] ?? (c['page'] as Rec | undefined)?.['id']) as Uuid;
+        add('page', id, id, c['type'] === 'mod-page' ? ['name', 'background'] : [ALL_ATTRS]);
+        break;
+      }
+      case 'mov-page':
+        add('page', c['id'] as Uuid, c['id'] as Uuid, []);
+        break;
+      case 'add-color':
+      case 'mod-color':
+      case 'del-color': {
+        const id = (c['id'] ?? (c['color'] as Rec)['id']) as Uuid;
+        add('color', '' as Uuid, id, [ALL_ATTRS]);
+        break;
+      }
+      case 'add-typography':
+      case 'mod-typography':
+      case 'del-typography': {
+        const id = (c['id'] ?? (c['typography'] as Rec)['id']) as Uuid;
+        add('typography', '' as Uuid, id, [ALL_ATTRS]);
+        break;
+      }
+      case 'add-component':
+      case 'mod-component':
+      case 'del-component':
+      case 'restore-component':
+        add('component', '' as Uuid, c['id'] as Uuid, [ALL_ATTRS]);
+        break;
+      case 'set-guide':
+      case 'set-flow':
+      case 'set-default-grid': {
+        const attr = { 'set-guide': 'guides', 'set-flow': 'flows' }[c['type'] as string];
+        add('page', pageId!, pageId!, [attr ?? 'defaultGrids']);
+        break;
+      }
+      case 'set-plugin-data': {
+        const oid = c['objectId'] as Uuid;
+        const kind = c['objectType'] as string;
+        if (kind === 'shape' && pageId) add('shape', pageId, oid, ['pluginData']);
+        else if (kind === 'page') add('page', oid, oid, ['pluginData']);
+        else if (kind === 'color' || kind === 'typography' || kind === 'component')
+          add(kind, '' as Uuid, oid, ['pluginData']);
+        break;
+      }
+      case 'set-token':
+        add('token', c['setId'] as Uuid, c['tokenId'] as Uuid, [ALL_ATTRS]);
+        break;
+      case 'set-token-set':
+        add('token-set', '' as Uuid, c['id'] as Uuid, [ALL_ATTRS]);
+        break;
+      case 'set-token-theme':
+        add('token-theme', '' as Uuid, c['id'] as Uuid, [ALL_ATTRS]);
+        break;
+    }
+  }
+  const out: Precondition[] = [];
+  for (const t of targets.values()) {
+    const attrs = t.attrs.has(ALL_ATTRS) ? [ALL_ATTRS] : [...t.attrs];
+    out.push(captureEntityPrecondition(post, t.kind, t.container, t.id, attrs));
+  }
+  return out;
+}

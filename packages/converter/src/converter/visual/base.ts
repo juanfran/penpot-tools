@@ -7,7 +7,7 @@ import { shadowsToStyle } from './shadows';
 import { radiusToStyle } from './radius';
 import { combinedTransformStyle } from './position';
 
-export function baseStyles(shape: ShapeCommon, _ctx: ConverterContext): string {
+export function baseStyles(shape: ShapeCommon, ctx: ConverterContext): string {
   return mergeStyles(
     opacityToStyle(shape.opacity),
     blendModeToStyle(shape.blendMode),
@@ -15,19 +15,14 @@ export function baseStyles(shape: ShapeCommon, _ctx: ConverterContext): string {
     blurToStyle(shape.blur),
     radiusToStyle(shape),
     shadowsToStyle(shape.shadow),
-    combinedTransformStyle(shape),
+    combinedTransformStyle(shape, ctx),
   );
 }
 
 /**
- * Same as `baseStyles` but skips `combinedTransformStyle`.
- *
- * Container shapes (frame, group) lay out their children with absolute
- * positions derived from each child's selrect — and selrects are already in
- * post-transform world coordinates. Applying the parent's CSS transform on
- * top would double-transform the subtree (e.g. a `flipY: true` frame would
- * visually mirror its children even though their world positions already
- * encode the flip).
+ * Same as `baseStyles` but without the transform: callers that need a
+ * different one (containers, world-coordinate paths) add
+ * `combinedTransformStyle` themselves.
  */
 export function baseStylesNoTransform(shape: ShapeCommon, _ctx: ConverterContext): string {
   return mergeStyles(

@@ -63,7 +63,9 @@ describe('integration — property card', () => {
       { pageId: PAGE_ID, autoLoadFonts: false },
     );
 
-    expect(warnings).toEqual([]);
+    expect(warnings).toEqual([
+      "padding stored as written on 1 board with a border: Penpot's inner stroke takes no room, so the content sits up to 1px closer to the edge than in the browser (a hugging board is that much smaller per side).",
+    ]);
 
     expect(rootShapeName).toBe('Property card');
 
@@ -107,8 +109,9 @@ describe('integration — property card', () => {
     expect(decimalsOf(stamp.selrect.y)).toBeLessThanOrEqual(2);
     expect(decimalsOf(stamp.selrect.width)).toBeLessThanOrEqual(2);
     expect(decimalsOf(stamp.selrect.height)).toBeLessThanOrEqual(2);
-    // Rotation snapped to integer degrees.
-    expect(stamp.rotation).toBe(7);
+    // Rotation snapped to integer degrees; Penpot is clockwise-positive in
+    // [0, 360): CSS rotate(-7deg) → 353.
+    expect(stamp.rotation).toBe(353);
   }, 30_000);
 
   it('does NOT warn for the specs strip when Sqft fits with white-space:nowrap', async () => {

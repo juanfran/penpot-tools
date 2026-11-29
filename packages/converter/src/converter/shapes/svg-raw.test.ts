@@ -82,8 +82,8 @@ describe('renderSvgRaw', () => {
     expect(renderSvgRaw(makeSvgRaw({ hidden: true }), ctx)).toContain('display: none;');
   });
 
-  it('includes rotation in transform style when rotation is set', () => {
-    expect(renderSvgRaw(makeSvgRaw({ rotation: 90 }), ctx)).toContain('rotate(-90deg)');
+  it('ignores rotation without a matrix (Penpot draws it unrotated)', () => {
+    expect(renderSvgRaw(makeSvgRaw({ rotation: 90 }), ctx)).not.toContain('rotate(');
   });
 
   it('has no class attribute', () => {

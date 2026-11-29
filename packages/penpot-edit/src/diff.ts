@@ -1,0 +1,206 @@
+/** Human-sized summary of what a list of shape changes does (`WritePlan.diff`). */
+import type { Change } from '@penpot-tools/penpot-model';
+import { getParentIds, ROOT_ID, type Objects } from './apply/util.ts';
+import type { DiffEntry, DiffNote, ReplicaFile, Uuid } from './types.ts';
+
+function objectsOf(file: ReplicaFile, pageId: Uuid | undefined): Objects {
+  return ((pageId && file.data.pagesIndex[pageId]?.objects) ?? {}) as Objects;
+}
+
+/** `Board / Group / Shape` from the page root (root frame excluded). */
+export function layerPath(objects: Objects, id: Uuid): string {
+  const names = [id, ...getParentIds(objects, id)]
+    .filter((x) => x !== ROOT_ID)
+    .map((x) => String(objects[x]?.name ?? x))
+    .reverse();
+  return names.join(' / ');
+}
+
+/**
+ * Append planner notes to the diff entries of their layers (a `modified`
+ * entry first, else any entry of that layer); a note whose layer has no
+ * entry is dropped. Returns a new list.
+ */
+export function withDiffNotes(
+  diff: readonly DiffEntry[],
+  notes: readonly DiffNote[] | undefined,
+): DiffEntry[] {
+  if (!notes?.length) return [...diff];
+  const out = diff.map((d) => ({ ...d, ...(d.attrs ? { attrs: [...d.attrs] } : {}) }));
+  for (const n of notes) {
+    const same = (d: DiffEntry) =>
+      d.id === n.id && (!n.pageId || !d.pageId || d.pageId === n.pageId);
+    const e = out.find((d) => same(d) && d.kind === 'modified') ?? out.find(same);
+    if (!e) continue;
+    e.attrs = [...(e.attrs ?? []).filter((a) => a !== n.note), n.note];
+  }
+  return out;
+}
+
+export function diffOf(
+  pre: ReplicaFile,
+  post: ReplicaFile,
+  changes: readonly Change[],
+): DiffEntry[] {
+  // One slot per layer (page + id: a duplicated page keeps the ids) for its
+  // life (created / deleted), one for attribute changes and one for moves: a
+  // shape modified and moved by the same plan reports both. Created or
+  // deleted shapes report only that.
+  const out = new Map<string, DiffEntry>();
+  const slot = (e: DiffEntry) => `${e.pageId ?? ''}|${e.id}`;
+  const put = (e: DiffEntry) => {
+    const lived = out.get(`${slot(e)}|life`);
+    if (e.kind === 'created' || e.kind === 'deleted') {
+      out.delete(`${slot(e)}|modified`);
+      out.delete(`${slot(e)}|moved`);
+      if (!lived || e.kind === 'deleted')
+        out.set(`${slot(e)}|life`, lived ? { ...lived, ...e } : e);
+      return;
+    }
+    if (lived) return;
+    const key = `${slot(e)}|${e.kind}`;
+    const prev = out.get(key);
+    if (!prev) return void out.set(key, e);
+    if (e.attrs) prev.attrs = [...new Set([...(prev.attrs ?? []), ...e.attrs])];
+  };
+  const createdHere = new Set<string>();
+  for (const c of changes) {
+    const pageId = (c as { pageId?: Uuid }).pageId;
+    const after = objectsOf(post, pageId);
+    const before = objectsOf(pre, pageId);
+    const entry = (kind: DiffEntry['kind'], id: Uuid, attrs?: string[]): DiffEntry => {
+      const objs = after[id] ? after : before;
+      return {
+        kind,
+        id,
+        name: String(objs[id]?.name ?? id),
+        path: layerPath(objs, id),
+        ...(attrs ? { attrs } : {}),
+        ...(pageId ? { pageId } : {}),
+      };
+    };
+    switch (c.type) {
+      case 'add-obj':
+        createdHere.add(`${pageId ?? ''}|${c.id}`);
+        put(entry('created', c.id));
+        break;
+      case 'del-obj':
+        if (createdHere.has(`${pageId ?? ''}|${c.id}`)) {
+          // created and deleted by the same plan (e.g. grouped then ungrouped): nothing to report
+          const k = `${pageId ?? ''}|${c.id}`;
+          out.delete(`${k}|life`);
+          out.delete(`${k}|modified`);
+          out.delete(`${k}|moved`);
+          break;
+        }
+        if (before[c.id]) put(entry('deleted', c.id));
+        break;
+      case 'mod-obj':
+        put(
+          entry(
+            'modified',
+            c.id,
+            c.operations.flatMap((o) =>
+              o.type === 'set' ? [o.attr] : o.type === 'assign' ? Object.keys(o.value) : [],
+            ),
+          ),
+        );
+        break;
+      case 'mov-objects':
+        for (const id of c.shapes) put(entry('moved', id));
+        break;
+      case 'reorder-children':
+        put(entry('modified', c.parentId, ['shapes']));
+        break;
+      default:
+        break;
+    }
+  }
+  // Deleted and re-added on the same page with the same id (a swap keeps the
+  // copy's id): it was replaced, not deleted; and a layer that existed before
+  // on that page is not "created".
+  for (const [key, e] of out) {
+    if (!key.endsWith('|life') || !e.pageId) continue;
+    const a = objectsOf(pre, e.pageId)[e.id];
+    const b = objectsOf(post, e.pageId)[e.id];
+    if (!a || !b) continue;
+    const attrs = ['replaced'];
+    if (a['componentId'] !== b['componentId']) attrs.push('componentId');
+    if (a['name'] !== b['name']) attrs.push('name');
+    out.set(key, {
+      kind: 'modified',
+      id: e.id,
+      name: String(b['name'] ?? e.id),
+      path: layerPath(objectsOf(post, e.pageId), e.id),
+      attrs,
+      pageId: e.pageId,
+    });
+  }
+  // Report what the plan changes, not what it touches: attributes that end
+  // where they started and moves that land where the layer was are dropped.
+  const result: DiffEntry[] = [];
+  for (const e of out.values()) {
+    if (e.kind === 'modified' || e.kind === 'moved') {
+      const page = e.pageId ?? pageOf(pre, e.id) ?? pageOf(post, e.id);
+      const a = page ? objectsOf(pre, page)[e.id] : undefined;
+      const b = page ? objectsOf(post, page)[e.id] : undefined;
+      if (a && b) {
+        if (e.kind === 'moved') {
+          const sameParent = a['parentId'] === b['parentId'];
+          const pa = objectsOf(pre, page)[a['parentId'] as Uuid]?.['shapes'] as Uuid[] | undefined;
+          const pb = objectsOf(post, page)[b['parentId'] as Uuid]?.['shapes'] as Uuid[] | undefined;
+          if (sameParent && (pa?.indexOf(e.id) ?? -1) === (pb?.indexOf(e.id) ?? -1)) continue;
+        } else if (e.attrs) {
+          // labels a planner adds (e.g. "replaced") are not attributes: kept
+          const attrs = e.attrs.filter(
+            (k) => k === 'shapes' || !(k in a || k in b) || !sameFinal(a[k], b[k]),
+          );
+          if (!attrs.length) continue;
+          e.attrs = attrs;
+        }
+      }
+    }
+    result.push(e);
+  }
+  return result;
+}
+
+function pageOf(file: ReplicaFile, id: Uuid): Uuid | undefined {
+  for (const p of file.data.pages) if (objectsOf(file, p)[id]) return p;
+  return undefined;
+}
+
+/** Same final value (numbers within 1e-6). */
+function sameFinal(a: unknown, b: unknown): boolean {
+  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-6;
+  if (Array.isArray(a) && Array.isArray(b))
+    return a.length === b.length && a.every((x, i) => sameFinal(x, b[i]));
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+    for (const k of keys)
+      if (!sameFinal((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+        return false;
+    return true;
+  }
+  return a === b;
+}
+
+/** One entry per layer and kind: merges attrs (plan, sync and layout entries of the same layer). */
+export function mergeDiff(entries: readonly DiffEntry[]): DiffEntry[] {
+  const out = new Map<string, DiffEntry>();
+  for (const e of entries) {
+    // an entry without a page (sync / layout summaries) joins the layer's entry
+    const same = !e.pageId
+      ? [...out.entries()].find(([k]) => k.endsWith(`|${e.id}|${e.kind}`))?.[0]
+      : undefined;
+    const key = same ?? `${e.pageId ?? ''}|${e.id}|${e.kind}`;
+    const prev = out.get(key);
+    if (!prev) {
+      out.set(key, { ...e, ...(e.attrs ? { attrs: [...e.attrs] } : {}) });
+      continue;
+    }
+    if (e.attrs) prev.attrs = [...new Set([...(prev.attrs ?? []), ...e.attrs])];
+  }
+  return [...out.values()];
+}

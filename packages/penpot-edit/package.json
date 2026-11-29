@@ -1,0 +1,26 @@
+{
+  "name": "@penpot-tools/penpot-edit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@penpot-tools/converter": "workspace:*",
+    "@penpot-tools/penpot-geom": "workspace:*",
+    "@penpot-tools/penpot-model": "workspace:*",
+    "@penpot-tools/penpot-text": "workspace:*",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/node": "^25.5.2",
+    "typescript": "^6.0.2",
+    "vitest": "^4.1.5"
+  }
+}

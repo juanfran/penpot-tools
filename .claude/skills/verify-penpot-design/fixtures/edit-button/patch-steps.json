@@ -1,0 +1,45 @@
+[
+  {
+    "tool": "tokens",
+    "args": {
+      "ops": [
+        {
+          "op": "apply",
+          "ids": ["${shape:Choose plan}"],
+          "token": "color.accent",
+          "attributes": ["strokeColor"]
+        }
+      ]
+    },
+    "continueOnError": true
+  },
+  {
+    "tool": "edit",
+    "args": {
+      "ops": [
+        { "op": "set", "ids": "${shape:Choose plan label}", "props": { "text": "Start now" } }
+      ]
+    },
+    "continueOnError": true
+  },
+  {
+    "tool": "get_html",
+    "args": { "shapeId": "${shape:Details}", "editable": true },
+    "save": "details"
+  },
+  {
+    "tool": "write_markup",
+    "args": {
+      "markup": {
+        "$saved": "details",
+        "from": "<!-- penpot ",
+        "replace": [
+          ["/border:1px solid [^;\"]+/", "border:1px solid var(--color-accent, #f59e0b)"],
+          [">Details</p>", ">Compare plans</p>"]
+        ]
+      },
+      "screenshot": true
+    },
+    "continueOnError": true
+  }
+]

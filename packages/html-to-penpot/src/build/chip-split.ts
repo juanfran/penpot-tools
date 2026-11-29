@@ -1,4 +1,5 @@
 import type { MeasuredNode, PickedComputedStyle } from '../types';
+import { borderWidths } from '../layout/flex';
 import { parseCssTransform } from './transform';
 
 /**
@@ -35,11 +36,14 @@ export function splitChipPatterns(nodes: MeasuredNode[]): MeasuredNode[] {
     if (parent.textContent === undefined) continue;
     if (parent.childIndices.length > 0) continue;
     if (!hasChipVisuals(parent.computedStyle)) continue;
+    // A forced type (patch mode) names exactly one shape: don't invent a frame.
+    if (parent.dataAttrs['data-type'] && parent.dataAttrs['data-type'] !== 'frame') continue;
 
     const child = synthesizeTextChild(parent, out.length);
     out.push(child);
     parent.childIndices = [child.index];
     parent.textContent = undefined;
+    parent.textRuns = undefined;
   }
 
   return out;
@@ -53,13 +57,8 @@ export function hasChipVisuals(cs: PickedComputedStyle): boolean {
   // Background-image (gradients, image URLs).
   if (cs.backgroundImage && cs.backgroundImage !== 'none') return true;
 
-  // Any non-zero border width on any side.
-  const totalBorder =
-    parsePxOr0(cs.borderTopWidth) +
-    parsePxOr0(cs.borderRightWidth) +
-    parsePxOr0(cs.borderBottomWidth) +
-    parsePxOr0(cs.borderLeftWidth);
-  if (totalBorder > 0) return true;
+  // Any drawn border on any side.
+  if (borderWidths(cs).some((w) => w > 0)) return true;
 
   // Box-shadow (excluding the literal `none`).
   if (cs.boxShadow && cs.boxShadow !== 'none') return true;
@@ -102,10 +101,12 @@ function flexCentering(cs: PickedComputedStyle): {
 
 function synthesizeTextChild(parent: MeasuredNode, childIndex: number): MeasuredNode {
   const cs = parent.computedStyle;
-  const padTop = parsePxOr0(cs.paddingTop);
-  const padRight = parsePxOr0(cs.paddingRight);
-  const padBottom = parsePxOr0(cs.paddingBottom);
-  const padLeft = parsePxOr0(cs.paddingLeft);
+  // Content box: inside the padding AND the border.
+  const [bt, br, bb, bl] = borderWidths(cs);
+  const padTop = parsePxOr0(cs.paddingTop) + bt;
+  const padRight = parsePxOr0(cs.paddingRight) + br;
+  const padBottom = parsePxOr0(cs.paddingBottom) + bb;
+  const padLeft = parsePxOr0(cs.paddingLeft) + bl;
 
   // When the parent has a CSS rotation, `parent.rect` is the rotated bbox.
   // The synthesized text child must be positioned in the parent's UNROTATED
@@ -156,6 +157,32 @@ function synthesizeTextChild(parent: MeasuredNode, childIndex: number): Measured
     paddingBottom: '0px',
     paddingLeft: '0px',
     transform: 'none',
+    // What belongs to the board, not to its text (else applied twice).
+    opacity: '1',
+    filter: 'none',
+    mixBlendMode: 'normal',
+    backdropFilter: 'none',
+    clipPath: 'none',
+    maskImage: 'none',
+    outlineWidth: '0px',
+    outlineStyle: 'none',
+    position: 'static',
+    zIndex: 'auto',
+    alignSelf: 'auto',
+    flexGrow: '0',
+    flexShrink: '1',
+    flexBasis: 'auto',
+    marginTop: '0px',
+    marginRight: '0px',
+    marginBottom: '0px',
+    marginLeft: '0px',
+    minWidth: '0px',
+    maxWidth: 'none',
+    minHeight: '0px',
+    maxHeight: 'none',
+    overflowX: 'visible',
+    overflowY: 'visible',
+    visibility: cs.visibility === 'hidden' ? 'visible' : cs.visibility,
     // Override text-align only when the parent's flex centring requested it.
     // Otherwise honour the inherited value (e.g. an explicit `text-align: left`).
     textAlign: centering.textAlign ?? cs.textAlign,
@@ -174,11 +201,20 @@ function synthesizeTextChild(parent: MeasuredNode, childIndex: number): Measured
     offsetHeight: innerH,
     computedStyle: childStyle,
     dataAttrs,
+    // Nothing authored on the anonymous text: its size comes from the text.
+    authored: {},
     // Forward the parent's inline style so downstream consumers (e.g.
     // `buildTextContent`'s line-height detection) can still see what the
     // author originally declared on the chip.
     inlineStyle: parent.inlineStyle ?? '',
     textContent: parent.textContent,
+    ...(parent.textRuns ? { textRuns: parent.textRuns } : {}),
+    ...(parent.textLines !== undefined ? { textLines: parent.textLines } : {}),
+    ...(parent.textWidth !== undefined ? { textWidth: parent.textWidth } : {}),
+    ...(parent.textLineHeights ? { textLineHeights: parent.textLineHeights } : {}),
+    ...(parent.dataAttrs['data-grow-type']
+      ? { dataAttrs: { ...dataAttrs, 'data-grow-type': parent.dataAttrs['data-grow-type'] } }
+      : {}),
     ...(centering.verticalAlign ? { textVerticalAlign: centering.verticalAlign } : {}),
     _chipSplitChild: true,
   };

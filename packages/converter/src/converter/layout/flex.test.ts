@@ -164,7 +164,10 @@ describe('flexContainerStyle', () => {
       makeRect({ id: 'd' as Uuid, x: 318, y: 0, width: 100, height: 24 }),
       makeRect({ id: 'e' as Uuid, x: 0, y: 30, width: 100, height: 24 }),
     ];
-    expect(flexContainerStyle(frame, children)).toContain('flex-wrap: wrap;');
+    // Read-mode HTML infers it from the stored positions…
+    expect(flexContainerStyle(frame, children, true)).toContain('flex-wrap: wrap;');
+    // …the default (editable markup) states only what is stored.
+    expect(flexContainerStyle(frame, children)).not.toContain('flex-wrap');
   });
 
   it('keeps single-row align variations (mixed heights, align-items center) without wrapping', () => {
@@ -180,7 +183,7 @@ describe('flexContainerStyle', () => {
       makeRect({ id: 'a' as Uuid, x: 0, y: 6, width: 60, height: 48 }),
       makeRect({ id: 'b' as Uuid, x: 70, y: 18, width: 60, height: 24 }),
     ];
-    expect(flexContainerStyle(frame, children)).not.toContain('flex-wrap');
+    expect(flexContainerStyle(frame, children, true)).not.toContain('flex-wrap');
   });
 
   it('emits flex-wrap: wrap when column children fall on multiple columns', () => {
@@ -193,7 +196,8 @@ describe('flexContainerStyle', () => {
       makeRect({ id: 'b' as Uuid, x: 0, y: 36, width: 60, height: 30 }),
       makeRect({ id: 'c' as Uuid, x: 70, y: 0, width: 60, height: 30 }),
     ];
-    expect(flexContainerStyle(frame, children)).toContain('flex-wrap: wrap;');
+    expect(flexContainerStyle(frame, children, true)).toContain('flex-wrap: wrap;');
+    expect(flexContainerStyle(frame, children)).not.toContain('flex-wrap');
   });
 
   it('does not wrap a single child', () => {

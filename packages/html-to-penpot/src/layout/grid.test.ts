@@ -129,7 +129,7 @@ describe('gridLayoutFromComputed', () => {
       style({ gridTemplateColumns: '1fr 1fr 1fr', gridTemplateRows: '100px auto' }),
       [],
     );
-    expect(result?.layoutType).toBe('grid');
+    expect(result?.layout).toBe('grid');
     expect(result?.layoutGridColumns).toEqual([
       { type: 'flex', value: 1 },
       { type: 'flex', value: 1 },
@@ -265,5 +265,78 @@ describe('gridLayoutFromComputed', () => {
     const shapesAcrossCells = cells.flatMap((c) => c.shapes);
     expect(shapesAcrossCells).toHaveLength(4);
     expect(new Set(shapesAcrossCells)).toEqual(new Set(['a', 'b', 'c', 'd']));
+  });
+});
+
+describe('gridLayoutFromComputed — spans, areas, authored tracks', () => {
+  it('keeps fr tracks from the authored template (computed is resolved px)', () => {
+    const result = gridLayoutFromComputed(style({ gridTemplateColumns: '300px 300px 300px' }), [], {
+      authored: { 'grid-template-columns': 'repeat(3, 1fr)' },
+    });
+    expect(result?.layoutGridColumns).toEqual([
+      { type: 'flex', value: 1 },
+      { type: 'flex', value: 1 },
+      { type: 'flex', value: 1 },
+    ]);
+  });
+
+  it('places spans and tiles the free slots with empty cells', () => {
+    const result = gridLayoutFromComputed(style({ gridTemplateColumns: '1fr 1fr 1fr' }), [
+      child('wide', { gridColumnEnd: 'span 2' }),
+      child('a'),
+      child('b'),
+    ]);
+    const cells = Object.values(result!.layoutGridCells);
+    const wide = cells.find((c) => c.shapes.includes('wide' as Uuid))!;
+    expect(wide).toMatchObject({ row: 1, column: 1, columnSpan: 2 });
+    expect(cellsByShape(result!.layoutGridCells)).toMatchObject({
+      a: { row: 1, column: 3 },
+      b: { row: 2, column: 1 },
+    });
+    // 2 rows × 3 columns: wide covers 2, a 1, b 1 → 2 empty cells.
+    expect(cells.filter((c) => c.shapes.length === 0)).toHaveLength(2);
+    expect(result!.layoutGridRows).toHaveLength(2);
+  });
+
+  it('maps grid-template-areas to area cells', () => {
+    const result = gridLayoutFromComputed(
+      style({
+        gridTemplateColumns: '1fr 2fr',
+        gridTemplateRows: '60px 1fr',
+        gridTemplateAreas: '"head head" "side main"',
+      }),
+      [
+        child('h', {
+          gridRowStart: 'head',
+          gridColumnStart: 'head',
+          gridRowEnd: 'head',
+          gridColumnEnd: 'head',
+        }),
+        child('s', {
+          gridRowStart: 'side',
+          gridColumnStart: 'side',
+          gridRowEnd: 'side',
+          gridColumnEnd: 'side',
+        }),
+        child('m', {
+          gridRowStart: 'main',
+          gridColumnStart: 'main',
+          gridRowEnd: 'main',
+          gridColumnEnd: 'main',
+        }),
+      ],
+    );
+    const cells = Object.values(result!.layoutGridCells);
+    expect(cells.find((c) => c.shapes.includes('h' as Uuid))).toMatchObject({
+      row: 1,
+      column: 1,
+      columnSpan: 2,
+      position: 'area',
+      areaName: 'head',
+    });
+    expect(cellsByShape(result!.layoutGridCells)).toMatchObject({
+      s: { row: 2, column: 1 },
+      m: { row: 2, column: 2 },
+    });
   });
 });

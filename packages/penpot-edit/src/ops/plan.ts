@@ -1,0 +1,421 @@
+/**
+ * `planEdit(file, { pageId, ops })`: a batch of edit ops on one page → one
+ * {@link WritePlan}. Ops run in order on a working copy, so each sees what
+ * the previous ones did (ids created by op N are reachable as `$N`).
+ */
+import { checkSelector } from '../find/selector.ts';
+import { didYouMean, PageQuery, suggestShapes } from '../find/find.ts';
+import { ROOT_ID } from '../apply/util.ts';
+import { ALL_NOOP, noopOpsWarning, targetsLabel, type NoopOp } from '../noop.ts';
+import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import { finalizePlan, PlanContext, PlanError, runLabelled } from './context.ts';
+import { centerOf, GeometryEdit, translation } from './geometry.ts';
+import { applySetProps, checkSetProps, renameShapes, setFlag } from './props.ts';
+import {
+  deleteShapes,
+  duplicate,
+  groupShapes,
+  reorder,
+  reparent,
+  ungroup,
+  wrapInBoard,
+} from './structure.ts';
+import { cleanLoops, isFlex, isGrid, moveChange } from './tree.ts';
+import type { EditOp, OpResult, PlanEditInput, PlanEditOptions, Target } from './types.ts';
+
+const TREE_OPS = new Set([
+  'reparent',
+  'reorder',
+  'delete',
+  'duplicate',
+  'group',
+  'ungroup',
+  'wrap-in-board',
+]);
+
+const OP_KINDS = new Set([
+  'move',
+  'resize',
+  'rotate',
+  'reparent',
+  'reorder',
+  'delete',
+  'duplicate',
+  'rename',
+  'hide',
+  'show',
+  'lock',
+  'unlock',
+  'group',
+  'ungroup',
+  'wrap-in-board',
+  'set',
+  'remeasure',
+]);
+
+export interface EditPlan extends WritePlan {
+  /** Per op: the shapes it targeted and the ones it created. */
+  results: OpResult[];
+}
+
+export function planEdit(
+  file: ReplicaFile,
+  input: PlanEditInput,
+  opts: PlanEditOptions = {},
+): EditPlan {
+  if (!input || !Array.isArray(input.ops))
+    throw new PlanError(['ops: expected an array of edit ops']);
+  if (input.ops.length === 0) throw new PlanError(['ops: nothing to do']);
+  const ctx = new PlanContext(file, input.pageId, opts);
+  const results: OpResult[] = [];
+  const remeasure: Uuid[] = [];
+  const noops: NoopOp[] = [];
+  input.ops.forEach((op, i) => {
+    ctx.label = `op #${i} (${String((op as { op?: unknown })?.op)})`;
+    runLabelled(ctx.label, () => planOne(op, i));
+  });
+  function planOne(op: EditOp, i: number): void {
+    if (!op || typeof op !== 'object' || !OP_KINDS.has(op.op)) {
+      ctx.fail(`unknown op; expected one of ${[...OP_KINDS].join(', ')}`);
+    }
+    const targets = resolveTargets(ctx, op, results);
+    // measured and re-laid out by `executeWrite`, after the other ops
+    if (op.op === 'remeasure')
+      for (const t of targets) if (!remeasure.includes(t)) remeasure.push(t);
+    const before = ctx.changes.length;
+    const created = op.op === 'remeasure' ? [] : runOp(ctx, op, targets, results, opts);
+    if (op.op !== 'remeasure' && ctx.changes.length === before)
+      noops.push({
+        index: i,
+        label: `${op.op} ${targetsLabel(targets.map((t) => ctx.describe(t)))}`.trim(),
+      });
+    results.push({ op: op.op, targets, created });
+    ctx.rootIds.push(...(created.length ? created : targets.filter((t) => ctx.shape(t))));
+  }
+  ctx.label = '';
+  const extra = remeasure.length
+    ? { remeasure: [{ pageId: input.pageId, ids: remeasure.filter((id) => ctx.shape(id)) }] }
+    : {};
+  if (ctx.changes.length === 0) {
+    // a remeasure writes only once executed: the other ops are still named
+    const noop = remeasure.length ? noopOpsWarning(noops, input.ops.length) : ALL_NOOP;
+    return {
+      changes: [],
+      inverse: [],
+      preconditions: [],
+      diff: [],
+      warnings: noop ? [...ctx.warnings, noop] : [...ctx.warnings],
+      rootIds: [...new Set(ctx.rootIds)],
+      results,
+      ...extra,
+    };
+  }
+  if (noops.length) ctx.warnings.push(noopOpsWarning(noops, input.ops.length));
+  const atomic = input.atomic ?? input.ops.some((o) => TREE_OPS.has(o.op));
+  const plan = finalizePlan(file, ctx.changes, ctx.warnings, ctx.rootIds, { atomic });
+  return { ...plan, results, ...extra };
+}
+
+function resolveRef(ctx: PlanContext, ref: string, results: OpResult[]): Uuid[] {
+  const m = /^\$(\d+)(?:\.(\d+))?$/.exec(ref);
+  if (!m) return [ref as Uuid];
+  const n = Number(m[1]);
+  const r = results[n];
+  if (!r) ctx.fail(`${ref}: op #${n} has not run yet (references point to earlier ops)`);
+  const list = r!.created.length ? r!.created : r!.targets;
+  if (m[2] === undefined) return list;
+  const k = Number(m[2]);
+  if (!list[k]) ctx.fail(`${ref}: op #${n} produced only ${list.length} shape(s)`);
+  return [list[k]!];
+}
+
+function resolveOne(ctx: PlanContext, ref: string, results: OpResult[]): Uuid {
+  const list = resolveRef(ctx, ref, results);
+  if (list.length !== 1) ctx.fail(`${ref} names ${list.length} shapes, expected one`);
+  return list[0]!;
+}
+
+function resolveTargets(
+  ctx: PlanContext,
+  op: Target & { op: string },
+  results: OpResult[],
+): Uuid[] {
+  const hasIds = op.ids !== undefined;
+  const hasSel = op.selector !== undefined;
+  if (hasIds === hasSel) ctx.fail('give exactly one of ids or selector');
+  if (hasIds) {
+    const raw = Array.isArray(op.ids) ? op.ids : [op.ids!];
+    if (raw.length === 0) ctx.fail('ids is empty');
+    const out: Uuid[] = [];
+    for (const r of raw) {
+      if (typeof r !== 'string') ctx.fail(`ids: expected shape ids, got ${JSON.stringify(r)}`);
+      for (const id of resolveRef(ctx, r, results)) {
+        ctx.need(id);
+        if (!out.includes(id)) out.push(id);
+      }
+    }
+    return out;
+  }
+  const errors = checkSelector(op.selector, 'selector');
+  if (errors.length) ctx.fail(errors.join('; '));
+  const ids = new PageQuery(ctx.work, ctx.pageId).select(op.selector!);
+  if (ids.length === 0) {
+    const hint = didYouMean(suggestShapes(ctx.work, op.selector!, ctx.pageId));
+    ctx.fail(
+      `selector ${JSON.stringify(op.selector)} matched no shape on page "${ctx.pageName()}"${hint ? `; ${hint}` : ''}`,
+    );
+  }
+  return ids;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+function num(ctx: PlanContext, v: unknown, what: string): number | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'number' || !Number.isFinite(v)) ctx.fail(`${what}: expected a number`);
+  return v as number;
+}
+
+function runOp(
+  ctx: PlanContext,
+  op: EditOp,
+  ids: Uuid[],
+  results: OpResult[],
+  opts: PlanEditOptions,
+): Uuid[] {
+  const setOpts = opts.fontCatalog ? { catalog: opts.fontCatalog } : {};
+  switch (op.op) {
+    case 'move':
+      moveOp(ctx, ids, op);
+      return [];
+    case 'resize': {
+      const w = num(ctx, op.width, 'width');
+      const h = num(ctx, op.height, 'height');
+      if (w === undefined && h === undefined) ctx.fail('give width and/or height');
+      if ((w !== undefined && w <= 0) || (h !== undefined && h <= 0))
+        ctx.fail('width/height must be > 0');
+      for (const id of ids) {
+        const s = ctx.need(id);
+        const sr = s.selrect as unknown as { width: number; height: number };
+        const keep = op.scale === true || (op.keepAspect ?? s.proportionLock === true);
+        const ratio = sr.width / Math.max(sr.height, 1e-9);
+        const nw = w ?? (keep ? h! * ratio : sr.width);
+        const nh = h ?? (keep ? w! / ratio : sr.height);
+        const geo = new GeometryEdit(ctx);
+        if (op.scale === true) {
+          const f = nw / Math.max(sr.width, 1e-9);
+          if (Math.abs(nh / Math.max(sr.height, 1e-9) - f) > 1e-3 * Math.max(f, 1))
+            ctx.fail(
+              `${ctx.describe(id)}: scale keeps the proportions (${round2(sr.width)}×${round2(sr.height)}); give width or height, or both in that ratio`,
+            );
+          const r = geo.scaleTree(id, f, op.anchor);
+          if (r.unbound.length)
+            ctx.warn(
+              `scaled ${ctx.describe(id)}: ${r.unbound.length} token binding(s) removed, their values were scaled: ${r.unbound.slice(0, 8).join(', ')}${r.unbound.length > 8 ? ', …' : ''}`,
+            );
+          if (r.unlinked)
+            ctx.warn(
+              `scaled ${ctx.describe(id)}: ${r.unlinked} text(s) unlinked from their library typography (font size scaled)`,
+            );
+        } else {
+          geo.resize(id, nw, nh, op.anchor);
+          const stuck = geo.notFollowing(id);
+          if (stuck.length)
+            ctx.warn(
+              `${ctx.describe(id)} resized: ${stuck.length} layer(s) won't follow: ${stuck.slice(0, 4).join(', ')}${stuck.length > 4 ? `, +${stuck.length - 4} more` : ''}; set their constraintsH/V (edit set) or sizing`,
+            );
+        }
+        geo.commit();
+        // a hand-set size turns fill/auto sizing into fix (Penpot's measures panel)
+        const sizing: Record<string, unknown> = {};
+        if (
+          Math.abs(nw - sr.width) > 1e-9 &&
+          ['fill', 'auto'].includes(String(s['layoutItemHSizing']))
+        ) {
+          sizing['layoutItemHSizing'] = 'fix';
+        }
+        if (
+          Math.abs(nh - sr.height) > 1e-9 &&
+          ['fill', 'auto'].includes(String(s['layoutItemVSizing']))
+        ) {
+          sizing['layoutItemVSizing'] = 'fix';
+        }
+        if (Object.keys(sizing).length) {
+          ctx.mod(id, sizing);
+          ctx.warn(`${ctx.describe(id)}: sizing switched to fix because its size was set by hand`);
+        }
+      }
+      return [];
+    }
+    case 'rotate': {
+      const by = num(ctx, op.by, 'by');
+      const to = num(ctx, op.to, 'to');
+      if ((by === undefined) === (to === undefined)) ctx.fail('give exactly one of by or to');
+      const geo = new GeometryEdit(ctx);
+      for (const id of cleanLoops(ctx, ids)) {
+        const s = ctx.need(id);
+        const delta = by ?? to! - Number(s.rotation ?? 0);
+        if (delta === 0) continue;
+        geo.rotateTree(id, delta, centerOf(s));
+      }
+      geo.commit();
+      return [];
+    }
+    case 'reparent': {
+      const parent = op.parent === 'root' ? ROOT_ID : resolveOne(ctx, op.parent, results);
+      reparent(ctx, ids, parent, placement(ctx, op, results), {
+        x: num(ctx, op.x, 'x'),
+        y: num(ctx, op.y, 'y'),
+      });
+      return [];
+    }
+    case 'reorder':
+      if (
+        op.to === undefined &&
+        op.index === undefined &&
+        op.above === undefined &&
+        op.below === undefined
+      ) {
+        ctx.fail('give to (front/back/forward/backward), index, above or below');
+      }
+      reorder(ctx, ids, op.to, placement(ctx, op, results));
+      return [];
+    case 'delete':
+      deleteShapes(ctx, ids, op.force === true);
+      return [];
+    case 'duplicate':
+      return duplicate(ctx, ids, {
+        dx: num(ctx, op.dx, 'dx'),
+        dy: num(ctx, op.dy, 'dy'),
+        inPlace: op.inPlace,
+        count: op.count,
+        name: op.name,
+      });
+    case 'rename':
+      renameShapes(ctx, ids, op.name, op.selector !== undefined);
+      return [];
+    case 'hide':
+    case 'show':
+    case 'lock':
+    case 'unlock':
+      setFlag(ctx, ids, op.op);
+      return [];
+    case 'group':
+      return [groupShapes(ctx, ids, op.name)];
+    case 'ungroup':
+      ungroup(ctx, ids);
+      return [];
+    case 'wrap-in-board': {
+      const props = op.props ? checkSetProps(ctx, op.props) : undefined;
+      return [
+        wrapInBoard(
+          ctx,
+          ids,
+          { name: op.name, layout: op.layout, props: props as never },
+          (id, p) => applySetProps(ctx, id, checkSetProps(ctx, p), setOpts),
+        ),
+      ];
+    }
+    case 'set': {
+      const props = checkSetProps(ctx, op.props);
+      for (const id of ids) applySetProps(ctx, id, props, setOpts);
+      return [];
+    }
+    case 'remeasure':
+      return [];
+  }
+}
+
+function placement(
+  ctx: PlanContext,
+  op: { index?: number; above?: string; below?: string },
+  results: OpResult[],
+) {
+  const n = [op.index, op.above, op.below].filter((x) => x !== undefined).length;
+  if (n > 1) ctx.fail('give only one of index, above, below');
+  return {
+    ...(op.index !== undefined ? { index: num(ctx, op.index, 'index') } : {}),
+    ...(op.above !== undefined ? { above: resolveOne(ctx, op.above, results) } : {}),
+    ...(op.below !== undefined ? { below: resolveOne(ctx, op.below, results) } : {}),
+  };
+}
+
+function moveOp(ctx: PlanContext, ids: Uuid[], op: Extract<EditOp, { op: 'move' }>): void {
+  const dx0 = num(ctx, op.dx, 'dx');
+  const dy0 = num(ctx, op.dy, 'dy');
+  const x = num(ctx, op.x, 'x');
+  const y = num(ctx, op.y, 'y');
+  if (dx0 === undefined && dy0 === undefined && x === undefined && y === undefined)
+    ctx.fail('give dx/dy or x/y');
+  if ((dx0 !== undefined && x !== undefined) || (dy0 !== undefined && y !== undefined)) {
+    ctx.fail('give either dx or x (and either dy or y), not both');
+  }
+  const geo = new GeometryEdit(ctx);
+  for (const id of cleanLoops(ctx, ids)) {
+    const s = ctx.need(id);
+    const sr = s.selrect as unknown as { x: number; y: number };
+    let origin = { x: 0, y: 0 };
+    if (op.relativeTo !== 'page') {
+      // Penpot's X/Y fields are relative to the parent board
+      const frame = ctx.shape(s.frameId as Uuid);
+      if (frame && s.frameId !== ROOT_ID)
+        origin = frame.selrect as unknown as { x: number; y: number };
+    }
+    const dx = dx0 ?? (x !== undefined ? origin.x + x - sr.x : 0);
+    const dy = dy0 ?? (y !== undefined ? origin.y + y - sr.y : 0);
+    if (dx === 0 && dy === 0) continue;
+    const parent = ctx.parentOf(id);
+    if (parent && (isFlex(parent) || isGrid(parent)) && s['layoutItemAbsolute'] !== true) {
+      if (isGrid(parent)) {
+        ctx.warn(
+          `${ctx.describe(id)} sits in grid ${ctx.describe(parent.id as Uuid)}: its position comes from its cell; not moved (set layoutItemAbsolute: true to place it freely)`,
+        );
+        continue;
+      }
+      flexReorder(ctx, id, dx, dy);
+      continue;
+    }
+    geo.transformTree(id, translation(dx, dy));
+  }
+  geo.commit();
+}
+
+/** A move inside a flex board is a change of flow order: find where the moved centre falls. */
+function flexReorder(ctx: PlanContext, id: Uuid, dx: number, dy: number): void {
+  const parent = ctx.parentOf(id)!;
+  const pid = parent.id as Uuid;
+  const dir = String(parent['layoutFlexDir'] ?? 'row');
+  const axis = dir.startsWith('column') ? 'y' : 'x';
+  const reverse = dir.endsWith('reverse');
+  const list = ctx.children(pid);
+  // visual (flow) order: Penpot lays out children from the end of `shapes` unless reversed
+  const flow = (reverse ? [...list] : [...list].reverse()).filter(
+    (k) => k === id || ctx.shape(k)?.['layoutItemAbsolute'] !== true,
+  );
+  const c = centerOf(ctx.need(id));
+  const moved = axis === 'x' ? c.x + dx : c.y + dy;
+  const others = flow.filter((k) => k !== id);
+  let pos = others.findIndex((k) => {
+    const oc = centerOf(ctx.need(k));
+    return (axis === 'x' ? oc.x : oc.y) > moved;
+  });
+  if (pos < 0) pos = others.length;
+  const newFlow = [...others.slice(0, pos), id, ...others.slice(pos)];
+  const before = flow.indexOf(id);
+  if (newFlow.indexOf(id) === before) {
+    ctx.warn(
+      `${ctx.describe(id)} is a flex item of ${ctx.describe(pid)}: the layout sets its position; the move does not change its place in the flow, so nothing was done (set layoutItemAbsolute: true to place it freely)`,
+    );
+    return;
+  }
+  // back to `shapes` order and the final index of `id` there
+  const newShapes = reverse ? newFlow : [...newFlow].reverse();
+  const at = newShapes.indexOf(id);
+  const rest = list.filter((k) => k !== id);
+  // anchor on the in-flow neighbour (absolute children keep their own slots)
+  const target = at > 0 ? rest.indexOf(newShapes[at - 1]!) + 1 : rest.indexOf(newShapes[1]!);
+  ctx.emit(moveChange(ctx, pid, [id], target));
+  ctx.warn(
+    `${ctx.describe(id)} is a flex item of ${ctx.describe(pid)}: the move became a reorder (now at index ${newFlow.indexOf(id)} of ${newFlow.length} in visual order, 0 = first); the layout sets its exact position`,
+  );
+}

@@ -10,7 +10,8 @@ import {
 } from '@penpot-tools/converter/shape-code';
 import { readSemanticsFromDisk } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
-import { fetchPage, getPenpotBase, imageUrlFor } from './penpot-api.ts';
+import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
+import { loadPage as fetchPage } from './runtime.ts';
 import { commentCountsBySubtree, type DesignCommentThread } from '@penpot-tools/converter/comments';
 import { loadPageThreads, resolveDesignComments } from './comments.ts';
 
@@ -59,6 +60,7 @@ export async function convertPageToHtml(
     resolveImageUrl: imageUrlFor,
     tokens,
     format: false,
+    inferWrapFromPositions: true,
   };
   const { html, fonts } = await convertPage(page, ctx);
   return {
@@ -92,6 +94,7 @@ export async function convertShapeToHtml(
     resolveImageUrl: imageUrlFor,
     tokens,
     format: false,
+    inferWrapFromPositions: true,
   };
   const { html, fonts } = await convertShape(shape, page.objects, ctx);
   return {
@@ -323,6 +326,15 @@ export interface PageOverview {
     truncated: boolean;
     truncatedByDepth: boolean;
     truncatedByNodeLimit: boolean;
+    /** Layers whose children maxDepth cut (first DEPTH_CUT_IDS), and how many there are. */
+    depthCutIds?: string[];
+    depthCutTotal?: number;
+    /** What to call to see below the cut. */
+    next?: string;
+    /** The tree is rooted at this layer (`scopeId`): its parent and layer path. */
+    scope?: { id: string; parentId: string; path: string };
+    /** How `children` are ordered. */
+    childOrder: string;
   };
   fontsUsed: string[];
   tokenSummary: { name: string; category: string; usageCount: number }[];
@@ -383,8 +395,31 @@ const DEFAULT_TREE_MAX_NODES = 500;
 const TEXT_PREVIEW_CHARS = 80;
 const COMMENT_PREVIEW_CHARS = 140;
 
+const CHILD_ORDER =
+  'flex boards: visual (layout) order, first item first, as in the layers panel; other containers: back to front (paint order)';
+
 function childIds(shape: Shape): string[] {
   return 'shapes' in shape && Array.isArray(shape.shapes) ? shape.shapes : [];
+}
+
+/** Penpot stores the layout type as `layout` (the converter's types say `layoutType`). */
+function layoutOf(shape: Shape): 'flex' | 'grid' | undefined {
+  if (shape.type !== 'frame') return undefined;
+  const raw = (shape as { layout?: unknown }).layout ?? shape.layoutType;
+  return raw === 'flex' || raw === 'grid' ? raw : undefined;
+}
+
+/**
+ * Children in the order the tree lists them: a flex board's in visual
+ * (layout) order — Penpot stores row / column children last-first, which is
+ * also how its layers panel shows them; `*-reverse` already in visual order —
+ * any other container's back to front (paint order, as stored).
+ */
+function listedChildIds(shape: Shape): string[] {
+  const ids = childIds(shape);
+  if (layoutOf(shape) !== 'flex') return ids;
+  const dir = (shape as { layoutFlexDir?: string }).layoutFlexDir ?? 'row';
+  return dir.endsWith('-reverse') ? ids : [...ids].reverse();
 }
 
 function descendantCount(objects: Record<string, Shape>, shape: Shape): number {
@@ -411,8 +446,10 @@ function shapeFlags(shape: Shape): string[] | undefined {
 }
 
 function shapeLayout(shape: Shape): string | undefined {
-  if (shape.type !== 'frame' || !shape.layoutType) return undefined;
-  return shape.layoutType === 'flex' ? `flex:${shape.layoutFlexDir ?? 'row'}` : 'grid';
+  const layout = layoutOf(shape);
+  if (!layout) return undefined;
+  const dir = (shape as { layoutFlexDir?: string }).layoutFlexDir ?? 'row';
+  return layout === 'flex' ? `flex:${dir}` : 'grid';
 }
 
 function baseOverviewNode(
@@ -443,9 +480,14 @@ function baseOverviewNode(
   return node;
 }
 
+/** How many depth-cut layer ids the overview lists. */
+const DEPTH_CUT_IDS = 20;
+
 interface TreeBuildState {
   returnedNodes: number;
   truncatedByDepth: boolean;
+  depthCut: string[];
+  depthCutTotal: number;
   truncatedByNodeLimit: boolean;
   commentCounts?: Map<string, number>;
 }
@@ -465,7 +507,7 @@ function buildTreeNode(
   const shape = objects[id];
   if (!shape) return null;
   state.returnedNodes += 1;
-  const childrenIds = childIds(shape);
+  const childrenIds = listedChildIds(shape);
   const node: PageTreeNode = {
     id: shape.id,
     name: shape.name,
@@ -492,6 +534,8 @@ function buildTreeNode(
   if (depth >= maxDepth) {
     node.childrenOmitted = childrenIds.length;
     state.truncatedByDepth = true;
+    state.depthCutTotal += 1;
+    if (state.depthCut.length < DEPTH_CUT_IDS) state.depthCut.push(shape.id);
     return node;
   }
 
@@ -674,26 +718,44 @@ export function buildPageOverview(
     }));
   }
 
+  if (options.scopeId && !page.objects[options.scopeId]) {
+    throw new Error(
+      `Overview scope ${options.scopeId} not found on page ${pageId}. Call get_page_overview without scopeId to discover valid node ids.`,
+    );
+  }
+  const scope = options.scopeId && options.scopeId !== root?.id ? options.scopeId : undefined;
+
   if (options.includeTree !== false) {
     const maxDepth = Math.max(0, Math.min(options.maxDepth ?? DEFAULT_TREE_DEPTH, 8));
     const maxNodes = Math.max(1, Math.min(options.maxNodes ?? DEFAULT_TREE_MAX_NODES, 2000));
     const state: TreeBuildState = {
       returnedNodes: 0,
       truncatedByDepth: false,
+      depthCut: [],
+      depthCutTotal: 0,
       truncatedByNodeLimit: false,
       commentCounts,
     };
-    const tree: PageTreeNode = {
-      id: pageId,
-      name: page.name,
-      type: 'page',
-      childCount: rootChildIds.length,
-      descendantCount: result.totalShapes,
-    };
-    if (options.comments && options.comments.length > 0) {
-      tree.commentCount = options.comments.length;
+    let tree: PageTreeNode;
+    let totalNodes = result.totalShapes;
+    if (scope) {
+      // Rooted at the scope layer: maxDepth counts from it.
+      const shape = page.objects[scope]!;
+      tree = buildTreeNode(page.objects, scope, 0, maxDepth, maxNodes, state)!;
+      totalNodes = 1 + descendantCount(page.objects, shape);
+    } else {
+      tree = {
+        id: pageId,
+        name: page.name,
+        type: 'page',
+        childCount: rootChildIds.length,
+        descendantCount: result.totalShapes,
+      };
+      if (options.comments && options.comments.length > 0) {
+        tree.commentCount = options.comments.length;
+      }
     }
-    if (rootChildIds.length > 0) {
+    if (!scope && rootChildIds.length > 0) {
       if (maxDepth === 0) {
         tree.childrenOmitted = rootChildIds.length;
         state.truncatedByDepth = true;
@@ -712,14 +774,32 @@ export function buildPageOverview(
       }
     }
     result.tree = tree;
+    const shape = scope ? page.objects[scope]! : undefined;
     result.treeMeta = {
       maxDepth,
       maxNodes,
       returnedNodes: state.returnedNodes,
-      totalNodes: result.totalShapes,
-      truncated: state.returnedNodes < result.totalShapes,
+      totalNodes,
+      truncated: state.returnedNodes < totalNodes,
       truncatedByDepth: state.truncatedByDepth,
       truncatedByNodeLimit: state.truncatedByNodeLimit,
+      ...(state.depthCutTotal > 0
+        ? {
+            depthCutIds: state.depthCut,
+            depthCutTotal: state.depthCutTotal,
+            next: 'scopeId: one of depthCutIds shows its subtree',
+          }
+        : {}),
+      ...(shape
+        ? {
+            scope: {
+              id: shape.id,
+              parentId: shape.parentId,
+              path: [...ancestorNames(page.objects, shape, root?.id), shape.name].join(' > '),
+            },
+          }
+        : {}),
+      childOrder: CHILD_ORDER,
     };
   }
 
@@ -728,14 +808,10 @@ export function buildPageOverview(
     ? [...new Set(options.queryFields)]
     : ['name', 'text'];
   const types = options.types?.length ? [...new Set(options.types)] : undefined;
-  const searchRequested = !!query || !!types || !!options.scopeId;
+  // scopeId alone re-roots the tree; it lists flat matches only without one.
+  const searchRequested =
+    !!query || !!types || (!!options.scopeId && options.includeTree === false);
   if (!searchRequested) return result;
-
-  if (options.scopeId && !page.objects[options.scopeId]) {
-    throw new Error(
-      `Overview scope ${options.scopeId} not found on page ${pageId}. Call get_page_overview without scopeId to discover valid node ids.`,
-    );
-  }
 
   const documentOrder = collectDocumentOrder(page.objects, root);
   let allowedIds: Set<string> | undefined;

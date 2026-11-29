@@ -144,6 +144,8 @@ function withTagOverrides(
   return {
     ...ctx,
     tagOverride: tagOverrides.size > 0 ? (s) => tagOverrides.get(s.id) : undefined,
+    // Read-mode code reproduces what Penpot draws (see `frameWillWrap`).
+    inferWrapFromPositions: ctx.inferWrapFromPositions ?? true,
     // We format below with oxfmt using the right extension.
     format: false,
   };

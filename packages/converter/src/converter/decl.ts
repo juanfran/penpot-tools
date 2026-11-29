@@ -121,6 +121,10 @@ export const decl = {
   // Color & borders
   color: (v: string) => fmt('color', v),
   border: (v: string) => fmt('border', v),
+  borderTop: (v: string) => fmt('border-top', v),
+  borderRight: (v: string) => fmt('border-right', v),
+  borderBottom: (v: string) => fmt('border-bottom', v),
+  borderLeft: (v: string) => fmt('border-left', v),
   borderRadius: (v: Length | [number, number, number, number]) => {
     if (Array.isArray(v)) {
       return fmt('border-radius', `${v[0]}px ${v[1]}px ${v[2]}px ${v[3]}px`);

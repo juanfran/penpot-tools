@@ -1,0 +1,909 @@
+/**
+ * HTTP client for Penpot's RPC API (`/api/rpc/command/<method>`). The only
+ * way the write engine talks to Penpot.
+ *
+ * Wire choices, each measured or read from the backend (see README):
+ *   - `get-file` is read ONCE, in Transit, and decoded with `JSON_COMPAT`:
+ *     identical to the JSON API's `data` (checked on a 12 MB file), ~2× less
+ *     server time, and it keeps the token library ids the JSON API drops.
+ *   - writes go as Transit, typed by `encodeUpdateFileBody` (penpot-model
+ *     wire.ts): several `update-file` slots are `::sm/any` and get no
+ *     decoding, so over JSON they silently store strings (mod-obj `set`
+ *     values, mov-objects `shapes`, add-page `page`). `wire: 'json'` keeps
+ *     the JSON body as a fallback.
+ *   - feature flags are negotiated per file (features.ts).
+ *   - every request carries `x-client: penpot-tools/<version>` (Penpot's
+ *     `client-header-check` middleware 403s requests without it when that
+ *     flag is on; audit uses the part before `/`).
+ */
+import { randomUUID } from 'node:crypto';
+import {
+  assertValidChanges,
+  JSON_COMPAT,
+  parse as parseTransit,
+  stringify as stringifyTransit,
+  type Change,
+  encodeUpdateFileBody,
+  toKebab,
+  type DecodeOptions,
+  type ShapeType,
+  type ValidateOptions,
+} from '@penpot-tools/penpot-model';
+import type { FileData, Page, Uuid } from '@penpot-tools/converter/types';
+import type { PenpotWriteClient, ReplicaFile, UpdateFileResponse } from '../types.ts';
+import { PenpotApiError, PenpotNetworkError, type PenpotErrorBody } from './errors.ts';
+import { featuresFromError, KNOWN_FEATURES, NEVER_DECLARE } from './features.ts';
+import { sniffImageType, type ImageType } from './media.ts';
+import { dtcgFromFile, tokensLibFromTransit } from './tokens.ts';
+
+export const CLIENT_VERSION = '0.1.0';
+export const DEFAULT_CLIENT_NAME = `penpot-tools/${CLIENT_VERSION}`;
+
+/** Session id Penpot uses for its own auto-repair commits (files_update.clj). */
+export const REPAIR_SESSION_ID = 'a11c0de5-0000-4000-8000-000000000001';
+
+export interface PenpotClientOptions {
+  /** Instance root, e.g. `http://localhost:3450` or `https://design.penpot.app`. */
+  baseUrl: string;
+  /** Personal access token. */
+  token: string;
+  /** Injected for tests. Defaults to the global `fetch`. */
+  fetch?: typeof fetch;
+  /** `x-client` value. Default `penpot-tools/<version>`. */
+  clientName?: string;
+  /** Features declared before any negotiation. Default {@link KNOWN_FEATURES}. */
+  features?: readonly string[];
+  /** Retries after `feature-not-supported` (default 3). */
+  maxFeatureRetries?: number;
+  /** Per-request timeout in ms (default: none). */
+  timeoutMs?: number;
+  /** Non-fatal notices (e.g. the team uses a feature we do not know). */
+  onWarning?: (message: string) => void;
+  /** Encoding of `update-file` bodies (default `transit`; see {@link UpdateFileArgs.wire}). */
+  wire?: 'transit' | 'json';
+  /**
+   * Whether the backend keeps the valid prefix of a multi-commit save
+   * (Penpot ≥ 2.20). Default: probed once, only when a save with `commits`
+   * fails (see {@link PenpotClient.supportsPartialSaves}).
+   */
+  partialSaves?: boolean;
+}
+
+export interface RpcOptions {
+  /** Send `body` Transit-encoded (build it with `kw()` / `uuid()` / `Set`). Default JSON. */
+  transit?: boolean;
+  /** Response format. Default `json` (or `transit` when `transit` is set). */
+  accept?: 'json' | 'transit';
+  /** Decode options for a Transit response. Default {@link JSON_COMPAT}. */
+  decode?: DecodeOptions;
+  headers?: Record<string, string>;
+  /** Body already encoded (sent as is, with the `transit` content type when `transit` is set). */
+  rawBody?: string;
+}
+
+interface RawResponse<T> {
+  status: number;
+  headers: Headers;
+  data: T;
+}
+
+/** A group of changes Penpot accepts or rejects as a unit (`changes-with-metadata`). */
+export interface Commit {
+  changes: Change[];
+  /** Generated when missing. */
+  commitId?: Uuid;
+  /** Free-form origin keyword for Penpot's logs, e.g. `penpot-tools`. */
+  hintOrigin?: string;
+}
+
+export interface UpdateFileArgs {
+  fileId: Uuid;
+  revn: number;
+  vern: number;
+  /** Declared features; empty → the file's negotiated set. */
+  features: string[];
+  changes: Change[];
+  sessionId?: string;
+  /**
+   * Send the changes as separate commits. Penpot then saves the longest
+   * prefix of commits that applies and validates, and reports the rest in
+   * `rejected` instead of failing the whole request. When given, `changes`
+   * must be empty.
+   */
+  commits?: Commit[];
+  /** Options for the local validation, or `false` to skip it. */
+  validate?: ValidateOptions | false;
+  /**
+   * `transit` (default): typed with `encodeUpdateFileBody`, every change
+   * type works. `json`: the plain JSON body (only `mod-obj` attrs are
+   * kebab-cased); mov-objects / reorder-children, typed `set` values,
+   * add-page with a page and set-token-set with tokens do not survive it.
+   */
+  wire?: 'transit' | 'json';
+  /**
+   * Type of an existing shape, used to type `mod-obj` `content`. Default:
+   * the types seen in this client's last `getFile` of the file, then
+   * inferred from the value.
+   */
+  shapeType?: (id: string) => ShapeType | undefined;
+}
+
+/** Commits Penpot did not save: the first one that failed and every later one. */
+export interface RejectedCommits {
+  commitIds: Uuid[];
+  failedCommitId: Uuid;
+  /** The data the failed commit touches was already invalid before it. */
+  preexistingDamage?: boolean;
+  error: { type: string; code?: string | null; hint?: string | null; details?: unknown[] };
+}
+
+export interface LaggedEntry {
+  id: Uuid;
+  revn: number;
+  fileId: Uuid;
+  sessionId: string;
+  changes: Change[];
+}
+
+export interface PenpotUpdateResult extends UpdateFileResponse {
+  /** Revision after the save (= `previousRevn` when nothing was saved). */
+  revn: number;
+  /** What Penpot answers as `revn`: the stored revision before this request. */
+  previousRevn: number;
+  vern: number;
+  sessionId: string;
+  /** Something was written. False only when the first commit was rejected. */
+  saved: boolean;
+  /** Changes stored by other sessions after the `revn` we sent, server order (repairs included). */
+  lagged: LaggedEntry[];
+  /** Raw `lagged` as Penpot sent it, our own revision(s) included. */
+  allLagged: LaggedEntry[];
+  /** Penpot auto-repaired pre-existing damage while saving (extra revision). */
+  repaired: boolean;
+  /** Commit ids saved (only with `commits`). */
+  acceptedCommitIds: Uuid[];
+  rejected?: RejectedCommits;
+  /**
+   * The backend has no partial saves (Penpot < 2.20): the commits were sent
+   * one request each after the atomic save failed, to give the same
+   * `acceptedCommitIds` / `rejected` answer. Not atomic against other
+   * sessions writing at the same time.
+   */
+  emulatedCommits?: boolean;
+}
+
+export interface ProjectFile {
+  id: Uuid;
+  name: string;
+  revn: number;
+  vern: number;
+  projectId: Uuid;
+  teamId?: Uuid;
+  isShared?: boolean;
+  createdAt?: string;
+  modifiedAt?: string;
+  thumbnailId?: Uuid | null;
+}
+
+export interface CreatedFile {
+  id: Uuid;
+  name: string;
+  revn: number;
+  vern: number;
+  projectId: Uuid;
+  teamId?: Uuid;
+  /** Features Penpot stored on the file. */
+  fileFeatures: string[];
+}
+
+export interface UploadedMedia {
+  id: Uuid;
+  name: string;
+  width: number;
+  height: number;
+  mtype: string;
+  mediaId?: Uuid;
+  thumbnailId?: Uuid | null;
+  [key: string]: unknown;
+}
+
+export interface FontVariant {
+  id: Uuid;
+  fontId: Uuid;
+  fontFamily: string;
+  fontWeight: number | string;
+  fontStyle: string;
+  [key: string]: unknown;
+}
+
+export interface GetFileOptions {
+  /**
+   * Also fill `data.tokensLib` with Penpot's DTCG export (`get-file-tokens`,
+   * one more request). Without it `data.tokensLib` is absent: use
+   * `file.tokens` (with ids) and `data.tokensStatus`.
+   */
+  dtcg?: boolean;
+}
+
+interface FileInfo {
+  features?: string[];
+  fileFeatures?: string[];
+  projectId?: Uuid;
+  teamId?: Uuid;
+  revn?: number;
+  vern?: number;
+  etag?: string;
+  /** Shape id → type, from the last read plus what we added since. */
+  shapeTypes?: Map<string, ShapeType>;
+}
+
+export class PenpotClient implements PenpotWriteClient {
+  readonly baseUrl: string;
+  readonly clientName: string;
+  private readonly token: string;
+  private readonly fetchImpl: typeof fetch;
+  private readonly initialFeatures: readonly string[];
+  private readonly maxFeatureRetries: number;
+  private readonly timeoutMs: number | undefined;
+  private readonly warn: (m: string) => void;
+  private readonly wire: 'transit' | 'json';
+  private readonly files = new Map<Uuid, FileInfo>();
+  /** Features learned from any negotiation, used as the start for files never seen. */
+  private readonly learned = new Set<string>();
+  /** Partial-save support: forced by the options, else probed once on demand. */
+  private partialSavesProbe: Promise<boolean> | undefined;
+  /** `get-file-tokens` exists (Penpot ≥ 2.20); learned from its first 404. */
+  private fileTokensRpc = true;
+
+  constructor(opts: PenpotClientOptions) {
+    if (!opts.baseUrl) throw new Error('PenpotClient: baseUrl is required');
+    if (!opts.token) throw new Error('PenpotClient: token is required');
+    this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
+    this.token = opts.token;
+    this.fetchImpl = opts.fetch ?? globalThis.fetch.bind(globalThis);
+    this.clientName = opts.clientName ?? DEFAULT_CLIENT_NAME;
+    this.initialFeatures = (opts.features ?? KNOWN_FEATURES).filter((f) => !NEVER_DECLARE.has(f));
+    this.maxFeatureRetries = opts.maxFeatureRetries ?? 3;
+    this.timeoutMs = opts.timeoutMs;
+    this.warn = opts.onWarning ?? (() => {});
+    this.wire = opts.wire ?? 'transit';
+    if (opts.partialSaves !== undefined)
+      this.partialSavesProbe = Promise.resolve(opts.partialSaves);
+  }
+
+  // -------------------------------------------------------------------------
+  // Low level
+  // -------------------------------------------------------------------------
+
+  /** Call any RPC command. Throws {@link PenpotApiError} on an error answer. */
+  async rpc<T = unknown>(method: string, body: unknown = {}, opts: RpcOptions = {}): Promise<T> {
+    return (await this.request<T>(method, body, opts)).data;
+  }
+
+  private headers(
+    contentType: string | undefined,
+    accept: string,
+    extra?: Record<string, string>,
+  ): Headers {
+    const h = new Headers(extra);
+    h.set('Authorization', `Token ${this.token}`);
+    h.set('x-client', this.clientName);
+    h.set('Accept', accept);
+    if (contentType) h.set('Content-Type', contentType);
+    return h;
+  }
+
+  private async request<T>(
+    method: string,
+    body: unknown,
+    opts: RpcOptions & { form?: FormData; allowNotModified?: boolean } = {},
+  ): Promise<RawResponse<T>> {
+    const transitIn = opts.transit === true;
+    const accept =
+      (opts.accept ?? (transitIn ? 'transit' : 'json')) === 'transit'
+        ? 'application/transit+json'
+        : 'application/json';
+    const contentType = opts.form
+      ? undefined
+      : transitIn
+        ? 'application/transit+json'
+        : 'application/json';
+    const payload =
+      opts.form ??
+      opts.rawBody ??
+      (transitIn ? stringifyTransit(body) : JSON.stringify(body ?? {}));
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.baseUrl}/api/rpc/command/${method}`, {
+        method: 'POST',
+        headers: this.headers(contentType, accept, opts.headers),
+        body: payload,
+        signal: this.timeoutMs ? AbortSignal.timeout(this.timeoutMs) : undefined,
+      });
+    } catch (cause) {
+      throw new PenpotNetworkError(method, cause);
+    }
+    if (res.status === 304 && opts.allowNotModified) {
+      return { status: 304, headers: res.headers, data: undefined as T };
+    }
+    const text = await res.text();
+    const isTransit = (res.headers.get('content-type') ?? '').includes('transit');
+    if (!res.ok) throw new PenpotApiError(method, res.status, decodeErrorBody(text, isTransit));
+    let data: unknown;
+    if (text.length === 0) data = null;
+    else if (isTransit) data = parseTransit(text, opts.decode ?? JSON_COMPAT);
+    else data = JSON.parse(text);
+    return { status: res.status, headers: res.headers, data: data as T };
+  }
+
+  private info(fileId: Uuid): FileInfo {
+    let i = this.files.get(fileId);
+    if (!i) {
+      i = {};
+      this.files.set(fileId, i);
+    }
+    return i;
+  }
+
+  /** Features this client declares for `fileId` (negotiated, else the default set). */
+  featuresFor(fileId: Uuid): string[] {
+    return [
+      ...(this.files.get(fileId)?.features ?? new Set([...this.initialFeatures, ...this.learned])),
+    ];
+  }
+
+  /** Features stored on the file itself, as of the last read (not what we declare). */
+  fileFeatures(fileId: Uuid): string[] | undefined {
+    return this.files.get(fileId)?.fileFeatures;
+  }
+
+  /**
+   * Run `call` with the file's declared features; on `feature-not-supported`
+   * add the features the backend named and retry. The result is cached per
+   * file and reused for writes.
+   */
+  private async negotiate<T>(
+    fileId: Uuid,
+    start: string[],
+    call: (features: string[]) => Promise<T>,
+  ): Promise<T> {
+    let features = start.length ? [...new Set(start)] : this.featuresFor(fileId);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const out = await call(features);
+        this.info(fileId).features = features;
+        return out;
+      } catch (e) {
+        if (
+          !(e instanceof PenpotApiError) ||
+          e.code !== 'feature-not-supported' ||
+          attempt >= this.maxFeatureRetries
+        ) {
+          throw e;
+        }
+        const named = featuresFromError(e.body as PenpotErrorBody | undefined).filter(
+          (f) => !features.includes(f) && !NEVER_DECLARE.has(f),
+        );
+        if (named.length === 0) throw e;
+        for (const f of named) {
+          this.learned.add(f);
+          if (!KNOWN_FEATURES.includes(f)) {
+            this.warn(
+              `Penpot team of file ${fileId} uses feature "${f}", unknown to penpot-tools ${CLIENT_VERSION}; ` +
+                'declared it to keep working, but data that depends on it may not be handled.',
+            );
+          }
+        }
+        features = [...features, ...named];
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Files
+  // -------------------------------------------------------------------------
+
+  /** Full file: JSON-shaped `data` + token library with ids. One Transit request. */
+  async getFile(fileId: Uuid, opts: GetFileOptions = {}): Promise<ReplicaFile> {
+    const file = await this.fetchFile(fileId, undefined);
+    if (!file) throw new Error('unreachable: unconditional get-file answered 304');
+    if (opts.dtcg) {
+      const dtcg = this.fileTokensRpc
+        ? await this.getFileTokensDtcg(fileId, file)
+        : dtcgFromFile(file);
+      if (dtcg) (file.data as unknown as Record<string, unknown>)['tokensLib'] = dtcg;
+    }
+    return file;
+  }
+
+  /**
+   * Like {@link getFile}, but sends the ETag of the last read: returns
+   * `null` (in a few ms, nothing downloaded) when the file has not changed
+   * since. Penpot's ETag covers revn, vern, modified-at and permissions.
+   */
+  async getFileIfChanged(fileId: Uuid): Promise<ReplicaFile | null> {
+    const etag = this.files.get(fileId)?.etag;
+    return this.fetchFile(fileId, etag);
+  }
+
+  /** ETag of the last `getFile` of this file, if any. */
+  lastEtag(fileId: Uuid): string | undefined {
+    return this.files.get(fileId)?.etag;
+  }
+
+  private async fetchFile(fileId: Uuid, etag: string | undefined): Promise<ReplicaFile | null> {
+    const res = await this.negotiate(fileId, [], (features) =>
+      this.request<Record<string, unknown>>(
+        'get-file',
+        { id: fileId, features },
+        {
+          accept: 'transit',
+          allowNotModified: etag !== undefined,
+          headers: etag ? { 'If-None-Match': etag } : {},
+        },
+      ),
+    );
+    const info = this.info(fileId);
+    if (res.status === 304) return null;
+    const raw = res.data;
+    const data = (raw['data'] ?? {}) as Record<string, unknown>;
+    const tokens = tokensLibFromTransit(data['tokensLib']);
+    delete data['tokensLib'];
+    const file: ReplicaFile = {
+      id: String(raw['id']) as Uuid,
+      name: String(raw['name'] ?? ''),
+      revn: Number(raw['revn'] ?? 0),
+      vern: Number(raw['vern'] ?? 0),
+      features: this.featuresFor(fileId),
+      data: data as unknown as FileData,
+      tokens,
+    };
+    if (typeof raw['projectId'] === 'string') file.projectId = raw['projectId'] as Uuid;
+    if (typeof raw['teamId'] === 'string') file.teamId = raw['teamId'] as Uuid;
+    info.fileFeatures = Array.isArray(raw['features']) ? (raw['features'] as string[]) : undefined;
+    info.projectId = file.projectId ?? info.projectId;
+    info.teamId = file.teamId ?? info.teamId;
+    info.revn = file.revn;
+    info.vern = file.vern;
+    info.etag = res.headers.get('etag') ?? undefined;
+    info.shapeTypes = collectShapeTypes(file.data);
+    return file;
+  }
+
+  /**
+   * Current `revn`/`vern` without downloading the file. Penpot has no
+   * per-file metadata command (`get-file-info` only returns id/deleted-at,
+   * `get-file-stats` and `get-file-summary` load the whole file server
+   * side), so:
+   *   1. project known (from any earlier read) → `get-project-files`, one
+   *      SQL query, ~3 ms;
+   *   2. else, ETag known → conditional `get-file` (304 = unchanged);
+   *   3. else a full `get-file` (and the project is known from then on).
+   */
+  async getRevision(fileId: Uuid): Promise<{ revn: number; vern: number }> {
+    const info = this.files.get(fileId);
+    if (info?.projectId) {
+      const files = await this.getProjectFiles(info.projectId);
+      const f = files.find((x) => x.id === fileId);
+      if (f) return { revn: f.revn, vern: f.vern };
+      // Moved to another project or deleted: let get-file say which.
+    }
+    if (info?.etag && info.revn !== undefined && info.vern !== undefined) {
+      const known = { revn: info.revn, vern: info.vern };
+      const file = await this.getFileIfChanged(fileId);
+      return file ? { revn: file.revn, vern: file.vern } : known;
+    }
+    const file = await this.getFile(fileId);
+    return { revn: file.revn, vern: file.vern };
+  }
+
+  /**
+   * Save changes. They are validated locally first (throws
+   * `InvalidChangesError`, nothing sent). Penpot semantics:
+   *   - a `revn` older than the stored one is accepted (like two editors
+   *     at once); `lagged` then lists what others saved meanwhile;
+   *   - a `revn` newer than stored → `revn-conflict`; a different `vern`
+   *     → `vern-conflict` (409). Both throw {@link PenpotApiError};
+   *   - with `commits`, Penpot keeps the longest valid prefix and reports
+   *     the rest in `rejected` (no throw).
+   */
+  async updateFile(args: UpdateFileArgs): Promise<PenpotUpdateResult> {
+    const sessionId = args.sessionId ?? randomUUID();
+    const commits = args.commits?.map((c) => ({
+      ...c,
+      commitId: c.commitId ?? (randomUUID() as Uuid),
+    }));
+    if (commits && args.changes.length > 0) {
+      throw new Error('updateFile: pass either `changes` or `commits`, not both');
+    }
+    const all = commits ? commits.flatMap((c) => c.changes) : args.changes;
+    const wire = args.wire ?? this.wire;
+    const info = this.info(args.fileId);
+    const shapeType = args.shapeType ?? ((id: string) => info.shapeTypes?.get(id));
+    if (args.validate !== false) {
+      assertValidChanges(all, { shapeType, ...args.validate, wire });
+    }
+
+    const send = (revn: number, body: { changes: Change[] } | { commits: Commit[] }) =>
+      this.negotiate(args.fileId, args.features, (features) =>
+        this.sendUpdate(
+          wire,
+          { fileId: args.fileId, sessionId, revn, vern: args.vern, features },
+          body,
+          shapeType,
+        ),
+      );
+
+    let raw: RawUpdate;
+    let emulated = false;
+    try {
+      raw = await send(args.revn, commits ? { commits } : { changes: args.changes });
+    } catch (e) {
+      // Penpot ≥ 2.20 answers a failing commit with `rejected`; older
+      // backends fail the whole request. Emulate the prefix save there.
+      if (!commits || !isCommitFailure(e) || (await this.supportsPartialSaves())) throw e;
+      raw = await this.saveCommitsOneByOne(args.revn, commits, e, send);
+      emulated = true;
+    }
+
+    const allLagged = raw.lagged ?? [];
+    const rejected = raw.rejected ?? undefined;
+    const rejectedIds = new Set(rejected?.commitIds ?? []);
+    const acceptedCommitIds = (commits ?? [])
+      .map((c) => c.commitId)
+      .filter((id) => !rejectedIds.has(id));
+    const saved = rejected === undefined || acceptedCommitIds.length > 0;
+    const previousRevn = raw.revn;
+    const maxLagged = allLagged.reduce((m, l) => Math.max(m, l.revn), previousRevn);
+    const revn = saved ? Math.max(maxLagged, previousRevn + 1) : previousRevn;
+
+    info.revn = revn;
+    info.vern = args.vern;
+    info.etag = undefined;
+    if (saved && info.shapeTypes) {
+      const rejectedSet = new Set(rejected?.commitIds ?? []);
+      const savedChanges = commits
+        ? commits.filter((c) => !rejectedSet.has(c.commitId)).flatMap((c) => c.changes)
+        : args.changes;
+      for (const c of savedChanges) {
+        if (c.type === 'add-obj') info.shapeTypes.set(c.id, c.obj.type as ShapeType);
+        if (c.type === 'add-page' && c.page) {
+          for (const [id, o] of Object.entries(c.page.objects ?? {})) {
+            info.shapeTypes.set(id, (o as { type: ShapeType }).type);
+          }
+        }
+      }
+    }
+
+    const result: PenpotUpdateResult = {
+      revn,
+      previousRevn,
+      vern: args.vern,
+      sessionId,
+      saved,
+      lagged: allLagged.filter((l) => l.sessionId !== sessionId),
+      allLagged,
+      repaired: allLagged.some((l) => l.sessionId === REPAIR_SESSION_ID),
+      acceptedCommitIds,
+    };
+    if (rejected) result.rejected = rejected;
+    if (emulated) result.emulatedCommits = true;
+    return result;
+  }
+
+  /**
+   * Whether the backend keeps the valid prefix of a multi-commit save and
+   * reports the rest as `rejected` (Penpot ≥ 2.20, together with
+   * `commit-id`). Probed once without writing anything: an `update-file` on
+   * a random file id with a malformed `commit-id`. Backends that know the
+   * key fail its schema (`params-validation`); older ones ignore it and
+   * answer `object-not-found`.
+   */
+  async supportsPartialSaves(): Promise<boolean> {
+    this.partialSavesProbe ??= this.rpc('update-file', {
+      id: randomUUID(),
+      sessionId: randomUUID(),
+      revn: 0,
+      vern: 0,
+      changesWithMetadata: [{ changes: [], commitId: 'penpot-tools-probe' }],
+    }).then(
+      () => true,
+      (e: unknown) => {
+        if (!(e instanceof PenpotApiError)) return true;
+        if (e.code === 'params-validation') return true;
+        if (e.status === 404) {
+          this.warn(
+            'Penpot backend has no partial saves (< 2.20): multi-commit writes are sent one commit per request when one fails.',
+          );
+          return false;
+        }
+        return true;
+      },
+    );
+    return this.partialSavesProbe;
+  }
+
+  private sendUpdate(
+    wire: 'transit' | 'json',
+    head: { fileId: Uuid; sessionId: string; revn: number; vern: number; features: string[] },
+    body: { changes: Change[] } | { commits: Commit[] },
+    shapeType: (id: string) => ShapeType | undefined,
+  ): Promise<RawUpdate> {
+    const commits = 'commits' in body ? body.commits : undefined;
+    if (wire === 'transit') {
+      const text = encodeUpdateFileBody(
+        {
+          id: head.fileId,
+          sessionId: head.sessionId,
+          revn: head.revn,
+          vern: head.vern,
+          features: head.features,
+          ...(commits
+            ? { changesWithMetadata: commits }
+            : { changes: (body as { changes: Change[] }).changes }),
+        },
+        { shapeType },
+      );
+      return this.rpc<RawUpdate>('update-file', undefined, {
+        transit: true,
+        rawBody: text,
+        accept: 'json',
+      });
+    }
+    const json: Record<string, unknown> = {
+      id: head.fileId,
+      revn: head.revn,
+      vern: head.vern,
+      sessionId: head.sessionId,
+      features: head.features,
+    };
+    if (commits) {
+      json['changesWithMetadata'] = commits.map((c) => ({
+        changes: c.changes.map(toJsonWire),
+        commitId: c.commitId,
+        ...(c.hintOrigin ? { hintOrigin: c.hintOrigin } : {}),
+      }));
+    } else json['changes'] = (body as { changes: Change[] }).changes.map(toJsonWire);
+    return this.rpc<RawUpdate>('update-file', json);
+  }
+
+  /**
+   * Partial save on a backend without it: one request per commit, in order,
+   * until one fails; that one and the rest are `rejected`, shaped like
+   * Penpot's own answer. `atomicError` is the failure of the all-in-one try
+   * (used when a single commit was sent).
+   */
+  private async saveCommitsOneByOne(
+    revn: number,
+    commits: Array<Commit & { commitId: Uuid }>,
+    atomicError: PenpotApiError,
+    send: (revn: number, body: { commits: Commit[] }) => Promise<RawUpdate>,
+  ): Promise<RawUpdate> {
+    const reject = (i: number, e: PenpotApiError): RejectedCommits => ({
+      commitIds: commits.slice(i).map((c) => c.commitId),
+      failedCommitId: commits[i]!.commitId,
+      error: errorOf(e),
+    });
+    if (commits.length === 1) return { revn, lagged: [], rejected: reject(0, atomicError) };
+    const lagged = new Map<string, LaggedEntry>();
+    let previousRevn: number | undefined;
+    let current = revn;
+    for (let i = 0; i < commits.length; i++) {
+      let r: RawUpdate;
+      try {
+        r = await send(current, { commits: [commits[i]!] });
+      } catch (e) {
+        if (!isCommitFailure(e)) throw e;
+        return {
+          revn: previousRevn ?? revn,
+          lagged: [...lagged.values()].sort((a, b) => a.revn - b.revn),
+          rejected: reject(i, e),
+        };
+      }
+      previousRevn ??= r.revn;
+      for (const l of r.lagged ?? []) lagged.set(l.id, l);
+      current = Math.max(r.revn + 1, ...(r.lagged ?? []).map((l) => l.revn));
+    }
+    // Every commit applied alone: the atomic failure came from their combination.
+    return {
+      revn: previousRevn ?? revn,
+      lagged: [...lagged.values()].sort((a, b) => a.revn - b.revn),
+    };
+  }
+
+  /** One page (pointers resolved). With `objectId`, only that shape and its children. */
+  async getPage(fileId: Uuid, pageId: Uuid, opts: { objectId?: Uuid } = {}): Promise<Page> {
+    const body: Record<string, unknown> = { fileId, pageId };
+    if (opts.objectId) body['objectId'] = opts.objectId;
+    return this.negotiate(fileId, [], (features) =>
+      this.rpc<Page>('get-page', { ...body, features }),
+    );
+  }
+
+  /**
+   * DTCG export of the file's tokens, or null when it has none. Penpot ≥ 2.20
+   * answers it (`get-file-tokens`); older backends lack that command, so the
+   * export is built here from the file's token library and `tokensStatus`
+   * (same document shape; theme `id` is the external id when there is one).
+   * `file` saves the extra read on those backends.
+   */
+  async getFileTokensDtcg(
+    fileId: Uuid,
+    file?: ReplicaFile,
+  ): Promise<Record<string, unknown> | null> {
+    if (this.fileTokensRpc) {
+      try {
+        return await this.rpc<Record<string, unknown> | null>('get-file-tokens', { fileId });
+      } catch (e) {
+        // Unknown command: 404 with no code (a missing file is `object-not-found`).
+        if (!(e instanceof PenpotApiError) || e.status !== 404 || e.code) throw e;
+        this.fileTokensRpc = false;
+      }
+    }
+    return dtcgFromFile(file ?? (await this.getFile(fileId)));
+  }
+
+  /** Files of a project with their `revn`/`vern` (one SQL query server side). */
+  async getProjectFiles(projectId: Uuid): Promise<ProjectFile[]> {
+    const files = await this.rpc<ProjectFile[]>('get-project-files', { projectId });
+    for (const f of files) {
+      const info = this.info(f.id);
+      info.projectId = f.projectId ?? projectId;
+      if (f.teamId) info.teamId = f.teamId;
+      info.revn = f.revn;
+      info.vern = f.vern;
+    }
+    return files;
+  }
+
+  /**
+   * Create an empty file. No features are declared: the file gets the
+   * team's, and nothing is enabled on the team as a side effect.
+   */
+  async createFile(projectId: Uuid, name: string): Promise<CreatedFile> {
+    const f = await this.rpc<Record<string, unknown>>('create-file', { name, projectId });
+    const out: CreatedFile = {
+      id: String(f['id']) as Uuid,
+      name: String(f['name']),
+      revn: Number(f['revn'] ?? 0),
+      vern: Number(f['vern'] ?? 0),
+      projectId: (f['projectId'] as Uuid | undefined) ?? projectId,
+      fileFeatures: Array.isArray(f['features']) ? (f['features'] as string[]) : [],
+    };
+    if (typeof f['teamId'] === 'string') out.teamId = f['teamId'] as Uuid;
+    const info = this.info(out.id);
+    info.projectId = out.projectId;
+    info.teamId = out.teamId;
+    info.revn = out.revn;
+    info.vern = out.vern;
+    info.fileFeatures = out.fileFeatures;
+    return out;
+  }
+
+  async renameFile(fileId: Uuid, name: string): Promise<{ id: Uuid; name: string }> {
+    return this.rpc('rename-file', { id: fileId, name });
+  }
+
+  /** Soft delete (Penpot keeps it in the trash for the team's retention period). */
+  async deleteFile(fileId: Uuid): Promise<void> {
+    await this.rpc('delete-file', { id: fileId });
+    this.files.delete(fileId);
+  }
+
+  /** Libraries linked to the file. */
+  async getFileLibraries(fileId: Uuid): Promise<Array<Record<string, unknown>>> {
+    return this.rpc('get-file-libraries', { fileId });
+  }
+
+  /** Custom fonts uploaded to the team. */
+  async getFontVariants(teamId: Uuid): Promise<FontVariant[]> {
+    return this.rpc('get-font-variants', { teamId });
+  }
+
+  /**
+   * Upload an image as file media. The type comes from the bytes, not the
+   * name; a declared `mime` that disagrees is an error.
+   */
+  async uploadMedia(
+    fileId: Uuid,
+    bytes: Uint8Array,
+    name: string,
+    mime?: string,
+  ): Promise<UploadedMedia> {
+    const detected = sniffImageType(bytes);
+    if (!detected) {
+      throw new Error(
+        `uploadMedia: ${name} is not a PNG, JPEG, GIF, WebP or SVG image (checked its bytes)`,
+      );
+    }
+    const declared = mime?.toLowerCase().split(';')[0]?.trim();
+    if (declared && normalizeMime(declared) !== detected) {
+      throw new Error(
+        `uploadMedia: ${name} was declared ${declared} but its bytes are ${detected}`,
+      );
+    }
+    const form = new FormData();
+    form.set('file-id', fileId);
+    form.set('name', name);
+    form.set('is-local', 'true');
+    form.set('content', new Blob([bytes as Uint8Array<ArrayBuffer>], { type: detected }), name);
+    return (await this.request<UploadedMedia>('upload-file-media-object', undefined, { form }))
+      .data;
+  }
+}
+
+/**
+ * JSON fallback: Penpot kebab-cases JSON map *keys* but `mod-obj`'s `attr`
+ * is a value, so `appliedTokens` would create a bogus `:appliedTokens`.
+ */
+function toJsonWire(c: Change): Change {
+  if (c.type !== 'mod-obj') return c;
+  return {
+    ...c,
+    operations: c.operations.map((op) =>
+      op.type === 'set' ? { ...op, attr: toKebab(op.attr) } : op,
+    ),
+  };
+}
+
+/** Shape id → type for every page and component of a file. */
+function collectShapeTypes(data: FileData): Map<string, ShapeType> {
+  const out = new Map<string, ShapeType>();
+  const add = (objects: Record<string, { type?: unknown }> | undefined) => {
+    for (const [id, o] of Object.entries(objects ?? {})) {
+      if (typeof o?.type === 'string') out.set(id, o.type as ShapeType);
+    }
+  };
+  for (const page of Object.values(data.pagesIndex ?? {})) add(page.objects as never);
+  for (const comp of Object.values(
+    (data as { components?: Record<string, { objects?: unknown }> }).components ?? {},
+  )) {
+    add(comp.objects as never);
+  }
+  return out;
+}
+
+type RawUpdate = { revn: number; lagged?: LaggedEntry[]; rejected?: RejectedCommits };
+
+/** Codes Penpot raises before applying any change: never a commit's fault. */
+const NOT_A_COMMIT_FAILURE = new Set([
+  'revn-conflict',
+  'vern-conflict',
+  'feature-not-supported',
+  'params-validation',
+  'file-feature-mismatch',
+]);
+
+/** A failure caused by the changes themselves (what Penpot ≥ 2.20 turns into `rejected`). */
+function isCommitFailure(e: unknown): e is PenpotApiError {
+  if (!(e instanceof PenpotApiError)) return false;
+  if (e.code && NOT_A_COMMIT_FAILURE.has(e.code)) return false;
+  if (e.type === 'authentication' || e.type === 'authorization' || e.type === 'not-found')
+    return false;
+  // 500 only with a Penpot error body (not a proxy page or a restart).
+  return e.status === 400 || (e.status === 500 && e.type !== undefined);
+}
+
+function errorOf(e: PenpotApiError): RejectedCommits['error'] {
+  const body = typeof e.body === 'object' && e.body !== null ? e.body : {};
+  const out: RejectedCommits['error'] = { type: e.type ?? 'unknown', code: e.code ?? null };
+  out.hint = e.hint ?? null;
+  if (Array.isArray(body['details'])) out.details = body['details'] as unknown[];
+  return out;
+}
+
+function normalizeMime(m: string): ImageType | string {
+  if (m === 'image/jpg') return 'image/jpeg';
+  if (m === 'image/svg') return 'image/svg+xml';
+  return m;
+}
+
+function decodeErrorBody(text: string, transit: boolean): PenpotErrorBody | string | undefined {
+  if (!text) return undefined;
+  try {
+    const v = transit ? parseTransit(text, JSON_COMPAT) : JSON.parse(text);
+    return v !== null && typeof v === 'object' ? (v as PenpotErrorBody) : text;
+  } catch {
+    return text;
+  }
+}

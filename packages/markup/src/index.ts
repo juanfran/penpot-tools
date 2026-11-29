@@ -1,0 +1,36 @@
+export {
+  toEditableMarkup,
+  editableNodes,
+  printNodes,
+  DEFAULT_IMAGE_URL,
+  type EditableMarkupOptions,
+  type MarkupSource,
+} from './serialize.ts';
+export {
+  planMarkupPatch,
+  MarkupError,
+  type MarkupPatchInput,
+  type MarkupPatchPlan,
+  type TextMeasurer,
+} from './patch.ts';
+export { type InstanceReport } from './instances.ts';
+export {
+  describeLanded,
+  planMarkupImport,
+  type MarkupImportInput,
+  type MarkupImportPlan,
+} from './import.ts';
+export { previewMarkup, type PreviewOptions } from './preview.ts';
+export { ATTR, LEGEND, ELIDED } from './dialect.ts';
+export { parseHtml, serializeNodes, type MElement, type MNode, type MText } from './html.ts';
+export { parseStyle, serializeStyle, normalizeValue } from './css.ts';
+export { defaultMeasure, type MeasureFn } from './measure.ts';
+export { fileFromPage } from './fixture.ts';
+export {
+  patchCssTable,
+  supportedCssMarkdown,
+  IMPORT_CSS,
+  IMPORT_DROPPED,
+  PATCH_REFUSED,
+  type CssSupportRow,
+} from './supported-css.ts';

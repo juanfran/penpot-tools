@@ -36,6 +36,24 @@ importers:
         specifier: ^4.1.5
         version: 4.1.5(@types/node@25.5.2)(@vitest/browser-playwright@4.1.5)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.3(@types/node@25.5.2)(typescript@6.0.2))(vite@8.0.5(@emnapi/core@1.10.0)(@emnapi/runtime@1.11.1)(@types/node@25.5.2)(esbuild@0.27.7)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.8.3))
 
+  apps/cli:
+    dependencies:
+      '@penpot-tools/markup':
+        specifier: workspace:*
+        version: link:../../packages/markup
+      '@penpot-tools/penpot-edit':
+        specifier: workspace:*
+        version: link:../../packages/penpot-edit
+      '@penpot-tools/penpot-geom':
+        specifier: workspace:*
+        version: link:../../packages/penpot-geom
+      '@penpot-tools/penpot-model':
+        specifier: workspace:*
+        version: link:../../packages/penpot-model
+      '@penpot-tools/penpot-text':
+        specifier: workspace:*
+        version: link:../../packages/penpot-text
+
   apps/electron:
     devDependencies:
       electron:
@@ -56,6 +74,18 @@ importers:
       '@penpot-tools/html-to-penpot':
         specifier: workspace:*
         version: link:../../packages/html-to-penpot
+      '@penpot-tools/markup':
+        specifier: workspace:*
+        version: link:../../packages/markup
+      '@penpot-tools/penpot-edit':
+        specifier: workspace:*
+        version: link:../../packages/penpot-edit
+      '@penpot-tools/penpot-model':
+        specifier: workspace:*
+        version: link:../../packages/penpot-model
+      '@penpot-tools/penpot-text':
+        specifier: workspace:*
+        version: link:../../packages/penpot-text
       playwright:
         specifier: ^1.59.1
         version: 1.59.1
@@ -266,6 +296,15 @@ importers:
       '@penpot-tools/converter':
         specifier: workspace:*
         version: link:../converter
+      '@penpot-tools/penpot-geom':
+        specifier: workspace:*
+        version: link:../penpot-geom
+      '@penpot-tools/penpot-model':
+        specifier: workspace:*
+        version: link:../penpot-model
+      '@penpot-tools/penpot-text':
+        specifier: workspace:*
+        version: link:../penpot-text
       playwright:
         specifier: ^1.59.1
         version: 1.59.1
@@ -276,6 +315,125 @@ importers:
       tsx:
         specifier: ^4.21.0
         version: 4.21.0
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.2
+      vitest:
+        specifier: ^4.1.5
+        version: 4.1.5(@types/node@25.5.2)(@vitest/browser-playwright@4.1.5)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.3(@types/node@25.5.2)(typescript@6.0.2))(vite@8.0.5(@emnapi/core@1.10.0)(@emnapi/runtime@1.11.1)(@types/node@25.5.2)(esbuild@0.27.7)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.8.3))
+
+  packages/markup:
+    dependencies:
+      '@penpot-tools/converter':
+        specifier: workspace:*
+        version: link:../converter
+      '@penpot-tools/html-to-penpot':
+        specifier: workspace:*
+        version: link:../html-to-penpot
+      '@penpot-tools/penpot-edit':
+        specifier: workspace:*
+        version: link:../penpot-edit
+      '@penpot-tools/penpot-geom':
+        specifier: workspace:*
+        version: link:../penpot-geom
+      '@penpot-tools/penpot-model':
+        specifier: workspace:*
+        version: link:../penpot-model
+      '@penpot-tools/penpot-text':
+        specifier: workspace:*
+        version: link:../penpot-text
+      playwright:
+        specifier: ^1.59.1
+        version: 1.59.1
+    devDependencies:
+      '@types/node':
+        specifier: ^25.5.2
+        version: 25.5.2
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.2
+      vitest:
+        specifier: ^4.1.5
+        version: 4.1.5(@types/node@25.5.2)(@vitest/browser-playwright@4.1.5)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.3(@types/node@25.5.2)(typescript@6.0.2))(vite@8.0.5(@emnapi/core@1.10.0)(@emnapi/runtime@1.11.1)(@types/node@25.5.2)(esbuild@0.27.7)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.8.3))
+
+  packages/penpot-edit:
+    dependencies:
+      '@penpot-tools/converter':
+        specifier: workspace:*
+        version: link:../converter
+      '@penpot-tools/penpot-geom':
+        specifier: workspace:*
+        version: link:../penpot-geom
+      '@penpot-tools/penpot-model':
+        specifier: workspace:*
+        version: link:../penpot-model
+      '@penpot-tools/penpot-text':
+        specifier: workspace:*
+        version: link:../penpot-text
+      zod:
+        specifier: ^4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@types/node':
+        specifier: ^25.5.2
+        version: 25.5.2
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.2
+      vitest:
+        specifier: ^4.1.5
+        version: 4.1.5(@types/node@25.5.2)(@vitest/browser-playwright@4.1.5)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.3(@types/node@25.5.2)(typescript@6.0.2))(vite@8.0.5(@emnapi/core@1.10.0)(@emnapi/runtime@1.11.1)(@types/node@25.5.2)(esbuild@0.27.7)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.8.3))
+
+  packages/penpot-geom:
+    dependencies:
+      '@penpot-tools/converter':
+        specifier: workspace:*
+        version: link:../converter
+    devDependencies:
+      '@types/node':
+        specifier: ^25.5.2
+        version: 25.5.2
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.2
+      vitest:
+        specifier: ^4.1.5
+        version: 4.1.5(@types/node@25.5.2)(@vitest/browser-playwright@4.1.5)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.3(@types/node@25.5.2)(typescript@6.0.2))(vite@8.0.5(@emnapi/core@1.10.0)(@emnapi/runtime@1.11.1)(@types/node@25.5.2)(esbuild@0.27.7)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.8.3))
+
+  packages/penpot-model:
+    dependencies:
+      '@penpot-tools/converter':
+        specifier: workspace:*
+        version: link:../converter
+      zod:
+        specifier: ^4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@types/node':
+        specifier: ^25.5.2
+        version: 25.5.2
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.2
+      vitest:
+        specifier: ^4.1.5
+        version: 4.1.5(@types/node@25.5.2)(@vitest/browser-playwright@4.1.5)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.3(@types/node@25.5.2)(typescript@6.0.2))(vite@8.0.5(@emnapi/core@1.10.0)(@emnapi/runtime@1.11.1)(@types/node@25.5.2)(esbuild@0.27.7)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.8.3))
+
+  packages/penpot-text:
+    dependencies:
+      '@penpot-tools/converter':
+        specifier: workspace:*
+        version: link:../converter
+      '@penpot-tools/penpot-model':
+        specifier: workspace:*
+        version: link:../penpot-model
+      playwright:
+        specifier: ^1.59.1
+        version: 1.59.1
+    devDependencies:
+      '@types/node':
+        specifier: ^25.5.2
+        version: 25.5.2
       typescript:
         specifier: ^6.0.2
         version: 6.0.2
@@ -2611,10 +2769,6 @@ packages:
   '@xmldom/xmldom@0.8.13':
     resolution: {integrity: sha512-KRYzxepc14G/CEpEGc3Yn+JKaAeT63smlDr+vjB8jRfgTBBI9wRj/nkQEO+ucV8p8I9bfKLWp37uHgFrbntPvw==}
     engines: {node: '>=10.0.0'}
-
-  '@xmldom/xmldom@0.9.10':
-    resolution: {integrity: sha512-A9gOqLdi6cV4ibazAjcQufGj0B1y/vDqYrcuP6d/6x8P27gRS8643Dj9o1dEKtB6O7fwxb2FgBmJS2mX7gpvdw==}
-    engines: {node: '>=14.6'}
 
   abbrev@4.0.0:
     resolution: {integrity: sha512-a1wflyaL0tHtJSmLSOVybYhy22vRih4eduhhrkcjgrWGnRfrZtovJ2FRjxuTtkkj47O/baf0R86QU5OuYpz8fA==}
@@ -7815,8 +7969,6 @@ snapshots:
 
   '@xmldom/xmldom@0.8.13': {}
 
-  '@xmldom/xmldom@0.9.10': {}
-
   abbrev@4.0.0: {}
 
   accepts@2.0.0:
@@ -9959,7 +10111,6 @@ snapshots:
 
   plist@3.1.1:
     dependencies:
-      '@xmldom/xmldom': 0.9.10
       base64-js: 1.5.1
       xmlbuilder: 15.1.1
 

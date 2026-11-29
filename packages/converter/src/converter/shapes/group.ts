@@ -2,11 +2,18 @@ import type { CircleShape, GroupShape, PathShape, Shape } from '../../penpot.typ
 import type { ConverterContext } from '../types';
 import { tag } from '../utils/html';
 import { mergeStyles } from '../utils/style';
-import { resolvePositionOutput } from '../visual/position';
+import {
+  combinedTransformStyle,
+  ownParentTransform,
+  resolvePositionOutput,
+} from '../visual/position';
+import { IDENTITY_MATRIX } from '../utils/transform';
 import { baseStylesNoTransform } from '../visual/base';
 import { hexOpacityToCss } from '../utils/color';
 import { renderShape } from './dispatch';
 import { shapeBox } from '../utils/geometry';
+import { pathContentToD } from '../utils/path-content';
+import { svgGradient } from '../utils/svg-gradient';
 
 function isSvgOnlyGroup(children: Shape[]): boolean {
   const visible = children.filter((c) => !c.hidden);
@@ -16,19 +23,35 @@ function isSvgOnlyGroup(children: Shape[]): boolean {
   return visible.every((c) => c.type === 'path' || c.type === 'circle');
 }
 
-function renderPathElement(shape: PathShape): string {
+/** A path of an svg-drawn group: its `<path>` and the gradients it paints with. */
+function renderPathElement(shape: PathShape): { el: string; defs: string } {
   const fills = shape.fills ?? [];
   const strokes = shape.strokes ?? [];
   const firstFill = fills[0];
   const firstStroke = strokes[0];
+  let defs = '';
 
-  const fillAttr = firstFill?.fillColor
-    ? hexOpacityToCss(firstFill.fillColor, firstFill.fillOpacity ?? 1)
-    : 'none';
+  let fillAttr = 'none';
+  let fillOpacityAttr: string | undefined;
+  if (firstFill?.fillColorGradient) {
+    const id = `fill-grad-${shape.id}`;
+    defs += svgGradient(firstFill.fillColorGradient, shape, id);
+    fillAttr = `url(#${id})`;
+    if ((firstFill.fillOpacity ?? 1) < 1) fillOpacityAttr = String(firstFill.fillOpacity);
+  } else if (firstFill?.fillColor) {
+    fillAttr = hexOpacityToCss(firstFill.fillColor, firstFill.fillOpacity ?? 1);
+  }
 
-  const strokeAttr = firstStroke?.strokeColor
-    ? hexOpacityToCss(firstStroke.strokeColor, firstStroke.strokeOpacity ?? 1)
-    : undefined;
+  let strokeAttr: string | undefined;
+  let strokeOpacityAttr: string | undefined;
+  if (firstStroke?.strokeColorGradient) {
+    const id = `stroke-grad-${shape.id}`;
+    defs += svgGradient(firstStroke.strokeColorGradient, shape, id);
+    strokeAttr = `url(#${id})`;
+    if ((firstStroke.strokeOpacity ?? 1) < 1) strokeOpacityAttr = String(firstStroke.strokeOpacity);
+  } else if (firstStroke?.strokeColor) {
+    strokeAttr = hexOpacityToCss(firstStroke.strokeColor, firstStroke.strokeOpacity ?? 1);
+  }
 
   const strokeWidthAttr = firstStroke?.strokeWidth ? String(firstStroke.strokeWidth) : undefined;
 
@@ -37,14 +60,17 @@ function renderPathElement(shape: PathShape): string {
       | Record<string, string>
       | undefined) ?? {};
 
-  return tag('path', {
-    d: shape.content,
+  const el = tag('path', {
+    d: pathContentToD(shape.content),
     fill: fillAttr,
+    'fill-opacity': fillOpacityAttr,
     stroke: strokeAttr,
+    'stroke-opacity': strokeOpacityAttr,
     'stroke-width': strokeWidthAttr,
     'fill-rule': svgAttrs['fillRule'],
     'clip-rule': svgAttrs['clipRule'],
   });
+  return { el, defs };
 }
 
 function renderCircleElement(shape: CircleShape): string {
@@ -107,15 +133,25 @@ function renderGroupAsSvg(shape: GroupShape, children: Shape[], ctx: ConverterCo
   const vw = shape.width;
   const vh = shape.height;
 
-  const base = baseStylesNoTransform(shape, ctx);
+  // The paths inside are drawn in world coordinates: no own transform, only
+  // the counter-transform of a transformed parent.
+  const base = mergeStyles(
+    baseStylesNoTransform(shape, ctx),
+    combinedTransformStyle(shape, ctx, IDENTITY_MATRIX),
+  );
   const posStyle = resolvePositionOutput(shape, ctx);
 
   const style = mergeStyles(posStyle, base);
 
+  let defs = '';
   const inner = children
     .filter((c) => !c.hidden)
     .map((c) => {
-      if (c.type === 'path') return renderPathElement(c as PathShape);
+      if (c.type === 'path') {
+        const p = renderPathElement(c as PathShape);
+        defs += p.defs;
+        return p.el;
+      }
       if (c.type === 'circle') return renderCircleElement(c as CircleShape);
       return '';
     })
@@ -134,7 +170,7 @@ function renderGroupAsSvg(shape: GroupShape, children: Shape[], ctx: ConverterCo
       fill: 'none',
       style: style || undefined,
     },
-    inner,
+    (defs ? tag('defs', {}, defs) : '') + inner,
   );
 }
 
@@ -144,11 +180,13 @@ export function renderGroup(
   objects: Record<string, Shape>,
   ctx: ConverterContext,
 ): string {
-  if (isSvgOnlyGroup(children)) {
+  if (ctx.svgGroups !== false && isSvgOnlyGroup(children)) {
     return renderGroupAsSvg(shape, children, ctx);
   }
 
-  const base = baseStylesNoTransform(shape, ctx);
+  // Like a board: a rotated group draws rotated and lays its children out in
+  // its unrotated frame.
+  const base = mergeStyles(baseStylesNoTransform(shape, ctx), combinedTransformStyle(shape, ctx));
   const posStyle = resolvePositionOutput(shape, ctx);
   const maskStyle = shape.maskedGroup ? 'overflow: hidden;' : '';
 
@@ -172,6 +210,7 @@ export function renderGroup(
     _parentLayoutItemStyles: undefined,
     _offsetX: shapeBox(shape).x,
     _offsetY: shapeBox(shape).y,
+    _parentTransform: ownParentTransform(shape),
   };
   const inner = children.map((child) => renderShape(child, objects, childCtx)).join('');
 

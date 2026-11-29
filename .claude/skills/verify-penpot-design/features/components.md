@@ -33,21 +33,46 @@ Preconditions:
   `pricing-card` spec's `preserve` checks need this snapshot.
 - **Build the design.** Run `$P play $R $F/pricing-card/steps.json`. Prints
   `PLAY OK`.
+- **Make the buttons components.** Run
+  `$P play $R $F/pricing-card/components.json`. It makes `Choose plan` and
+  `Details` `Button` mains where they are, combines them as variants with a
+  `Type` property (`Primary`, `Secondary`), moves the variant set out of the
+  card (below it on the page) and sets `Actions` back to hug, then
+  instantiates a copy of each variant straight into `Actions` (index 0 and 1)
+  and names the copies `Choose plan` and `Details`. Prints `PLAY OK`.
 - **Record the result.** Run `$P snapshot $R after`.
+- **See it.** Run `$P render $R "Pricing card" card`; both buttons sit inside
+  the card's `Actions` row.
 - **Audit.** Run `$P audit $R $F/pricing-card/spec.json after components.`.
   `components.defined.Button`, `components.variants.Button`,
   `components.instance.Choose plan` (`Type=Primary`) and
   `components.instance.Details` (`Type=Secondary`) read `PASS`.
-- **See it.** Run `$P editor $R`; `editor.png` shows the layers. Copies show
-  the component icon in the layer panel.
+- **Open the editor.** Run `$P editor $R`; `editor.png` shows the layers.
+  Copies show the component icon in the layer panel.
 
 ## Gotchas
 
-- Last proof run (2026-11-24, MCP `00088f6`) failed every `components.*` check:
-  no MCP tool creates components, and `create_design_from_html` ignores
-  `data-component` and `data-variant`. When a tool for this lands, add its call
-  to `fixtures/pricing-card/steps.json`; do not loosen the spec.
+- Last proof run (2026-11-28, MCP `9882f0f`, run
+  `20261128-090941-components-v3`): the full pricing-card spec passes 53/53,
+  including `visual.card` (2.50 %) and `editor.opens`. `$N` references hit
+  the variant they name, the copies are laid out in the `Actions` row
+  (Penpot's render and the editor agree), and the variant set moves with
+  `edit` `reparent`.
+- Moving the variant set out leaves `Actions` empty for a moment; Penpot then
+  keeps the hugging row at its last size as fixed (97 px, the set's height).
+  The MCP says so ("`Actions` is now empty … to hug again: edit set {
+  layoutItemVSizing: 'auto' }"); the fixture's `set` op does that. Without it
+  the row stays 97 px tall and overflows the card.
+- Same component results at MCP `64d4c02`, where only `visual.card` failed.
+- Earlier run (2026-11-28, MCP `9b368f2`) failed: `$1` resolved to the first
+  variant, copies placed into a flex board were not laid out, and a variant
+  set could not be moved.
+- `write_markup` import ignores `data-component` / `data-variant` (no
+  warning); the `components` calls do that work.
 - `get-file` lists deleted components with `deleted: true`; the audit skips
   them.
 - A main component placed inside the card would pass `defined` but fail
   `instance` for that layer: the audit requires a copy (`mainInstance` unset).
+- The copies' children keep the mains' names (`Choose plan label`), so those
+  names are no longer unique on the page after this journey: address them
+  with a selector (`path`, `within`), not `${shape:…}`.

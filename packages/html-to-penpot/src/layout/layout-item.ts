@@ -1,62 +1,221 @@
 import type { LayoutItemSizing } from '@penpot-tools/converter/types';
-import type { PickedComputedStyle } from '../types';
+import type { MeasuredNode, PickedComputedStyle } from '../types';
 import { parseNumber, parsePx } from '../build/css';
+import { ALIGN_ITEMS } from './flex';
 
 export interface LayoutItemFields {
   layoutItemHSizing?: LayoutItemSizing;
   layoutItemVSizing?: LayoutItemSizing;
+  layoutItemMinW?: number;
+  layoutItemMaxW?: number;
+  layoutItemMinH?: number;
+  layoutItemMaxH?: number;
+  layoutItemMargin?: { m1: number; m2: number; m3: number; m4: number };
+  layoutItemMarginType?: 'simple' | 'multiple';
+  layoutItemAlignSelf?: 'start' | 'end' | 'center' | 'stretch';
+  layoutItemAbsolute?: boolean;
+  layoutItemZIndex?: number;
 }
 
 function isRow(parentStyle: PickedComputedStyle): boolean {
   const dir = parentStyle.flexDirection;
-  return dir === 'row' || dir === 'row-reverse' || dir === '' || dir === 'normal';
+  return dir === 'row' || dir === 'row-reverse' || dir === '' || dir === 'normal' || !dir;
+}
+
+/** An authored length that fixes the size (`120px`, `10rem`…; not `auto`/`%`/content keywords). */
+export function isFixedLength(v: string | undefined): boolean {
+  if (!v) return false;
+  const t = v.trim();
+  if (/^(auto|initial|inherit|unset|revert|none|min-content|max-content|fit-content.*)$/.test(t))
+    return false;
+  if (t.includes('%')) return false;
+  return /\d/.test(t);
+}
+
+export interface LayoutItemOptions {
+  /** What kind of shape the child becomes: hugging only makes sense for content boxes. */
+  childKind?: 'frame' | 'text-auto-width' | 'text-auto-height' | 'text-fixed' | 'leaf';
+  /** Is the parent a grid (sizing is relative to the cell) rather than flex. */
+  grid?: boolean;
+  /** Extra margin added around the shape (a text leaf's padding). */
+  extraMargin?: { top: number; right: number; bottom: number; left: number };
 }
 
 /**
- * Resolve `layoutItemH/VSizing` for a flex child from its computed style and
- * its parent's flex direction. Mirrors the converter's reverse mapping in
- * `layout/layout-item.ts`:
+ * Resolve the layout-item fields of a flex/grid child from computed and
+ * authored styles. Sizing (Penpot fill / fix / auto):
  *
- *   - flex-grow > 0 on the main axis → 'fill'
- *   - explicit width / height in px → 'fix'
- *   - otherwise → 'auto' (content-sized)
+ *   - main axis (flex): `flex-grow > 0` → fill; an authored length
+ *     (`width`/`height`/`flex-basis`) → fix; else auto (hug), except leaves
+ *     (rects, images: nothing to hug) → fix;
+ *   - cross axis / grid: stretched (`align-self`/`align-items` stretch or
+ *     normal, no authored length) → fill; authored → fix; else auto (leaves: fix);
+ *   - texts: auto-width → auto on both axes, auto-height → auto vertically.
  *
- * `align-self: stretch` (or default with `align-items: stretch` on the parent)
- * maps to `'fill'` on the cross axis.
+ * `data-sizing="<h> <v>"` overrides (handled by the caller). Also: min/max
+ * lengths, margins (`layoutItemMargin`), `align-self`, `position:absolute`
+ * (`layoutItemAbsolute`) and `z-index`.
  */
 export function layoutItemFromComputed(
   parentStyle: PickedComputedStyle,
   childStyle: PickedComputedStyle,
+  child?: Pick<MeasuredNode, 'authored' | 'inlineStyle'>,
+  opts: LayoutItemOptions = {},
 ): LayoutItemFields {
-  const row = isRow(parentStyle);
-  const grow = parseNumber(childStyle.flexGrow) ?? 0;
-  const widthPx = parsePx(childStyle.width);
-  const heightPx = parsePx(childStyle.height);
+  const out: LayoutItemFields = {};
+  const authored = child?.authored ?? {};
+  const inlineW = /(?:^|;)\s*width\s*:/i.test(child?.inlineStyle ?? '');
+  const inlineH = /(?:^|;)\s*height\s*:/i.test(child?.inlineStyle ?? '');
+  // Fixtures without `authored`: fall back to the computed px value (the old rule).
+  const hasAuthored = child?.authored !== undefined;
+  const fixedW = hasAuthored
+    ? isFixedLength(authored['width'])
+    : inlineW || parsePx(childStyle.width) !== null;
+  const fixedH = hasAuthored
+    ? isFixedLength(authored['height'])
+    : inlineH || parsePx(childStyle.height) !== null;
 
-  const crossStretch = parentStyle.alignItems === 'stretch' || parentStyle.alignItems === 'normal';
+  const kind = opts.childKind ?? 'frame';
+  const leaf = kind === 'leaf';
+  const alignSelf =
+    childStyle.alignSelf && childStyle.alignSelf !== 'auto' ? childStyle.alignSelf : '';
+  const crossAlign = alignSelf || parentStyle.alignItems || 'normal';
+  const crossStretch = crossAlign === 'stretch' || crossAlign === 'normal';
 
   let h: LayoutItemSizing;
   let v: LayoutItemSizing;
-
-  if (row) {
-    // Main axis = horizontal
-    if (grow > 0) h = 'fill';
-    else if (widthPx !== null) h = 'fix';
-    else h = 'auto';
-    // Cross axis = vertical
-    if (crossStretch) v = 'fill';
-    else if (heightPx !== null) v = 'fix';
-    else v = 'auto';
+  if (opts.grid) {
+    const jSelf =
+      childStyle.justifySelf && childStyle.justifySelf !== 'auto' ? childStyle.justifySelf : '';
+    const jAlign = jSelf || parentStyle.justifyItems || 'normal';
+    const hStretch =
+      (jAlign === 'stretch' || jAlign === 'normal' || jAlign === 'legacy') && !fixedW;
+    const vStretch = crossStretch && !fixedH;
+    h = hStretch ? 'fill' : fixedW || leaf ? 'fix' : 'auto';
+    v = vStretch ? 'fill' : fixedH || leaf ? 'fix' : 'auto';
   } else {
-    // Main axis = vertical
-    if (grow > 0) v = 'fill';
-    else if (heightPx !== null) v = 'fix';
-    else v = 'auto';
-    // Cross axis = horizontal
-    if (crossStretch) h = 'fill';
-    else if (widthPx !== null) h = 'fix';
-    else h = 'auto';
+    const grow = parseNumber(childStyle.flexGrow) ?? 0;
+    const basisFixed = hasAuthored ? isFixedLength(authored['flex-basis']) : false;
+    const row = isRow(parentStyle);
+    const mainFixed = (row ? fixedW : fixedH) || basisFixed;
+    const crossFixed = row ? fixedH : fixedW;
+    const main: LayoutItemSizing = grow > 0 ? 'fill' : mainFixed || leaf ? 'fix' : 'auto';
+    const cross: LayoutItemSizing =
+      // Wrapping lines too: CSS stretches an item to its line, and so does
+      // Penpot's `fill` (`calc-fill-height-data`: the line's cross size).
+      crossStretch && !crossFixed ? 'fill' : crossFixed || leaf ? 'fix' : 'auto';
+    h = row ? main : cross;
+    v = row ? cross : main;
+  }
+  if (childStyle.position === 'absolute' || childStyle.position === 'fixed') {
+    // Out of the flow: nothing stretches or grows it.
+    h = 'fix';
+    v = 'fix';
+  }
+  if (kind === 'text-auto-width') {
+    if (h !== 'fill') h = 'auto';
+    if (v !== 'fill') v = 'auto';
+  } else if (kind === 'text-auto-height') {
+    if (v !== 'fill') v = 'auto';
+    if (h === 'auto') h = 'fix';
+  } else if (kind === 'text-fixed') {
+    if (h === 'auto') h = 'fix';
+    if (v === 'auto') v = 'fix';
+  }
+  out.layoutItemHSizing = h;
+  out.layoutItemVSizing = v;
+
+  const lim = (prop: string, computed: string | undefined): number | undefined => {
+    if (hasAuthored && !isFixedLength(authored[prop])) return undefined;
+    const n = parsePx(computed ?? '');
+    return n !== null && n > 0 ? n : undefined;
+  };
+  const minW = lim('min-width', childStyle.minWidth);
+  const maxW = lim('max-width', childStyle.maxWidth);
+  const minH = lim('min-height', childStyle.minHeight);
+  const maxH = lim('max-height', childStyle.maxHeight);
+  if (minW !== undefined) out.layoutItemMinW = minW;
+  if (maxW !== undefined) out.layoutItemMaxW = maxW;
+  if (minH !== undefined) out.layoutItemMinH = minH;
+  if (maxH !== undefined) out.layoutItemMaxH = maxH;
+
+  const extra = opts.extraMargin ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  const m = {
+    m1: (parsePx(childStyle.marginTop ?? '') ?? 0) + extra.top,
+    m2: (parsePx(childStyle.marginRight ?? '') ?? 0) + extra.right,
+    m3: (parsePx(childStyle.marginBottom ?? '') ?? 0) + extra.bottom,
+    m4: (parsePx(childStyle.marginLeft ?? '') ?? 0) + extra.left,
+  };
+  if (m.m1 || m.m2 || m.m3 || m.m4) {
+    out.layoutItemMargin = m;
+    out.layoutItemMarginType =
+      m.m1 === m.m2 && m.m2 === m.m3 && m.m3 === m.m4 ? 'simple' : 'multiple';
   }
 
-  return { layoutItemHSizing: h, layoutItemVSizing: v };
+  if (alignSelf && ALIGN_ITEMS[alignSelf] && !opts.grid) {
+    out.layoutItemAlignSelf = ALIGN_ITEMS[alignSelf] as LayoutItemFields['layoutItemAlignSelf'];
+  }
+  if (childStyle.position === 'absolute' || childStyle.position === 'fixed') {
+    out.layoutItemAbsolute = true;
+  }
+  const z = parseNumber(childStyle.zIndex ?? '');
+  if (z !== null && z !== 0) out.layoutItemZIndex = z;
+  return out;
+}
+
+export type TextGrowType = 'auto-width' | 'auto-height' | 'fixed';
+
+export interface TextSizingFacts {
+  /** The text's line is wider than its box (a `nowrap` text overflowing a stretched box). */
+  overflowsWidth?: boolean;
+  /** The height is the author's (a fixed `height`). */
+  fixedHeight?: boolean;
+  /** `data-sizing` set the vertical sizing (the author asked for it). */
+  explicitV?: boolean;
+}
+
+/**
+ * The grow type of a text agreeing with its layout sizing. Penpot ignores
+ * `fill` on an axis the grow type sizes from the content (`auto-width`: both,
+ * `auto-height`: the height), so a `fill` + `auto-width` text shrinks to its
+ * content on the next edit. Penpot's own rule when the layout resizes a text
+ * (`next-grow-type`): a width change makes `auto-width` → `auto-height`, a
+ * height change makes it `fixed`. Mutates `item`'s sizing where the axis
+ * cannot be `fill`; returns the grow type.
+ *
+ * - `fill` width + `auto-width` → `auto-height` (`fixed` when the height is
+ *   `fill` or authored); a `nowrap` line wider than the box keeps
+ *   `auto-width` and hugs (it looks as CSS drew it: overflowing);
+ * - `fill` height + `auto-height` → `fixed`;
+ * - `fill` height + `auto-width` (hugging width): the box is its line's
+ *   height (a taller one is already `fixed`), so the stretch is dropped
+ *   (`auto`) unless `data-sizing` asked for it (then `fixed` + `fix` width).
+ */
+export function textGrowForSizing(
+  grow: TextGrowType,
+  item: Record<string, unknown> & { layoutItemHSizing?: unknown; layoutItemVSizing?: unknown },
+  facts: TextSizingFacts = {},
+): TextGrowType {
+  if (grow === 'fixed') return grow;
+  let g: TextGrowType = grow;
+  if (g === 'auto-width' && item.layoutItemHSizing === 'fill') {
+    if (facts.overflowsWidth) item.layoutItemHSizing = 'auto';
+    else {
+      g = 'auto-height';
+      if (facts.fixedHeight && item.layoutItemVSizing !== 'fill') {
+        g = 'fixed';
+        item.layoutItemVSizing = 'fix';
+      }
+    }
+  }
+  if (item.layoutItemVSizing === 'fill') {
+    if (g === 'auto-height') g = 'fixed';
+    else if (g === 'auto-width') {
+      if (facts.explicitV) {
+        g = 'fixed';
+        item.layoutItemHSizing = 'fix';
+      } else item.layoutItemVSizing = 'auto';
+    }
+  }
+  return g;
 }

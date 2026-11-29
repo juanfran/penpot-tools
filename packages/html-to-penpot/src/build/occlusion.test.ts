@@ -341,4 +341,23 @@ describe('detectOcclusions', () => {
 
     expect(detectOcclusions([root, small, big], ROOT_ID)).toEqual([]);
   });
+
+  it('collapses several covered layers into one warning per coverer', () => {
+    const a = makeRect({ id: 'a', name: 'A', x: 0, y: 0, width: 10, height: 10 });
+    const b = makeRect({ id: 'b', name: 'B', x: 20, y: 0, width: 10, height: 10 });
+    const top = makeRect({ id: 't', name: 'Panel', x: 0, y: 0, width: 50, height: 50 });
+    const w = detectOcclusions([a, b, top] as Shape[], ROOT_ID);
+    expect(w).toHaveLength(1);
+    expect(w[0]).toContain('"A", "B" are fully covered by later sibling "Panel"');
+  });
+
+  it('skips a positioned overlay over in-flow content', () => {
+    const a = makeRect({ id: 'a', name: 'A', x: 0, y: 0, width: 10, height: 10 });
+    const modal = makeRect({ id: 'm', name: 'Modal', x: 0, y: 0, width: 50, height: 50 });
+    expect(detectOcclusions([a, modal] as Shape[], ROOT_ID, new Set(['m' as Uuid]))).toEqual([]);
+    // Two positioned layers stacked still warn.
+    expect(
+      detectOcclusions([a, modal] as Shape[], ROOT_ID, new Set(['a', 'm'] as Uuid[])),
+    ).toHaveLength(1);
+  });
 });

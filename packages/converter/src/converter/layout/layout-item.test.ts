@@ -166,8 +166,44 @@ describe('layoutItemMarginStyle', () => {
 
   it('emits 4-value margin when sides differ', () => {
     expect(
-      layoutItemMarginStyle(makeShape({ layoutItemMargin: { m1: 4, m2: 8, m3: 12, m4: 16 } })),
+      layoutItemMarginStyle(
+        makeShape({
+          layoutItemMargin: { m1: 4, m2: 8, m3: 12, m4: 16 },
+          layoutItemMarginType: 'multiple',
+        }),
+      ),
     ).toBe('margin: 4px 8px 12px 16px;');
+  });
+
+  it('reads a simple margin as the editor lays it out: m1..m4 as stored', () => {
+    // WASM layout (the editor we check against); see docs/penpot-deviations.md
+    expect(
+      layoutItemMarginStyle(
+        makeShape({
+          layoutItemMargin: { m1: 0, m2: -16, m3: 0, m4: -16 },
+          layoutItemMarginType: 'simple',
+        }),
+      ),
+    ).toBe('margin: 0px -16px 0px -16px;');
+    expect(
+      layoutItemMarginStyle(
+        makeShape({
+          layoutItemMargin: { m1: 4, m2: 8, m3: 12, m4: 16 },
+          layoutItemMarginType: 'simple',
+        }),
+      ),
+    ).toBe('margin: 4px 8px 12px 16px;');
+  });
+
+  it('keeps negative margins', () => {
+    expect(
+      layoutItemMarginStyle(
+        makeShape({
+          layoutItemMargin: { m1: 0, m2: -16, m3: 0, m4: -16 },
+          layoutItemMarginType: 'multiple',
+        }),
+      ),
+    ).toBe('margin: 0px -16px 0px -16px;');
   });
 
   it('handles zero margins', () => {

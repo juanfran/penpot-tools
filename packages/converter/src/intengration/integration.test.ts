@@ -14,6 +14,7 @@ const PLACEHOLDER_IMAGE =
 const ctx: ConverterContext = {
   resolveImageUrl: () => PLACEHOLDER_IMAGE,
   format: false,
+  inferWrapFromPositions: true,
 };
 
 describe('integration', () => {
@@ -260,6 +261,19 @@ describe('integration', () => {
     expect(html).not.toMatch(/<section[^>]*data-tag/);
     const el = await mount({ html, fonts });
     await expect(el).toMatchScreenshot('text-html-escape');
+  });
+
+  it('rotated and flipped shapes render like Penpot (matrix only, no cancelling rotate)', async () => {
+    // Real Penpot geometry: unrotated selrect + centre-relative `transform`.
+    // The red rect is rotated 30deg clockwise, the orange ellipse 330deg, the
+    // blue / green rects are flipX / flipY (their rounded corner moves).
+    const page = getPage('rotation-flip');
+    const shape = page.objects['7a1e0000-0000-4000-8000-000000000001'];
+    const { html, fonts } = await convertShape(shape, page.objects, ctx);
+    expect(html).toContain('transform: matrix(0.866, 0.5, -0.5, 0.866, 0, 0);');
+    expect(html).not.toContain('rotate(');
+    const el = await mount({ html, fonts });
+    await expect(el).toMatchScreenshot('rotation-flip');
   });
 
   it('fillOpacity:0 overrides appliedTokens.fill and emits no background', async () => {

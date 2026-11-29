@@ -1,0 +1,179 @@
+/**
+ * Splitting a plan when some preconditions fail.
+ *
+ * Every change is mapped to the entities it targets or depends on (its
+ * "refs") and the ones it creates. A change whose refs include a failed
+ * entity is dropped; whatever it would have created becomes failed too, so
+ * changes that build on it (children added to a dropped board, edits of a
+ * dropped shape…) are dropped transitively. `reg-objects` only loses the
+ * dropped ids. Deleting a shape also depends on its whole subtree: if any
+ * descendant changed since it was read, the delete is dropped rather than
+ * taking that change with it.
+ *
+ * The caller then checks the reduced plan structurally (see `simulate`) and
+ * refuses everything if it would leave the tree inconsistent.
+ */
+import type { Change } from '@penpot-tools/penpot-model';
+import { getChildrenIds, ROOT_ID, type Objects } from './apply/util.ts';
+import type { Precondition, ReplicaFile, Uuid } from './types.ts';
+
+type Rec = Record<string, unknown>;
+
+export function entityKey(p: Pick<Precondition, 'kind' | 'pageId' | 'shapeId'>): string {
+  const kind = p.kind ?? 'shape';
+  if (kind === 'shape') return `shape|${p.pageId}|${p.shapeId}`;
+  if (kind === 'token') return `token|${p.pageId}|${p.shapeId}`;
+  return `${kind}|${p.shapeId}`;
+}
+
+const shapeKey = (pageId: unknown, id: unknown) => `shape|${String(pageId)}|${String(id)}`;
+
+interface Deps {
+  refs: string[];
+  creates: string[];
+}
+
+/** Entities a change depends on / creates, as `entityKey`s. */
+export function changeDeps(file: ReplicaFile, change: Change): Deps {
+  const c = change as unknown as Rec;
+  const page = c['pageId'] ?? `component:${String(c['componentId'])}`;
+  const refs: string[] = [];
+  const creates: string[] = [];
+  const objects = c['pageId']
+    ? ((file.data.pagesIndex[c['pageId'] as string]?.objects ?? {}) as Objects)
+    : ({} as Objects);
+  switch (change.type) {
+    case 'add-obj':
+      refs.push(shapeKey(page, c['id']));
+      for (const k of ['parentId', 'frameId']) {
+        if (c[k] && c[k] !== ROOT_ID) refs.push(shapeKey(page, c[k]));
+      }
+      creates.push(shapeKey(page, c['id']));
+      break;
+    case 'mod-obj':
+      refs.push(shapeKey(page, c['id']));
+      break;
+    case 'del-obj':
+      refs.push(shapeKey(page, c['id']));
+      for (const d of getChildrenIds(objects, c['id'] as Uuid)) refs.push(shapeKey(page, d));
+      break;
+    case 'mov-objects':
+      refs.push(shapeKey(page, c['parentId']));
+      for (const id of c['shapes'] as Uuid[]) {
+        refs.push(shapeKey(page, id));
+        const pp = objects[id]?.parentId;
+        if (pp && pp !== ROOT_ID) refs.push(shapeKey(page, pp));
+      }
+      break;
+    case 'reorder-children':
+      refs.push(shapeKey(page, c['parentId']));
+      break;
+    case 'add-page':
+    case 'mod-page':
+    case 'del-page':
+    case 'mov-page': {
+      const id = (c['id'] ?? (c['page'] as Rec | undefined)?.['id']) as string;
+      refs.push(`page|${id}`);
+      if (change.type === 'add-page') creates.push(`page|${id}`);
+      break;
+    }
+    case 'add-color':
+    case 'mod-color':
+    case 'del-color':
+      refs.push(`color|${String(c['id'] ?? (c['color'] as Rec)['id'])}`);
+      break;
+    case 'add-typography':
+    case 'mod-typography':
+    case 'del-typography':
+      refs.push(`typography|${String(c['id'] ?? (c['typography'] as Rec)['id'])}`);
+      break;
+    case 'add-component':
+    case 'mod-component':
+    case 'del-component':
+    case 'restore-component':
+      refs.push(`component|${String(c['id'])}`);
+      if (c['mainInstanceId'] && c['mainInstancePage'])
+        refs.push(shapeKey(c['mainInstancePage'], c['mainInstanceId']));
+      break;
+    case 'set-guide':
+    case 'set-flow':
+    case 'set-default-grid':
+      refs.push(`page|${String(c['pageId'])}`);
+      break;
+    case 'set-plugin-data': {
+      const kind = c['objectType'] as string;
+      if (kind === 'shape') refs.push(shapeKey(page, c['objectId']));
+      else if (kind !== 'file') refs.push(`${kind}|${String(c['objectId'])}`);
+      break;
+    }
+    case 'set-token':
+      refs.push(
+        `token|${String(c['setId'])}|${String(c['tokenId'])}`,
+        `token-set|${String(c['setId'])}`,
+      );
+      break;
+    case 'set-token-set':
+      refs.push(`token-set|${String(c['id'])}`);
+      creates.push(`token-set|${String(c['id'])}`);
+      break;
+    case 'set-token-theme':
+      refs.push(`token-theme|${String(c['id'])}`);
+      break;
+    default:
+      break;
+  }
+  return { refs, creates };
+}
+
+export interface PartitionResult {
+  kept: Change[];
+  dropped: Array<{ index: number; change: Change; reason: string }>;
+}
+
+/** Drop the changes that depend on `failedKeys` (transitively). */
+export function partitionChanges(
+  file: ReplicaFile,
+  changes: readonly Change[],
+  failedKeys: ReadonlySet<string>,
+): PartitionResult {
+  const blocked = new Map<string, string>([...failedKeys].map((k) => [k, 'precondition failed']));
+  const deps = changes.map((c) => changeDeps(file, c));
+  const droppedAt = new Map<number, string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    changes.forEach((c, i) => {
+      if (droppedAt.has(i) || c.type === 'reg-objects') return;
+      const hit = deps[i]!.refs.find((r) => blocked.has(r));
+      if (hit === undefined) return;
+      droppedAt.set(i, `depends on ${hit.split('|').slice(1).join(' ')} (${blocked.get(hit)})`);
+      for (const k of deps[i]!.creates) {
+        if (!blocked.has(k)) {
+          blocked.set(k, `its change #${i} was dropped`);
+          changed = true;
+        }
+      }
+    });
+  }
+  const kept: Change[] = [];
+  const dropped: PartitionResult['dropped'] = [];
+  changes.forEach((c, i) => {
+    const reason = droppedAt.get(i);
+    if (reason) {
+      dropped.push({ index: i, change: c, reason });
+      return;
+    }
+    if (c.type === 'reg-objects' && blocked.size > 0) {
+      const page = c.pageId ?? `component:${String(c.componentId)}`;
+      const shapes = c.shapes.filter((id) => !blocked.has(shapeKey(page, id)));
+      if (shapes.length === 0) {
+        dropped.push({ index: i, change: c, reason: 'all its shapes were dropped' });
+        return;
+      }
+      kept.push({ ...c, shapes });
+      return;
+    }
+    kept.push(c);
+  });
+  return { kept, dropped };
+}

@@ -1,0 +1,334 @@
+/**
+ * Read tools built on the engine's replica: `find`, `lint`, and the
+ * editable markup behind `get_html({editable:true})`.
+ */
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import { toEditableMarkup } from '@penpot-tools/markup';
+import {
+  didYouMean,
+  findShapes,
+  LINT_CHECKS,
+  lintDesign,
+  type LintCheck,
+  type LintIssue,
+  type ReplicaFile,
+  type Selector,
+  type Uuid,
+} from '@penpot-tools/penpot-edit';
+import { engine, rememberRead } from '../runtime.ts';
+import { requireToken } from '../state.ts';
+import { EDITABLE_OPTIONS, markupHeader } from './markup-header.ts';
+import { guard, ok } from './result.ts';
+import { pageForShapes, pageName, pageOf, resolveIds, type Target } from './target.ts';
+
+/** The viewer's page, when the viewer shows this file. */
+function viewerPage(t: Target, fileId: string): string | undefined {
+  return t.selection?.fileId === fileId ? t.selection.pageId : undefined;
+}
+import { READ_ANNOTATIONS } from './write/schemas.ts';
+
+const ROOT = '00000000-0000-0000-0000-000000000000';
+
+const LAYERS_PER_GROUP = 3;
+
+/**
+ * Lint issues as text, compact: errors one line each, in full. Warnings and
+ * infos with the same check, message and fix are grouped ("N layers: …",
+ * the first few layers named), and each check lists at most `maxPerCheck`
+ * such lines per severity, the rest counted. Infos are only counted unless
+ * `includeInfo`.
+ */
+export function formatLintIssues(
+  issues: readonly LintIssue[],
+  opts: { includeInfo?: boolean; maxPerCheck?: number } = {},
+): string[] {
+  const max = opts.maxPerCheck ?? 12;
+  const layer = (i: LintIssue) => `${i.path || i.name} (${i.shapeId})`;
+  const tail = (i: LintIssue) => `${i.message}${i.fix ? ` → ${i.fix}` : ''}`;
+  const lines: string[] = [];
+  for (const i of issues)
+    if (i.severity === 'error') lines.push(`error ${i.check} ${layer(i)}: ${tail(i)}`);
+
+  for (const severity of ['warning', 'info'] as const) {
+    const of = issues.filter((i) => i.severity === severity);
+    if (!of.length) continue;
+    if (severity === 'info' && !opts.includeInfo) {
+      const by = new Map<string, number>();
+      for (const i of of) by.set(i.check, (by.get(i.check) ?? 0) + 1);
+      lines.push(
+        `+ ${of.length} info (${[...by].map(([k, n]) => `${n} ${k}`).join(', ')}); includeInfo:true lists them`,
+      );
+      continue;
+    }
+    const checks = [...new Set(of.map((i) => i.check))];
+    for (const check of checks) {
+      const groups = new Map<string, LintIssue[]>();
+      for (const i of of.filter((x) => x.check === check)) {
+        const k = tail(i);
+        groups.set(k, [...(groups.get(k) ?? []), i]);
+      }
+      const list = [...groups.values()];
+      for (const g of list.slice(0, max)) {
+        const first = g[0]!;
+        if (g.length === 1) {
+          lines.push(`${severity} ${check} ${layer(first)}: ${tail(first)}`);
+          continue;
+        }
+        const named = g.slice(0, LAYERS_PER_GROUP).map(layer).join('; ');
+        const more = g.length > LAYERS_PER_GROUP ? `; +${g.length - LAYERS_PER_GROUP} more` : '';
+        lines.push(`${severity} ${check} ${g.length} layers: ${tail(first)} — ${named}${more}`);
+      }
+      if (list.length > max) {
+        const rest = list.slice(max);
+        const n = rest.reduce((a, g) => a + g.length, 0);
+        lines.push(
+          `… ${n} more ${check} ${severity}(s) in ${rest.length} group(s); checks:["${check}"] with maxPerCheck lists them`,
+        );
+      }
+    }
+  }
+  return lines;
+}
+
+/** Shape ids prefilled in a `link-matching` fix at most; more → the lint scope. */
+const LINK_IDS = 12;
+
+/**
+ * The one `tokens` call that applies every `link-matching` fix lint listed
+ * (`fix: tokens({ops:[{op:"link-matching",kinds:[…],ids:[…]}]})`), scoped
+ * to the layers reported (their subtrees), else to the lint's own subtrees,
+ * else the page. Undefined when no issue links.
+ */
+export function linkFixLine(
+  issues: readonly LintIssue[],
+  rootIds?: readonly string[],
+  target: { fileId?: string; pageId?: string } = {},
+): string | undefined {
+  const linkable = issues.filter((i) => i.link?.length);
+  if (!linkable.length) return undefined;
+  const kinds = [...new Set(linkable.flatMap((i) => i.link!))];
+  const ids = [...new Set(linkable.map((i) => i.shapeId as string))];
+  const scope = ids.length <= LINK_IDS ? ids : rootIds?.length ? rootIds : undefined;
+  const op = { op: 'link-matching', kinds, ...(scope ? { ids: scope } : {}) };
+  const where = scope === ids ? '' : scope ? ' (the linted subtrees)' : ' (the whole page)';
+  return `fix: tokens(${JSON.stringify({ ...target, ops: [op] })})${where} links the ${linkable.length} value(s) marked "link-matching links"`;
+}
+
+export interface EditableRead {
+  text: string;
+  file: ReplicaFile;
+  pageId: string;
+  target: string;
+}
+
+/** `get_html({editable:true})`: header line + the markup the patch planner accepts. */
+export async function editableMarkup(args: {
+  fileId?: string;
+  pageId?: string;
+  shapeId?: string;
+  maxPathLength?: number;
+}): Promise<EditableRead> {
+  const ids = await resolveIds(args);
+  const ctx = await engine(await requireToken());
+  const file = await ctx.store.get(ids.fileId as Uuid);
+  const { pageId, note } = pageForShapes(
+    file,
+    args.pageId,
+    args.shapeId ? [args.shapeId] : [],
+    viewerPage(ids, file.id),
+  );
+  const objects = file.data.pagesIndex[pageId as Uuid]!.objects as Record<
+    string,
+    { name?: string; type?: string }
+  >;
+  const target = ids.shapeId && ids.shapeId !== ROOT ? ids.shapeId : 'page';
+  if (target !== 'page' && !objects[target]) {
+    throw new Error(`Shape ${target} not found on page "${pageName(file, pageId)}" ${pageId}`);
+  }
+  const read = rememberRead(file);
+  const markup = await toEditableMarkup(file, target === 'page' ? [] : [target], {
+    ...EDITABLE_OPTIONS,
+    ...(args.maxPathLength ? { maxPathLength: args.maxPathLength } : {}),
+    pageId: pageId as Uuid,
+  });
+  const what =
+    target === 'page'
+      ? `page "${pageName(file, pageId)}"`
+      : `"${objects[target]!.name}" (${objects[target]!.type}) on page "${pageName(file, pageId)}"`;
+  // Header first and the prose in a comment: the whole text is the markup
+  // write_markup takes back, as is.
+  const about = [
+    `Editable markup of ${what} · revn ${file.revn}. Edit and send all of it to write_markup (keep the header and data-id; new elements have none). Dialect: penpot://write-guide.`,
+    ...(note ? [`note: ${note}`] : []),
+  ]
+    .join(' ')
+    .replace(/-->/g, '->');
+  const text = [
+    markupHeader({ fileId: file.id, pageId, target, rev: file.revn, read }),
+    `<!-- ${about} -->`,
+    markup,
+  ].join('\n');
+  return { text, file, pageId, target };
+}
+
+/**
+ * The one layer a selector names (`get_html({selector})`): on `pageId`,
+ * else on every page. Several matches are refused with the list (ids and
+ * paths) so the caller picks one.
+ */
+export async function selectOne(args: {
+  fileId?: string;
+  pageId?: string;
+  selector?: Record<string, unknown>;
+}): Promise<{ fileId: string; pageId: string; shapeId: string }> {
+  const ids = await resolveIds({ fileId: args.fileId, pageId: args.pageId });
+  const file = await (await engine(await requireToken())).store.get(ids.fileId as Uuid);
+  const pageId = args.pageId ? pageOf(file, args.pageId) : undefined;
+  const res = findShapes(file, {
+    ...(pageId ? { pageId: pageId as Uuid } : {}),
+    selector: args.selector as Selector,
+    limit: 10,
+  });
+  const where = pageId ? `page "${pageName(file, pageId)}"` : 'any page';
+  const cap = args.selector?.['limit'];
+  const total = typeof cap === 'number' ? Math.min(res.total, cap) : res.total;
+  if (total === 0)
+    throw new Error(
+      `selector matched no layer on ${where}${res.suggestions ? `. ${didYouMean(res.suggestions)}` : ''}`,
+    );
+  if (total > 1) {
+    const list = res.matches.map((m) => `${m.id} ${m.type} ${m.path} @${m.page}`).join('\n');
+    throw new Error(
+      `selector matched ${res.total} layers on ${where}; pass one shapeId (or narrow the selector, limit:1 = the first):\n${list}${res.truncated ? '\n…' : ''}`,
+    );
+  }
+  const m = res.matches[0]!;
+  return { fileId: file.id, pageId: m.pageId, shapeId: m.id };
+}
+
+export function registerEngineReadTools(server: McpServer): void {
+  server.registerTool(
+    'find',
+    {
+      title: 'Find layers by selector',
+      description:
+        'Layers matching a selector (keys ANDed): id, ids, name, path ("Card / * / Title", ** = any depth), type, text, token, tokenAttr, fill, stroke, color ({color, tolerance}), component (false = plain layers), within, childOf, has (descendant matches), hidden, locked, any (list, ORed), limit. Names: whole layer name exact, glob, /regex/ or a list. Returns id, type, layer path. The same selector works in edit/tokens/library ops.',
+      inputSchema: {
+        selector: z.record(z.string(), z.unknown()),
+        allPages: z.boolean().optional().describe('Search every page. Default: one page.'),
+        limit: z.number().int().min(1).max(500).optional().describe('Default 50.'),
+        offset: z.number().int().min(0).optional().describe('Skip this many matches (paging).'),
+        fileId: z.string().optional(),
+        pageId: z.string().optional(),
+      },
+      annotations: { ...READ_ANNOTATIONS, title: 'Find layers' },
+    },
+    guard('find', async (args) => {
+      const ids = await resolveIds({ fileId: args.fileId, pageId: args.pageId });
+      const ctx = await engine(await requireToken());
+      const file = await ctx.store.get(ids.fileId as Uuid);
+      const pageId = args.allPages ? undefined : pageOf(file, ids.pageId);
+      const res = findShapes(file, {
+        ...(pageId ? { pageId: pageId as Uuid } : {}),
+        selector: args.selector as Selector,
+        limit: args.limit ?? 50,
+        ...(args.offset ? { offset: args.offset } : {}),
+      });
+      const from = args.offset ?? 0;
+      const partial = res.truncated || from > 0;
+      const shown = from
+        ? `${res.matches.length ? `${from + 1}–${from + res.matches.length}` : 'none'}`
+        : String(res.matches.length);
+      const lines = [
+        `find: ${res.total} match(es)${partial ? `, showing ${shown}` : ''} · ${pageId ? `page "${pageName(file, pageId)}"` : 'all pages'} · revn ${file.revn}`,
+      ];
+      for (const m of res.matches) {
+        lines.push(
+          `${m.id} ${m.type}${m.component ? `(${m.component})` : ''} ${m.path}` +
+            (m.text !== undefined ? ` "${m.text}"` : '') +
+            (pageId ? '' : ` @${m.page}`),
+        );
+      }
+      if (res.suggestions) lines.push(didYouMean(res.suggestions));
+      if (res.truncated) lines.push(`next: offset ${from + res.matches.length}`);
+      return ok(lines.join('\n'));
+    }),
+  );
+
+  server.registerTool(
+    'lint',
+    {
+      title: 'Design lint',
+      description: `Check a page or subtrees: ${LINT_CHECKS.join(', ')}. Returns issues with layer paths and fixes.`,
+      inputSchema: {
+        shapeId: z.string().optional().describe('Subtree to check (like the other tools).'),
+        shapeIds: z
+          .array(z.string())
+          .optional()
+          .describe('Subtrees to check. Default: the selection, else the page.'),
+        checks: z.array(z.enum(LINT_CHECKS as [LintCheck, ...LintCheck[]])).optional(),
+        includeInfo: z
+          .boolean()
+          .optional()
+          .describe('List info-level issues too (default: counted only).'),
+        maxPerCheck: z
+          .number()
+          .int()
+          .min(1)
+          .max(500)
+          .optional()
+          .describe(
+            'Warning/info lines listed per check (default 12); errors are always listed in full.',
+          ),
+        fileId: z.string().optional(),
+        pageId: z.string().optional(),
+      },
+      annotations: { ...READ_ANNOTATIONS, title: 'Lint' },
+    },
+    guard('lint', async (args) => {
+      const ids = await resolveIds({
+        fileId: args.fileId,
+        pageId: args.pageId,
+        ...(args.shapeId ? { shapeId: args.shapeId } : {}),
+      });
+      const ctx = await engine(await requireToken());
+      const file = await ctx.store.get(ids.fileId as Uuid);
+      const explicit = [
+        ...new Set([...(args.shapeId ? [args.shapeId] : []), ...(args.shapeIds ?? [])]),
+      ];
+      const { pageId, note } = pageForShapes(
+        file,
+        args.pageId,
+        explicit.length ? explicit : ids.shapeId ? [ids.shapeId] : [],
+        viewerPage(ids, file.id),
+      );
+      const rootIds = explicit.length
+        ? explicit
+        : ids.shapeId && ids.shapeId !== ROOT
+          ? [ids.shapeId]
+          : undefined;
+      const res = lintDesign(file, {
+        pageId: pageId as Uuid,
+        ...(rootIds ? { rootIds: rootIds as Uuid[] } : {}),
+        ...(args.checks ? { checks: args.checks as LintCheck[] } : {}),
+      });
+      const lines = [
+        `lint: ${res.issues.length} issue(s) in ${res.checked} layer(s) · page "${pageName(file, pageId)}"${rootIds ? ` · ${rootIds.length} subtree(s)` : ''}`,
+        ...(note ? [`note: ${note}`] : []),
+        ...formatLintIssues(res.issues, {
+          includeInfo: args.includeInfo,
+          ...(args.maxPerCheck ? { maxPerCheck: args.maxPerCheck } : {}),
+        }),
+      ];
+      // the page lint looked at (and its file when not the default), so the
+      // call lands there whatever the viewer shows
+      const fix = linkFixLine(res.issues, rootIds, {
+        ...(args.fileId ? { fileId: file.id } : {}),
+        pageId,
+      });
+      if (fix) lines.push(fix);
+      return ok(lines.join('\n'));
+    }),
+  );
+}

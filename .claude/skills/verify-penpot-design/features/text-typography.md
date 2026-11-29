@@ -19,8 +19,9 @@ names as typographies are linked to library typographies.
 ## How to get to it (user POV)
 
 - Ask the agent to build a design with headings and prices: it calls
-  `create_design_from_html`.
-- Ask the agent to change a label: it calls `modify_shape` with `ops.text`.
+  `write_markup` (import).
+- Ask the agent to change a label: it calls `write_markup` (patch) or `edit`
+  (`set` with `props.text`).
 
 ## Driving it with ppv
 
@@ -33,15 +34,20 @@ Preconditions:
   and `$P snapshot $R before`. Set `legacy` and board `Legacy note` exist; the
   `pricing-card` spec's `preserve` checks need this snapshot.
 - **Build the design.** Run `$P play $R $F/pricing-card/steps.json` and
-  `$P snapshot $R after`.
+  `$P snapshot $R after`. The steps add typography `Heading/L` (`library`
+  `add-typography`), import the card, then link `Plan name` to it
+  (`library` `apply-typography`).
 - **Read the MCP warnings.** Open
-  the last `tmp/verify/$R/NN-create_design_from_html.response.md` (`04-` after
-  the seed). A perfect run has no
-  `Text dropped` or `Could not auto-load webfont` warning.
+  the last `tmp/verify/$R/NN-write_markup.response.md` (`05-` after the seed)
+  and read its `warnings (N):` list. A perfect run has no dropped-text or
+  font-substitution warning. The import says `data-typography="Heading/L"`
+  is not resolved; the `apply-typography` step after it does that.
 - **Render both.** Run `$P render $R "Pricing card" card`,
   `$P reference $R $F/pricing-card/design.html` and
   `$P compare $R reference.png render-card.png card`. `$24` appears in both
   images.
+- **Open the editor.** Run `$P editor $R` (after the snapshot). Prints
+  `EDITOR PASS`.
 - **Audit.** Run
   `$P audit $R $F/pricing-card/spec.json after generic.fonts,generic.text,generic.layer-names,layer.Plan name,layer.Price,typographies.,visual.`.
   Every line reads `PASS`, including `layer.Price.content` (`$24/month`) and
@@ -49,13 +55,18 @@ Preconditions:
 
 ## Gotchas
 
-- Last proof run (2026-11-24, MCP `00088f6`) failed this journey: `$24` was
-  dropped (the MCP warned "Text dropped from Price"), no leaf had `fontId`, so
-  Penpot drew Inter as its default font, the `/month` span became a layer
-  named `span`, no typography existed, and no text had position-data.
-- The MCP warned it could not load Inter, although Google Fonts answered
-  from the same machine. Check `mcp-stderr.log` before blaming the network.
+- Last proof run (2026-11-28, MCP `9882f0f`, run `20261128-090926-text-v3`):
+  `AUDIT PASS 12/12`: fonts resolve to `gfont-inter`, `$24/month` is whole,
+  texts carry position-data, layer names are the design's, `Heading/L` exists
+  and is linked to `Plan name`, and `visual.card` passes (2.50 %).
+- At MCP `64d4c02` only `visual.card` failed (6.07 %, a layout cause).
+- `write_markup` import does not resolve `data-typography` (it warns);
+  `library` `apply-typography` links it. The write guide says patch applies
+  `data-typography`; no journey drives that yet.
+- If the MCP warns that a font could not load, check `mcp-stderr.log` before
+  blaming the network.
 - `ppv editor` fills in missing position-data. Audit a snapshot taken before
   it, or this check passes for the wrong reason.
-- The `includeScreenshot` image from the MCP shows the text in Inter. It is
-  drawn by penpot-tools' converter, not by Penpot.
+- The `screenshot` image from the MCP is Penpot's render only when its caption
+  says "Rendered by Penpot"; an `APPROXIMATE` caption means penpot-tools'
+  converter drew it.

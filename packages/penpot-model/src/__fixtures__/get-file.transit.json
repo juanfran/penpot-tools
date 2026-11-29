@@ -1,0 +1,265 @@
+{
+  "~:features": {
+    "~#set": [
+      "fdata/path-data",
+      "plugins/runtime",
+      "design-tokens/v1",
+      "variants/v1",
+      "layout/grid",
+      "styles/v2",
+      "fdata/objects-map",
+      "tokens/numeric-input",
+      "render-wasm/v1",
+      "components/v2",
+      "text-editor-wasm/v1-html-paste",
+      "fdata/shape-data-type"
+    ]
+  },
+  "~:team-id": "~uaaaaaaaa-0000-4000-8000-000000000001",
+  "~:permissions": {
+    "~:type": "~:membership",
+    "~:is-owner": true,
+    "~:is-admin": true,
+    "~:can-edit": true,
+    "~:can-read": true,
+    "~:is-logged": true
+  },
+  "~:has-media-trimmed": false,
+  "~:comment-thread-seqn": 0,
+  "~:name": "Fixture file",
+  "~:revn": 1,
+  "~:modified-at": "~m1795732032336",
+  "~:vern": 0,
+  "~:id": "~uaaaaaaaa-0000-4000-8000-000000000002",
+  "~:is-shared": false,
+  "~:migrations": { "~#ordered-set": ["legacy-2", "legacy-3", "legacy-5"] },
+  "~:version": 67,
+  "~:project-id": "~uaaaaaaaa-0000-4000-8000-000000000003",
+  "~:created-at": "~m1795731723821",
+  "~:backend": "db",
+  "~:data": {
+    "~:pages": ["~uaaaaaaaa-0000-4000-8000-000000000004"],
+    "~:pages-index": {
+      "~uaaaaaaaa-0000-4000-8000-000000000004": {
+        "~:objects": {
+          "~u00000000-0000-0000-0000-000000000000": {
+            "~#shape": {
+              "~:y": 0,
+              "~:hide-fill-on-export": false,
+              "~:transform": {
+                "~#matrix": {
+                  "~:a": 1.0,
+                  "~:b": 0.0,
+                  "~:c": 0.0,
+                  "~:d": 1.0,
+                  "~:e": 0.0,
+                  "~:f": 0.0
+                }
+              },
+              "~:rotation": 0,
+              "~:name": "Root Frame",
+              "~:width": 0.01,
+              "~:type": "~:frame",
+              "~:points": [
+                { "~#point": { "~:x": 0.0, "~:y": 0.0 } },
+                { "~#point": { "~:x": 0.01, "~:y": 0.0 } },
+                { "~#point": { "~:x": 0.01, "~:y": 0.01 } },
+                { "~#point": { "~:x": 0.0, "~:y": 0.01 } }
+              ],
+              "~:r2": 0,
+              "~:proportion-lock": false,
+              "~:transform-inverse": {
+                "~#matrix": {
+                  "~:a": 1.0,
+                  "~:b": 0.0,
+                  "~:c": 0.0,
+                  "~:d": 1.0,
+                  "~:e": 0.0,
+                  "~:f": 0.0
+                }
+              },
+              "~:r3": 0,
+              "~:r1": 0,
+              "~:id": "~u00000000-0000-0000-0000-000000000000",
+              "~:parent-id": "~u00000000-0000-0000-0000-000000000000",
+              "~:frame-id": "~u00000000-0000-0000-0000-000000000000",
+              "~:strokes": [],
+              "~:x": 0,
+              "~:proportion": 1.0,
+              "~:r4": 0,
+              "~:selrect": {
+                "~#rect": {
+                  "~:x": 0,
+                  "~:y": 0,
+                  "~:width": 0.01,
+                  "~:height": 0.01,
+                  "~:x1": 0,
+                  "~:y1": 0,
+                  "~:x2": 0.01,
+                  "~:y2": 0.01
+                }
+              },
+              "~:fills": [{ "~:fill-color": "#FFFFFF", "~:fill-opacity": 1 }],
+              "~:flip-x": null,
+              "~:height": 0.01,
+              "~:flip-y": null,
+              "~:shapes": []
+            }
+          }
+        },
+        "~:id": "~uaaaaaaaa-0000-4000-8000-000000000004",
+        "~:name": "Page 1"
+      }
+    },
+    "~:id": "~uaaaaaaaa-0000-4000-8000-000000000002",
+    "~:options": { "~:components-v2": true, "~:base-font-size": "16px" },
+    "~:tokens-lib": {
+      "~#penpot/tokens-lib": {
+        "~:sets": {
+          "~#ordered-map": [
+            [
+              "G-Brand",
+              {
+                "~#ordered-map": [
+                  [
+                    "S-Light",
+                    {
+                      "~#penpot/token-set": {
+                        "~:id": "~uaaaaaaaa-0000-4000-8000-000000000005",
+                        "~:name": "Brand/Light",
+                        "~:description": "",
+                        "~:modified-at": "~m1795732032338",
+                        "~:tokens": {
+                          "~#ordered-map": [
+                            [
+                              "color.primary",
+                              {
+                                "~#penpot/token": {
+                                  "~:id": "~uaaaaaaaa-0000-4000-8000-000000000006",
+                                  "~:name": "color.primary",
+                                  "~:type": "~:color",
+                                  "~:value": "#ff0000",
+                                  "~:description": "",
+                                  "~:modified-at": "~m1795732032338"
+                                }
+                              }
+                            ]
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                ]
+              }
+            ],
+            [
+              "S-Core",
+              {
+                "~#penpot/token-set": {
+                  "~:id": "~uaaaaaaaa-0000-4000-8000-000000000007",
+                  "~:name": "Core",
+                  "~:description": "core set",
+                  "~:modified-at": "~m1795732032338",
+                  "~:tokens": {
+                    "~#ordered-map": [
+                      [
+                        "radius.m",
+                        {
+                          "~#penpot/token": {
+                            "~:id": "~uaaaaaaaa-0000-4000-8000-000000000008",
+                            "~:name": "radius.m",
+                            "~:type": "~:border-radius",
+                            "~:value": "8",
+                            "~:description": "medium",
+                            "~:modified-at": "~m1795732032338"
+                          }
+                        }
+                      ],
+                      [
+                        "type.body",
+                        {
+                          "~#penpot/token": {
+                            "~:id": "~uaaaaaaaa-0000-4000-8000-000000000009",
+                            "~:name": "type.body",
+                            "~:type": "~:typography",
+                            "~:value": {
+                              "~:font-family": ["Inter"],
+                              "~:font-size": "16",
+                              "~:font-weight": "400"
+                            },
+                            "~:description": "",
+                            "~:modified-at": "~m1795732032338"
+                          }
+                        }
+                      ]
+                    ]
+                  }
+                }
+              }
+            ]
+          ]
+        },
+        "~:themes": {
+          "~#ordered-map": [
+            [
+              "",
+              {
+                "~#ordered-map": [
+                  [
+                    "__PENPOT__HIDDEN__TOKEN__THEME__",
+                    {
+                      "~#penpot/token-theme": {
+                        "~:id": "~u00000000-0000-0000-0000-000000000000",
+                        "~:name": "__PENPOT__HIDDEN__TOKEN__THEME__",
+                        "~:group": "",
+                        "~:description": "",
+                        "~:is-source": false,
+                        "~:external-id": "",
+                        "~:modified-at": "~m1795732032337",
+                        "~:sets": { "~#set": [] }
+                      }
+                    }
+                  ]
+                ]
+              }
+            ],
+            [
+              "Mode",
+              {
+                "~#ordered-map": [
+                  [
+                    "Light",
+                    {
+                      "~#penpot/token-theme": {
+                        "~:id": "~uaaaaaaaa-0000-4000-8000-000000000010",
+                        "~:name": "Light",
+                        "~:group": "Mode",
+                        "~:description": "",
+                        "~:is-source": false,
+                        "~:external-id": "aaaaaaaa-0000-4000-8000-000000000011",
+                        "~:modified-at": "~m1795732032338",
+                        "~:sets": { "~#set": ["Brand/Light", "Core"] }
+                      }
+                    }
+                  ]
+                ]
+              }
+            ]
+          ]
+        },
+        "~:active-themes": { "~#set": ["/__PENPOT__HIDDEN__TOKEN__THEME__"] }
+      }
+    },
+    "~:tokens-status": {
+      "~#penpot/tokens-status": {
+        "~:active-theme-ids": { "~#set": ["~uaaaaaaaa-0000-4000-8000-000000000010"] },
+        "~:active-set-ids": {
+          "~#set": [
+            "~uaaaaaaaa-0000-4000-8000-000000000005",
+            "~uaaaaaaaa-0000-4000-8000-000000000007"
+          ]
+        }
+      }
+    }
+  }
+}

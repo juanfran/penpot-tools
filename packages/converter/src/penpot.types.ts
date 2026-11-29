@@ -169,6 +169,11 @@ export interface StrokeAttrs {
   strokeOpacity?: number;
   strokeStyle?: StrokeStyle;
   strokeWidth?: number;
+  /** Penpot ≥ 2.19 `stroke-per-side`: one width per side (`strokeWidth` = the top one). */
+  strokeWidthTop?: number;
+  strokeWidthRight?: number;
+  strokeWidthBottom?: number;
+  strokeWidthLeft?: number;
   strokeAlignment?: StrokeAlignment;
   strokeCapStart?: StrokeCap;
   strokeCapEnd?: StrokeCap;
@@ -472,6 +477,15 @@ export interface DimensionsTokenAttrs {
   textCase?: TokenName;
   textDecoration?: TokenName;
   strokeWidth?: TokenName;
+  strokeWidthTop?: TokenName;
+  strokeWidthRight?: TokenName;
+  strokeWidthBottom?: TokenName;
+  strokeWidthLeft?: TokenName;
+  fontWeight?: TokenName;
+  typography?: TokenName;
+  opacity?: TokenName;
+  x?: TokenName;
+  y?: TokenName;
 }
 
 // ============================================================
@@ -591,8 +605,18 @@ export interface ShapeCommon {
 // Path Shape
 // ============================================================
 
-/** Arbitrary SVG path content string */
-export type PathContent = string;
+/** One path command, the form `update-file` accepts and local replicas hold. */
+export interface PathContentSegment {
+  command: 'move-to' | 'line-to' | 'curve-to' | 'close-path';
+  params?: { x?: number; y?: number; c1x?: number; c1y?: number; c2x?: number; c2y?: number };
+}
+
+/**
+ * Path content: Penpot's read API sends an SVG-like string (`M10.0,10.0L…`);
+ * locally built content (engine replica, changes) is a segment array. Read it
+ * with `pathContentToD`.
+ */
+export type PathContent = string | readonly PathContentSegment[];
 
 export interface PathShape extends ShapeCommon {
   type: 'path';
@@ -719,8 +743,8 @@ export interface BoolShape extends ShapeCommon {
   boolType: BoolType;
   /** Child shape IDs that form the operands */
   shapes: Uuid[];
-  /** Resulting flattened SVG path */
-  content: string;
+  /** Resulting flattened path (string or segments, see {@link PathContent}) */
+  content: PathContent;
 }
 
 // ============================================================

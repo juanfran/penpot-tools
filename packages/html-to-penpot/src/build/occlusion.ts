@@ -81,7 +81,12 @@ function fullyContains(outer: Shape, inner: Shape): boolean {
   );
 }
 
-export function detectOcclusions(shapes: Shape[], rootShapeId: Uuid): string[] {
+export function detectOcclusions(
+  shapes: Shape[],
+  rootShapeId: Uuid,
+  /** CSS absolute/fixed layers: over in-flow content (and with their content) they never warn. */
+  overlays: ReadonlySet<Uuid> = new Set(),
+): string[] {
   // Build child / descendant / ancestor lookups once.
   const byId = new Map<Uuid, Shape>();
   for (const s of shapes) byId.set(s.id, s);
@@ -126,7 +131,10 @@ export function detectOcclusions(shapes: Shape[], rootShapeId: Uuid): string[] {
     return out;
   }
 
-  const warnings: string[] = [];
+  /** Occluder name → names it covers (one warning per covering layer). */
+  const covered = new Map<string, string[]>();
+  const isOverlay = (id: Uuid) =>
+    overlays.has(id) || [...ancestorsOf(id)].some((a) => overlays.has(a));
 
   for (let i = 0; i < shapes.length; i++) {
     const s = shapes[i]!;
@@ -147,13 +155,24 @@ export function detectOcclusions(shapes: Shape[], rootShapeId: Uuid): string[] {
       if (sDesc.has(l.id)) continue;
       if (!hasOpaqueFill(l)) continue;
       if (!fullyContains(l, s)) continue;
-
-      warnings.push(
-        `"${s.name}" is fully covered by later sibling "${l.name}" (opaque fill, paints on top) — it will be invisible. Reorder the DOM so "${s.name}" comes after "${l.name}", or move one of them.`,
-      );
+      // A positioned layer over in-flow content is a deliberate overlay
+      // (modal, popover); two positioned layers stacked is the classic bug.
+      if (isOverlay(l.id) && !isOverlay(s.id)) break;
+      const list = covered.get(l.name) ?? [];
+      list.push(s.name);
+      covered.set(l.name, list);
       break;
     }
   }
 
-  return warnings;
+  return [...covered].map(([by, names]) => {
+    const shown = names
+      .slice(0, 6)
+      .map((n) => `"${n}"`)
+      .join(', ');
+    const more = names.length > 6 ? ` and ${names.length - 6} more` : '';
+    return names.length === 1
+      ? `"${names[0]}" is fully covered by later sibling "${by}" (opaque fill, paints on top) — it will be invisible. Reorder the DOM so "${names[0]}" comes after "${by}", or move one of them.`
+      : `${shown}${more} are fully covered by later sibling "${by}" (opaque fill, paints on top) — they will be invisible. Reorder the DOM or move "${by}".`;
+  });
 }

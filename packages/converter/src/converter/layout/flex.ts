@@ -32,13 +32,25 @@ const JUSTIFY_CONTENT_VALUE: Partial<Record<FlexAlign, Parameters<typeof decl.ju
     'space-evenly': 'space-evenly',
   };
 
-// Detect wrap from stored child positions when the row/column they fall on
-// can't be explained by single-line align variations. Penpot occasionally
-// keeps `layoutWrapType: 'nowrap'` while its canvas lays children out across
-// multiple rows/columns, so the data alone can't be trusted.
-export function frameWillWrap(shape: FrameShape, children: Shape[]): boolean {
+/**
+ * Whether the flex frame wraps. By default only the stored
+ * `layoutWrapType` counts: the editable markup must say exactly what is
+ * stored, or the next patch writes a wrap nobody asked for.
+ *
+ * `inferFromPositions` (read-mode HTML only, `ctx.inferWrapFromPositions`)
+ * also reports wrap when the stored child positions span several
+ * rows/columns that single-line align variations can't explain. Files whose
+ * layout was never recomputed after a write keep `layoutWrapType: 'nowrap'`
+ * with children laid across rows (commit fa36b7b), and Penpot draws those
+ * stored positions.
+ */
+export function frameWillWrap(
+  shape: FrameShape,
+  children: Shape[],
+  inferFromPositions = false,
+): boolean {
   if (shape.layoutWrapType === 'wrap') return true;
-  return childrenIndicateWrap(shape, children);
+  return inferFromPositions && childrenIndicateWrap(shape, children);
 }
 
 function childrenIndicateWrap(shape: FrameShape, children: Shape[]): boolean {
@@ -67,7 +79,11 @@ function childrenIndicateWrap(shape: FrameShape, children: Shape[]): boolean {
   return range >= maxSize;
 }
 
-export function flexContainerStyle(shape: FrameShape, children: Shape[] = []): string {
+export function flexContainerStyle(
+  shape: FrameShape,
+  children: Shape[] = [],
+  inferWrapFromPositions = false,
+): string {
   const parts: string[] = [decl.display('flex')];
 
   if (shape.layoutFlexDir) {
@@ -81,10 +97,7 @@ export function flexContainerStyle(shape: FrameShape, children: Shape[] = []): s
     : undefined;
   if (justifyValue) parts.push(decl.justifyContent(justifyValue));
 
-  // Penpot's data sometimes keeps `layoutWrapType: 'nowrap'` even when its
-  // canvas laid the children across multiple rows/columns, so trust the
-  // stored positions over the flag.
-  if (frameWillWrap(shape, children)) {
+  if (frameWillWrap(shape, children, inferWrapFromPositions)) {
     parts.push(decl.flexWrap('wrap'));
   }
 

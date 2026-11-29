@@ -1,124 +1,145 @@
 # penpot-tools
 
-Monorepo for converting [Penpot](https://penpot.app/) design files into standalone HTML.
+**Let your AI agent design in [Penpot](https://penpot.app/), and turn Penpot designs into code.**
 
-## Packages
+penpot-tools connects Penpot to AI coding agents such as Claude Code, Claude
+Desktop and Cursor through an [MCP](https://modelcontextprotocol.io/) server.
+Your agent can read any board as clean HTML/CSS, build new screens, edit
+existing ones, set up design tokens and components, and check the result with
+Penpot's own renderer. Every change is a native Penpot change you can open,
+tweak by hand and undo.
 
-| Path                 | Name                      | What it does                                                                                             |
-| -------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `packages/converter` | `@penpot-tools/converter` | Library + CLI that turns a Penpot page/shape (JSON) into HTML + inline CSS                               |
-| `apps/viewer`        | `viewer`                  | React app that fetches a Penpot file and renders it using the converter                                  |
-| `apps/mcp`           | `@penpot-tools/mcp`       | MCP server exposing the viewer's current selection (page / shape) as tools for Claude Code, Cursor, etc. |
+<p align="center">
+  <img src="docs/images/tidewise-light.png" width="49%" alt="Light dashboard designed by an agent in Penpot">
+  <img src="docs/images/tidewise-dark.png" width="49%" alt="Dark dashboard designed by an agent in Penpot">
+</p>
+<p align="center"><sub>Two takes on the same brief, each built end to end by an agent through the MCP: tokens with Light/Dark themes, variant components, flex layouts and SVG artwork. Rendered by Penpot.</sub></p>
 
-## Setup
+## What you can ask for
+
+> _"Implement the selected Penpot board in React with Tailwind."_
+>
+> _"Create a pricing page in Penpot using our design tokens and Button component."_
+>
+> _"Change the accent colour token, switch the file to Dark and show me both screens."_
+>
+> _"Run the design lint on this page and link every hard-coded colour to its token."_
+
+## Why it's different
+
+- **Real Penpot, not flat shapes.** Designs come out the way a designer would
+  build them: design tokens with sets and themes, components with variants
+  and overrides, flex and grid layouts, library typographies.
+- **Your agent already speaks it.** It reads a design as HTML and writes HTML
+  back. It doesn't need to know Penpot's file format, and it uses few tokens.
+- **It checks its own work.** Screenshots are rendered by your Penpot
+  instance, not approximated. A design lint covers untokenized values,
+  overflow, contrast and overlaps.
+- **Safe to let loose.**
+  - Every write can be simulated first with `dryRun`, and undone by its id.
+  - It refuses to overwrite layers someone changed since the agent read them.
+  - It warns about anything it couldn't do exactly as asked.
+  - A read-only mode registers no write tools at all.
+- **Works with any Penpot.** design.penpot.app or self-hosted, through the
+  normal API with an access token. No plugin and no open browser tab.
+
+## Quick start
+
+You need Node 24, pnpm 10 and a Penpot account.
+
+**1. Install**
 
 ```bash
+git clone https://github.com/juanfran/penpot-tools.git
+cd penpot-tools
 pnpm install
+pnpm --filter @penpot-tools/mcp exec playwright install chromium   # for screenshots and HTML import
 ```
 
-The converter's integration tests use Vitest browser mode with Playwright. The first time you run them you also need:
+**2. Create a Penpot access token**
+
+In Penpot, open your profile menu → **Your account** → **Access tokens** →
+**Generate new token**, and copy it. On a self-hosted instance, the
+**Access tokens** tab only appears with `enable-access-tokens` in
+`PENPOT_FLAGS`.
+
+**3. Add the MCP to your agent**
+
+Claude Code:
 
 ```bash
-pnpm exec playwright install chromium
+claude mcp add penpot \
+  --env PENPOT_TOKEN=<your-token> \
+  --env PENPOT_BASE_URL=https://design.penpot.app \
+  -- node /absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs
 ```
 
-## Commands (root)
+Claude Desktop, Cursor or any other MCP client:
+
+```json
+{
+  "mcpServers": {
+    "penpot": {
+      "command": "node",
+      "args": ["/absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs"],
+      "env": {
+        "PENPOT_TOKEN": "<your-token>",
+        "PENPOT_BASE_URL": "https://design.penpot.app"
+      }
+    }
+  }
+}
+```
+
+For a self-hosted instance, change `PENPOT_BASE_URL` to its address. Add
+`PENPOT_MCP_MODE=read-only` if the agent should only read.
+
+**4. Try it**
+
+Ask your agent: _"List my Penpot files"_, then _"Show me a screenshot of the
+first page of &lt;file&gt;"_.
+
+## Point at a design with the viewer (optional)
+
+The viewer is a small local web app that renders your Penpot files as HTML
+and exports a board as code. The board or layer you select in it is what the agent works
+on, so you can say _"implement this"_ without copying ids. It also stores
+your token for the MCP, so with the viewer you can leave out the `env`
+settings in step 3.
 
 ```bash
-pnpm test         # run tests across all packages
-pnpm lint         # oxlint
-pnpm format       # oxfmt --check
-pnpm check        # oxlint --fix-dangerously && oxfmt
-pnpm typecheck    # tsc --noEmit across all packages
-pnpm knip         # detect unused code in converter
-pnpm viewer-dev   # start the viewer app (http://localhost:3000)
-pnpm penpot-to-html ...   # shortcut to the converter CLI (see its README)
+pnpm viewer-dev   # http://localhost:3000: sign in with your Penpot URL and token
 ```
 
-## Verifying MCP writes in Penpot
+## What the MCP can do
 
-`.claude/skills/verify-penpot-design` checks that a design written through the
-MCP write tools ends up in Penpot as intended. It acts as an MCP client: it
-starts the real MCP (`apps/mcp/bin/mcp.mjs`) and makes the same tool calls an
-LLM would. The MCP's own answer is never taken as proof. The result is checked
-three ways:
+| Read                                             | Write                                                           |
+| ------------------------------------------------ | --------------------------------------------------------------- |
+| A board or page as HTML/JSX/Tailwind + CSS       | Edit that markup and send it back: only the changes are written |
+| Page tree, layer search with selectors           | Import plain HTML as a new board with real Penpot layout        |
+| Tokens, themes, library colours and typographies | Move, resize, reorder, group and set properties in bulk         |
+| Screenshots rendered by Penpot itself            | Components, variants, overrides, swaps                          |
+| Comments, assets, design lint                    | Tokens, sets and themes, library assets, pages, images, undo    |
 
-1. **Stored file.** It reads what Penpot saved (`get-file`) and compares it with
-   a `spec.json` describing the perfect result: tokens, sets and themes,
-   components and variants, typographies, flex layout, fonts, rotation, layer
-   order, and that nothing already in the file was lost.
-2. **Penpot's render.** Penpot draws the result with its own renderer (the
-   exporter's `render.html`). That image is compared pixel by pixel with the
-   original HTML drawn in Chromium.
-3. **Editor.** It opens the file in the Penpot editor and collects any errors.
+The full tool reference is in [`apps/mcp/README.md`](apps/mcp/README.md).
 
-It runs against its own Penpot 2.19.5 in Docker (Compose project
-`penpot-verify`, `http://localhost:9101`). Your devenv, design.penpot.app and
-`~/.config/penpot-tools/state.json` are never touched.
+## More in the box
 
-### Requirements
+- **[CLI](apps/cli/README.md):** the same engine with no agent involved. It
+  syncs design tokens (DTCG / Tokens Studio) and SVG icons from your repo
+  into Penpot, for example from CI. It can also lint, apply markup, render
+  and undo.
+- **[Converter](packages/converter/README.md):** Penpot page or layer → HTML
+  and CSS, as a library or a CLI.
+- **[Viewer](apps/viewer)** and a **[desktop app](apps/electron/README.md)**
+  to browse files as HTML and export them as code.
 
-- Docker.
-- `pnpm install`, plus `pnpm --filter @penpot-tools/mcp exec playwright install chromium`.
-- Network access: the reference render loads Google Fonts.
+## Learn more
 
-### With Claude Code
-
-Ask for it in plain words, for example _"verify the MCP write path with the
-verify-penpot-design skill"_ or _"run the tokens journey"_. The skill
-([`SKILL.md`](.claude/skills/verify-penpot-design/SKILL.md)) and its feature
-map ([`features/`](.claude/skills/verify-penpot-design/features/README.md))
-tell the agent what to run and what counts as proof.
-
-### By hand
-
-From the repo root:
-
-```bash
-P=.claude/skills/verify-penpot-design/scripts/ppv
-F=.claude/skills/verify-penpot-design/fixtures
-
-$P up                                   # start + seed Penpot (first time pulls images)
-$P doctor                               # must print DOCTOR OK
-
-R=$($P new-run pricing-card)            # new Penpot project + file, prints the run id
-$P play $R $F/pricing-card/seed.json    # content that must survive
-$P snapshot $R before
-$P play $R $F/pricing-card/steps.json   # the LLM's tool calls, through the real MCP
-$P snapshot $R after                    # always snapshot BEFORE `editor`
-$P render $R "Pricing card" card        # Penpot's own render
-$P reference $R $F/pricing-card/design.html
-$P compare $R reference.png render-card.png card
-$P editor $R
-$P audit $R $F/pricing-card/spec.json after
-
-$P clean-run $R                         # delete the run's Penpot project
-$P down                                 # stop (keeps data); `down --destroy` wipes it
-```
-
-Every command exits non-zero on failure. Everything a run produces stays in
-`tmp/verify/<run-id>/` (git-ignored), even after cleanup. Start with
-`audit-after.md` (every check, PASS/FAIL and why), then look at
-`render-card.png`, `reference.png` and `compare-card-diff.png`. Every MCP request and
-response is saved as `NN-<tool>.*`.
-
-### Checking a new design
-
-Copy `fixtures/pricing-card` and change three files:
-
-- `design.html`: the HTML the LLM writes. It may carry intent the MCP does not
-  support yet (`data-component`, `data-variant`, `data-typography`).
-- `steps.json`: the tool calls, as `{ "tool", "args" }`. `{"$file": "x.html"}`
-  inlines a file; `${shape:<layer name>}` becomes that layer's id.
-- `spec.json`: what the perfect Penpot file looks like. Write it from the
-  design's intent, never from what the MCP produced.
-
-The key list for `spec.json` is in
-[`SKILL.md`](.claude/skills/verify-penpot-design/SKILL.md#fixtures). The
-`edit-button` fixture checks edits on the card built by `pricing-card` (same
-run).
-
-## Per-package docs
-
-- [`packages/converter`](packages/converter/README.md) — CLI usage, auth, preview, integration tests, dev scripts.
-- [`apps/mcp`](apps/mcp/README.md) — MCP server: tools, configuration snippets for Claude Code / Desktop / Cursor.
+- [Connecting to Penpot](docs/connecting-to-penpot.md): instance URL, tokens,
+  environment variables and how each tool picks them.
+- [MCP reference](apps/mcp/README.md): tools, permissions, configuration.
+- [How writes work](docs/write-engine.md) and
+  [where we deliberately differ from Penpot](docs/penpot-deviations.md).
+- [Development](docs/development.md): commands, tests and the live suites
+  that check every write against a real Penpot and its editor.
