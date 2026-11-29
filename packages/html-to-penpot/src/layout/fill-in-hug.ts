@@ -17,10 +17,13 @@
  *   - a board with no box of its own (no fill, stroke or shadow) whose content
  *     sits at the start of that axis → content sizing (it looks the same and
  *     follows its content);
- *   - anything else (a row with a background: equal widths are the point)
- *     keeps `fill` with `layoutItemMin*` = its content size, so the hugging
- *     parent is at least as large as that content, exactly like CSS's
- *     max-content line; a sibling's edit can never squeeze it below it.
+ *   - anything else (a card with a background: equal heights are the
+ *     point): what a designer does in Penpot. Per line, the item whose
+ *     content is the line's size (the tallest card) hugs its content and so
+ *     holds the line; the others keep `fill` and stretch to it. When a
+ *     non-fill item already holds the line, every `fill` item stays `fill`.
+ *     No `layoutItemMin*` is derived from the measured stretch (it froze the
+ *     card: a row added later overflowed); an authored min stays.
  *
  * Content sizing is `auto` for what can hug (boards with a layout, auto-sized
  * texts), else `fix` (the stored size).
@@ -43,6 +46,11 @@ function margins(s: Rec, axis: Axis): number {
   const m = s['layoutItemMargin'] as { m1: number; m2: number; m3: number; m4: number } | undefined;
   if (!m) return 0;
   return axis === 'h' ? m.m2 + m.m4 : m.m1 + m.m3;
+}
+
+function marginStart(s: Rec, axis: Axis): number {
+  const m = s['layoutItemMargin'] as { m1: number; m4: number } | undefined;
+  return m ? (axis === 'h' ? m.m4 : m.m1) : 0;
 }
 
 const sizingKey = (axis: Axis) => (axis === 'h' ? 'layoutItemHSizing' : 'layoutItemVSizing');
@@ -115,21 +123,44 @@ export function resolveFillInHug(shapes: readonly Rec[]): void {
         for (const k of fills) k[key] = contentSizing(k, axis);
         continue;
       }
-      // Wrapping lines: each line's cross size is the max of its items' mins
-      // (Penpot `layout_data.cljc`), so the same min rule keeps every line.
+      const boxed: Rec[] = [];
       for (const k of fills) {
         if (
           k['type'] === 'frame' &&
           k['layout'] === 'flex' &&
           !hasBox(k) &&
           contentAtStart(k, axis)
-        ) {
+        )
           k[key] = 'auto';
-          continue;
-        }
-        const min = Math.ceil(contentSize(k, axis) * 100) / 100;
-        const cur = (k[minKey(axis)] as number | undefined) ?? 0;
-        if (min > cur) k[minKey(axis)] = min;
+        else boxed.push(k);
+      }
+      if (!boxed.length) continue;
+      // Wrapping lines: Penpot sizes each line from its non-fill items (and
+      // the fill items' mins, `layout_data.cljc`); lines are where Chromium
+      // put them (same cross start).
+      const crossStart = (k: Rec) =>
+        Math.round(
+          ((k[axis === 'h' ? 'x' : 'y'] as number | null) ?? 0) -
+            (axis === 'h' ? marginStart(k, 'h') : marginStart(k, 'v')),
+        );
+      const wraps = p['layoutWrapType'] === 'wrap';
+      const lines = new Map<number, Rec[]>();
+      for (const k of kids) {
+        const at = wraps ? crossStart(k) : 0;
+        lines.set(at, [...(lines.get(at) ?? []), k]);
+      }
+      for (const line of lines.values()) {
+        const flexible = line.filter((k) => boxed.includes(k));
+        if (!flexible.length) continue;
+        const sizeOf = (k: Rec) =>
+          (flexible.includes(k) || k[key] === 'auto'
+            ? Math.max((k[minKey(axis)] as number | undefined) ?? 0, contentSize(k, axis))
+            : ((k[dimKey(axis)] as number | null) ?? 0)) + margins(k, axis);
+        const lineSize = Math.max(...line.map(sizeOf));
+        const held = line.some((k) => !flexible.includes(k) && sizeOf(k) >= lineSize - 0.5);
+        if (held) continue;
+        const tallest = flexible.reduce((a, b) => (sizeOf(b) > sizeOf(a) ? b : a));
+        tallest[key] = contentSizing(tallest, axis);
       }
     }
   }

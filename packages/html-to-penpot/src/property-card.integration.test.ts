@@ -63,7 +63,9 @@ describe('integration — property card', () => {
       { pageId: PAGE_ID, autoLoadFonts: false },
     );
 
-    expect(warnings).toEqual([]);
+    expect(warnings).toEqual([
+      "padding stored as written on 1 board with a border: Penpot's inner stroke takes no room, so the content sits up to 1px closer to the edge than in the browser (a hugging board is that much smaller per side).",
+    ]);
 
     expect(rootShapeName).toBe('Property card');
 

@@ -72,6 +72,26 @@ describe('text grow type vs layout sizing', () => {
     expect(built.warnings.join('\n')).toMatch(/"Label".*white-space:nowrap on a fill-width text/);
   });
 
+  it('an authored width keeps a centred nowrap label fixed-width (not auto-width), warned', async () => {
+    const html = `<div data-name="Lib" style="position:relative;width:300px;height:100px">
+        <div data-name="Button" style="position:absolute;left:28px;top:41px;width:144px;height:40px;background:#236063">
+          <div data-name="Label" style="position:absolute;left:0;top:10px;width:144px;text-align:center;white-space:nowrap;color:#fff">Plan a session</div>
+          <div data-name="Tight" style="position:absolute;left:0;top:10px;width:30px;white-space:nowrap">Plan a session</div>
+        </div>
+      </div>`;
+    const built = await buildShapesFromHtml(html, { pageId: PAGE_ID, autoLoadFonts: false });
+    const shapes = built.shapes as unknown as (S & { width: number; content: unknown })[];
+    const label = shapes.find((s) => s.name === 'Label')!;
+    expect(label).toMatchObject({ growType: 'auto-height', width: 144 });
+    expect(JSON.stringify(label.content)).toContain('"textAlign":"center"');
+    expect(shapes.find((s) => s.name === 'Tight')).toMatchObject({ growType: 'auto-width' });
+    const w = built.warnings.join('\n');
+    expect(w).toMatch(/"Label": white-space:nowrap on a fixed-width text: imported as auto-height/);
+    expect(w).toMatch(
+      /"Tight": width:30px is narrower than its nowrap line \(\d+px\): imported as auto-width/,
+    );
+  });
+
   it('data-sizing fill on both axes makes the text fixed', async () => {
     const t = await texts(
       `<div data-name="Row" style="display:flex;width:320px;height:40px;align-items:flex-start">

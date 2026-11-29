@@ -129,7 +129,11 @@ Grow type (`build/text.ts` `inferGrowType`), first match wins:
 1. `data-grow-type`.
 2. `fixed`: the box is taller than its lines (explicit height, stretched
    item, vertical centring), or authored width + height with overflow clip.
-3. `auto-width`: `white-space: nowrap | pre`.
+3. `auto-width`: `white-space: nowrap | pre`, unless the line fits an
+   authored `width` with room to spare (a centred label in a 144px button):
+   then rule 6, a fixed-width text keeping its `text-align`. A nowrap text
+   that is not auto-width in the end is warned (Penpot has no nowrap), and so
+   is an authored width narrower than its nowrap line (imported auto-width).
 4. `auto-height`: the text wrapped (more line boxes than paragraphs).
 5. `auto-width`: the box hugs its single line.
 6. `auto-height`: the box is wider than its line (authored or stretched width).
@@ -208,20 +212,20 @@ reported, not linked. Without `ctx.tokens` the CSS name is the token name.
 ## Layout
 
 - Flex: `layoutFlexDir`, `layoutWrapType`, justify / align items / content,
-  `layoutGap`, `layoutPadding` = padding + border (strokes take no room).
-  **Except a side linked to a token** (`padding: var(--space-4)` next to a
-  border; `tokens/apply.ts` `tokenPaddingInsideBorder`): it stores the
-  token's value, warned (`padding --space-4 is linked to the token's 16px;
-Penpot's border takes no room, so the content sits 1px closer to the edge
-than in the browser`). Storing 17 while linking the 16px token was
-  incoherent: Penpot (and penpot-edit's token propagation) re-applies a
-  token's value on any later token edit, which snapped the padding to 16 and
-  moved the layout then, far from the import. Keeping the link (the design
-  system stays the source) costs the border width of Chromium geometry, at
-  import time, where it is reported; the markup patch and read-back already
-  treat a token padding as the token's value (`map.ts` `mapPadding`,
-  `serialize.ts` `borderFreePadding`). A literal padding keeps padding +
-  border.
+  `layoutGap`, `layoutPadding` = **the padding as written**, also next to a
+  border (`layout/flex.ts` `paddingAsWritten`, run in `tree.ts` before
+  `fill-in-hug`). It is what a Penpot designer does with an inner stroke
+  (strokes take no room), and the value spacing tokens / `link-matching`
+  know: storing padding + border (Chromium's content offset) left 25 where
+  the author wrote the 24px token value, so `tokenize` could not link it, and
+  a token padding had to be special-cased. The content then sits up to the
+  border width closer to the edge than in Chromium (a hugging board is that
+  much smaller per side): one aggregated note per build (`padding stored as
+written on N boards with a border: …`), not one per board. The markup
+  patch stores padding as written and the read-back prints the stored value
+  (`markup` `map.ts` `mapPadding`, `serialize.ts`), so it round-trips.
+  Geometric helpers (`layoutPadding`, content boxes) still include the
+  border: they place children where Chromium did.
 - **Flex child order:** the DOM order reversed, for every direction. Penpot
   lays out the last of `shapes` first for `row`/`column`
   (`layout_data.cljc`); real files show `row-reverse` children with ascending
@@ -235,12 +239,19 @@ than in the browser`). Storing 17 while linking the 16px token was
   stretch — also across wrapped lines: Penpot's `fill` takes the line's
   cross size like CSS stretch) · fix (authored length, leaves, SVGs,
   absolute) · auto (hug);
-  min/max, margins, `align-self`, `position:absolute` → `layoutItemAbsolute`,
-  `z-index` → `layoutItemZIndex`. Outside layouts `z-index` orders `shapes`.
+  min/max, margins (negative ones too), `align-self`, `position:absolute` →
+  `layoutItemAbsolute`, `z-index` → `layoutItemZIndex`. Outside layouts
+  `z-index` orders `shapes`. A **negative cross-axis margin on a `fill`
+  item** in a board that does not hug that axis (a list bleeding to its
+  card's edges): CSS stretch widens it, Penpot's WASM flex layout does not
+  (`fill` size = `min(line − margins, across_space)`, the board's content
+  box), so it would only shift. It is imported `fix` at Chromium's size,
+  warned (`tree.ts`, after `fill-in-hug`); penpot-edit's layout pass clamps
+  like Penpot and the markup patch warns on such a margin.
 - **Padded boxes** (`build/box-layout.ts`): a box with padding, background
   or border around a single child (a button `<div>` around a `<p>`, or a
   chip-split board + text) becomes a one-child flex column when the child
-  sits where that layout puts it: padding + border → `layoutPadding`, items
+  sits where that layout puts it: padding → `layoutPadding`, items
   aligned where the child is (`stretch` when it spans a box that does not
   hug), the box hugging (`auto`) where CSS sized it from its content. A
   chip text becomes a tight auto-width text (auto-height when it wraps),
@@ -262,10 +273,14 @@ than in the browser`). Storing 17 while linking the 16px token was
     sibling's edit cannot wrap it;
   - a stretched **board without a box** (no fill, stroke, shadow) whose
     content starts at the start → content sizing;
-  - anything else (rows with a background: equal widths are the point)
-    keeps `fill` with `layoutItemMinW/H` = its content size (computed from
-    its children, never the stretched size), so the hugging parent is at
-    least that large — the CSS line — and the child still stretches.
+  - anything else (cards with a background: equal heights are the point):
+    what a designer does in Penpot. Per line (wrapped lines: same cross
+    start), when no non-fill item already holds the line's size, the `fill`
+    item whose content is the line's size (the tallest card) gets content
+    sizing (hugs, so it holds the line and grows with its content); the
+    others keep `fill` and stretch to it. No `layoutItemMinW/H` is derived:
+    a min frozen at the measured stretch made a card overflow as soon as a
+    row was added to it. An authored min stays.
 - **Transformed items** of flex/grid boards (rotate, flip, scale,
   translate): CSS lays them out by their untransformed box, Penpot by their
   transformed bounds. The item becomes `<name> (layout box)`: an unrotated,

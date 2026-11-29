@@ -128,7 +128,8 @@ Dialect (it is the converter's own output):
 - Borders: \`border\` when every side is the same, else one
   \`border-top|right|bottom|left\` per drawn side (Penpot's per-side stroke);
   \`border-*-width\` longhands work. A stroke is removed only when you remove
-  its border declarations (or set them to \`none\`).
+  its border declarations (or set them to \`none\`). Padding is stored as
+  written: a border (Penpot's inner stroke) takes no room.
 - Copies print \`data-component\` (+ \`data-variant\`): changing \`data-variant\`
   switches the variant, a new \`data-component\` swaps (alone: nothing inside
   that copy may change in the same patch). Text / \`data-hidden\` / colour
@@ -171,6 +172,11 @@ flex/grid for structure, \`position:absolute\` for overlaps; later siblings
 paint on top. Inline styles and \`<style>\` blocks (in \`<head>\` or the body)
 both work; external stylesheets, \`@import\` and scripts are not loaded.
 Google Fonts families and Penpot fonts load automatically.
+A text with a \`width\` keeps it (fixed width, its \`text-align\`); only
+shrink-to-fit text becomes auto-width. Padding next to a border is stored as
+written (one note per write). Penpot's fill cannot grow past a fixed board's
+padding, so a stretched layer with a negative margin is imported fixed
+(warned).
 \`data-typography="Path / Name"\` (on a text or a box) links its texts to that
 library typography: laid out and stored with its values, inline font styles
 it overrides are warned. \`tokenize: true\` also links, in the same write,
@@ -190,7 +196,10 @@ fixed at that size, nothing = the main's size. Its children override layers:
 \`data-name\` = a layer name (or \`A / B\` path) of the main (in names and
 \`layer\` refs, \`\\/\` is a slash inside one layer name: \`Badge / Icon \\/ Wind\`); their text replaces the
 text (main typography kept unless styled), \`data-hidden\` hides,
-\`background\`/\`color\`/\`border\`/\`opacity\` (with \`var(--token)\`) recolour, a
+\`background\`/\`border\`/\`opacity\` (with \`var(--token)\`) restyle; \`border-color\`
+or \`background-color\` alone change only that colour (width, caps, other fills
+kept), \`color\` recolours an icon path; removing a fill/stroke the main has
+is warned; a
 nested \`data-component\` swaps that nested copy; nest overrides inside it to
 reach its layers. Text directly on the element fills a copy with one text.
 Unknown components (made as plain layers) and layers are warned. One write;

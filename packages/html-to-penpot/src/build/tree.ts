@@ -8,7 +8,13 @@ import { splitBoxShadowList, strokesFromComputed } from '../visual/strokes';
 import { shadowsFromBoxShadowList } from '../visual/shadows';
 import { radiusFromComputed } from '../visual/radius';
 import { effectsFromComputed, textShadows } from '../visual/effects';
-import { flexChildrenReversed, flexLayoutFromComputed, isFlex, isGrid } from '../layout/flex';
+import {
+  flexChildrenReversed,
+  flexLayoutFromComputed,
+  isFlex,
+  isGrid,
+  paddingAsWritten,
+} from '../layout/flex';
 import { gridLayoutFromComputed } from '../layout/grid';
 import {
   isFixedLength,
@@ -893,29 +899,83 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
   }
 
   for (const s of shapes) lowerColors(s);
+  // Padding next to a border: stored as written (Penpot's stroke takes no room).
+  let insideBorder = 0;
+  let maxBorder = 0;
+  for (const [index, id] of nodeToShape) {
+    const s = byId.get(id);
+    const n = nodes[index];
+    if (!s || !n || s['type'] !== 'frame') continue;
+    const b = paddingAsWritten(s, n.computedStyle);
+    if (b > 0) {
+      insideBorder++;
+      maxBorder = Math.max(maxBorder, b);
+    }
+  }
+  if (insideBorder)
+    warnings.push(
+      `padding stored as written on ${insideBorder} board${insideBorder === 1 ? '' : 's'} with a border: Penpot's inner stroke takes no room, so the content sits up to ${maxBorder}px closer to the edge than in the browser (a hugging board is that much smaller per side).`,
+    );
   // Penpot sizes a hugging board without its `fill` children (see the module).
   resolveFillInHug(shapes);
+  // A negative cross-axis margin widens a stretched item in CSS (a list that
+  // bleeds to the card's edges). Penpot sizes a `fill` item to the board's
+  // content box at most when the board's size is fixed (WASM flex layout:
+  // `min(size, across_space)`), so the margin would only shift it: keep the
+  // browser's width as a fixed size.
+  for (const s of shapes) {
+    const p = byId.get(s['parentId'] as Uuid);
+    if (!p || p['layout'] !== 'flex' || s['layoutItemAbsolute']) continue;
+    const m = s['layoutItemMargin'] as Record<'m1' | 'm2' | 'm3' | 'm4', number> | undefined;
+    if (!m) continue;
+    const row = String(p['layoutFlexDir'] ?? 'row').startsWith('row');
+    const [key, a, b, dim] = row
+      ? (['layoutItemVSizing', m.m1, m.m3, 'height'] as const)
+      : (['layoutItemHSizing', m.m4, m.m2, 'width'] as const);
+    if (s[key] !== 'fill' || !(a < 0 || b < 0) || p[key] === 'auto') continue;
+    s[key] = 'fix';
+    const n = shapeToNode.get(s['id'] as Uuid);
+    if (n !== undefined)
+      warnFor(nodes[n]!)(
+        `a negative margin does not widen a stretched layer in Penpot; imported with a fixed ${dim} (${Math.round((s[dim] as number) * 100) / 100}px)`,
+      );
+  }
   // Now that every sizing is final: a `fill` axis is not content-sized.
   for (const job of textJobs) {
     const s = shapes[job.shapeIndex];
     const n = nodes[job.nodeIndex];
-    if (!s || !n || !byId.get(s['parentId'] as Uuid)?.['layout']) continue;
-    const before = job.growType;
-    const after = textGrowForSizing(before, s, {
-      overflowsWidth: n.textWidth !== undefined && n.textWidth > job.box.width + 2,
-      fixedHeight: isFixedLength(n.authored?.['height']),
-      explicitV: !!n.dataAttrs['data-sizing'],
-    });
-    if (after === before) continue;
-    job.growType = after;
-    s['growType'] = after;
+    if (!s || !n) continue;
     const warn = warnFor(n);
-    if (n.dataAttrs['data-grow-type'] && !n._chipSplitChild)
-      warn(`data-grow-type="${before}" cannot size a fill axis; imported as ${after}`);
+    const before = job.growType;
+    if (byId.get(s['parentId'] as Uuid)?.['layout']) {
+      const after = textGrowForSizing(before, s, {
+        overflowsWidth: n.textWidth !== undefined && n.textWidth > job.box.width + 2,
+        fixedHeight: isFixedLength(n.authored?.['height']),
+        explicitV: !!n.dataAttrs['data-sizing'],
+      });
+      if (after !== before) {
+        job.growType = after;
+        s['growType'] = after;
+        if (n.dataAttrs['data-grow-type'] && !n._chipSplitChild)
+          warn(`data-grow-type="${before}" cannot size a fill axis; imported as ${after}`);
+      }
+    }
+    // Penpot has no nowrap: only an auto-width text keeps its line whole.
     const ws = n.computedStyle.whiteSpace;
-    if (before === 'auto-width' && (ws === 'nowrap' || ws === 'pre'))
+    if ((ws !== 'nowrap' && ws !== 'pre') || n.dataAttrs['data-grow-type']) continue;
+    const grow = job.growType;
+    const fill = s['layoutItemHSizing'] === 'fill';
+    if (grow !== 'auto-width')
       warn(
-        `white-space:${ws} on a fill-width text: imported as ${after}, so it wraps if its box gets narrower than its line`,
+        `white-space:${ws} on a ${fill ? 'fill' : 'fixed'}-width text: imported as ${grow}, so it wraps if its line outgrows the box`,
+      );
+    else if (
+      isFixedLength(n.authored?.['width']) &&
+      n.textWidth !== undefined &&
+      n.textWidth > job.box.width + 2
+    )
+      warn(
+        `width:${n.authored!['width']} is narrower than its ${ws} line (${Math.ceil(n.textWidth)}px): imported as auto-width, ${Math.ceil(n.textWidth)}px wide`,
       );
   }
 

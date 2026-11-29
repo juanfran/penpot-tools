@@ -328,7 +328,9 @@ describe('integration — editorial overlapping composition', () => {
     </div>`;
 
     const { changes, warnings } = await htmlToChanges(html, { pageId: PAGE_ID });
-    expect(warnings).toEqual([]);
+    expect(warnings).toEqual([
+      "padding stored as written on 1 board with a border: Penpot's inner stroke takes no room, so the content sits up to 2px closer to the edge than in the browser (a hugging board is that much smaller per side).",
+    ]);
 
     const shapes = changes
       .filter((c) => (c as { type: string }).type === 'add-obj')

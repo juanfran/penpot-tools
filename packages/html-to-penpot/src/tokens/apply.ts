@@ -201,54 +201,6 @@ export function linkTreeTokens(input: LinkTreeTokensInput): string[] {
     const applied: Record<string, string> = {};
     for (const [attr, name] of linked) if (name) applied[attr] = name;
     if (Object.keys(applied).length) shape['appliedTokens'] = applied;
-    tokenPaddingInsideBorder(node, shape, applied, claims, warn);
   }
   return [...linker.referenced];
-}
-
-const PADDING_SIDES = [
-  ['p1', 'Top'],
-  ['p2', 'Right'],
-  ['p3', 'Bottom'],
-  ['p4', 'Left'],
-] as const;
-
-/**
- * `layoutPadding` is CSS padding + border (Penpot's strokes take no room).
- * A side linked to a spacing token stores the token's value instead: Penpot
- * (and penpot-edit's token propagation) re-applies that value on any token
- * change, and the markup patch / read-back treat a token padding the same
- * way. The content then sits a border width closer to the edge than in
- * Chromium: warned.
- */
-function tokenPaddingInsideBorder(
-  node: MeasuredNode,
-  shape: Rec,
-  applied: Record<string, string>,
-  claims: readonly TokenClaim[],
-  warn: (w: string) => void,
-): void {
-  const pad = shape['layoutPadding'] as Record<string, number> | undefined;
-  if (!pad) return;
-  const cs = node.computedStyle as unknown as Record<string, string | undefined>;
-  const byToken = new Map<string, { value: number; border: number }>();
-  for (const [key, side] of PADDING_SIDES) {
-    if (!applied[key]) continue;
-    const style = cs[`border${side}Style`] ?? cs['borderTopStyle'];
-    const border =
-      style === 'none' || style === 'hidden' ? 0 : parseFloat(cs[`border${side}Width`] ?? '0') || 0;
-    if (!(border > 0)) continue;
-    const value = Math.max(0, Math.round(((pad[key] ?? 0) - border) * 100) / 100);
-    pad[key] = value;
-    const css = claims.find((c) => c.ref && c.attrs.includes(key))?.ref?.css ?? applied[key]!;
-    const prev = byToken.get(css);
-    byToken.set(css, { value, border: Math.max(border, prev?.border ?? 0) });
-  }
-  if (!byToken.size) return;
-  const vals = PADDING_SIDES.map(([k]) => pad[k]);
-  shape['layoutPaddingType'] = vals.every((v) => v === vals[0]) ? 'simple' : 'multiple';
-  for (const [css, { value, border }] of byToken)
-    warn(
-      `padding --${css} is linked to the token's ${value}px; Penpot's border takes no room, so the content sits ${border}px closer to the edge than in the browser`,
-    );
 }
