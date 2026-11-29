@@ -1,4 +1,7 @@
+import type { Gradient, GradientStop, HexColor } from '@penpot-tools/converter/types';
+import { gradientCovers, gradientFromPage, type PageGradient } from '../gradient.ts';
 import { determinant, identity, multiply, scale, translate } from '../matrix.ts';
+import { pathExtremities } from '../path/bounds.ts';
 import { parsePathData } from '../path/parse.ts';
 import { transformPathContent } from '../path/transform.ts';
 import type { PathSegment } from '../path/types.ts';
@@ -10,7 +13,7 @@ import {
   type PathGeometry,
   type ShapeGeometry,
 } from '../shape-geometry.ts';
-import type { Matrix, Rect } from '../types.ts';
+import type { Matrix, Point, Rect } from '../types.ts';
 import { parseCssColor, parsePaint, type RgbaColor } from './color.ts';
 import { matchRules, parseStyleAttr, parseStylesheet, type CssRule } from './style.ts';
 import { parseTransformAttr } from './transform-attr.ts';
@@ -21,13 +24,21 @@ import { findElement, parseXml, stripPrefix, textContent, type XmlElement } from
 // into Penpot shapes. Field names follow Penpot's JSON (camelCase).
 // ---------------------------------------------------------------------------
 
-export interface SpecFill {
-  fillColor: string;
-  fillOpacity: number;
-}
+/**
+ * A solid colour or a Penpot gradient (`startX…endY` in the unit box of the
+ * spec's own `selrect`, see `gradient.ts`).
+ */
+export type SpecFill =
+  | { fillColor: string; fillOpacity: number; fillColorGradient?: never }
+  | { fillColorGradient: Gradient; fillOpacity: number; fillColor?: never };
 
-export interface SpecStroke {
-  strokeColor: string;
+export type SpecStroke = SpecStrokeProps &
+  (
+    | { strokeColor: string; strokeColorGradient?: never }
+    | { strokeColorGradient: Gradient; strokeColor?: never }
+  );
+
+export interface SpecStrokeProps {
   strokeOpacity: number;
   strokeWidth: number;
   /** SVG strokes straddle the outline. */
@@ -214,6 +225,8 @@ interface Ctx {
   warnings: Set<string>;
   rules: CssRule[];
   ids: Map<string, XmlElement>;
+  /** Parent of every element, for the inherited `color` of gradient stops. */
+  parents: Map<XmlElement, XmlElement>;
   /** Current viewport size in user units, for percentages. */
   vw: number;
   vh: number;
@@ -308,66 +321,261 @@ function currentColorOf(inh: Inherited, ctx: Ctx): RgbaColor {
   return parsed ?? ctx.defaultColor;
 }
 
-function gradientFirstStop(
-  el: XmlElement,
-  ctx: Ctx,
-  seen = new Set<XmlElement>(),
-): RgbaColor | null {
-  seen.add(el);
-  const stops = el.children.filter(
-    (c): c is XmlElement => c.type === 'element' && stripPrefix(c.name) === 'stop',
-  );
-  if (stops.length > 0) {
-    const s = stops[0]!;
-    const st = { ...s.attrs, ...parseStyleAttr(s.attrs.style) };
-    const c = parseCssColor(st['stop-color'] ?? 'black');
-    if (!c) return null;
-    return { hex: c.hex, alpha: c.alpha * parseOpacity(st['stop-opacity']) };
-  }
-  // Gradients may inherit their stops through href.
-  const href = (el.attrs.href ?? el.attrs['xlink:href'])?.replace(/^#/, '');
-  const ref = href ? ctx.ids.get(href) : undefined;
-  return ref && !seen.has(ref) ? gradientFirstStop(ref, ctx, seen) : null;
+/** What a paint is applied to: needed to place gradients. */
+interface PaintTarget {
+  /** Layer name, for warnings. */
+  name: string;
+  /** Bounding box of the geometry in the element's user space (`objectBoundingBox`), or null. */
+  bbox: Rect | null;
+  /** User space → page. */
+  ctm: Matrix;
+  /** The spec's geometry: Penpot gradients are relative to its selrect. */
+  frame: ShapeGeometry | PathGeometry;
 }
 
-/** Resolve a paint to a solid colour, warning about anything approximated. */
+type ResolvedPaint =
+  | { kind: 'color'; hex: string; alpha: number }
+  | { kind: 'gradient'; gradient: Gradient; opacity: number };
+
+const GRADIENT_TAGS = new Set(['linearGradient', 'radialGradient']);
+/** render-wasm reads at most this many stops (`MAX-GRADIENT-STOPS`). */
+const MAX_STOPS = 16;
+
+/** Inherited properties at `el`, cascading from the root (for `currentColor` in stops). */
+function inheritedAt(el: XmlElement, ctx: Ctx): Inherited {
+  const chain: XmlElement[] = [];
+  for (let e: XmlElement | undefined = el; e; e = ctx.parents.get(e)) chain.unshift(e);
+  let inh: Inherited = { ...INITIAL };
+  for (const e of chain) inh = computeStyle(e, inh, ctx).inherited;
+  return inh;
+}
+
+function gradientLabel(el: XmlElement): string {
+  return `<${stripPrefix(el.name)}${el.attrs.id ? ` id="${el.attrs.id}"` : ''}>`;
+}
+
+/** The gradient and the ones it inherits from through `href`, nearest first. */
+function gradientChain(el: XmlElement, ctx: Ctx): XmlElement[] {
+  const chain = [el];
+  for (let cur = el; ; ) {
+    const href = (cur.attrs.href ?? cur.attrs['xlink:href'])?.trim();
+    if (!href) break;
+    const next = href.startsWith('#') ? ctx.ids.get(href.slice(1)) : undefined;
+    if (!next || !GRADIENT_TAGS.has(stripPrefix(next.name))) {
+      ctx.warnings.add(
+        `svg: ${gradientLabel(cur)} href "${href}" is not a gradient; not inherited`,
+      );
+      break;
+    }
+    if (chain.includes(next)) {
+      ctx.warnings.add(`svg: ${gradientLabel(cur)} href "${href}" is circular; stopped there`);
+      break;
+    }
+    chain.push(next);
+    cur = next;
+  }
+  return chain;
+}
+
+function isStop(n: XmlElement['children'][number]): n is XmlElement {
+  return n.type === 'element' && stripPrefix(n.name) === 'stop';
+}
+
+/** `<stop>`s → Penpot stops: offsets clamped to 0..1 and never decreasing (SVG rules). */
+function readStops(el: XmlElement, ctx: Ctx, label: string): GradientStop[] {
+  const out: GradientStop[] = [];
+  let prev = 0;
+  for (const s of el.children.filter(isStop)) {
+    // stop-color / stop-opacity: attribute < <style> rules < style="".
+    const props: Record<string, string> = {};
+    for (const k of ['stop-color', 'stop-opacity']) {
+      const v = s.attrs[k];
+      if (v != null) props[k] = v.trim();
+    }
+    Object.assign(props, matchRules(ctx.rules, s), parseStyleAttr(s.attrs.style));
+    const rawOffset = (s.attrs.offset ?? '0').trim();
+    let offset = rawOffset.endsWith('%') ? parseFloat(rawOffset) / 100 : parseFloat(rawOffset);
+    if (!Number.isFinite(offset)) {
+      ctx.warnings.add(`svg: ${label}: invalid stop offset "${rawOffset}" read as 0`);
+      offset = 0;
+    }
+    offset = Math.max(prev, clamp01(offset));
+    prev = offset;
+    const raw = props['stop-color'] ?? 'black';
+    let color =
+      raw.toLowerCase() === 'currentcolor'
+        ? currentColorOf(inheritedAt(s, ctx), ctx)
+        : parseCssColor(raw);
+    if (!color) {
+      ctx.warnings.add(`svg: ${label}: stop-color "${raw}" not supported, used black`);
+      color = { hex: '#000000', alpha: 1 };
+    }
+    out.push({
+      color: color.hex as HexColor,
+      opacity: clamp01(color.alpha * parseOpacity(props['stop-opacity'])),
+      offset,
+    });
+  }
+  return out;
+}
+
+/**
+ * `<linearGradient>` / `<radialGradient>` → a Penpot gradient relative to
+ * the target's geometry. Coordinates, `gradientUnits`, `gradientTransform`
+ * (skew included), stops and `href` inheritance map exactly; focal points
+ * and reflect/repeat spreads are approximated with a warning.
+ */
+function resolveGradient(
+  el: XmlElement,
+  id: string,
+  opacity: number,
+  target: PaintTarget,
+  corners: readonly Point[],
+  ctx: Ctx,
+  what: string,
+): ResolvedPaint | null {
+  const tag = stripPrefix(el.name) as 'linearGradient' | 'radialGradient';
+  const label = `${tag} "#${id}" (${what} of "${target.name}")`;
+  const chain = gradientChain(el, ctx);
+  /** An attribute, inherited through href; coordinates only from gradients of the same kind. */
+  const attr = (k: string, geometric = false): string | undefined => {
+    for (const g of chain) {
+      if (geometric && stripPrefix(g.name) !== tag) continue;
+      const v = g.attrs[k];
+      if (v != null) return v.trim();
+    }
+    return undefined;
+  };
+  const stopsEl = chain.find((g) => g.children.some(isStop));
+  const stops = stopsEl ? readStops(stopsEl, ctx, label) : [];
+  const solid = (s: GradientStop): ResolvedPaint => ({
+    kind: 'color',
+    hex: s.color,
+    alpha: clamp01((s.opacity ?? 1) * opacity),
+  });
+  if (stops.length === 0) {
+    ctx.warnings.add(`svg: ${label} has no stops; not painted (as in browsers)`);
+    return null;
+  }
+  // SVG: one stop paints its colour.
+  if (stops.length === 1) return solid(stops[0]!);
+  const last = stops[stops.length - 1]!;
+
+  const units = attr('gradientUnits') ?? 'objectBoundingBox';
+  if (units !== 'objectBoundingBox' && units !== 'userSpaceOnUse')
+    ctx.warnings.add(`svg: ${label}: invalid gradientUnits "${units}", using objectBoundingBox`);
+  const obb = units !== 'userSpaceOnUse';
+  let unitsMatrix = identity();
+  if (obb) {
+    const b = target.bbox;
+    if (!b || !(b.width > 1e-9) || !(b.height > 1e-9)) {
+      ctx.warnings.add(
+        `svg: ${label}: objectBoundingBox units on a shape without width or height are not painted (as in browsers); dropped`,
+      );
+      return null;
+    }
+    unitsMatrix = { a: b.width, b: 0, c: 0, d: b.height, e: b.x, f: b.y };
+  }
+  const diag = Math.hypot(ctx.vw, ctx.vh) / Math.SQRT2;
+  const len = (k: string, ref: number, def: string): number => {
+    const v = attr(k, true);
+    const n = parseLength(v ?? def, obb ? 1 : ref, ctx);
+    if (n != null) return n;
+    ctx.warnings.add(`svg: ${label}: invalid ${k} "${v}", using ${def}`);
+    return parseLength(def, obb ? 1 : ref, ctx)!;
+  };
+  const gt = attr('gradientTransform');
+  const gradientTransform = gt ? parseTransformAttrWarn(gt, ctx) : identity();
+
+  let canonical: Matrix;
+  if (tag === 'linearGradient') {
+    const x1 = len('x1', ctx.vw, '0%');
+    const y1 = len('y1', ctx.vh, '0%');
+    const x2 = len('x2', ctx.vw, '100%');
+    const y2 = len('y2', ctx.vh, '0%');
+    const vx = x2 - x1;
+    const vy = y2 - y1;
+    // SVG: a zero-length gradient paints its last stop.
+    if (vx === 0 && vy === 0) return solid(last);
+    // Gradient space: t along (vx, vy), colour lines perpendicular to it.
+    canonical = { a: vx, b: vy, c: -vy, d: vx, e: x1, f: y1 };
+  } else {
+    const cx = len('cx', ctx.vw, '50%');
+    const cy = len('cy', ctx.vh, '50%');
+    const r = len('r', diag, '50%');
+    const fx = attr('fx', true) != null ? len('fx', ctx.vw, '50%') : cx;
+    const fy = attr('fy', true) != null ? len('fy', ctx.vh, '50%') : cy;
+    const fr = len('fr', diag, '0%');
+    if (r < 0) {
+      ctx.warnings.add(`svg: ${label}: negative r is an error; not painted`);
+      return null;
+    }
+    // SVG: a zero radius paints the last stop.
+    if (r === 0) return solid(last);
+    const eps = 1e-9 * Math.max(1, r);
+    if (Math.abs(fx - cx) > eps || Math.abs(fy - cy) > eps)
+      ctx.warnings.add(
+        `svg: ${label}: focal point (fx/fy) not supported by Penpot, approximated as centred`,
+      );
+    if (fr > 0) ctx.warnings.add(`svg: ${label}: focal radius fr not supported, read as 0`);
+    canonical = { a: r, b: 0, c: 0, d: r, e: cx, f: cy };
+  }
+  const pg: PageGradient = {
+    type: tag === 'linearGradient' ? 'linear' : 'radial',
+    matrix: multiply(target.ctm, unitsMatrix, gradientTransform, canonical),
+    stops,
+  };
+  const spread = attr('spreadMethod') ?? 'pad';
+  if (spread !== 'pad' && !gradientCovers(pg, corners)) {
+    ctx.warnings.add(
+      `svg: ${label}: spreadMethod "${spread}" not supported by Penpot, approximated as "pad"`,
+    );
+  }
+  const gradient = gradientFromPage(pg, target.frame);
+  if (!gradient) {
+    ctx.warnings.add(`svg: ${label}: degenerate gradient, approximated with its last stop colour`);
+    return solid(last);
+  }
+  if (stops.length > MAX_STOPS)
+    ctx.warnings.add(`svg: ${label}: ${stops.length} stops; Penpot renders the first ${MAX_STOPS}`);
+  return { kind: 'gradient', gradient, opacity: clamp01(opacity) };
+}
+
+/** Resolve a paint to a colour or a gradient, warning about anything approximated. */
 function resolvePaint(
   value: string,
   opacity: number,
   inh: Inherited,
   ctx: Ctx,
-  what: string,
-): RgbaColor | null {
+  what: 'fill' | 'stroke',
+  target: PaintTarget,
+  corners: readonly Point[],
+): ResolvedPaint | null {
   const paint = parsePaint(value, currentColorOf(inh, ctx));
   switch (paint.kind) {
     case 'none':
       return null;
     case 'color':
-      return { hex: paint.color.hex, alpha: clamp01(paint.color.alpha * opacity) };
+      return { kind: 'color', hex: paint.color.hex, alpha: clamp01(paint.color.alpha * opacity) };
     case 'invalid':
       ctx.warnings.add(`svg: invalid ${what} "${paint.value}" ignored`);
       return null;
     case 'url': {
       const ref = ctx.ids.get(paint.id);
       const tag = ref ? stripPrefix(ref.name) : null;
-      if (tag === 'linearGradient' || tag === 'radialGradient') {
-        const stop = gradientFirstStop(ref!, ctx);
-        if (stop) {
-          ctx.warnings.add(
-            `svg: ${tag} "#${paint.id}" (${what}) approximated with its first stop colour ${stop.hex}`,
-          );
-          return { hex: stop.hex, alpha: clamp01(stop.alpha * opacity) };
-        }
-      }
+      if (ref && tag && GRADIENT_TAGS.has(tag))
+        return resolveGradient(ref, paint.id, opacity, target, corners, ctx, what);
       const fb = paint.fallback;
       if (fb && fb.kind === 'color') {
-        ctx.warnings.add(`svg: ${what} url(#${paint.id}) not supported, used its fallback colour`);
-        return { hex: fb.color.hex, alpha: clamp01(fb.color.alpha * opacity) };
+        ctx.warnings.add(
+          `svg: ${what} url(#${paint.id}) of "${target.name}" not supported, used its fallback colour ${fb.color.hex}`,
+        );
+        return { kind: 'color', hex: fb.color.hex, alpha: clamp01(fb.color.alpha * opacity) };
       }
       ctx.warnings.add(
         ref
-          ? `svg: ${tag} paint "#${paint.id}" (${what}) not supported, dropped`
-          : `svg: ${what} references missing "#${paint.id}", dropped`,
+          ? `svg: ${tag} paint "#${paint.id}" (${what} of "${target.name}") not supported, dropped`
+          : `svg: ${what} of "${target.name}" references missing "#${paint.id}", dropped`,
       );
       return null;
     }
@@ -380,24 +588,63 @@ interface Paints {
   svgAttrs?: SpecSvgAttrs;
 }
 
+/** The corners of a box pushed out by `d` on every side (a stroke's reach). */
+function outset(pts: readonly Point[], d: number): Point[] {
+  if (d <= 0) return [...pts];
+  const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
+  const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
+  return pts.map((p) => {
+    const l = Math.hypot(p.x - cx, p.y - cy) || 1;
+    const k = (d * Math.SQRT2) / l;
+    return { x: p.x + (p.x - cx) * k, y: p.y + (p.y - cy) * k };
+  });
+}
+
 function buildPaints(
   inh: Inherited,
   own: Computed['own'],
   ctm: Matrix,
   ctx: Ctx,
-  opts: { allowFill: boolean; openPath: boolean },
+  opts: { allowFill: boolean; openPath: boolean; target: PaintTarget },
 ): Paints {
   const fills: SpecFill[] = [];
   const strokes: SpecStroke[] = [];
   const svgAttrs: SpecSvgAttrs = {};
+  const corners = opts.target.frame.points;
   if (opts.allowFill) {
-    const fill = resolvePaint(inh.fill, parseOpacity(inh['fill-opacity']), inh, ctx, 'fill');
-    if (fill) fills.push({ fillColor: fill.hex, fillOpacity: fill.alpha });
+    const fill = resolvePaint(
+      inh.fill,
+      parseOpacity(inh['fill-opacity']),
+      inh,
+      ctx,
+      'fill',
+      opts.target,
+      corners,
+    );
+    if (fill?.kind === 'color') fills.push({ fillColor: fill.hex, fillOpacity: fill.alpha });
+    else if (fill) fills.push({ fillColorGradient: fill.gradient, fillOpacity: fill.opacity });
     if (fill && inh['fill-rule'] === 'evenodd') svgAttrs.fillRule = 'evenodd';
   }
-  const stroke = resolvePaint(inh.stroke, parseOpacity(inh['stroke-opacity']), inh, ctx, 'stroke');
+  const nonScaling = own['vector-effect'] === 'non-scaling-stroke';
+  const factor = nonScaling ? 1 : Math.sqrt(Math.abs(determinant(ctm)));
+  const width =
+    Math.max(
+      0,
+      parseLength(inh['stroke-width'], Math.hypot(ctx.vw, ctx.vh) / Math.SQRT2, ctx) ?? 1,
+    ) * factor;
+  const stroke =
+    width > 0
+      ? resolvePaint(
+          inh.stroke,
+          parseOpacity(inh['stroke-opacity']),
+          inh,
+          ctx,
+          'stroke',
+          opts.target,
+          outset(corners, width / 2),
+        )
+      : null;
   if (stroke) {
-    const nonScaling = own['vector-effect'] === 'non-scaling-stroke';
     const sx = Math.hypot(ctm.a, ctm.b);
     const sy = Math.hypot(ctm.c, ctm.d);
     if (!nonScaling && Math.abs(sx - sy) > 1e-6 * Math.max(sx, sy)) {
@@ -405,49 +652,54 @@ function buildPaints(
         'svg: stroke width under a non-uniform scale approximated with the average scale',
       );
     }
-    const factor = nonScaling ? 1 : Math.sqrt(Math.abs(determinant(ctm)));
-    const width =
-      Math.max(
-        0,
-        parseLength(inh['stroke-width'], Math.hypot(ctx.vw, ctx.vh) / Math.SQRT2, ctx) ?? 1,
-      ) * factor;
-    if (width > 0) {
-      const s: SpecStroke = {
-        strokeColor: stroke.hex,
-        strokeOpacity: stroke.alpha,
-        strokeWidth: width,
-        strokeAlignment: 'center',
-        strokeStyle: 'solid',
-      };
-      const dash = inh['stroke-dasharray'].trim();
-      if (dash && dash !== 'none' && !/^0(\s*,?\s*0)*$/.test(dash)) {
-        s.strokeStyle = 'dashed';
-        ctx.warnings.add(`svg: stroke-dasharray "${dash}" approximated as a dashed stroke`);
-      }
-      const cap = inh['stroke-linecap'].trim();
-      if (cap === 'round' || cap === 'square') {
-        // Penpot only stores caps on open paths; on closed outlines a cap has no visible effect.
-        if (opts.openPath) {
-          s.strokeCapStart = cap;
-          s.strokeCapEnd = cap;
-        }
-      } else if (cap !== 'butt') {
-        ctx.warnings.add(`svg: stroke-linecap "${cap}" ignored`);
-      }
-      const join = inh['stroke-linejoin'].trim();
-      if (join === 'round' || join === 'bevel') svgAttrs.strokeLinejoin = join;
-      else if (join !== 'miter')
-        ctx.warnings.add(`svg: stroke-linejoin "${join}" not supported, using miter`);
-      if (join === 'miter' && num(inh['stroke-miterlimit'], 4) !== 4) {
-        ctx.warnings.add('svg: stroke-miterlimit ignored');
-      }
-      strokes.push(s);
+    const props: SpecStrokeProps = {
+      strokeOpacity: stroke.kind === 'color' ? stroke.alpha : stroke.opacity,
+      strokeWidth: width,
+      strokeAlignment: 'center',
+      strokeStyle: 'solid',
+    };
+    const dash = inh['stroke-dasharray'].trim();
+    if (dash && dash !== 'none' && !/^0(\s*,?\s*0)*$/.test(dash)) {
+      props.strokeStyle = 'dashed';
+      ctx.warnings.add(`svg: stroke-dasharray "${dash}" approximated as a dashed stroke`);
     }
+    const cap = inh['stroke-linecap'].trim();
+    if (cap === 'round' || cap === 'square') {
+      // Penpot only stores caps on open paths; on closed outlines a cap has no visible effect.
+      if (opts.openPath) {
+        props.strokeCapStart = cap;
+        props.strokeCapEnd = cap;
+      }
+    } else if (cap !== 'butt') {
+      ctx.warnings.add(`svg: stroke-linecap "${cap}" ignored`);
+    }
+    const join = inh['stroke-linejoin'].trim();
+    if (join === 'round' || join === 'bevel') svgAttrs.strokeLinejoin = join;
+    else if (join !== 'miter')
+      ctx.warnings.add(`svg: stroke-linejoin "${join}" not supported, using miter`);
+    if (join === 'miter' && num(inh['stroke-miterlimit'], 4) !== 4) {
+      ctx.warnings.add('svg: stroke-miterlimit ignored');
+    }
+    strokes.push(
+      stroke.kind === 'color'
+        ? { strokeColor: stroke.hex, ...props }
+        : { strokeColorGradient: stroke.gradient, ...props },
+    );
   }
   for (const m of ['marker-start', 'marker-mid', 'marker-end'] as const) {
     if (inh[m] && inh[m] !== 'none') ctx.warnings.add(`svg: ${m} not supported, markers dropped`);
   }
   return Object.keys(svgAttrs).length ? { fills, strokes, svgAttrs } : { fills, strokes };
+}
+
+/** Bounding box of user-space points, no minimum size (`objectBoundingBox`). */
+function boxOf(pts: readonly Point[]): Rect | null {
+  if (pts.length === 0) return null;
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 }
 
 function commonProps(el: XmlElement, c: Computed, ctx: Ctx) {
@@ -494,11 +746,19 @@ function pathSpecFrom(
   if (segs.length === 0) return null;
   const content = transformPathContent(segs, ctm);
   const open = !segs.some((s) => s.command === 'close-path');
+  const common = commonProps(el, c, ctx);
+  const geometry = pathGeometry(content);
+  const target: PaintTarget = {
+    name: common.name,
+    bbox: boxOf(pathExtremities(segs, { exact: true })),
+    ctm,
+    frame: geometry,
+  };
   return {
     kind: 'path',
-    ...commonProps(el, c, ctx),
-    ...buildPaints(c.inherited, c.own, ctm, ctx, { allowFill, openPath: open }),
-    geometry: pathGeometry(content),
+    ...common,
+    ...buildPaints(c.inherited, c.own, ctm, ctx, { allowFill, openPath: open, target }),
+    geometry,
     content,
   };
 }
@@ -684,11 +944,15 @@ function walk(el: XmlElement, ctm: Matrix, parent: Inherited, ctx: Ctx): ShapeSp
       const sy = Math.hypot(m.c, m.d);
       const circular = Math.abs(rx * sx - ry * sy) <= 1e-9 * Math.max(1, rx * sx);
       if (keepsRightAngles(m) && circular) {
+        const box = { x, y, width: w, height: h };
+        const common = commonProps(el, c, ctx);
+        const geometry = geometryFromMatrix(box, m);
+        const target = { name: common.name, bbox: box, ctm: m, frame: geometry };
         const spec: RectSpec = {
           kind: 'rect',
-          ...commonProps(el, c, ctx),
-          ...buildPaints(c.inherited, c.own, m, ctx, { allowFill: true, openPath: false }),
-          geometry: geometryFromMatrix({ x, y, width: w, height: h }, m),
+          ...common,
+          ...buildPaints(c.inherited, c.own, m, ctx, { allowFill: true, openPath: false, target }),
+          geometry,
         };
         if (rx > 0) spec.radius = rx * sx;
         return [spec];
@@ -715,15 +979,20 @@ function walk(el: XmlElement, ctm: Matrix, parent: Inherited, ctx: Ctx): ShapeSp
         return [];
       }
       if (keepsRightAngles(m)) {
+        const box = { x: cx - rx, y: cy - ry, width: 2 * rx, height: 2 * ry };
+        const common = commonProps(el, c, ctx);
+        const geometry = geometryFromMatrix(box, m);
+        const target = { name: common.name, bbox: box, ctm: m, frame: geometry };
         return [
           {
             kind: 'circle',
-            ...commonProps(el, c, ctx),
-            ...buildPaints(c.inherited, c.own, m, ctx, { allowFill: true, openPath: false }),
-            geometry: geometryFromMatrix(
-              { x: cx - rx, y: cy - ry, width: 2 * rx, height: 2 * ry },
-              m,
-            ),
+            ...common,
+            ...buildPaints(c.inherited, c.own, m, ctx, {
+              allowFill: true,
+              openPath: false,
+              target,
+            }),
+            geometry,
           },
         ];
       }
@@ -747,10 +1016,19 @@ function specPoints(s: ShapeSpec): { points: ShapeGeometry['points'] } {
   return { points: s.geometry.points };
 }
 
-function collectIds(el: XmlElement, ids: Map<string, XmlElement>, styles: string[]): void {
+function collectIds(
+  el: XmlElement,
+  ids: Map<string, XmlElement>,
+  styles: string[],
+  parents: Map<XmlElement, XmlElement>,
+): void {
   if (el.attrs.id && !ids.has(el.attrs.id)) ids.set(el.attrs.id, el);
   if (stripPrefix(el.name) === 'style') styles.push(textContent(el));
-  for (const c of el.children) if (c.type === 'element') collectIds(c, ids, styles);
+  for (const c of el.children) {
+    if (c.type !== 'element') continue;
+    parents.set(c, el);
+    collectIds(c, ids, styles, parents);
+  }
 }
 
 /**
@@ -802,7 +1080,8 @@ export function svgToShapeSpecs(
 
   const ids = new Map<string, XmlElement>();
   const styles: string[] = [];
-  collectIds(root, ids, styles);
+  const parents = new Map<XmlElement, XmlElement>();
+  collectIds(root, ids, styles, parents);
   const sheetWarnings: string[] = [];
   const rules = styles.flatMap((css) => parseStylesheet(css, sheetWarnings));
   for (const w of sheetWarnings) warnings.add(w);
@@ -836,7 +1115,7 @@ export function svgToShapeSpecs(
   }
   const targetRect = { x: target.x, y: target.y, width: tw!, height: th! };
 
-  const ctx: Ctx = { warnings, rules, ids, vw: vb.width, vh: vb.height, defaultColor };
+  const ctx: Ctx = { warnings, rules, ids, parents, vw: vb.width, vh: vb.height, defaultColor };
   const par = opts.preserveAspectRatio ?? root.attrs.preserveAspectRatio;
   const matrix = viewBoxMatrix(vb, targetRect, par, ctx);
   const rootTransform = root.attrs.transform

@@ -496,4 +496,87 @@ describe.skipIf(!ENABLED)('html-to-penpot live conformance', () => {
       await client.deleteFile(fileId).catch(() => undefined);
     }
   }, 180_000);
+
+  it('stores inline SVG gradients as gradient fills/strokes that Penpot draws like Chromium', async () => {
+    const { baseUrl, token } = credentials();
+    const client = new PenpotClient({ baseUrl, token });
+    const created = await client.createFile(
+      PROJECT_ID as Uuid,
+      `html-to-penpot svg gradients ${new Date().toISOString()}`,
+    );
+    const fileId = created.id;
+    try {
+      let file = await client.getFile(fileId);
+      const pageId = file.data.pages[0] as Uuid;
+      // objectBoundingBox on a triangle, a diagonal on a non-square rect and
+      // a radial on an ellipse (both differ from a naive unit-box mapping),
+      // a rotated userSpaceOnUse stroke.
+      const html = `<div data-name="Gradients" style="width:260px; height:140px; padding:10px; background:#ffffff">
+  <svg data-name="Art" width="240" height="120" viewBox="0 0 240 120"><defs>
+    <linearGradient id="tip" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd166"/><stop offset="1" stop-color="#ef476f"/></linearGradient>
+    <linearGradient id="diag" x2="1" y2="1"><stop offset="0" stop-color="#0ea5e9"/><stop offset="0.5" style="stop-color:#22c55e; stop-opacity:0.6"/><stop offset="1" stop-color="#1e293b"/></linearGradient>
+    <radialGradient id="glow" cx="0.4" cy="0.5" r="0.6"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#7c3aed"/></radialGradient>
+    <linearGradient id="us" gradientUnits="userSpaceOnUse" x1="150" y1="70" x2="230" y2="110" gradientTransform="rotate(15 190 90)"><stop offset="0" stop-color="#f43f5e"/><stop offset="1" stop-color="#14b8a6"/></linearGradient>
+  </defs>
+    <path id="pen-tip" d="M10 110 L40 10 L70 110 Z" fill="url(#tip)"/>
+    <rect id="card" x="80" y="20" width="60" height="90" fill="url(#diag)"/>
+    <ellipse id="orb" cx="190" cy="35" rx="45" ry="25" fill="url(#glow)"/>
+    <path id="swoosh" d="M150 80 Q190 125 230 80" fill="none" stroke="url(#us)" stroke-width="10"/>
+  </svg>
+</div>`;
+      const bundle = await htmlToChanges(html, {
+        pageId,
+        penpotBaseUrl: baseUrl,
+        penpotToken: token,
+        rootPosition: { x: 0, y: 0 },
+      });
+      expect(validateChanges(bundle.changes)).toEqual({ ok: true });
+      expect(bundle.warnings.filter((w) => /gradient/i.test(w))).toEqual([]);
+      await client.updateFile({
+        fileId,
+        revn: file.revn,
+        vern: file.vern,
+        features: file.features,
+        changes: bundle.changes as never,
+      });
+      file = await client.getFile(fileId);
+      const stored = (
+        file.data.pagesIndex[pageId] as unknown as {
+          objects: Record<string, Record<string, unknown>>;
+        }
+      ).objects;
+      const byName = (name: string) => Object.values(stored).find((o) => o['name'] === name)!;
+      const sent = (name: string) => bundle.shapes.find((s) => s['name'] === name)!;
+      // Stored as sent: real gradients, nothing flattened.
+      for (const name of ['pen-tip', 'card', 'orb'])
+        expect(byName(name)['fills']).toEqual(sent(name)['fills']);
+      expect(byName('swoosh')['strokes']).toMatchObject([
+        { strokeColorGradient: { type: 'linear' } },
+      ]);
+      expect(byName('orb')['fills']).toMatchObject([{ fillColorGradient: { type: 'radial' } }]);
+
+      mkdirSync(OUT_DIR, { recursive: true });
+      const htmlPng = await screenshotHtml(html, baseUrl);
+      const render = await renderWithPenpot({
+        baseUrl,
+        token,
+        fileId,
+        pageId,
+        objectId: bundle.rootShapeId,
+        scale: 1,
+      });
+      writeFileSync(join(OUT_DIR, 'svg-gradients.html.png'), htmlPng);
+      writeFileSync(join(OUT_DIR, 'svg-gradients.penpot.png'), render.png);
+      // A stricter colour threshold than the other suites: a misplaced
+      // gradient shifts whole areas by far more than 24 levels.
+      const diff = await pixelDiff(htmlPng, render.png, { x: -1, y: -1 }, 24);
+      writeFileSync(join(OUT_DIR, 'svg-gradients.diff.png'), diff.diffPng);
+      console.log(
+        `svg gradients renderer=${render.renderer} diff=${(diff.ratio * 100).toFixed(2)}% (${diff.width}×${diff.height})`,
+      );
+      expect(diff.ratio).toBeLessThan(0.03);
+    } finally {
+      await client.deleteFile(fileId).catch(() => undefined);
+    }
+  }, 180_000);
 });

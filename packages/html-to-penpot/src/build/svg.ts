@@ -1,10 +1,12 @@
-import type { Shape, Uuid } from '@penpot-tools/converter/types';
+import type { Gradient, Shape, Uuid } from '@penpot-tools/converter/types';
 import {
   applyToPoints,
   geometryFromPoints,
   groupGeometry,
   pathGeometry,
+  remapGradient,
   svgToShapeSpecs,
+  type GradientFrame,
   transformPathContent,
   type Matrix,
   type Points,
@@ -62,9 +64,24 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
   const shapes: Record<string, unknown>[] = [];
   const m = input.matrix;
 
-  const fillsOf = (s: ShapeSpec) => s.fills.map((f) => ({ ...f, fillColor: lower(f.fillColor) }));
-  const strokesOf = (s: ShapeSpec) =>
-    s.strokes.map((st) => ({ ...st, strokeColor: lower(st.strokeColor) }));
+  /**
+   * Gradients are relative to the spec's own box: when the element's matrix
+   * is baked in (`to` = the transformed geometry), they follow it.
+   */
+  const gradientIn = (g: Gradient, s: ShapeSpec, to: GradientFrame): Gradient =>
+    m ? (remapGradient(g, s.geometry, m, to) ?? g) : g;
+  const fillsOf = (s: ShapeSpec, to: GradientFrame) =>
+    s.fills.map((f) =>
+      f.fillColorGradient
+        ? { ...f, fillColorGradient: gradientIn(f.fillColorGradient, s, to) }
+        : { ...f, fillColor: lower(f.fillColor) },
+    );
+  const strokesOf = (s: ShapeSpec, to: GradientFrame) =>
+    s.strokes.map((st) =>
+      st.strokeColorGradient
+        ? { ...st, strokeColorGradient: gradientIn(st.strokeColorGradient, s, to) }
+        : { ...st, strokeColor: lower(st.strokeColor) },
+    );
   const common = (s: ShapeSpec) => ({
     ...(s.opacity !== undefined && s.opacity < 1 ? { opacity: s.opacity } : {}),
     ...(s.hidden ? { hidden: true } : {}),
@@ -82,6 +99,7 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
   ): Record<string, unknown> => {
     if (spec.kind === 'path') {
       const content = m ? transformPathContent(spec.content, m) : spec.content;
+      const geometry = pathGeometry(content);
       const shape = {
         id,
         name,
@@ -93,10 +111,10 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
         y: null,
         width: null,
         height: null,
-        ...pathGeometry(content),
+        ...geometry,
         content,
-        fills: fillsOf(spec),
-        strokes: strokesOf(spec),
+        fills: fillsOf(spec, geometry),
+        strokes: strokesOf(spec, geometry),
         proportionLock: false,
         ...common(spec),
       };
@@ -114,8 +132,8 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
         parentId,
         frameId,
         ...g,
-        fills: fillsOf(spec),
-        strokes: strokesOf(spec),
+        fills: fillsOf(spec, g),
+        strokes: strokesOf(spec, g),
         proportionLock: false,
         ...(spec.kind === 'rect' && spec.radius
           ? { r1: spec.radius, r2: spec.radius, r3: spec.radius, r4: spec.radius }

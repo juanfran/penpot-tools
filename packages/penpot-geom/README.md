@@ -56,6 +56,12 @@ svgToShapeSpecs(svg: string, target: { x, y, width?, height? }, { currentColor?,
   // → { root: GroupSpec, specs: ShapeSpec[], viewport, matrix, warnings: string[] }
 parseXml / parseCssColor / parsePaint / parseTransformAttr
 
+// gradient.ts — Penpot gradient ⇄ page space (see Gradients)
+gradientToPage(g, frame: { selrect, transform? }): PageGradient   // { type, matrix, stops }
+gradientFromPage(pg, frame): Gradient | null
+remapGradient(g, from, m, to): Gradient | null    // shape moved by m from `from` to `to`
+gradientCovers(pg, pagePoints): boolean            // all points within t ∈ [0, 1]
+
 // bool.ts
 BOOL_TYPES, boolPlaceholder(children): { selrect, points, transform, …, content: [] }
 ```
@@ -180,8 +186,10 @@ and returns plain specs in target coordinates. Ids are not assigned here.
   `mix-blend-mode`. Sources: presentation attributes < `<style>` rules
   (tag/`.class`/`#id` compound selectors) < `style=""`, with inheritance.
   Strokes are `strokeAlignment: 'center'`.
-- Warned, never silently dropped: gradients (approximated by the first stop
-  colour), patterns, `clip-path`, `mask`, `filter`, markers, `text`, `image`,
+- Gradients (`fill`/`stroke` = `url(#id)` to a `<linearGradient>` /
+  `<radialGradient>`) → `fillColorGradient` / `strokeColorGradient`, see
+  [Gradients](#gradients).
+- Warned, never silently dropped: patterns, `clip-path`, `mask`, `filter`, markers, `text`, `image`,
   `use`, `foreignObject`, `stroke-dasharray` (→ `strokeStyle: 'dashed'`),
   unsupported selectors/at-rules, unknown elements, malformed data.
 
@@ -192,10 +200,46 @@ Spec shapes:
 { kind: 'rect', name, geometry: ShapeGeometry, radius?, fills, strokes, svgAttrs?, … }
 { kind: 'circle', name, geometry: ShapeGeometry, fills, strokes, … }
 { kind: 'path', name, geometry: PathGeometry, content: PathSegment[], fills, strokes, svgAttrs?, … }
-// fills:   { fillColor: '#rrggbb', fillOpacity }
-// strokes: { strokeColor, strokeOpacity, strokeWidth, strokeAlignment: 'center',
-//            strokeStyle: 'solid'|'dashed', strokeCapStart?, strokeCapEnd? }
+// fills:   { fillColor: '#rrggbb', fillOpacity } | { fillColorGradient, fillOpacity }
+// strokes: { strokeColor | strokeColorGradient, strokeOpacity, strokeWidth,
+//            strokeAlignment: 'center', strokeStyle: 'solid'|'dashed', strokeCapStart?, strokeCapEnd? }
+// gradients are relative to the spec's own selrect: a caller that moves the
+// shape afterwards re-expresses them with `remapGradient`.
 ```
+
+### Gradients
+
+`gradient.ts`: a Penpot gradient `{ type, startX, startY, endX, endY, width,
+stops: [{ color, opacity, offset }] }` has its points in the unit box of the
+shape's `selrect`, in the shape's own frame (`transform` applies on top).
+render-wasm (the editor's renderer, `render-wasm/src/shapes/fills.rs`) works
+in pixels of that frame: linear colour lines are perpendicular to start→end;
+radial is an ellipse centred at start, one semi-axis start→end, the other
+perpendicular, `width · W/H · |end − start|` long. Fills and strokes both use
+the selrect; `fillOpacity`/`strokeOpacity` multiply the stops; render-wasm
+reads at most 16 stops.
+
+Linear and radial gradients are affine images of a canonical one, so
+`gradientToPage` / `gradientFromPage` convert between that form and a
+`PageGradient` (canonical space → page matrix) exactly, and `remapGradient`
+follows a shape through any affine change. Penpot's legacy SVG renderer
+(`main/ui/shapes/gradients.cljs`) draws in the unit box instead; the two agree
+for axis-aligned gradients or square boxes (CSS gradients have the same
+property).
+
+SVG mapping (exact): `x1/y1/x2/y2`, `cx/cy/r`, `gradientUnits`
+(`objectBoundingBox` = the element's own geometry bbox, also through an
+inherited `fill` on a `<g>`; `userSpaceOnUse` with % of the viewport),
+`gradientTransform` (skew included), `href`/`xlink:href` inheritance (stops,
+units, transform, spread; coordinates only from a gradient of the same kind),
+stops (`offset` clamped and never decreasing, `stop-color` incl.
+`currentColor`, `stop-opacity`, colour alpha; from attributes, `<style>`
+rules or `style=""`), `fill-opacity`/`stroke-opacity`. As in browsers: one
+stop = its solid colour, a zero-length vector or `r="0"` = the last stop, no
+stops = not painted, `objectBoundingBox` on a shape without width or height
+(a horizontal line) = not painted (warned). Approximated and warned:
+`fx/fy` (focal point ignored), `fr`, `spreadMethod` reflect/repeat (as pad;
+not warned when the shape lies inside t ∈ [0, 1]), more than 16 stops.
 
 ## Verification
 
@@ -221,7 +265,7 @@ Spec shapes:
 
 - No visual check through Penpot's renderer (needs a session cookie; the
   conformance script checks stored data only).
-- Gradients in SVG are approximated, not converted to Penpot gradient fills.
+- SVG gradient focal points and reflect/repeat spreads are approximated (warned).
 - `<use>`, `<text>`, `<image>`, masks, clip paths and markers are reported,
   not converted.
 - Boolean path algebra is not implemented (the backend computes it).

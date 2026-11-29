@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Uuid } from '@penpot-tools/converter/types';
 import { validateShape } from '@penpot-tools/penpot-model';
-import { rotate } from '@penpot-tools/penpot-geom';
+import {
+  applyToPoint,
+  gradientToPage,
+  invert,
+  rotate,
+  svgToShapeSpecs,
+  type GradientFrame,
+} from '@penpot-tools/penpot-geom';
 import { buildSvgShapes } from './svg';
 
 const ROOT = '00000000-0000-0000-0000-000000000000' as Uuid;
@@ -90,6 +97,57 @@ describe('buildSvgShapes', () => {
     });
     const rect = res.shapes.find((s) => s['type'] === 'rect')!;
     expect(rect['rotation']).toBeCloseTo(90, 6);
+  });
+
+  it('keeps SVG gradients as gradient fills and strokes, following a baked rotation', () => {
+    const svg =
+      '<svg viewBox="0 0 10 10"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
+      '<stop offset="0" stop-color="#FFD166"/><stop offset="1" stop-color="#EF476F"/></linearGradient>' +
+      '<radialGradient id="r"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000" stop-opacity="0.5"/></radialGradient></defs>' +
+      '<path d="M1 1 L9 2 L5 9 Z" fill="url(#g)" stroke="url(#r)"/><rect x="2" y="3" width="6" height="2" fill="url(#r)"/></svg>';
+    const box = { x: 0, y: 0, width: 10, height: 10 };
+    const matrix = rotate(30, { x: 5, y: 5 });
+    const res = buildSvgShapes({
+      svg,
+      box,
+      matrix,
+      id: ID,
+      name: 'Pen',
+      parentId: ROOT,
+      frameId: ROOT,
+    });
+    expect(res.warnings).toEqual([]);
+    const { specs } = svgToShapeSpecs(svg, box);
+    const path = res.shapes.find((s) => s['type'] === 'path')!;
+    const rect = res.shapes.find((s) => s['type'] === 'rect')!;
+    type G = Parameters<typeof gradientToPage>[0];
+    const fill = (path['fills'] as { fillColorGradient: G }[])[0]!.fillColorGradient;
+    const stroke = (path['strokes'] as { strokeColorGradient: G }[])[0]!.strokeColorGradient;
+    const rectFill = (rect['fills'] as { fillColorGradient: G }[])[0]!.fillColorGradient;
+    expect(fill.stops.map((s) => s.color)).toEqual(['#ffd166', '#ef476f']);
+    expect(stroke).toMatchObject({ type: 'radial' });
+    expect(rectFill.stops[1]).toEqual({ color: '#000000', opacity: 0.5, offset: 1 });
+    // The page-space gradient is the unrotated one turned with the svg.
+    const pairs: [G, GradientFrame, G, GradientFrame][] = [
+      [fill, path as never, specs[0]!.fills[0]!.fillColorGradient!, specs[0]!.geometry],
+      [stroke, path as never, specs[0]!.strokes[0]!.strokeColorGradient!, specs[0]!.geometry],
+      [rectFill, rect as never, specs[1]!.fills[0]!.fillColorGradient!, specs[1]!.geometry],
+    ];
+    // t at a page point: x of the canonical space (linear), distance to its origin (radial).
+    const tAt = (g: G, frame: GradientFrame, p: { x: number; y: number }) => {
+      const c = applyToPoint(invert(gradientToPage(g, frame).matrix)!, p);
+      return g.type === 'linear' ? c.x : Math.hypot(c.x, c.y);
+    };
+    for (const [got, gotFrame, orig, origFrame] of pairs) {
+      for (const p of [
+        { x: 1, y: 1 },
+        { x: 5, y: 5 },
+        { x: 8, y: 3 },
+        { x: 2, y: 9 },
+      ])
+        expect(tAt(got, gotFrame, applyToPoint(matrix, p))).toBeCloseTo(tAt(orig, origFrame, p), 6);
+    }
+    for (const s of res.shapes) expect(validateShape(s as never)).toMatchObject({ ok: true });
   });
 
   it('forwards penpot-geom warnings for unsupported SVG features', () => {
