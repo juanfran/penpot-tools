@@ -140,6 +140,16 @@ describe('findShapes', () => {
     });
   });
 
+  it('name takes a list: any of them (patterns too), in layer-panel order', () => {
+    const { f, p } = fixture();
+    const r = findShapes(f, { pageId: p, selector: { name: ['Subtitle', 'btn-*'] } });
+    expect(r.matches.map((m) => m.name).sort()).toEqual(['Subtitle', 'btn-1']);
+    expect(() => findShapes(f, { selector: { name: [] } })).toThrow(/non-empty list/);
+    expect(() => findShapes(f, { selector: { name: ['ok', 3] as never } })).toThrow(
+      /expected a string or a list of strings/,
+    );
+  });
+
   it('a component root named with its path also matches the bare component name', () => {
     const f = makeFile();
     const p = f.pageId;

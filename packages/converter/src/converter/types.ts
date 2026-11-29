@@ -70,6 +70,12 @@ export interface ConverterContext {
    * what is stored.
    */
   inferWrapFromPositions?: boolean;
+  /**
+   * Draw a group holding only paths/circles as one `<svg>` (default true).
+   * The editable markup sets false: every layer keeps its own element and
+   * `data-id`, so a path can be edited in place.
+   */
+  svgGroups?: boolean;
   /** When true (default), format the output HTML with oxfmt */
   format?: boolean;
 }

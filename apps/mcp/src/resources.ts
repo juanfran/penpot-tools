@@ -134,7 +134,10 @@ Dialect (it is the converter's own output):
   that copy may change in the same patch). Text / \`data-hidden\` / colour
   edits inside a copy are overrides. \`data-main\` is read-only. A new element
   with \`data-component\` is a new copy (see Component copies).
-- \`d="…"\` is elided path data: leave it as is.
+- Paths: one \`<svg data-type="path">\` each (page-space \`viewBox\`, one
+  \`<path>\`, gradients in \`<defs>\`). Edit its \`d\`, fill, stroke or gradient
+  in place: same layer, tokens of untouched attributes kept. \`d="…"\` is
+  elided path data (\`fullPaths:true\` shows it): leave it or write a full one.
 - Children of \`display:flex\` are listed in visual order.
 - Geometry: \`position:absolute;left;top\` inside plain boards (Penpot has no
   document flow: a new element there needs it), flex/grid placement inside
@@ -147,7 +150,7 @@ Dialect (it is the converter's own output):
 - \`prune: true\` deletes layers of the target missing from the markup (without
   it they are kept and warned).
 - Not in patch: margins outside flex/grid, % sizes outside flex/grid, floats,
-  editing inside an \`<svg>\`/\`<img>\` (replace it), grid cell moves, adding to
+  editing inside an \`<img>\` or a non-path \`<svg>\` (replace it), grid cell moves, adding to
   a grid board, structure changes inside component copies. These are refused
   with every reason listed; nothing is written. Full table: \`penpot://supported-css\`.
 
@@ -184,7 +187,8 @@ makes that element a copy of the component (local or linked library), placed
 where the element sits: flex/grid slot, order, absolute position. Sizing from
 its CSS: \`flex:1\` / \`align-self:stretch\` / \`%\` = fill, px \`width\`/\`height\` =
 fixed at that size, nothing = the main's size. Its children override layers:
-\`data-name\` = a layer name (or \`A / B\` path) of the main; their text replaces the
+\`data-name\` = a layer name (or \`A / B\` path) of the main (in names and
+\`layer\` refs, \`\\/\` is a slash inside one layer name: \`Badge / Icon \\/ Wind\`); their text replaces the
 text (main typography kept unless styled), \`data-hidden\` hides,
 \`background\`/\`color\`/\`border\`/\`opacity\` (with \`var(--token)\`) recolour, a
 nested \`data-component\` swaps that nested copy; nest overrides inside it to
@@ -238,7 +242,7 @@ Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius t
 
 ## Selector (find / edit / tokens / library)
 
-Keys are ANDed: \`name\` (exact, glob \`Icon/*\`, or \`/regex/i\`), \`path\`
+Keys are ANDed: \`name\` (exact, glob \`Icon/*\`, \`/regex/i\`, or a list: any), \`path\`
 (\`Card / * / Title\`, \`**\` = any depth, leading \`/\` anchors at the page; a
 layer named \`Cards / Desk card\` matches its parts too),
 \`type\` (board, group, rect, ellipse, path, text, image, bool, svg-raw; or a

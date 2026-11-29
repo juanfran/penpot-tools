@@ -845,6 +845,42 @@ describe('read tools', () => {
     expect(none.text).toContain(`did you mean: ${fx.ids.title} "Recipe card / Title"`);
   });
 
+  it('get_html takes a selector: the one matching layer, else the matches listed', async () => {
+    await setup();
+    const one = await h!.callTool('get_html', {
+      editable: true,
+      fullPaths: true,
+      selector: { name: 'Title', type: 'text' },
+    });
+    expect(one.isError, one.text).toBe(false);
+    expect(one.text).toMatch(/Editable markup of "Title" \(text\)/);
+    expect(one.text).toContain(`target=${fx.ids.title}`);
+    const many = await h!.callTool('get_html', { selector: { type: 'text' } });
+    expect(many.isError).toBe(true);
+    expect(many.text).toMatch(/selector matched 2 layers on any page; pass one shapeId/);
+    expect(many.text).toContain(`${fx.ids.title} text Recipe card / Title`);
+    const first = await h!.callTool('get_html', { selector: { type: 'text', limit: 1 } });
+    expect(first.isError, first.text).toBe(false);
+    const none = await h!.callTool('get_html', { selector: { name: 'Nope' } });
+    expect(none.text).toMatch(/selector matched no layer/);
+    const both = await h!.callTool('get_html', { shapeId: fx.ids.title, selector: { name: 'x' } });
+    expect(both.text).toMatch(/not both/);
+  });
+
+  it('get_page_tokens with only fileId (tokens are file-level)', async () => {
+    await setup({ selection: null });
+    const res = await h!.callTool('get_page_tokens', { fileId: fx.file.id });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/^# Tokens — file "[^"]+" · page "/);
+  });
+
+  it('selector.name takes a list', async () => {
+    await setup();
+    const res = await h!.callTool('find', { selector: { name: ['Title', 'Note'] } });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/find: 2 match/);
+  });
+
   it('lint answers with the issues contract', async () => {
     await setup();
     const res = await h!.callTool('lint', {});
@@ -869,6 +905,8 @@ describe('read tools', () => {
     const w = await h!.callTool('edit', { ops: [], bogus: 1 });
     expect(w.isError).toBe(true);
     expect(w.text).toMatch(/unknown argument\(s\) bogus;/);
+    const pg = await h!.callTool('pages', { pageId: 'x', ops: [] });
+    expect(pg.text).toMatch(/unknown argument\(s\) pageId; .*\(put pageId on each op\)/);
   });
 
   it('reads reuse the replica: no refetch while the revision does not move', async () => {

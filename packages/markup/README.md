@@ -48,7 +48,7 @@ const imp = await planMarkupImport({ file, pageId, markup: html, parentId?, posi
 `EditableMarkupOptions`: `pageId`, `resolveImageUrl` (default
 `penpot-media:<id>`), `tokens` (default `extractTokens(objects)`, as
 `get_html`), `legend` (default true), `maxPathLength` (default 400; longer
-`d` → `d="…"`), `indent` (default true).
+`d` → `d="…"`, which a patch reads as the stored data), `indent` (default true).
 
 `MarkupPatchInput`: `file`, `pageId`, `target` (shape id or `'page'`),
 `markup`, `prune?`, `tokens?` (values by CSS name or token name; beat the
@@ -104,7 +104,7 @@ new top-level layers).
 | `data-component`, `data-main`, `data-variant` | Component instance root, main flag, variant properties                                                                                                                                         | new element = new copy; on a copy: swap / switch (see Component copies); `data-main` read-only |
 | `data-tokens="slot:name, …"`                  | Applied tokens the style cannot show                                                                                                                                                           | edited key by key                                                                              |
 | `var(--token, value)`                         | Applied token (`fill`, `strokeColor`, `strokeWidth`, `r1..r4`, `rowGap/columnGap`, `p1..p4`, `opacity`, `width/height`, `layoutItemMin/Max*`, text `fill`)                                     | sets that `appliedTokens` key and writes the value                                             |
-| `d="…"`                                       | Elided path data                                                                                                                                                                               | leave as is                                                                                    |
+| `d="…"`                                       | Elided path data                                                                                                                                                                               | leave as is, or write a full `d` (in place)                                                    |
 
 Conventions:
 
@@ -175,7 +175,7 @@ flex/grid; `display` other than flex/grid/none; `float`, `transition` and any
 unknown property; a background/border-radius on a text (a new element holding
 only text **and** painting a box is instead split into a flex board with a text
 inside, with a warning); padding/gap on a non-layout layer; editing the inside
-of an `<svg>`/`<img>`; changing `data-type`, `data-component`…; adding to or
+of an `<img>` or a non-path `<svg>` (a path's `<svg>` must hold one `<path>`); changing `data-type`, `data-component`…; adding to or
 deleting from a component copy; moving into/out of a copy; grid cell
 placement; unknown or duplicated `data-id`.
 
@@ -343,8 +343,13 @@ moves something, which is then correct).
 - Components: copies, overrides, swaps and variant switches as above;
   creating components, detaching and resetting go through the components
   tool. Copies are not added to grid boards in patch mode (as any new layer).
-- Paths: inner SVG of existing paths/bools/svg-raw is not editable (replace
-  the element); new `<svg>` is converted by penpot-geom (gradients
+- Paths: every path layer is its own `<svg data-type="path">` (groups of
+  paths are never folded into one `<svg>` here): its `d`, first fill and
+  first stroke (gradients in `<defs>`, page space) are edited in place by
+  `path-edit.ts` — read back with penpot-geom's SVG reader, only fields that
+  differ from the base markup written, tokens of changed slots unbound
+  (warned). Inner SVG of bools/svg-raw is not editable (replace the
+  element); new `<svg>` is converted by penpot-geom (gradients
   approximated, see its README).
 - Only the first stroke is visible/editable as CSS (the rest are kept).
 - Images can only reference media already in the file.

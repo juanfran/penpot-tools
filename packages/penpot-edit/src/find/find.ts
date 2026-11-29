@@ -8,6 +8,7 @@ import type { ReplicaFile, Uuid } from '../types.ts';
 import {
   checkSelector,
   colorMatcher,
+  compileNamePattern,
   compilePathPattern,
   compilePattern,
   compileTextPattern,
@@ -107,7 +108,7 @@ function needles(sel: Selector | undefined, out: string[] = []): string[] {
       }
     }
   };
-  add(sel.name, false);
+  for (const n of Array.isArray(sel.name) ? sel.name : [sel.name]) add(n, false);
   add(sel.path, true);
   if (typeof sel.component === 'object') add(sel.component.name, false);
   for (const s of Array.isArray(sel.any) ? sel.any : []) needles(s, out);
@@ -279,7 +280,7 @@ export class PageQuery {
   compile(sel: Selector): (id: Uuid) => boolean {
     const tests: Array<(id: Uuid, s: ShapeRecord) => boolean> = [];
     if (sel.name !== undefined) {
-      const p = compilePattern(sel.name);
+      const p = compileNamePattern(sel.name);
       tests.push((_, s) => {
         const name = String(s.name ?? '');
         if (p(name)) return true;

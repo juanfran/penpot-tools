@@ -21,8 +21,8 @@ import { configureRuntime, engine, loadPage, type RuntimeConfig } from './runtim
 import { shotContent, takeShot } from './shots.ts';
 import { registerAssetTools } from './tools/assets.ts';
 import { fileStatus, registerFilesTool } from './tools/files.ts';
-import { editableMarkup, registerEngineReadTools } from './tools/engine-read.ts';
-import { pageForShapes } from './tools/target.ts';
+import { editableMarkup, registerEngineReadTools, selectOne } from './tools/engine-read.ts';
+import { pageForShapes, pageOf, resolveIds } from './tools/target.ts';
 import { librarySummary } from './tools/library-summary.ts';
 import { guard, ok, type ToolResult } from './tools/result.ts';
 import { READ_ANNOTATIONS } from './tools/write/schemas.ts';
@@ -105,9 +105,16 @@ export function strictArgs(shape: z.ZodRawShape): z.ZodObject {
       iss.code === 'unrecognized_keys'
         ? `unknown argument(s) ${iss.keys.join(', ')}; this tool takes: ${
             accepted.length ? accepted.join(', ') : 'no arguments'
-          }`
+          }${opsHint(iss.keys, accepted)}`
         : undefined,
   });
+}
+
+/** A key the ops of a batch tool take (`pages`: `pageId`), sent at the top level. */
+function opsHint(keys: readonly PropertyKey[], accepted: readonly string[]): string {
+  if (!accepted.includes('ops')) return '';
+  const onOps = keys.filter((k) => k === 'pageId' || k === 'id' || k === 'ids').map(String);
+  return onOps.length ? ` (put ${onOps.join(', ')} on each op)` : '';
 }
 
 function isRawShape(v: unknown): v is z.ZodRawShape {
@@ -197,10 +204,18 @@ function registerReadTools(server: McpServer): void {
         fileId,
         pageId,
         shapeId: z.string().optional().describe('This shape instead of the page.'),
+        selector: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe('Instead of shapeId: the one layer matching it (as find).'),
         editable: z
           .boolean()
           .optional()
           .describe('Return the editable markup for write_markup (patch). Default false.'),
+        fullPaths: z
+          .boolean()
+          .optional()
+          .describe('Editable: every path\'s full d (default: d="…" past 400 chars).'),
         format: z.enum(['html', 'jsx']).optional(),
         styling: z.enum(['css', 'tailwind']).optional(),
         includeDataAttrs: z
@@ -219,11 +234,16 @@ function registerReadTools(server: McpServer): void {
     },
     guard('get_html', async (args): Promise<ToolResult> => {
       const token = await requireToken();
+      if (args.selector) {
+        if (args.shapeId) throw new Error('pass shapeId or selector, not both');
+        Object.assign(args, await selectOne(args));
+      }
       if (args.editable) {
         const read = await editableMarkup({
           fileId: args.fileId,
           pageId: args.pageId,
           shapeId: args.shapeId,
+          ...(args.fullPaths ? { maxPathLength: Infinity } : {}),
         });
         const content: ToolResult['content'] = [{ type: 'text', text: read.text }];
         if (args.includeScreenshot) {
@@ -357,16 +377,24 @@ function registerReadTools(server: McpServer): void {
       title: 'Design tokens and library',
       description:
         "The file's token sets/themes (name, CSS var for markup, type, resolved value), library colours and typographies, and the tokens applied on the page with a :root CSS block.",
-      inputSchema: { fileId, pageId },
+      inputSchema: {
+        fileId,
+        pageId: pageId.describe(
+          'Page for the applied tokens. Default: the viewer page of that file, else its first page.',
+        ),
+      },
       annotations: READ_ANNOTATIONS,
     },
     guard('get_page_tokens', async ({ fileId, pageId }) => {
       const token = await requireToken();
-      const page = await resolvePage(fileId, pageId);
-      const file = await (await engine(token)).store.get(page.fileId as never);
+      // tokens and library are file-level: a fileId alone is enough
+      const ids = fileId ? await resolveIds({ fileId, pageId }) : await resolvePage(fileId, pageId);
+      const file = await (await engine(token)).store.get(ids.fileId as never);
+      const page = { fileId: ids.fileId, pageId: pageOf(file, ids.pageId) };
       const bundle = await getPageTokens(token, page.fileId, page.pageId);
+      const firstPage = !ids.pageId && file.data.pages.length > 1;
       const text = [
-        `# Tokens — file "${file.name}" · page "${bundle.pageName}"`,
+        `# Tokens — file "${file.name}" · page "${bundle.pageName}"${firstPage ? ' (first page; pageId for another)' : ''}`,
         '\n## Library\n' + librarySummary(file),
         bundle.css ? '\n## Applied on the page (CSS)\n```css\n' + bundle.css + '\n```' : '',
         '\n## Usages\n```json\n' + JSON.stringify(bundle.tokens) + '\n```',
