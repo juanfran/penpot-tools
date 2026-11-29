@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findShapes, SelectorError } from './find.ts';
+import { didYouMean, findShapes, SelectorError } from './find.ts';
 import { compilePathPattern, compilePattern } from './selector.ts';
 import { frame, makeFile, rect, seed, text, uuid } from '../ops/test-helpers.ts';
 import type { Uuid } from '../types.ts';
@@ -109,6 +109,22 @@ describe('patterns', () => {
     // a bare slash is part of a layer name
     expect(compilePathPattern('Icon/arrow')(['Bar', 'Icon/arrow'])).toBe(true);
   });
+
+  it('paths: a layer name containing " / " is reachable', () => {
+    const names = ['Page', 'Cards / Desk card', 'Punta'];
+    expect(compilePathPattern('Cards / Desk card')(names.slice(0, 2))).toBe(true);
+    expect(compilePathPattern('Cards / Desk card / Punta')(names)).toBe(true);
+    expect(compilePathPattern('Desk card / Punta')(names)).toBe(true); // entered at a part
+    expect(compilePathPattern('/Page / Cards / Desk card / *')(names)).toBe(true);
+    expect(compilePathPattern('/Cards / Desk card / Punta')(names)).toBe(false);
+    expect(compilePathPattern('Page / * / Punta')(names)).toBe(true); // * = the whole name
+    expect(compilePathPattern('Page / * / * / Punta')(names)).toBe(true); // or one per part
+    expect(compilePathPattern('Page / ** / Punta')(names)).toBe(true);
+    expect(compilePathPattern('Cards / Desk*')(names.slice(0, 2))).toBe(true);
+    // the matched shape is the last layer: a name's leading part is not a match
+    expect(compilePathPattern('Page / Cards')(names.slice(0, 2))).toBe(false);
+    expect(compilePathPattern('Card / Punta')(['Board', 'Card / Punta'])).toBe(true);
+  });
 });
 
 describe('findShapes', () => {
@@ -136,6 +152,17 @@ describe('findShapes', () => {
     expect(
       findShapes(f, { pageId: p, selector: { name: 'Cards / Desk card' } }).matches,
     ).toHaveLength(2);
+  });
+
+  it('no match: suggests up to 3 layers with a close name', () => {
+    const { f, ids } = fixture();
+    const r = findShapes(f, { selector: { path: 'Card / title' } });
+    expect(r.total).toBe(0);
+    expect(r.suggestions?.map((m) => m.id)).toEqual([ids.otherTitle, ids.title, ids.sub]);
+    expect(didYouMean(r.suggestions)).toContain(`${ids.title} "Card / Header / Title"`);
+    expect(findShapes(f, { selector: { name: 'Hedaer' } }).suggestions).toBeUndefined();
+    expect(findShapes(f, { selector: { name: 'BTN*' } }).suggestions?.[0]?.id).toBe(ids.btn);
+    expect(findShapes(f, { selector: { name: 'Title' } }).suggestions).toBeUndefined();
   });
 
   it('by path, type alias and text', () => {

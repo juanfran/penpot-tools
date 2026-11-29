@@ -4,7 +4,7 @@
  * the previous ones did (ids created by op N are reachable as `$N`).
  */
 import { checkSelector } from '../find/selector.ts';
-import { PageQuery } from '../find/find.ts';
+import { didYouMean, PageQuery, suggestShapes } from '../find/find.ts';
 import { ROOT_ID } from '../apply/util.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { finalizePlan, PlanContext, PlanError } from './context.ts';
@@ -136,10 +136,12 @@ function resolveTargets(
   const errors = checkSelector(op.selector, 'selector');
   if (errors.length) ctx.fail(errors.join('; '));
   const ids = new PageQuery(ctx.work, ctx.pageId).select(op.selector!);
-  if (ids.length === 0)
+  if (ids.length === 0) {
+    const hint = didYouMean(suggestShapes(ctx.work, op.selector!, ctx.pageId));
     ctx.fail(
-      `selector ${JSON.stringify(op.selector)} matched no shape on page "${ctx.pageName()}"`,
+      `selector ${JSON.stringify(op.selector)} matched no shape on page "${ctx.pageName()}"${hint ? `; ${hint}` : ''}`,
     );
+  }
   return ids;
 }
 

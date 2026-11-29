@@ -16,7 +16,7 @@
  */
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import { type ShapeRecord } from '../apply/util.ts';
-import { findShapes } from '../find/index.ts';
+import { didYouMean, findShapes } from '../find/index.ts';
 import type { Selector } from '../find/index.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import {
@@ -160,6 +160,7 @@ export function resolveTargets(b: PlanBuilder, t: TokenTarget): Target[] {
       selector: t.selector,
     });
     for (const m of r.matches) push(m.pageId, m.id);
+    if (r.suggestions) b.warn(`selector matched nothing; ${didYouMean(r.suggestions)}`);
   }
   if (!t.shapeIds?.length && !t.selector) b.fail('no target: give shapeIds or a selector');
   if (t.expandGroups === false) return out;

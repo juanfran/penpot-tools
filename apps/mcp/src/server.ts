@@ -453,7 +453,7 @@ function registerReadTools(server: McpServer): void {
     {
       title: 'PNG of a shape or page',
       description:
-        'Rendered by the Penpot instance itself (fallback: converter preview, marked APPROXIMATE). Selected shape, else the page. Inline (capped 1600×2000), or a full-size file with outputPath (absolute .png) and scale.',
+        'Rendered by the Penpot instance itself (fallback: converter preview, marked APPROXIMATE). Selected shape, else the page. Inline (capped 1600×2000; larger content is scaled down), or a full-size file with outputPath (absolute .png) and scale. region = one slice at full scale; the caption gives the next one.',
       inputSchema: {
         target: z.enum(['auto', 'page', 'shape']).optional().describe('Default auto.'),
         shapeId: z.string().optional(),
@@ -461,6 +461,18 @@ function registerReadTools(server: McpServer): void {
         pageId,
         maxWidth: z.number().int().positive().max(4000).optional(),
         maxHeight: z.number().int().positive().max(10000).optional(),
+        region: z
+          .object({
+            x: z.number().min(0).optional(),
+            y: z.number().min(0).optional(),
+            width: z.number().positive().optional(),
+            height: z.number().positive().optional(),
+          })
+          .strict()
+          .optional()
+          .describe(
+            "Design px from the render's top-left; a missing side runs to the edge. Caps still apply.",
+          ),
         scale: z.number().min(0.25).max(4).optional().describe('With outputPath. Default 1.'),
         outputPath: z.string().optional().describe('Absolute .png path; writes the PNG there.'),
         overwrite: z.boolean().optional(),
@@ -496,6 +508,7 @@ function registerReadTools(server: McpServer): void {
         maxHeight: args.maxHeight,
         scale,
         fullSize: savePath !== undefined,
+        ...(args.region ? { region: args.region } : {}),
       });
       const what = shapeId ? `shape ${shapeId}` : `page ${resolved.pageId}`;
       if (savePath !== undefined) {

@@ -21,26 +21,27 @@ Every edit op takes `ids` (one id or a list) **or** `selector`. Ops run in
 order on a working copy; a selector sees what earlier ops did. `$N` is every
 shape op #N created (or targeted, if it created none), `$N.k` the k-th one:
 `{ op: 'duplicate', ids: X, count: 3 }, { op: 'set', ids: '$0.2', props: … }`.
-A selector that matches nothing, or an unknown id, is an error.
+A selector that matches nothing, or an unknown id, is an error (with up to 3
+layers of a close name: `did you mean: <id> "<path>"`).
 
 ## Selector
 
 All keys are ANDed. Results come in layer-panel order (front layer first,
 parents before children).
 
-| key                       | matches                                                                                                                          |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `name`                    | layer name: exact (case-sensitive), glob `Icon/*`, or `/regex/flags`                                                             |
-| `path`                    | `Card / Header / *`: segments split on `/` (spaces), `*` one layer, `**` any; suffix match, leading `/` anchors at the page root |
-| `type`                    | `board`/`frame`, `group`, `bool`, `rect`, `ellipse`/`circle`, `path`, `text`, `image`, `svg-raw` (one or a list)                 |
-| `text`                    | text content, substring (case-insensitive) or `/regex/`                                                                          |
-| `token`, `tokenAttr`      | applied token name pattern, optionally only on one attribute (`fill`, `r1`…)                                                     |
-| `fill`, `stroke`, `color` | hex (`#333`), or `{ color, tolerance }` (RGB distance); `fill` includes the text fills                                           |
-| `component`               | `true` / `'main'` / `'copy'` / `{ kind, componentId, name }` (name or `Path / Name`)                                             |
-| `within`, `childOf`       | ancestor / direct parent: an id or a nested selector                                                                             |
-| `hidden`, `locked`        | the shape's own flag                                                                                                             |
-| `any`                     | list of selectors, ORed                                                                                                          |
-| `limit`                   | at most N matches                                                                                                                |
+| key                       | matches                                                                                                                                                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                    | layer name: exact (case-sensitive), glob `Icon/*`, or `/regex/flags`                                                                                                                                           |
+| `path`                    | `Card / Header / *`: segments split on `/` (spaces), `*` one layer, `**` any; suffix match, leading `/` anchors at the page root; a name with `/` (`Cards / Desk card`) matches as one segment or one per part |
+| `type`                    | `board`/`frame`, `group`, `bool`, `rect`, `ellipse`/`circle`, `path`, `text`, `image`, `svg-raw` (one or a list)                                                                                               |
+| `text`                    | text content, substring (case-insensitive) or `/regex/`                                                                                                                                                        |
+| `token`, `tokenAttr`      | applied token name pattern, optionally only on one attribute (`fill`, `r1`…)                                                                                                                                   |
+| `fill`, `stroke`, `color` | hex (`#333`), or `{ color, tolerance }` (RGB distance); `fill` includes the text fills                                                                                                                         |
+| `component`               | `true` / `'main'` / `'copy'` / `{ kind, componentId, name }` (name or `Path / Name`)                                                                                                                           |
+| `within`, `childOf`       | ancestor / direct parent: an id or a nested selector                                                                                                                                                           |
+| `hidden`, `locked`        | the shape's own flag                                                                                                                                                                                           |
+| `any`                     | list of selectors, ORed                                                                                                                                                                                        |
+| `limit`                   | at most N matches                                                                                                                                                                                              |
 
 ## Edit ops
 

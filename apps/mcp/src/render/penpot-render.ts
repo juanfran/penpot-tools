@@ -26,6 +26,7 @@ import {
 import {
   buildRenderQuery,
   chooseRenderer,
+  clampRegion,
   errorCodeForStatus,
   fitToMaxSize,
   isMeaningfulFailure,
@@ -39,10 +40,12 @@ import {
   rootChildren,
   shortUrl,
   wasmRenderScale,
+  type Box,
   type PenpotLocation,
   type PenpotRenderer,
   type PlacedObject,
   type PlanShape,
+  type RenderRegion,
   type RendererChoice,
 } from './plan.ts';
 import { fetchPageObjects, fetchTeamFeatures } from './rpc.ts';
@@ -69,6 +72,8 @@ export interface RenderWithPenpotOptions {
   scale?: number;
   /** Largest side of the PNG in device px; the render is shrunk to fit. */
   maxSize?: number;
+  /** Only this window of the content (design px from its top-left), clipped in the page. */
+  region?: RenderRegion;
   /** `auto` (default) uses wasm when the team has `render-wasm/v1`, like the editor. */
   renderer?: RendererChoice;
   /** CSS colour under the render. Default transparent, like a Penpot PNG export. */
@@ -85,7 +90,11 @@ export interface PenpotRenderResult {
   /** Device pixels per design px actually used (lower than `scale` when `maxSize` shrank it). */
   scale: number;
   /** Canvas-space box the PNG covers, in design px, when known. */
-  bounds?: { x: number; y: number; width: number; height: number };
+  bounds?: Box;
+  /** Size of the whole content in design px (the PNG may show only `region` of it). */
+  content: { width: number; height: number };
+  /** The window shown, clamped, in design px from the content's top-left (with `region`). */
+  region?: Box;
   renderer: PenpotRenderer;
   objectIds: string[];
   warnings: string[];
@@ -542,11 +551,21 @@ async function renderWith(
       });
     }
     const layout = layoutObjects(placed);
-    const fit = fitToMaxSize(layout.bounds.width, layout.bounds.height, scale, opts.maxSize);
+    const content = { width: layout.bounds.width, height: layout.bounds.height };
+    const region = opts.region
+      ? clampRegion(opts.region, content.width, content.height)
+      : undefined;
+    const view = region ?? { x: 0, y: 0, ...content };
+    const fit = fitToMaxSize(view.width, view.height, scale, opts.maxSize);
     // CSS px per design px inside the page.
     const k = renderer === 'svg' ? fit.fit : fit.effectiveScale;
+    // A region shifts the objects; the composite's overflow clips the rest.
     await callInPage(run.page, COMPOSE_SOURCE, {
-      placements: layout.placements,
+      placements: layout.placements.map((p) => ({
+        ...p,
+        left: p.left - view.x,
+        top: p.top - view.y,
+      })),
       k,
       width: fit.pixelWidth / dpr,
       height: fit.pixelHeight / dpr,
@@ -576,7 +595,11 @@ async function renderWith(
       width: size.width,
       height: size.height,
       scale: fit.effectiveScale,
-      bounds: offsetsKnown ? layout.bounds : undefined,
+      bounds: offsetsKnown
+        ? { ...view, x: layout.bounds.x + view.x, y: layout.bounds.y + view.y }
+        : undefined,
+      content,
+      ...(region ? { region } : {}),
       renderer,
       objectIds: ids,
       warm: run.warm,

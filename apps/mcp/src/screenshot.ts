@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { chromium, type Browser } from 'playwright';
+import { clampRegion, type Box, type RenderRegion } from './render/plan.ts';
 
 /**
  * Tailwind v3 preflight reset, copied from the converter's `intengration/mount.ts`.
@@ -95,16 +96,20 @@ export interface ScreenshotInput {
   scale?: number;
   /** Render the whole content and ignore maxWidth/maxHeight. */
   fullSize?: boolean;
+  /** Only this window of the content (CSS px from its top-left); the caps still apply. */
+  region?: RenderRegion;
 }
 
 export interface ScreenshotOutput {
   base64: string;
   width: number;
   height: number;
-  /** Pixel size before clipping, when the content was larger than the cap. */
+  /** Size of the whole content, when the image shows less of it (cap or region). */
   fullWidth: number;
   fullHeight: number;
   trimmed: boolean;
+  /** The window shown (with `region`), clamped, in px from the content's top-left. */
+  region?: Box;
   /** Device pixels per CSS px. */
   scale: number;
   /** Real size of the PNG, read from its header. */
@@ -207,6 +212,41 @@ export function buildScreenshotContent(shot: ScreenshotOutput, caption: string):
     { type: 'text', text: sizeNote },
     { type: 'image', data: shot.base64, mimeType: 'image/png' },
   ];
+}
+
+const fmtRegion = (b: Box) =>
+  `{x:${Math.round(b.x)},y:${Math.round(b.y)},width:${Math.round(b.width)},height:${Math.round(b.height)}}`;
+
+/**
+ * Caption tail for an image that shows less than the whole content at full
+ * scale (shrunk to the caps, trimmed, or a `region`): the content size and
+ * the `region` of the next full-scale slice. '' when everything is shown.
+ * `shrunk`: drawn below the requested scale to fit the caps.
+ */
+export function sliceHint(
+  o: ScreenshotOutput,
+  { shrunk, maxWidth, maxHeight }: { shrunk: boolean; maxWidth: number; maxHeight: number },
+): string {
+  const W = Math.round(o.fullWidth);
+  const H = Math.round(o.fullHeight);
+  const of = `of content ${W}×${H} design px`;
+  const sliceW = Math.min(maxWidth, W);
+  const sliceH = Math.min(maxHeight, H);
+  if (shrunk) {
+    const first = { x: o.region?.x ?? 0, y: o.region?.y ?? 0, width: sliceW, height: sliceH };
+    return `${o.region ? `region ${fmtRegion(o.region)} ` : ''}${of} shown scaled down; full scale: region ${fmtRegion(first)}, then the next y`;
+  }
+  const shown = { x: o.region?.x ?? 0, y: o.region?.y ?? 0, width: o.width, height: o.height };
+  const right = shown.x + shown.width;
+  const bottom = shown.y + shown.height;
+  if (shown.x <= 0 && shown.y <= 0 && right >= W - 0.5 && bottom >= H - 0.5) return '';
+  const next =
+    bottom < H - 0.5
+      ? { ...shown, y: bottom, height: Math.min(shown.height, H - bottom) }
+      : right < W - 0.5
+        ? { ...shown, x: right, y: 0, width: Math.min(shown.width, W - right) }
+        : null;
+  return `region ${fmtRegion(shown)} ${of}; ${next ? `next: region ${fmtRegion(next)}` : 'last slice'}`;
 }
 
 function buildDocument({ html, fontsCss, tokensCss, background }: ScreenshotInput): string {
@@ -429,32 +469,43 @@ export async function renderScreenshot(input: ScreenshotInput): Promise<Screensh
       throw new Error('Could not measure rendered content (empty bounding box).');
     }
 
+    const region = input.region ? clampRegion(input.region, box.width, box.height) : undefined;
+    const view = region ?? { x: 0, y: 0, width: box.width, height: box.height };
     if (input.fullSize) {
-      const devW = Math.ceil(box.width * scale);
-      const devH = Math.ceil(box.height * scale);
+      const devW = Math.ceil(view.width * scale);
+      const devH = Math.ceil(view.height * scale);
       if (Math.max(devW, devH) > MAX_EXPORT_SIDE_PX || devW * devH > MAX_EXPORT_PIXELS) {
         throw new Error(
-          `Content is too large to render in one PNG: ${box.width}×${box.height} px at ${scale}x ` +
+          `Content is too large to render in one PNG: ${view.width}×${view.height} px at ${scale}x ` +
             `is ${devW}×${devH} device px (limits: ${MAX_EXPORT_SIDE_PX} px per side, ` +
-            `${MAX_EXPORT_PIXELS / 1e6} MP). Use a lower scale or export a smaller shape.`,
+            `${MAX_EXPORT_PIXELS / 1e6} MP). Use a lower scale, a region, or a smaller shape.`,
         );
       }
     }
-    if (Math.floor(box.width * scale) < 1 || Math.floor(box.height * scale) < 1) {
+    if (Math.floor(view.width * scale) < 1 || Math.floor(view.height * scale) < 1) {
       throw new Error(
-        `Content is too small to render: ${box.width}×${box.height} px at ${scale}x is under one device pixel.`,
+        `Content is too small to render: ${view.width}×${view.height} px at ${scale}x is under one device pixel.`,
       );
     }
     const maxW = input.fullSize
-      ? box.width
+      ? view.width
       : Math.max(1, input.maxWidth ?? DEFAULT_SCREENSHOT_MAX_WIDTH);
     const maxH = input.fullSize
-      ? box.height
+      ? view.height
       : Math.max(1, input.maxHeight ?? DEFAULT_SCREENSHOT_MAX_HEIGHT);
-    const width = Math.min(box.width, maxW);
-    const height = Math.min(box.height, maxH);
-    const trimmed = width < box.width || height < box.height;
+    const width = Math.ceil(Math.min(view.width, maxW));
+    const height = Math.ceil(Math.min(view.height, maxH));
+    const trimmed = width < view.width || height < view.height;
 
+    if (region) {
+      await page.evaluate(
+        ([x, y]) => {
+          const root = document.getElementById('penpot-root');
+          if (root) root.style.transform = `translate(${-x}px, ${-y}px)`;
+        },
+        [region.x, region.y] as const,
+      );
+    }
     await page.setViewportSize({ width, height });
 
     const buffer = await page.screenshot({
@@ -472,6 +523,7 @@ export async function renderScreenshot(input: ScreenshotInput): Promise<Screensh
       fullWidth: box.width,
       fullHeight: box.height,
       trimmed,
+      ...(region ? { region } : {}),
       scale,
     };
   } finally {

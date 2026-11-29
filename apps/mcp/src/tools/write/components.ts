@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   ComponentError,
   composePlans,
+  didYouMean,
   findShapes,
   getComponent,
   loadLinkedLibraries,
@@ -200,7 +201,10 @@ const resolveWarnings: string[] = [];
 function shapeIds(file: ReplicaFile, pageId: Uuid, op: Op, outs: OpOut[]): Uuid[] {
   if (op['selector']) {
     const r = findShapes(file, { pageId, selector: op['selector'] as Selector });
-    if (!r.matches.length) throw new ComponentError('selector matched nothing');
+    if (!r.matches.length) {
+      const hint = didYouMean(r.suggestions);
+      throw new ComponentError(`selector matched nothing${hint ? `; ${hint}` : ''}`);
+    }
     return r.matches.map((m) => m.id);
   }
   const v = op['ids'] ?? op['id'];
