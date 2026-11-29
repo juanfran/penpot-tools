@@ -42,6 +42,7 @@ const imp = await planMarkupImport({ file, pageId, markup: html, parentId?, posi
 | `toEditableMarkup` | `(source: ReplicaFile \| { objects, file? }, rootIds: string[], opts?: EditableMarkupOptions) → Promise<string>`. `rootIds` empty or the root frame id = whole page.                                                                                                                                                 |
 | `planMarkupPatch`  | `(input: MarkupPatchInput) → Promise<WritePlan>`; throws `MarkupError { issues: string[] }` listing **every** problem.                                                                                                                                                                                               |
 | `planMarkupImport` | `(input: MarkupImportInput) → Promise<MarkupImportPlan>` (`landed`: where each root went). Page: one root, on top. Into a board: one child per top-level element, document order — last items of a flex board, next free cells of a grid, on top elsewhere; `index`/`above`/`below` as penpot-edit `placementIndex`. |
+| `describeLanded`   | `(file, pageId, rootIds, parentId?) → string[]`: the `landed` lines (place + parent-relative bounds) read from any state of the file, e.g. the written one after the layout pass.                                                                                                                                    |
 | `previewMarkup`    | `(plan, file, { pageId }) → Promise<{ html, tokensCss, approximate: true, file }>`                                                                                                                                                                                                                                   |
 
 `EditableMarkupOptions`: `pageId`, `resolveImageUrl` (default
@@ -189,6 +190,21 @@ library typographies, so `var(--token)` and `data-typography` link like in
 patch mode (an unknown typography is warned and the text keeps its styles). The new board is appended on top of its
 siblings (no `index`) and, without `position`, placed 100px right of the
 existing content (top aligned with it).
+
+Into a board **without layout** (no `position` given), a top-level element
+that is positioned (`position:absolute|fixed`, `relative` with offsets, or
+`left`/`top` on a static one, which is measured as absolute and warned: a
+plain board has no flow) keeps its CSS coordinates in the board: the board
+is the containing block, so `left/top/right/bottom` and `%` resolve against
+its box (html-to-penpot `cssParent`). Then every top-level element of that
+import is placed that way; without any positioned one they go to the free
+spot as before.
+
+`landed` ends each line with the root's bounds relative to its parent
+(`· at x,y w×h`; page coordinates on the page). In a flex/grid board they
+are the planned ones: the layout pass moves the roots on write, so
+`describeLanded(writtenFile, pageId, rootIds, parentId)` gives the final
+bounds (`write_markup` reports those).
 
 ## How a patch is planned
 

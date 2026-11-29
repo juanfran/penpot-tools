@@ -150,7 +150,11 @@ wrapped in one; \`name\` overrides its name), on top, at a free spot right of
 the content unless \`position\`. Into \`target\` (a board id): each top-level
 element is its own child, in document order: the last items of a flex board,
 the next free cells of a grid, on top elsewhere; \`index\`/\`above\`/\`below\`
-as in Placement (edit). Put \`data-name\` on every element. Use
+as in Placement (edit). Into a board without layout, \`position:absolute;
+left;top\` (or \`right\`/\`bottom\`) places an element in that board's box, as
+CSS. Each \`created\` line ends with the bounds it got (\`at x,y w×h\`,
+relative to its parent). Give every top-level element a width: without one
+it spans the 2400px import viewport (warned). Put \`data-name\` on every element. Use
 flex/grid for structure, \`position:absolute\` for overlaps; later siblings
 paint on top. Inline styles and \`<style>\` blocks (in \`<head>\` or the body)
 both work; external stylesheets, \`@import\` and scripts are not loaded.

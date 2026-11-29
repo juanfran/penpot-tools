@@ -201,6 +201,11 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<Markup
       : {}),
     ...(input.name ? { rootName: input.name } : {}),
     ...(position ? { rootPosition: position } : {}),
+    // A board without layout has no flow: positioned elements keep their CSS
+    // coordinates in it (`left/top/right/bottom` against the board).
+    ...(intoBoard && !flex && !grid && !input.position
+      ? { cssParent: boxOf(parent as never) }
+      : {}),
   });
   const changes = bundle.changes as unknown as Change[];
   const rootIds = ((bundle as { rootIds?: string[] }).rootIds ?? [bundle.rootShapeId]) as Uuid[];
@@ -251,18 +256,47 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<Markup
   };
 }
 
-/** One line per root: where it sits in its parent after the import. */
-function landedLines(objects: Record<string, Rec>, parentId: Uuid, roots: Uuid[], pageRoot: Uuid) {
+/**
+ * One line per root: where it sits in its parent, and its bounds relative to
+ * the parent (`· at x,y w×h`; the page: page coordinates). `planMarkupImport`
+ * reports them as planned; in a flex/grid board the layout pass moves them on
+ * write, so call this again on the written file for the final bounds.
+ */
+export function describeLanded(
+  file: ReplicaFile,
+  pageId: Uuid,
+  roots: readonly Uuid[],
+  parentId?: Uuid,
+): string[] {
+  const objects = pageObjects(file, pageId);
+  const pageRoot = rootIdOf(objects);
+  return landedLines(objects, parentId ?? pageRoot, roots, pageRoot);
+}
+
+const num = (n: number) => String(Math.round(n * 100) / 100);
+
+function landedLines(
+  objects: Record<string, Rec>,
+  parentId: Uuid,
+  roots: readonly Uuid[],
+  pageRoot: Uuid,
+) {
   const parent = objects[parentId]!;
   const kids = ((parent['shapes'] as Uuid[] | undefined) ?? []).filter((k) => objects[k]);
   const name = (id: Uuid) => JSON.stringify(String(objects[id]?.['name'] ?? id));
   const where = parentId === pageRoot ? 'the page' : name(parentId);
-  return roots.map((id) => {
-    const head = `${name(id)} ${id}`;
+  const origin = parentId === pageRoot ? { x: 0, y: 0 } : boxOf(parent as never);
+  const bounds = (id: Uuid) => {
+    const s = objects[id];
+    if (!s) return '';
+    const b = boxOf(s as never);
+    return ` · at ${num(b.x - origin.x)},${num(b.y - origin.y)} ${num(b.width)}×${num(b.height)}`;
+  };
+  const place = (id: Uuid): string => {
     if (parent['layout'] === 'flex') {
       const dir = String(parent['layoutFlexDir'] ?? 'row');
       const visual = dir.endsWith('reverse') ? kids : [...kids].reverse();
-      return `${head}: item ${visual.indexOf(id) + 1} of ${visual.length} of flex ${dir} ${where}`;
+      return `item ${visual.indexOf(id) + 1} of ${visual.length} of flex ${dir} ${where}`;
     }
     if (parent['layout'] === 'grid') {
       const cells = Object.values(
@@ -273,11 +307,12 @@ function landedLines(objects: Record<string, Rec>, parentId: Uuid, roots: Uuid[]
       );
       const cell = cells.find((c) => (c.shapes ?? []).includes(id));
       return cell
-        ? `${head}: grid ${where}, row ${cell.row} column ${cell.column}`
-        : `${head}: grid ${where}, no cell`;
+        ? `grid ${where}, row ${cell.row} column ${cell.column}`
+        : `grid ${where}, no cell`;
     }
     const k = kids.indexOf(id);
     const pos = k === kids.length - 1 ? 'on top' : `layer ${k + 1} of ${kids.length} from the back`;
-    return `${head}: ${pos} in ${where}`;
-  });
+    return `${pos} in ${where}`;
+  };
+  return roots.map((id) => `${name(id)} ${id}: ${place(id)}${bounds(id)}`);
 }

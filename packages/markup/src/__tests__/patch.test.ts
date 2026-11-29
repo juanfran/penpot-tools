@@ -392,13 +392,14 @@ describe('more edits', () => {
     const { ids, markup, plan } = await setup();
     const c = block(markup, ids.c);
     const svg =
-      '<svg data-name="Check" viewBox="0 0 24 24" style="width:24px;height:24px"><path d="M4 12l5 5L20 6" stroke="#00aa00" stroke-width="2" fill="none"/></svg>';
+      '<svg data-name="Check" viewBox="0 0 24 24" style="width:24px;height:24px"><path data-name="Tick" d="M4 12l5 5L20 6" stroke="#00aa00" stroke-width="2" fill="none"/></svg>';
     const p = await plan(markup.replace(c, `${c}\n${svg}`));
     const adds = p.changes.filter((x) => x.type === 'add-obj') as Array<
       Change & { obj: Record<string, unknown> }
     >;
     expect(adds[0]!.obj).toMatchObject({ type: 'group', name: 'Check' });
     expect(adds[1]!.obj).toMatchObject({
+      name: 'Tick',
       type: 'path',
       strokes: [expect.objectContaining({ strokeColor: '#00aa00', strokeWidth: 2 })],
     });

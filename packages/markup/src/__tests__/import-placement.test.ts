@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { simulate, withLayout, type Shape, type Uuid } from '@penpot-tools/penpot-edit';
 import { frame, makeFile, rect, seed, uuid } from '@penpot-tools/penpot-edit/testing';
-import { planMarkupImport, type MarkupImportInput } from '../import.ts';
+import { describeLanded, planMarkupImport, type MarkupImportInput } from '../import.ts';
 import { pageObjects, rootIdOf } from '../shapes.ts';
 
 const box = (name: string) =>
@@ -139,7 +139,9 @@ describe('planMarkupImport into a board', () => {
     const r = await importInto(f, f.ids.row, box('New'));
     const id = r.byName('New');
     expect(r.visual()).toEqual([f.ids.rowA, f.ids.rowB, id]);
-    expect(r.plan.landed).toEqual([`"New" ${id}: item 3 of 3 of flex row "Row"`]);
+    expect(r.plan.landed[0]).toMatch(
+      new RegExp(`^"New" ${id}: item 3 of 3 of flex row "Row" · at `),
+    );
     // withLayout re-lays out the target: New is right of B.
     const lay = await withLayout(f.file, r.plan.changes);
     const laid = pageObjects(simulate(f.file, lay.changes).post, f.file.pageId);
@@ -210,7 +212,7 @@ describe('planMarkupImport into a board', () => {
     const cells = r.objects[f.ids.grid]!['layoutGridCells'] as Record<string, { shapes: Uuid[] }>;
     expect(cells['1-2']!.shapes).toEqual([r.byName('N1')]);
     expect(cells['2-1']!.shapes).toEqual([r.byName('N2')]);
-    expect(r.plan.landed[0]).toMatch(/grid "Grid", row 1 column 2$/);
+    expect(r.plan.landed[0]).toMatch(/grid "Grid", row 1 column 2 · at /);
     expect(r.plan.preconditions[0]!.attrs).toContain('layoutGridCells');
   });
 
@@ -219,9 +221,74 @@ describe('planMarkupImport into a board', () => {
     const r = await importInto(f, f.ids.plain, box('N1') + box('N2'));
     const shapes = r.objects[f.ids.plain]!['shapes'] as Uuid[];
     expect(shapes).toEqual([f.ids.plainA, r.byName('N1'), r.byName('N2')]);
-    expect(r.plan.landed.at(-1)).toMatch(/: on top in "Plain"$/);
+    expect(r.plan.landed.at(-1)).toMatch(/: on top in "Plain" · at /);
     const back = await importInto(f, f.ids.plain, box('New'), { index: 0 });
     expect((back.objects[f.ids.plain]!['shapes'] as Uuid[])[0]).toBe(back.byName('New'));
+  });
+});
+
+describe('planMarkupImport into a board without layout: CSS placement', () => {
+  const abs = (name: string, css: string) =>
+    `<div data-name="${name}" style="${css};width:40px;height:40px;background:#ff0000"></div>`;
+
+  it('position:absolute left/top is relative to the target, and landed says where', async () => {
+    const f = fixture();
+    const r = await importInto(f, f.ids.plain, abs('N', 'position:absolute;left:20px;top:30px'));
+    const id = r.byName('N');
+    expect(r.objects[id]).toMatchObject({ x: 1520, y: 30, width: 40, height: 40 });
+    expect(r.plan.landed).toEqual([`"N" ${id}: on top in "Plain" · at 20,30 40×40`]);
+  });
+
+  it('right/bottom and several elements resolve against the target box', async () => {
+    const f = fixture();
+    const r = await importInto(
+      f,
+      f.ids.plain,
+      abs('BR', 'position:absolute;right:10px;bottom:20px') +
+        abs('TL', 'position:absolute;left:0;top:0'),
+    );
+    expect(r.objects[r.byName('BR')]).toMatchObject({ x: 1750, y: 240 });
+    expect(r.objects[r.byName('TL')]).toMatchObject({ x: 1500, y: 0 });
+  });
+
+  it('left/top without position place the element too (a plain board has no flow), warned', async () => {
+    const f = fixture();
+    const r = await importInto(f, f.ids.plain, abs('M', 'left:50px;top:60px'));
+    expect(r.objects[r.byName('M')]).toMatchObject({ x: 1550, y: 60 });
+    expect(r.plan.warnings.join('\n')).toMatch(
+      /"M": left\/top without position: placed as position:absolute/,
+    );
+  });
+
+  it('elements without placement still go to the free spot', async () => {
+    const f = fixture();
+    const r = await importInto(f, f.ids.plain, box('Free'));
+    // right of A (1500 + 40) + the import gap
+    expect(r.objects[r.byName('Free')]).toMatchObject({ x: 1640, y: 0 });
+    expect(r.plan.landed[0]).toMatch(/· at 140,0 40×40$/);
+  });
+
+  it('landed lines carry parent-relative bounds in flex and grid targets too', async () => {
+    const f = fixture();
+    const row = await importInto(f, f.ids.row, box('New'));
+    expect(row.plan.landed[0]).toMatch(
+      /item 3 of 3 of flex row "Row" · at -?\d+(\.\d+)?,-?\d+(\.\d+)? 40×40$/,
+    );
+    const grid = await importInto(f, f.ids.grid, box('G'));
+    expect(grid.plan.landed[0]).toMatch(/row 1 column 2 · at .* 40×40$/);
+  });
+});
+
+describe('describeLanded', () => {
+  it('reports the laid-out bounds once the layout pass ran', async () => {
+    const f = fixture();
+    const r = await importInto(f, f.ids.row, box('New'));
+    const lay = await withLayout(f.file, r.plan.changes);
+    const post = simulate(f.file, lay.changes).post;
+    const id = r.byName('New');
+    expect(describeLanded(post, f.file.pageId, [id], f.ids.row)).toEqual([
+      `"New" ${id}: item 3 of 3 of flex row "Row" · at 100,0 40×40`,
+    ]);
   });
 });
 
@@ -242,6 +309,8 @@ describe('planMarkupImport on the page', () => {
     expect((root['shapes'] as Uuid[]).at(-1)).toBe(board.id);
     expect(board).toMatchObject({ type: 'frame', name: 'New design' });
     expect((board['shapes'] as Uuid[]).map((id) => objects[id]!['name'])).toEqual(['N1', 'N2']);
-    expect(plan.landed).toEqual([`"New design" ${board.id}: on top in the page`]);
+    expect(plan.landed).toEqual([
+      `"New design" ${board.id}: on top in the page · at ${board['x']},${board['y']} ${board['width']}×${board['height']}`,
+    ]);
   });
 });

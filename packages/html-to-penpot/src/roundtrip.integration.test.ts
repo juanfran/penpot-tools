@@ -244,7 +244,10 @@ describe('round-trip: single text-only wrapper promotes to a text shape (no synt
     const html = `<div data-name="Address" style="font-family:'Inter',sans-serif; font-size:13px; color:#1B1B1B;">Carrer de l'Olivera</div>`;
 
     const { shapes, warnings } = await roundtrip(html);
-    expect(warnings).toEqual([]);
+    // A block text without a width spans the viewport (auto-height): said so.
+    expect(warnings).toEqual([
+      '"Address": no width set: it took the 2400px import viewport; set a width (or width:fit-content)',
+    ]);
     expect(shapes.length).toBe(1);
     expect(shapes[0]!.type).toBe('text');
     expect(shapes[0]!.name).toBe('Address');

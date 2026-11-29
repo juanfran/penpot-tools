@@ -41,8 +41,12 @@ export interface WriteCall {
   screenshot?: boolean;
   /** Where the target came from, echoed back (the selection is read once per call). */
   targetLine: string;
-  /** Extra lines after the diff (per-op results, ids…). */
-  extra?: string[];
+  /**
+   * Extra lines after the diff (per-op results, ids…). A function gets the
+   * file as written (after the layout pass; the preview on a dry run), or
+   * undefined when nothing was written.
+   */
+  extra?: string[] | ((written: ReplicaFile | undefined) => string[]);
   /** Extra warnings found before planning. */
   warnings?: string[];
   /**
@@ -432,7 +436,17 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
       `synced ${sync.copies} cop${sync.copies === 1 ? 'y' : 'ies'} of ${sync.components.map((n) => `"${n}"`).join(', ')} (component sync)`,
     );
   }
-  if (call.extra?.length) lines.push(...call.extra);
+  const extra =
+    typeof call.extra === 'function'
+      ? call.extra(
+          status === 'dry-run'
+            ? res.preview
+            : status === 'written'
+              ? ctx.store.peek(fileId as never)
+              : undefined,
+        )
+      : call.extra;
+  if (extra?.length) lines.push(...extra);
   if (res.failedPreconditions.length) {
     lines.push(`failed preconditions (${res.failedPreconditions.length}):`);
     for (const f of res.failedPreconditions) lines.push(`- ${f.reason}`);

@@ -49,6 +49,12 @@ img, video { max-width: 100%; height: auto; }
 [hidden] { display: none; }
 `.trim();
 
+/**
+ * Width of the measuring viewport (`MeasureInput.maxWidth` / `BuildContext.maxWidth`
+ * override it): what a top-level block without a width of its own takes.
+ */
+export const DEFAULT_VIEWPORT_WIDTH = 2400;
+
 let browserPromise: Promise<Browser> | null = null;
 
 function getBrowser(): Promise<Browser> {
@@ -105,6 +111,14 @@ export interface MeasureInput {
    * visible to the walker as authored values.
    */
   sizeOverrides?: ReadonlyArray<SizeOverride>;
+  /**
+   * The top-level elements are children of a board of this size without a
+   * layout (no flow in Penpot): a static one with `left`/`top` is measured as
+   * `position:absolute` (marked `data-penpot-placed`), and when any top-level
+   * element is positioned the content's containing block takes this size, so
+   * `right`/`bottom`/`%` resolve against the board (`MeasureOutput.placed`).
+   */
+  container?: { width: number; height: number };
 }
 
 export interface SizeOverride {
@@ -156,6 +170,10 @@ export interface MeasureOutput {
   warnings: string[];
   /** URLs the sandbox refused to load, deduplicated, in request order. */
   blockedRequests: string[];
+  /** Where the content's top-left (every `rect` is relative to it) is in its containing block. */
+  origin: { x: number; y: number };
+  /** With `container`: a top-level element is positioned, so CSS coordinates place it. */
+  placed: boolean;
 }
 
 /**
@@ -250,6 +268,11 @@ ${extraCss ? `<style data-penpot-typography>${extraCss}</style>` : ''}
  * Coordinates in `node.rect` are already shifted so the bounding box of all
  * visible content sits at `(0, 0)` — the same trick the screenshot tool uses.
  */
+/** The viewport width `measureHtml` lays out in. */
+export function viewportWidth(maxWidth?: number): number {
+  return Math.max(1, maxWidth ?? DEFAULT_VIEWPORT_WIDTH);
+}
+
 export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
   const fontWarnings: string[] = [];
   // Resolve webfonts BEFORE booting Chromium so the @font-face block is part
@@ -277,7 +300,7 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
   const browser = await getBrowser();
   const context = await browser.newContext({
     viewport: {
-      width: Math.max(1, input.maxWidth ?? 2400),
+      width: viewportWidth(input.maxWidth),
       height: Math.max(1, input.maxHeight ?? 6000),
     },
     deviceScaleFactor: 1,
@@ -346,6 +369,31 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
       );
     });
 
+    const placed = input.container
+      ? await page.evaluate(({ width, height }) => {
+          const inner = document.getElementById('penpot-inner');
+          if (!inner) return false;
+          let positioned = false;
+          for (const el of Array.from(inner.children) as HTMLElement[]) {
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none') continue;
+            const offsets = cs.left !== 'auto' || cs.top !== 'auto';
+            if (cs.position === 'static' && offsets) {
+              el.style.setProperty('position', 'absolute');
+              el.setAttribute('data-penpot-placed', '');
+            }
+            if (cs.position !== 'static' && (cs.position !== 'relative' || offsets))
+              positioned = true;
+          }
+          if (positioned) {
+            inner.style.width = `${width}px`;
+            inner.style.height = `${height}px`;
+          }
+          document.documentElement.getBoundingClientRect();
+          return positioned;
+        }, input.container)
+      : false;
+
     if (input.sizeOverrides?.length) {
       // `data-penpot-walker`: the walker does not read it as authored CSS.
       await page.evaluate((css) => {
@@ -378,6 +426,8 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
         ...(result.warnings ?? []),
       ],
       blockedRequests: [...blocked],
+      origin: result.origin ?? { x: 0, y: 0 },
+      placed,
     };
   } finally {
     await context.close();

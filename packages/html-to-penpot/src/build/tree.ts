@@ -10,7 +10,12 @@ import { radiusFromComputed } from '../visual/radius';
 import { effectsFromComputed, textShadows } from '../visual/effects';
 import { flexChildrenReversed, flexLayoutFromComputed, isFlex, isGrid } from '../layout/flex';
 import { gridLayoutFromComputed } from '../layout/grid';
-import { layoutItemFromComputed, type LayoutItemOptions } from '../layout/layout-item';
+import {
+  isFixedLength,
+  layoutItemFromComputed,
+  textGrowForSizing,
+  type LayoutItemOptions,
+} from '../layout/layout-item';
 import { linkTreeTokens } from '../tokens/apply';
 import type { TokenCatalog } from '../tokens/link';
 import type { Typography } from '@penpot-tools/converter/types';
@@ -890,6 +895,29 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
   for (const s of shapes) lowerColors(s);
   // Penpot sizes a hugging board without its `fill` children (see the module).
   resolveFillInHug(shapes);
+  // Now that every sizing is final: a `fill` axis is not content-sized.
+  for (const job of textJobs) {
+    const s = shapes[job.shapeIndex];
+    const n = nodes[job.nodeIndex];
+    if (!s || !n || !byId.get(s['parentId'] as Uuid)?.['layout']) continue;
+    const before = job.growType;
+    const after = textGrowForSizing(before, s, {
+      overflowsWidth: n.textWidth !== undefined && n.textWidth > job.box.width + 2,
+      fixedHeight: isFixedLength(n.authored?.['height']),
+      explicitV: !!n.dataAttrs['data-sizing'],
+    });
+    if (after === before) continue;
+    job.growType = after;
+    s['growType'] = after;
+    const warn = warnFor(n);
+    if (n.dataAttrs['data-grow-type'] && !n._chipSplitChild)
+      warn(`data-grow-type="${before}" cannot size a fill axis; imported as ${after}`);
+    const ws = n.computedStyle.whiteSpace;
+    if (before === 'auto-width' && (ws === 'nowrap' || ws === 'pre'))
+      warn(
+        `white-space:${ws} on a fill-width text: imported as ${after}, so it wraps if its box gets narrower than its line`,
+      );
+  }
 
   const referencedTokens = linkTreeTokens({
     nodes,

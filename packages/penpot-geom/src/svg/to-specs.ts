@@ -278,10 +278,23 @@ function parseOpacity(v: string | undefined): number {
   return Number.isFinite(n) ? clamp01(n) : 1;
 }
 
+/**
+ * Layer name of an SVG element: `data-name` (what penpot-tools markup writes,
+ * the HTML layers' rule), an editor label, the `id`, else the tag.
+ */
 function elementName(el: XmlElement): string {
   return (
-    el.attrs['inkscape:label'] ?? el.attrs['sodipodi:label'] ?? el.attrs.id ?? stripPrefix(el.name)
+    nonEmpty(el.attrs['data-name']) ??
+    nonEmpty(el.attrs['inkscape:label']) ??
+    nonEmpty(el.attrs['sodipodi:label']) ??
+    nonEmpty(el.attrs.id) ??
+    stripPrefix(el.name)
   );
+}
+
+function nonEmpty(v: string | undefined): string | undefined {
+  const t = v?.trim();
+  return t ? t : undefined;
 }
 
 interface Computed {
@@ -1133,7 +1146,11 @@ export function svgToShapeSpecs(
   const rootSpec: GroupSpec = {
     kind: 'group',
     ...common,
-    name: opts.name ?? (root.attrs.id || root.attrs['inkscape:label'] ? common.name : 'svg'),
+    name:
+      opts.name ??
+      (root.attrs['data-name'] || root.attrs.id || root.attrs['inkscape:label']
+        ? common.name
+        : 'svg'),
     fills: [],
     strokes: [],
     geometry: children.length ? groupGeometry(children.map(specPoints)) : viewport,

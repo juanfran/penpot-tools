@@ -4,7 +4,7 @@
  * writes the padding inside the border again, and the patch adds it back.
  */
 import { describe, expect, it } from 'vitest';
-import { applyChanges, type Uuid } from '@penpot-tools/penpot-edit';
+import { applyChanges, planPropagateTokens, type Uuid } from '@penpot-tools/penpot-edit';
 import { makeFile } from '@penpot-tools/penpot-edit/testing';
 import { planMarkupImport } from '../import.ts';
 import { planMarkupPatch } from '../patch.ts';
@@ -70,6 +70,51 @@ describe('padding and border', () => {
     applyChanges(file, (await plan(m4.replace('#e4e5ea', '#000000'))).changes);
     expect(pad()).toMatchObject({ p1: 23 });
     expect((await plan(await read())).changes).toEqual([]);
+  });
+});
+
+describe('a token padding next to a border', () => {
+  it("stores the token's value (not + border), warned, and token propagation changes nothing", async () => {
+    const file = makeFile();
+    file.tokens = {
+      sets: [
+        {
+          id: 'set' as Uuid,
+          name: 'core',
+          tokens: [{ id: 't1' as Uuid, name: 'space.4', type: 'spacing', value: '16' }],
+        },
+      ],
+      themes: [],
+      activeThemes: [],
+    };
+    const imp = await planMarkupImport({
+      file,
+      pageId: file.pageId,
+      position: { x: 0, y: 0 },
+      markup: `<div data-name="Card" style="display:flex;flex-direction:column;width:200px;padding:var(--space-4);border:1px solid #e4e5ea">
+        <div data-name="Body" style="height:30px;background:#222222"></div>
+        <div data-name="Foot" style="height:10px;background:#222222"></div>
+      </div>`,
+    });
+    applyChanges(file, imp.changes);
+    const card = Object.values(pageObjects(file, file.pageId)).find((o) => o.name === 'Card')!;
+    expect(card['appliedTokens']).toMatchObject({ p1: 'space.4', p4: 'space.4' });
+    expect(card['layoutPadding']).toMatchObject({ p1: 16, p2: 16, p3: 16, p4: 16 });
+    expect(imp.warnings.join('\n')).toMatch(
+      /"Card": padding --space-4 is linked to the token's 16px; Penpot's border takes no room, so the content sits 1px closer to the edge than in the browser/,
+    );
+    // re-resolving the tokens (what a later token edit does) keeps the padding
+    expect(
+      planPropagateTokens(file).changes.filter(
+        (c) => c.type === 'mod-obj' && (c as { id: string }).id === card.id,
+      ),
+    ).toEqual([]);
+    // and the read-back writes it as the token
+    const markup = await toEditableMarkup(file, [imp.rootIds[0]!], {
+      pageId: file.pageId,
+      legend: false,
+    });
+    expect(markup).toMatch(/padding:var\(--space-4, 16px\)/);
   });
 });
 

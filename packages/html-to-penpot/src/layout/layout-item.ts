@@ -162,3 +162,60 @@ export function layoutItemFromComputed(
   if (z !== null && z !== 0) out.layoutItemZIndex = z;
   return out;
 }
+
+export type TextGrowType = 'auto-width' | 'auto-height' | 'fixed';
+
+export interface TextSizingFacts {
+  /** The text's line is wider than its box (a `nowrap` text overflowing a stretched box). */
+  overflowsWidth?: boolean;
+  /** The height is the author's (a fixed `height`). */
+  fixedHeight?: boolean;
+  /** `data-sizing` set the vertical sizing (the author asked for it). */
+  explicitV?: boolean;
+}
+
+/**
+ * The grow type of a text agreeing with its layout sizing. Penpot ignores
+ * `fill` on an axis the grow type sizes from the content (`auto-width`: both,
+ * `auto-height`: the height), so a `fill` + `auto-width` text shrinks to its
+ * content on the next edit. Penpot's own rule when the layout resizes a text
+ * (`next-grow-type`): a width change makes `auto-width` → `auto-height`, a
+ * height change makes it `fixed`. Mutates `item`'s sizing where the axis
+ * cannot be `fill`; returns the grow type.
+ *
+ * - `fill` width + `auto-width` → `auto-height` (`fixed` when the height is
+ *   `fill` or authored); a `nowrap` line wider than the box keeps
+ *   `auto-width` and hugs (it looks as CSS drew it: overflowing);
+ * - `fill` height + `auto-height` → `fixed`;
+ * - `fill` height + `auto-width` (hugging width): the box is its line's
+ *   height (a taller one is already `fixed`), so the stretch is dropped
+ *   (`auto`) unless `data-sizing` asked for it (then `fixed` + `fix` width).
+ */
+export function textGrowForSizing(
+  grow: TextGrowType,
+  item: Record<string, unknown> & { layoutItemHSizing?: unknown; layoutItemVSizing?: unknown },
+  facts: TextSizingFacts = {},
+): TextGrowType {
+  if (grow === 'fixed') return grow;
+  let g: TextGrowType = grow;
+  if (g === 'auto-width' && item.layoutItemHSizing === 'fill') {
+    if (facts.overflowsWidth) item.layoutItemHSizing = 'auto';
+    else {
+      g = 'auto-height';
+      if (facts.fixedHeight && item.layoutItemVSizing !== 'fill') {
+        g = 'fixed';
+        item.layoutItemVSizing = 'fix';
+      }
+    }
+  }
+  if (item.layoutItemVSizing === 'fill') {
+    if (g === 'auto-height') g = 'fixed';
+    else if (g === 'auto-width') {
+      if (facts.explicitV) {
+        g = 'fixed';
+        item.layoutItemHSizing = 'fix';
+      } else item.layoutItemVSizing = 'auto';
+    }
+  }
+  return g;
+}

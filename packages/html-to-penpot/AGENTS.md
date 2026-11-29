@@ -31,7 +31,9 @@ of `existingObjects`, else 0,0), `existingObjects` (page objects), `wrap`
 `fontCatalog` + `textRenderer` (fonts and text measurement from the
 instance), `tokens` (the file's tokens: see Tokens), `typographies`
 (the file's library typographies, `{ fileId, typographies }`), `tokensCss`,
-`fontsCss`, `autoLoadFonts`, `background`, `maxWidth/Height`.
+`fontsCss`, `autoLoadFonts`, `background`, `maxWidth/Height` (the measuring
+viewport), `cssParent` (page box of the plain board the top-level elements
+go into: positioned ones keep their CSS coordinates in it, see Root).
 
 ## Pipeline
 
@@ -132,6 +134,19 @@ Grow type (`build/text.ts` `inferGrowType`), first match wins:
 5. `auto-width`: the box hugs its single line.
 6. `auto-height`: the box is wider than its line (authored or stretched width).
 
+Then, once every layout sizing is final (`tree.ts`, after `fill-in-hug`),
+`textGrowForSizing` (`layout/layout-item.ts`) makes the grow type agree with
+it: Penpot ignores `fill` on an axis the grow type sizes from the content, so
+a `flex:1; white-space:nowrap` label stored `fill` + `auto-width` shrank to
+its content on the next text edit. `fill` width + `auto-width` →
+`auto-height` (`fixed` with a `fill` or authored height; a `nowrap` line
+wider than its stretched box keeps `auto-width` and hugs, overflowing as in
+CSS); `fill` height + `auto-height` → `fixed`; `fill` height on an
+`auto-width` text (its box is its line) → `auto`, unless `data-sizing` asked
+for it (`fixed`). A lost `nowrap` and an overridden `data-grow-type` are
+warned. Penpot's own `next-grow-type` does the same when a layout resizes a
+text.
+
 A text element that is itself a flex box maps `align-items` /
 `justify-content` to `verticalAlign` / `textAlign`. Padding moves the text box
 inward (and becomes `layoutItemMargin` inside a layout).
@@ -194,6 +209,19 @@ reported, not linked. Without `ctx.tokens` the CSS name is the token name.
 
 - Flex: `layoutFlexDir`, `layoutWrapType`, justify / align items / content,
   `layoutGap`, `layoutPadding` = padding + border (strokes take no room).
+  **Except a side linked to a token** (`padding: var(--space-4)` next to a
+  border; `tokens/apply.ts` `tokenPaddingInsideBorder`): it stores the
+  token's value, warned (`padding --space-4 is linked to the token's 16px;
+Penpot's border takes no room, so the content sits 1px closer to the edge
+than in the browser`). Storing 17 while linking the 16px token was
+  incoherent: Penpot (and penpot-edit's token propagation) re-applies a
+  token's value on any later token edit, which snapped the padding to 16 and
+  moved the layout then, far from the import. Keeping the link (the design
+  system stays the source) costs the border width of Chromium geometry, at
+  import time, where it is reported; the markup patch and read-back already
+  treat a token padding as the token's value (`map.ts` `mapPadding`,
+  `serialize.ts` `borderFreePadding`). A literal padding keeps padding +
+  border.
 - **Flex child order:** the DOM order reversed, for every direction. Penpot
   lays out the last of `shapes` first for `row`/`column`
   (`layout_data.cljc`); real files show `row-reverse` children with ascending
@@ -264,6 +292,26 @@ reported, not linked. Without `ctx.tokens` the CSS name is the token name.
 A single top-level container or text is the root itself (name: `rootName` >
 `data-name` > `New design`); several get a synthetic white board.
 `wrap: 'never'` makes every top-level element a root under `parentId`.
+
+With `cssParent` (markup import into a board without layout) the measure
+page treats the top-level elements as children of that board
+(`MeasureInput.container`): a static one with `left`/`top` becomes
+`position:absolute` (warned: a plain board has no flow), and when any is
+positioned (absolute/fixed, offset relative) the content's containing block
+takes the board's size and the shapes keep their CSS coordinates from the
+board's top-left (`MeasureOutput.origin` + `placed`), instead of
+`rootPosition`.
+
+The measuring viewport is `maxWidth` wide (`DEFAULT_VIEWPORT_WIDTH`, 2400;
+markup import: `build.maxWidth`; `write_markup` does not expose it). A
+top-level block without an authored width fills it, as CSS says, and is
+kept that wide, with a warning (`"X": no width set: it took the 2400px
+import viewport; set a width (or width:fit-content)`; auto-width texts size
+themselves and are not warned). A smaller default would not be strictly
+better: the viewport is also the limit of shrink-to-fit boxes (a
+`fit-content` / absolute board with a long line wraps at it) and what `%` /
+`vw` resolve against, so 1440 would silently re-wrap and resize existing
+imports; the warning names the cause instead.
 
 ## Warnings
 

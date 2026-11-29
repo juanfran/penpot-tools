@@ -1,7 +1,50 @@
 import { describe, expect, it } from 'vitest';
 import { style } from '../__fixtures__/style';
 import { flexLayoutFromComputed } from './flex';
-import { layoutItemFromComputed } from './layout-item';
+import { layoutItemFromComputed, textGrowForSizing } from './layout-item';
+
+describe('textGrowForSizing', () => {
+  const run = (grow: 'auto-width' | 'auto-height' | 'fixed', h: string, v: string, facts = {}) => {
+    const item = { layoutItemHSizing: h, layoutItemVSizing: v };
+    return { grow: textGrowForSizing(grow, item, facts), ...item };
+  };
+  it('fill width never stays auto-width', () => {
+    expect(run('auto-width', 'fill', 'auto')).toEqual({
+      grow: 'auto-height',
+      layoutItemHSizing: 'fill',
+      layoutItemVSizing: 'auto',
+    });
+    expect(run('auto-width', 'fill', 'auto', { fixedHeight: true })).toMatchObject({
+      grow: 'fixed',
+      layoutItemVSizing: 'fix',
+    });
+    expect(run('auto-width', 'fill', 'fill')).toMatchObject({ grow: 'fixed' });
+    // A nowrap line wider than its box: hug, as CSS draws it.
+    expect(run('auto-width', 'fill', 'auto', { overflowsWidth: true })).toEqual({
+      grow: 'auto-width',
+      layoutItemHSizing: 'auto',
+      layoutItemVSizing: 'auto',
+    });
+  });
+  it('fill height never stays auto-height; on auto-width it is dropped unless asked for', () => {
+    expect(run('auto-height', 'fix', 'fill')).toMatchObject({ grow: 'fixed' });
+    expect(run('auto-width', 'auto', 'fill')).toEqual({
+      grow: 'auto-width',
+      layoutItemHSizing: 'auto',
+      layoutItemVSizing: 'auto',
+    });
+    expect(run('auto-width', 'auto', 'fill', { explicitV: true })).toEqual({
+      grow: 'fixed',
+      layoutItemHSizing: 'fix',
+      layoutItemVSizing: 'fill',
+    });
+  });
+  it('leaves consistent combinations alone', () => {
+    expect(run('auto-width', 'auto', 'auto').grow).toBe('auto-width');
+    expect(run('auto-height', 'fill', 'auto').grow).toBe('auto-height');
+    expect(run('fixed', 'fill', 'fill').grow).toBe('fixed');
+  });
+});
 
 const row = style({ display: 'flex', flexDirection: 'row', alignItems: 'normal' });
 

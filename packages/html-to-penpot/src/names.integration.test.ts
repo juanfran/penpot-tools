@@ -36,4 +36,15 @@ describe('layer names without data-name', () => {
     );
     expect(names.some((n) => /^text:(span|a|p)$/.test(n))).toBe(false);
   });
+
+  it('svg children keep their data-name, else their id', async () => {
+    const bundle = await htmlToChanges(
+      `<svg data-name="Logo" viewBox="0 0 24 24" style="width:24px;height:24px"><path data-name="Curve" d="M4 12l5 5L20 6" stroke="#000" fill="none"/><path id="stem" d="M1 1L2 2" stroke="#000"/><circle cx="12" cy="12" r="3"/></svg>`,
+      { pageId: PAGE_ID, autoLoadFonts: false },
+    );
+    const names = (bundle.shapes as unknown as Array<{ name: string; type: string }>).map(
+      (s) => `${s.type}:${s.name}`,
+    );
+    expect(names.slice(-4)).toEqual(['frame:Logo', 'path:Curve', 'path:stem', 'circle:circle']);
+  });
 });
