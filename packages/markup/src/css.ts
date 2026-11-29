@@ -99,10 +99,21 @@ export interface VarRef {
   fallback?: string;
 }
 
-/** `var(--name, fallback)` when the whole value is one var(), else null. */
+/**
+ * `var(--name, fallback)` when the whole value is one var(), else null
+ * (`var(--a, 1px) var(--b, 2px)` is two values, not one var whose fallback
+ * is `1px) var(--b, 2px`).
+ */
 export function parseVar(value: string): VarRef | null {
-  const m = /^var\(\s*--([\w-]+)\s*(?:,\s*([\s\S]*))?\)$/.exec(value.trim());
+  const v = value.trim();
+  const m = /^var\(\s*--([\w-]+)\s*(?:,\s*([\s\S]*))?\)$/.exec(v);
   if (!m) return null;
+  // the paren closing `var(` must be the last character
+  let depth = 0;
+  for (let i = 3; i < v.length; i++) {
+    if (v[i] === '(') depth++;
+    else if (v[i] === ')' && --depth === 0 && i !== v.length - 1) return null;
+  }
   return { name: m[1]!, ...(m[2] !== undefined ? { fallback: m[2].trim() } : {}) };
 }
 
@@ -176,12 +187,67 @@ export function substituteVars(
 // Lengths and numbers
 // ---------------------------------------------------------------------------
 
-/** `12px` / `12` / `0` → 12. Anything else (%, em, auto, calc) → null. */
+/** Root font size of the measuring page (html-to-penpot's preflight): what `rem` resolves to. */
+export const ROOT_FONT_SIZE = 16;
+
+const LENGTH_RE = /^(-?\d*\.?\d+(?:e-?\d+)?)(px|rem)?$/i;
+
+function lengthOf(m: RegExpExecArray): number {
+  return parseFloat(m[1]!) * (m[2]?.toLowerCase() === 'rem' ? ROOT_FONT_SIZE : 1);
+}
+
+/**
+ * An absolute length in px, resolved as Chromium does for the import:
+ * `12px` / `12` / `0` → 12, `0.75rem` → 12 (16px root), and `calc()` of
+ * those with `+ - * /`. Anything else (%, em, vw, auto, var()) → null.
+ */
 export function parsePx(value: string | undefined): number | null {
   if (value === undefined) return null;
-  const m = /^(-?\d*\.?\d+(?:e-?\d+)?)(px)?$/i.exec(value.trim());
-  if (!m) return null;
-  return parseFloat(m[1]!);
+  const v = value.trim();
+  const m = LENGTH_RE.exec(v);
+  if (m) return lengthOf(m);
+  return /^calc\(/i.test(v) ? evalCalc(v.slice(4)) : null;
+}
+
+/** The `(…)` of a `calc()` over px / rem / numbers; null on anything else. */
+function evalCalc(src: string): number | null {
+  const toks = src.match(/\d*\.?\d+(?:e-?\d+)?(?:px|rem)?|[-+*/()]|[^\s\d.+*/()-]+/gi) ?? [];
+  let i = 0;
+  const atom = (): number | null => {
+    const t = toks[i++];
+    if (t === '(') {
+      const v = sum();
+      return toks[i++] === ')' ? v : null;
+    }
+    if (t === '-') {
+      const v = atom();
+      return v === null ? null : -v;
+    }
+    const m = t === undefined ? null : LENGTH_RE.exec(t);
+    return m ? lengthOf(m) : null;
+  };
+  const product = (): number | null => {
+    let v = atom();
+    while (v !== null && (toks[i] === '*' || toks[i] === '/')) {
+      const op = toks[i++];
+      const r = atom();
+      if (r === null || (op === '/' && r === 0)) return null;
+      v = op === '*' ? v * r : v / r;
+    }
+    return v;
+  };
+  const sum = (): number | null => {
+    let v = product();
+    while (v !== null && (toks[i] === '+' || toks[i] === '-')) {
+      const op = toks[i++];
+      const r = product();
+      if (r === null) return null;
+      v = op === '+' ? v + r : v - r;
+    }
+    return v;
+  };
+  const v = atom();
+  return i === toks.length && v !== null && Number.isFinite(v) ? v : null;
 }
 
 export function parseNumber(value: string | undefined): number | null {

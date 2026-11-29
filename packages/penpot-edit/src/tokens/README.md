@@ -108,7 +108,8 @@ Binds hand-set values that already equal a token, with lint's own matching
 (`lint/untokenized.ts` `valueSites` + `buildTokenIndexes` + `matchToken`):
 a value is linked when exactly one token holds it under every theme the user
 can switch to and it is the whole attribute (one text colour, one radius
-value…); a typography token must also match the text's style, line height,
+value…; mixed paddings, gaps and radii are one value per side group, each
+linked to its own token); a typography token must also match the text's style, line height,
 letter spacing, case and decoration. Without a token, a library colour of
 exactly that colour/opacity, or a library typography every run has (family,
 size, weight, style, line height, letter spacing, case; tried before a

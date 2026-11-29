@@ -629,6 +629,26 @@ describe('untokenized-value', () => {
     expect(lint([rect({ name: 'Box' })], 'untokenized-value')).toEqual([]);
   });
 
+  it('mixed paddings are matched side by side, each with its fix', () => {
+    const card = frame({
+      name: 'Card',
+      fills: [],
+      layout: 'flex',
+      layoutFlexDir: 'column',
+      layoutGap: { rowGap: 0, columnGap: 0 },
+      layoutPadding: { p1: 16, p2: 40, p3: 16, p4: 40 },
+    });
+    const issues = tokenized([card]);
+    expect(issues.map((i) => [i.severity, i.message, i.link])).toEqual([
+      [
+        'warning',
+        'padding 16px on top + bottom not tokenized: use {space.m}; tokens op link-matching links it',
+        ['spacing'],
+      ],
+      ['info', 'padding 40px on right + left not tokenized (no token has this value)', undefined],
+    ]);
+  });
+
   it('suggests the token whose resolved value matches exactly', () => {
     const r = rect({
       name: 'Box',

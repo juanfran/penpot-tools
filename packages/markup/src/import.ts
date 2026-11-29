@@ -48,9 +48,11 @@ import {
   rootIdOf,
   type Rec,
 } from './shapes.ts';
-import { parseHtml, serializeNodes } from './html.ts';
+import { parseStyle } from './css.ts';
+import { isMetadataElement, parseHtml, serializeNodes, type MElement } from './html.ts';
 import {
   extractInstances,
+  fillAxes,
   INSTANCE_ATTR,
   planInstanceSlots,
   type InstanceReport,
@@ -200,6 +202,21 @@ export interface MarkupImportPlan extends WritePlan {
 }
 
 export async function planMarkupImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
+  const plan = await planImport(input);
+  // The builder warns a root that spans the measuring viewport; a root that
+  // fills its flex/grid board (a stretched copy…) takes the board's width instead.
+  if (!plan.warnings.some((w) => w.includes(': no width set: it took the '))) return plan;
+  const sim = simulate(input.file, plan.changes, plan.intents ? { intents: plan.intents } : {});
+  const objects = pageObjects(sim.post, input.pageId);
+  const filled = plan.rootIds
+    .map((id) => objects[id])
+    .filter((s) => s?.['layoutItemHSizing'] === 'fill')
+    .map((s) => `${JSON.stringify(String(s!['name']))}: no width set: it took the `);
+  plan.warnings = plan.warnings.filter((w) => !filled.some((p) => w.startsWith(p)));
+  return plan;
+}
+
+async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const { file, pageId } = input;
   const objects = pageObjects(file, pageId);
   const rootId = rootIdOf(objects);
@@ -267,7 +284,9 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<Markup
     );
     const after = serializeNodes(parsed.nodes);
     if (after !== before) markup = after;
-    const tops = parsed.nodes.filter((n) => n.type === 'element');
+    const tops = parsed.nodes.filter(
+      (n): n is MElement => n.type === 'element' && !isMetadataElement(n),
+    );
     onlySlots = tops.length > 0 && tops.every((n) => n.attrs.has(INSTANCE_ATTR));
   }
   const buildCtx: BuildContext = {
@@ -303,6 +322,25 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<Markup
   ] as unknown as Change[];
   const rootIds = (built.rootIds ?? [built.rootShapeId]) as Uuid[];
   const rootSet = new Set<string>(rootIds);
+  // Measured at the top of the page, the roots knew no flex/grid parent: what
+  // their CSS makes `fill` in the target (`flex:1`, `align-self:stretch`, `%`)
+  // is set here, and the layout pass sizes them from the board (copies: their
+  // override does it, `planInstanceSlots`).
+  if (flex || grid) {
+    const into = {
+      layout: flex ? ('flex' as const) : ('grid' as const),
+      row: isRowFlex(parent as never),
+    };
+    for (const c of changes as unknown as Array<Record<string, unknown>>) {
+      if (c['type'] !== 'add-obj' || !rootSet.has(c['id'] as string)) continue;
+      const node = built.measured[built.shapeToNode.get(c['id'] as Uuid) ?? -1];
+      if (!node || node.dataAttrs[INSTANCE_ATTR] !== undefined) continue;
+      const fill = fillAxes(parseStyle(node.inlineStyle ?? ''), into);
+      const obj = c['obj'] as Rec;
+      if (fill.w) obj['layoutItemHSizing'] = 'fill';
+      if (fill.h) obj['layoutItemVSizing'] = 'fill';
+    }
+  }
   // Roots in document order (the builder emits shapes in DOM order). Children
   // land in the lists their parents already declare; only roots get an index.
   // A flex row/column lays out the last of `shapes` first, so each root goes

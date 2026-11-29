@@ -167,9 +167,17 @@ emits round-trips. Changed or new declarations must map to Penpot:
 | `margin*` on a flex/grid child                                                                                                                                                                              | `layoutItemMargin` (negative too; on a `fill` layer warned: Penpot's fill stays inside a fixed board's padding) |
 | `flex:1`, `width:100%` (flex child)                                                                                                                                                                         | `fill` sizing (when `data-sizing` is unchanged)                                                                 |
 | `min-/max-width/height`, `z-index`, `align-self`, `position:absolute` on a flex child                                                                                                                       | `layoutItemMin*/Max*`, `layoutItemZIndex`, `layoutItemAlignSelf`, `layoutItemAbsolute`                          |
-| `left/top/width/height/right/bottom`, `translate()`                                                                                                                                                         | geometry, by measurement                                                                                        |
+| `left/top/width/height/right/bottom`, `inset`, `translate()`                                                                                                                                                | geometry, by measurement                                                                                        |
 | `rotate()`                                                                                                                                                                                                  | `rotation` (+ transform, points)                                                                                |
 | text: `font-family/-size/-weight/-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration`, `text-transform`, `color`; `white-space:nowrap`; `display:flex;justify-content` on the text div | leaf / paragraph attributes, grow type, vertical align                                                          |
+
+Lengths take the forms the import resolves: px, unitless, `rem` (16px root)
+and `calc()` of those (offsets also `%`, measured by Chromium). A `var()` is
+read per value of a shorthand (`padding:var(--a, 12px) var(--b, 20px)` binds
+`p1`/`p3` and `p2`/`p4`, as the import's claims); a `var()` inside a larger
+value (`calc(var(--s) * 2)`) is used for its value and warned, not linked.
+`width`/`height` `var()`s bind the size tokens. `__tests__/import-patch-parity.test.ts`
+runs the same declarations through both modes.
 
 **Errors** (the whole plan is refused, every issue listed): `margin` outside a
 flex/grid parent; a new element in a plain board without
@@ -281,7 +289,9 @@ variants, each `data-main` (empty: it takes the set's name) +
 
 1. `extractDeclarations` checks what Penpot would refuse to open (anything
    but variants inside a set, a main inside a main or a copy, a set inside a
-   component, a variant without values, a main without a name: `MarkupError`),
+   component, a variant without values, a main without a name: `MarkupError`;
+   comments, whitespace and `<style>`/`<meta>`/`<link>`/`<title>`/`<template>`
+   are not members — a `<style>` among the variants still styles them),
    marks the elements and gives each main its component id. `declaredFile`
    adds stand-ins of the new components so `extractInstances` resolves copies
    of them; such a copy is measured as a clone of its main element (its box

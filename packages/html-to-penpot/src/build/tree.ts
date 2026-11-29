@@ -38,6 +38,7 @@ import { resolveFillInHug } from '../layout/fill-in-hug';
 import { extractInlinePx, parseNumber } from './css';
 import { detectOcclusions } from './occlusion';
 import { detectTightFlexRows } from './tight-flex';
+import { constraintsFromInsets } from './constraints';
 
 export const ROOT_ID = '00000000-0000-0000-0000-000000000000' as Uuid;
 
@@ -69,6 +70,12 @@ export interface BuildTreeInput {
    * an element are linked to it; other values are reported.
    */
   typographies?: { resolved: ReadonlyMap<string, Typography>; fileId?: string | undefined };
+  /**
+   * The top-level elements are children of a board (markup import into a
+   * plain board, `cssParent`): it is the containing block of the positioned
+   * ones, so their insets become constraints too.
+   */
+  rootsInBoard?: boolean;
 }
 
 /** A text shape whose size/position-data the async pass measures. */
@@ -290,6 +297,35 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         : `data-typography="${ref}" is not resolved (no library typographies given); the text keeps its own styles`,
     );
   }
+  // Absolute/fixed elements Chromium placed against another box than their
+  // parent: Penpot keeps them where they were drawn, but inside the parent
+  // (it has no containing blocks), which is rarely what the author meant.
+  const quoted = (k: number) => JSON.stringify(layerName(nodes[k]!, kinds[k]!));
+  for (let i = 0; i < measuredCount; i++) {
+    const n = input.nodes[i]!;
+    const p = n.parentIndex;
+    if (n.containingIndex === undefined || p === null || n.containingIndex === p) continue;
+    const cb =
+      n.containingIndex === null
+        ? input.rootsInBoard
+          ? 'the board it is imported into'
+          : "the import's top level (no positioned ancestor)"
+        : quoted(n.containingIndex);
+    warnFor(nodes[i]!)(
+      `${n.computedStyle.position}; its containing block is ${cb}, not its parent ${quoted(p)}: add position:relative to ${quoted(p)} if it should anchor there`,
+    );
+  }
+  /** Insets → constraints, when they anchor the element to its Penpot parent. */
+  const insetConstraints = (node: MeasuredNode): Record<string, unknown> => {
+    if (node.containingIndex === undefined || node.index >= measuredCount) return {};
+    const p = input.nodes[node.index]!.parentIndex;
+    const anchored =
+      p === null
+        ? node.containingIndex === null && input.rootsInBoard === true
+        : node.containingIndex === p && kinds[p] === 'frame';
+    return anchored ? { ...constraintsFromInsets(node) } : {};
+  };
+
   // Padded single-child boxes become flex boards that follow their content.
   planBoxLayouts(nodes, kinds);
 
@@ -485,6 +521,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     if (truthy(node.dataAttrs['data-locked']) || truthy(node.dataAttrs['data-penpot-blocked']))
       flags['blocked'] = true;
     if (truthy(node.dataAttrs['data-penpot-locked'])) flags['locked'] = true;
+    Object.assign(flags, insetConstraints(node));
 
     // Layout item fields when the parent lays this child out.
     let layoutParent =

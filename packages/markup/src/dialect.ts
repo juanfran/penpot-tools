@@ -132,6 +132,7 @@ export const GEOMETRY_PROPS = new Set([
   'top',
   'right',
   'bottom',
+  'inset',
   'width',
   'height',
   'position',
