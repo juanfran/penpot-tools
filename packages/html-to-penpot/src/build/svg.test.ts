@@ -91,6 +91,33 @@ describe('buildSvgShapes', () => {
     expect(buildSvgShapes({ ...base, clip: false }).warnings).toEqual([]);
   });
 
+  it('a slice crop is warned once (the fit line), layers outside the viewBox still are', () => {
+    const base = {
+      box: { x: 0, y: 0, width: 50, height: 50 },
+      matrix: null,
+      id: ID,
+      name: 'Band',
+      parentId: ROOT,
+      frameId: ROOT,
+      clip: true,
+    };
+    const inside = buildSvgShapes({
+      ...base,
+      svg: '<svg viewBox="0 0 100 50" preserveAspectRatio="xMidYMid slice"><rect x="0" y="0" width="100" height="50"/></svg>',
+    });
+    expect(inside.warnings).toEqual([
+      'svg: viewBox "0 0 100 50" in a 50×50 box: xMidYMid slice scales it ×1 to cover the box, 25px cut off left and right (as in the browser); preserveAspectRatio="none" stretches it',
+    ]);
+    const outside = buildSvgShapes({
+      ...base,
+      svg: '<svg viewBox="0 0 100 50" preserveAspectRatio="xMidYMid slice"><rect x="0" y="0" width="100" height="50"/><rect x="40" y="40" width="20" height="20"/></svg>',
+    });
+    expect(outside.warnings).toEqual([
+      inside.warnings[0],
+      'svg: its 50×50 viewport (viewBox "0 0 100 50") crops 1 layer drawn outside it (up to 10px below), as the browser does',
+    ]);
+  });
+
   it('collapses a single-path svg into that path for data-type="path"', () => {
     const res = buildSvgShapes({
       svg: '<svg viewBox="0 0 10 10"><path d="M0 0L10 10"/></svg>',

@@ -46,7 +46,7 @@ describe('markup read before a write of its own', () => {
     });
     applyChanges(file, moved.changes);
     const now = await toEditableMarkup(file, [], { pageId: file.pageId });
-    // the group's path: its own <svg> (page coordinates)
+    // the icon board's path: its own <svg> (page coordinates)
     const glyph = (pageObjects(file, file.pageId)[icon]!['shapes'] as string[])[0]!;
     const svgOf = (m: string) => new RegExp(`<svg data-id="${glyph}"[^]*?</svg>`).exec(m)![0];
     expect(svgOf(now)).not.toBe(svgOf(read));
@@ -60,16 +60,17 @@ describe('markup read before a write of its own', () => {
       markup: edited,
       measureText: sameSizeText,
     });
-    const touched = plan.changes.filter((c) => c.type === 'mod-obj').map((c) => (c as Add).id);
-    expect(touched).not.toContain(icon);
-    // the path follows the card back like every layer (the stale markup's
-    // position), but its drawing is not an edit: no paint written
-    const glyphOps = plan.changes
-      .filter((c) => c.type === 'mod-obj' && (c as Add).id === glyph)
-      .flatMap((c) => (c as unknown as { operations: Array<{ attr: string }> }).operations)
-      .map((o) => o.attr);
-    expect(glyphOps).not.toContain('strokes');
-    expect(glyphOps).not.toContain('fills');
+    // the icon's board and its path follow the card back like every layer
+    // (the stale markup's position), but the drawing is not an edit: no paint written
+    const opsOf = (id: string) =>
+      plan.changes
+        .filter((c) => c.type === 'mod-obj' && (c as Add).id === id)
+        .flatMap((c) => (c as unknown as { operations: Array<{ attr: string }> }).operations)
+        .map((o) => o.attr);
+    for (const id of [icon, glyph]) {
+      expect(opsOf(id)).not.toContain('strokes');
+      expect(opsOf(id)).not.toContain('fills');
+    }
     expect(plan.changes.length).toBeGreaterThan(0);
   });
 

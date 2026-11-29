@@ -23,7 +23,7 @@ import {
   type LayoutItemOptions,
 } from '../layout/layout-item';
 import { linkTreeTokens } from '../tokens/apply';
-import { TokenLinker, type TokenCatalog } from '../tokens/link';
+import { inactiveSvgPaintNote, TokenLinker, type TokenCatalog } from '../tokens/link';
 import type { Typography } from '@penpot-tools/converter/types';
 import { applyTypographyToContent, typographyConflicts } from './typography';
 import { newShapeId } from './shape-id';
@@ -408,13 +408,20 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         warn,
       );
       const name = linked.get(r.attr);
-      if (name)
-        shape['appliedTokens'] = {
-          ...(shape['appliedTokens'] as Record<string, string> | undefined),
-          [r.attr]: name,
-        };
+      if (!name) continue;
+      shape['appliedTokens'] = {
+        ...(shape['appliedTokens'] as Record<string, string> | undefined),
+        [r.attr]: name,
+      };
+      const t = svgLinker.find(r.css);
+      if (t?.inactive && t.value !== undefined && !noted.has(t.name)) {
+        noted.add(t.name);
+        warn(inactiveSvgPaintNote(t.name, t.value));
+      }
     }
   };
+  /** Inactive tokens already reported (once per import). */
+  const noted = new Set<string>();
 
   const orderTops = (list: MeasuredNode[]) => stackOrder(list);
   if (synthetic) {

@@ -129,6 +129,7 @@ export function tokenCatalogOf(file: ReplicaFile): TokenCatalog {
   const seen = new Set<string>();
   const tokens: TokenCatalog['tokens'][number][] = [];
   const resolved = resolvedTokens(file);
+  const active = new Set(resolveTokens(file).keys());
   for (const t of tokensInScope(file, { scope: 'all' })) {
     if (seen.has(t.name)) continue;
     seen.add(t.name);
@@ -139,6 +140,7 @@ export function tokenCatalogOf(file: ReplicaFile): TokenCatalog {
       type: t.type,
       attrs: isTokenType(t.type) ? TOKEN_TYPE_INFO[t.type].all : [],
       ...(value !== null ? { value } : {}),
+      ...(active.has(t.name) ? {} : { inactive: true }),
     });
   }
   return {

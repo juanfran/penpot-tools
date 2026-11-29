@@ -82,6 +82,8 @@ export function planPathEdit(args: {
   }
   const known = new Set(baseRes.warnings);
   for (const w of nextRes.warnings) if (!known.has(w)) out.warnings.push(`${label}: ${w}`);
+  if (nextRes.fit && nextRes.fit !== baseRes.fit)
+    out.warnings.push(`${label}: svg: ${nextRes.fit}`);
 
   // content: the new path in page space, with the geometry it implies
   if (!sameValue(next.content, base.content)) {
@@ -170,10 +172,18 @@ export function planPathEdit(args: {
   return out;
 }
 
-/** The svg's drawing read into specs, its viewBox mapped onto `box` (stretched, as a resize). */
+/**
+ * The svg's drawing read into specs, its viewBox mapped onto `box` as the
+ * browser draws the markup: its `preserveAspectRatio`, else `xMidYMid meet`
+ * (a viewBox of another aspect is scaled uniformly and centred, not
+ * stretched; `fit` says how).
+ */
 function read(el: MElement, box: Box, resolveVar?: (name: string) => string | undefined) {
   const vb = el.attrs.get('viewBox');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg"${vb ? ` viewBox="${vb}"` : ''} preserveAspectRatio="none">${serializeNodes(el.children)}</svg>`;
+  const par = el.attrs.get('preserveAspectRatio');
+  const attr = (k: string, v: string | undefined) =>
+    v ? ` ${k}="${v.replace(/"/g, '&quot;')}"` : '';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg"${attr('viewBox', vb)}${attr('preserveAspectRatio', par)}>${serializeNodes(el.children)}</svg>`;
   return svgToShapeSpecs(svg, box, resolveVar ? { resolveVar } : {});
 }
 

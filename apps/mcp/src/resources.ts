@@ -104,7 +104,8 @@ Dialect (it is the converter's own output):
 - \`data-type\` cannot change on an existing layer; an existing layer without
   it is a board. A new element's type comes
   from its markup: \`display:flex|grid\` (or any child element) = board,
-  \`<img>\` = image, \`<svg>\` = paths, text only = text, else a rect;
+  \`<img>\` = image, \`<svg>\` = a clipping board of paths (as import), text
+  only = text, else a rect;
   \`data-type="frame|rect|circle|text|group"\` forces it. An empty flex board
   is created 1px on the axes it hugs and grows with the children you add
   (give it a width/height to reserve space).
@@ -121,8 +122,11 @@ Dialect (it is the converter's own output):
   without their own \`font-family\`/\`color\` inherit them, like CSS.
 - Texts: \`<div data-type="text">\` with one \`<p>\` per paragraph and \`<span>\`s
   that carry only what differs; \`<b> <i> <u> <s>\` work; \`<br>\` starts a new
-  paragraph. \`data-grow="auto-width|auto-height"\` (absent = fixed).
-- \`data-typography="Path / Name"\` applies a library typography to a text.
+  paragraph. \`data-grow="auto-width|auto-height"\` (absent = fixed); a \`fill\`
+  axis takes precedence (auto-width + fill width → auto-height, as import).
+- \`data-typography="Path / Name"\` applies a library typography to a text;
+  a font, size, weight, line-height, spacing or case set by value detaches it
+  (warned, as Penpot).
 - \`var(--token-name, value)\` applies a token (fill, stroke, radius, gap,
   padding, opacity, sizes, text colour), per side in shorthands
   (\`padding:var(--a, 12px) var(--b, 20px)\`); lengths may be px, rem or
@@ -147,13 +151,20 @@ Dialect (it is the converter's own output):
   with \`data-component\` is a new copy (see Component copies).
 - Paths: one \`<svg data-type="path">\` each (page-space \`viewBox\`, one
   \`<path>\`, gradients in \`<defs>\`). Edit its \`d\`, fill, stroke or gradient
-  in place: same layer, tokens of untouched attributes kept. In any \`<svg>\`,
+  in place: same layer, tokens of untouched attributes kept. A new \`viewBox\`
+  fits the box as the browser draws it (\`xMidYMid meet\`, or your
+  \`preserveAspectRatio\`; warned). Inside a rotated/flipped layer only solid
+  fill/stroke edits are accepted. In any \`<svg>\`,
   \`fill\`/\`stroke\`/\`color\` = \`var(--token, fallback)\` draw the token's value and
-  link it (both modes); gradient stops take the value only (warned). \`d="…"\` is
+  link it (both modes; a token only in inactive sets: its set's value, warned);
+  not with a \`fill-opacity\`/\`stroke-opacity\` (a colour token sets the
+  opacity: value kept, not linked, warned); gradient stops take the value only
+  (warned). \`d="…"\` is
   elided path data (\`fullPaths:true\` shows it): leave it or write a full one.
 - Children of \`display:flex\` are listed in visual order.
 - Geometry: \`position:absolute;left;top\` inside plain boards (Penpot has no
-  document flow: a new element there needs it), flex/grid placement inside
+  document flow: a new element there needs it; \`fixed\` is placed as
+  \`absolute\`, warned), flex/grid placement inside
   layout boards, \`transform:translate(x,y)\` for page-level layers.
 - Rotation / flips: \`transform:matrix(a,b,c,d,0,0)\` (as read; \`rotate(Ndeg)\` =
   N° clockwise, \`scaleX(-1)\` = flip also work). Children of a rotated board
@@ -180,7 +191,7 @@ element is its own child, in document order: the last items of a flex board,
 the next free cells of a grid, on top elsewhere; \`index\`/\`above\`/\`below\`
 as in Placement (edit). Into a board without layout, \`position:absolute;
 left;top\` (or \`right\`/\`bottom\`) places an element in that board's box, as
-CSS. Each \`created\` line ends with the bounds it got (\`at x,y w×h\`,
+CSS (\`fixed\` too: placed as \`absolute\`, warned). Each \`created\` line ends with the bounds it got (\`at x,y w×h\`,
 relative to its parent). Give every top-level element a width (or stretch it
 in a flex/grid target: \`flex:1\`, \`align-self:stretch\`, \`%\`): without one
 it spans the 2400px import viewport (warned). An absolute element stays where

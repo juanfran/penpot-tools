@@ -1391,18 +1391,26 @@ function mapMargin(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     else vals[i] = n;
     res.tokens[slots[i]!] = slotToken(v, ctx, p);
   });
-  // Penpot clamps a `fill` item to a fixed board's content box (WASM flex
-  // layout), so a negative cross margin only shifts it, unlike CSS stretch.
-  const [a, b, key, dim] = ctx.parentRow
-    ? [vals[0]!, vals[2]!, 'layoutItemVSizing', 'height']
-    : [vals[3]!, vals[1]!, 'layoutItemHSizing', 'width'];
-  if (ctx.parentLayout === 'flex' && (a < 0 || b < 0) && ctx.shape?.[key] === 'fill')
-    ctx.warnings.push(
-      `${ctx.label}: a negative margin does not widen a fill layer in Penpot (in a fixed-size board it only shifts it); give it a fixed ${dim} to bleed past the padding`,
-    );
+  // A negative cross margin on a `fill` item is warned by the planner once
+  // the layer's final sizing is known (`negativeMarginNote`).
   const cur = (ctx.shape?.['layoutItemMargin'] as Rec | undefined) ?? {};
   res.attrs['layoutItemMargin'] = { ...cur, m1: vals[0], m2: vals[1], m3: vals[2], m4: vals[3] };
   res.attrs['layoutItemMarginType'] = vals.every((v) => v === vals[0]) ? 'simple' : 'multiple';
+}
+
+/**
+ * Penpot clamps a `fill` item to a fixed board's content box (WASM flex
+ * layout), so a negative cross margin only shifts it, unlike CSS stretch.
+ * `layer` holds the layer's final sizing and margin; null when nothing to say.
+ */
+export function negativeMarginNote(layer: Rec, parentRow: boolean): string | null {
+  const m = layer['layoutItemMargin'] as Record<'m1' | 'm2' | 'm3' | 'm4', number> | undefined;
+  if (!m) return null;
+  const [a, b, key, dim] = parentRow
+    ? [m.m1, m.m3, 'layoutItemVSizing', 'height']
+    : [m.m4, m.m2, 'layoutItemHSizing', 'width'];
+  if (!((a ?? 0) < 0 || (b ?? 0) < 0) || layer[key] !== 'fill') return null;
+  return `a negative margin does not widen a fill layer in Penpot (in a fixed-size board it only shifts it); give it a fixed ${dim} to bleed past the padding`;
 }
 
 function mapMinMax(decls: DeclMap, ctx: MapContext, res: MapResult): void {

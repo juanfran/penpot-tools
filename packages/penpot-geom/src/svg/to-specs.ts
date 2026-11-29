@@ -471,7 +471,8 @@ interface PaintTarget {
 }
 
 type ResolvedPaint =
-  | { kind: 'color'; hex: string; alpha: number }
+  /** `colorAlpha`: the colour's own alpha, before `fill-opacity` / `stroke-opacity`. */
+  | { kind: 'color'; hex: string; alpha: number; colorAlpha: number }
   | { kind: 'gradient'; gradient: Gradient; opacity: number };
 
 const GRADIENT_TAGS = new Set(['linearGradient', 'radialGradient']);
@@ -600,6 +601,7 @@ function resolveGradient(
     kind: 'color',
     hex: s.color,
     alpha: clamp01((s.opacity ?? 1) * opacity),
+    colorAlpha: s.opacity ?? 1,
   });
   if (stops.length === 0) {
     ctx.warnings.add(`svg: ${label} has no stops; not painted (as in browsers)`);
@@ -704,7 +706,12 @@ function resolvePaint(
     case 'none':
       return null;
     case 'color':
-      return { kind: 'color', hex: paint.color.hex, alpha: clamp01(paint.color.alpha * opacity) };
+      return {
+        kind: 'color',
+        hex: paint.color.hex,
+        alpha: clamp01(paint.color.alpha * opacity),
+        colorAlpha: paint.color.alpha,
+      };
     case 'invalid':
       ctx.warnings.add(`svg: invalid ${what} "${paint.value}" ignored`);
       return null;
@@ -718,7 +725,12 @@ function resolvePaint(
         ctx.warnings.add(
           `svg: ${what} url(#${paint.id}) of "${target.name}" not supported, used its fallback colour ${fb.color.hex}`,
         );
-        return { kind: 'color', hex: fb.color.hex, alpha: clamp01(fb.color.alpha * opacity) };
+        return {
+          kind: 'color',
+          hex: fb.color.hex,
+          alpha: clamp01(fb.color.alpha * opacity),
+          colorAlpha: fb.color.alpha,
+        };
       }
       ctx.warnings.add(
         ref
@@ -737,11 +749,28 @@ interface Paints {
   tokens?: SpecTokens;
 }
 
-/** The token a solid paint came from: its own `var()`, or `color`'s through `currentColor`. */
-function paintToken(inh: Inherited, what: 'fill' | 'stroke'): string | undefined {
+/**
+ * The token a solid paint came from: its own `var()`, or `color`'s through
+ * `currentColor`. Not when `fill-opacity` / `stroke-opacity` makes the paint's
+ * alpha differ from the token's: Penpot's colour token sets the paint's
+ * opacity to its own, so the link would make it opaque (warned with
+ * link-matching's `translucent` wording).
+ */
+function paintToken(
+  inh: Inherited,
+  what: 'fill' | 'stroke',
+  paint: { alpha: number; colorAlpha: number },
+  ctx: Ctx,
+): string | undefined {
   const own = inh.varOf?.[what];
-  if (own) return own;
-  return inh[what].trim().toLowerCase() === 'currentcolor' ? inh.varOf?.color : undefined;
+  const token =
+    own ?? (inh[what].trim().toLowerCase() === 'currentcolor' ? inh.varOf?.color : undefined);
+  if (!token || Math.abs(paint.alpha - paint.colorAlpha) < 1e-3) return token;
+  const pct = (n: number) => `${Math.round(n * 100)}%`;
+  ctx.warnings.add(
+    `svg: ${what} var(--${token}) @ ${pct(paint.alpha)}: translucent, not linked (a colour token would set the paint's opacity to ${pct(paint.colorAlpha)}; a token with that alpha links)`,
+  );
+  return undefined;
 }
 
 /** The corners of a box pushed out by `d` on every side (a stroke's reach). */
@@ -780,7 +809,7 @@ function buildPaints(
     );
     if (fill?.kind === 'color') {
       fills.push({ fillColor: fill.hex, fillOpacity: fill.alpha });
-      const t = paintToken(inh, 'fill');
+      const t = paintToken(inh, 'fill', fill, ctx);
       if (t) tokens.fill = t;
     } else if (fill) fills.push({ fillColorGradient: fill.gradient, fillOpacity: fill.opacity });
     if (fill && inh['fill-rule'] === 'evenodd') svgAttrs.fillRule = 'evenodd';
@@ -845,7 +874,7 @@ function buildPaints(
         ? { strokeColor: stroke.hex, ...props }
         : { strokeColorGradient: stroke.gradient, ...props },
     );
-    const t = stroke.kind === 'color' ? paintToken(inh, 'stroke') : undefined;
+    const t = stroke.kind === 'color' ? paintToken(inh, 'stroke', stroke, ctx) : undefined;
     if (t) tokens.stroke = t;
   }
   for (const m of ['marker-start', 'marker-mid', 'marker-end'] as const) {

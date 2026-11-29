@@ -41,6 +41,9 @@ export { measureTextJobs } from './build/measure-texts';
 export { placeFreeSpot, PLACEMENT_GAP } from './build/placement';
 export { penpotFontsCss, familiesInHtml } from './build/fonts';
 export { inferGrowType, buildText } from './build/text';
+export { textGrowForSizing, type TextSizingFacts } from './layout/layout-item';
+export { buildSvgShapes, type SvgBuildInput, type SvgBuildResult } from './build/svg';
+export { inactiveSvgPaintNote } from './tokens/link';
 export {
   applyTypographyToContent,
   findTypography,
@@ -116,15 +119,18 @@ function viewportWidthWarnings(
   return out;
 }
 
-/** Static top-level elements with `left`/`top` measured as absolute (`MeasureInput.container`). */
+/** Top-level elements measured as absolute (`MeasureInput.container`): static with `left`/`top`, or `fixed`. */
 function placedWarnings(nodes: readonly MeasuredNode[], tree: ReturnType<typeof buildTree>) {
   const out: string[] = [];
   for (const n of nodes) {
     if (n.parentIndex !== null || n.dataAttrs['data-penpot-placed'] === undefined) continue;
     const id = tree.nodeToShape.get(n.index);
     const shape = id ? tree.shapes.find((s) => s.id === id) : undefined;
+    const name = JSON.stringify(shape?.name ?? n.semanticTag);
     out.push(
-      `${JSON.stringify(shape?.name ?? n.semanticTag)}: left/top without position: placed as position:absolute (a board without layout has no flow)`,
+      n.dataAttrs['data-penpot-placed'] === 'fixed'
+        ? `${name}: position:fixed in a board without layout: placed as position:absolute in the board (Penpot has no viewport to fix it to)`
+        : `${name}: left/top without position: placed as position:absolute (a board without layout has no flow)`,
     );
   }
   return out;

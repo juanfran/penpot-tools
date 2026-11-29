@@ -280,6 +280,39 @@ describe('svgToShapeSpecs', () => {
       expect(p.tokens).toEqual({ fill: 'color-accent' });
     });
 
+    it('a translucent paint keeps its opacity and is not linked (a token would make it opaque)', () => {
+      const { specs, warnings } = svgToShapeSpecs(
+        '<svg viewBox="0 0 10 10"><path d="M0 0H10V10Z" fill="var(--color-accent,#f00)" fill-opacity="0.4"/>' +
+          '<path d="M0 0H5V5Z" style="fill:none;stroke:var(--color-accent);stroke-opacity:.5"/>' +
+          '<path d="M0 0H5V5Z" color="var(--color-accent)" fill="currentColor" opacity="0.5"/></svg>',
+        box,
+        { resolveVar },
+      );
+      const paths = specs.flatMap(flat).filter((s) => s.kind === 'path');
+      expect(paths[0]!.fills).toEqual([{ fillColor: '#075e78', fillOpacity: 0.4 }]);
+      expect(paths[0]!.tokens).toBeUndefined();
+      expect(paths[1]!.strokes[0]!.strokeOpacity).toBe(0.5);
+      expect(paths[1]!.tokens).toBeUndefined();
+      // layer opacity is not the paint's: still linked
+      expect(paths[2]!.tokens).toEqual({ fill: 'color-accent' });
+      expect(warnings).toEqual([
+        "svg: fill var(--color-accent) @ 40%: translucent, not linked (a colour token would set the paint's opacity to 100%; a token with that alpha links)",
+        "svg: stroke var(--color-accent) @ 50%: translucent, not linked (a colour token would set the paint's opacity to 100%; a token with that alpha links)",
+      ]);
+    });
+
+    it('a token with the paint alpha links', () => {
+      const { specs, warnings } = svgToShapeSpecs(
+        '<svg viewBox="0 0 10 10"><path d="M0 0H10V10Z" fill="var(--glass)"/></svg>',
+        box,
+        { resolveVar: (n) => (n === 'glass' ? 'rgba(255, 255, 255, 0.5)' : undefined) },
+      );
+      const p = specs.flatMap(flat).find((s) => s.kind === 'path')!;
+      expect(p.fills).toEqual([{ fillColor: '#ffffff', fillOpacity: 0.5 }]);
+      expect(p.tokens).toEqual({ fill: 'glass' });
+      expect(warnings).toEqual([]);
+    });
+
     it('unknown token: fallback, warned, not linked; no fallback: ignored', () => {
       const { specs, warnings } = svgToShapeSpecs(
         '<svg viewBox="0 0 10 10" fill="none"><path stroke="var(--nope, #166658)" d="M0 0H5"/>' +

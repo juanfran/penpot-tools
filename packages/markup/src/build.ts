@@ -4,9 +4,11 @@
  * so a shape created from markup X serializes back to X.
  */
 import { randomUUID } from 'node:crypto';
-import { svgToShapeSpecs, type ShapeSpec } from '@penpot-tools/penpot-geom';
+import type { Matrix } from '@penpot-tools/penpot-geom';
 import type { Uuid } from '@penpot-tools/penpot-edit';
+import { buildSvgShapes, inactiveSvgPaintNote } from '@penpot-tools/html-to-penpot';
 import { serializeNode, type MElement } from './html.ts';
+import type { PatchTokens } from './patch.ts';
 import type { Box } from './measure.ts';
 import { newGeometry } from './geometry.ts';
 import type { Rec } from './shapes.ts';
@@ -76,105 +78,61 @@ export function baseShape(
 }
 
 /**
- * Shapes for a new inline `<svg>` placed in `box`: a group named after the
- * element holding paths / rects / ellipses (penpot-geom's own SVG reader).
+ * Shapes for a new inline `<svg>` placed in `box`, built exactly as import
+ * builds it (html-to-penpot `buildSvgShapes`): a board with the svg's box
+ * (clipping like the svg unless its `overflow` is visible) holding paths /
+ * rects / ellipses placed by the viewBox, with the same fit and crop
+ * warnings. `var()` paints draw the token's value and link it (a token only
+ * inactive sets hold: that set's value, warned once).
  */
-export function svgShapes(
-  el: MElement,
-  box: Box,
-  name: string | undefined,
-  parentId: Uuid,
-  frameId: Uuid,
-  warnings: string[],
-  /** The file's tokens by CSS name: `var()` paints take the value and link the token. */
-  tokens?: { value(css: string): string | undefined; known(css: string): string | undefined },
-): Rec[] {
-  const svg = serializeNode(el);
-  const res = svgToShapeSpecs(svg, box, {
-    ...(name ? { name } : {}),
-    ...(tokens
-      ? { resolveVar: (n: string) => (tokens.known(n) ? tokens.value(n) : undefined) }
-      : {}),
+export function svgShapes(args: {
+  el: MElement;
+  /** Untransformed page box of the element. */
+  box: Box;
+  /** Page transform of the element (rotation / flip), or null. */
+  matrix: Matrix | null;
+  id: Uuid;
+  name: string | undefined;
+  parentId: Uuid;
+  frameId: Uuid;
+  /** The svg's own CSS (`overflow`, `color`). */
+  style: ReadonlyMap<string, string>;
+  warnings: string[];
+  tokens?: Pick<PatchTokens, 'paint' | 'known' | 'inactiveValue'>;
+  /** Inactive tokens already reported in this patch. */
+  noted?: Set<string>;
+}): Rec[] {
+  const { tokens, warnings } = args;
+  const name = args.name ?? 'svg';
+  const overflow = args.style.get('overflow') ?? 'hidden';
+  const color = args.style.get('color');
+  const res = buildSvgShapes({
+    svg: serializeNode(args.el),
+    box: args.box,
+    matrix: args.matrix,
+    id: args.id,
+    name,
+    parentId: args.parentId,
+    frameId: args.frameId,
+    ...(color && !/var\(/i.test(color) ? { currentColor: color } : {}),
+    clip: overflow !== 'visible',
+    ...(tokens ? { resolveVar: (n: string) => tokens.paint(n) } : {}),
   });
-  /** `appliedTokens` of a spec's `var()` paints. */
-  const applied = (spec: ShapeSpec): Rec => {
-    const out: Record<string, string> = {};
-    const fill = spec.tokens?.fill && tokens?.known(spec.tokens.fill);
-    const stroke = spec.tokens?.stroke && tokens?.known(spec.tokens.stroke);
-    if (fill) out['fill'] = fill;
-    if (stroke) out['strokeColor'] = stroke;
-    return Object.keys(out).length ? { appliedTokens: out } : {};
-  };
-  for (const w of res.warnings) warnings.push(`svg "${name ?? 'svg'}": ${w}`);
-  const out: Rec[] = [];
-  const emit = (spec: ShapeSpec, pid: Uuid, isRoot: boolean): Uuid => {
-    const id = newId();
-    const common: Rec = {
-      id,
-      name: isRoot && name ? name : spec.name,
-      parentId: pid,
-      frameId,
-      proportionLock: false,
-      ...(spec.opacity !== undefined ? { opacity: spec.opacity } : {}),
-      ...(spec.hidden ? { hidden: true } : {}),
-      ...(spec.blendMode ? { blendMode: spec.blendMode } : {}),
+  for (const w of res.warnings) warnings.push(`svg "${name}": ${w}`);
+  const noted = args.noted ?? new Set<string>();
+  for (const r of res.tokenRefs) {
+    const tokenName = tokens?.known(r.css);
+    const shape = res.shapes.find((s) => s['id'] === r.shapeId);
+    if (!tokenName || !shape) continue;
+    shape['appliedTokens'] = {
+      ...(shape['appliedTokens'] as Record<string, string> | undefined),
+      [r.attr]: tokenName,
     };
-    if (spec.kind === 'group') {
-      const g: Rec = {
-        ...common,
-        type: 'group',
-        ...spec.geometry,
-        shapes: [],
-        fills: [],
-        strokes: [],
-      };
-      out.push(g);
-      g['shapes'] = spec.children.map((c) => emit(c, id, false));
-      return id;
+    const inactive = tokens?.inactiveValue(r.css);
+    if (inactive !== undefined && !noted.has(tokenName)) {
+      noted.add(tokenName);
+      warnings.push(`svg "${name}": ${inactiveSvgPaintNote(tokenName, inactive)}`);
     }
-    if (spec.kind === 'path') {
-      out.push({
-        ...common,
-        type: 'path',
-        ...spec.geometry,
-        x: null,
-        y: null,
-        width: null,
-        height: null,
-        content: spec.content,
-        fills: spec.fills,
-        strokes: spec.strokes,
-        ...applied(spec),
-        ...(spec.svgAttrs ? { svgAttrs: spec.svgAttrs } : {}),
-      });
-      return id;
-    }
-    if (spec.kind === 'rect') {
-      const r = spec.radius ?? 0;
-      out.push({
-        ...common,
-        type: 'rect',
-        ...spec.geometry,
-        r1: r,
-        r2: r,
-        r3: r,
-        r4: r,
-        fills: spec.fills,
-        strokes: spec.strokes,
-        ...applied(spec),
-      });
-      return id;
-    }
-    out.push({
-      ...common,
-      type: 'circle',
-      ...spec.geometry,
-      fills: spec.fills,
-      strokes: spec.strokes,
-      ...applied(spec),
-    });
-    return id;
-  };
-  emit(res.root, parentId, true);
-  return out;
+  }
+  return res.shapes as Rec[];
 }
