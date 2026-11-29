@@ -68,7 +68,7 @@ preconditions), validates them, sends them, and journals their inverse.
 | Library colours / typographies | \`library\` |
 | Pages; new file | \`pages\` |
 | Images | \`upload_media\` → \`<img src="penpot-media:<id>">\` |
-| Check the result | \`lint\`, \`get_screenshot\` |
+| Check the result | \`lint\`, \`get_screenshot\` (\`region\` = a full-scale slice of a long page) |
 
 ## write_markup
 
@@ -192,7 +192,8 @@ Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius t
 ## Selector (find / edit / tokens / library)
 
 Keys are ANDed: \`name\` (exact, glob \`Icon/*\`, or \`/regex/i\`), \`path\`
-(\`Card / * / Title\`, \`**\` = any depth, leading \`/\` anchors at the page),
+(\`Card / * / Title\`, \`**\` = any depth, leading \`/\` anchors at the page; a
+layer named \`Cards / Desk card\` matches its parts too),
 \`type\` (board, group, rect, ellipse, path, text, image, bool, svg-raw; or a
 list), \`text\`, \`token\`, \`tokenAttr\`, \`fill\`/\`stroke\`/\`color\` (hex or
 \`{color, tolerance}\`), \`component\` (true, main, copy, \`{name}\`), \`within\` /
