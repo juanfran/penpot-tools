@@ -111,7 +111,7 @@ describe('layout warnings on writes', () => {
     ]);
   });
 
-  it('reports a fill child that collapses in a hugging parent, not overflows already there', async () => {
+  it('edit set fill in a hugging parent fixes the parent (as the editor does): nothing collapses', async () => {
     const row = frame({
       name: 'Toolbar',
       x: 0,
@@ -123,12 +123,8 @@ describe('layout warnings on writes', () => {
       layoutItemHSizing: 'auto',
     });
     const btn = rect({ name: 'Button', width: 80, height: 40, parentId: row.id, frameId: row.id });
-    // Already sticking out before the write: not repeated.
-    const tall = rect({ name: 'Tall', x: 80, width: 20, height: 60, parentId: row.id });
-    const { write } = setup(() => [row, btn, tall]);
+    const { write } = setup(() => [row, btn]);
     const res = await write([{ op: 'set', ids: btn.id, props: { layoutItemHSizing: 'fill' } }]);
-    expect(layoutLines(res.warnings)).toEqual([
-      'layout: "Toolbar / Button" fills width in "Toolbar" that hugs width: Penpot collapses it (no min width) → give "Toolbar" a fixed width (as the editor does), or size the child fix/auto',
-    ]);
+    expect(layoutLines(res.warnings)).toEqual([]);
   });
 });

@@ -295,7 +295,9 @@ function distributeFillAcross(axis: Axis, tracks: Track[]): void {
       let size = t.acrossSize - c.mAcrossStart - c.mAcrossEnd;
       size = Math.min(Math.max(size, c.minAcross), c.maxAcross);
       if (!axis.autoAcross) size = Math.min(size, acrossSpace(axis));
-      c.acrossSize = size;
+      // a board padded wider than itself has no room left: never below the
+      // min size (a negative size would be stored as a flip)
+      c.acrossSize = Math.max(size, MIN_SIZE);
     }
   }
 }

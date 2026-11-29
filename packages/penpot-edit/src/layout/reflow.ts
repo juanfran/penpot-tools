@@ -169,8 +169,9 @@ function constrainAxis(
 
 /** Axis-aligned matrix taking box `a` to box `b`. */
 function boxMap(a: Box, b: Box): Matrix {
-  const sx = a.width > 1e-9 ? b.width / a.width : 1;
-  const sy = a.height > 1e-9 ? b.height / a.height : 1;
+  // a size at or below zero would map to a flip: never smaller than the min size
+  const sx = a.width > 1e-9 ? Math.max(b.width, MIN_SIZE) / a.width : 1;
+  const sy = a.height > 1e-9 ? Math.max(b.height, MIN_SIZE) / a.height : 1;
   return matrix(sx, 0, 0, sy, b.x - a.x * sx, b.y - a.y * sy);
 }
 
@@ -400,8 +401,8 @@ export class LayoutWork {
     const r = renderOf(s);
     const rinv = invOrId(r);
     const b = s.type === 'group' ? this.bounds(id, rinv) : selrectOf(s);
-    const sx = b.width > 1e-9 ? width / b.width : 1;
-    const sy = b.height > 1e-9 ? height / b.height : 1;
+    const sx = b.width > 1e-9 ? Math.max(width, MIN_SIZE) / b.width : 1;
+    const sy = b.height > 1e-9 ? Math.max(height, MIN_SIZE) / b.height : 1;
     const local = multiply(translate(b.x, b.y), scaleMatrix(sx, sy), translate(-b.x, -b.y));
     this.transformTree(id, multiply(r, local, rinv));
   }

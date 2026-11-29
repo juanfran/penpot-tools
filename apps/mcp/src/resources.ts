@@ -308,7 +308,7 @@ Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, 
 On a text, \`fills\` and the font props are written into every paragraph and
 run (as Penpot's editor does); a font change re-measures the text and keeps
 its grow type. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizing to
-\`fill\` (Penpot stretches by fill only). Messages name ops \`op #N\`, 0-based like \`$N\` (in every tool); one warning lists the ops of a batch that changed nothing.
+\`fill\` (Penpot stretches by fill only). As in the editor, a parent that hugs an axis a child now fills becomes \`fix\` at its size (and a board set to hug fixes its fill children), warned. Messages name ops \`op #N\`, 0-based like \`$N\` (in every tool); one warning lists the ops of a batch that changed nothing.
 Fills are \`{fillColor, fillOpacity}\` (or \`fillColorGradient\`); strokes
 \`{strokeColor, strokeOpacity, strokeWidth, strokeAlignment: inner|center|outer, strokeStyle}\`.
 Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius tip, \`width\` = other/that radius × H/W; strokes take \`strokeColorGradient\`): \`{fillColorGradient:{type:'linear', startX:0.5, startY:0, endX:0.5, endY:1, width:1, stops:[{color:'#ffd166', opacity:1, offset:0}, {color:'#ef476f', opacity:1, offset:1}]}, fillOpacity:1}\`.

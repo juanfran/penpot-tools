@@ -22,7 +22,7 @@ import {
 } from '../tokens/text.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
-import { hasLayout, isFlex, isGrid, layoutItemCleanup } from './tree.ts';
+import { fixFlexSizing, hasLayout, isFlex, isGrid, layoutItemCleanup } from './tree.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -340,6 +340,50 @@ export function applySetProps(
   }
   if (tokensChanged) attrs['appliedTokens'] = Object.keys(tokens).length ? tokens : null;
   ctx.mod(id, attrs);
+  if (itemKeys.length) fixLayoutSizing(ctx, id);
+}
+
+/**
+ * What the editor's `update-layout-child` does after a layout-item edit, so a
+ * board never hugs a child that fills it (Penpot collapses such a child to
+ * its min size): the parent that hugs on that axis becomes fixed at its
+ * current size (`fix-parent-sizing`, the same rule as `change-h/v-sizing?`),
+ * and the edited board's own fill children become fixed when it now hugs
+ * them (`fix-child-sizing`).
+ */
+function fixLayoutSizing(ctx: PlanContext, id: Uuid): void {
+  const pid = ctx.parentOf(id)?.id as Uuid | undefined;
+  if (pid) fixFlexSizing(ctx, pid);
+  const self = ctx.shape(id);
+  if (!self || !isFlex(self)) return;
+  const kids = ctx
+    .children(id)
+    .map((c) => ctx.shape(c))
+    .filter((c): c is ShapeRecord => !!c && c['layoutItemAbsolute'] !== true);
+  if (!kids.length) return;
+  const col = String(self['layoutFlexDir'] ?? 'row').startsWith('column');
+  const changed: string[] = [];
+  const axes = new Set<string>();
+  for (const k of ['layoutItemHSizing', 'layoutItemVSizing'] as const) {
+    if (self[k] !== 'auto') continue;
+    const main = (k === 'layoutItemHSizing') !== col;
+    // main axis: each fill child; across: only when every child fills
+    const fixes = main
+      ? kids.filter((c) => c[k] === 'fill')
+      : kids.every((c) => c[k] === 'fill')
+        ? kids
+        : [];
+    for (const c of fixes) {
+      ctx.mod(c.id as Uuid, { [k]: 'fix' });
+      changed.push(ctx.describe(c.id as Uuid));
+      axes.add(k === 'layoutItemHSizing' ? 'width' : 'height');
+    }
+  }
+  const names = [...new Set(changed)];
+  if (names.length)
+    ctx.warn(
+      `${ctx.describe(id)} now hugs its ${[...axes].join(' and ')}: its fill children ${names.slice(0, 4).join(', ')}${names.length > 4 ? ` (+${names.length - 4} more)` : ''} are now fixed at their current size, as the Penpot editor does`,
+    );
 }
 
 /** A grid's track count changed: its cells follow (Penpot's add/remove track). */

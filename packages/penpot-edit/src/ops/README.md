@@ -121,6 +121,12 @@ with a warning, so a selector can mix types.
 stretch`, warned): on a flex child it also sets the cross-axis sizing to
   `fill` unless `props` sets that sizing (warned either way); in a grid it is
   warned (alignment is the cell's).
+  After any layout-item edit, as the editor's `update-layout-child`: a flex
+  parent that hugs an axis one of its children now fills becomes `fix` at
+  its current size (`fix-parent-sizing`), and a flex board that now hugs an
+  axis its children fill fixes those children (`fix-child-sizing`), warned.
+  A hugging board would collapse such a child to its min size; the layout
+  pass never sizes anything below it (a negative size would be a flip).
 
 Setting by value an attribute that has a token applied (`fills` ↔ `fill`,
 `strokes`, `r1`…, `opacity`, `layoutGap`, `layoutPadding`, margins, min/max,
