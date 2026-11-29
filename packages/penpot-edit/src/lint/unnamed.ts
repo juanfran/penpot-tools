@@ -1,7 +1,8 @@
 /**
  * `unnamed-layer`: layers still called what the tool named them (`Rectangle`,
- * `Board 3`, `div`, `Rect-1`…). Shapes directly inside a group or bool are
- * skipped (the inner paths of an imported icon), unless they are texts.
+ * `Board 3`, `div`, `Rect-1`…). Shapes directly inside a group, bool or
+ * artwork board are skipped (the inner paths of an imported icon), unless
+ * they are texts.
  */
 import { isBoard, type LintContext, type Rec } from './context.ts';
 import { textOf } from './text.ts';
@@ -85,6 +86,7 @@ export function checkUnnamed(ctx: LintContext): void {
     const parent = ctx.parent(s);
     const ptype = parent?.['type'];
     if ((ptype === 'group' || ptype === 'bool') && s['type'] !== 'text') continue;
+    if (parent && ctx.isArtwork(parent)) continue;
     const fix = suggestName(ctx, s);
     ctx.report('unnamed-layer', 'info', s, `default name "${s['name']}"`, {
       attr: 'name',

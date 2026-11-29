@@ -45,6 +45,10 @@ preconditions), validates them, sends them, and journals their inverse.
   dropped silently, and anything that could not be written is listed there.
 - \`dryRun: true\` plans and simulates without writing (diff + warnings, and an
   APPROXIMATE preview with \`screenshot:true\`).
+- \`layout:\` warnings: after the layout pass (dryRun too: preview a resize),
+  layers the write pushed out of their layout / clipping board, and fill
+  children of a hugging parent (Penpot sizes them by their min or siblings,
+  not their content).
 - \`screenshot: true\` returns Penpot's own render of the boards you touched.
 - \`undo({ writeId })\` undoes a write (journaled on disk). Parts whose layers
   someone changed afterwards are kept and listed. A token edit is undone in
@@ -168,8 +172,9 @@ Google Fonts families and Penpot fonts load automatically.
 library typography: laid out and stored with its values, inline font styles
 it overrides are warned. \`tokenize: true\` also links, in the same write,
 every literal of the new layers that equals exactly one theme-safe token (else
-one library colour / typography), like \`tokens\` \`link-matching\`;
-\`var(--token)\` stays the way to say which token you mean.
+one library colour / typography), like \`tokens\` \`link-matching\`; values
+that also equal a theme alias (\`color.accent\`) are listed: relink those to
+follow the theme. \`var(--token)\` stays the way to say which token you mean.
 Read it back with \`get_html({shapeId, editable:true})\` before patching.
 
 ### Component copies in markup (both modes)

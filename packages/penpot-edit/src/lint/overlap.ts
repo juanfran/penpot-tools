@@ -1,7 +1,8 @@
 /**
  * `unintended-overlap`, for siblings of the page root or of a board without
  * flex/grid layout (in a layout board the flow places them; inside groups
- * overlapping is how icons and illustrations are drawn):
+ * and artwork boards — only vector shapes, e.g. an SVG import — overlapping
+ * is how icons and illustrations are drawn):
  *
  *   - a shape fully covered by a later (upper) opaque rect / board / image
  *     sibling → `warning` (it cannot be seen). The idea comes from
@@ -57,7 +58,7 @@ export function checkOverlap(ctx: LintContext): void {
   for (const pid of parents) {
     const parent = ctx.objects[pid]!;
     if (!isRoot(parent) && !isBoard(parent)) continue;
-    if (hasLayout(parent) || ctx.hidden(parent)) continue;
+    if (hasLayout(parent) || ctx.hidden(parent) || ctx.isArtwork(parent)) continue;
     const top = isRoot(parent);
     const kids = ctx
       .children(pid)

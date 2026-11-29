@@ -52,6 +52,9 @@ internals live in each package's README / AGENTS.md; this file is the map.
    (its inverse restores the old geometry); a partial or out-of-order one does.
 4. **Simulate.** `simulate` applies the plan to a copy of the replica with the
    local applier (`apply/`), checks postconditions and data-loss hazards.
+   Lint's layout checks run on the subtrees the write touched or re-laid out
+   (`lint/fit.ts`): what it pushed out of its board comes back as `layout:`
+   warnings.
    `dryRun` stops here and returns the preview.
 5. **Send.** `executeWrite` takes the per-file lock (in-process queue + file
    lock across processes), re-checks preconditions against the latest

@@ -26,6 +26,7 @@ import {
   type ReflowedBoard,
 } from './layout/index.ts';
 import { Journal } from './journal.ts';
+import { layoutFitWarnings } from './lint/fit.ts';
 import { acquireFileLock, type FileLock, type LockOptions } from './lock.ts';
 import { entityKey, partitionChanges } from './partition.ts';
 import {
@@ -89,6 +90,12 @@ export interface ExecuteWriteArgs {
    * previous geometry) and keeps it for a partial or out-of-order one.
    */
   layout?: LayoutPassOptions | false;
+  /**
+   * Warn about layout problems the write leaves (children sticking out of
+   * their layout / clipping board, fill children in a hugging parent), on
+   * the subtrees it touched or re-laid out (default: on when `layout` is).
+   */
+  layoutCheck?: boolean;
 }
 
 /** Default validator: penpot-model's `validateChanges`, if present (guarded so this compiles without it). */
@@ -330,6 +337,13 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       warnings.push(`change #${s.index} (${s.type}) has no effect: ${s.reason}`);
     for (const a of sim.report.approximate) warnings.push(`local preview is approximate: ${a}`);
     for (const n of sim.inexact) warnings.push(n);
+    if (layoutOn && args.layoutCheck !== false) {
+      try {
+        warnings.push(...layoutFitWarnings(replica, sim.post, changes));
+      } catch {
+        // A sanity check: never fails the write.
+      }
+    }
 
     const plan: WritePlan = {
       ...args.plan,

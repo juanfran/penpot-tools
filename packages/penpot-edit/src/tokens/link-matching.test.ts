@@ -141,6 +141,41 @@ describe('planLinkMatching', () => {
     ]);
   });
 
+  it('names the theme aliases a primitive link will not follow', () => {
+    // Opus round 2: strokes #0b6f6a linked to color.sea.600 (theme-safe),
+    // missed by a later accent change.
+    const lines = [0, 1, 2].map((i) =>
+      rect({
+        name: `Line ${i}`,
+        fills: [],
+        strokes: [{ strokeColor: '#0B6F6A', strokeOpacity: 1, strokeWidth: 0 }],
+      }),
+    );
+    const file = page(lines);
+    withTokens(
+      file,
+      {
+        core: { 'color.sea.600': ['color', '#0b6f6a'], 'color.sea.400': ['color', '#3aa39b'] },
+        'theme/light': { 'color.accent': ['color', '{color.sea.600}'] },
+        'theme/dark': { 'color.accent': ['color', '{color.sea.400}'] },
+      },
+      {
+        themes: {
+          'Mode/Light': ['core', 'theme/light'],
+          'Mode/Dark': ['core', 'theme/dark'],
+        },
+        activeThemes: ['Mode/Light'],
+      },
+    );
+    const plan = planLinkMatching(file, { pageId: file.pageId });
+    expect(after(file, plan)[lines[0]!.id]!['appliedTokens']).toEqual({
+      strokeColor: 'color.sea.600',
+    });
+    expect(plan.link.summary).toBe(
+      'linked 3 values: {color.sea.600} ×3; also equal theme aliases: #0b6f6a={color.accent} (3 layers): relink with tokens apply if they should follow the theme',
+    );
+  });
+
   it('links a text to the library typography all its runs have, keeping its layout', () => {
     const body = textShape({ name: 'Body' });
     const positionData = structuredClone((body as unknown as Rec)['positionData']);
