@@ -78,6 +78,12 @@ internals live in each package's README / AGENTS.md; this file is the map.
    level instead (library inverse + re-resolve the layers from the current
    file; `packages/penpot-edit/src/tokens/README.md`).
 
+## Deliberate deviations
+
+Where the engine departs from Penpot on purpose (and why, and which test
+pins it): [`penpot-deviations.md`](penpot-deviations.md). Add a row there
+with every new one.
+
 ## Penpot facts the code depends on
 
 These are not visible in any config; each is pinned by a conformance test.
@@ -100,7 +106,12 @@ These are not visible in any config; each is pinned by a conformance test.
   older CLJS one: `center` ignores uneven paddings, `align-self: start`
   falls back to `align-items`, children go last-of-`shapes` first, and grid
   boards get their `shapes` re-sorted in reverse cell order
-  (`reorder-children`).
+  (`reorder-children`); paddings and item margins are read side by side
+  (`p1..p4`, `m1..m4`) whatever their `simple` / `multiple` type, where the
+  CLJS layout reads a simple one as `[top right top right]` (oracle case
+  `simple margin with uneven stored m1..m4`). Penpot 2.19.5 runs the WASM
+  layout only with `render-wasm/v1` on; the engine always follows it
+  ([`penpot-deviations.md`](penpot-deviations.md)).
 - `mov-objects` indexes count the parent's list before the move, the moved
   shape included.
 - Penpot ≤ 2.19 has no partial saves (`rejected`) and no `get-file-tokens`;

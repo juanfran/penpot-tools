@@ -19,3 +19,4 @@ Don't duplicate these here — link instead.
 - **Converter internals (Penpot → HTML)** → [`packages/converter/CLAUDE.md`](packages/converter/CLAUDE.md).
 - **html-to-penpot internals (HTML → Penpot, wire schema gotchas, supported CSS subset)** → [`packages/html-to-penpot/CLAUDE.md`](packages/html-to-penpot/CLAUDE.md).
 - **Any write to Penpot (rules, package map, write lifecycle, backend quirks)** → [`docs/write-engine.md`](docs/write-engine.md).
+- **Where the engine deliberately differs from Penpot (add a row for each new one)** → [`docs/penpot-deviations.md`](docs/penpot-deviations.md).
