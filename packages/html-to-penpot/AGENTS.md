@@ -209,6 +209,19 @@ reported, not linked. Without `ctx.tokens` the CSS name is the token name.
 
 - Flex: `layoutFlexDir`, `layoutWrapType`, justify / align items / content,
   `layoutGap`, `layoutPadding` = padding + border (strokes take no room).
+  **Except a side linked to a token** (`padding: var(--space-4)` next to a
+  border; `tokens/apply.ts` `tokenPaddingInsideBorder`): it stores the
+  token's value, warned (`padding --space-4 is linked to the token's 16px;
+  Penpot's border takes no room, so the content sits 1px closer to the edge
+  than in the browser`). Storing 17 while linking the 16px token was
+  incoherent: Penpot (and penpot-edit's token propagation) re-applies a
+  token's value on any later token edit, which snapped the padding to 16 and
+  moved the layout then, far from the import. Keeping the link (the design
+  system stays the source) costs the border width of Chromium geometry, at
+  import time, where it is reported; the markup patch and read-back already
+  treat a token padding as the token's value (`map.ts` `mapPadding`,
+  `serialize.ts` `borderFreePadding`). A literal padding keeps padding +
+  border.
 - **Flex child order:** the DOM order reversed, for every direction. Penpot
   lays out the last of `shapes` first for `row`/`column`
   (`layout_data.cljc`); real files show `row-reverse` children with ascending
