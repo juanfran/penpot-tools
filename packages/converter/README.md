@@ -81,21 +81,15 @@ Integration fixtures live in `src/intengration/` (the typo is intentional — ke
 3. Mounts the resulting HTML in the browser via `src/intengration/mount.ts`, which applies tokens, loads Google Fonts, and shifts the content to origin so root-frame fixtures render in view.
 4. Takes a screenshot and compares it against the reference in `src/intengration/__screenshots__/`.
 
-Screenshots are checked in. To regenerate them after an intentional output change:
+Screenshots are checked in. Text in them depends on the fonts the machine has, so they run only inside the pinned Playwright Docker image, both locally and in CI (`scripts/test-screenshots.mjs`); plain `pnpm test` skips them. From the repo root:
 
 ```bash
-rm -rf src/intengration/__screenshots__
-pnpm test --run
-pnpm test --run   # second pass confirms the new baselines match
+pnpm test:screenshots      # check against the baselines
+pnpm test:screenshots -u   # rewrite baselines after an intentional output change
+pnpm test:screenshots      # second pass confirms the new baselines are stable
 ```
 
-The first pass writes the new references (tests fail with "No existing reference screenshot found"). The second pass verifies everything is stable.
-
-Prerequisite (once per machine):
-
-```bash
-pnpm exec playwright install chromium
-```
+Prerequisite: Docker. The image tag follows the `playwright` version in the lockfile.
 
 ### Preview an integration fixture
 

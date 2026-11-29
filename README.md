@@ -28,6 +28,7 @@ pnpm exec playwright install chromium
 pnpm test         # run tests across all packages
 pnpm test:unit    # same, one package at a time, live suites forced off (what CI runs)
 pnpm test:conformance   # every live suite against a real Penpot (see below)
+pnpm test:screenshots   # converter visual baselines, in the pinned Playwright image (Docker)
 pnpm penpot:docker up   # disposable Penpot in Docker for the live suites
 pnpm lint         # oxlint
 pnpm format       # oxfmt --check

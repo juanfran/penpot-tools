@@ -66,3 +66,21 @@ jobs:
       - name: Install Chromium
         run: pnpm --filter @penpot-tools/mcp exec playwright install --with-deps chromium
       - run: pnpm test:unit
+
+  screenshots:
+    name: Converter screenshots
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Baselines are made in this image (`pnpm test:screenshots`): its fonts,
+    # not the runner's, decide how text renders. Keep the tag in step with
+    # scripts/test-screenshots.mjs and the playwright version in the lockfile.
+    container: mcr.microsoft.com/playwright:v1.59.1-noble
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:screenshots
