@@ -8,6 +8,14 @@ export * from './path/serialize.ts';
 export * from './path/transform.ts';
 export * from './path/bounds.ts';
 export * from './bool.ts';
+export {
+  gradientCovers,
+  gradientFromPage,
+  gradientToPage,
+  remapGradient,
+  type GradientFrame,
+  type PageGradient,
+} from './gradient.ts';
 export { svgToShapeSpecs } from './svg/to-specs.ts';
 export type {
   CircleSpec,
@@ -17,6 +25,7 @@ export type {
   ShapeSpec,
   SpecFill,
   SpecStroke,
+  SpecStrokeProps,
   SpecSvgAttrs,
   SvgToSpecsOptions,
   SvgToSpecsResult,

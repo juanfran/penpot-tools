@@ -226,14 +226,14 @@ describe('svgToShapeSpecs', () => {
 
   it('reports unsupported features instead of dropping them silently', () => {
     const { specs, warnings } = svgToShapeSpecs(
-      '<svg viewBox="0 0 10 10"><defs><linearGradient id="g"><stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient><clipPath id="c"><rect width="5" height="5"/></clipPath></defs>' +
+      '<svg viewBox="0 0 10 10"><defs><pattern id="g" width="2" height="2"><rect width="1" height="1"/></pattern><clipPath id="c"><rect width="5" height="5"/></clipPath></defs>' +
         '<rect width="10" height="10" fill="url(#g)" clip-path="url(#c)" filter="url(#f)"/><text x="1" y="5">Hello</text><use href="#x"/><image href="a.png"/><path d="M0 0L5 5" marker-end="url(#m)" stroke="#000" stroke-dasharray="2 2"/></svg>',
       { x: 0, y: 0, width: 10, height: 10 },
     );
-    expect(specs[0]).toMatchObject({ kind: 'rect', fills: [{ fillColor: '#ff0000' }] });
+    expect(specs[0]).toMatchObject({ kind: 'rect', fills: [] });
     const all = warnings.join('\n');
     for (const re of [
-      /linearGradient.*first stop/,
+      /pattern paint "#g" \(fill of "rect"\) not supported, dropped/,
       /clip-path/,
       /filter/,
       /<text>.*Hello/,

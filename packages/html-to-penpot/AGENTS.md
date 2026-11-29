@@ -138,6 +138,10 @@ inward (and becomes `layoutItemMargin` inside a layout).
   `backdrop-filter: blur()` → `backgroundBlur`, other functions warned;
   `opacity`; `mix-blend-mode` → `blendMode`; `visibility:hidden` → `hidden`;
   `overflow` ≠ visible → `showContent: false`; `clip-path` / `mask` warned.
+- Inline `<svg>`: SVG `<linearGradient>`/`<radialGradient>` paints become
+  `fillColorGradient`/`strokeColorGradient` (penpot-geom, see its README
+  "Gradients"); `build/svg.ts` re-expresses them (`remapGradient`) when the
+  element's CSS transform is baked into the children.
 - Radius per corner, `%` against `min(w, h)`.
 - `object-fit`: cover → `keepAspectRatio`; contain / scale-down / none →
   `fillImage.transform`.
