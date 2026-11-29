@@ -168,6 +168,13 @@ inward (and becomes `layoutItemMargin` inside a layout).
   `backdrop-filter: blur()` → `backgroundBlur`, other functions warned;
   `opacity`; `mix-blend-mode` → `blendMode`; `visibility:hidden` → `hidden`;
   `overflow` ≠ visible → `showContent: false`; `clip-path` / `mask` warned.
+- Inline `<svg>` placement (`build/svg.ts`): the viewBox (offset origin,
+  `preserveAspectRatio`) maps onto the element's CSS box exactly as
+  Chromium draws it (`svg-viewbox.integration.test.ts`). Warnings name the
+  svg and its viewBox: how a viewBox of another aspect fits (`fit`: scale,
+  empty bands or cropped sides), and the layers drawn outside the viewport
+  (`its 358×164 viewport (viewBox "…") crops 1 layer … as the browser
+does`; as a `data-type="group"` / single path nothing clips, warned).
 - Inline `<svg>`: SVG `<linearGradient>`/`<radialGradient>` paints become
   `fillColorGradient`/`strokeColorGradient` (penpot-geom, see its README
   "Gradients"); `build/svg.ts` re-expresses them (`remapGradient`) when the

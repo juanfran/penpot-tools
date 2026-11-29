@@ -107,7 +107,7 @@ function pageBackground(ctx: LintContext): Rgb {
 
 export function checkContrast(ctx: LintContext): void {
   for (const s of ctx.scope) {
-    if (s['type'] !== 'text' || ctx.hidden(s)) continue;
+    if (s['type'] !== 'text' || ctx.invisible(s)) continue;
     const box = glyphBox(s) ?? boxOf(s);
     if (!box) continue;
     const layers = backgroundLayers(ctx, s, box);

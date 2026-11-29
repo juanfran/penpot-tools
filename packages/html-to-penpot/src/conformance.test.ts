@@ -584,4 +584,73 @@ describe.skipIf(!ENABLED)('html-to-penpot live conformance', () => {
       await client.deleteFile(fileId).catch(() => undefined);
     }
   }, 180_000);
+
+  it('places offset-origin viewBoxes (meet, slice, none) where Chromium draws them', async () => {
+    // Design trial round 4: a wave cropped with viewBox="0 132 560 164" in a
+    // 358×164 box at top:-44px, inside a card that clips.
+    const { baseUrl, token } = credentials();
+    const client = new PenpotClient({ baseUrl, token });
+    const created = await client.createFile(
+      PROJECT_ID as Uuid,
+      `html-to-penpot svg viewBox ${new Date().toISOString()}`,
+    );
+    const fileId = created.id;
+    try {
+      let file = await client.getFile(fileId);
+      const pageId = file.data.pages[0] as Uuid;
+      const wave = (name: string, attrs: string) =>
+        `<svg data-name="${name}" ${attrs}>` +
+        '<rect x="0" y="0" width="560" height="296" fill="#9ad9d2"/>' +
+        '<circle cx="420" cy="170" r="30" fill="#f6c453"/>' +
+        '<path d="M0 200 C 120 160 240 240 560 190 L 560 296 L 0 296 Z" fill="#0a5c59"/>' +
+        '</svg>';
+      const card = (name: string, attrs: string) =>
+        `<div data-name="${name} card" style="position:relative;width:358px;height:120px;overflow:hidden;background:#ffffff;flex:none">${wave(
+          name,
+          `style="position:absolute;left:0;top:-44px" ${attrs}`,
+        )}</div>`;
+      const html = `<div data-name="Viewboxes" style="display:flex;flex-direction:column;gap:12px;padding:12px;width:382px;background:#f1f5f9">
+  ${card('Meet', 'width="358" height="164" viewBox="0 132 560 164"')}
+  ${card('Slice', 'width="358" height="164" viewBox="40 132 400 164" preserveAspectRatio="xMinYMid slice"')}
+  ${card('None', 'width="358" height="164" viewBox="0 132 560 164" preserveAspectRatio="none"')}
+</div>`;
+      const bundle = await htmlToChanges(html, {
+        pageId,
+        penpotBaseUrl: baseUrl,
+        penpotToken: token,
+        rootPosition: { x: 0, y: 0 },
+      });
+      expect(validateChanges(bundle.changes)).toEqual({ ok: true });
+      expect(bundle.warnings.join('\n')).toContain('viewBox "0 132 560 164" in a 358×164 box');
+      await client.updateFile({
+        fileId,
+        revn: file.revn,
+        vern: file.vern,
+        features: file.features,
+        changes: bundle.changes as never,
+      });
+      file = await client.getFile(fileId);
+
+      mkdirSync(OUT_DIR, { recursive: true });
+      const htmlPng = await screenshotHtml(html, baseUrl);
+      const render = await renderWithPenpot({
+        baseUrl,
+        token,
+        fileId,
+        pageId,
+        objectId: bundle.rootShapeId,
+        scale: 1,
+      });
+      writeFileSync(join(OUT_DIR, 'svg-viewbox.html.png'), htmlPng);
+      writeFileSync(join(OUT_DIR, 'svg-viewbox.penpot.png'), render.png);
+      const diff = await pixelDiff(htmlPng, render.png, { x: -1, y: -1 }, 24);
+      writeFileSync(join(OUT_DIR, 'svg-viewbox.diff.png'), diff.diffPng);
+      console.log(
+        `svg viewBox renderer=${render.renderer} diff=${(diff.ratio * 100).toFixed(2)}% (${diff.width}×${diff.height})`,
+      );
+      expect(diff.ratio).toBeLessThan(0.02);
+    } finally {
+      await client.deleteFile(fileId).catch(() => undefined);
+    }
+  }, 180_000);
 });

@@ -21,6 +21,7 @@ import { composePlans, PlanBuilder } from './builder.ts';
 import { modComponent, planCreateComponent, renameVariantSetInto, wrapperBoard } from './create.ts';
 import { movedShape } from './geometry.ts';
 import { swapInto } from './swap.ts';
+import { VARIANT_STROKE } from './variant-chrome.ts';
 import {
   childIds,
   ComponentError,
@@ -363,14 +364,6 @@ function setComponentProps(
 // Create a set
 // ---------------------------------------------------------------------------
 
-const VARIANT_STROKE = {
-  strokeAlignment: 'inner',
-  strokeStyle: 'solid',
-  strokeColor: '#bb97d8',
-  strokeOpacity: 1,
-  strokeWidth: 2,
-};
-
 function containerBoard(
   id: Uuid,
   name: string,
@@ -390,7 +383,7 @@ function containerBoard(
     r2: 20,
     r3: 20,
     r4: 20,
-    strokes: [VARIANT_STROKE],
+    strokes: [{ ...VARIANT_STROKE }],
     fills: [],
     isVariantContainer: true,
   });

@@ -70,6 +70,27 @@ describe('buildSvgShapes', () => {
     });
   });
 
+  it('says which svg and viewBox crops what, and what a group does not crop', () => {
+    const base = {
+      svg: '<svg viewBox="12 0 100 50"><rect x="0" y="0" width="120" height="40"/><circle cx="60" cy="25" r="5"/></svg>',
+      box: { x: 0, y: 0, width: 200, height: 100 },
+      matrix: null,
+      id: ID,
+      name: 'Wave',
+      parentId: ROOT,
+      frameId: ROOT,
+      clip: true,
+    };
+    expect(buildSvgShapes(base).warnings).toEqual([
+      'svg: its 200×100 viewport (viewBox "12 0 100 50") crops 1 layer drawn outside it (up to 24px left, 16px right), as the browser does',
+    ]);
+    expect(buildSvgShapes({ ...base, forcedType: 'group' }).warnings).toEqual([
+      'svg: 1 layer drawn outside its 200×100 viewport (viewBox "12 0 100 50") (up to 24px left, 16px right) shows in Penpot: the browser crops it, a group does not clip',
+    ]);
+    // overflow: visible: nothing is cropped anywhere
+    expect(buildSvgShapes({ ...base, clip: false }).warnings).toEqual([]);
+  });
+
   it('collapses a single-path svg into that path for data-type="path"', () => {
     const res = buildSvgShapes({
       svg: '<svg viewBox="0 0 10 10"><path d="M0 0L10 10"/></svg>',

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LintIssue } from '@penpot-tools/penpot-edit';
-import { formatLintIssues } from './engine-read.ts';
+import { formatLintIssues, linkFixLine } from './engine-read.ts';
 
 const issue = (o: Partial<LintIssue> & Pick<LintIssue, 'severity' | 'message'>): LintIssue => ({
   check: 'untokenized-value',
@@ -51,6 +51,37 @@ describe('formatLintIssues', () => {
     expect(out).toHaveLength(1);
     expect(out[0]).toMatch(
       /^info untokenized-value 2 layers: gap 4px not tokenized — A \(id-\w+\); B \(id-\w+\)$/,
+    );
+  });
+});
+
+describe('linkFixLine', () => {
+  it('names the exact link-matching call with the reported layers prefilled', () => {
+    const issues: LintIssue[] = [
+      issue({ severity: 'warning', message: 'm', shapeId: 'a' as never, link: ['color'] }),
+      issue({
+        severity: 'warning',
+        message: 'm',
+        shapeId: 'b' as never,
+        link: ['color', 'stroke-width'],
+      }),
+      issue({ severity: 'info', message: 'no token', shapeId: 'c' as never }),
+    ];
+    expect(linkFixLine(issues)).toBe(
+      'fix: tokens({"ops":[{"op":"link-matching","kinds":["color","stroke-width"],"ids":["a","b"]}]}) links the 2 value(s) marked "link-matching links"',
+    );
+    expect(linkFixLine([issues[2]!])).toBeUndefined();
+  });
+
+  it('falls back to the linted subtrees, else the page, past the id cap', () => {
+    const many = Array.from({ length: 20 }, (_, i) =>
+      issue({ severity: 'warning', message: 'm', shapeId: `s${i}` as never, link: ['radius'] }),
+    );
+    expect(linkFixLine(many, ['root'])).toBe(
+      'fix: tokens({"ops":[{"op":"link-matching","kinds":["radius"],"ids":["root"]}]}) (the linted subtrees) links the 20 value(s) marked "link-matching links"',
+    );
+    expect(linkFixLine(many)).toBe(
+      'fix: tokens({"ops":[{"op":"link-matching","kinds":["radius"]}]}) (the whole page) links the 20 value(s) marked "link-matching links"',
     );
   });
 });

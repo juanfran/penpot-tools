@@ -91,6 +91,30 @@ export function formatLintIssues(
   return lines;
 }
 
+/** Shape ids prefilled in a `link-matching` fix at most; more → the lint scope. */
+const LINK_IDS = 12;
+
+/**
+ * The one `tokens` call that applies every `link-matching` fix lint listed
+ * (`fix: tokens({ops:[{op:"link-matching",kinds:[…],ids:[…]}]})`), scoped
+ * to the layers reported (their subtrees), else to the lint's own subtrees,
+ * else the page. Undefined when no issue links.
+ */
+export function linkFixLine(
+  issues: readonly LintIssue[],
+  rootIds?: readonly string[],
+  target: { fileId?: string; pageId?: string } = {},
+): string | undefined {
+  const linkable = issues.filter((i) => i.link?.length);
+  if (!linkable.length) return undefined;
+  const kinds = [...new Set(linkable.flatMap((i) => i.link!))];
+  const ids = [...new Set(linkable.map((i) => i.shapeId as string))];
+  const scope = ids.length <= LINK_IDS ? ids : rootIds?.length ? rootIds : undefined;
+  const op = { op: 'link-matching', kinds, ...(scope ? { ids: scope } : {}) };
+  const where = scope === ids ? '' : scope ? ' (the linted subtrees)' : ' (the whole page)';
+  return `fix: tokens(${JSON.stringify({ ...target, ops: [op] })})${where} links the ${linkable.length} value(s) marked "link-matching links"`;
+}
+
 export interface EditableRead {
   text: string;
   file: ReplicaFile;
@@ -297,6 +321,13 @@ export function registerEngineReadTools(server: McpServer): void {
           ...(args.maxPerCheck ? { maxPerCheck: args.maxPerCheck } : {}),
         }),
       ];
+      // the page lint looked at (and its file when not the default), so the
+      // call lands there whatever the viewer shows
+      const fix = linkFixLine(res.issues, rootIds, {
+        ...(args.fileId ? { fileId: file.id } : {}),
+        pageId,
+      });
+      if (fix) lines.push(fix);
       return ok(lines.join('\n'));
     }),
   );

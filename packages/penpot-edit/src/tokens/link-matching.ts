@@ -13,6 +13,8 @@
  *     value…; else `mixed`);
  *   - a typography token also has the text's style, line height, letter
  *     spacing, case and decoration (else `differs`).
+ * A translucent paint whose opaque colour is a token is listed
+ * (`translucent`), not linked: Penpot's colour token sets the opacity too.
  * Without a token: a library colour of exactly that colour / opacity, or a
  * library typography every run of the text already has (family, size,
  * weight, style, line height, letter spacing, case), is linked instead.
@@ -30,6 +32,7 @@ import {
   familyKey,
   matchToken,
   numKey,
+  translucentMatch,
   valueSites,
   visibleLeaves,
   weightKey,
@@ -106,9 +109,11 @@ export interface UnlinkedValue {
    * `ambiguous`: several tokens / assets hold the value · `theme-specific`:
    * tokens hold it in the active theme only · `mixed`: the layer has
    * several values there · `differs`: a typography token with the same font
-   * and size but another line height, spacing, case or style.
+   * and size but another line height, spacing, case or style ·
+   * `translucent`: a paint with opacity whose opaque colour is a token (a
+   * colour token would set the opacity to its own).
    */
-  reason: 'ambiguous' | 'theme-specific' | 'mixed' | 'differs';
+  reason: 'ambiguous' | 'theme-specific' | 'mixed' | 'differs' | 'translucent';
   /** The tokens (`{name}`) or assets (`"path / name"`) involved. */
   candidates: string[];
 }
@@ -354,10 +359,12 @@ export function linkMatchingInto(
       continue;
     }
     // No token: a library colour of exactly that value.
-    if (site.kind === 'color' && site.color && site.whole && colors.length) {
+    const opaque = translucentMatch(idx, site);
+    if (site.kind === 'color' && site.color && site.whole) {
       const key = colorKey(site.color.hex, site.color.opacity);
       const fits = colors.filter((c) => colorKey(String(c.color), c.opacity ?? 1) === key);
-      if (fits.length === 1) {
+      if (!fits.length && opaque) skip(site, 'translucent', [`{${opaque}}`]);
+      else if (fits.length === 1) {
         runLibraryOp(
           b,
           {
@@ -386,7 +393,8 @@ export function linkMatchingInto(
       sites.filter((s) => s.attr === 'typography' || s.attr === 'fontSize').map((s) => id(s.shape)),
     );
     for (const s of ctx.scope) {
-      if (s['type'] !== 'text' || ctx.inCopy(s) || ctx.hidden(s) || withSite.has(id(s))) continue;
+      if (s['type'] !== 'text' || ctx.inCopy(s) || ctx.invisible(s) || withSite.has(id(s)))
+        continue;
       const leaves = visibleLeaves(s);
       if (!leaves.length) continue;
       const l = leaves[0]!;
@@ -452,8 +460,16 @@ export function summarize(
     'theme-specific': 'theme-specific (match in the active theme only)',
     mixed: 'mixed (several values in the layer)',
     differs: 'typography token differs (line height, spacing, case or style)',
+    translucent:
+      "translucent, not linked (a colour token would set the paint's opacity to 100%; a token with that alpha links)",
   };
-  for (const reason of ['ambiguous', 'theme-specific', 'mixed', 'differs'] as const) {
+  for (const reason of [
+    'ambiguous',
+    'theme-specific',
+    'mixed',
+    'differs',
+    'translucent',
+  ] as const) {
     const list = skipped.filter((s) => s.reason === reason);
     if (!list.length) continue;
     parts.push(

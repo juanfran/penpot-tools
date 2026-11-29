@@ -151,6 +151,41 @@ describe('svgToShapeSpecs', () => {
     expect(minSlice.warnings.join()).toMatch(/slice/);
   });
 
+  it('maps an offset viewBox origin and describes how it fits a box of another aspect', () => {
+    // Opus round 4: a wave cropped with viewBox="0 132 560 164" in a 358×164 box.
+    const svg = '<svg viewBox="0 132 560 164"><rect y="132" width="560" height="164"/></svg>';
+    const box = { x: 0, y: 0, width: 358, height: 164 };
+    const r = svgToShapeSpecs(svg, box);
+    const s = 358 / 560;
+    const sr = r.specs[0]!.geometry.selrect;
+    // The viewBox's top-left lands on the box (then centred: meet).
+    expect(sr.x).toBeCloseTo(0, 6);
+    expect(sr.y).toBeCloseTo((164 - 164 * s) / 2, 6);
+    expect(sr.width).toBeCloseTo(358, 6);
+    expect(sr.height).toBeCloseTo(164 * s, 6);
+    expect(r.viewBox).toEqual({ x: 0, y: 132, width: 560, height: 164 });
+    expect(r.fit).toBe(
+      'viewBox "0 132 560 164" in a 358×164 box: xMidYMid meet scales it ×0.639 and centres it, 29.6px empty above and below (as in the browser); preserveAspectRatio="none" stretches it, or size the box 358×104.8',
+    );
+    // Same aspect: nothing to say. none: stretched.
+    expect(svgToShapeSpecs(svg, { x: 0, y: 0, width: 280, height: 82 }).fit).toBeUndefined();
+    const none = svgToShapeSpecs(svg.replace('<svg', '<svg preserveAspectRatio="none"'), box);
+    expect(none.fit).toBeUndefined();
+    expect(none.specs[0]!.geometry.selrect).toMatchObject({ x: 0, y: 0, width: 358, height: 164 });
+    const minMax = svgToShapeSpecs(svg.replace('<svg', '<svg preserveAspectRatio="xMinYMax"'), box);
+    expect(minMax.specs[0]!.geometry.selrect.y).toBeCloseTo(164 - 164 * s, 6);
+    expect(minMax.fit).toMatch(/xMinYMax meet scales it ×0\.639, 59\.2px empty above/);
+    const slice = svgToShapeSpecs(
+      svg.replace('<svg', '<svg preserveAspectRatio="xMidYMin slice"'),
+      { x: 0, y: 0, width: 164, height: 164 },
+      { clips: true },
+    );
+    expect(slice.warnings).toEqual([]);
+    expect(slice.fit).toMatch(
+      /xMidYMin slice scales it ×1 to cover the box, 198px cut off left and right/,
+    );
+  });
+
   it('uses width/height when there is no viewBox, and target size defaults to it', () => {
     const r = svgToShapeSpecs(
       '<svg width="20" height="10"><rect x="5" width="10" height="10"/></svg>',

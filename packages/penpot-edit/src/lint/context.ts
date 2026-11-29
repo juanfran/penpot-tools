@@ -95,6 +95,12 @@ export class LintContext {
     return this.ancestors(s).some((a) => a['hidden']);
   }
 
+  /** Hidden, or at layer opacity 0, itself or through an ancestor: nothing of it shows. */
+  invisible(s: Rec): boolean {
+    const clear = (x: Rec) => x['hidden'] || Number(x['opacity'] ?? 1) <= 0;
+    return !!clear(s) || this.ancestors(s).some(clear);
+  }
+
   /** Inside a component copy (values come from the main). */
   inCopy(s: Rec): boolean {
     return !!s['shapeRef'];
@@ -157,7 +163,7 @@ export class LintContext {
     severity: LintIssue['severity'],
     s: Rec,
     message: string,
-    extra: Partial<Pick<LintIssue, 'fix' | 'attr' | 'relatedId'>> = {},
+    extra: Partial<Pick<LintIssue, 'fix' | 'attr' | 'relatedId' | 'link'>> = {},
   ): void {
     this.issues.push({
       check,

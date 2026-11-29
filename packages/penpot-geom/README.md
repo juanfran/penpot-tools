@@ -52,8 +52,8 @@ transformPathContent(segments, m) / translatePathContent(segments, dx, dy) / toF
 pathSelrect(segments, { exact? }): Selrect / pathExtremities(segments, { exact? }): Point[]
 
 // svg/
-svgToShapeSpecs(svg: string, target: { x, y, width?, height? }, { currentColor?, name?, preserveAspectRatio?, resolveVar? })
-  // → { root: GroupSpec, specs: ShapeSpec[], viewport, matrix, warnings: string[] }
+svgToShapeSpecs(svg: string, target: { x, y, width?, height? }, { currentColor?, name?, preserveAspectRatio?, resolveVar?, clips? })
+  // → { root: GroupSpec, specs: ShapeSpec[], viewport, matrix, warnings: string[], viewBox, fit? }
   // resolveVar(name) → value of `--name`: var() in paints resolves through it (else its
   // fallback, warned); a solid fill/stroke painted by one lists it in spec.tokens
 parseXml / parseCssColor / parsePaint / parseTransformAttr
@@ -171,8 +171,13 @@ and returns plain specs in target coordinates. Ids are not assigned here.
 - Elements: `svg` (root and nested), `g`, `a`, `path`, `rect`, `circle`,
   `ellipse`, `line`, `polyline`, `polygon`. `switch` renders all children
   (warned).
-- Placement: viewBox → target box with `preserveAspectRatio` (default
-  `xMidYMid meet`; `none`; `slice` warns that nothing clips). Without a
+- Placement: viewBox (any origin: `0 132 560 164` puts user y = 132 on the
+  box's top) → target box with `preserveAspectRatio` (default `xMidYMid
+meet`; `none`; `slice` warns that nothing clips unless `clips`: the caller
+  crops to the box). A viewBox of another aspect ratio is described in
+  `fit` (`… meet scales it ×0.639 and centres it, 29.6px empty above and
+below …`), as the browser draws it; checked against Chromium in
+  html-to-penpot `svg-viewbox.integration.test.ts`. Without a
   viewBox, `width`/`height` (or 300×150, warned) is the source box. Missing
   target width/height default to the intrinsic size (aspect kept).
 - `transform` attributes compose with the viewBox matrix. Rects/ellipses whose

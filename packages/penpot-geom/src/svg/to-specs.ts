@@ -123,6 +123,12 @@ export interface SvgToSpecsOptions {
    * stroke painted by one is reported in the spec's `tokens`.
    */
   resolveVar?: (name: string) => string | undefined;
+  /**
+   * The caller crops the drawing to the target box (a clipping board, as the
+   * svg viewport): `slice` is then described in `fit`, not warned as
+   * overflowing.
+   */
+  clips?: boolean;
 }
 
 export interface SvgToSpecsResult {
@@ -136,6 +142,15 @@ export interface SvgToSpecsResult {
   matrix: Matrix;
   /** Everything that could not be represented exactly. Never silently dropped. */
   warnings: string[];
+  /** The viewBox used (the authored one, else the intrinsic size at 0,0). */
+  viewBox?: Rect;
+  /**
+   * How a viewBox of another aspect ratio sits in the target box, as the
+   * browser draws it: `viewBox "0 132 560 164" in a 358×164 box: xMidYMid
+   * meet scales it ×0.639 and centres it, 29.6px empty above and below; …`.
+   * Undefined when it fills the box (same aspect, or `none`).
+   */
+  fit?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -255,6 +270,8 @@ interface Ctx {
   vh: number;
   defaultColor: RgbaColor;
   resolveVar?: (name: string) => string | undefined;
+  /** The caller clips to the target box (`SvgToSpecsOptions.clips`). */
+  clips?: boolean;
 }
 
 const UNIT: Record<string, number> = {
@@ -953,7 +970,7 @@ function viewBoxMatrix(vb: Rect, target: Rect, par: string | undefined, ctx: Ctx
   if (align === 'none')
     return multiply(translate(target.x - vb.x * sx, target.y - vb.y * sy), scale(sx, sy));
   const s = mode === 'slice' ? Math.max(sx, sy) : Math.min(sx, sy);
-  if (mode === 'slice' && Math.abs(sx - sy) > 1e-9) {
+  if (mode === 'slice' && Math.abs(sx - sy) > 1e-9 && !ctx.clips) {
     ctx.warnings.add(
       'svg: preserveAspectRatio "slice" overflows the target box (no clipping applied)',
     );
@@ -965,6 +982,49 @@ function viewBoxMatrix(vb: Rect, target: Rect, par: string | undefined, ctx: Ctx
   const tx = target.x + (target.width - vb.width * s) * fx - vb.x * s;
   const ty = target.y + (target.height - vb.height * s) * fy - vb.y * s;
   return multiply(translate(tx, ty), scale(s, s));
+}
+
+const px = (n: number) => String(Math.round(n * 10) / 10);
+
+/**
+ * `viewBox "…" in a W×H box: <par> scales it ×s and centres it, N px empty
+ * above and below` (meet) / `…, cropping N px left and right` (slice), or
+ * undefined when the viewBox fills the box.
+ */
+function describeFit(
+  vb: Rect,
+  target: Rect,
+  par: string | undefined,
+  authored: string | undefined,
+): string | undefined {
+  const parts = (par ?? 'xMidYMid meet').trim().split(/\s+/);
+  const align = (parts[0] === 'defer' ? parts[1] : parts[0]) ?? 'xMidYMid';
+  const mode = parts[parts[0] === 'defer' ? 2 : 1] ?? 'meet';
+  if (align === 'none') return undefined;
+  const m = /^x(Min|Mid|Max)Y(Min|Mid|Max)$/.exec(align);
+  if (!m) return undefined;
+  const sx = target.width / vb.width;
+  const sy = target.height / vb.height;
+  const s = mode === 'slice' ? Math.max(sx, sy) : Math.min(sx, sy);
+  const dw = target.width - vb.width * s;
+  const dh = target.height - vb.height * s;
+  const horizontal = Math.abs(dw) > Math.abs(dh);
+  const d = Math.abs(horizontal ? dw : dh);
+  if (d < 0.5) return undefined;
+  const where = horizontal ? m[1]! : m[2]!;
+  const [a, b] = horizontal ? ['left', 'right'] : ['above', 'below'];
+  const side =
+    where === 'Mid'
+      ? `${px(d / 2)}px ${mode === 'slice' ? 'cut off' : 'empty'} ${a} and ${b}`
+      : mode === 'slice'
+        ? `${px(d)}px cut off ${where === 'Min' ? b : a}`
+        : `${px(d)}px empty ${where === 'Min' ? b : a}`;
+  const how =
+    mode === 'slice'
+      ? `scales it ×${Math.round(s * 1000) / 1000} to cover the box, ${side}`
+      : `scales it ×${Math.round(s * 1000) / 1000}${where === 'Mid' ? ' and centres it' : ''}, ${side}`;
+  const size = mode === 'slice' ? '' : `, or size the box ${px(vb.width * s)}×${px(vb.height * s)}`;
+  return `viewBox "${authored ?? `${vb.x} ${vb.y} ${vb.width} ${vb.height}`}" in a ${px(target.width)}×${px(target.height)} box: ${align} ${mode} ${how} (as in the browser); preserveAspectRatio="none" stretches it${size}`;
 }
 
 function parseViewBox(v: string | undefined): Rect | null {
@@ -1274,6 +1334,7 @@ export function svgToShapeSpecs(
     vh: vb.height,
     defaultColor,
     ...(opts.resolveVar ? { resolveVar: opts.resolveVar } : {}),
+    ...(opts.clips ? { clips: true } : {}),
   };
   const par = opts.preserveAspectRatio ?? root.attrs.preserveAspectRatio;
   const matrix = viewBoxMatrix(vb, targetRect, par, ctx);
@@ -1302,5 +1363,14 @@ export function svgToShapeSpecs(
     geometry: children.length ? groupGeometry(children.map(specPoints)) : viewport,
     children,
   };
-  return { root: rootSpec, specs: children, viewport, matrix, warnings: [...warnings] };
+  const fit = vb0 ? describeFit(vb, targetRect, par, root.attrs.viewBox?.trim()) : undefined;
+  return {
+    root: rootSpec,
+    specs: children,
+    viewport,
+    matrix,
+    warnings: [...warnings],
+    viewBox: vb,
+    ...(fit ? { fit } : {}),
+  };
 }

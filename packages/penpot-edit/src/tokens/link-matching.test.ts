@@ -162,6 +162,28 @@ describe('planLinkMatching', () => {
     ]);
   });
 
+  it('lists translucent paints whose colour is a token instead of making them opaque', () => {
+    // GPT round 4: `#b6f2dd @ 73%` left as info after link-matching, unexplained.
+    const solid = rect({ name: 'Solid', fills: fill('#b6f2dd') });
+    const glow = rect({
+      name: 'Glow',
+      fills: [],
+      strokes: [{ strokeColor: '#b6f2dd', strokeOpacity: 0.44, strokeWidth: 1 }],
+    });
+    const file = page([solid, glow]);
+    withTokens(file, { core: { 'palette.lagoon-100': ['color', '#b6f2dd'] } });
+    const plan = planLinkMatching(file, { pageId: file.pageId, kinds: ['color'] });
+    const objects = after(file, plan);
+    expect(objects[solid.id]!['appliedTokens']).toEqual({ fill: 'palette.lagoon-100' });
+    expect(objects[glow.id]!['appliedTokens']).toBeUndefined();
+    expect(plan.link.skipped.map((s) => [s.name, s.reason, s.candidates])).toEqual([
+      ['Glow', 'translucent', ['{palette.lagoon-100}']],
+    ]);
+    expect(plan.link.summary).toBe(
+      'linked 1 value: {palette.lagoon-100} ×1; 1 translucent, not linked (a colour token would set the paint\'s opacity to 100%; a token with that alpha links): "Glow" stroke #b6f2dd @ 44% ({palette.lagoon-100})',
+    );
+  });
+
   it('names the theme aliases a primitive link will not follow', () => {
     // Opus round 2: strokes #0b6f6a linked to color.sea.600 (theme-safe),
     // missed by a later accent change.
@@ -169,7 +191,7 @@ describe('planLinkMatching', () => {
       rect({
         name: `Line ${i}`,
         fills: [],
-        strokes: [{ strokeColor: '#0B6F6A', strokeOpacity: 1, strokeWidth: 0 }],
+        strokes: [{ strokeColor: '#0B6F6A', strokeOpacity: 1, strokeWidth: 1 }],
       }),
     );
     const file = page(lines);

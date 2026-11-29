@@ -323,7 +323,7 @@ In markup a token is \`var(--name)\` with every \`.\` of its name turned into
 | import-dtcg | \`json\` (DTCG / Tokens Studio document) |
 | apply | \`ids\` or \`selector\`, \`token\`, \`attributes\` (default per type: fill, r1..r4, …) |
 | unapply | \`ids\` or \`selector\`, \`token\` and/or \`attributes\` |
-| link-matching | \`ids\`/\`selector\` (subtrees; default the page), \`kinds\` (color radius spacing stroke-width typography font-size), \`library\` (default true): links each hand-set value lint reports with a single fix — exactly one token, same value in every theme; else one library colour / typography whose values every run has. Nothing visible changes. Ambiguous, theme-specific and mixed values are listed, not linked |
+| link-matching | \`ids\`/\`selector\` (subtrees; default the page), \`kinds\` (color radius spacing stroke-width typography font-size), \`library\` (default true): links each hand-set value lint reports with a single fix — exactly one token, same value in every theme; else one library colour / typography whose values every run has. Nothing visible changes. Ambiguous, theme-specific, mixed and translucent values (a colour token sets opacity too) are listed, not linked. \`lint\` ends with the exact call (\`fix: tokens(…)\`) |
 
 Types: color, dimension, sizing, spacing, border-radius, stroke-width,
 opacity, rotation, number, font-size, font-family, font-weight,

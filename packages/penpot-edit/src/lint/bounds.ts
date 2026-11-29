@@ -8,7 +8,8 @@
  *   - an absolutely placed layer (child of a board without layout, or an
  *     absolute item of a layout board) cut by more than 2px by the nearest
  *     board that clips it → `warning` when partly cut, `error` when entirely
- *     outside (invisible).
+ *     outside (invisible); partly cut by an artwork board (an imported
+ *     svg's viewport, an icon) → `info`: the crop is the drawing's.
  *
  *   - a fill child of a flex board that hugs on that axis, where Penpot
  *     gives it only its min size: on the main axis always, across when every
@@ -169,6 +170,16 @@ export function checkOutsideParent(ctx: LintContext): void {
           relatedId: String(board['id']) as never,
           fix: 'move it inside the board, or let the board show its content',
         },
+      );
+    } else if (ctx.isArtwork(board)) {
+      // An artwork board (an imported <svg>, an icon) crops its drawing on
+      // purpose, as the svg viewport does in the browser.
+      ctx.report(
+        'outside-parent',
+        'info',
+        s,
+        `cropped by artwork board "${board['name']}" (${overhang(bb, box)} cut off, like an svg viewport)`,
+        { relatedId: String(board['id']) as never },
       );
     } else {
       ctx.report(

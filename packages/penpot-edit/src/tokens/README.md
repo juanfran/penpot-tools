@@ -114,8 +114,10 @@ exactly that colour/opacity, or a library typography every run has (family,
 size, weight, style, line height, letter spacing, case; tried before a
 font-size token), is linked (`apply-color` / `linkTypographyInto`, which
 keeps `positionData`). Skipped and listed: `ambiguous` (several tokens or
-assets), `theme-specific`, `mixed`, `differs`. Component copies, hidden
-layers and bound values are never touched. `summary`: `linked 23 values:
+assets), `theme-specific`, `mixed`, `differs`, `translucent` (a paint with
+opacity whose opaque colour is a token: Penpot's colour token sets the
+opacity to its own, so the link would make it opaque). Component copies,
+invisible layers (hidden, opacity 0) and bound values are never touched. `summary`: `linked 23 values:
 {color.action} ×12, typography "Text / Body" ×3; 2 ambiguous …: "Card" fill
 #ffffff ({color.surface}, {color.white})`.
 

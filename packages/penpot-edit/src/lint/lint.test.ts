@@ -762,6 +762,130 @@ describe('untokenized-value', () => {
     ]);
   });
 
+  it('skips the chrome Penpot gives a variant container, not what the user changed', () => {
+    // Opus round 4: `stroke #bb97d8 not tokenized` and `radius 20px` on every set.
+    const chrome = {
+      fills: [],
+      strokes: [
+        {
+          strokeColor: '#bb97d8',
+          strokeOpacity: 1,
+          strokeWidth: 2,
+          strokeAlignment: 'inner',
+          strokeStyle: 'solid',
+        },
+      ],
+      r1: 20,
+      r2: 20,
+      r3: 20,
+      r4: 20,
+      layout: 'flex',
+      layoutFlexDir: 'row',
+      layoutGap: { rowGap: 0, columnGap: 20 },
+      layoutPadding: { p1: 30, p2: 30, p3: 30, p4: 30 },
+      isVariantContainer: true,
+    } as unknown as Partial<Shape>;
+    const set = frame({ name: 'Button', ...chrome });
+    const restyled = frame({
+      name: 'Chip',
+      x: 400,
+      ...chrome,
+      strokes: [{ strokeColor: '#3366ff', strokeOpacity: 1, strokeWidth: 1 }],
+      r1: 8,
+      r2: 8,
+      r3: 8,
+      r4: 8,
+      layoutPadding: { p1: 16, p2: 16, p3: 16, p4: 16 },
+    } as unknown as Partial<Shape>);
+    // The same values on a plain board are design values.
+    const plain = frame({ name: 'Card', x: 800, ...chrome, isVariantContainer: false });
+    const issues = tokenized([set, restyled, plain]);
+    expect(issues.filter((i) => i.name === 'Button')).toEqual([]);
+    expect(issues.filter((i) => i.name === 'Chip').map((i) => i.attr)).toEqual([
+      'strokeColor',
+      'strokeWidth',
+      'radius',
+      'layoutPadding',
+    ]);
+    expect(issues.filter((i) => i.name === 'Card').map((i) => i.attr)).toEqual([
+      'strokeColor',
+      'strokeWidth',
+      'radius',
+      'layoutGap',
+      'layoutPadding',
+    ]);
+  });
+
+  it('does not report paints that cannot show', () => {
+    // Opus round 4: `#000000 ×5 in artwork "Curve"`: SVG grid lines carry the
+    // default black fill, which a straight line never paints.
+    const curve = frame({ name: 'Curve', x: 0, y: 0, width: 300, height: 200, fills: [] });
+    const line = (y: number) =>
+      ({
+        ...rect({
+          name: 'path',
+          y,
+          height: 0.01,
+          parentId: curve.id,
+          frameId: curve.id,
+          fills: [{ fillColor: '#000000', fillOpacity: 1 }],
+          strokes: [{ strokeColor: '#e6ebed', strokeOpacity: 1, strokeWidth: 1 }],
+        }),
+        type: 'path',
+        content: `M20,${y}L300,${y}`,
+      }) as unknown as Shape;
+    const area = {
+      ...rect({
+        name: 'area',
+        parentId: curve.id,
+        frameId: curve.id,
+        fills: [{ fillColor: '#3366ff', fillOpacity: 1 }],
+        strokes: [{ strokeColor: '#123456', strokeOpacity: 1, strokeWidth: 0 }],
+      }),
+      type: 'path',
+      content: 'M0,0C10,40,20,40,30,0Z',
+    } as unknown as Shape;
+    const faded = rect({
+      name: 'Faded',
+      x: 400,
+      opacity: 0,
+      fills: [{ fillColor: '#abcdef', fillOpacity: 1 }],
+    });
+    const issues = tokenized([curve, line(10), line(20), area, faded]);
+    expect(issues.map((i) => i.message)).toEqual([
+      '2 colours and 1 stroke width in artwork "Curve" not tokenized (3 layers): #e6ebed ×2, #3366ff; stroke widths 1px ×2; #3366ff = {color.ink}, 1px = {rule.hairline}: tokens op link-matching links them',
+    ]);
+    expect(issues[0]!.link).toEqual(['color', 'stroke-width']);
+  });
+
+  it('names the token of a translucent paint and why it is not linked', () => {
+    const wave = group({ name: 'Wave', x: 0, y: 0, width: 300, height: 200 });
+    const paths = [
+      { fillColor: '#3366ff', fillOpacity: 1 },
+      { fillColor: '#3366ff', fillOpacity: 0.73 },
+    ].map((f, i) => vector({ name: 'path', y: i * 10, parentId: wave.id, fills: [f] }));
+    const veil = rect({
+      name: 'Veil',
+      x: 400,
+      fills: [{ fillColor: '#1d1d1f', fillOpacity: 0.5 }],
+    });
+    const issues = tokenized([wave, ...paths, veil]);
+    expect(issues.map((i) => [i.name, i.severity, i.message, i.link])).toEqual([
+      [
+        'Wave',
+        'warning',
+        '2 colours in artwork "Wave" not tokenized (2 layers): #3366ff, #3366ff @ 73%; #3366ff = {color.ink}: tokens op link-matching links them; translucent #3366ff @ 73% ~ {color.ink}: a colour token sets the paint\'s opacity too (100%), so link-matching leaves it; a token with that alpha would link',
+        ['color'],
+      ],
+      [
+        'Veil',
+        'info',
+        "fill #1d1d1f @ 50% not tokenized: {color.text} has its colour at 100%; a colour token sets the paint's opacity too (100%), so link-matching leaves it; a token with that alpha would link",
+        undefined,
+      ],
+    ]);
+  });
+
   it('names the theme aliases that also hold the value next to a theme-safe fix', () => {
     const line = rect({ name: 'Line', fills: [{ fillColor: '#0b6f6a', fillOpacity: 1 }] });
     const file = page([line]);
@@ -864,6 +988,26 @@ describe('outside-parent', () => {
     expect(run([b, inside, cut, gone, free, out])).toEqual([
       ['Gone', 'error', 'outside board "Card" that clips it: invisible'],
       ['Cut', 'warning', 'clipped by board "Card" (10px right cut off)'],
+    ]);
+  });
+
+  it('an artwork board (an imported svg) crops its drawing on purpose: info', () => {
+    const svg = frame({ name: 'Wave illustration', x: 0, y: 0, width: 100, height: 50 });
+    const sky = vector({
+      name: 'sky',
+      x: 0,
+      y: -20,
+      width: 100,
+      height: 40,
+      parentId: svg.id,
+      frameId: svg.id,
+    });
+    expect(run([svg, sky])).toEqual([
+      [
+        'sky',
+        'info',
+        'cropped by artwork board "Wave illustration" (20px above cut off, like an svg viewport)',
+      ],
     ]);
   });
 

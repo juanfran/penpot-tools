@@ -68,11 +68,13 @@ function lower(c: string): string {
  * circles get rotated geometry, groups are the union of their children.
  */
 export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
-  const { root, warnings } = svgToShapeSpecs(input.svg, input.box, {
+  const { root, warnings, viewBox, fit } = svgToShapeSpecs(input.svg, input.box, {
     ...(input.currentColor ? { currentColor: input.currentColor } : {}),
     name: input.name,
     ...(input.resolveVar ? { resolveVar: input.resolveVar } : {}),
+    ...(input.clip ? { clips: true } : {}),
   });
+  if (fit) warnings.push(`svg: ${fit}`);
   const shapes: Record<string, unknown>[] = [];
   const tokenRefs: SvgTokenRef[] = [];
   const refsOf = (s: ShapeSpec, id: Uuid) => {
@@ -205,10 +207,12 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
       input.name,
       input.parentId,
     );
+    cropWarning(root.children, input, viewBox, false, warnings);
     return { shapes, rootId: input.id, warnings, tokenRefs };
   }
   if (input.forcedType === 'group') {
     build(root, input.id, input.name, input.parentId);
+    cropWarning(root.children, input, viewBox, false, warnings);
     return { shapes, rootId: input.id, warnings, tokenRefs };
   }
   // The <svg> keeps its CSS box: a board with no fill (clipping like the
@@ -232,7 +236,66 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
   shapes.push(board);
   const kids = root.children.map((c) => build(c, newShapeId(), c.name, input.id, input.id));
   board['shapes'] = kids.map((k) => k['id']);
+  cropWarning(root.children, input, viewBox, true, warnings);
   return { shapes, rootId: input.id, warnings, tokenRefs };
+}
+
+/** px a drawing may pass the viewport before it counts (anti-aliasing, rounding). */
+const CROP_TOL = 0.5;
+const px = (n: number) => String(Math.round(n * 10) / 10);
+
+/**
+ * Layers drawn outside the svg viewport (its CSS box), in the svg's own
+ * (untransformed) space: the browser crops them (`overflow: hidden`, the UA
+ * default). On a board that clips, Penpot crops them too: say which svg and
+ * viewBox, as lint's layout check only sees a board. As a group / single
+ * path nothing clips: they show in Penpot and not in the browser.
+ */
+function cropWarning(
+  specs: readonly ShapeSpec[],
+  input: SvgBuildInput,
+  viewBox: { x: number; y: number; width: number; height: number } | undefined,
+  board: boolean,
+  warnings: string[],
+): void {
+  if (!input.clip) return;
+  const b = input.box;
+  const over = { left: 0, right: 0, above: 0, below: 0 };
+  let layers = 0;
+  const visit = (s: ShapeSpec) => {
+    if (s.hidden) return;
+    if (s.kind === 'group') {
+      for (const c of s.children) visit(c);
+      return;
+    }
+    const pts = s.geometry.points as readonly { x: number; y: number }[];
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    const o = {
+      left: b.x - Math.min(...xs),
+      right: Math.max(...xs) - (b.x + b.width),
+      above: b.y - Math.min(...ys),
+      below: Math.max(...ys) - (b.y + b.height),
+    };
+    if (Object.values(o).every((v) => v <= CROP_TOL)) return;
+    layers++;
+    for (const k of Object.keys(o) as (keyof typeof o)[]) over[k] = Math.max(over[k], o[k]);
+  };
+  for (const s of specs) visit(s);
+  if (!layers) return;
+  const amounts = (Object.keys(over) as (keyof typeof over)[])
+    .filter((k) => over[k] > CROP_TOL)
+    .map((k) => `${px(over[k])}px ${k}`)
+    .join(', ');
+  const vb = viewBox
+    ? ` (viewBox "${viewBox.x} ${viewBox.y} ${viewBox.width} ${viewBox.height}")`
+    : '';
+  const n = `${layers} layer${layers === 1 ? '' : 's'}`;
+  warnings.push(
+    board
+      ? `svg: its ${px(b.width)}×${px(b.height)} viewport${vb} crops ${n} drawn outside it (up to ${amounts}), as the browser does`
+      : `svg: ${n} drawn outside its ${px(b.width)}×${px(b.height)} viewport${vb} (up to ${amounts}) ${layers === 1 ? 'shows' : 'show'} in Penpot: the browser crops ${layers === 1 ? 'it' : 'them'}, a ${input.forcedType === 'group' ? 'group' : 'path'} does not clip`,
+  );
 }
 
 export type { Shape };

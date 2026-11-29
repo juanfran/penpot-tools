@@ -33,6 +33,11 @@ export interface LintIssue {
   attr?: string;
   /** The other shape involved (overlap: the overlapping sibling; clip: the clipping board). */
   relatedId?: Uuid;
+  /**
+   * `untokenized-value` that `tokens` op `link-matching` fixes: its `kinds`
+   * (`color`, `radius`, `stroke-width`…) when run on this layer's subtree.
+   */
+  link?: string[];
 }
 
 export interface LintOptions {

@@ -26,7 +26,14 @@ import {
 import { activateTheme, activeSets, effectiveStatus } from '../tokens/status.ts';
 import { isHiddenTheme } from '../apply/tokens.ts';
 import type { TokenSetModel } from '../types.ts';
+import {
+  VARIANT_GAP,
+  VARIANT_PADDING,
+  VARIANT_RADIUS,
+  VARIANT_STROKE,
+} from '../components/variant-chrome.ts';
 import { hasLayout, type LintContext, type Rec } from './context.ts';
+import { fillCanRender, strokeDrawn, strokeSideWidths } from './paint.ts';
 import { textLeaves } from './text.ts';
 
 type Index = Map<string, string[]>;
@@ -309,6 +316,24 @@ function pickOf(refs: Map<string, string[]>, stable: string[]): { pick?: string 
   return top.length === 1 ? { pick: top[0]! } : {};
 }
 
+/**
+ * A translucent colour no token holds, whose opaque colour one theme-safe
+ * token does: Penpot's colour token sets the paint's opacity to the token's
+ * own (`update-fill` / `update-stroke-color` → `value->color`), so linking
+ * it would make the paint opaque. Returns that token, to name it.
+ */
+export function translucentMatch(idx: TokenIndexes, site: ValueSite): string | undefined {
+  const c = site.color;
+  if (site.kind !== 'color' || !c || !(c.opacity < 1)) return undefined;
+  if (matchToken(idx, 'color', site.key).matches.length) return undefined;
+  const m = matchToken(idx, 'color', colorKey(c.hex, 1));
+  return m.pick ?? m.stable[0];
+}
+
+/** Why a translucent paint is not linked (lint and link-matching say the same). */
+export const TRANSLUCENT_NOTE =
+  "a colour token sets the paint's opacity too (100%), so link-matching leaves it; a token with that alpha would link";
+
 /** The file has tokens of this kind (a file with only colour tokens is not asked to tokenize its radii). */
 export function hasKind(idx: TokenIndexes, kind: Kind): boolean {
   return idx.current.byKey[kind].size > 0;
@@ -327,6 +352,18 @@ export function themedHint(themed: readonly string[]): string {
     .join(', ');
   return `; also equals theme alias${themed.length > 1 ? 'es' : ''} ${names} (to follow theme switches: tokens op apply it)`;
 }
+
+/** `link-matching` `kinds` value for a lint kind (null: it does not link that kind). */
+export const LINK_KIND: Record<Kind, string | null> = {
+  color: 'color',
+  radius: 'radius',
+  spacing: 'spacing',
+  strokeWidth: 'stroke-width',
+  typography: 'typography',
+  fontSize: 'font-size',
+  fontFamily: null,
+  fontWeight: null,
+};
 
 /** Report one value. */
 function report(ctx: LintContext, idx: TokenIndexes, site: ValueSite): void {
@@ -347,7 +384,11 @@ function report(ctx: LintContext, idx: TokenIndexes, site: ValueSite): void {
       'warning',
       s,
       `${what} not tokenized: use {${first}}${more}${how}${themedHint(themed)}`,
-      { attr, fix: first },
+      {
+        attr,
+        fix: first,
+        ...(site.whole && pick && LINK_KIND[kind] ? { link: [LINK_KIND[kind]!] } : {}),
+      },
     );
     return;
   }
@@ -375,13 +416,16 @@ function report(ctx: LintContext, idx: TokenIndexes, site: ValueSite): void {
     );
     return;
   }
+  const opaque = translucentMatch(idx, site);
   ctx.report(
     'untokenized-value',
     'info',
     s,
-    elsewhereText
-      ? `${what} not tokenized (no token has this value in ${idx.current.label}; ${elsewhereText})`
-      : `${what} not tokenized (no token has this value)`,
+    opaque
+      ? `${what} not tokenized: {${opaque}} has its colour at 100%; ${TRANSLUCENT_NOTE}`
+      : elsewhereText
+        ? `${what} not tokenized (no token has this value in ${idx.current.label}; ${elsewhereText})`
+        : `${what} not tokenized (no token has this value)`,
     { attr },
   );
 }
@@ -432,15 +476,19 @@ interface ArtValues {
   count: number;
   fixes: string[];
   themeOnly: boolean;
+  /** `#f6e5a7 @ 44% ~ {palette.sun-200}`: translucent, the opaque colour is a token. */
+  translucent: string[];
 }
 
 function artValues(idx: TokenIndexes, kind: Kind, sites: readonly ValueSite[]): ArtValues {
-  const byKey = new Map<string, { show: string; layers: Set<unknown> }>();
+  const byKey = new Map<string, { show: string; layers: Set<unknown>; opaque?: string }>();
   for (const site of sites) {
     const k = site.key ?? site.what;
+    const opaque = translucentMatch(idx, site);
     const e = byKey.get(k) ?? {
       show: site.color ? showColor(site.color) : kind === 'strokeWidth' ? `${k}px` : site.what,
       layers: new Set(),
+      ...(opaque ? { opaque } : {}),
     };
     e.layers.add(site.shape['id']);
     byKey.set(k, e);
@@ -452,13 +500,15 @@ function artValues(idx: TokenIndexes, kind: Kind, sites: readonly ValueSite[]): 
       .map((e) => (e.layers.size > 1 ? `${e.show} ×${e.layers.size}` : e.show))
       .join(', ') + (list.length > LIST ? `, +${list.length - LIST} more` : '');
   const fixes: string[] = [];
+  const translucent: string[] = [];
   let themeOnly = false;
   for (const [k, e] of byKey) {
     const m = matchToken(idx, kind, k);
     if (m.stable.length) fixes.push(`${e.show} = {${m.pick ?? m.stable[0]!}}`);
     else if (m.matches.length) themeOnly = true;
+    else if (e.opaque) translucent.push(`${e.show} ~ {${e.opaque}}`);
   }
-  return { shown, count: byKey.size, fixes, themeOnly };
+  return { shown, count: byKey.size, fixes, themeOnly, translucent };
 }
 
 /**
@@ -498,16 +548,30 @@ function reportArtwork(
     .filter(Boolean)
     .join('; ');
   const fixes = [...colours.fixes, ...widths.fixes];
-  const tail = fixes.length
-    ? `; ${fixes.slice(0, 3).join(', ')}${fixes.length > 3 ? ` +${fixes.length - 3}` : ''}: tokens op link-matching links them`
-    : colours.themeOnly || widths.themeOnly
-      ? '; some match theme tokens in the active theme only'
-      : '';
+  const list = (xs: string[]) =>
+    `${xs.slice(0, 3).join(', ')}${xs.length > 3 ? ` +${xs.length - 3}` : ''}`;
+  const tail =
+    (fixes.length
+      ? `; ${list(fixes)}: tokens op link-matching links them`
+      : colours.themeOnly || widths.themeOnly
+        ? '; some match theme tokens in the active theme only'
+        : '') +
+    (colours.translucent.length
+      ? `; translucent ${list(colours.translucent)}: ${TRANSLUCENT_NOTE}`
+      : '');
   ctx.report(
     'untokenized-value',
     colours.fixes.length || colours.themeOnly ? 'warning' : 'info',
     artwork,
     `${what} in artwork "${String(artwork['name'] ?? '')}" not tokenized (${layers} layers): ${values}${tail}`,
+    fixes.length
+      ? {
+          link: [
+            ...(colours.fixes.length ? ['color'] : []),
+            ...(widths.fixes.length ? ['stroke-width'] : []),
+          ],
+        }
+      : {},
   );
 }
 
@@ -522,16 +586,20 @@ const SIDE_NAME: Record<string, string> = {
 /**
  * Every hand-set value of the shapes in scope that a token could bind, in
  * layer order (what `untokenized-value` reports). Shapes inside component
- * copies, hidden layers, groups and svg-raw are skipped; library colour /
- * typography refs and applied tokens count as bound.
+ * copies, invisible layers (hidden, opacity 0), groups and svg-raw are
+ * skipped, and so are paints that cannot show (`paint.ts`: a fill on a
+ * straight line, a stroke without width) and the chrome Penpot gives a
+ * variant container (`variant-chrome.ts`); library colour / typography refs
+ * and applied tokens count as bound.
  */
 export function valueSites(ctx: LintContext, idx: TokenIndexes): ValueSite[] {
   const out: ValueSite[] = [];
   for (const s of ctx.scope) {
-    if (ctx.inCopy(s) || ctx.hidden(s)) continue;
+    if (ctx.inCopy(s) || ctx.invisible(s)) continue;
     const type = s['type'];
     if (type === 'group' || type === 'svg-raw') continue;
     const site = (v: Omit<ValueSite, 'shape'>) => out.push({ shape: s, ...v });
+    const chrome = !!s['isVariantContainer'];
 
     if (type === 'text') {
       textSites(idx, s, site);
@@ -539,7 +607,13 @@ export function valueSites(ctx: LintContext, idx: TokenIndexes): ValueSite[] {
       const fills = (s['fills'] as Rec[] | null | undefined) ?? [];
       const top = fills[fills.length - 1];
       const fill = solid(top, 'fillColor', 'fillOpacity');
-      if (fill && !top?.['fillColorRefId'] && !tokenOf(s, 'fill') && fills.length === 1)
+      if (
+        fill &&
+        !top?.['fillColorRefId'] &&
+        !tokenOf(s, 'fill') &&
+        fills.length === 1 &&
+        fillCanRender(s)
+      )
         site({
           attr: 'fill',
           what: `fill ${showColor(fill)}`,
@@ -552,9 +626,13 @@ export function valueSites(ctx: LintContext, idx: TokenIndexes): ValueSite[] {
     }
 
     const stroke = ((s['strokes'] as Rec[] | undefined) ?? [])[0];
-    if (stroke) {
+    if (stroke && strokeDrawn(stroke)) {
       const sc = solid(stroke, 'strokeColor', 'strokeOpacity');
-      if (sc && !stroke['strokeColorRefId'] && !tokenOf(s, 'strokeColor'))
+      const chromeColor =
+        chrome &&
+        sc?.hex === VARIANT_STROKE.strokeColor &&
+        sc.opacity === VARIANT_STROKE.strokeOpacity;
+      if (sc && !chromeColor && !stroke['strokeColorRefId'] && !tokenOf(s, 'strokeColor'))
         site({
           attr: 'strokeColor',
           what: `stroke ${showColor(sc)}`,
@@ -566,11 +644,13 @@ export function valueSites(ctx: LintContext, idx: TokenIndexes): ValueSite[] {
         });
       // per-side widths (a CSS border-bottom import): only the drawn sides
       // take a token, so linking never adds the borders it does not have
-      const base = Number(stroke['strokeWidth'] ?? 0);
-      const widthOf = (k: string) => (typeof stroke[k] === 'number' ? Number(stroke[k]) : base);
+      const sides = strokeSideWidths(stroke);
+      const widthOf = (k: string) => sides[k]!;
       const drawn = STROKE_SIDES.filter((k) => widthOf(k) > 0);
       const widthToken = ['strokeWidth', ...STROKE_SIDES].some((k) => tokenOf(s, k));
-      if (drawn.length && !widthToken) {
+      const chromeWidth =
+        chrome && STROKE_SIDES.every((k) => widthOf(k) === VARIANT_STROKE.strokeWidth);
+      if (drawn.length && !widthToken && !chromeWidth) {
         const values = [...new Set(drawn.map((k) => num(widthOf(k))))];
         const all = drawn.length === STROKE_SIDES.length;
         const on = all ? '' : ` on ${drawn.map((k) => SIDE_NAME[k]).join(' + ')}`;
@@ -588,7 +668,7 @@ export function valueSites(ctx: LintContext, idx: TokenIndexes): ValueSite[] {
     if (type === 'rect' || type === 'frame' || type === 'image') {
       const rs = (['r1', 'r2', 'r3', 'r4'] as const)
         .map((k) => ({ k, v: Number(s[k] ?? 0) }))
-        .filter((r) => r.v > 0 && !tokenOf(s, r.k));
+        .filter((r) => r.v > 0 && !tokenOf(s, r.k) && !(chrome && r.v === VARIANT_RADIUS));
       if (rs.length) {
         const values = [...new Set(rs.map((r) => num(r.v)))];
         site({
@@ -605,7 +685,11 @@ export function valueSites(ctx: LintContext, idx: TokenIndexes): ValueSite[] {
     if (hasLayout(s)) {
       const gap = (s['layoutGap'] as Record<string, number> | undefined) ?? {};
       const gaps = (['rowGap', 'columnGap'] as const).filter(
-        (k) => Number(gap[k] ?? 0) > 0 && !tokenOf(s, k) && relevantGap(s, k),
+        (k) =>
+          Number(gap[k] ?? 0) > 0 &&
+          !tokenOf(s, k) &&
+          relevantGap(s, k) &&
+          !(chrome && Number(gap[k]) === VARIANT_GAP[k]),
       );
       if (gaps.length) {
         const values = [...new Set(gaps.map((k) => num(Number(gap[k]))))];
@@ -620,7 +704,10 @@ export function valueSites(ctx: LintContext, idx: TokenIndexes): ValueSite[] {
       }
       const pad = (s['layoutPadding'] as Record<string, number> | undefined) ?? {};
       const pads = (['p1', 'p2', 'p3', 'p4'] as const).filter(
-        (k) => Number(pad[k] ?? 0) > 0 && !tokenOf(s, k),
+        (k) =>
+          Number(pad[k] ?? 0) > 0 &&
+          !tokenOf(s, k) &&
+          !(chrome && Number(pad[k]) === VARIANT_PADDING),
       );
       if (pads.length) {
         const values = [...new Set(pads.map((k) => num(Number(pad[k]))))];
