@@ -481,10 +481,12 @@ interface PairResult {
  * shape's touched set plus its ref chain's (Penpot
  * `add-touched-from-ref-chain`).
  *
- * Deliberate difference: a token applied on a touched attr whose value is
- * already the same on both sides (a stroke token that resolves to the new
- * main's colour) is carried too, with its group touched; Penpot only copies
- * the tokens of the attrs it rewrites, and drops that one.
+ * Deliberate difference: a token the copy applied itself (`filter.own`) on
+ * an attr whose value is already the same on both sides (a stroke token
+ * that resolves to the new main's colour) is carried too, with its group
+ * touched; Penpot only copies the tokens of the attrs it rewrites, and
+ * drops that one. A token the old main carries in its own layers stays
+ * behind (the new variant's applies).
  */
 function updateAttrsOnSwitch(
   b: PlanBuilder,
