@@ -28,6 +28,7 @@ import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { PlanBuilder } from './builder.ts';
 import { movedShape, resizeWithConstraints, selrectXY } from './geometry.ts';
 import { cloneComponent, SWAP_KEEP_ATTRS } from './instantiate.ts';
+import { recolorVectorsInto, type Recolor } from './overrides.ts';
 import {
   childIds,
   ComponentError,
@@ -70,6 +71,12 @@ export interface SwapOptions {
    * like the editor's swap panel).
    */
   keepTouched?: boolean;
+  /**
+   * The caller recolours the new copy's vector layers itself in the same
+   * write (an explicit `color` override): with `keepTouched`, their fills and
+   * strokes are neither carried over nor warned about.
+   */
+  recolored?: boolean;
 }
 
 export function planSwap(
@@ -127,6 +134,7 @@ export function swapInto(
   // they survive its deletion (Penpot `move-to-root-first`, which puts them
   // at index 0: appended here, so a copy sitting at the root keeps its index).
   const keep = opts.keepTouched ? collectTouched(b, libs, before, shape) : undefined;
+  const where = layerPath(before, shape);
   for (const s of keep?.swapped ?? []) {
     b.emit({
       type: 'mov-objects',
@@ -185,7 +193,12 @@ export function swapInto(
   const size = keep ? sizeToKeep(keep, shape, cc.objects[comp.mainInstanceId]) : undefined;
   if (size) resizeWithConstraints(b, pageId, rootId, size.width, size.height);
 
-  if (keep) keepTouched(b, libs, pageId, before, shape, rootId, keep, comp, size);
+  if (keep)
+    keepTouched(b, libs, pageId, before, shape, rootId, keep, comp, {
+      ...(size ? { size } : {}),
+      where,
+      recolored: opts.recolored === true,
+    });
   // Penpot names the new copy after its main (the layer name is not a swap
   // keep-attr): say so, selectors by the old name stop matching.
   const newName = String(b.shape(pageId, rootId)?.name ?? '');
@@ -868,9 +881,26 @@ function keepTouched(
   newRootId: Uuid,
   keep: KeepSet,
   comp: ComponentRecord,
-  size?: { width: number; height: number },
+  opts: {
+    size?: { width: number; height: number };
+    /** The old copy's layer path, for the warnings. */
+    where: string;
+    /** An explicit recolour follows in the same write (`SwapOptions.recolored`). */
+    recolored: boolean;
+  },
 ): void {
   const { base } = keep;
+  const { size } = opts;
+  // One colour on every visible vector paint of the old copy, overridden (by
+  // the copy or along its ref chain): the whole new icon ends in it.
+  const tint = opts.recolored
+    ? undefined
+    : wholeTint(before, original, keep, b.objects(pageId), newRootId);
+  const vector = (s: ShapeRecord | undefined) => !!s && VECTOR_TYPES.has(String(s.type));
+  /** Vector paint the caller recolours itself: not carried. */
+  const skipPaint = (s: ShapeRecord | undefined) => opts.recolored && vector(s);
+  /** Vector paint the tint or the caller's recolour covers: its loss is not warned. */
+  const quietPaint = (s: ShapeRecord | undefined) => (!!tint || opts.recolored) && vector(s);
   const target = componentLabel(comp);
   const byPath = new Map<string, Uuid>();
   for (const [id, p] of shapePaths(b.objects(pageId), newRootId)) byPath.set(p, id);
@@ -881,7 +911,11 @@ function keepTouched(
   const baseKeys = structuralKeys(base.objects, base.root.id as Uuid);
   const kept: string[] = [];
   const label = (s: ShapeRecord) => (s.id === original.id ? 'the copy' : `"${String(s.name)}"`);
+  /** Warnings name the copy by its layer path (the diff note sits on it already). */
+  const where = (s: ShapeRecord) =>
+    s.id === original.id ? `"${opts.where}"` : `"${String(s.name)}" in "${opts.where}"`;
   const skip = new Set(size ? ['geometry-group'] : []);
+  const paintSkip = new Set([...skip, ...PAINT_GROUPS]);
   if (size) kept.push(`the copy (size ${round2(size.width)}×${round2(size.height)})`);
   const related = new Set<Uuid>([newRootId]);
   const pair = (
@@ -893,30 +927,43 @@ function keepTouched(
     only?: Set<string>,
   ) => {
     related.add(relatedId);
+    const into = b.shape(pageId, relatedId)!;
     const r = updateAttrsOnSwitch(
       b,
       pageId,
-      b.shape(pageId, relatedId)!,
+      into,
       s,
       touched,
       b.shape(pageId, newRootId)!,
       original,
       refShape,
       base.root,
-      { skip, warn: own, ...(only ? { only } : {}) },
+      {
+        skip: skipPaint(s) || skipPaint(into) ? paintSkip : skip,
+        warn: own,
+        ...(only ? { only } : {}),
+      },
     );
     if (r.kept.length) kept.push(`${label(s)} (${r.kept.join(', ')})`);
     // the copy's own name: swapInto notes `renamed "old" → "new"` instead
-    const lost = s.id === original.id ? r.lost.filter((l) => !l.startsWith('name ')) : r.lost;
-    if (lost.length) b.warn(`overrides on ${label(s)} not kept in "${target}": ${lost.join('; ')}`);
+    const lost = r.lost.filter(
+      (l) =>
+        !(s.id === original.id && l.startsWith('name ')) &&
+        !(quietPaint(s) && /^(fills|strokes) /.test(l)),
+    );
+    if (lost.length) b.warn(`overrides on ${where(s)} not kept in "${target}": ${lost.join('; ')}`);
   };
   const notKept = (s: ShapeRecord, groups: string[], own: Set<string>) => {
     const normal = groups.filter(
-      (t) => !t.startsWith(SWAP_SLOT_PREFIX) && !skip.has(t) && own.has(t),
+      (t) =>
+        !t.startsWith(SWAP_SLOT_PREFIX) &&
+        !skip.has(t) &&
+        own.has(t) &&
+        !(quietPaint(s) && PAINT_GROUPS.has(t)),
     );
     if (normal.length)
       b.warn(
-        `overrides on ${label(s)} not kept: "${target}" has no layer with the same name and parent path (${normal.join(', ')})`,
+        `overrides on ${where(s)} not kept: "${target}" has no layer with the same name and parent path (${normal.join(', ')})`,
       );
   };
 
@@ -959,14 +1006,14 @@ function keepTouched(
       continue;
     }
     related.add(relatedId);
-    if (u.touched.some((t) => PAINT_GROUPS.has(t)))
+    if (u.touched.some((t) => PAINT_GROUPS.has(t)) && !skipPaint(u.shape))
       pair(u.shape, u.touched, u.own, relatedId, u.ref, PAINT_ATTRS);
     notKept(u.shape, nonPaint(u.touched), u.own);
   }
   // the new copy's extra siblings in a group recoloured alike (Close's one
   // path → both paths of Share)
   for (const [id, k] of newKeys) {
-    if (related.has(id)) continue;
+    if (related.has(id) || opts.recolored) continue;
     const first = uniform.get(groupOf(k));
     const old = first ? byRef.get(first) : undefined;
     const ref = first ? base.objects[first] : undefined;
@@ -1004,7 +1051,89 @@ function keepTouched(
     keepSwappedItem(b, pageId, before, s, related, origRefId!);
     kept.push(`"${String(s.name)}" (swapped copy)`);
   }
+  // what the per-layer rules left in the new main's colour (Alert's "!" dot)
+  if (tint && recolorVectorsInto(b, pageId, newRootId, tint, `"${opts.where}"`) > 0)
+    kept.push(`the colour ${tint.token ?? tint.hex} (every vector layer)`);
   if (kept.length) b.note(pageId, newRootId, `kept overrides: ${kept.join('; ')}`);
+}
+
+/** Layers a whole-copy recolour paints (`recolorVectorsInto`'s). */
+const VECTOR_TYPES = new Set(['path', 'bool', 'rect', 'circle']);
+
+/**
+ * The one paint (colour, opacity, token) of every visible stroke and solid
+ * fill of the vector layers of `rootId`'s tree; undefined when they differ
+ * or there is none.
+ */
+function uniformPaint(objects: Objects, rootId: Uuid): Recolor | undefined {
+  const seen = new Map<string, Recolor>();
+  for (const id of [rootId, ...getChildrenIds(objects, rootId)]) {
+    const s = objects[id];
+    if (!s || !VECTOR_TYPES.has(String(s.type)) || s['hidden'] === true) continue;
+    const tokens = (s['appliedTokens'] ?? {}) as Rec;
+    const add = (hex: unknown, opacity: unknown, token: unknown) => {
+      if (typeof hex !== 'string') return;
+      const c: Recolor = {
+        hex,
+        opacity: typeof opacity === 'number' ? opacity : 1,
+        token: typeof token === 'string' ? token : null,
+      };
+      seen.set(JSON.stringify({ ...c, hex: hex.toLowerCase() }), c);
+    };
+    for (const st of (s['strokes'] as Rec[] | undefined) ?? [])
+      if (st['hidden'] !== true) add(st['strokeColor'], st['strokeOpacity'], tokens['strokeColor']);
+    for (const f of (s['fills'] as Rec[] | undefined) ?? [])
+      add(f['fillColor'], f['fillOpacity'], tokens['fill']);
+  }
+  return seen.size === 1 ? [...seen.values()][0] : undefined;
+}
+
+const sameColor = (a: Recolor, b: Recolor) =>
+  a.hex.toLowerCase() === b.hex.toLowerCase() && Math.abs(a.opacity - b.opacity) < 1e-6;
+
+/**
+ * Deliberate difference (keepTouched): the whole old copy was recoloured to
+ * one paint (by itself or along its ref chain: the colour set on a main's
+ * nested icon) and both mains are drawn in one same colour (two icons of a
+ * set): that paint, for every visible vector paint of the new copy, whatever
+ * its layers (Alert's "!" dot takes the colour of Wave's strokes). Mains of
+ * other colours keep the per-layer rules (the variant's colour wins).
+ */
+function wholeTint(
+  before: Objects,
+  original: ShapeRecord,
+  keep: KeepSet,
+  newObjects: Objects,
+  newRootId: Uuid,
+): Recolor | undefined {
+  const recolored = keep.touched.some(
+    (t) => VECTOR_TYPES.has(String(t.shape.type)) && t.touched.some((g) => PAINT_GROUPS.has(g)),
+  );
+  if (!recolored) return undefined;
+  const copy = uniformPaint(before, original.id as Uuid);
+  const oldMain = uniformPaint(keep.base.objects, keep.base.root.id as Uuid);
+  const newMain = uniformPaint(newObjects, newRootId);
+  if (!copy || !oldMain || !newMain || !sameColor(oldMain, newMain)) return undefined;
+  if (sameColor(copy, oldMain) && copy.token === oldMain.token) return undefined;
+  return copy;
+}
+
+/**
+ * Where a copy sits, for messages: its name, its ancestors' inside the copy
+ * holding it, and the layer that copy sits in (`Nav / Alerts / Icon`).
+ */
+function layerPath(objects: Objects, shape: ShapeRecord): string {
+  const names = [String(shape.name)];
+  let cur = objects[shape.parentId as Uuid];
+  const seen = new Set<string>();
+  // up through the copy (its layers all have a shapeRef), then the first layer outside it
+  while (cur && cur.id !== ROOT_ID && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    names.unshift(String(cur.name));
+    if (!inCopy(cur)) break;
+    cur = objects[cur.parentId as Uuid];
+  }
+  return names.join(' / ');
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;

@@ -91,20 +91,21 @@ new top-level layers).
 </div>
 ```
 
-| Attribute                                     | Meaning                                                                                                                                                                                        | Patch                                                                                          |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `data-id`                                     | Existing layer. Omit it on new elements.                                                                                                                                                       | identity; unknown id = error; twice = error                                                    |
-| `data-type`                                   | `rect circle text group path bool image svg-raw`; absent on an existing layer = `frame` (board)                                                                                                | read-only; may be set on a new element to force a type                                         |
-| `data-name`                                   | Layer name                                                                                                                                                                                     | rename                                                                                         |
-| `data-sizing="h v"`                           | `fix \| fill \| auto` per axis (`layoutItemHSizing/VSizing`). Absent = `fix fix` (`auto auto` on an auto-width text). Shown on children of flex/grid boards and on layout boards (auto = hug). | sizing; changes trigger re-layout                                                              |
-| `data-grow`                                   | Text grow type `auto-width \| auto-height`; absent = `fixed`                                                                                                                                   | grow type + re-measure                                                                         |
-| `data-hidden`                                 | Hidden layer (never `display:none`, which would lose `display:flex`)                                                                                                                           | hide / show                                                                                    |
-| `data-locked`                                 | Blocked layer                                                                                                                                                                                  | lock / unlock                                                                                  |
-| `data-typography`                             | Library typography of the whole text (`path / name`, or `id:<uuid>`); on import also on a box, for the texts inside                                                                            | apply / remove                                                                                 |
-| `data-component`, `data-main`, `data-variant` | Component instance root, main flag, variant properties                                                                                                                                         | new element = new copy; on a copy: swap / switch (see Component copies); `data-main` read-only |
-| `data-tokens="slot:name, …"`                  | Applied tokens the style cannot show                                                                                                                                                           | edited key by key                                                                              |
-| `var(--token, value)`                         | Applied token (`fill`, `strokeColor`, `strokeWidth`, `r1..r4`, `rowGap/columnGap`, `p1..p4`, `opacity`, `width/height`, `layoutItemMin/Max*`, text `fill`)                                     | sets that `appliedTokens` key and writes the value                                             |
-| `d="…"`                                       | Elided path data                                                                                                                                                                               | leave as is, or write a full `d` (in place)                                                    |
+| Attribute                        | Meaning                                                                                                                                                                                        | Patch                                                                             |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `data-id`                        | Existing layer. Omit it on new elements.                                                                                                                                                       | identity; unknown id = error; twice = error                                       |
+| `data-type`                      | `rect circle text group path bool image svg-raw`; absent on an existing layer = `frame` (board)                                                                                                | read-only; may be set on a new element to force a type                            |
+| `data-name`                      | Layer name                                                                                                                                                                                     | rename                                                                            |
+| `data-sizing="h v"`              | `fix \| fill \| auto` per axis (`layoutItemHSizing/VSizing`). Absent = `fix fix` (`auto auto` on an auto-width text). Shown on children of flex/grid boards and on layout boards (auto = hug). | sizing; changes trigger re-layout                                                 |
+| `data-grow`                      | Text grow type `auto-width \| auto-height`; absent = `fixed`                                                                                                                                   | grow type + re-measure                                                            |
+| `data-hidden`                    | Hidden layer (never `display:none`, which would lose `display:flex`)                                                                                                                           | hide / show                                                                       |
+| `data-locked`                    | Blocked layer                                                                                                                                                                                  | lock / unlock                                                                     |
+| `data-typography`                | Library typography of the whole text (`path / name`, or `id:<uuid>`); on import also on a box, for the texts inside                                                                            | apply / remove                                                                    |
+| `data-component`, `data-variant` | Copy root (component `path / name`), variant properties                                                                                                                                        | new element = new copy; on a copy: swap / switch (see Component copies)           |
+| `data-main`, `data-variants`     | Main (`data-main="Path / Name"`; empty on a set's variants, which carry `data-variant`), variant set board (`data-variants="Set"`)                                                             | import: declares components (see Components declared in markup); patch: read-only |
+| `data-tokens="slot:name, …"`     | Applied tokens the style cannot show                                                                                                                                                           | edited key by key                                                                 |
+| `var(--token, value)`            | Applied token (`fill`, `strokeColor`, `strokeWidth`, `r1..r4`, `rowGap/columnGap`, `p1..p4`, `opacity`, `width/height`, `layoutItemMin/Max*`, text `fill`)                                     | sets that `appliedTokens` key and writes the value                                |
+| `d="…"`                          | Elided path data                                                                                                                                                                               | leave as is, or write a full `d` (in place)                                       |
 
 Conventions:
 
@@ -264,12 +265,43 @@ a copy of that component, where the element sits:
      layout pass and component sync run once); `plan.instances` reports
      `"Label" ×N (Component / Variant)` and the override count.
 3. Patch, existing copies: `data-component` / `data-variant` are printed on
-   every copy root, nested copies included (and mains, with `data-main`). Unchanged = nothing. A changed `data-variant` is one
+   every copy root, nested copies included. Unchanged = nothing. A changed `data-variant` is one
    `planSwitchVariant` per changed property; a changed `data-component` is a
    `planSwap` keeping overrides. Either refuses edits inside that copy in the
    same patch (its layers are replaced). Texts, names, `data-hidden` and
    paint edited inside a copy are plain `mod-obj`s without `ignoreTouched`,
    i.e. overrides (the backend marks `touched`), as `planOverride` does.
+
+### Components declared in markup (`declare.ts`, import)
+
+`data-main="Path / Name"` makes the element a component main;
+`data-variants="Set"` makes a board a variant set whose children are its
+variants, each `data-main` (empty: it takes the set's name) +
+`data-variant="Prop=Value, …"`. Copies of them may follow in the same markup.
+
+1. `extractDeclarations` checks what Penpot would refuse to open (anything
+   but variants inside a set, a main inside a main or a copy, a set inside a
+   component, a variant without values, a main without a name: `MarkupError`),
+   marks the elements and gives each main its component id. `declaredFile`
+   adds stand-ins of the new components so `extractInstances` resolves copies
+   of them; such a copy is measured as a clone of its main element (its box
+   and content, the copy's placement CSS), after the copies inside that main.
+2. The builder lays everything out as HTML; only the root of a clone is kept
+   (the slot).
+3. `declarationSteps`, run by `planInstanceSlots` between the copies (a main
+   after the copies inside it, a main holding copies of another new component
+   after that one): a plain main is `planCreateComponent`; a set is
+   `planCreateComponent` per variant then penpot-edit `planDefineVariantSet`
+   on the board as laid out (its layout and paint kept; Penpot's property
+   rules, warned). Import into an existing set (`parentId` = a variant
+   container) adds the top-level variants to it. `plan.components` reports
+   `component "Icon / Wave" <id> (main <id>)` and
+   `variant set <id> · Button: Kind=Primary|Ghost · Kind=Primary (component <id>, main <id>); …`.
+
+Read back prints `data-main="Name"` on plain mains, `data-variants` on the
+set and `data-main` + `data-variant` on its variants, so an unchanged round
+trip writes nothing. Patch does not declare: a new `data-main` /
+`data-variants` element is refused, pointing to import.
 
 ## How a patch is planned
 

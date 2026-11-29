@@ -188,10 +188,20 @@ class Decorator {
     }
     const comp = this.componentInfo(shape);
     if (comp) {
-      attrs.set(ATTR.component, comp.name);
-      if (shape['mainInstance']) attrs.set(ATTR.main, '');
+      // a main: data-main="Name"; a variant main of its set: data-main="" (the set names it)
+      if (!shape['mainInstance']) attrs.set(ATTR.component, comp.name);
+      else
+        attrs.set(
+          ATTR.main,
+          comp.variant &&
+            parent?.['isVariantContainer'] === true &&
+            parent['id'] === shape['variantId']
+            ? ''
+            : comp.name,
+        );
       if (comp.variant) attrs.set(ATTR.variant, comp.variant);
     }
+    if (shape['isVariantContainer'] === true) attrs.set(ATTR.variants, String(shape['name'] ?? ''));
 
     // Style clean-up.
     tidyStyle(style);

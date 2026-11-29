@@ -1668,8 +1668,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     for (const a of READ_ONLY_ATTRS) {
       if (t.el.attrs.has(a))
         errors.push(
-          a === ATTR.main
-            ? `${t.label}: data-main on a new element — create components with the components tool (create)`
+          a === ATTR.main || a === ATTR.variants
+            ? `${t.label}: ${a} on a new element: patch does not declare components; send it with write_markup mode "import" (target = the board to add it to; a variant set's id adds variants to that set), or use the components tool`
             : `${t.label}: ${a} on a new element needs data-component (the component to copy)`,
         );
     }
@@ -2016,7 +2016,7 @@ function diffDataAttrs(
     if (copyHead && (a === ATTR.component || a === ATTR.variant)) continue;
     if (get(t, a) !== get(b, a)) {
       errors.push(
-        `${t.label}: ${a} is read-only here (only a copy's data-component / data-variant can change; mains go through the components tool)`,
+        `${t.label}: ${a} is read-only here (only a copy's data-component / data-variant can change; rename mains, sets and variant values with the components tool)`,
       );
     }
   }

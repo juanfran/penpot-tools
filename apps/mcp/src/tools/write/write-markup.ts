@@ -52,7 +52,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
     {
       title: 'Write HTML markup to Penpot',
       description:
-        'patch: send back get_html({editable:true}) markup with your edits (data-id = existing layer, no data-id = new layer, prune deletes missing ones). data-component="Name" (+data-variant) = a component copy, data-name children override its layers. import: plain HTML → new board (into target: one child per top-level element). Mode defaults to patch when the markup has data-id. Guide: penpot://write-guide.',
+        'patch: send back get_html({editable:true}) markup with your edits (data-id = existing layer, no data-id = new layer, prune deletes missing ones). data-component="Name" (+data-variant) = a component copy, data-name children override its layers. import: plain HTML → new board (into target: one child per top-level element); data-main="Name" / data-variants="Set" declare components and variant sets. Mode defaults to patch when the markup has data-id. Guide: penpot://write-guide.',
       inputSchema: {
         markup: z.string().min(1),
         mode: z.enum(['patch', 'import']).optional(),
@@ -139,6 +139,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
             : plan.landed
           )
             .map((l) => `created ${l}`)
+            .concat((plan.components ?? []).map((l) => `created ${l}`))
             .concat(plan.instances ? [instancesLine(plan.instances)] : []);
         let link: LinkReport | undefined;
         const write: WritePlan = args.tokenize

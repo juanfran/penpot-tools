@@ -68,6 +68,7 @@ import {
   type ShapeRec,
 } from './shapes.ts';
 import { newId } from './build.ts';
+import { DECL_ATTR, type DeclStep } from './declare.ts';
 import {
   editTextContent,
   readTextParagraphs,
@@ -102,6 +103,8 @@ export interface ExtractOptions {
   topLayout: { layout: 'flex' | 'grid' | null; row: boolean };
   /** Patch: only elements without `data-id` are new instances. */
   mode: 'import' | 'patch';
+  /** Components declared in this markup (declare.ts): component id → its main element. */
+  declared?: ReadonlyMap<Uuid, MElement>;
 }
 
 /** Declarations a slot keeps: where the copy goes and how big it is. */
@@ -179,65 +182,147 @@ export function extractInstances(
         continue;
       }
       for (const w of resolved.warnings) warnings.push(`"${label0}": ${w}`);
+      const mainEl = opts.declared?.get(resolved.componentId);
+      if (mainEl) {
+        // a component declared in this markup: measured as a clone of its main, once
+        // the copies inside that main are slots themselves
+        pending.push({ n, parent, style, resolved, mainEl, el: cloneNode(n) });
+        continue;
+      }
       const library =
         resolved.fileId === opts.file.id ? null : libs.find((l) => l.id === resolved.fileId)!;
       const main = mainRootOf(library ?? opts.file, resolved.component);
       const size = main ? boxOf(main) : { width: 100, height: 100 };
-      const key = newId();
-      const layoutParent = parent.layout !== null;
-      const pct = (v: string | undefined) => !!v && v.trim().endsWith('%');
-      const fill = { w: false, h: false };
-      if (parent.layout === 'flex' && grows(style)) fill[parent.row ? 'w' : 'h'] = true;
-      if (parent.layout === 'flex' && style.get('align-self') === 'stretch')
-        fill[parent.row ? 'h' : 'w'] = true;
-      if (layoutParent && pct(style.get('width'))) fill.w = true;
-      if (layoutParent && pct(style.get('height'))) fill.h = true;
-      const authored = {
-        w: style.has('width') && !fill.w,
-        h: style.has('height') && !fill.h,
-      };
-      const sizing: InstanceSpec['sizing'] = {};
-      const ds = parseSizing(n.attrs.get(ATTR.sizing));
-      if (layoutParent) {
-        sizing.w = ds?.[0] ?? (fill.w ? 'fill' : authored.w ? 'fix' : undefined);
-        sizing.h = ds?.[1] ?? (fill.h ? 'fill' : authored.h ? 'fix' : undefined);
-        if (sizing.w === undefined) delete sizing.w;
-        if (sizing.h === undefined) delete sizing.h;
-      }
-      const spec: InstanceSpec = {
-        key,
-        el: cloneNode(n),
-        resolved,
-        library,
-        label: n.attrs.get(ATTR.name) ?? resolved.component.name,
-        authored,
-        sizing,
-      };
-      specs.push(spec);
-      // the slot: placement CSS, the main's size where nothing sizes it
-      const slot: DeclMap = new Map();
-      for (const [k, v] of style) if (SLOT_PROP.test(k)) slot.set(k, v);
-      if (style.has('transform') || style.has('rotate'))
-        warnings.push(`"${spec.label}": transform ignored on a component copy`);
-      const flex = parent.layout === 'flex';
-      if (!style.has('width') && !fill.w) slot.set('width', `${size.width}px`);
-      if (!style.has('height') && !fill.h) slot.set('height', `${size.height}px`);
-      if (flex && !grows(style) && !slot.has('flex-shrink')) slot.set('flex-shrink', '0');
-      // an empty flex box is a board on its own (never wrapped as a root)
-      if (opts.mode === 'import') slot.set('display', 'flex');
-      const attrs = new Map<string, string>();
-      for (const k of ['id', 'class']) if (n.attrs.has(k)) attrs.set(k, n.attrs.get(k)!);
-      attrs.set(ATTR.name, spec.label);
-      if (opts.mode === 'patch') attrs.set(ATTR.type, 'rect');
-      if (n.attrs.has(ATTR.sizing)) attrs.set(ATTR.sizing, n.attrs.get(ATTR.sizing)!);
-      attrs.set(INSTANCE_ATTR, key);
-      attrs.set('style', serializeStyle(slot));
-      n.attrs = attrs;
-      n.children = [];
+      toSlot({ n, parent, style, resolved, library, el: cloneNode(n) }, size);
     }
   };
+  /** Turn the instance element into its slot (`size`: the main's; or the main element, cloned). */
+  const toSlot = (d: Pending, size: { width: number; height: number } | MElement) => {
+    const { n, parent, style, resolved } = d;
+    const key = newId();
+    const layoutParent = parent.layout !== null;
+    const pct = (v: string | undefined) => !!v && v.trim().endsWith('%');
+    const fill = { w: false, h: false };
+    if (parent.layout === 'flex' && grows(style)) fill[parent.row ? 'w' : 'h'] = true;
+    if (parent.layout === 'flex' && style.get('align-self') === 'stretch')
+      fill[parent.row ? 'h' : 'w'] = true;
+    if (layoutParent && pct(style.get('width'))) fill.w = true;
+    if (layoutParent && pct(style.get('height'))) fill.h = true;
+    const authored = {
+      w: style.has('width') && !fill.w,
+      h: style.has('height') && !fill.h,
+    };
+    const sizing: InstanceSpec['sizing'] = {};
+    const ds = parseSizing(n.attrs.get(ATTR.sizing));
+    if (layoutParent) {
+      sizing.w = ds?.[0] ?? (fill.w ? 'fill' : authored.w ? 'fix' : undefined);
+      sizing.h = ds?.[1] ?? (fill.h ? 'fill' : authored.h ? 'fix' : undefined);
+      if (sizing.w === undefined) delete sizing.w;
+      if (sizing.h === undefined) delete sizing.h;
+    }
+    const spec: InstanceSpec = {
+      key,
+      el: d.el,
+      resolved,
+      library: d.library ?? null,
+      label: n.attrs.get(ATTR.name) ?? resolved.component.name,
+      authored,
+      sizing,
+    };
+    specs.push(spec);
+    // the slot: placement CSS, the main's size where nothing sizes it
+    const slot: DeclMap = new Map();
+    const flex = parent.layout === 'flex';
+    const clone = 'type' in size ? cloneMain(size) : undefined;
+    if (clone) {
+      // the main's own box (not where it sat), then the copy's placement
+      for (const [k, v] of parseStyle(clone.attrs.get('style')))
+        if (!PLACEMENT_PROP.test(k)) slot.set(k, v);
+      if (fill.w) slot.delete('width');
+      if (fill.h) slot.delete('height');
+    }
+    for (const [k, v] of style) if (SLOT_PROP.test(k)) slot.set(k, v);
+    if (style.has('transform') || style.has('rotate'))
+      warnings.push(`"${spec.label}": transform ignored on a component copy`);
+    if (!('type' in size)) {
+      if (!style.has('width') && !fill.w) slot.set('width', `${size.width}px`);
+      if (!style.has('height') && !fill.h) slot.set('height', `${size.height}px`);
+    }
+    if (flex && !grows(style) && !slot.has('flex-shrink')) slot.set('flex-shrink', '0');
+    // an empty flex box is a board on its own (never wrapped as a root)
+    if (opts.mode === 'import' && !clone) slot.set('display', 'flex');
+    const attrs = new Map<string, string>();
+    for (const k of ['id', 'class']) if (n.attrs.has(k)) attrs.set(k, n.attrs.get(k)!);
+    if (clone?.attrs.has('class'))
+      attrs.set('class', [clone.attrs.get('class'), attrs.get('class')].filter(Boolean).join(' '));
+    attrs.set(ATTR.name, spec.label);
+    if (opts.mode === 'patch') attrs.set(ATTR.type, 'rect');
+    else if (clone && clone.tag !== 'svg') attrs.set(ATTR.type, 'frame');
+    if (n.attrs.has(ATTR.sizing)) attrs.set(ATTR.sizing, n.attrs.get(ATTR.sizing)!);
+    attrs.set(INSTANCE_ATTR, key);
+    attrs.set('style', serializeStyle(slot));
+    if (clone)
+      for (const [k, v] of clone.attrs)
+        if (!attrs.has(k) && !k.startsWith('data-') && k !== 'style') attrs.set(k, v);
+    n.attrs = attrs;
+    n.children = clone ? clone.children : [];
+    if (clone) n.tag = clone.tag;
+  };
+  const pending: Array<Pending & { mainEl: MElement }> = [];
   visit(nodes, opts.topLayout);
+  // copies of components declared here, inner ones first (a Nav item main holding an Icon copy)
+  const contains = (root: MElement, node: MElement): boolean =>
+    root.children.some((c) => c.type === 'element' && (c === node || contains(c, node)));
+  while (pending.length) {
+    const i = pending.findIndex(
+      (d) => d.mainEl !== d.n && !pending.some((o) => contains(d.mainEl, o.n)),
+    );
+    if (i < 0) {
+      for (const d of pending) {
+        warnings.push(
+          `"${d.n.attrs.get(ATTR.name) ?? d.resolved.component.name}": a copy of "${componentFullName(d.resolved.component)}" inside its own main (or mains holding copies of each other); created as plain layers`,
+        );
+        d.n.attrs.delete(ATTR.component);
+        d.n.attrs.delete(ATTR.variant);
+      }
+      break;
+    }
+    const d = pending.splice(i, 1)[0]!;
+    toSlot(d, d.mainEl);
+  }
   return specs;
+}
+
+interface Pending {
+  n: MElement;
+  parent: { layout: 'flex' | 'grid' | null; row: boolean };
+  style: DeclMap;
+  resolved: ResolvedComponent;
+  library?: ReplicaFile | null;
+  el: MElement;
+}
+
+/** Placement of the main element itself (where it sat), not part of its box. */
+const PLACEMENT_PROP =
+  /^(position|left|top|right|bottom|flex|flex-grow|flex-shrink|flex-basis|align-self|justify-self|margin(-.*)?|z-index|grid-(row|column|area)(-.*)?|order)$/;
+
+/** A main element as a copy's stand-in: its box and content, none of its markers. */
+function cloneMain(main: MElement): MElement {
+  const c = cloneNode(main);
+  const strip = (e: MElement) => {
+    for (const a of [
+      DECL_ATTR,
+      INSTANCE_ATTR,
+      ATTR.main,
+      ATTR.variants,
+      ATTR.variant,
+      ATTR.component,
+    ])
+      e.attrs.delete(a);
+    for (const k of e.children) if (k.type === 'element') strip(k);
+  };
+  strip(c);
+  return c;
 }
 
 // ---------------------------------------------------------------------------
@@ -268,6 +353,8 @@ export interface InstanceSlotsInput {
   tokens: TokenResolver;
   catalog?: FontCatalog;
   serialize?: EditableMarkupOptions;
+  /** Components declared in the markup (declare.ts), made between the copies. */
+  steps?: readonly DeclStep[];
 }
 
 export interface InstanceReport {
@@ -311,7 +398,7 @@ const objectsOf = (run: Run): Objects => pageObjects(run.scratch, run.pageId);
  */
 export async function planInstanceSlots(
   input: InstanceSlotsInput,
-): Promise<WritePlan & { instances: InstanceReport; errors: string[] }> {
+): Promise<WritePlan & { instances: InstanceReport; components: string[]; errors: string[] }> {
   const { file, pageId } = input;
   const run: Run = {
     file,
@@ -329,15 +416,9 @@ export async function planInstanceSlots(
     overrides: 0,
   };
   const placed: Array<{ spec: InstanceSpec; id: Uuid; slot: Rec }> = [];
-  for (const c of input.base.changes) {
+  const place = (c: Change, spec: InstanceSpec) => {
     const cc = c as unknown as Rec;
-    const id = cc['id'] as Uuid | undefined;
-    const spec = id ? input.slots.get(id) : undefined;
-    if (!spec) {
-      push(run, { changes: [c] } as WritePlan);
-      continue;
-    }
-    if (c.type !== 'add-obj') continue; // nothing else may touch a slot
+    const id = cc['id'] as Uuid;
     const slot = cc['obj'] as Rec;
     const box = boxOf(slot as ShapeRec);
     const p = planInstantiate(run.scratch, spec.library, spec.resolved.componentId, {
@@ -345,26 +426,79 @@ export async function planInstanceSlots(
       parentId: cc['parentId'] as Uuid,
       x: box.x,
       y: box.y,
-      id: id!,
+      id,
     });
     const root = p.changes[0] as unknown as Rec;
     if (typeof cc['index'] === 'number') root['index'] = cc['index'];
     else delete root['index'];
     const parent = objectsOf(run)[cc['parentId'] as Uuid];
     const inCell = Object.values((parent?.['layoutGridCells'] ?? {}) as Record<string, Rec>).some(
-      (cell) => ((cell['shapes'] as string[] | undefined) ?? []).includes(id!),
+      (cell) => ((cell['shapes'] as string[] | undefined) ?? []).includes(id),
     );
     push(run, p, (w) => inCell && /grid layout: the copy was not assigned/.test(w));
-    placed.push({ spec, id: id!, slot });
-  }
+    placed.push({ spec, id, slot });
+  };
   const counts = new Map<string, number>();
-  for (const { spec, id, slot } of placed) {
-    await instanceOverrides(run, spec, id, slot);
-    const r = spec.resolved;
-    const comp = componentFullName(r.component);
-    const what = r.variant ? `${comp} / ${r.variant}` : comp;
-    const k = `"${spec.label}"\u0000${what}`;
-    counts.set(k, (counts.get(k) ?? 0) + 1);
+  const overrides = async (from: number) => {
+    for (const { spec, id, slot } of placed.slice(from)) {
+      await instanceOverrides(run, spec, id, slot);
+      const r = spec.resolved;
+      const comp = componentFullName(r.component);
+      const what = r.variant ? `${comp} / ${r.variant}` : comp;
+      const k = `"${spec.label}"\u0000${what}`;
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+    }
+  };
+  const components: string[] = [];
+  if (!input.steps?.length) {
+    for (const c of input.base.changes) {
+      const id = (c as unknown as Rec)['id'] as Uuid | undefined;
+      const spec = id ? input.slots.get(id) : undefined;
+      if (!spec) push(run, { changes: [c] } as WritePlan);
+      else if (c.type === 'add-obj') place(c, spec); // nothing else may touch a slot
+    }
+    await overrides(0);
+  } else {
+    // Components declared in the markup (declare.ts): the layers first, then
+    // each main once the copies inside it are made, then the other copies.
+    const waiting = new Map<Uuid, Change>();
+    const last: Change[] = [];
+    for (const c of input.base.changes) {
+      const id = (c as unknown as Rec)['id'] as Uuid | undefined;
+      const spec = id ? input.slots.get(id) : undefined;
+      if (spec) {
+        if (c.type === 'add-obj') waiting.set(id!, c);
+      } else if (c.type === 'reg-objects') last.push(c);
+      else push(run, { changes: [c] } as WritePlan);
+    }
+    const placeWaiting = async (ids: Iterable<Uuid>) => {
+      const from = placed.length;
+      for (const id of ids) {
+        const c = waiting.get(id);
+        if (!c) continue;
+        waiting.delete(id);
+        place(c, input.slots.get(id)!);
+      }
+      await overrides(from);
+    };
+    for (const step of input.steps) {
+      await placeWaiting([...waiting.keys()].filter((id) => step.slots.has(id)));
+      try {
+        push(run, step.run(run.scratch));
+        if (step.line) components.push(step.line);
+      } catch (err) {
+        if (!(err instanceof ComponentError)) throw err;
+        run.errors.push(`${step.label}: ${err.message}`);
+        return {
+          ...input.base,
+          instances: { lines: [], overrides: 0 },
+          components,
+          errors: run.errors,
+        };
+      }
+    }
+    await placeWaiting([...waiting.keys()]);
+    for (const c of last) push(run, { changes: [c] } as WritePlan);
   }
   const switched: string[] = [];
   for (const sw of input.switches ?? []) {
@@ -403,6 +537,7 @@ export async function planInstanceSlots(
     atomic: true,
     ...(run.notes.length ? { diffNotes: run.notes } : {}),
     instances: { lines, overrides: run.overrides },
+    components,
     errors: run.errors,
   };
 }
@@ -520,7 +655,9 @@ async function walkOverrides(
     const ref = c.attrs.get(ATTR.component);
     const variant = c.attrs.get(ATTR.variant);
     if (ref !== undefined || variant !== undefined) {
-      swapNested(run, id, ref, variant, `${label} / ${name}`);
+      // an explicit `color` on it recolours the new copy: the swap leaves its paint alone
+      const recolored = parseStyle(c.attrs.get('style')).has('color');
+      swapNested(run, id, ref, variant, `${label} / ${name}`, recolored);
       const target = objectsOf(run)[id]!;
       const attrs = layerAttrs(run, c, target, `${label} / ${name}`, false);
       if (Object.keys(attrs).length) {
@@ -551,6 +688,7 @@ function swapNested(
   ref: string | undefined,
   variant: string | undefined,
   label: string,
+  recolored = false,
 ): void {
   const target = objectsOf(run)[id]!;
   const current = target['componentId'] as Uuid | undefined;
@@ -572,6 +710,7 @@ function swapNested(
       planSwap(run.scratch, run.libs, id, r.componentId, {
         libraryFileId: r.fileId,
         keepTouched: true,
+        recolored,
       }),
     );
     run.overrides++;
