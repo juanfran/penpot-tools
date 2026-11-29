@@ -260,6 +260,11 @@ export interface TokenMatch {
   matches: string[];
   /** Of `matches`, the ones with the same value under every theme the user can switch to. */
   stable: string[];
+  /**
+   * Of `matches`, the ones that hold another value in some theme (theme
+   * aliases such as `color.accent`): a link to `pick` will not follow them.
+   */
+  themed: string[];
   /** Tokens with this value in another theme only. */
   elsewhere: Array<{ label: string; names: string[] }>;
   /**
@@ -279,7 +284,8 @@ export function matchToken(idx: TokenIndexes, kind: Kind, key: string | undefine
       : idx.others
           .map((o) => ({ label: o.label, names: o.byKey[kind].get(key) ?? [] }))
           .filter((o) => o.names.length);
-  return { matches, stable, elsewhere, ...pickOf(idx.current.refs, stable) };
+  const themed = matches.filter((n) => !stable.includes(n));
+  return { matches, stable, themed, elsewhere, ...pickOf(idx.current.refs, stable) };
 }
 
 function pickOf(refs: Map<string, string[]>, stable: string[]): { pick?: string } {
@@ -308,11 +314,25 @@ export function hasKind(idx: TokenIndexes, kind: Kind): boolean {
   return idx.current.byKey[kind].size > 0;
 }
 
+/**
+ * `; also equals theme alias {color.accent} (…)`: the value also matches
+ * tokens that change with the theme, which a link to the stable token will
+ * not follow. Empty when there are none.
+ */
+export function themedHint(themed: readonly string[]): string {
+  if (!themed.length) return '';
+  const names = themed
+    .slice(0, 3)
+    .map((n) => `{${n}}`)
+    .join(', ');
+  return `; also equals theme alias${themed.length > 1 ? 'es' : ''} ${names} (to follow theme switches: tokens op apply it)`;
+}
+
 /** Report one value. */
 function report(ctx: LintContext, idx: TokenIndexes, site: ValueSite): void {
   const { shape: s, attr, what, kind, key } = site;
   if (!hasKind(idx, kind)) return;
-  const { matches, stable, elsewhere, pick } = matchToken(idx, kind, key);
+  const { matches, stable, themed, elsewhere, pick } = matchToken(idx, kind, key);
   if (stable.length) {
     const first = pick ?? stable[0]!;
     const rest = stable.filter((n) => n !== first);
@@ -326,7 +346,7 @@ function report(ctx: LintContext, idx: TokenIndexes, site: ValueSite): void {
       'untokenized-value',
       'warning',
       s,
-      `${what} not tokenized: use {${first}}${more}${how}`,
+      `${what} not tokenized: use {${first}}${more}${how}${themedHint(themed)}`,
       { attr, fix: first },
     );
     return;
@@ -383,7 +403,70 @@ export { colorKey, showColor, familyKey, weightKey, num as numKey };
 export function checkUntokenized(ctx: LintContext): void {
   if (!hasTokens(ctx)) return;
   const idx = buildTokenIndexes(ctx);
-  for (const site of valueSites(ctx, idx)) report(ctx, idx, site);
+  // Colours inside one artwork (icon, illustration, SVG import) are one
+  // line on the artwork, not one per path.
+  const art = new Map<string, { artwork: Rec; sites: ValueSite[] }>();
+  for (const site of valueSites(ctx, idx)) {
+    const artwork = site.kind === 'color' ? ctx.artworkOf(site.shape) : undefined;
+    if (!artwork || !hasKind(idx, 'color')) {
+      report(ctx, idx, site);
+      continue;
+    }
+    const id = String(artwork['id']);
+    const entry = art.get(id) ?? { artwork, sites: [] };
+    entry.sites.push(site);
+    art.set(id, entry);
+  }
+  for (const { artwork, sites } of art.values()) {
+    if (sites.length === 1) report(ctx, idx, sites[0]!);
+    else reportArtwork(ctx, idx, artwork, sites);
+  }
+}
+
+const LIST = 4;
+
+/** `5 colours in artwork "Wave" not tokenized (12 layers): #a4dfcd ×9, …`. */
+function reportArtwork(
+  ctx: LintContext,
+  idx: TokenIndexes,
+  artwork: Rec,
+  sites: readonly ValueSite[],
+): void {
+  const byKey = new Map<string, { show: string; layers: Set<unknown> }>();
+  for (const site of sites) {
+    const k = site.key ?? site.what;
+    const e = byKey.get(k) ?? {
+      show: site.color ? showColor(site.color) : site.what,
+      layers: new Set(),
+    };
+    e.layers.add(site.shape['id']);
+    byKey.set(k, e);
+  }
+  const layers = new Set(sites.map((x) => x.shape['id'])).size;
+  const list = [...byKey.values()].sort((a, b) => b.layers.size - a.layers.size);
+  const shown = list
+    .slice(0, LIST)
+    .map((e) => (e.layers.size > 1 ? `${e.show} ×${e.layers.size}` : e.show))
+    .join(', ');
+  const more = list.length > LIST ? `, +${list.length - LIST} more` : '';
+  const fixes: string[] = [];
+  let themeOnly = false;
+  for (const [k, e] of byKey) {
+    const m = matchToken(idx, 'color', k);
+    if (m.stable.length) fixes.push(`${e.show} = {${m.pick ?? m.stable[0]!}}`);
+    else if (m.matches.length) themeOnly = true;
+  }
+  const tail = fixes.length
+    ? `; ${fixes.slice(0, 3).join(', ')}${fixes.length > 3 ? ` +${fixes.length - 3}` : ''}: tokens op link-matching links them`
+    : themeOnly
+      ? '; some match theme tokens in the active theme only'
+      : '';
+  ctx.report(
+    'untokenized-value',
+    fixes.length || themeOnly ? 'warning' : 'info',
+    artwork,
+    `${byKey.size} colours in artwork "${String(artwork['name'] ?? '')}" not tokenized (${layers} layers): ${shown}${more}${tail}`,
+  );
 }
 
 const STROKE_SIDES = ['strokeWidthTop', 'strokeWidthRight', 'strokeWidthBottom', 'strokeWidthLeft'];

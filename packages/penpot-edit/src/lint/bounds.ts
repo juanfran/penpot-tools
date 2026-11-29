@@ -10,6 +10,13 @@
  *     board that clips it → `warning` when partly cut, `error` when entirely
  *     outside (invisible).
  *
+ *   - a fill child of a flex board that hugs on that axis, where Penpot
+ *     gives it only its min size: on the main axis always, across when every
+ *     flow child fills (the editor turns such a parent to fixed) →
+ *     `warning` without a min size (it collapses), else `info`. A board
+ *     that overflows because it fills across a hugging row / column (sized
+ *     by its siblings, not its content) says so.
+ *
  * Texts are left to `text-overflow`, which compares their glyphs (not their
  * box) with clipping boards. Rotated layers and boards are skipped (their
  * axis-aligned box over-approximates), and so are hidden layers and the
@@ -56,7 +63,63 @@ function containingBoard(ctx: LintContext, s: Rec): Rec | undefined {
   return undefined;
 }
 
+type Axis = 'h' | 'v';
+const SIZING = { h: 'layoutItemHSizing', v: 'layoutItemVSizing' } as const;
+const WORD = { h: 'width', v: 'height' } as const;
+
+const isFlex = (s: Rec | undefined): s is Rec => !!s && isBoard(s) && s['layout'] === 'flex';
+const rowDir = (s: Rec) => String(s['layoutFlexDir'] ?? 'row').startsWith('row');
+const flowKids = (ctx: LintContext, s: Rec) =>
+  ctx.children(String(s['id'])).filter((c) => !c['hidden'] && !c['layoutItemAbsolute']);
+
+/**
+ * `s` fills `axis` across its flex parent, which hugs that axis: its size is
+ * the line's (its siblings'), not its content. Returns the parent's name.
+ */
+function fillsAcrossHug(ctx: LintContext, s: Rec, axis: Axis): string | undefined {
+  const p = ctx.parent(s);
+  if (!isFlex(p) || s['layoutItemAbsolute'] || s[SIZING[axis]] !== 'fill') return undefined;
+  if (p[SIZING[axis]] !== 'auto') return undefined;
+  const main: Axis = rowDir(p) ? 'h' : 'v';
+  return axis !== main ? String(p['name'] ?? '') : undefined;
+}
+
+/** Fill children Penpot can only give their min size (see the header). */
+function checkFillInHug(ctx: LintContext, s: Rec): void {
+  const p = ctx.parent(s);
+  if (!isFlex(p) || s['layoutItemAbsolute'] || ctx.hidden(p)) return;
+  const main: Axis = rowDir(p) ? 'h' : 'v';
+  for (const axis of ['h', 'v'] as const) {
+    if (s[SIZING[axis]] !== 'fill' || p[SIZING[axis]] !== 'auto') continue;
+    const kids = flowKids(ctx, p);
+    if (axis !== main && !kids.every((c) => c[SIZING[axis]] === 'fill')) continue;
+    const minOf = (c: Rec) =>
+      Number(c[axis === 'h' ? 'layoutItemMinW' : 'layoutItemMinH'] ?? 0) || 0;
+    // Main axis: its own min; across: the line is the largest min of all.
+    const min = axis === main ? minOf(s) : Math.max(0, ...kids.map(minOf));
+    const w = WORD[axis];
+    ctx.report(
+      'outside-parent',
+      min > 0 ? 'info' : 'warning',
+      s,
+      `fills ${w} in "${p['name']}" that hugs ${w}: ${
+        min > 0
+          ? `Penpot sizes it by min ${w}s (${fmt(min)}px), not its content`
+          : `Penpot collapses it (no min ${w})`
+      }`,
+      {
+        relatedId: String(p['id']) as never,
+        attr: SIZING[axis],
+        fix: `give "${p['name']}" a fixed ${w} (as the editor does), or size the child fix/auto`,
+      },
+    );
+  }
+}
+
 export function checkOutsideParent(ctx: LintContext): void {
+  for (const s of ctx.scope) {
+    if (!ctx.hidden(s)) checkFillInHug(ctx, s);
+  }
   for (const s of ctx.scope) {
     if (ctx.hidden(s) || isRotated(s)) continue;
     const parent = ctx.parent(s);
@@ -71,6 +134,8 @@ export function checkOutsideParent(ctx: LintContext): void {
       // A text's empty box area is invisible: compare its glyphs when known.
       const drawn = s['type'] === 'text' ? (glyphBox(s) ?? box) : box;
       if (!pb || contains(pb, drawn, TOL)) continue;
+      const vertical = drawn.y < pb.y - TOL || drawn.y + drawn.height > pb.y + pb.height + TOL;
+      const filled = fillsAcrossHug(ctx, parent, vertical ? 'v' : 'h');
       ctx.report(
         'outside-parent',
         'warning',
@@ -80,7 +145,9 @@ export function checkOutsideParent(ctx: LintContext): void {
         }`,
         {
           relatedId: String(parent['id']) as never,
-          fix: 'let it shrink (fill/auto sizing), or make the board hug or grow',
+          fix: filled
+            ? `"${parent['name']}" fills ${vertical ? 'height' : 'width'} in "${filled}" that hugs: Penpot sizes it from its siblings, not its content; make it hug (auto) or fixed`
+            : 'let it shrink (fill/auto sizing), or make the board hug or grow',
         },
       );
       continue;

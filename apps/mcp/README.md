@@ -73,7 +73,12 @@ screenshot: Rendered by Penpot (wasm renderer, 3911 ms) (390×844 px)
   `-` deleted, `↕` moved; layers inside a created/deleted parent are folded;
   long lists capped with counts).
 - **All** warnings (anything that could not be written exactly), and failed
-  preconditions with old → new values.
+  preconditions with old → new values. `layout:` lines (capped, aggregated)
+  name what the write's layout pass left out of its layout / clipping board
+  and fill children of a hugging parent — lint's `outside-parent`, on the
+  touched subtrees only, new issues only; a `dryRun` resize previews them.
+- `tokenize` / `link-matching` list values linked to a theme-safe token that
+  also equal a theme alias (`#0b6f6a={color.accent}`), to relink if needed.
 - `isError: true` when nothing was written (refused plan, precondition, Penpot
   rejection); `dryRun` says so and returns the simulated diff (and an
   approximate preview with `screenshot`).

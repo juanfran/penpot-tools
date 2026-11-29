@@ -13,6 +13,10 @@ import { parseHex } from './color.ts';
 
 type Rec = Record<string, unknown>;
 
+/** A path-like vector shape (what an SVG import makes). */
+const vector = (o: Parameters<typeof rect>[0]) =>
+  ({ ...rect(o), type: 'path', content: [] }) as unknown as Shape;
+
 function page(shapes: Shape[]) {
   const file = makeFile();
   seed(file, file.pageId, shapes);
@@ -106,6 +110,16 @@ describe('unnamed-layer', () => {
       ['Board', 'info', 'Sign in board'],
       ['Text', 'info', 'Sign in'],
     ]);
+  });
+
+  it('skips the inner paths of an artwork board', () => {
+    const icon = frame({ name: 'Search icon', x: 0, y: 0, width: 24, height: 24 });
+    const p = vector({ name: 'path', parentId: icon.id, frameId: icon.id });
+    const card = frame({ name: 'Card', x: 100, y: 0, width: 100, height: 100 });
+    const r = rect({ name: 'Rectangle', parentId: card.id, frameId: card.id });
+    const t = text({ name: 'Title', text: 'Hi' });
+    (t as unknown as Rec)['parentId'] = card.id;
+    expect(lint([icon, p, card, r, t], 'unnamed-layer').map((i) => i.name)).toEqual(['Rectangle']);
   });
 
   it('skips shapes inside component copies (names come from the main)', () => {
@@ -531,6 +545,36 @@ describe('unintended-overlap', () => {
     const p2 = rect({ name: 'Head', x: 5, y: 5, width: 10, height: 19, parentId: g.id });
     expect(lint([g, p1, p2], 'unintended-overlap')).toEqual([]);
   });
+  it('does not look inside artwork boards (only vector shapes), but checks the board itself', () => {
+    // GPT round 2: an SVG-imported wave board gave ~50 `overlaps "path"` infos.
+    const card = frame({ name: 'Card', x: 0, y: 0, width: 400, height: 300 });
+    const wave = frame({ name: 'Wave', x: 0, y: 0, width: 300, height: 200, parentId: card.id });
+    const band = (n: number) =>
+      vector({ name: 'path', x: 0, y: n * 20, width: 300, height: 120, parentId: wave.id });
+    const label = text({
+      name: 'Label',
+      text: 'High tide',
+      x: 250,
+      y: 150,
+      width: 100,
+      height: 40,
+    });
+    (label as unknown as Rec)['parentId'] = card.id;
+    const issues = lint([card, wave, band(0), band(1), band(2), label], 'unintended-overlap');
+    expect(issues).toEqual([]);
+    // As a group (the same artwork), the label over it is still reported.
+    const g = group({ name: 'Wave', x: 0, y: 0, width: 300, height: 200, parentId: card.id });
+    const inG = vector({ name: 'path', width: 300, height: 200, parentId: g.id });
+    expect(
+      lint([card, g, inG, label], 'unintended-overlap').map((i) => [i.name, i.message]),
+    ).toEqual([['Label', 'overlaps "Wave" by 50×40px']]);
+    // A board that also holds a text is not artwork: its overlaps count.
+    const mixed = frame({ name: 'Mixed', x: 500, y: 0, width: 300, height: 200 });
+    const t = text({ name: 'Caption', x: 500, y: 0, width: 100, height: 40 });
+    (t as unknown as Rec)['parentId'] = mixed.id;
+    const p = vector({ name: 'Shape', x: 520, y: 10, width: 100, height: 100, parentId: mixed.id });
+    expect(lint([mixed, t, p], 'unintended-overlap').map((i) => i.name)).toEqual(['Shape']);
+  });
 });
 
 describe('untokenized-value', () => {
@@ -663,6 +707,57 @@ describe('untokenized-value', () => {
     });
     expect(tokenized([copy])).toEqual([]);
   });
+  it('collapses the colours of one artwork into one line on the artwork', () => {
+    const wave = group({ name: 'Wave', x: 0, y: 0, width: 300, height: 200 });
+    const paints = ['#a4dfcd', '#a4dfcd', '#86c6b2', '#3366ff', '#1d1d1f'];
+    const paths = paints.map((c, i) =>
+      vector({
+        name: 'path',
+        y: i * 10,
+        parentId: wave.id,
+        fills: [{ fillColor: c, fillOpacity: 1 }],
+      }),
+    );
+    // One colour in an icon stays a normal line.
+    const icon = frame({ name: 'Icon', x: 400, y: 0, width: 24, height: 24, fills: [] });
+    const glyph = vector({
+      name: 'Glyph',
+      parentId: icon.id,
+      frameId: icon.id,
+      fills: [{ fillColor: '#123456', fillOpacity: 1 }],
+    });
+    const issues = tokenized([wave, ...paths, icon, glyph]);
+    expect(issues.map((i) => [i.name, i.severity, i.message])).toEqual([
+      [
+        'Wave',
+        'warning',
+        '4 colours in artwork "Wave" not tokenized (5 layers): #a4dfcd ×2, #86c6b2, #3366ff, #1d1d1f; #3366ff = {color.ink}, #1d1d1f = {color.text}: tokens op link-matching links them',
+      ],
+      ['Glyph', 'info', 'fill #123456 not tokenized (no token has this value)'],
+    ]);
+  });
+
+  it('names the theme aliases that also hold the value next to a theme-safe fix', () => {
+    const line = rect({ name: 'Line', fills: [{ fillColor: '#0b6f6a', fillOpacity: 1 }] });
+    const file = page([line]);
+    withTokens(
+      file,
+      {
+        core: { 'color.sea.600': ['color', '#0b6f6a'], 'color.sea.400': ['color', '#3aa39b'] },
+        'theme/light': { 'color.accent': ['color', '{color.sea.600}'] },
+        'theme/dark': { 'color.accent': ['color', '{color.sea.400}'] },
+      },
+      {
+        themes: { 'Mode/Light': ['core', 'theme/light'], 'Mode/Dark': ['core', 'theme/dark'] },
+        activeThemes: ['Mode/Light'],
+      },
+    );
+    const [issue] = lintDesign(file, { pageId: file.pageId, checks: ['untokenized-value'] }).issues;
+    expect([issue!.fix, issue!.message]).toEqual([
+      'color.sea.600',
+      'fill #0b6f6a not tokenized: use {color.sea.600}; tokens op link-matching links it; also equals theme alias {color.accent} (to follow theme switches: tokens op apply it)',
+    ]);
+  });
 });
 
 describe('outside-parent', () => {
@@ -745,6 +840,90 @@ describe('outside-parent', () => {
       ['Gone', 'error', 'outside board "Card" that clips it: invisible'],
       ['Cut', 'warning', 'clipped by board "Card" (10px right cut off)'],
     ]);
+  });
+
+  it('counts a text by its line boxes and without hanging trailing spaces', () => {
+    // Opus round 2: "Summary" (340 = its board) was 2.45px out because of
+    // the space after "is"; a 40px value at line-height 1.1 was 3.8px out
+    // above and below because of the font's content area.
+    const col = frame({
+      name: 'Hero copy',
+      x: 0,
+      y: 0,
+      width: 340,
+      height: 110,
+      layout: 'flex',
+      layoutFlexDir: 'column',
+    });
+    const summary = text({ name: 'Summary', x: 0, y: 0, width: 340, height: 44 });
+    const seg = (o: Rec) => ({ fontSize: '15', lineHeight: '1.47', height: 19.53, x: 0, ...o });
+    (summary as unknown as Rec)['parentId'] = col.id;
+    (summary as unknown as Rec)['positionData'] = [
+      seg({ y: 20.74, width: 342.45, text: 'High water at 14:22. Your best paddling window is ' }),
+      seg({ y: 42.74, width: 61, text: 'builds in.' }),
+    ];
+    const value = text({ name: 'Value', x: 0, y: 44, width: 120, height: 44 });
+    (value as unknown as Rec)['parentId'] = col.id;
+    (value as unknown as Rec)['positionData'] = [
+      {
+        x: 0,
+        y: 44 + 22 + 26,
+        width: 110,
+        height: 52,
+        fontSize: '40',
+        lineHeight: '1.1',
+        text: '1.8',
+      },
+    ];
+    // A word that is wider than the board is still out.
+    const long = text({ name: 'Long', x: 0, y: 88, width: 340, height: 22 });
+    (long as unknown as Rec)['parentId'] = col.id;
+    (long as unknown as Rec)['positionData'] = [
+      seg({ y: 108.74, width: 380, text: 'Supercalifragilisticexpialidocious-and-more ' }),
+    ];
+    expect(run([col, summary, value, long])).toEqual([
+      [
+        'Long',
+        'warning',
+        'sticks out of layout board "Hero copy" (31px right): the overflow is clipped',
+      ],
+    ]);
+  });
+
+  it('flags fill children Penpot can only give their min size in a hugging parent', () => {
+    const row = frame({
+      name: 'Toolbar',
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 40,
+      layout: 'flex',
+      layoutFlexDir: 'row',
+      layoutItemHSizing: 'auto',
+      layoutItemVSizing: 'auto',
+    });
+    const kid = (name: string, o: Rec) =>
+      rect({ name, width: 80, height: 40, parentId: row.id, frameId: row.id, ...o });
+    const grow = kid('Grow', { layoutItemHSizing: 'fill' });
+    const tall = kid('Tall', { layoutItemVSizing: 'fill', layoutItemMinH: 40 });
+    const fixed = kid('Fixed', {});
+    // Across: one fill child next to a fixed one stretches to it, fine.
+    expect(run([row, grow, tall, fixed])).toEqual([
+      [
+        'Grow',
+        'warning',
+        'fills width in "Toolbar" that hugs width: Penpot collapses it (no min width)',
+      ],
+    ]);
+    // Across with every child filling: sized by the mins.
+    const all = [grow, tall, fixed].map((k) => ({ ...k, layoutItemVSizing: 'fill' }) as Shape);
+    expect(run([row, ...all]).filter((i) => /height/.test(String(i[2])))).toEqual(
+      ['Grow', 'Tall', 'Fixed'].map((n) => [
+        n,
+        'info',
+        'fills height in "Toolbar" that hugs height: Penpot sizes it by min heights (40px), not its content',
+      ]),
+    );
   });
 
   it('an absolute item of a layout board is checked against the clip, not the flow', () => {

@@ -100,6 +100,48 @@ export class LintContext {
     return !!s['shapeRef'];
   }
 
+  private readonly artworkMemo = new Map<string, boolean>();
+
+  /**
+   * An illustration / icon container: a group or a board without layout
+   * whose whole subtree is vector shapes (paths, bools, ellipses, rects,
+   * svg-raw, groups), at least one of them not a rect. Its children overlap
+   * and carry raw colours on purpose (SVG imports, drawn artwork).
+   */
+  isArtwork(s: Rec): boolean {
+    const t = s['type'];
+    if ((t !== 'group' && t !== 'frame') || isRoot(s) || hasLayout(s)) return false;
+    const id = String(s['id']);
+    const memo = this.artworkMemo.get(id);
+    if (memo !== undefined) return memo;
+    let vector = false;
+    const ok = (n: Rec, depth: number): boolean => {
+      if (depth > 50) return false;
+      for (const c of this.children(String(n['id']))) {
+        const ct = c['type'];
+        if (ct === 'path' || ct === 'bool' || ct === 'circle' || ct === 'svg-raw') vector = true;
+        else if (ct === 'group') {
+          if (!ok(c, depth + 1)) return false;
+        } else if (ct !== 'rect') return false;
+        if (ct === 'bool' && !ok(c, depth + 1)) return false;
+      }
+      return true;
+    };
+    const res = ok(s, 0) && vector;
+    this.artworkMemo.set(id, res);
+    return res;
+  }
+
+  /** The outermost artwork container holding `s` (not `s` itself), if any. */
+  artworkOf(s: Rec): Rec | undefined {
+    let out: Rec | undefined;
+    for (const a of this.ancestors(s)) {
+      if (!this.isArtwork(a)) break;
+      out = a;
+    }
+    return out;
+  }
+
   path(s: Rec): string {
     const id = String(s['id']);
     let p = this.paths.get(id);

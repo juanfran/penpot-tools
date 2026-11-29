@@ -90,6 +90,12 @@ export interface LinkedValue {
   what: string;
   /** `{color.action}`, `typography "Brand / H1"`, `colour "Brand / Ink"`. */
   to: string;
+  /**
+   * Linked to a token that holds the value in every theme, while theme
+   * aliases (`color.accent`) hold it in the active theme only: the link will
+   * not follow a theme switch or an edit of those aliases.
+   */
+  alsoThemed?: { value: string; tokens: string[] };
 }
 
 export interface UnlinkedValue {
@@ -242,17 +248,19 @@ export function linkMatchingInto(
       reason,
       candidates,
     });
-  const linkToken = (site: ValueSite, token: string) => {
+  const linkToken = (site: ValueSite, token: string, themed: readonly string[]) => {
     applyTokenInto(
       b,
       { pageId, shapeIds: [id(site.shape)], token, attributes: site.keys, expandGroups: false },
       catalog,
     );
+    const value = idx.current.byName[site.kind].get(token)?.show;
     linked.push({
       shapeId: id(site.shape),
       name: name(site.shape),
       what: site.what,
       to: `{${token}}`,
+      ...(themed.length && value ? { alsoThemed: { value, tokens: [...themed] } } : {}),
     });
   };
 
@@ -321,7 +329,7 @@ export function linkMatchingInto(
     const pick =
       stable.length === 1 ? stable[0] : m.pick && stable.includes(m.pick) ? m.pick : undefined;
     if (pick) {
-      linkToken(site, pick);
+      linkToken(site, pick, m.themed);
       if (typoSite) linkedTypo.add(id(site.shape));
       continue;
     }
@@ -415,6 +423,30 @@ export function summarize(
         .join(', ')}${top.length > LIST_MAX ? `, +${top.length - LIST_MAX} more` : ''}`,
     );
   } else parts.push('linked nothing');
+  const themed = new Map<string, { tokens: string[]; layers: Set<Uuid> }>();
+  for (const l of linked) {
+    if (!l.alsoThemed) continue;
+    const e = themed.get(l.alsoThemed.value) ?? { tokens: l.alsoThemed.tokens, layers: new Set() };
+    e.layers.add(l.shapeId);
+    themed.set(l.alsoThemed.value, e);
+  }
+  if (themed.size) {
+    const list = [...themed]
+      .sort((a, b) => b[1].layers.size - a[1].layers.size)
+      .slice(0, LIST_MAX)
+      .map(
+        ([v, e]) =>
+          `${v}=${e.tokens
+            .slice(0, 3)
+            .map((t) => `{${t}}`)
+            .join('/')} (${e.layers.size} layer${e.layers.size === 1 ? '' : 's'})`,
+      );
+    parts.push(
+      `also equal theme aliases: ${list.join(', ')}${
+        themed.size > LIST_MAX ? `, +${themed.size - LIST_MAX} more` : ''
+      }: relink with tokens apply if they should follow the theme`,
+    );
+  }
   const LABEL: Record<UnlinkedValue['reason'], string> = {
     ambiguous: 'ambiguous (several match: apply one)',
     'theme-specific': 'theme-specific (match in the active theme only)',
