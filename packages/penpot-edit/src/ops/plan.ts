@@ -6,6 +6,7 @@
 import { checkSelector } from '../find/selector.ts';
 import { didYouMean, PageQuery, suggestShapes } from '../find/find.ts';
 import { ROOT_ID } from '../apply/util.ts';
+import { ALL_NOOP, noopOpsWarning, targetsLabel, type NoopOp } from '../noop.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { finalizePlan, PlanContext, PlanError } from './context.ts';
 import { centerOf, GeometryEdit, translation } from './geometry.ts';
@@ -68,6 +69,7 @@ export function planEdit(
   const ctx = new PlanContext(file, input.pageId, opts);
   const results: OpResult[] = [];
   const remeasure: Uuid[] = [];
+  const noops: NoopOp[] = [];
   input.ops.forEach((op, i) => {
     ctx.label = `op #${i} (${String((op as { op?: unknown })?.op)})`;
     if (!op || typeof op !== 'object' || !OP_KINDS.has(op.op)) {
@@ -77,7 +79,13 @@ export function planEdit(
     // measured and re-laid out by `executeWrite`, after the other ops
     if (op.op === 'remeasure')
       for (const t of targets) if (!remeasure.includes(t)) remeasure.push(t);
+    const before = ctx.changes.length;
     const created = op.op === 'remeasure' ? [] : runOp(ctx, op, targets, results, opts);
+    if (op.op !== 'remeasure' && ctx.changes.length === before)
+      noops.push({
+        index: i,
+        label: `${op.op} ${targetsLabel(targets.map((t) => ctx.describe(t)))}`.trim(),
+      });
     results.push({ op: op.op, targets, created });
     ctx.rootIds.push(...(created.length ? created : targets.filter((t) => ctx.shape(t))));
   });
@@ -91,14 +99,13 @@ export function planEdit(
       inverse: [],
       preconditions: [],
       diff: [],
-      warnings: remeasure.length
-        ? [...ctx.warnings]
-        : [...ctx.warnings, 'nothing to change: every op was already satisfied'],
+      warnings: remeasure.length ? [...ctx.warnings] : [...ctx.warnings, ALL_NOOP],
       rootIds: [...new Set(ctx.rootIds)],
       results,
       ...extra,
     };
   }
+  if (noops.length) ctx.warnings.push(noopOpsWarning(noops, input.ops.length));
   const atomic = input.atomic ?? input.ops.some((o) => TREE_OPS.has(o.op));
   const plan = finalizePlan(file, ctx.changes, ctx.warnings, ctx.rootIds, { atomic });
   return { ...plan, results, ...extra };

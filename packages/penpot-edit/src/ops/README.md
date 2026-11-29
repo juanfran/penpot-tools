@@ -37,7 +37,8 @@ parents before children).
 | `text`                    | text content, substring (case-insensitive) or `/regex/`                                                                                                                                                        |
 | `token`, `tokenAttr`      | applied token name pattern, optionally only on one attribute (`fill`, `r1`…)                                                                                                                                   |
 | `fill`, `stroke`, `color` | hex (`#333`), or `{ color, tolerance }` (RGB distance); `fill` includes the text fills                                                                                                                         |
-| `component`               | `true` / `'main'` / `'copy'` / `{ kind, componentId, name }` (name or `Path / Name`)                                                                                                                           |
+| `component`               | `true` / `'main'` / `'copy'` / `{ kind, componentId, name }` (name or `Path / Name`); `false` = not a main/copy head and not inside a copy (layers inside a main match)                                        |
+| `has`                     | a descendant (any depth) matches this nested selector                                                                                                                                                          |
 | `within`, `childOf`       | ancestor / direct parent: an id or a nested selector                                                                                                                                                           |
 | `hidden`, `locked`        | the shape's own flag                                                                                                                                                                                           |
 | `any`                     | list of selectors, ORed                                                                                                                                                                                        |
@@ -107,10 +108,17 @@ with a warning, so a selector can mix types.
   `layoutJustifyContent`, `layoutJustifyItems`, `layoutAlignContent`,
   `layoutAlignItems`, `layoutGridDir`, `layoutGridRows`, `layoutGridColumns`.
   Turning a layout on fills Penpot's defaults (`initial-flex-layout` /
-  `initial-grid-layout`).
+  `initial-grid-layout`). A new grid track count moves the cells as
+  Penpot's add/remove track (`resizeGridTracks`, `layout/grid-cells.ts`):
+  tracks change at the end; children of cut cells go to free cells, with
+  tracks added on the other axis for them (warned).
 - Layout item: `layoutItemHSizing`, `layoutItemVSizing`, `layoutItemMinW/MaxW/MinH/MaxH`,
   `layoutItemAlignSelf`, `layoutItemAbsolute`, `layoutItemZIndex`,
   `layoutItemMargin`, `layoutItemMarginType` (warned when the parent has no layout).
+  Penpot's layout ignores `layoutItemAlignSelf: stretch` (and `layoutAlignItems:
+stretch`, warned): on a flex child it also sets the cross-axis sizing to
+  `fill` unless `props` sets that sizing (warned either way); in a grid it is
+  warned (alignment is the cell's).
 
 Setting by value an attribute that has a token applied (`fills` ↔ `fill`,
 `strokes`, `r1`…, `opacity`, `layoutGap`, `layoutPadding`, margins, min/max,

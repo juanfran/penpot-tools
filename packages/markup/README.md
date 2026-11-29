@@ -162,7 +162,7 @@ emits round-trips. Changed or new declarations must map to Penpot:
 | `opacity`, `mix-blend-mode`, `filter/backdrop-filter: blur()`                                                                                                                                               | `opacity`, `blendMode`, `blur`                                                                                  |
 | `overflow:hidden`                                                                                                                                                                                           | `showContent: false` (clip)                                                                                     |
 | `display:flex` + `flex-direction/-wrap`, `align-items/-content`, `justify-content`, `gap`, `row-gap`, `column-gap`, `padding*`                                                                              | flex layout (reverse directions kept; turning a board into a grid is not supported yet)                         |
-| `grid-template-columns/rows` (same track count)                                                                                                                                                             | grid tracks                                                                                                     |
+| `grid-template-columns/rows` (count changes add/remove tracks at the end, as Penpot's track edits; children of cut cells re-placed, warned)                                                                 | grid tracks + cells                                                                                             |
 | `margin*` on a flex/grid child                                                                                                                                                                              | `layoutItemMargin` (negative too; on a `fill` layer warned: Penpot's fill stays inside a fixed board's padding) |
 | `flex:1`, `width:100%` (flex child)                                                                                                                                                                         | `fill` sizing (when `data-sizing` is unchanged)                                                                 |
 | `min-/max-width/height`, `z-index`, `align-self`, `position:absolute` on a flex child                                                                                                                       | `layoutItemMin*/Max*`, `layoutItemZIndex`, `layoutItemAlignSelf`, `layoutItemAbsolute`                          |
@@ -347,8 +347,11 @@ moves something, which is then correct).
 
 ## Limits
 
-- Grid: cell placement, track count changes and adding children to grid
-  boards are refused in patch mode.
+- Grid: cell placement and adding children to grid boards are refused in
+  patch mode. A track count change adds/removes tracks at the end (Penpot's
+  add/remove track via penpot-edit `resizeGridTracks`); children whose cell
+  was cut go to the free cells in reading order, with rows (or columns, when
+  only rows changed) added for them, warned.
 - Components: copies, overrides, swaps and variant switches as above;
   creating components, detaching and resetting go through the components
   tool. Copies are not added to grid boards in patch mode (as any new layer).

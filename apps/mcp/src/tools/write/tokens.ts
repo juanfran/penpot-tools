@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
   composePlans,
+  noopOpsWarning,
   planApplyToken,
   planLinkMatching,
   planTokens,
@@ -9,8 +10,10 @@ import {
   type ApplyTokenOp,
   type LinkMatchingOp,
   type LinkReport,
+  type NoopOp,
   type ReplicaFile,
   type TokenOp,
+  type TokenWritePlan,
   type UnapplyTokenOp,
   type Uuid,
   type WritePlan,
@@ -100,23 +103,31 @@ export function registerTokensTool(server: McpServer): void {
         else runs.push({ kind, ops: [op], first: i });
       });
       const reports: string[] = [];
-      const multi = (args.ops as Op[]).length > 1;
+      const total = (args.ops as Op[]).length;
+      const multi = total > 1;
+      const noops: NoopOp[] = [];
       const steps = runs.map((r) => (cur: ReplicaFile): WritePlan => {
         const firstOpIndex = multi ? r.first : undefined;
-        if (r.kind === 'lib')
-          return planTokens(cur, r.ops as unknown as TokenOp[], { catalog, firstOpIndex });
         if (r.kind === 'link') {
           const op = targetOf(r.ops[0]!, pageId) as unknown as LinkMatchingOp;
           const p = planLinkMatching(cur, op, { catalog });
           reports.push(linkLine(p.link, firstOpIndex));
+          if (multi && p.changes.length === 0)
+            noops.push({ index: r.first, label: 'link-matching' });
           return p;
         }
         const ops = r.ops.map((o) => targetOf(o, pageId));
-        return r.kind === 'apply'
-          ? planApplyToken(cur, ops as unknown as ApplyTokenOp[], { catalog, firstOpIndex })
-          : planUnapplyToken(cur, ops as unknown as UnapplyTokenOp[], { firstOpIndex });
+        const p: TokenWritePlan =
+          r.kind === 'lib'
+            ? planTokens(cur, r.ops as unknown as TokenOp[], { catalog, firstOpIndex })
+            : r.kind === 'apply'
+              ? planApplyToken(cur, ops as unknown as ApplyTokenOp[], { catalog, firstOpIndex })
+              : planUnapplyToken(cur, ops as unknown as UnapplyTokenOp[], { firstOpIndex });
+        if (multi) noops.push(...(p.noopOps ?? []));
+        return p;
       });
       const plan = steps.length === 1 ? steps[0]!(file) : composePlans(file, steps);
+      if (noops.length) plan.warnings.push(noopOpsWarning(noops, total));
       return runWrite({
         tool: 'tokens',
         ctx,

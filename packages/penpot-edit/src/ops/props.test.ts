@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { planEdit } from './plan.ts';
-import { frame, makeFile, obj, rect, roundTrip, seed, text } from './test-helpers.ts';
+import { frame, makeFile, obj, rect, roundTrip, seed, text, uuid } from './test-helpers.ts';
 
 function scene() {
   const f = makeFile();
@@ -169,6 +169,50 @@ describe('set', () => {
     );
     expect(obj(removed, s.p, s.card.id).layoutFlexDir).toBeUndefined();
     expect(obj(removed, s.p, s.box.id).layoutItemHSizing).toBeUndefined();
+  });
+
+  it('layoutItemAlignSelf stretch implies fill on the cross axis (Penpot stretches by fill)', () => {
+    const s = scene();
+    const flex = planEdit(s.f, {
+      pageId: s.p,
+      ops: [{ op: 'set', ids: s.card.id, props: { layout: 'flex', layoutFlexDir: 'column' } }],
+    });
+    const base = roundTrip(s.f, flex);
+    const plan = planEdit(base, {
+      pageId: s.p,
+      ops: [
+        { op: 'set', ids: s.box.id, props: { layoutItemAlignSelf: 'stretch' } },
+        {
+          op: 'set',
+          ids: s.body.id,
+          props: { layoutItemAlignSelf: 'stretch', layoutItemHSizing: 'fix' },
+        },
+      ],
+    });
+    const post = roundTrip(base, plan);
+    expect(obj(post, s.p, s.box.id)).toMatchObject({
+      layoutItemAlignSelf: 'stretch',
+      layoutItemHSizing: 'fill',
+    });
+    expect(obj(post, s.p, s.body.id).layoutItemHSizing).toBe('fix');
+    expect(plan.warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(
+          /op #0.*"Box": layoutItemAlignSelf stretch → layoutItemHSizing: fill/,
+        ),
+        expect.stringMatching(/op #1.*"Body".*does not stretch.*layoutItemHSizing fix kept/),
+      ]),
+    );
+    // a row board: the cross axis is the height; align-items stretch is warned
+    const row = planEdit(s.f, {
+      pageId: s.p,
+      ops: [
+        { op: 'set', ids: s.card.id, props: { layout: 'flex', layoutAlignItems: 'stretch' } },
+        { op: 'set', ids: s.box.id, props: { layoutItemAlignSelf: 'stretch' } },
+      ],
+    });
+    expect(obj(roundTrip(s.f, row), s.p, s.box.id).layoutItemVSizing).toBe('fill');
+    expect(row.warnings.join('\n')).toMatch(/layoutAlignItems stretch resizes no child/);
   });
 
   it('inapplicable props are skipped with a warning (bulk-safe)', () => {
@@ -464,5 +508,73 @@ describe('rename {index} in reading order', () => {
     expect(obj(post, p, k2.id).name).toBe('R2');
     expect([g1, g2, g3].map((x) => obj(post, p, x.id).name)).toEqual(['G1', 'G2', 'G3']);
     expect([k3, k1].map((x) => obj(post, p, x.id).name)).toEqual(['X1', 'X2']);
+  });
+});
+
+describe('set grid tracks', () => {
+  it('a new column count moves the cells as Penpot does (cut children re-placed, warned)', () => {
+    const f = makeFile();
+    const p = f.pageId;
+    const fr = { type: 'flex', value: 1 };
+    const g = frame({ name: 'Stats', x: 0, y: 0, width: 400, height: 100, layout: 'grid' });
+    const kids = ['A', 'B', 'C', 'D'].map((name, i) =>
+      rect({ name, parentId: g.id, frameId: g.id, x: i * 100, y: 0, width: 50, height: 50 }),
+    );
+    const cellIds = kids.map(() => uuid());
+    Object.assign(g as unknown as Record<string, unknown>, {
+      layoutGridDir: 'row',
+      layoutGridColumns: [fr, fr, fr, fr],
+      layoutGridRows: [fr],
+      layoutGridCells: Object.fromEntries(
+        kids.map((k, i) => [
+          cellIds[i]!,
+          {
+            id: cellIds[i]!,
+            row: 1,
+            column: i + 1,
+            rowSpan: 1,
+            columnSpan: 1,
+            position: 'manual',
+            alignSelf: 'auto',
+            justifySelf: 'auto',
+            shapes: [k.id],
+          },
+        ]),
+      ),
+    });
+    seed(f, p, [g, ...[...kids].reverse()]);
+    const plan = planEdit(f, {
+      pageId: p,
+      ops: [{ op: 'set', ids: g.id, props: { layoutGridColumns: [fr, fr] } }],
+    });
+    const post = obj(roundTrip(f, plan), p, g.id);
+    expect(post['layoutGridRows']).toHaveLength(2);
+    const at = Object.values(post['layoutGridCells'] as Record<string, any>)
+      .filter((c) => c.shapes.length)
+      .map((c) => `${c.row},${c.column}`);
+    expect(at.sort()).toEqual(['1,1', '1,2', '2,1', '2,2']);
+    expect(plan.warnings.join('\n')).toMatch(/grid "Stats": added 1 row \(1fr\)/);
+    expect(plan.warnings.join('\n')).toMatch(/"C" row 1, column 3 → row 2, column 1/);
+  });
+});
+
+describe('no-op ops in a batch', () => {
+  it('are named (index + target) when other ops change something', () => {
+    const s = scene();
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [
+        { op: 'set', ids: s.box.id, props: { opacity: 0.5 } },
+        { op: 'show', ids: s.body.id },
+        { op: 'show', ids: [s.note.id, s.other.id] },
+        { op: 'rename', ids: s.card.id, name: 'Card' },
+      ],
+    });
+    expect(plan.changes.length).toBeGreaterThan(0);
+    expect(plan.warnings).toContain(
+      'nothing to change in 3 of 4 ops: #1 show "Body"; #2 show "Note" +1; #3 rename "Card"',
+    );
+    const none = planEdit(s.f, { pageId: s.p, ops: [{ op: 'show', ids: s.body.id }] });
+    expect(none.warnings).toEqual(['nothing to change: every op was already satisfied']);
   });
 });

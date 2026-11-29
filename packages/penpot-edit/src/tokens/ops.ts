@@ -154,7 +154,9 @@ export function planTokens(
   const base = opts.firstOpIndex;
   list.forEach((op, i) => {
     b.label = base !== undefined || list.length > 1 ? `op #${(base ?? 0) + i} (${op.op})` : '';
-    if (runOp(b, op)) valuesMayChange = true;
+    b.track((base ?? 0) + i, opLabel(op), () => {
+      if (runOp(b, op)) valuesMayChange = true;
+    });
   });
   b.label = '';
   if (valuesMayChange && opts.propagate !== false) {
@@ -167,6 +169,13 @@ export function planTokens(
   if (changesTokenLibrary(plan.changes) && plan.changes.some((c) => c.type === 'mod-obj'))
     plan.atomic = true;
   return plan;
+}
+
+/** `update-token color.bg`, `activate-theme Light`: the op and what it names. */
+function opLabel(op: TokenOp): string {
+  const o = op as unknown as Record<string, unknown>;
+  const what = [o['name'], o['set'], o['theme'], o['path']].find((x) => typeof x === 'string');
+  return what ? `${op.op} ${String(what)}` : op.op;
 }
 
 // ---------------------------------------------------------------------------

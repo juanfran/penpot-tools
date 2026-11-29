@@ -151,6 +151,9 @@ Dialect (it is the converter's own output):
   carry no transform: they are laid out in its unrotated frame, and turning
   the board turns them with it. No scale/skew; no new layers inside a
   rotated board in patch mode.
+- A new \`grid-template-columns\`/\`-rows\` count adds/removes tracks at the end
+  (as Penpot): added tracks are empty cells, children of cut cells move to free
+  cells in reading order (rows added if needed, warned).
 - \`prune: true\` deletes layers of the target missing from the markup (without
   it they are kept and warned).
 - Not in patch: margins outside flex/grid, % sizes outside flex/grid, floats,
@@ -252,7 +255,8 @@ in front of X. Indexes are 0-based.
 Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fills:[{fillColor:'#111111', fillOpacity:1}]}}\`.
 On a text, \`fills\` and the font props are written into every paragraph and
 run (as Penpot's editor does); a font change re-measures the text and keeps
-its grow type. Messages name ops \`op #N\`, 0-based like \`$N\` (in every tool).
+its grow type. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizing to
+\`fill\` (Penpot stretches by fill only). Messages name ops \`op #N\`, 0-based like \`$N\` (in every tool); one warning lists the ops of a batch that changed nothing.
 Fills are \`{fillColor, fillOpacity}\` (or \`fillColorGradient\`); strokes
 \`{strokeColor, strokeOpacity, strokeWidth, strokeAlignment: inner|center|outer, strokeStyle}\`.
 Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius tip, \`width\` = other/that radius × H/W; strokes take \`strokeColorGradient\`): \`{fillColorGradient:{type:'linear', startX:0.5, startY:0, endX:0.5, endY:1, width:1, stops:[{color:'#ffd166', opacity:1, offset:0}, {color:'#ef476f', opacity:1, offset:1}]}, fillOpacity:1}\`.
@@ -264,8 +268,10 @@ Keys are ANDed: \`id\` / \`ids\` (exact layer ids), \`name\` (exact, glob \`Icon
 layer named \`Cards / Desk card\` matches its parts too),
 \`type\` (board, group, rect, ellipse, path, text, image, bool, svg-raw; or a
 list), \`text\`, \`token\`, \`tokenAttr\`, \`fill\`/\`stroke\`/\`color\` (hex or
-\`{color, tolerance}\`), \`component\` (true, main, copy, \`{name}\`), \`within\` /
-\`childOf\` (id or selector), \`hidden\`, \`locked\`, \`any\` (list, ORed), \`limit\`.
+\`{color, tolerance}\`), \`component\` (true, main, copy, \`{name}\`; false = not a main/copy head nor
+inside a copy), \`within\` / \`childOf\` (id or selector), \`has\` (a descendant
+matches: \`{component:{name:'Row'}, has:{text:'Sun 6'}}\`), \`hidden\`, \`locked\`,
+\`any\` (list, ORed: alternatives for the same layer), \`limit\`.
 \`find\` pages with \`offset\` (a cut list ends with \`next: offset N\`).
 
 ## components

@@ -641,6 +641,18 @@ describe('tokens', () => {
     const tokens = await h!.callTool('get_page_tokens');
     expect(tokens.text).toMatch(/set "Kitchen" \(active\)/);
     expect(tokens.text).toMatch(/color\.brand var\(--color-brand\) color #1d6f42/);
+    // a batch names the ops that changed nothing
+    const again = await h!.callTool('tokens', {
+      ops: [
+        { op: 'apply', ids: [fx.ids.button], token: 'color.brand' },
+        { op: 'update-token', name: 'radius.card', value: '24' },
+        { op: 'update-token', name: 'radius.card', value: '32' },
+      ],
+    });
+    expect(again.isError, again.text).toBe(false);
+    expect(again.text).toMatch(
+      /nothing to change in 2 of 3 ops: #0 apply color\.brand; #1 update-token radius\.card/,
+    );
   });
 
   it('undo of a token update after later edits of its layers: token level, says so', async () => {

@@ -105,7 +105,8 @@ export class PlanContext {
   mod(id: Uuid, attrs: Record<string, unknown>, opts: { ignoreTouched?: boolean } = {}): void {
     const s = this.need(id);
     const ops = Object.entries(attrs)
-      .filter(([k, v]) => !sameValue(s[k], v))
+      // `hidden` / `blocked` false on a shape without the flag shows nothing new
+      .filter(([k, v]) => !sameValue(s[k], v) && !(v === false && FLAGS.has(k) && !s[k]))
       .map(([attr, val]) => ({
         type: 'set' as const,
         attr,
@@ -133,6 +134,8 @@ export class PlanContext {
     return getParentIds(this.objects(), id);
   }
 }
+
+const FLAGS = new Set(['hidden', 'blocked']);
 
 function sameValue(a: unknown, b: unknown): boolean {
   if ((a === undefined || a === null) && (b === undefined || b === null)) return true;

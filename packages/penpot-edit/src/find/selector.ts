@@ -70,10 +70,15 @@ export interface Selector {
   stroke?: string | ColorQuery;
   /** Fill or stroke color. */
   color?: string | ColorQuery;
-  /** Component instances. `true` = any instance head. */
-  component?: true | 'main' | 'copy' | 'any' | ComponentQuery;
+  /**
+   * Component instances. `true` = any instance head. `false` = plain layers:
+   * not a main or copy head and not inside a copy (layers inside a main match).
+   */
+  component?: boolean | 'main' | 'copy' | 'any' | ComponentQuery;
   /** Has an ancestor (at any depth) with this id or matching this selector. */
   within?: Uuid | Selector;
+  /** Has a descendant (at any depth) matching this selector. */
+  has?: Selector;
   /** Direct parent is this id or matches this selector. */
   childOf?: Uuid | Selector;
   /** The shape's own `hidden` flag. */
@@ -113,6 +118,7 @@ const SELECTOR_KEYS = new Set([
   'component',
   'within',
   'childOf',
+  'has',
   'hidden',
   'locked',
   'any',
@@ -205,6 +211,11 @@ export function checkSelector(sel: unknown, where = 'selector'): string[] {
     const v = s[k];
     if (v !== undefined && typeof v !== 'string') errors.push(...checkSelector(v, `${where}.${k}`));
   }
+  if (s['has'] !== undefined) {
+    if (typeof s['has'] === 'string')
+      errors.push(`${where}.has: expected a selector (use within/childOf for ids)`);
+    else errors.push(...checkSelector(s['has'], `${where}.has`));
+  }
   if (s['any'] !== undefined) {
     if (!Array.isArray(s['any'])) errors.push(`${where}.any: expected an array of selectors`);
     else
@@ -215,13 +226,13 @@ export function checkSelector(sel: unknown, where = 'selector'): string[] {
   const c = s['component'];
   if (
     c !== undefined &&
-    c !== true &&
+    typeof c !== 'boolean' &&
     c !== 'main' &&
     c !== 'copy' &&
     c !== 'any' &&
     (typeof c !== 'object' || c === null)
   ) {
-    errors.push(`${where}.component: expected true, "main", "copy", "any" or an object`);
+    errors.push(`${where}.component: expected true, false, "main", "copy", "any" or an object`);
   }
   return errors;
 }
