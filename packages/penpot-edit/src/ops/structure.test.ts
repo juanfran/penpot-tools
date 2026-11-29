@@ -546,6 +546,9 @@ describe('targets', () => {
       planEdit(s.f, { pageId: s.p, ops: [{ op: 'hide', selector: { name: 'nope' } }] }),
     ).toThrow(/matched no shape/);
     expect(() =>
+      planEdit(s.f, { pageId: s.p, ops: [{ op: 'hide', selector: { path: 'B / R1' } }] }),
+    ).toThrow(`did you mean: ${s.r1.id} "A / r1"`);
+    expect(() =>
       planEdit(s.f, { pageId: s.p, ops: [{ op: 'hide', ids: s.r1.id, selector: { name: 'r1' } }] }),
     ).toThrow(/exactly one of ids or selector/);
     expect(() => planEdit(s.f, { pageId: s.p, ops: [{ op: 'hide', ids: '$3' }] })).toThrow(

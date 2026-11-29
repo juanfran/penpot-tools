@@ -724,6 +724,10 @@ describe('read tools', () => {
     expect(res.text).toContain(`${fx.ids.title} text Recipe card / Title "Lemon risotto"`);
     const bad = await h!.callTool('find', { selector: { colour: 'red' } });
     expect(bad.isError).toBe(true);
+    const none = await h!.callTool('find', { selector: { path: 'Card / title' } });
+    expect(none.isError, none.text).toBe(false);
+    expect(none.text).toMatch(/find: 0 match/);
+    expect(none.text).toContain(`did you mean: ${fx.ids.title} "Recipe card / Title"`);
   });
 
   it('lint answers with the issues contract', async () => {

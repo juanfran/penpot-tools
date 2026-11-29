@@ -48,7 +48,8 @@ export interface Selector {
    * `Card / Header / *`; a bare `/` stays part of a layer name).
    * `*` is any single layer name (or a glob inside a segment), `**` any number
    * of layers. Matched against the end of the shape's path; start with `/`
-   * to anchor it at the page root.
+   * to anchor it at the page root. A layer named with ` / ` (`Cards / Desk
+   * card`) matches as one segment or as one segment per part.
    */
   path?: string;
   /** Shape type(s). Aliases: board=frame, ellipse=circle, boolean=bool, svg=svg-raw, rectangle=rect. */
@@ -250,28 +251,58 @@ export function compileTextPattern(p: string): Pattern {
   return (s) => s.toLowerCase().includes(needle);
 }
 
-/** Path pattern → matcher over the list of layer names from the page root. */
+/** ` / ` (with spaces) separates path segments; a bare `/` is part of a name. */
+const SEG_SEP = /\s+\/\s+/;
+
+/**
+ * Path pattern → matcher over the list of layer names from the page root.
+ * Layer names may themselves contain ` / ` (component mains and copies are
+ * named with their path, `Cards / Desk card`): a run of pattern segments can
+ * match the parts of one such name, and the first layer of an unanchored
+ * match may be entered at any of its ` / ` parts (`Desk card / Title`).
+ */
 export function compilePathPattern(p: string): (names: string[]) => boolean {
   const anchored = p.trimStart().startsWith('/');
-  // Only ` / ` (with spaces) separates segments: layer names often carry a
-  // bare `/` (`Icon/arrow`).
   const segs = (anchored ? p.trimStart().slice(1) : p)
-    .split(/\s+\/\s+/)
+    .split(SEG_SEP)
     .map((x) => x.trim())
     .filter((x) => x.length > 0);
   const pats = segs.map((s) => (s === '**' ? null : compilePattern(s)));
-  const matchFrom = (names: string[], i: number, j: number): boolean => {
-    if (j === pats.length) return i === names.length;
-    const pat = pats[j];
-    if (pat === null) {
-      for (let k = i; k <= names.length; k++) if (matchFrom(names, k, j + 1)) return true;
-      return false;
-    }
-    return i < names.length && pat(names[i]!) && matchFrom(names, i + 1, j + 1);
-  };
   return (names) => {
-    if (anchored) return matchFrom(names, 0, 0);
-    for (let start = 0; start <= names.length; start++) if (matchFrom(names, start, 0)) return true;
+    const parts = names.map((n) => n.split(SEG_SEP));
+    const memo = new Map<number, boolean>();
+    // Layers i.. against segments j..; `off` > 0 enters layer i at its part `off`.
+    const from = (i: number, j: number, off = 0): boolean => {
+      const key = (i * (pats.length + 1) + j) * 64 + off;
+      const hit = memo.get(key);
+      if (hit !== undefined) return hit;
+      let r = false;
+      if (j === pats.length) r = i === names.length && off === 0;
+      else if (pats[j] === null) {
+        for (let k = i; k <= names.length && !r; k++) r = from(k, j + 1);
+      } else if (i < names.length) {
+        const ps = parts[i]!;
+        const whole = off === 0 ? names[i]! : ps.slice(off).join(' / ');
+        // one segment for the (rest of the) name…
+        r = pats[j]!(whole) && from(i + 1, j + 1);
+        // …or one segment per ` / ` part of it
+        const n = ps.length - off;
+        if (!r && n > 1 && j + n <= pats.length) {
+          let all = true;
+          for (let t = 0; t < n && all; t++)
+            all = pats[j + t] !== null && pats[j + t]!(ps[off + t]!);
+          r = all && from(i + 1, j + n);
+        }
+      }
+      memo.set(key, r);
+      return r;
+    };
+    if (anchored) return from(0, 0);
+    for (let i = 0; i <= names.length; i++) {
+      if (from(i, 0)) return true;
+      const n = i < names.length ? Math.min(parts[i]!.length, 64) : 0;
+      for (let off = 1; off < n; off++) if (from(i, 0, off)) return true;
+    }
     return false;
   };
 }

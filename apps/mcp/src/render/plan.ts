@@ -278,6 +278,44 @@ export function parseViewBox(
   return { x: n[0]!, y: n[1]!, width: n[2]!, height: n[3]! };
 }
 
+/** A window of the rendered content in design px from its top-left; a missing side runs to the edge. */
+export interface RenderRegion {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * `region` clamped to a `width`×`height` content box. Throws `invalid-input`
+ * when it leaves nothing (starts past the content's edge).
+ */
+export function clampRegion(region: RenderRegion, width: number, height: number): Box {
+  for (const [k, v] of Object.entries(region)) {
+    if (v !== undefined && !(Number.isFinite(v) && v >= 0)) {
+      throw new PenpotRenderError('invalid-input', `region.${k} must be a number ≥ 0, got ${v}.`);
+    }
+  }
+  const x = Math.min(region.x ?? 0, width);
+  const y = Math.min(region.y ?? 0, height);
+  const w = Math.min(region.width ?? width - x, width - x);
+  const h = Math.min(region.height ?? height - y, height - y);
+  if (!(w > 0 && h > 0)) {
+    throw new PenpotRenderError(
+      'invalid-input',
+      `region ${JSON.stringify(region)} is outside the content (${Math.round(width)}×${Math.round(height)} design px).`,
+    );
+  }
+  return { x, y, width: w, height: h };
+}
+
 export interface FitResult {
   /** Factor applied on top of `scale` so the PNG fits `maxSize` (≤ 1). */
   fit: number;

@@ -34,6 +34,8 @@ export interface FindResult {
   /** Matches before `limit`. */
   total: number;
   truncated: boolean;
+  /** No match: up to 3 layers whose name is close to the selector's name/path. */
+  suggestions?: FindMatch[];
 }
 
 export interface FindArgs {
@@ -71,7 +73,88 @@ export function findShapes(file: ReplicaFile, args: FindArgs): FindResult {
   }
   const limit = args.limit ?? args.selector.limit;
   const matches = limit !== undefined ? all.slice(0, limit) : all;
-  return { matches, total: all.length, truncated: matches.length < all.length };
+  const res: FindResult = { matches, total: all.length, truncated: matches.length < all.length };
+  if (all.length === 0) {
+    const sug = suggestShapes(file, args.selector, args.pageId);
+    if (sug.length) res.suggestions = sug;
+  }
+  return res;
+}
+
+/** Literal needles (lower case) of a selector's name/path patterns; regexes are skipped. */
+function needles(sel: Selector | undefined, out: string[] = []): string[] {
+  if (!sel || typeof sel !== 'object') return out;
+  const literal = (seg: string) =>
+    seg
+      .split(/[*?]+/)
+      .map((x) => x.trim())
+      .reduce((a, b) => (b.length > a.length ? b : a), '')
+      .toLowerCase();
+  const add = (p: unknown, lastSegment: boolean) => {
+    if (typeof p !== 'string' || /^\/.*\/[a-z]*$/s.test(p.trim())) return;
+    // a path's most specific literal segment: the last one that has one
+    const segs = lastSegment
+      ? p
+          .trim()
+          .replace(/^\//, '')
+          .split(/\s+\/\s+/)
+      : [p];
+    for (let i = segs.length - 1; i >= 0; i--) {
+      const lit = literal(segs[i]!);
+      if (lit.length >= 2) {
+        out.push(lit);
+        return;
+      }
+    }
+  };
+  add(sel.name, false);
+  add(sel.path, true);
+  if (typeof sel.component === 'object') add(sel.component.name, false);
+  for (const s of Array.isArray(sel.any) ? sel.any : []) needles(s, out);
+  for (const r of [sel.within, sel.childOf]) if (typeof r === 'object') needles(r, out);
+  return out;
+}
+
+/**
+ * For a selector that matched nothing: up to `max` layers whose name (or the
+ * last ` / ` part of it) equals, contains or is contained in the selector's
+ * name / last path segment, case-insensitive. Exact names first.
+ */
+export function suggestShapes(
+  file: ReplicaFile,
+  sel: Selector,
+  pageId?: Uuid,
+  max = 3,
+): FindMatch[] {
+  const ns = [...new Set(needles(sel))];
+  if (!ns.length) return [];
+  const exact: FindMatch[] = [];
+  const near: FindMatch[] = [];
+  for (const pid of pageId ? [pageId] : file.data.pages) {
+    if (!file.data.pagesIndex[pid]) continue;
+    const q = new PageQuery(file, pid);
+    for (const id of q.order()) {
+      const name = String(q.objects[id]?.name ?? '').toLowerCase();
+      const cut = name.lastIndexOf(' / ');
+      const tail = cut >= 0 ? name.slice(cut + 3).trim() : name;
+      if (ns.some((n) => n === name || n === tail)) {
+        exact.push(q.describe(id));
+        if (exact.length >= max) return exact;
+      } else if (
+        near.length < max &&
+        ns.some((n) => name.includes(n) || (tail.length >= 3 && n.includes(tail)))
+      ) {
+        near.push(q.describe(id));
+      }
+    }
+  }
+  return [...exact, ...near].slice(0, max);
+}
+
+/** `did you mean: <id> "<path>"; …` for a selector that matched nothing ('' if none). */
+export function didYouMean(sug: FindMatch[] | undefined): string {
+  if (!sug?.length) return '';
+  return `did you mean: ${sug.map((m) => `${m.id} "${m.path}"`).join('; ')}`;
 }
 
 /** Selector evaluation over one page, with per-page caches. */

@@ -6,6 +6,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { toEditableMarkup } from '@penpot-tools/markup';
 import {
+  didYouMean,
   findShapes,
   LINT_CHECKS,
   lintDesign,
@@ -175,6 +176,7 @@ export function registerEngineReadTools(server: McpServer): void {
             (pageId ? '' : ` @${m.page}`),
         );
       }
+      if (res.suggestions) lines.push(didYouMean(res.suggestions));
       return ok(lines.join('\n'));
     }),
   );

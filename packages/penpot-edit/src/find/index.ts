@@ -1,5 +1,7 @@
 export {
   findShapes,
+  suggestShapes,
+  didYouMean,
   PageQuery,
   SelectorError,
   componentKind,

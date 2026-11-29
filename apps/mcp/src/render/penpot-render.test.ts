@@ -5,6 +5,7 @@ import {
   buildRenderQuery,
   cachePolicyFor,
   chooseRenderer,
+  clampRegion,
   classifyRequest,
   errorCodeForStatus,
   fitToMaxSize,
@@ -195,6 +196,24 @@ describe('parseViewBox', () => {
     expect(parseViewBox('-20,-20 180 140')).toEqual({ x: -20, y: -20, width: 180, height: 140 });
     expect(parseViewBox(null)).toBeNull();
     expect(parseViewBox('0 0 x 1')).toBeNull();
+  });
+});
+
+describe('clampRegion', () => {
+  it('fills missing sides to the edge and clamps to the content', () => {
+    expect(clampRegion({}, 400, 300)).toEqual({ x: 0, y: 0, width: 400, height: 300 });
+    expect(clampRegion({ y: 100 }, 400, 300)).toEqual({ x: 0, y: 100, width: 400, height: 200 });
+    expect(clampRegion({ x: 350, width: 100, height: 50 }, 400, 300)).toEqual({
+      x: 350,
+      y: 0,
+      width: 50,
+      height: 50,
+    });
+  });
+
+  it('refuses a window past the edge or a negative side', () => {
+    expect(() => clampRegion({ y: 300 }, 400, 300)).toThrow(/outside the content \(400×300/);
+    expect(() => clampRegion({ x: -1 }, 400, 300)).toThrow(/region.x must be/);
   });
 });
 

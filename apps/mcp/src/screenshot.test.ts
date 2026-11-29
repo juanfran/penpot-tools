@@ -3,7 +3,15 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { CHROMIUM_ARGS, prepareOutputPath, renderScreenshot, saveScreenshot } from './screenshot';
+import { decodePng, pixelAt } from './render/png';
+import {
+  CHROMIUM_ARGS,
+  prepareOutputPath,
+  renderScreenshot,
+  saveScreenshot,
+  sliceHint,
+  type ScreenshotOutput,
+} from './screenshot';
 
 describe('screenshot browser', () => {
   it('keeps fractional glyph advances so line breaks match Penpot', async () => {
@@ -152,6 +160,79 @@ describe('renderScreenshot', () => {
     );
     expect(shot).toMatchObject({ width: 160, height: 160 });
   }, 30_000);
+});
+
+describe('renderScreenshot region', () => {
+  const tall =
+    '<div style="width: 400px; height: 3000px; background: linear-gradient(red 0 1500px, blue 1500px 3000px)"></div>';
+
+  it('renders only the window, at full scale, and reports it', async () => {
+    const shot = await render(tall, { region: { y: 1400, height: 500 } });
+    expect(shot).toMatchObject({
+      width: 400,
+      height: 500,
+      fullWidth: 400,
+      fullHeight: 3000,
+      trimmed: false,
+      region: { x: 0, y: 1400, width: 400, height: 500 },
+    });
+    const img = decodePng(Buffer.from(shot.base64, 'base64'));
+    expect([img.width, img.height]).toEqual([400, 500]);
+    expect(pixelAt(img, 200, 50).slice(0, 3)).toEqual([255, 0, 0]);
+    expect(pixelAt(img, 200, 300).slice(0, 3)).toEqual([0, 0, 255]);
+  }, 30_000);
+
+  it('clamps to the content and refuses a window past its edge', async () => {
+    const shot = await render(tall, { region: { y: 2800, height: 2000 } });
+    expect(shot).toMatchObject({ height: 200, region: { y: 2800, height: 200 } });
+    await expect(render(tall, { region: { y: 3000 } })).rejects.toThrow(/outside the content/);
+  }, 30_000);
+});
+
+describe('sliceHint', () => {
+  const out = (o: Partial<ScreenshotOutput>): ScreenshotOutput => ({
+    base64: '',
+    width: 1440,
+    height: 7200,
+    fullWidth: 1440,
+    fullHeight: 7200,
+    trimmed: false,
+    scale: 1,
+    pixelWidth: 1440,
+    pixelHeight: 7200,
+    ...o,
+  });
+  const caps = { shrunk: false, maxWidth: 1600, maxHeight: 2000 };
+
+  it('nothing to add when everything is shown at full scale', () => {
+    expect(sliceHint(out({}), caps)).toBe('');
+  });
+
+  it('a scaled-down page: the first full-scale slice', () => {
+    expect(sliceHint(out({}), { ...caps, shrunk: true })).toBe(
+      'of content 1440×7200 design px shown scaled down; full scale: region {x:0,y:0,width:1440,height:2000}, then the next y',
+    );
+  });
+
+  it('a region: the next slice down, then the last', () => {
+    const r = { x: 0, y: 2000, width: 1440, height: 2000 };
+    expect(sliceHint(out({ region: r, width: 1440, height: 2000 }), caps)).toBe(
+      'region {x:0,y:2000,width:1440,height:2000} of content 1440×7200 design px; next: region {x:0,y:4000,width:1440,height:2000}',
+    );
+    const last = { x: 0, y: 6000, width: 1440, height: 1200 };
+    expect(sliceHint(out({ region: last, width: 1440, height: 1200 }), caps)).toMatch(
+      /last slice$/,
+    );
+  });
+
+  it('a trimmed converter preview: the next column', () => {
+    expect(
+      sliceHint(
+        out({ width: 1600, height: 300, fullWidth: 2400, fullHeight: 300, trimmed: true }),
+        caps,
+      ),
+    ).toMatch(/next: region \{x:1600,y:0,width:800,height:300\}$/);
+  });
 });
 
 describe('saveScreenshot', () => {
