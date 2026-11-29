@@ -91,16 +91,17 @@ describe('layout-item margins round-trip', () => {
     expect((await s.plan(m)).changes).toEqual([]);
   });
 
-  it('a simple margin (m1 vertical, m2 horizontal) reads back as Penpot lays it out', async () => {
+  it('a simple margin reads back as the editor lays it out (m1..m4 as stored)', async () => {
     const s = await imported(
       `<div data-name="Col" style="display:flex;flex-direction:column;width:200px">
         <div data-name="A" style="height:20px;margin:6px;background:#dddddd"></div>
       </div>`,
     );
     const a = s.byName('A') as Record<string, unknown>;
-    // as the Penpot UI stores a simple margin: only m1 / m2 are read
+    // leftovers of a `multiple` margin: the WASM layout reads all four
+    // (docs/penpot-deviations.md)
     a['layoutItemMargin'] = { m1: 2, m2: 10, m3: 0, m4: 0 };
     a['layoutItemMarginType'] = 'simple';
-    expect(s.tag(await s.read(), 'A')).toMatch(/margin:2px 10px/);
+    expect(s.tag(await s.read(), 'A')).toMatch(/margin:2px 10px 0px 0px/);
   });
 });

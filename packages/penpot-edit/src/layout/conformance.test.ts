@@ -413,6 +413,28 @@ const CASES: Case[] = [
     },
   },
   {
+    // m3/m4 left over from a `multiple` margin: which margins does the
+    // editor lay out with, child-margins ([m1 m2 m1 m2]) or m1..m4 as stored?
+    name: 'simple margin with uneven stored m1..m4',
+    build: (x, y) => {
+      const r = board('B', x, y, 360, 120, {
+        layoutAlignItems: 'end',
+        layoutGap: { rowGap: 0, columnGap: 4 },
+      });
+      return built(r, [
+        kid('s1', r, 40, 30, {
+          layoutItemMargin: { m1: 5, m2: 10, m3: 15, m4: 20 },
+          layoutItemMarginType: 'simple',
+        }),
+        kid('s2', r, 40, 30, {
+          layoutItemMargin: { m1: 2, m2: 0, m3: 25, m4: 30 },
+          layoutItemMarginType: 'simple',
+        }),
+        kid('s3', r, 40, 30),
+      ]);
+    },
+  },
+  {
     name: 'absolute, hidden and z-index items',
     build: (x, y) => {
       const r = board('B', x, y, 300, 100, {

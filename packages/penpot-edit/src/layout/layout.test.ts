@@ -11,7 +11,7 @@ import { frame, group, makeFile, objectsOf, rect, seed, uuid } from '../testing/
 import type { Shape, Uuid, WritePlan } from '../types.ts';
 import { flexOrder, solveFlex } from './flex.ts';
 import { solveGrid } from './grid.ts';
-import { containerProps, type ContainerProps } from './props.ts';
+import { containerProps, itemProps, type ContainerProps } from './props.ts';
 import { mayAffectLayout, withLayout } from './engine.ts';
 
 const props = (o: Partial<ContainerProps> = {}): ContainerProps => ({
@@ -534,6 +534,17 @@ describe('withLayout', () => {
     );
     expect(p.padding).toEqual({ top: 1, right: 2, bottom: 3, left: 4 });
     expect(p.justifyContent).toBe('start');
+  });
+
+  it('reads item margins like the editor (simple margin uses m1..m4 as stored)', () => {
+    // the oracle: s1 / s2 of "simple margin with uneven stored m1..m4" (conformance)
+    const m = itemProps(
+      rect({
+        layoutItemMarginType: 'simple',
+        layoutItemMargin: { m1: 5, m2: 10, m3: 15, m4: 20 },
+      }) as never,
+    ).margin;
+    expect(m).toEqual({ top: 5, right: 10, bottom: 15, left: 20 });
   });
 });
 

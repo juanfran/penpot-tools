@@ -63,13 +63,13 @@ export function layoutItemMarginStyle(shape: ShapeCommon): string {
   const margin = shape.layoutItemMargin;
   if (!margin) return '';
 
-  // Penpot reads a `simple` margin as vertical m1 + horizontal m2
-  // (`child-margins`: [m1 m2 m1 m2]); m3/m4 only count when `multiple`.
-  const simple = shape.layoutItemMarginType !== 'multiple';
+  // m1..m4 as stored, `simple` or not: the editor's WASM layout (the CLJS
+  // `child-margins` reads a simple one as [m1 m2 m1 m2]; penpot-edit's layout
+  // pass and docs/penpot-deviations.md follow WASM too).
   const m1 = margin.m1 ?? 0;
   const m2 = margin.m2 ?? 0;
-  const m3 = simple ? m1 : (margin.m3 ?? 0);
-  const m4 = simple ? m2 : (margin.m4 ?? 0);
+  const m3 = margin.m3 ?? 0;
+  const m4 = margin.m4 ?? 0;
 
   if (m1 === m2 && m2 === m3 && m3 === m4) {
     return decl.margin(m1);

@@ -104,11 +104,10 @@ export function itemProps(s: ShapeRecord): ItemProps {
   const p: ItemProps = {
     hSizing: sizing(s['layoutItemHSizing']),
     vSizing: sizing(s['layoutItemVSizing']),
-    // a `simple` margin is m1 vertical + m2 horizontal (Penpot `child-margins`)
-    margin:
-      s['layoutItemMarginType'] === 'multiple'
-        ? { top: num(m['m1']), right: num(m['m2']), bottom: num(m['m3']), left: num(m['m4']) }
-        : { top: num(m['m1']), right: num(m['m2']), bottom: num(m['m1']), left: num(m['m2']) },
+    // m1..m4 as stored, `simple` or not (WASM `set-layout-data`; the CLJS
+    // `child-margins` reads a simple one as [m1 m2 m1 m2]: the editor we
+    // check against lays out as WASM, see docs/penpot-deviations.md)
+    margin: { top: num(m['m1']), right: num(m['m2']), bottom: num(m['m3']), left: num(m['m4']) },
     absolute: s['layoutItemAbsolute'] === true,
     hidden: s['hidden'] === true,
     zIndex: num(s['layoutItemZIndex']),
