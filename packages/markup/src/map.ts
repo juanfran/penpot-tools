@@ -1331,10 +1331,9 @@ function mapTracks(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     const tracks = v === undefined ? [] : parseTracks(v, ctx);
     if (!tracks) continue;
     const cur = (ctx.shape?.[attr] as Rec[] | undefined) ?? [];
-    if (cur.length !== tracks.length && ctx.shape) {
-      ctx.errors.push(
-        `${ctx.label}: changing the number of grid ${prop.endsWith('columns') ? 'columns' : 'rows'} is not supported in patch mode yet`,
-      );
+    // a new count moves the cells (patch.ts, penpot-edit resizeGridTracks)
+    if (cur.length && !tracks.length) {
+      ctx.errors.push(`${ctx.label}: ${prop} needs at least one track`);
       continue;
     }
     res.attrs[attr] = tracks;

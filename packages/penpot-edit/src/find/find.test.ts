@@ -297,6 +297,41 @@ describe('findShapes', () => {
       'Other',
     ]);
     expect(findShapes(f, { selector: { component: 'copy' } }).matches[0]!.component).toBe('copy');
+    // false: plain layers; inside a main matches, inside a copy does not
+    Object.assign(objs[ids.otherTitle]!, { shapeRef: ids.title });
+    expect(names(findShapes(f, { selector: { component: false, type: 'frame' } }))).toEqual([
+      'Card',
+    ]);
+    expect(names(findShapes(f, { selector: { component: false, name: 'Title' } }))).toEqual([
+      'Title',
+    ]);
+    expect(findShapes(f, { selector: { component: false, name: 'Title' } }).matches[0]!.id).toBe(
+      ids.title,
+    );
+  });
+
+  it('has: a descendant matching a selector (the copy holding a text)', () => {
+    const { f } = fixture();
+    expect(names(findShapes(f, { selector: { has: { text: 'team apple' } } }))).toEqual([
+      'Card',
+      'Header',
+    ]);
+    expect(
+      names(findShapes(f, { selector: { type: 'frame', has: { text: 'Elsewhere' } } })),
+    ).toEqual(['Other']);
+    // ANDed with the rest; nested `has`
+    expect(
+      names(findShapes(f, { selector: { name: 'Card', has: { has: { name: 'Title' } } } })),
+    ).toEqual(['Card']);
+    expect(findShapes(f, { selector: { has: { name: 'Nope' } } }).total).toBe(0);
+    // the shape itself is not its own descendant
+    expect(names(findShapes(f, { selector: { name: 'Title', has: { name: 'Title' } } }))).toEqual(
+      [],
+    );
+    expect(() => findShapes(f, { selector: { has: 'x' as never } })).toThrow(/has: expected/);
+    expect(() => findShapes(f, { selector: { has: { nmae: 1 } as never } })).toThrow(
+      /selector\.has: unknown key/,
+    );
   });
 
   it('rejects bad selectors with readable errors', () => {

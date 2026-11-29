@@ -41,3 +41,4 @@ export {
   type ReflowedBoard,
 } from './engine.ts';
 export { penpotTextMeasurer } from './measure.ts';
+export { resizeGridTracks, type GridTracksResult } from './grid-cells.ts';

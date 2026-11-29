@@ -213,7 +213,7 @@ export function registerEngineReadTools(server: McpServer): void {
     {
       title: 'Find layers by selector',
       description:
-        'Layers matching a selector (keys ANDed): id, ids, name, path ("Card / * / Title", ** = any depth), type, text, token, tokenAttr, fill, stroke, color ({color, tolerance}), component, within, childOf, hidden, locked, any (list, ORed), limit. Names: exact, glob, /regex/ or a list. Returns id, type, layer path. The same selector works in edit/tokens/library ops.',
+        'Layers matching a selector (keys ANDed): id, ids, name, path ("Card / * / Title", ** = any depth), type, text, token, tokenAttr, fill, stroke, color ({color, tolerance}), component (false = plain layers), within, childOf, has (descendant matches), hidden, locked, any (list, ORed), limit. Names: exact, glob, /regex/ or a list. Returns id, type, layer path. The same selector works in edit/tokens/library ops.',
       inputSchema: {
         selector: z.record(z.string(), z.unknown()),
         allPages: z.boolean().optional().describe('Search every page. Default: one page.'),

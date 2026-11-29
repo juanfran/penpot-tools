@@ -14,6 +14,7 @@ import { PlanContext, PlanError } from '../ops/context.ts';
 import { GeometryEdit } from '../ops/geometry.ts';
 import { captureEntityPrecondition } from '../preconditions.ts';
 import { simulate } from '../simulate.ts';
+import type { NoopOp } from '../noop.ts';
 import type { Precondition, PreconditionKind, ReplicaFile, Uuid, WritePlan } from '../types.ts';
 
 export { PlanError };
@@ -29,7 +30,18 @@ export interface TextToMeasure {
 /** {@link WritePlan} plus the texts whose `positionData` was dropped and should be re-measured. */
 export interface TokenWritePlan extends WritePlan {
   textsToMeasure: TextToMeasure[];
+  /** Ops of the batch that changed nothing (see {@link PlanBuilder.track}). */
+  noopOps?: NoopOp[];
 }
+
+/** Change types that only edit the token library. */
+const LIB_CHANGES = new Set([
+  'set-token',
+  'set-token-set',
+  'set-token-theme',
+  'set-tokens-status',
+  'move-token-set',
+]);
 
 export class PlanBuilder {
   readonly work: ReplicaFile;
@@ -40,6 +52,23 @@ export class PlanBuilder {
   private readonly guards = new Map<string, Precondition>();
   /** Prefix for warnings (`op #2 (apply)`). */
   label = '';
+  readonly noopOps: NoopOp[] = [];
+
+  /**
+   * Run op `index` of the caller's batch; record it as a no-op when it emits
+   * nothing, or only library changes that leave the library as it was.
+   */
+  track(index: number, label: string, run: () => void): void {
+    const from = this.changes.length;
+    const lib = structuredClone(this.work.tokens);
+    run();
+    const added = this.changes.slice(from);
+    if (
+      added.length === 0 ||
+      (added.every((c) => LIB_CHANGES.has(c.type)) && same(lib, this.work.tokens))
+    )
+      this.noopOps.push({ index, label });
+  }
   readonly newId: () => Uuid;
 
   constructor(
@@ -195,6 +224,7 @@ export class PlanBuilder {
       ],
       rootIds: [...new Set(this.rootIds)],
       textsToMeasure: [...this.textsToMeasure.values()],
+      ...(this.noopOps.length ? { noopOps: [...this.noopOps] } : {}),
     };
   }
 }

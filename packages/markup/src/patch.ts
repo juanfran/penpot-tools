@@ -16,6 +16,7 @@
 import {
   capturePreconditions,
   diffOf,
+  resizeGridTracks,
   resolveTokens,
   simulate,
   type Change,
@@ -755,6 +756,32 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       if (t.parent) touchAxes(t.parent.key);
     }
     layoutDirty = layoutDirty || dirtyBefore;
+  }
+
+  // A grid whose track count changed: its cells follow, as Penpot's
+  // add / remove track (children of cut cells re-placed, warned).
+  for (const [id, e] of edits) {
+    const cols = e.attrs['layoutGridColumns'] as Rec[] | undefined;
+    const rows = e.attrs['layoutGridRows'] as Rec[] | undefined;
+    const shape = objects[id];
+    if ((!cols && !rows) || shape?.['layout'] !== 'grid') continue;
+    const len = (v: unknown) => (Array.isArray(v) ? v.length : 0);
+    if (
+      (!cols || cols.length === len(shape['layoutGridColumns'])) &&
+      (!rows || rows.length === len(shape['layoutGridRows']))
+    )
+      continue;
+    const r = resizeGridTracks(
+      shape as never,
+      objects as never,
+      { ...(cols ? { columns: cols } : {}), ...(rows ? { rows } : {}) },
+      newId,
+    );
+    e.attrs['layoutGridColumns'] = r.layoutGridColumns;
+    e.attrs['layoutGridRows'] = r.layoutGridRows;
+    e.attrs['layoutGridCells'] = r.layoutGridCells;
+    const label = newById.get(id)?.label ?? `"${String(shape['name'])}"`;
+    for (const w of r.warnings) warnings.push(`${label}: ${w}`);
   }
 
   // 3. structure: deletions, kept, final order ---------------------------------

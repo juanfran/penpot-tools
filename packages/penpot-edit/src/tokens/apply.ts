@@ -92,7 +92,7 @@ export function planApplyToken(
   ops.forEach((o, i) => {
     b.label =
       base !== undefined || ops.length > 1 ? `op #${(base ?? 0) + i} (apply ${o.token})` : '';
-    applyTokenInto(b, o, opts);
+    b.track((base ?? 0) + i, `apply ${o.token}`, () => applyTokenInto(b, o, opts));
   });
   b.label = '';
   return b.finish();
@@ -108,7 +108,9 @@ export function planUnapplyToken(
   const base = opts.firstOpIndex;
   ops.forEach((o, i) => {
     b.label = base !== undefined || ops.length > 1 ? `op #${(base ?? 0) + i} (unapply)` : '';
-    unapplyTokenInto(b, o);
+    b.track((base ?? 0) + i, `unapply${o.token ? ` ${o.token}` : ''}`, () =>
+      unapplyTokenInto(b, o),
+    );
   });
   b.label = '';
   return b.finish();

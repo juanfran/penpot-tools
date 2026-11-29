@@ -343,6 +343,23 @@ describe('components tool: op cap', () => {
     expect(Object.values(comps)[0]!['name']).toBe('Chip 198');
   });
 
+  it('names the ops of a batch that changed nothing', async () => {
+    const s = scene();
+    const { res } = await run(s.file, [
+      { op: 'create', ids: s.ids.card, name: 'Chip' },
+      { op: 'instantiate', component: '$0', x: 400, y: 0 },
+      { op: 'override', id: '$1', props: { opacity: 0.5 } },
+      { op: 'override', id: '$1', props: { opacity: 0.5 } },
+      { op: 'override', id: '$1', props: { opacity: 0.5 } },
+      { op: 'rename', component: '$0', name: 'Chip' },
+    ]);
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(
+      /nothing to change in 3 of 6 ops: #3, #4 override "Chip"; #5 rename "Chip"/,
+    );
+    expect(res.text).not.toMatch(/the copy already has those values/);
+  });
+
   it('refuses 201', async () => {
     const s = scene();
     const { res } = await run(s.file, [

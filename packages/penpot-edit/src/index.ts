@@ -48,6 +48,14 @@ export {
 export { simulate, hazardsOf, validateTree, type Simulation } from './simulate.ts';
 export { partitionChanges, changeDeps, entityKey, type PartitionResult } from './partition.ts';
 export { diffOf, layerPath, withDiffNotes } from './diff.ts';
+export {
+  noopOpsWarning,
+  targetsLabel,
+  isNoopWarning,
+  ALL_NOOP,
+  NOOP_PREFIX,
+  type NoopOp,
+} from './noop.ts';
 
 // Replica cache, concurrency, journal, execution.
 export {

@@ -38,7 +38,11 @@ const GROUP_INFO: Record<CssGroup, { penpot: string; notes?: string }> = {
   },
   gap: { penpot: 'layoutGap', notes: 'flex/grid boards only' },
   padding: { penpot: 'layoutPadding', notes: 'flex/grid boards only' },
-  'grid-tracks': { penpot: 'grid tracks', notes: 'same track count only' },
+  'grid-tracks': {
+    penpot: 'grid tracks',
+    notes:
+      'a new count adds/removes tracks at the end; children of cut cells are re-placed (warned)',
+  },
   'item-margin': {
     penpot: 'layoutItemMargin',
     notes: 'children of flex/grid boards only (error elsewhere)',

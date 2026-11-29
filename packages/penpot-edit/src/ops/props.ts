@@ -11,6 +11,7 @@ import {
   type FontCatalog,
 } from '@penpot-tools/penpot-text';
 import type { ShapeRecord } from '../apply/util.ts';
+import { resizeGridTracks } from '../layout/grid-cells.ts';
 import { PageQuery, shapeText } from '../find/find.ts';
 import {
   mapTextNodes,
@@ -21,7 +22,7 @@ import {
 } from '../tokens/text.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
-import { hasLayout, layoutItemCleanup } from './tree.ts';
+import { hasLayout, isFlex, isGrid, layoutItemCleanup } from './tree.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -268,6 +269,11 @@ export function applySetProps(
           attrs[k] = props[k];
           byValue.add(k);
         }
+        if (layout === 'grid' && s['layout'] === 'grid') regrid(ctx, id, s, props, attrs);
+        if (props['layoutAlignItems'] === 'stretch' && layout === 'flex')
+          ctx.warn(
+            `${ctx.describe(id)}: layoutAlignItems stretch resizes no child in Penpot (laid out as start); give the children fill sizing on the cross axis`,
+          );
       }
     }
   }
@@ -283,6 +289,7 @@ export function applySetProps(
       attrs[k] = props[k];
       byValue.add(k);
     }
+    if (props['layoutItemAlignSelf'] === 'stretch') stretchSelf(ctx, id, s, props, attrs);
   }
   // text: content, fills of the runs, text style
   const fontKeys = FONT_KEYS.filter((k) => k in props);
@@ -333,6 +340,60 @@ export function applySetProps(
   }
   if (tokensChanged) attrs['appliedTokens'] = Object.keys(tokens).length ? tokens : null;
   ctx.mod(id, attrs);
+}
+
+/** A grid's track count changed: its cells follow (Penpot's add/remove track). */
+function regrid(ctx: PlanContext, id: Uuid, s: ShapeRecord, props: Rec, attrs: Rec): void {
+  const len = (v: unknown) => (Array.isArray(v) ? v.length : 0);
+  const next: { columns?: Rec[]; rows?: Rec[] } = {};
+  if (Array.isArray(props['layoutGridColumns'])) next.columns = props['layoutGridColumns'] as Rec[];
+  if (Array.isArray(props['layoutGridRows'])) next.rows = props['layoutGridRows'] as Rec[];
+  if (
+    (!next.columns || next.columns.length === len(s['layoutGridColumns'])) &&
+    (!next.rows || next.rows.length === len(s['layoutGridRows']))
+  )
+    return;
+  const r = resizeGridTracks(s, ctx.objects(), next, ctx.newId);
+  attrs['layoutGridColumns'] = r.layoutGridColumns;
+  attrs['layoutGridRows'] = r.layoutGridRows;
+  attrs['layoutGridCells'] = r.layoutGridCells;
+  for (const w of r.warnings) ctx.warn(`grid ${ctx.describe(id)}: ${w}`);
+}
+
+/**
+ * `layoutItemAlignSelf: stretch` resizes nothing in Penpot: its flex layout
+ * treats it as no align-self (the board's align-items applies) and the
+ * editor only offers start/center/end; a child spans the cross axis by
+ * `fill` sizing. So the cross-axis sizing becomes `fill` too (as the markup
+ * dialect reads `align-self: stretch`), unless the caller set it; noted
+ * either way. In a grid a child's alignment is its cell's.
+ */
+function stretchSelf(ctx: PlanContext, id: Uuid, s: ShapeRecord, props: Rec, attrs: Rec): void {
+  const parent = ctx.parentOf(id);
+  const absolute = (props['layoutItemAbsolute'] ?? s['layoutItemAbsolute']) === true;
+  if (!parent || absolute) return;
+  if (isGrid(parent)) {
+    ctx.warn(
+      `${ctx.describe(id)}: layoutItemAlignSelf stretch has no effect in a grid (alignment is the cell's); set layoutItemHSizing / layoutItemVSizing: fill to fill the cell`,
+    );
+    return;
+  }
+  if (!isFlex(parent)) return;
+  const key = String(parent['layoutFlexDir'] ?? 'row').startsWith('column')
+    ? 'layoutItemHSizing'
+    : 'layoutItemVSizing';
+  if (key in props) {
+    if (props[key] !== 'fill')
+      ctx.warn(
+        `${ctx.describe(id)}: layoutItemAlignSelf stretch does not stretch in Penpot (only ${key}: fill does); ${key} ${String(props[key])} kept as given`,
+      );
+    return;
+  }
+  if (s[key] === 'fill') return;
+  attrs[key] = 'fill';
+  ctx.warn(
+    `${ctx.describe(id)}: layoutItemAlignSelf stretch → ${key}: fill too (Penpot stretches a flex child by fill sizing, not align-self)`,
+  );
 }
 
 /** Validate and normalize the text style props in place. */

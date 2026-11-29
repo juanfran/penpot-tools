@@ -312,6 +312,14 @@ export function planRenameComponent(
     return b.finish();
   }
   const [path, name] = splitGroupName(clean);
+  if (
+    c.name === name &&
+    String(c.path ?? '') === String(path ?? '') &&
+    b.shape(c.mainInstancePage, c.mainInstanceId)?.name === clean
+  ) {
+    b.warn(`nothing to change: the component is already named "${clean}"`);
+    return b.finish();
+  }
   b.emit(modComponent(c, { name, path }));
   b.setAttrs(c.mainInstancePage, c.mainInstanceId, { name: clean });
   propagateToCopies(b, c.mainInstanceId, { name: 'name-group' });

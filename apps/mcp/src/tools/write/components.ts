@@ -7,7 +7,9 @@ import {
   didYouMean,
   findShapes,
   getComponent,
+  isNoopWarning,
   loadLinkedLibraries,
+  noopOpsWarning,
   resolveLayer,
   planAddVariant,
   planAddVariantProperty,
@@ -30,6 +32,7 @@ import {
   propertyIndex,
   resolveComponentRef,
   type CreatedVariant,
+  type NoopOp,
   type ReplicaFile,
   type Selector,
   type Uuid,
@@ -114,12 +117,17 @@ export function registerComponentsTool(server: McpServer): void {
       const libraries = ops.some((o) => LIB_OPS.has(o.op)) ? await libsOf(ctx, file) : [];
       const outs: OpOut[] = [];
       const lines: string[] = [];
+      const noops: NoopOp[] = [];
       const steps = ops.map((op, i) => (cur: ReplicaFile): WritePlan => {
         try {
           resolveWarnings.length = 0;
           const { plan, out } = planOne(cur, libraries, pageId, op, outs);
           for (const w of resolveWarnings) if (!plan.warnings.includes(w)) plan.warnings.push(w);
           outs[i] = out;
+          if (ops.length > 1 && plan.changes.length === 0) {
+            noops.push({ index: i, label: noopLabel(cur, pageId, op, out, outs) });
+            plan.warnings = plan.warnings.filter((w) => !isNoopWarning(w));
+          }
           lines.push(
             `op #${i} ${op.op}:` +
               (out.componentId ? ` component ${out.componentId}` : '') +
@@ -134,6 +142,7 @@ export function registerComponentsTool(server: McpServer): void {
         }
       });
       const plan = steps.length === 1 ? steps[0]!(file) : composePlans(file, steps);
+      if (noops.length) plan.warnings.push(noopOpsWarning(noops, ops.length));
       return runWrite({
         tool: 'components',
         ctx,
@@ -148,6 +157,20 @@ export function registerComponentsTool(server: McpServer): void {
       });
     }),
   );
+}
+
+/** `override "Day row" › Day`: the op, the copy (or component) it acted on, its `layer`. */
+function noopLabel(file: ReplicaFile, pageId: Uuid, op: Op, out: OpOut, outs: OpOut[]): string {
+  const objects = (file.data.pagesIndex[pageId]?.objects ?? {}) as unknown as Record<
+    string,
+    Record<string, unknown>
+  >;
+  const head = typeof op['id'] === 'string' ? objects[ref(op['id'], outs, 'shape')] : undefined;
+  const shape = head ?? (out.ids[0] ? objects[out.ids[0]] : undefined);
+  const comp = out.componentId ? getComponent(file, out.componentId as Uuid) : undefined;
+  const what = shape ? `"${String(shape['name'])}"` : comp ? `"${comp.name}"` : '';
+  const layer = head && typeof op['layer'] === 'string' ? ` › ${op['layer']}` : '';
+  return `${op.op}${what ? ` ${what}` : ''}${layer}`;
 }
 
 /** The libraries `file` links (replicas), or none when the client cannot list them. */

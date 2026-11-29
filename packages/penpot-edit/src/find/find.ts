@@ -3,7 +3,7 @@
  * replica and return compact matches, in layer-panel order (top layer
  * first, parents before children).
  */
-import { ROOT_ID, type Objects, type ShapeRecord } from '../apply/util.ts';
+import { inComponentCopy, ROOT_ID, type Objects, type ShapeRecord } from '../apply/util.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import {
   checkSelector,
@@ -119,7 +119,7 @@ function needles(sel: Selector | undefined, out: string[] = []): string[] {
   add(sel.path, true);
   if (typeof sel.component === 'object') add(sel.component.name, false);
   for (const s of Array.isArray(sel.any) ? sel.any : []) needles(s, out);
-  for (const r of [sel.within, sel.childOf]) if (typeof r === 'object') needles(r, out);
+  for (const r of [sel.within, sel.childOf, sel.has]) if (typeof r === 'object') needles(r, out);
   return out;
 }
 
@@ -278,6 +278,27 @@ export class PageQuery {
     return out;
   }
 
+  /**
+   * Lazily, the ids with a descendant matching `sel`: every match marks its
+   * ancestors, stopping at one already marked (each shape is visited once).
+   */
+  private ancestorsOf(sel: Selector): () => Set<Uuid> {
+    let out: Set<Uuid> | null = null;
+    return () => {
+      if (out) return out;
+      out = new Set<Uuid>();
+      for (const id of this.select(sel, { ignoreLimit: true })) {
+        let pid = this.objects[id]?.parentId as Uuid | undefined;
+        while (pid && pid !== ROOT_ID && !out.has(pid) && this.objects[pid]) {
+          out.add(pid);
+          const next = this.objects[pid]!.parentId as Uuid | undefined;
+          pid = next === pid ? undefined : next;
+        }
+      }
+      return out;
+    };
+  }
+
   private ref(v: Uuid | Selector): (id: Uuid) => boolean {
     if (typeof v === 'string') return (id) => id === v;
     const set = new Set(this.select(v, { ignoreLimit: true }));
@@ -341,7 +362,9 @@ export class PageQuery {
       const m = colorMatcher(sel.color);
       tests.push((_, s) => fillColors(s).some(m) || strokeColors(s).some(m));
     }
-    if (sel.component !== undefined) {
+    if (sel.component === false) {
+      tests.push((_, s) => !inComponentCopy(s) && componentKind(s) === undefined);
+    } else if (sel.component !== undefined) {
       const q =
         sel.component === true
           ? { kind: 'any' as const }
@@ -380,6 +403,10 @@ export class PageQuery {
         }
         return false;
       });
+    }
+    if (sel.has !== undefined) {
+      const hasMatch = this.ancestorsOf(sel.has);
+      tests.push((id) => hasMatch().has(id));
     }
     if (sel.childOf !== undefined) {
       const isParent = this.ref(sel.childOf);
