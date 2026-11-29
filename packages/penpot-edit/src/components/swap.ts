@@ -906,8 +906,9 @@ function keepTouched(
       { skip, warn: own, ...(only ? { only } : {}) },
     );
     if (r.kept.length) kept.push(`${label(s)} (${r.kept.join(', ')})`);
-    if (r.lost.length)
-      b.warn(`overrides on ${label(s)} not kept in "${target}": ${r.lost.join('; ')}`);
+    // the copy's own name: swapInto notes `renamed "old" → "new"` instead
+    const lost = s.id === original.id ? r.lost.filter((l) => !l.startsWith('name ')) : r.lost;
+    if (lost.length) b.warn(`overrides on ${label(s)} not kept in "${target}": ${lost.join('; ')}`);
   };
   const notKept = (s: ShapeRecord, groups: string[], own: Set<string>) => {
     const normal = groups.filter(
