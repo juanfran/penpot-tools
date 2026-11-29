@@ -21,6 +21,7 @@ import type {
   TextRunStyle,
 } from '../types';
 import { parseColor, parsePx } from './css';
+import { isFixedLength } from '../layout/layout-item';
 import { gradientFillFromBackgroundImage, splitTopLevel } from '../visual/gradients';
 
 /** The family stack of the measurement preflight: text the author left unstyled. */
@@ -216,10 +217,6 @@ export function flexTextAlignment(cs: PickedComputedStyle): {
   if (vertical === 'center') out.verticalAlign = 'center';
   else if (vertical === 'flex-end' || vertical === 'end') out.verticalAlign = 'bottom';
   return out;
-}
-
-function isFixedLength(v: string | undefined): boolean {
-  return !!v && /\d/.test(v) && !v.includes('%') && !/^(auto|none)$/.test(v.trim());
 }
 
 /** An authored width (px or %) its single line fits in, with room to spare. */

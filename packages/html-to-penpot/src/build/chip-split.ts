@@ -1,4 +1,5 @@
 import type { MeasuredNode, PickedComputedStyle } from '../types';
+import { borderWidths } from '../layout/flex';
 import { parseCssTransform } from './transform';
 
 /**
@@ -56,13 +57,8 @@ export function hasChipVisuals(cs: PickedComputedStyle): boolean {
   // Background-image (gradients, image URLs).
   if (cs.backgroundImage && cs.backgroundImage !== 'none') return true;
 
-  // Any non-zero border width on any side.
-  const totalBorder =
-    parsePxOr0(cs.borderTopWidth) +
-    parsePxOr0(cs.borderRightWidth) +
-    parsePxOr0(cs.borderBottomWidth) +
-    parsePxOr0(cs.borderLeftWidth);
-  if (totalBorder > 0) return true;
+  // Any drawn border on any side.
+  if (borderWidths(cs).some((w) => w > 0)) return true;
 
   // Box-shadow (excluding the literal `none`).
   if (cs.boxShadow && cs.boxShadow !== 'none') return true;
@@ -106,14 +102,11 @@ function flexCentering(cs: PickedComputedStyle): {
 function synthesizeTextChild(parent: MeasuredNode, childIndex: number): MeasuredNode {
   const cs = parent.computedStyle;
   // Content box: inside the padding AND the border.
-  const border = (w: string | undefined, st: string | undefined) =>
-    st === 'none' || st === 'hidden' ? 0 : parsePxOr0(w);
-  const css = cs as unknown as Record<string, string | undefined>;
-  const styleOf = (side: string) => css[`border${side}Style`] ?? cs.borderTopStyle;
-  const padTop = parsePxOr0(cs.paddingTop) + border(cs.borderTopWidth, styleOf('Top'));
-  const padRight = parsePxOr0(cs.paddingRight) + border(cs.borderRightWidth, styleOf('Right'));
-  const padBottom = parsePxOr0(cs.paddingBottom) + border(cs.borderBottomWidth, styleOf('Bottom'));
-  const padLeft = parsePxOr0(cs.paddingLeft) + border(cs.borderLeftWidth, styleOf('Left'));
+  const [bt, br, bb, bl] = borderWidths(cs);
+  const padTop = parsePxOr0(cs.paddingTop) + bt;
+  const padRight = parsePxOr0(cs.paddingRight) + br;
+  const padBottom = parsePxOr0(cs.paddingBottom) + bb;
+  const padLeft = parsePxOr0(cs.paddingLeft) + bl;
 
   // When the parent has a CSS rotation, `parent.rect` is the rotated bbox.
   // The synthesized text child must be positioned in the parent's UNROTATED

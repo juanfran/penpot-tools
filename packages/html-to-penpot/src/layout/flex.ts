@@ -74,20 +74,22 @@ export function isGrid(style: PickedComputedStyle): boolean {
  * belongs in the layout padding for children to stay where Chromium put them.
  */
 export function layoutPadding(style: PickedComputedStyle): FrameLayoutFields['layoutPadding'] {
-  const side = (p: string | undefined, b: string | undefined, bs?: string) =>
-    (parsePx(p ?? '') ?? 0) + (bs === 'none' || bs === 'hidden' ? 0 : (parsePx(b ?? '') ?? 0));
-  const css = style as unknown as Record<string, string | undefined>;
-  const styleOf = (s: string) => css[`border${s}Style`] ?? style.borderTopStyle;
+  const [bt, br, bb, bl] = borderWidths(style);
+  const pad = (p: string | undefined) => parsePx(p ?? '') ?? 0;
   return {
-    p1: side(style.paddingTop, style.borderTopWidth, styleOf('Top')),
-    p2: side(style.paddingRight, style.borderRightWidth, styleOf('Right')),
-    p3: side(style.paddingBottom, style.borderBottomWidth, styleOf('Bottom')),
-    p4: side(style.paddingLeft, style.borderLeftWidth, styleOf('Left')),
+    p1: pad(style.paddingTop) + bt,
+    p2: pad(style.paddingRight) + br,
+    p3: pad(style.paddingBottom) + bb,
+    p4: pad(style.paddingLeft) + bl,
   };
 }
 
-/** CSS border width per side (0 where the side is not drawn). */
-function borderWidths(style: PickedComputedStyle): [number, number, number, number] {
+/**
+ * CSS border width per side, top right bottom left (0 where the side is not
+ * drawn: style `none` / `hidden`; a side without its own style reads the
+ * top one). The one border reader of the package.
+ */
+export function borderWidths(style: PickedComputedStyle): [number, number, number, number] {
   const css = style as unknown as Record<string, string | undefined>;
   return (['Top', 'Right', 'Bottom', 'Left'] as const).map((s) => {
     const bs = css[`border${s}Style`] ?? style.borderTopStyle;

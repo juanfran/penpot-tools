@@ -193,6 +193,18 @@ describe('inferGrowType', () => {
       { overflowX: 'hidden', overflowY: 'hidden' },
     );
     expect(inferGrowType(clip, box(80, 19.2), 1, 19.2, 'top')).toBe('fixed');
+    // fit-content(80px) sizes by the content: not a fixed length (as layout-item reads it)
+    const fit = mnode(
+      {
+        index: 0,
+        parentIndex: null,
+        textLines: 1,
+        textWidth: 50,
+        authored: { width: 'fit-content(80px)', height: '19px' },
+      },
+      { overflowX: 'hidden', overflowY: 'hidden' },
+    );
+    expect(inferGrowType(fit, box(80, 19.2), 1, 19.2, 'top')).toBe('auto-height');
   });
 });
 
