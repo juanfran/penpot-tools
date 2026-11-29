@@ -90,7 +90,7 @@ export function patchCssTable(): CssSupportRow[] {
 
 /** Everything else in patch mode. */
 export const PATCH_REFUSED =
-  'Any other property is refused with the reason (the whole patch is not applied): float, transition, animation, position:fixed/sticky, …';
+  'Any other property (float, transition, animation, …) is skipped with a warning naming layer, property and value; the rest of the patch is written.';
 
 /** Import mode: what html-to-penpot's builder maps (Chromium lays out, boxes are copied). */
 export const IMPORT_CSS: CssSupportRow[] = [
@@ -163,6 +163,11 @@ export const IMPORT_CSS: CssSupportRow[] = [
     notes: '<img src="penpot-media:<id>"> after upload_media',
   },
   { props: ['<svg>'], penpot: 'group of paths/rects/ellipses', notes: 'gradients approximated' },
+  {
+    props: ['list-style', '::marker'],
+    penpot: 'marker text layers',
+    notes: 'where Chromium draws them (warned); none by default (preflight)',
+  },
 ];
 
 export const IMPORT_DROPPED =

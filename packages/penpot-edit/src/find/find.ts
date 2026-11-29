@@ -43,7 +43,7 @@ export interface FindArgs {
   /** Restrict to one page. Default: every page. */
   pageId?: Uuid;
   selector: Selector;
-  /** Overrides `selector.limit`. */
+  /** At most this many matches; with `selector.limit` too, the smaller wins. */
   limit?: number;
   /** Skip this many matches first (paging; `limit` counts after it). */
   offset?: number;
@@ -74,7 +74,8 @@ export function findShapes(file: ReplicaFile, args: FindArgs): FindResult {
     const q = new PageQuery(file, pageId);
     for (const id of q.select(args.selector, { ignoreLimit: true })) all.push(q.describe(id));
   }
-  const limit = args.limit ?? args.selector.limit;
+  const caps = [args.limit, args.selector.limit].filter((n): n is number => n !== undefined);
+  const limit = caps.length ? Math.min(...caps) : undefined;
   const offset = Math.max(0, args.offset ?? 0);
   const matches = all.slice(offset, limit !== undefined ? offset + limit : undefined);
   const res: FindResult = {

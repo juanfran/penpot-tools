@@ -39,6 +39,11 @@ export interface BuiltText {
   /** Paragraphs that did not wrap in Chromium (used to keep single lines single). */
   wrapped: boolean;
   warnings: string[];
+  /**
+   * Families the text asked for that Penpot lacks, and the font it uses
+   * instead: reported once per import (`tree.ts`), not per text.
+   */
+  substitutions: Array<{ requested: string; used: string }>;
 }
 
 function px(v: string | undefined): number {
@@ -366,6 +371,7 @@ export function buildText(node: MeasuredNode, opts: BuildTextOptions = {}): Buil
   // penpot-text names the family it fell back to; also name the one the
   // author asked for when a list skipped it (`"Brand Font", serif`).
   const families = new Set(leaves.map((l) => String(l.style?.fontFamily ?? '')));
+  const substitutions: BuiltText['substitutions'] = [];
   for (const fam of families) {
     const first = splitFamilyList(fam)[0];
     if (!first || first === DEFAULT_FAMILY) continue;
@@ -375,11 +381,14 @@ export function buildText(node: MeasuredNode, opts: BuildTextOptions = {}): Buil
       r.font.name.toLowerCase() !== first.toLowerCase() &&
       r.fontId !== first
     ) {
-      warn(`font "${first}" is not available in Penpot; the text uses "${r.font.name}"`);
+      substitutions.push({ requested: first, used: r.font.name });
     }
   }
   const built = buildTextContent(model, opts.catalog ? { catalog: opts.catalog } : {});
-  for (const w of built.warnings) warn(w);
+  // penpot-text says the same of the families above ("font family … is not
+  // available in Penpot; using …"): reported once, by the caller.
+  for (const w of built.warnings)
+    if (!(substitutions.length && /^font family .* is not available in Penpot/.test(w))) warn(w);
 
   const padding = {
     top: px(cs.paddingTop) + px(cs.borderTopWidth),
@@ -404,5 +413,6 @@ export function buildText(node: MeasuredNode, opts: BuildTextOptions = {}): Buil
     padding,
     wrapped: (node.textLines ?? paragraphs) > paragraphs,
     warnings,
+    substitutions,
   };
 }

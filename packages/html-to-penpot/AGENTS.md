@@ -51,6 +51,17 @@ go into: positioned ones keep their CSS coordinates in it, see Root).
    strut and every run's font and text). With `penpotBaseUrl` the page uses the instance's own
    font files (`build/fonts.ts`): unknown families map to Penpot's
    substitute, unstyled text to `sourcesanspro`.
+   Before the walk, `measure/list-markers.ts` turns each `::marker` (pseudo
+   content no DOM API reports) into elements placed where Chromium draws it:
+   `outside` → the item is a flex row of a fixed-width `Marker` text (moved
+   to the first baseline) + a block wrapper of its content, grown into its
+   start margin by the hang (symbols `⌊ascent·2/3⌋+8`px, others their width);
+   an item painting a box hangs the marker out by a negative margin instead.
+   `inside` → an inline run starting the item's text (letter spacing keeps
+   the text where it was). One warning per import;
+   `list-markers.integration.test.ts` diffs it against Chromium's own markers,
+   the live conformance test against Penpot's render.
+   The preflight sets `list-style: none` on `ul`/`ol`: no marker by default.
 2. `build/tree.ts` → shapes in DOM order (parents first); each parent's
    `shapes` holds the paint order. Geometry (`build/geometry.ts`): ancestor ·
    own matrices applied to the box; rotation/flip via `computeShapeGeometry`
@@ -122,7 +133,9 @@ font size, per paragraph, 3 decimals (`paragraphLineHeights`; Inter 14px →
 17px → 1.214). Penpot draws each line `lineHeight × size` of its largest
 run, so a mixed-size line keeps Chromium's height; a wrapped line holding
 only smaller runs gets proportionally less (Chromium keeps the strut).
-Unavailable fonts, per-span backgrounds, sub/super, overline → warnings.
+Per-span backgrounds, sub/super, overline → warnings. An unavailable font
+is one warning per import naming the texts that use the substitute (a
+chip's text by its box: `<button> "Buy"`), at most 5.
 
 Grow type (`build/text.ts` `inferGrowType`), first match wins:
 

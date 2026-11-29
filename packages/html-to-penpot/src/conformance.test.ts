@@ -502,6 +502,77 @@ describe.skipIf(!ENABLED)('html-to-penpot live conformance', () => {
     }
   }, 180_000);
 
+  it('writes list markers as text where Chromium draws them', async () => {
+    const { baseUrl, token } = credentials();
+    const client = new PenpotClient({ baseUrl, token });
+    const created = await client.createFile(
+      PROJECT_ID as Uuid,
+      `html-to-penpot list markers ${new Date().toISOString()}`,
+    );
+    const fileId = created.id;
+    try {
+      let file = await client.getFile(fileId);
+      const pageId = file.data.pages[0] as Uuid;
+      const html = `<div data-name="Pricing" style="width:280px;padding:24px;background:#fff;font-family:Inter;font-size:15px;color:#111827;display:flex;flex-direction:column;gap:14px">
+  <p data-name="Plan" style="font-size:20px;font-weight:700">Pro</p>
+  <ul data-name="Features" style="list-style:disc;padding-left:22px;display:flex;flex-direction:column;gap:6px">
+    <li>Unlimited projects</li><li>Priority support with a long line that wraps</li><li>Custom domains</li>
+  </ul>
+  <ol data-name="Steps" style="list-style:decimal;padding-left:24px"><li>Sign up</li><li>Invite the team</li></ol>
+  <button style="font-family:Arial;font-size:15px;padding:10px 16px;border-radius:8px;background:#111827;color:#fff">Start trial</button>
+</div>`;
+      const bundle = await htmlToChanges(html, {
+        pageId,
+        penpotBaseUrl: baseUrl,
+        penpotToken: token,
+        rootPosition: { x: 0, y: 0 },
+      });
+      expect(validateChanges(bundle.changes)).toEqual({ ok: true });
+      expect(bundle.warnings.filter((w) => /list marker/.test(w))).toHaveLength(1);
+      expect(bundle.warnings.filter((w) => /"Arial"/.test(w))).toEqual([
+        expect.stringMatching(/1 text uses "Arimo": <button> "Start trial"$/),
+      ]);
+      const laid = await withLayout(file, bundle.changes as never);
+      await client.updateFile({
+        fileId,
+        revn: file.revn,
+        vern: file.vern,
+        features: file.features,
+        changes: laid.changes as never,
+      });
+      file = await client.getFile(fileId);
+      const stored = Object.values(
+        (
+          file.data.pagesIndex[pageId] as unknown as {
+            objects: Record<string, Record<string, unknown>>;
+          }
+        ).objects,
+      );
+      expect(stored.filter((o) => o['name'] === 'Marker')).toHaveLength(5);
+
+      mkdirSync(OUT_DIR, { recursive: true });
+      const htmlPng = await screenshotHtml(html, baseUrl);
+      const render = await renderWithPenpot({
+        baseUrl,
+        token,
+        fileId,
+        pageId,
+        objectId: bundle.rootShapeId,
+        scale: 1,
+      });
+      writeFileSync(join(OUT_DIR, 'list-markers.html.png'), htmlPng);
+      writeFileSync(join(OUT_DIR, 'list-markers.penpot.png'), render.png);
+      const diff = await pixelDiff(htmlPng, render.png, { x: -1, y: -1 });
+      writeFileSync(join(OUT_DIR, 'list-markers.diff.png'), diff.diffPng);
+      console.log(
+        `list markers diff=${(diff.ratio * 100).toFixed(2)}% (${diff.width}×${diff.height})`,
+      );
+      expect(diff.ratio).toBeLessThan(0.04);
+    } finally {
+      await client.deleteFile(fileId).catch(() => undefined);
+    }
+  }, 180_000);
+
   it('stores inline SVG gradients as gradient fills/strokes that Penpot draws like Chromium', async () => {
     const { baseUrl, token } = credentials();
     const client = new PenpotClient({ baseUrl, token });

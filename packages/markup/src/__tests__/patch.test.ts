@@ -611,12 +611,35 @@ describe('errors for CSS without a Penpot equivalent', () => {
     );
   });
 
-  it('unknown properties and a background on a text', async () => {
+  it('unknown properties are skipped with a warning; the rest is written', async () => {
     const { ids, markup, plan } = await setup();
-    await expectIssue(
-      plan(withStyle(markup, ids.dot, (s) => `${s};transition:all 1s;float:left`)),
-      /no Penpot equivalent for "transition: all 1s", "float: left"/,
+    const p = await plan(
+      withStyle(
+        markup,
+        ids.dot,
+        (s) => `${s.replace('#ff0000', '#123456')};transition:all 1s;float:left`,
+      ),
     );
+    expect(modsOf(p.changes, ids.dot)).toEqual(['fills']);
+    expect(p.warnings.join('\n')).toMatch(
+      /: transition: all 1s, float: left skipped \(no Penpot equivalent\)/,
+    );
+    // a new element: same
+    const dot = block(markup, ids.dot);
+    const q = await plan(
+      markup.replace(
+        dot,
+        `${dot}\n<div data-name="New" style="position:absolute;left:0;top:0;width:10px;height:10px;background:#000;aspect-ratio:2"></div>`,
+      ),
+    );
+    expect(q.changes.some((c) => c.type === 'add-obj')).toBe(true);
+    expect(q.warnings.join('\n')).toMatch(
+      /"New" \(rect, new\): aspect-ratio: 2 skipped \(no Penpot equivalent\)/,
+    );
+  });
+
+  it('a background on a text', async () => {
+    const { ids, markup, plan } = await setup();
     await expectIssue(
       plan(withStyle(markup, ids.title, (s) => `${s};background-color:#ff0`)),
       /text layer has no background/,

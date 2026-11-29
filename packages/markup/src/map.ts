@@ -63,6 +63,11 @@ export interface MapResult {
   attrs: Rec;
   /** appliedTokens edits: slot → token name, or null to remove. */
   tokens: Record<string, string | null>;
+  /**
+   * Declarations with no Penpot equivalent: skipped (warned), so the caller
+   * keeps them out of the measurement too.
+   */
+  skipped?: string[];
 }
 
 export type CssGroup =
@@ -209,8 +214,10 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
     );
   }
   if (unknown.length) {
-    ctx.errors.push(
-      `${ctx.label}: no Penpot equivalent for ${unknown.map((p) => `"${p}${decls.has(p) ? `: ${decls.get(p)}` : ''}"`).join(', ')}`,
+    // Nothing to write for them: skip, write the rest (no reason to refuse).
+    res.skipped = unknown;
+    ctx.warnings.push(
+      `${ctx.label}: ${unknown.map((p) => (decls.has(p) ? `${p}: ${decls.get(p)}` : `${p} (removed)`)).join(', ')} skipped (no Penpot equivalent)`,
     );
   }
   const t = ctx.type;

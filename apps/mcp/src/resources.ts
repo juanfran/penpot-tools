@@ -226,7 +226,8 @@ The core rules are in \`penpot://write-guide\`; the CSS table in
   carry no transform: they are laid out in its unrotated frame, and turning
   the board turns them with it. No scale/skew; no new layers inside a
   rotated board in patch mode.
-- Not in patch: margins outside flex/grid, % sizes outside flex/grid, floats,
+- A property with no Penpot equivalent (\`float\`, \`transition\`…) is skipped, warned.
+- Not in patch: margins outside flex/grid, % sizes outside flex/grid,
   editing inside an \`<img>\` or a non-path \`<svg>\` (replace it), grid cell moves, adding to
   a grid board, structure changes inside component copies. These are refused
   with every reason listed; nothing is written. Full table: \`penpot://supported-css\`.
@@ -275,6 +276,7 @@ the browser drew it, inside its parent: one whose containing block is another
 box is warned (add \`position:relative\` to the parent). \`right\`/\`bottom\`, both
 insets, or \`left:50%\`+\`translate(-50%)\` become Penpot constraints (right,
 bottom, leftright/topbottom, center), so it stays anchored when the board resizes.
+Lists have no markers unless \`list-style\` sets one (Tailwind preflight); markers become text layers (warned).
 Penpot's fill cannot grow past a fixed board's
 padding, so a stretched layer with a negative margin is imported fixed
 (warned).

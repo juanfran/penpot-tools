@@ -270,6 +270,25 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
   const matrices = nodeMatrices(nodes, offset);
 
   const nodeWarnings = new Map<number, string[]>();
+  /** Missing fonts → the texts that use the substitute (one warning each). */
+  const fontSubs = new Map<string, { requested: string; used: string; texts: string[] }>();
+  /**
+   * The element the author wrote a text in: a chip's text is its box's
+   * (a \`<button>\`), a list marker / item wrapper is its list item's.
+   */
+  const textLabel = (node: MeasuredNode): string => {
+    let n = node;
+    while (
+      n.parentIndex !== null &&
+      (n.index >= measuredCount || n.semanticTag.startsWith('penpot-'))
+    )
+      n = nodes[n.parentIndex]!;
+    const own = node.index < measuredCount ? node.dataAttrs['data-name'] : undefined;
+    const name = own && !node.semanticTag.startsWith('penpot-') ? own : n.dataAttrs['data-name'];
+    if (name) return `"${name}"`;
+    const text = (node.textContent ?? '').replace(/\s+/g, ' ').trim();
+    return `<${n.semanticTag}> "${text.length > 32 ? `${text.slice(0, 31)}…` : text}"`;
+  };
   const warnFor = (n: MeasuredNode) => (w: string) => {
     const list = nodeWarnings.get(n.index) ?? [];
     if (!list.includes(w)) list.push(w);
@@ -646,6 +665,12 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         ...(node.textVerticalAlign ? { verticalAlign: node.textVerticalAlign } : {}),
       });
       for (const w of t.warnings) warn(w);
+      for (const sub of t.substitutions) {
+        const key = `${sub.requested}\u0000${sub.used}`;
+        const entry = fontSubs.get(key) ?? { ...sub, texts: [] };
+        entry.texts.push(textLabel(node));
+        fontSubs.set(key, entry);
+      }
       const typo = typographyOf(node);
       if (typo && input.typographies?.fileId) {
         // Laid out with the typography already (forced CSS): store its exact values + ref.
@@ -1073,6 +1098,14 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
       warnFor(nodes[n]!)(`the library typography replaces token(s) ${names} (not linked)`);
   }
 
+  for (const { requested, used, texts } of fontSubs.values()) {
+    const unique = [...new Set(texts)];
+    const shown = unique.slice(0, 5).join(', ');
+    const more = unique.length - 5;
+    warnings.push(
+      `font "${requested}" is not available in Penpot; ${texts.length} text${texts.length === 1 ? ' uses' : 's use'} "${used}": ${shown}${more > 0 ? ` and ${more} more` : ''}`,
+    );
+  }
   for (const n of nodes) {
     const list = nodeWarnings.get(n.index);
     if (!list || list.length === 0) continue;

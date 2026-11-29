@@ -90,7 +90,7 @@ export interface Selector {
   locked?: boolean;
   /** Any of these sub-selectors (OR). */
   any?: Selector[];
-  /** Keep at most this many matches (layer-panel order). */
+  /** Keep at most this many matches (layer-panel order); in `find`, with its own `limit` the smaller wins. */
   limit?: number;
 }
 
@@ -153,7 +153,11 @@ export function checkSelector(sel: unknown, where = 'selector'): string[] {
   }
   const s = sel as Record<string, unknown>;
   for (const k of Object.keys(s)) {
-    if (!SELECTOR_KEYS.has(k)) {
+    if (k === 'offset') {
+      errors.push(
+        `${where}.offset: not a selector key; pass offset next to the selector (find({ selector, limit, offset }))`,
+      );
+    } else if (!SELECTOR_KEYS.has(k)) {
       errors.push(`${where}: unknown key "${k}" (known: ${[...SELECTOR_KEYS].join(', ')})`);
     }
   }

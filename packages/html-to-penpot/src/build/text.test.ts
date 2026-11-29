@@ -92,7 +92,11 @@ describe('buildText', () => {
       ],
     });
     const t = buildText(node);
-    expect(t.warnings.some((w) => w.includes('Totally Unknown Face'))).toBe(true);
+    // reported once per import by the tree (`font-substitution.integration.test.ts`)
+    expect(t.substitutions).toEqual([
+      { requested: 'Totally Unknown Face', used: expect.any(String) },
+    ]);
+    expect(t.warnings.some((w) => w.includes('Totally Unknown Face'))).toBe(false);
     expect(t.warnings.some((w) => w.includes('inline span'))).toBe(true);
   });
 
