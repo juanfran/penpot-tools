@@ -70,6 +70,9 @@ interface OpOut {
   variantId?: string;
 }
 
+/** Ops per call (as edit / tokens / library). */
+export const MAX_OPS = 200;
+
 const LIB_OPS = new Set(['instantiate', 'reset', 'detach', 'swap', 'switch-variant']);
 
 function str(op: Op, key: string, required = true): string | undefined {
@@ -88,9 +91,9 @@ export function registerComponentsTool(server: McpServer): void {
     {
       title: 'Components and variants',
       description:
-        'Ops in order: create instantiate override reset detach swap switch-variant rename delete restore combine-as-variants create-variant-set add-variant add-variant-property rename-variant-property set-variant-property remove-variant-property rename-variant-set. component = name ("Path / Name"), id or "$N" (made by op N). Reference: penpot://write-guide#components.',
+        'Up to 200 ops, in order: create instantiate override reset detach swap switch-variant rename delete restore combine-as-variants create-variant-set add-variant add-variant-property rename-variant-property set-variant-property remove-variant-property rename-variant-set. component = name ("Path / Name"), id or "$N" (made by op N). override / reset / swap / switch-variant take `layer` (name or "A / B" path inside the copy `id`) for a nested copy. swap and switch-variant keep compatible overrides (text, fills/strokes and their tokens, hidden, swapped nested copies); the diff says what was kept, warnings what was not. Reference: penpot://write-guide#components.',
       inputSchema: {
-        ops: z.array(opSchema(COMPONENT_OPS)).min(1).max(50),
+        ops: z.array(opSchema(COMPONENT_OPS)).min(1).max(MAX_OPS),
         ...writeCommon,
       },
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Components' },
@@ -213,6 +216,42 @@ function shapeIds(file: ReplicaFile, pageId: Uuid, op: Op, outs: OpOut[]): Uuid[
   return list.map((x) => ref(String(x), outs, 'shape') as Uuid);
 }
 
+/**
+ * The copy an op acts on: `id` (or selector), or with `layer` the layer of
+ * that copy it names (id, name or path, as `override`). For the ops that
+ * need a copy head (`head`), a layer inside a nested copy is refused with
+ * the head to use instead.
+ */
+function copyTarget(
+  file: ReplicaFile,
+  libraries: ReplicaFile[],
+  pageId: Uuid,
+  op: Op,
+  outs: OpOut[],
+  head: boolean,
+): Uuid {
+  const copy = shapeIds(file, pageId, op, outs)[0]!;
+  if (typeof op['layer'] !== 'string' || op['layer'] === '') return copy;
+  const id = resolveLayer(file, libraries, copy, ref(op['layer'], outs, 'shape')) as Uuid;
+  if (!head) return id;
+  const page = file.data.pagesIndex[pageId];
+  const objects = (page?.objects ?? {}) as unknown as Record<string, Record<string, unknown>>;
+  const s = objects[id];
+  if (s && !s['componentId']) {
+    let cur = objects[String(s['parentId'])];
+    while (cur && !cur['componentId'] && cur['parentId'] && cur['id'] !== copy)
+      cur = objects[String(cur['parentId'])];
+    const hint =
+      cur && cur['componentId'] && cur['id'] !== copy
+        ? `; its nested copy is "${String(cur['name'])}" (${String(cur['id'])})`
+        : '';
+    throw new ComponentError(
+      `${op.op}: layer "${String(op['layer'])}" (${id}) is not a nested copy${hint}`,
+    );
+  }
+  return id;
+}
+
 function propPos(file: ReplicaFile, componentId: Uuid, op: Op): number {
   const c = getComponent(file, componentId);
   if (!c?.variantId) throw new ComponentError(`component ${componentId} is not a variant`);
@@ -269,18 +308,14 @@ function planOne(
       return { plan: p, out: { componentId: c.componentId, ids: [p.copyId] } };
     }
     case 'override': {
-      const copy = shapeIds(file, pageId, op, outs)[0]!;
-      let target = copy;
-      if (typeof op['layer'] === 'string') {
-        target = resolveLayer(file, libraries, copy, ref(op['layer'], outs, 'shape'));
-      }
+      const target = copyTarget(file, libraries, pageId, op, outs, false);
       const props = (op['props'] ?? {}) as Record<string, unknown>;
       if (!Object.keys(props).length) throw new ComponentError('override: "props" is required');
       return { plan: planOverride(file, target, props), out: { ids: [target] } };
     }
     case 'reset':
     case 'detach': {
-      const id = shapeIds(file, pageId, op, outs)[0]!;
+      const id = copyTarget(file, libraries, pageId, op, outs, true);
       const p =
         op.op === 'reset'
           ? planResetOverrides(file, libraries, id)
@@ -288,16 +323,17 @@ function planOne(
       return { plan: p, out: { ids: [id] } };
     }
     case 'swap': {
-      const id = shapeIds(file, pageId, op, outs)[0]!;
+      const id = copyTarget(file, libraries, pageId, op, outs, true);
       const c = componentOf(file, libraries, op, outs);
       const p = planSwap(file, libraries, id, c.componentId, {
         libraryFileId: c.fileId,
-        ...(op['keepOverrides'] === true ? { keepTouched: true } : {}),
+        // Default on: an agent swapping an icon expects its overrides to stay.
+        keepTouched: op['keepOverrides'] !== false,
       });
       return { plan: p, out: { componentId: c.componentId, ids: [id] } };
     }
     case 'switch-variant': {
-      const id = shapeIds(file, pageId, op, outs)[0]!;
+      const id = copyTarget(file, libraries, pageId, op, outs, true);
       const property = typeof op['pos'] === 'number' ? op['pos'] : str(op, 'property')!;
       const p = planSwitchVariant(file, libraries, id, { property, value: str(op, 'value')! });
       return { plan: p, out: { componentId: p.componentId, ids: [id] } };

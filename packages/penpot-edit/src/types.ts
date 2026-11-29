@@ -113,6 +113,17 @@ export interface DiffEntry {
 }
 
 /**
+ * A label a planner attaches to a layer's diff entry (e.g. what a variant
+ * switch kept: `kept overrides: "Label" (text)`). Planners' diffs are
+ * recomputed by `executeWrite`; notes survive that.
+ */
+export interface DiffNote {
+  id: Uuid;
+  pageId?: Uuid;
+  note: string;
+}
+
+/**
  * Something a plan does on purpose that the data-loss checks (`simulate`
  * hazards) would otherwise refuse as accidental.
  *
@@ -156,6 +167,8 @@ export interface WritePlan {
   layout?: { boards: number; layers: number };
   /** Data removals the plan intends (see {@link PlanIntent}); honoured by the hazard check. */
   intents?: PlanIntent[];
+  /** Labels for diff entries (see {@link DiffNote}); appended to their `attrs`. */
+  diffNotes?: DiffNote[];
 }
 
 export interface WriteResult {

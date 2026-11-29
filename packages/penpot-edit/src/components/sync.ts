@@ -102,7 +102,7 @@ export function attrEqual(attr: string, origin: Rec, dest: Rec): boolean {
 }
 
 /** Penpot `shape-attr->token-attrs` for the synced attrs. */
-function tokenAttrsOf(attr: string): string[] {
+export function tokenAttrsOf(attr: string): string[] {
   switch (attr) {
     case 'fills':
       return ['fill'];

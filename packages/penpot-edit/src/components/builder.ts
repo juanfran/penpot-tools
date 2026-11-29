@@ -7,10 +7,10 @@
  */
 import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
-import { diffOf } from '../diff.ts';
+import { diffOf, withDiffNotes } from '../diff.ts';
 import { invertChangesWithReport } from '../inverse.ts';
 import { ALL_ATTRS, captureEntityPrecondition } from '../preconditions.ts';
-import type { PlanIntent, Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import type { DiffNote, PlanIntent, Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { clone, type Objects, type Rec, type ShapeRecord } from './model.ts';
 
 const asChange = (c: unknown) => c as Change;
@@ -21,6 +21,7 @@ export class PlanBuilder {
   readonly warnings: string[] = [];
   readonly rootIds: Uuid[] = [];
   readonly intents: PlanIntent[] = [];
+  readonly notes: DiffNote[] = [];
 
   constructor(readonly file: ReplicaFile) {
     this.scratch = structuredClone(file);
@@ -37,6 +38,12 @@ export class PlanBuilder {
   /** Declare a removal the plan makes on purpose (see `PlanIntent`). */
   intend(intent: PlanIntent): void {
     this.intents.push(intent);
+  }
+
+  /** Label the diff entry of a layer (see `DiffNote`). */
+  note(pageId: Uuid | undefined, id: Uuid, note: string): void {
+    if (this.notes.some((n) => n.id === id && n.note === note)) return;
+    this.notes.push({ id, ...(pageId ? { pageId } : {}), note });
   }
 
   warn(msg: string): void {
@@ -100,11 +107,12 @@ export class PlanBuilder {
       changes: this.changes,
       inverse,
       preconditions: [...preconditionsFor(this.file, this.changes), ...extraPreconditions],
-      diff: diffOf(this.file, this.scratch, this.changes),
+      diff: withDiffNotes(diffOf(this.file, this.scratch, this.changes), this.notes),
       warnings,
       rootIds: [...new Set(this.rootIds)],
       atomic: true,
       ...(this.intents.length ? { intents: [...this.intents] } : {}),
+      ...(this.notes.length ? { diffNotes: [...this.notes] } : {}),
     };
   }
 }
@@ -186,6 +194,7 @@ export function composePlans(
     const plan = step(b.scratch);
     b.emit(...plan.changes);
     for (const i of plan.intents ?? []) b.intend(i);
+    for (const n of plan.diffNotes ?? []) b.note(n.pageId, n.id, n.note);
     warnings.push(
       ...plan.warnings.filter((w) => !warnings.includes(w) && !w.startsWith(VARIANT_SET_WARNING)),
     );

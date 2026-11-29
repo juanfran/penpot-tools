@@ -16,7 +16,7 @@ import { syncDiff, withComponentSync, type ComponentSyncResult } from './compone
 import { preconditionsFor } from './components/builder.ts';
 import { applyChanges } from './apply/index.ts';
 import { deepEqual } from './apply/util.ts';
-import { diffOf, mergeDiff } from './diff.ts';
+import { diffOf, mergeDiff, withDiffNotes } from './diff.ts';
 import {
   effectiveBoards,
   layoutDiff,
@@ -337,13 +337,16 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       inverse: sim.inverse,
       // Synced copies are reported once per copy, reflowed boards once per
       // board, not shape by shape.
-      diff: engineAdded.length
-        ? mergeDiff([
-            ...diffOf(replica, sim.post, planned),
-            ...(sync ? syncDiff(sim.post, sync) : []),
-            ...layoutDiff(sim.post, reflowedFinal),
-          ])
-        : diffOf(replica, sim.post, changes),
+      diff: withDiffNotes(
+        engineAdded.length
+          ? mergeDiff([
+              ...diffOf(replica, sim.post, planned),
+              ...(sync ? syncDiff(sim.post, sync) : []),
+              ...layoutDiff(sim.post, reflowedFinal),
+            ])
+          : diffOf(replica, sim.post, changes),
+        args.plan.diffNotes,
+      ),
       warnings: [
         ...args.plan.warnings,
         ...engineWarnings.filter((w) => !args.plan.warnings.includes(w)),
