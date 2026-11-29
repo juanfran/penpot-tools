@@ -42,7 +42,7 @@ permissions:
 jobs:
   versions:
     name: Penpot versions
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
     steps:
@@ -58,7 +58,7 @@ jobs:
   conformance:
     name: Penpot ${{ matrix.penpot }}
     needs: versions
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     # On PRs a brand-new upstream `latest` must not block unrelated work; the
     # scheduled run still fails loudly on it.
