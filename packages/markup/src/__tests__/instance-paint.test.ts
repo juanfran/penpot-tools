@@ -167,4 +167,123 @@ describe('paint overrides on copy layers', () => {
     expect(layer(b.o, b.copy, 'Face')!['fills']).toHaveLength(1);
     expect(b.plan.warnings.join('\n')).toMatch(/"Tile \/ Face": .*removes 1 of the main's 2 fills/);
   });
+
+  it('color on the copy itself recolours every path inside, with its token', async () => {
+    const { plan, o, copy } = await overrideIn(
+      `<div data-component="Icon" style="color:var(--color-accent)"></div>`,
+    );
+    const glyph = layer(o, copy, 'Glyph')!;
+    expect((glyph['strokes'] as Rec[])[0]).toMatchObject({
+      strokeColor: '#0b6f6a',
+      strokeWidth: 1.75,
+    });
+    expect(glyph['fills']).toEqual([]);
+    expect((glyph['appliedTokens'] as Rec)['strokeColor']).toBe('color.accent');
+    expect(glyph['touched']).toContain('stroke-group');
+    expect(plan.warnings.join('\n')).not.toMatch(/color|ignored/);
+  });
+
+  it('color on a nested copy (a copy inside a copy) recolours its paths', async () => {
+    const k = await kit();
+    const icon = Object.values(pageObjects(k.file, k.pageId)).find(
+      (s) => (s as Rec)['name'] === 'Icon' && (s as Rec)['mainInstance'],
+    ) as Rec;
+    const card = await planMarkupImport({
+      file: k.file,
+      pageId: k.pageId,
+      markup: `<div data-name="Card" style="display:flex;padding:8px;width:80px;height:40px"><div data-component="Icon"></div></div>`,
+      position: { x: 300, y: 0 },
+      build: { autoLoadFonts: false },
+    });
+    let file = simulate(k.file, card.changes).post;
+    file = simulate(
+      file,
+      planCreateComponent(file, { pageId: k.pageId, shapeIds: [card.rootIds[0]!] }).changes,
+    ).post;
+    const plan = await planMarkupImport({
+      file,
+      pageId: k.pageId,
+      markup: `<div data-component="Card"><div data-name="Icon" style="color:#ff00ff"></div></div>`,
+      position: { x: 0, y: 300 },
+      build: { autoLoadFonts: false },
+    });
+    const o = pageObjects(simulate(file, plan.changes).post, k.pageId) as Objects;
+    const glyph = layer(o, plan.rootIds[0]!, 'Glyph')!;
+    expect((glyph['strokes'] as Rec[])[0]).toMatchObject({ strokeColor: '#ff00ff' });
+    expect((glyph['appliedTokens'] as Rec | undefined)?.['strokeColor']).toBeUndefined();
+    expect(icon).toBeDefined();
+    expect(plan.warnings.join('\n')).not.toMatch(/ignored/);
+  });
+
+  it('color with nothing to recolour is warned', async () => {
+    const k = await kit();
+    const label = await planMarkupImport({
+      file: k.file,
+      pageId: k.pageId,
+      markup: `<div data-name="Label box" style="display:flex;width:80px;height:20px"><p data-name="Label" style="font-size:12px">Hi</p></div>`,
+      position: { x: 300, y: 0 },
+      build: { autoLoadFonts: false },
+    });
+    let file = simulate(k.file, label.changes).post;
+    file = simulate(
+      file,
+      planCreateComponent(file, { pageId: k.pageId, shapeIds: [label.rootIds[0]!] }).changes,
+    ).post;
+    const plan = await planMarkupImport({
+      file,
+      pageId: k.pageId,
+      markup: `<div data-component="Label box" style="color:#ff00ff"></div>`,
+      position: { x: 0, y: 300 },
+      build: { autoLoadFonts: false },
+    });
+    expect(plan.warnings.join('\n')).toMatch(/"Label box": color recoloured nothing/);
+  });
+
+  it('a nested data-component swap keeps the slot’s colour, token and size (structural match)', async () => {
+    const k = await kit();
+    let file = k.file;
+    const ICON2 = `<div data-name="Icon B" style="display:flex;width:24px;height:24px"><svg data-name="B" width="24" height="24" viewBox="0 0 24 24" fill="none"><path data-name="p" d="M2 2h8" stroke="#121b21" stroke-width="1.75"/><path data-name="p" d="M2 12h20" stroke="#121b21" stroke-width="1.75"/></svg></div>`;
+    for (const [markup, x] of [
+      [ICON2, 500],
+      [
+        `<div data-name="Card" style="display:flex;padding:8px;width:80px;height:40px"><div data-component="Icon" style="width:18px;height:18px;color:var(--color-accent)"></div></div>`,
+        300,
+      ],
+    ] as const) {
+      const imp = await planMarkupImport({
+        file,
+        pageId: k.pageId,
+        markup,
+        position: { x, y: 0 },
+        build: { autoLoadFonts: false },
+      });
+      expect(imp.warnings.join('\n')).not.toMatch(/resized|constraints/);
+      file = simulate(file, imp.changes).post;
+      file = simulate(
+        file,
+        planCreateComponent(file, { pageId: k.pageId, shapeIds: [imp.rootIds[0]!] }).changes,
+      ).post;
+    }
+    const plan = await planMarkupImport({
+      file,
+      pageId: k.pageId,
+      markup: `<div data-component="Card"><div data-name="Icon" data-component="Icon B"></div></div>`,
+      position: { x: 0, y: 300 },
+      build: { autoLoadFonts: false },
+    });
+    expect(plan.warnings.join('\n')).not.toMatch(/not kept/);
+    const o = pageObjects(simulate(file, plan.changes).post, k.pageId) as Objects;
+    const head = Object.values(o).find(
+      (s) => s['parentId'] === plan.rootIds[0] && s['componentId'],
+    )!;
+    expect((head['selrect'] as Rec)['width']).toBeCloseTo(18);
+    const under = (id: Uuid): Rec[] =>
+      ((o[id]!['shapes'] as Uuid[] | undefined) ?? []).flatMap((c) => [o[c]!, ...under(c)]);
+    const paths = under(head['id'] as Uuid).filter((s) => s['type'] === 'path');
+    expect(paths).toHaveLength(2);
+    for (const p of paths) {
+      expect((p['strokes'] as Rec[])[0]).toMatchObject({ strokeColor: '#0b6f6a' });
+      expect((p['appliedTokens'] as Rec)['strokeColor']).toBe('color.accent');
+    }
+  });
 });

@@ -3,8 +3,50 @@
  * component copy: selrect, points and x/y through penpot-geom; absolute path
  * content for paths/bools; text `positionData` entries.
  */
+import type { Change } from '@penpot-tools/penpot-model';
 import { moveShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
-import type { Rec, ShapeRecord } from './model.ts';
+import { getParentIds } from '../apply/util.ts';
+import { GeometryEdit, type GeometryHost } from '../ops/geometry.ts';
+import type { Uuid } from '../types.ts';
+import type { PlanBuilder } from './builder.ts';
+import { childIds, ComponentError, type Rec, type ShapeRecord } from './model.ts';
+
+/** The engine's {@link GeometryEdit} working on a component plan (no second copy of the file). */
+function builderHost(b: PlanBuilder, pageId: Uuid): GeometryHost {
+  return {
+    pageId,
+    shape: (id) => b.shape(pageId, id),
+    need: (id) => {
+      const s = b.shape(pageId, id);
+      if (!s) throw new ComponentError(`shape ${id} not found`);
+      return s;
+    },
+    children: (id) => [...childIds(b.shape(pageId, id))],
+    ancestors: (id) => getParentIds(b.objects(pageId), id),
+    warn: (msg) => b.warn(msg),
+    describe: (id) => `"${String(b.shape(pageId, id)?.name ?? id)}"`,
+    emit: (...changes: Change[]) => b.emit(...changes),
+  };
+}
+
+/**
+ * Resize a shape of a component plan as Penpot's handles do: its children
+ * follow their constraints (scale, left/right, center…; flex / grid items
+ * are laid out again by the layout pass), groups scale their content.
+ * Written without `ignoreTouched`, so on a copy the backend marks the
+ * geometry override.
+ */
+export function resizeWithConstraints(
+  b: PlanBuilder,
+  pageId: Uuid,
+  id: Uuid,
+  width: number,
+  height: number,
+): void {
+  const geo = new GeometryEdit(builderHost(b, pageId));
+  geo.resize(id, width, height, 'top-left');
+  geo.commit();
+}
 
 /** Return `shape` moved by (dx, dy) (a new object; `shape` is not mutated). */
 export function movedShape(shape: ShapeRecord, dx: number, dy: number): ShapeRecord {

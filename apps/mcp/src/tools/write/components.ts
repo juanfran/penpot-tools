@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   ComponentError,
   composePlans,
+  describeCreatedVariant,
   didYouMean,
   findShapes,
   getComponent,
@@ -28,6 +29,7 @@ import {
   planSwitchVariant,
   propertyIndex,
   resolveComponentRef,
+  type CreatedVariant,
   type ReplicaFile,
   type Selector,
   type Uuid,
@@ -277,6 +279,11 @@ function propPos(file: ReplicaFile, componentId: Uuid, op: Op): number {
   return pos;
 }
 
+/** `created 2 variants: Property 1=Value 1 (component …, main …); …`. */
+function variantsLine(vs: readonly CreatedVariant[]): string {
+  return `created ${vs.length} variant${vs.length === 1 ? '' : 's'}: ${vs.map(describeCreatedVariant).join('; ')}`;
+}
+
 function variantIdOf(file: ReplicaFile, componentId: Uuid): Uuid {
   const c = getComponent(file, componentId);
   if (!c?.variantId) throw new ComponentError(`component ${componentId} is not a variant`);
@@ -383,16 +390,33 @@ function planOne(
     case 'create-variant-set': {
       const c = componentOf(file, libraries, op, outs);
       const main = getComponent(file, c.componentId)!.mainInstanceId;
-      const p = planCreateVariantSet(file, { pageId, mainId: main });
+      // Penpot's "Create variant" also duplicates the main (2 variants); duplicate:false = 1
+      const p = planCreateVariantSet(file, {
+        pageId,
+        mainId: main,
+        ...(op['duplicate'] === false ? { duplicate: false } : {}),
+      });
       return {
         plan: p,
-        out: { variantId: p.variantId, componentId: c.componentId, ids: p.rootIds },
+        out: {
+          variantId: p.variantId,
+          componentId: c.componentId,
+          ids: p.rootIds,
+          summary: `${p.summary} · ${variantsLine(p.variants)}`,
+        },
       };
     }
     case 'add-variant': {
       const c = componentOf(file, libraries, op, outs);
       const p = planAddVariant(file, c.componentId);
-      return { plan: p, out: { componentId: p.componentId, ids: p.rootIds } };
+      return {
+        plan: p,
+        out: {
+          componentId: p.componentId,
+          ids: p.rootIds,
+          summary: `${p.summary} · ${variantsLine(p.variants)}`,
+        },
+      };
     }
     case 'add-variant-property': {
       const c = componentOf(file, libraries, op, outs);

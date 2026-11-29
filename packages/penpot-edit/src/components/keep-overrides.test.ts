@@ -225,9 +225,10 @@ describe('variant switch keeps swapped nested copies', () => {
   /**
    * Button / Primary and Button / Ghost, each a Bg, a Label and a nested
    * Icon / Arrow copy (Ghost's at another place); Icon / Share to swap in.
-   * `ghostIconName` renames Ghost's nested icon (no counterpart then).
+   * `ghostIconName` renames Ghost's nested icon (no name counterpart then);
+   * `null` gives Ghost no icon at all.
    */
-  function buttonKit(ghostIconName?: string) {
+  function buttonKit(ghostIconName?: string | null) {
     let file: ReplicaFile = makeFile();
     const pageId = (file as Rec)['pageId'] as Uuid;
     const arrow = icon('Icon / Arrow', 500);
@@ -262,6 +263,13 @@ describe('variant switch keeps swapped nested copies', () => {
       ['primary', primary[0]!, 8],
       ['ghost', ghost[0]!, 128],
     ] as const) {
+      if (key === 'ghost' && ghostIconName === null) {
+        const m = makeComponent(file, pageId, main.id);
+        file = m.file;
+        ids[key] = m.componentId;
+        ids[`${key}Main`] = main.id;
+        continue;
+      }
       const n = planInstantiate(file, null, ids['arrow']!, {
         pageId,
         parentId: main.id,
@@ -356,8 +364,23 @@ describe('variant switch keeps swapped nested copies', () => {
     expect((ic['selrect'] as Rec)['x'] - (o[k.ids['copy']!]!['selrect'] as Rec)['x']).toBe(8);
   });
 
-  it('no counterpart in the new variant: the swapped copy is removed and a warning says so', () => {
+  it('a renamed slot: the swapped copy goes to the nested copy in the same place', () => {
     const k = buttonKit('Glyph slot');
+    const plan = planSwitchVariant(k.file, [], k.ids['copy']!, {
+      property: 'Property 1',
+      value: 'Ghost',
+    });
+    const post = apply(k.file, plan);
+    const o = objectsOf(post, k.pageId);
+    const ic = o[k.ids['icon']!]!;
+    expect(ic).toMatchObject({ componentId: k.ids['share'], parentId: k.ids['copy'] });
+    expect(ic['touched']).toEqual([`swap-slot-${k.ids['ghostIcon']}`]);
+    expect((ic['selrect'] as Rec)['x'] - (o[k.ids['copy']!]!['selrect'] as Rec)['x']).toBe(128);
+    expect(plan.warnings.filter((w) => /not kept/.test(w))).toEqual([]);
+  });
+
+  it('no counterpart in the new variant: the swapped copy is removed and a warning says so', () => {
+    const k = buttonKit(null);
     const plan = planSwitchVariant(k.file, [], k.ids['copy']!, {
       property: 'Property 1',
       value: 'Ghost',
@@ -366,7 +389,7 @@ describe('variant switch keeps swapped nested copies', () => {
     const o = objectsOf(post, k.pageId);
     expect(o[k.ids['icon']!]).toBeUndefined();
     const kids = (o[k.ids['copy']!]!['shapes'] as Uuid[]).map((id) => o[id]!);
-    expect(kids.map((s) => s['componentId'] ?? s['name'])).toEqual(['Bg', 'Label', k.ids['arrow']]);
+    expect(kids.map((s) => s['name'])).toEqual(['Bg', 'Label']);
     expect(plan.warnings).toContainEqual(
       expect.stringMatching(/swapped copy "Icon \/ Share" not kept: .*it was removed/),
     );

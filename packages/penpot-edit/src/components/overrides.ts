@@ -10,12 +10,13 @@
  * `generate-advance-nesting-level` (same file). Confirmed in the editor
  * (README "Oracle").
  */
-import { resizeShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
 import { deepEqual } from '../apply/util.ts';
+import { parseTokenColor } from '../tokens/color.ts';
+import { resolveTokens } from '../tokens/resolve.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { PlanBuilder } from './builder.ts';
 import { resetInto } from './sync.ts';
-import { movedShape, selrectXY } from './geometry.ts';
+import { movedShape, resizeWithConstraints, selrectXY } from './geometry.ts';
 import {
   childIds,
   ComponentError,
@@ -75,13 +76,98 @@ export function replaceTextKeepingStyle(content: unknown, text: string): Rec {
   return root;
 }
 
+/** Layers `color` recolours: Penpot's plain shapes (an icon's paths, dots, bools). */
+const VECTOR_TYPES = new Set(['path', 'bool', 'rect', 'circle']);
+
+export interface Recolor {
+  hex: string;
+  /** < 1 replaces each paint's opacity; 1 keeps it (a 50 % duotone path stays 50 %). */
+  opacity: number;
+  /** Colour token to bind (`strokeColor`, and `fill` on a one-fill layer); null unbinds. */
+  token: string | null;
+}
+
+/**
+ * `color` as CSS `currentColor` on an icon: every visible stroke and solid
+ * fill of `id` (when it is a vector layer) and of its vector descendants
+ * takes the colour; no stroke / no fill stays none, gradients and images
+ * stay. Their colour tokens follow (`token`). Returns how many layers changed.
+ */
+export function recolorVectorsInto(
+  b: PlanBuilder,
+  pageId: Uuid,
+  id: Uuid,
+  c: Recolor,
+  label: string,
+): number {
+  const objects = b.objects(pageId);
+  const ids = [id, ...getChildrenIds(objects, id)].filter((i) =>
+    VECTOR_TYPES.has(String(objects[i]?.type)),
+  );
+  let n = 0;
+  let painted = 0;
+  let unlinked = 0;
+  const paint = (p: Rec, kind: 'stroke' | 'fill'): Rec => {
+    const out: Rec = { ...p, [`${kind}Color`]: c.hex };
+    if (c.opacity < 1) out[`${kind}Opacity`] = c.opacity;
+    if (String(p[`${kind}Color`]).toLowerCase() !== c.hex) {
+      delete out[`${kind}ColorRefId`];
+      delete out[`${kind}ColorRefFile`];
+    }
+    return out;
+  };
+  for (const sid of ids) {
+    const s = b.shape(pageId, sid)!;
+    const strokes = ((s['strokes'] as Rec[] | undefined) ?? []).map((st) =>
+      st['hidden'] === true || typeof st['strokeColor'] !== 'string' ? st : paint(st, 'stroke'),
+    );
+    const fills = ((s['fills'] as Rec[] | undefined) ?? []).map((f) =>
+      typeof f['fillColor'] === 'string' ? paint(f, 'fill') : f,
+    );
+    const hasStroke = strokes.some((st) => st['hidden'] !== true && st['strokeColor']);
+    const hasFill = fills.some((f) => typeof f['fillColor'] === 'string');
+    if (!hasStroke && !hasFill) continue;
+    painted++;
+    const tokens: Rec = { ...(s['appliedTokens'] as Rec | undefined) };
+    if (hasStroke) {
+      if (c.token) tokens['strokeColor'] = c.token;
+      else delete tokens['strokeColor'];
+    }
+    if (hasFill) {
+      if (c.token && fills.length === 1) tokens['fill'] = c.token;
+      else {
+        if (c.token) unlinked++;
+        delete tokens['fill'];
+      }
+    }
+    const attrs: Rec = {};
+    if (hasStroke) attrs['strokes'] = strokes;
+    if (hasFill) attrs['fills'] = fills;
+    if (!deepEqual(tokens, s['appliedTokens'] ?? {})) attrs['appliedTokens'] = tokens;
+    if (b.setAttrs(pageId, sid, attrs)) n++;
+  }
+  if (unlinked)
+    b.warn(
+      `${label}: ${c.token} not linked to the fills of ${unlinked} layer(s) with several fills (Penpot links a colour token to a single fill); the colour was used`,
+    );
+  if (painted === 0)
+    b.warn(
+      `${label}: color recoloured nothing: no visible stroke or solid fill on ${ids.length ? 'its vector layers' : 'a vector layer (path, bool, rect, ellipse) inside it'}`,
+    );
+  return n;
+}
+
 /**
  * Override attributes of a shape inside a component copy. `attrs` are
  * camelCase shape attrs (`fills`, `strokes`, `hidden`, `name`, `content`…)
- * plus three conveniences: `text` (replace a text's characters, keeping its
- * font ids and styles), `x`/`y` (move the shape and its children) and
- * `width`/`height` (resize the shape). No `ignoreTouched`: Penpot marks each
- * attr's sync group in `touched`, so the override survives library syncs.
+ * plus conveniences: `text` (replace a text's characters, keeping its
+ * font ids and styles), `x`/`y` (move the shape and its children),
+ * `width`/`height` (resize the shape; its children follow their
+ * constraints) and `color` (a colour, or a colour token's name, recolouring
+ * the strokes and fills of the shape's vector layers, `recolorVectorsInto`;
+ * `colorToken` binds a token to the given colour). No `ignoreTouched`:
+ * Penpot marks each attr's sync group in `touched`, so the override
+ * survives library syncs.
  */
 export function planOverride(
   file: ReplicaFile,
@@ -104,6 +190,12 @@ export function planOverride(
     rest['content'] = replaceTextKeepingStyle(shape['content'], String(rest['text']));
     delete rest['text'];
   }
+  let recolor: Recolor | undefined;
+  if ('color' in rest || 'colorToken' in rest) {
+    recolor = colorArg(file, rest['color'], rest['colorToken']);
+    delete rest['color'];
+    delete rest['colorToken'];
+  }
   const geo: Rec = {};
   for (const k of ['x', 'y', 'width', 'height']) {
     if (k in rest) {
@@ -121,19 +213,17 @@ export function planOverride(
     }
   }
   b.setAttrs(pageId, copyShapeId, rest);
+  if (recolor) recolorVectorsInto(b, pageId, copyShapeId, recolor, `"${String(shape.name)}"`);
   if ('width' in geo || 'height' in geo) {
     const cur = b.shape(pageId, copyShapeId)!;
-    const patch = resizeShape(
-      cur as unknown as StoredGeometry,
+    // children follow their constraints (Penpot's resize), flex items the layout pass
+    resizeWithConstraints(
+      b,
+      pageId,
+      copyShapeId,
       Number(geo['width'] ?? cur.width),
       Number(geo['height'] ?? cur.height),
     );
-    b.setAttrs(pageId, copyShapeId, patch as unknown as Rec);
-    if (childIds(cur).length) {
-      b.warn(
-        `"${String(cur.name)}" was resized but its children were not (constraints are not applied)`,
-      );
-    }
   }
   if ('x' in geo || 'y' in geo) {
     const cur = b.shape(pageId, copyShapeId)!;
@@ -155,6 +245,26 @@ export function planOverride(
   if (b.changes.length === 0) b.warn('nothing to change: the copy already has those values');
   b.rootIds.push(copyShapeId);
   return b.finish();
+}
+
+/** `color` (+ `colorToken`) of an override: a CSS colour, or the name of a colour token. */
+function colorArg(file: ReplicaFile, color: unknown, colorToken: unknown): Recolor {
+  if (typeof color !== 'string' || !color.trim())
+    throw new ComponentError('color: expected a colour (#rrggbb) or a colour token name');
+  if (colorToken !== undefined && typeof colorToken !== 'string')
+    throw new ComponentError('colorToken: expected a token name');
+  const direct = parseTokenColor(color);
+  if (direct) return { hex: direct.hex, opacity: direct.opacity, token: colorToken ?? null };
+  const t = resolveTokens(file).get(color.trim());
+  const value = t?.type === 'color' && typeof t.resolved === 'string' ? t.resolved : undefined;
+  const c = value ? parseTokenColor(value) : null;
+  if (!c)
+    throw new ComponentError(
+      t
+        ? `color: token "${color}" is not a colour token that resolves (${t.type})`
+        : `color: "${color}" is neither a colour nor an active colour token`,
+    );
+  return { hex: c.hex, opacity: c.opacity, token: colorToken ?? t!.name };
 }
 
 // ---------------------------------------------------------------------------

@@ -37,13 +37,21 @@ import {
   type WritePlan,
 } from '@penpot-tools/penpot-edit';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
-import { parseStyle, serializeStyle, splitTopLevel, type DeclMap } from './css.ts';
+import {
+  parseColor,
+  parseStyle,
+  parseVar,
+  serializeStyle,
+  splitTopLevel,
+  type DeclMap,
+} from './css.ts';
 import { ATTR, parseSizing, TEXT_PROPS } from './dialect.ts';
 import { cloneNode, textContent, type MElement, type MNode } from './html.ts';
 import {
   layoutFromDecls,
   mapColorOnly,
   mapDecls,
+  resolveVars,
   type MapContext,
   type MapResult,
   type TokenResolver,
@@ -440,16 +448,7 @@ async function instanceOverrides(run: Run, spec: InstanceSpec, id: Uuid, slot: R
   const name = spec.el.attrs.get(ATTR.name);
   if (name !== undefined && name !== copy.name) attrs['name'] = name;
   Object.assign(attrs, layerAttrs(run, spec.el, copy, spec.label, false));
-  if (Object.keys(attrs).length) {
-    const resized = 'width' in attrs || 'height' in attrs;
-    push(
-      run,
-      planOverride(run.scratch, id, attrs),
-      (w) =>
-        // a layout board lays its children out again (the layout pass)
-        resized && !!layoutOf(copy) && /children were not/.test(w),
-    );
-  }
+  if (Object.keys(attrs).length) push(run, planOverride(run.scratch, id, attrs));
   await scopeOverrides(run, spec.el, id, spec.label);
 }
 
@@ -561,7 +560,15 @@ function swapNested(
     });
     for (const w of r.warnings) run.warnings.push(`"${label}": ${w}`);
     if (r.componentId === current) return;
-    push(run, planSwap(run.scratch, run.libs, id, r.componentId, { libraryFileId: r.fileId }));
+    // keeping overrides: the slot's colour and size in the main (an 18 px
+    // accent icon) stay on the new icon, as `components swap` does
+    push(
+      run,
+      planSwap(run.scratch, run.libs, id, r.componentId, {
+        libraryFileId: r.fileId,
+        keepTouched: true,
+      }),
+    );
     run.overrides++;
   } catch (err) {
     if (!(err instanceof ComponentError)) throw err;
@@ -588,8 +595,14 @@ function layerAttrs(
   const paint = new Set(
     [...style.keys()].filter((p) => OVERRIDE_PAINT.test(p) || (vector && p === 'color')),
   );
+  // `color` on a copy / board / group: currentColor for the vector layers inside
+  const tint = !vector && shape.type !== 'text' ? style.get('color') : undefined;
+  if (tint !== undefined) Object.assign(attrs, tintAttrs(run, tint, label));
   const rest = [...style.keys()].filter(
-    (p) => !paint.has(p) && !(shape.type === 'text' && TEXT_PROPS.has(p)),
+    (p) =>
+      !paint.has(p) &&
+      !(p === 'color' && tint !== undefined) &&
+      !(shape.type === 'text' && TEXT_PROPS.has(p)),
   );
   if (warnRest && rest.length)
     run.warnings.push(
@@ -634,6 +647,29 @@ function layerAttrs(
   }
   return attrs;
 }
+
+/**
+ * `color` on a non-vector layer of a copy: penpot-edit's `planOverride`
+ * `color` (every visible stroke and solid fill of the vector layers inside
+ * takes it, `var(--token)` binds the token; nothing to recolour is warned).
+ */
+function tintAttrs(run: Run, raw: string, label: string): Rec {
+  const ctx = { tokens: run.tokens, errors: run.errors, label: `"${label}"` };
+  const value = resolveVars(raw, ctx);
+  const c = parseColor(value);
+  if (!c) {
+    run.errors.push(`"${label}": cannot read colour "${raw}"`);
+    return {};
+  }
+  const ref = parseVar(raw);
+  const hex = c.alpha < 1 ? `${c.hex}${alphaHex(c.alpha)}` : c.hex;
+  return { color: hex, ...(ref ? { colorToken: run.tokens.tokenName(ref.name) } : {}) };
+}
+
+const alphaHex = (a: number) =>
+  Math.round(Math.min(1, Math.max(0, a)) * 255)
+    .toString(16)
+    .padStart(2, '0');
 
 /** An override that takes fills or strokes away from what the main has: warned. */
 function warnRemovedPaint(run: Run, shape: ShapeRec, attrs: Rec, label: string): void {

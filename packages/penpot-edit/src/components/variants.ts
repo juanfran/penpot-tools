@@ -632,7 +632,7 @@ export function planCombineAsVariants(
 export function planCreateVariantSet(
   file: ReplicaFile,
   opts: { pageId: Uuid; mainId: Uuid; variantId?: Uuid; duplicate?: boolean },
-): WritePlan & { variantId: Uuid } {
+): WritePlan & { variantId: Uuid; variants: CreatedVariant[]; summary: string } {
   const [{ shape: main, comp }] = mainsOf(file, opts.pageId, [opts.mainId]);
   const b = new PlanBuilder(file);
   const { pageId } = opts;
@@ -679,9 +679,37 @@ export function planCreateVariantSet(
   const [cp, cn] = splitGroupName(name);
   b.setAttrs(pageId, main!.id as Uuid, { name, variantId, variantName: propertiesToName(props) });
   b.emit(modComponent(comp, { name: cn, path: cp, variantId, variantProperties: props }));
-  if (duplicate) addVariantInto(b, liveComponent(b, comp.id), pageId);
+  const made = [comp.id as Uuid];
+  if (duplicate) made.push(addVariantInto(b, liveComponent(b, comp.id), pageId));
   b.rootIds.push(variantId);
-  return { ...b.finish(), variantId };
+  return {
+    ...b.finish(),
+    variantId,
+    variants: made.map((id) => createdVariant(b, id)),
+    summary: describeVariantSet(b.scratch, variantId),
+  };
+}
+
+/** A variant an op made: its component, main and property values. */
+export interface CreatedVariant {
+  componentId: Uuid;
+  mainId: Uuid;
+  properties: VariantProperty[];
+}
+
+function createdVariant(b: PlanBuilder, componentId: Uuid): CreatedVariant {
+  const c = liveComponent(b, componentId);
+  return {
+    componentId,
+    mainId: c.mainInstanceId as Uuid,
+    properties: structuredClone(c.variantProperties ?? []),
+  };
+}
+
+/** `Type=Primary, Size=L (component <id>, main <id>)`, for op reports. */
+export function describeCreatedVariant(v: CreatedVariant): string {
+  const props = v.properties.map((p) => `${p.name}=${p.value}`).join(', ');
+  return `${props || '(no properties)'} (component ${v.componentId}, main ${v.mainId})`;
 }
 
 // ---------------------------------------------------------------------------
@@ -792,12 +820,17 @@ function addVariantInto(
 export function planAddVariant(
   file: ReplicaFile,
   componentId: Uuid,
-): WritePlan & { componentId: Uuid } {
+): WritePlan & { componentId: Uuid; variants: CreatedVariant[]; summary: string } {
   const comp = getComponent(file, componentId);
   if (!comp?.variantId) throw new ComponentError(`component ${componentId} is not a variant`);
   const b = new PlanBuilder(file);
   const id = addVariantInto(b, comp, comp.mainInstancePage);
-  return { ...b.finish(), componentId: id };
+  return {
+    ...b.finish(),
+    componentId: id,
+    variants: [createdVariant(b, id)],
+    summary: describeVariantSet(b.scratch, comp.variantId),
+  };
 }
 
 // ---------------------------------------------------------------------------

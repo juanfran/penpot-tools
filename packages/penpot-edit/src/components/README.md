@@ -24,16 +24,16 @@ planRestoreComponent(file, componentId, { pageId? })
 
 // copies (instantiate.ts, overrides.ts, swap.ts)
 planInstantiate(file, libraryFile | null, componentId, { pageId, parentId?, x?, y?, index?, above?, below?, id? }) → plan & { copyId }  // no parentId: the above/below sibling's
-planOverride(file, copyShapeId, attrs, { positionData? })    // attrs: any shape attr + text / x / y / width / height
+planOverride(file, copyShapeId, attrs, { positionData? })    // attrs: any shape attr + text / x / y / width / height / color (+ colorToken)
 planResetOverrides(file, libraries, copyHeadId)
 planDetach(file, libraries, copyHeadId)
 planSwap(file, libraries, copyHeadId, newComponentId, { libraryFileId?, keepTouched? }) // keepTouched: switch rules
 
 // variants (variants.ts)
 planCombineAsVariants(file, { pageId, mainIds, variantId?, name?, properties? }) → plan & { variantId, properties, summary }
-planCreateVariantSet(file, { pageId, mainId, duplicate? })          → plan & { variantId }
+planCreateVariantSet(file, { pageId, mainId, duplicate? })          → plan & { variantId, variants, summary }
 planCreateVariantSetFromShapes(file, { pageId, name, properties?, variants: [{ shapeIds, values }] })
-planAddVariant(file, componentId)                                   → plan & { componentId }
+planAddVariant(file, componentId)                                   → plan & { componentId, variants, summary }
 planAddVariantProperty(file, variantId, { name?, value? })
 planRenameVariantProperty(file, variantId, pos, name)
 planSetVariantPropertyValue(file, componentId, pos, value)
@@ -163,6 +163,28 @@ PENPOT_CONFORMANCE=1 npx vitest run src/components/conformance
   name's parts), are trimmed and cut at 60 characters, and are made unique
   (` (n)`), as in Penpot: each change is a warning with the stored form;
   `propertyIndex` / `planSwitchVariant` also find the original spelling.
+- Keep-touched (variant switch, swap with `keepTouched`), deliberate
+  differences from Penpot: (1) what no name path relates falls back to the
+  structural slot (same type class and index among its siblings, names
+  ignored) for paint overrides and swapped copies, and a group of siblings
+  recoloured alike recolours every sibling of the new copy (Icon / Wind →
+  Icon / Swell keeps the accent on both of Swell's paths); (2) a recolour is
+  carried when the two mains have the same colours but differ otherwise
+  (stroke caps / width); mains of other colours keep Penpot's rule (the
+  variant's colour wins); (3) a copy resized from its main keeps its size
+  when the new main has the old main's size, children following their
+  constraints (Penpot: the new main's size on a swap; a switch sets the size
+  without moving the children); (4) a text override is kept with the new
+  main's styles (`text, restyled`) when the mains differ in text (Penpot
+  drops it). A plain `planSwap` (no `keepTouched`) stays the editor's swap
+  panel.
+- `planOverride` `width` / `height` resize through the engine's
+  `GeometryEdit`: children follow their constraints (groups scale, flex /
+  grid items are laid out again by the layout pass). `color` (CSS colour or
+  colour token name) recolours every visible stroke and solid fill of the
+  vector layers (path, bool, rect, ellipse) of the layer and below, binding
+  the token (`strokeColor`, `fill` on a one-fill layer); nothing to
+  recolour is warned.
 - Keep-touched (variant switch, swap with `keepTouched`) does not keep path
   overrides, nor nested copies swapped in an **outer** main (Penpot
   `repoint-outer-swapped`): warned. A kept swapped copy whose position was

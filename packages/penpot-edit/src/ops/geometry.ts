@@ -41,7 +41,18 @@ import {
 import { inComponentCopy, type ShapeRecord } from '../apply/util.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
+import { scaleContent } from './scale-content.ts';
 import type { Anchor } from './types.ts';
+
+/**
+ * What {@link GeometryEdit} needs from its planner: a working state that
+ * every emitted change is applied to (a `PlanContext`, or an adapter over
+ * the component planners' `PlanBuilder`).
+ */
+export type GeometryHost = Pick<
+  PlanContext,
+  'pageId' | 'need' | 'shape' | 'children' | 'ancestors' | 'warn' | 'describe' | 'emit'
+>;
 
 type Rec = Record<string, unknown>;
 
@@ -100,7 +111,7 @@ export class GeometryEdit {
   private readonly patches = new Map<Uuid, Rec>();
   private readonly order: Uuid[] = [];
 
-  constructor(private readonly ctx: PlanContext) {}
+  constructor(private readonly ctx: GeometryHost) {}
 
   /** The shape with the patches collected so far. */
   current(id: Uuid): ShapeRecord {
@@ -215,6 +226,50 @@ export class GeometryEdit {
       const m = localMap(s, next, (x0, x1, p0, p1, q0, q1) => scaleAxis(x0, x1, p0, p1, q0, q1));
       for (const child of this.ctx.children(id)) this.transformTree(child, m);
     }
+  }
+
+  /**
+   * Penpot's scale-content resize (the K tool): `id` and its whole subtree
+   * scaled by `factor` around `anchor` of `id`, constraints ignored, with
+   * the size-like attributes scaled too (`scaleContent`: stroke widths,
+   * radii, shadows, blurs, font sizes, gaps, paddings…). Texts keep their
+   * grow type and get their position data scaled. Returns what had to be
+   * unbound / unlinked, for the caller's warning.
+   */
+  scaleTree(
+    id: Uuid,
+    factor: number,
+    anchor: Anchor | undefined,
+  ): { unbound: string[]; unlinked: number } {
+    const s = this.current(id);
+    const pts = (s.points as Array<{ x: number; y: number }> | undefined) ?? [];
+    const sr = s.selrect as unknown as { x: number; y: number; width: number; height: number };
+    const [fx, fy] = anchorFractions(anchor);
+    const origin =
+      pts.length === 4
+        ? {
+            x: pts[0]!.x + fx * (pts[1]!.x - pts[0]!.x) + fy * (pts[3]!.x - pts[0]!.x),
+            y: pts[0]!.y + fx * (pts[1]!.y - pts[0]!.y) + fy * (pts[3]!.y - pts[0]!.y),
+          }
+        : { x: sr.x + fx * sr.width, y: sr.y + fy * sr.height };
+    const m = multiply(
+      translate(origin.x, origin.y),
+      matrix(factor, 0, 0, factor, 0, 0),
+      translate(-origin.x, -origin.y),
+    );
+    const unbound: string[] = [];
+    let unlinked = 0;
+    const visit = (sid: Uuid) => {
+      const c = this.current(sid);
+      const geo = transformShape(asStored(c), m);
+      const sc = scaleContent(c as unknown as Rec, factor, origin);
+      this.set(sid, { ...geo, ...sc.patch });
+      unbound.push(...sc.unbound.map((u) => `${this.ctx.describe(sid)} ${u}`));
+      if (sc.unlinkedTypography) unlinked++;
+      if (isContainer(c)) for (const k of this.ctx.children(sid)) visit(k);
+    };
+    visit(id);
+    return { unbound, unlinked };
   }
 
   /**

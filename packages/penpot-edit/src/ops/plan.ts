@@ -145,6 +145,8 @@ function resolveTargets(
   return ids;
 }
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
 function num(ctx: PlanContext, v: unknown, what: string): number | undefined {
   if (v === undefined) return undefined;
   if (typeof v !== 'number' || !Number.isFinite(v)) ctx.fail(`${what}: expected a number`);
@@ -172,12 +174,27 @@ function runOp(
       for (const id of ids) {
         const s = ctx.need(id);
         const sr = s.selrect as unknown as { width: number; height: number };
-        const keep = op.keepAspect ?? s.proportionLock === true;
+        const keep = op.scale === true || (op.keepAspect ?? s.proportionLock === true);
         const ratio = sr.width / Math.max(sr.height, 1e-9);
         const nw = w ?? (keep ? h! * ratio : sr.width);
         const nh = h ?? (keep ? w! / ratio : sr.height);
         const geo = new GeometryEdit(ctx);
-        geo.resize(id, nw, nh, op.anchor);
+        if (op.scale === true) {
+          const f = nw / Math.max(sr.width, 1e-9);
+          if (Math.abs(nh / Math.max(sr.height, 1e-9) - f) > 1e-3 * Math.max(f, 1))
+            ctx.fail(
+              `${ctx.describe(id)}: scale keeps the proportions (${round2(sr.width)}×${round2(sr.height)}); give width or height, or both in that ratio`,
+            );
+          const r = geo.scaleTree(id, f, op.anchor);
+          if (r.unbound.length)
+            ctx.warn(
+              `scaled ${ctx.describe(id)}: ${r.unbound.length} token binding(s) removed, their values were scaled: ${r.unbound.slice(0, 8).join(', ')}${r.unbound.length > 8 ? ', …' : ''}`,
+            );
+          if (r.unlinked)
+            ctx.warn(
+              `scaled ${ctx.describe(id)}: ${r.unlinked} text(s) unlinked from their library typography (font size scaled)`,
+            );
+        } else geo.resize(id, nw, nh, op.anchor);
         geo.commit();
         // a hand-set size turns fill/auto sizing into fix (Penpot's measures panel)
         const sizing: Record<string, unknown> = {};
