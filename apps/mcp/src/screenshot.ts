@@ -1,7 +1,8 @@
 import { constants } from 'node:fs';
 import { lstat, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
-import { chromium, type Browser } from 'playwright';
+import { sharedChromium, type Browser } from '@penpot-tools/chromium';
+import { CHROMIUM_ARGS } from './render/browser.ts';
 import { clampRegion, type Box, type RenderRegion } from './render/plan.ts';
 
 /**
@@ -46,29 +47,24 @@ img, video { max-width: 100%; height: auto; }
 // a whole pixel. Penpot lays text out with fractional advances, so a line that
 // fits its box in Penpot (e.g. 291.1px in 294px) measures 298px here and wraps.
 // Disabling hinting keeps advances fractional and line breaks match Penpot.
-export const CHROMIUM_ARGS = ['--font-render-hinting=none'];
+// The same flags as Penpot's renders, so the preview runs in that browser
+// (`@penpot-tools/chromium`), in a context of its own.
+export { CHROMIUM_ARGS };
 
-let browserPromise: Promise<Browser> | null = null;
+const chromium = sharedChromium({ name: 'converter preview', args: CHROMIUM_ARGS });
 
-function getBrowser(): Promise<Browser> {
-  if (!browserPromise) {
-    browserPromise = chromium.launch({ headless: true, args: CHROMIUM_ARGS });
-    const cleanup = () => {
-      const p = browserPromise;
-      browserPromise = null;
-      void p?.then((b) => b.close()).catch(() => undefined);
-    };
-    process.once('beforeExit', cleanup);
-    process.once('SIGINT', () => {
-      cleanup();
-      process.exit(130);
-    });
-    process.once('SIGTERM', () => {
-      cleanup();
-      process.exit(143);
-    });
-  }
-  return browserPromise;
+let signalsHooked = false;
+function hookSignals(): void {
+  if (signalsHooked) return;
+  signalsHooked = true;
+  process.once('SIGINT', () => {
+    void chromium.close();
+    process.exit(130);
+  });
+  process.once('SIGTERM', () => {
+    void chromium.close();
+    process.exit(143);
+  });
 }
 
 /**
@@ -404,7 +400,15 @@ export async function renderScreenshot(input: ScreenshotInput): Promise<Screensh
     // Caps are in CSS px; scaling an inline image would blow past them.
     throw new Error('`scale` needs a fullSize render (get_screenshot with outputPath).');
   }
-  const browser = await getBrowser();
+  hookSignals();
+  return chromium.use((browser) => renderIn(browser, input, scale));
+}
+
+async function renderIn(
+  browser: Browser,
+  input: ScreenshotInput,
+  scale: number,
+): Promise<ScreenshotOutput> {
   const context = await browser.newContext({
     viewport: { width: 1920, height: 1080 },
     deviceScaleFactor: scale,

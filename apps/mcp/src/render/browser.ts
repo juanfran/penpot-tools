@@ -1,5 +1,6 @@
 /**
- * Lazily started, isolated headless Chromium for Penpot renders.
+ * Isolated browser contexts for Penpot renders, on the process-wide headless
+ * Chromium for {@link CHROMIUM_ARGS} (lazily started, closed when idle).
  *
  * Isolation: every context routes all requests; only the Penpot instance
  * origin (under its base path) is reachable. The personal access token is
@@ -16,7 +17,8 @@
  * versioned build files, the wasm binary after revalidation).
  */
 import { createHash } from 'node:crypto';
-import { chromium, type Browser, type BrowserContext, type Page, type Route } from 'playwright';
+import type { BrowserContext, Page, Route } from 'playwright';
+import { sharedChromium, type Browser } from '@penpot-tools/chromium';
 import {
   cachePolicyFor,
   classifyRequest,
@@ -26,11 +28,13 @@ import {
 } from './plan.ts';
 import { callInPage, MODULE_READY_SOURCE } from './page-scripts.ts';
 
-/** Same flag Penpot's exporter launches Chromium with: fractional glyph advances. */
-const CHROMIUM_ARGS = ['--font-render-hinting=none'];
+/**
+ * Same flag Penpot's exporter launches Chromium with: fractional glyph
+ * advances. Browser wide, so renders never share a browser with
+ * html-to-penpot's measurement (default flags).
+ */
+export const CHROMIUM_ARGS = ['--font-render-hinting=none'];
 const VIEWPORT = { width: 1920, height: 1080 };
-/** Close the browser after this long without renders. */
-const IDLE_CLOSE_MS = 5 * 60_000;
 const MAX_CONTEXTS = 4;
 const MAX_CACHE_BYTES = 256 * 1024 * 1024;
 const WARM_TIMEOUT_MS = 60_000;
@@ -263,38 +267,38 @@ function tokenKey(token: string): string {
   return createHash('sha256').update(token).digest('hex').slice(0, 16);
 }
 
+/**
+ * Render contexts on the process-wide Chromium for {@link CHROMIUM_ARGS}
+ * (`@penpot-tools/chromium`; the converter-preview fallback in
+ * `screenshot.ts` uses the same browser, in contexts of its own). The
+ * browser closes once no render or preview has held it for its idle period
+ * (5 min); the contexts, warm pages and response caches go with it.
+ */
 class RenderBrowser {
-  private browser: Promise<Browser> | null = null;
+  private readonly chromium = sharedChromium({ name: 'penpot render', args: CHROMIUM_ARGS });
   private contexts = new Map<string, Promise<RenderContext>>();
-  private idleTimer: NodeJS.Timeout | null = null;
-  private active = 0;
 
-  private launch(): Promise<Browser> {
-    if (!this.browser) {
-      const launching: Promise<Browser> = chromium
-        .launch({ headless: true, args: CHROMIUM_ARGS })
-        .then((b) => {
-          b.on('disconnected', () => {
-            if (this.browser === launching) {
-              this.browser = null;
-              this.contexts.clear();
-            }
-          });
-          return b;
-        })
-        .catch((err: unknown) => {
-          if (this.browser === launching) this.browser = null;
-          throw new PenpotRenderError(
-            'browser-unavailable',
-            `Could not start headless Chromium (run \`pnpm exec playwright install chromium\`): ${
-              err instanceof Error ? err.message : String(err)
-            }`,
-            { cause: err },
-          );
-        });
-      this.browser = launching;
+  constructor() {
+    this.chromium.onClose(() => this.contexts.clear());
+  }
+
+  /** Whether Chromium is running or starting. */
+  get running(): boolean {
+    return this.chromium.running;
+  }
+
+  private async launch(): Promise<Browser> {
+    try {
+      return await this.chromium.browser();
+    } catch (err) {
+      throw new PenpotRenderError(
+        'browser-unavailable',
+        `Could not start headless Chromium (run \`pnpm exec playwright install chromium\`): ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+        { cause: err },
+      );
     }
-    return this.browser;
   }
 
   /** Start Chromium if needed; throws `browser-unavailable` when it cannot. */
@@ -326,7 +330,12 @@ class RenderBrowser {
         locale: 'en-US',
       });
       const rc = new RenderContext(context, loc, token, dpr);
-      await rc.install();
+      try {
+        await rc.install();
+      } catch (err) {
+        await rc.close();
+        throw err;
+      }
       return rc;
     })();
     entry = created;
@@ -345,32 +354,19 @@ class RenderBrowser {
 
   /** Mark a render in progress; the browser is not closed while any runs. */
   begin(): void {
-    this.active++;
-    if (this.idleTimer) {
-      clearTimeout(this.idleTimer);
-      this.idleTimer = null;
-    }
+    this.chromium.retain();
   }
 
   end(): void {
-    this.active = Math.max(0, this.active - 1);
-    if (this.active > 0) return;
-    if (this.idleTimer) clearTimeout(this.idleTimer);
-    this.idleTimer = setTimeout(() => void this.close(), IDLE_CLOSE_MS);
-    this.idleTimer.unref();
+    this.chromium.release();
   }
 
+  /** Close the render contexts, and the browser unless a preview is using it. */
   async close(): Promise<void> {
-    if (this.idleTimer) {
-      clearTimeout(this.idleTimer);
-      this.idleTimer = null;
-    }
     const contexts = [...this.contexts.values()];
     this.contexts.clear();
-    const browser = this.browser;
-    this.browser = null;
     await Promise.all(contexts.map((c) => c.then((rc) => rc.close()).catch(() => undefined)));
-    await browser?.then((b) => b.close()).catch(() => undefined);
+    await this.chromium.close();
   }
 }
 

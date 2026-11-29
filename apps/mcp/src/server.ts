@@ -18,6 +18,7 @@ import { loadPageThreads, resolveDesignComments, type ThreadsResult } from './co
 import { prepareOutputPath, saveScreenshot } from './screenshot.ts';
 import { requireSelection, requireToken, resolvePage, resolveTarget } from './state.ts';
 import { registerGuideResources } from './resources.ts';
+import { withRenderPrewarm } from './render/session-prewarm.ts';
 import { configureRuntime, engine, loadPage, type RuntimeConfig } from './runtime.ts';
 import { shotContent, takeShot } from './shots.ts';
 import { registerAssetTools } from './tools/assets.ts';
@@ -192,6 +193,7 @@ export function createServer(opts: CreateServerOptions): McpServer {
     { instructions: writable ? READ_WRITE_INSTRUCTIONS : READ_ONLY_INSTRUCTIONS },
   );
   withStrictArgs(server);
+  withRenderPrewarm(server, WRITE_TOOLS);
   compactToolListing(server);
   registerReadTools(server);
   registerAssetTools(server);

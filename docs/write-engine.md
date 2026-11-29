@@ -26,6 +26,7 @@ internals live in each package's README / AGENTS.md; this file is the map.
 | `packages/penpot-model`   | Change and shape types, schemas (`validateChanges`), Transit codec and the typed `update-file` wire encoder                                                                 |
 | `packages/penpot-geom`    | Matrices, selrect/points/transform, move/resize/rotate patches, path parse/serialize, SVG → shape specs                                                                     |
 | `packages/penpot-text`    | Text content model, font catalog/resolution, position-data measurement matching Penpot's WASM renderer                                                                      |
+| `packages/chromium`       | The process-wide headless Chromium per set of launch flags (lazy, idle close); every user opens its own contexts                                                            |
 | `packages/html-to-penpot` | HTML+CSS → shapes (sandboxed Chromium measure, layout, visuals, text)                                                                                                       |
 | `packages/markup`         | Editable markup out (`toEditableMarkup`) and patches back in (`planMarkupPatch`, `planMarkupImport`)                                                                        |
 | `packages/penpot-edit`    | The engine: client, replica, planners (`ops`, `find`, `pages`, `tokens`, `library`, `components`), apply/inverse/simulate, preconditions, `executeWrite`/undo journal, lint |

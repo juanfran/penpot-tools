@@ -1,5 +1,6 @@
 /** stdio entry: `PENPOT_MCP_MODE` (read-write | read-only) → `createServer`. */
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { closeAllChromium } from '@penpot-tools/chromium';
 import { closeTextMeasurer } from '@penpot-tools/penpot-text';
 import { closePenpotRenderer } from './render/penpot-render.ts';
 import { createServer, resolveMode } from './server.ts';
@@ -7,15 +8,20 @@ import { createServer, resolveMode } from './server.ts';
 const server = createServer({ mode: resolveMode() });
 await server.connect(new StdioServerTransport());
 
-// The headless browsers (Penpot render, text measurement) keep the event loop
-// alive: exit when the client goes away instead of lingering.
+// The headless browsers (Penpot render and preview; text and HTML measurement)
+// keep the event loop alive: exit when the client goes away instead of lingering.
 let closing = false;
 async function shutdown(code = 0): Promise<never> {
   if (!closing) {
     closing = true;
     const grace = new Promise((r) => setTimeout(r, 3000).unref());
     await Promise.race([
-      Promise.allSettled([server.close(), closePenpotRenderer(), closeTextMeasurer()]),
+      Promise.allSettled([
+        server.close(),
+        closePenpotRenderer(),
+        closeTextMeasurer(),
+        closeAllChromium(),
+      ]),
       grace,
     ]);
   }

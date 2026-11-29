@@ -61,6 +61,13 @@ export interface RuntimeConfig {
    * instance. Default true. Tests turn it off (no instance to fetch fonts from).
    */
   textMeasurement?: boolean;
+  /**
+   * Start Penpot's render browser in the background on the session's first
+   * call that will want a screenshot (`render/session-prewarm.ts`). Default
+   * true with the real client, false with `createClient` (tests: no
+   * instance to render with).
+   */
+  prewarmRender?: boolean;
 }
 
 let config: RuntimeConfig = {};
@@ -102,6 +109,11 @@ export async function engine(token?: string): Promise<EngineContext> {
     contexts.set(key, ctx);
   }
   return ctx;
+}
+
+/** Whether tool calls may warm the render browser ({@link RuntimeConfig.prewarmRender}). */
+export function renderPrewarmEnabled(): boolean {
+  return config.prewarmRender ?? !config.createClient;
 }
 
 export function getJournal(): Journal {

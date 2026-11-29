@@ -1,15 +1,19 @@
 /**
- * Shared headless Chromium for measuring and rendering text.
+ * Headless Chromium page for measuring and rendering text.
  *
- * - Lazy singleton browser, one page, JS disabled (`javaScriptEnabled:false`;
- *   Playwright's `page.evaluate` still runs our code, page scripts never run).
+ * - The browser is the process-wide one for default flags
+ *   (`@penpot-tools/chromium`, shared with html-to-penpot's measurement);
+ *   this module keeps its own context and one page in it, JS disabled
+ *   (`javaScriptEnabled:false`; Playwright's `page.evaluate` still runs our
+ *   code, page scripts never run). The browser closes after its idle period;
+ *   the next call opens a new context.
  * - Every request is aborted except fonts on {@link FONT_ORIGIN}, which are
  *   served from Node: fetched once from the Penpot instance (with the token
  *   for team fonts) and cached for the life of the process.
  * - Calls are serialised; each one sets the font source for its page load.
  */
-import type { Browser, Page } from 'playwright';
-import { chromium } from 'playwright';
+import type { Page } from 'playwright';
+import { sharedChromium } from '@penpot-tools/chromium';
 import type { FontEntry, FontVariant } from './fonts/types.ts';
 import { fontFaceRule, fontFileFor } from './fonts/urls.ts';
 
@@ -32,65 +36,84 @@ export interface FontServingOptions {
 type FontFile = { body: Buffer; type: string };
 type FontSource = (path: string) => Promise<FontFile | null>;
 
-let browserPromise: Promise<{ browser: Browser; page: Page }> | null = null;
+/** Default flags: glyph advances as html-to-penpot measures them. */
+const chromium = sharedChromium({ name: 'penpot-text' });
+let pagePromise: Promise<Page> | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 let currentSource: FontSource | null = null;
 const fontCache = new Map<string, Promise<FontFile | null>>();
 
-async function launch(): Promise<{ browser: Browser; page: Page }> {
-  const browser = await chromium.launch({ headless: true });
+chromium.onClose(() => {
+  pagePromise = null;
+});
+
+async function openPage(): Promise<Page> {
+  const browser = await chromium.browser();
   const context = await browser.newContext({
     javaScriptEnabled: false,
     viewport: { width: 1280, height: 800 },
     deviceScaleFactor: 1,
   });
-  await context.route('**/*', async (route) => {
-    const url = route.request().url();
-    if (url.startsWith(FONT_ORIGIN) && currentSource) {
-      const file = await currentSource(url.slice(FONT_ORIGIN.length)).catch(() => null);
-      if (file) {
-        return route.fulfill({
-          status: 200,
-          body: file.body,
-          headers: { 'content-type': file.type, 'access-control-allow-origin': '*' },
-        });
+  try {
+    await context.route('**/*', async (route) => {
+      const url = route.request().url();
+      if (url.startsWith(FONT_ORIGIN) && currentSource) {
+        const file = await currentSource(url.slice(FONT_ORIGIN.length)).catch(() => null);
+        if (file) {
+          return route.fulfill({
+            status: 200,
+            body: file.body,
+            headers: { 'content-type': file.type, 'access-control-allow-origin': '*' },
+          });
+        }
       }
-    }
-    return route.abort();
-  });
-  const page = await context.newPage();
-  const close = () => {
-    const p = browserPromise;
-    browserPromise = null;
-    void p?.then((s) => s.browser.close()).catch(() => undefined);
-  };
-  process.once('beforeExit', close);
-  process.once('exit', close);
-  return { browser, page };
+      return route.abort();
+    });
+    return await context.newPage();
+  } catch (err) {
+    await context.close().catch(() => undefined);
+    throw err;
+  }
 }
 
-/** Close the shared Chromium (tests, CLIs). Safe to call when nothing is open. */
+/**
+ * Close the text measurer's page and, unless another user (html-to-penpot's
+ * measurement) holds it, the shared Chromium (tests, CLIs). Safe to call when
+ * nothing is open.
+ */
 export async function closeTextMeasurer(): Promise<void> {
-  const p = browserPromise;
-  browserPromise = null;
-  if (p) await (await p.catch(() => null))?.browser.close().catch(() => undefined);
+  const p = pagePromise;
+  pagePromise = null;
+  if (p)
+    await (
+      await p.catch(() => null)
+    )
+      ?.context()
+      .close()
+      .catch(() => undefined);
+  await chromium.close();
 }
 
 /** Run `fn` on the shared page with `source` serving fonts. Calls never overlap. */
 export function withPage<T>(source: FontSource, fn: (page: Page) => Promise<T>): Promise<T> {
-  const run = async () => {
-    browserPromise ??= launch().catch((err: unknown) => {
-      browserPromise = null;
-      throw err;
+  const run = () =>
+    chromium.use(async () => {
+      let p = pagePromise;
+      if (!p) {
+        const opening = openPage();
+        opening.catch(() => {
+          if (pagePromise === opening) pagePromise = null;
+        });
+        pagePromise = p = opening;
+      }
+      const page = await p;
+      currentSource = source;
+      try {
+        return await fn(page);
+      } finally {
+        currentSource = null;
+      }
     });
-    const { page } = await browserPromise;
-    currentSource = source;
-    try {
-      return await fn(page);
-    } finally {
-      currentSource = null;
-    }
-  };
   const p = queue.then(run, run);
   queue = p.catch(() => undefined);
   return p;

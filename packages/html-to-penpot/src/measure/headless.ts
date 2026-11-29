@@ -1,4 +1,4 @@
-import { chromium, type Browser } from 'playwright';
+import { sharedChromium, type Browser } from '@penpot-tools/chromium';
 import type { MeasuredNode } from '../types';
 import { WALKER_SOURCE } from './walk';
 import { LIST_MARKERS_SOURCE, listMarkerWarning } from './list-markers';
@@ -56,27 +56,27 @@ img, video { max-width: 100%; height: auto; }
  */
 export const DEFAULT_VIEWPORT_WIDTH = 2400;
 
-let browserPromise: Promise<Browser> | null = null;
+/**
+ * The process-wide Chromium for default flags (`@penpot-tools/chromium`),
+ * shared with penpot-text; each measurement opens its own sandboxed context.
+ * Default flags on purpose: font hinting stays on, as every measurement has
+ * been taken (`--font-render-hinting=none` changes glyph advances, which is
+ * why the MCP's renders run in another browser).
+ */
+const chromium = sharedChromium({ name: 'html-to-penpot measure' });
 
-function getBrowser(): Promise<Browser> {
-  if (!browserPromise) {
-    browserPromise = chromium.launch({ headless: true });
-    const cleanup = () => {
-      const p = browserPromise;
-      browserPromise = null;
-      void p?.then((b) => b.close()).catch(() => undefined);
-    };
-    process.once('beforeExit', cleanup);
-    process.once('SIGINT', () => {
-      cleanup();
-      process.exit(130);
-    });
-    process.once('SIGTERM', () => {
-      cleanup();
-      process.exit(143);
-    });
-  }
-  return browserPromise;
+let signalsHooked = false;
+function hookSignals(): void {
+  if (signalsHooked) return;
+  signalsHooked = true;
+  process.once('SIGINT', () => {
+    void chromium.close();
+    process.exit(130);
+  });
+  process.once('SIGTERM', () => {
+    void chromium.close();
+    process.exit(143);
+  });
 }
 
 export interface MeasureInput {
@@ -297,9 +297,20 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
   }
 
   const sanitized = sanitizeMarkup(unwrapDocument(input.html));
-  const blocked: string[] = [];
+  hookSignals();
+  return chromium.use((browser) =>
+    measureIn(browser, input, sanitized, resolvedFontsCss, fontWarnings),
+  );
+}
 
-  const browser = await getBrowser();
+async function measureIn(
+  browser: Browser,
+  input: MeasureInput,
+  sanitized: ReturnType<typeof sanitizeMarkup>,
+  resolvedFontsCss: string | undefined,
+  fontWarnings: string[],
+): Promise<MeasureOutput> {
+  const blocked: string[] = [];
   const context = await browser.newContext({
     viewport: {
       width: viewportWidth(input.maxWidth),
