@@ -15,7 +15,7 @@ Monorepo for converting between Penpot design files and HTML, in both directions
 
 Don't duplicate these here — link instead.
 
-- **Setup, commands, CLI auth/flags, preview, tests, regenerating screenshots** → [`README.md`](README.md) and [`packages/converter/README.md`](packages/converter/README.md).
+- **Setup, commands, CLI auth/flags, preview, tests, regenerating screenshots** → [`docs/development.md`](docs/development.md), [`docs/connecting-to-penpot.md`](docs/connecting-to-penpot.md) and [`packages/converter/README.md`](packages/converter/README.md).
 - **Converter internals (Penpot → HTML)** → [`packages/converter/CLAUDE.md`](packages/converter/CLAUDE.md).
 - **html-to-penpot internals (HTML → Penpot, wire schema gotchas, supported CSS subset)** → [`packages/html-to-penpot/CLAUDE.md`](packages/html-to-penpot/CLAUDE.md).
 - **Any write to Penpot (rules, package map, write lifecycle, backend quirks)** → [`docs/write-engine.md`](docs/write-engine.md).

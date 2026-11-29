@@ -27,7 +27,7 @@ PENPOT_TOKEN=<token> pnpm penpot-to-html \
 
 The token must come from the instance you call. `PENPOT_BASE_URL` (or
 `--base-url`) picks that instance; see
-[Connecting to Penpot](../../README.md#connecting-to-penpot-instance-url-and-access-token).
+[Connecting to Penpot](../../docs/connecting-to-penpot.md).
 
 ### Options
 
