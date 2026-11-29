@@ -17,7 +17,7 @@ import {
 import type { PenpotClient } from '../client/client.ts';
 import { captureEntityPrecondition } from '../preconditions.ts';
 import { applyChanges } from '../apply/index.ts';
-import { finalizePlan, PlanError } from '../ops/context.ts';
+import { finalizePlan, PlanError, runLabelled } from '../ops/context.ts';
 import type { Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
 
 type Rec = Record<string, unknown>;
@@ -82,8 +82,11 @@ export function planPages(
   };
 
   ops.forEach((input, i) => {
-    let op = input;
     const label = `op #${i} (${String((input as { op?: unknown })?.op)})`;
+    runLabelled(label, () => planPage(input, i, label));
+  });
+  function planPage(input: PageOp, i: number, label: string): void {
+    let op = input;
     const fail = (m: string): never => {
       throw new PlanError([`${label}: ${m}`]);
     };
@@ -222,7 +225,7 @@ export function planPages(
       default:
         fail('unknown page op; expected create, rename, duplicate, delete, move or set-background');
     }
-  });
+  }
   const plan = finalizePlan(file, changes, warnings, [], {
     atomic: true,
     extraPreconditions: extra,

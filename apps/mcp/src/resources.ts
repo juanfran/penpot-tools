@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { supportedCssMarkdown } from '@penpot-tools/markup';
+import { OP_SPECS, opsHelp, type OpsTool } from './tools/write/op-specs.ts';
 
 /**
  * Long-form guides. The server instructions are sent in every session, so
@@ -55,6 +56,10 @@ preconditions), validates them, sends them, and journals their inverse.
   someone changed afterwards are kept and listed. A token edit is undone in
   the library and its layers re-resolved, so later layout changes never block it.
 - Refused writes (\`isError\`) wrote nothing: fix what they list and retry.
+  Op fields are checked first (\`op #N <op>: <field> must be …\`); the fields of
+  every op: \`penpot://ops/<tool>\` (edit, components, tokens, library, pages).
+- \`op #N scope:\` = a selector matched layers in several top-level boards or
+  inside component copies (listed): check it reached only what you meant.
 - Several agents/processes can write at once: writes to one file are queued
   and locked; a layer changed by someone else since you read it is refused
   with the old → new values (re-read and retry).
@@ -289,7 +294,7 @@ Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius t
 
 ## Selector (find / edit / tokens / library)
 
-Keys are ANDed: \`id\` / \`ids\` (exact layer ids), \`name\` (exact, glob \`Icon/*\`, \`/regex/i\`, or a list: any), \`path\`
+Keys are ANDed: \`id\` / \`ids\` (exact layer ids), \`name\` (whole layer name, exact: \`Forecast\` ≠ \`Nav / Forecast\`; glob \`Icon/*\`, \`/regex/i\`, or a list: any), \`path\`
 (\`Card / * / Title\`, \`**\` = any depth, leading \`/\` anchors at the page; a
 layer named \`Cards / Desk card\` matches its parts too),
 \`type\` (board, group, rect, ellipse, path, text, image, bool, svg-raw; or a
@@ -350,6 +355,7 @@ In markup a token is \`var(--name)\` with every \`.\` of its name turned into
 | create-set | \`name\` (\`a/b\` = group), \`tokens: [{name, type, value, description?}]\`, \`active\` |
 | create-token / update-token / rename-token / delete-token | \`set\`, \`name\`, \`type\`, \`value\` / \`newName\` / \`unapply\` |
 | rename-set / delete-set / move-set / update-set | \`set\`, \`newName\` / \`before\` / \`description\` |
+| rename-set-group / delete-set-group | \`path\` (group, \`a/b\`), \`newName\` |
 | create-theme / update-theme / delete-theme | \`group\`, \`name\`, \`sets\` / \`theme\` |
 | activate-theme / deactivate-theme / activate-set / deactivate-set | \`theme\` (\`Group/Name\`, or \`Name\` when one group has it) / \`set\` |
 | import-dtcg | \`json\` (DTCG / Tokens Studio document) |
@@ -423,6 +429,19 @@ export function registerGuideResources(server: McpServer, options: { writable: b
     },
     text('penpot://supported-css', supportedCssMarkdown),
   );
+  for (const tool of Object.keys(OP_SPECS) as OpsTool[]) {
+    const uri = `penpot://ops/${tool}`;
+    server.registerResource(
+      `ops-${tool}`,
+      uri,
+      {
+        title: `${tool} op fields`,
+        description: `Fields of every ${tool} op.`,
+        mimeType: 'text/markdown',
+      },
+      text(uri, () => opsHelp(tool)),
+    );
+  }
 }
 
 export const _guides = { CONVERT_GUIDE, WRITE_GUIDE };

@@ -31,7 +31,7 @@ parents before children).
 
 | key                       | matches                                                                                                                                                                                                        |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`                    | layer name: exact (case-sensitive), glob `Icon/*`, or `/regex/flags`                                                                                                                                           |
+| `name`                    | the whole layer name: exact (case-sensitive; `Forecast` ≠ `Nav / Forecast`), glob `Icon/*`, or `/regex/flags`                                                                                                  |
 | `path`                    | `Card / Header / *`: segments split on `/` (spaces), `*` one layer, `**` any; suffix match, leading `/` anchors at the page root; a name with `/` (`Cards / Desk card`) matches as one segment or one per part |
 | `type`                    | `board`/`frame`, `group`, `bool`, `rect`, `ellipse`/`circle`, `path`, `text`, `image`, `svg-raw` (one or a list)                                                                                               |
 | `text`                    | text content, substring (case-insensitive) or `/regex/`                                                                                                                                                        |

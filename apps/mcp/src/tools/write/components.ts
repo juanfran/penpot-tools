@@ -8,6 +8,7 @@ import {
   findShapes,
   getComponent,
   isNoopWarning,
+  labelError,
   loadLinkedLibraries,
   noopOpsWarning,
   resolveLayer,
@@ -44,28 +45,11 @@ import { requireWriteToken } from '../../state.ts';
 import { guard } from '../result.ts';
 import { pageOf, resolveIds, targetLine } from '../target.ts';
 import { runWrite } from './run.ts';
+import { selectorMatches, scopeLines, type SelectorMatch } from './scope.ts';
+import { assertOps, opNames } from './op-specs.ts';
 import { opSchema, WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
 
-const COMPONENT_OPS = [
-  'create',
-  'instantiate',
-  'override',
-  'reset',
-  'detach',
-  'swap',
-  'switch-variant',
-  'rename',
-  'delete',
-  'restore',
-  'combine-as-variants',
-  'create-variant-set',
-  'add-variant',
-  'add-variant-property',
-  'rename-variant-property',
-  'set-variant-property',
-  'remove-variant-property',
-  'rename-variant-set',
-] as const;
+const COMPONENT_OPS = opNames('components');
 
 type Op = { op: (typeof COMPONENT_OPS)[number] } & Record<string, unknown>;
 
@@ -107,6 +91,7 @@ export function registerComponentsTool(server: McpServer): void {
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Components' },
     },
     guard('components', async (args) => {
+      assertOps('components', args.ops);
       const ids = await resolveIds({ fileId: args.fileId, pageId: args.pageId });
       const token = await requireWriteToken(ids.fileId);
       const ctx = await engine(token);
@@ -118,7 +103,10 @@ export function registerComponentsTool(server: McpServer): void {
       const outs: OpOut[] = [];
       const lines: string[] = [];
       const noops: NoopOp[] = [];
+      const scoped: SelectorMatch[] = [];
       const steps = ops.map((op, i) => (cur: ReplicaFile): WritePlan => {
+        if (op['selector'] !== undefined)
+          scoped.push(selectorMatches(cur, i, pageId, op['selector']));
         try {
           resolveWarnings.length = 0;
           const { plan, out } = planOne(cur, libraries, pageId, op, outs);
@@ -137,7 +125,10 @@ export function registerComponentsTool(server: McpServer): void {
           );
           return plan;
         } catch (err) {
-          if (err instanceof Error) err.message = `op #${i} (${op.op}): ${err.message}`;
+          const label = `op #${i} (${op.op})`;
+          // a runtime error (input of the wrong shape) never reaches the caller raw
+          if (err instanceof TypeError || err instanceof RangeError) throw labelError(err, label);
+          if (err instanceof Error) err.message = `${label}: ${err.message}`;
           throw err;
         }
       });
@@ -153,7 +144,7 @@ export function registerComponentsTool(server: McpServer): void {
         dryRun: args.dryRun,
         screenshot: args.screenshot,
         targetLine: targetLine(file, pageId, ids),
-        extra: lines,
+        extra: () => [...lines, ...scopeLines(file, scoped)],
       });
     }),
   );

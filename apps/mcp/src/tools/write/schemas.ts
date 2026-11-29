@@ -28,6 +28,15 @@ export const READ_ANNOTATIONS = {
   openWorldHint: true,
 } as const;
 
-/** One op of a batch: validated by the engine, which lists every problem. */
+/**
+ * One op of a batch. Only `op` is typed here (token-cheap); its fields are
+ * checked against `op-specs.ts` before planning, every problem listed.
+ */
 export const opSchema = (kinds: readonly [string, ...string[]]) =>
-  z.object({ op: z.enum(kinds) }).passthrough();
+  z
+    .object({
+      op: z.enum(kinds, {
+        error: (iss) => `unknown op ${JSON.stringify(iss.input)}; valid ops: ${kinds.join(' ')}`,
+      }),
+    })
+    .passthrough();

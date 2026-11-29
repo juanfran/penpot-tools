@@ -7,20 +7,11 @@ import { requireWriteToken } from '../../state.ts';
 import { guard } from '../result.ts';
 import { pageOf, resolveIds, targetLine } from '../target.ts';
 import { runWrite } from './run.ts';
+import { selectorMatches, scopeLines } from './scope.ts';
+import { assertOps, opNames } from './op-specs.ts';
 import { opSchema, WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
 
-const LIBRARY_OPS = [
-  'add-color',
-  'update-color',
-  'rename-color',
-  'delete-color',
-  'apply-color',
-  'add-typography',
-  'update-typography',
-  'rename-typography',
-  'delete-typography',
-  'apply-typography',
-] as const;
+const LIBRARY_OPS = opNames('library');
 
 export function registerLibraryTool(server: McpServer): void {
   server.registerTool(
@@ -36,6 +27,7 @@ export function registerLibraryTool(server: McpServer): void {
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Library' },
     },
     guard('library', async (args) => {
+      assertOps('library', args.ops);
       const ids = await resolveIds({ fileId: args.fileId, pageId: args.pageId });
       const token = await requireWriteToken(ids.fileId);
       const ctx = await engine(token);
@@ -54,6 +46,14 @@ export function registerLibraryTool(server: McpServer): void {
       const plan = planLibrary(file, ops as unknown as LibraryOp[], {
         catalog: await fontCatalog(ctx, file.teamId),
       });
+      const scope = scopeLines(
+        file,
+        (args.ops as Array<Record<string, unknown>>).flatMap((o, i) =>
+          o['selector'] !== undefined
+            ? [selectorMatches(file, i, (o['pageId'] as string) ?? pageId, o['selector'])]
+            : [],
+        ),
+      );
       return runWrite({
         tool: 'library',
         ctx,
@@ -64,6 +64,7 @@ export function registerLibraryTool(server: McpServer): void {
         dryRun: args.dryRun,
         screenshot: args.screenshot,
         targetLine: targetLine(file, pageId, ids),
+        extra: scope,
       });
     }),
   );

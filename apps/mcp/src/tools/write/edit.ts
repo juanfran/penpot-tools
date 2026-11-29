@@ -7,27 +7,11 @@ import { requireWriteToken } from '../../state.ts';
 import { guard } from '../result.ts';
 import { pageOf, resolveIds, targetLine } from '../target.ts';
 import { runWrite } from './run.ts';
+import { scopeLines } from './scope.ts';
+import { assertOps, opNames } from './op-specs.ts';
 import { opSchema, WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
 
-const EDIT_OPS = [
-  'move',
-  'resize',
-  'rotate',
-  'reparent',
-  'reorder',
-  'delete',
-  'duplicate',
-  'rename',
-  'hide',
-  'show',
-  'lock',
-  'unlock',
-  'group',
-  'ungroup',
-  'wrap-in-board',
-  'set',
-  'remeasure',
-] as const;
+const EDIT_OPS = opNames('edit');
 
 export function formatOpResults(plan: EditPlan): string[] {
   const out: string[] = [];
@@ -64,6 +48,7 @@ export function registerEditTool(server: McpServer): void {
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Edit layers' },
     },
     guard('edit', async (args) => {
+      assertOps('edit', args.ops);
       const ids = await resolveIds({ fileId: args.fileId, pageId: args.pageId });
       const token = await requireWriteToken(ids.fileId);
       const ctx = await engine(token);
@@ -85,7 +70,17 @@ export function registerEditTool(server: McpServer): void {
         dryRun: args.dryRun,
         screenshot: args.screenshot,
         targetLine: targetLine(file, pageId, ids),
-        extra: formatOpResults(plan),
+        extra: [
+          ...formatOpResults(plan),
+          ...scopeLines(
+            file,
+            (args.ops as Array<{ selector?: unknown }>).flatMap((op, i) =>
+              op.selector !== undefined
+                ? [{ index: i, pageId, ids: plan.results[i]?.targets ?? [] }]
+                : [],
+            ),
+          ),
+        ],
       });
     }),
   );

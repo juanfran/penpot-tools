@@ -10,7 +10,7 @@ import { applyChanges } from '../apply/index.ts';
 import { getTokensStatus } from '../apply/tokens.ts';
 import { deepEqual, ROOT_ID, type Objects, type ShapeRecord } from '../apply/util.ts';
 import { diffOf } from '../diff.ts';
-import { PlanContext, PlanError } from '../ops/context.ts';
+import { PlanContext, PlanError, runLabelled } from '../ops/context.ts';
 import { GeometryEdit } from '../ops/geometry.ts';
 import { captureEntityPrecondition } from '../preconditions.ts';
 import { simulate } from '../simulate.ts';
@@ -61,7 +61,7 @@ export class PlanBuilder {
   track(index: number, label: string, run: () => void): void {
     const from = this.changes.length;
     const lib = structuredClone(this.work.tokens);
-    run();
+    runLabelled(this.label || `op #${index} ${label}`, run, !!this.label);
     const added = this.changes.slice(from);
     if (
       added.length === 0 ||

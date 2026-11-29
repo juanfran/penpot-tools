@@ -51,9 +51,16 @@ Write (registered only in `read-write` mode; `destructiveHint` on all but `uploa
 | `undo`         | Undo a write by `writeId` (journal on disk). Parts changed by someone afterwards are kept and listed (layout positions / text layout are recomputed, not conflicts); a token edit is undone in the library, its layers re-resolved.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 Resources: `penpot://write-guide` (dialect, every op, selectors, responses),
+`penpot://ops/<tool>` (the fields of each op of edit, components, tokens,
+library, pages; generated from the table that validates them),
 `penpot://supported-css` (generated from the writer's own tables, patch vs
 import), `penpot://convert-guide` (design → framework code). In read-only mode
 only the convert guide is listed.
+
+Ops are checked before anything is planned: an unknown field, a missing
+required one or a wrong type is refused with the op index, the field and the
+expected shape (`op #2 create-theme: sets must be an array of set names, got
+object`), then the op's fields.
 
 ### Every write answers the same way
 
@@ -79,6 +86,9 @@ screenshot: Rendered by Penpot (wasm renderer, 3911 ms) (390×844 px)
   touched subtrees only, new issues only; a `dryRun` resize previews them.
 - `tokenize` / `link-matching` list values linked to a theme-safe token that
   also equal a theme alias (`#0b6f6a={color.accent}`), to relink if needed.
+- `op #N scope:` when a selector matched layers in more than one top-level
+  board or inside component copies: the boards and copies it reached (capped),
+  so a selector that reached too far shows without a screenshot.
 - `isError: true` when nothing was written (refused plan, precondition, Penpot
   rejection); `dryRun` says so and returns the simulated diff (and an
   approximate preview with `screenshot`); ids of layers it would create are

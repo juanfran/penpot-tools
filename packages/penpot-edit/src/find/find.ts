@@ -316,16 +316,10 @@ export class PageQuery {
       tests.push((id) => want.has(id));
     }
     if (sel.name !== undefined) {
+      // The whole layer name, never one of its ` / ` parts: `Forecast` must not
+      // also hit a copy named `Nav / Forecast` (parts match through `path`).
       const p = compileNamePattern(sel.name);
-      tests.push((_, s) => {
-        const name = String(s.name ?? '');
-        if (p(name)) return true;
-        // A component's main and copies are named with its path
-        // (`Cards / Desk card`); the bare component name matches too.
-        const isComponentRoot = s['componentRoot'] === true || s['mainInstance'] === true;
-        const cut = name.lastIndexOf(' / ');
-        return isComponentRoot && cut >= 0 && p(name.slice(cut + 3));
-      });
+      tests.push((_, s) => p(String(s.name ?? '')));
     }
     if (sel.path !== undefined) {
       const p = compilePathPattern(sel.path);

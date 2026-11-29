@@ -7,18 +7,10 @@ import { draftsProject } from '../files.ts';
 import { fail, guard, ok } from '../result.ts';
 import { pageName, resolveIds, targetLine } from '../target.ts';
 import { runWrite } from './run.ts';
+import { assertOps, opNames } from './op-specs.ts';
 import { opSchema, WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
 
-const PAGE_OPS = [
-  'create',
-  'rename',
-  'duplicate',
-  'delete',
-  'move',
-  'set-background',
-  'create-file',
-  'rename-file',
-] as const;
+const PAGE_OPS = opNames('pages');
 
 export function registerPagesTool(server: McpServer): void {
   server.registerTool(
@@ -35,6 +27,7 @@ export function registerPagesTool(server: McpServer): void {
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Pages' },
     },
     guard('pages', async (args) => {
+      assertOps('pages', args.ops);
       const ops = args.ops as Array<{ op: string } & Record<string, unknown>>;
       const fileOps = ops.filter((o) => o.op === 'create-file' || o.op === 'rename-file');
       if (fileOps.length) {

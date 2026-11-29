@@ -45,7 +45,10 @@ export interface Selector {
   id?: Uuid;
   /** One of these layers (exact ids). */
   ids?: Uuid[];
-  /** Layer name pattern, or a list of them (any matches). */
+  /**
+   * Pattern over the whole layer name, or a list of them (any matches):
+   * `Forecast` does not match `Nav / Forecast` (use `path` or a glob for parts).
+   */
   name?: string | string[];
   /**
    * Layer path pattern, segments separated by ` / ` with spaces (e.g.

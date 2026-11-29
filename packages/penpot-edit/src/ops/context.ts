@@ -28,6 +28,41 @@ export class PlanError extends Error {
   }
 }
 
+/**
+ * Run op `label` (`op #2 (create-theme)`) so that whatever it throws comes
+ * out as a {@link PlanError} naming it: refusals keep their text (prefixed
+ * when not already), a runtime error from input of the wrong shape
+ * (`x.map is not a function`) never reaches the caller raw.
+ */
+export function runLabelled<T>(label: string, run: () => T, prefixRefusals = true): T {
+  try {
+    return run();
+  } catch (err) {
+    throw labelError(err, label, prefixRefusals);
+  }
+}
+
+/** See {@link runLabelled}; `prefixRefusals: false` leaves a {@link PlanError} as it is. */
+export function labelError(err: unknown, label: string, prefixRefusals = true): unknown {
+  if (!label || !(err instanceof Error)) return err;
+  if (err instanceof PlanError && !prefixRefusals) return err;
+  const own = (err as { errors?: unknown }).errors;
+  const msgs =
+    Array.isArray(own) && own.length && own.every((m) => typeof m === 'string')
+      ? (own as string[])
+      : [err.message];
+  const runtime =
+    err instanceof TypeError || err instanceof RangeError || err instanceof ReferenceError;
+  const lines = msgs.map((m) => {
+    if (runtime) return `${label}: unexpected input (${err.name}: ${m}); check the op's fields`;
+    return m.startsWith(label) ? m : `${label}: ${m}`;
+  });
+  if (err instanceof PlanError && lines.every((l, i) => l === msgs[i])) return err;
+  const out = new PlanError(lines);
+  (out as { cause?: unknown }).cause = err;
+  return out;
+}
+
 export class PlanContext {
   readonly work: ReplicaFile;
   readonly changes: Change[] = [];

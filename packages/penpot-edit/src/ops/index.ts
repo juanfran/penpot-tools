@@ -1,5 +1,12 @@
 export { planEdit, type EditPlan } from './plan.ts';
-export { PlanError, PlanContext, finalizePlan, type FinalizeOptions } from './context.ts';
+export {
+  PlanError,
+  PlanContext,
+  finalizePlan,
+  labelError,
+  runLabelled,
+  type FinalizeOptions,
+} from './context.ts';
 export { SET_KEYS, replaceText } from './props.ts';
 /** Placement shared with `planMarkupImport`: same index/above/below semantics as `edit`. */
 export { assignGridCell, placementIndex } from './tree.ts';

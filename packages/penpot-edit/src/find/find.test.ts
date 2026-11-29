@@ -150,18 +150,32 @@ describe('findShapes', () => {
     );
   });
 
-  it('a component root named with its path also matches the bare component name', () => {
+  it('name matches the whole layer name only: never a ` / ` part, even of a copy', () => {
     const f = makeFile();
     const p = f.pageId;
-    const main = frame({ name: 'Cards / Desk card', x: 0, y: 0, width: 100, height: 50 });
+    const card = frame({ name: 'Forecast', x: 0, y: 0, width: 100, height: 50 });
+    const tab = frame({ name: 'Nav / Forecast', x: 200, y: 0, width: 100, height: 50 });
+    Object.assign(tab as unknown as Record<string, unknown>, {
+      componentRoot: true,
+      componentId: 'c0000000-0000-4000-8000-000000000001',
+      shapeRef: 'c0000000-0000-4000-8000-000000000002',
+    });
+    const main = frame({ name: 'Cards / Desk card', x: 0, y: 100, width: 100, height: 50 });
     (main as unknown as Record<string, unknown>)['mainInstance'] = true;
-    const plain = frame({ name: 'Cards / Desk card', x: 200, y: 0, width: 100, height: 50 });
-    seed(f, p, [main, plain]);
-    const r = findShapes(f, { pageId: p, selector: { name: 'Desk card' } });
-    expect(r.matches.map((m) => m.id)).toEqual([main.id]);
-    expect(
-      findShapes(f, { pageId: p, selector: { name: 'Cards / Desk card' } }).matches,
-    ).toHaveLength(2);
+    seed(f, p, [card, tab, main]);
+    const r = findShapes(f, { pageId: p, selector: { name: 'Forecast' } });
+    expect(r.matches.map((m) => m.id)).toEqual([card.id]);
+    expect(findShapes(f, { pageId: p, selector: { name: 'Nav / Forecast' } }).matches).toHaveLength(
+      1,
+    );
+    // parts stay reachable explicitly: a glob, or the path syntax
+    expect(findShapes(f, { pageId: p, selector: { name: '* / Forecast' } }).total).toBe(1);
+    expect(findShapes(f, { pageId: p, selector: { path: 'Forecast' } }).total).toBe(2);
+    // nothing has the bare name: did-you-mean points at the full one
+    const none = findShapes(f, { pageId: p, selector: { name: 'Desk card' } });
+    expect(none.total).toBe(0);
+    expect(none.suggestions?.map((m) => m.id)).toEqual([main.id]);
+    expect(didYouMean(none.suggestions)).toContain('"Cards / Desk card"');
   });
 
   it('no match: suggests up to 3 layers with a close name', () => {

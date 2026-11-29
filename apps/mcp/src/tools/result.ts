@@ -56,6 +56,9 @@ export function errorText(err: unknown, tool: string): string {
         : 'refused (nothing written)';
     return `${tool}: ${what}:\n${issues.map((i) => `- ${i}`).join('\n')}`;
   }
+  // A runtime error is a bug or input of a shape nothing checked: say which.
+  if (err instanceof TypeError || err instanceof RangeError || err instanceof ReferenceError)
+    return `${tool}: unexpected error (${err.name}: ${err.message}); nothing written`;
   return `${tool}: ${err instanceof Error ? err.message : String(err)}`;
 }
 

@@ -826,6 +826,104 @@ describe('pages', () => {
   });
 });
 
+describe('op input validation and selector scope', () => {
+  it('a wrongly shaped op is refused before planning: op index, field, expected shape', async () => {
+    await setup();
+    const res = await h!.callTool('tokens', {
+      ops: [
+        { op: 'create-set', name: 'Core' },
+        { op: 'create-set', name: 'Appearance/Light' },
+        {
+          op: 'create-theme',
+          name: 'Light',
+          sets: { Core: 'enabled', 'Appearance/Light': 'enabled' },
+        },
+      ],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain(
+      'op #2 create-theme: sets must be an array of set names, got object',
+    );
+    expect(res.text).toMatch(/create-theme takes \{name: str/);
+    expect(res.text).not.toMatch(/is not a function/);
+    expect(updates()).toHaveLength(0);
+    for (const [tool, op, msg] of [
+      ['edit', { op: 'rename', ids: fx.ids.note, label: 'x' }, 'op #0 rename: unknown field label'],
+      ['components', { op: 'swap', id: fx.ids.note }, 'op #0 swap: missing component (a string)'],
+      [
+        'library',
+        { op: 'apply-color', color: 'Fern' },
+        'op #0 apply-color: needs ids or shapeIds or selector',
+      ],
+      [
+        'pages',
+        { op: 'move', pageId: fx.file.pageId, index: '1' },
+        'op #0 move: index must be a number, got string "1"',
+      ],
+    ] as const) {
+      const r = await h!.callTool(tool, { ops: [op] });
+      expect(r.isError, `${tool}: ${r.text}`).toBe(true);
+      expect(r.text).toContain(msg);
+    }
+    // an unknown op lists the valid ones
+    const bad = await h!.callTool('library', { ops: [{ op: 'add-colour', name: 'x' }] });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toMatch(/unknown op \\"add-colour\\"; valid ops: add-color update-color/);
+    expect(updates()).toHaveLength(0);
+  });
+
+  it('penpot://ops/<tool> lists every op with its fields', async () => {
+    await setup();
+    const r = await h!.client.readResource({ uri: 'penpot://ops/tokens' });
+    const text = (r.contents[0] as { text: string }).text;
+    expect(text).toContain('- create-theme {name: str, group?: str, sets?: [set names]');
+    expect(text).toContain('- link-matching {');
+  });
+
+  it('a selector reaching several boards or a component copy says so in one line', async () => {
+    await setup();
+    const made = await h!.callTool('components', {
+      ops: [
+        { op: 'create', ids: fx.ids.note, name: 'Notes / Note' },
+        { op: 'instantiate', component: '$0', x: 700, y: 0 },
+      ],
+    });
+    expect(made.isError, made.text).toBe(false);
+    const res = await h!.callTool('edit', {
+      ops: [
+        { op: 'rename', ids: fx.ids.title, name: 'Heading' },
+        { op: 'hide', selector: { name: 'Dot' } },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    const scope = res.text.split('\n').filter((l) => l.includes('scope:'));
+    expect(scope).toEqual([
+      'op #1 scope: 2 layers in 2 top-level boards ("Notes / Note" ×2) · 1 in 1 component copy ("Notes / Note")',
+    ]);
+    // one board, no copy: nothing extra
+    const one = await h!.callTool('edit', {
+      ops: [{ op: 'show', selector: { name: 'Dot', component: false, within: fx.ids.note } }],
+    });
+    expect(one.isError, one.text).toBe(false);
+    expect(one.text).not.toMatch(/scope:/);
+    // tokens apply by selector: same line
+    const tok = await h!.callTool('tokens', {
+      ops: [
+        {
+          op: 'create-set',
+          name: 'S',
+          tokens: [{ name: 'c.dot', type: 'color', value: '#ff0000' }],
+        },
+        { op: 'apply', selector: { name: 'Dot' }, token: 'c.dot' },
+      ],
+    });
+    expect(tok.isError, tok.text).toBe(false);
+    expect(tok.text).toMatch(
+      /op #1 scope: 2 layers in 2 top-level boards .* 1 in 1 component copy/,
+    );
+  });
+});
+
 describe('upload_media', () => {
   it('uploads by real type, refuses relative paths and non-images', async () => {
     await setup();

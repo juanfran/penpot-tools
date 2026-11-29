@@ -8,7 +8,7 @@ import { didYouMean, PageQuery, suggestShapes } from '../find/find.ts';
 import { ROOT_ID } from '../apply/util.ts';
 import { ALL_NOOP, noopOpsWarning, targetsLabel, type NoopOp } from '../noop.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
-import { finalizePlan, PlanContext, PlanError } from './context.ts';
+import { finalizePlan, PlanContext, PlanError, runLabelled } from './context.ts';
 import { centerOf, GeometryEdit, translation } from './geometry.ts';
 import { applySetProps, checkSetProps, renameShapes, setFlag } from './props.ts';
 import {
@@ -72,6 +72,9 @@ export function planEdit(
   const noops: NoopOp[] = [];
   input.ops.forEach((op, i) => {
     ctx.label = `op #${i} (${String((op as { op?: unknown })?.op)})`;
+    runLabelled(ctx.label, () => planOne(op, i));
+  });
+  function planOne(op: EditOp, i: number): void {
     if (!op || typeof op !== 'object' || !OP_KINDS.has(op.op)) {
       ctx.fail(`unknown op; expected one of ${[...OP_KINDS].join(', ')}`);
     }
@@ -88,7 +91,7 @@ export function planEdit(
       });
     results.push({ op: op.op, targets, created });
     ctx.rootIds.push(...(created.length ? created : targets.filter((t) => ctx.shape(t))));
-  });
+  }
   ctx.label = '';
   const extra = remeasure.length
     ? { remeasure: [{ pageId: input.pageId, ids: remeasure.filter((id) => ctx.shape(id)) }] }

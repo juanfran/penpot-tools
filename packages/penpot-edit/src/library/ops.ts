@@ -20,6 +20,7 @@ import type { ReplicaFile, Uuid } from '../types.ts';
 import { TYPOGRAPHY_KEYS } from '../tokens/attributes.ts';
 import { resolveTargets, type TokenTarget } from '../tokens/apply.ts';
 import { parseTokenColor } from '../tokens/color.ts';
+import { runLabelled } from '../ops/context.ts';
 import { PlanBuilder, type TokenWritePlan } from '../tokens/plan.ts';
 import { mapTextNodes } from '../tokens/text.ts';
 import { withStrokeColor } from '../tokens/write.ts';
@@ -97,7 +98,7 @@ export function planLibrary(
   const catalog = opts.catalog ?? penpotFontCatalog();
   list.forEach((op, i) => {
     b.label = list.length > 1 ? `op #${i} (${op.op})` : '';
-    runOp(b, op, catalog);
+    runLabelled(b.label || `op #${i} (${String(op?.op)})`, () => runOp(b, op, catalog), !!b.label);
   });
   b.label = '';
   return b.finish();

@@ -7,6 +7,7 @@ import {
   planLinkMatching,
   planTokens,
   planUnapplyToken,
+  runLabelled,
   type ApplyTokenOp,
   type LinkMatchingOp,
   type LinkReport,
@@ -24,32 +25,11 @@ import { requireWriteToken } from '../../state.ts';
 import { guard } from '../result.ts';
 import { pageOf, resolveIds, targetLine } from '../target.ts';
 import { runWrite } from './run.ts';
+import { selectorMatches, scopeLines, type SelectorMatch } from './scope.ts';
+import { assertOps, opNames } from './op-specs.ts';
 import { opSchema, WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
 
-const TOKEN_OPS = [
-  'create-token',
-  'update-token',
-  'rename-token',
-  'delete-token',
-  'create-set',
-  'rename-set',
-  'update-set',
-  'delete-set',
-  'move-set',
-  'rename-set-group',
-  'delete-set-group',
-  'create-theme',
-  'update-theme',
-  'delete-theme',
-  'activate-theme',
-  'deactivate-theme',
-  'activate-set',
-  'deactivate-set',
-  'import-dtcg',
-  'apply',
-  'unapply',
-  'link-matching',
-] as const;
+const TOKEN_OPS = opNames('tokens');
 
 type Op = { op: string } & Record<string, unknown>;
 
@@ -75,6 +55,7 @@ export function registerTokensTool(server: McpServer): void {
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Tokens' },
     },
     guard('tokens', async (args) => {
+      assertOps('tokens', args.ops);
       const ids = await resolveIds({ fileId: args.fileId, pageId: args.pageId });
       const token = await requireWriteToken(ids.fileId);
       const ctx = await engine(token);
@@ -103,14 +84,26 @@ export function registerTokensTool(server: McpServer): void {
         else runs.push({ kind, ops: [op], first: i });
       });
       const reports: string[] = [];
+      const scoped: SelectorMatch[] = [];
+      const scopeOf = (cur: ReplicaFile, r: { ops: Op[]; first: number }) => {
+        r.ops.forEach((o, k) => {
+          if (o['selector'] !== undefined)
+            scoped.push(
+              selectorMatches(cur, r.first + k, (o['pageId'] as string) ?? pageId, o['selector']),
+            );
+        });
+      };
       const total = (args.ops as Op[]).length;
       const multi = total > 1;
       const noops: NoopOp[] = [];
       const steps = runs.map((r) => (cur: ReplicaFile): WritePlan => {
         const firstOpIndex = multi ? r.first : undefined;
+        if (r.kind !== 'lib') scopeOf(cur, r);
         if (r.kind === 'link') {
           const op = targetOf(r.ops[0]!, pageId) as unknown as LinkMatchingOp;
-          const p = planLinkMatching(cur, op, { catalog });
+          const p = runLabelled(`op #${r.first} (link-matching)`, () =>
+            planLinkMatching(cur, op, { catalog }),
+          );
           reports.push(linkLine(p.link, firstOpIndex));
           if (multi && p.changes.length === 0)
             noops.push({ index: r.first, label: 'link-matching' });
@@ -138,7 +131,7 @@ export function registerTokensTool(server: McpServer): void {
         dryRun: args.dryRun,
         screenshot: args.screenshot,
         targetLine: targetLine(file, pageId, ids),
-        extra: reports,
+        extra: () => [...reports, ...scopeLines(file, scoped)],
       });
     }),
   );
