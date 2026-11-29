@@ -64,7 +64,8 @@ preconditions), validates them, sends them, and journals their inverse.
 | Edit text, colours, spacing, layout, add/remove/reorder layers | \`get_html({editable:true})\` → \`write_markup\` (patch) |
 | Move, resize, rotate, duplicate, group, rename, delete, bulk changes by selector | \`edit\` |
 | Find layer ids | \`find\`, \`get_page_overview\` |
-| Components, copies, overrides, variants | \`components\` |
+| Screens built from components (copies + overrides) | \`write_markup\` with \`data-component\` |
+| Components, variants, swaps, resets | \`components\` |
 | Token sets, themes, tokens; apply a token | \`tokens\` |
 | Library colours / typographies | \`library\` |
 | Pages; new file | \`pages\` |
@@ -124,7 +125,11 @@ Dialect (it is the converter's own output):
   \`border-top|right|bottom|left\` per drawn side (Penpot's per-side stroke);
   \`border-*-width\` longhands work. A stroke is removed only when you remove
   its border declarations (or set them to \`none\`).
-- \`data-component\` / \`data-main\` / \`data-variant\` are read-only: use \`components\`.
+- Copies print \`data-component\` (+ \`data-variant\`): changing \`data-variant\`
+  switches the variant, a new \`data-component\` swaps (alone: nothing inside
+  that copy may change in the same patch). Text / \`data-hidden\` / colour
+  edits inside a copy are overrides. \`data-main\` is read-only. A new element
+  with \`data-component\` is a new copy (see Component copies).
 - \`d="…"\` is elided path data: leave it as is.
 - Children of \`display:flex\` are listed in visual order.
 - Geometry: \`position:absolute;left;top\` inside plain boards (Penpot has no
@@ -166,6 +171,31 @@ every literal of the new layers that equals exactly one theme-safe token (else
 one library colour / typography), like \`tokens\` \`link-matching\`;
 \`var(--token)\` stays the way to say which token you mean.
 Read it back with \`get_html({shapeId, editable:true})\` before patching.
+
+### Component copies in markup (both modes)
+
+\`data-component="Name | Path / Name | id"\` (+ \`data-variant="Prop=Value, …"\`)
+makes that element a copy of the component (local or linked library), placed
+where the element sits: flex/grid slot, order, absolute position. Sizing from
+its CSS: \`flex:1\` / \`align-self:stretch\` / \`%\` = fill, px \`width\`/\`height\` =
+fixed at that size, nothing = the main's size. Its children override layers:
+\`data-name\` = a layer name (or \`A / B\` path) of the main; their text replaces the
+text (main typography kept unless styled), \`data-hidden\` hides,
+\`background\`/\`color\`/\`border\`/\`opacity\` (with \`var(--token)\`) recolour, a
+nested \`data-component\` swaps that nested copy; nest overrides inside it to
+reach its layers. Text directly on the element fills a copy with one text.
+Unknown components (made as plain layers) and layers are warned. One write;
+the response lists \`copies: "Day" ×7 (Day cell / State=Default) · 9 overrides\`.
+
+\`\`\`html
+<div style="display:flex;gap:8px">
+  <div data-component="Day cell" data-variant="State=Today" style="flex:1">
+    <span data-name="Day">Mon</span><span data-name="Count" style="color:var(--color-accent)">3</span>
+    <div data-name="Dot" data-hidden></div>
+  </div>
+  <div data-component="Button" data-variant="Type=Primary">Save</div>
+</div>
+\`\`\`
 
 ## edit
 
@@ -221,7 +251,7 @@ that exact component (a variant too); a variant set's name means the set: add
 | op | input |
 | --- | --- |
 | create | \`ids\` or \`selector\` (one board becomes the main; several get wrapped), \`name\` |
-| instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\`, \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (see Placement), \`libraryFileId\` |
+| instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\` (default: the \`above\`/\`below\` sibling's), \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (see Placement), \`libraryFileId\`. Many copies: \`data-component\` in \`write_markup\` |
 | override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\`) |
 | reset / detach | \`id\` (copy root), \`layer\` (reset: a nested copy inside it) |
 | swap | \`id\` (copy), \`layer\` (nested copy inside it, as override), \`component\`, \`variant\`, \`keepOverrides\` (default true; false = plain swap) |

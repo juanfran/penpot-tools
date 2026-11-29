@@ -1,6 +1,11 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { describeLanded, planMarkupImport, planMarkupPatch } from '@penpot-tools/markup';
+import {
+  describeLanded,
+  planMarkupImport,
+  planMarkupPatch,
+  type InstanceReport,
+} from '@penpot-tools/markup';
 import {
   composePlans,
   planLinkMatching,
@@ -21,6 +26,7 @@ import {
 } from '../markup-header.ts';
 import { fail, guard } from '../result.ts';
 import { pageOf, resolveIds, targetLine, type Target } from '../target.ts';
+import { libsOf } from './components.ts';
 import { runWrite } from './run.ts';
 import { WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
 
@@ -35,13 +41,18 @@ function withUploads(file: ReplicaFile): ReplicaFile {
   return file;
 }
 
+/** `copies: "Day row" ×8 (Day row / State=Default) · 16 overrides` */
+function instancesLine(r: InstanceReport): string {
+  return `copies: ${r.lines.join(', ')}${r.overrides ? ` · ${r.overrides} override${r.overrides === 1 ? '' : 's'}` : ''}`;
+}
+
 export function registerWriteMarkupTool(server: McpServer): void {
   server.registerTool(
     'write_markup',
     {
       title: 'Write HTML markup to Penpot',
       description:
-        'patch: send back get_html({editable:true}) markup with your edits (data-id = existing layer, no data-id = new layer, prune deletes missing ones). import: plain HTML → new board (into target: one child per top-level element). Mode defaults to patch when the markup has data-id. Guide: penpot://write-guide.',
+        'patch: send back get_html({editable:true}) markup with your edits (data-id = existing layer, no data-id = new layer, prune deletes missing ones). data-component="Name" (+data-variant) = a component copy, data-name children override its layers. import: plain HTML → new board (into target: one child per top-level element). Mode defaults to patch when the markup has data-id. Guide: penpot://write-guide.',
       inputSchema: {
         markup: z.string().min(1),
         mode: z.enum(['patch', 'import']).optional(),
@@ -100,6 +111,10 @@ export function registerWriteMarkupTool(server: McpServer): void {
       const catalog = await fontCatalog(ctx, current.teamId);
       const penpot = textOptions(ctx);
       const warnings: string[] = [];
+      // `data-component` may name a library component
+      const libraries = /data-(component|variant)/.test(args.markup)
+        ? await libsOf(ctx, current)
+        : [];
 
       if (mode === 'import') {
         const parentId = args.target && args.target !== 'page' ? args.target : undefined;
@@ -114,6 +129,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           ...(args.below ? { below: args.below as never } : {}),
           markup: mediaForImport(args.markup, uploadedMedia(ids.fileId)),
           ...(penpot ? { penpot } : {}),
+          ...(libraries.length ? { libraries } : {}),
           build: { fontCatalog: catalog },
         });
         // Where each root landed, read from the written file (after the layout pass).
@@ -121,7 +137,9 @@ export function registerWriteMarkupTool(server: McpServer): void {
           (written
             ? describeLanded(written, pageId as Uuid, plan.rootIds, parentId as Uuid | undefined)
             : plan.landed
-          ).map((l) => `created ${l}`);
+          )
+            .map((l) => `created ${l}`)
+            .concat(plan.instances ? [instancesLine(plan.instances)] : []);
         let link: LinkReport | undefined;
         const write: WritePlan = args.tokenize
           ? composePlans(current, [
@@ -196,6 +214,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
         ...(penpot ? { penpot } : {}),
         serialize: { ...EDITABLE_OPTIONS, pageId: pageId as never },
         fontCatalog: catalog,
+        ...(libraries.length ? { libraries } : {}),
         // `base` may be the (advanced) snapshot of an older read: refusals then say it is stale
         currentRevn: current.revn,
       });
@@ -227,11 +246,14 @@ export function registerWriteMarkupTool(server: McpServer): void {
         ...(header.rev !== undefined && header.read
           ? { markup: { rev: header.rev, read: header.read } }
           : {}),
-        extra: plan.diff.some((d) => d.kind === 'created')
-          ? [
-              'new layers have ids now: re-read with get_html({editable:true}) before patching them.',
-            ]
-          : [],
+        extra: [
+          ...(plan.instances ? [instancesLine(plan.instances)] : []),
+          ...(plan.diff.some((d) => d.kind === 'created')
+            ? [
+                'new layers have ids now: re-read with get_html({editable:true}) before patching them.',
+              ]
+            : []),
+        ],
       });
       // Layers changed since this markup was read (by any tool, this session
       // or another) are refused, never reverted: say how to go on.

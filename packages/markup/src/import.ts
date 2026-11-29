@@ -12,7 +12,13 @@
  * - `index` / `above` / `below`: `edit`'s placement (penpot-edit
  *   `placementIndex`): visual order in a flex board, layer order elsewhere.
  */
-import { htmlToChanges, type BuildContext, type TokenCatalog } from '@penpot-tools/html-to-penpot';
+import {
+  buildShapesFromHtml,
+  regObjectsChange,
+  shapesToAddChanges,
+  type BuildContext,
+  type TokenCatalog,
+} from '@penpot-tools/html-to-penpot';
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
 import {
   appliableAttrs,
@@ -32,7 +38,25 @@ import {
   type Uuid,
   type WritePlan,
 } from '@penpot-tools/penpot-edit';
-import { boxOf, childrenOf, frameIdFor, pageObjects, rootIdOf, type Rec } from './shapes.ts';
+import {
+  boxOf,
+  childrenOf,
+  frameIdFor,
+  isRowFlex,
+  layoutOf,
+  pageObjects,
+  rootIdOf,
+  type Rec,
+} from './shapes.ts';
+import { parseHtml, serializeNodes } from './html.ts';
+import {
+  extractInstances,
+  INSTANCE_ATTR,
+  planInstanceSlots,
+  type InstanceReport,
+  type InstanceSpec,
+} from './instances.ts';
+import { MarkupError, tokenResolver } from './patch.ts';
 
 export interface MarkupImportInput {
   file: ReplicaFile;
@@ -56,6 +80,8 @@ export interface MarkupImportInput {
   below?: Uuid;
   /** Penpot instance: measure with its fonts, size texts with penpot-text. */
   penpot?: { baseUrl: string; token?: string };
+  /** Linked libraries, for `data-component` of library components. */
+  libraries?: readonly ReplicaFile[];
   /** Extra builder options (tokens CSS, fonts CSS, …). */
   build?: Partial<
     Omit<BuildContext, 'pageId' | 'parentId' | 'frameId' | 'rootName' | 'rootPosition' | 'index'>
@@ -149,6 +175,8 @@ export function tokensCssOf(file: ReplicaFile): string {
 export interface MarkupImportPlan extends WritePlan {
   /** Where each root landed, one line per root (`"Name" id: item 3 of 3 of flex row "Target"`). */
   landed: string[];
+  /** Component copies made from `data-component` elements (absent when none). */
+  instances?: InstanceReport;
 }
 
 export async function planMarkupImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
@@ -181,7 +209,34 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<Markup
   // inside a board we place right of its children.
   const position = input.position ?? (intoBoard ? freeSpot(objects as never, parentId) : undefined);
   const tokensCss = tokensCssOf(file);
-  const bundle = await htmlToChanges(input.markup, {
+  // `data-component` elements → empty slots the size of the copy (instances.ts)
+  const warnings: string[] = [];
+  let markup = input.markup;
+  let specs: InstanceSpec[] = [];
+  /** Only instances at the top level: each is a root (a lone copy is not wrapped). */
+  let onlySlots = false;
+  if (/data-(component|variant)/i.test(markup)) {
+    const parsed = parseHtml(markup);
+    const before = serializeNodes(parsed.nodes);
+    specs = extractInstances(
+      parsed.nodes,
+      {
+        file,
+        ...(input.libraries ? { libraries: input.libraries } : {}),
+        topLayout: {
+          layout: intoBoard ? layoutOf(parent as never) : null,
+          row: isRowFlex(parent as never),
+        },
+        mode: 'import',
+      },
+      warnings,
+    );
+    const after = serializeNodes(parsed.nodes);
+    if (after !== before) markup = after;
+    const tops = parsed.nodes.filter((n) => n.type === 'element');
+    onlySlots = tops.length > 0 && tops.every((n) => n.attrs.has(INSTANCE_ATTR));
+  }
+  const buildCtx: BuildContext = {
     autoLoadFonts: !input.penpot,
     tokens: tokenCatalogOf(file),
     typographies: { fileId: file.id, typographies: Object.values(file.data.typographies ?? {}) },
@@ -192,7 +247,7 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<Markup
     frameId: frameIdFor(objects, parentId),
     existingObjects: objects as never,
     // Into a board every top-level element is its own child of it.
-    ...(intoBoard ? { wrap: 'never' as const } : {}),
+    ...(intoBoard || onlySlots ? { wrap: 'never' as const } : {}),
     ...(input.penpot
       ? {
           penpotBaseUrl: input.penpot.baseUrl,
@@ -206,9 +261,13 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<Markup
     ...(intoBoard && !flex && !grid && !input.position
       ? { cssParent: boxOf(parent as never) }
       : {}),
-  });
-  const changes = bundle.changes as unknown as Change[];
-  const rootIds = ((bundle as { rootIds?: string[] }).rootIds ?? [bundle.rootShapeId]) as Uuid[];
+  };
+  const built = await buildShapesFromHtml(markup, buildCtx);
+  const changes = [
+    ...shapesToAddChanges(built.shapes, pageId, { rootIds: built.rootIds }),
+    regObjectsChange(pageId, [...built.rootIds, ...built.groupIds]),
+  ] as unknown as Change[];
+  const rootIds = (built.rootIds ?? [built.rootShapeId]) as Uuid[];
   const rootSet = new Set<string>(rootIds);
   // Roots in document order (the builder emits shapes in DOM order). Children
   // land in the lists their parents already declare; only roots get an index.
@@ -223,7 +282,7 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<Markup
     c['index'] = slot;
     if (!flex || reverse) slot++;
   }
-  const warnings = [...bundle.warnings];
+  warnings.push(...built.warnings);
   if (input.name && rootIds.length > 1)
     warnings.push(
       `name "${input.name}" was not used: ${rootIds.length} top-level elements were imported, each named by its data-name`,
@@ -238,6 +297,8 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<Markup
     warnings.push(...ctx.warnings);
     all = ctx.changes;
   }
+  if (specs.length)
+    return importWithInstances(input, all, built, specs, warnings, parentId, rootId);
   const sim = simulate(file, all);
   for (const h of sim.hazards) warnings.push(`hazard: ${h}`);
   return {
@@ -315,4 +376,59 @@ function landedLines(
     return `${pos} in ${where}`;
   };
   return roots.map((id) => `${name(id)} ${id}: ${place(id)}${bounds(id)}`);
+}
+
+/** The import plan with its slots replaced by component copies (one plan). */
+async function importWithInstances(
+  input: MarkupImportInput,
+  changes: Change[],
+  built: Awaited<ReturnType<typeof buildShapesFromHtml>>,
+  specs: InstanceSpec[],
+  warnings: string[],
+  parentId: Uuid,
+  pageRoot: Uuid,
+): Promise<MarkupImportPlan> {
+  const { file, pageId } = input;
+  const byKey = new Map(specs.map((s) => [s.key as string, s]));
+  const slots = new Map<Uuid, InstanceSpec>();
+  for (const [shapeId, node] of built.shapeToNode) {
+    const key = built.measured[node]?.dataAttrs[INSTANCE_ATTR];
+    const spec = key ? byKey.get(key) : undefined;
+    if (spec) slots.set(shapeId as Uuid, spec);
+  }
+  for (const s of specs)
+    if (![...slots.values()].includes(s))
+      warnings.push(
+        `"${s.label}": its element has no box (display:none or zero size?): no copy made`,
+      );
+  const grid = (pageObjects(file, pageId)[parentId] as Rec | undefined)?.['layout'] === 'grid';
+  const plan = await planInstanceSlots({
+    file,
+    pageId,
+    ...(input.libraries ? { libraries: input.libraries } : {}),
+    base: {
+      changes,
+      inverse: [],
+      preconditions: capturePreconditions(
+        file,
+        pageId,
+        [parentId],
+        grid ? ['shapes', 'layoutGridCells'] : ['shapes'],
+      ),
+      diff: [],
+      warnings,
+      rootIds: built.rootIds as Uuid[],
+    },
+    slots,
+    tokens: tokenResolver(file, undefined, warnings),
+    ...(input.build?.fontCatalog ? { catalog: input.build.fontCatalog } : {}),
+  });
+  if (plan.errors.length) throw new MarkupError(plan.errors);
+  const { errors: _e, ...rest } = plan;
+  void _e;
+  const post = simulate(file, plan.changes, plan.intents ? { intents: plan.intents } : {}).post;
+  return {
+    ...rest,
+    landed: landedLines(pageObjects(post, pageId), parentId, plan.rootIds, pageRoot),
+  };
 }

@@ -1065,6 +1065,25 @@ describe('instantiate into a flex parent: visual order', () => {
     expect(after.list).toEqual([after.id, s.a, s.b]);
   });
 
+  it('above / below without a parent: the sibling’s parent', () => {
+    const s = row();
+    const plan = planInstantiate(s.file, null, s.ids['btnComp']!, {
+      pageId: s.pageId,
+      x: 0,
+      y: 1000,
+      above: s.a,
+    });
+    const post = apply(s.file, plan);
+    expect(objectsOf(post, s.pageId)[plan.copyId]!['parentId']).toBe(s.row);
+    expect(shapesOf(post, s.pageId, s.row)).toEqual([s.a, plan.copyId, s.b]);
+    expect(() =>
+      planInstantiate(s.file, null, s.ids['btnComp']!, {
+        pageId: s.pageId,
+        below: uuid(),
+      }),
+    ).toThrow(/not found/);
+  });
+
   it('row-reverse / column-reverse: visual order is shapes order', () => {
     const s = row('row-reverse');
     const d = put(s, {});

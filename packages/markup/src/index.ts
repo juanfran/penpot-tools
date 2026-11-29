@@ -6,7 +6,14 @@ export {
   type EditableMarkupOptions,
   type MarkupSource,
 } from './serialize.ts';
-export { planMarkupPatch, MarkupError, type MarkupPatchInput, type TextMeasurer } from './patch.ts';
+export {
+  planMarkupPatch,
+  MarkupError,
+  type MarkupPatchInput,
+  type MarkupPatchPlan,
+  type TextMeasurer,
+} from './patch.ts';
+export { type InstanceReport } from './instances.ts';
 export {
   describeLanded,
   planMarkupImport,
