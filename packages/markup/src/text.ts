@@ -598,8 +598,19 @@ function applyParagraphProp(
   }
 }
 
-function detachTypography(leaf: Node): void {
+function detachTypography(leaf: Node, ctx?: TextMapContext, prop?: string): void {
   if (leaf['typographyRefId'] !== undefined) {
+    if (ctx && prop && typeof leaf['typographyRefId'] === 'string') {
+      // as Penpot's detach: say so (once per text), and how to link it again
+      const w = `${ctx.label}: ${prop} set by value detached it from its library typography; set data-typography (or library apply-typography) to link it again`;
+      if (
+        !ctx.warnings.some(
+          (x) =>
+            x.startsWith(`${ctx.label}: `) && x.includes('detached it from its library typography'),
+        )
+      )
+        ctx.warnings.push(w);
+    }
     leaf['typographyRefId'] = null;
     leaf['typographyRefFile'] = null;
   }
@@ -619,7 +630,7 @@ function applyLeafProp(
       if (value === undefined) return;
       const n = px(value, ctx, 'font-size');
       if (n !== null) leaf['fontSize'] = String(n);
-      detachTypography(leaf);
+      detachTypography(leaf, ctx, prop);
       return;
     }
     case 'letter-spacing': {
@@ -628,7 +639,7 @@ function applyLeafProp(
           ? 0
           : px(value, ctx, 'letter-spacing', Number(leaf['fontSize']) || 14);
       if (n !== null) leaf['letterSpacing'] = String(n);
-      detachTypography(leaf);
+      detachTypography(leaf, ctx, prop);
       return;
     }
     case 'text-decoration':
@@ -644,7 +655,7 @@ function applyLeafProp(
     case 'text-transform':
       leaf['textTransform'] =
         value && ['uppercase', 'lowercase', 'capitalize'].includes(value) ? value : 'none';
-      detachTypography(leaf);
+      detachTypography(leaf, ctx, prop);
       return;
     case 'color': {
       if (value === undefined) return;
@@ -689,7 +700,7 @@ function applyLeafProp(
         if (r.warning) ctx.warnings.push(`${ctx.label}: ${r.warning}`);
         setFont(leaf, r);
       }
-      detachTypography(leaf);
+      detachTypography(leaf, ctx, prop);
       return;
     }
   }

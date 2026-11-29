@@ -26,6 +26,7 @@ const EDIT_OPS = [
   'ungroup',
   'wrap-in-board',
   'set',
+  'remeasure',
 ] as const;
 
 export function formatOpResults(plan: EditPlan): string[] {
@@ -49,7 +50,7 @@ export function registerEditTool(server: McpServer): void {
     {
       title: 'Batch layer edits',
       description:
-        'Ops in order on one page: move resize rotate reparent reorder delete duplicate rename hide show lock unlock group ungroup wrap-in-board set. Each takes ids (id, list, "$N" = shapes op N made) or selector (as find). Reference: penpot://write-guide#edit.',
+        'Ops in order on one page: move resize rotate reparent reorder delete duplicate rename hide show lock unlock group ungroup wrap-in-board set remeasure. Each takes ids (id, list, "$N" = shapes op N made) or selector (as find). Reference: penpot://write-guide#edit.',
       inputSchema: {
         ops: z.array(opSchema(EDIT_OPS)).min(1).max(200),
         atomic: z

@@ -169,6 +169,12 @@ export interface WritePlan {
   intents?: PlanIntent[];
   /** Labels for diff entries (see {@link DiffNote}); appended to their `attrs`. */
   diffNotes?: DiffNote[];
+  /**
+   * Subtrees whose texts `executeWrite` measures again (fixed ones too,
+   * position-data replaced) and whose boards it re-lays out, with the
+   * layout pass's text measurer (the `remeasure` edit op).
+   */
+  remeasure?: Array<{ pageId: Uuid; ids: Uuid[] }>;
 }
 
 export interface WriteResult {

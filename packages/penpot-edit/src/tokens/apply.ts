@@ -25,6 +25,7 @@ import {
   isTokenAttr,
   MARGIN_KEYS,
   normalizeAttrs,
+  STROKE_WIDTH_KEYS,
   TOKEN_TYPE_INFO,
   TYPOGRAPHY_ATOMIC_KEYS,
   type TokenAttr,
@@ -233,7 +234,7 @@ export function applyTokenInto(
       // Penpot `apply-spacing-token-separated`: children of a layout get margins, others gaps.
       wanted = parentLayout ? [...MARGIN_KEYS] : [...GAP_KEYS];
     } else wanted = [...info.defaults];
-    const attrs = appliableAttrs(wanted, s, parentLayout);
+    let attrs = appliableAttrs(wanted, s, parentLayout);
     const dropped = wanted.filter((a) => !attrs.includes(a));
     const label = `"${String(s.name)}" (${String(s.type)})`;
     if (attrs.length === 0) {
@@ -242,7 +243,18 @@ export function applyTokenInto(
     }
     if (dropped.length)
       b.warn(`${label} cannot take ${dropped.join(', ')}; applied to ${attrs.join(', ')} only`);
-    setAppliedTokens(b, t.pageId, t.id, type, attrs, token.name);
+    // all sides by name (strokeWidthTop…) is deliberate; the alias / default is not
+    const bySide = (op.attributes ?? []).some((a) =>
+      /^stroke-?width-?(top|right|bottom|left)$/i.test(a),
+    );
+    const sides = bySide ? null : keepStrokeSides(s, attrs);
+    if (sides) {
+      attrs = sides.attrs;
+      b.warn(
+        `${label}: its stroke is on the ${sides.drawn.join(' + ')} side${sides.drawn.length > 1 ? 's' : ''} only; "${op.token}" applied to ${attrs.join(', ')} (all sides would add the missing borders; list the sides, e.g. strokeWidthTop, to set them)`,
+      );
+    }
+    setAppliedTokens(b, t.pageId, t.id, type, attrs, token.name, sides?.clear ?? []);
     writeTokenValue(
       b,
       t.pageId,
@@ -263,9 +275,11 @@ function setAppliedTokens(
   type: TokenType,
   attrs: readonly TokenAttr[],
   name: string,
+  clear: readonly string[] = [],
 ): void {
   const s = b.shape(pageId, id)!;
   const next: Rec = { ...(s['appliedTokens'] as Rec | undefined) };
+  for (const k of clear) delete next[k];
   const remove: string[] =
     type === 'typography'
       ? [...TYPOGRAPHY_ATOMIC_KEYS]
@@ -275,6 +289,39 @@ function setAppliedTokens(
   for (const k of remove) delete next[k];
   for (const a of attrs) next[a] = name;
   b.mod(pageId, id, { appliedTokens: next });
+}
+
+const SIDE_NAMES: Record<(typeof STROKE_WIDTH_KEYS)[number], string> = {
+  strokeWidthTop: 'top',
+  strokeWidthRight: 'right',
+  strokeWidthBottom: 'bottom',
+  strokeWidthLeft: 'left',
+};
+
+/**
+ * A stroke-width token for every side, on a stroke drawn on some sides only
+ * (a CSS `border-bottom` import): the sides that have no border keep none.
+ * Returns the sides to apply it to, the drawn side names, and the token keys
+ * of the undrawn sides to drop (a width token there would draw them).
+ */
+function keepStrokeSides(
+  s: ShapeRecord,
+  attrs: readonly TokenAttr[],
+): { attrs: TokenAttr[]; drawn: string[]; clear: string[] } | null {
+  if (!STROKE_WIDTH_KEYS.every((k) => attrs.includes(k))) return null;
+  const st = ((s['strokes'] as Rec[] | undefined) ?? [])[0];
+  if (!st) return null;
+  const base = Number(st['strokeWidth'] ?? 0);
+  const width = (k: string) => (typeof st[k] === 'number' ? (st[k] as number) : base);
+  const drawn = STROKE_WIDTH_KEYS.filter((k) => width(k) > 0);
+  if (drawn.length === 0 || drawn.length === STROKE_WIDTH_KEYS.length) return null;
+  const undrawn = STROKE_WIDTH_KEYS.filter((k) => !drawn.includes(k));
+  const applied = (s['appliedTokens'] as Rec | undefined) ?? {};
+  return {
+    attrs: attrs.filter((a) => !undrawn.includes(a as never)),
+    drawn: drawn.map((k) => SIDE_NAMES[k]),
+    clear: undrawn.filter((k) => applied[k] !== undefined),
+  };
 }
 
 export function unapplyTokenInto(b: PlanBuilder, op: UnapplyTokenOp): void {

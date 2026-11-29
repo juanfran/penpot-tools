@@ -1,7 +1,19 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { executeUndo, UndoNotFoundError, type Uuid } from '@penpot-tools/penpot-edit';
-import { engine, fileOfWrite, getJournal, lockOptions, rememberWrite } from '../../runtime.ts';
+import {
+  executeUndo,
+  penpotTextMeasurer,
+  UndoNotFoundError,
+  type Uuid,
+} from '@penpot-tools/penpot-edit';
+import {
+  engine,
+  fileOfWrite,
+  getJournal,
+  lockOptions,
+  rememberWrite,
+  textOptions,
+} from '../../runtime.ts';
 import { requireWriteToken } from '../../state.ts';
 import { fail, guard } from '../result.ts';
 import { resolveIds } from '../target.ts';
@@ -43,6 +55,12 @@ export function registerUndoTool(server: McpServer): void {
           journal: getJournal(),
           lock: lockOptions(),
           label: `undo ${writeId}`,
+          // a partial / token-level undo re-lays out: texts it resizes or
+          // re-styles are measured, as in every other write
+          layout: (() => {
+            const t = textOptions(ctx);
+            return t ? { measureText: penpotTextMeasurer(t) } : {};
+          })(),
         });
       } catch (err) {
         if (err instanceof UndoNotFoundError)

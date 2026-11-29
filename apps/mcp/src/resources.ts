@@ -239,6 +239,7 @@ in front of X. Indexes are 0-based.
 | rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\`; with a selector \`{index}\` (1-based) is reading order: a flex board's visual order, a grid's cells row by row, elsewhere top-to-bottom then left-to-right; an \`ids\` list keeps its own order |
 | hide / show / lock / unlock | — |
 | group / ungroup / wrap-in-board | \`name\`; wrap-in-board: \`layout: flex\\|grid\`, \`props\` |
+| remeasure | — re-measures every text in the targets (fresh line layout, auto sizes) and re-lays out their boards; a fallback when a text looks stale |
 | set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock |
 
 Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fills:[{fillColor:'#111111', fillOpacity:1}]}}\`.

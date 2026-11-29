@@ -49,6 +49,7 @@ const OP_KINDS = new Set([
   'ungroup',
   'wrap-in-board',
   'set',
+  'remeasure',
 ]);
 
 export interface EditPlan extends WritePlan {
@@ -66,31 +67,41 @@ export function planEdit(
   if (input.ops.length === 0) throw new PlanError(['ops: nothing to do']);
   const ctx = new PlanContext(file, input.pageId, opts);
   const results: OpResult[] = [];
+  const remeasure: Uuid[] = [];
   input.ops.forEach((op, i) => {
     ctx.label = `op #${i} (${String((op as { op?: unknown })?.op)})`;
     if (!op || typeof op !== 'object' || !OP_KINDS.has(op.op)) {
       ctx.fail(`unknown op; expected one of ${[...OP_KINDS].join(', ')}`);
     }
     const targets = resolveTargets(ctx, op, results);
-    const created = runOp(ctx, op, targets, results, opts);
+    // measured and re-laid out by `executeWrite`, after the other ops
+    if (op.op === 'remeasure')
+      for (const t of targets) if (!remeasure.includes(t)) remeasure.push(t);
+    const created = op.op === 'remeasure' ? [] : runOp(ctx, op, targets, results, opts);
     results.push({ op: op.op, targets, created });
     ctx.rootIds.push(...(created.length ? created : targets.filter((t) => ctx.shape(t))));
   });
   ctx.label = '';
+  const extra = remeasure.length
+    ? { remeasure: [{ pageId: input.pageId, ids: remeasure.filter((id) => ctx.shape(id)) }] }
+    : {};
   if (ctx.changes.length === 0) {
     return {
       changes: [],
       inverse: [],
       preconditions: [],
       diff: [],
-      warnings: [...ctx.warnings, 'nothing to change: every op was already satisfied'],
+      warnings: remeasure.length
+        ? [...ctx.warnings]
+        : [...ctx.warnings, 'nothing to change: every op was already satisfied'],
       rootIds: [...new Set(ctx.rootIds)],
       results,
+      ...extra,
     };
   }
   const atomic = input.atomic ?? input.ops.some((o) => TREE_OPS.has(o.op));
   const plan = finalizePlan(file, ctx.changes, ctx.warnings, ctx.rootIds, { atomic });
-  return { ...plan, results };
+  return { ...plan, results, ...extra };
 }
 
 function resolveRef(ctx: PlanContext, ref: string, results: OpResult[]): Uuid[] {
@@ -274,6 +285,8 @@ function runOp(
       for (const id of ids) applySetProps(ctx, id, props, setOpts);
       return [];
     }
+    case 'remeasure':
+      return [];
   }
 }
 

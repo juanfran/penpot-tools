@@ -634,10 +634,14 @@ export class LayoutWork {
   /**
    * Texts the plan edited and left without position-data: measured first
    * when a measurer is given (auto texts may change size). Without one they
-   * are left as the plan left them: their box did not change here.
+   * are left as the plan left them: their box did not change here. `force`
+   * replaces the position-data even when the measured size is unchanged.
    */
-  queueText(id: Uuid): void {
-    if (this.objects[id]?.type === 'text' && this.opts.measureText) this.textsPending.add(id);
+  queueText(id: Uuid, force = false): void {
+    if (this.objects[id]?.type !== 'text' || !this.opts.measureText) return;
+    this.textsPending.add(id);
+    // re-measure even when the size holds: the stored position-data may be stale
+    if (force) this.pdStale.add(id);
   }
 
   // -------------------------------------------------------------------- run

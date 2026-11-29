@@ -79,6 +79,27 @@ describe('planLinkMatching', () => {
     );
   });
 
+  it('a side-only border (CSS border-top) is linked on its drawn side only', () => {
+    const sides = {
+      strokeWidthTop: 1,
+      strokeWidthRight: 0,
+      strokeWidthBottom: 0,
+      strokeWidthLeft: 0,
+    };
+    const bar = rect({
+      name: 'Tab bar',
+      fills: [],
+      strokes: [{ strokeColor: '#d5e3dd', strokeOpacity: 1, strokeWidth: 1, ...sides }],
+    });
+    const file = page([bar]);
+    withTokens(file, { core: { 'rule.hairline': ['stroke-width', '1'] } });
+    const plan = planLinkMatching(file, { pageId: file.pageId, kinds: ['stroke-width'] });
+    const o = after(file, plan)[bar.id]!;
+    expect(o['appliedTokens']).toEqual({ strokeWidthTop: 'rule.hairline' });
+    expect((o['strokes'] as Rec[])[0]).toMatchObject(sides);
+    expect(plan.link.linked.map((l) => l.what)).toEqual(['stroke width 1px on top']);
+  });
+
   it('links the alias, not the primitive it points to', () => {
     const box = rect({ name: 'Box', fills: fill('#3366ff') });
     const file = page([box]);

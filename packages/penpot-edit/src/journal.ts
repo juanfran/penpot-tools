@@ -15,6 +15,7 @@ import { simulate } from './simulate.ts';
 import { diffOf } from './diff.ts';
 import { isDerivedTokenWrite, isTokenLibraryChange, withTokenResync } from './tokens/resync.ts';
 import type { Precondition, ReplicaFile, Uuid, WritePlan } from './types.ts';
+import { isDerivedOnly, relaxDerived } from './undo-derived.ts';
 
 export interface JournalEntry {
   writeId: string;
@@ -112,7 +113,12 @@ export class Journal {
       warnings.push(`write ${writeId} was already undone once`);
     for (const note of entry.inexact ?? []) warnings.push(note);
 
-    const failures = checkPreconditions(file, entry.postconditions);
+    const all = checkPreconditions(file, entry.postconditions);
+    // Layers whose only changes since are recomputed ones (text layout, a
+    // layout's positions and sizes) do not block: their inverse skips those
+    // and the layout pass recomputes them (undo-derived.ts).
+    const derived = all.filter((f) => isDerivedOnly(file, f));
+    const failures = all.filter((f) => !derived.includes(f));
     // Token-library changes plus the shape values derived from them, with
     // layers changed since (a later reflow, typically): undo the library and
     // derive the layers again from the current file, instead of refusing
@@ -122,11 +128,15 @@ export class Journal {
     }
     for (const f of failures) refused.push(`changed after write ${writeId}: ${f.reason}`);
     const failedKeys = new Set(failures.map((f) => entityKey(f)));
-    const { kept, dropped } = partitionChanges(file, entry.inverse, failedKeys);
+    const { kept, dropped } = partitionChanges(
+      file,
+      relaxDerived(file, entry.inverse, derived),
+      failedKeys,
+    );
     for (const d of dropped) refused.push(`not undoing ${d.change.type} (${d.reason})`);
     warnings.push(...refused);
 
-    const failedSet = new Set(failures.map((f) => entityKey(f)));
+    const failedSet = new Set(all.map((f) => entityKey(f)));
     const preconditions = entry.postconditions.filter((p) => !failedSet.has(entityKey(p)));
     const sim = simulate(file, kept);
     // An undone token value is re-applied to every layer that uses the token,

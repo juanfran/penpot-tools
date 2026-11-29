@@ -50,6 +50,10 @@ internals live in each package's README / AGENTS.md; this file is the map.
    inverse, preconditions and diff cover; the diff folds them per board
    ("reflowed N layers") and per copy. An exact undo does not re-lay out
    (its inverse restores the old geometry); a partial or out-of-order one does.
+   Every write path passes the same text measurer (undo included): any text
+   the changes leave without position-data, inside a layout or not, is
+   measured; a copy text the sync moves keeps its glyphs on its box. The
+   `remeasure` edit op (`WritePlan.remeasure`) forces it on subtrees.
 4. **Simulate.** `simulate` applies the plan to a copy of the replica with the
    local applier (`apply/`), checks postconditions and data-loss hazards.
    Lint's layout checks run on the subtrees the write touched or re-laid out
@@ -64,6 +68,9 @@ internals live in each package's README / AGENTS.md; this file is the map.
 6. **Commit.** Other sessions' `lagged` changes are replayed into the replica,
    ours applied once; the inverse goes to the undo journal under a `writeId`.
    `undo({writeId})` is another `executeWrite` of the inverse, itself undoable.
+   Derived attributes changed since (a text's position-data, a layout's
+   positions and fill/hug/auto sizes) are not conflicts: the inverse skips
+   them and the layout pass recomputes them (`undo-derived.ts`).
    A token-library write whose layers changed since is undone at the token
    level instead (library inverse + re-resolve the layers from the current
    file; `packages/penpot-edit/src/tokens/README.md`).

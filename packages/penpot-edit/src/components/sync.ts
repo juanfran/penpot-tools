@@ -220,6 +220,10 @@ function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
         ? textChangeValue(dest['content'] as Rec, origin['content'] as Rec, touched)
         : origin[attr];
     if (deepEqual(val ?? null, dest[attr] ?? null)) continue;
+    // `text-change-value` drops the editor's draft `key`s: the same content
+    // without them is no change (Penpot rewrites it and resets the text's
+    // layout for nothing).
+    if (textChange && deepEqual(withoutKeys(val), withoutKeys(dest[attr]))) continue;
     if (textChange) ops.push({ type: 'set', attr: 'positionData', val: null, ignoreTouched: true });
     ops.push({
       type: 'set',
@@ -228,6 +232,7 @@ function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
       ignoreTouched: true,
     });
   }
+  if (dest['type'] === 'text') followGeometry(dest, ops);
   if (ops.length) {
     b.ops(pageId, inst.id as Uuid, ops);
     const groups = groupParents(b.objects(pageId), inst.id as Uuid);
@@ -284,6 +289,57 @@ function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
       { ignoreTouched: true, force: true },
     );
   }
+}
+
+function withoutKeys(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(withoutKeys);
+  if (!v || typeof v !== 'object') return v ?? null;
+  const out: Rec = {};
+  for (const [k, x] of Object.entries(v as Rec)) if (k !== 'key') out[k] = withoutKeys(x);
+  return out;
+}
+
+const TEXT_BOX_ATTRS = new Set(['x', 'y', 'width', 'height', 'selrect', 'points', 'transform']);
+
+/**
+ * A copy text whose box the sync moves but whose `positionData` it keeps
+ * (its content group is touched, or the main's is equal): the glyphs must
+ * move with the box. Penpot leaves them as they were (the editor re-lays the
+ * text out on render); stored here, every later reflow shifts those stale
+ * glyphs again and they drift a little further from their box each write.
+ * Same size: translate them; any other change: clear them (the layout pass
+ * measures the text again).
+ */
+function followGeometry(dest: Rec, ops: ObjOperation[]): void {
+  const sets = ops.filter((o): o is Extract<ObjOperation, { type: 'set' }> => o.type === 'set');
+  if (!sets.some((o) => TEXT_BOX_ATTRS.has(o.attr))) return;
+  if (sets.some((o) => o.attr === 'positionData')) return;
+  const pd = dest['positionData'];
+  if (!Array.isArray(pd) || pd.length === 0) return;
+  const val = (attr: string) => {
+    const o = sets.find((s) => s.attr === attr);
+    return o ? o.val : dest[attr];
+  };
+  const a = dest['selrect'] as Rec | undefined;
+  const b = val('selrect') as Rec | undefined;
+  const sameFrame =
+    !!a &&
+    !!b &&
+    Math.abs(Number(a['width']) - Number(b['width'])) < 1e-6 &&
+    Math.abs(Number(a['height']) - Number(b['height'])) < 1e-6 &&
+    deepEqual(val('transform') ?? null, dest['transform'] ?? null);
+  let next: unknown = null;
+  if (sameFrame) {
+    const dx = Number(b['x']) - Number(a['x']);
+    const dy = Number(b['y']) - Number(a['y']);
+    if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) return;
+    next = (pd as Rec[]).map((e) => ({
+      ...e,
+      ...(typeof e['x'] === 'number' ? { x: e['x'] + dx } : {}),
+      ...(typeof e['y'] === 'number' ? { y: e['y'] + dy } : {}),
+    }));
+  }
+  ops.push({ type: 'set', attr: 'positionData', val: next, ignoreTouched: true } as ObjOperation);
 }
 
 /** Penpot `propagate-attrs`: copy `attrs` from origin unless their group is touched (when omitting). */

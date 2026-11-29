@@ -244,6 +244,58 @@ describe('planApplyToken: token type → shape attributes', () => {
     });
   });
 
+  it('stroke-width on a side-only border (CSS border-bottom) keeps the other sides bare', () => {
+    const { file, p, box } = setup();
+    const f = structuredClone(file);
+    const shape = objs(f, p)[box.id]!;
+    // as the import stores `border-bottom: 1px solid`
+    shape['strokes'] = [
+      {
+        strokeColor: '#d5e3dd',
+        strokeOpacity: 1,
+        strokeStyle: 'solid',
+        strokeAlignment: 'inner',
+        strokeWidth: 0,
+        strokeWidthTop: 0,
+        strokeWidthRight: 0,
+        strokeWidthBottom: 1,
+        strokeWidthLeft: 0,
+      },
+    ];
+    shape['appliedTokens'] = { strokeWidthTop: 'stroke.thin' };
+    for (const attributes of [undefined, ['strokeWidth']]) {
+      const plan = planApplyToken(f, {
+        pageId: p,
+        shapeIds: [box.id],
+        token: 'stroke.thin',
+        ...(attributes ? { attributes } : {}),
+      });
+      const s = objs(post(f, plan.changes), p)[box.id]!;
+      expect(s['strokes'][0]).toMatchObject({
+        strokeWidthTop: 0,
+        strokeWidthRight: 0,
+        strokeWidthBottom: 2,
+        strokeWidthLeft: 0,
+      });
+      // a width token on an undrawn side would draw it: dropped
+      expect(s['appliedTokens']).toEqual({ strokeWidthBottom: 'stroke.thin' });
+      expect(plan.warnings.join('\n')).toMatch(
+        /stroke is on the bottom side only; "stroke.thin" applied to strokeWidthBottom/,
+      );
+    }
+    // the sides by name are deliberate
+    const all = planApplyToken(f, {
+      pageId: p,
+      shapeIds: [box.id],
+      token: 'stroke.thin',
+      attributes: ['strokeWidthTop', 'strokeWidthRight', 'strokeWidthBottom', 'strokeWidthLeft'],
+    });
+    expect(objs(post(f, all.changes), p)[box.id]!['strokes'][0]).toMatchObject({
+      strokeWidthTop: 2,
+      strokeWidthLeft: 2,
+    });
+  });
+
   it('font-size → text content leaves; drops the typography ref and the stale position data', () => {
     const { file, p, text } = setup();
     const plan = planApplyToken(file, { pageId: p, shapeIds: [text.id], token: 'font.size' });

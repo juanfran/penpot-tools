@@ -336,6 +336,25 @@ describe('set on texts (content, not shape attributes)', () => {
     expect(plan.warnings.join('\n')).toMatch(/position data cleared/);
   });
 
+  it('a font prop set by value says which library typography it detached; the same value detaches nothing', () => {
+    const s = scene();
+    const s2 = structuredClone(s.f) as any;
+    const ref = '7f3b32b9-4007-4796-bff9-000000000001';
+    s2.data.typographies = { [ref]: { id: ref, name: 'Body', path: 'Tidewise' } };
+    const body = obj(s2, s.p, s.body.id) as any;
+    const leaf = body.content.children[0].children[0].children[0];
+    leaf.typographyRefId = ref;
+    leaf.typographyRefFile = s2.id;
+    const set = (props: Record<string, unknown>) =>
+      planEdit(s2, { pageId: s.p, ops: [{ op: 'set', ids: s.body.id, props }] });
+    expect(set({ fontSize: 20 }).warnings.join('\n')).toMatch(
+      /fontSize set by value detached it from typography "Tidewise \/ Body".*apply-typography/,
+    );
+    const same = set({ fontSize: Number(leaf.fontSize) });
+    expect(same.changes).toEqual([]);
+    expect(same.warnings.join('\n')).not.toMatch(/detached/);
+  });
+
   it('fontWeight alone keeps the family and picks its variant', () => {
     const s = scene();
     const post = roundTrip(

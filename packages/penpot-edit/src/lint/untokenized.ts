@@ -403,12 +403,13 @@ export { colorKey, showColor, familyKey, weightKey, num as numKey };
 export function checkUntokenized(ctx: LintContext): void {
   if (!hasTokens(ctx)) return;
   const idx = buildTokenIndexes(ctx);
-  // Colours inside one artwork (icon, illustration, SVG import) are one
-  // line on the artwork, not one per path.
+  // Colours and stroke widths inside one artwork (icon, illustration, SVG
+  // import) are one line on the artwork, not one per path.
   const art = new Map<string, { artwork: Rec; sites: ValueSite[] }>();
   for (const site of valueSites(ctx, idx)) {
-    const artwork = site.kind === 'color' ? ctx.artworkOf(site.shape) : undefined;
-    if (!artwork || !hasKind(idx, 'color')) {
+    const grouped = site.kind === 'color' || site.kind === 'strokeWidth';
+    const artwork = grouped ? ctx.artworkOf(site.shape) : undefined;
+    if (!artwork || !hasKind(idx, site.kind)) {
       report(ctx, idx, site);
       continue;
     }
@@ -425,51 +426,98 @@ export function checkUntokenized(ctx: LintContext): void {
 
 const LIST = 4;
 
-/** `5 colours in artwork "Wave" not tokenized (12 layers): #a4dfcd ×9, …`. */
+interface ArtValues {
+  /** `#a4dfcd ×9, #86c6b2` */
+  shown: string;
+  count: number;
+  fixes: string[];
+  themeOnly: boolean;
+}
+
+function artValues(idx: TokenIndexes, kind: Kind, sites: readonly ValueSite[]): ArtValues {
+  const byKey = new Map<string, { show: string; layers: Set<unknown> }>();
+  for (const site of sites) {
+    const k = site.key ?? site.what;
+    const e = byKey.get(k) ?? {
+      show: site.color ? showColor(site.color) : kind === 'strokeWidth' ? `${k}px` : site.what,
+      layers: new Set(),
+    };
+    e.layers.add(site.shape['id']);
+    byKey.set(k, e);
+  }
+  const list = [...byKey.values()].sort((a, b) => b.layers.size - a.layers.size);
+  const shown =
+    list
+      .slice(0, LIST)
+      .map((e) => (e.layers.size > 1 ? `${e.show} ×${e.layers.size}` : e.show))
+      .join(', ') + (list.length > LIST ? `, +${list.length - LIST} more` : '');
+  const fixes: string[] = [];
+  let themeOnly = false;
+  for (const [k, e] of byKey) {
+    const m = matchToken(idx, kind, k);
+    if (m.stable.length) fixes.push(`${e.show} = {${m.pick ?? m.stable[0]!}}`);
+    else if (m.matches.length) themeOnly = true;
+  }
+  return { shown, count: byKey.size, fixes, themeOnly };
+}
+
+/**
+ * `5 colours in artwork "Wave" not tokenized (12 layers): #a4dfcd ×9, …`,
+ * with its stroke widths (`; stroke widths 1px ×9, 1.1px`). Matching colour
+ * tokens make it a warning; widths alone do not (artwork strokes are drawn
+ * on purpose), they are named as a hint.
+ */
 function reportArtwork(
   ctx: LintContext,
   idx: TokenIndexes,
   artwork: Rec,
   sites: readonly ValueSite[],
 ): void {
-  const byKey = new Map<string, { show: string; layers: Set<unknown> }>();
-  for (const site of sites) {
-    const k = site.key ?? site.what;
-    const e = byKey.get(k) ?? {
-      show: site.color ? showColor(site.color) : site.what,
-      layers: new Set(),
-    };
-    e.layers.add(site.shape['id']);
-    byKey.set(k, e);
-  }
+  const colours = artValues(
+    idx,
+    'color',
+    sites.filter((x) => x.kind === 'color'),
+  );
+  const widths = artValues(
+    idx,
+    'strokeWidth',
+    sites.filter((x) => x.kind === 'strokeWidth'),
+  );
   const layers = new Set(sites.map((x) => x.shape['id'])).size;
-  const list = [...byKey.values()].sort((a, b) => b.layers.size - a.layers.size);
-  const shown = list
-    .slice(0, LIST)
-    .map((e) => (e.layers.size > 1 ? `${e.show} ×${e.layers.size}` : e.show))
-    .join(', ');
-  const more = list.length > LIST ? `, +${list.length - LIST} more` : '';
-  const fixes: string[] = [];
-  let themeOnly = false;
-  for (const [k, e] of byKey) {
-    const m = matchToken(idx, 'color', k);
-    if (m.stable.length) fixes.push(`${e.show} = {${m.pick ?? m.stable[0]!}}`);
-    else if (m.matches.length) themeOnly = true;
-  }
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const what = [
+    colours.count ? plural(colours.count, 'colour', 'colours') : '',
+    widths.count ? plural(widths.count, 'stroke width', 'stroke widths') : '',
+  ]
+    .filter(Boolean)
+    .join(' and ');
+  const values = [
+    colours.count ? colours.shown : '',
+    widths.count ? `${colours.count ? 'stroke widths ' : ''}${widths.shown}` : '',
+  ]
+    .filter(Boolean)
+    .join('; ');
+  const fixes = [...colours.fixes, ...widths.fixes];
   const tail = fixes.length
     ? `; ${fixes.slice(0, 3).join(', ')}${fixes.length > 3 ? ` +${fixes.length - 3}` : ''}: tokens op link-matching links them`
-    : themeOnly
+    : colours.themeOnly || widths.themeOnly
       ? '; some match theme tokens in the active theme only'
       : '';
   ctx.report(
     'untokenized-value',
-    fixes.length || themeOnly ? 'warning' : 'info',
+    colours.fixes.length || colours.themeOnly ? 'warning' : 'info',
     artwork,
-    `${byKey.size} colours in artwork "${String(artwork['name'] ?? '')}" not tokenized (${layers} layers): ${shown}${more}${tail}`,
+    `${what} in artwork "${String(artwork['name'] ?? '')}" not tokenized (${layers} layers): ${values}${tail}`,
   );
 }
 
 const STROKE_SIDES = ['strokeWidthTop', 'strokeWidthRight', 'strokeWidthBottom', 'strokeWidthLeft'];
+const SIDE_NAME: Record<string, string> = {
+  strokeWidthTop: 'top',
+  strokeWidthRight: 'right',
+  strokeWidthBottom: 'bottom',
+  strokeWidthLeft: 'left',
+};
 
 /**
  * Every hand-set value of the shapes in scope that a token could bind, in
@@ -516,17 +564,23 @@ export function valueSites(ctx: LintContext, idx: TokenIndexes): ValueSite[] {
           whole: true,
           color: sc,
         });
-      const w = Number(stroke['strokeWidth'] ?? 0);
+      // per-side widths (a CSS border-bottom import): only the drawn sides
+      // take a token, so linking never adds the borders it does not have
+      const base = Number(stroke['strokeWidth'] ?? 0);
+      const widthOf = (k: string) => (typeof stroke[k] === 'number' ? Number(stroke[k]) : base);
+      const drawn = STROKE_SIDES.filter((k) => widthOf(k) > 0);
       const widthToken = ['strokeWidth', ...STROKE_SIDES].some((k) => tokenOf(s, k));
-      if (w > 0 && !widthToken) {
-        const sides = STROKE_SIDES.map((k) => stroke[k]).filter((v) => typeof v === 'number');
+      if (drawn.length && !widthToken) {
+        const values = [...new Set(drawn.map((k) => num(widthOf(k))))];
+        const all = drawn.length === STROKE_SIDES.length;
+        const on = all ? '' : ` on ${drawn.map((k) => SIDE_NAME[k]).join(' + ')}`;
         site({
           attr: 'strokeWidth',
-          what: `stroke width ${num(w)}px`,
+          what: `stroke width ${values.map((v) => `${v}px`).join('/')}${on}`,
           kind: 'strokeWidth',
-          key: num(w),
-          keys: [...STROKE_SIDES],
-          whole: sides.every((v) => num(v as number) === num(w)),
+          key: values.length === 1 ? values[0] : undefined,
+          keys: drawn,
+          whole: values.length === 1,
         });
       }
     }

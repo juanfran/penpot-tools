@@ -212,6 +212,15 @@ export interface SetOp extends Target {
   props: SetProps;
 }
 
+/**
+ * Measure every text in the targets' subtrees again (fixed ones too: fresh
+ * position-data; auto-sized ones: their content size) and re-lay out their
+ * flex / grid boards. Needs the write's text measurer; nothing else changes.
+ */
+export interface RemeasureOp extends Target {
+  op: 'remeasure';
+}
+
 export type EditOp =
   | MoveOp
   | ResizeOp
@@ -225,7 +234,8 @@ export type EditOp =
   | GroupOp
   | UngroupOp
   | WrapInBoardOp
-  | SetOp;
+  | SetOp
+  | RemeasureOp;
 
 export type EditOpKind = EditOp['op'];
 

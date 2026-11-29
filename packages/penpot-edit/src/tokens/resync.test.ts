@@ -145,7 +145,9 @@ describe('token re-sync', () => {
     const u = await executeUndo({ ...common, writeId: w.writeId });
     expect(u.status).toBe('written');
     expect(u.refused).toEqual([]);
-    expect(u.tokenLevel).toMatch(/1 layer\(s\) changed since the write \(height\)/);
+    // a hugging board's height is the layout's, not an edit: a plain undo that
+    // re-lays the board out (not the token-level fallback)
+    expect(u.tokenLevel).toBeUndefined();
     const t = client.server(f.id).tokens!.sets[0]!.tokens.find((x) => x.name === 'size.box')!;
     expect(t.value).toBe('40');
     expect([h(box.id), h(board.id)]).toEqual([40, 40]);

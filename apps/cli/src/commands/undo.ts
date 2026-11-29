@@ -60,6 +60,7 @@ export async function undo(ctx: Context, pos: string[], v: UndoValues): Promise<
       dryRun: !!v['dry-run'],
       ...(ctx.rt.lock ? { lock: ctx.rt.lock } : {}),
       label: `cli undo ${writeId}`,
+      layout: ctx.layout,
     });
   } catch (err) {
     if (err instanceof UndoNotFoundError) throw new CliError(err.message);

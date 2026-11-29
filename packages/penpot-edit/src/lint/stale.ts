@@ -105,11 +105,68 @@ function textStyles(content: unknown): Rec[] {
   return out;
 }
 
+const SIDES = ['strokeWidthTop', 'strokeWidthRight', 'strokeWidthBottom', 'strokeWidthLeft'];
+const SIDE_NAMES = ['top', 'right', 'bottom', 'left'];
+
+/** A stroke with every side width explicit (a missing side draws `strokeWidth`). */
+function normStroke(st: Rec): Rec {
+  const base = Number(st['strokeWidth'] ?? 0);
+  const out: Rec = { ...st };
+  for (const k of SIDES) out[k] = typeof st[k] === 'number' ? st[k] : base;
+  out['strokeWidth'] = out['strokeWidthTop'];
+  return out;
+}
+
+const normStrokes = (v: unknown): Rec[] =>
+  Array.isArray(v) ? (v as Rec[]).map((st) => normStroke(st ?? {})) : [];
+
+/** `1px`, `1px on bottom`, `1px on top + bottom`, `top 1 / right 2 / bottom 1 / left 2px`. */
+function sidesText(st: Rec): string {
+  const w = SIDES.map((k) => Number(st[k] ?? 0));
+  const n = (x: number) => String(Math.round(x * 100) / 100);
+  if (w.every((x) => x === w[0])) return `${n(w[0]!)}px${w[0] ? ' on all sides' : ''}`;
+  const drawn = w.map((x, i) => [x, i] as const).filter(([x]) => x > 0);
+  if (new Set(drawn.map(([x]) => x)).size === 1)
+    return `${n(drawn[0]![0])}px on ${drawn.map(([, i]) => SIDE_NAMES[i]).join(' + ')}`;
+  return `${w.map((x, i) => `${SIDE_NAMES[i]} ${n(x)}`).join(' / ')}px`;
+}
+
+/** What differs between two stroke lists, by stroke and attribute. */
+function strokeDiffs(a: Rec[], b: Rec[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const label = a.length > 1 || b.length > 1 ? `stroke ${i + 1}` : 'stroke';
+    const x = a[i];
+    const y = b[i];
+    if (!x || !y) {
+      out.push(`${label} ${x ? `${sidesText(x)} → none` : `none → ${sidesText(y!)}`}`);
+      continue;
+    }
+    if (!SIDES.every((k) => close(x[k], y[k])))
+      out.push(`${label} width ${sidesText(x)} → ${sidesText(y)}`);
+    for (const [k, what] of [
+      ['strokeColor', 'colour'],
+      ['strokeOpacity', 'opacity'],
+      ['strokeStyle', 'style'],
+      ['strokeAlignment', 'position'],
+    ] as const) {
+      if (!close(x[k], y[k])) out.push(`${label} ${what} ${show(x[k])} → ${show(y[k])}`);
+    }
+  }
+  return out.length ? out : ['strokes changed'];
+}
+
 /** "attr: stored → expected" for each visible value that differs. */
 function differences(before: Rec, after: Rec): string[] {
   const out: string[] = [];
   for (const k of SHAPE_KEYS) {
     if (before['type'] === 'text' && k === 'fills') continue; // texts: in the content
+    if (k === 'strokes') {
+      const a = normStrokes(before[k]);
+      const b = normStrokes(after[k]);
+      if (!close(a, b)) out.push(...strokeDiffs(a, b));
+      continue;
+    }
     if (!close(before[k], after[k])) out.push(`${k} ${show(before[k])} → ${show(after[k])}`);
   }
   if (before['type'] === 'text') {

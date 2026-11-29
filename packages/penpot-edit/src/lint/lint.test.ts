@@ -589,6 +589,7 @@ describe('untokenized-value', () => {
           'color.text': ['color', '#1d1d1f'],
           'radius.m': ['border-radius', '8'],
           'space.m': ['spacing', '16'],
+          'rule.hairline': ['stroke-width', '1'],
           'type.body': [
             'typography',
             { fontFamily: 'sourcesanspro', fontSize: '14', fontWeight: '400' },
@@ -599,6 +600,30 @@ describe('untokenized-value', () => {
     );
     return lintDesign(file, { pageId: file.pageId, checks: ['untokenized-value'] }).issues;
   }
+
+  it('folds the stroke widths of an artwork into its line; a UI border keeps its own', () => {
+    const wave = group({ name: 'Wave', x: 0, y: 0, width: 300, height: 200 });
+    const stroke = (w: number) => [
+      { strokeColor: '#3366ff', strokeOpacity: 1, strokeStyle: 'solid', strokeWidth: w },
+    ];
+    const paths = [1, 1, 1.1].map((w, i) =>
+      vector({ name: 'Contour', y: i * 10, parentId: wave.id, fills: [], strokes: stroke(w) }),
+    );
+    const card = rect({ name: 'Card', x: 400, fills: [], strokes: stroke(1) });
+    const issues = tokenized([wave, ...paths, card]);
+    expect(issues.map((i) => [i.name, i.severity, i.message])).toEqual([
+      [
+        'Wave',
+        'warning',
+        '1 colour and 2 stroke widths in artwork "Wave" not tokenized (3 layers): #3366ff ×3; stroke widths 1px ×2, 1.1px; #3366ff = {color.ink}, 1px = {rule.hairline}: tokens op link-matching links them',
+      ],
+      expect.arrayContaining(['Card']),
+      expect.arrayContaining(['Card']),
+    ]);
+    expect(issues.filter((i) => i.name === 'Card').map((i) => i.message)).toContain(
+      'stroke width 1px not tokenized: use {rule.hairline}; tokens op link-matching links it',
+    );
+  });
 
   it('does nothing when the file has no tokens', () => {
     expect(lint([rect({ name: 'Box' })], 'untokenized-value')).toEqual([]);
@@ -981,12 +1006,56 @@ describe('stale-token-value', () => {
           'color.primary': ['color', '#0b6e8a'],
           'radius.m': ['border-radius', '8'],
           'type.size': ['font-size', '16'],
+          'rule.hairline': ['stroke-width', '1'],
         },
       },
       { activeSets: ['core'] },
     );
     return lintDesign(file, { pageId: file.pageId, checks: ['stale-token-value'] }).issues;
   }
+
+  it('strokes: compared by effective side widths, and the message names width and sides', () => {
+    const stroke = (o: Rec) => [
+      {
+        strokeColor: '#d5e3dd',
+        strokeOpacity: 1,
+        strokeStyle: 'solid',
+        strokeAlignment: 'inner',
+        ...o,
+      },
+    ];
+    const all = {
+      strokeWidthTop: 'rule.hairline',
+      strokeWidthRight: 'rule.hairline',
+      strokeWidthBottom: 'rule.hairline',
+      strokeWidthLeft: 'rule.hairline',
+    };
+    // a uniform 1px border stored without per-side keys is what the token writes
+    const uniform = rect({ name: 'Card', strokes: stroke({ strokeWidth: 1 }), appliedTokens: all });
+    const bottomOnly = rect({
+      name: 'Rule',
+      strokes: stroke({
+        strokeWidth: 0,
+        strokeWidthTop: 0,
+        strokeWidthRight: 0,
+        strokeWidthBottom: 1,
+        strokeWidthLeft: 0,
+      }),
+      appliedTokens: all,
+    });
+    const thick = rect({ name: 'Thick', strokes: stroke({ strokeWidth: 2 }), appliedTokens: all });
+    const issues = staleFile([uniform, bottomOnly, thick]);
+    expect(issues.map((i) => [i.name, i.message])).toEqual([
+      [
+        'Rule',
+        'out of step with token {rule.hairline} (1 in the active themes): stroke width 1px on bottom → 1px on all sides',
+      ],
+      [
+        'Thick',
+        'out of step with token {rule.hairline} (1 in the active themes): stroke width 2px on all sides → 1px on all sides',
+      ],
+    ]);
+  });
 
   it('flags a layer whose value is not its token value, with the re-apply fix', () => {
     const ok = rect({

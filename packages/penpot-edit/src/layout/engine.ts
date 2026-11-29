@@ -67,6 +67,11 @@ export interface LayoutPassOptions {
    * heal their size).
    */
   measureAllTexts?: boolean;
+  /**
+   * `reflowBoards` with `measureAllTexts`: fixed texts too, and every
+   * position-data replaced by a fresh measurement (the `remeasure` op).
+   */
+  forceTexts?: boolean;
 }
 
 export interface ReflowedBoard {
@@ -171,6 +176,25 @@ export function mayAffectLayout(file: ReplicaFile, changes: readonly Change[]): 
   return false;
 }
 
+/** Cheap check: could a change leave a text without position-data (for the measurer)? */
+function mayLeaveTextUnmeasured(file: ReplicaFile, changes: readonly Change[]): boolean {
+  for (const c of changes as unknown as Rec[]) {
+    if (c['type'] === 'add-obj') {
+      const obj = c['obj'] as ShapeRecord | undefined;
+      if (obj?.type === 'text' && !hasPositionData(obj)) return true;
+      continue;
+    }
+    if (c['type'] !== 'mod-obj') continue;
+    const s = objectsOf(file, c['pageId'] as Uuid | undefined)[c['id'] as Uuid];
+    if (s && s.type !== 'text') continue;
+    for (const o of c['operations'] as ObjOperation[]) {
+      if (o.type === 'set' && o.attr === 'positionData' && !Array.isArray(o.val)) return true;
+      if (o.type === 'set' && TEXT_ATTRS.has(o.attr) && (!s || !hasPositionData(s))) return true;
+    }
+  }
+  return false;
+}
+
 interface Seeds {
   boards: Set<Uuid>;
   items: Set<Uuid>;
@@ -209,7 +233,6 @@ function seedsOf(
         // text: it reflows when its measured size changes).
         const geomContent = s.type === 'path' || s.type === 'bool';
         const attrs = all.filter((a) => a !== 'content' || geomContent);
-        const textAttrs = all.filter((a) => TEXT_ATTRS.has(a));
         if (
           layoutKind(s) &&
           attrs.some(
@@ -224,7 +247,9 @@ function seedsOf(
         // A text edit alone does not reflow: only a size change does (the
         // measurer below resizes auto texts, which then marks the board).
         if (attrs.some((a) => GEOMETRY_ATTRS.has(a) || ITEM_ATTRS.has(a))) seeds.items.add(id);
-        if (s.type === 'text' && textAttrs.length && !hasPositionData(s)) seeds.texts.add(id);
+        // A text the changes left without position-data (edited, re-styled,
+        // re-synced, resized): measure it, inside a layout or not.
+        if (s.type === 'text' && !hasPositionData(s)) seeds.texts.add(id);
         // An auto-sized text whose box was changed (e.g. a main's size synced
         // onto an overridden copy) snaps back to its content size, as in the
         // editor's layout: measure it.
@@ -304,15 +329,18 @@ export async function withLayout(
   // after earlier changes (sync, an added parent) are caught by its
   // "unknown shape → yes" branches.
   if (seedChanges.length === 0) return unchanged();
+  const measuring = !!opts.measureText;
   const preForSeeds = seedChanges === changes ? file : null;
-  if (preForSeeds && !mayAffectLayout(preForSeeds, seedChanges)) return unchanged();
+  const skip = (pre: ReplicaFile) =>
+    !mayAffectLayout(pre, seedChanges) && !(measuring && mayLeaveTextUnmeasured(pre, seedChanges));
+  if (preForSeeds && skip(preForSeeds)) return unchanged();
 
   const b = new PlanBuilder(file);
   // State before the seed changes (for deletions / moves out of a board).
   const seedStart = changes.length - seedChanges.length;
   b.emit(...changes.slice(0, seedStart));
   const pre = seedStart > 0 ? structuredClone(b.scratch) : file;
-  if (!preForSeeds && !mayAffectLayout(pre, seedChanges)) return unchanged();
+  if (!preForSeeds && skip(pre)) return unchanged();
   b.emit(...changes.slice(seedStart));
   const post = b.scratch;
 
@@ -376,7 +404,8 @@ export async function reflowBoards(
   if (opts.measureAllTexts) {
     const texts = (id: Uuid) => {
       const s = objects[id];
-      if (s?.type === 'text' && s['growType'] !== 'fixed') work.queueText(id);
+      if (s?.type === 'text' && (opts.forceTexts || s['growType'] !== 'fixed'))
+        work.queueText(id, !!opts.forceTexts);
       for (const c of (s?.['shapes'] as Uuid[] | undefined) ?? []) texts(c);
     };
     for (const id of boardIds) texts(id);

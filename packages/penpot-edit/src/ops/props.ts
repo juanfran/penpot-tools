@@ -452,6 +452,7 @@ function writeText(
     if (style !== undefined) byValue.push('fontStyle');
   }
   attrs['content'] = content;
+  warnDetached(ctx, id, s['content'], content, fontKeys);
   // Penpot's `update-text-with-function` drops the shape-level fills of texts.
   if (fills && s['fills'] !== undefined && s['fills'] !== null) attrs['fills'] = null;
   const pd = s['positionData'];
@@ -467,6 +468,50 @@ function writeText(
     }));
   }
   return { attrs, byValue };
+}
+
+/** `typographyRefId → typographyRefFile` of the paragraphs and runs of `content`. */
+function typographyRefs(content: unknown): Map<string, string | undefined> {
+  const out = new Map<string, string | undefined>();
+  mapTextNodes(content, (node) => {
+    const ref = node['typographyRefId'];
+    if (typeof ref === 'string') out.set(ref, node['typographyRefFile'] as string | undefined);
+    return node;
+  });
+  return out;
+}
+
+/**
+ * Setting a text style by value detaches the library typography from the
+ * runs it changes (Penpot only lets you edit those fields after "detach").
+ * Say which one, and how to link it again.
+ */
+function warnDetached(
+  ctx: PlanContext,
+  id: Uuid,
+  before: unknown,
+  after: unknown,
+  fontKeys: readonly string[],
+): void {
+  if (!fontKeys.length) return;
+  const was = typographyRefs(before);
+  if (!was.size) return;
+  const now = typographyRefs(after);
+  const typos = (
+    ctx.work.data as { typographies?: Record<string, { name?: string; path?: string }> }
+  ).typographies;
+  const names = [...was.keys()]
+    .filter((ref) => !now.has(ref))
+    .map((ref) => {
+      const t = typos?.[ref];
+      if (!t) return `typography ${ref}`;
+      const full = t.path ? `${t.path} / ${String(t.name ?? '')}` : String(t.name ?? ref);
+      return `typography "${full}"`;
+    });
+  if (!names.length) return;
+  ctx.warn(
+    `${ctx.describe(id)}: ${fontKeys.join(', ')} set by value detached it from ${names.join(', ')} (as Penpot's detach); library apply-typography links it again`,
+  );
 }
 
 type TextNode = Rec & { children?: TextNode[] };

@@ -21,6 +21,7 @@ import {
   effectiveBoards,
   layoutDiff,
   pruneNoopChanges,
+  reflowBoards,
   withLayout,
   type LayoutPassOptions,
   type ReflowedBoard,
@@ -171,7 +172,8 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
         warnings.push(`skipped change #${d.index} (${d.change.type}): ${d.reason}`);
       changes = part.kept;
     }
-    if (changes.length === 0) {
+    const remeasure = args.plan.remeasure?.length ? args.plan.remeasure : null;
+    if (changes.length === 0 && !remeasure) {
       return result(
         args,
         writeId,
@@ -188,7 +190,7 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
     // Set operations that write the value already there (e.g. `show` on a
     // visible layer) are not changes.
     changes = dropNoopSets(replica, changes);
-    if (changes.length === 0) {
+    if (changes.length === 0 && !remeasure) {
       return result(
         args,
         writeId,
@@ -210,6 +212,17 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
     const reflowed: ReflowedBoard[] = [];
     const engineAdded: Change[] = [];
     const engineWarnings: string[] = [];
+    // `remeasure`: fresh text measurements and a full re-layout of the
+    // subtrees asked for, before the usual pass (which syncs their copies).
+    const remeasured = new Set<string>();
+    if (remeasure) {
+      const r = await remeasureSubtrees(replica, changes, remeasure, layoutOpts, layoutOn);
+      for (const w of r.warnings) if (!engineWarnings.includes(w)) engineWarnings.push(w);
+      changes = [...changes, ...r.added];
+      engineAdded.push(...r.added);
+      reflowed.push(...r.boards);
+      for (const id of r.texts) remeasured.add(id);
+    }
     let seed: readonly Change[] = changes;
     for (let round = 0; ; round++) {
       if (round >= 4) {
@@ -308,6 +321,23 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       }
     }
 
+    if (changes.length === 0) {
+      // only a `remeasure` whose texts and layout were already up to date
+      return result(
+        args,
+        writeId,
+        replica.revn,
+        {
+          ...args.plan,
+          changes: [],
+          inverse: [],
+          diff: [],
+          warnings: [...args.plan.warnings, ...engineWarnings],
+        },
+        { status: 'noop', failedPreconditions: failed, warnings },
+      );
+    }
+
     // 3. simulate: inverse, hazards, structure ----------------------------
     const sim = simulate(replica, changes, { intents: args.plan.intents });
     if (sim.hazards.length) {
@@ -354,7 +384,12 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       diff: withDiffNotes(
         engineAdded.length
           ? mergeDiff([
-              ...diffOf(replica, sim.post, planned),
+              ...diffOf(replica, sim.post, [
+                ...planned,
+                ...changes.filter(
+                  (c) => c.type === 'mod-obj' && remeasured.has((c as { id: string }).id),
+                ),
+              ]),
               ...(sync ? syncDiff(sim.post, sync) : []),
               ...layoutDiff(sim.post, reflowedFinal),
             ])
@@ -501,6 +536,49 @@ function refused(
     { ...args.plan },
     { status: 'refused', failedPreconditions: failed, warnings },
   );
+}
+
+/**
+ * The `remeasure` request of a plan: every text in the subtrees measured
+ * again (position-data replaced, auto texts resized) and their boards re-laid
+ * out, on the file as `changes` leave it.
+ */
+async function remeasureSubtrees(
+  file: ReplicaFile,
+  changes: readonly Change[],
+  targets: NonNullable<WritePlan['remeasure']>,
+  opts: LayoutPassOptions,
+  layoutOn: boolean,
+): Promise<{ added: Change[]; boards: ReflowedBoard[]; warnings: string[]; texts: Set<string> }> {
+  const out = { added: [] as Change[], boards: [] as ReflowedBoard[], warnings: [] as string[] };
+  const texts = new Set<string>();
+  if (!layoutOn || !opts.measureText) {
+    out.warnings.push(
+      'remeasure: text measurement is off for this write, nothing was re-measured (the texts keep their stored layout)',
+    );
+    return { ...out, texts };
+  }
+  const post = structuredClone(file);
+  applyChanges(post, changes);
+  for (const t of targets) {
+    const r = await reflowBoards(post, t.pageId, t.ids, {
+      ...opts,
+      measureAllTexts: true,
+      forceTexts: true,
+    });
+    applyChanges(post, r.added);
+    out.added.push(...r.added);
+    out.boards.push(...r.boards);
+    for (const w of r.warnings) if (!out.warnings.includes(w)) out.warnings.push(w);
+    const objects = (post.data.pagesIndex[t.pageId]?.objects ?? {}) as unknown as Record<
+      string,
+      { type?: string }
+    >;
+    for (const c of r.added as unknown as Array<Record<string, unknown>>)
+      if (c['type'] === 'mod-obj' && objects[String(c['id'])]?.type === 'text')
+        texts.add(String(c['id']));
+  }
+  return { ...out, texts };
 }
 
 /** Plan + execute the undo of `writeId` in one call. */
