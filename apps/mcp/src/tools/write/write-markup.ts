@@ -33,7 +33,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
     {
       title: 'Write HTML markup to Penpot',
       description:
-        'patch: send back get_html({editable:true}) markup with your edits (data-id = existing layer, no data-id = new layer, prune deletes missing ones). import: plain HTML → new board. Mode defaults to patch when the markup has data-id. Guide: penpot://write-guide.',
+        'patch: send back get_html({editable:true}) markup with your edits (data-id = existing layer, no data-id = new layer, prune deletes missing ones). import: plain HTML → new board (into target: one child per top-level element). Mode defaults to patch when the markup has data-id. Guide: penpot://write-guide.',
       inputSchema: {
         markup: z.string().min(1),
         mode: z.enum(['patch', 'import']).optional(),
@@ -41,7 +41,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           .string()
           .optional()
           .describe(
-            "patch: shape id or 'page' (default: the markup header). import: board to add into (default: the page).",
+            "patch: shape id or 'page' (default: the markup header). import: board to add into (default: the page); a flex board takes the new layers as its last items.",
           ),
         prune: z
           .boolean()
@@ -52,6 +52,13 @@ export function registerWriteMarkupTool(server: McpServer): void {
           .optional()
           .describe('import: top-left on the page. Default: free spot right of the content.'),
         name: z.string().optional().describe('import: name of the new board.'),
+        index: z
+          .number()
+          .int()
+          .optional()
+          .describe('import: slot in target, as edit (flex: visual, 0 first, -1 last).'),
+        above: z.string().optional().describe('import: sibling id; flex: right before it.'),
+        below: z.string().optional().describe('import: sibling id; flex: right after it.'),
         ...writeCommon,
       },
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Write markup' },
@@ -88,11 +95,14 @@ export function registerWriteMarkupTool(server: McpServer): void {
           ...(parentId ? { parentId: parentId as never } : {}),
           ...(args.position ? { position: args.position } : {}),
           ...(args.name ? { name: args.name } : {}),
+          ...(args.index !== undefined ? { index: args.index } : {}),
+          ...(args.above ? { above: args.above as never } : {}),
+          ...(args.below ? { below: args.below as never } : {}),
           markup: mediaForImport(args.markup, uploadedMedia(ids.fileId)),
           ...(penpot ? { penpot } : {}),
           build: { fontCatalog: catalog },
         });
-        const created = plan.rootIds.map((id) => `created board ${id}`);
+        const created = plan.landed.map((l) => `created ${l}`);
         return runWrite({
           tool: 'write_markup import',
           ctx,

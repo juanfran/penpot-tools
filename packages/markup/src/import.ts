@@ -1,14 +1,25 @@
 /**
  * `planMarkupImport`: plain web HTML → new layers (no ids, no diff). Wraps
- * html-to-penpot's builder (Chromium lays the page out, boxes are copied),
- * placed on top of its siblings, in a free spot right of the existing content
- * when no position is given.
+ * html-to-penpot's builder (Chromium lays the page out, boxes are copied).
+ *
+ * - On the page: one root (the top element, or a synthetic board holding
+ *   several), on top, in a free spot right of the existing content unless
+ *   `position`.
+ * - Into a board (`parentId`): every top-level element is its own child of
+ *   the board, in document order. A flex board takes them as its last items
+ *   (CSS append), a grid board in its next free cells (reading order), any
+ *   other board on top.
+ * - `index` / `above` / `below`: `edit`'s placement (penpot-edit
+ *   `placementIndex`): visual order in a flex board, layer order elsewhere.
  */
 import { htmlToChanges, type BuildContext, type TokenCatalog } from '@penpot-tools/html-to-penpot';
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
 import {
   appliableAttrs,
+  assignGridCell,
   capturePreconditions,
+  PlanContext,
+  placementIndex,
   diffOf,
   isTokenType,
   resolveTokens,
@@ -31,13 +42,23 @@ export interface MarkupImportInput {
   /** Page-absolute top-left of the new board. Default: a free spot right of the existing content. */
   position?: { x: number; y: number };
   markup: string;
-  /** Name of the new board (default: the top element's data-name). */
+  /** Name of the new board (default: the top element's data-name); one top-level element only inside a board. */
   name?: string;
+  /**
+   * Where the new layers land among the parent's children, as `edit`'s
+   * Placement: in a flex board visual order (0 = first item, -1 = last,
+   * default last), elsewhere layer order (default on top). One of the three.
+   */
+  index?: number;
+  /** Right before this sibling in a flex board, right in front of it elsewhere. */
+  above?: Uuid;
+  /** Right after this sibling in a flex board, right behind it elsewhere. */
+  below?: Uuid;
   /** Penpot instance: measure with its fonts, size texts with penpot-text. */
   penpot?: { baseUrl: string; token?: string };
   /** Extra builder options (tokens CSS, fonts CSS, …). */
   build?: Partial<
-    Omit<BuildContext, 'pageId' | 'parentId' | 'frameId' | 'rootName' | 'rootPosition'>
+    Omit<BuildContext, 'pageId' | 'parentId' | 'frameId' | 'rootName' | 'rootPosition' | 'index'>
   >;
 }
 
@@ -125,16 +146,40 @@ export function tokensCssOf(file: ReplicaFile): string {
   return decls.length ? `:root {\n${decls.join('\n')}\n}` : '';
 }
 
-export async function planMarkupImport(input: MarkupImportInput): Promise<WritePlan> {
+export interface MarkupImportPlan extends WritePlan {
+  /** Where each root landed, one line per root (`"Name" id: item 3 of 3 of flex row "Target"`). */
+  landed: string[];
+}
+
+export async function planMarkupImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const { file, pageId } = input;
   const objects = pageObjects(file, pageId);
   const rootId = rootIdOf(objects);
   const parentId = input.parentId ?? rootId;
-  if (!objects[parentId]) throw new Error(`parent ${parentId} is not a layer of page ${pageId}`);
+  const parent = objects[parentId];
+  if (!parent) throw new Error(`parent ${parentId} is not a layer of page ${pageId}`);
+  const intoBoard = parentId !== rootId;
+  const flex = parent['layout'] === 'flex';
+  const reverse = flex && String(parent['layoutFlexDir'] ?? 'row').endsWith('reverse');
+  const grid = parent['layout'] === 'grid';
+  const given = [input.index, input.above, input.below].filter((x) => x !== undefined).length;
+  if (given > 1) throw new Error('give only one of index, above, below');
+  // Final slot in the parent's `shapes`, with `edit`'s semantics (it refuses a
+  // non-integer index or a sibling that is not a child of the parent).
+  const ctx = new PlanContext(file, pageId);
+  const at = placementIndex(
+    ctx,
+    parentId,
+    {
+      ...(input.index !== undefined ? { index: input.index } : {}),
+      ...(input.above !== undefined ? { above: input.above } : {}),
+      ...(input.below !== undefined ? { below: input.below } : {}),
+    },
+    [],
+  );
   // On the page the builder finds a free spot itself (`existingObjects`);
   // inside a board we place right of its children.
-  const position =
-    input.position ?? (parentId === rootId ? undefined : freeSpot(objects as never, parentId));
+  const position = input.position ?? (intoBoard ? freeSpot(objects as never, parentId) : undefined);
   const tokensCss = tokensCssOf(file);
   const bundle = await htmlToChanges(input.markup, {
     autoLoadFonts: !input.penpot,
@@ -145,6 +190,8 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<WriteP
     parentId,
     frameId: frameIdFor(objects, parentId),
     existingObjects: objects as never,
+    // Into a board every top-level element is its own child of it.
+    ...(intoBoard ? { wrap: 'never' as const } : {}),
     ...(input.penpot
       ? {
           penpotBaseUrl: input.penpot.baseUrl,
@@ -154,19 +201,82 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<WriteP
     ...(input.name ? { rootName: input.name } : {}),
     ...(position ? { rootPosition: position } : {}),
   });
-  // Roots are appended on top of their siblings (no `index`); children land in
-  // the lists their parents already declare.
   const changes = bundle.changes as unknown as Change[];
-  const sim = simulate(file, changes);
-  const warnings = [...bundle.warnings];
-  for (const h of sim.hazards) warnings.push(`hazard: ${h}`);
   const rootIds = ((bundle as { rootIds?: string[] }).rootIds ?? [bundle.rootShapeId]) as Uuid[];
+  const rootSet = new Set<string>(rootIds);
+  // Roots in document order (the builder emits shapes in DOM order). Children
+  // land in the lists their parents already declare; only roots get an index.
+  // A flex row/column lays out the last of `shapes` first, so each root goes
+  // to the same slot (the next one ends up before it in `shapes`, after it on
+  // screen); reversed flex directions and layer order take consecutive slots.
+  // Without a placement, outside a layout, roots are appended (on top).
+  const placeRoots = given > 0 || flex || grid;
+  let slot = at;
+  for (const c of changes as unknown as Array<Record<string, unknown>>) {
+    if (c['type'] !== 'add-obj' || !rootSet.has(c['id'] as string) || !placeRoots) continue;
+    c['index'] = slot;
+    if (!flex || reverse) slot++;
+  }
+  const warnings = [...bundle.warnings];
+  if (input.name && rootIds.length > 1)
+    warnings.push(
+      `name "${input.name}" was not used: ${rootIds.length} top-level elements were imported, each named by its data-name`,
+    );
+  let all = changes;
+  if (grid) {
+    // Next free auto cell per root, in document order (as `edit` reparents).
+    ctx.emit(...changes);
+    for (const c of changes as unknown as Array<Record<string, unknown>>)
+      if (c['type'] === 'add-obj' && rootSet.has(c['id'] as string))
+        assignGridCell(ctx, parentId, c['id'] as Uuid);
+    warnings.push(...ctx.warnings);
+    all = ctx.changes;
+  }
+  const sim = simulate(file, all);
+  for (const h of sim.hazards) warnings.push(`hazard: ${h}`);
   return {
-    changes,
+    changes: all,
     inverse: sim.inverse,
-    preconditions: capturePreconditions(file, pageId, [parentId], ['shapes']),
-    diff: diffOf(file, sim.post, changes),
+    preconditions: capturePreconditions(
+      file,
+      pageId,
+      [parentId],
+      grid ? ['shapes', 'layoutGridCells'] : ['shapes'],
+    ),
+    diff: diffOf(file, sim.post, all),
     warnings,
     rootIds,
+    landed: landedLines(pageObjects(sim.post, pageId), parentId, rootIds, rootId),
   };
+}
+
+/** One line per root: where it sits in its parent after the import. */
+function landedLines(objects: Record<string, Rec>, parentId: Uuid, roots: Uuid[], pageRoot: Uuid) {
+  const parent = objects[parentId]!;
+  const kids = ((parent['shapes'] as Uuid[] | undefined) ?? []).filter((k) => objects[k]);
+  const name = (id: Uuid) => JSON.stringify(String(objects[id]?.['name'] ?? id));
+  const where = parentId === pageRoot ? 'the page' : name(parentId);
+  return roots.map((id) => {
+    const head = `${name(id)} ${id}`;
+    if (parent['layout'] === 'flex') {
+      const dir = String(parent['layoutFlexDir'] ?? 'row');
+      const visual = dir.endsWith('reverse') ? kids : [...kids].reverse();
+      return `${head}: item ${visual.indexOf(id) + 1} of ${visual.length} of flex ${dir} ${where}`;
+    }
+    if (parent['layout'] === 'grid') {
+      const cells = Object.values(
+        (parent['layoutGridCells'] ?? {}) as Record<
+          string,
+          { row: number; column: number; shapes?: string[] }
+        >,
+      );
+      const cell = cells.find((c) => (c.shapes ?? []).includes(id));
+      return cell
+        ? `${head}: grid ${where}, row ${cell.row} column ${cell.column}`
+        : `${head}: grid ${where}, no cell`;
+    }
+    const k = kids.indexOf(id);
+    const pos = k === kids.length - 1 ? 'on top' : `layer ${k + 1} of ${kids.length} from the back`;
+    return `${head}: ${pos} in ${where}`;
+  });
 }
