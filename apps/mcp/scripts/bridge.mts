@@ -4,6 +4,8 @@
  *
  *   PENPOT_BASE_URL=http://localhost:3450 npx tsx scripts/bridge.mts [port]
  *   curl -s localhost:7341/call -d '{"tool":"find","args":{...},"image":"/abs/out.png"}'
+ *   curl -s localhost:7341/tools                       # instructions + tools (descriptions, schemas)
+ *   curl -s 'localhost:7341/resource?uri=penpot://write-guide'
  *
  * Uses a private temporary state file (the user's selection is not touched).
  * Token: PENPOT_TOKEN, else `token` of ~/.config/penpot-tools/state.json.
@@ -51,6 +53,35 @@ const client = new Client({ name: 'bridge', version: '0' });
 await client.connect(transport);
 
 createServer((req, res) => {
+  if (req.method === 'GET') {
+    void (async () => {
+      try {
+        const url = new URL(req.url ?? '/', 'http://x');
+        if (url.pathname === '/tools') {
+          const { tools } = await client.listTools();
+          const { resources } = await client.listResources().catch(() => ({ resources: [] }));
+          res.setHeader('content-type', 'application/json');
+          res.end(
+            JSON.stringify(
+              { instructions: client.getInstructions() ?? '', tools, resources },
+              null,
+              1,
+            ),
+          );
+        } else if (url.pathname === '/resource') {
+          const r = await client.readResource({ uri: url.searchParams.get('uri') ?? '' });
+          res.end(r.contents.map((c) => ('text' in c ? c.text : '')).join('\n'));
+        } else {
+          res.statusCode = 404;
+          res.end('GET /tools, GET /resource?uri=…, POST /call');
+        }
+      } catch (e) {
+        res.statusCode = 500;
+        res.end(String(e));
+      }
+    })();
+    return;
+  }
   let body = '';
   req.on('data', (d: Buffer) => (body += d.toString()));
   req.on('end', () => {
