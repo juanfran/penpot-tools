@@ -213,7 +213,7 @@ list), \`text\`, \`token\`, \`tokenAttr\`, \`fill\`/\`stroke\`/\`color\` (hex or
 
 ## components
 
-\`components({ ops })\`, in order; \`component\` = name (\`Path / Name\`), id, or
+\`components({ ops })\`, up to 200 ops, in order; \`component\` = name (\`Path / Name\`), id, or
 \`"$N"\` (made by op N); \`ids\`/\`id\` = shapes (or \`"$N"\`). An id or \`"$N"\` is
 that exact component (a variant too); a variant set's name means the set: add
 \`variant\` ("Prop=Value") or the default variant is used (a warning says so).
@@ -223,15 +223,22 @@ that exact component (a variant too); a variant set's name means the set: add
 | create | \`ids\` or \`selector\` (one board becomes the main; several get wrapped), \`name\` |
 | instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\`, \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (see Placement), \`libraryFileId\` |
 | override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\`) |
-| reset / detach | \`id\` (copy root) |
-| swap | \`id\`, \`component\`, \`variant\`, \`keepOverrides\` |
-| switch-variant | \`id\`, \`property\` (name), \`value\` |
+| reset / detach | \`id\` (copy root), \`layer\` (reset: a nested copy inside it) |
+| swap | \`id\` (copy), \`layer\` (nested copy inside it, as override), \`component\`, \`variant\`, \`keepOverrides\` (default true; false = plain swap) |
+| switch-variant | \`id\`, \`layer\`, \`property\` (name), \`value\` |
 | rename / delete / restore | \`component\` (+ \`name\`) |
 | combine-as-variants | \`ids\` (mains), \`name\` (set name; default: the mains' common path, else "Component") |
 | create-variant-set / add-variant | \`component\` |
 | add-variant-property | \`component\`, \`name\`, \`value\` |
 | rename-variant-property / set-variant-property / remove-variant-property | \`component\`, \`property\`, \`name\` / \`value\` |
 | rename-variant-set | \`component\`, \`name\` |
+
+swap and switch-variant carry the old copy's overrides to the layers that
+correspond (same main name and parent path): text, fills / strokes and
+their tokens, hidden, swapped nested copies… where both components agree.
+The diff notes \`kept overrides: …\` on the copy; a warning names each
+override that could not be kept (the components differ there, no
+matching layer).
 
 Edit a main directly (patch or edit): its copies in the same file are synced in the same write.
 

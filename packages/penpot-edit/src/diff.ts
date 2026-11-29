@@ -1,7 +1,7 @@
 /** Human-sized summary of what a list of shape changes does (`WritePlan.diff`). */
 import type { Change } from '@penpot-tools/penpot-model';
 import { getParentIds, ROOT_ID, type Objects } from './apply/util.ts';
-import type { DiffEntry, ReplicaFile, Uuid } from './types.ts';
+import type { DiffEntry, DiffNote, ReplicaFile, Uuid } from './types.ts';
 
 function objectsOf(file: ReplicaFile, pageId: Uuid | undefined): Objects {
   return ((pageId && file.data.pagesIndex[pageId]?.objects) ?? {}) as Objects;
@@ -14,6 +14,27 @@ export function layerPath(objects: Objects, id: Uuid): string {
     .map((x) => String(objects[x]?.name ?? x))
     .reverse();
   return names.join(' / ');
+}
+
+/**
+ * Append planner notes to the diff entries of their layers (a `modified`
+ * entry first, else any entry of that layer); a note whose layer has no
+ * entry is dropped. Returns a new list.
+ */
+export function withDiffNotes(
+  diff: readonly DiffEntry[],
+  notes: readonly DiffNote[] | undefined,
+): DiffEntry[] {
+  if (!notes?.length) return [...diff];
+  const out = diff.map((d) => ({ ...d, ...(d.attrs ? { attrs: [...d.attrs] } : {}) }));
+  for (const n of notes) {
+    const same = (d: DiffEntry) =>
+      d.id === n.id && (!n.pageId || !d.pageId || d.pageId === n.pageId);
+    const e = out.find((d) => same(d) && d.kind === 'modified') ?? out.find(same);
+    if (!e) continue;
+    e.attrs = [...(e.attrs ?? []).filter((a) => a !== n.note), n.note];
+  }
+  return out;
 }
 
 export function diffOf(

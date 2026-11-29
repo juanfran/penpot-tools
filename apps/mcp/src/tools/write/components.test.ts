@@ -188,3 +188,146 @@ describe('components tool: warnings only when they apply', () => {
     expect(res.text.match(/has two variants with Property 1=Primary/g)).toHaveLength(1);
   });
 });
+
+describe('components tool: nested copies by layer, overrides kept', () => {
+  /** Icon / Wind and Icon / Thermometer (a stroked Glyph each) and a Stat card board. */
+  function iconScene() {
+    const file = makeFile();
+    const mk = (name: string, x: number) => {
+      const f = frame({ name, x, y: 0, width: 24, height: 24, fills: [] });
+      const g = rect({
+        name: 'Glyph',
+        parentId: f.id,
+        frameId: f.id,
+        x: x + 2,
+        y: 2,
+        width: 20,
+        height: 20,
+        fills: [],
+        strokes: BLACK,
+      });
+      return [f, g];
+    };
+    const wind = mk('Icon / Wind', 500);
+    const thermo = mk('Icon / Thermometer', 600);
+    const stat = frame({ name: 'Stat', x: 0, y: 0, width: 200, height: 80 });
+    seed(file, file.pageId, [...wind, ...thermo, stat]);
+    return { file, ids: { wind: wind[0]!.id, thermo: thermo[0]!.id, stat: stat.id } };
+  }
+  const BLACK = [{ strokeColor: '#000000', strokeOpacity: 1, strokeWidth: 2 }];
+  const RED = [{ strokeColor: '#FF3366', strokeOpacity: 1, strokeWidth: 2 }];
+  const STAT_OPS = (s: ReturnType<typeof iconScene>) => [
+    { op: 'create', ids: s.ids.wind },
+    { op: 'create', ids: s.ids.thermo },
+    { op: 'instantiate', component: '$0', parent: s.ids.stat, x: 8, y: 8 },
+    { op: 'create', ids: s.ids.stat, name: 'Stat' },
+    { op: 'instantiate', component: '$3', x: 0, y: 400 },
+  ];
+  const shapeOfOp = (text: string, n: number) =>
+    new RegExp(`op #${n} [^\\n]*shapes ([0-9a-f-]{36})`).exec(text)![1]!;
+
+  it('swap takes a layer path inside the copy and keeps the stroke override + token', async () => {
+    const s = iconScene();
+    const setup = await run(s.file, [
+      ...STAT_OPS(s),
+      {
+        op: 'override',
+        id: '$4',
+        layer: 'Icon / Wind / Glyph',
+        props: { strokes: RED, appliedTokens: { strokeColor: 'color.accent' } },
+      },
+    ]);
+    expect(setup.res.isError, setup.res.text).toBe(false);
+    const copy = shapeOfOp(setup.res.text, 4);
+    const res = await h!.callTool('components', {
+      ops: [{ op: 'swap', id: copy, layer: 'Stat / Icon / Wind', component: 'Icon / Thermometer' }],
+    });
+    expect(res.isError, res.text).toBe(false);
+    const objs = objectsOf(h!.penpotClient.server(s.file.id), s.file.data.pages[0]!);
+    const head = objs[(objs[copy]!['shapes'] as string[])[0]!]!;
+    expect(head['componentId']).toBe(compOfOp(setup.res.text, 1));
+    const glyph = objs[(head['shapes'] as string[])[0]!]!;
+    expect(glyph['strokes']).toEqual(RED);
+    expect(glyph['appliedTokens']).toEqual({ strokeColor: 'color.accent' });
+    // the diff line of the swapped copy says what was kept
+    expect(res.text).toMatch(
+      /~ Stat \/ Icon \/ Thermometer \[replaced, componentId, name, kept overrides: "Glyph" \(strokes, token strokeColor\)\]/,
+    );
+  });
+
+  it('keepOverrides: false is a plain swap', async () => {
+    const s = iconScene();
+    const { res, objs } = await run(s.file, [
+      ...STAT_OPS(s),
+      { op: 'override', id: '$4', layer: 'Glyph', props: { strokes: RED } },
+      { op: 'swap', id: '$4', layer: 'Icon / Wind', component: '$1', keepOverrides: false },
+    ]);
+    expect(res.isError, res.text).toBe(false);
+    const head = objs[(objs[shapeOfOp(res.text, 4)]!['shapes'] as string[])[0]!]!;
+    expect(head['componentId']).toBe(compOfOp(res.text, 1));
+    expect(objs[(head['shapes'] as string[])[0]!]!['strokes']).toEqual(BLACK);
+  });
+
+  it('a layer that is not a nested copy is refused, naming the copy to use', async () => {
+    const s = iconScene();
+    const { res } = await run(s.file, [
+      ...STAT_OPS(s),
+      { op: 'swap', id: '$4', layer: 'Glyph', component: '$1' },
+    ]);
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(
+      /layer "Glyph" .*is not a nested copy; its nested copy is "Icon \/ Wind"/,
+    );
+  });
+
+  it('switch-variant takes a layer: the nested Button inside a Card copy', async () => {
+    const s = scene();
+    const { res, objs } = await run(s.file, [
+      ...SET_OPS(s).slice(0, 3),
+      { op: 'instantiate', component: '$0', parent: s.ids.card, x: 10, y: 210 },
+      { op: 'create', ids: s.ids.card, name: 'Card' },
+      { op: 'instantiate', component: '$4', x: 0, y: 600 },
+      {
+        op: 'switch-variant',
+        id: '$5',
+        layer: 'Button',
+        property: 'Property 1',
+        value: 'Secondary',
+      },
+    ]);
+    expect(res.isError, res.text).toBe(false);
+    const copy = shapeOfOp(res.text, 5);
+    const nested = objs[(objs[copy]!['shapes'] as string[])[0]!]!;
+    expect(nested['componentId']).toBe(compOfOp(res.text, 1));
+    expect(nested['parentId']).toBe(copy);
+  });
+});
+
+describe('components tool: op cap', () => {
+  const renames = Array.from({ length: 199 }, (_, i) => ({
+    op: 'rename',
+    component: '$0',
+    name: `Chip ${i}`,
+  }));
+
+  it('takes 200 ops in one call', async () => {
+    const s = scene();
+    const { res, comps } = await run(s.file, [
+      { op: 'create', ids: s.ids.card, name: 'Chip' },
+      ...renames,
+    ]);
+    expect(res.isError, res.text).toBe(false);
+    expect(Object.values(comps)[0]!['name']).toBe('Chip 198');
+  });
+
+  it('refuses 201', async () => {
+    const s = scene();
+    const { res } = await run(s.file, [
+      { op: 'create', ids: s.ids.card, name: 'Chip' },
+      ...renames,
+      { op: 'rename', component: '$0', name: 'X' },
+    ]);
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/200/);
+  });
+});

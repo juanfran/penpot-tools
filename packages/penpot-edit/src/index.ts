@@ -47,7 +47,7 @@ export {
 } from './preconditions.ts';
 export { simulate, hazardsOf, validateTree, type Simulation } from './simulate.ts';
 export { partitionChanges, changeDeps, entityKey, type PartitionResult } from './partition.ts';
-export { diffOf, layerPath } from './diff.ts';
+export { diffOf, layerPath, withDiffNotes } from './diff.ts';
 
 // Replica cache, concurrency, journal, execution.
 export {
