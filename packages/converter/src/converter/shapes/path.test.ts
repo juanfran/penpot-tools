@@ -393,4 +393,94 @@ describe('renderPath', () => {
     expect(html).toContain('margin-left: -16px;');
     expect(html).not.toContain('margin-top');
   });
+
+  describe('gradients', () => {
+    const stops = [
+      { color: '#ff0000' as HexColor, opacity: 1, offset: 0 },
+      { color: '#0000ff' as HexColor, opacity: 0.5, offset: 1 },
+    ] as [any, any];
+
+    it('a linear gradient fill becomes a page-space <linearGradient>', () => {
+      const html = renderPath(
+        makePath({
+          fills: [
+            {
+              fillOpacity: 1,
+              fillColorGradient: {
+                type: 'linear',
+                startX: 0,
+                startY: 0.5,
+                endX: 1,
+                endY: 0.5,
+                width: 1,
+                stops,
+              },
+            },
+          ],
+        }),
+        ctx,
+      );
+      // start (0, .5) → page (10, 45); end (1, .5) → (110, 45)
+      expect(html).toContain(
+        '<linearGradient id="fill-grad-path-1" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1" y2="0" gradientTransform="matrix(100 0 0 100 10 45)">',
+      );
+      expect(html).toContain('<stop offset="0" stop-color="#ff0000"');
+      expect(html).toContain('fill="url(#fill-grad-path-1)"');
+      expect(html).not.toContain('fill="none"');
+    });
+
+    it('a radial gradient is an ellipse: width · W/H across the start→end axis', () => {
+      const html = renderPath(
+        makePath({
+          fills: [
+            {
+              fillOpacity: 1,
+              fillColorGradient: {
+                type: 'radial',
+                startX: 0.5,
+                startY: 0.5,
+                endX: 0.5,
+                endY: 1,
+                width: 1,
+                stops,
+              },
+            },
+          ],
+        }),
+        ctx,
+      );
+      // centre (60, 45); semi-axes 25 (down to the bottom edge) and 1 · 100/50 · 25 = 50
+      expect(html).toContain('gradientTransform="matrix(0 25 -50 0 60 45)"');
+      expect(html).toContain('<radialGradient id="fill-grad-path-1"');
+    });
+
+    it('a gradient stroke paints the path; an arrow tip takes the last stop', () => {
+      const html = renderPath(
+        makePath({
+          strokes: [
+            {
+              strokeWidth: 2,
+              strokeOpacity: 1,
+              strokeAlignment: 'center',
+              strokeStyle: 'solid',
+              strokeCapEnd: 'triangle-arrow',
+              strokeColorGradient: {
+                type: 'linear',
+                startX: 0,
+                startY: 0,
+                endX: 1,
+                endY: 0,
+                width: 1,
+                stops,
+              },
+            } as any,
+          ],
+        }),
+        ctx,
+      );
+      expect(html).toContain('stroke="url(#stroke-grad-path-1)"');
+      expect(html).toContain('<linearGradient id="stroke-grad-path-1"');
+      expect(html).toMatch(/<marker[^>]*>.*fill="rgba\(0, 0, 255, 0\.5\)"/);
+    });
+  });
 });
