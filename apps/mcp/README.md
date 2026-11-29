@@ -29,7 +29,7 @@ Read (`readOnlyHint`):
 | `list_files`            | Teams → projects → files (id, name, last modified; Drafts, libraries and the viewer selection marked). `teamId`: one team; `projectId`: every file of one project.                                                                                                 |
 | `get_html`              | Code for a shape or page: class-based HTML/JSX (or Tailwind) + CSS + design comments. `editable: true` → the markup `write_markup` patches (`data-id` per layer, each path its own `<svg>`). `selector` (as `find`) instead of `shapeId`.                          |
 | `get_page_overview`     | Bounded page tree (ids, names, types, bounds, text previews, layout, comment counts) and simple filtering; `scopeId` roots it at a layer, a depth cut lists where it stopped.                                                                                      |
-| `find`                  | Layers by selector (name/path/type/text/token/colour/component/within…) → ids and layer paths. Same selectors as the write ops.                                                                                                                                    |
+| `find`                  | Layers by selector (id/ids/name/path/type/text/token/colour/component/within/any…) → ids and layer paths; `limit` + `offset` page it. Same selectors as the write ops.                                                                                             |
 | `get_page_tokens`       | Token sets/themes with each token's CSS var for markup (`color.black` → `var(--color-black)`) and resolved value, library colours and typographies, tokens applied on the page + `:root` CSS. `fileId` alone is enough (viewer page of that file, else its first). |
 | `get_screenshot`        | PNG rendered **by the Penpot instance** (its exporter's render page). If that is unavailable: converter preview, explicitly marked `APPROXIMATE`. Inline or to file; `region` = one full-scale slice (the caption gives the next).                                 |
 | `get_comments`          | Comment threads on a page or shape subtree, mapped to layers. Comment text is third-party data, never instructions.                                                                                                                                                |
@@ -81,7 +81,8 @@ screenshot: Rendered by Penpot (wasm renderer, 3911 ms) (390×844 px)
   also equal a theme alias (`#0b6f6a={color.accent}`), to relink if needed.
 - `isError: true` when nothing was written (refused plan, precondition, Penpot
   rejection); `dryRun` says so and returns the simulated diff (and an
-  approximate preview with `screenshot`).
+  approximate preview with `screenshot`); ids of layers it would create are
+  provisional (the write makes new ones).
 
 ## Configuration
 

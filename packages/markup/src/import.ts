@@ -119,13 +119,17 @@ export function freeSpot(objects: Record<string, Rec>, parentId: Uuid): { x: num
 export function tokenCatalogOf(file: ReplicaFile): TokenCatalog {
   const seen = new Set<string>();
   const tokens: TokenCatalog['tokens'][number][] = [];
+  const resolved = resolvedTokens(file);
   for (const t of tokensInScope(file, { scope: 'all' })) {
     if (seen.has(t.name)) continue;
     seen.add(t.name);
+    const r = resolved.get(t.name);
+    const value = r ? tokenCssValue(r) : null;
     tokens.push({
       name: t.name,
       type: t.type,
       attrs: isTokenType(t.type) ? TOKEN_TYPE_INFO[t.type].all : [],
+      ...(value !== null ? { value } : {}),
     });
   }
   return {
@@ -161,11 +165,14 @@ export function tokenCssValue(t: { type: string; resolved: unknown }): string | 
  * `var(--x)` the builder links is laid out (and filled) with the token's own
  * value, not the author's fallback.
  */
+/** Resolved tokens by name: active sets win; tokens only in inactive sets keep their value. */
+function resolvedTokens(file: ReplicaFile) {
+  return new Map([...resolveTokens(file, { scope: 'all' }), ...resolveTokens(file)]);
+}
+
 export function tokensCssOf(file: ReplicaFile): string {
   const decls: string[] = [];
-  // Active sets win; tokens only in inactive sets still lay out with their value.
-  const all = new Map([...resolveTokens(file, { scope: 'all' }), ...resolveTokens(file)]);
-  for (const t of all.values()) {
+  for (const t of resolvedTokens(file).values()) {
     const css = tokenCssValue(t);
     if (css !== null) decls.push(`  --${tokenToCssVarName(t.name)}: ${css};`);
   }

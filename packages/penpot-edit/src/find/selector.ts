@@ -41,6 +41,10 @@ export interface ComponentQuery {
 }
 
 export interface Selector {
+  /** This layer (exact id). Mostly useful inside `any`. */
+  id?: Uuid;
+  /** One of these layers (exact ids). */
+  ids?: Uuid[];
   /** Layer name pattern, or a list of them (any matches). */
   name?: string | string[];
   /**
@@ -95,6 +99,8 @@ export function normalizeKind(kind: string): string {
 }
 
 const SELECTOR_KEYS = new Set([
+  'id',
+  'ids',
   'name',
   'path',
   'type',
@@ -178,6 +184,15 @@ export function checkSelector(sel: unknown, where = 'selector'): string[] {
       errors.push(`${where}.${k}: expected a hex color like #333 or #1a2b3c`);
     }
   }
+  if (s['id'] !== undefined && (typeof s['id'] !== 'string' || !s['id']))
+    errors.push(`${where}.id: expected a layer id`);
+  if (
+    s['ids'] !== undefined &&
+    (!Array.isArray(s['ids']) ||
+      s['ids'].length === 0 ||
+      s['ids'].some((x) => typeof x !== 'string' || !x))
+  )
+    errors.push(`${where}.ids: expected a non-empty list of layer ids`);
   for (const k of ['hidden', 'locked'] as const) {
     if (s[k] !== undefined && typeof s[k] !== 'boolean') {
       errors.push(`${where}.${k}: expected true or false`);

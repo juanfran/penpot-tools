@@ -482,6 +482,10 @@ describe('swap', () => {
       layoutItemHSizing: 'fix',
     });
     expect((o[inst.copyId]!['shapes'] as Uuid[])[1]).toBe(nested);
+    // Penpot names the new copy after its main: the diff says so
+    expect(plan.diff.find((d) => d.id === nested)!.attrs).toContain(
+      'renamed "Button" → "Other" (as Penpot)',
+    );
     const kid = o[(o[nested]!['shapes'] as Uuid[])[0]!]!;
     expect(kid).toMatchObject({
       shapeRef: (objectsOf(k.file, k.pageId)[k.ids['other']!]!['shapes'] as Uuid[])[0],

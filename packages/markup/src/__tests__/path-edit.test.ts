@@ -155,4 +155,70 @@ describe('path layers in editable markup', () => {
     const d = /<path d="([^"]+)"/.exec(svg)![1]!;
     await expect(patch(file, m.replace(d, 'nonsense'))).rejects.toThrow(/could not be read/);
   });
+
+  it('a var() stroke takes the token value and binds it; an unknown one uses its fallback', async () => {
+    const { file, objects, area, line } = await scene();
+    file.tokens = {
+      sets: [
+        {
+          id: 'set' as Uuid,
+          name: 'core',
+          tokens: [{ id: 't1' as Uuid, name: 'color.ink', type: 'color', value: '#075e78' }],
+        },
+      ],
+      themes: [{ id: 'th' as Uuid, name: 'light', group: 'mode', sets: ['core'] }],
+      activeThemes: ['mode/light'],
+    };
+    const m = await read(file);
+    const p = await patch(
+      file,
+      m
+        .replace('stroke="#00aa00"', 'stroke="var(--color-ink, #166658)"')
+        .replace(
+          svgOf(m, area),
+          svgOf(m, area).replace(/fill="url\(#[^)]+\)"/, 'fill="var(--color-nope, #ff0000)"'),
+        ),
+    );
+    applyChanges(file, p.changes);
+    expect(objects[line]!['appliedTokens']).toEqual({ strokeColor: 'color.ink' });
+    expect((objects[line]!['strokes'] as Array<Record<string, unknown>>)[0]).toMatchObject({
+      strokeColor: '#075e78',
+      strokeWidth: 2,
+    });
+    expect(objects[area]!['appliedTokens']).toBeUndefined();
+    expect((objects[area]!['fills'] as Array<Record<string, unknown>>)[0]).toMatchObject({
+      fillColor: '#ff0000',
+    });
+    const w = p.warnings.join('\n');
+    expect(w).toContain(
+      '--color-nope is not an active token in this file; fill used its fallback #ff0000',
+    );
+    expect(w).not.toMatch(/unbound/);
+    // read back: hex + data-tokens; that round trip writes nothing
+    expect((await patch(file, await read(file))).changes).toEqual([]);
+  });
+
+  it('a new <svg> with a var() stroke links the token', async () => {
+    const { file, ids } = cardFile();
+    file.tokens = {
+      sets: [
+        {
+          id: 'set' as Uuid,
+          name: 'core',
+          tokens: [{ id: 't1' as Uuid, name: 'color.ink', type: 'color', value: '#075e78' }],
+        },
+      ],
+      themes: [{ id: 'th' as Uuid, name: 'light', group: 'mode', sets: ['core'] }],
+      activeThemes: ['mode/light'],
+    };
+    const base = await toEditableMarkup(file, [], { pageId: file.pageId });
+    const anchor = new RegExp(`(<div data-id="${ids.dot}"[^\\n]*)`);
+    const icon =
+      '<svg data-name="Icon" viewBox="0 0 24 24" fill="none" stroke="var(--color-ink, #166658)" style="position:absolute;left:4px;top:4px;width:24px;height:24px"><path d="M2 12H22"/></svg>';
+    const p = await patch(file, base.replace(anchor, `$1\n${icon}`));
+    applyChanges(file, p.changes);
+    const path = Object.values(pageObjects(file, file.pageId)).find((o) => o['type'] === 'path')!;
+    expect(path['appliedTokens']).toEqual({ strokeColor: 'color.ink' });
+    expect((path['strokes'] as Array<Record<string, unknown>>)[0]!['strokeColor']).toBe('#075e78');
+  });
 });

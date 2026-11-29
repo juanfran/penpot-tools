@@ -54,10 +54,20 @@ export interface SpecSvgAttrs {
   strokeLinejoin?: 'round' | 'bevel';
 }
 
+/**
+ * Tokens a spec's solid fill / stroke came from: CSS custom property names
+ * (no `--`) of a `var()` paint that `resolveVar` resolved.
+ */
+export interface SpecTokens {
+  fill?: string;
+  stroke?: string;
+}
+
 interface SpecCommon {
   name: string;
   fills: SpecFill[];
   strokes: SpecStroke[];
+  tokens?: SpecTokens;
   opacity?: number;
   hidden?: boolean;
   blendMode?: string;
@@ -106,6 +116,13 @@ export interface SvgToSpecsOptions {
   name?: string;
   /** Overrides the root's `preserveAspectRatio`. */
   preserveAspectRatio?: string;
+  /**
+   * Value of the custom property `--name` (a token), or undefined when it is
+   * unknown. `var(--name, fallback)` in presentation attributes, `style` and
+   * `<style>` resolves through it (else its fallback, warned); a solid fill /
+   * stroke painted by one is reported in the spec's `tokens`.
+   */
+  resolveVar?: (name: string) => string | undefined;
 }
 
 export interface SvgToSpecsResult {
@@ -153,7 +170,13 @@ const OWN = [
 
 const PRESENTATION = new Set<string>([...INHERITED, ...OWN, 'marker']);
 
-type Inherited = Record<(typeof INHERITED)[number], string>;
+/** Properties whose `var()` token is kept (bindable on the Penpot shape). */
+type TokenProp = 'fill' | 'stroke' | 'color';
+
+type Inherited = Record<(typeof INHERITED)[number], string> & {
+  /** The token a paint's value came from (inherited with it). */
+  varOf?: Partial<Record<TokenProp, string>>;
+};
 
 const INITIAL: Inherited = {
   fill: 'black',
@@ -231,6 +254,7 @@ interface Ctx {
   vw: number;
   vh: number;
   defaultColor: RgbaColor;
+  resolveVar?: (name: string) => string | undefined;
 }
 
 const UNIT: Record<string, number> = {
@@ -302,16 +326,99 @@ interface Computed {
   own: Partial<Record<(typeof OWN)[number], string>>;
 }
 
+/** Index of the `)` closing the `(` at `open`, or -1. */
+function closingParen(s: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < s.length; i++) {
+    if (s[i] === '(') depth++;
+    else if (s[i] === ')' && --depth === 0) return i;
+  }
+  return -1;
+}
+
+/**
+ * `var(--name[, fallback])` substituted: the resolver's value, else the
+ * fallback (warned). `token` is set when the whole value is one resolved
+ * `var()`; `null` value = invalid (unknown and no fallback).
+ */
+function substituteVars(
+  value: string,
+  prop: string,
+  ctx: Ctx,
+): { value: string | null; token?: string } {
+  const whole = /^\s*var\(/i.test(value);
+  let out = '';
+  let token: string | undefined;
+  let i = 0;
+  for (;;) {
+    const at = value.toLowerCase().indexOf('var(', i);
+    if (at === -1) break;
+    const end = closingParen(value, at + 3);
+    if (end === -1) return { value: null };
+    const inner = value.slice(at + 4, end);
+    const comma = inner.indexOf(',');
+    const name = (comma === -1 ? inner : inner.slice(0, comma)).trim().replace(/^--/, '');
+    const fallback = comma === -1 ? undefined : inner.slice(comma + 1).trim();
+    const resolved = ctx.resolveVar?.(name);
+    let sub: string | null;
+    if (resolved !== undefined) {
+      sub = resolved;
+      if (whole && end === value.trimEnd().length - 1) token = name;
+    } else if (fallback !== undefined) {
+      const fb = substituteVars(fallback, prop, ctx);
+      ctx.warnings.add(
+        `svg: --${name} is not an active token in this file; ${prop} used its fallback ${fb.value ?? fallback}`,
+      );
+      sub = fb.value;
+    } else {
+      ctx.warnings.add(
+        `svg: --${name} is not an active token in this file and has no fallback; ${prop} ignored`,
+      );
+      sub = null;
+    }
+    if (sub === null) return { value: null };
+    out += value.slice(i, at) + sub;
+    i = end + 1;
+  }
+  out += value.slice(i);
+  return token ? { value: out.trim(), token } : { value: out.trim() };
+}
+
+const TOKEN_PROPS = new Set<string>(['fill', 'stroke', 'color']);
+
 function computeStyle(el: XmlElement, parent: Inherited, ctx: Ctx): Computed {
   const props: Record<string, string> = {};
   for (const [k, v] of Object.entries(el.attrs)) if (PRESENTATION.has(k)) props[k] = v.trim();
   Object.assign(props, matchRules(ctx.rules, el), parseStyleAttr(el.attrs.style));
+  let varOf = parent.varOf;
+  for (const [k, v] of Object.entries(props)) {
+    const bindable = TOKEN_PROPS.has(k);
+    if (bindable && v !== 'inherit' && varOf?.[k as TokenProp]) {
+      varOf = { ...varOf };
+      delete varOf[k as TokenProp];
+    }
+    if (!/var\(/i.test(v)) continue;
+    const r = substituteVars(v, k, ctx);
+    if (r.value === null) {
+      // invalid at computed-value time: inherited / initial value (CSS)
+      delete props[k];
+      continue;
+    }
+    props[k] = r.value;
+    if (r.token && bindable) varOf = { ...varOf, [k]: r.token };
+    else if (r.token)
+      ctx.warnings.add(
+        `svg: ${k}: var(--${r.token}) used its value ${r.value}; only fill and stroke tokens are linked`,
+      );
+  }
   if (props.marker && props.marker !== 'none') {
     props['marker-start'] ??= props.marker;
     props['marker-mid'] ??= props.marker;
     props['marker-end'] ??= props.marker;
   }
-  const inherited = { ...parent };
+  const inherited: Inherited = { ...parent };
+  if (varOf && Object.keys(varOf).length) inherited.varOf = varOf;
+  else delete inherited.varOf;
   for (const k of INHERITED) {
     const v = props[k];
     if (v === undefined || v === 'inherit') continue;
@@ -406,6 +513,17 @@ function readStops(el: XmlElement, ctx: Ctx, label: string): GradientStop[] {
       if (v != null) props[k] = v.trim();
     }
     Object.assign(props, matchRules(ctx.rules, s), parseStyleAttr(s.attrs.style));
+    for (const k of ['stop-color', 'stop-opacity']) {
+      const v = props[k];
+      if (v === undefined || !/var\(/i.test(v)) continue;
+      const r = substituteVars(v, k, ctx);
+      if (r.value === null) delete props[k];
+      else props[k] = r.value;
+      if (r.token)
+        ctx.warnings.add(
+          'svg: Penpot gradient stops cannot hold tokens; stop-color var() used the token value, not linked',
+        );
+    }
     const rawOffset = (s.attrs.offset ?? '0').trim();
     let offset = rawOffset.endsWith('%') ? parseFloat(rawOffset) / 100 : parseFloat(rawOffset);
     if (!Number.isFinite(offset)) {
@@ -599,6 +717,14 @@ interface Paints {
   fills: SpecFill[];
   strokes: SpecStroke[];
   svgAttrs?: SpecSvgAttrs;
+  tokens?: SpecTokens;
+}
+
+/** The token a solid paint came from: its own `var()`, or `color`'s through `currentColor`. */
+function paintToken(inh: Inherited, what: 'fill' | 'stroke'): string | undefined {
+  const own = inh.varOf?.[what];
+  if (own) return own;
+  return inh[what].trim().toLowerCase() === 'currentcolor' ? inh.varOf?.color : undefined;
 }
 
 /** The corners of a box pushed out by `d` on every side (a stroke's reach). */
@@ -623,6 +749,7 @@ function buildPaints(
   const fills: SpecFill[] = [];
   const strokes: SpecStroke[] = [];
   const svgAttrs: SpecSvgAttrs = {};
+  const tokens: SpecTokens = {};
   const corners = opts.target.frame.points;
   if (opts.allowFill) {
     const fill = resolvePaint(
@@ -634,8 +761,11 @@ function buildPaints(
       opts.target,
       corners,
     );
-    if (fill?.kind === 'color') fills.push({ fillColor: fill.hex, fillOpacity: fill.alpha });
-    else if (fill) fills.push({ fillColorGradient: fill.gradient, fillOpacity: fill.opacity });
+    if (fill?.kind === 'color') {
+      fills.push({ fillColor: fill.hex, fillOpacity: fill.alpha });
+      const t = paintToken(inh, 'fill');
+      if (t) tokens.fill = t;
+    } else if (fill) fills.push({ fillColorGradient: fill.gradient, fillOpacity: fill.opacity });
     if (fill && inh['fill-rule'] === 'evenodd') svgAttrs.fillRule = 'evenodd';
   }
   const nonScaling = own['vector-effect'] === 'non-scaling-stroke';
@@ -698,11 +828,18 @@ function buildPaints(
         ? { strokeColor: stroke.hex, ...props }
         : { strokeColorGradient: stroke.gradient, ...props },
     );
+    const t = stroke.kind === 'color' ? paintToken(inh, 'stroke') : undefined;
+    if (t) tokens.stroke = t;
   }
   for (const m of ['marker-start', 'marker-mid', 'marker-end'] as const) {
     if (inh[m] && inh[m] !== 'none') ctx.warnings.add(`svg: ${m} not supported, markers dropped`);
   }
-  return Object.keys(svgAttrs).length ? { fills, strokes, svgAttrs } : { fills, strokes };
+  return {
+    fills,
+    strokes,
+    ...(Object.keys(svgAttrs).length ? { svgAttrs } : {}),
+    ...(Object.keys(tokens).length ? { tokens } : {}),
+  };
 }
 
 /** Bounding box of user-space points, no minimum size (`objectBoundingBox`). */
@@ -1128,7 +1265,16 @@ export function svgToShapeSpecs(
   }
   const targetRect = { x: target.x, y: target.y, width: tw!, height: th! };
 
-  const ctx: Ctx = { warnings, rules, ids, parents, vw: vb.width, vh: vb.height, defaultColor };
+  const ctx: Ctx = {
+    warnings,
+    rules,
+    ids,
+    parents,
+    vw: vb.width,
+    vh: vb.height,
+    defaultColor,
+    ...(opts.resolveVar ? { resolveVar: opts.resolveVar } : {}),
+  };
   const par = opts.preserveAspectRatio ?? root.attrs.preserveAspectRatio;
   const matrix = viewBoxMatrix(vb, targetRect, par, ctx);
   const rootTransform = root.attrs.transform

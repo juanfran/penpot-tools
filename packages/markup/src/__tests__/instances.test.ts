@@ -488,6 +488,35 @@ describe('data-component on patch', () => {
     expect(plan.changes).toEqual([]);
   });
 
+  it('nested copies print data-component, round-trip, and swap when it changes', async () => {
+    const k = kit();
+    const p = planInstantiate(k.file, null, k.ids['cardComp']!, {
+      pageId: k.pageId,
+      parentId: k.ids['host'],
+      x: 0,
+      y: 1000,
+    });
+    const file = applyPlan(k.file, p);
+    const nested = layer(pageObjects(file, k.pageId) as Objects, p.copyId, 'Badge')!;
+    expect(nested['componentRoot']).toBeUndefined();
+    const markup = await read(file, k.pageId, k.ids['host']!);
+    expect(markup).toMatch(new RegExp(`data-id="${nested['id']}"[^>]*data-component="Badge"`));
+    const patch = (m: string) =>
+      planMarkupPatch({
+        file,
+        pageId: k.pageId,
+        target: k.ids['host']!,
+        markup: m,
+        measureText: sameSizeText,
+      });
+    expect((await patch(markup)).changes).toEqual([]);
+    const swap = await patch(markup.replace('data-component="Badge"', 'data-component="Star"'));
+    const o = objectsAfter(file, k.pageId, swap);
+    expect(o[nested['id'] as Uuid]!['componentId']).toBe(k.ids['starComp']);
+    expect(swap.instances?.lines[0]).toMatch(/swapped to Star/);
+    expect(swap.diffNotes?.map((n) => n.note)).toContain('renamed "Badge" → "Star" (as Penpot)');
+  });
+
   it('changing data-variant switches the variant, keeping the copy id', async () => {
     const k = withChip();
     const markup = await read(k.file, k.pageId, k.ids['host']!);

@@ -211,6 +211,77 @@ describe('svgToShapeSpecs', () => {
     expect(all.map((s) => s.fills[0]!.fillColor)).toEqual(['#abcdef', '#123456']);
   });
 
+  describe('var() paints', () => {
+    const box = { x: 0, y: 0, width: 10, height: 10 };
+    const resolveVar = (n: string) => ({ 'color-accent': '#075e78', 'color-bg': '#ffffff' })[n];
+
+    it('resolves attributes, style and inheritance, and reports the tokens', () => {
+      const { specs, warnings } = svgToShapeSpecs(
+        '<svg viewBox="0 0 10 10" fill="none" stroke="var(--color-accent, #166658)">' +
+          '<path d="M0 0H5"/><path style="fill: var(--color-bg)" d="M0 0H5V5Z"/>' +
+          '<path stroke="#ff0000" d="M0 0H5"/></svg>',
+        box,
+        { resolveVar },
+      );
+      const paths = specs.flatMap(flat).filter((s) => s.kind === 'path');
+      expect(paths[0]!.strokes[0]!.strokeColor).toBe('#075e78');
+      expect(paths[0]!.tokens).toEqual({ stroke: 'color-accent' });
+      expect(paths[1]!.fills[0]!.fillColor).toBe('#ffffff');
+      expect(paths[1]!.tokens).toEqual({ fill: 'color-bg', stroke: 'color-accent' });
+      // a literal on a child replaces the inherited token
+      expect(paths[2]!.strokes[0]!.strokeColor).toBe('#ff0000');
+      expect(paths[2]!.tokens).toBeUndefined();
+      expect(warnings).toEqual([]);
+    });
+
+    it('currentColor carries the token of color', () => {
+      const { specs } = svgToShapeSpecs(
+        '<svg viewBox="0 0 10 10" color="var(--color-accent)" fill="currentColor"><path d="M0 0H5V5Z"/></svg>',
+        box,
+        { resolveVar },
+      );
+      const p = specs.flatMap(flat).find((s) => s.kind === 'path')!;
+      expect(p.fills[0]!.fillColor).toBe('#075e78');
+      expect(p.tokens).toEqual({ fill: 'color-accent' });
+    });
+
+    it('unknown token: fallback, warned, not linked; no fallback: ignored', () => {
+      const { specs, warnings } = svgToShapeSpecs(
+        '<svg viewBox="0 0 10 10" fill="none"><path stroke="var(--nope, #166658)" d="M0 0H5"/>' +
+          '<path stroke="var(--nope2)" d="M0 0H5"/></svg>',
+        box,
+        { resolveVar },
+      );
+      const paths = specs.flatMap(flat).filter((s) => s.kind === 'path');
+      expect(paths[0]!.strokes[0]!.strokeColor).toBe('#166658');
+      expect(paths[0]!.tokens).toBeUndefined();
+      expect(paths[1]!.strokes).toEqual([]);
+      expect(warnings).toEqual([
+        'svg: --nope is not an active token in this file; stroke used its fallback #166658',
+        'svg: --nope2 is not an active token in this file and has no fallback; stroke ignored',
+      ]);
+    });
+
+    it('gradient stops take the value and warn that they cannot hold tokens', () => {
+      const { specs, warnings } = svgToShapeSpecs(
+        '<svg viewBox="0 0 10 10"><defs><linearGradient id="g"><stop offset="0" stop-color="var(--color-accent, #000)"/>' +
+          '<stop offset="1" style="stop-color: var(--color-bg)"/></linearGradient></defs>' +
+          '<path fill="url(#g)" d="M0 0H10V10H0Z"/></svg>',
+        box,
+        { resolveVar },
+      );
+      const p = specs.flatMap(flat).find((s) => s.kind === 'path')!;
+      expect(p.fills[0]!.fillColorGradient!.stops.map((s) => s.color)).toEqual([
+        '#075e78',
+        '#ffffff',
+      ]);
+      expect(p.tokens).toBeUndefined();
+      expect(warnings).toEqual([
+        'svg: Penpot gradient stops cannot hold tokens; stop-color var() used the token value, not linked',
+      ]);
+    });
+  });
+
   it('fill-rule evenodd goes to svgAttrs', () => {
     const { specs } = svgToShapeSpecs(
       '<svg viewBox="0 0 10 10"><path fill-rule="evenodd" d="M0 0H10V10H0Z M2 2H8V8H2Z"/></svg>',

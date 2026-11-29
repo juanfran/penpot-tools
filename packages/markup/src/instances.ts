@@ -277,6 +277,8 @@ interface Run {
   warnings: string[];
   errors: string[];
   intents: NonNullable<WritePlan['intents']>;
+  /** Diff notes of the component plans (a swap's rename, kept overrides). */
+  notes: NonNullable<WritePlan['diffNotes']>;
   tokens: TokenResolver;
   catalog?: FontCatalog;
   serialize: EditableMarkupOptions;
@@ -287,6 +289,7 @@ function push(run: Run, p: WritePlan, drop?: (w: string) => boolean): void {
   run.changes.push(...p.changes);
   applyChanges(run.scratch, p.changes);
   for (const i of p.intents ?? []) run.intents.push(i);
+  for (const n of p.diffNotes ?? []) run.notes.push(n);
   for (const w of p.warnings ?? [])
     if (!drop?.(w) && !run.warnings.includes(w)) run.warnings.push(w);
 }
@@ -311,6 +314,7 @@ export async function planInstanceSlots(
     warnings: [],
     errors: [],
     intents: [...(input.base.intents ?? [])],
+    notes: [...(input.base.diffNotes ?? [])],
     tokens: input.tokens,
     ...(input.catalog ? { catalog: input.catalog } : {}),
     serialize: { ...input.serialize, legend: false },
@@ -389,6 +393,7 @@ export async function planInstanceSlots(
     ],
     warnings,
     atomic: true,
+    ...(run.notes.length ? { diffNotes: run.notes } : {}),
     instances: { lines, overrides: run.overrides },
     errors: run.errors,
   };

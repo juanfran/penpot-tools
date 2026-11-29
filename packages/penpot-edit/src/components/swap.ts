@@ -114,6 +114,7 @@ export function swapInto(
   }
 
   const before = structuredClone(pre) as Objects;
+  const oldName = String(shape.name);
   const parent = pre[shape.parentId as Uuid]!;
   const index = childIds(parent).indexOf(shape.id as Uuid);
   const keepProps: Rec = {};
@@ -177,6 +178,11 @@ export function swapInto(
   if (newTouched.size) b.ops(pageId, rootId, [{ type: 'set-touched', touched: [...newTouched] }]);
 
   if (keep) keepTouched(b, libs, pageId, before, shape, rootId, keep, comp);
+  // Penpot names the new copy after its main (the layer name is not a swap
+  // keep-attr): say so, selectors by the old name stop matching.
+  const newName = String(b.shape(pageId, rootId)?.name ?? '');
+  if (newName !== oldName)
+    b.note(pageId, rootId, `renamed "${oldName}" → "${newName}" (as Penpot)`);
   b.rootIds.push(rootId);
   return rootId;
 }

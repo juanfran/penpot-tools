@@ -99,4 +99,43 @@ describe('planMarkupImport', () => {
       '--radius-card is not a token in this file; the value was used without a link',
     );
   });
+
+  it('resolves var() paints in inline SVG to the token value and links them', async () => {
+    const { file } = cardFile();
+    file.tokens = {
+      sets: [
+        {
+          id: 'set' as Uuid,
+          name: 'core',
+          tokens: [{ id: 't1' as Uuid, name: 'color.accent', type: 'color', value: '#075e78' }],
+        },
+      ],
+      themes: [],
+      activeThemes: [],
+    };
+    const plan = await planMarkupImport({
+      file,
+      pageId: file.pageId,
+      markup: `<div data-name="Icons" style="display:flex;width:80px;height:40px">
+  <svg data-name="Wave" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--color-accent, #166658)"><path d="M2 12h20"/><path style="fill:var(--color-missing, #ff0000)" d="M2 2h4v4h-4z"/></svg>
+</div>`,
+      build: { autoLoadFonts: false },
+    });
+    const objects = pageObjects(simulate(file, plan.changes).post, file.pageId);
+    const paths = Object.values(objects).filter((o) => o['type'] === 'path');
+    expect(paths).toHaveLength(2);
+    expect(
+      paths.map((p) => (p['strokes'] as Array<{ strokeColor: string }>)[0]!.strokeColor),
+    ).toEqual(['#075e78', '#075e78']);
+    expect(paths.map((p) => p['appliedTokens'])).toEqual([
+      { strokeColor: 'color.accent' },
+      { strokeColor: 'color.accent' },
+    ]);
+    expect((paths[1]!['fills'] as Array<{ fillColor: string }>)[0]!.fillColor).toBe('#ff0000');
+    const w = plan.warnings.join('\n');
+    expect(w).toContain(
+      '--color-missing is not an active token in this file; fill used its fallback #ff0000',
+    );
+    expect(w).not.toContain('invalid stroke');
+  });
 });

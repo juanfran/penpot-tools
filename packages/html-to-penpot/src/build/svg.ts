@@ -35,6 +35,16 @@ export interface SvgBuildInput {
   forcedType?: string;
   /** The `<svg>` clips its content (CSS `overflow` not visible; the UA default). */
   clip?: boolean;
+  /** Value of a custom property (a token) for `var()` paints (penpot-geom `resolveVar`). */
+  resolveVar?: (name: string) => string | undefined;
+}
+
+/** A solid fill / stroke an SVG `var()` painted: the token to link on that shape. */
+export interface SvgTokenRef {
+  shapeId: Uuid;
+  attr: 'fill' | 'strokeColor';
+  /** Custom property name, no `--`. */
+  css: string;
 }
 
 export interface SvgBuildResult {
@@ -42,6 +52,7 @@ export interface SvgBuildResult {
   shapes: Record<string, unknown>[];
   rootId: Uuid;
   warnings: string[];
+  tokenRefs: SvgTokenRef[];
 }
 
 function lower(c: string): string {
@@ -60,8 +71,15 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
   const { root, warnings } = svgToShapeSpecs(input.svg, input.box, {
     ...(input.currentColor ? { currentColor: input.currentColor } : {}),
     name: input.name,
+    ...(input.resolveVar ? { resolveVar: input.resolveVar } : {}),
   });
   const shapes: Record<string, unknown>[] = [];
+  const tokenRefs: SvgTokenRef[] = [];
+  const refsOf = (s: ShapeSpec, id: Uuid) => {
+    if (s.tokens?.fill) tokenRefs.push({ shapeId: id, attr: 'fill', css: s.tokens.fill });
+    if (s.tokens?.stroke)
+      tokenRefs.push({ shapeId: id, attr: 'strokeColor', css: s.tokens.stroke });
+  };
   const m = input.matrix;
 
   /**
@@ -119,6 +137,7 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
         ...common(spec),
       };
       shapes.push(shape);
+      refsOf(spec, id);
       return shape;
     }
     if (spec.kind === 'rect' || spec.kind === 'circle') {
@@ -141,6 +160,7 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
         ...common(spec),
       };
       shapes.push(shape);
+      refsOf(spec, id);
       return shape;
     }
     // group
@@ -166,7 +186,7 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
 
   if (root.children.length === 0) {
     warnings.push(`<svg> "${input.name}" has no drawable content; skipped`);
-    return { shapes: [], rootId: input.id, warnings };
+    return { shapes: [], rootId: input.id, warnings, tokenRefs };
   }
   const single =
     root.children.length === 1 && root.children[0]!.kind !== 'group' ? root.children[0]! : null;
@@ -185,11 +205,11 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
       input.name,
       input.parentId,
     );
-    return { shapes, rootId: input.id, warnings };
+    return { shapes, rootId: input.id, warnings, tokenRefs };
   }
   if (input.forcedType === 'group') {
     build(root, input.id, input.name, input.parentId);
-    return { shapes, rootId: input.id, warnings };
+    return { shapes, rootId: input.id, warnings, tokenRefs };
   }
   // The <svg> keeps its CSS box: a board with no fill (clipping like the
   // svg), the drawing inside placed by the viewBox, so the empty space of the
@@ -212,7 +232,7 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
   shapes.push(board);
   const kids = root.children.map((c) => build(c, newShapeId(), c.name, input.id, input.id));
   board['shapes'] = kids.map((k) => k['id']);
-  return { shapes, rootId: input.id, warnings };
+  return { shapes, rootId: input.id, warnings, tokenRefs };
 }
 
 export type { Shape };

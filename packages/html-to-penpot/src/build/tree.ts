@@ -23,14 +23,14 @@ import {
   type LayoutItemOptions,
 } from '../layout/layout-item';
 import { linkTreeTokens } from '../tokens/apply';
-import type { TokenCatalog } from '../tokens/link';
+import { TokenLinker, type TokenCatalog } from '../tokens/link';
 import type { Typography } from '@penpot-tools/converter/types';
 import { applyTypographyToContent, typographyConflicts } from './typography';
 import { newShapeId } from './shape-id';
 import { allocateIds } from './ids';
 import { matrixScale, nodeMatrices, shapeGeometry } from './geometry';
 import { buildText } from './text';
-import { buildSvgShapes } from './svg';
+import { buildSvgShapes, type SvgTokenRef } from './svg';
 import { splitChipPatterns } from './chip-split';
 import { hugOutsideLayout, planBoxLayouts, textAlignFactor } from './box-layout';
 import { planAutoMargins } from './auto-margin';
@@ -353,6 +353,33 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     byId.set(s.id, s);
   };
 
+  /**
+   * `var()` paints of inline SVGs: resolved to the token's value by
+   * penpot-geom, linked here (the SVG's shapes are not DOM nodes).
+   */
+  const svgLinker = new TokenLinker(input.tokens);
+  const linkSvgTokens = (
+    built: readonly Record<string, unknown>[],
+    refs: readonly SvgTokenRef[],
+    warn: (w: string) => void,
+  ) => {
+    for (const r of refs) {
+      const shape = built.find((s) => s['id'] === r.shapeId);
+      if (!shape) continue;
+      const linked = svgLinker.link(
+        [{ prop: r.attr === 'fill' ? 'fill' : 'stroke', attrs: [r.attr], ref: { css: r.css } }],
+        { type: shape['type'] as string, parentHasLayout: false, hasBorder: false },
+        warn,
+      );
+      const name = linked.get(r.attr);
+      if (name)
+        shape['appliedTokens'] = {
+          ...(shape['appliedTokens'] as Record<string, string> | undefined),
+          [r.attr]: name,
+        };
+    }
+  };
+
   const orderTops = (list: MeasuredNode[]) => stackOrder(list);
   if (synthetic) {
     const board: ShapeRecord = {
@@ -539,8 +566,10 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         ...(color ? { currentColor: color } : {}),
         ...(node.dataAttrs['data-type'] ? { forcedType: node.dataAttrs['data-type'] } : {}),
         clip: (cs.overflowX ?? 'hidden') !== 'visible' || (cs.overflowY ?? 'hidden') !== 'visible',
+        resolveVar: (name) => svgLinker.value(name),
       });
       for (const w of res.warnings) warn(w);
+      linkSvgTokens(res.shapes, res.tokenRefs, warn);
       if (res.shapes.length === 0) {
         nodeToShape.delete(node.index);
         shapeToNode.delete(id);
@@ -979,13 +1008,12 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
       );
   }
 
-  const referencedTokens = linkTreeTokens({
-    nodes,
-    nodeToShape,
-    byId,
-    catalog: input.tokens,
-    warnFor,
-  });
+  const referencedTokens = [
+    ...new Set([
+      ...linkTreeTokens({ nodes, nodeToShape, byId, catalog: input.tokens, warnFor }),
+      ...svgLinker.referenced,
+    ]),
+  ];
   // A library typography excludes typography tokens (Penpot unapplies them).
   for (const id of typographyTexts) {
     const s = byId.get(id);

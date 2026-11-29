@@ -466,7 +466,13 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     for (const w of warnings) lines.push(`- ${w}`);
   }
   if (res.rejected) lines.push(`penpot: ${JSON.stringify(res.rejected).slice(0, 600)}`);
-  if (status === 'dry-run') lines.push('dry run: send the same call without dryRun to write it.');
+  if (status === 'dry-run') {
+    // New layers get fresh ids on every plan: the dry run's are not the write's.
+    const made = res.plan.diff.some((d) => d.kind === 'created');
+    lines.push(
+      `dry run: send the same call without dryRun to write it.${made ? ' Ids of created layers are provisional: use the ids the write returns.' : ''}`,
+    );
+  }
 
   const content: McpContentBlock[] = [{ type: 'text', text: lines.join('\n') }];
   if (call.screenshot && (status === 'written' || status === 'dry-run' || status === 'noop')) {

@@ -240,6 +240,25 @@ describe('findShapes', () => {
     ]);
   });
 
+  it('id / ids (inside any too) and offset paging', () => {
+    const { f, ids } = fixture();
+    const idsOf = (sel: Parameters<typeof findShapes>[1]) =>
+      findShapes(f, sel).matches.map((m) => m.id);
+    expect(idsOf({ selector: { id: ids.other } })).toEqual([ids.other]);
+    expect(
+      idsOf({ selector: { any: [{ id: ids.otherTitle }, { ids: [ids.other] }] } }).sort(),
+    ).toEqual([ids.other, ids.otherTitle].sort());
+    expect(idsOf({ selector: { ids: [ids.other, ids.otherTitle], type: 'text' } })).toEqual([
+      ids.otherTitle,
+    ]);
+    expect(() => findShapes(f, { selector: { ids: [] } })).toThrow(/ids: expected a non-empty/);
+    const all = findShapes(f, { selector: { type: 'text' } }).matches.map((m) => m.id);
+    const p2 = findShapes(f, { selector: { type: 'text' }, limit: 2, offset: 1 });
+    expect(p2.matches.map((m) => m.id)).toEqual(all.slice(1, 3));
+    expect(p2).toMatchObject({ total: 3, truncated: false });
+    expect(findShapes(f, { selector: { type: 'text' }, limit: 1, offset: 1 }).truncated).toBe(true);
+  });
+
   it('components: main / copy / by name', () => {
     const { f, p, ids } = fixture();
     const compId = uuid() as Uuid;
