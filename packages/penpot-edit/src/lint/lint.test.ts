@@ -122,6 +122,81 @@ describe('unnamed-layer', () => {
     expect(lint([icon, p, card, r, t], 'unnamed-layer').map((i) => i.name)).toEqual(['Rectangle']);
   });
 
+  it('a text-free card (background, avatar, divider) is UI, not artwork', () => {
+    const card = frame({ name: 'Profile card', x: 0, y: 0, width: 300, height: 120 });
+    const at = { parentId: card.id, frameId: card.id };
+    const bg = rect({ name: 'Rectangle', x: 0, y: 0, width: 300, height: 120, ...at });
+    const avatar = rect({
+      name: 'Ellipse',
+      x: 16,
+      y: 16,
+      width: 48,
+      height: 48,
+      ...at,
+      type: 'circle',
+    });
+    const divider = vector({ name: 'Path', x: 16, y: 80, width: 268, height: 1, ...at });
+    const shapes = [card, bg, avatar, divider];
+    expect(lint(shapes, 'unnamed-layer').map((i) => i.name)).toEqual([
+      'Rectangle',
+      'Ellipse',
+      'Path',
+    ]);
+    // a card with a background and one divider: a tie, still UI at card size
+    expect(lint([card, bg, divider], 'unnamed-layer').map((i) => i.name)).toEqual([
+      'Rectangle',
+      'Path',
+    ]);
+    // the same rect + path at icon size is an icon (a check box)
+    const icon = frame({ name: 'Check icon', x: 400, y: 0, width: 24, height: 24 });
+    const box = rect({
+      name: 'Rectangle',
+      x: 400,
+      y: 0,
+      width: 24,
+      height: 24,
+      parentId: icon.id,
+      frameId: icon.id,
+    });
+    const tick = vector({
+      name: 'Path',
+      x: 404,
+      y: 6,
+      width: 16,
+      height: 12,
+      parentId: icon.id,
+      frameId: icon.id,
+    });
+    expect(lint([icon, box, tick], 'unnamed-layer')).toEqual([]);
+    // mostly paths, any size: artwork; an svg-raw anywhere: artwork
+    const art = frame({ name: 'Hills', x: 0, y: 200, width: 400, height: 200 });
+    const hill = (n: number) =>
+      vector({
+        name: 'Path',
+        x: n * 50,
+        y: 250,
+        width: 200,
+        height: 100,
+        parentId: art.id,
+        frameId: art.id,
+      });
+    const sky = rect({
+      name: 'Rectangle',
+      x: 0,
+      y: 200,
+      width: 400,
+      height: 200,
+      parentId: art.id,
+      frameId: art.id,
+    });
+    expect(lint([art, sky, hill(0), hill(1)], 'unnamed-layer')).toEqual([]);
+    const raw = {
+      ...rect({ name: 'svg-raw', parentId: card.id, frameId: card.id }),
+      type: 'svg-raw',
+    } as unknown as Shape;
+    expect(lint([card, bg, avatar, raw], 'unnamed-layer')).toEqual([]);
+  });
+
   it('skips shapes inside component copies (names come from the main)', () => {
     const b = frame({
       name: 'Card',

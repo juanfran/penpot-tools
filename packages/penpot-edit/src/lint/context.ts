@@ -111,8 +111,12 @@ export class LintContext {
   /**
    * An illustration / icon container: a group or a board without layout
    * whose whole subtree is vector shapes (paths, bools, ellipses, rects,
-   * svg-raw, groups), at least one of them not a rect. Its children overlap
-   * and carry raw colours on purpose (SVG imports, drawn artwork).
+   * svg-raw, groups), at least one of them not a rect, and that reads as
+   * drawn rather than as UI: an svg-raw in it (an SVG import), more drawn
+   * shapes (paths, bools) than rects and ellipses, or icon size (≤ 64px a
+   * side). Its children overlap and carry raw colours on purpose (SVG
+   * imports, drawn artwork). A text-free card (background rect, avatar
+   * ellipse, divider path) is UI: its layers are checked.
    */
   isArtwork(s: Rec): boolean {
     const t = s['type'];
@@ -121,19 +125,30 @@ export class LintContext {
     const memo = this.artworkMemo.get(id);
     if (memo !== undefined) return memo;
     let vector = false;
+    let raw = false;
+    let drawn = 0;
+    let plain = 0;
     const ok = (n: Rec, depth: number): boolean => {
       if (depth > 50) return false;
       for (const c of this.children(String(n['id']))) {
         const ct = c['type'];
-        if (ct === 'path' || ct === 'bool' || ct === 'circle' || ct === 'svg-raw') vector = true;
-        else if (ct === 'group') {
+        if (ct === 'path' || ct === 'bool' || ct === 'svg-raw') {
+          vector = true;
+          drawn++;
+          if (ct === 'svg-raw') raw = true;
+        } else if (ct === 'circle') {
+          vector = true;
+          plain++;
+        } else if (ct === 'group') {
           if (!ok(c, depth + 1)) return false;
-        } else if (ct !== 'rect') return false;
+        } else if (ct === 'rect') plain++;
+        else return false;
         if (ct === 'bool' && !ok(c, depth + 1)) return false;
       }
       return true;
     };
-    const res = ok(s, 0) && vector;
+    const icon = Number(s['width'] ?? Infinity) <= 64 && Number(s['height'] ?? Infinity) <= 64;
+    const res = ok(s, 0) && vector && (raw || drawn > plain || icon);
     this.artworkMemo.set(id, res);
     return res;
   }
