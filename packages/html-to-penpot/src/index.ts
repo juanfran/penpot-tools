@@ -1,12 +1,13 @@
 import type { Uuid } from '@penpot-tools/converter/types';
 import { penpotFontCatalog } from '@penpot-tools/penpot-text';
-import { familyHint, measureHtml } from './measure/headless';
+import { familyHint, measureHtml, viewportWidth } from './measure/headless';
 import { prevalidateHtml } from './measure/prevalidate';
 import { buildTree, ROOT_ID } from './build/tree';
 import { measureTextJobs } from './build/measure-texts';
 import { mergeFittedNodes, textFitOverrides } from './build/text-fit';
 import { penpotFontsCss } from './build/fonts';
 import { placeFreeSpot } from './build/placement';
+import { isFixedLength } from './layout/layout-item';
 import { regObjectsChange, shapesToAddChanges } from './changes/builder';
 import { resolveTypographies, typographyFamily } from './build/typography';
 import type { BuildContext, BuiltShapes, ChangeBundle, MeasuredNode } from './types';
@@ -22,7 +23,12 @@ export type {
   CatalogToken,
   TokenCatalog,
 } from './types';
-export { measureHtml, PREFLIGHT_CSS, type SizeOverride } from './measure/headless';
+export {
+  DEFAULT_VIEWPORT_WIDTH,
+  measureHtml,
+  PREFLIGHT_CSS,
+  type SizeOverride,
+} from './measure/headless';
 export { prevalidateHtml } from './measure/prevalidate';
 export {
   buildTree,
@@ -83,6 +89,31 @@ export function normalizeVarNames(html: string): string {
   return html.replace(/var\(\s*--([A-Za-z0-9_\-.]+)/g, (m, name: string) =>
     name.includes('.') ? m.replace(name, name.replace(/\./g, '-')) : m,
   );
+}
+
+/**
+ * A top-level block without a width of its own is as wide as the measuring
+ * viewport (CSS: `width:auto` fills the containing block). Kept, as CSS
+ * says, but a 2400px board is rarely what the author meant.
+ */
+function viewportWidthWarnings(
+  nodes: readonly MeasuredNode[],
+  tree: ReturnType<typeof buildTree>,
+  viewport: number,
+): string[] {
+  const out: string[] = [];
+  for (const n of nodes) {
+    if (n.parentIndex !== null || isFixedLength(n.authored?.['width'])) continue;
+    if (Math.abs(n.rect.width - viewport) > 0.5) continue;
+    const id = tree.nodeToShape.get(n.index);
+    const shape = id ? tree.shapes.find((s) => s.id === id) : undefined;
+    // An auto-width text sizes itself from its content in Penpot.
+    if (!shape || (shape as { growType?: string }).growType === 'auto-width') continue;
+    out.push(
+      `${JSON.stringify(shape.name)}: no width set: it took the ${viewport}px import viewport; set a width (or width:fit-content)`,
+    );
+  }
+  return out;
 }
 
 export async function buildShapesFromHtml(
@@ -182,7 +213,13 @@ export async function buildShapesFromHtml(
     rootShapeName: tree.rootShapeName,
     nodeToShape: tree.nodeToShape,
     shapeToNode: tree.shapeToNode,
-    warnings: [...prevalidation.warnings, ...walkerWarnings, ...tree.warnings, ...textWarnings],
+    warnings: [
+      ...prevalidation.warnings,
+      ...walkerWarnings,
+      ...tree.warnings,
+      ...viewportWidthWarnings(nodes, tree, viewportWidth(ctx.maxWidth)),
+      ...textWarnings,
+    ],
     measured: nodes,
     referencedTokens: tree.referencedTokens,
     groupIds: tree.groupIds,

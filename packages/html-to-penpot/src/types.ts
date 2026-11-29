@@ -432,7 +432,10 @@ export interface BuildContext {
   autoLoadFonts?: boolean;
   /** Background of the headless document; only matters for measuring. */
   background?: string;
-  /** Hard cap for the headless viewport. */
+  /**
+   * Width of the headless viewport (default 2400): what a top-level block
+   * without a width takes (warned), and the shrink-to-fit / `%` / `vw` limit.
+   */
   maxWidth?: number;
   maxHeight?: number;
 }

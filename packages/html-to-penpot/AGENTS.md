@@ -278,6 +278,17 @@ A single top-level container or text is the root itself (name: `rootName` >
 `data-name` > `New design`); several get a synthetic white board.
 `wrap: 'never'` makes every top-level element a root under `parentId`.
 
+The measuring viewport is `maxWidth` wide (`DEFAULT_VIEWPORT_WIDTH`, 2400;
+markup import: `build.maxWidth`; `write_markup` does not expose it). A
+top-level block without an authored width fills it, as CSS says, and is
+kept that wide, with a warning (`"X": no width set: it took the 2400px
+import viewport; set a width (or width:fit-content)`; auto-width texts size
+themselves and are not warned). A smaller default would not be strictly
+better: the viewport is also the limit of shrink-to-fit boxes (a
+`fit-content` / absolute board with a long line wraps at it) and what `%` /
+`vw` resolve against, so 1440 would silently re-wrap and resize existing
+imports; the warning names the cause instead.
+
 ## Warnings
 
 Every CSS value or element not mapped exactly is reported, grouped per

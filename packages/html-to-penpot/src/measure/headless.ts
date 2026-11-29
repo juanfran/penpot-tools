@@ -49,6 +49,12 @@ img, video { max-width: 100%; height: auto; }
 [hidden] { display: none; }
 `.trim();
 
+/**
+ * Width of the measuring viewport (`MeasureInput.maxWidth` / `BuildContext.maxWidth`
+ * override it): what a top-level block without a width of its own takes.
+ */
+export const DEFAULT_VIEWPORT_WIDTH = 2400;
+
 let browserPromise: Promise<Browser> | null = null;
 
 function getBrowser(): Promise<Browser> {
@@ -250,6 +256,11 @@ ${extraCss ? `<style data-penpot-typography>${extraCss}</style>` : ''}
  * Coordinates in `node.rect` are already shifted so the bounding box of all
  * visible content sits at `(0, 0)` — the same trick the screenshot tool uses.
  */
+/** The viewport width `measureHtml` lays out in. */
+export function viewportWidth(maxWidth?: number): number {
+  return Math.max(1, maxWidth ?? DEFAULT_VIEWPORT_WIDTH);
+}
+
 export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
   const fontWarnings: string[] = [];
   // Resolve webfonts BEFORE booting Chromium so the @font-face block is part
@@ -277,7 +288,7 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
   const browser = await getBrowser();
   const context = await browser.newContext({
     viewport: {
-      width: Math.max(1, input.maxWidth ?? 2400),
+      width: viewportWidth(input.maxWidth),
       height: Math.max(1, input.maxHeight ?? 6000),
     },
     deviceScaleFactor: 1,
