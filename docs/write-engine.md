@@ -70,7 +70,10 @@ internals live in each package's README / AGENTS.md; this file is the map.
    `undo({writeId})` is another `executeWrite` of the inverse, itself undoable.
    Derived attributes changed since (a text's position-data, a layout's
    positions and fill/hug/auto sizes) are not conflicts: the inverse skips
-   them and the layout pass recomputes them (`undo-derived.ts`).
+   them and the layout pass recomputes them (`undo-derived.ts`), unless the
+   undo itself makes them the layer's own again (sizing back to fixed, a
+   text back to fixed width, a layer moved back out of a layout: judged on
+   the simulated inverse); then the old box is restored.
    A token-library write whose layers changed since is undone at the token
    level instead (library inverse + re-resolve the layers from the current
    file; `packages/penpot-edit/src/tokens/README.md`).

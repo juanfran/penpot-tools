@@ -12,8 +12,16 @@
  * recomputed values stay; the layout pass recomputes them again for what
  * the undo changes) and a text whose content or size the undo restores is
  * measured again.
+ *
+ * "Derived" is judged twice: in the current file (does the change since
+ * block the undo?) and in the file the inverse leaves (is the value still
+ * the layout's?). An undo that restores fixed sizing, a fixed-width text or
+ * a layer's place outside a layout makes the old value the layer's own
+ * again: it is restored, with the rest of the box so the geometry stays
+ * coherent (the layout pass then places it if it is still a flow child).
  */
 import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
+import { applyChanges } from './apply/index.ts';
 import type { Objects, ShapeRecord } from './apply/util.ts';
 import { layoutKind } from './layout/props.ts';
 import { entityKey } from './partition.ts';
@@ -80,8 +88,11 @@ const TEXT_SOURCE = new Set(['content', 'width', 'height', 'selrect', 'growType'
 /**
  * The inverse without the derived attributes that changed since the write,
  * for the layers of `failures` (all derived-only): their current values are
- * kept. A text the inverse still re-styles or resizes loses its
- * position-data, so the layout pass measures it again.
+ * kept while they stay derived once the inverse is applied. An attribute
+ * the inverse makes the layer's own again (sizing back to fixed, a text
+ * back to fixed width, the layer back out of a layout) is restored, and
+ * then so is its whole box. A text the inverse still re-styles or resizes
+ * loses its position-data, so the layout pass measures it again.
  */
 export function relaxDerived(
   file: ReplicaFile,
@@ -89,15 +100,26 @@ export function relaxDerived(
   failures: readonly PreconditionFailure[],
 ): Change[] {
   if (!failures.length) return [...inverse];
+  // the file the full inverse leaves
+  const after = structuredClone(file);
+  applyChanges(after, inverse);
   const drop = new Map<string, Set<string>>();
   for (const f of failures) {
-    const attrs = new Set(f.changedAttrs ?? []);
-    // geometry stays coherent: a box the layout changed keeps all of it
-    if ([...attrs].some((a) => GEOMETRY.has(a))) {
-      const objects = file.data.pagesIndex[f.pageId]?.objects as Objects | undefined;
-      const s = objects?.[f.shapeId];
-      if (objects && s) for (const a of derivedAttrs(objects, s)) if (GEOMETRY.has(a)) attrs.add(a);
+    const changed = f.changedAttrs ?? [];
+    const objects = after.data.pagesIndex[f.pageId]?.objects as Objects | undefined;
+    const s = objects?.[f.shapeId];
+    // a layer the inverse removes: nothing of it is kept anyway
+    if (!objects || !s) {
+      drop.set(entityKey(f), new Set(changed));
+      continue;
     }
+    const still = derivedAttrs(objects, s);
+    const restored = changed.some((a) => GEOMETRY.has(a) && !still.has(a));
+    const attrs = new Set(changed.filter((a) => still.has(a) && !(restored && GEOMETRY.has(a))));
+    // geometry stays coherent: a box the layout changed keeps all of it,
+    // unless part of it is restored (then all of it is)
+    if (!restored && changed.some((a) => GEOMETRY.has(a)))
+      for (const a of still) if (GEOMETRY.has(a)) attrs.add(a);
     drop.set(entityKey(f), attrs);
   }
   const out: Change[] = [];
