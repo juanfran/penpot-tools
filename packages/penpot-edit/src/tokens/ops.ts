@@ -197,8 +197,15 @@ function needSet(b: PlanBuilder, ref: SetRef): TokenSetModel {
 
 function needTheme(b: PlanBuilder, ref: ThemeRef): TokenThemeModel {
   const t = findTheme(lib(b), ref);
-  if (!t || isHiddenTheme(t)) b.fail(`theme "${ref}" not found`);
-  return t;
+  if (t && !isHiddenTheme(t)) return t;
+  const themes = lib(b).themes.filter((x) => !isHiddenTheme(x));
+  const path = (x: TokenThemeModel) => (x.group ? `${x.group}/${x.name}` : x.name);
+  const same = themes.filter((x) => x.name === ref);
+  b.fail(
+    same.length > 1
+      ? `theme "${ref}" is in several groups: use one of ${same.map((x) => `"${path(x)}"`).join(', ')}`
+      : `theme "${ref}" not found (themes, as "Group/Name": ${themes.map((x) => `"${path(x)}"`).join(', ') || 'none'})`,
+  );
 }
 
 /** The token `name`, in `set` or (when not given) in the only set that has it. */

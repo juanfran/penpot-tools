@@ -65,6 +65,28 @@ function pngSize(buf: Buffer): { width: number; height: number } {
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
 }
 
+/** Penpot's canvas colour when a page has no background of its own. */
+export const PENPOT_CANVAS = '#E8E9EA';
+
+/**
+ * What a page or several layers are composed on: the page's background (else
+ * Penpot's canvas), as in the editor. Left transparent, the space between
+ * boards reads as black in most image viewers. One layer stays transparent,
+ * like a Penpot PNG export.
+ */
+export function shotBackground(
+  file: ReplicaFile,
+  pageId: string,
+  ids: readonly string[],
+): string | undefined {
+  if (ids.length === 1) return undefined;
+  const page = file.data.pagesIndex[pageId as never] as unknown as
+    | { background?: unknown; options?: { background?: unknown } }
+    | undefined;
+  const bg = page?.background ?? page?.options?.background;
+  return typeof bg === 'string' && /^#[0-9a-f]{3,8}$/i.test(bg) ? bg : PENPOT_CANVAS;
+}
+
 export async function takeShot(req: ShotRequest): Promise<Shot> {
   const maxW = req.maxWidth ?? DEFAULT_SCREENSHOT_MAX_WIDTH;
   const maxH = req.maxHeight ?? DEFAULT_SCREENSHOT_MAX_HEIGHT;
@@ -74,7 +96,16 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
     if (!cap.ok) reason = `Penpot renderer unavailable: ${cap.reason}`;
     else {
       try {
+        const background =
+          req.ids.length === 1
+            ? undefined
+            : shotBackground(
+                req.file ?? (await req.ctx.store.get(req.fileId as never)),
+                req.pageId,
+                req.ids,
+              );
         const r = await renderWithPenpot({
+          ...(background ? { background } : {}),
           baseUrl: req.ctx.baseUrl,
           token: req.ctx.token,
           fileId: req.fileId,

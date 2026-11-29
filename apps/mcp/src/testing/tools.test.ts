@@ -102,6 +102,28 @@ describe('get_html editable → write_markup patch', () => {
     expect(updates()).toHaveLength(0);
   }, 60_000);
 
+  it('the whole get_html text goes back as is: header first, prose above it ignored', async () => {
+    await setup();
+    const read = await h!.callTool('get_html', { editable: true, shapeId: fx.ids.card });
+    expect(read.text.startsWith('<!-- penpot file=')).toBe(true);
+    const whole = await h!.callTool('write_markup', { markup: read.text });
+    expect(whole.isError, whole.text).toBe(false);
+    expect(whole.text).toMatch(/nothing to write/);
+    // an agent's own lines above the header are not markup either
+    const prose = `Here is the card with a new title:\n${read.text.replace('Lemon risotto', 'Pea risotto')}`;
+    const res = await h!.callTool('write_markup', { markup: prose });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).not.toMatch(/ignored \d+ chars/);
+    expect(sentChanges().map((c) => c.type)).toEqual(['mod-obj']);
+    // elements above it are dropped too, but said
+    const again = await readEditable(fx.ids.card);
+    const el = await h!.callTool('write_markup', {
+      markup: `<div>stray</div>\n${again}`,
+      dryRun: true,
+    });
+    expect(el.text).toMatch(/ignored 16 chars before the <!-- penpot … --> header/);
+  }, 60_000);
+
   it('editing one text is exactly one mod-obj, ids kept', async () => {
     await setup();
     const markup = await readEditable(fx.ids.card);
@@ -610,6 +632,44 @@ describe('tokens', () => {
     const tokens = await h!.callTool('get_page_tokens');
     expect(tokens.text).toMatch(/set "Kitchen" \(active\)/);
     expect(tokens.text).toMatch(/color\.brand var\(--color-brand\) color #1d6f42/);
+  });
+
+  it('undo of a token update after later edits of its layers: token level, says so', async () => {
+    await setup();
+    const fillOf = () => (shape(fx.ids.button)['fills'] as Array<{ fillColor: string }>)[0]!;
+    await h!.callTool('tokens', {
+      ops: [
+        {
+          op: 'create-set',
+          name: 'Kitchen',
+          tokens: [{ name: 'c', type: 'color', value: '#1d6f42' }],
+        },
+        { op: 'apply', ids: [fx.ids.button], token: 'c' },
+      ],
+    });
+    const upd = await h!.callTool('tokens', {
+      ops: [{ op: 'update-token', name: 'c', value: '#aa0000' }],
+    });
+    expect(fillOf().fillColor).toBe('#aa0000');
+    // a later write sets the layer's fill by hand (which unbinds the token)
+    await h!.callTool('edit', {
+      ops: [
+        {
+          op: 'set',
+          ids: [fx.ids.button],
+          props: { fills: [{ fillColor: '#aa0000', fillOpacity: 0.5 }] },
+        },
+      ],
+    });
+    const u = await h!.callTool('undo', { writeId: writeIdOf(upd.text)! });
+    expect(u.isError, u.text).toBe(false);
+    expect(u.text).toMatch(
+      /undone at the token level: 1 token library change\(s\) reverted, then 0 layer\(s\) re-resolved .*; 1 layer\(s\) changed since the write \(fills\) are not reverted/,
+    );
+    expect(u.text).not.toMatch(/changed after write/);
+    expect(server().tokens!.sets[0]!.tokens[0]!.value).toBe('#1d6f42');
+    // the later hand-set fill is kept, not reverted
+    expect(fillOf()).toMatchObject({ fillColor: '#aa0000', fillOpacity: 0.5 });
   });
 
   it('link-matching links the values equal to one token and lists ambiguous ones', async () => {

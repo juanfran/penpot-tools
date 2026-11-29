@@ -13,7 +13,7 @@ import { entityKey, partitionChanges } from './partition.ts';
 import { checkPreconditions } from './preconditions.ts';
 import { simulate } from './simulate.ts';
 import { diffOf } from './diff.ts';
-import { withTokenResync } from './tokens/resync.ts';
+import { isDerivedTokenWrite, isTokenLibraryChange, withTokenResync } from './tokens/resync.ts';
 import type { Precondition, ReplicaFile, Uuid, WritePlan } from './types.ts';
 
 export interface JournalEntry {
@@ -102,7 +102,7 @@ export class Journal {
    * touched entity. Parts whose entities changed after the write are left
    * out and explained in `warnings`; `refused` lists them.
    */
-  async planUndo(file: ReplicaFile, writeId: string): Promise<WritePlan & { refused: string[] }> {
+  async planUndo(file: ReplicaFile, writeId: string): Promise<UndoPlan> {
     const entries = await this.list(file.id);
     const entry = entries.find((e) => e.writeId === writeId);
     if (!entry) throw new UndoNotFoundError(writeId, file.id);
@@ -113,6 +113,13 @@ export class Journal {
     for (const note of entry.inexact ?? []) warnings.push(note);
 
     const failures = checkPreconditions(file, entry.postconditions);
+    // Token-library changes plus the shape values derived from them, with
+    // layers changed since (a later reflow, typically): undo the library and
+    // derive the layers again from the current file, instead of refusing
+    // every layer that moved.
+    if (failures.length && isDerivedTokenWrite(entry.changes)) {
+      return tokenLevelUndo(file, entry, failures, warnings);
+    }
     for (const f of failures) refused.push(`changed after write ${writeId}: ${f.reason}`);
     const failedKeys = new Set(failures.map((f) => entityKey(f)));
     const { kept, dropped } = partitionChanges(file, entry.inverse, failedKeys);
@@ -135,4 +142,62 @@ export class Journal {
       atomic: false,
     });
   }
+}
+
+export interface UndoPlan extends WritePlan {
+  refused: string[];
+  /** Set when the write was undone at the token level: what was done, one line. */
+  tokenLevel?: string;
+}
+
+const LIBRARY_KINDS = new Set(['token', 'token-set', 'token-theme']);
+
+/**
+ * Undo a derived token write by its library changes only: their inverse
+ * (minus what someone changed since), then every layer that applies a token
+ * re-resolved from the current file (`withTokenResync`), so later layout or
+ * other edits of those layers are kept and never block the undo.
+ */
+function tokenLevelUndo(
+  file: ReplicaFile,
+  entry: JournalEntry,
+  failures: ReturnType<typeof checkPreconditions>,
+  warnings: string[],
+): UndoPlan {
+  const refused: string[] = [];
+  const libFailures = failures.filter((f) => LIBRARY_KINDS.has(f.kind ?? 'shape'));
+  for (const f of libFailures) refused.push(`changed after write ${entry.writeId}: ${f.reason}`);
+  const failedKeys = new Set(libFailures.map((f) => entityKey(f)));
+  const library = entry.inverse.filter(isTokenLibraryChange);
+  const { kept, dropped } = partitionChanges(file, library, failedKeys);
+  for (const d of dropped) refused.push(`not undoing ${d.change.type} (${d.reason})`);
+  const preconditions = entry.postconditions.filter(
+    (p) => LIBRARY_KINDS.has(p.kind ?? 'shape') && !failedKeys.has(entityKey(p)),
+  );
+  const sim = simulate(file, kept);
+  const plan = withTokenResync(file, {
+    changes: kept,
+    inverse: sim.inverse,
+    preconditions,
+    diff: diffOf(file, sim.post, kept),
+    warnings: [...warnings, ...refused],
+    rootIds: [],
+    atomic: false,
+  });
+  const layers = new Set(plan.changes.slice(kept.length).map((c) => (c as { id?: string }).id))
+    .size;
+  const later = failures.filter((f) => !LIBRARY_KINDS.has(f.kind ?? 'shape'));
+  const attrs = [...new Set(later.flatMap((f) => f.changedAttrs ?? []))];
+  const shown = attrs.slice(0, 6).join(', ') + (attrs.length > 6 ? ', …' : '');
+  return {
+    ...plan,
+    refused,
+    tokenLevel:
+      `undone at the token level: ${kept.length} token library change(s) reverted` +
+      (dropped.length ? ` (${dropped.length} not: changed since)` : '') +
+      `, then ${layers} layer(s) re-resolved from their tokens on the current file` +
+      (later.length
+        ? `; ${later.length} layer(s) changed since the write${shown ? ` (${shown})` : ''} are not reverted, only their token values re-resolved`
+        : ''),
+  };
 }

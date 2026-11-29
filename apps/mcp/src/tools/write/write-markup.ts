@@ -14,6 +14,7 @@ import { prewarmRenderer } from '../../shots.ts';
 import { readState, requireWriteToken } from '../../state.ts';
 import {
   EDITABLE_OPTIONS,
+  fromHeader,
   looksEditable,
   mediaForImport,
   parseMarkupHeader,
@@ -174,11 +175,18 @@ export function registerWriteMarkupTool(server: McpServer): void {
           `write_markup: target ${target} is not on page ${pageId}. Pass target (shape id or 'page') and pageId, or send the markup with its <!-- penpot … --> header.`,
         );
       }
+      // Anything above the header (a title line, notes) is not markup.
+      const cut = fromHeader(args.markup);
+      if (/<[a-z]/i.test(cut.dropped)) {
+        warnings.push(
+          `ignored ${cut.dropped.length} chars before the <!-- penpot … --> header (elements go after it): "${cut.dropped.slice(0, 60)}"`,
+        );
+      }
       const plan = await planMarkupPatch({
         file: base,
         pageId: pageId as never,
         target: target as never,
-        markup: args.markup,
+        markup: cut.markup,
         prune: args.prune,
         ...(penpot ? { penpot } : {}),
         serialize: { ...EDITABLE_OPTIONS, pageId: pageId as never },

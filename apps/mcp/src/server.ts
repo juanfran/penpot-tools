@@ -382,7 +382,7 @@ function registerReadTools(server: McpServer): void {
     {
       title: 'Bounded page tree and node finder',
       description:
-        'The page as a bounded tree (ids, names, types, bounds, text previews, layout, flags, commentCount). maxDepth/maxNodes cap it; query/types/scopeId add flat matches. For selectors use find.',
+        'The page as a bounded tree (ids, names, types, bounds, text previews, layout, flags, commentCount). maxDepth/maxNodes cap it (treeMeta lists where depth stopped); scopeId roots it at a layer; query/types add flat matches. For selectors use find.',
       inputSchema: {
         fileId,
         pageId,
@@ -417,7 +417,10 @@ function registerReadTools(server: McpServer): void {
           .min(1)
           .max(9)
           .optional(),
-        scopeId: z.string().optional().describe('Only this node and its descendants.'),
+        scopeId: z
+          .string()
+          .optional()
+          .describe('Tree rooted at this layer; query/types search only inside it.'),
         maxResults: z.number().int().min(1).max(200).optional().describe('Default 50.'),
       },
       annotations: READ_ANNOTATIONS,

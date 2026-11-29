@@ -27,8 +27,32 @@ const TOKEN_LIBRARY_CHANGES = new Set<string>([
   'set-tokens-source',
 ]);
 
+export function isTokenLibraryChange(change: Change): boolean {
+  return TOKEN_LIBRARY_CHANGES.has(change.type);
+}
+
 export function changesTokenLibrary(changes: readonly Change[]): boolean {
-  return changes.some((c) => TOKEN_LIBRARY_CHANGES.has(c.type));
+  return changes.some(isTokenLibraryChange);
+}
+
+/**
+ * A write that is token-library changes plus what follows from them: the
+ * values propagated to the layers that apply the tokens and the layout
+ * reflow (no structure, no `appliedTokens` edit, nothing else). Its shape
+ * edits can be re-derived from the library, so it can be undone at the token
+ * level.
+ */
+export function isDerivedTokenWrite(changes: readonly Change[]): boolean {
+  if (!changesTokenLibrary(changes)) return false;
+  return changes.every((c) => {
+    if (isTokenLibraryChange(c) || c.type === 'reorder-children') return true;
+    if (c.type !== 'mod-obj') return false;
+    return c.operations.every(
+      (o) =>
+        (o.type === 'set' && o.attr !== 'appliedTokens') ||
+        (o.type === 'assign' && !('appliedTokens' in o.value)),
+    );
+  });
 }
 
 /**

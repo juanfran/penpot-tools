@@ -489,7 +489,7 @@ function refused(
 /** Plan + execute the undo of `writeId` in one call. */
 export async function executeUndo(
   args: Omit<ExecuteWriteArgs, 'plan' | 'undoOf'> & { writeId: string; journal?: Journal },
-): Promise<WriteResult & { refused: string[] }> {
+): Promise<WriteResult & { refused: string[]; tokenLevel?: string }> {
   const journal = args.journal ?? new Journal();
   const file = await args.store.get(args.fileId);
   const plan = await journal.planUndo(file, args.writeId);
@@ -511,6 +511,7 @@ export async function executeUndo(
     status,
     warnings: [...plan.refused, ...(res.warnings ?? [])],
     refused: plan.refused,
+    ...(plan.tokenLevel ? { tokenLevel: plan.tokenLevel } : {}),
   };
 }
 

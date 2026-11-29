@@ -61,6 +61,9 @@ internals live in each package's README / AGENTS.md; this file is the map.
 6. **Commit.** Other sessions' `lagged` changes are replayed into the replica,
    ours applied once; the inverse goes to the undo journal under a `writeId`.
    `undo({writeId})` is another `executeWrite` of the inverse, itself undoable.
+   A token-library write whose layers changed since is undone at the token
+   level instead (library inverse + re-resolve the layers from the current
+   file; `packages/penpot-edit/src/tokens/README.md`).
 
 ## Penpot facts the code depends on
 

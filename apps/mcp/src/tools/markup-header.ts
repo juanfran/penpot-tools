@@ -43,6 +43,17 @@ export function parseMarkupHeader(markup: string): MarkupHeader {
   return out;
 }
 
+/**
+ * The markup from its header on. Whatever precedes the header (a title line,
+ * the agent's own notes) is not markup and is ignored; `dropped` is what was
+ * cut, so the caller can warn when it held elements.
+ */
+export function fromHeader(markup: string): { markup: string; dropped: string } {
+  const m = HEADER_RE.exec(markup);
+  if (!m || m.index === 0) return { markup, dropped: '' };
+  return { markup: markup.slice(m.index), dropped: markup.slice(0, m.index).trim() };
+}
+
 /** True when the markup edits existing layers (patch mode). */
 export function looksEditable(markup: string): boolean {
   return HEADER_RE.test(markup) || /\sdata-id\s*=/.test(markup);

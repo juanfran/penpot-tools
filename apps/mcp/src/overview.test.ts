@@ -235,6 +235,44 @@ describe('buildPageOverview', () => {
     expect(scoped.matches?.map((match) => match.id)).toEqual(['button-b']);
   });
 
+  it('scopeId roots the tree at that layer, depth counted from it', () => {
+    const out = buildPageOverview(page, 'file-1', 'page-1', { scopeId: 'sidebar', maxDepth: 1 });
+    expect(out.tree).toMatchObject({
+      id: 'sidebar',
+      type: 'frame',
+      children: [{ id: 'button-b' }, { id: 'photo' }],
+    });
+    expect(out.treeMeta).toMatchObject({
+      returnedNodes: 3,
+      totalNodes: 3,
+      truncated: false,
+      truncatedByDepth: false,
+      scope: { id: 'sidebar', parentId: 'board', path: 'Dashboard > Sidebar' },
+    });
+    // scopeId alone is the tree, not a flat list too
+    expect(out).not.toHaveProperty('matches');
+    // with types it still filters inside the scope
+    const rects = buildPageOverview(page, 'file-1', 'page-1', {
+      scopeId: 'board',
+      types: ['rect'],
+    });
+    expect(rects.tree!.id).toBe('board');
+    expect(rects.matches?.map((m) => m.id)).toEqual(['button-a', 'button-b']);
+  });
+
+  it('says where maxDepth stopped, with the ids to scope into', () => {
+    const out = buildPageOverview(page, 'file-1', 'page-1', { maxDepth: 2 });
+    expect(out.treeMeta).toMatchObject({
+      truncatedByDepth: true,
+      depthCutIds: ['sidebar'],
+      depthCutTotal: 1,
+      next: expect.stringMatching(/scopeId/),
+    });
+    const deeper = buildPageOverview(page, 'file-1', 'page-1', { scopeId: 'sidebar' });
+    expect(deeper.tree!.children!.map((c) => c.id)).toEqual(['button-b', 'photo']);
+    expect(deeper.treeMeta).not.toHaveProperty('depthCutIds');
+  });
+
   it('caps matches and reports truncation', () => {
     const out = buildPageOverview(page, 'file-1', 'page-1', {
       types: ['rect'],

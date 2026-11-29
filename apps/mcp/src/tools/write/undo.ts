@@ -16,7 +16,7 @@ export function registerUndoTool(server: McpServer): void {
     {
       title: 'Undo a write',
       description:
-        'Undo a write by its writeId (from any write response, kept in the journal across restarts). Parts whose layers changed after that write are not undone and are listed.',
+        'Undo a write by its writeId (from any write response, kept in the journal across restarts). Parts whose layers changed after that write are not undone and are listed; a token edit is undone in the library and its layers re-resolved.',
       inputSchema: {
         writeId: z.string().min(1),
         fileId: z.string().optional().describe('Needed only for writes made by another process.'),
@@ -57,6 +57,7 @@ export function registerUndoTool(server: McpServer): void {
       const status = res.status ?? 'written';
       const lines = [
         `undo ${writeId}: ${status === 'written' ? `undone · writeId ${res.writeId} (undo it to redo)` : status} · revn ${res.revn}`,
+        ...(res.tokenLevel ? [res.tokenLevel] : []),
       ];
       const post =
         status === 'dry-run' ? res.preview : (ctx.store.peek(target as Uuid) ?? undefined);

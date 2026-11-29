@@ -326,6 +326,13 @@ export interface PageOverview {
     truncated: boolean;
     truncatedByDepth: boolean;
     truncatedByNodeLimit: boolean;
+    /** Layers whose children maxDepth cut (first DEPTH_CUT_IDS), and how many there are. */
+    depthCutIds?: string[];
+    depthCutTotal?: number;
+    /** What to call to see below the cut. */
+    next?: string;
+    /** The tree is rooted at this layer (`scopeId`): its parent and layer path. */
+    scope?: { id: string; parentId: string; path: string };
     /** How `children` are ordered. */
     childOrder: string;
   };
@@ -473,9 +480,14 @@ function baseOverviewNode(
   return node;
 }
 
+/** How many depth-cut layer ids the overview lists. */
+const DEPTH_CUT_IDS = 20;
+
 interface TreeBuildState {
   returnedNodes: number;
   truncatedByDepth: boolean;
+  depthCut: string[];
+  depthCutTotal: number;
   truncatedByNodeLimit: boolean;
   commentCounts?: Map<string, number>;
 }
@@ -522,6 +534,8 @@ function buildTreeNode(
   if (depth >= maxDepth) {
     node.childrenOmitted = childrenIds.length;
     state.truncatedByDepth = true;
+    state.depthCutTotal += 1;
+    if (state.depthCut.length < DEPTH_CUT_IDS) state.depthCut.push(shape.id);
     return node;
   }
 
@@ -704,26 +718,44 @@ export function buildPageOverview(
     }));
   }
 
+  if (options.scopeId && !page.objects[options.scopeId]) {
+    throw new Error(
+      `Overview scope ${options.scopeId} not found on page ${pageId}. Call get_page_overview without scopeId to discover valid node ids.`,
+    );
+  }
+  const scope = options.scopeId && options.scopeId !== root?.id ? options.scopeId : undefined;
+
   if (options.includeTree !== false) {
     const maxDepth = Math.max(0, Math.min(options.maxDepth ?? DEFAULT_TREE_DEPTH, 8));
     const maxNodes = Math.max(1, Math.min(options.maxNodes ?? DEFAULT_TREE_MAX_NODES, 2000));
     const state: TreeBuildState = {
       returnedNodes: 0,
       truncatedByDepth: false,
+      depthCut: [],
+      depthCutTotal: 0,
       truncatedByNodeLimit: false,
       commentCounts,
     };
-    const tree: PageTreeNode = {
-      id: pageId,
-      name: page.name,
-      type: 'page',
-      childCount: rootChildIds.length,
-      descendantCount: result.totalShapes,
-    };
-    if (options.comments && options.comments.length > 0) {
-      tree.commentCount = options.comments.length;
+    let tree: PageTreeNode;
+    let totalNodes = result.totalShapes;
+    if (scope) {
+      // Rooted at the scope layer: maxDepth counts from it.
+      const shape = page.objects[scope]!;
+      tree = buildTreeNode(page.objects, scope, 0, maxDepth, maxNodes, state)!;
+      totalNodes = 1 + descendantCount(page.objects, shape);
+    } else {
+      tree = {
+        id: pageId,
+        name: page.name,
+        type: 'page',
+        childCount: rootChildIds.length,
+        descendantCount: result.totalShapes,
+      };
+      if (options.comments && options.comments.length > 0) {
+        tree.commentCount = options.comments.length;
+      }
     }
-    if (rootChildIds.length > 0) {
+    if (!scope && rootChildIds.length > 0) {
       if (maxDepth === 0) {
         tree.childrenOmitted = rootChildIds.length;
         state.truncatedByDepth = true;
@@ -742,14 +774,31 @@ export function buildPageOverview(
       }
     }
     result.tree = tree;
+    const shape = scope ? page.objects[scope]! : undefined;
     result.treeMeta = {
       maxDepth,
       maxNodes,
       returnedNodes: state.returnedNodes,
-      totalNodes: result.totalShapes,
-      truncated: state.returnedNodes < result.totalShapes,
+      totalNodes,
+      truncated: state.returnedNodes < totalNodes,
       truncatedByDepth: state.truncatedByDepth,
       truncatedByNodeLimit: state.truncatedByNodeLimit,
+      ...(state.depthCutTotal > 0
+        ? {
+            depthCutIds: state.depthCut,
+            depthCutTotal: state.depthCutTotal,
+            next: 'scopeId: one of depthCutIds shows its subtree',
+          }
+        : {}),
+      ...(shape
+        ? {
+            scope: {
+              id: shape.id,
+              parentId: shape.parentId,
+              path: [...ancestorNames(page.objects, shape, root?.id), shape.name].join(' > '),
+            },
+          }
+        : {}),
       childOrder: CHILD_ORDER,
     };
   }
@@ -759,14 +808,10 @@ export function buildPageOverview(
     ? [...new Set(options.queryFields)]
     : ['name', 'text'];
   const types = options.types?.length ? [...new Set(options.types)] : undefined;
-  const searchRequested = !!query || !!types || !!options.scopeId;
+  // scopeId alone re-roots the tree; it lists flat matches only without one.
+  const searchRequested =
+    !!query || !!types || (!!options.scopeId && options.includeTree === false);
   if (!searchRequested) return result;
-
-  if (options.scopeId && !page.objects[options.scopeId]) {
-    throw new Error(
-      `Overview scope ${options.scopeId} not found on page ${pageId}. Call get_page_overview without scopeId to discover valid node ids.`,
-    );
-  }
 
   const documentOrder = collectDocumentOrder(page.objects, root);
   let allowedIds: Set<string> | undefined;

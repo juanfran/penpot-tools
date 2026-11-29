@@ -118,9 +118,13 @@ export function findTheme(
     const i = ref.lastIndexOf('/');
     const group = i >= 0 ? ref.slice(0, i) : '';
     const name = i >= 0 ? ref.slice(i + 1) : ref;
-    return lib.themes.find(
+    const exact = lib.themes.find(
       (t) => (t.group ?? '') === group && t.name === name && !isHiddenTheme(t),
     );
+    if (exact || i >= 0) return exact;
+    // A bare name: the theme of that name in any group, when only one has it.
+    const named = lib.themes.filter((t) => t.name === ref && !isHiddenTheme(t));
+    return named.length === 1 ? named[0] : undefined;
   }
   if (ref.id) return lib.themes.find((t) => t.id === ref.id);
   return lib.themes.find(

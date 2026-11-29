@@ -47,7 +47,8 @@ preconditions), validates them, sends them, and journals their inverse.
   APPROXIMATE preview with \`screenshot:true\`).
 - \`screenshot: true\` returns Penpot's own render of the boards you touched.
 - \`undo({ writeId })\` undoes a write (journaled on disk). Parts whose layers
-  someone changed afterwards are kept and listed.
+  someone changed afterwards are kept and listed. A token edit is undone in
+  the library and its layers re-resolved, so later layout changes never block it.
 - Refused writes (\`isError\`) wrote nothing: fix what they list and retry.
 - Several agents/processes can write at once: writes to one file are queued
   and locked; a layer changed by someone else since you read it is refused
@@ -78,6 +79,7 @@ preconditions), validates them, sends them, and journals their inverse.
 2. Edit the markup and send it back **with its first line**
    (\`<!-- penpot file=… page=… target=… rev=… -->\`): it pins the target and the
    revision you read, so concurrent edits are detected instead of reverted.
+   Anything before that header is ignored (elements there are warned).
 3. Unchanged markup = "nothing to write". Only what you changed is written;
    ids, components, comments and prototypes are kept.
 4. After a write, re-read before patching again (new layers get ids, layouts
@@ -185,7 +187,7 @@ in front of X. Indexes are 0-based.
 | rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\`; with a selector \`{index}\` (1-based) is reading order: a flex board's visual order, a grid's cells row by row, elsewhere top-to-bottom then left-to-right; an \`ids\` list keeps its own order |
 | hide / show / lock / unlock | — |
 | group / ungroup / wrap-in-board | \`name\`; wrap-in-board: \`layout: flex\\|grid\`, \`props\` |
-| set | \`props\`: name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH/V text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutPadding layoutJustifyContent layoutAlignItems layoutWrapType layoutGrid* layoutItemHSizing/VSizing layoutItemMin/Max* layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin proportionLock |
+| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock |
 
 Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fills:[{fillColor:'#111111', fillOpacity:1}]}}\`.
 On a text, \`fills\` and the font props are written into every paragraph and
@@ -241,7 +243,7 @@ In markup a token is \`var(--name)\` with every \`.\` of its name turned into
 | create-token / update-token / rename-token / delete-token | \`set\`, \`name\`, \`type\`, \`value\` / \`newName\` / \`unapply\` |
 | rename-set / delete-set / move-set / update-set | \`set\`, \`newName\` / \`before\` / \`description\` |
 | create-theme / update-theme / delete-theme | \`group\`, \`name\`, \`sets\` / \`theme\` |
-| activate-theme / deactivate-theme / activate-set / deactivate-set | \`theme\` / \`set\` |
+| activate-theme / deactivate-theme / activate-set / deactivate-set | \`theme\` (\`Group/Name\`, or \`Name\` when one group has it) / \`set\` |
 | import-dtcg | \`json\` (DTCG / Tokens Studio document) |
 | apply | \`ids\` or \`selector\`, \`token\`, \`attributes\` (default per type: fill, r1..r4, …) |
 | unapply | \`ids\` or \`selector\`, \`token\` and/or \`attributes\` |

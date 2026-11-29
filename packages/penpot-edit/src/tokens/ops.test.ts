@@ -308,6 +308,25 @@ describe('planTokens: themes and activation', () => {
     expectInvertible(file, plan.changes);
   });
 
+  it('a bare theme name works when one group has it; else the error lists Group/Name', () => {
+    const { file, ids } = themedFile();
+    const plan = planTokens(file, { op: 'activate-theme', theme: 'Dark' });
+    expect(getTokensStatus(post(file, plan.changes))?.activeThemeIds).toEqual([
+      ids.themes['mode/Dark'],
+    ]);
+    expect(() => planTokens(file, { op: 'activate-theme', theme: 'Dim' })).toThrow(
+      /theme "Dim" not found \(themes, as "Group\/Name": .*"mode\/Dark"/,
+    );
+    const two = post(
+      file,
+      planTokens(file, { op: 'create-theme', group: 'contrast', name: 'Dark', sets: ['core'] })
+        .changes,
+    );
+    expect(() => planTokens(two, { op: 'activate-theme', theme: 'Dark' })).toThrow(
+      /theme "Dark" is in several groups: use one of "mode\/Dark", "contrast\/Dark"/,
+    );
+  });
+
   it('toggling a set by hand deactivates the themes (Penpot semantics)', () => {
     const { file, ids } = themedFile();
     const plan = planTokens(file, { op: 'activate-set', set: 'mode/dark' });

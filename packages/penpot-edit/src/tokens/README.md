@@ -69,8 +69,18 @@ any plan that changes the token library outside `planTokens`; the journal's
 `planUndo` uses it, so undoing a token update also re-applies the restored
 value to the layers whose own undo was refused.
 
+A write that is only token-library changes plus what derives from them
+(propagated values, layout reflow: `isDerivedTokenWrite`, no structure or
+`appliedTokens` edit) is undone at the token level when any of its layers
+changed since (a later reflow, typically): the library inverse alone, then
+every token-bound layer re-resolved from the current file and re-laid out.
+Later edits of those layers are kept instead of refusing the undo layer by
+layer; `executeUndo` returns `tokenLevel`, one line saying what was done.
+
 Refs: a set by id or full name (`mode/dark`), a theme by id or
-`group/name` (`/name` or `name` without group).
+`group/name` (`/name` or `name` without group; a bare `name` also finds the
+one theme of that name in any group). An unknown or ambiguous theme is
+refused with the `group/name` of every theme.
 
 Active themes / sets live in `data.tokensStatus` (ids, `set-tokens-status`).
 A file without it is read through the legacy `activeThemes` paths of the

@@ -72,6 +72,7 @@ export {
   UndoNotFoundError,
   type JournalEntry,
   type JournalOptions,
+  type UndoPlan,
 } from './journal.ts';
 export {
   executeWrite,
