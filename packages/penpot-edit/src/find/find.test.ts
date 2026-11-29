@@ -160,7 +160,15 @@ describe('findShapes', () => {
     expect(r.total).toBe(0);
     expect(r.suggestions?.map((m) => m.id)).toEqual([ids.otherTitle, ids.title, ids.sub]);
     expect(didYouMean(r.suggestions)).toContain(`${ids.title} "Card / Header / Title"`);
-    expect(findShapes(f, { selector: { name: 'Hedaer' } }).suggestions).toBeUndefined();
+    // a typo away (swapped letters) …
+    expect(findShapes(f, { selector: { name: 'Hedaer' } }).suggestions?.map((m) => m.id)).toEqual([
+      ids.header,
+    ]);
+    expect(findShapes(f, { selector: { name: 'Titel' } }).suggestions?.map((m) => m.id)).toContain(
+      ids.title,
+    );
+    // … but not a different word
+    expect(findShapes(f, { selector: { name: 'Footer' } }).suggestions).toBeUndefined();
     expect(findShapes(f, { selector: { name: 'BTN*' } }).suggestions?.[0]?.id).toBe(ids.btn);
     expect(findShapes(f, { selector: { name: 'Title' } }).suggestions).toBeUndefined();
   });

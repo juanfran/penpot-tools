@@ -142,13 +142,42 @@ export function suggestShapes(
         if (exact.length >= max) return exact;
       } else if (
         near.length < max &&
-        ns.some((n) => name.includes(n) || (tail.length >= 3 && n.includes(tail)))
+        ns.some(
+          (n) => name.includes(n) || (tail.length >= 3 && n.includes(tail)) || closeTypo(n, tail),
+        )
       ) {
         near.push(q.describe(id));
       }
     }
   }
   return [...exact, ...near].slice(0, max);
+}
+
+/**
+ * A typo away: edit distance ≤ 1 for names up to 5 characters, ≤ 2 above
+ * (`Titel` → `Title`, `Buton` → `Button`). Short names (< 3) never match.
+ */
+function closeTypo(a: string, b: string): boolean {
+  if (a.length < 3 || b.length < 3) return false;
+  const limit = Math.min(a.length, b.length) <= 5 ? 1 : 2;
+  if (Math.abs(a.length - b.length) > limit) return false;
+  // Optimal string alignment distance (a swap of two neighbours counts once).
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) =>
+    Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)),
+  );
+  for (let i = 1; i <= a.length; i++) {
+    let rowMin = Infinity;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let v = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
+        v = Math.min(v, d[i - 2]![j - 2]! + 1);
+      d[i]![j] = v;
+      rowMin = Math.min(rowMin, v);
+    }
+    if (rowMin > limit) return false;
+  }
+  return d[a.length]![b.length]! <= limit;
 }
 
 /** `did you mean: <id> "<path>"; …` for a selector that matched nothing ('' if none). */

@@ -183,7 +183,7 @@ async function main() {
     const imp = expectOk(
       await call('import design', 'write_markup', { markup: DESIGN, screenshot: true }),
     );
-    const boardId = /created board ([0-9a-f-]{36})/.exec(imp.text)![1]!;
+    const boardId = /created (?:board|"[^"]*") ([0-9a-f-]{36})/.exec(imp.text)![1]!;
     const board = await byName('Fernly home');
     check(board['id'] === boardId && board['type'] === 'frame', 'board stored');
     const texts = (await objects()).filter((o) => o['type'] === 'text');
