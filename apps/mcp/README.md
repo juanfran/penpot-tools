@@ -138,11 +138,34 @@ points at `list_files` (a deleted file or a stale viewer selection).
 `get_screenshot`, `get_html({includeScreenshot})` and `screenshot: true` on
 writes render with the instance itself (`render.html?route=objects`, the page
 Penpot's exporter uses; wasm or SVG renderer as the team uses), authenticated
-with the token, in a headless Chromium started on demand (prewarmed by write
-calls that ask for a screenshot). That render shows real font, rotation and
-layout problems. When it is not available (old instance, no Chromium) the
-converter's own HTML preview is returned, captioned `APPROXIMATE`. Install
-Chromium once: `pnpm exec playwright install chromium`.
+with the token, in a headless Chromium started on demand. That render shows
+real font, rotation and layout problems. When it is not available (old
+instance, no Chromium) the converter's own HTML preview is returned, captioned
+`APPROXIMATE`. Install Chromium once: `pnpm exec playwright install chromium`.
+
+Browsers: the server runs at most two headless Chromiums
+([`@penpot-tools/chromium`](../../packages/chromium/README.md)), each in
+isolated contexts per user:
+
+| Browser                                | Users (one context each, or per instance + token for renders)                          |
+| -------------------------------------- | -------------------------------------------------------------------------------------- |
+| `--font-render-hinting=none` (renders) | Penpot renders (instance origin only, token injected), the `APPROXIMATE` preview       |
+| default flags (measurement)            | `write_markup` import measurement (sandboxed: no JS, allowlisted network), penpot-text |
+
+They cannot be one: the hinting flag is browser wide and changes glyph
+advances (Penpot's exporter renders with it; every measurement is taken
+without it). Each closes after 5 minutes without use and starts again on the
+next call.
+
+Prewarm: the first call of a session that will likely want a picture (any
+write tool, `get_screenshot`, `get_html({includeScreenshot:true})`) starts
+the render browser and loads a `render.html?route=none` page in the
+background, so the screenshot that follows does not pay Chromium's start
+(~1.5 s). The call itself does not wait for it. Nothing starts at server
+start, and a read-only session that never asks for a picture launches no
+browser. "First" is per browser lifetime: after an idle close the next such
+call warms it again. The cost: a write session that never asks for a picture
+holds the render browser (~280 MB PSS) until that idle close.
 
 ## How it works
 
@@ -177,3 +200,7 @@ Chromium once: `pnpm exec playwright install chromium`.
   add + prune), edit ops, tokens, components, library colour, undo, lint;
   checks the stored file after each step, saves Penpot's renders to
   `tmp/verify/mcp/` with a log of timings and response sizes, deletes the file.
+- `npx tsx scripts/bench-browsers.mts` (PENPOT_BASE_URL, PENPOT_TOKEN,
+  PENPOT_TEST_PROJECT_ID; `BENCH_FILE_ID`/`BENCH_PAGE_ID` = page to
+  screenshot) — Chromium browsers, processes, RSS/PSS and timings of an
+  import and of the first and warm screenshots, in a throwaway file.

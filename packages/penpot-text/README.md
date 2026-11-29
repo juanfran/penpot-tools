@@ -90,7 +90,10 @@ paragraph (that is what `<br>` is in Penpot).
   leaf's font and text), and `lineHeight = px / largest leaf size` (3
   decimals). Same rule as html-to-penpot's importer; markup's patch planner
   uses it for `normal`.
-- `closeTextMeasurer()` — close the shared Chromium (tests, CLIs).
+- `closeTextMeasurer()` — close the measurer's page and the shared Chromium
+  unless html-to-penpot is measuring in it (tests, CLIs). The browser is the
+  process-wide one for default flags (`@penpot-tools/chromium`), in a context
+  of its own, and also closes after 5 minutes without use.
 
 `MeasureTextInput = { content, growType, width?, height?, x?, y? }`;
 `TextMeasurerOptions = { baseUrl, token?, catalog?, fetch?, renderer?: 'wasm' | 'svg' }`;

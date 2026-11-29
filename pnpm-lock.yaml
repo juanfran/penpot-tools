@@ -68,6 +68,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.21.0
         version: 1.29.0(zod@4.3.6)
+      '@penpot-tools/chromium':
+        specifier: workspace:*
+        version: link:../../packages/chromium
       '@penpot-tools/converter':
         specifier: workspace:*
         version: link:../../packages/converter
@@ -260,6 +263,22 @@ importers:
         specifier: ^3.0.5
         version: 3.2.4(@types/debug@4.1.13)(@types/node@22.19.17)(jiti@2.6.1)(jsdom@28.1.0(@noble/hashes@1.8.0))(lightningcss@1.32.0)(msw@2.13.3(@types/node@22.19.17)(typescript@5.9.3))(tsx@4.21.0)(yaml@2.8.3)
 
+  packages/chromium:
+    dependencies:
+      playwright:
+        specifier: ^1.59.1
+        version: 1.59.1
+    devDependencies:
+      '@types/node':
+        specifier: ^25.5.2
+        version: 25.5.2
+      typescript:
+        specifier: ^6.0.2
+        version: 6.0.2
+      vitest:
+        specifier: ^4.1.5
+        version: 4.1.5(@types/node@25.5.2)(@vitest/browser-playwright@4.1.5)(jsdom@28.1.0(@noble/hashes@1.8.0))(msw@2.13.3(@types/node@25.5.2)(typescript@6.0.2))(vite@8.0.5(@emnapi/core@1.10.0)(@emnapi/runtime@1.11.1)(@types/node@25.5.2)(esbuild@0.27.7)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.8.3))
+
   packages/converter:
     dependencies:
       knip:
@@ -293,6 +312,9 @@ importers:
 
   packages/html-to-penpot:
     dependencies:
+      '@penpot-tools/chromium':
+        specifier: workspace:*
+        version: link:../chromium
       '@penpot-tools/converter':
         specifier: workspace:*
         version: link:../converter
@@ -421,6 +443,9 @@ importers:
 
   packages/penpot-text:
     dependencies:
+      '@penpot-tools/chromium':
+        specifier: workspace:*
+        version: link:../chromium
       '@penpot-tools/converter':
         specifier: workspace:*
         version: link:../converter
@@ -2769,6 +2794,10 @@ packages:
   '@xmldom/xmldom@0.8.13':
     resolution: {integrity: sha512-KRYzxepc14G/CEpEGc3Yn+JKaAeT63smlDr+vjB8jRfgTBBI9wRj/nkQEO+ucV8p8I9bfKLWp37uHgFrbntPvw==}
     engines: {node: '>=10.0.0'}
+
+  '@xmldom/xmldom@0.9.12':
+    resolution: {integrity: sha512-5AXjrcMClTryPe9LgZrygpB1lj7s0S9E0+W+AHaVKAVyHanafK86iPSvG5xHVSp/jC+VH1UXu0TAEmY279xH7A==}
+    engines: {node: '>=14.6'}
 
   abbrev@4.0.0:
     resolution: {integrity: sha512-a1wflyaL0tHtJSmLSOVybYhy22vRih4eduhhrkcjgrWGnRfrZtovJ2FRjxuTtkkj47O/baf0R86QU5OuYpz8fA==}
@@ -7969,6 +7998,8 @@ snapshots:
 
   '@xmldom/xmldom@0.8.13': {}
 
+  '@xmldom/xmldom@0.9.12': {}
+
   abbrev@4.0.0: {}
 
   accepts@2.0.0:
@@ -10111,6 +10142,7 @@ snapshots:
 
   plist@3.1.1:
     dependencies:
+      '@xmldom/xmldom': 0.9.12
       base64-js: 1.5.1
       xmlbuilder: 15.1.1
 

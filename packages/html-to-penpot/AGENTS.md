@@ -38,7 +38,10 @@ go into: positioned ones keep their CSS coordinates in it, see Root).
 ## Pipeline
 
 1. `measure/` (sandboxed: no JS, no network but the font/media allowlist —
-   `measure/sandbox.ts`). The walker reads each element's CSS transform
+   `measure/sandbox.ts`), a fresh context per measurement on the
+   process-wide default-flags Chromium (`@penpot-tools/chromium`, shared
+   with penpot-text; font hinting stays on, so never the MCP's
+   `--font-render-hinting=none` render browser). The walker reads each element's CSS transform
    (`translate`·`rotate`·`scale`·`transform` + origin), switches every
    transform off and reads `getBoundingClientRect()`: `rect` is the
    **untransformed layout box**. It also collects computed styles, the
