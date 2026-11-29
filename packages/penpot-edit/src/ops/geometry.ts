@@ -273,6 +273,41 @@ export class GeometryEdit {
   }
 
   /**
+   * `id` follows its parent going from `oldParent` to `newParent` (Penpot
+   * `follow-parent-modifiers`): a move or turn moves it rigidly; a resize
+   * goes through its constraints (flow items of a layout parent: left/top;
+   * defaults: left/top in a board, scale in a group). `subtree`: its
+   * descendants follow it, each by its own constraints; otherwise only `id`
+   * changes (its children are the caller's).
+   */
+  followParent(id: Uuid, oldParent: ShapeRecord, newParent: ShapeRecord, subtree: boolean): void {
+    const rOld = shapeRenderMatrix(asStored(oldParent));
+    const rNew = shapeRenderMatrix(asStored(newParent));
+    const rInv = invert(rOld) ?? matrix(1, 0, 0, 1, 0, 0);
+    const os = oldParent.selrect as unknown as { width: number; height: number };
+    const ns = newParent.selrect as unknown as { width: number; height: number };
+    const sameSize = Math.abs(os.width - ns.width) < 1e-9 && Math.abs(os.height - ns.height) < 1e-9;
+    const c = this.current(id);
+    // A move (or turn) needs no constraints: the child goes with the parent.
+    let ch = 'left';
+    let cv = 'top';
+    if (!sameSize) {
+      const inGroup = oldParent.type === 'group' || oldParent.type === 'bool';
+      const inFlow = hasLayout(oldParent) && c['layoutItemAbsolute'] !== true;
+      if (!inFlow) {
+        ch = (c['constraintsH'] as string | undefined) ?? (inGroup ? 'scale' : 'left');
+        cv = (c['constraintsV'] as string | undefined) ?? (inGroup ? 'scale' : 'top');
+      }
+    }
+    const m = multiply(rNew, constraintLocal(oldParent, newParent, c, rInv, ch, cv), rInv);
+    if (subtree) return this.transformTree(id, m);
+    const patch = isTranslation(m)
+      ? moveShape(asStored(c), m.e, m.f)
+      : transformShape(asStored(c), m);
+    this.set(id, this.withText(c, patch));
+  }
+
+  /**
    * Children of a board whose geometry went from `oldF` to `newF`. Walks
    * through groups (their selrect is recomputed by reg-objects) down to the
    * leaves and nested boards, each following its own constraints.

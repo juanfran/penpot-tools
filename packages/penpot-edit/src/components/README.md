@@ -74,7 +74,7 @@ attribute of every shape and component record).
 | override                                  | plain `set` ops, no `ignoreTouched`: the **backend** adds the sync group to `touched` (verified; our applier mirrors it): `fills` → `fill-group`, `name` → `name-group`, text `content` → `content-group` + `text-content-text` / `-attribute` / `-structure`, geometry → `geometry-group`, … (table: `SYNC_ATTRS` in `apply/touched.ts`). `text` keeps every leaf style (font ids…); stale `positionData` is cleared unless given                                                                                                                                                                                                                                                                                                                                                                        |
 | reset                                     | every synced attr (`UPDATABLE_ATTRS`) set back to the repositioned main value with `ignoreTouched`; extra children removed, missing ones re-added (`shapeRef`, `remoteSynced` per below), reordered; `appliedTokens` copied; `set-touched null`; `remoteSynced` cleared when resetting a top copy, `true` on every shape when resetting a nested copy; a swapped nested copy also resets its parent copy (un-swap)                                                                                                                                                                                                                                                                                                                                                                                        |
 | detach                                    | copy root and plain children lose `componentId`, `componentFile`, `componentRoot`, `mainInstance`, `remoteSynced`, `shapeRef`, `touched`; nested heads stay copies: `componentRoot: true` when the root was a top copy, swap slot removed (`touched: []`), otherwise `shapeRef` advanced one level (to where the referenced shape pointed) and `touched` = own ∪ ref's normal groups (written even when empty, `[]`)                                                                                                                                                                                                                                                                                                                                                                                      |
-| swap                                      | old subtree deleted, new copy cloned **with the old root id** at the old `x/y`, same parent and index; old `layoutItem*` restored (+ their touched groups); inside a component the root gets `touched: ['swap-slot-<id>']`, `<id>` = Penpot `find-swap-slot` (the near-main shape that slot belongs to)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| swap                                      | old subtree deleted, new copy cloned **with the old root id** at the old `x/y`, same parent, index and grid cell; old `layoutItem*` restored (+ their touched groups); inside a component the root gets `touched: ['swap-slot-<id>']`, `<id>` = Penpot `find-swap-slot` (the near-main shape that slot belongs to)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | rename                                    | `mod-component {name, path}` (+ `annotation` and variant fields always carried: Penpot's mod-component drops what it does not carry), main root `name: 'path / name'`, copies whose `name-group` is untouched follow (also through nested chains)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | delete                                    | `del-component` first (the record stores the main shapes: `deleted: true`, `objects`), then `del-obj` of the main (children first, `ignoreTouched`); empty groups / variant containers go too; copies are left pointing at the deleted component                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | restore                                   | stored shapes re-added (appended on top of their old parent, `componentRoot: true`), then `restore-component {id, pageId}`; a variant whose set is gone comes back as a plain component (the plan declares `intents: [{kind: 'drop-component-fields'}]` so the data-loss check accepts the variant fields' removal)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -111,7 +111,17 @@ backend leaves the copies stale, revn unchanged after opening). So
   `reg-objects` of group parents); text with `content-group` touched keeps
   what it overrode (Penpot `text-change-value`); tokens per untouched group;
   children added (`add-obj` at the main's index, `shapeRef` to the main
-  child), removed, reordered (`mov-objects`); flex child attrs;
+  child), removed, reordered (`mov-objects`); flex child attrs (a swapped
+  child's from its slot's occupant in the near main, never from the main its
+  own `shapeRef` names: Penpot `get-flex-child-main`);
+- a shape that keeps a geometry override (moved, resized, a path reshaped)
+  follows what the sync does to its parent, through its constraints, and a
+  swapped child follows its parent to its slot occupant's place unless the
+  user moved it (Penpot `follow-parent-modifiers` / `generate-follow-parent`).
+  The sync resets an untouched parent to the main's place and size and the
+  layout pass puts it back, children included: without this, every sync
+  (any main edit, a theme switch) pushed kept shapes away by the gap between
+  copy and main;
 - applied tokens follow the attr they bind (Penpot `generate-update-tokens`,
   `shape-attr->token-attrs`): a main's new, changed or removed binding
   reaches every copy whose group for that attr is untouched;
@@ -203,12 +213,13 @@ PENPOT_CONFORMANCE=1 npx vitest run src/components/conformance
   overridden follows its parent's move, not its constraints. Deliberate
   difference: a token on a touched attr whose value already matches is
   carried (Penpot drops it, since it only copies tokens of rewritten attrs).
-- Copies placed in a grid layout are not assigned a cell. (In a flex layout
+- Copies placed in a grid layout are not assigned a cell (warned). (In a flex layout
   `executeWrite`'s layout pass places the copy and reflows its siblings.)
+  A swap keeps the old copy's cell (same id, as Penpot's `target-cell`); it
+  warns only when the new copy ends up in no cell or another one.
 - Text position data is cleared on text overrides unless provided.
 - Copies in other files are not synced (Penpot syncs them there when the
   library update is accepted).
-- Component sync: a copy shape that keeps a geometry override does not
-  follow a resized parent through its constraints (warned); a copy rotated
-  relative to its main gets translated, not rotated, geometry (warned); grid
-  cells are taken from the main unless `layout-grid-cells` is touched.
+- Component sync: a copy rotated relative to its main gets translated, not
+  rotated, geometry (warned); grid cells are taken from the main unless
+  `layout-grid-cells` is touched.
