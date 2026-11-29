@@ -55,6 +55,18 @@ export { gradientFillFromBackgroundImage, type GradientBox } from './visual/grad
 export { shapesToAddChanges, regObjectsChange } from './changes/builder';
 
 /** Content bounds of the measured nodes (what the root board will cover). */
+/** Top-left of the nodes' boxes (what `buildTree` places at `rootOffset`). */
+function contentOrigin(nodes: readonly MeasuredNode[]): { x: number; y: number } {
+  let x = Infinity;
+  let y = Infinity;
+  for (const n of nodes) {
+    if (n.rect.width === 0 && n.rect.height === 0) continue;
+    x = Math.min(x, n.rect.x);
+    y = Math.min(y, n.rect.y);
+  }
+  return Number.isFinite(x) ? { x, y } : { x: 0, y: 0 };
+}
+
 function contentSize(nodes: MeasuredNode[]): { width: number; height: number } {
   let minX = Infinity;
   let minY = Infinity;
@@ -120,7 +132,11 @@ function viewportWidthWarnings(
 }
 
 /** Top-level elements measured as absolute (`MeasureInput.container`): static with `left`/`top`, or `fixed`. */
-function placedWarnings(nodes: readonly MeasuredNode[], tree: ReturnType<typeof buildTree>) {
+function placedWarnings(
+  nodes: readonly MeasuredNode[],
+  tree: ReturnType<typeof buildTree>,
+  layout?: 'flex' | 'grid',
+) {
   const out: string[] = [];
   for (const n of nodes) {
     if (n.parentIndex !== null || n.dataAttrs['data-penpot-placed'] === undefined) continue;
@@ -129,7 +145,7 @@ function placedWarnings(nodes: readonly MeasuredNode[], tree: ReturnType<typeof 
     const name = JSON.stringify(shape?.name ?? n.semanticTag);
     out.push(
       n.dataAttrs['data-penpot-placed'] === 'fixed'
-        ? `${name}: position:fixed in a board without layout: placed as position:absolute in the board (Penpot has no viewport to fix it to)`
+        ? `${name}: position:fixed in a ${layout ? `${layout} board` : 'board without layout'}: placed as position:absolute in the board (Penpot has no viewport to fix it to)`
         : `${name}: left/top without position: placed as position:absolute (a board without layout has no flow)`,
     );
   }
@@ -176,7 +192,14 @@ export async function buildShapesFromHtml(
     maxHeight: ctx.maxHeight,
     ...(baseUrl ? { network: { penpotBaseUrl: baseUrl } } : {}),
     ...(ctx.cssParent
-      ? { container: { width: ctx.cssParent.width, height: ctx.cssParent.height } }
+      ? {
+          container: {
+            width: ctx.cssParent.width,
+            height: ctx.cssParent.height,
+            ...(ctx.cssParent.layout ? { layout: true } : {}),
+            ...(ctx.cssParent.padding ? { padding: ctx.cssParent.padding } : {}),
+          },
+        }
       : {}),
   };
   const first = await measureHtml(measureInput);
@@ -186,8 +209,16 @@ export async function buildShapesFromHtml(
   const parentId = (ctx.parentId ?? ROOT_ID) as Uuid;
   const offsetFor = (list: MeasuredNode[]) => {
     // Positioned top-level elements: their CSS coordinates in the parent box.
-    if (ctx.cssParent && measured.placed)
-      return { x: ctx.cssParent.x + measured.origin.x, y: ctx.cssParent.y + measured.origin.y };
+    // `rootOffset` is where the top-left of the nodes' boxes goes; the
+    // walker's origin can lie further out (an svg's paths drawn outside its
+    // viewport), so the nodes' own top-left is added back.
+    if (ctx.cssParent && measured.placed) {
+      const min = contentOrigin(list);
+      return {
+        x: ctx.cssParent.x + measured.origin.x + min.x,
+        y: ctx.cssParent.y + measured.origin.y + min.y,
+      };
+    }
     if (ctx.rootPosition) return ctx.rootPosition;
     const size = contentSize(list);
     return ctx.existingObjects
@@ -248,7 +279,7 @@ export async function buildShapesFromHtml(
       ...walkerWarnings,
       ...tree.warnings,
       ...viewportWidthWarnings(nodes, tree, viewportWidth(ctx.maxWidth)),
-      ...placedWarnings(nodes, tree),
+      ...placedWarnings(nodes, tree, ctx.cssParent?.layout),
       ...textWarnings,
     ],
     measured: nodes,

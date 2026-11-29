@@ -62,13 +62,17 @@ function hasBox(s: Rec): boolean {
   return nonEmpty('fills') || nonEmpty('strokes') || nonEmpty('shadow');
 }
 
-export function resolveFillInHug(shapes: readonly Rec[]): void {
+/**
+ * The layout children of a board (by id, absolute ones left out) and their
+ * content sizes. `deep`: a hugging flex child counts with its own content
+ * too, not its stored size (which may be a stretch the browser gave it).
+ */
+function contentSizer(shapes: readonly Rec[], deep = false) {
   const byId = new Map<unknown, Rec>(shapes.map((s) => [s['id'], s]));
   const kidsOf = (p: Rec) =>
     ((p['shapes'] as unknown[]) ?? [])
       .map((id) => byId.get(id))
       .filter((k): k is Rec => !!k && !k['layoutItemAbsolute']);
-
   /** Size `s` takes from its content on `axis` (what CSS's max-content gives). */
   const contentSize = (s: Rec, axis: Axis, depth = 0): number => {
     const stored = (s[dimKey(axis)] as number | null) ?? 0;
@@ -85,7 +89,12 @@ export function resolveFillInHug(shapes: readonly Rec[]): void {
     const main = (axis === 'h') === row;
     const of = (k: Rec) => {
       const own =
-        k[sizingKey(axis)] === 'fill'
+        k[sizingKey(axis)] === 'fill' ||
+        (deep &&
+          k[sizingKey(axis)] === 'auto' &&
+          k['type'] === 'frame' &&
+          k['layout'] === 'flex' &&
+          k['layoutWrapType'] !== 'wrap')
           ? Math.max((k[minKey(axis)] as number | undefined) ?? 0, contentSize(k, axis, depth + 1))
           : ((k[dimKey(axis)] as number | null) ?? 0);
       return own + margins(k, axis);
@@ -97,6 +106,12 @@ export function resolveFillInHug(shapes: readonly Rec[]): void {
     }
     return padding + Math.max(...kids.map(of));
   };
+
+  return { byId, kidsOf, contentSize };
+}
+
+export function resolveFillInHug(shapes: readonly Rec[]): void {
+  const { kidsOf, contentSize } = contentSizer(shapes);
 
   /** The board's content starts at the start of `axis` (hugging it moves nothing). */
   const contentAtStart = (s: Rec, axis: Axis): boolean => {
@@ -162,6 +177,67 @@ export function resolveFillInHug(shapes: readonly Rec[]): void {
         const tallest = flexible.reduce((a, b) => (sizeOf(b) > sizeOf(a) ? b : a));
         tallest[key] = contentSizing(tallest, axis);
       }
+    }
+  }
+}
+
+/** px a hugging board may exceed its content by and still hug (text measurement noise). */
+const STRETCH_SLACK = 4;
+
+const strokeRoom = (s: Rec, axis: Axis): number => {
+  let w = 0;
+  for (const st of (s['strokes'] as Rec[] | undefined) ?? []) {
+    if (st['strokeAlignment'] === 'outer') continue;
+    const sides =
+      axis === 'h'
+        ? [st['strokeWidthLeft'], st['strokeWidthRight']]
+        : [st['strokeWidthTop'], st['strokeWidthBottom']];
+    const own = (st['strokeWidth'] as number | undefined) ?? 0;
+    w = Math.max(
+      w,
+      sides.reduce<number>((a, x) => a + ((x as number | undefined) ?? own), 0),
+    );
+  }
+  return w;
+};
+
+/**
+ * A flex board that hugs an axis the browser made larger than its content
+ * (a block stretched to its containing block, a `justify-content:
+ * space-between` row the browser spread across it): hugging would shrink it
+ * to its content on the next layout. It takes the size the browser gave it
+ * instead: `fill` where it spans the content box of a flex parent that does
+ * not hug that axis (cross axis), else `fix` at the measured size. Wrapping
+ * boards (their lines add up) and absolute ones are left alone. Run after
+ * {@link resolveFillInHug}; parents first (`shapes` is in DOM order).
+ */
+export function resolveStretchedHug(shapes: readonly Rec[]): void {
+  const { byId, contentSize } = contentSizer(shapes, true);
+  for (const s of shapes) {
+    if (s['type'] !== 'frame' || s['layout'] !== 'flex' || s['layoutWrapType'] === 'wrap') continue;
+    if (s['layoutItemAbsolute']) continue;
+    for (const axis of ['h', 'v'] as const) {
+      const key = sizingKey(axis);
+      if (s[key] !== 'auto') continue;
+      const measured = (s[dimKey(axis)] as number | null) ?? 0;
+      const content = Math.max((s[minKey(axis)] as number | undefined) ?? 0, contentSize(s, axis));
+      // The padding is stored as written (a border, an inner stroke, takes no
+      // room), and a text's line can sit a few px inside its box (Chromium's
+      // glyph advances): only a clear stretch counts.
+      if (measured <= content + STRETCH_SLACK + strokeRoom(s, axis)) continue;
+      const p = byId.get(s['parentId']);
+      let next: 'fill' | 'fix' = 'fix';
+      if (p && p['layout'] === 'flex' && p[key] !== 'auto') {
+        const row = String(p['layoutFlexDir'] ?? 'row').startsWith('row');
+        const cross = (axis === 'h') !== row;
+        const pad = (p['layoutPadding'] as Pad | undefined) ?? { p1: 0, p2: 0, p3: 0, p4: 0 };
+        const inner =
+          ((p[dimKey(axis)] as number | null) ?? 0) -
+          (axis === 'h' ? pad.p2 + pad.p4 : pad.p1 + pad.p3);
+        const room = inner - (measured + margins(s, axis));
+        if (cross && room >= -0.5 && room <= 0.5 + strokeRoom(p, axis)) next = 'fill';
+      }
+      s[key] = next;
     }
   }
 }

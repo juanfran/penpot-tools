@@ -4,6 +4,7 @@ import {
   describeLanded,
   planMarkupImport,
   planMarkupPatch,
+  tokenizeHint,
   type InstanceReport,
 } from '@penpot-tools/markup';
 import {
@@ -158,6 +159,10 @@ export function registerWriteMarkupTool(server: McpServer): void {
               },
             ])
           : plan;
+        // Without tokenize: one line on what it would have linked (dry link-matching).
+        const hint = args.tokenize
+          ? undefined
+          : tokenizeHint(current, pageId as Uuid, plan, { catalog });
         return runWrite({
           tool: 'write_markup import',
           ctx,
@@ -171,6 +176,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           extra: (written) => [
             ...created(written),
             ...(link ? [`tokenize: ${(link as LinkReport).summary}`] : []),
+            ...(hint ? [hint] : []),
             'next: get_html({shapeId, editable:true}) to read it back for patch edits.',
           ],
         });

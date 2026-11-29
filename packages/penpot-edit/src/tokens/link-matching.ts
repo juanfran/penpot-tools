@@ -93,6 +93,8 @@ export interface LinkedValue {
   what: string;
   /** `{color.action}`, `typography "Brand / H1"`, `colour "Brand / Ink"`. */
   to: string;
+  /** What kind of value it is (`spacing`, `color`, …). */
+  kind?: LinkKind;
   /**
    * Linked to a token that holds the value in every theme, while theme
    * aliases (`color.accent`) hold it in the active theme only: the link will
@@ -265,6 +267,7 @@ export function linkMatchingInto(
       name: name(site.shape),
       what: site.what,
       to: `{${token}}`,
+      ...(KIND[site.kind] ? { kind: KIND[site.kind]! } : {}),
       ...(themed.length && value ? { alsoThemed: { value, tokens: [...themed] } } : {}),
     });
   };
@@ -287,6 +290,7 @@ export function linkMatchingInto(
         name: name(s),
         what: site.what,
         to: `typography ${assetName(fits[0]!)}`,
+        kind: 'typography',
       });
       return 'linked';
     }
@@ -383,6 +387,7 @@ export function linkMatchingInto(
           name: name(site.shape),
           what: site.what,
           to: `colour ${assetName(fits[0]!)}`,
+          kind: 'color',
         });
       } else if (fits.length > 1) skip(site, 'ambiguous', fits.map(assetName));
     }

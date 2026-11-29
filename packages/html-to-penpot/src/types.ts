@@ -392,8 +392,21 @@ export interface BuildContext {
    * on a static one: measured as absolute, warned), the content keeps its CSS
    * coordinates in that box (`left`/`top`/`right`/`bottom`/`%` against it)
    * instead of going to `rootPosition`.
+   *
+   * `layout` (a flex / grid board): the elements are its layout items, so a
+   * static one keeps its place in the flow (`left`/`top` are not read); only
+   * absolute / fixed ones count as positioned, and they are placed in the
+   * board's padding box (CSS's containing block), the in-flow ones measured
+   * in its content box (`padding`).
    */
-  cssParent?: { x: number; y: number; width: number; height: number };
+  cssParent?: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    layout?: 'flex' | 'grid';
+    padding?: { top: number; right: number; bottom: number; left: number };
+  };
   /**
    * Objects of the target page (`page.objects`). Used to place the new board
    * where it neither covers nor is covered by existing content.

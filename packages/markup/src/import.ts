@@ -26,13 +26,17 @@ import {
   capturePreconditions,
   PlanContext,
   placementIndex,
+  planLinkMatching,
   diffOf,
+  fixFlexSizing,
+  hugAxesToFix,
   isTokenType,
   resolveTokens,
   simulate,
   tokensInScope,
   TOKEN_TYPE_INFO,
   type Change,
+  type LinkMatchingOptions,
   type ReplicaFile,
   type TokenAttr,
   type Uuid,
@@ -315,10 +319,19 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
       : {}),
     ...(input.name ? { rootName: input.name } : {}),
     ...(position ? { rootPosition: position } : {}),
-    // A board without layout has no flow: positioned elements keep their CSS
-    // coordinates in it (`left/top/right/bottom` against the board).
-    ...(intoBoard && !flex && !grid && !input.position
-      ? { cssParent: boxOf(parent as never) }
+    // Positioned elements keep their CSS coordinates in the board
+    // (`left/top/right/bottom` against it). A board without layout has no
+    // flow; in a flex / grid board only absolute / fixed ones are positioned
+    // (layout items with `layoutItemAbsolute`), the others are its items.
+    ...(intoBoard && parent['type'] === 'frame' && !input.position
+      ? {
+          cssParent: {
+            ...boxOf(parent as never),
+            ...(flex || grid
+              ? { layout: flex ? ('flex' as const) : ('grid' as const), padding: paddingOf(parent) }
+              : {}),
+          },
+        }
       : {}),
   };
   const built = await buildShapesFromHtml(markup, buildCtx);
@@ -328,6 +341,9 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   ] as unknown as Change[];
   const rootIds = (built.rootIds ?? [built.rootShapeId]) as Uuid[];
   const rootSet = new Set<string>(rootIds);
+  const nodeOf = (id: string) => built.measured[built.shapeToNode.get(id as Uuid) ?? -1];
+  /** Absolute / fixed roots of a flex / grid target: out of its flow. */
+  const positioned = new Set<string>();
   // Measured at the top of the page, the roots knew no flex/grid parent: what
   // their CSS makes `fill` in the target (`flex:1`, `align-self:stretch`, `%`)
   // is set here, and the layout pass sizes them from the board (copies: their
@@ -339,10 +355,21 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     };
     for (const c of changes as unknown as Array<Record<string, unknown>>) {
       if (c['type'] !== 'add-obj' || !rootSet.has(c['id'] as string)) continue;
-      const node = built.measured[built.shapeToNode.get(c['id'] as Uuid) ?? -1];
-      if (!node || node.dataAttrs[INSTANCE_ATTR] !== undefined) continue;
-      const fill = fillAxes(parseStyle(node.inlineStyle ?? ''), into);
+      const node = nodeOf(c['id'] as string);
+      if (!node) continue;
       const obj = c['obj'] as Rec;
+      const pos = node.computedStyle.position;
+      // z-index orders layout items (flex items take it unpositioned too).
+      const z = parseInt(node.computedStyle.zIndex ?? '', 10);
+      if (Number.isFinite(z) && z !== 0) obj['layoutItemZIndex'] = z;
+      if (pos === 'absolute' || pos === 'fixed') {
+        // Out of the flow, where the browser drew it in the board.
+        positioned.add(c['id'] as string);
+        obj['layoutItemAbsolute'] = true;
+        continue;
+      }
+      if (node.dataAttrs[INSTANCE_ATTR] !== undefined) continue;
+      const fill = fillAxes(parseStyle(node.inlineStyle ?? ''), into);
       if (fill.w) obj['layoutItemHSizing'] = 'fill';
       if (fill.h) obj['layoutItemVSizing'] = 'fill';
     }
@@ -353,12 +380,29 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   // to the same slot (the next one ends up before it in `shapes`, after it on
   // screen); reversed flex directions and layer order take consecutive slots.
   // Without a placement, outside a layout, roots are appended (on top).
+  //
+  // In a flex / grid target the absolute roots come after the in-flow ones:
+  // out of the flow their slot is only their paint order, and the browser
+  // paints a positioned element above in-flow siblings. Each root goes to
+  // `at` + the roots already inserted that end up before it, so the final
+  // `shapes` segment is that order (reversed for a flex row/column, which
+  // lays out and paints from the end of `shapes`).
   const placeRoots = given > 0 || flex || grid;
-  let slot = at;
-  for (const c of changes as unknown as Array<Record<string, unknown>>) {
-    if (c['type'] !== 'add-obj' || !rootSet.has(c['id'] as string) || !placeRoots) continue;
-    c['index'] = slot;
-    if (!flex || reverse) slot++;
+  if (placeRoots) {
+    const late = (id: string) => (positioned.has(id) ? 1 : 0);
+    const order = rootIds
+      .map((id, i) => ({ id: id as string, i }))
+      .sort((a, b) => late(a.id) - late(b.id) || a.i - b.i)
+      .map((r) => r.id);
+    const segment = flex && !reverse ? [...order].reverse() : order;
+    const rank = new Map(segment.map((id, k) => [id, k]));
+    const inserted: number[] = [];
+    for (const c of changes as unknown as Array<Record<string, unknown>>) {
+      if (c['type'] !== 'add-obj' || !rootSet.has(c['id'] as string)) continue;
+      const r = rank.get(c['id'] as string) ?? inserted.length;
+      c['index'] = at + inserted.filter((k) => k < r).length;
+      inserted.push(r);
+    }
   }
   warnings.push(...built.warnings);
   if (input.name && rootIds.length > 1)
@@ -374,25 +418,147 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
         assignGridCell(ctx, parentId, c['id'] as Uuid);
     warnings.push(...ctx.warnings);
     all = ctx.changes;
+  } else if (flex) {
+    // Roots filling an axis the target hugs (copies: their planned sizing):
+    // the editor's rule, the target turns fixed (warned).
+    const slotSpecs = new Map(specs.map((x) => [x.key as string, x]));
+    const sized = changes.map((c0) => {
+      const c = c0 as unknown as Record<string, unknown>;
+      if (c['type'] !== 'add-obj' || !rootSet.has(c['id'] as string)) return c0;
+      const spec = slotSpecs.get(nodeOf(c['id'] as string)?.dataAttrs[INSTANCE_ATTR] ?? '');
+      if (!spec?.sizing.w && !spec?.sizing.h) return c0;
+      const obj = { ...(c['obj'] as Rec) };
+      if (spec.sizing.w) obj['layoutItemHSizing'] = spec.sizing.w;
+      if (spec.sizing.h) obj['layoutItemVSizing'] = spec.sizing.h;
+      return { ...c, obj } as unknown as Change;
+    });
+    ctx.emit(...sized);
+    fixFlexSizing(ctx, parentId);
+    const extra = ctx.changes.slice(sized.length);
+    if (extra.length) {
+      warnings.push(...ctx.warnings);
+      all = [...changes, ...extra];
+    }
   }
-  if (specs.length || decls)
-    return importWithInstances(input, all, built, specs, warnings, parentId, rootId, decls);
+  const finish = (plan: MarkupImportPlan, post: ReplicaFile): MarkupImportPlan => {
+    const objects = pageObjects(post, pageId);
+    fixHugsAroundFills(plan, objects);
+    if (flex || grid) zOrderNotes(objects, parentId, positioned, plan.warnings);
+    return plan;
+  };
+  if (specs.length || decls) {
+    const plan = await importWithInstances(
+      input,
+      all,
+      built,
+      specs,
+      warnings,
+      parentId,
+      rootId,
+      decls,
+    );
+    const post = simulate(file, plan.changes, plan.intents ? { intents: plan.intents } : {}).post;
+    return finish(plan, post);
+  }
   const sim = simulate(file, all);
   for (const h of sim.hazards) warnings.push(`hazard: ${h}`);
-  return {
-    changes: all,
-    inverse: sim.inverse,
-    preconditions: capturePreconditions(
-      file,
-      pageId,
-      [parentId],
-      grid ? ['shapes', 'layoutGridCells'] : ['shapes'],
-    ),
-    diff: diffOf(file, sim.post, all),
-    warnings,
-    rootIds,
-    landed: landedLines(pageObjects(sim.post, pageId), parentId, rootIds, rootId),
-  };
+  return finish(
+    {
+      changes: all,
+      inverse: sim.inverse,
+      preconditions: capturePreconditions(file, pageId, [parentId], preconditionAttrs(flex, grid)),
+      diff: diffOf(file, sim.post, all),
+      warnings,
+      rootIds,
+      landed: landedLines(pageObjects(sim.post, pageId), parentId, rootIds, rootId),
+    },
+    sim.post,
+  );
+}
+
+/** What the plan read of the target: its children, a grid's cells, a flex board's sizing. */
+function preconditionAttrs(flex: boolean, grid: boolean): string[] {
+  if (grid) return ['shapes', 'layoutGridCells'];
+  if (flex) return ['shapes', 'layoutItemHSizing', 'layoutItemVSizing'];
+  return ['shapes'];
+}
+
+/** A board's layout padding as CSS sides. */
+function paddingOf(s: Rec): { top: number; right: number; bottom: number; left: number } {
+  const p = (s['layoutPadding'] ?? {}) as Partial<Record<'p1' | 'p2' | 'p3' | 'p4', number>>;
+  return { top: p.p1 ?? 0, right: p.p2 ?? 0, bottom: p.p3 ?? 0, left: p.p4 ?? 0 };
+}
+
+/**
+ * Boards this import creates that hug an axis their children fill (a copy
+ * at `width:100%` in a column the browser shrink-wrapped): Penpot would
+ * collapse them. As the editor does (`change-h/v-sizing?`), they keep the
+ * size they were measured at, fixed; one note names them.
+ */
+function fixHugsAroundFills(plan: MarkupImportPlan, objects: Record<string, Rec>): void {
+  const fixed: string[] = [];
+  for (const c of plan.changes as unknown as Array<Record<string, unknown>>) {
+    if (c['type'] !== 'add-obj') continue;
+    const s = objects[c['id'] as string];
+    if (!s || s['type'] !== 'frame' || s['layout'] !== 'flex') continue;
+    const kids = ((s['shapes'] as string[] | undefined) ?? [])
+      .map((k) => objects[k])
+      .filter((k): k is Rec => !!k);
+    const fix = hugAxesToFix(s as never, kids as never);
+    if (!fix.h && !fix.v) continue;
+    const obj = c['obj'] as Rec;
+    if (fix.h) obj['layoutItemHSizing'] = 'fix';
+    if (fix.v) obj['layoutItemVSizing'] = 'fix';
+    const axes = [fix.h ? 'width' : '', fix.v ? 'height' : ''].filter(Boolean).join(' and ');
+    fixed.push(`"${String(s['name'])}" (${axes})`);
+  }
+  if (!fixed.length) return;
+  const one = fixed.length === 1;
+  const list =
+    fixed.slice(0, 5).join(', ') + (fixed.length > 5 ? `, +${fixed.length - 5} more` : '');
+  plan.warnings.push(
+    `${fixed.length} board${one ? '' : 's'} fixed at ${one ? 'its' : 'their'} measured size on an axis ${one ? 'it' : 'they'} hugged while ${one ? 'its' : 'their'} children fill it (Penpot collapses them; the editor fixes such a board too): ${list}`,
+  );
+}
+
+/**
+ * Absolute roots of a flex / grid target drawn behind in-flow siblings:
+ * the browser paints a positioned element above in-flow ones, Penpot paints
+ * a layout board's children by `layoutItemZIndex`, then layer order (the
+ * slot `index` / `above` / `below` asked for).
+ */
+function zOrderNotes(
+  objects: Record<string, Rec>,
+  parentId: Uuid,
+  positioned: ReadonlySet<string>,
+  warnings: string[],
+): void {
+  const parent = objects[parentId];
+  if (!parent || !positioned.size) return;
+  const kids = ((parent['shapes'] as string[] | undefined) ?? []).filter((k) => objects[k]);
+  // bottom → top: a flex row/column paints the first of `shapes` on top
+  const reversed =
+    parent['layout'] === 'flex' && !String(parent['layoutFlexDir'] ?? 'row').endsWith('reverse');
+  const byLayer = reversed ? [...kids].reverse() : kids;
+  const zOf = (id: string) => (objects[id]!['layoutItemZIndex'] as number | undefined) ?? 0;
+  const paint = byLayer
+    .map((id, i) => ({ id, i }))
+    .sort((a, b) => zOf(a.id) - zOf(b.id) || a.i - b.i)
+    .map((r) => r.id);
+  for (const id of positioned) {
+    if (!objects[id] || zOf(id) !== 0) continue;
+    const above = paint
+      .slice(paint.indexOf(id) + 1)
+      .filter((k) => objects[k]!['layoutItemAbsolute'] !== true);
+    if (!above.length) continue;
+    const names = above
+      .slice(0, 3)
+      .map((k) => JSON.stringify(String(objects[k]!['name'])))
+      .join(', ');
+    warnings.push(
+      `${JSON.stringify(String(objects[id]!['name']))}: position:absolute, drawn behind ${above.length} in-flow layer${above.length === 1 ? '' : 's'} of ${JSON.stringify(String(parent['name']))} (${names}${above.length > 3 ? ', …' : ''}) by its slot, where the browser paints it above them: z-index:1 keeps it on top (layoutItemZIndex), z-index:-1 says it belongs behind`,
+    );
+  }
 }
 
 /**
@@ -432,6 +598,11 @@ function landedLines(
     return ` · at ${num(b.x - origin.x)},${num(b.y - origin.y)} ${num(b.width)}×${num(b.height)}`;
   };
   const place = (id: Uuid): string => {
+    if (parent['layout'] && objects[id]?.['layoutItemAbsolute'] === true) {
+      const kind =
+        parent['layout'] === 'flex' ? `flex ${String(parent['layoutFlexDir'] ?? 'row')}` : 'grid';
+      return `absolute in ${kind} ${where}`;
+    }
     if (parent['layout'] === 'flex') {
       const dir = String(parent['layoutFlexDir'] ?? 'row');
       const visual = dir.endsWith('reverse') ? kids : [...kids].reverse();
@@ -564,4 +735,48 @@ async function importWithInstances(
     ...(components.length ? { components } : {}),
     landed: landedLines(pageObjects(post, pageId), parentId, plan.rootIds, pageRoot),
   };
+}
+
+const KIND_LABEL: Record<string, string> = {
+  color: 'colour',
+  radius: 'radius',
+  spacing: 'spacing',
+  'stroke-width': 'stroke width',
+  typography: 'typography',
+  'font-size': 'font size',
+};
+
+/**
+ * One line for an import written without `tokenize`: how many literal values
+ * of the new layers equal a token of the file (or a library colour /
+ * typography), by kind: what `tokenize: true` would have linked
+ * (link-matching on the planned result, nothing written). Undefined when
+ * none would be.
+ */
+export function tokenizeHint(
+  file: ReplicaFile,
+  pageId: Uuid,
+  plan: Pick<WritePlan, 'changes' | 'intents' | 'rootIds'>,
+  opts: LinkMatchingOptions = {},
+): string | undefined {
+  if (!plan.rootIds.length) return undefined;
+  let linked;
+  try {
+    const post = simulate(file, plan.changes, plan.intents ? { intents: plan.intents } : {}).post;
+    linked = planLinkMatching(post, { pageId, shapeIds: [...plan.rootIds] }, opts).link.linked;
+  } catch {
+    return undefined;
+  }
+  if (!linked.length) return undefined;
+  const by = new Map<string, number>();
+  for (const l of linked) {
+    const k = KIND_LABEL[l.kind ?? ''] ?? 'other';
+    by.set(k, (by.get(k) ?? 0) + 1);
+  }
+  const parts = [...by]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([k, n]) => `${k} ×${n}`);
+  const lib = linked.some((l) => !l.to.startsWith('{'));
+  const n = linked.length;
+  return `${n} value${n === 1 ? '' : 's'} equal${n === 1 ? 's' : ''} ${lib ? 'tokens or library styles' : 'tokens'} of the file (${parts.join(', ')}): tokenize:true would link them`;
 }
