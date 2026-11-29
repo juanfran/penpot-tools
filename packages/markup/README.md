@@ -220,6 +220,25 @@ its box (html-to-penpot `cssParent`). Then every top-level element of that
 import is placed that way; without any positioned one they go to the free
 spot as before.
 
+Into a **flex / grid** board, an `absolute` / `fixed` top-level element is
+placed the same way (measured in the board's padding box) and becomes a
+`layoutItemAbsolute` item (`z-index` → `layoutItemZIndex`, in-flow roots
+too). Its slot comes after the in-flow roots (paint order: the browser paints
+a positioned element above in-flow ones); a slot (`index` / `above` /
+`below`) that draws it behind in-flow siblings is warned. A grid gives it no
+cell.
+
+No created board hugs around `fill` children: roots filling an axis the
+target flex board hugs fix the target (penpot-edit `fixFlexSizing`, warned,
+as `edit`), and a created board left hugging around fill children (copies
+at `width:100%` sized after the build) is fixed at its measured size
+(`hugAxesToFix`, one note).
+
+`tokenizeHint(file, pageId, plan, { catalog })`: one line for an import
+written without `tokenize` (`write_markup` prints it): how many literal
+values of the new layers equal tokens (or library styles), by kind, from
+link-matching on the planned result; undefined when none.
+
 `landed` ends each line with the root's bounds relative to its parent
 (`· at x,y w×h`; page coordinates on the page). In a flex/grid board they
 are the planned ones: the layout pass moves the roots on write, so

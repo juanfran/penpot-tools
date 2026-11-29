@@ -276,6 +276,10 @@ the browser drew it, inside its parent: one whose containing block is another
 box is warned (add \`position:relative\` to the parent). \`right\`/\`bottom\`, both
 insets, or \`left:50%\`+\`translate(-50%)\` become Penpot constraints (right,
 bottom, leftright/topbottom, center), so it stays anchored when the board resizes.
+Into a flex/grid board, an absolute (or fixed) top-level element is an
+absolute layout item placed the same way, painted above the flow
+(\`z-index\` → \`layoutItemZIndex\`; a slot that draws it behind in-flow items is warned).
+\`width:100%\` fills; another \`%\` keeps its measured size (fixed).
 Lists have no markers unless \`list-style\` sets one (Tailwind preflight); markers become text layers (warned).
 Penpot's fill cannot grow past a fixed board's
 padding, so a stretched layer with a negative margin is imported fixed

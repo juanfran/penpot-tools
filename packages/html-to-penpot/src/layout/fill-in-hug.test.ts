@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveFillInHug } from './fill-in-hug';
+import { resolveFillInHug, resolveStretchedHug } from './fill-in-hug';
 
 const pad = { p1: 0, p2: 0, p3: 0, p4: 0 };
 const row = (o: Record<string, unknown>): Record<string, unknown> => ({
@@ -112,5 +112,98 @@ describe('resolveFillInHug', () => {
     resolveFillInHug(shapes);
     expect(shapes[1]).toMatchObject({ layoutItemVSizing: 'fill' });
     expect(shapes[1]!['layoutItemMinH']).toBeUndefined();
+  });
+});
+
+describe('resolveStretchedHug', () => {
+  const text = (id: string, w: number): Rec => ({
+    id,
+    type: 'text',
+    width: w,
+    height: 18,
+    growType: 'auto-width',
+    layoutItemHSizing: 'auto',
+    layoutItemVSizing: 'auto',
+  });
+  /** A space-between row the browser spread to 392px, in `parent`. */
+  const spread = (parent: Rec): Rec[] => [
+    parent,
+    {
+      id: 'row',
+      parentId: parent['id'],
+      type: 'frame',
+      layout: 'flex',
+      layoutFlexDir: 'row',
+      layoutJustifyContent: 'space-between',
+      layoutPadding: pad,
+      layoutItemHSizing: 'auto',
+      layoutItemVSizing: 'auto',
+      width: 392,
+      height: 18,
+      shapes: ['t2', 't1'],
+    },
+    text('t1', 40),
+    text('t2', 50),
+  ];
+  const panel = (o: Rec = {}): Rec => ({
+    id: 'panel',
+    type: 'frame',
+    layout: 'flex',
+    layoutFlexDir: 'column',
+    layoutAlignItems: 'start',
+    layoutPadding: { p1: 24, p2: 24, p3: 24, p4: 24 },
+    layoutItemHSizing: 'fix',
+    layoutItemVSizing: 'auto',
+    width: 440,
+    height: 200,
+    shapes: ['row'],
+    ...o,
+  });
+
+  it('a hugging row wider than its content fills the fixed panel it spans', () => {
+    const shapes = spread(panel());
+    resolveStretchedHug(shapes);
+    expect(shapes[1]).toMatchObject({ layoutItemHSizing: 'fill', layoutItemVSizing: 'auto' });
+  });
+
+  it('fix at the measured size when it does not span the parent, or the parent hugs', () => {
+    const narrow = spread(panel({ width: 600 }));
+    resolveStretchedHug(narrow);
+    expect(narrow[1]).toMatchObject({ layoutItemHSizing: 'fix' });
+    const hugging = spread(panel({ layoutItemHSizing: 'auto', width: 1000 }));
+    hugging[0]!['parentId'] = 'outside';
+    hugging[0]!['type'] = 'frame';
+    // the panel itself is wider than its content: fixed first (parents first), then the row fills it
+    resolveStretchedHug(hugging);
+    expect(hugging[0]).toMatchObject({ layoutItemHSizing: 'fix' });
+    const held = spread(panel({ layoutItemHSizing: 'auto' }));
+    held.push(text('wide', 392));
+    held[0]!['shapes'] = ['row', 'wide'];
+    // a sibling holds the hugging panel at 392 + padding: the row spans it but may not fill a hug
+    resolveStretchedHug(held);
+    expect(held[0]).toMatchObject({ layoutItemHSizing: 'auto' });
+    expect(held[1]).toMatchObject({ layoutItemHSizing: 'fix' });
+  });
+
+  it('a border does not count as stretch (padding is stored as written, the stroke takes no room)', () => {
+    const shapes = spread(panel({ width: 600 }));
+    // a bordered button hugging its labels: Chromium's box is 2px wider than padding + content
+    Object.assign(shapes[1]!, {
+      width: 92,
+      strokes: [{ strokeAlignment: 'inner', strokeWidth: 1, strokeColor: '#000000' }],
+    });
+    resolveStretchedHug(shapes);
+    expect(shapes[1]).toMatchObject({ layoutItemHSizing: 'auto' });
+  });
+
+  it('a row that is its content size keeps hugging; wrapping boards are left alone', () => {
+    const tight = spread(panel());
+    tight[1]!['width'] = 90;
+    resolveStretchedHug(tight);
+    expect(tight[1]).toMatchObject({ layoutItemHSizing: 'auto' });
+    const wraps = spread(panel());
+    wraps[1]!['layoutWrapType'] = 'wrap';
+    resolveStretchedHug(wraps);
+    expect(wraps[1]).toMatchObject({ layoutItemHSizing: 'auto' });
   });
 });

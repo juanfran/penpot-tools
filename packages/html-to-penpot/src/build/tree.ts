@@ -34,7 +34,7 @@ import { buildSvgShapes, type SvgTokenRef } from './svg';
 import { splitChipPatterns } from './chip-split';
 import { hugOutsideLayout, planBoxLayouts, textAlignFactor } from './box-layout';
 import { planAutoMargins } from './auto-margin';
-import { resolveFillInHug } from '../layout/fill-in-hug';
+import { resolveFillInHug, resolveStretchedHug } from '../layout/fill-in-hug';
 import { extractInlinePx, parseNumber } from './css';
 import { detectOcclusions } from './occlusion';
 import { detectTightFlexRows } from './tight-flex';
@@ -1016,6 +1016,8 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     );
   // Penpot sizes a hugging board without its `fill` children (see the module).
   resolveFillInHug(shapes);
+  // A board the browser drew larger than its content never hugs.
+  resolveStretchedHug(shapes);
   // A negative cross-axis margin widens a stretched item in CSS (a list that
   // bleeds to the card's edges). Penpot sizes a `fill` item to the board's
   // content box at most when the board's size is fixed (WASM flex layout:

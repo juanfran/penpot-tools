@@ -120,7 +120,14 @@ export interface MeasureInput {
    * element is positioned the content's containing block takes this size, so
    * `right`/`bottom`/`%` resolve against the board (`MeasureOutput.placed`).
    */
-  container?: { width: number; height: number };
+  container?: {
+    width: number;
+    height: number;
+    /** The board has a flex / grid layout: static elements stay in the flow, only absolute / fixed ones are positioned. */
+    layout?: boolean;
+    /** The board's padding (CSS px): in-flow elements are measured in its content box. */
+    padding?: { top: number; right: number; bottom: number; left: number };
+  };
 }
 
 export interface SizeOverride {
@@ -390,7 +397,7 @@ async function measureIn(
     };
 
     const placed = input.container
-      ? await page.evaluate(({ width, height }) => {
+      ? await page.evaluate(({ width, height, layout, padding }) => {
           const inner = document.getElementById('penpot-inner');
           if (!inner) return false;
           let positioned = false;
@@ -398,7 +405,8 @@ async function measureIn(
             const cs = getComputedStyle(el);
             if (cs.display === 'none') continue;
             const offsets = cs.left !== 'auto' || cs.top !== 'auto';
-            if (cs.position === 'static' && offsets) {
+            // A board without layout has no flow; a layout board keeps static items in it.
+            if (!layout && cs.position === 'static' && offsets) {
               el.style.setProperty('position', 'absolute');
               el.setAttribute('data-penpot-placed', '');
             }
@@ -408,12 +416,17 @@ async function measureIn(
               el.style.setProperty('position', 'absolute', 'important');
               el.setAttribute('data-penpot-placed', 'fixed');
             }
-            if (cs.position !== 'static' && (cs.position !== 'relative' || offsets))
+            if (layout) {
+              if (cs.position === 'absolute' || cs.position === 'fixed') positioned = true;
+            } else if (cs.position !== 'static' && (cs.position !== 'relative' || offsets))
               positioned = true;
           }
           if (positioned) {
+            inner.style.boxSizing = 'border-box';
             inner.style.width = `${width}px`;
             inner.style.height = `${height}px`;
+            if (padding)
+              inner.style.padding = `${padding.top}px ${padding.right}px ${padding.bottom}px ${padding.left}px`;
           }
           document.documentElement.getBoundingClientRect();
           return positioned;

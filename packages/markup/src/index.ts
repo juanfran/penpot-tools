@@ -17,6 +17,7 @@ export { type InstanceReport } from './instances.ts';
 export {
   describeLanded,
   planMarkupImport,
+  tokenizeHint,
   type MarkupImportInput,
   type MarkupImportPlan,
 } from './import.ts';

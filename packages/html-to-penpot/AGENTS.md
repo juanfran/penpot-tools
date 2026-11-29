@@ -274,8 +274,8 @@ written on N boards with a border: …`), not one per board. The markup
   from `grid-auto-rows/columns`; `justify-items`; per-cell align/justify-self.
 - Children of flex/grid boards (`layout/layout-item.ts`): fill (grow,
   stretch — also across wrapped lines: Penpot's `fill` takes the line's
-  cross size like CSS stretch) · fix (authored length, leaves, SVGs,
-  absolute) · auto (hug);
+  cross size like CSS stretch —, `100%` / `stretch` on either axis) · fix
+  (authored length, any other `%`, leaves, SVGs, absolute) · auto (hug);
   min/max, margins (negative ones too), `align-self`, `position:absolute` →
   `layoutItemAbsolute`, `z-index` → `layoutItemZIndex`. Absolute / fixed
   elements keep Chromium's box. The walker records their containing block
@@ -330,6 +330,16 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
     others keep `fill` and stretch to it. No `layoutItemMinW/H` is derived:
     a min frozen at the measured stretch made a card overflow as soon as a
     row was added to it. An authored min stays.
+- **Stretched boards never hug** (`resolveStretchedHug`, after
+  `fill-in-hug`, parents first): a flex board left `auto` on an axis where
+  Chromium drew it larger than its content (hugging children counted by
+  their own content) was stretched by the browser (a block in its
+  containing block, a `space-between` row spread across it): it becomes
+  `fill` where it spans the content box of a flex parent that does not hug
+  that axis, else `fix` at the measured size. Wrapping boards are skipped.
+  The markup import adds the editor's own rule on top (`hugAxesToFix`):
+  a created board that ends up hugging around `fill` children (copies sized
+  after the build) is fixed at its measured size, one note.
 - **Transformed items** of flex/grid boards (rotate, flip, scale,
   translate): CSS lays them out by their untransformed box, Penpot by their
   transformed bounds. The item becomes `<name> (layout box)`: an unrotated,
@@ -357,7 +367,7 @@ A single top-level container or text is the root itself (name: `rootName` >
 `data-name` > `New design`); several get a synthetic white board.
 `wrap: 'never'` makes every top-level element a root under `parentId`.
 
-With `cssParent` (markup import into a board without layout) the measure
+With `cssParent` (markup import into a board) the measure
 page treats the top-level elements as children of that board
 (`MeasureInput.container`): a static one with `left`/`top` becomes
 `position:absolute` (warned: a plain board has no flow), a `fixed` one too
@@ -365,8 +375,13 @@ page treats the top-level elements as children of that board
 viewport), and when any is
 positioned (absolute/fixed, offset relative) the content's containing block
 takes the board's size and the shapes keep their CSS coordinates from the
-board's top-left (`MeasureOutput.origin` + `placed`), instead of
-`rootPosition`.
+board's top-left (`MeasureOutput.origin` + `placed`, plus the nodes' own
+top-left: the walker's origin also covers svg paths drawn outside their
+viewport), instead of `rootPosition`. Into a flex / grid board
+(`cssParent.layout`) static elements keep their place in the flow (`left` /
+`top` unread) and only absolute / fixed ones count: they are measured in the
+board's padding box (in-flow ones in its content box, `cssParent.padding`)
+and the markup import makes them `layoutItemAbsolute` items.
 
 The measuring viewport is `maxWidth` wide (`DEFAULT_VIEWPORT_WIDTH`, 2400;
 markup import: `build.maxWidth`; `write_markup` does not expose it). A

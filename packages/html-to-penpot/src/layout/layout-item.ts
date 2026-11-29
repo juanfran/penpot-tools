@@ -32,6 +32,19 @@ export function isFixedLength(v: string | undefined): boolean {
   return /\d/.test(t);
 }
 
+/**
+ * A length relative to the containing block: `100%` / `stretch` (the
+ * browser stretches the box to it) → `'full'`; any other `%` / `calc(%…)` →
+ * `'part'`; else null.
+ */
+export function relativeLength(v: string | undefined): 'full' | 'part' | null {
+  if (!v) return null;
+  const t = v.trim();
+  if (/^(stretch|-webkit-fill-available|-moz-available)$/.test(t)) return 'full';
+  if (/^100(\.0+)?%$/.test(t)) return 'full';
+  return t.includes('%') ? 'part' : null;
+}
+
 export interface LayoutItemOptions {
   /** What kind of shape the child becomes: hugging only makes sense for content boxes. */
   childKind?: 'frame' | 'text-auto-width' | 'text-auto-height' | 'text-fixed' | 'leaf';
@@ -50,6 +63,11 @@ export interface LayoutItemOptions {
  *     (rects, images: nothing to hug) → fix;
  *   - cross axis / grid: stretched (`align-self`/`align-items` stretch or
  *     normal, no authored length) → fill; authored → fix; else auto (leaves: fix);
+ *   - a relative length (`%`, `stretch`) on any axis: `100%` / `stretch` →
+ *     fill (the browser sized it to the parent's content box, which is what
+ *     Penpot's fill does), any other `%` → fix at the measured size. Never
+ *     auto: hugging would drop the size the browser gave it (a
+ *     `justify-content: space-between` row at `width:100%` collapsed);
  *   - texts: auto-width → auto on both axes, auto-height → auto vertically.
  *
  * `data-sizing="<h> <v>"` overrides (handled by the caller). Also: min/max
@@ -106,6 +124,16 @@ export function layoutItemFromComputed(
       crossStretch && !crossFixed ? 'fill' : crossFixed || leaf ? 'fix' : 'auto';
     h = row ? main : cross;
     v = row ? cross : main;
+  }
+  // `%` / `stretch` lengths (computed to px, so `fixedW`/`fixedH` miss them).
+  if (hasAuthored) {
+    const rel = (k: string, cur: LayoutItemSizing): LayoutItemSizing => {
+      const r = relativeLength(authored[k]);
+      if (r === null || cur === 'fill') return cur;
+      return r === 'full' ? 'fill' : 'fix';
+    };
+    h = rel('width', h);
+    v = rel('height', v);
   }
   if (childStyle.position === 'absolute' || childStyle.position === 'fixed') {
     // Out of the flow: nothing stretches or grows it.

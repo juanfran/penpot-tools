@@ -192,6 +192,26 @@ function isCol(s: ShapeRecord): boolean {
   return String(s['layoutFlexDir'] ?? 'row').startsWith('column');
 }
 
+/**
+ * Penpot `change-h-sizing?` / `change-v-sizing?`: the axes on which a
+ * hugging flex board must turn `fix` because of its `fill` children (a
+ * column hugging its width whose in-flow children all fill it, a row with
+ * one child filling it; the height alike). Hugging there would collapse them.
+ */
+export function hugAxesToFix(
+  p: ShapeRecord,
+  kids: readonly ShapeRecord[],
+): { h: boolean; v: boolean } {
+  if (!isFlex(p)) return { h: false, v: false };
+  const inFlow = kids.filter((k) => k['layoutItemAbsolute'] !== true);
+  const fillW = (k: ShapeRecord) => k['layoutItemHSizing'] === 'fill';
+  const fillH = (k: ShapeRecord) => k['layoutItemVSizing'] === 'fill';
+  return {
+    h: p['layoutItemHSizing'] === 'auto' && (isCol(p) ? inFlow.every(fillW) : inFlow.some(fillW)),
+    v: p['layoutItemVSizing'] === 'auto' && (isCol(p) ? kids.some(fillH) : kids.every(fillH)),
+  };
+}
+
 /** Penpot `change-h-sizing?` / `change-v-sizing?`: an auto-sized flex parent whose children fill turns `fix`. */
 export function fixFlexSizing(ctx: PlanContext, parentId: Uuid): void {
   const p = ctx.shape(parentId);
@@ -201,15 +221,10 @@ export function fixFlexSizing(ctx: PlanContext, parentId: Uuid): void {
     .map((k) => ctx.shape(k)!)
     .filter(Boolean);
   const inFlow = kids.filter((k) => k['layoutItemAbsolute'] !== true);
-  const fillW = (k: ShapeRecord) => k['layoutItemHSizing'] === 'fill';
-  const fillH = (k: ShapeRecord) => k['layoutItemVSizing'] === 'fill';
+  const fix = hugAxesToFix(p, kids);
   const attrs: Rec = {};
-  if (p['layoutItemHSizing'] === 'auto' && (isCol(p) ? inFlow.every(fillW) : inFlow.some(fillW))) {
-    attrs['layoutItemHSizing'] = 'fix';
-  }
-  if (p['layoutItemVSizing'] === 'auto' && (isCol(p) ? kids.some(fillH) : kids.every(fillH))) {
-    attrs['layoutItemVSizing'] = 'fix';
-  }
+  if (fix.h) attrs['layoutItemHSizing'] = 'fix';
+  if (fix.v) attrs['layoutItemVSizing'] = 'fix';
   if (Object.keys(attrs).length) {
     ctx.mod(parentId, attrs);
     const axes = Object.keys(attrs).map((k) => (k === 'layoutItemHSizing' ? 'width' : 'height'));

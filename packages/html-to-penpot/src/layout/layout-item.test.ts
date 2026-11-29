@@ -173,3 +173,26 @@ describe('layoutItemFromComputed', () => {
     ).toMatchObject({ layoutItemHSizing: 'auto', layoutItemVSizing: 'fix' });
   });
 });
+
+describe('layoutItemFromComputed: relative lengths', () => {
+  const column = style({ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' });
+  const row = style({ display: 'flex', flexDirection: 'row', alignItems: 'flex-start' });
+  const item = (authored: Record<string, string>, parent = column) =>
+    layoutItemFromComputed(parent, style(), { authored });
+  it('100% / stretch fill on either axis (the browser sized it to the parent), never hug', () => {
+    expect(item({ width: '100%' })).toMatchObject({ layoutItemHSizing: 'fill' });
+    expect(item({ width: 'stretch' })).toMatchObject({ layoutItemHSizing: 'fill' });
+    expect(item({ width: '100%' }, row)).toMatchObject({ layoutItemHSizing: 'fill' });
+    expect(item({ height: '100%' }, row)).toMatchObject({ layoutItemVSizing: 'fill' });
+  });
+  it('another percentage keeps the measured size (fix)', () => {
+    expect(item({ width: '50%' })).toMatchObject({ layoutItemHSizing: 'fix' });
+    expect(item({ width: 'calc(100% - 8px)' }, row)).toMatchObject({ layoutItemHSizing: 'fix' });
+  });
+  it('grid: 100% fills the cell even when justify-items is start', () => {
+    const grid = style({ display: 'grid', justifyItems: 'start', alignItems: 'start' });
+    expect(
+      layoutItemFromComputed(grid, style(), { authored: { width: '100%' } }, { grid: true }),
+    ).toMatchObject({ layoutItemHSizing: 'fill', layoutItemVSizing: 'auto' });
+  });
+});
