@@ -195,27 +195,22 @@ describe('builder integration — SVG, grid, layout items, visuals', () => {
     expect(byName('Pill')['r1']).toBe(999);
   }, 20_000);
 
-  it('sizes a hugging row from its stretched children’s content (fill + min)', async () => {
+  it('sizes a hugging row from its tallest stretched child (it hugs; the others fill)', async () => {
     const { byName } =
       await build(`<div data-name="Repro row" style="width:600px;display:flex;gap:20px;padding:20px;background:#fff">
       <div data-name="Tall" style="flex:1;display:flex;flex-direction:column;gap:10px;background:#dde"><div data-name="A" style="height:200px;background:#99c"></div></div>
       <div data-name="Short" style="width:200px;display:flex;flex-direction:column;background:#edd;border-left:2px solid #c66"><div data-name="B" style="height:60px;background:#c99"></div></div>
     </div>`);
     expect(byName('Repro row')).toMatchObject({ height: 240, layoutItemVSizing: 'auto' });
-    // Penpot sizes the row from the mins: max(200, 60) + padding = 240, as CSS.
-    expect(byName('Tall')).toMatchObject({
-      height: 200,
-      layoutItemVSizing: 'fill',
-      layoutItemMinH: 200,
-    });
-    expect(byName('Short')).toMatchObject({
-      height: 200,
-      layoutItemVSizing: 'fill',
-      layoutItemMinH: 60,
-    });
+    // Penpot sizes the row from Tall's content: 200 + padding = 240, as CSS,
+    // and it grows with Tall (no min frozen at the measured stretch).
+    expect(byName('Tall')).toMatchObject({ height: 200, layoutItemVSizing: 'auto' });
+    expect(byName('Short')).toMatchObject({ height: 200, layoutItemVSizing: 'fill' });
+    expect(byName('Tall')['layoutItemMinH']).toBeUndefined();
+    expect(byName('Short')['layoutItemMinH']).toBeUndefined();
   }, 20_000);
 
-  it('stretches items to their wrapped line (fill on the cross axis, min = content)', async () => {
+  it('stretches items to their wrapped line (fill on the cross axis, no derived min)', async () => {
     const { byName } =
       await build(`<div data-name="Kit" style="width:300px;display:flex;flex-wrap:wrap;gap:10px;padding:10px">
       <div data-name="Large" style="width:120px;height:47px;background:#2f7d5b"></div>
@@ -223,17 +218,11 @@ describe('builder integration — SVG, grid, layout items, visuals', () => {
       <div data-name="Next line" style="width:200px;display:flex;padding:7px;background:#eee"><div data-name="Bar" style="width:20px;height:16px;background:#000"></div></div>
     </div>`);
     // Chromium stretches Small to its line (47); Penpot's fill does the same.
-    expect(byName('Small')).toMatchObject({
-      height: 47,
-      layoutItemVSizing: 'fill',
-      layoutItemMinH: 32,
-    });
-    // A line of fill items alone keeps its content height (its min).
-    expect(byName('Next line')).toMatchObject({
-      height: 30,
-      layoutItemVSizing: 'fill',
-      layoutItemMinH: 30,
-    });
+    // Large (fixed) holds the first line.
+    expect(byName('Small')).toMatchObject({ height: 47, layoutItemVSizing: 'fill' });
+    expect(byName('Small')['layoutItemMinH']).toBeUndefined();
+    // A line of fill items alone: its tallest hugs its content.
+    expect(byName('Next line')).toMatchObject({ height: 30, layoutItemVSizing: 'auto' });
     expect(byName('Kit')).toMatchObject({
       height: 10 + 47 + 10 + 30 + 10,
       layoutItemVSizing: 'auto',

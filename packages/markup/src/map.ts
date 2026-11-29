@@ -237,18 +237,7 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
         break;
       case 'stroke':
         if (t === 'group') ctx.errors.push(`${ctx.label}: groups have no stroke in Penpot`);
-        else {
-          mapBorder(decls, ctx, res);
-          // the padding is measured from inside the border: when the border
-          // widths change, the stored padding follows
-          if (
-            t === 'frame' &&
-            ctx.ownLayout &&
-            !groups.has('padding') &&
-            borderWidths(decls, ctx).some((w, i) => w !== storedBorderWidths(ctx.shape)[i])
-          )
-            mapPadding(decls, ctx, res);
-        }
+        else mapBorder(decls, ctx, res);
         break;
       case 'shadow':
         mapShadows(decls, ctx, res);
@@ -678,26 +667,6 @@ function borderSides(decls: DeclMap, ctx: MapContext): BorderSide[] | null {
   return any ? sides : null;
 }
 
-/** Per-side widths of a shape's border stroke (its first inner/center stroke), else zeros. */
-function storedBorderWidths(shape: ShapeRec | undefined): number[] {
-  const st = (shape?.['strokes'] as Rec[] | undefined)?.[0];
-  if (!st || st['strokeAlignment'] === 'outer') return [0, 0, 0, 0];
-  const w = (st['strokeWidth'] as number | undefined) ?? 1;
-  return STROKE_SIDE_WIDTHS.map((k) => (typeof st[k] === 'number' ? (st[k] as number) : w));
-}
-
-/** Per-side CSS border widths (0 where none), read quietly (mapBorder reports problems). */
-export function borderWidths(decls: DeclMap, ctx: MapContext): [number, number, number, number] {
-  const sides = borderSides(decls, { ...ctx, errors: [], warnings: [] });
-  if (!sides) return [0, 0, 0, 0];
-  return sides.map((s) => (s.style === 'none' || s.style === 'hidden' ? 0 : s.width)) as [
-    number,
-    number,
-    number,
-    number,
-  ];
-}
-
 /**
  * CSS borders → the first (inner/center) stroke, as the import does: one
  * stroke; uniform widths in `strokeWidth`, differing ones in Penpot's
@@ -765,6 +734,126 @@ function mapBorder(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     const ref = sides[i]!.widthRaw ? parseVar(sides[i]!.widthRaw!) : null;
     res.tokens[k] = ref && widths[i]! > 0 ? ctx.tokens.tokenName(ref.name) : null;
   });
+}
+
+// ---------------------------------------------------------------------------
+// colour-only overrides
+// ---------------------------------------------------------------------------
+
+const BORDER_COLOR = /^border(-(top|right|bottom|left))?-color$/;
+
+/** Layers whose CSS `color` is their paint (an icon's `currentColor`). */
+const VECTOR_TYPES = new Set(['path', 'bool']);
+
+/**
+ * Colour-only declarations on an existing layer (a component override):
+ * `border-color` alone recolours its stroke, `background-color` alone its
+ * colour fill, `color` on a vector both, and nothing else changes (width,
+ * style, alignment, caps, gradients and other fills are kept). A CSS reading
+ * would drop the stroke (`border-style` defaults to none) and every other
+ * background layer, which is never what an override means.
+ *
+ * Returns the props it consumed (the rest go to `mapDecls`).
+ */
+export function mapColorOnly(decls: DeclMap, ctx: MapContext, res: MapResult): Set<string> {
+  const used = new Set<string>();
+  const shape = ctx.shape;
+  if (!shape) return used;
+  const props = [...decls.keys()];
+  const strokeProps = props.filter((p) => PROP_GROUP[p] === 'stroke');
+  const fillProps = props.filter((p) => PROP_GROUP[p] === 'fills');
+  const color = VECTOR_TYPES.has(ctx.type) ? decls.get('color') : undefined;
+  if (color !== undefined) used.add('color');
+
+  // stroke
+  let strokeRaw: string | undefined;
+  if (strokeProps.length && strokeProps.every((p) => BORDER_COLOR.test(p))) {
+    const sides: Array<string | undefined> = [undefined, undefined, undefined, undefined];
+    for (const p of strokeProps) {
+      const v = decls.get(p)!;
+      const m = /^border-(top|right|bottom|left)-color$/.exec(p);
+      if (m) sides[SIDE_NAMES.indexOf(m[1] as (typeof SIDE_NAMES)[number])] = v;
+      else boxValues(v).forEach((x, i) => (sides[i] = x));
+      used.add(p);
+    }
+    const given = sides.filter((s): s is string => s !== undefined);
+    if (new Set(given.map((s) => s.trim().toLowerCase())).size > 1)
+      ctx.warnings.push(
+        `${ctx.label}: border sides differ in colour; Penpot has one per stroke, the first one's is used`,
+      );
+    strokeRaw = given[0];
+  } else if (!strokeProps.length && color !== undefined) strokeRaw = color;
+  if (strokeRaw !== undefined) {
+    const strokes = ((shape['strokes'] as Rec[] | undefined) ?? []).map((s) => structuredClone(s));
+    let i = strokes.findIndex((s) => s['strokeAlignment'] !== 'outer');
+    if (i < 0 && strokes.length) i = 0;
+    const c = parseColor(resolveVars(strokeRaw, ctx));
+    if (!c) ctx.errors.push(`${ctx.label}: cannot read colour "${strokeRaw}"`);
+    else if (i < 0) {
+      if (strokeProps.length)
+        ctx.warnings.push(
+          `${ctx.label}: ${strokeProps.join(', ')} ignored: the layer has no stroke (write border: <width> <style> <colour> to add one)`,
+        );
+    } else {
+      strokes[i] = recolor(strokes[i]!, 'stroke', c);
+      res.attrs['strokes'] = strokes;
+      const ref = parseVar(strokeRaw);
+      res.tokens['strokeColor'] = ref ? ctx.tokens.tokenName(ref.name) : null;
+    }
+  }
+
+  // fill: the colour layer is the bottom one (the last of Penpot's fills)
+  let fillRaw: string | undefined;
+  if (fillProps.length === 1 && fillProps[0] === 'background-color') {
+    fillRaw = decls.get('background-color');
+    used.add('background-color');
+  } else if (!fillProps.length && color !== undefined) {
+    const solid = ((shape['fills'] as Fill[] | undefined) ?? []).some((f) => isSolid(f));
+    if (solid) fillRaw = color;
+  }
+  if (fillRaw !== undefined) {
+    const fills = ((shape['fills'] as Fill[] | undefined) ?? []).map((f) => structuredClone(f));
+    const c = parseColor(resolveVars(fillRaw, ctx));
+    if (!c) ctx.errors.push(`${ctx.label}: background colour "${fillRaw}" is not a colour`);
+    else {
+      let i = -1;
+      for (let k = fills.length - 1; k >= 0; k--)
+        if (isSolid(fills[k]!)) {
+          i = k;
+          break;
+        }
+      const transparent = c.alpha === 0 && fillRaw.trim() === 'transparent';
+      if (i < 0) {
+        if (!transparent) fills.push({ fillColor: c.hex, fillOpacity: round(c.alpha) });
+      } else if (transparent) fills.splice(i, 1);
+      else fills[i] = recolor(fills[i]!, 'fill', c) as Fill;
+      res.attrs['fills'] = fills;
+      const ref = parseVar(fillRaw);
+      if (ref && fills.length !== 1)
+        ctx.warnings.push(
+          `${ctx.label}: --${ref.name} not linked: the layer has ${fills.length} fills (Penpot links a colour token to a single fill); the value was used`,
+        );
+      res.tokens['fill'] = ref && fills.length === 1 ? ctx.tokens.tokenName(ref.name) : null;
+    }
+  }
+  return used;
+}
+
+const isSolid = (f: Rec) => !f['fillColorGradient'] && !f['fillImage'];
+
+/** A stroke / fill with a new colour; a library colour ref goes when it changed. */
+function recolor(p: Rec, kind: 'stroke' | 'fill', c: { hex: string; alpha: number }): Rec {
+  const out = { ...p };
+  const cur = String(p[`${kind}Color`] ?? '').toLowerCase();
+  out[`${kind}Color`] = c.hex;
+  out[`${kind}Opacity`] = round(c.alpha);
+  if (cur !== c.hex) {
+    delete out[`${kind}ColorRefId`];
+    delete out[`${kind}ColorRefFile`];
+  }
+  delete out[`${kind}ColorGradient`];
+  delete out[kind === 'stroke' ? 'strokeImage' : 'fillImage'];
+  return out;
 }
 
 interface ParsedShadow {
@@ -1173,7 +1262,6 @@ function mapPadding(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     return;
   }
   const vals = [0, 0, 0, 0];
-  const viaToken = [false, false, false, false];
   const slots = ['p1', 'p2', 'p3', 'p4'] as const;
   const raw = decls.get('padding');
   if (raw !== undefined) {
@@ -1186,7 +1274,6 @@ function mapPadding(decls: DeclMap, ctx: MapContext, res: MapResult): void {
         if (n === null) ctx.errors.push(`${ctx.label}: padding "${b}" must be px`);
         else vals[i] = n;
         const vr = parseVar(b);
-        viaToken[i] = !!vr;
         res.tokens[slots[i]!] = vr ? ctx.tokens.tokenName(vr.name) : null;
       });
   } else for (const s of slots) res.tokens[s] = null;
@@ -1197,15 +1284,10 @@ function mapPadding(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     if (n === null) ctx.errors.push(`${ctx.label}: ${p} "${v}" must be px`);
     else vals[i] = n;
     const vr = parseVar(v);
-    viaToken[i] = !!vr;
     res.tokens[slots[i]!] = vr ? ctx.tokens.tokenName(vr.name) : null;
   });
-  // Penpot's strokes take no layout space, a CSS border (border-box) does:
-  // a literal padding sits inside the border (as the import stores it). A
-  // token's padding is the token's value.
-  borderWidths(decls, ctx).forEach((b, i) => {
-    if (!viaToken[i]) vals[i] = vals[i]! + b;
-  });
+  // Stored as written, next to a border too: Penpot's inner stroke takes no
+  // layout space (as the import stores it).
   const cur = (ctx.shape?.['layoutPadding'] as Rec | undefined) ?? {};
   res.attrs['layoutPadding'] = { ...cur, p1: vals[0], p2: vals[1], p3: vals[2], p4: vals[3] };
   res.attrs['layoutPaddingType'] = vals.every((v) => v === vals[0]) ? 'simple' : 'multiple';
@@ -1295,6 +1377,15 @@ function mapMargin(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     if (n === null) ctx.errors.push(`${ctx.label}: ${p} "${v}" must be px`);
     else vals[i] = n;
   });
+  // Penpot clamps a `fill` item to a fixed board's content box (WASM flex
+  // layout), so a negative cross margin only shifts it, unlike CSS stretch.
+  const [a, b, key, dim] = ctx.parentRow
+    ? [vals[0]!, vals[2]!, 'layoutItemVSizing', 'height']
+    : [vals[3]!, vals[1]!, 'layoutItemHSizing', 'width'];
+  if (ctx.parentLayout === 'flex' && (a < 0 || b < 0) && ctx.shape?.[key] === 'fill')
+    ctx.warnings.push(
+      `${ctx.label}: a negative margin does not widen a fill layer in Penpot (in a fixed-size board it only shifts it); give it a fixed ${dim} to bleed past the padding`,
+    );
   const cur = (ctx.shape?.['layoutItemMargin'] as Rec | undefined) ?? {};
   res.attrs['layoutItemMargin'] = { ...cur, m1: vals[0], m2: vals[1], m3: vals[2], m4: vals[3] };
   res.attrs['layoutItemMarginType'] = vals.every((v) => v === vals[0]) ? 'simple' : 'multiple';

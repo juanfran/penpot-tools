@@ -104,7 +104,11 @@ export function itemProps(s: ShapeRecord): ItemProps {
   const p: ItemProps = {
     hSizing: sizing(s['layoutItemHSizing']),
     vSizing: sizing(s['layoutItemVSizing']),
-    margin: { top: num(m['m1']), right: num(m['m2']), bottom: num(m['m3']), left: num(m['m4']) },
+    // a `simple` margin is m1 vertical + m2 horizontal (Penpot `child-margins`)
+    margin:
+      s['layoutItemMarginType'] === 'multiple'
+        ? { top: num(m['m1']), right: num(m['m2']), bottom: num(m['m3']), left: num(m['m4']) }
+        : { top: num(m['m1']), right: num(m['m2']), bottom: num(m['m1']), left: num(m['m2']) },
     absolute: s['layoutItemAbsolute'] === true,
     hidden: s['hidden'] === true,
     zIndex: num(s['layoutItemZIndex']),

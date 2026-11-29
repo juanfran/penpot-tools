@@ -148,6 +148,19 @@ describe('inferGrowType', () => {
     );
     expect(inferGrowType(n, box(200, 19.2), 1, 19.2, 'top')).toBe('auto-width');
   });
+  it('nowrap in an authored width it fits (a centred button label) → auto-height', () => {
+    const n = mnode(
+      { index: 0, parentIndex: null, textLines: 1, textWidth: 97, authored: { width: '144px' } },
+      { whiteSpace: 'nowrap', textAlign: 'center' },
+    );
+    expect(inferGrowType(n, box(144, 18), 1, 18, 'top')).toBe('auto-height');
+    // the line is wider than the authored width: it hugs (CSS overflows)
+    const wide = mnode(
+      { index: 0, parentIndex: null, textLines: 1, textWidth: 97, authored: { width: '40px' } },
+      { whiteSpace: 'nowrap' },
+    );
+    expect(inferGrowType(wide, box(40, 18), 1, 18, 'top')).toBe('auto-width');
+  });
   it('wrapped text → auto-height', () => {
     const n = mnode({ index: 0, parentIndex: null, textLines: 3, textWidth: 200 });
     expect(inferGrowType(n, box(200, 57.6), 1, 19.2, 'top')).toBe('auto-height');

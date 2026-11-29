@@ -222,6 +222,14 @@ function isFixedLength(v: string | undefined): boolean {
   return !!v && /\d/.test(v) && !v.includes('%') && !/^(auto|none)$/.test(v.trim());
 }
 
+/** An authored width (px or %) its single line fits in, with room to spare. */
+export function fitsAuthoredWidth(node: MeasuredNode, box: MeasuredRect): boolean {
+  const w = node.authored?.['width'];
+  if (!w || !/\d/.test(w) || /^(auto|none|fit-content|max-content|min-content)/.test(w.trim()))
+    return false;
+  return node.textWidth !== undefined && box.width - node.textWidth > 2;
+}
+
 /**
  * Grow type, from what the author wrote and how Chromium laid the text out:
  *
@@ -229,7 +237,8 @@ function isFixedLength(v: string | undefined): boolean {
  * 2. `fixed` when the box is taller than its lines (an explicit height,
  *    a stretched flex item, vertical centring), or when it has an authored
  *    width + height and clips (`overflow` not visible / `text-overflow`).
- * 3. `auto-width` for `white-space: nowrap|pre`.
+ * 3. `auto-width` for `white-space: nowrap|pre`, unless the line fits an
+ *    authored width with room to spare (then rule 6).
  * 4. `auto-height` when the text wrapped (more line boxes than paragraphs).
  * 5. `auto-width` when the box hugs its text (no width of its own).
  * 6. `auto-height` otherwise: the box is wider than its single line (an
@@ -263,7 +272,10 @@ export function inferGrowType(
   }
   void verticalAlign;
   const ws = cs.whiteSpace ?? 'normal';
-  if (ws === 'nowrap' || ws === 'pre') return 'auto-width';
+  // A nowrap line hugs, unless the author gave the box a width it fits in
+  // (a centred label in a 144px button): that box and its text-align are
+  // the design, so it is a fixed-width text (rule 6).
+  if ((ws === 'nowrap' || ws === 'pre') && !fitsAuthoredWidth(node, box)) return 'auto-width';
   if (lines > paragraphs) return 'auto-height';
   if (node.textWidth !== undefined && box.width - node.textWidth <= 2) return 'auto-width';
   if (node.textWidth === undefined && !isFixedLength(authored['width'])) return 'auto-width';

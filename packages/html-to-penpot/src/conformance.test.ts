@@ -24,6 +24,7 @@ import type { Uuid } from '@penpot-tools/converter/types';
 import { closeTextMeasurer } from '@penpot-tools/penpot-text';
 import { validateChanges } from '@penpot-tools/penpot-model';
 import { PenpotClient } from '../../penpot-edit/src/client/index.ts';
+import { withLayout } from '../../penpot-edit/src/layout/index.ts';
 import { conformanceEnv } from '../../penpot-edit/src/testing/conformance-env.ts';
 import {
   closePenpotRenderer,
@@ -438,12 +439,16 @@ describe.skipIf(!ENABLED)('html-to-penpot live conformance', () => {
         rootPosition: { x: 0, y: 0 },
       });
       expect(validateChanges(bundle.changes)).toEqual({ ok: true });
+      // As every write does (executeWrite): Penpot's layout after the edit.
+      // The bordered button stores its authored padding (the stroke takes no
+      // room), so the layout pass is what makes it hug label + padding.
+      const laid = await withLayout(file, bundle.changes as never);
       await client.updateFile({
         fileId,
         revn: file.revn,
         vern: file.vern,
         features: file.features,
-        changes: bundle.changes as never,
+        changes: laid.changes as never,
       });
       file = await client.getFile(fileId);
       const stored = (

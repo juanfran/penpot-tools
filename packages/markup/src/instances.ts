@@ -40,7 +40,14 @@ import type { FontCatalog } from '@penpot-tools/penpot-text';
 import { parseStyle, serializeStyle, splitTopLevel, type DeclMap } from './css.ts';
 import { ATTR, parseSizing, TEXT_PROPS } from './dialect.ts';
 import { cloneNode, textContent, type MElement, type MNode } from './html.ts';
-import { layoutFromDecls, mapDecls, type MapContext, type TokenResolver } from './map.ts';
+import {
+  layoutFromDecls,
+  mapColorOnly,
+  mapDecls,
+  type MapContext,
+  type MapResult,
+  type TokenResolver,
+} from './map.ts';
 import { DEFAULT_IMAGE_URL, editableNodes, type EditableMarkupOptions } from './serialize.ts';
 import {
   boxOf,
@@ -577,7 +584,10 @@ function layerAttrs(
   const attrs: Rec = {};
   if (el.attrs.has(ATTR.hidden) && !shape['hidden']) attrs['hidden'] = true;
   const style = parseStyle(el.attrs.get('style'));
-  const paint = new Set([...style.keys()].filter((p) => OVERRIDE_PAINT.test(p)));
+  const vector = shape.type === 'path' || shape.type === 'bool';
+  const paint = new Set(
+    [...style.keys()].filter((p) => OVERRIDE_PAINT.test(p) || (vector && p === 'color')),
+  );
   const rest = [...style.keys()].filter(
     (p) => !paint.has(p) && !(shape.type === 'text' && TEXT_PROPS.has(p)),
   );
@@ -599,7 +609,17 @@ function layerAttrs(
       errors: run.errors,
       warnings: run.warnings,
     };
-    const r = mapDecls(paint, style, ctx);
+    // colour-only declarations recolour what the main has; the rest maps as CSS
+    const r: MapResult = { attrs: {}, tokens: {} };
+    const own = new Map([...style].filter(([p]) => paint.has(p)));
+    const used = mapColorOnly(own, ctx, r);
+    const others = new Set([...paint].filter((p) => !used.has(p)));
+    if (others.size) {
+      const m = mapDecls(others, own, ctx);
+      Object.assign(r.attrs, m.attrs);
+      Object.assign(r.tokens, m.tokens);
+    }
+    warnRemovedPaint(run, shape, r.attrs, label);
     for (const [k, v] of Object.entries(r.attrs)) if (!deepEqual(v, shape[k])) attrs[k] = v;
     const applied = { ...(shape['appliedTokens'] as Record<string, string> | undefined) };
     for (const [k, v] of Object.entries(r.tokens)) {
@@ -613,6 +633,25 @@ function layerAttrs(
     );
   }
   return attrs;
+}
+
+/** An override that takes fills or strokes away from what the main has: warned. */
+function warnRemovedPaint(run: Run, shape: ShapeRec, attrs: Rec, label: string): void {
+  const count = (v: unknown) => (Array.isArray(v) ? v.filter((p: Rec) => !p['hidden']).length : 0);
+  for (const [key, noun] of [
+    ['strokes', 'stroke'],
+    ['fills', 'fill'],
+  ] as const) {
+    if (!(key in attrs)) continue;
+    const was = count(shape[key]);
+    const now = count(attrs[key]);
+    if (now >= was) continue;
+    run.warnings.push(
+      now === 0 && was === 1
+        ? `"${label}": the override removes the main's ${noun}`
+        : `"${label}": the override removes ${was - now} of the main's ${was} ${noun}s`,
+    );
+  }
 }
 
 /** How a stored text reads in the dialect (its paragraphs). */

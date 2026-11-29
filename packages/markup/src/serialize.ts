@@ -16,16 +16,7 @@ import { convertShape, type ConverterContext } from '@penpot-tools/converter';
 import { extractTokens, tokenToCssVarName } from '@penpot-tools/converter/tokens';
 import type { Shape } from '@penpot-tools/converter/types';
 import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
-import {
-  expandBox,
-  fmtPx,
-  parsePx,
-  parseStyle,
-  serializeStyle,
-  splitTopLevel,
-  type DeclMap,
-} from './css.ts';
-import { borderWidths, type MapContext } from './map.ts';
+import { parseStyle, serializeStyle, splitTopLevel, type DeclMap } from './css.ts';
 import { ATTR, ELIDED, LEGEND, formatTokenList } from './dialect.ts';
 import { escapeAttr, escapeText, parseHtml, VOID_TAGS, type MElement, type MNode } from './html.ts';
 import {
@@ -214,7 +205,6 @@ class Decorator {
       if ((k === 'width' || k === 'height') && (el.tag === 'img' || el.tag === 'svg')) continue;
       attrs.set(k, val);
     }
-    borderFreePadding(style);
     compactStyle(style);
     const s = serializeStyle(style);
     if (s) attrs.set('style', s);
@@ -423,42 +413,6 @@ export function compactStyle(style: DeclMap): void {
     const m = /^'([A-Za-z][A-Za-z-]*)'$/.exec(ff);
     if (m && !FAMILY_KEYWORDS.test(m[1]!)) style.set('font-family', m[1]!);
   }
-}
-
-const QUIET: MapContext = {
-  shape: undefined,
-  type: 'frame',
-  parentLayout: null,
-  parentRow: true,
-  ownLayout: null,
-  size: { width: 0, height: 0 },
-  label: '',
-  tokens: { value: () => undefined, tokenName: (n) => n },
-  resolveImageUrl: (id) => id,
-  errors: [],
-  warnings: [],
-};
-
-/**
- * Penpot's strokes take no layout space, a CSS border does (border-box): the
- * stored padding (measured from the edge, as the import stores CSS padding +
- * border) is written as CSS padding inside the border, so `padding:16px;
- * border-top:1px` reads back as authored. Token paddings keep the token's
- * value. The patch adds the border back (map.ts `mapPadding`).
- */
-function borderFreePadding(style: DeclMap): void {
-  const raw = style.get('padding');
-  if (raw === undefined) return;
-  const borders = borderWidths(style, { ...QUIET, errors: [], warnings: [] });
-  if (borders.every((b) => b === 0)) return;
-  const box = raw.trim().startsWith('var(') && !raw.includes(') ') ? null : expandBox(raw);
-  if (!box) return;
-  const out = box.map((v, i) => {
-    if (/var\(/.test(v)) return v;
-    const n = parsePx(v);
-    return n === null ? v : fmtPx(Math.max(0, n - borders[i]!));
-  });
-  style.set('padding', out.join(' '));
 }
 
 /** `a b a b` → `a b`, `a a a a` → `a` (CSS box shorthand rules). */

@@ -123,6 +123,8 @@ Conventions:
   drawn side. The patch reads `border`, `border-width/style/color` (1–4
   values) and `border-<side>[-width|-style|-color]`; a stroke is removed only
   when the border declarations are removed (or every side is `none`).
+  Padding is stored and read as written, next to a border too: Penpot's
+  inner stroke takes no room (the import stores the authored padding).
 - Texts: `<div data-type="text">` with one `<p>` per paragraph. `<span>`s
   carry only what differs from their paragraph. `<b>/<strong>/<i>/<em>/<u>/<s>`
   are accepted, `<br>` splits paragraphs.
@@ -151,22 +153,22 @@ Conventions:
 Only declarations whose text changed are read, so anything the converter
 emits round-trips. Changed or new declarations must map to Penpot:
 
-| CSS                                                                                                                                                                                                         | Penpot                                                                                  |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `background`, `background-color`, `background-image` (colours, `linear-/radial-gradient`, `url()` of an image already in the file), layered                                                                 | `fills` (bottom first); library colour refs kept when the colour did not change         |
-| `border` / `border-width/-style/-color`                                                                                                                                                                     | first inner/center stroke                                                               |
-| `box-shadow` (outer `0 0 0 Npx c` = outer stroke)                                                                                                                                                           | `shadow` (hidden shadows and ids kept), outer stroke                                    |
-| `border-radius` (1–4 values, %, longhands)                                                                                                                                                                  | `r1..r4`                                                                                |
-| `opacity`, `mix-blend-mode`, `filter/backdrop-filter: blur()`                                                                                                                                               | `opacity`, `blendMode`, `blur`                                                          |
-| `overflow:hidden`                                                                                                                                                                                           | `showContent: false` (clip)                                                             |
-| `display:flex` + `flex-direction/-wrap`, `align-items/-content`, `justify-content`, `gap`, `row-gap`, `column-gap`, `padding*`                                                                              | flex layout (reverse directions kept; turning a board into a grid is not supported yet) |
-| `grid-template-columns/rows` (same track count)                                                                                                                                                             | grid tracks                                                                             |
-| `margin*` on a flex/grid child                                                                                                                                                                              | `layoutItemMargin` (Penpot's exact equivalent, no gap conversion needed)                |
-| `flex:1`, `width:100%` (flex child)                                                                                                                                                                         | `fill` sizing (when `data-sizing` is unchanged)                                         |
-| `min-/max-width/height`, `z-index`, `align-self`, `position:absolute` on a flex child                                                                                                                       | `layoutItemMin*/Max*`, `layoutItemZIndex`, `layoutItemAlignSelf`, `layoutItemAbsolute`  |
-| `left/top/width/height/right/bottom`, `translate()`                                                                                                                                                         | geometry, by measurement                                                                |
-| `rotate()`                                                                                                                                                                                                  | `rotation` (+ transform, points)                                                        |
-| text: `font-family/-size/-weight/-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration`, `text-transform`, `color`; `white-space:nowrap`; `display:flex;justify-content` on the text div | leaf / paragraph attributes, grow type, vertical align                                  |
+| CSS                                                                                                                                                                                                         | Penpot                                                                                                          |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `background`, `background-color`, `background-image` (colours, `linear-/radial-gradient`, `url()` of an image already in the file), layered                                                                 | `fills` (bottom first); library colour refs kept when the colour did not change                                 |
+| `border` / `border-width/-style/-color`                                                                                                                                                                     | first inner/center stroke                                                                                       |
+| `box-shadow` (outer `0 0 0 Npx c` = outer stroke)                                                                                                                                                           | `shadow` (hidden shadows and ids kept), outer stroke                                                            |
+| `border-radius` (1–4 values, %, longhands)                                                                                                                                                                  | `r1..r4`                                                                                                        |
+| `opacity`, `mix-blend-mode`, `filter/backdrop-filter: blur()`                                                                                                                                               | `opacity`, `blendMode`, `blur`                                                                                  |
+| `overflow:hidden`                                                                                                                                                                                           | `showContent: false` (clip)                                                                                     |
+| `display:flex` + `flex-direction/-wrap`, `align-items/-content`, `justify-content`, `gap`, `row-gap`, `column-gap`, `padding*`                                                                              | flex layout (reverse directions kept; turning a board into a grid is not supported yet)                         |
+| `grid-template-columns/rows` (same track count)                                                                                                                                                             | grid tracks                                                                                                     |
+| `margin*` on a flex/grid child                                                                                                                                                                              | `layoutItemMargin` (negative too; on a `fill` layer warned: Penpot's fill stays inside a fixed board's padding) |
+| `flex:1`, `width:100%` (flex child)                                                                                                                                                                         | `fill` sizing (when `data-sizing` is unchanged)                                                                 |
+| `min-/max-width/height`, `z-index`, `align-self`, `position:absolute` on a flex child                                                                                                                       | `layoutItemMin*/Max*`, `layoutItemZIndex`, `layoutItemAlignSelf`, `layoutItemAbsolute`                          |
+| `left/top/width/height/right/bottom`, `translate()`                                                                                                                                                         | geometry, by measurement                                                                                        |
+| `rotate()`                                                                                                                                                                                                  | `rotation` (+ transform, points)                                                                                |
+| text: `font-family/-size/-weight/-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration`, `text-transform`, `color`; `white-space:nowrap`; `display:flex;justify-content` on the text div | leaf / paragraph attributes, grow type, vertical align                                                          |
 
 **Errors** (the whole plan is refused, every issue listed): `margin` outside a
 flex/grid parent; a new element in a plain board without
@@ -247,8 +249,15 @@ a copy of that component, where the element sits:
      styles, so an unstyled text keeps the main's typography), `data-hidden`,
      paint (`background`, `border`, `box-shadow`, `opacity`… mapped like a
      patch, `var(--token)` sets `appliedTokens`), text `color`; other CSS is
-     warned. Text directly on the instance element goes to the copy's only
-     text layer;
+     warned. Colour-only declarations change only the colour of what the main
+     has (`map.ts` `mapColorOnly`): `border-color` (or per-side `-color`)
+     alone recolours the first inner/center stroke, keeping width, style,
+     alignment and caps (read as CSS, `border-style: none` would drop it);
+     `background-color` alone the bottom solid fill (gradients and images
+     kept; none → one added); `color` on a path/bool recolours both (an
+     icon's `currentColor`). Any override that leaves fewer visible fills or
+     strokes than the main had is warned. Text directly on the instance
+     element goes to the copy's only text layer;
    - a child with `data-component` / `data-variant` naming a nested copy:
      `planSwap` (nested overrides follow inside it).
      Unknown or ambiguous layer names are warned. Everything is one plan (the

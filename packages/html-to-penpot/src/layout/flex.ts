@@ -86,6 +86,38 @@ export function layoutPadding(style: PickedComputedStyle): FrameLayoutFields['la
   };
 }
 
+/** CSS border width per side (0 where the side is not drawn). */
+function borderWidths(style: PickedComputedStyle): [number, number, number, number] {
+  const css = style as unknown as Record<string, string | undefined>;
+  return (['Top', 'Right', 'Bottom', 'Left'] as const).map((s) => {
+    const bs = css[`border${s}Style`] ?? style.borderTopStyle;
+    return bs === 'none' || bs === 'hidden' ? 0 : (parsePx(css[`border${s}Width`] ?? '') ?? 0);
+  }) as [number, number, number, number];
+}
+
+/**
+ * The stored padding of a layout board with a border: the padding as
+ * written. Chromium lays the content out inside padding + border, but a
+ * Penpot designer's inner stroke takes no room, and the authored value is
+ * what spacing tokens and `link-matching` know. Mutates `shape`; returns the
+ * widest border taken out (0 = nothing changed).
+ */
+export function paddingAsWritten(
+  shape: Record<string, unknown>,
+  style: PickedComputedStyle,
+): number {
+  const pad = shape['layoutPadding'] as Record<'p1' | 'p2' | 'p3' | 'p4', number> | undefined;
+  if (!pad) return 0;
+  const b = borderWidths(style);
+  if (b.every((w) => !(w > 0))) return 0;
+  (['p1', 'p2', 'p3', 'p4'] as const).forEach((k, i) => {
+    pad[k] = Math.max(0, Math.round(((pad[k] ?? 0) - b[i]!) * 100) / 100);
+  });
+  const vals = [pad.p1, pad.p2, pad.p3, pad.p4];
+  shape['layoutPaddingType'] = vals.every((v) => v === vals[0]) ? 'simple' : 'multiple';
+  return Math.max(...b);
+}
+
 /** Fields shared by flex and grid containers: gaps, padding, alignment. */
 export function commonLayoutFields(
   style: PickedComputedStyle,
