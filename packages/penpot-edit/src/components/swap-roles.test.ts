@@ -412,6 +412,31 @@ describe('override color (currentColor on a copy)', () => {
       /neither a colour nor an active colour token/,
     );
   });
+
+  it('a translucent paint keeps its opacity and is not linked to an opaque token (warned)', () => {
+    const k = iconCopy();
+    const o0 = objectsOf(k.file, k.pageId);
+    const first = kids(o0, kids(o0, k.copyId)[0]!['id'])[0]!;
+    // a 50 % duotone path, filled
+    let file = apply(
+      k.file,
+      planOverride(k.file, first['id'], {
+        strokes: [{ ...strokes(INK)[0], strokeOpacity: 0.5 }],
+        fills: [{ fillColor: INK, fillOpacity: 0.5 }],
+      }),
+    );
+    const plan = planOverride(file, k.copyId, { color: 'color.accent' });
+    file = apply(file, plan);
+    const o = objectsOf(file, k.pageId);
+    const [half, full] = kids(o, kids(o, k.copyId)[0]!['id']);
+    expect(half!['strokes']).toEqual([{ ...strokes('#126f69')[0], strokeOpacity: 0.5 }]);
+    expect(half!['fills']).toEqual([{ fillColor: '#126f69', fillOpacity: 0.5 }]);
+    expect(half!['appliedTokens'] ?? {}).toEqual({});
+    expect(full!['appliedTokens']).toEqual({ strokeColor: 'color.accent' });
+    expect(plan.warnings).toEqual([
+      `"Icon / Swell": {color.accent} not linked to 1 layer(s) with translucent paint: translucent, not linked (a colour token would set the paint's opacity to 100%; a token with that alpha links); the colour was used`,
+    ]);
+  });
 });
 
 describe('variant switch: what the old variant’s own layers carried is not an override', () => {

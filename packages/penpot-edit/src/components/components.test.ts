@@ -533,6 +533,12 @@ describe('rename, delete, restore', () => {
     expect(o[k.ids['nested']!]!['name']).toBe('Forms / Primary button');
     const copies = Object.values(o).filter((s) => s['shapeRef'] === k.ids['btn']);
     expect(copies.every((s) => s['name'] === 'Forms / Primary button')).toBe(true);
+    // deliberate difference: the same name again writes nothing (Penpot writes it)
+    const again = planRenameComponent(file, k.ids['btnComp']!, 'Forms / Primary button');
+    expect(again.changes).toEqual([]);
+    expect(again.warnings).toEqual([
+      'nothing to change: the component is already named "Forms / Primary button"',
+    ]);
   });
 
   it('delete keeps the main shapes in the component; restore brings them back', () => {

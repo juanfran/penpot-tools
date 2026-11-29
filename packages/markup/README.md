@@ -250,7 +250,9 @@ a copy of that component, where the element sits:
    the slot's position), and plans on the copy with the components planners:
    - root, one `planOverride`: layout-item sizing from the CSS (`flex:1`,
      `align-self:stretch`, `%` = fill; px width/height = fix and resize;
-     nothing = the copy's own), margins, absolute, z-index, align-self,
+     nothing = the copy's own; outside a layout parent a px size on a copy
+     whose main hugs makes that axis fix, else the hug shrinks it back),
+     margins, absolute, z-index, align-self,
      min/max, `data-name` (rename), `data-hidden`, paint;
    - children with `data-name` (a layer name or `A / B` path of the main, as
      `mapOverrides`; nested `data-name`s form the path): text (the patch
@@ -274,9 +276,13 @@ a copy of that component, where the element sits:
      `"Label" ×N (Component / Variant)` and the override count.
 3. Patch, existing copies: `data-component` / `data-variant` are printed on
    every copy root, nested copies included. Unchanged = nothing. A changed `data-variant` is one
-   `planSwitchVariant` per changed property; a changed `data-component` is a
+   `planSwitchVariant` with every changed property (never a hop through
+   intermediate variants); a changed `data-component` is a
    `planSwap` keeping overrides. Either refuses edits inside that copy in the
-   same patch (its layers are replaced). Texts, names, `data-hidden` and
+   same patch (its layers are replaced); an edit to the copy root the new
+   component differs in is dropped by the switch, warned as such
+   (`your edit to fills was dropped`). `data-variant` values are parsed by
+   penpot-edit's `formulaToProperties` (`Size=` = the blank value). Texts, names, `data-hidden` and
    paint edited inside a copy are plain `mod-obj`s without `ignoreTouched`,
    i.e. overrides (the backend marks `touched`), as `planOverride` does.
 

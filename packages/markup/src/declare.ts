@@ -24,6 +24,7 @@ import {
   componentFullName,
   composePlans,
   describeCreatedVariant,
+  formulaToProperties,
   normalizePathName,
   planCreateComponent,
   planDefineVariantSet,
@@ -82,17 +83,6 @@ function reversedInLayers(el: MElement | undefined): boolean {
   const display = style.get('display') ?? '';
   const dir = style.get('flex-direction') ?? 'row';
   return /flex/.test(display) && !dir.endsWith('reverse');
-}
-
-function parseFormula(s: string): VariantProperty[] {
-  const out: VariantProperty[] = [];
-  for (const part of s.split(',')) {
-    const i = part.indexOf('=');
-    if (i < 0) continue;
-    const name = part.slice(0, i).trim();
-    if (name) out.push({ name, value: part.slice(i + 1).trim() });
-  }
-  return out;
 }
 
 const labelOf = (el: MElement) => {
@@ -165,7 +155,7 @@ export function extractDeclarations(
         errors.push(
           `${label}: data-main="${value}" inside the variant set "${set.name}" (a variant takes the set's name: leave data-main empty)`,
         );
-      properties = variant !== undefined ? parseFormula(variant) : [];
+      properties = variant !== undefined ? formulaToProperties(variant) : [];
       if (!properties.length)
         errors.push(
           `${label}: a variant of "${set.name}" needs its values: data-variant="Property=Value"`,

@@ -76,22 +76,35 @@ export function replaceTextKeepingStyle(content: unknown, text: string): Rec {
   return root;
 }
 
-/** Layers `color` recolours: Penpot's plain shapes (an icon's paths, dots, bools). */
-const VECTOR_TYPES = new Set(['path', 'bool', 'rect', 'circle']);
+/**
+ * Layers `color` recolours: Penpot's plain shapes (an icon's paths, dots,
+ * bools). Hidden ones too (they match once shown, as CSS `currentColor`).
+ */
+export const VECTOR_TYPES = new Set(['path', 'bool', 'rect', 'circle']);
 
 export interface Recolor {
   hex: string;
   /** < 1 replaces each paint's opacity; 1 keeps it (a 50 % duotone path stays 50 %). */
   opacity: number;
-  /** Colour token to bind (`strokeColor`, and `fill` on a one-fill layer); null unbinds. */
+  /**
+   * Colour token to bind (`strokeColor`, and `fill` on a one-fill layer);
+   * null unbinds. Its alpha is `opacity`: a paint left at another opacity is
+   * not linked (Penpot's token would set it to the token's own), warned.
+   */
   token: string | null;
 }
+
+/** link-matching's wording for a translucent paint it leaves unlinked (`LinkReport` `translucent`). */
+const TRANSLUCENT =
+  "translucent, not linked (a colour token would set the paint's opacity to 100%; a token with that alpha links)";
 
 /**
  * `color` as CSS `currentColor` on an icon: every visible stroke and solid
  * fill of `id` (when it is a vector layer) and of its vector descendants
  * takes the colour; no stroke / no fill stays none, gradients and images
- * stay. Their colour tokens follow (`token`). Returns how many layers changed.
+ * stay. Their colour tokens follow (`token`), except on a paint whose
+ * opacity is kept and differs from the token's alpha (warned). Returns how
+ * many layers changed.
  */
 export function recolorVectorsInto(
   b: PlanBuilder,
@@ -107,6 +120,10 @@ export function recolorVectorsInto(
   let n = 0;
   let painted = 0;
   let unlinked = 0;
+  let translucent = 0;
+  /** The paint would end at another opacity than the token's alpha. */
+  const offAlpha = (p: Rec, kind: 'stroke' | 'fill') =>
+    Math.abs(Number(p[`${kind}Opacity`] ?? 1) - c.opacity) > 1e-6;
   const paint = (p: Rec, kind: 'stroke' | 'fill'): Rec => {
     const out: Rec = { ...p, [`${kind}Color`]: c.hex };
     if (c.opacity < 1) out[`${kind}Opacity`] = c.opacity;
@@ -129,14 +146,20 @@ export function recolorVectorsInto(
     if (!hasStroke && !hasFill) continue;
     painted++;
     const tokens: Rec = { ...(s['appliedTokens'] as Rec | undefined) };
+    const strokeOff = strokes.some(
+      (st) => st['hidden'] !== true && st['strokeColor'] && offAlpha(st, 'stroke'),
+    );
+    const fillOff = fills.some((f) => typeof f['fillColor'] === 'string' && offAlpha(f, 'fill'));
+    if (c.token && ((hasStroke && strokeOff) || (hasFill && fills.length === 1 && fillOff)))
+      translucent++;
     if (hasStroke) {
-      if (c.token) tokens['strokeColor'] = c.token;
+      if (c.token && !strokeOff) tokens['strokeColor'] = c.token;
       else delete tokens['strokeColor'];
     }
     if (hasFill) {
-      if (c.token && fills.length === 1) tokens['fill'] = c.token;
+      if (c.token && fills.length === 1 && !fillOff) tokens['fill'] = c.token;
       else {
-        if (c.token) unlinked++;
+        if (c.token && fills.length !== 1) unlinked++;
         delete tokens['fill'];
       }
     }
@@ -146,6 +169,10 @@ export function recolorVectorsInto(
     if (!deepEqual(tokens, s['appliedTokens'] ?? {})) attrs['appliedTokens'] = tokens;
     if (b.setAttrs(pageId, sid, attrs)) n++;
   }
+  if (translucent)
+    b.warn(
+      `${label}: {${c.token}} not linked to ${translucent} layer(s) with translucent paint: ${TRANSLUCENT}; the colour was used`,
+    );
   if (unlinked)
     b.warn(
       `${label}: ${c.token} not linked to the fills of ${unlinked} layer(s) with several fills (Penpot links a colour token to a single fill); the colour was used`,

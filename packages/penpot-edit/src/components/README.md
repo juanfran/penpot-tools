@@ -40,8 +40,9 @@ planRenameVariantProperty(file, variantId, pos, name)
 planSetVariantPropertyValue(file, componentId, pos, value)
 planRemoveVariantProperty(file, variantId, pos)
 planRenameVariantSet(file, variantId, 'Path / Name')
-planSwitchVariant(file, libraries, copyHeadId, { property: name | pos, value }) → plan & { componentId }
+planSwitchVariant(file, libraries, copyHeadId, { property: name | pos, value } | { values: [{ property, value }, …] }) → plan & { componentId }  // values: one switch to the variant with them all (else the nearest)
 normalizePropertyText(s) / propertyIndex(props, name)              // Penpot's stored form; lookup by either spelling
+formulaToProperties('Kind=Primary, Size=')                          // the one variant-formula parser (markup, refs): empty value = blank
 describeVariantSet(file, variantId)                                 // 'Nav item: State=Active|Inactive, Layout=Row|Stacked'
 
 // markup helpers (refs.ts)
@@ -196,23 +197,35 @@ PENPOT_CONFORMANCE=1 npx vitest run src/components/conformance
   variant's colour wins); (3) a copy resized from its main keeps its size
   when the new main has the old main's size, children following their
   constraints (Penpot: the new main's size on a swap; a switch sets the size
-  without moving the children); (4) a text override is kept with the new
-  main's styles (`text, restyled`) when the mains differ in text (Penpot
-  drops it). A plain `planSwap` (no `keepTouched`) stays the editor's swap
+  without moving the children); a layer the copy moved, resized or rotated
+  inside it takes its constraint place instead, warned (`position / size`);
+  (4) a text the copy changed itself is kept with the new main's styles and
+  their text-case / decoration tokens (`text, restyled`) when the mains
+  differ in text (Penpot drops it). Only the copy's own overrides (`own`:
+  its touched groups and those of an outer main holding it) get (3)/(4) and
+  the same-value token rule below, and only their loss is warned: what the
+  old variant's main overrides in its own layers (a nested label, a token)
+  is its design, and the new variant's wins. A plain `planSwap` (no `keepTouched`) stays the editor's swap
   panel.
 - `planOverride` `width` / `height` resize through the engine's
   `GeometryEdit`: children follow their constraints (groups scale, flex /
   grid items are laid out again by the layout pass). `color` (CSS colour or
   colour token name) recolours every visible stroke and solid fill of the
-  vector layers (path, bool, rect, ellipse) of the layer and below, binding
-  the token (`strokeColor`, `fill` on a one-fill layer); nothing to
-  recolour is warned.
+  vector layers (path, bool, rect, ellipse; hidden ones too) of the layer
+  and below, binding the token (`strokeColor`, `fill` on a one-fill layer);
+  a colour with alpha < 1 sets every paint's opacity, an opaque one keeps
+  it (a 50 % duotone path stays 50 %): such a translucent paint is then not
+  linked to the token (Penpot's token would set its opacity to 100 %), with
+  link-matching's `translucent` wording; nothing to recolour is warned.
 - Keep-touched (variant switch, swap with `keepTouched`) does not keep path
   overrides, nor nested copies swapped in an **outer** main (Penpot
   `repoint-outer-swapped`): warned. A kept swapped copy whose position was
   overridden follows its parent's move, not its constraints. Deliberate
-  difference: a token on a touched attr whose value already matches is
-  carried (Penpot drops it, since it only copies tokens of rewritten attrs).
+  difference: a token on an attr the copy touched itself whose value
+  already matches is carried (Penpot drops it, since it only copies tokens
+  of rewritten attrs). A swapped copy is appended at the root while the old
+  copy is deleted (Penpot `move-to-root-first` puts it at index 0), so a
+  copy sitting at the root keeps its index.
 - Copies placed in a grid layout are not assigned a cell (warned). (In a flex layout
   `executeWrite`'s layout pass places the copy and reflows its siblings.)
   A swap keeps the old copy's cell (same id, as Penpot's `target-cell`); it

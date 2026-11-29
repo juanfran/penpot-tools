@@ -194,6 +194,57 @@ describe('planDefineVariantSet', () => {
       name: 'Button',
       variantName: 'Outline, S',
     });
+    expect(plan.warnings).toEqual([
+      'variant "Kind=Primary" of "Button" now reads Kind=Primary, Size="" (the set gained a property)',
+      'variant "Kind=Ghost" of "Button" now reads Kind=Ghost, Size="" (the set gained a property)',
+    ]);
+  });
+
+  it('a new variant duplicating an existing value is the one renamed, warned', () => {
+    const k = kit();
+    let file = apply(
+      k.file,
+      planDefineVariantSet(k.file, {
+        pageId: k.pageId,
+        boardId: k.set.id,
+        name: 'Button',
+        variants: [
+          { mainId: k.primary.id, properties: [{ name: 'Kind', value: 'Primary' }] },
+          { mainId: k.ghost.id, properties: [{ name: 'Kind', value: 'Ghost' }] },
+        ],
+      }),
+    );
+    const n = frame({
+      name: 'N',
+      x: 300,
+      y: 20,
+      width: 120,
+      height: 40,
+      parentId: k.set.id,
+      frameId: k.set.id,
+    });
+    seed(file, k.pageId, [n]);
+    const c = planCreateComponent(file, { pageId: k.pageId, shapeIds: [n.id], name: 'x' });
+    file = apply(file, c);
+    const plan = planDefineVariantSet(file, {
+      pageId: k.pageId,
+      boardId: k.set.id,
+      variants: [{ mainId: n.id, properties: [{ name: 'Kind', value: 'Primary' }] }],
+    });
+    const post = apply(file, plan);
+    const comps = post.data.components as Rec;
+    expect(comps[k.comps['primary']!]['variantProperties']).toEqual([
+      { name: 'Kind', value: 'Primary' },
+    ]);
+    expect(comps[c.componentId]['variantProperties']).toEqual([
+      { name: 'Kind', value: 'Primary (1)' },
+    ]);
+    expect(plan.warnings).toEqual([
+      '"Kind=Primary": value of Kind "Primary" stored as "Primary (1)" (made unique)',
+    ]);
+    expect(plan.variants.map((v) => v.properties)).toEqual([
+      [{ name: 'Kind', value: 'Primary (1)' }],
+    ]);
   });
 });
 
