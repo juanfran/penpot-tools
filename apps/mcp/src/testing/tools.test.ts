@@ -670,6 +670,41 @@ describe('tokens', () => {
     expect(again.text).toMatch(
       /nothing to change in 2 of 3 ops: #0 apply color\.brand; #1 update-token radius\.card/,
     );
+    // an unchanged update writes no revision
+    const sent = updates().length;
+    const same = await h!.callTool('tokens', {
+      ops: [{ op: 'update-token', name: 'radius.card', value: '32' }],
+    });
+    expect(same.isError, same.text).toBe(false);
+    expect(same.text).toMatch(/nothing to write/);
+    expect(same.text).toMatch(/nothing to change/);
+    expect(updates()).toHaveLength(sent);
+  });
+
+  it('a theme switch in a batch is a change, not "nothing to change"', async () => {
+    await setup();
+    await h!.callTool('tokens', {
+      ops: [
+        { op: 'create-set', name: 'light', tokens: [{ name: 'c', type: 'color', value: '#fff' }] },
+        { op: 'create-set', name: 'dark', tokens: [{ name: 'c', type: 'color', value: '#000' }] },
+        { op: 'create-theme', group: 'Mode', name: 'Light', sets: ['light'] },
+        { op: 'create-theme', group: 'Mode', name: 'Dark', sets: ['dark'] },
+        { op: 'activate-theme', theme: 'Mode/Light' },
+        { op: 'apply', ids: [fx.ids.button], token: 'c' },
+      ],
+    });
+    const res = await h!.callTool('tokens', {
+      ops: [
+        { op: 'deactivate-theme', theme: 'Mode/Light' },
+        { op: 'activate-theme', theme: 'Mode/Dark' },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/tokens: written/);
+    expect(res.text).not.toMatch(/nothing to change/);
+    expect((shape(fx.ids.button)['fills'] as Array<{ fillColor: string }>)[0]!.fillColor).toBe(
+      '#000000',
+    );
   });
 
   it('undo of a token update after later edits of its layers: token level, says so', async () => {

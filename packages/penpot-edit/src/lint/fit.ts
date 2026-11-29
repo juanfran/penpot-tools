@@ -10,13 +10,24 @@ import type { Change } from '@penpot-tools/penpot-model';
 import { ROOT_ID } from '../apply/util.ts';
 import { touchedIds } from '../replica.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
-import { checkOutsideParent } from './bounds.ts';
-import { LintContext } from './context.ts';
+import { checkOutsideParent, overhang } from './bounds.ts';
+import {
+  boxOf,
+  clips,
+  contains,
+  fmt,
+  hasLayout,
+  isBoard,
+  isRotated,
+  LintContext,
+} from './context.ts';
 import { checkTextOverflow } from './overflow.ts';
 import type { LintIssue } from './types.ts';
 
 /** Lines at most (the last one says how many more). */
 const MAX_LINES = 4;
+/** px a layer may stick out before it counts (as lint `outside-parent`). */
+const TOL = 2;
 const NAMES = 3;
 
 function issuesOn(file: ReplicaFile, pageId: Uuid, touched: ReadonlySet<string>): LintIssue[] {
@@ -37,9 +48,96 @@ function issuesOn(file: ReplicaFile, pageId: Uuid, touched: ReadonlySet<string>)
   checkTextOverflow(ctx, new Map());
   return ctx.issues.filter(
     (i) =>
-      (i.check === 'outside-parent' ? i.severity !== 'info' : i.severity === 'error') &&
+      (i.check === 'outside-parent'
+        ? i.severity !== 'info' || isArtworkCrop(i)
+        : i.severity === 'error') &&
       (touched.has(i.shapeId) || (!!i.relatedId && touched.has(i.relatedId))),
   );
+}
+
+/** lint's `info` for a layer an artwork board (an svg's viewport) crops. */
+const isArtworkCrop = (i: LintIssue) =>
+  i.check === 'outside-parent' && i.message.startsWith('cropped by artwork board');
+
+type Objs = Record<string, Record<string, unknown>>;
+const objectsAt = (file: ReplicaFile, pageId: string): Objs | undefined =>
+  file.data.pagesIndex[pageId]?.objects as unknown as Objs | undefined;
+
+/**
+ * Boards without layout the write resized whose layers stayed behind: a
+ * layer that fit its board before (in `pre`, or in the main for a new copy)
+ * and sticks out of it now, its constraints keeping it in place (an 18 px
+ * copy of a 24 px icon whose drawing is pinned left / top). Reported
+ * whether the board clips (a crop) or not (the drawing spills over its
+ * neighbours), artwork boards included: the crop is the write's, not the
+ * drawing's. Texts are left to `text-overflow`.
+ */
+function resizeIssues(
+  pre: ReplicaFile,
+  post: ReplicaFile,
+  pageId: Uuid,
+  touched: ReadonlySet<string>,
+): LintIssue[] {
+  const objects = objectsAt(post, pageId);
+  if (!objects) return [];
+  const before = objectsAt(pre, pageId) ?? {};
+  let mains: Map<string, Record<string, unknown>> | undefined;
+  /** A main shape anywhere in the file (a copy's `shapeRef`). */
+  const mainShape = (id: unknown) => {
+    if (typeof id !== 'string') return undefined;
+    if (!mains) {
+      mains = new Map();
+      for (const pid of post.data.pages)
+        for (const [k, v] of Object.entries(objectsAt(post, pid) ?? {})) mains.set(k, v);
+    }
+    return mains.get(id);
+  };
+  const found: Array<{ board: Record<string, unknown>; child: Record<string, unknown> }> = [];
+  for (const id of touched) {
+    const s = objects[id];
+    if (!s || id === ROOT_ID || !isBoard(s) || hasLayout(s) || isRotated(s)) continue;
+    const old = before[id];
+    const ref = old ?? mainShape(s['shapeRef']);
+    const box = boxOf(s);
+    const refBox = ref ? boxOf(ref) : null;
+    if (!box || !refBox) continue;
+    const resized =
+      Math.abs(box.width - refBox.width) > 0.5 || Math.abs(box.height - refBox.height) > 0.5;
+    if (!resized) continue;
+    for (const cid of (s['shapes'] as string[] | undefined) ?? []) {
+      const c = objects[cid];
+      if (!c || c['type'] === 'text' || isRotated(c)) continue;
+      const cb = boxOf(c);
+      if (!cb || cb.width <= 0 || cb.height <= 0 || contains(box, cb, TOL)) continue;
+      const rc = old ? before[cid] : mainShape(c['shapeRef']);
+      const rcb = rc ? boxOf(rc) : null;
+      if (!rcb || !contains(refBox, rcb, TOL)) continue;
+      found.push({ board: s, child: c });
+    }
+  }
+  if (!found.length) return [];
+  const ctx = new LintContext(post, pageId, [
+    ...new Set(found.map((f) => f.board['id'])),
+  ] as Uuid[]);
+  for (const { board, child } of found) {
+    if (ctx.hidden(child)) continue;
+    const box = boxOf(board)!;
+    const copy = !!board['shapeRef'];
+    const cons = `${String(child['constraintsH'] ?? 'left')} / ${String(child['constraintsV'] ?? 'top')}`;
+    ctx.report(
+      'outside-parent',
+      'warning',
+      child,
+      `no longer fits "${String(board['name'])}" (${fmt(box.width)}×${fmt(box.height)}) after its resize (${overhang(box, boxOf(child)!)}): its constraints keep it in place (${cons})${clips(board) ? ', cropped' : ''}`,
+      {
+        relatedId: String(board['id']) as Uuid,
+        fix: copy
+          ? 'resize the copy with edit resize {scale:true} (scales the drawing), or give the main’s layers constraintsH/V: scale'
+          : 'resize it with edit resize {scale:true}, or give its layers constraintsH/V: scale',
+      },
+    );
+  }
+  return ctx.issues;
 }
 
 const keyOf = (i: LintIssue) => `${i.check}|${i.shapeId}|${i.relatedId ?? ''}|${i.message}`;
@@ -63,7 +161,19 @@ export function layoutFitWarnings(
   const found: LintIssue[] = [];
   for (const pageId of pages) {
     const before = new Set(issuesOn(pre, pageId, touched).map(keyOf));
-    for (const i of issuesOn(post, pageId, touched)) if (!before.has(keyOf(i))) found.push(i);
+    const resized = resizeIssues(pre, post, pageId, touched);
+    // the resize line says more than the plain clip / outside line on the same pair
+    const pair = new Set(resized.map((i) => `${i.shapeId}|${i.relatedId}`));
+    const existed = objectsAt(pre, pageId) ?? {};
+    for (const i of issuesOn(post, pageId, touched)) {
+      if (before.has(keyOf(i)) || pair.has(`${i.shapeId}|${i.relatedId}`)) continue;
+      // an artwork crop on layers this write made is the drawing's own (an
+      // svg imported as the browser crops it): only a crop of what was there
+      if (isArtworkCrop(i) && !(existed[i.shapeId] && i.relatedId && existed[i.relatedId]))
+        continue;
+      found.push(i);
+    }
+    found.push(...resized);
   }
   if (!found.length) return [];
   // One line per kind of message + fix (amounts aside), its worst amount:

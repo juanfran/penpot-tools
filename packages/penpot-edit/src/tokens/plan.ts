@@ -56,18 +56,24 @@ export class PlanBuilder {
 
   /**
    * Run op `index` of the caller's batch; record it as a no-op when it emits
-   * nothing, or only library changes that leave the library as it was.
+   * nothing, or only library changes that leave the library (sets, tokens,
+   * themes and the active themes / sets) as it was. Those changes are
+   * dropped: an unchanged `update-token` writes no revision. Returns whether
+   * the op was a no-op.
    */
-  track(index: number, label: string, run: () => void): void {
+  track(index: number, label: string, run: () => void): boolean {
     const from = this.changes.length;
-    const lib = structuredClone(this.work.tokens);
+    const before = libraryState(this.work);
     runLabelled(this.label || `op #${index} ${label}`, run, !!this.label);
     const added = this.changes.slice(from);
-    if (
+    const noop =
       added.length === 0 ||
-      (added.every((c) => LIB_CHANGES.has(c.type)) && same(lib, this.work.tokens))
-    )
-      this.noopOps.push({ index, label });
+      (added.every((c) => LIB_CHANGES.has(c.type)) && same(before, libraryState(this.work)));
+    if (!noop) return false;
+    // they left the working copy as it was: nothing to undo there
+    this.changes.length = from;
+    this.noopOps.push({ index, label });
+    return true;
   }
   readonly newId: () => Uuid;
 
@@ -227,6 +233,11 @@ export class PlanBuilder {
       ...(this.noopOps.length ? { noopOps: [...this.noopOps] } : {}),
     };
   }
+}
+
+/** What a library change can alter: the token library and the active themes / sets. */
+function libraryState(file: ReplicaFile): unknown {
+  return structuredClone({ tokens: file.tokens, status: getTokensStatus(file) ?? null });
 }
 
 function same(a: unknown, b: unknown): boolean {

@@ -1114,8 +1114,12 @@ function keepTouched(
       );
       continue;
     }
+    // the slot's colour in each variant, read before `related` goes
+    const oldSlot = parentRef ? uniformPaint(parentRef.objects, origRefId!) : undefined;
+    const newSlot = uniformPaint(b.objects(pageId), related.id as Uuid);
     keepSwappedItem(b, pageId, before, s, related, origRefId!);
-    kept.push(`"${String(s.name)}" (swapped copy)`);
+    const recolor = swappedSlotColor(b, libs, pageId, before, s, oldSlot, newSlot, target);
+    kept.push(`"${String(s.name)}" (swapped copy${recolor ? `, ${recolor}` : ''})`);
   }
   // what the per-layer rules left in the new main's colour (Alert's "!" dot)
   if (tint && recolorVectorsInto(b, pageId, newRootId, tint, `"${opts.where}"`) > 0)
@@ -1181,6 +1185,73 @@ function wholeTint(
   if (!copy || !oldMain || !newMain || !sameColor(oldMain, newMain)) return undefined;
   if (sameColor(copy, oldMain) && copy.token === oldMain.token) return undefined;
   return copy;
+}
+
+const samePaint = (a: Recolor, b: Recolor) => sameColor(a, b) && a.token === b.token;
+const paintLabel = (c: Recolor) =>
+  c.token ? `${c.token} (${c.hex.toLowerCase()})` : c.hex.toLowerCase();
+
+/**
+ * Deliberate difference (keepTouched): a swapped nested copy kept across a
+ * switch whose two variants draw its slot in different colours (Secondary's
+ * ink icon, Ghost's accent one; `oldSlot` / `newSlot`: the slot's one paint
+ * in each). Unless the copy recoloured it itself, it takes the new
+ * variant's colour: the old one was the old variant's design (shown as is,
+ * or carried onto it by the swap), not the copy's. A colour the copy gave
+ * it (paint touched, not the old slot's) stays, warned. Penpot keeps the
+ * swapped copy as it is. Returns the diff note when recoloured.
+ */
+function swappedSlotColor(
+  b: PlanBuilder,
+  libs: Map<Uuid, ReplicaFile>,
+  pageId: Uuid,
+  before: Objects,
+  s: ShapeRecord,
+  oldSlot: Recolor | undefined,
+  newSlot: Recolor | undefined,
+  target: string,
+): string | undefined {
+  if (!oldSlot || !newSlot || samePaint(oldSlot, newSlot)) return undefined;
+  const mine = uniformPaint(before, s.id as Uuid);
+  if (!mine || samePaint(mine, newSlot)) return undefined;
+  const vectors = [s.id as Uuid, ...getChildrenIds(before, s.id as Uuid)]
+    .map((id) => before[id])
+    .filter((x): x is ShapeRecord => !!x && VECTOR_TYPES.has(String(x.type)));
+  const painted = vectors.some((v) => touchedOf(v).some((g) => PAINT_GROUPS.has(g)));
+  if (painted && !samePaint(mine, oldSlot)) {
+    b.warn(
+      `swapped copy "${String(s.name)}" keeps the colour ${paintLabel(mine)} the copy gave it; "${target}" draws it in ${paintLabel(newSlot)}`,
+    );
+    return undefined;
+  }
+  const main = findRefShape(libs, before, s, true);
+  const mainPaint = main ? uniformPaint(main.container.objects, main.shape.id as Uuid) : undefined;
+  if (mainPaint && samePaint(mainPaint, newSlot)) {
+    // the icon's own colour: its paint back to its main's, no override left
+    for (const v of vectors) {
+      const ref = findRefShape(libs, before, v, true)?.shape as Rec | undefined;
+      if (!ref) continue;
+      const cur = b.shape(pageId, v.id as Uuid);
+      if (!cur) continue;
+      const tokens: Rec = { ...((cur['appliedTokens'] ?? {}) as Rec) };
+      const refTokens = (ref['appliedTokens'] ?? {}) as Rec;
+      for (const t of ['fill', 'strokeColor']) {
+        if (refTokens[t] === undefined) delete tokens[t];
+        else tokens[t] = refTokens[t];
+      }
+      b.setAttrs(
+        pageId,
+        v.id as Uuid,
+        { fills: ref['fills'] ?? [], strokes: ref['strokes'] ?? [], appliedTokens: tokens },
+        { ignoreTouched: true },
+      );
+      const touched = touchedOf(cur);
+      const left = touched.filter((g) => !PAINT_GROUPS.has(g));
+      if (left.length !== touched.length)
+        b.ops(pageId, v.id as Uuid, [{ type: 'set-touched', touched: left }]);
+    }
+  } else recolorVectorsInto(b, pageId, s.id as Uuid, newSlot, `"${String(s.name)}"`);
+  return `colour ${newSlot.token ?? newSlot.hex.toLowerCase()} of "${target}"`;
 }
 
 /**

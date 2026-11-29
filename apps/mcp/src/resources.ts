@@ -324,7 +324,8 @@ nested \`data-component\` swaps that nested copy (keeping its overrides, as
 \`components swap\`; an icon recoloured as a whole, by the copy or its main,
 stays so; \`color\` on it recolours the new one); nest overrides inside it to
 reach its layers. A px size on a copy resizes it through its children's
-constraints (scale, left/right, center…). Text directly on the element fills a copy with one text.
+constraints (scale, left/right, center…; an svg / icon main's layers scale);
+layers a resize leaves outside are warned. Text directly on the element fills a copy with one text.
 Unknown components (made as plain layers) and layers are warned. One write;
 the response lists \`copies: "Day" ×7 (Day cell / State=Default) · 9 overrides\`.
 
@@ -393,7 +394,9 @@ correspond (same main name and parent path; else, for paint and swapped
 copies, the same type and place among siblings: the n-th path of another
 icon): text, fills / strokes and their tokens, hidden, swapped nested
 copies… where both components agree. Only what the copy overrode counts:
-the old variant's own design (its main's overrides) gives way. A resized
+the old variant's own design (its main's overrides) gives way; a swapped
+nested icon takes the new variant's slot colour unless the copy recoloured
+it (then warned). A resized
 copy keeps its size when both mains have the same size (children follow
 constraints; a layer moved inside it is warned). A text the copy changed
 whose mains differ in text keeps its letters with the new styles and their

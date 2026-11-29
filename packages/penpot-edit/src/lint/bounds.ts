@@ -42,7 +42,7 @@ import { glyphBox } from './text.ts';
 /** px a layer may stick out before it counts (anti-aliasing, rounding). */
 const TOL = 2;
 
-function overhang(outer: Box, inner: Box): string {
+export function overhang(outer: Box, inner: Box): string {
   const parts: string[] = [];
   const left = outer.x - inner.x;
   const top = outer.y - inner.y;

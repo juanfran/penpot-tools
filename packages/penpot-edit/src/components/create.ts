@@ -121,6 +121,63 @@ export interface CreateComponentOptions {
   /** Ids to use (tests, idempotent retries). */
   componentId?: Uuid;
   boardId?: Uuid;
+  /**
+   * An artwork main (see {@link artworkLayers}: an icon, an imported SVG)
+   * gets `scale` constraints on its layers left at the default left / top,
+   * so a copy sized to another px size scales its drawing. Default true.
+   */
+  scaleArtwork?: boolean;
+}
+
+/** Layer types an artwork main is drawn with (`svg-raw`: an SVG import). */
+const ARTWORK_TYPES = new Set(['path', 'bool', 'svg-raw', 'rect', 'circle', 'group', 'frame']);
+const DRAWN_TYPES = new Set(['path', 'bool', 'svg-raw']);
+
+/**
+ * The layers of `rootId` when it is artwork: a board without layout whose
+ * whole subtree is vector shapes, groups and boards without layout (an
+ * imported `<svg>` is a board holding its paths), at least one of them
+ * drawn (path, bool, svg-raw), no copy, text or image. Undefined otherwise.
+ */
+export function artworkLayers(objects: Objects, rootId: Uuid): Uuid[] | undefined {
+  const root = objects[rootId];
+  if (!root || hasLayout(root)) return undefined;
+  const ids = getChildrenIds(objects, rootId);
+  let drawn = false;
+  for (const id of ids) {
+    const s = objects[id];
+    if (!s || !ARTWORK_TYPES.has(String(s.type)) || isInstanceHead(s) || hasLayout(s))
+      return undefined;
+    if (DRAWN_TYPES.has(String(s.type))) drawn = true;
+  }
+  return drawn ? ids : undefined;
+}
+
+/**
+ * Deliberate difference: Penpot imports an `<svg>` as a group, whose layers
+ * always scale with it, and a component made from it wraps it with `scale`
+ * constraints; our import makes the svg a clipping board (its viewport), so
+ * its layers would keep the default left / top and a smaller copy would
+ * crop its drawing. Their default constraints become `scale` (an explicit
+ * right / center / … stays). Layers of groups follow their group anyway.
+ */
+function scaleArtwork(b: PlanBuilder, pageId: Uuid, rootId: Uuid): number {
+  const objects = b.objects(pageId);
+  const ids = artworkLayers(objects, rootId);
+  if (!ids) return 0;
+  let n = 0;
+  for (const id of ids) {
+    const s = objects[id]!;
+    const parent = objects[s.parentId as Uuid];
+    if (!parent || parent.type === 'group' || parent.type === 'bool') continue;
+    const attrs: Rec = {};
+    if (s['constraintsH'] === undefined || s['constraintsH'] === 'left')
+      attrs['constraintsH'] = 'scale';
+    if (s['constraintsV'] === undefined || s['constraintsV'] === 'top')
+      attrs['constraintsV'] = 'scale';
+    if (b.setAttrs(pageId, id, attrs)) n++;
+  }
+  return n;
 }
 
 export function planCreateComponent(
@@ -225,6 +282,8 @@ export function planCreateComponent(
     if (objs[id]?.componentRoot !== undefined) b.setAttrs(pageId, id, { componentRoot: null });
   }
   void oldRootChildren;
+  if (opts.scaleArtwork !== false && scaleArtwork(b, pageId, rootId) > 0)
+    b.note(pageId, rootId, 'artwork: its layers scale with it (constraints scale)');
   b.rootIds.push(rootId);
   return { ...b.finish(), componentId, mainId: rootId };
 }

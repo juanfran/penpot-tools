@@ -100,6 +100,23 @@ describe('resize with scale: true', () => {
     expect(obj(post, s.p, s.line.id)['strokes'][0].strokeWidth).toBe(4);
   });
 
+  it('accepts two sizes in the ratio up to rounding (half a pixel on the height)', () => {
+    const s = scene();
+    // 80×40 → width 50 gives 25; 25.4 is the rounded height of a caller
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [{ op: 'resize', ids: s.board.id, width: 50, height: 25.4, scale: true }],
+    });
+    const post = roundTrip(s.f, plan);
+    expect(obj(post, s.p, s.board.id)['selrect']).toMatchObject({ width: 50, height: 25 });
+    expect(() =>
+      planEdit(s.f, {
+        pageId: s.p,
+        ops: [{ op: 'resize', ids: s.board.id, width: 50, height: 26, scale: true }],
+      }),
+    ).toThrow(/scale keeps the proportions/);
+  });
+
   it('refuses two sizes in another ratio', () => {
     const s = scene();
     expect(() =>

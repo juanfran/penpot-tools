@@ -501,4 +501,53 @@ describe('composition', () => {
   });
 });
 
+describe('planTokens: no-op detection', () => {
+  it('an update-token to the value it has writes nothing and says so', () => {
+    const { file } = themedFile();
+    const plan = planTokens(file, {
+      op: 'update-token',
+      set: 'mode/light',
+      name: 'color.bg',
+      value: '#ffffff',
+    });
+    expect(plan.changes).toEqual([]);
+    expect(plan.warnings.join('\n')).toMatch(/nothing to change/);
+  });
+
+  it('an unchanged op in a batch is dropped and named; the others are written', () => {
+    const { file } = themedFile();
+    const plan = planTokens(
+      file,
+      [
+        { op: 'update-token', set: 'mode/light', name: 'color.bg', value: '#ffffff' },
+        { op: 'update-token', set: 'mode/light', name: 'color.bg', value: '#fafafa' },
+      ],
+      { firstOpIndex: 0 },
+    );
+    expect(plan.noopOps?.map((n) => n.index)).toEqual([0]);
+    expect(plan.changes.filter((c) => c.type === 'set-token')).toHaveLength(1);
+  });
+
+  it('switching themes changes the status: not a no-op, even in a batch', () => {
+    const { file } = themedFile();
+    const plan = planTokens(
+      file,
+      [
+        { op: 'deactivate-theme', theme: 'mode/Light' },
+        { op: 'activate-theme', theme: 'mode/Dark' },
+      ],
+      { firstOpIndex: 0 },
+    );
+    expect(plan.noopOps ?? []).toEqual([]);
+    expect(plan.warnings.join('\n')).not.toMatch(/nothing to change/);
+  });
+
+  it('activating the active theme is a no-op', () => {
+    const { file } = themedFile();
+    const plan = planTokens(file, { op: 'activate-theme', theme: 'mode/Light' });
+    expect(plan.changes).toEqual([]);
+    expect(plan.warnings.join('\n')).toMatch(/nothing to change/);
+  });
+});
+
 void (null as unknown as Uuid);

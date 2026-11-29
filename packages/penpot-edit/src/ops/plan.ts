@@ -200,14 +200,16 @@ function runOp(
         const keep = op.scale === true || (op.keepAspect ?? s.proportionLock === true);
         const ratio = sr.width / Math.max(sr.height, 1e-9);
         const nw = w ?? (keep ? h! * ratio : sr.width);
-        const nh = h ?? (keep ? w! / ratio : sr.height);
+        let nh = h ?? (keep ? w! / ratio : sr.height);
         const geo = new GeometryEdit(ctx);
         if (op.scale === true) {
           const f = nw / Math.max(sr.width, 1e-9);
-          if (Math.abs(nh / Math.max(sr.height, 1e-9) - f) > 1e-3 * Math.max(f, 1))
+          // both given: the width's scale, the height may be off by rounding (½ px)
+          if (Math.abs(nh - sr.height * f) > 0.5)
             ctx.fail(
-              `${ctx.describe(id)}: scale keeps the proportions (${round2(sr.width)}×${round2(sr.height)}); give width or height, or both in that ratio`,
+              `${ctx.describe(id)}: scale keeps the proportions (${round2(sr.width)}×${round2(sr.height)}): width ${round2(nw)} gives height ${round2(sr.height * f)}; give width or height, or both in that ratio`,
             );
+          nh = sr.height * f;
           const r = geo.scaleTree(id, f, op.anchor);
           if (r.unbound.length)
             ctx.warn(

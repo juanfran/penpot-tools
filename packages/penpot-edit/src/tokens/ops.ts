@@ -39,6 +39,7 @@ import { readDtcg, type DtcgReadOptions } from './dtcg.ts';
 import { propagateInto } from './apply.ts';
 import { changesTokenLibrary } from './resync.ts';
 import { PlanBuilder, type TokenWritePlan } from './plan.ts';
+import { ALL_NOOP } from '../noop.ts';
 import {
   baseFontSizeOf,
   findReferences,
@@ -154,14 +155,19 @@ export function planTokens(
   const base = opts.firstOpIndex;
   list.forEach((op, i) => {
     b.label = base !== undefined || list.length > 1 ? `op #${(base ?? 0) + i} (${op.op})` : '';
-    b.track((base ?? 0) + i, opLabel(op), () => {
-      if (runOp(b, op)) valuesMayChange = true;
+    let may = false;
+    const noop = b.track((base ?? 0) + i, opLabel(op), () => {
+      may = runOp(b, op);
     });
+    if (may && !noop) valuesMayChange = true;
   });
   b.label = '';
   if (valuesMayChange && opts.propagate !== false) {
     propagateInto(b, opts.catalog ? { catalog: opts.catalog } : {});
   }
+  // a batch's caller (`firstOpIndex`) names its no-ops itself
+  if (base === undefined && b.changes.length === 0 && b.noopOps.length === list.length)
+    b.warn(ALL_NOOP);
   const plan = b.finish();
   // A token value and the layers re-synced to it go together: if one of the
   // layers changed since the read, writing the rest would leave the token
