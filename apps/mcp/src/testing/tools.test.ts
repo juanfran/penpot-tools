@@ -224,6 +224,8 @@ describe('get_html editable → write_markup patch', () => {
     const res = await h!.callTool('write_markup', { markup: bad });
     expect(res.isError).toBe(true);
     expect(res.text).toMatch(/cannot be applied|refused/);
+    // the refusal names the resources that explain it
+    expect(res.text).toMatch(/\nsee: penpot:\/\/guide\/markup/);
     expect(updates()).toHaveLength(0);
   }, 60_000);
 
@@ -845,6 +847,7 @@ describe('op input validation and selector scope', () => {
       'op #2 create-theme: sets must be an array of set names, got object',
     );
     expect(res.text).toMatch(/create-theme takes \{name: str/);
+    expect(res.text).toContain('see: penpot://ops/tokens');
     expect(res.text).not.toMatch(/is not a function/);
     expect(updates()).toHaveLength(0);
     for (const [tool, op, msg] of [
@@ -870,6 +873,15 @@ describe('op input validation and selector scope', () => {
     expect(bad.isError).toBe(true);
     expect(bad.text).toMatch(/unknown op \\"add-colour\\"; valid ops: add-color update-color/);
     expect(updates()).toHaveLength(0);
+  });
+
+  it('a bad selector points at penpot://guide/selectors, in read-only mode too', async () => {
+    await setup({ mode: 'read-only' });
+    const res = await h!.callTool('find', { selector: { nam: 'Title' } });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain('see: penpot://guide/selectors');
+    const r = await h!.client.readResource({ uri: 'penpot://guide/selectors' });
+    expect((r.contents[0] as { text: string }).text).toContain('Keys are ANDed');
   });
 
   it('penpot://ops/<tool> lists every op with its fields', async () => {

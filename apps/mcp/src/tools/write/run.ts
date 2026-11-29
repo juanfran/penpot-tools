@@ -464,6 +464,8 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   if (warnings.length) {
     lines.push(`warnings (${warnings.length}):`);
     for (const w of warnings) lines.push(`- ${w}`);
+    if (warnings.some((w) => w.startsWith('layout:')))
+      lines.push('layout warnings explained: penpot://guide/layout');
   }
   if (res.rejected) lines.push(`penpot: ${JSON.stringify(res.rejected).slice(0, 600)}`);
   if (status === 'dry-run') {

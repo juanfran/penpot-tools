@@ -52,7 +52,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
     {
       title: 'Write HTML markup to Penpot',
       description:
-        'patch: send back get_html({editable:true}) markup with your edits (data-id = existing layer, no data-id = new layer, prune deletes missing ones). data-component="Name" (+data-variant) = a component copy, data-name children override its layers. import: plain HTML → new board (into target: one child per top-level element); data-main="Name" / data-variants="Set" declare components and variant sets. Mode defaults to patch when the markup has data-id. Guide: penpot://write-guide.',
+        'patch = get_html({editable:true}) markup sent back with your edits (data-id = existing layer, none = new). import = plain HTML → new layers (default mode when the markup has no data-id). data-component="Name" (+data-variant) = a copy, data-name children override its layers; data-main / data-variants declare components / variant sets. Rules: penpot://write-guide.',
       inputSchema: {
         markup: z.string().min(1),
         mode: z.enum(['patch', 'import']).optional(),
@@ -60,29 +60,31 @@ export function registerWriteMarkupTool(server: McpServer): void {
           .string()
           .optional()
           .describe(
-            "patch: shape id or 'page' (default: the markup header). import: board to add into (default: the page); a flex board takes the new layers as its last items.",
+            "patch: shape id or 'page' (default: the markup header). import: board to add into (default: the page).",
           ),
         prune: z
           .boolean()
           .optional()
-          .describe('patch: delete layers of the target missing from the markup. Default false.'),
+          .describe('patch: delete layers of the target missing from the markup.'),
         position: z
           .object({ x: z.number(), y: z.number() })
           .optional()
-          .describe('import: top-left on the page. Default: free spot right of the content.'),
+          .describe('import: top-left on the page (default: a free spot right of the content).'),
         name: z.string().optional().describe('import: name of the new board.'),
         index: z
           .number()
           .int()
           .optional()
-          .describe('import: slot in target, as edit (flex: visual, 0 first, -1 last).'),
-        above: z.string().optional().describe('import: sibling id; flex: right before it.'),
-        below: z.string().optional().describe('import: sibling id; flex: right after it.'),
+          .describe(
+            'import: slot in target, or above/below a sibling id (flex: visual order, 0 first, -1 last).',
+          ),
+        above: z.string().optional(),
+        below: z.string().optional(),
         tokenize: z
           .boolean()
           .optional()
           .describe(
-            'import: in the same write, link every value of the new layers that equals exactly one theme-safe token (else one library colour / typography), like tokens link-matching. Default false.',
+            'import: also link values equal to exactly one theme-safe token (else library colour / typography), as tokens link-matching.',
           ),
         ...writeCommon,
       },

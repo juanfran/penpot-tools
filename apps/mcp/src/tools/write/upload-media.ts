@@ -17,7 +17,7 @@ export function registerUploadMediaTool(server: McpServer): void {
     {
       title: 'Upload images to the file',
       description:
-        'Upload local images (absolute paths; PNG, JPEG, GIF, WebP or SVG, checked from the bytes). Use each id in markup as <img src="penpot-media:<id>">.',
+        'Upload local images (absolute paths; PNG, JPEG, GIF, WebP or SVG, checked from the bytes) → ids for <img src="penpot-media:<id>"> in markup.',
       inputSchema: {
         paths: z.array(z.string().min(1)).min(1).max(20),
         fileId: z.string().optional(),

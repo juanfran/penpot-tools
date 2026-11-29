@@ -1,0 +1,75 @@
+/**
+ * Token budget: the tool listing (descriptions + input schemas) and the
+ * server instructions are sent in every session. Detail belongs in the
+ * resources (`penpot://write-guide`, `penpot://guide/<topic>`,
+ * `penpot://ops/<tool>`). Raise a limit only for a new tool or argument,
+ * after moving what can move into a resource.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { recipeFile } from './testing/fixture.ts';
+import { createTestServer, type TestServer } from './testing/test-server.ts';
+
+const TOOLS_BUDGET = 13_500;
+const INSTRUCTIONS_BUDGET = 1_900;
+
+let h: TestServer | undefined;
+afterEach(async () => {
+  await h?.close();
+  h = undefined;
+});
+
+describe('listing budget', () => {
+  it('tool descriptions + schemas and the instructions stay within budget', async () => {
+    h = await createTestServer({ files: [recipeFile().file] });
+    const { tools } = await h.client.listTools();
+    const sizes = tools.map((t) => ({
+      name: t.name,
+      chars: (t.description ?? '').length + JSON.stringify(t.inputSchema).length,
+    }));
+    const total = sizes.reduce((n, s) => n + s.chars, 0);
+    const instructions = h.client.getInstructions()?.length ?? 0;
+    const largest = [...sizes].sort((a, b) => b.chars - a.chars).slice(0, 5);
+    console.log(
+      `tool listing ${total} chars (${tools.length} tools; largest ${largest.map((s) => `${s.name} ${s.chars}`).join(', ')}), instructions ${instructions}`,
+    );
+    expect(total).toBeLessThanOrEqual(TOOLS_BUDGET);
+    expect(instructions).toBeLessThanOrEqual(INSTRUCTIONS_BUDGET);
+  });
+
+  it('schemas drop the $schema URI and ±2^53 int bounds, keep strictness', async () => {
+    h = await createTestServer({ files: [recipeFile().file] });
+    const { tools } = await h.client.listTools();
+    const json = JSON.stringify(tools);
+    expect(json).not.toContain('$schema');
+    expect(json).not.toContain(String(Number.MAX_SAFE_INTEGER));
+    for (const t of tools)
+      expect(t.inputSchema, t.name).toHaveProperty('additionalProperties', false);
+    const markup = tools.find((t) => t.name === 'write_markup')!.inputSchema as {
+      properties: Record<string, unknown>;
+    };
+    expect(markup.properties['index']).toMatchObject({ type: 'integer' });
+  });
+
+  it('every resource a tool description, the instructions or a guide names is registered', async () => {
+    h = await createTestServer({ files: [recipeFile().file] });
+    const { tools } = await h.client.listTools();
+    const { resources } = await h.client.listResources();
+    const uris = new Set(resources.map((r) => r.uri));
+    const texts = [
+      h.client.getInstructions() ?? '',
+      ...tools.map((t) => t.description ?? ''),
+      ...(await Promise.all(
+        resources.map(async (r) => {
+          const c = await h!.client.readResource({ uri: r.uri });
+          return (c.contents[0] as { text: string }).text;
+        }),
+      )),
+    ];
+    const named = texts.flatMap((t) => t.match(/penpot:\/\/[\w/-]+/g) ?? []);
+    // `penpot://ops/<tool>` and `penpot://guide/<topic>` are patterns
+    const missing = [...new Set(named)].filter(
+      (u) => !uris.has(u) && !/^penpot:\/\/(ops|guide)\/$/.test(u),
+    );
+    expect(missing).toEqual([]);
+  });
+});

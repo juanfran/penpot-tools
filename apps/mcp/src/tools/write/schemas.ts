@@ -1,17 +1,14 @@
 import { z } from 'zod';
 
-/** Arguments every write tool takes. */
+/**
+ * Arguments every write tool takes. `dryRun` / `screenshot` are explained
+ * once, in the server instructions and `penpot://write-guide`, not per tool.
+ */
 export const writeCommon = {
   fileId: z.string().optional(),
   pageId: z.string().optional(),
-  dryRun: z
-    .boolean()
-    .optional()
-    .describe('Plan and simulate only: diff + warnings, nothing written.'),
-  screenshot: z
-    .boolean()
-    .optional()
-    .describe("Return a PNG of the result (Penpot's render; dry runs: approximate preview)."),
+  dryRun: z.boolean().optional(),
+  screenshot: z.boolean().optional(),
 };
 
 export const WRITE_ANNOTATIONS = {
