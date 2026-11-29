@@ -264,7 +264,7 @@ a copy of that component, where the element sits:
      layout pass and component sync run once); `plan.instances` reports
      `"Label" ×N (Component / Variant)` and the override count.
 3. Patch, existing copies: `data-component` / `data-variant` are printed on
-   copy roots. Unchanged = nothing. A changed `data-variant` is one
+   every copy root, nested copies included (and mains, with `data-main`). Unchanged = nothing. A changed `data-variant` is one
    `planSwitchVariant` per changed property; a changed `data-component` is a
    `planSwap` keeping overrides. Either refuses edits inside that copy in the
    same patch (its layers are replaced). Texts, names, `data-hidden` and
@@ -357,7 +357,10 @@ moves something, which is then correct).
   first stroke (gradients in `<defs>`, page space) are edited in place by
   `path-edit.ts` — read back with penpot-geom's SVG reader, only fields that
   differ from the base markup written, tokens of changed slots unbound
-  (warned). Inner SVG of bools/svg-raw is not editable (replace the
+  (warned). `var(--token, fallback)` in `fill` / `stroke` / `color` (attribute,
+  `style`, `<style>`) draws the active token's value and binds `fill` /
+  `strokeColor`; an unknown token takes its fallback (warned); gradient
+  stops take the value only (warned). Same in import (html-to-penpot). Inner SVG of bools/svg-raw is not editable (replace the
   element); new `<svg>` is converted by penpot-geom (gradients
   approximated, see its README).
 - Only the first stroke is visible/editable as CSS (the rest are kept).

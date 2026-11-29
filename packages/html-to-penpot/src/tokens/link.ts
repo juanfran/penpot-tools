@@ -24,6 +24,8 @@ export interface CatalogToken {
   type: string;
   /** Attributes a token of this type may go on (penpot-edit `TOKEN_TYPE_INFO[type].all`). */
   attrs?: readonly string[];
+  /** CSS value in the active theme: what `var()` in an inline SVG resolves to. */
+  value?: string;
 }
 
 export interface TokenCatalog {
@@ -69,6 +71,13 @@ export class TokenLinker {
 
   get hasCatalog(): boolean {
     return !!this.catalog;
+  }
+
+  /** The CSS value of the token a custom property names (exact name first), or undefined. */
+  value(css: string): string | undefined {
+    const list = this.byKey.get(key(css));
+    const plain = css.replace(/\\(.)/g, '$1');
+    return (list?.find((t) => t.name === plain) ?? list?.[0])?.value;
   }
 
   /** The token a reference names, or null (with a warning). */

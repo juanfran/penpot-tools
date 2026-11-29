@@ -189,11 +189,12 @@ export function registerEngineReadTools(server: McpServer): void {
     {
       title: 'Find layers by selector',
       description:
-        'Layers matching a selector (keys ANDed): name, path ("Card / * / Title", ** = any depth), type, text, token, tokenAttr, fill, stroke, color ({color, tolerance}), component, within, childOf, hidden, locked, any, limit. Names: exact, glob, /regex/ or a list. Returns id, type, layer path. The same selector works in edit/tokens/library ops.',
+        'Layers matching a selector (keys ANDed): id, ids, name, path ("Card / * / Title", ** = any depth), type, text, token, tokenAttr, fill, stroke, color ({color, tolerance}), component, within, childOf, hidden, locked, any (list, ORed), limit. Names: exact, glob, /regex/ or a list. Returns id, type, layer path. The same selector works in edit/tokens/library ops.',
       inputSchema: {
         selector: z.record(z.string(), z.unknown()),
         allPages: z.boolean().optional().describe('Search every page. Default: one page.'),
         limit: z.number().int().min(1).max(500).optional().describe('Default 50.'),
+        offset: z.number().int().min(0).optional().describe('Skip this many matches (paging).'),
         fileId: z.string().optional(),
         pageId: z.string().optional(),
       },
@@ -208,9 +209,15 @@ export function registerEngineReadTools(server: McpServer): void {
         ...(pageId ? { pageId: pageId as Uuid } : {}),
         selector: args.selector as Selector,
         limit: args.limit ?? 50,
+        ...(args.offset ? { offset: args.offset } : {}),
       });
+      const from = args.offset ?? 0;
+      const partial = res.truncated || from > 0;
+      const shown = from
+        ? `${res.matches.length ? `${from + 1}–${from + res.matches.length}` : 'none'}`
+        : String(res.matches.length);
       const lines = [
-        `find: ${res.total} match(es)${res.truncated ? `, showing ${res.matches.length}` : ''} · ${pageId ? `page "${pageName(file, pageId)}"` : 'all pages'} · revn ${file.revn}`,
+        `find: ${res.total} match(es)${partial ? `, showing ${shown}` : ''} · ${pageId ? `page "${pageName(file, pageId)}"` : 'all pages'} · revn ${file.revn}`,
       ];
       for (const m of res.matches) {
         lines.push(
@@ -220,6 +227,7 @@ export function registerEngineReadTools(server: McpServer): void {
         );
       }
       if (res.suggestions) lines.push(didYouMean(res.suggestions));
+      if (res.truncated) lines.push(`next: offset ${from + res.matches.length}`);
       return ok(lines.join('\n'));
     }),
   );

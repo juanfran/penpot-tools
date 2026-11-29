@@ -4,7 +4,8 @@
  * back with penpot-geom's SVG reader and only what differs from the markup
  * the file renders to is written, on the same layer. Applied tokens of the
  * attributes left alone are kept; those of a changed one are unbound (with a
- * warning).
+ * warning). A `var(--token, fallback)` fill / stroke is drawn with the
+ * token's value and binds it (`bind`).
  */
 import { svgToShapeSpecs, type PathSpec, type ShapeSpec } from '@penpot-tools/penpot-geom';
 import { serializeNodes, walkElements, type MElement } from './html.ts';
@@ -45,6 +46,8 @@ export interface PathEditResult {
   attrs: Rec;
   /** Applied-token slots to remove (their attribute changed). */
   unbind: string[];
+  /** Token slots (`fill`, `strokeColor`) a `var()` paint asks for: CSS custom property names. */
+  bind: Record<string, string>;
   /** The content (and so the geometry) changed. */
   geometry: boolean;
   warnings: string[];
@@ -63,12 +66,14 @@ export function planPathEdit(args: {
   base: MElement;
   target: Box;
   label: string;
+  /** Value of a token by CSS name (no `--`), for `var()` paints. */
+  resolveVar?: (name: string) => string | undefined;
 }): PathEditResult {
   const { shape, label } = args;
-  const out: PathEditResult = { attrs: {}, unbind: [], geometry: false, warnings: [] };
+  const out: PathEditResult = { attrs: {}, unbind: [], bind: {}, geometry: false, warnings: [] };
   const baseBox = viewBoxOf(args.base);
-  const nextRes = read(args.el, args.target);
-  const baseRes = baseBox ? read(args.base, baseBox) : null;
+  const nextRes = read(args.el, args.target, args.resolveVar);
+  const baseRes = baseBox ? read(args.base, baseBox, args.resolveVar) : null;
   const next = onlyPath(nextRes.specs);
   const base = baseRes && onlyPath(baseRes.specs);
   if (!next || !base || !baseRes) {
@@ -143,6 +148,16 @@ export function planPathEdit(args: {
       out.unbind.push('strokeColor');
     if (c.has('*') || c.has('strokeWidth')) out.unbind.push('strokeWidth');
   }
+  for (const [k, slot] of [
+    ['fill', 'fill'],
+    ['stroke', 'strokeColor'],
+  ] as const) {
+    const t = next.tokens?.[k];
+    if (t && t !== base.tokens?.[k]) {
+      out.bind[slot] = t;
+      out.unbind = out.unbind.filter((u) => u !== slot);
+    }
+  }
   if (!sameValue(base.svgAttrs ?? {}, next.svgAttrs ?? {})) {
     const svgAttrs: Rec = { ...(shape['svgAttrs'] as Rec | undefined) };
     for (const k of ['fillRule', 'strokeLinejoin'] as const) {
@@ -156,10 +171,10 @@ export function planPathEdit(args: {
 }
 
 /** The svg's drawing read into specs, its viewBox mapped onto `box` (stretched, as a resize). */
-function read(el: MElement, box: Box) {
+function read(el: MElement, box: Box, resolveVar?: (name: string) => string | undefined) {
   const vb = el.attrs.get('viewBox');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg"${vb ? ` viewBox="${vb}"` : ''} preserveAspectRatio="none">${serializeNodes(el.children)}</svg>`;
-  return svgToShapeSpecs(svg, box);
+  return svgToShapeSpecs(svg, box, resolveVar ? { resolveVar } : {});
 }
 
 function onlyPath(specs: readonly ShapeSpec[]): PathSpec | null {

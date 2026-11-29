@@ -429,7 +429,7 @@ export function tokenResolver(
   file: ReplicaFile,
   extra: MarkupPatchInput['tokens'],
   warnings: string[],
-): TokenResolver {
+): TokenResolver & { known(cssName: string): string | undefined } {
   const active = new Map<string, ResolvedToken>();
   const anyScope = new Map<string, string>();
   try {
@@ -465,6 +465,7 @@ export function tokenResolver(
         );
       return undefined;
     },
+    known: (css) => anyScope.get(css),
     tokenName(css) {
       const t = anyScope.get(css);
       if (t) return t;
@@ -1419,6 +1420,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       base: b.el,
       target: { x: vb.x + d.dx, y: vb.y + d.dy, width: vb.width + d.dw, height: vb.height + d.dh },
       label: t.label,
+      resolveVar: (n) => tokens.value(n),
     });
     if (r.error) {
       errors.push(r.error);
@@ -1437,6 +1439,11 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       if (!applied[slot] || edit(id).tokens[slot] !== undefined) continue;
       edit(id).tokens[slot] = null;
       warnings.push(`${t.label}: ${slot} changed, token "${applied[slot]}" unbound`);
+    }
+    for (const [slot, css] of Object.entries(r.bind)) {
+      const name = tokens.known(css);
+      if (!name || applied[slot] === name || edit(id).tokens[slot] !== undefined) continue;
+      edit(id).tokens[slot] = name;
     }
   }
 
@@ -1612,7 +1619,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       (t.el.attrs.get('aria-label')?.trim() || undefined) ??
       (t.el.attrs.get('class')?.trim().split(/\s+/)[0] || undefined);
     if (t.type === 'svg') {
-      const shapes = svgShapes(t.el, box, name, pk, frameId, warnings);
+      const shapes = svgShapes(t.el, box, name, pk, frameId, warnings, tokens);
       if (pLayout === 'flex' && shapes[0])
         Object.assign(shapes[0], layoutItemAttrs(t, pLayout, rowOf(parentT, pk), alignItemsOf(t)));
       newShapes.set(t.key, shapes);
@@ -1929,9 +1936,9 @@ function findImageMeta(
 // data-* attributes and texts of existing layers
 // ---------------------------------------------------------------------------
 
-/** Top copy root (what the markup prints `data-component` on). */
+/** Copy root, top or nested (what the markup prints `data-component` on, besides mains). */
 function isCopyHead(shape: ShapeRec | undefined): boolean {
-  return !!shape?.['componentId'] && !!shape['componentRoot'] && !shape['mainInstance'];
+  return !!shape?.['componentId'] && !shape['mainInstance'];
 }
 
 /**
@@ -1956,7 +1963,9 @@ function copySwitch(t: TNode, b: TNode, shape: ShapeRec, errors: string[]): Copy
     errors.push(`${t.label}: data-variant removed; write the variant to switch to`);
     return null;
   }
-  const norm = (el: MElement) => serializeNodes(el.children).replace(/\s+/g, ' ').trim();
+  // whitespace between tags is indentation (the read is indented, the baseline not always)
+  const norm = (el: MElement) =>
+    serializeNodes(el.children).replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim();
   if (norm(t.el) !== norm(b.el)) {
     errors.push(
       `${t.label}: its ${compChanged ? 'component' : 'variant'} changes and so do layers inside it; switching replaces them: change data-${compChanged ? 'component' : 'variant'} alone, then re-read and edit`,

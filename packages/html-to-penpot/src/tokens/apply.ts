@@ -200,7 +200,8 @@ export function linkTreeTokens(input: LinkTreeTokensInput): string[] {
     );
     const applied: Record<string, string> = {};
     for (const [attr, name] of linked) if (name) applied[attr] = name;
-    if (Object.keys(applied).length) shape['appliedTokens'] = applied;
+    if (Object.keys(applied).length)
+      shape['appliedTokens'] = { ...(shape['appliedTokens'] as Rec | undefined), ...applied };
   }
   return [...linker.referenced];
 }

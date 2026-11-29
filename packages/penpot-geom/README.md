@@ -52,8 +52,10 @@ transformPathContent(segments, m) / translatePathContent(segments, dx, dy) / toF
 pathSelrect(segments, { exact? }): Selrect / pathExtremities(segments, { exact? }): Point[]
 
 // svg/
-svgToShapeSpecs(svg: string, target: { x, y, width?, height? }, { currentColor?, name?, preserveAspectRatio? })
+svgToShapeSpecs(svg: string, target: { x, y, width?, height? }, { currentColor?, name?, preserveAspectRatio?, resolveVar? })
   // → { root: GroupSpec, specs: ShapeSpec[], viewport, matrix, warnings: string[] }
+  // resolveVar(name) → value of `--name`: var() in paints resolves through it (else its
+  // fallback, warned); a solid fill/stroke painted by one lists it in spec.tokens
 parseXml / parseCssColor / parsePaint / parseTransformAttr
 
 // gradient.ts — Penpot gradient ⇄ page space (see Gradients)

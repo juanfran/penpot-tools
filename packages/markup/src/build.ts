@@ -86,9 +86,25 @@ export function svgShapes(
   parentId: Uuid,
   frameId: Uuid,
   warnings: string[],
+  /** The file's tokens by CSS name: `var()` paints take the value and link the token. */
+  tokens?: { value(css: string): string | undefined; known(css: string): string | undefined },
 ): Rec[] {
   const svg = serializeNode(el);
-  const res = svgToShapeSpecs(svg, box, name ? { name } : {});
+  const res = svgToShapeSpecs(svg, box, {
+    ...(name ? { name } : {}),
+    ...(tokens
+      ? { resolveVar: (n: string) => (tokens.known(n) ? tokens.value(n) : undefined) }
+      : {}),
+  });
+  /** `appliedTokens` of a spec's `var()` paints. */
+  const applied = (spec: ShapeSpec): Rec => {
+    const out: Record<string, string> = {};
+    const fill = spec.tokens?.fill && tokens?.known(spec.tokens.fill);
+    const stroke = spec.tokens?.stroke && tokens?.known(spec.tokens.stroke);
+    if (fill) out['fill'] = fill;
+    if (stroke) out['strokeColor'] = stroke;
+    return Object.keys(out).length ? { appliedTokens: out } : {};
+  };
   for (const w of res.warnings) warnings.push(`svg "${name ?? 'svg'}": ${w}`);
   const out: Rec[] = [];
   const emit = (spec: ShapeSpec, pid: Uuid, isRoot: boolean): Uuid => {
@@ -128,6 +144,7 @@ export function svgShapes(
         content: spec.content,
         fills: spec.fills,
         strokes: spec.strokes,
+        ...applied(spec),
         ...(spec.svgAttrs ? { svgAttrs: spec.svgAttrs } : {}),
       });
       return id;
@@ -144,6 +161,7 @@ export function svgShapes(
         r4: r,
         fills: spec.fills,
         strokes: spec.strokes,
+        ...applied(spec),
       });
       return id;
     }
@@ -153,6 +171,7 @@ export function svgShapes(
       ...spec.geometry,
       fills: spec.fills,
       strokes: spec.strokes,
+      ...applied(spec),
     });
     return id;
   };

@@ -274,7 +274,7 @@ describe('components tool: nested copies by layer, overrides kept', () => {
     expect(glyph['appliedTokens']).toEqual({ strokeColor: 'color.accent' });
     // the diff line of the swapped copy says what was kept
     expect(res.text).toMatch(
-      /~ Stat \/ Icon \/ Thermometer \[replaced, componentId, name, kept overrides: "Glyph" \(strokes, token strokeColor\)\]/,
+      /~ Stat \/ Icon \/ Thermometer \[replaced, componentId, name, kept overrides: "Glyph" \(strokes, token strokeColor\), renamed "Icon \/ Wind" → "Icon \/ Thermometer" \(as Penpot\)\]/,
     );
   });
 

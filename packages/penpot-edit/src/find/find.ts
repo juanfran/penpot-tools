@@ -45,6 +45,8 @@ export interface FindArgs {
   selector: Selector;
   /** Overrides `selector.limit`. */
   limit?: number;
+  /** Skip this many matches first (paging; `limit` counts after it). */
+  offset?: number;
 }
 
 export class SelectorError extends Error {
@@ -73,8 +75,13 @@ export function findShapes(file: ReplicaFile, args: FindArgs): FindResult {
     for (const id of q.select(args.selector, { ignoreLimit: true })) all.push(q.describe(id));
   }
   const limit = args.limit ?? args.selector.limit;
-  const matches = limit !== undefined ? all.slice(0, limit) : all;
-  const res: FindResult = { matches, total: all.length, truncated: matches.length < all.length };
+  const offset = Math.max(0, args.offset ?? 0);
+  const matches = all.slice(offset, limit !== undefined ? offset + limit : undefined);
+  const res: FindResult = {
+    matches,
+    total: all.length,
+    truncated: offset + matches.length < all.length,
+  };
   if (all.length === 0) {
     const sug = suggestShapes(file, args.selector, args.pageId);
     if (sug.length) res.suggestions = sug;
@@ -279,6 +286,14 @@ export class PageQuery {
 
   compile(sel: Selector): (id: Uuid) => boolean {
     const tests: Array<(id: Uuid, s: ShapeRecord) => boolean> = [];
+    if (sel.id !== undefined) {
+      const want = sel.id;
+      tests.push((id) => id === want);
+    }
+    if (sel.ids !== undefined) {
+      const want = new Set(sel.ids);
+      tests.push((id) => want.has(id));
+    }
     if (sel.name !== undefined) {
       const p = compileNamePattern(sel.name);
       tests.push((_, s) => {

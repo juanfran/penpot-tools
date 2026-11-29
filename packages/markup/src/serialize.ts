@@ -267,7 +267,8 @@ class Decorator {
 
   private componentInfo(shape: ShapeRec): { name: string; variant?: string } | undefined {
     const cid = shape['componentId'] as string | undefined;
-    if (!cid || !shape['componentRoot']) return undefined;
+    // every instance root: top copies, nested copies (no `componentRoot`), mains
+    if (!cid) return undefined;
     const comp = this.src.file?.data.components?.[cid] as
       | (Record<string, unknown> & { name?: string; path?: string })
       | undefined;

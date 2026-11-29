@@ -209,6 +209,13 @@ the attribute, on a layer that accepts it; anything else is a warning
 never a dangling link. A `var()` inside a gradient / `calc()` / `font` is
 reported, not linked. Without `ctx.tokens` the CSS name is the token name.
 
+Inline `<svg>`: `var(--x, fallback)` in `fill` / `stroke` / `color` (attribute,
+`style`, `<style>`) is resolved by penpot-geom (`resolveVar`) to the
+catalog token's `value` (markup import: the active theme's) and linked as
+`fill` / `strokeColor` on that path/rect/circle (`build/svg.ts` `tokenRefs`,
+linked in `tree.ts`); an unknown name takes its fallback (warned); a
+`stop-color` takes the value only (Penpot stops hold no token, warned).
+
 ## Layout
 
 - Flex: `layoutFlexDir`, `layoutWrapType`, justify / align items / content,

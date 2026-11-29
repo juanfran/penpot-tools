@@ -27,6 +27,7 @@ export type {
   SpecStroke,
   SpecStrokeProps,
   SpecSvgAttrs,
+  SpecTokens,
   SvgToSpecsOptions,
   SvgToSpecsResult,
   TargetBox,

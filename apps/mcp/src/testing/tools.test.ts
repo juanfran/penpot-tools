@@ -149,7 +149,16 @@ describe('get_html editable → write_markup patch', () => {
     expect(res.isError, res.text).toBe(false);
     expect(res.text).toMatch(/dry run \(nothing written\)/);
     expect(res.text).toMatch(/~ Recipe card \/ Cook button \[fills\]/);
+    expect(res.text).not.toMatch(/provisional/);
     expect(updates()).toHaveLength(0);
+    // created layers: their dry-run ids are not the write's, and the answer says so
+    const imp = await h!.callTool('write_markup', {
+      mode: 'import',
+      markup: '<div data-name="New box" style="width:40px;height:40px;background:#123456"></div>',
+      dryRun: true,
+    });
+    expect(imp.isError, imp.text).toBe(false);
+    expect(imp.text).toMatch(/Ids of created layers are provisional/);
     expect((shape(fx.ids.button)['fills'] as Array<{ fillColor: string }>)[0]!.fillColor).toBe(
       '#e4572e',
     );
@@ -872,6 +881,28 @@ describe('read tools', () => {
     const res = await h!.callTool('get_page_tokens', { fileId: fx.file.id });
     expect(res.isError, res.text).toBe(false);
     expect(res.text).toMatch(/^# Tokens — file "[^"]+" · page "/);
+  });
+
+  it('find pages with offset and says where the next page starts', async () => {
+    await setup();
+    const first = await h!.callTool('find', { selector: { type: 'text' }, limit: 1 });
+    expect(first.text).toMatch(/find: 2 match\(es\), showing 1 /);
+    expect(first.text).toContain('next: offset 1');
+    const second = await h!.callTool('find', { selector: { type: 'text' }, limit: 1, offset: 1 });
+    expect(second.text).toMatch(/find: 2 match\(es\), showing 2–2 /);
+    expect(second.text).not.toContain('next:');
+    expect(second.text.split('\n')[1]).not.toBe(first.text.split('\n')[1]);
+  });
+
+  it('selector id / ids work inside any', async () => {
+    await setup();
+    const res = await h!.callTool('find', {
+      selector: { any: [{ id: fx.ids.title }, { ids: [fx.ids.button] }] },
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/find: 2 match/);
+    expect(res.text).toContain(fx.ids.title);
+    expect(res.text).toContain(fx.ids.button);
   });
 
   it('selector.name takes a list', async () => {

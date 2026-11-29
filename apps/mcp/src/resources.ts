@@ -44,7 +44,8 @@ preconditions), validates them, sends them, and journals their inverse.
   ALL warnings and any failed precondition. Read the warnings: nothing is
   dropped silently, and anything that could not be written is listed there.
 - \`dryRun: true\` plans and simulates without writing (diff + warnings, and an
-  APPROXIMATE preview with \`screenshot:true\`).
+  APPROXIMATE preview with \`screenshot:true\`). Ids of layers it would create
+  are provisional: the real write makes new ones.
 - \`layout:\` warnings: after the layout pass (dryRun too: preview a resize),
   layers the write pushed out of their layout / clipping board, and fill
   children of a hugging parent (Penpot sizes them by their min or siblings,
@@ -130,14 +131,16 @@ Dialect (it is the converter's own output):
   \`border-*-width\` longhands work. A stroke is removed only when you remove
   its border declarations (or set them to \`none\`). Padding is stored as
   written: a border (Penpot's inner stroke) takes no room.
-- Copies print \`data-component\` (+ \`data-variant\`): changing \`data-variant\`
+- Copies (nested ones too) print \`data-component\` (+ \`data-variant\`): changing \`data-variant\`
   switches the variant, a new \`data-component\` swaps (alone: nothing inside
   that copy may change in the same patch). Text / \`data-hidden\` / colour
   edits inside a copy are overrides. \`data-main\` is read-only. A new element
   with \`data-component\` is a new copy (see Component copies).
 - Paths: one \`<svg data-type="path">\` each (page-space \`viewBox\`, one
   \`<path>\`, gradients in \`<defs>\`). Edit its \`d\`, fill, stroke or gradient
-  in place: same layer, tokens of untouched attributes kept. \`d="…"\` is
+  in place: same layer, tokens of untouched attributes kept. In any \`<svg>\`,
+  \`fill\`/\`stroke\`/\`color\` = \`var(--token, fallback)\` draw the token's value and
+  link it (both modes); gradient stops take the value only (warned). \`d="…"\` is
   elided path data (\`fullPaths:true\` shows it): leave it or write a full one.
 - Children of \`display:flex\` are listed in visual order.
 - Geometry: \`position:absolute;left;top\` inside plain boards (Penpot has no
@@ -256,13 +259,14 @@ Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius t
 
 ## Selector (find / edit / tokens / library)
 
-Keys are ANDed: \`name\` (exact, glob \`Icon/*\`, \`/regex/i\`, or a list: any), \`path\`
+Keys are ANDed: \`id\` / \`ids\` (exact layer ids), \`name\` (exact, glob \`Icon/*\`, \`/regex/i\`, or a list: any), \`path\`
 (\`Card / * / Title\`, \`**\` = any depth, leading \`/\` anchors at the page; a
 layer named \`Cards / Desk card\` matches its parts too),
 \`type\` (board, group, rect, ellipse, path, text, image, bool, svg-raw; or a
 list), \`text\`, \`token\`, \`tokenAttr\`, \`fill\`/\`stroke\`/\`color\` (hex or
 \`{color, tolerance}\`), \`component\` (true, main, copy, \`{name}\`), \`within\` /
 \`childOf\` (id or selector), \`hidden\`, \`locked\`, \`any\` (list, ORed), \`limit\`.
+\`find\` pages with \`offset\` (a cut list ends with \`next: offset N\`).
 
 ## components
 
@@ -295,6 +299,8 @@ icon): text, fills / strokes and their tokens, hidden, swapped nested
 copies… where both components agree. A resized copy keeps its size when
 both mains have the same size (children follow constraints). A text whose
 mains differ in text keeps its letters with the new styles (\`text, restyled\`).
+A swapped copy takes its component's name, as in Penpot (the diff notes
+\`renamed "old" → "new"\`).
 The diff notes \`kept overrides: …\` on the copy; a warning names each
 override that could not be kept (the components differ there, no
 matching layer).
