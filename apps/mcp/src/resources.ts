@@ -147,7 +147,9 @@ it out; one top-level element becomes the board (\`name\` overrides its name);
 it lands on top, at a free spot right of the content unless \`position\`, or
 inside \`target\` (a board id). Put \`data-name\` on every element. Use
 flex/grid for structure, \`position:absolute\` for overlaps; later siblings
-paint on top. Google Fonts families and Penpot fonts load automatically.
+paint on top. Inline styles and \`<style>\` blocks (in \`<head>\` or the body)
+both work; external stylesheets, \`@import\` and scripts are not loaded.
+Google Fonts families and Penpot fonts load automatically.
 Read it back with \`get_html({shapeId, editable:true})\` before patching.
 
 ## edit

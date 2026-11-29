@@ -161,16 +161,49 @@ export interface MeasureOutput {
  * tags out of `#penpot-inner` and we end up with stray nodes (or a
  * same-size duplicate frame). Strip the wrappers so the LLM's authored
  * fragment is the one and only top-level node.
+ *
+ * `<style>` blocks in `<head>` are kept (moved in front of the body content):
+ * a document styled by class must measure the same as its inline-styled
+ * twin. Everything else in `<head>` is dropped; {@link headWarnings} reports
+ * the stylesheets among it.
  */
 export function unwrapDocument(html: string): string {
-  let s = html.replace(/<!DOCTYPE[^>]*>/i, '').trim();
+  const s = html.replace(/<!DOCTYPE[^>]*>/i, '').trim();
+  const styles = headStyles(s);
+  const keep = (inner: string) => [...styles, inner.trim()].filter(Boolean).join('\n');
   // Pull <body>...</body> if present.
   const body = s.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-  if (body) return body[1]!.trim();
-  // Pull <html>...</html> if no <body>.
+  if (body) return keep(body[1]!);
+  // Pull <html>...</html> if no <body>, minus its <head>.
   const htmlTag = s.match(/<html[^>]*>([\s\S]*?)<\/html>/i);
-  if (htmlTag) return htmlTag[1]!.trim();
+  if (htmlTag) return keep(htmlTag[1]!.replace(HEAD_RE, ''));
   return s;
+}
+
+const HEAD_RE = /<head\b[^>]*>[\s\S]*?<\/head>/i;
+
+function headStyles(doc: string): string[] {
+  const head = doc.match(HEAD_RE)?.[0];
+  return head ? (head.match(/<style\b[^>]*>[\s\S]*?<\/style>/gi) ?? []) : [];
+}
+
+/**
+ * What {@link unwrapDocument} drops from `<head>` that styled the page:
+ * external stylesheets (`<link rel="stylesheet">`), which the measuring
+ * sandbox would not load anyway.
+ */
+export function headWarnings(html: string): string[] {
+  const head = html.match(HEAD_RE)?.[0];
+  if (!head) return [];
+  const links = (head.match(/<link\b[^>]*>/gi) ?? []).filter((l) =>
+    /\brel\s*=\s*["']?[^"'>]*\bstylesheet\b/i.test(l),
+  );
+  if (!links.length) return [];
+  const hrefs = links.map((l) => l.match(/\bhref\s*=\s*["']?([^"'\s>]+)/i)?.[1] ?? '?');
+  return [
+    `Ignored ${links.length} external stylesheet(s) in <head> (${hrefs.join(', ')}): ` +
+      `the importer loads no external CSS. Put the rules in a <style> block or inline styles.`,
+  ];
 }
 
 function buildDocument({ tokensCss, fontsCss, background }: MeasureInput, inner: string): string {
@@ -324,6 +357,7 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
       nodes: result.nodes,
       warnings: [
         ...fontWarnings,
+        ...headWarnings(input.html),
         ...sanitized.warnings,
         ...sanitizeWarnings,
         ...blockedRequestWarnings(blocked),
