@@ -1963,7 +1963,9 @@ function copySwitch(t: TNode, b: TNode, shape: ShapeRec, errors: string[]): Copy
     errors.push(`${t.label}: data-variant removed; write the variant to switch to`);
     return null;
   }
-  const norm = (el: MElement) => serializeNodes(el.children).replace(/\s+/g, ' ').trim();
+  // whitespace between tags is indentation (the read is indented, the baseline not always)
+  const norm = (el: MElement) =>
+    serializeNodes(el.children).replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim();
   if (norm(t.el) !== norm(b.el)) {
     errors.push(
       `${t.label}: its ${compChanged ? 'component' : 'variant'} changes and so do layers inside it; switching replaces them: change data-${compChanged ? 'component' : 'variant'} alone, then re-read and edit`,

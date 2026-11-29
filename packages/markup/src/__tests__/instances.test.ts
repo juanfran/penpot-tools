@@ -517,6 +517,27 @@ describe('data-component on patch', () => {
     expect(swap.diffNotes?.map((n) => n.note)).toContain('renamed "Badge" → "Star" (as Penpot)');
   });
 
+  it('a copy with several layers swaps when only data-component changes (indented read)', async () => {
+    const k = kit();
+    const p = planInstantiate(k.file, null, k.ids['dayComp']!, {
+      pageId: k.pageId,
+      parentId: k.ids['host'],
+      x: 0,
+      y: 1000,
+    });
+    const file = applyPlan(k.file, p);
+    const markup = await read(file, k.pageId, k.ids['host']!);
+    expect(markup).toMatch(/data-component="Day cell"[^\n]*\n\s+<div/);
+    const swap = await planMarkupPatch({
+      file,
+      pageId: k.pageId,
+      target: k.ids['host']!,
+      markup: markup.replace('data-component="Day cell"', 'data-component="Star"'),
+      measureText: sameSizeText,
+    });
+    expect(objectsAfter(file, k.pageId, swap)[p.copyId]!['componentId']).toBe(k.ids['starComp']);
+  });
+
   it('changing data-variant switches the variant, keeping the copy id', async () => {
     const k = withChip();
     const markup = await read(k.file, k.pageId, k.ids['host']!);
