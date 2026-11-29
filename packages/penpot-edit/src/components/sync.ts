@@ -28,13 +28,14 @@ import { deepEqual } from '../apply/util.ts';
 import { layerPath } from '../diff.ts';
 import type { DiffEntry, ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { PlanBuilder, preconditionsFor } from './builder.ts';
-import { movedShape, selrectXY } from './geometry.ts';
+import { followParent, movedShape, selrectXY } from './geometry.ts';
 import { SWAP_KEEP_ATTRS } from './instantiate.ts';
 import {
   childIds,
   ComponentError,
   componentContainer,
   componentShape,
+  componentShapeById,
   findRefShape,
   findSwapSlot,
   getChildrenIds,
@@ -374,10 +375,15 @@ function flexChildAttrs(
   for (const cid of childIds(b.shape(pageId, inst.id as Uuid))) {
     const child = b.shape(pageId, cid);
     if (!child) continue;
+    // Penpot `get-flex-child-main`: the near main's child, looked up inside
+    // that main only. A swapped copy's `shapeRef` names its own component's
+    // main (often on the same page): its flex-item attrs come from the slot's
+    // occupant, never from that other main (a switched "fill" sparkline
+    // would get the variant main's "fix").
     const slot = getSwapSlot(child);
     const childMain =
-      (child.shapeRef ? mainCC.objects[child.shapeRef as Uuid] : undefined) ??
-      (slot ? mainCC.objects[slot] : undefined);
+      (child.shapeRef ? componentShapeById(mainCC, child.shapeRef as Uuid) : undefined) ??
+      (slot ? componentShapeById(mainCC, slot) : undefined);
     if (childMain) propagate(ctx, child, childMain, FLEX_CHILD_ATTRS);
   }
 }
@@ -464,16 +470,35 @@ function matchSwapSlot(
   return slotMain === slotInst || cm.id === slotInst;
 }
 
+/**
+ * Penpot `generate-sync-shape-direct-recursive`. `parentChange`: the parent
+ * of `inst` before and after this sync (absent for the head).
+ */
 function syncRec(
   ctx: SyncCtx,
   inst: ShapeRecord,
   main: ShapeRecord,
   mainCC: ComponentContainer,
+  parentChange?: readonly [ShapeRecord, ShapeRecord],
 ): void {
   const { b, pageId } = ctx;
   const omit = !ctx.reset;
   const before = structuredClone(inst);
+  const geometryKept = omit && touchedOf(inst).includes('geometry-group');
   updateAttrs(ctx, inst, main);
+  // A kept geometry override follows what the sync does to its parent:
+  // the layout pass later moves that parent back (a copy filling a narrower
+  // board, re-synced to its main's place and size) and the shape with it, so
+  // without this every sync pushed it away by the gap between copy and main
+  // (Penpot `follow-parent-modifiers`; trial r5: a reshaped sparkline path
+  // cropped again by each theme switch).
+  if (geometryKept && parentChange) {
+    followParent(b, pageId, inst.id as Uuid, parentChange[0], parentChange[1], { subtree: false });
+  }
+  const after = structuredClone(b.shape(pageId, inst.id as Uuid)!);
+  // Where the sync leaves `inst` relative to where the main puts it.
+  const mainAt = selrectXY(reposition(ctx, main));
+  const gap = { x: selrectXY(after).x - mainAt.x, y: selrectXY(after).y - mainAt.y };
   if (hasLayout(main) === 'flex')
     flexChildAttrs(ctx, b.shape(pageId, inst.id as Uuid)!, main, mainCC);
   if (ctx.reset) {
@@ -486,9 +511,6 @@ function syncRec(
     b.ops(pageId, inst.id as Uuid, ops);
   }
   const shapesTouched = omit && touchedOf(before).includes('shapes-group');
-  const resized =
-    !closeNum(before.width, b.shape(pageId, inst.id as Uuid)!.width) ||
-    !closeNum(before.height, b.shape(pageId, inst.id as Uuid)!.height);
 
   // compare-children
   let ci = childIds(b.shape(pageId, inst.id as Uuid))
@@ -502,13 +524,25 @@ function syncRec(
   const matches = (m: ShapeRecord, a: ShapeRecord) =>
     isMainOf(m, a) || matchSwapSlot(ctx, m, mainCC, a);
   const both = (a: ShapeRecord, m: ShapeRecord) => {
+    syncRec(ctx, b.shape(pageId, a.id as Uuid)!, m, mainCC, [before, after]);
+  };
+  // A swapped child (its own component's copy, synced on its own) follows
+  // its parent and, unless moved by the user, goes to the place of the
+  // slot's occupant in the main (Penpot `generate-follow-parent`).
+  const swapped = (a: ShapeRecord, m: ShapeRecord) => {
     const cur = b.shape(pageId, a.id as Uuid)!;
-    if (resized && omit && touchedOf(cur).includes('geometry-group')) {
-      b.warn(
-        `"${String(cur.name)}" keeps its geometry override; it does not follow the resized parent (constraints not applied)`,
-      );
-    }
-    syncRec(ctx, cur, m, mainCC);
+    const moved = touchedOf(cur).includes('geometry-group');
+    followParent(b, pageId, cur.id as Uuid, before, after, {
+      subtree: true,
+      ...(moved
+        ? {}
+        : {
+            delta: (f: ShapeRecord) => {
+              const at = selrectXY(reposition(ctx, m));
+              return { x: at.x + gap.x - selrectXY(f).x, y: at.y + gap.y - selrectXY(f).y };
+            },
+          }),
+    });
   };
   const onlyMain = (m: ShapeRecord) => {
     if (!shapesTouched)
@@ -542,8 +576,8 @@ function syncRec(
       break;
     }
     if (matches(m, a)) {
-      // a swapped child (slot match) only follows its parent: nothing to sync here
       if (isMainOf(m, a)) both(a, m);
+      else if (omit) swapped(a, m);
       ci = ci.slice(1);
       cmList = cmList.slice(1);
       continue;

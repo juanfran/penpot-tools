@@ -39,6 +39,7 @@ import {
   getChildrenIds,
   getComponent,
   getSwapSlot,
+  hasLayout,
   headShape,
   inAnyComponent,
   inCopy,
@@ -127,6 +128,7 @@ export function swapInto(
   const keepProps: Rec = {};
   for (const k of SWAP_KEEP_ATTRS) if (shape[k] !== undefined) keepProps[k] = shape[k];
   const insideComp = inAnyComponent(pre, parent);
+  const cellBefore = gridCellOf(parent, shape.id as Uuid);
   const slot = insideComp ? findSwapSlot(libs, pre, shape) : undefined;
 
   // Keep-touched (variant switch): what to carry over, read before anything
@@ -163,6 +165,7 @@ export function swapInto(
     // Penpot appends the new copy, then moves it to the old index (checked
     // with the editor, also in flex rows): same id, same place in the flow.
     layerIndex: 'append',
+    gridCellByCaller: true,
   });
   const created = b.shape(pageId, rootId)!;
   const newTouched = new Set(touchedOf(created));
@@ -184,6 +187,7 @@ export function swapInto(
     });
   }
   if (newTouched.size) b.ops(pageId, rootId, [{ type: 'set-touched', touched: [...newTouched] }]);
+  gridPlacement(b, pageId, parent.id as Uuid, rootId, cellBefore);
 
   // Deliberate difference (keepTouched only): a copy resized from its main
   // keeps its size when the new main has the old main's size (an 18 px icon
@@ -206,6 +210,43 @@ export function swapInto(
     b.note(pageId, rootId, `renamed "${oldName}" → "${newName}" (as Penpot)`);
   b.rootIds.push(rootId);
   return rootId;
+}
+
+type GridCell = Rec & { id: string; row?: number; column?: number; shapes?: string[] };
+
+function gridCellOf(grid: ShapeRecord | undefined, id: Uuid): GridCell | undefined {
+  if (hasLayout(grid) !== 'grid') return undefined;
+  const cells = (grid!['layoutGridCells'] ?? {}) as Record<string, GridCell>;
+  return Object.values(cells).find((c) => (c.shapes ?? []).includes(id));
+}
+
+/**
+ * Penpot's swap in a grid puts the new copy in the old one's cell (its
+ * `target-cell`). The new copy keeps the old id, so the cell still holds it:
+ * said only when the placement needs attention (no cell, or another one).
+ */
+function gridPlacement(
+  b: PlanBuilder,
+  pageId: Uuid,
+  gridId: Uuid,
+  rootId: Uuid,
+  before: GridCell | undefined,
+): void {
+  const grid = b.shape(pageId, gridId);
+  if (hasLayout(grid) !== 'grid' || b.shape(pageId, rootId)?.['layoutItemAbsolute'] === true)
+    return;
+  const now = gridCellOf(grid, rootId);
+  const name = `"${String(b.shape(pageId, rootId)?.name ?? rootId)}"`;
+  const where = (c: GridCell) => `row ${String(c.row ?? '?')}, column ${String(c.column ?? '?')}`;
+  if (!now) {
+    b.warn(
+      `${name} is in no cell of grid "${String(grid!.name)}"${before ? '' : ' (nor was the copy it replaced)'}: Penpot assigns one the next time the grid is laid out in the editor`,
+    );
+  } else if (before && before.id !== now.id) {
+    b.warn(
+      `${name} moved from grid cell ${where(before)} to ${where(now)} of "${String(grid!.name)}"`,
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------

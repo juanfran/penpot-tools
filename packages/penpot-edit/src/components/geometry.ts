@@ -4,8 +4,8 @@
  * content for paths/bools; text `positionData` entries.
  */
 import type { Change } from '@penpot-tools/penpot-model';
-import { moveShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
-import { getParentIds } from '../apply/util.ts';
+import { moveShape, translate, type StoredGeometry } from '@penpot-tools/penpot-geom';
+import { deepEqual, getParentIds } from '../apply/util.ts';
 import { GeometryEdit, type GeometryHost } from '../ops/geometry.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanBuilder } from './builder.ts';
@@ -45,6 +45,54 @@ export function resizeWithConstraints(
 ): void {
   const geo = new GeometryEdit(builderHost(b, pageId));
   geo.resize(id, width, height, 'top-left');
+  geo.commit();
+}
+
+/**
+ * Make `id` follow its parent's change from `oldParent` to `newParent`
+ * (constraints, Penpot `generate-follow-parent`), then move it (and its
+ * subtree) by `delta(followed)` if given. Written with `ignoreTouched`: the
+ * sync's own bookkeeping, not an override. `subtree: false` changes `id`
+ * alone (a kept geometry override whose children the sync visits next).
+ */
+export function followParent(
+  b: PlanBuilder,
+  pageId: Uuid,
+  id: Uuid,
+  oldParent: ShapeRecord,
+  newParent: ShapeRecord,
+  opts: { subtree: boolean; delta?: (followed: ShapeRecord) => { x: number; y: number } },
+): void {
+  const unchanged =
+    deepEqual(oldParent.selrect ?? null, newParent.selrect ?? null) &&
+    deepEqual(oldParent.transform ?? null, newParent.transform ?? null);
+  if (unchanged && !opts.delta) return;
+  const host = builderHost(b, pageId);
+  const geo = new GeometryEdit({
+    ...host,
+    // A text resized here is measured again by the layout pass: not news.
+    warn: () => {},
+    emit: (...changes: Change[]) =>
+      host.emit(
+        ...changes.map((c) =>
+          c.type === 'mod-obj'
+            ? ({
+                ...c,
+                operations: c.operations.map((o) =>
+                  o.type === 'set'
+                    ? { type: 'set', attr: o.attr, val: o.val, ignoreTouched: true }
+                    : o,
+                ),
+              } as Change)
+            : c,
+        ),
+      ),
+  });
+  if (!unchanged) geo.followParent(id, oldParent, newParent, opts.subtree);
+  if (opts.delta) {
+    const d = opts.delta(geo.current(id));
+    if (Math.abs(d.x) > 1e-9 || Math.abs(d.y) > 1e-9) geo.transformTree(id, translate(d.x, d.y));
+  }
   geo.commit();
 }
 

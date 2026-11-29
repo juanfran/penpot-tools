@@ -543,8 +543,14 @@ export function pruneNoopChanges(
   const post = structuredClone(file);
   apply(post, changes);
   const planned = new Set<string>();
+  // Shapes the plan adds under an id that already existed (a swap keeps the
+  // old copy's id): their stored values are the new shape's, so an engine
+  // change back to the old value is a real change, not a net no-op.
+  const recreated = new Set<string>();
   for (const c of changes as unknown as Rec[]) {
-    if (engine.has(c as unknown as Change) || c['type'] !== 'mod-obj') continue;
+    if (engine.has(c as unknown as Change)) continue;
+    if (c['type'] === 'add-obj') recreated.add(String(c['id']));
+    if (c['type'] !== 'mod-obj') continue;
     for (const a of opAttrs(c['operations'] as ObjOperation[]))
       planned.add(`${String(c['id'])}|${a}`);
   }
@@ -566,7 +572,7 @@ export function pruneNoopChanges(
     const before = objectsOf(file, pageId)[id];
     const after = objectsOf(post, pageId)[id];
     const ops = (r['operations'] as ObjOperation[]).filter((o) => {
-      if (!before || !after || o.type !== 'set') return true;
+      if (!before || !after || o.type !== 'set' || recreated.has(id)) return true;
       if (planned.has(`${id}|${o.attr}`)) return true;
       return !closeValue(before[o.attr], after[o.attr]);
     });

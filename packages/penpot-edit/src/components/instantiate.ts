@@ -183,6 +183,8 @@ export function cloneComponent(
     forceFrameId?: Uuid;
     /** Raw `add-obj` index, bypassing the visual placement (`'append'`: none). */
     layerIndex?: number | 'append';
+    /** The caller places the copy in its grid cell (swap): no grid warning here. */
+    gridCellByCaller?: boolean;
   },
 ): CloneResult {
   const cc = componentContainer(library, component);
@@ -278,7 +280,7 @@ export function cloneComponent(
     });
   }
 
-  if (hasLayout(parent) === 'grid') {
+  if (hasLayout(parent) === 'grid' && !opts.gridCellByCaller) {
     b.warn(
       `parent "${String(parent.name)}" is a grid layout: the copy was not assigned to a grid cell (Penpot assigns cells in the editor)`,
     );
