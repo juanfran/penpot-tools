@@ -198,10 +198,14 @@ fixed at that size, nothing = the main's size. Its children override layers:
 text (main typography kept unless styled), \`data-hidden\` hides,
 \`background\`/\`border\`/\`opacity\` (with \`var(--token)\`) restyle; \`border-color\`
 or \`background-color\` alone change only that colour (width, caps, other fills
-kept), \`color\` recolours an icon path; removing a fill/stroke the main has
+kept), \`color\` recolours an icon path, and on a copy, board or group every
+visible stroke and solid fill of the vector layers inside (currentColor;
+nothing to recolour is warned); removing a fill/stroke the main has
 is warned; a
-nested \`data-component\` swaps that nested copy; nest overrides inside it to
-reach its layers. Text directly on the element fills a copy with one text.
+nested \`data-component\` swaps that nested copy (keeping its overrides, as
+\`components swap\`); nest overrides inside it to
+reach its layers. A px size on a copy resizes it through its children's
+constraints (scale, left/right, center…). Text directly on the element fills a copy with one text.
 Unknown components (made as plain layers) and layers are warned. One write;
 the response lists \`copies: "Day" ×7 (Day cell / State=Default) · 9 overrides\`.
 
@@ -230,7 +234,7 @@ in front of X. Indexes are 0-based.
 | op | input |
 | --- | --- |
 | move | \`dx/dy\` or \`x/y\` (\`relativeTo: 'parent' \\| 'page'\`); inside flex = reorder |
-| resize | \`width\`, \`height\`, \`anchor\` (top-left…bottom-right), \`keepAspect\` |
+| resize | \`width\`, \`height\`, \`anchor\` (top-left…bottom-right), \`keepAspect\`, \`scale\` (true = scale the content, Penpot's K: whole subtree, strokes, radii, fonts, gaps; default: children follow constraints) |
 | rotate | \`by\` or \`to\` (degrees clockwise) |
 | reparent | \`parent\` (id / \`$N\` / \`root\`), \`index\` \\| \`above\` \\| \`below\` (see Placement), \`x/y\` |
 | reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` (see Placement) |
@@ -271,13 +275,13 @@ that exact component (a variant too); a variant set's name means the set: add
 | --- | --- |
 | create | \`ids\` or \`selector\` (one board becomes the main; several get wrapped), \`name\` |
 | instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\` (default: the \`above\`/\`below\` sibling's), \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (see Placement), \`libraryFileId\`. Many copies: \`data-component\` in \`write_markup\` |
-| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\`) |
+| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (children follow constraints), \`color\` (hex or colour token name: recolours the vector layers inside, token bound)) |
 | reset / detach | \`id\` (copy root), \`layer\` (reset: a nested copy inside it) |
 | swap | \`id\` (copy), \`layer\` (nested copy inside it, as override), \`component\`, \`variant\`, \`keepOverrides\` (default true; false = plain swap) |
 | switch-variant | \`id\`, \`layer\`, \`property\` (name), \`value\` |
 | rename / delete / restore | \`component\` (+ \`name\`) |
 | combine-as-variants | \`ids\` (mains), \`name\` (set name; default: the mains' common path, else "Component"), \`properties\` (names for the value columns the mains' paths make: \`Nav / Active / Row\` + \`["State","Layout"]\`; default \`Property N\`). The op line lists the set: \`Nav: State=Active\\|Inactive, …\` |
-| create-variant-set / add-variant | \`component\` |
+| create-variant-set / add-variant | \`component\`; create-variant-set \`duplicate\` (default true: like Penpot, a second variant is added). The op line lists each variant made (properties, ids) |
 | add-variant-property | \`component\`, \`name\`, \`value\` |
 | rename-variant-property / set-variant-property / remove-variant-property | \`component\`, \`property\`, \`name\` / \`value\` |
 | rename-variant-set | \`component\`, \`name\` |
@@ -285,8 +289,12 @@ that exact component (a variant too); a variant set's name means the set: add
 Property names and values cannot hold \`,\` or \`=\` (max 60 chars): Penpot drops them (a warning gives the stored form); \`property\` finds it by either spelling.
 
 swap and switch-variant carry the old copy's overrides to the layers that
-correspond (same main name and parent path): text, fills / strokes and
-their tokens, hidden, swapped nested copies… where both components agree.
+correspond (same main name and parent path; else, for paint and swapped
+copies, the same type and place among siblings: the n-th path of another
+icon): text, fills / strokes and their tokens, hidden, swapped nested
+copies… where both components agree. A resized copy keeps its size when
+both mains have the same size (children follow constraints). A text whose
+mains differ in text keeps its letters with the new styles (\`text, restyled\`).
 The diff notes \`kept overrides: …\` on the copy; a warning names each
 override that could not be kept (the components differ there, no
 matching layer).

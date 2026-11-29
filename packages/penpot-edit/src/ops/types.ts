@@ -49,6 +49,13 @@ export interface ResizeOp extends Target {
   anchor?: Anchor;
   /** Keep the aspect ratio when only one of width/height is given (default: the shape's `proportionLock`). */
   keepAspect?: boolean;
+  /**
+   * Scale the content (Penpot's K resize): the whole subtree scales
+   * proportionally, constraints ignored, stroke widths, radii, shadows,
+   * font sizes, gaps and paddings with it. Default false (children follow
+   * their constraints).
+   */
+  scale?: boolean;
 }
 
 export interface RotateOp extends Target {

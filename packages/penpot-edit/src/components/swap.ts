@@ -26,7 +26,7 @@ import { resolveSyncGroup, textContentDiffType } from '../apply/touched.ts';
 import { deepEqual } from '../apply/util.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { PlanBuilder } from './builder.ts';
-import { movedShape, selrectXY } from './geometry.ts';
+import { movedShape, resizeWithConstraints, selrectXY } from './geometry.ts';
 import { cloneComponent, SWAP_KEEP_ATTRS } from './instantiate.ts';
 import {
   childIds,
@@ -176,7 +176,15 @@ export function swapInto(
   }
   if (newTouched.size) b.ops(pageId, rootId, [{ type: 'set-touched', touched: [...newTouched] }]);
 
-  if (keep) keepTouched(b, libs, pageId, before, shape, rootId, keep, comp);
+  // Deliberate difference (keepTouched only): a copy resized from its main
+  // keeps its size when the new main has the old main's size (an 18 px icon
+  // stays 18 px), its children following their constraints. Penpot's swap
+  // gives the new main's size; its switch sets the size without moving the
+  // children.
+  const size = keep ? sizeToKeep(keep, shape, cc.objects[comp.mainInstanceId]) : undefined;
+  if (size) resizeWithConstraints(b, pageId, rootId, size.width, size.height);
+
+  if (keep) keepTouched(b, libs, pageId, before, shape, rootId, keep, comp, size);
   b.rootIds.push(rootId);
   return rootId;
 }
@@ -309,8 +317,31 @@ function allowedSwitchAttr(attr: string, type: string): boolean {
   }
 }
 
-/** Penpot `switch-text-change-value`. */
-function switchTextValue(prev: Rec, current: Rec, ref: Rec, touched: string[]): Rec {
+/**
+ * Penpot `switch-text-change-value`, plus one deliberate difference: when
+ * Penpot keeps nothing (the two mains differ in their text, usually also in
+ * their styles: "Primary" in white, "Ghost" in teal) but the copy changed the
+ * letters, the letters are kept with the new main's styles (`restyled`).
+ * Only the copy's own style overrides are then lost (`lostStyle`).
+ */
+function switchTextValue(
+  prev: Rec,
+  current: Rec,
+  ref: Rec,
+  touched: string[],
+): { value: Rec; restyled?: boolean; lostStyle?: boolean } {
+  const value = penpotSwitchText(prev, current, ref, touched);
+  if (value !== current || !touched.includes('text-content-text')) return { value };
+  const lostStyle = touched.includes('text-content-attribute');
+  if (!textContentDiffType(prev, current).has('text-content-structure'))
+    return { value: copyTextKeys(prev, current), restyled: true, lostStyle };
+  const curAttrs = firstParagraphAttrs(current);
+  if (equalAttrs(current, curAttrs))
+    return { value: copyAttrsKeys(prev, curAttrs), restyled: true, lostStyle };
+  return { value };
+}
+
+function penpotSwitchText(prev: Rec, current: Rec, ref: Rec, touched: string[]): Rec {
   const diff = textContentDiffType(ref, current);
   const canKeepText = !diff.has('text-content-text');
   const canKeepAttr = !diff.has('text-content-attribute');
@@ -402,6 +433,12 @@ function updateAttrsOnSwitch(
   prevRoot: ShapeRecord,
   originRef: ShapeRecord,
   refRoot: ShapeRecord,
+  filter: {
+    skip?: ReadonlySet<string>;
+    only?: ReadonlySet<string>;
+    /** Groups whose loss is warned (default all). */
+    warn?: ReadonlySet<string>;
+  } = {},
 ): PairResult {
   const pr = selrectXY(prevRoot);
   const cr = selrectXY(currentRoot);
@@ -419,14 +456,20 @@ function updateAttrsOnSwitch(
   /** Touched attrs already equal on both sides: their tokens may still differ. */
   const sameValue = new Set<string>();
   const lost: string[] = [];
+  let restyled = false;
+  /** Paint attrs carried as a recolour only (their other tokens stay the new main's). */
+  const colorOnly = new Set<string>();
   const loss = (attr: string, why: string) => {
     if (DERIVED.has(attr) || (textAuto && (attr === 'width' || attr === 'height'))) return;
+    const g = resolveSyncGroup(previousRaw.type, attr);
+    if (filter.warn && g && !filter.warn.has(g)) return;
     if (!overridden(attr)) return;
     lost.push(`${attr === 'content' && current.type === 'text' ? 'text' : attr} (${why})`);
   };
   for (const attr of UPDATABLE_ATTRS) {
     const group = resolveSyncGroup(previousRaw.type, attr);
     if (!group || !touched.includes(group)) continue;
+    if (filter.skip?.has(group) || (filter.only && !filter.only.has(attr))) continue;
     if (textAuto && ['points', 'selrect', 'width', 'height', 'positionData'].includes(attr))
       continue;
     const allowed = allowedSwitchAttr(attr, current.type);
@@ -445,7 +488,19 @@ function updateAttrsOnSwitch(
       continue;
     }
     if (disagree) {
-      loss(attr, 'the two components differ in it');
+      // deliberate difference: a recolour lands on the new main's fills /
+      // strokes when the two mains have the same colours but differ in
+      // something else (stroke width, caps…)
+      const recolored = PAINT_ATTRS.has(attr)
+        ? transferColors(previous[attr], ref[attr], cur[attr], attr === 'fills' ? 'fill' : 'stroke')
+        : undefined;
+      if (!recolored) {
+        loss(attr, 'the two components differ in it');
+        continue;
+      }
+      ops.push({ type: 'set', attr, val: recolored, ignoreTouched: true });
+      updated.add(attr);
+      colorOnly.add(attr);
       continue;
     }
     if (typeChange) {
@@ -460,14 +515,18 @@ function updateAttrsOnSwitch(
       if (!fix && (ref['width'] !== cur['width'] || ref['height'] !== cur['height'])) continue;
     }
     let val: unknown;
-    if (textChange)
-      val = switchTextValue(
+    if (textChange) {
+      const t = switchTextValue(
         previous['content'] as Rec,
         cur['content'] as Rec,
         ref['content'] as Rec,
         touched,
       );
-    else if (pathChange) {
+      val = t.value;
+      restyled = t.restyled === true;
+      if (t.lostStyle && (!filter.warn || filter.warn.has('text-content-attribute')))
+        lost.push('text styles (the two components differ in them)');
+    } else if (pathChange) {
       if (attr === 'content') loss('content', 'path edits are not carried (not implemented)');
       continue;
     } else if (['selrect', 'points'].includes(attr)) {
@@ -496,7 +555,7 @@ function updateAttrsOnSwitch(
       }
     } else val = previous[attr];
     if (deepEqual(val ?? null, cur[attr] ?? null)) {
-      if (textChange) loss('content', 'the two components differ in text structure');
+      if (textChange) loss('content', 'the two components differ in its text and styles');
       continue;
     }
     if (textChange) ops.push({ type: 'set', attr: 'positionData', val: null, ignoreTouched: true });
@@ -526,6 +585,7 @@ function updateAttrsOnSwitch(
   const tokenGroups = new Set<string>();
   const carry = (attr: string, removeMissing: boolean) => {
     for (const t of tokenAttrsOf(attr)) {
+      if (colorOnly.has(attr) && t !== 'fill' && t !== 'strokeColor') continue;
       const p = prevTokens[t];
       if (deepEqual(p ?? null, curTokens[t] ?? null)) continue;
       if (p === undefined || p === null) {
@@ -547,7 +607,9 @@ function updateAttrsOnSwitch(
   const kept = [
     ...[...updated]
       .filter((a) => !DERIVED.has(a))
-      .map((a) => (a === 'content' && current.type === 'text' ? 'text' : a)),
+      .map((a) =>
+        a === 'content' && current.type === 'text' ? (restyled ? 'text, restyled' : 'text') : a,
+      ),
     ...carried.map((t) => `token ${t}`),
   ];
   if (!kept.length && updated.size) kept.push('size');
@@ -588,7 +650,7 @@ interface KeepSet {
   /** The main at the end of the original copy's ref chain. */
   base: { root: ShapeRecord; objects: Objects };
   /** Shapes of the original copy with overrides (not swapped), with their ref chain's touched. */
-  touched: Array<{ shape: ShapeRecord; touched: string[] }>;
+  touched: Array<{ shape: ShapeRecord; touched: string[]; own: Set<string> }>;
   /** Nested copies swapped inside the original copy: moved over, not rewritten. */
   swapped: ShapeRecord[];
 }
@@ -631,22 +693,35 @@ function collectTouched(
     const t = chainTouched(libs, objects, s);
     if (!t.length) continue;
     if (id !== original.id && getSwapSlot(s)) out.swapped.push(s);
-    else out.touched.push({ shape: s, touched: t });
+    else
+      out.touched.push({
+        shape: s,
+        touched: t,
+        own: new Set(chainTouched(libs, objects, s, base.root.id as Uuid)),
+      });
   }
   return out;
 }
 
-/** Penpot `get-touched-from-ref-chain-until-target-ref` (no target): own touched ∪ the chain's groups. */
+/**
+ * Penpot `get-touched-from-ref-chain-until-target-ref` (no target): own
+ * touched ∪ the chain's groups. With `stopAt` (the old main's root), only
+ * the groups this copy overrode, by itself or through an outer main holding
+ * it: not those the old main's own layers carry (its design, which the new
+ * component replaces; losing them is not warned).
+ */
 function chainTouched(
   libs: Map<Uuid, ReplicaFile>,
   objects: Objects,
   shape: ShapeRecord,
+  stopAt?: Uuid,
 ): string[] {
   const out = new Set(touchedOf(shape));
   let cur: { objects: Objects; shape: ShapeRecord } = { objects, shape };
   for (let i = 0; i < 16; i++) {
     const ref = findRefShape(libs, cur.objects, cur.shape, true);
     if (!ref) break;
+    if (stopAt && inTree(ref.container.objects, ref.shape.id as Uuid, stopAt)) break;
     for (const t of touchedOf(ref.shape)) if (!t.startsWith(SWAP_SLOT_PREFIX)) out.add(t);
     cur = { objects: ref.container.objects, shape: ref.shape };
   }
@@ -721,6 +796,44 @@ function componentLabel(c: ComponentRecord): string {
   return props ? `${componentFullName(c)} [${props}]` : componentFullName(c);
 }
 
+/** Sync groups of a paint override (what the structural fallback carries). */
+const PAINT_GROUPS = new Set(['fill-group', 'stroke-group']);
+const PAINT_ATTRS = new Set(['fills', 'strokes']);
+
+/**
+ * Structural slot of every shape below `baseId`: per level, its type class
+ * (Penpot `generate-path`'s) and its index among the siblings of that class
+ * (`container#0/shape#1` = the second shape inside the first container).
+ * Names play no part: it relates the n-th path of two different icons.
+ */
+function structuralKeys(objects: Objects, baseId: Uuid): Map<Uuid, string> {
+  const out = new Map<Uuid, string>();
+  const walk = (id: Uuid, prefix: string) => {
+    const counts = new Map<string, number>();
+    for (const c of childIds(objects[id])) {
+      const k = objects[c];
+      if (!k) continue;
+      const cls = TYPE_CLASS[k.type] ?? k.type;
+      const n = counts.get(cls) ?? 0;
+      counts.set(cls, n + 1);
+      const key = `${prefix}${cls}#${n}`;
+      out.set(c, key);
+      walk(c, `${key}/`);
+    }
+  };
+  walk(baseId, '');
+  return out;
+}
+
+/** `container#0/shape#1` → `container#0/shape`: the siblings of one class. */
+const groupOf = (key: string) => key.replace(/#\d+$/, '');
+
+/** What a paint override looks like (to tell a group recoloured all alike). */
+function paintOf(s: ShapeRecord): string {
+  const t = (s['appliedTokens'] ?? {}) as Rec;
+  return JSON.stringify([s['fills'] ?? null, s['strokes'] ?? null, t['fill'], t['strokeColor']]);
+}
+
 /**
  * Penpot `generate-keep-touched`, second half: each touched shape of the
  * original copy is related to the shape of the new copy with the same path
@@ -729,6 +842,16 @@ function componentLabel(c: ComponentRecord): string {
  * takes the place of its related shape (`keep-swapped-item`), or is dropped
  * when there is none (`drop-swapped-item`). What was kept goes to the diff
  * (a note on the copy); what was not, to the warnings.
+ *
+ * Deliberate difference: what no name path relates falls back to the
+ * structural slot (`structuralKeys`: same type class and order among its
+ * siblings), for paint overrides (fills, strokes and their tokens) and for
+ * swapped copies landing on a nested copy; a group of siblings the old copy
+ * recoloured all alike (an icon's paths) recolours every sibling of that
+ * group in the new copy. Swapping Icon / Wind for Icon / Swell keeps the
+ * accent stroke although their inner layers are named after the icon.
+ * `size`: the copy's size was kept (`sizeToKeep`), so the geometry inside it
+ * already follows through the constraints.
  */
 function keepTouched(
   b: PlanBuilder,
@@ -739,27 +862,31 @@ function keepTouched(
   newRootId: Uuid,
   keep: KeepSet,
   comp: ComponentRecord,
+  size?: { width: number; height: number },
 ): void {
   const { base } = keep;
   const target = componentLabel(comp);
   const byPath = new Map<string, Uuid>();
   for (const [id, p] of shapePaths(b.objects(pageId), newRootId)) byPath.set(p, id);
   const refPaths = shapePaths(base.objects, base.root.id as Uuid);
+  const newKeys = structuralKeys(b.objects(pageId), newRootId);
+  const byKey = new Map<string, Uuid>();
+  for (const [id, k] of newKeys) byKey.set(k, id);
+  const baseKeys = structuralKeys(base.objects, base.root.id as Uuid);
   const kept: string[] = [];
   const label = (s: ShapeRecord) => (s.id === original.id ? 'the copy' : `"${String(s.name)}"`);
-
-  for (const { shape: s, touched } of keep.touched) {
-    const ref = refChildOf(libs, before, s, base.root.id as Uuid);
-    const path = ref ? refPaths.get(ref.shape.id as Uuid) : undefined;
-    const relatedId = path ? byPath.get(path) : undefined;
-    if (!ref || !relatedId) {
-      const normal = touched.filter((t) => !t.startsWith(SWAP_SLOT_PREFIX));
-      if (normal.length)
-        b.warn(
-          `overrides on ${label(s)} not kept: "${target}" has no layer with the same name and parent path (${normal.join(', ')})`,
-        );
-      continue;
-    }
+  const skip = new Set(size ? ['geometry-group'] : []);
+  if (size) kept.push(`the copy (size ${round2(size.width)}×${round2(size.height)})`);
+  const related = new Set<Uuid>([newRootId]);
+  const pair = (
+    s: ShapeRecord,
+    touched: string[],
+    own: Set<string>,
+    relatedId: Uuid,
+    refShape: ShapeRecord,
+    only?: Set<string>,
+  ) => {
+    related.add(relatedId);
     const r = updateAttrsOnSwitch(
       b,
       pageId,
@@ -768,12 +895,75 @@ function keepTouched(
       touched,
       b.shape(pageId, newRootId)!,
       original,
-      ref.shape,
+      refShape,
       base.root,
+      { skip, warn: own, ...(only ? { only } : {}) },
     );
     if (r.kept.length) kept.push(`${label(s)} (${r.kept.join(', ')})`);
     if (r.lost.length)
       b.warn(`overrides on ${label(s)} not kept in "${target}": ${r.lost.join('; ')}`);
+  };
+  const notKept = (s: ShapeRecord, groups: string[], own: Set<string>) => {
+    const normal = groups.filter(
+      (t) => !t.startsWith(SWAP_SLOT_PREFIX) && !skip.has(t) && own.has(t),
+    );
+    if (normal.length)
+      b.warn(
+        `overrides on ${label(s)} not kept: "${target}" has no layer with the same name and parent path (${normal.join(', ')})`,
+      );
+  };
+
+  // 1. by name path (Penpot)
+  type Old = { shape: ShapeRecord; touched: string[]; own: Set<string> };
+  const byRef = new Map<Uuid, Old>();
+  const unmatched: Array<Old & { ref?: ShapeRecord }> = [];
+  for (const t of keep.touched) {
+    const ref = refChildOf(libs, before, t.shape, base.root.id as Uuid);
+    if (ref) byRef.set(ref.shape.id as Uuid, t);
+    const path = ref ? refPaths.get(ref.shape.id as Uuid) : undefined;
+    const relatedId = path ? byPath.get(path) : undefined;
+    if (!ref || !relatedId) {
+      unmatched.push({ ...t, ...(ref ? { ref: ref.shape } : {}) });
+      continue;
+    }
+    pair(t.shape, t.touched, t.own, relatedId, ref.shape);
+  }
+
+  // 2. by structural slot, paint only (deliberate difference, see above)
+  /** Groups of siblings the old copy recoloured all alike: group → its first member. */
+  const uniform = new Map<string, Uuid>();
+  const members = new Map<string, Uuid[]>();
+  for (const [id, k] of baseKeys) {
+    const g = groupOf(k);
+    members.set(g, [...(members.get(g) ?? []), id]);
+  }
+  for (const [g, ids] of members) {
+    const olds = ids.map((id) => byRef.get(id));
+    if (olds.some((o) => !o || !o.touched.some((t) => PAINT_GROUPS.has(t)))) continue;
+    if (new Set(olds.map((o) => paintOf(o!.shape))).size === 1) uniform.set(g, ids[0]!);
+  }
+  const nonPaint = (t: string[]) => t.filter((g) => !PAINT_GROUPS.has(g));
+  for (const u of unmatched) {
+    const key = u.ref ? baseKeys.get(u.ref.id as Uuid) : undefined;
+    const relatedId = key ? byKey.get(key) : undefined;
+    if (!u.ref || !key || !relatedId || related.has(relatedId)) {
+      // an extra member of a group recoloured alike: its paint went with the group
+      notKept(u.shape, key && uniform.has(groupOf(key)) ? nonPaint(u.touched) : u.touched, u.own);
+      continue;
+    }
+    related.add(relatedId);
+    if (u.touched.some((t) => PAINT_GROUPS.has(t)))
+      pair(u.shape, u.touched, u.own, relatedId, u.ref, PAINT_ATTRS);
+    notKept(u.shape, nonPaint(u.touched), u.own);
+  }
+  // the new copy's extra siblings in a group recoloured alike (Close's one
+  // path → both paths of Share)
+  for (const [id, k] of newKeys) {
+    if (related.has(id)) continue;
+    const first = uniform.get(groupOf(k));
+    const old = first ? byRef.get(first) : undefined;
+    const ref = first ? base.objects[first] : undefined;
+    if (old && ref) pair(old.shape, old.touched, old.own, id, ref, PAINT_ATTRS);
   }
 
   for (const s of keep.swapped) {
@@ -786,7 +976,13 @@ function keepTouched(
       ? nextRelatedSwapShapeId(libs, parentRef.objects, parentRef.shape, slot)
       : undefined;
     const path = origRefId ? refPaths.get(origRefId) : undefined;
-    const relatedId = path ? byPath.get(path) : undefined;
+    let relatedId = path ? byPath.get(path) : undefined;
+    if (!relatedId && origRefId) {
+      // deliberate difference: the nested copy in the same structural slot
+      const key = baseKeys.get(origRefId);
+      const id = key ? byKey.get(key) : undefined;
+      if (id && isInstanceHead(b.shape(pageId, id))) relatedId = id;
+    }
     const related = relatedId ? b.shape(pageId, relatedId) : undefined;
     if (!related) {
       // drop-swapped-item: moved out of the old copy before; delete it now
@@ -794,7 +990,7 @@ function keepTouched(
       for (const id of sub) b.emit({ type: 'del-obj', pageId, id, ignoreTouched: true });
       b.emit({ type: 'del-obj', pageId, id: s.id });
       b.warn(
-        `swapped copy "${String(s.name)}" not kept: "${target}" has no layer where it was (same name and parent path); it was removed`,
+        `swapped copy "${String(s.name)}" not kept: "${target}" has no nested copy where it was (same name and parent path, or same place among its siblings); it was removed`,
       );
       continue;
     }
@@ -802,6 +998,77 @@ function keepTouched(
     kept.push(`"${String(s.name)}" (swapped copy)`);
   }
   if (kept.length) b.note(pageId, newRootId, `kept overrides: ${kept.join('; ')}`);
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * `prev` (the old copy's fills / strokes) differs from `ref` (the old main's)
+ * only in colours, and `ref` and `cur` (the new main's) have the same
+ * colours: `prev`'s colours on `cur`, item by item (an icon recoloured to
+ * the accent keeps it on a new icon whose strokes have other caps or
+ * width). Undefined otherwise (other overrides, other lengths, or mains of
+ * other colours: then the variant's own colour wins, as in Penpot).
+ */
+function transferColors(
+  prev: unknown,
+  ref: unknown,
+  cur: unknown,
+  kind: 'fill' | 'stroke',
+): Rec[] | undefined {
+  if (!Array.isArray(prev) || !Array.isArray(ref) || !Array.isArray(cur)) return undefined;
+  if (prev.length !== ref.length || prev.length !== cur.length || !prev.length) return undefined;
+  const keys = [`${kind}Color`, `${kind}Opacity`, `${kind}ColorRefId`, `${kind}ColorRefFile`];
+  const rest = (p: Rec) => Object.fromEntries(Object.entries(p).filter(([k]) => !keys.includes(k)));
+  const out: Rec[] = [];
+  for (let i = 0; i < prev.length; i++) {
+    const p = prev[i] as Rec;
+    const r = ref[i] as Rec;
+    const c = { ...(cur[i] as Rec) };
+    if (!deepEqual(rest(p), rest(r))) return undefined;
+    if (!deepEqual(p, r)) {
+      if (typeof p[`${kind}Color`] !== 'string' || typeof c[`${kind}Color`] !== 'string')
+        return undefined;
+      // the mains must agree on the colour (else the variant's own colour wins, as in Penpot)
+      const color = (x: Rec) => [String(x[keys[0]!]).toLowerCase(), x[keys[1]!] ?? 1];
+      if (!deepEqual(color(r), color(c))) return undefined;
+      for (const k of keys) {
+        if (p[k] === undefined) delete c[k];
+        else c[k] = p[k];
+      }
+    }
+    out.push(c);
+  }
+  return deepEqual(out, cur) ? undefined : out;
+}
+
+/**
+ * The size the new copy keeps (keepTouched swaps): the old copy's, when it
+ * was resized from its main (a geometry override along its ref chain) and
+ * the new main has the old main's size. Otherwise undefined and Penpot's
+ * rules apply (the new main's size; a switch keeps a touched size where
+ * both mains agree, else warns).
+ */
+function sizeToKeep(
+  keep: KeepSet,
+  old: ShapeRecord,
+  newMain: ShapeRecord | undefined,
+): { width: number; height: number } | undefined {
+  if (!newMain) return undefined;
+  const own = keep.touched.find((t) => t.shape.id === old.id);
+  if (!own?.touched.includes('geometry-group')) return undefined;
+  const sz = (s: ShapeRecord) => {
+    const sr = (s.selrect ?? {}) as unknown as Rec;
+    return { w: Number(sr['width'] ?? s.width), h: Number(sr['height'] ?? s.height) };
+  };
+  const o = sz(old);
+  const m = sz(keep.base.root);
+  const n = sz(newMain);
+  const close = (a: number, c: number) => Math.abs(a - c) < 1e-3;
+  if (![o.w, o.h, m.w, m.h, n.w, n.h].every(Number.isFinite)) return undefined;
+  if (close(o.w, m.w) && close(o.h, m.h)) return undefined;
+  if (!close(n.w, m.w) || !close(n.h, m.h)) return undefined;
+  return { width: o.w, height: o.h };
 }
 
 /**
