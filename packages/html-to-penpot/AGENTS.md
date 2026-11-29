@@ -132,6 +132,19 @@ Grow type (`build/text.ts` `inferGrowType`), first match wins:
 5. `auto-width`: the box hugs its single line.
 6. `auto-height`: the box is wider than its line (authored or stretched width).
 
+Then, once every layout sizing is final (`tree.ts`, after `fill-in-hug`),
+`textGrowForSizing` (`layout/layout-item.ts`) makes the grow type agree with
+it: Penpot ignores `fill` on an axis the grow type sizes from the content, so
+a `flex:1; white-space:nowrap` label stored `fill` + `auto-width` shrank to
+its content on the next text edit. `fill` width + `auto-width` →
+`auto-height` (`fixed` with a `fill` or authored height; a `nowrap` line
+wider than its stretched box keeps `auto-width` and hugs, overflowing as in
+CSS); `fill` height + `auto-height` → `fixed`; `fill` height on an
+`auto-width` text (its box is its line) → `auto`, unless `data-sizing` asked
+for it (`fixed`). A lost `nowrap` and an overridden `data-grow-type` are
+warned. Penpot's own `next-grow-type` does the same when a layout resizes a
+text.
+
 A text element that is itself a flex box maps `align-items` /
 `justify-content` to `verticalAlign` / `textAlign`. Padding moves the text box
 inward (and becomes `layoutItemMargin` inside a layout).

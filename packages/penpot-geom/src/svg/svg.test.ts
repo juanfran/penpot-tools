@@ -247,6 +247,20 @@ describe('svgToShapeSpecs', () => {
     expect(specs[1]!.strokes[0]!.strokeStyle).toBe('dashed');
   });
 
+  it('names layers by data-name, then id, then the tag (like the HTML layers)', () => {
+    const { root } = svgToShapeSpecs(
+      '<svg viewBox="0 0 10 10"><g data-name="Leaves" id="g1"><path data-name="Curve" id="p1" d="M0 0L5 5"/><path id="stem" d="M1 1L2 2"/><rect width="1" height="1"/></g></svg>',
+      { x: 0, y: 0, width: 10, height: 10 },
+    );
+    const group = root.children[0]!;
+    expect(group.name).toBe('Leaves');
+    expect((group as { children: { name: string }[] }).children.map((c) => c.name)).toEqual([
+      'Curve',
+      'stem',
+      'rect',
+    ]);
+  });
+
   it('display:none keeps the shape as hidden', () => {
     const { specs } = svgToShapeSpecs(
       '<svg viewBox="0 0 10 10"><rect width="1" height="1" style="display:none"/></svg>',
