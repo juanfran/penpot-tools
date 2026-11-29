@@ -112,6 +112,8 @@ describe('list markers vs Chromium', () => {
         Disc inside</li></ul>
       <ol style="list-style:lower-alpha inside;padding-left:20px"><li ${row}>Alpha inside</li></ol>
       <ul style="list-style:disc;padding-left:40px;width:200px"><li style="margin:0">A feature long enough to wrap onto a second line</li></ul>
+      <ul style="list-style:disc;padding-left:40px"><li style="height:40px;width:150px">Authored width</li></ul>
+      <ul style="list-style:disc;padding-left:40px"><li style="height:40px;background:#ddeeff">Painted item</li></ul>
     `);
     // Same ink, band by band (±1px: Chromium paints symbols as shapes).
     expect(scan.after.length).toBe(scan.before.length);
@@ -132,20 +134,35 @@ describe('list markers in the import', () => {
         <ul data-name="Features" style="list-style:disc;padding-left:20px">
           <li>Unlimited projects</li>
           <li>Priority support</li>
+          <li>Onboarding for the whole team, with a line that wraps</li>
         </ul>
       </div>`);
     const markers = texts.filter((t) => t.name === 'Marker');
-    expect(markers.map((t) => textOf(t.content))).toEqual(['•', '•']);
+    expect(markers.map((t) => textOf(t.content))).toEqual(['•', '•', '•']);
+    expect(warnings.filter((w) => /wrapped to multiple lines/.test(w))).toEqual([]);
     const item = texts.find((t) => textOf(t.content) === 'Unlimited projects')!;
     const row = shapes.find((s) => s.id === item.parentId)!;
     expect(row).toMatchObject({ type: 'frame', layout: 'flex', layoutFlexDir: 'row' });
     expect(markers[0]!.parentId).toBe(row.id);
     // Arial 16px: ascent 14 → the bullet hangs ⌊14·2/3⌋ + 8 = 17px before the text
     expect(item.x - markers[0]!.x).toBeCloseTo(17, 0);
-    expect(markers[0]!.layoutItemMargin?.m4).toBeCloseTo(-17, 0);
+    // the row takes the marker in (nothing sticks out of it)
+    expect(row.x).toBeCloseTo(markers[0]!.x, 0);
+    expect(markers[0]!.layoutItemMargin?.m4 ?? 0).toBe(0);
     expect(warnings.filter((w) => /list marker/.test(w))).toEqual([
-      '2 list marker(s) ("•") written as text layers, placed as the browser draws them: Penpot text has no lists',
+      '3 list marker(s) ("•") written as text layers, placed as the browser draws them: Penpot text has no lists',
     ]);
+  });
+
+  it('an item painting a box keeps it: its marker hangs out by a negative margin', async () => {
+    const { texts, shapes } = await build(`
+      <ul style="width:240px;list-style:disc;padding-left:24px;font:16px Arial">
+        <li style="background:#eef">Boxed</li>
+      </ul>`);
+    const marker = texts.find((t) => t.name === 'Marker')!;
+    const row = shapes.find((s) => s.id === marker.parentId)!;
+    expect(row.x - marker.x).toBeCloseTo(17, 0);
+    expect(marker.layoutItemMargin?.m4).toBeCloseTo(-17, 0);
   });
 
   it('numbers follow the list (start, reversed, value) and its counter style', async () => {

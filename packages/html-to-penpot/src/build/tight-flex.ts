@@ -26,6 +26,9 @@ export function detectTightFlexRows(nodes: MeasuredNode[]): string[] {
     // Synthesized chip-split children occupy the chip's inner content box by
     // design — their height is the parent's height, not a wrap signal.
     if (n._chipSplitChild) continue;
+    // A list item's content next to its marker (`measure/list-markers.ts`)
+    // fills the row like the block it was: wrapping is the item wrapping.
+    if (n.semanticTag === 'penpot-li') continue;
 
     const parent = nodes[n.parentIndex]!;
     const display = parent.computedStyle.display;

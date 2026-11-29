@@ -7,10 +7,11 @@
  * marker's colour and font, placed where Chromium places it:
  *
  * - `outside` (the default): the item becomes a flex row of a fixed-width
- *   marker text (`Marker`) pulled into the item's start margin by a negative
- *   margin (`margin-inline-start`), as far as Chromium hangs it, and a block
- *   wrapper holding the item's content (filling the row), so wrapped lines
- *   keep their hanging indent. The marker is moved down to the first line's
+ *   marker text (`Marker`) and a block wrapper holding the item's content
+ *   (filling the row, so wrapped lines keep their hanging indent). The row
+ *   grows into its start margin by as far as Chromium hangs the marker (an
+ *   authored width grows by as much); an item painting a box keeps it and
+ *   hangs the marker out by a negative margin instead. The marker is moved down to the first line's
  *   baseline. Symbol markers (disc, circle, square, disclosure) hang
  *   `⌊ascent·2/3⌋ + 8`px before the content (Chromium `ListMarker`), others
  *   their own width.
@@ -125,6 +126,9 @@ export const LIST_MARKERS_SOURCE = String.raw`
     probe.remove();
     return y;
   }
+  function isTransparent(c) {
+    return !c || c === 'transparent' || c === 'rgba(0, 0, 0, 0)';
+  }
   function markerStyle(mk) {
     return 'color:' + mk.color + ';font-family:' + mk.fontFamily + ';font-size:' + mk.fontSize +
       ';font-weight:' + mk.fontWeight + ';font-style:' + mk.fontStyle +
@@ -187,6 +191,10 @@ export const LIST_MARKERS_SOURCE = String.raw`
         const ascent = Math.round(c.measureText(m.text).fontBoundingBoxAscent);
         inset = Math.floor((ascent * 2) / 3) + 8;
       }
+      const r = li.getBoundingClientRect();
+      const start = rtl
+        ? r.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight)
+        : r.left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft);
       const content = document.createElement('penpot-li');
       content.setAttribute('aria-label', 'Content');
       content.style.cssText = 'display:block;flex:1 1 0;min-width:0;margin:0;padding:0';
@@ -204,8 +212,32 @@ export const LIST_MARKERS_SOURCE = String.raw`
       marker.style.whiteSpace = '';
       if (inset === undefined) inset = width;
       marker.style.width = Math.max(width, inset) + 'px';
-      marker.style.marginInlineStart = -inset + 'px';
       if (width > inset) marker.style.marginInlineEnd = inset - width + 'px';
+      // The row takes the marker in: the item's start margin gives it the
+      // room (a designer's bullet + label row, nothing sticking out), the
+      // content stays put. An item that paints a box would grow visibly:
+      // its marker hangs out by a negative margin instead, as in CSS.
+      const painted = !isTransparent(cs.backgroundColor) || cs.backgroundImage !== 'none' ||
+        cs.boxShadow !== 'none' ||
+        ['Top', 'Right', 'Bottom', 'Left'].some((k) => parseFloat(cs['border' + k + 'Width']) > 0);
+      const side = rtl ? 'margin-right' : 'margin-left';
+      const edge = () => {
+        const b = content.getBoundingClientRect();
+        return rtl ? b.right : b.left;
+      };
+      let grown = false;
+      if (!painted) {
+        const m0 = parseFloat(rtl ? cs.marginRight : cs.marginLeft) || 0;
+        li.style.setProperty(side, m0 - inset + 'px', 'important');
+        // An authored width moves instead of growing: widen it by the marker.
+        if (Math.abs(edge() - start) > 0.5) li.style.setProperty('width', r.width + inset + 'px', 'important');
+        grown = Math.abs(edge() - start) <= 0.5;
+        if (!grown) {
+          li.style.removeProperty(side);
+          li.style.removeProperty('width');
+        }
+      }
+      if (!grown) marker.style.marginInlineStart = -inset + 'px';
       const t = firstText(content);
       if (t) {
         const dy = baselineAt(t) - baselineAt(marker.firstChild);
