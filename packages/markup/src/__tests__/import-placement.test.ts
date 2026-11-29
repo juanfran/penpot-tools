@@ -155,6 +155,30 @@ describe('planMarkupImport into a board', () => {
     expect(r.visual()).toEqual([f.ids.colA, f.ids.colB, r.byName('New')]);
   });
 
+  it('stretched / filling roots take the board width, and are not warned about the viewport', async () => {
+    const f = fixture();
+    const r = await importInto(
+      f,
+      f.ids.col,
+      `<div data-name="Wide" style="display:flex;align-self:stretch;height:30px;background:#eeeeee"><span>Hi</span></div>
+<div data-main="Chip" style="display:flex;padding:4px;background:#dddddd"><span>c</span></div>
+<div data-name="Copy" data-component="Chip" style="align-self:stretch"></div>`,
+    );
+    const lay = await withLayout(f.file, r.plan.changes);
+    const post = pageObjects(simulate(f.file, lay.changes).post, f.file.pageId);
+    const sized = (n: string) =>
+      Object.values(post)
+        .filter((o) => o['name'] === n && o['parentId'] === f.ids.col)
+        .map((o) => [o['width'], o['layoutItemHSizing']]);
+    expect(sized('Wide')).toEqual([[400, 'fill']]);
+    expect(sized('Copy')).toEqual([[400, 'fill']]);
+    // the main itself has no width: it did take the viewport (warned)
+    expect(sized('Chip')).toEqual([[2400, 'fix']]);
+    expect(r.plan.warnings.filter((w) => /import viewport/.test(w))).toEqual([
+      '"Chip": no width set: it took the 2400px import viewport; set a width (or width:fit-content)',
+    ]);
+  });
+
   it('index 0 is the first item; -1 the last', async () => {
     const f = fixture();
     const first = await importInto(f, f.ids.row, box('New'), { index: 0 });
@@ -249,6 +273,12 @@ describe('planMarkupImport into a board without layout: CSS placement', () => {
     );
     expect(r.objects[r.byName('BR')]).toMatchObject({ x: 1750, y: 240 });
     expect(r.objects[r.byName('TL')]).toMatchObject({ x: 1500, y: 0 });
+    // the insets anchor them to the board when it is resized (Penpot constraints)
+    expect(r.objects[r.byName('BR')]).toMatchObject({
+      constraintsH: 'right',
+      constraintsV: 'bottom',
+    });
+    expect(r.objects[r.byName('TL')]!['constraintsH']).toBeUndefined();
   });
 
   it('left/top without position place the element too (a plain board has no flow), warned', async () => {

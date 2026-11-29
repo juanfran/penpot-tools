@@ -44,6 +44,13 @@ export const VOID_TAGS = new Set([
 
 const RAW_TEXT_TAGS = new Set(['script', 'style', 'textarea', 'title']);
 
+/** Elements that draw nothing and become no layer (a `<style>` still styles the import). */
+const METADATA_TAGS = new Set(['style', 'link', 'meta', 'title', 'base', 'template']);
+
+export function isMetadataElement(n: MNode): boolean {
+  return n.type === 'element' && METADATA_TAGS.has(n.tag.toLowerCase());
+}
+
 /** SVG tags whose camelCase matters when the markup is serialized back. */
 const SVG_CAMEL = new Map(
   [

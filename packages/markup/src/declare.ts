@@ -38,7 +38,7 @@ import {
 } from '@penpot-tools/penpot-edit';
 import { parseStyle } from './css.ts';
 import { ATTR } from './dialect.ts';
-import { textContent, type MElement, type MNode } from './html.ts';
+import { isMetadataElement, textContent, type MElement, type MNode } from './html.ts';
 import { newId } from './build.ts';
 import { pageObjects, type Rec } from './shapes.ts';
 
@@ -245,6 +245,8 @@ export function extractDeclarations(
           );
         continue;
       }
+      // a <style> (still applied), <meta>…: no layer, so not a member
+      if (isMetadataElement(c)) continue;
       if (c.attrs.has(ATTR.main)) main(c, set, {});
       else
         errors.push(

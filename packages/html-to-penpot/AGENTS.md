@@ -254,7 +254,19 @@ written on N boards with a border: …`), not one per board. The markup
   cross size like CSS stretch) · fix (authored length, leaves, SVGs,
   absolute) · auto (hug);
   min/max, margins (negative ones too), `align-self`, `position:absolute` →
-  `layoutItemAbsolute`, `z-index` → `layoutItemZIndex`. Outside layouts
+  `layoutItemAbsolute`, `z-index` → `layoutItemZIndex`. Absolute / fixed
+  elements keep Chromium's box. The walker records their containing block
+  (`MeasuredNode.containingIndex`: positioned ancestor, or one with a
+  transform / filter / contain / will-change; `null` = the import's top
+  level); when it is not the DOM parent the element is warned (`absolute; its
+containing block is "Top bar", not its parent "Bell": add position:relative
+to "Bell" …`): Penpot has no containing blocks, the shape sits in its
+  parent. When it is the parent (or, with `cssParent`, the target board for
+  top-level elements), the authored insets become constraints
+  (`build/constraints.ts`): `right` → `right`, `bottom` → `bottom`, both
+  insets → `leftright` / `topbottom` (`center` with a fixed size and `auto`
+  margins), `left:50%` pulled back by half its size (translate or margin) →
+  `center`; else Penpot's default left/top. Outside layouts
   `z-index` orders `shapes`. A **negative cross-axis margin on a `fill`
   item** in a board that does not hug that axis (a list bleeding to its
   card's edges): CSS stretch widens it, Penpot's WASM flex layout does not
@@ -340,7 +352,10 @@ themselves and are not warned). A smaller default would not be strictly
 better: the viewport is also the limit of shrink-to-fit boxes (a
 `fit-content` / absolute board with a long line wraps at it) and what `%` /
 `vw` resolve against, so 1440 would silently re-wrap and resize existing
-imports; the warning names the cause instead.
+imports; the warning names the cause instead. The markup import drops it for
+a root its CSS makes `fill` in a flex/grid target (`flex:1`,
+`align-self:stretch`, `%`: `fillAxes`, set on the root like on a copy's
+slot), which takes the board's size in the layout pass.
 
 ## Warnings
 

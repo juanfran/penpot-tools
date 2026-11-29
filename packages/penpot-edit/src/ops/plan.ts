@@ -215,7 +215,14 @@ function runOp(
             ctx.warn(
               `scaled ${ctx.describe(id)}: ${r.unlinked} text(s) unlinked from their library typography (font size scaled)`,
             );
-        } else geo.resize(id, nw, nh, op.anchor);
+        } else {
+          geo.resize(id, nw, nh, op.anchor);
+          const stuck = geo.notFollowing(id);
+          if (stuck.length)
+            ctx.warn(
+              `${ctx.describe(id)} resized: ${stuck.length} layer(s) won't follow: ${stuck.slice(0, 4).join(', ')}${stuck.length > 4 ? `, +${stuck.length - 4} more` : ''}; set their constraintsH/V (edit set) or sizing`,
+            );
+        }
         geo.commit();
         // a hand-set size turns fill/auto sizing into fix (Penpot's measures panel)
         const sizing: Record<string, unknown> = {};

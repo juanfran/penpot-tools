@@ -182,6 +182,27 @@ describe('data-main / data-variants on import', () => {
     ).toEqual(['Ghost', 'Outline', 'Primary']);
   });
 
+  it('a <style>, comments and whitespace are not variants (the style still applies)', async () => {
+    const { post, pageId, objects: o } = await importSystem();
+    const set = byName(o, 'Button').find((s) => s['isVariantContainer'])!;
+    const plan = await planMarkupImport({
+      file: post,
+      pageId,
+      parentId: set['id'],
+      markup: `<style>.compact { padding: 4px 8px; background: #ff0000 }</style>
+<!-- compact variants -->
+<div class="compact" data-main data-variant="Kind=Compact" style="display:flex"><span data-name="Label">Go</span></div>
+`,
+      build: { autoLoadFonts: false },
+    });
+    expect(plan.components?.[0]).toMatch(/Kind=.*Compact/);
+    const after = pageObjects(applyPlan(post, plan), pageId) as Objects;
+    const compact = kids(after, set['id']).find((k) => k['variantName'] === 'Compact')!;
+    expect(compact['fills']).toEqual([{ fillColor: '#ff0000', fillOpacity: 1 }]);
+    expect(compact['layoutPadding']).toMatchObject({ p1: 4, p2: 8 });
+    expect(kids(after, set['id'])).toHaveLength(3);
+  });
+
   it('refuses what Penpot would not open: a label inside a set, a main without a name', async () => {
     const file: ReplicaFile = makeFile();
     const pageId = (file as ReplicaFile & { pageId: Uuid }).pageId;

@@ -582,6 +582,14 @@ const SIDE_NAME: Record<string, string> = {
   strokeWidthBottom: 'bottom',
   strokeWidthLeft: 'left',
 };
+const PAD_NAME: Record<string, string> = { p1: 'top', p2: 'right', p3: 'bottom', p4: 'left' };
+const GAP_NAME: Record<string, string> = { rowGap: 'rows', columnGap: 'columns' };
+const CORNER_NAME: Record<string, string> = {
+  r1: 'top-left',
+  r2: 'top-right',
+  r3: 'bottom-right',
+  r4: 'bottom-left',
+};
 
 /**
  * Every hand-set value of the shapes in scope that a token could bind, in
@@ -599,6 +607,23 @@ export function valueSites(ctx: LintContext, idx: TokenIndexes): ValueSite[] {
     const type = s['type'];
     if (type === 'group' || type === 'svg-raw') continue;
     const site = (v: Omit<ValueSite, 'shape'>) => out.push({ shape: s, ...v });
+    // One site per distinct value, on the sides / corners that hold it: a
+    // token is one number, so mixed sides (padding 32/40) link side by side
+    // and only equal sides take one token on all of them.
+    const perValue = (
+      attr: string,
+      label: string,
+      kind: Kind,
+      entries: ReadonlyArray<{ k: string; v: number }>,
+      names: Record<string, string>,
+    ) => {
+      const values = [...new Set(entries.map((e) => num(e.v)))];
+      for (const v of values) {
+        const keys = entries.filter((e) => num(e.v) === v).map((e) => e.k);
+        const on = values.length > 1 ? ` on ${keys.map((k) => names[k] ?? k).join(' + ')}` : '';
+        site({ attr, what: `${label} ${v}px${on}`, kind, key: v, keys, whole: true });
+      }
+    };
     const chrome = !!s['isVariantContainer'];
 
     if (type === 'text') {
@@ -669,17 +694,7 @@ export function valueSites(ctx: LintContext, idx: TokenIndexes): ValueSite[] {
       const rs = (['r1', 'r2', 'r3', 'r4'] as const)
         .map((k) => ({ k, v: Number(s[k] ?? 0) }))
         .filter((r) => r.v > 0 && !tokenOf(s, r.k) && !(chrome && r.v === VARIANT_RADIUS));
-      if (rs.length) {
-        const values = [...new Set(rs.map((r) => num(r.v)))];
-        site({
-          attr: 'radius',
-          what: `radius ${values.map((v) => `${v}px`).join('/')}`,
-          kind: 'radius',
-          key: values.length === 1 ? values[0] : undefined,
-          keys: rs.map((r) => r.k),
-          whole: values.length === 1,
-        });
-      }
+      perValue('radius', 'radius', 'radius', rs, CORNER_NAME);
     }
 
     if (hasLayout(s)) {
@@ -691,17 +706,13 @@ export function valueSites(ctx: LintContext, idx: TokenIndexes): ValueSite[] {
           relevantGap(s, k) &&
           !(chrome && Number(gap[k]) === VARIANT_GAP[k]),
       );
-      if (gaps.length) {
-        const values = [...new Set(gaps.map((k) => num(Number(gap[k]))))];
-        site({
-          attr: 'layoutGap',
-          what: `gap ${values.map((v) => `${v}px`).join('/')}`,
-          kind: 'spacing',
-          key: values.length === 1 ? values[0] : undefined,
-          keys: [...gaps],
-          whole: values.length === 1,
-        });
-      }
+      perValue(
+        'layoutGap',
+        'gap',
+        'spacing',
+        gaps.map((k) => ({ k, v: Number(gap[k]) })),
+        GAP_NAME,
+      );
       const pad = (s['layoutPadding'] as Record<string, number> | undefined) ?? {};
       const pads = (['p1', 'p2', 'p3', 'p4'] as const).filter(
         (k) =>
@@ -709,17 +720,13 @@ export function valueSites(ctx: LintContext, idx: TokenIndexes): ValueSite[] {
           !tokenOf(s, k) &&
           !(chrome && Number(pad[k]) === VARIANT_PADDING),
       );
-      if (pads.length) {
-        const values = [...new Set(pads.map((k) => num(Number(pad[k]))))];
-        site({
-          attr: 'layoutPadding',
-          what: `padding ${values.map((v) => `${v}px`).join('/')}`,
-          kind: 'spacing',
-          key: values.length === 1 ? values[0] : undefined,
-          keys: [...pads],
-          whole: values.length === 1,
-        });
-      }
+      perValue(
+        'layoutPadding',
+        'padding',
+        'spacing',
+        pads.map((k) => ({ k, v: Number(pad[k]) })),
+        PAD_NAME,
+      );
     }
   }
   return out;

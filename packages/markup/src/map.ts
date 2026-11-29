@@ -348,6 +348,12 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
         break;
       case 'geometry':
         validateGeometry(changed, decls, ctx);
+        // width/height tokens (the size itself is measured)
+        for (const p of ['width', 'height'])
+          if (changed.has(p)) {
+            const v = decls.get(p);
+            res.tokens[p] = v === undefined ? null : slotToken(v, ctx, p);
+          }
         break;
       case 'sizing-infer':
       case 'ignore':
@@ -385,6 +391,22 @@ function resolved(
     for (const s of slots) res.tokens[s] = null;
   }
   return resolveVars(raw, ctx);
+}
+
+/**
+ * The token a length declaration binds on its slot: the whole value is one
+ * `var()` → its token; a `var()` inside a larger value (`calc(var(--s) * 2)`)
+ * is used for its value only, warned (as the import does); a literal → none.
+ */
+function slotToken(value: string, ctx: MapContext, prop: string): string | null {
+  const ref = parseVar(value);
+  if (ref) return ctx.tokens.tokenName(ref.name);
+  const inner = findVars(value)[0];
+  if (inner)
+    ctx.warnings.push(
+      `${ctx.label}: ${prop} "${value}": --${inner.name} not linked (a token is linked only when it is the whole value); its value was used`,
+    );
+  return null;
 }
 
 export function resolveVars(
@@ -990,8 +1012,7 @@ function mapRadius(decls: DeclMap, ctx: MapContext, res: MapResult): void {
       ctx.errors.push(`${ctx.label}: elliptical border-radius "${raw}" has no Penpot equivalent`);
       return;
     }
-    const ref = parseVar(raw);
-    const box = ref ? [raw, raw, raw, raw] : expandBox(raw);
+    const box = expandBox(raw);
     if (!box) {
       ctx.errors.push(`${ctx.label}: cannot read border-radius "${raw}"`);
       return;
@@ -999,10 +1020,9 @@ function mapRadius(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     // CSS order: top-left, top-right, bottom-right, bottom-left = r1..r4
     box.forEach((b, i) => {
       const n = toPx(b);
-      if (n === null) ctx.errors.push(`${ctx.label}: border-radius "${b}" must be px or %`);
+      if (n === null) ctx.errors.push(`${ctx.label}: border-radius "${b}" must be px, rem or %`);
       else vals[i] = n;
-      const vr = parseVar(b);
-      res.tokens[slots[i]!] = vr ? ctx.tokens.tokenName(vr.name) : null;
+      res.tokens[slots[i]!] = slotToken(b, ctx, 'border-radius');
     });
   } else for (const s of slots) res.tokens[s] = null;
   const longhands: Array<[string, number]> = [
@@ -1015,10 +1035,9 @@ function mapRadius(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     const v = decls.get(p);
     if (v === undefined) continue;
     const n = toPx(v);
-    if (n === null) ctx.errors.push(`${ctx.label}: ${p} "${v}" must be px or %`);
+    if (n === null) ctx.errors.push(`${ctx.label}: ${p} "${v}" must be px, rem or %`);
     else vals[i] = n;
-    const vr = parseVar(v);
-    res.tokens[slots[i]!] = vr ? ctx.tokens.tokenName(vr.name) : null;
+    res.tokens[slots[i]!] = slotToken(v, ctx, p);
   }
   slots.forEach((s, i) => (res.attrs[s] = round(vals[i]!, 2)));
 }
@@ -1213,15 +1232,15 @@ function mapGap(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     const parts = splitTopLevel(gap, ' ');
     const a = parsePx(resolveVars(parts[0]!, ctx));
     const b = parsePx(resolveVars(parts[1] ?? parts[0]!, ctx));
-    if (a === null || b === null) ctx.errors.push(`${ctx.label}: gap "${gap}" must be px`);
+    if (parts.length > 2 || a === null || b === null)
+      ctx.errors.push(`${ctx.label}: gap "${gap}" must be one or two px/rem lengths`);
     else {
       row = a;
       col = b;
     }
-    const ra = parseVar(parts[0]!);
-    const rb = parseVar(parts[1] ?? parts[0]!);
-    res.tokens['rowGap'] = ra ? ctx.tokens.tokenName(ra.name) : null;
-    res.tokens['columnGap'] = rb ? ctx.tokens.tokenName(rb.name) : null;
+    res.tokens['rowGap'] = slotToken(parts[0]!, ctx, 'gap');
+    res.tokens['columnGap'] =
+      parts[1] === undefined ? res.tokens['rowGap'] : slotToken(parts[1], ctx, 'gap');
   } else if (!decls.has('row-gap') && !decls.has('column-gap')) {
     row = 0;
     col = 0;
@@ -1242,11 +1261,10 @@ function mapGap(decls: DeclMap, ctx: MapContext, res: MapResult): void {
       continue;
     }
     const n = parsePx(resolveVars(v, ctx));
-    if (n === null) ctx.errors.push(`${ctx.label}: ${prop} "${v}" must be px`);
+    if (n === null) ctx.errors.push(`${ctx.label}: ${prop} "${v}" must be px or rem`);
     else if (slot === 'rowGap') row = n;
     else col = n;
-    const r = parseVar(v);
-    res.tokens[slot] = r ? ctx.tokens.tokenName(r.name) : null;
+    res.tokens[slot] = slotToken(v, ctx, prop);
   }
   if (row < 0 || col < 0) ctx.errors.push(`${ctx.label}: negative gap`);
   res.attrs['layoutGap'] = { ...cur, rowGap: row, columnGap: col };
@@ -1265,26 +1283,23 @@ function mapPadding(decls: DeclMap, ctx: MapContext, res: MapResult): void {
   const slots = ['p1', 'p2', 'p3', 'p4'] as const;
   const raw = decls.get('padding');
   if (raw !== undefined) {
-    const ref = parseVar(raw);
-    const box = ref ? [raw, raw, raw, raw] : expandBox(raw);
+    const box = expandBox(raw);
     if (!box) ctx.errors.push(`${ctx.label}: cannot read padding "${raw}"`);
     else
       box.forEach((b, i) => {
         const n = parsePx(resolveVars(b, ctx));
-        if (n === null) ctx.errors.push(`${ctx.label}: padding "${b}" must be px`);
+        if (n === null) ctx.errors.push(`${ctx.label}: padding "${b}" must be px or rem`);
         else vals[i] = n;
-        const vr = parseVar(b);
-        res.tokens[slots[i]!] = vr ? ctx.tokens.tokenName(vr.name) : null;
+        res.tokens[slots[i]!] = slotToken(b, ctx, 'padding');
       });
   } else for (const s of slots) res.tokens[s] = null;
   (['padding-top', 'padding-right', 'padding-bottom', 'padding-left'] as const).forEach((p, i) => {
     const v = decls.get(p);
     if (v === undefined) return;
     const n = parsePx(resolveVars(v, ctx));
-    if (n === null) ctx.errors.push(`${ctx.label}: ${p} "${v}" must be px`);
+    if (n === null) ctx.errors.push(`${ctx.label}: ${p} "${v}" must be px or rem`);
     else vals[i] = n;
-    const vr = parseVar(v);
-    res.tokens[slots[i]!] = vr ? ctx.tokens.tokenName(vr.name) : null;
+    res.tokens[slots[i]!] = slotToken(v, ctx, p);
   });
   // Stored as written, next to a border too: Penpot's inner stroke takes no
   // layout space (as the import stores it).
@@ -1362,19 +1377,19 @@ function mapMargin(decls: DeclMap, ctx: MapContext, res: MapResult): void {
         const n = parsePx(resolveVars(b, ctx));
         if (n === null)
           ctx.errors.push(
-            `${ctx.label}: margin "${b}" must be px (auto/% have no Penpot equivalent)`,
+            `${ctx.label}: margin "${b}" must be px or rem (auto/% have no Penpot equivalent)`,
           );
         else vals[i] = n;
-        const vr = parseVar(b);
-        res.tokens[slots[i]!] = vr ? ctx.tokens.tokenName(vr.name) : null;
+        res.tokens[slots[i]!] = slotToken(b, ctx, 'margin');
       });
   } else for (const s of slots) res.tokens[s] = null;
   (['margin-top', 'margin-right', 'margin-bottom', 'margin-left'] as const).forEach((p, i) => {
     const v = decls.get(p);
     if (v === undefined) return;
     const n = parsePx(resolveVars(v, ctx));
-    if (n === null) ctx.errors.push(`${ctx.label}: ${p} "${v}" must be px`);
+    if (n === null) ctx.errors.push(`${ctx.label}: ${p} "${v}" must be px or rem`);
     else vals[i] = n;
+    res.tokens[slots[i]!] = slotToken(v, ctx, p);
   });
   // Penpot clamps a `fill` item to a fixed board's content box (WASM flex
   // layout), so a negative cross margin only shifts it, unlike CSS stretch.
@@ -1408,10 +1423,9 @@ function mapMinMax(decls: DeclMap, ctx: MapContext, res: MapResult): void {
       continue;
     }
     const n = parsePx(resolveVars(v, ctx));
-    if (n === null) ctx.errors.push(`${ctx.label}: ${prop} "${v}" must be px`);
+    if (n === null) ctx.errors.push(`${ctx.label}: ${prop} "${v}" must be px or rem`);
     else res.attrs[attr] = n;
-    const r = parseVar(v);
-    res.tokens[attr] = r ? ctx.tokens.tokenName(r.name) : null;
+    res.tokens[attr] = slotToken(v, ctx, prop);
   }
 }
 
@@ -1433,12 +1447,28 @@ function validateGeometry(changed: ReadonlySet<string>, decls: DeclMap, ctx: Map
       ctx.errors.push(`${ctx.label}: ${p} "${v}" must be px`);
     }
   }
+  // Offsets are measured by Chromium (as in the import): px, rem, % and auto.
+  const offsetOk = (v: string) => {
+    const r = resolveVars(v, ctx).trim();
+    return (
+      parsePx(r) !== null ||
+      isPercent(r) ||
+      r === 'auto' ||
+      /^calc\((?:[\d.\s+*/()%-]|px|rem)*\)$/i.test(r)
+    );
+  };
   for (const p of ['left', 'top', 'right', 'bottom']) {
     if (!changed.has(p)) continue;
     const v = decls.get(p);
-    if (v !== undefined && parsePx(resolveVars(v, ctx)) === null) {
-      ctx.errors.push(`${ctx.label}: ${p} "${v}" must be px`);
+    if (v !== undefined && !offsetOk(v)) {
+      ctx.errors.push(`${ctx.label}: ${p} "${v}" must be px, rem or %`);
     }
+  }
+  if (changed.has('inset')) {
+    const v = decls.get('inset');
+    const box = v === undefined ? [] : expandBox(v);
+    if (!box || !box.every(offsetOk))
+      ctx.errors.push(`${ctx.label}: inset "${v}" must be 1-4 px, rem or % offsets`);
   }
   if (changed.has('transform')) {
     const v = decls.get('transform') ?? '';

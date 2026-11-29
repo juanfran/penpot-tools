@@ -140,6 +140,11 @@ export const AUTHORED_KEYS = [
   'margin-right',
   'margin-bottom',
   'margin-left',
+  // insets of positioned elements (constraints: `build/constraints.ts`)
+  'left',
+  'right',
+  'top',
+  'bottom',
 ] as const;
 
 /**
@@ -606,6 +611,21 @@ export const WALKER_SOURCE = `
     }
   }
 
+  // Containing block of an absolute/fixed element (CSS 2 §10.1 + the
+  // properties that make one): the element, or null for the import's own
+  // top level (#penpot-inner, the page / the board imported into).
+  const walkedIndex = new Map();
+  function containingBlockOf(el, position) {
+    for (let a = el.parentElement; a && a !== inner; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      if (position === 'absolute' && cs.position !== 'static') return a;
+      if (transforms.has(a) || cs.filter !== 'none' || (cs.backdropFilter && cs.backdropFilter !== 'none')) return a;
+      if (/paint|layout|strict|content/.test(cs.contain || '')) return a;
+      if (/transform|filter|perspective/.test(cs.willChange || '')) return a;
+    }
+    return null;
+  }
+
   function walk(el, parentIndex, path) {
     const tag = el.tagName ? el.tagName.toLowerCase() : 'div';
     if (!tagRe.test(tag)) return;
@@ -690,7 +710,15 @@ export const WALKER_SOURCE = `
       }
     }
 
+    const position = getComputedStyle(el).position;
+    if (position === 'absolute' || position === 'fixed') {
+      const cb = containingBlockOf(el, position);
+      if (!cb) node.containingIndex = null;
+      else if (walkedIndex.has(cb)) node.containingIndex = walkedIndex.get(cb);
+    }
+
     const myIndex = nodes.length;
+    walkedIndex.set(el, myIndex);
     nodes.push(node);
     if (parentIndex !== null) nodes[parentIndex].childIndices.push(myIndex);
 

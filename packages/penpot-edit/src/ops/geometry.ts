@@ -102,6 +102,8 @@ function isContainer(s: ShapeRecord): boolean {
   return s.type === 'frame' || s.type === 'group' || s.type === 'bool';
 }
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
 function hasLayout(s: ShapeRecord | undefined): boolean {
   return s?.['layout'] === 'flex' || s?.['layout'] === 'grid';
 }
@@ -340,6 +342,70 @@ export class GeometryEdit {
       this.transformTree(id, multiply(rNew, local, rInv));
     };
     for (const child of this.ctx.children(frameId)) visit(child, false);
+  }
+
+  /**
+   * After {@link resize} of board `id`: the children that do not follow its
+   * new size, one `"Name" (why)` each — a child anchored left/top (or
+   * centred) whose far edge now ends past the board's, and a large vector
+   * (a path, or a board of vectors: a chart, an illustration, at least half
+   * the board wide/high) that keeps its size because neither it nor its
+   * paths stretch. In-flow children of a flex/grid board are placed by the
+   * layout pass (lint reports what sticks out), so only their vectors count.
+   */
+  notFollowing(id: Uuid): string[] {
+    const before = this.ctx.need(id);
+    const after = this.current(id);
+    if (before.type !== 'frame' || Number(before.rotation ?? 0) !== 0) return [];
+    const box = (s: ShapeRecord) =>
+      s.selrect as unknown as { x: number; y: number; width: number; height: number };
+    const o = box(before);
+    const n = box(after);
+    const layout = hasLayout(before);
+    const out: string[] = [];
+    const STRETCH = new Set(['leftright', 'topbottom', 'scale', 'fill']);
+    const isVector = (s: ShapeRecord) => s.type === 'path' || s.type === 'bool';
+    /** A board drawn only with vectors (an imported svg). */
+    const vectorBoard = (s: ShapeRecord): ShapeRecord[] | null => {
+      if (s.type !== 'frame') return null;
+      const kids = this.ctx.children(s.id as Uuid).map((k) => this.ctx.need(k));
+      return kids.length && kids.every((k) => isVector(k) || k.type === 'group') ? kids : null;
+    };
+    const axes = [
+      ['h', 'x', 'width', 'right', 'constraintsH', 'layoutItemHSizing', 'left'],
+      ['v', 'y', 'height', 'bottom', 'constraintsV', 'layoutItemVSizing', 'top'],
+    ] as const;
+    const visit = (cid: Uuid, viaGroup: boolean) => {
+      const c = this.ctx.need(cid);
+      if (c.type === 'group') {
+        for (const k of this.ctx.children(cid)) visit(k, true);
+        return;
+      }
+      const inFlow = layout && !viaGroup && c['layoutItemAbsolute'] !== true;
+      const b0 = box(c);
+      const b1 = box(this.current(cid));
+      const why: string[] = [];
+      for (const [, pos, dim, edge, cKey, sKey, start] of axes) {
+        if (Math.abs(n[dim] - o[dim]) < 0.5) continue;
+        const mode = inFlow
+          ? String(c[sKey] ?? 'fix')
+          : String(c[cKey] ?? (viaGroup ? 'scale' : start));
+        const past = b1[pos] + b1[dim] - (n[pos] + n[dim]);
+        const wasIn = b0[pos] + b0[dim] <= o[pos] + o[dim] + 0.5;
+        const paths = vectorBoard(c);
+        const stretches =
+          STRETCH.has(mode) &&
+          (!paths ||
+            paths.some((p) => STRETCH.has(String(p[cKey] ?? (p.type === 'group' ? '' : start)))));
+        if (!inFlow && !STRETCH.has(mode) && mode !== edge && wasIn && past > 0.5)
+          why.push(`constraint ${mode}: ${round2(past)}px past the ${edge} edge`);
+        else if ((isVector(c) || paths) && !stretches && b0[dim] >= o[dim] / 2)
+          why.push(`vector, keeps its ${round2(b0[dim])}px ${dim}`);
+      }
+      if (why.length) out.push(`${this.ctx.describe(cid)} (${why.join('; ')})`);
+    };
+    for (const k of this.ctx.children(id)) visit(k, false);
+    return out;
   }
 
   /** Emit one mod-obj per patched shape (+ reg-objects for groups and bools). */

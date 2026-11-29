@@ -203,6 +203,7 @@ export async function buildShapesFromHtml(
       ...(ctx.fontCatalog ? { fontCatalog: ctx.fontCatalog } : {}),
       ...(ctx.tokens ? { tokens: ctx.tokens } : {}),
       typographies: { resolved: typographies.resolved, fileId: ctx.typographies?.fileId },
+      ...(ctx.cssParent && measured.placed ? { rootsInBoard: true } : {}),
     });
   const measureTexts = (t: ReturnType<typeof buildTree>) =>
     measureTextJobs(t.shapes, t.textJobs, {

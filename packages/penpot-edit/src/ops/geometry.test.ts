@@ -331,6 +331,40 @@ describe('resize', () => {
     expect(obj(post, p, center.id).selrect).toMatchObject({ x: 95 });
   });
 
+  it('resizing a board lists the layers that will not follow (one line)', () => {
+    const f = makeFile();
+    const p = f.pageId;
+    const board = frame({ name: 'Hero', x: 0, y: 0, width: 400, height: 200 });
+    const kid = (o: Record<string, unknown>) => ({ parentId: board.id, frameId: board.id, ...o });
+    const art = rect(kid({ name: 'Art', x: 300, y: 20, width: 100, height: 100 }));
+    const pinned = rect(
+      kid({ name: 'Pinned', x: 300, y: 130, width: 100, height: 20, constraintsH: 'right' }),
+    );
+    const icon = path({ ...kid({ name: 'Icon' }), d: 'M10 10 L30 30' });
+    const chart = frame(kid({ name: 'Chart', x: 0, y: 150, width: 380, height: 40 }));
+    const line = path({
+      name: 'Line',
+      parentId: chart.id,
+      frameId: chart.id,
+      d: 'M0 150 L380 190',
+    });
+    seed(f, p, [board, art, pinned, icon, chart, line]);
+    const plan = planEdit(f, { pageId: p, ops: [{ op: 'resize', ids: board.id, width: 300 }] });
+    expect(plan.warnings.filter((w) => /won't follow/.test(w))).toEqual([
+      `op #0 (resize): "Hero" resized: 2 layer(s) won't follow: "Art" (constraint left: 100px past the right edge), "Chart" (constraint left: 80px past the right edge); set their constraintsH/V (edit set) or sizing`,
+    ]);
+    // in a flex board the layout places the items: only a large fixed vector is listed
+    Object.assign(obj(f, p, board.id), { layout: 'flex', layoutFlexDir: 'column' });
+    Object.assign(obj(f, p, chart.id), { layoutItemHSizing: 'fix' });
+    const flex = planEdit(f, { pageId: p, ops: [{ op: 'resize', ids: board.id, width: 500 }] });
+    expect(flex.warnings.filter((w) => /won't follow/.test(w))).toEqual([
+      `op #0 (resize): "Hero" resized: 1 layer(s) won't follow: "Chart" (vector, keeps its 380px width); set their constraintsH/V (edit set) or sizing`,
+    ]);
+    // a move or an unchanged size reports nothing
+    const same = planEdit(f, { pageId: p, ops: [{ op: 'resize', ids: board.id, height: 250 }] });
+    expect(same.warnings.join('\n')).not.toMatch(/won't follow/);
+  });
+
   it('a group scales its children; a text that changes size loses its position-data', () => {
     const s = scene();
     const plan = planEdit(s.f, {

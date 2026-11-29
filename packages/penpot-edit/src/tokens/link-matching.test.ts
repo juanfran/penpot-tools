@@ -30,6 +30,43 @@ function nodes(content: unknown): Rec[] {
   return out;
 }
 
+describe('planLinkMatching: per-side values', () => {
+  it('mixed paddings link side by side, each to its own token', () => {
+    const card = frame({
+      name: 'Card',
+      fills: [],
+      layout: 'flex',
+      layoutFlexDir: 'column',
+      layoutGap: { rowGap: 32, columnGap: 0 },
+      layoutPadding: { p1: 32, p2: 40, p3: 32, p4: 40 },
+      r1: 8,
+      r2: 8,
+      r3: 0,
+      r4: 0,
+    });
+    const file = page([card]);
+    withTokens(file, {
+      core: {
+        'space.8': ['spacing', '32'],
+        'space.10': ['spacing', '40'],
+        'radius.m': ['border-radius', '8'],
+      },
+    });
+    const plan = planLinkMatching(file, { pageId: file.pageId });
+    expect(after(file, plan)[card.id]!['appliedTokens']).toEqual({
+      p1: 'space.8',
+      p3: 'space.8',
+      p2: 'space.10',
+      p4: 'space.10',
+      rowGap: 'space.8',
+      r1: 'radius.m',
+      r2: 'radius.m',
+    });
+    expect(plan.link.skipped).toEqual([]);
+    expect(plan.link.linked.map((l) => l.what)).toContain('padding 40px on right + left');
+  });
+});
+
 describe('planLinkMatching', () => {
   it('links exact, theme-safe, unique matches and changes no value', () => {
     const box = rect({ name: 'Box', fills: fill('#3366FF'), r1: 8, r2: 8, r3: 8, r4: 8 });

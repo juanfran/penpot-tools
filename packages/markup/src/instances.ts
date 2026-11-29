@@ -126,6 +126,24 @@ function mainRootOf(lib: ReplicaFile, c: ComponentRecord): ShapeRec | undefined 
   return objects[c.mainInstanceId];
 }
 
+/**
+ * The axes an element's CSS makes `fill` in a flex/grid parent: `flex: 1` on
+ * the main axis, `align-self: stretch` across, a `%` width / height.
+ */
+export function fillAxes(
+  style: DeclMap,
+  parent: { layout: 'flex' | 'grid' | null; row: boolean },
+): { w: boolean; h: boolean } {
+  const pct = (v: string | undefined) => !!v && v.trim().endsWith('%');
+  const fill = { w: false, h: false };
+  if (parent.layout === 'flex' && grows(style)) fill[parent.row ? 'w' : 'h'] = true;
+  if (parent.layout === 'flex' && style.get('align-self') === 'stretch')
+    fill[parent.row ? 'h' : 'w'] = true;
+  if (parent.layout !== null && pct(style.get('width'))) fill.w = true;
+  if (parent.layout !== null && pct(style.get('height'))) fill.h = true;
+  return fill;
+}
+
 function grows(style: DeclMap): boolean {
   const grow = style.get('flex-grow');
   const flex = style.get('flex');
@@ -201,13 +219,7 @@ export function extractInstances(
     const { n, parent, style, resolved } = d;
     const key = newId();
     const layoutParent = parent.layout !== null;
-    const pct = (v: string | undefined) => !!v && v.trim().endsWith('%');
-    const fill = { w: false, h: false };
-    if (parent.layout === 'flex' && grows(style)) fill[parent.row ? 'w' : 'h'] = true;
-    if (parent.layout === 'flex' && style.get('align-self') === 'stretch')
-      fill[parent.row ? 'h' : 'w'] = true;
-    if (layoutParent && pct(style.get('width'))) fill.w = true;
-    if (layoutParent && pct(style.get('height'))) fill.h = true;
+    const fill = fillAxes(style, parent);
     const authored = {
       w: style.has('width') && !fill.w,
       h: style.has('height') && !fill.h,

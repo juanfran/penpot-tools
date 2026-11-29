@@ -261,6 +261,13 @@ export interface MeasuredNode {
    */
   textLineHeights?: number[];
 
+  /**
+   * `position: absolute | fixed` only: `index` of the element Chromium placed
+   * it against (its containing block), `null` for the import's top level (the
+   * page, or the board imported into). Absent otherwise.
+   */
+  containingIndex?: number | null;
+
   /** `data-*` attributes preserved verbatim. */
   dataAttrs: Record<string, string>;
 

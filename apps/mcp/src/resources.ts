@@ -124,7 +124,9 @@ Dialect (it is the converter's own output):
   paragraph. \`data-grow="auto-width|auto-height"\` (absent = fixed).
 - \`data-typography="Path / Name"\` applies a library typography to a text.
 - \`var(--token-name, value)\` applies a token (fill, stroke, radius, gap,
-  padding, opacity, sizes, text colour); \`data-tokens="slot:name"\` lists
+  padding, opacity, sizes, text colour), per side in shorthands
+  (\`padding:var(--a, 12px) var(--b, 20px)\`); lengths may be px, rem or
+  \`calc()\`, as in import; \`data-tokens="slot:name"\` lists
   applied tokens CSS cannot show. Edited key by key. The value written is the
   token's in the ACTIVE sets/themes; a token not active there takes your
   fallback (warned).
@@ -179,8 +181,13 @@ the next free cells of a grid, on top elsewhere; \`index\`/\`above\`/\`below\`
 as in Placement (edit). Into a board without layout, \`position:absolute;
 left;top\` (or \`right\`/\`bottom\`) places an element in that board's box, as
 CSS. Each \`created\` line ends with the bounds it got (\`at x,y w×h\`,
-relative to its parent). Give every top-level element a width: without one
-it spans the 2400px import viewport (warned). Put \`data-name\` on every element. Use
+relative to its parent). Give every top-level element a width (or stretch it
+in a flex/grid target: \`flex:1\`, \`align-self:stretch\`, \`%\`): without one
+it spans the 2400px import viewport (warned). An absolute element stays where
+the browser drew it, inside its parent: one whose containing block is another
+box is warned (add \`position:relative\` to the parent). \`right\`/\`bottom\`, both
+insets, or \`left:50%\`+\`translate(-50%)\` become Penpot constraints (right,
+bottom, leftright/topbottom, center), so it stays anchored when the board resizes. Put \`data-name\` on every element. Use
 flex/grid for structure, \`position:absolute\` for overlaps; later siblings
 paint on top. Inline styles and \`<style>\` blocks (in \`<head>\` or the body)
 both work; external stylesheets, \`@import\` and scripts are not loaded.
@@ -271,7 +278,7 @@ in front of X. Indexes are 0-based.
 | op | input |
 | --- | --- |
 | move | \`dx/dy\` or \`x/y\` (\`relativeTo: 'parent' \\| 'page'\`); inside flex = reorder |
-| resize | \`width\`, \`height\`, \`anchor\` (top-left…bottom-right), \`keepAspect\`, \`scale\` (true = scale the content, Penpot's K: whole subtree, strokes, radii, fonts, gaps; default: children follow constraints) |
+| resize | \`width\`, \`height\`, \`anchor\` (top-left…bottom-right), \`keepAspect\`, \`scale\` (true = scale the content, Penpot's K: whole subtree, strokes, radii, fonts, gaps; default: children follow constraints; the layers that won't follow are listed) |
 | rotate | \`by\` or \`to\` (degrees clockwise) |
 | reparent | \`parent\` (id / \`$N\` / \`root\`), \`index\` \\| \`above\` \\| \`below\` (see Placement), \`x/y\` |
 | reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` (see Placement) |
@@ -361,7 +368,7 @@ In markup a token is \`var(--name)\` with every \`.\` of its name turned into
 | import-dtcg | \`json\` (DTCG / Tokens Studio document) |
 | apply | \`ids\` or \`selector\`, \`token\`, \`attributes\` (default per type: fill, r1..r4, …) |
 | unapply | \`ids\` or \`selector\`, \`token\` and/or \`attributes\` |
-| link-matching | \`ids\`/\`selector\` (subtrees; default the page), \`kinds\` (color radius spacing stroke-width typography font-size), \`library\` (default true): links each hand-set value lint reports with a single fix — exactly one token, same value in every theme; else one library colour / typography whose values every run has. Nothing visible changes. Ambiguous, theme-specific, mixed and translucent values (a colour token sets opacity too) are listed, not linked. \`lint\` ends with the exact call (\`fix: tokens(…)\`) |
+| link-matching | \`ids\`/\`selector\` (subtrees; default the page), \`kinds\` (color radius spacing stroke-width typography font-size), \`library\` (default true): links each hand-set value lint reports with a single fix — exactly one token, same value in every theme; else one library colour / typography whose values every run has. Nothing visible changes. Mixed sides (padding 32/40) link side by side. Ambiguous, theme-specific, mixed and translucent values (a colour token sets opacity too) are listed, not linked. \`lint\` ends with the exact call (\`fix: tokens(…)\`) |
 
 Types: color, dimension, sizing, spacing, border-radius, stroke-width,
 opacity, rotation, number, font-size, font-family, font-weight,

@@ -36,8 +36,11 @@ const GROUP_INFO: Record<CssGroup, { penpot: string; notes?: string }> = {
     penpot: 'flex layout',
     notes: 'display:flex|grid|none; turning a board into a grid is refused (use import)',
   },
-  gap: { penpot: 'layoutGap', notes: 'flex/grid boards only' },
-  padding: { penpot: 'layoutPadding', notes: 'flex/grid boards only' },
+  gap: { penpot: 'layoutGap', notes: 'flex/grid boards only; a var() per value' },
+  padding: {
+    penpot: 'layoutPadding',
+    notes: 'flex/grid boards only; a var() per side (as import); px, rem or calc()',
+  },
   'grid-tracks': {
     penpot: 'grid tracks',
     notes:
@@ -102,8 +105,9 @@ export const IMPORT_CSS: CssSupportRow[] = [
     notes: 'minmax() → its max (warned)',
   },
   {
-    props: ['position:absolute', 'left/top/right/bottom', 'z-index'],
-    penpot: 'absolute children / layer order',
+    props: ['position:absolute', 'left/top/right/bottom/inset', 'z-index'],
+    penpot: 'absolute children / layer order; insets → constraints',
+    notes: 'kept where the browser draws them; a containing block other than the parent is warned',
   },
   {
     props: ['width', 'height', 'min-*', 'max-*', 'margin', '%'],
