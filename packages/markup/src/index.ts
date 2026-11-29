@@ -6,7 +6,14 @@ export {
   type EditableMarkupOptions,
   type MarkupSource,
 } from './serialize.ts';
-export { planMarkupPatch, MarkupError, type MarkupPatchInput, type TextMeasurer } from './patch.ts';
+export {
+  planMarkupPatch,
+  MarkupError,
+  type MarkupPatchInput,
+  type MarkupPatchPlan,
+  type TextMeasurer,
+} from './patch.ts';
+export { type InstanceReport } from './instances.ts';
 export { planMarkupImport, type MarkupImportInput, type MarkupImportPlan } from './import.ts';
 export { previewMarkup, type PreviewOptions } from './preview.ts';
 export { ATTR, LEGEND, ELIDED } from './dialect.ts';

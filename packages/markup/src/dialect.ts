@@ -13,11 +13,15 @@ export const ATTR = {
   grow: 'data-grow',
   /** Library typography applied to the whole text (path / name). */
   typography: 'data-typography',
-  /** Component name on a component instance root (main or copy). Read-only. */
+  /**
+   * Component (`path / name`, or `id:<uuid>`) of a component instance root
+   * (main or copy). On a new element: a copy of that component
+   * (`instances.ts`); changed on a copy: a swap.
+   */
   component: 'data-component',
   /** Present on a main component instance. Read-only. */
   main: 'data-main',
-  /** Variant properties `"Prop=Value, Prop2=Value2"`. Read-only. */
+  /** Variant properties `"Prop=Value, Prop2=Value2"`: picks / switches the variant of a copy. */
   variant: 'data-variant',
   hidden: 'data-hidden',
   locked: 'data-locked',
@@ -25,6 +29,7 @@ export const ATTR = {
   tokens: 'data-tokens',
 } as const;
 
+/** Never written as-is: `data-main` always; component / variant only through instances.ts. */
 export const READ_ONLY_ATTRS = new Set<string>([ATTR.component, ATTR.main, ATTR.variant]);
 
 /** Value used for elided path data (`d="…"`): unchanged on patch. */
@@ -35,7 +40,7 @@ export const LEGEND =
   'data-type: shape kind (read-only; absent on an existing layer = board). data-sizing="h v" fix|fill|auto (flex/grid children, hug; implied auto auto for auto-width texts). ' +
   'data-grow: text auto-width|auto-height. data-hidden, data-locked: flags. ' +
   'Omitted CSS = its CSS default (flex row, align-items stretch, justify-content flex-start, text-align left, font-weight 400). ' +
-  'data-typography: library typography. data-component/data-main/data-variant: read-only. ' +
+  'data-typography: library typography. data-component (+data-variant) = component copy: a new element with it is a new copy (children with data-name override its layers); changing data-variant switches it. data-main: read-only. ' +
   'data-tokens="slot:token": applied tokens; var(--token, value) applies a token. ' +
   'd="…": path data elided (leave it as is). Children of display:flex are listed in visual order. -->';
 

@@ -141,7 +141,8 @@ export function registerComponentsTool(server: McpServer): void {
   );
 }
 
-async function libsOf(ctx: EngineContext, file: ReplicaFile): Promise<ReplicaFile[]> {
+/** The libraries `file` links (replicas), or none when the client cannot list them. */
+export async function libsOf(ctx: EngineContext, file: ReplicaFile): Promise<ReplicaFile[]> {
   const c = ctx.client;
   if (!c.getFileLibraries || !c.rpc) return [];
   try {

@@ -193,7 +193,11 @@ export function cloneComponent(
   const objects = b.objects(opts.pageId);
   if (!objects[ROOT_ID]) throw new ComponentError(`page ${opts.pageId} not found`);
 
-  let parentId = opts.parentId ?? ROOT_ID;
+  // `above` / `below` without a parent: the sibling's parent.
+  const sib = opts.above ?? opts.below;
+  if (opts.parentId === undefined && sib !== undefined && !objects[sib])
+    throw new ComponentError(`sibling ${sib} not found on page ${opts.pageId}`);
+  let parentId = opts.parentId ?? (sib ? (objects[sib]!.parentId as Uuid) : undefined) ?? ROOT_ID;
   let parent = objects[parentId];
   if (!parent) throw new ComponentError(`parent ${parentId} not found on page ${opts.pageId}`);
   // A variant copy cannot live in a variant container (only mains do).

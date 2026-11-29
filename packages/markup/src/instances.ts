@@ -1,0 +1,744 @@
+/**
+ * Component copies in markup: an element with `data-component` (and
+ * optionally `data-variant`) becomes a copy of that component, placed where
+ * the element sits; its children with `data-name` override the copy's
+ * layers. Both write modes use it:
+ *
+ * 1. `extractInstances` (before layout): each instance element is replaced
+ *    by an empty placeholder ("slot") that keeps its placement CSS and takes
+ *    the main's size on the axes the CSS does not size, so the browser lays
+ *    the rest out around a box of the copy's size.
+ * 2. The import / patch planner builds the slot as an ordinary new layer.
+ * 3. `planInstanceSlots`: every slot's `add-obj` is replaced by
+ *    `planInstantiate` (same id, same parent and index, at the slot's
+ *    position), then the components planners write the rest on the copy:
+ *    `planOverride` (layout-item sizing / margins, size, name, hidden, fills,
+ *    texts), `planSwap` (nested `data-component`), `planSwitchVariant`
+ *    (patch: `data-variant` changed on an existing copy). One plan, so the
+ *    layout pass and the component sync run once.
+ */
+import {
+  applyChanges,
+  ComponentError,
+  componentFullName,
+  composePlans,
+  mapOverrides,
+  planInstantiate,
+  planOverride,
+  planSwap,
+  planSwitchVariant,
+  resolveComponentRef,
+  simulate,
+  type Change,
+  type ComponentRecord,
+  type ReplicaFile,
+  type ResolvedComponent,
+  type Uuid,
+  type WritePlan,
+} from '@penpot-tools/penpot-edit';
+import type { FontCatalog } from '@penpot-tools/penpot-text';
+import { parseStyle, serializeStyle, splitTopLevel, type DeclMap } from './css.ts';
+import { ATTR, parseSizing, TEXT_PROPS } from './dialect.ts';
+import { cloneNode, textContent, type MElement, type MNode } from './html.ts';
+import { layoutFromDecls, mapDecls, type MapContext, type TokenResolver } from './map.ts';
+import { DEFAULT_IMAGE_URL, editableNodes, type EditableMarkupOptions } from './serialize.ts';
+import {
+  boxOf,
+  deepEqual,
+  descendants,
+  layoutOf,
+  pageObjects,
+  type Objects,
+  type Rec,
+  type ShapeRec,
+} from './shapes.ts';
+import { newId } from './build.ts';
+import {
+  editTextContent,
+  readTextParagraphs,
+  textsEqual,
+  type TextMapContext,
+  type TextParaM,
+} from './text.ts';
+
+/** Marks a slot element; its value is the slot's key (a uuid). */
+export const INSTANCE_ATTR = 'data-penpot-instance';
+
+export interface InstanceSpec {
+  /** Slot key: the new layer's id in patch mode; the marker value in import. */
+  key: Uuid;
+  /** The instance element as written (children = overrides). */
+  el: MElement;
+  resolved: ResolvedComponent;
+  /** Library file of the component (null = the file itself). */
+  library: ReplicaFile | null;
+  /** `data-name`, else the component's name: for messages and the report. */
+  label: string;
+  /** Inline px `width` / `height` written on the instance element (fixed size). */
+  authored: { w: boolean; h: boolean };
+  /** Axes its CSS (or `data-sizing`) makes fill / hug in a layout parent. */
+  sizing: { w?: 'fill' | 'auto' | 'fix'; h?: 'fill' | 'auto' | 'fix' };
+}
+
+export interface ExtractOptions {
+  file: ReplicaFile;
+  libraries?: readonly ReplicaFile[];
+  /** Layout of the parent of the top-level elements (the target board). */
+  topLayout: { layout: 'flex' | 'grid' | null; row: boolean };
+  /** Patch: only elements without `data-id` are new instances. */
+  mode: 'import' | 'patch';
+}
+
+/** Declarations a slot keeps: where the copy goes and how big it is. */
+const SLOT_PROP =
+  /^(position|left|top|right|bottom|width|height|min-width|max-width|min-height|max-height|flex|flex-grow|flex-shrink|flex-basis|align-self|justify-self|margin(-.*)?|z-index|grid-(row|column|area)(-.*)?|box-sizing)$/;
+
+/** Paint a layer override may change (inline style). */
+const OVERRIDE_PAINT =
+  /^(background(-color|-image)?|border(-.*)?|box-shadow|opacity|mix-blend-mode|filter|backdrop-filter)$/;
+
+function stripIdPrefix(ref: string): string {
+  return ref.startsWith('id:') ? ref.slice(3) : ref;
+}
+
+function mainRootOf(lib: ReplicaFile, c: ComponentRecord): ShapeRec | undefined {
+  const objects = (lib.data.pagesIndex[c.mainInstancePage]?.objects ??
+    c.objects ??
+    {}) as unknown as Objects;
+  return objects[c.mainInstanceId];
+}
+
+function grows(style: DeclMap): boolean {
+  const grow = style.get('flex-grow');
+  const flex = style.get('flex');
+  const g =
+    grow !== undefined
+      ? parseFloat(grow)
+      : flex !== undefined
+        ? flex.trim() === 'auto'
+          ? 1
+          : parseFloat(splitTopLevel(flex, ' ')[0]!)
+        : 0;
+  return g > 0;
+}
+
+/**
+ * Replace every instance element of `nodes` (in place) by its slot and
+ * return their specs. A reference that does not resolve is warned and the
+ * element stays plain markup (its `data-component` / `data-variant`
+ * removed). Instances inside an instance are overrides, not new copies.
+ */
+export function extractInstances(
+  nodes: MNode[],
+  opts: ExtractOptions,
+  warnings: string[],
+): InstanceSpec[] {
+  const specs: InstanceSpec[] = [];
+  const libs = [...(opts.libraries ?? [])];
+  const visit = (list: MNode[], parent: { layout: 'flex' | 'grid' | null; row: boolean }) => {
+    for (const n of list) {
+      if (n.type !== 'element') continue;
+      const style = parseStyle(n.attrs.get('style'));
+      const ref = n.attrs.get(ATTR.component);
+      const isNew = opts.mode === 'import' || !n.attrs.has(ATTR.id);
+      if (ref === undefined || !isNew) {
+        const layout = layoutFromDecls(style);
+        const dir = style.get('flex-direction') ?? 'row';
+        visit(n.children, { layout, row: dir.startsWith('row') });
+        continue;
+      }
+      const label0 = n.attrs.get(ATTR.name) ?? ref;
+      const variant = n.attrs.get(ATTR.variant);
+      let resolved: ResolvedComponent;
+      try {
+        resolved = resolveComponentRef(opts.file, libs, {
+          component: stripIdPrefix(ref),
+          ...(variant ? { variant } : {}),
+        });
+      } catch (err) {
+        if (!(err instanceof ComponentError)) throw err;
+        warnings.push(`"${label0}": ${err.message}; created as plain layers`);
+        n.attrs.delete(ATTR.component);
+        n.attrs.delete(ATTR.variant);
+        visit(n.children, { layout: layoutFromDecls(style), row: true });
+        continue;
+      }
+      for (const w of resolved.warnings) warnings.push(`"${label0}": ${w}`);
+      const library =
+        resolved.fileId === opts.file.id ? null : libs.find((l) => l.id === resolved.fileId)!;
+      const main = mainRootOf(library ?? opts.file, resolved.component);
+      const size = main ? boxOf(main) : { width: 100, height: 100 };
+      const key = newId();
+      const layoutParent = parent.layout !== null;
+      const pct = (v: string | undefined) => !!v && v.trim().endsWith('%');
+      const fill = { w: false, h: false };
+      if (parent.layout === 'flex' && grows(style)) fill[parent.row ? 'w' : 'h'] = true;
+      if (parent.layout === 'flex' && style.get('align-self') === 'stretch')
+        fill[parent.row ? 'h' : 'w'] = true;
+      if (layoutParent && pct(style.get('width'))) fill.w = true;
+      if (layoutParent && pct(style.get('height'))) fill.h = true;
+      const authored = {
+        w: style.has('width') && !fill.w,
+        h: style.has('height') && !fill.h,
+      };
+      const sizing: InstanceSpec['sizing'] = {};
+      const ds = parseSizing(n.attrs.get(ATTR.sizing));
+      if (layoutParent) {
+        sizing.w = ds?.[0] ?? (fill.w ? 'fill' : authored.w ? 'fix' : undefined);
+        sizing.h = ds?.[1] ?? (fill.h ? 'fill' : authored.h ? 'fix' : undefined);
+        if (sizing.w === undefined) delete sizing.w;
+        if (sizing.h === undefined) delete sizing.h;
+      }
+      const spec: InstanceSpec = {
+        key,
+        el: cloneNode(n),
+        resolved,
+        library,
+        label: n.attrs.get(ATTR.name) ?? resolved.component.name,
+        authored,
+        sizing,
+      };
+      specs.push(spec);
+      // the slot: placement CSS, the main's size where nothing sizes it
+      const slot: DeclMap = new Map();
+      for (const [k, v] of style) if (SLOT_PROP.test(k)) slot.set(k, v);
+      if (style.has('transform') || style.has('rotate'))
+        warnings.push(`"${spec.label}": transform ignored on a component copy`);
+      const flex = parent.layout === 'flex';
+      if (!style.has('width') && !fill.w) slot.set('width', `${size.width}px`);
+      if (!style.has('height') && !fill.h) slot.set('height', `${size.height}px`);
+      if (flex && !grows(style) && !slot.has('flex-shrink')) slot.set('flex-shrink', '0');
+      // an empty flex box is a board on its own (never wrapped as a root)
+      if (opts.mode === 'import') slot.set('display', 'flex');
+      const attrs = new Map<string, string>();
+      for (const k of ['id', 'class']) if (n.attrs.has(k)) attrs.set(k, n.attrs.get(k)!);
+      attrs.set(ATTR.name, spec.label);
+      if (opts.mode === 'patch') attrs.set(ATTR.type, 'rect');
+      if (n.attrs.has(ATTR.sizing)) attrs.set(ATTR.sizing, n.attrs.get(ATTR.sizing)!);
+      attrs.set(INSTANCE_ATTR, key);
+      attrs.set('style', serializeStyle(slot));
+      n.attrs = attrs;
+      n.children = [];
+    }
+  };
+  visit(nodes, opts.topLayout);
+  return specs;
+}
+
+// ---------------------------------------------------------------------------
+// Planning the copies
+// ---------------------------------------------------------------------------
+
+/** Patch: `data-component` / `data-variant` changed on an existing copy. */
+export interface CopySwitch {
+  id: Uuid;
+  label: string;
+  /** New `data-component` (changed), else undefined. */
+  component?: string;
+  /** New `data-variant` formula. */
+  variant?: string;
+  /** Old formula (to tell which properties changed). */
+  oldVariant?: string;
+}
+
+export interface InstanceSlotsInput {
+  file: ReplicaFile;
+  pageId: Uuid;
+  libraries?: readonly ReplicaFile[];
+  /** The import / patch plan, with one `add-obj` per slot. */
+  base: WritePlan;
+  /** Slot shape id → its spec. */
+  slots: ReadonlyMap<Uuid, InstanceSpec>;
+  switches?: readonly CopySwitch[];
+  tokens: TokenResolver;
+  catalog?: FontCatalog;
+  serialize?: EditableMarkupOptions;
+}
+
+export interface InstanceReport {
+  /** `"Day row" ×8 (Day row / State=Default)`, one per label + component. */
+  lines: string[];
+  overrides: number;
+}
+
+interface Run {
+  file: ReplicaFile;
+  pageId: Uuid;
+  libs: ReplicaFile[];
+  scratch: ReplicaFile;
+  changes: Change[];
+  warnings: string[];
+  errors: string[];
+  intents: NonNullable<WritePlan['intents']>;
+  tokens: TokenResolver;
+  catalog?: FontCatalog;
+  serialize: EditableMarkupOptions;
+  overrides: number;
+}
+
+function push(run: Run, p: WritePlan, drop?: (w: string) => boolean): void {
+  run.changes.push(...p.changes);
+  applyChanges(run.scratch, p.changes);
+  for (const i of p.intents ?? []) run.intents.push(i);
+  for (const w of p.warnings ?? [])
+    if (!drop?.(w) && !run.warnings.includes(w)) run.warnings.push(w);
+}
+
+const objectsOf = (run: Run): Objects => pageObjects(run.scratch, run.pageId);
+
+/**
+ * The plan with each slot replaced by a copy of its component and the
+ * overrides its markup asks for, as one plan (inverse, preconditions, diff
+ * over the whole). Throws `MarkupError`-style issues through `errors`.
+ */
+export async function planInstanceSlots(
+  input: InstanceSlotsInput,
+): Promise<WritePlan & { instances: InstanceReport; errors: string[] }> {
+  const { file, pageId } = input;
+  const run: Run = {
+    file,
+    pageId,
+    libs: [...(input.libraries ?? [])],
+    scratch: structuredClone(file),
+    changes: [],
+    warnings: [],
+    errors: [],
+    intents: [...(input.base.intents ?? [])],
+    tokens: input.tokens,
+    ...(input.catalog ? { catalog: input.catalog } : {}),
+    serialize: { ...input.serialize, legend: false },
+    overrides: 0,
+  };
+  const placed: Array<{ spec: InstanceSpec; id: Uuid; slot: Rec }> = [];
+  for (const c of input.base.changes) {
+    const cc = c as unknown as Rec;
+    const id = cc['id'] as Uuid | undefined;
+    const spec = id ? input.slots.get(id) : undefined;
+    if (!spec) {
+      push(run, { changes: [c] } as WritePlan);
+      continue;
+    }
+    if (c.type !== 'add-obj') continue; // nothing else may touch a slot
+    const slot = cc['obj'] as Rec;
+    const box = boxOf(slot as ShapeRec);
+    const p = planInstantiate(run.scratch, spec.library, spec.resolved.componentId, {
+      pageId,
+      parentId: cc['parentId'] as Uuid,
+      x: box.x,
+      y: box.y,
+      id: id!,
+    });
+    const root = p.changes[0] as unknown as Rec;
+    if (typeof cc['index'] === 'number') root['index'] = cc['index'];
+    else delete root['index'];
+    const parent = objectsOf(run)[cc['parentId'] as Uuid];
+    const inCell = Object.values((parent?.['layoutGridCells'] ?? {}) as Record<string, Rec>).some(
+      (cell) => ((cell['shapes'] as string[] | undefined) ?? []).includes(id!),
+    );
+    push(run, p, (w) => inCell && /grid layout: the copy was not assigned/.test(w));
+    placed.push({ spec, id: id!, slot });
+  }
+  const counts = new Map<string, number>();
+  for (const { spec, id, slot } of placed) {
+    await instanceOverrides(run, spec, id, slot);
+    const r = spec.resolved;
+    const comp = componentFullName(r.component);
+    const what = r.variant ? `${comp} / ${r.variant}` : comp;
+    const k = `"${spec.label}"\u0000${what}`;
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  const switched: string[] = [];
+  for (const sw of input.switches ?? []) {
+    const line = switchCopy(run, sw);
+    if (line) switched.push(line);
+  }
+  const lines = [...counts].map(([k, n]) => {
+    const [label, what] = k.split('\u0000');
+    return `${label}${n > 1 ? ` ×${n}` : ''} (${what})`;
+  });
+  lines.push(...switched);
+  const base = input.base;
+  const composed = composePlans(file, [
+    () =>
+      ({
+        changes: run.changes,
+        inverse: [],
+        preconditions: [],
+        diff: [],
+        warnings: [],
+        rootIds: base.rootIds,
+        ...(run.intents.length ? { intents: run.intents } : {}),
+      }) as WritePlan,
+  ]);
+  const sim = simulate(file, run.changes, { intents: run.intents });
+  const warnings = [...new Set([...base.warnings, ...run.warnings, ...composed.warnings])];
+  for (const h of sim.hazards) warnings.push(`hazard: ${h}`);
+  const slotIds = new Set(input.slots.keys());
+  return {
+    ...composed,
+    preconditions: [
+      ...base.preconditions.filter((p) => !slotIds.has(p.shapeId)),
+      ...composed.preconditions,
+    ],
+    warnings,
+    atomic: true,
+    instances: { lines, overrides: run.overrides },
+    errors: run.errors,
+  };
+}
+
+/** Layout-item, size, name and paint of the copy root, then its layers. */
+async function instanceOverrides(run: Run, spec: InstanceSpec, id: Uuid, slot: Rec) {
+  const objects = objectsOf(run);
+  const copy = objects[id]!;
+  const parent = objects[copy.parentId as Uuid];
+  const attrs: Rec = {};
+  if (layoutOf(parent)) {
+    for (const k of [
+      'layoutItemMargin',
+      'layoutItemMarginType',
+      'layoutItemAbsolute',
+      'layoutItemZIndex',
+      'layoutItemAlignSelf',
+    ]) {
+      if (slot[k] !== undefined && !deepEqual(slot[k], copy[k])) attrs[k] = slot[k];
+    }
+    const style = parseStyle(spec.el.attrs.get('style'));
+    for (const [css, attr] of [
+      ['min-width', 'layoutItemMinW'],
+      ['max-width', 'layoutItemMaxW'],
+      ['min-height', 'layoutItemMinH'],
+      ['max-height', 'layoutItemMaxH'],
+    ] as const) {
+      if (style.has(css) && slot[attr] !== undefined) attrs[attr] = slot[attr];
+    }
+    for (const [axis, attr] of [
+      ['w', 'layoutItemHSizing'],
+      ['h', 'layoutItemVSizing'],
+    ] as const) {
+      // `auto` (hug) only on a board with a layout of its own
+      const want = spec.sizing[axis];
+      if (want === 'auto' && !layoutOf(copy)) {
+        run.warnings.push(`"${spec.label}": hug sizing needs a flex/grid copy root; kept fixed`);
+        continue;
+      }
+      if (want && (copy[attr] ?? 'fix') !== want) attrs[attr] = want;
+    }
+  }
+  // fill axes are sized by the layout pass; px sizes resize the copy
+  const sb = boxOf(slot as ShapeRec);
+  const cb = boxOf(copy);
+  if (spec.authored.w && Math.abs(sb.width - cb.width) > 0.01) attrs['width'] = sb.width;
+  if (spec.authored.h && Math.abs(sb.height - cb.height) > 0.01) attrs['height'] = sb.height;
+  const name = spec.el.attrs.get(ATTR.name);
+  if (name !== undefined && name !== copy.name) attrs['name'] = name;
+  Object.assign(attrs, layerAttrs(run, spec.el, copy, spec.label, false));
+  if (Object.keys(attrs).length) {
+    const resized = 'width' in attrs || 'height' in attrs;
+    push(
+      run,
+      planOverride(run.scratch, id, attrs),
+      (w) =>
+        // a layout board lays its children out again (the layout pass)
+        resized && !!layoutOf(copy) && /children were not/.test(w),
+    );
+  }
+  await scopeOverrides(run, spec.el, id, spec.label);
+}
+
+/** Text on the instance element itself, then its `data-name` children. */
+async function scopeOverrides(run: Run, el: MElement, scopeId: Uuid, label: string) {
+  const elementKids = el.children.some((c) => c.type === 'element');
+  if (!elementKids && textContent(el).trim()) {
+    const objects = objectsOf(run);
+    const texts = [scopeId, ...descendants(objects, scopeId)].filter(
+      (i) => objects[i]?.type === 'text',
+    );
+    if (texts.length === 1) await textOverride(run, el, texts[0]!, label);
+    else
+      run.warnings.push(
+        `"${label}": text "${textContent(el).trim().slice(0, 40)}" ignored: the copy has ${texts.length} text layers; name the one to change with a data-name child`,
+      );
+  }
+  await walkOverrides(run, el, scopeId, label, []);
+}
+
+function resolveIn(run: Run, scopeId: Uuid, refs: string[], label: string): Uuid | undefined {
+  const m = mapOverrides(run.scratch, run.libs, scopeId, refs);
+  for (const r of refs) if (m.ids[r]) return m.ids[r];
+  const name = refs[refs.length - 1]!;
+  const amb = refs.find((r) => m.ambiguous.includes(r));
+  if (amb) {
+    run.warnings.push(
+      `"${label}": layer "${amb}" matches ${m.candidates[amb]!.length} layers (${m.candidates[amb]!.map((c) => c.path).join(', ')}); nest the override in its parent's data-name or write the path`,
+    );
+  } else {
+    const objects = objectsOf(run);
+    const names = descendants(objects, scopeId)
+      .map((i) => String(objects[i]?.name ?? ''))
+      .filter(Boolean);
+    run.warnings.push(
+      `"${label}": no layer "${name}" in the copy (layers: ${[...new Set(names)].slice(0, 20).join(', ')}); ignored`,
+    );
+  }
+  return undefined;
+}
+
+async function walkOverrides(
+  run: Run,
+  el: MElement,
+  scopeId: Uuid,
+  label: string,
+  path: string[],
+): Promise<void> {
+  for (const c of el.children) {
+    if (c.type !== 'element') continue;
+    const name = c.attrs.get(ATTR.name);
+    if (name === undefined) {
+      if (c.children.some((k) => k.type === 'element'))
+        await walkOverrides(run, c, scopeId, label, path);
+      else if (textContent(c).trim())
+        run.warnings.push(
+          `"${label}": <${c.tag}> "${textContent(c).trim().slice(0, 40)}" has no data-name: not matched to a layer, ignored`,
+        );
+      continue;
+    }
+    const full = [...path, name].join(' / ');
+    const id = resolveIn(run, scopeId, path.length ? [full, name] : [name], label);
+    if (!id) continue;
+    const ref = c.attrs.get(ATTR.component);
+    const variant = c.attrs.get(ATTR.variant);
+    if (ref !== undefined || variant !== undefined) {
+      swapNested(run, id, ref, variant, `${label} / ${name}`);
+      const target = objectsOf(run)[id]!;
+      const attrs = layerAttrs(run, c, target, `${label} / ${name}`, false);
+      if (Object.keys(attrs).length) {
+        push(run, planOverride(run.scratch, id, attrs));
+        run.overrides++;
+      }
+      await scopeOverrides(run, c, id, `${label} / ${name}`);
+      continue;
+    }
+    const target = objectsOf(run)[id]!;
+    if (target.type === 'text') {
+      await textOverride(run, c, id, `${label} / ${name}`, true);
+      continue;
+    }
+    const attrs = layerAttrs(run, c, target, `${label} / ${name}`, true);
+    if (Object.keys(attrs).length) {
+      push(run, planOverride(run.scratch, id, attrs));
+      run.overrides++;
+    }
+    await walkOverrides(run, c, scopeId, label, [...path, name]);
+  }
+}
+
+/** Nested `data-component` / `data-variant` on a nested copy: swap it. */
+function swapNested(
+  run: Run,
+  id: Uuid,
+  ref: string | undefined,
+  variant: string | undefined,
+  label: string,
+): void {
+  const target = objectsOf(run)[id]!;
+  const current = target['componentId'] as Uuid | undefined;
+  if (!current || !target['shapeRef']) {
+    run.warnings.push(`"${label}": not a nested component copy; data-component ignored`);
+    return;
+  }
+  try {
+    const r = resolveComponentRef(run.scratch, run.libs, {
+      component: ref !== undefined ? stripIdPrefix(ref) : current,
+      ...(variant ? { variant } : {}),
+    });
+    for (const w of r.warnings) run.warnings.push(`"${label}": ${w}`);
+    if (r.componentId === current) return;
+    push(run, planSwap(run.scratch, run.libs, id, r.componentId, { libraryFileId: r.fileId }));
+    run.overrides++;
+  } catch (err) {
+    if (!(err instanceof ComponentError)) throw err;
+    run.warnings.push(`"${label}": ${err.message}; not swapped`);
+  }
+}
+
+/**
+ * Attributes an override element sets on a (non-text) layer: `data-hidden`
+ * and paint (`background`, `border`, `opacity`… with `var(--token)`).
+ * Anything else in its style is warned (`warnRest`), never silently dropped.
+ */
+function layerAttrs(
+  run: Run,
+  el: MElement,
+  shape: ShapeRec,
+  label: string,
+  warnRest: boolean,
+): Rec {
+  const attrs: Rec = {};
+  if (el.attrs.has(ATTR.hidden) && !shape['hidden']) attrs['hidden'] = true;
+  const style = parseStyle(el.attrs.get('style'));
+  const paint = new Set([...style.keys()].filter((p) => OVERRIDE_PAINT.test(p)));
+  const rest = [...style.keys()].filter(
+    (p) => !paint.has(p) && !(shape.type === 'text' && TEXT_PROPS.has(p)),
+  );
+  if (warnRest && rest.length)
+    run.warnings.push(
+      `"${label}": ${rest.join(', ')} ignored on a layer override (overrides take text, data-hidden and paint: background, border, opacity…)`,
+    );
+  if (paint.size && shape.type !== 'text') {
+    const ctx: MapContext = {
+      shape,
+      type: String(shape.type),
+      parentLayout: null,
+      parentRow: true,
+      ownLayout: layoutOf(shape),
+      size: boxOf(shape),
+      label: `"${label}"`,
+      tokens: run.tokens,
+      resolveImageUrl: DEFAULT_IMAGE_URL,
+      errors: run.errors,
+      warnings: run.warnings,
+    };
+    const r = mapDecls(paint, style, ctx);
+    for (const [k, v] of Object.entries(r.attrs)) if (!deepEqual(v, shape[k])) attrs[k] = v;
+    const applied = { ...(shape['appliedTokens'] as Record<string, string> | undefined) };
+    for (const [k, v] of Object.entries(r.tokens)) {
+      if (v === null) delete applied[k];
+      else applied[k] = v;
+    }
+    if (!deepEqual(applied, shape['appliedTokens'] ?? {})) attrs['appliedTokens'] = applied;
+  } else if (paint.size) {
+    run.warnings.push(
+      `"${label}": ${[...paint].join(', ')} ignored: a text has no box (style the board around it)`,
+    );
+  }
+  return attrs;
+}
+
+/** How a stored text reads in the dialect (its paragraphs). */
+async function storedParagraphs(run: Run, id: Uuid): Promise<TextParaM[]> {
+  const nodes = await editableNodes(
+    { objects: objectsOf(run), file: run.scratch },
+    [id],
+    run.serialize,
+  );
+  const el = nodes.find((n): n is MElement => n.type === 'element');
+  return el ? readTextParagraphs(el) : [];
+}
+
+/**
+ * Text override: the element's text (and inline text styles) on a text
+ * layer of the copy. Unstyled text keeps the main's typography: the
+ * element's paragraphs inherit the stored styles, so only what it writes
+ * differs. Edited with the patch planner's text editor, sent as one
+ * `planOverride` of `content` (+ `hidden`).
+ */
+async function textOverride(
+  run: Run,
+  el: MElement,
+  id: Uuid,
+  label: string,
+  ownAttrs = false,
+): Promise<void> {
+  const shape = objectsOf(run)[id]!;
+  const attrs: Rec = ownAttrs ? layerAttrs(run, el, shape, label, true) : {};
+  const base = await storedParagraphs(run, id);
+  const style = parseStyle(el.attrs.get('style'));
+  const own = new Map([...style].filter(([k]) => TEXT_PROPS.has(k)));
+  const first = base[0]?.leaves[0]?.decls ?? base[0]?.decls ?? new Map<string, string>();
+  const hasText = textContent(el).trim() !== '';
+  let next: TextParaM[] | undefined;
+  if (hasText) {
+    const inherited = new Map([...(base[0]?.decls ?? []), ...first]);
+    next = readTextParagraphs(el, inherited);
+  } else if (own.size) {
+    next = base.map((p) => ({
+      decls: new Map([...p.decls, ...own]),
+      leaves: p.leaves.map((l) => ({ ...l, decls: new Map([...l.decls, ...own]) })),
+    }));
+  }
+  if (next && !textsEqual(base, next)) {
+    const ctx: TextMapContext = {
+      tokens: run.tokens,
+      label: `"${label}"`,
+      errors: run.errors,
+      warnings: run.warnings,
+      ...(run.catalog ? { catalog: run.catalog } : {}),
+    };
+    const r = editTextContent(shape['content'] as Rec, base, next, ctx);
+    if (!deepEqual(r.content, shape['content'])) attrs['content'] = r.content;
+    if (r.fillToken !== undefined) {
+      const applied = { ...(shape['appliedTokens'] as Record<string, string> | undefined) };
+      if (r.fillToken === null) delete applied['fill'];
+      else applied['fill'] = r.fillToken;
+      if (!deepEqual(applied, shape['appliedTokens'] ?? {})) attrs['appliedTokens'] = applied;
+    }
+  }
+  if (Object.keys(attrs).length) {
+    push(run, planOverride(run.scratch, id, attrs));
+    run.overrides++;
+  }
+}
+
+/**
+ * Patch: an existing copy whose `data-component` / `data-variant` changed.
+ * A new component is a swap keeping the overrides; a new variant formula is
+ * one `planSwitchVariant` per changed property (Penpot's switch, keeping
+ * overrides where both variants agree).
+ */
+function switchCopy(run: Run, sw: CopySwitch): string | undefined {
+  const shape = objectsOf(run)[sw.id];
+  if (!shape) return undefined;
+  const label = `"${sw.label}"`;
+  try {
+    if (sw.component !== undefined) {
+      const r = resolveComponentRef(run.scratch, run.libs, {
+        component: stripIdPrefix(sw.component),
+        ...(sw.variant ? { variant: sw.variant } : {}),
+      });
+      for (const w of r.warnings) run.warnings.push(`${label}: ${w}`);
+      if (r.componentId === shape['componentId']) return undefined;
+      push(
+        run,
+        planSwap(run.scratch, run.libs, sw.id, r.componentId, {
+          libraryFileId: r.fileId,
+          keepTouched: true,
+        }),
+      );
+      return `${label} swapped to ${componentFullName(r.component)}${r.variant ? ` / ${r.variant}` : ''}`;
+    }
+    const want = parseFormula(sw.variant ?? '');
+    const was = parseFormula(sw.oldVariant ?? '');
+    let componentId = shape['componentId'] as Uuid;
+    for (const [prop, value] of want) {
+      if (was.get(prop) === value) continue;
+      const p = planSwitchVariant(run.scratch, run.libs, sw.id, { property: prop, value });
+      push(run, p);
+      componentId = p.componentId;
+    }
+    const lib = run.libs.find((l) => l.id === shape['componentFile']) ?? run.scratch;
+    const comp = (lib.data.components ?? {})[componentId] as unknown as ComponentRecord | undefined;
+    const got = new Map((comp?.variantProperties ?? []).map((p) => [p.name, p.value]));
+    const off = [...want].filter(([k, v]) => got.get(k) !== v);
+    if (off.length)
+      run.warnings.push(
+        `${label}: no variant with ${sw.variant}; switched to the closest, ${[...got].map(([k, v]) => `${k}=${v}`).join(', ')}`,
+      );
+    return `${label} switched to ${comp ? componentFullName(comp) : componentId} / ${[...got].map(([k, v]) => `${k}=${v}`).join(', ')}`;
+  } catch (err) {
+    if (!(err instanceof ComponentError)) throw err;
+    run.errors.push(`${label}: ${err.message}`);
+    return undefined;
+  }
+}
+
+function parseFormula(s: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const part of s.split(',')) {
+    const i = part.indexOf('=');
+    if (i < 0) continue;
+    const k = part.slice(0, i).trim();
+    if (k) out.set(k, part.slice(i + 1).trim());
+  }
+  return out;
+}

@@ -118,6 +118,14 @@ import { multiply, rotationFlipMatrix, type Matrix } from '@penpot-tools/penpot-
 import { mergeKept, orderOps, type StructOp } from './structure.ts';
 import { baseShape, newId, svgShapes } from './build.ts';
 import { tokenCssValue } from './import.ts';
+import {
+  extractInstances,
+  INSTANCE_ATTR,
+  planInstanceSlots,
+  type CopySwitch,
+  type InstanceReport,
+  type InstanceSpec,
+} from './instances.ts';
 
 export type TextMeasurer = (inputs: MeasureTextInput[]) => Promise<MeasuredText[]>;
 
@@ -147,6 +155,8 @@ export interface MarkupPatchInput {
   /** Must match the options `get_html` used to serialize. */
   serialize?: EditableMarkupOptions;
   fontCatalog?: FontCatalog;
+  /** Linked libraries: new `data-component` elements and variant switches of library copies. */
+  libraries?: readonly ReplicaFile[];
   /**
    * The file's latest revision, when `file` is an older read (the snapshot
    * the markup's header `rev=` names, possibly advanced by one's own writes).
@@ -344,7 +354,7 @@ function buildTree(
     }
     const t: TNode = {
       el: n,
-      key: existing ? id! : newId(),
+      key: existing ? id! : ((n.attrs.get(INSTANCE_ATTR) as Uuid | undefined) ?? newId()),
       existing,
       type,
       parent,
@@ -393,7 +403,7 @@ function index(
  * value now: the author's fallback is used, with a warning. The reference
  * itself is applied by name either way.
  */
-function tokenResolver(
+export function tokenResolver(
   file: ReplicaFile,
   extra: MarkupPatchInput['tokens'],
   warnings: string[],
@@ -462,7 +472,10 @@ export function markupReadRev(markup: string): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePlan> {
+/** A patch plan; `instances` reports the component copies it made or switched. */
+export type MarkupPatchPlan = WritePlan & { instances?: InstanceReport };
+
+export async function planMarkupPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   try {
     return await planPatch(input);
   } catch (err) {
@@ -478,7 +491,7 @@ export async function planMarkupPatch(input: MarkupPatchInput): Promise<WritePla
   }
 }
 
-async function planPatch(input: MarkupPatchInput): Promise<WritePlan> {
+async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   const { file, pageId } = input;
   const objects = pageObjects(file, pageId);
   const rootId = rootIdOf(objects);
@@ -497,6 +510,25 @@ async function planPatch(input: MarkupPatchInput): Promise<WritePlan> {
   const parsed = parseHtml(input.markup);
   for (const e of parsed.errors) errors.push(`HTML: ${e}`);
   const baseTree = buildTree(baseAst, objects, []);
+  // new `data-component` elements → slots (instances.ts)
+  const specs: InstanceSpec[] = /data-(component|variant)/i.test(input.markup)
+    ? extractInstances(
+        parsed.nodes,
+        {
+          file,
+          ...(input.libraries ? { libraries: input.libraries } : {}),
+          topLayout: pageMode
+            ? { layout: null, row: true }
+            : {
+                layout: layoutOf(objects[target.parentId as Uuid]),
+                row: isRowFlex(objects[target.parentId as Uuid]),
+              },
+          mode: 'patch',
+        },
+        warnings,
+      )
+    : [];
+  const switches: CopySwitch[] = [];
   splitBoxedText(parsed.nodes, warnings);
   const newTree = buildTree(parsed.nodes, objects, errors);
   const baseById = index(baseTree);
@@ -652,6 +684,11 @@ async function planPatch(input: MarkupPatchInput): Promise<WritePlan> {
       changed,
       alignItemsOf(t),
     );
+    // a copy whose component / variant changed: switched after the edits
+    if (isCopyHead(shape)) {
+      const sw = copySwitch(t, b, shape, errors);
+      if (sw) switches.push(sw);
+    }
     // opaque content
     if (t.opaque && t.type !== 'text' && !sameOpaqueContent(t.el, b.el)) {
       const norm = (el: MElement) => serializeNodes(el.children).replace(/\s+/g, ' ').trim();
@@ -1543,7 +1580,9 @@ async function planPatch(input: MarkupPatchInput): Promise<WritePlan> {
     for (const a of READ_ONLY_ATTRS) {
       if (t.el.attrs.has(a))
         errors.push(
-          `${t.label}: ${a} on a new element — instantiate components with the components tool`,
+          a === ATTR.main
+            ? `${t.label}: data-main on a new element — create components with the components tool (create)`
+            : `${t.label}: ${a} on a new element needs data-component (the component to copy)`,
         );
     }
     if (t.type === 'text') {
@@ -1704,7 +1743,7 @@ async function planPatch(input: MarkupPatchInput): Promise<WritePlan> {
       ...orderNew.filter((t) => !t.parent).map((t) => t.key),
     ]),
   ];
-  return {
+  const plan: WritePlan = {
     changes,
     inverse: sim.inverse,
     preconditions,
@@ -1713,6 +1752,22 @@ async function planPatch(input: MarkupPatchInput): Promise<WritePlan> {
     rootIds: rootIds.filter((id) => id !== rootId || pageMode) as Uuid[],
     atomic: true,
   };
+  if (!specs.length && !switches.length) return plan;
+  const withCopies = await planInstanceSlots({
+    file,
+    pageId,
+    ...(input.libraries ? { libraries: input.libraries } : {}),
+    base: plan,
+    slots: new Map(specs.map((s) => [s.key, s])),
+    switches,
+    tokens,
+    ...(input.fontCatalog ? { catalog: input.fontCatalog } : {}),
+    serialize: sopts,
+  });
+  if (withCopies.errors.length) throw new MarkupError(withCopies.errors);
+  const { errors: _e, ...out } = withCopies;
+  void _e;
+  return out;
 }
 
 function addObj(shape: Rec, pageId: Uuid, parentId: Uuid, index: number | undefined): Change {
@@ -1793,6 +1848,50 @@ function findImageMeta(
 // data-* attributes and texts of existing layers
 // ---------------------------------------------------------------------------
 
+/** Top copy root (what the markup prints `data-component` on). */
+function isCopyHead(shape: ShapeRec | undefined): boolean {
+  return !!shape?.['componentId'] && !!shape['componentRoot'] && !shape['mainInstance'];
+}
+
+/**
+ * `data-component` / `data-variant` changed on a copy: a swap or a variant
+ * switch, which replaces the copy's layers, so nothing inside it may change
+ * in the same patch.
+ */
+function copySwitch(t: TNode, b: TNode, shape: ShapeRec, errors: string[]): CopySwitch | null {
+  const comp = t.el.attrs.get(ATTR.component);
+  const variant = t.el.attrs.get(ATTR.variant);
+  const oldComp = b.el.attrs.get(ATTR.component);
+  const oldVariant = b.el.attrs.get(ATTR.variant);
+  const compChanged = comp !== oldComp;
+  if (!compChanged && variant === oldVariant) return null;
+  if (comp === undefined) {
+    errors.push(
+      `${t.label}: data-component removed; detach the copy with the components tool (detach)`,
+    );
+    return null;
+  }
+  if (!compChanged && variant === undefined) {
+    errors.push(`${t.label}: data-variant removed; write the variant to switch to`);
+    return null;
+  }
+  const norm = (el: MElement) => serializeNodes(el.children).replace(/\s+/g, ' ').trim();
+  if (norm(t.el) !== norm(b.el)) {
+    errors.push(
+      `${t.label}: its ${compChanged ? 'component' : 'variant'} changes and so do layers inside it; switching replaces them: change data-${compChanged ? 'component' : 'variant'} alone, then re-read and edit`,
+    );
+    return null;
+  }
+  void shape;
+  return {
+    id: t.key,
+    label: t.el.attrs.get(ATTR.name) ?? t.key,
+    ...(compChanged ? { component: comp } : {}),
+    ...(variant !== undefined ? { variant } : {}),
+    ...(oldVariant !== undefined ? { oldVariant } : {}),
+  };
+}
+
 function diffDataAttrs(
   t: TNode,
   b: TNode,
@@ -1821,10 +1920,13 @@ function diffDataAttrs(
   if (t.el.attrs.has(ATTR.locked) !== b.el.attrs.has(ATTR.locked)) {
     edit(t.key).attrs['blocked'] = t.el.attrs.has(ATTR.locked);
   }
+  const copyHead = isCopyHead(shape);
   for (const a of READ_ONLY_ATTRS) {
+    // a copy's component / variant: swap / switch (planned with the copies)
+    if (copyHead && (a === ATTR.component || a === ATTR.variant)) continue;
     if (get(t, a) !== get(b, a)) {
       errors.push(
-        `${t.label}: ${a} is read-only here (swap / detach / variants go through the components tool)`,
+        `${t.label}: ${a} is read-only here (only a copy's data-component / data-variant can change; mains go through the components tool)`,
       );
     }
   }

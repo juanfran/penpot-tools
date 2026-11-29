@@ -68,3 +68,61 @@ describe('write_markup import into a flex board', () => {
     expect(objs[s.r1]!['x']).toBe(50);
   });
 });
+
+describe('write_markup: data-component copies', () => {
+  function withTile() {
+    const s = scene();
+    const tile = frame({ name: 'Tile', x: 0, y: 300, width: 60, height: 40 });
+    const bg = rect({
+      name: 'Bg',
+      parentId: tile.id,
+      frameId: tile.id,
+      x: 0,
+      y: 300,
+      width: 60,
+      height: 40,
+    });
+    seed(s.file, s.file.pageId, [tile, bg]);
+    return { ...s, tile: tile.id };
+  }
+
+  it('import: copies in the flex flow, overrides, one write; reported compactly', async () => {
+    const s = withTile();
+    h = await createTestServer({ files: [s.file] });
+    const made = await h.callTool('components', { ops: [{ op: 'create', ids: s.tile }] });
+    expect(made.isError, made.text).toBe(false);
+    const res = await h.callTool('write_markup', {
+      mode: 'import',
+      target: s.row,
+      markup:
+        '<div data-component="Tile"></div>' +
+        '<div data-component="Tile" style="width:90px"><div data-name="Bg" style="background:#00ff00"></div></div>',
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toContain('copies: "Tile" ×2 (Tile) · 1 override');
+    const objs = objectsOf(h.penpotClient.server(s.file.id), s.file.pageId);
+    const flow = [...(objs[s.row]!['shapes'] as string[])].reverse().map((id) => objs[id]!);
+    expect(flow.map((o) => o['name'])).toEqual(['R1', 'Tile', 'Tile']);
+    expect(flow[1]!['componentRoot']).toBe(true);
+    // laid out by the layout pass: R1 (20) + gap 10, then 60 + gap 10
+    expect([flow[1]!['x'], flow[2]!['x']]).toEqual([30, 100]);
+    expect(flow[2]!['width']).toBe(90);
+  });
+
+  it('components instantiate: above without parent lands next to that sibling', async () => {
+    const s = withTile();
+    h = await createTestServer({ files: [s.file] });
+    const res = await h.callTool('components', {
+      ops: [
+        { op: 'create', ids: s.tile },
+        { op: 'instantiate', component: '$0', above: s.r1 },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    const objs = objectsOf(h.penpotClient.server(s.file.id), s.file.pageId);
+    const flow = [...(objs[s.row]!['shapes'] as string[])].reverse();
+    expect(flow).toHaveLength(2);
+    expect(objs[flow[0]!]!['componentRoot']).toBe(true);
+    expect(flow[1]).toBe(s.r1);
+  });
+});
