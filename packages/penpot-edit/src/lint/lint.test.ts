@@ -576,10 +576,16 @@ describe('untokenized-value', () => {
         'Box',
         'warning',
         'fill',
-        'fill #3366ff not tokenized: use {color.brand} (or color.ink)',
+        'fill #3366ff not tokenized: use {color.brand} (or color.ink); several match: link one with tokens op apply',
         'color.brand',
       ],
-      ['Box', 'warning', 'radius', 'radius 8px not tokenized: use {radius.m}', 'radius.m'],
+      [
+        'Box',
+        'warning',
+        'radius',
+        'radius 8px not tokenized: use {radius.m}; tokens op link-matching links it',
+        'radius.m',
+      ],
       ['Odd', 'info', 'fill', 'fill #123456 not tokenized (no token has this value)', undefined],
     ]);
   });

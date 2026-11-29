@@ -76,6 +76,10 @@ export interface MeasureInput {
   html: string;
   tokensCss?: string;
   fontsCss?: string;
+  /** Rules that must win over the page's own (library typographies forced with `!important`). */
+  extraCss?: string;
+  /** Font families `extraCss` uses: loaded like the page's own (`autoLoadFonts`). */
+  extraFamilies?: string[];
   background?: string;
   maxWidth?: number;
   maxHeight?: number;
@@ -206,7 +210,15 @@ export function headWarnings(html: string): string[] {
   ];
 }
 
-function buildDocument({ tokensCss, fontsCss, background }: MeasureInput, inner: string): string {
+/** A declaration the font scanners read (`familiesInHtml`, `detectFontFamilies`). */
+export function familyHint(family: string): string {
+  return `<i style='font-family: "${family.replace(/["'<>]/g, '')}"'></i>`;
+}
+
+function buildDocument(
+  { tokensCss, fontsCss, extraCss, background }: MeasureInput,
+  inner: string,
+): string {
   const bg = background ?? '#ffffff';
   return `<!DOCTYPE html>
 <html lang="en">
@@ -216,6 +228,7 @@ function buildDocument({ tokensCss, fontsCss, background }: MeasureInput, inner:
 <style data-penpot-preflight>${PREFLIGHT_CSS}</style>
 ${tokensCss ? `<style data-penpot-tokens>${tokensCss}</style>` : ''}
 ${fontsCss ? `<style data-penpot-fonts>${fontsCss}</style>` : ''}
+${extraCss ? `<style data-penpot-typography>${extraCss}</style>` : ''}
 <style>
   html, body { background: ${bg}; }
   #penpot-root { position: relative; }
@@ -245,7 +258,8 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
   // stored width is for the wrong font.
   let resolvedFontsCss = input.fontsCss;
   if (!resolvedFontsCss && input.autoLoadFonts !== false) {
-    const auto = await autoFontsCssFor(input.html, input.fontFetch);
+    const scanned = [input.html, ...(input.extraFamilies ?? []).map(familyHint)].join('\n');
+    const auto = await autoFontsCssFor(scanned, input.fontFetch);
     if (auto.css) {
       resolvedFontsCss = auto.css;
     } else if (auto.families.length > 0) {

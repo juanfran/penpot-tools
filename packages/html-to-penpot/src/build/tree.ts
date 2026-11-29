@@ -13,6 +13,8 @@ import { gridLayoutFromComputed } from '../layout/grid';
 import { layoutItemFromComputed, type LayoutItemOptions } from '../layout/layout-item';
 import { linkTreeTokens } from '../tokens/apply';
 import type { TokenCatalog } from '../tokens/link';
+import type { Typography } from '@penpot-tools/converter/types';
+import { applyTypographyToContent, typographyConflicts } from './typography';
 import { newShapeId } from './shape-id';
 import { allocateIds } from './ids';
 import { matrixScale, nodeMatrices, shapeGeometry } from './geometry';
@@ -50,6 +52,12 @@ export interface BuildTreeInput {
   fontCatalog?: FontCatalog;
   /** The target file's tokens (`var(--x)` links only to these; see `tokens/link.ts`). */
   tokens?: TokenCatalog;
+  /**
+   * `data-typography` values that name a library typography of the target
+   * file (`build/typography.ts`), and that file's id. Texts at or below such
+   * an element are linked to it; other values are reported.
+   */
+  typographies?: { resolved: ReadonlyMap<string, Typography>; fileId?: string | undefined };
 }
 
 /** A text shape whose size/position-data the async pass measures. */
@@ -93,6 +101,18 @@ export interface BuildTreeResult {
 }
 
 type ShapeRecord = Record<string, unknown> & { id: Uuid; type: string; name: string };
+
+/** `appliedTokens` keys a library typography excludes (penpot-edit `TYPOGRAPHY_KEYS`). */
+const TYPOGRAPHY_TOKEN_KEYS = [
+  'fontFamily',
+  'fontSize',
+  'fontWeight',
+  'letterSpacing',
+  'lineHeight',
+  'textCase',
+  'textDecoration',
+  'typography',
+];
 
 /** Name of a root without data-name: text content, id/aria/class, else `New design`. */
 function rootFallbackName(node: MeasuredNode, kind: string): string {
@@ -239,6 +259,26 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
   };
   for (const [i, w] of autoMargins.notes) warnFor(nodes[i]!)(w);
   const kinds = nodes.map((n) => kindOf(n, warnFor(n)));
+  // `data-typography`: the nearest element naming a typography of the file.
+  const typographyTexts = new Set<Uuid>();
+  const typographyOf = (n: MeasuredNode): { ref: string; typography: Typography } | undefined => {
+    for (let cur: MeasuredNode | undefined = n; cur; ) {
+      const ref = cur.dataAttrs['data-typography'];
+      const t = ref !== undefined ? input.typographies?.resolved.get(ref) : undefined;
+      if (ref !== undefined && t) return { ref, typography: t };
+      cur = cur.parentIndex !== null ? nodes[cur.parentIndex] : undefined;
+    }
+    return undefined;
+  };
+  for (const n of nodes) {
+    const ref = n.dataAttrs['data-typography'];
+    if (ref === undefined || input.typographies?.resolved.has(ref)) continue;
+    warnFor(n)(
+      input.typographies?.fileId
+        ? `data-typography "${ref}" is not a typography of this file; the text keeps its own styles`
+        : `data-typography="${ref}" is not resolved (no library typographies given); the text keeps its own styles`,
+    );
+  }
   // Padded single-child boxes become flex boards that follow their content.
   planBoxLayouts(nodes, kinds);
 
@@ -522,6 +562,23 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         ...(node.textVerticalAlign ? { verticalAlign: node.textVerticalAlign } : {}),
       });
       for (const w of t.warnings) warn(w);
+      const typo = typographyOf(node);
+      if (typo && input.typographies?.fileId) {
+        // Laid out with the typography already (forced CSS): store its exact values + ref.
+        t.content = applyTypographyToContent(
+          t.content as unknown as Record<string, unknown>,
+          typo.typography as unknown as Record<string, unknown>,
+          input.typographies.fileId,
+        ) as unknown as typeof t.content;
+        typographyTexts.add(id);
+        const conflicts = typographyConflicts(
+          [node.inlineStyle, ...(node.textRuns ?? []).flatMap((r) => r.inlineStyles ?? [])],
+          typo.typography,
+          input.fontCatalog,
+        );
+        if (conflicts.length)
+          warn(`data-typography "${typo.ref}" overrides ${conflicts.join(', ')}`);
+      }
       const tBox = {
         x: t.box.x + offset.x,
         y: t.box.y + offset.y,
@@ -841,6 +898,20 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     catalog: input.tokens,
     warnFor,
   });
+  // A library typography excludes typography tokens (Penpot unapplies them).
+  for (const id of typographyTexts) {
+    const s = byId.get(id);
+    const applied = s?.['appliedTokens'] as Record<string, string> | undefined;
+    if (!s || !applied) continue;
+    const dropped = TYPOGRAPHY_TOKEN_KEYS.filter((k) => k in applied);
+    if (!dropped.length) continue;
+    const names = dropped.map((k) => `${k}=${applied[k]}`).join(', ');
+    for (const k of dropped) delete applied[k];
+    if (!Object.keys(applied).length) delete s['appliedTokens'];
+    const n = shapeToNode.get(id);
+    if (n !== undefined)
+      warnFor(nodes[n]!)(`the library typography replaces token(s) ${names} (not linked)`);
+  }
 
   for (const n of nodes) {
     const list = nodeWarnings.get(n.index);

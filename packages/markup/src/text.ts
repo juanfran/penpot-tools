@@ -19,6 +19,7 @@ import {
   type TextParagraphModel,
   type TextStyle,
 } from '@penpot-tools/penpot-text';
+import { applyTypographyToContent } from '@penpot-tools/html-to-penpot';
 import {
   parseColor,
   parseNumber,
@@ -713,29 +714,9 @@ function setFont(
 }
 
 /** Apply a library typography to every leaf. */
+/** Penpot `apply-typography` on a text content (shared with the importer). */
 export function applyTypography(content: Rec, typo: Rec, fileId: string): Rec {
-  const root = structuredClone(content) as Node;
-  const fields = [
-    'fontId',
-    'fontFamily',
-    'fontVariantId',
-    'fontSize',
-    'fontWeight',
-    'fontStyle',
-    'lineHeight',
-    'letterSpacing',
-    'textTransform',
-  ];
-  for (const { para } of paragraphsOf(root)) {
-    for (const leaf of [para, ...((para.children ?? []) as Node[])]) {
-      for (const f of fields)
-        if (typo[f] !== undefined && (f !== 'lineHeight' || leaf === para || 'lineHeight' in leaf))
-          leaf[f] = typo[f];
-      leaf['typographyRefId'] = typo['id'];
-      leaf['typographyRefFile'] = fileId;
-    }
-  }
-  return root;
+  return applyTypographyToContent(content, typo, fileId);
 }
 
 export function removeTypography(content: Rec): Rec {

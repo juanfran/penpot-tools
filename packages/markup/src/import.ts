@@ -139,6 +139,7 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<WriteP
   const bundle = await htmlToChanges(input.markup, {
     autoLoadFonts: !input.penpot,
     tokens: tokenCatalogOf(file),
+    typographies: { fileId: file.id, typographies: Object.values(file.data.typographies ?? {}) },
     ...(tokensCss ? { tokensCss } : {}),
     ...input.build,
     pageId,

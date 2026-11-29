@@ -98,7 +98,7 @@ new top-level layers).
 | `data-grow`                                   | Text grow type `auto-width \| auto-height`; absent = `fixed`                                                                                                                                   | grow type + re-measure                                 |
 | `data-hidden`                                 | Hidden layer (never `display:none`, which would lose `display:flex`)                                                                                                                           | hide / show                                            |
 | `data-locked`                                 | Blocked layer                                                                                                                                                                                  | lock / unlock                                          |
-| `data-typography`                             | Library typography of the whole text (`path / name`, or `id:<uuid>`)                                                                                                                           | apply / remove                                         |
+| `data-typography`                             | Library typography of the whole text (`path / name`, or `id:<uuid>`); on import also on a box, for the texts inside                                                                            | apply / remove                                         |
 | `data-component`, `data-main`, `data-variant` | Component instance root, main flag, variant properties                                                                                                                                         | read-only (components tool)                            |
 | `data-tokens="slot:name, …"`                  | Applied tokens the style cannot show                                                                                                                                                           | edited key by key                                      |
 | `var(--token, value)`                         | Applied token (`fill`, `strokeColor`, `strokeWidth`, `r1..r4`, `rowGap/columnGap`, `p1..p4`, `opacity`, `width/height`, `layoutItemMin/Max*`, text `fill`)                                     | sets that `appliedTokens` key and writes the value     |
@@ -184,7 +184,9 @@ kept"), tokens not defined in the file, font substitutions, inert
 ### CSS in import mode
 
 Whatever html-to-penpot supports (see its CLAUDE.md): the page is laid out by
-Chromium and boxes are copied. The new board is appended on top of its
+Chromium and boxes are copied. `planMarkupImport` passes the file's tokens and
+library typographies, so `var(--token)` and `data-typography` link like in
+patch mode (an unknown typography is warned and the text keeps its styles). The new board is appended on top of its
 siblings (no `index`) and, without `position`, placed 100px right of the
 existing content (top aligned with it).
 

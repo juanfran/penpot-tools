@@ -1,0 +1,235 @@
+import { describe, expect, it } from 'vitest';
+import { simulate } from '../simulate.ts';
+import { frame, makeFile, rect, seed, uuid } from '../testing/index.ts';
+import type { Shape } from '../types.ts';
+import { planLinkMatching } from './link-matching.ts';
+import { textShape, withTokens } from './testing.ts';
+
+type Rec = Record<string, unknown>;
+
+function page(shapes: Shape[]) {
+  const file = makeFile();
+  seed(file, file.pageId, shapes);
+  return file;
+}
+
+const fill = (c: string) => [{ fillColor: c, fillOpacity: 1 }];
+
+function after(file: ReturnType<typeof page>, plan: { changes: unknown[] }) {
+  const post = simulate(file, plan.changes as never).post;
+  return post.data.pagesIndex[file.pageId]!.objects as unknown as Record<string, Rec>;
+}
+
+function nodes(content: unknown): Rec[] {
+  const out: Rec[] = [];
+  const visit = (n: Rec) => {
+    if (n['type'] === 'paragraph' || typeof n['text'] === 'string') out.push(n);
+    for (const c of (n['children'] as Rec[] | undefined) ?? []) visit(c);
+  };
+  visit(content as Rec);
+  return out;
+}
+
+describe('planLinkMatching', () => {
+  it('links exact, theme-safe, unique matches and changes no value', () => {
+    const box = rect({ name: 'Box', fills: fill('#3366FF'), r1: 8, r2: 8, r3: 8, r4: 8 });
+    const odd = rect({ name: 'Odd', fills: fill('#123456') });
+    const row = frame({
+      name: 'Row',
+      fills: [],
+      layout: 'flex',
+      layoutFlexDir: 'row',
+      layoutGap: { rowGap: 0, columnGap: 16 },
+      layoutPadding: { p1: 16, p2: 16, p3: 16, p4: 16 },
+    });
+    const file = page([box, odd, row]);
+    withTokens(file, {
+      core: {
+        'color.brand': ['color', '#3366ff'],
+        'radius.m': ['border-radius', '8'],
+        'space.m': ['spacing', '16'],
+      },
+    });
+    const plan = planLinkMatching(file, { pageId: file.pageId });
+    const objects = after(file, plan);
+    expect(objects[box.id]!['appliedTokens']).toEqual({
+      fill: 'color.brand',
+      r1: 'radius.m',
+      r2: 'radius.m',
+      r3: 'radius.m',
+      r4: 'radius.m',
+    });
+    expect(objects[row.id]!['appliedTokens']).toEqual({
+      columnGap: 'space.m',
+      p1: 'space.m',
+      p2: 'space.m',
+      p3: 'space.m',
+      p4: 'space.m',
+    });
+    expect(objects[odd.id]!['appliedTokens']).toBeUndefined();
+    // Only appliedTokens: the values were already the tokens'.
+    for (const c of plan.changes as unknown as Rec[]) {
+      const attrs = ((c['operations'] as Rec[]) ?? []).map((o) => o['attr']);
+      expect(attrs.filter((a) => a !== 'appliedTokens' && a !== 'fills')).toEqual([]);
+    }
+    expect(objects[box.id]!['fills']).toEqual(fill('#3366ff'));
+    expect(plan.link.linked).toHaveLength(4);
+    expect(plan.link.summary).toBe(
+      'linked 4 values: {space.m} ×2, {color.brand} ×1, {radius.m} ×1',
+    );
+  });
+
+  it('lists ambiguous matches instead of linking them', () => {
+    const box = rect({ name: 'Box', fills: fill('#3366ff') });
+    const file = page([box]);
+    withTokens(file, {
+      core: { 'color.brand': ['color', '#3366ff'], 'color.ink': ['color', '{color.brand}'] },
+    });
+    const plan = planLinkMatching(file, { pageId: file.pageId });
+    expect(plan.changes).toEqual([]);
+    expect(plan.link.skipped).toEqual([
+      {
+        shapeId: box.id,
+        name: 'Box',
+        what: 'fill #3366ff',
+        reason: 'ambiguous',
+        candidates: ['{color.brand}', '{color.ink}'],
+      },
+    ]);
+    expect(plan.link.summary).toBe(
+      'linked nothing; 1 ambiguous (several match: apply one): "Box" fill #3366ff ({color.brand}, {color.ink})',
+    );
+  });
+
+  it('skips tokens whose value differs in another theme', () => {
+    const title = textShape({ name: 'Card title', leaf: { fills: fill('#2a211c') } });
+    const card = rect({ name: 'Card', fills: fill('#ff5500') });
+    const file = page([title, card]);
+    withTokens(
+      file,
+      {
+        core: { 'color.accent': ['color', '#ff5500'] },
+        'mode/light': { 'color.surface': ['color', '#ffffff'] },
+        'mode/dark': { 'color.surface': ['color', '#2a211c'] },
+      },
+      {
+        themes: { 'Mode/Light': ['core', 'mode/light'], 'Mode/Dark': ['core', 'mode/dark'] },
+        activeThemes: ['Mode/Dark'],
+      },
+    );
+    const plan = planLinkMatching(file, { pageId: file.pageId });
+    const objects = after(file, plan);
+    expect(objects[card.id]!['appliedTokens']).toEqual({ fill: 'color.accent' });
+    expect(objects[title.id]!['appliedTokens']).toBeUndefined();
+    expect(plan.link.skipped.map((s) => [s.name, s.reason, s.candidates])).toEqual([
+      ['Card title', 'theme-specific', ['{color.surface}']],
+    ]);
+  });
+
+  it('links a text to the library typography all its runs have, keeping its layout', () => {
+    const body = textShape({ name: 'Body' });
+    const positionData = structuredClone((body as unknown as Rec)['positionData']);
+    expect(positionData).toBeTruthy();
+    const loose = textShape({ name: 'Loose', leaf: { lineHeight: '1.5' } });
+    const file = page([body, loose]);
+    const typo = (id: string, name: string, lineHeight: string) => ({
+      id,
+      name,
+      path: 'Text',
+      fontId: 'sourcesanspro',
+      fontFamily: 'sourcesanspro',
+      fontVariantId: 'regular',
+      fontSize: '14',
+      fontWeight: '400',
+      fontStyle: 'normal',
+      lineHeight,
+      letterSpacing: '0',
+      textTransform: 'none',
+    });
+    const bodyId = uuid();
+    (file.data as unknown as Rec)['typographies'] = {
+      [bodyId]: typo(bodyId, 'Body', '1.2'),
+      x: typo('x', 'Loose 2', '2'),
+    };
+    const plan = planLinkMatching(file, { pageId: file.pageId });
+    const objects = after(file, plan);
+    for (const n of nodes(objects[body.id]!['content']))
+      expect(n).toMatchObject({ typographyRefId: bodyId, typographyRefFile: file.id });
+    expect(objects[body.id]!['positionData']).toEqual(positionData);
+    expect(plan.textsToMeasure).toEqual([]);
+    expect(nodes(objects[loose.id]!['content']).some((n) => n['typographyRefId'])).toBe(false);
+    expect(plan.link.summary).toBe('linked 1 value: typography "Text / Body" ×1');
+  });
+
+  it('links a typography token only when line height and spacing match too', () => {
+    const same = textShape({ name: 'Same' });
+    const tall = textShape({ name: 'Tall', leaf: { lineHeight: '1.5' } });
+    const file = page([same, tall]);
+    withTokens(file, {
+      core: {
+        'type.body': [
+          'typography',
+          { fontFamily: 'sourcesanspro', fontSize: '14', fontWeight: '400', lineHeight: '1.2' },
+        ],
+      },
+    });
+    const plan = planLinkMatching(file, { pageId: file.pageId });
+    const objects = after(file, plan);
+    expect(objects[same.id]!['appliedTokens']).toEqual({ typography: 'type.body' });
+    expect(objects[tall.id]!['appliedTokens']).toBeUndefined();
+    expect(plan.link.skipped.map((s) => [s.name, s.reason])).toEqual([['Tall', 'differs']]);
+  });
+
+  it('never links shapes inside component copies, mixed values or other kinds', () => {
+    const copy = rect({ name: 'Copy', shapeRef: uuid(), fills: fill('#3366ff') });
+    const two = textShape({ name: 'Two', leaf: { fills: fill('#3366ff') } });
+    const c = (two as unknown as Rec)['content'] as Rec;
+    const para = ((c['children'] as Rec[])[0]!['children'] as Rec[])[0]!;
+    const leaf = (para['children'] as Rec[])[0]!;
+    para['children'] = [leaf, { ...leaf, text: ' world', fills: fill('#000000') }];
+    const round = rect({ name: 'Round', fills: fill('#3366ff'), r1: 8, r2: 8, r3: 8, r4: 8 });
+    const file = page([copy, two, round]);
+    withTokens(file, {
+      core: { 'color.brand': ['color', '#3366ff'], 'radius.m': ['border-radius', '8'] },
+    });
+    const plan = planLinkMatching(file, { pageId: file.pageId, kinds: ['radius'] });
+    const objects = after(file, plan);
+    expect(objects[round.id]!['appliedTokens']).toEqual({
+      r1: 'radius.m',
+      r2: 'radius.m',
+      r3: 'radius.m',
+      r4: 'radius.m',
+    });
+    expect(objects[copy.id]!['appliedTokens']).toBeUndefined();
+    const all = planLinkMatching(file, { pageId: file.pageId });
+    const post = after(file, all);
+    expect(post[copy.id]!['appliedTokens']).toBeUndefined();
+    expect(post[two.id]!['appliedTokens']).toBeUndefined();
+    expect(all.link.skipped.map((s) => [s.name, s.what, s.reason])).toEqual([
+      ['Two', 'text colour #3366ff', 'mixed'],
+    ]);
+  });
+
+  it('links library colours when no token holds the value, within the given subtree', () => {
+    const card = frame({ name: 'Card', fills: fill('#ff0000') });
+    const inner = rect({
+      name: 'Inner',
+      parentId: card.id,
+      frameId: card.id,
+      fills: fill('#00ff00'),
+    });
+    const outside = rect({ name: 'Outside', fills: fill('#00ff00') });
+    const file = page([card, inner, outside]);
+    const g = uuid();
+    (file.data as unknown as Rec)['colors'] = {
+      [g]: { id: g, name: 'Green', path: 'Brand', color: '#00ff00', opacity: 1 },
+    };
+    const plan = planLinkMatching(file, { pageId: file.pageId, shapeIds: [card.id] });
+    const objects = after(file, plan);
+    expect(objects[inner.id]!['fills']).toEqual([
+      { fillColor: '#00ff00', fillOpacity: 1, fillColorRefId: g, fillColorRefFile: file.id },
+    ]);
+    expect((objects[outside.id]!['fills'] as Rec[])[0]!['fillColorRefId']).toBeUndefined();
+    expect(plan.link.summary).toBe('linked 1 value: colour "Brand / Green" ×1');
+  });
+});
