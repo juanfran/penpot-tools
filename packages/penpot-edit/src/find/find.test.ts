@@ -271,6 +271,17 @@ describe('findShapes', () => {
     expect(p2.matches.map((m) => m.id)).toEqual(all.slice(1, 3));
     expect(p2).toMatchObject({ total: 3, truncated: false });
     expect(findShapes(f, { selector: { type: 'text' }, limit: 1, offset: 1 }).truncated).toBe(true);
+    // selector.limit and the call's limit are both caps: the smaller wins
+    expect(findShapes(f, { selector: { type: 'text', limit: 1 }, limit: 50 }).matches).toHaveLength(
+      1,
+    );
+    expect(findShapes(f, { selector: { type: 'text', limit: 3 }, limit: 2 }).matches).toHaveLength(
+      2,
+    );
+    // offset is the call's, never the selector's
+    expect(() => findShapes(f, { selector: { type: 'text', offset: 1 } as never })).toThrow(
+      /selector\.offset: not a selector key; pass offset next to the selector/,
+    );
   });
 
   it('components: main / copy / by name', () => {

@@ -177,7 +177,8 @@ Dialect (it is the converter's own output):
   the editor), warned. Children the same patch deletes or moves out need none.
 - \`prune: true\` deletes layers of the target missing from the markup (without
   it they are kept and warned).
-- Not in patch: margins outside flex/grid, % sizes outside flex/grid, floats,
+- A property with no Penpot equivalent (\`float\`, \`transition\`…) is skipped, warned.
+- Not in patch: margins outside flex/grid, % sizes outside flex/grid,
   editing inside an \`<img>\` or a non-path \`<svg>\` (replace it), grid cell moves, adding to
   a grid board, structure changes inside component copies. These are refused
   with every reason listed; nothing is written. Full table: \`penpot://supported-css\`.
@@ -204,6 +205,7 @@ flex/grid for structure, \`position:absolute\` for overlaps; later siblings
 paint on top. Inline styles and \`<style>\` blocks (in \`<head>\` or the body)
 both work; external stylesheets, \`@import\` and scripts are not loaded.
 Google Fonts families and Penpot fonts load automatically.
+Lists have no markers unless \`list-style\` sets one (Tailwind preflight); markers become text layers (warned).
 A text with a \`width\` keeps it (fixed width, its \`text-align\`); only
 shrink-to-fit text becomes auto-width. Padding next to a border is stored as
 written (one note per write). Penpot's fill cannot grow past a fixed board's

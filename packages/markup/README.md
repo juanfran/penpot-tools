@@ -188,8 +188,7 @@ runs the same declarations through both modes.
 **Errors** (the whole plan is refused, every issue listed): `margin` outside a
 flex/grid parent; a new element in a plain board without
 `position:absolute` (Penpot has no document flow); `%` sizes outside
-flex/grid; `display` other than flex/grid/none; `float`, `transition` and any
-unknown property; a background/border-radius on a text (a new element holding
+flex/grid; `display` other than flex/grid/none; a background/border-radius on a text (a new element holding
 only text **and** painting a box is instead split into a flex board with a text
 inside, with a warning); padding/gap on a non-layout layer; editing the inside
 of an `<img>` or a non-path `<svg>` (a path's `<svg>` must hold one `<path>`); changing `data-type`, `data-component`…; adding to or
@@ -198,7 +197,9 @@ placement; unknown or duplicated `data-id`.
 
 **Warnings**: layers missing from the markup without `prune` ("not in markup,
 kept"), tokens not defined in the file, font substitutions, inert
-`background-size/position`, texts not re-measured.
+`background-size/position`, texts not re-measured, a property with no Penpot
+equivalent (`float`, `transition`…: skipped, also in the measurement; the
+rest is written).
 
 ### CSS in import mode
 

@@ -219,12 +219,27 @@ describe('get_html editable → write_markup patch', () => {
     const markup = await readEditable(fx.ids.card);
     const bad = markup.replace(
       `data-id="${fx.ids.title}"`,
-      `data-id="${fx.ids.title}" style="float:left"`,
+      `data-id="${fx.ids.title}" style="background-color:#ff0"`,
     );
     const res = await h!.callTool('write_markup', { markup: bad });
     expect(res.isError).toBe(true);
     expect(res.text).toMatch(/cannot be applied|refused/);
     expect(updates()).toHaveLength(0);
+  }, 60_000);
+
+  it('a property with no Penpot equivalent is skipped and warned; the rest is written', async () => {
+    await setup();
+    const markup = await readEditable(fx.ids.card);
+    const tag = new RegExp(`<[a-z]+ data-id="${fx.ids.card}"[^>]*>`).exec(markup)![0];
+    const style = /style="([^"]*)"/.exec(tag)![1]!;
+    const edited = markup.replace(
+      tag,
+      tag.replace(`style="${style}"`, `style="${style};opacity:0.5;transition:all 1s"`),
+    );
+    const res = await h!.callTool('write_markup', { markup: edited });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/transition: all 1s skipped \(no Penpot equivalent\)/);
+    expect(updates()).toHaveLength(1);
   }, 60_000);
 
   it('import creates a new board from plain HTML', async () => {
@@ -1002,6 +1017,12 @@ describe('read tools', () => {
     expect(second.text).toMatch(/find: 2 match\(es\), showing 2–2 /);
     expect(second.text).not.toContain('next:');
     expect(second.text.split('\n')[1]).not.toBe(first.text.split('\n')[1]);
+    // selector.limit is honoured like the tool's limit; offset in it is refused
+    const inSel = await h!.callTool('find', { selector: { type: 'text', limit: 1 } });
+    expect(inSel.text).toMatch(/find: 2 match\(es\), showing 1 /);
+    const off = await h!.callTool('find', { selector: { type: 'text', offset: 1 } });
+    expect(off.isError).toBe(true);
+    expect(off.text).toMatch(/pass offset next to the selector/);
   });
 
   it('selector id / ids work inside any', async () => {

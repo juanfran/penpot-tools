@@ -97,6 +97,15 @@ export function backgroundLayers(ctx: LintContext, text: Rec, box: Box): Layer[]
   return layers;
 }
 
+/**
+ * A colour as the reader sees it: opaque as is, translucent with its alpha
+ * and the colour it composites to (`#000000 @ 30% (≈ #b3b3b3)`).
+ */
+function shown(color: Rgb, alpha: number, composited: Rgb): string {
+  if (alpha >= 0.995) return toHex(color);
+  return `${toHex(color)} @ ${Math.round(alpha * 100)}% (≈ ${toHex(composited)})`;
+}
+
 function pageBackground(ctx: LintContext): Rgb {
   const page = ctx.file.data.pagesIndex[ctx.pageId] as unknown as Rec;
   const opts = page?.['options'] as Rec | undefined;
@@ -127,6 +136,9 @@ export function checkContrast(ctx: LintContext): void {
     const textOpacity = Number(s['opacity'] ?? 1);
 
     let worst: { ratio: number; need: number; color: string; size: number } | null = null;
+    // The layer right under the text, when translucent, is named with its alpha.
+    const top = layers[0]?.kind === 'solid' ? layers[0] : null;
+    const bgShown = top ? shown(top.color, top.alpha, bg) : toHex(bg);
     let gradient = false;
     for (const leaf of textLeaves(s)) {
       if (!leaf.text.replace(/[\s ​]/g, '')) continue;
@@ -146,7 +158,7 @@ export function checkContrast(ctx: LintContext): void {
       const need = large ? 3 : 4.5;
       if (ratio >= need) continue;
       if (!worst || ratio / need < worst.ratio / worst.need)
-        worst = { ratio, need, color: toHex(c), size: leaf.fontSize };
+        worst = { ratio, need, color: shown(c, alpha, fg), size: leaf.fontSize };
     }
     if (worst) {
       const bgShape = layers[0]?.shape;
@@ -154,7 +166,7 @@ export function checkContrast(ctx: LintContext): void {
         'contrast',
         worst.ratio < 3 ? 'error' : 'warning',
         s,
-        `contrast ${fmt(worst.ratio)}:1 < ${worst.need}:1 (${worst.color} on ${toHex(bg)}, ${fmt(worst.size)}px)`,
+        `contrast ${fmt(worst.ratio)}:1 < ${worst.need}:1 (${worst.color} on ${bgShown}, ${fmt(worst.size)}px)`,
         {
           attr: 'fill',
           ...(bgShape ? { relatedId: String(bgShape['id']) as never } : {}),

@@ -733,6 +733,13 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       const r = mapDecls(mapped, t.style, ctx);
       Object.assign(edit(t.key).attrs, r.attrs);
       Object.assign(edit(t.key).tokens, r.tokens);
+      // A skipped declaration stays out of the measurement: as before the edit.
+      for (const p of r.skipped ?? []) {
+        mapped.delete(p);
+        const old = b.style.get(p);
+        if (old === undefined) t.style.delete(p);
+        else t.style.set(p, old);
+      }
       if ([...mapped].some(isLayoutAffecting)) layoutDirty = true;
     }
     if (changed.has('transform')) {
@@ -1836,6 +1843,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     );
     // `position:absolute` only means "placed by left/top" outside a layout.
     const r = mapDecls(props, t.style, ctx);
+    for (const p of r.skipped ?? []) t.style.delete(p);
     Object.assign(shape, r.attrs);
     const applied: Record<string, string> = {};
     for (const [k, v] of Object.entries(r.tokens)) if (v) applied[k] = v;

@@ -330,7 +330,7 @@ describe('contrast', () => {
     });
     issues = lint([b, veil, white], 'contrast');
     expect(issues[0]).toMatchObject({ name: 'White', severity: 'warning' });
-    expect(issues[0]!.message).toContain('on #808080');
+    expect(issues[0]!.message).toContain('on #000000 @ 50% (≈ #808080)');
 
     // a text on the bare canvas uses the page background
     const onCanvas = text({ name: 'Canvas', x: 0, y: 0, color: '#eeeeee' });
@@ -338,6 +338,32 @@ describe('contrast', () => {
       (f.data.pagesIndex[f.pageId] as unknown as Rec)['options'] = { background: '#ffffff' };
     });
     expect(issues[0]).toMatchObject({ name: 'Canvas', severity: 'error' });
+  });
+
+  it('names the translucent text colour with its alpha and the composited colour', () => {
+    const b = frame({ name: 'Card', x: 0, y: 0, width: 300, height: 100 });
+    const faded = text({
+      name: 'Faded',
+      x: 10,
+      y: 10,
+      color: '#000000',
+      parentId: b.id,
+      frameId: b.id,
+    });
+    (faded as unknown as Rec)['opacity'] = 0.3;
+    const thin = text({
+      name: 'Thin',
+      x: 10,
+      y: 40,
+      parentId: b.id,
+      frameId: b.id,
+      leaf: { fills: [{ fillColor: '#000000', fillOpacity: 0.3 }] },
+    });
+    const issues = lint([b, faded, thin], 'contrast');
+    expect(issues.map((i) => i.message)).toEqual([
+      'contrast 2.11:1 < 4.5:1 (#000000 @ 30% (≈ #b3b3b3) on #ffffff, 14px)',
+      'contrast 2.11:1 < 4.5:1 (#000000 @ 30% (≈ #b3b3b3) on #ffffff, 14px)',
+    ]);
   });
 
   it('skips gradients and images under the text with an info', () => {

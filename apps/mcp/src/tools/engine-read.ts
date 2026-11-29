@@ -217,8 +217,19 @@ export function registerEngineReadTools(server: McpServer): void {
       inputSchema: {
         selector: z.record(z.string(), z.unknown()),
         allPages: z.boolean().optional().describe('Search every page. Default: one page.'),
-        limit: z.number().int().min(1).max(500).optional().describe('Default 50.'),
-        offset: z.number().int().min(0).optional().describe('Skip this many matches (paging).'),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(500)
+          .optional()
+          .describe('Default 50 (or selector.limit; both set: the smaller).'),
+        offset: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe('Skip this many matches (paging; here, not in the selector).'),
         fileId: z.string().optional(),
         pageId: z.string().optional(),
       },
@@ -232,7 +243,8 @@ export function registerEngineReadTools(server: McpServer): void {
       const res = findShapes(file, {
         ...(pageId ? { pageId: pageId as Uuid } : {}),
         selector: args.selector as Selector,
-        limit: args.limit ?? 50,
+        // selector.limit caps too (the smaller wins); the default only without either
+        limit: args.limit ?? (args.selector['limit'] === undefined ? 50 : undefined),
         ...(args.offset ? { offset: args.offset } : {}),
       });
       const from = args.offset ?? 0;

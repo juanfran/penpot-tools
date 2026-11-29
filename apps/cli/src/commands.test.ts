@@ -105,11 +105,11 @@ describe('markup', () => {
     const bad = join(h.dir, 'bad.html');
     writeFileSync(
       bad,
-      `<div data-id="${card.id}" data-type="frame" data-name="Card" style="float:left"></div>`,
+      `<div data-id="${card.id}" data-type="frame" data-name="Card" style="display:inline-block"></div>`,
     );
     const r = await h.run('markup', 'apply', bad, '--file', file.id, '--target', card.id);
     expect(r.code).toBe(1);
-    expect(r.out).toMatch(/REFUSED[\s\S]*float/);
+    expect(r.out).toMatch(/REFUSED[\s\S]*display "inline-block"/);
     expect(h.writes()).toBe(0);
   });
 

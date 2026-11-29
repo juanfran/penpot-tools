@@ -1,6 +1,7 @@
 import { chromium, type Browser } from 'playwright';
 import type { MeasuredNode } from '../types';
 import { WALKER_SOURCE } from './walk';
+import { LIST_MARKERS_SOURCE, listMarkerWarning } from './list-markers';
 import { autoFontsCssFor, type FetchOptions } from './font-loader';
 import {
   blockedRequestWarnings,
@@ -370,6 +371,13 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
       );
     });
 
+    // List markers are pseudo content the walker cannot see: real elements first.
+    const markers = (await page.evaluate(LIST_MARKERS_SOURCE)) as {
+      count: number;
+      samples: string[];
+      notes: string[];
+    };
+
     const placed = input.container
       ? await page.evaluate(({ width, height }) => {
           const inner = document.getElementById('penpot-inner');
@@ -430,6 +438,7 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
         ...sanitized.warnings,
         ...sanitizeWarnings,
         ...blockedRequestWarnings(blocked),
+        ...listMarkerWarning(markers),
         ...(result.warnings ?? []),
       ],
       blockedRequests: [...blocked],
