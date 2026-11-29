@@ -26,6 +26,7 @@ import {
   planSetVariantPropertyValue,
   planSwap,
   planSwitchVariant,
+  propertyIndex,
   resolveComponentRef,
   type ReplicaFile,
   type Selector,
@@ -68,6 +69,8 @@ interface OpOut {
   /** Shapes the op made or acted on (`$N`). */
   ids: string[];
   variantId?: string;
+  /** Canonical set summary (`Set: Prop=A|B, …`) for set-making ops. */
+  summary?: string;
 }
 
 /** Ops per call (as edit / tokens / library). */
@@ -119,7 +122,8 @@ export function registerComponentsTool(server: McpServer): void {
             `op #${i} ${op.op}:` +
               (out.componentId ? ` component ${out.componentId}` : '') +
               (out.variantId ? ` variant set ${out.variantId}` : '') +
-              (out.ids.length ? ` shapes ${out.ids.join(', ')}` : ''),
+              (out.ids.length ? ` shapes ${out.ids.join(', ')}` : '') +
+              (out.summary ? ` · ${out.summary}` : ''),
           );
           return plan;
         } catch (err) {
@@ -253,12 +257,19 @@ function copyTarget(
   return id;
 }
 
+function stringList(op: Op, key: string): string[] {
+  const v = op[key];
+  if (!Array.isArray(v) || v.some((x) => typeof x !== 'string'))
+    throw new ComponentError(`${op.op}: "${key}" must be a list of strings`);
+  return v as string[];
+}
+
 function propPos(file: ReplicaFile, componentId: Uuid, op: Op): number {
   const c = getComponent(file, componentId);
   if (!c?.variantId) throw new ComponentError(`component ${componentId} is not a variant`);
   if (typeof op['pos'] === 'number') return op['pos'];
   const name = str(op, 'property')!;
-  const pos = (c.variantProperties ?? []).findIndex((p) => p.name === name);
+  const pos = propertyIndex(c.variantProperties ?? [], name);
   if (pos < 0)
     throw new ComponentError(
       `property "${name}" not found (${(c.variantProperties ?? []).map((p) => p.name).join(', ')})`,
@@ -365,8 +376,9 @@ function planOne(
         pageId,
         mainIds: shapeIds(file, pageId, op, outs),
         ...(typeof op['name'] === 'string' ? { name: op['name'] } : {}),
+        ...(op['properties'] !== undefined ? { properties: stringList(op, 'properties') } : {}),
       });
-      return { plan: p, out: { variantId: p.variantId, ids: p.rootIds } };
+      return { plan: p, out: { variantId: p.variantId, ids: p.rootIds, summary: p.summary } };
     }
     case 'create-variant-set': {
       const c = componentOf(file, libraries, op, outs);

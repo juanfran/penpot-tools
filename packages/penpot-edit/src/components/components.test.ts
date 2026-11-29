@@ -11,6 +11,7 @@ import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
 import {
   composePlans,
   mapOverrides,
+  normalizePropertyText,
   planAddVariant,
   planAddVariantProperty,
   planCombineAsVariants,
@@ -29,6 +30,7 @@ import {
   planSetVariantPropertyValue,
   planSwap,
   planSwitchVariant,
+  propertyIndex,
   resolveComponentRef,
   resolveLayer,
   sanitizePropertiesSet,
@@ -1000,7 +1002,147 @@ describe('combine names', () => {
     for (const comp of variantComponents(post, c.variantId))
       expect([comp.path, comp.name]).toEqual(['Forms', 'Button']);
   });
+
+  function navItems() {
+    let file: ReplicaFile = makeFile();
+    const pageId = file.data.pages[0]!;
+    const names = [
+      'Nav item / Active / Row',
+      'Nav item / Inactive / Row',
+      'Nav item / Active / Stacked',
+      'Nav item / Inactive / Stacked',
+    ];
+    const ids = names.map((name, i) => {
+      const f = frame({ name, x: i * 150, y: 0, width: 100, height: 40 });
+      seed(file, pageId, [f]);
+      return f.id;
+    });
+    for (const id of ids) file = apply(file, planCreateComponent(file, { pageId, shapeIds: [id] }));
+    return { file, pageId, ids };
+  }
+
+  it('properties name the path columns; the result lists the canonical set', () => {
+    const s = navItems();
+    const c = planCombineAsVariants(s.file, {
+      pageId: s.pageId,
+      mainIds: s.ids,
+      properties: ['State', 'Layout'],
+    });
+    expect(c.summary).toBe('Nav item: State=Active|Inactive, Layout=Row|Stacked');
+    expect(c.properties).toEqual([
+      { name: 'State', values: ['Active', 'Inactive'] },
+      { name: 'Layout', values: ['Row', 'Stacked'] },
+    ]);
+    expect(c.warnings).toEqual([]);
+    const post = apply(s.file, c);
+    for (const comp of variantComponents(post, c.variantId))
+      expect(comp.variantProperties!.map((p) => p.name)).toEqual(['State', 'Layout']);
+    // fewer names: the rest keep Property N; without: Penpot's defaults
+    const one = planCombineAsVariants(s.file, {
+      pageId: s.pageId,
+      mainIds: s.ids,
+      properties: ['State'],
+    });
+    expect(one.summary).toBe('Nav item: State=Active|Inactive, Property 2=Row|Stacked');
+    expect(planCombineAsVariants(s.file, { pageId: s.pageId, mainIds: s.ids }).summary).toBe(
+      'Nav item: Property 1=Active|Inactive, Property 2=Row|Stacked',
+    );
+  });
+
+  it('properties: too many names is refused; a normalised one is warned', () => {
+    const s = navItems();
+    expect(() =>
+      planCombineAsVariants(s.file, {
+        pageId: s.pageId,
+        mainIds: s.ids,
+        properties: ['A', 'B', 'C'],
+      }),
+    ).toThrow(/3 property names for 2 value column/);
+    const c = planCombineAsVariants(s.file, {
+      pageId: s.pageId,
+      mainIds: s.ids,
+      properties: ['State, mode', 'State mode'],
+    });
+    expect(c.summary).toBe('Nav item: State mode=Active|Inactive, State mode (1)=Row|Stacked');
+    expect(c.warnings).toEqual([
+      'property name "State, mode" stored as "State mode" ("," and "=" are not allowed)',
+      'property name "State mode" stored as "State mode (1)" (made unique)',
+    ]);
+  });
+
+  it('a value with a comma in a main name is warned', () => {
+    const s = two(['Tag / On, big', 'Tag / Off']);
+    const c = planCombineAsVariants(s.file, { pageId: s.pageId, mainIds: [s.a, s.b] });
+    expect(c.summary).toBe('Tag: Property 1=On big|Off');
+    expect(c.warnings).toEqual([
+      'value (from "Tag / On, big") "On, big" stored as "On big" ("," and "=" are not allowed)',
+    ]);
+  });
 });
+
+describe('property names Penpot normalises', () => {
+  it('warn with the stored form; lookups by the original spelling still find it', () => {
+    const s = (() => {
+      let file: ReplicaFile = makeFile();
+      const pageId = file.data.pages[0]!;
+      const a = frame({ name: 'Nav / A', x: 0, y: 0, width: 100, height: 40 });
+      const b = frame({ name: 'Nav / B', x: 150, y: 0, width: 100, height: 40 });
+      seed(file, pageId, [a, b]);
+      const ca = planCreateComponent(file, { pageId, shapeIds: [a.id] });
+      file = apply(file, ca);
+      const cb = planCreateComponent(file, { pageId, shapeIds: [b.id] });
+      file = apply(file, cb);
+      const comb = planCombineAsVariants(file, { pageId, mainIds: [a.id, b.id] });
+      file = apply(file, comb);
+      return { file, pageId, variantId: comb.variantId, ca: ca.componentId, cb: cb.componentId };
+    })();
+    let file = s.file;
+    const add = planAddVariantProperty(file, s.variantId, {
+      name: 'Destination, state & layout',
+      value: 'Home, row',
+    });
+    expect(add.warnings).toEqual([
+      'property name "Destination, state & layout" stored as "Destination state & layout" ("," and "=" are not allowed)',
+      'value "Home, row" stored as "Home row" ("," and "=" are not allowed)',
+    ]);
+    file = apply(file, add);
+    const props = getComponentProps(file, s.ca);
+    expect(props.map((p) => p.name)).toEqual(['Property 1', 'Destination state & layout']);
+    expect(propertyIndex(props, 'Destination, state & layout')).toBe(1);
+    expect(propertyIndex(props, 'Nope')).toBe(-1);
+    expect(normalizePropertyText(' a=b, c ')).toBe('ab c');
+    const ren = planRenameVariantProperty(file, s.variantId, 1, 'Where=');
+    expect(ren.warnings).toEqual([
+      'property name "Where=" stored as "Where" ("," and "=" are not allowed)',
+    ]);
+    const val = planSetVariantPropertyValue(file, s.cb, 1, 'Away, stacked');
+    expect(val.warnings).toEqual([
+      'value "Away, stacked" stored as "Away stacked" ("," and "=" are not allowed)',
+    ]);
+    file = apply(file, val);
+    expect(() => planRenameVariantProperty(file, s.variantId, 1, ',=')).toThrow(
+      /invalid property name ",=" \(empty without "," and "="\)/,
+    );
+    expect(() => planAddVariantProperty(file, s.variantId, { value: 'x'.repeat(61) })).toThrow(
+      /over 60 characters/,
+    );
+    // switch by the original spelling of both property and value
+    const inst = planInstantiate(file, null, s.ca, { pageId: s.pageId, x: 0, y: 300 });
+    file = apply(file, inst);
+    const sw = planSwitchVariant(file, [], inst.copyId, {
+      property: 'Destination, state & layout',
+      value: 'Away, stacked',
+    });
+    expect(sw.componentId).toBe(s.cb);
+  });
+});
+
+function getComponentProps(file: ReplicaFile, id: Uuid) {
+  return ((file.data.components as Rec)[id].variantProperties ?? []) as Array<{
+    name: string;
+    value: string;
+  }>;
+}
 
 describe('instantiate into a flex parent: visual order', () => {
   function row(dir = 'row') {

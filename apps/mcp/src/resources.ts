@@ -257,11 +257,13 @@ that exact component (a variant too); a variant set's name means the set: add
 | swap | \`id\` (copy), \`layer\` (nested copy inside it, as override), \`component\`, \`variant\`, \`keepOverrides\` (default true; false = plain swap) |
 | switch-variant | \`id\`, \`layer\`, \`property\` (name), \`value\` |
 | rename / delete / restore | \`component\` (+ \`name\`) |
-| combine-as-variants | \`ids\` (mains), \`name\` (set name; default: the mains' common path, else "Component") |
+| combine-as-variants | \`ids\` (mains), \`name\` (set name; default: the mains' common path, else "Component"), \`properties\` (names for the value columns the mains' paths make: \`Nav / Active / Row\` + \`["State","Layout"]\`; default \`Property N\`). The op line lists the set: \`Nav: State=Active\\|Inactive, …\` |
 | create-variant-set / add-variant | \`component\` |
 | add-variant-property | \`component\`, \`name\`, \`value\` |
 | rename-variant-property / set-variant-property / remove-variant-property | \`component\`, \`property\`, \`name\` / \`value\` |
 | rename-variant-set | \`component\`, \`name\` |
+
+Property names and values cannot hold \`,\` or \`=\` (max 60 chars): Penpot drops them (a warning gives the stored form); \`property\` finds it by either spelling.
 
 swap and switch-variant carry the old copy's overrides to the layers that
 correspond (same main name and parent path): text, fills / strokes and
@@ -270,7 +272,7 @@ The diff notes \`kept overrides: …\` on the copy; a warning names each
 override that could not be kept (the components differ there, no
 matching layer).
 
-Edit a main directly (patch or edit): its copies in the same file are synced in the same write.
+Edit a main directly (patch or edit): its copies in the same file are synced in the same write (values and their tokens, except what a copy overrode).
 
 ## tokens
 

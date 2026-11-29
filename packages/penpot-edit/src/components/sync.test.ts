@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
+import { SYNC_ATTRS, TOKEN_ATTR_KEYS } from '../apply/touched.ts';
 import { compareReplicas } from '../conformance/compare.ts';
 import { executeUndo, executeWrite } from '../execute.ts';
 import { invertChanges } from '../inverse.ts';
@@ -18,7 +19,7 @@ import {
   planInstantiate,
   planOverride,
 } from './index.ts';
-import { syncPlan, withComponentSync } from './sync.ts';
+import { syncPlan, tokenAttrsOf, withComponentSync } from './sync.ts';
 
 type Rec = Record<string, any>;
 const ch = (c: unknown) => c as Change;
@@ -249,6 +250,62 @@ describe('component sync: attributes', () => {
     });
     // b2 has fill-group touched: the fill token is not synced, the radius one is
     expect(o[k.part(k.ids.b2, 0)]!['appliedTokens']).toEqual({ r1: 'radius.m' });
+  });
+
+  it('gap tokens follow the gap; a copy that overrode its gap keeps value and token', () => {
+    // Main with gap 16 bound to space.4; b1 plain, b2 with its own gap (space.2).
+    let { file, pageId, ids } = kit();
+    const gap = (g: number) => ({ rowGap: g, columnGap: g });
+    file = step(file, {
+      ...syncPlan(file, {
+        changes: [
+          set(pageId, ids.btn, {
+            layout: 'flex',
+            layoutGap: gap(16),
+            appliedTokens: { rowGap: 'space.4', columnGap: 'space.4' },
+          }),
+        ],
+        inverse: [],
+        preconditions: [],
+        diff: [],
+        warnings: [],
+        rootIds: [],
+      }),
+    });
+    expect(objectsOf(file, pageId)[ids.b1]!['appliedTokens']).toEqual({
+      rowGap: 'space.4',
+      columnGap: 'space.4',
+    });
+    file = step(
+      file,
+      planOverride(file, ids.b2, {
+        layoutGap: gap(8),
+        appliedTokens: { rowGap: 'space.2', columnGap: 'space.2' },
+      }),
+    );
+    // main → space.3 (12): untouched copies take value and binding
+    let r = synced(file, [
+      set(pageId, ids.btn, {
+        layoutGap: gap(12),
+        appliedTokens: { rowGap: 'space.3', columnGap: 'space.3' },
+      }),
+    ]);
+    for (const id of [ids.b1, ids.nested, ids.c1nested]) {
+      expect(r.o[id]!['layoutGap']).toEqual(gap(12));
+      expect(r.o[id]!['appliedTokens']).toEqual({ rowGap: 'space.3', columnGap: 'space.3' });
+    }
+    expect(r.o[ids.b2]!['layoutGap']).toEqual(gap(8));
+    expect(r.o[ids.b2]!['appliedTokens']).toEqual({ rowGap: 'space.2', columnGap: 'space.2' });
+    // main unbinds its gap: the untouched copies lose the binding too
+    r = synced(file, [set(pageId, ids.btn, { layoutGap: gap(12), appliedTokens: {} })]);
+    expect(r.o[ids.b1]!['appliedTokens']).toEqual({});
+    expect(r.o[ids.c1nested]!['appliedTokens']).toEqual({});
+    expect(r.o[ids.b2]!['appliedTokens']).toEqual({ rowGap: 'space.2', columnGap: 'space.2' });
+  });
+
+  it('every token attribute follows some synced attribute', () => {
+    const reached = new Set(Object.keys(SYNC_ATTRS).flatMap(tokenAttrsOf));
+    expect(TOKEN_ATTR_KEYS.filter((t) => !reached.has(t))).toEqual([]);
   });
 
   it('a variant main edit reaches its copies', () => {

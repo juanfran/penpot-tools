@@ -30,7 +30,7 @@ planDetach(file, libraries, copyHeadId)
 planSwap(file, libraries, copyHeadId, newComponentId, { libraryFileId?, keepTouched? }) // keepTouched: switch rules
 
 // variants (variants.ts)
-planCombineAsVariants(file, { pageId, mainIds, variantId? })        → plan & { variantId }
+planCombineAsVariants(file, { pageId, mainIds, variantId?, name?, properties? }) → plan & { variantId, properties, summary }
 planCreateVariantSet(file, { pageId, mainId, duplicate? })          → plan & { variantId }
 planCreateVariantSetFromShapes(file, { pageId, name, properties?, variants: [{ shapeIds, values }] })
 planAddVariant(file, componentId)                                   → plan & { componentId }
@@ -40,6 +40,8 @@ planSetVariantPropertyValue(file, componentId, pos, value)
 planRemoveVariantProperty(file, variantId, pos)
 planRenameVariantSet(file, variantId, 'Path / Name')
 planSwitchVariant(file, libraries, copyHeadId, { property: name | pos, value }) → plan & { componentId }
+normalizePropertyText(s) / propertyIndex(props, name)              // Penpot's stored form; lookup by either spelling
+describeVariantSet(file, variantId)                                 // 'Nav item: State=Active|Inactive, Layout=Row|Stacked'
 
 // markup helpers (refs.ts)
 resolveComponentRef(file, libraries, { component: 'Button', variant?: 'Type=Primary, State=Default', fileId? })
@@ -75,7 +77,7 @@ attribute of every shape and component record).
 | rename                                    | `mod-component {name, path}` (+ `annotation` and variant fields always carried: Penpot's mod-component drops what it does not carry), main root `name: 'path / name'`, copies whose `name-group` is untouched follow (also through nested chains)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | delete                                    | `del-component` first (the record stores the main shapes: `deleted: true`, `objects`), then `del-obj` of the main (children first, `ignoreTouched`); empty groups / variant containers go too; copies are left pointing at the deleted component                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | restore                                   | stored shapes re-added (appended on top of their old parent, `componentRoot: true`), then `restore-component {id, pageId}`; a variant whose set is gone comes back as a plain component (the plan declares `intents: [{kind: 'drop-component-fields'}]` so the data-loss check accepts the variant fields' removal)                                                                                                                                                                                                                                                                                                                                                                                                                |
-| combine                                   | container board: bounds + 30 px margin, `r1–r4: 20`, `fills: []`, stroke `inner solid #bb97d8 2px`, `isVariantContainer: true`, named after the common path prefix (`Component` when none), appended to the common parent; mains moved in (reverse order), renamed to the set name, `variantId`, `variantName`, `constraintsH: left`, `constraintsV: top`, `fixedScroll: false`, boards `hideInViewer: true`; components `name`/`path` = `split(set name)`, `variantId`, `variantProperties` from the names (`Button / Primary` → `Property 1 = Primary`; blanks → `Value N`)                                                                                                                                                      |
+| combine                                   | container board: bounds + 30 px margin, `r1–r4: 20`, `fills: []`, stroke `inner solid #bb97d8 2px`, `isVariantContainer: true`, named after the common path prefix (`Component` when none), appended to the common parent; mains moved in (reverse order), renamed to the set name, `variantId`, `variantName`, `constraintsH: left`, `constraintsV: top`, `fixedScroll: false`, boards `hideInViewer: true`; components `name`/`path` = `split(set name)`, `variantId`, `variantProperties` from the names (`Button / Primary` → `Property 1 = Primary`; blanks → `Value N`); `properties` renames the columns in order (as the editor's rename-property after combining)                                                         |
 | create set (one component)                | same container but flex row (`gap 20`, `padding 30`, auto sizing, `hideInViewer`, `showContent`), `Property 1 = Value 1` (or path items), duplicate variant `Value 2`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | add variant                               | main tree duplicated (new ids, same `variantId`), new component with the same properties and the last one set to `Value N` (N = distinct values + 1), placed at index 0 of the container; container widened (+ width + 20)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | properties                                | add: `{name, ""}` to every variant (`Property N` by default, ` (n)` on clashes); rename: name at `pos`; value: one component + its main's `variantName`; remove: drop `pos` from every variant, then Penpot's `sanitize-properties-set` (later duplicates become `Secondary (1)`) and `variantName`                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -109,6 +111,9 @@ backend leaves the copies stale, revn unchanged after opening). So
   what it overrode (Penpot `text-change-value`); tokens per untouched group;
   children added (`add-obj` at the main's index, `shapeRef` to the main
   child), removed, reordered (`mov-objects`); flex child attrs;
+- applied tokens follow the attr they bind (Penpot `generate-update-tokens`,
+  `shape-attr->token-attrs`): a main's new, changed or removed binding
+  reaches every copy whose group for that attr is untouched;
 - copies nested in other mains are copies too: their change makes that main
   sync its own copies next (copies of copies), like the editor's cascade of
   commits;
@@ -118,7 +123,10 @@ backend leaves the copies stale, revn unchanged after opening). So
   reports one `modified` entry per synced copy (`synced from "<component>"`
   - attrs); `plan.componentSync = { copies, components }`.
 
-Deliberate differences: the editor does not sync a pure **translation**
+Deliberate differences: Penpot binds no token attr to `layout-gap` nor to
+a text's `content`, so its copies keep a stale `rowGap` / `columnGap` /
+`textCase` / `textDecoration` binding after the main's changes; ours follow
+(`tokenAttrsOf` in sync.ts). The editor does not sync a pure **translation**
 inside a main until the component's next sync (its commit is flagged
 `translation?`); we sync it at once, which equals the editor's state after
 that next sync. The editor's `touch-component` (`mod-component` with a new
@@ -151,6 +159,10 @@ PENPOT_CONFORMANCE=1 npx vitest run src/components/conformance
 
 ## Limits (reported in `warnings` or as errors)
 
+- Property names and values lose `,` and `=` (they separate a variant
+  name's parts), are trimmed and cut at 60 characters, and are made unique
+  (` (n)`), as in Penpot: each change is a warning with the stored form;
+  `propertyIndex` / `planSwitchVariant` also find the original spelling.
 - Keep-touched (variant switch, swap with `keepTouched`) does not keep path
   overrides, nor nested copies swapped in an **outer** main (Penpot
   `repoint-outer-swapped`): warned. A kept swapped copy whose position was

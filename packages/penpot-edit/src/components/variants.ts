@@ -83,6 +83,75 @@ export function preparePropertyValue(v: unknown): string | null {
   return s;
 }
 
+/**
+ * A property name or value as Penpot stores it (`,` and `=` removed: they
+ * separate the parts of a variant name; trimmed). Look a property up with
+ * it so the caller's original spelling still finds the stored one.
+ */
+export function normalizePropertyText(v: string): string {
+  return sanitizeText(v) ?? '';
+}
+
+/** Index of the property called `name`: exact, else as Penpot would have stored it. */
+export function propertyIndex(props: readonly { name: string }[], name: string): number {
+  const exact = props.findIndex((p) => p.name === name);
+  if (exact >= 0) return exact;
+  const clean = normalizePropertyText(name);
+  return props.findIndex((p) => p.name === clean);
+}
+
+/** Why a property text the caller gave is invalid (for the error message). */
+function invalidReason(v: string, name: boolean): string {
+  const s = normalizePropertyText(v);
+  if (s.length > PROPERTY_MAX_LENGTH) return ` (over ${PROPERTY_MAX_LENGTH} characters)`;
+  if (name && s === '') return v.trim() === '' ? ' (empty)' : ' (empty without "," and "=")';
+  return '';
+}
+
+/**
+ * Warn when Penpot's rules store `given` as something else (no silent
+ * normalisation): `,` / `=` removed, cut to 60 characters, made unique.
+ */
+function noteStored(b: PlanBuilder, what: string, given: string, stored: string): void {
+  if (given.trim() === stored) return;
+  const why: string[] = [];
+  if (/[,=]/.test(given)) why.push('"," and "=" are not allowed');
+  const clean = normalizePropertyText(given);
+  if (clean.length > PROPERTY_MAX_LENGTH) why.push(`max ${PROPERTY_MAX_LENGTH} characters`);
+  if (stored !== clean.slice(0, PROPERTY_MAX_LENGTH).trim()) why.push('made unique');
+  b.warn(`${what} "${given}" stored as "${stored}"${why.length ? ` (${why.join('; ')})` : ''}`);
+}
+
+/** Property names and values of a set: `[{ name, values }]` in property order, values in first-seen order. */
+export function variantSetProperties(
+  file: ReplicaFile,
+  variantId: Uuid,
+): Array<{ name: string; values: string[] }> {
+  const comps = variantComponents(file, variantId);
+  const out: Array<{ name: string; values: string[] }> = [];
+  for (const c of comps) {
+    (c.variantProperties ?? []).forEach((p, i) => {
+      const col = (out[i] ??= { name: p.name, values: [] });
+      if (!col.values.includes(p.value)) col.values.push(p.value);
+    });
+  }
+  return out;
+}
+
+/** `Nav item: State=Active|Inactive, Layout=Row|Stacked` (a blank value prints as `""`). */
+export function describeVariantSet(file: ReplicaFile, variantId: Uuid): string {
+  const comps = variantComponents(file, variantId);
+  const name = comps[0]
+    ? comps[0].path
+      ? `${comps[0].path} / ${comps[0].name}`
+      : comps[0].name
+    : '';
+  const props = variantSetProperties(file, variantId)
+    .map((p) => `${p.name}=${p.values.map((v) => (v === '' ? '""' : v)).join('|')}`)
+    .join(', ');
+  return `${name}: ${props}`;
+}
+
 export function propertiesToName(props: readonly VariantProperty[]): string {
   return props
     .map((p) => p.value)
@@ -376,6 +445,20 @@ export interface CombineOptions {
    * property values still come from the mains' names.
    */
   name?: string;
+  /**
+   * Names for the value columns the mains' paths make, in order
+   * (`Nav item / Active / Row` → `['State', 'Layout']`). Columns without one
+   * keep `Property N`; more names than columns is an error.
+   */
+  properties?: string[];
+}
+
+export interface CombineResult {
+  variantId: Uuid;
+  /** Property names and values the set ended up with (Penpot's normalisation applied). */
+  properties: Array<{ name: string; values: string[] }>;
+  /** `Set name: Prop=A|B, …`, for the caller. */
+  summary: string;
 }
 
 /**
@@ -387,7 +470,7 @@ export interface CombineOptions {
 export function planCombineAsVariants(
   file: ReplicaFile,
   opts: CombineOptions,
-): WritePlan & { variantId: Uuid } {
+): WritePlan & CombineResult {
   const ids = [...new Set(opts.mainIds)];
   if (ids.length < 2) throw new ComponentError('combine needs at least two component mains');
   const mains = mainsOf(file, opts.pageId, ids);
@@ -484,6 +567,39 @@ export function planCombineAsVariants(
     assigned.set(m.comp.id, props);
     order.push(m.comp.id);
   }
+  // Values the mains' paths gave that Penpot's rules changed.
+  mains.forEach((m, k) => {
+    const raw = k === 0 ? cpath.slice(1) : splitPath(removePrefix(String(m.shape.name), name));
+    raw.forEach((given, i) => {
+      const stored = assigned.get(m.comp.id)![i]?.value;
+      if (stored !== undefined && sanitizeValue(given) === stored)
+        noteStored(b, `value (from "${String(m.shape.name)}")`, given, stored);
+    });
+  });
+  if (opts.properties?.length) {
+    const names = assigned.get(order[0]!)!.map((p) => p.name);
+    if (opts.properties.length > names.length) {
+      throw new ComponentError(
+        `${opts.properties.length} property names for ${names.length} value column(s): the mains' names make ${names.length} (e.g. "${String(first.shape.name)}"; "Set / A / B" = 2 columns)`,
+      );
+    }
+    opts.properties.forEach((given, i) => {
+      const clean = preparePropertyName(given);
+      if (!clean)
+        throw new ComponentError(`invalid property name "${given}"${invalidReason(given, true)}`);
+      const unique = uniqueInList(
+        names.filter((_, j) => j !== i),
+        clean,
+      );
+      noteStored(b, 'property name', given, unique);
+      names[i] = unique;
+    });
+    for (const [cid, props] of assigned)
+      assigned.set(
+        cid,
+        props.map((p, i) => ({ ...p, name: names[i] ?? p.name })),
+      );
+  }
   for (const m of mains) {
     const props = assigned.get(m.comp.id)!;
     b.setAttrs(pageId, m.shape.id as Uuid, {
@@ -503,7 +619,9 @@ export function planCombineAsVariants(
     if (clean !== name) renameVariantSetInto(b, variantId, clean, pageId);
   }
   b.rootIds.push(variantId);
-  return { ...b.finish(), variantId };
+  const properties = variantSetProperties(b.scratch, variantId);
+  const summary = describeVariantSet(b.scratch, variantId);
+  return { ...b.finish(), variantId, properties, summary };
 }
 
 /**
@@ -553,6 +671,11 @@ export function planCreateVariantSet(
     name: `${PROPERTY_PREFIX}${i + 1}`,
     value: cpath.length > 1 ? sanitizeValue(cpath[i + 1] ?? '') : `${VALUE_PREFIX}${i + 1}`,
   }));
+  cpath
+    .slice(1)
+    .forEach((given, i) =>
+      noteStored(b, `value (from "${String(main!.name)}")`, given, props[i]?.value ?? ''),
+    );
   const [cp, cn] = splitGroupName(name);
   b.setAttrs(pageId, main!.id as Uuid, { name, variantId, variantName: propertiesToName(props) });
   b.emit(modComponent(comp, { name: cn, path: cp, variantId, variantProperties: props }));
@@ -694,13 +817,22 @@ export function planAddVariantProperty(
     opts.name !== undefined
       ? preparePropertyName(opts.name)
       : `${PROPERTY_PREFIX}${nextPropertyNumber(props)}`;
-  if (!name) throw new ComponentError(`invalid property name "${opts.name}"`);
+  if (!name)
+    throw new ComponentError(
+      `invalid property name "${opts.name}"${invalidReason(opts.name ?? '', true)}`,
+    );
   name = uniqueInList(
     props.map((p) => p.name),
     name,
   );
-  const value = opts.value ? (preparePropertyValue(opts.value) ?? '') : '';
+  const value = opts.value ? preparePropertyValue(opts.value) : '';
+  if (value === null)
+    throw new ComponentError(
+      `invalid property value "${opts.value}"${invalidReason(opts.value ?? '', false)}`,
+    );
   const b = new PlanBuilder(file);
+  if (opts.name !== undefined) noteStored(b, 'property name', opts.name, name);
+  if (opts.value) noteStored(b, 'value', opts.value, value);
   const pageId = setPage(file, variantId);
   for (const c of comps) {
     setComponentProps(
@@ -722,13 +854,15 @@ export function planRenameVariantProperty(
   newName: string,
 ): WritePlan {
   const clean = preparePropertyName(newName);
-  if (!clean) throw new ComponentError(`invalid property name "${newName}"`);
+  if (!clean)
+    throw new ComponentError(`invalid property name "${newName}"${invalidReason(newName, true)}`);
   const comps = variantComponents(file, variantId);
   const props = comps[comps.length - 1]?.variantProperties ?? [];
   if (pos < 0 || pos >= props.length) throw new ComponentError(`no property at position ${pos}`);
   const others = props.filter((_, i) => i !== pos).map((p) => p.name);
   const name = uniqueInList(others, clean);
   const b = new PlanBuilder(file);
+  noteStored(b, 'property name', newName, name);
   for (const c of comps) {
     const next = (c.variantProperties ?? []).map((p, i) => (i === pos ? { ...p, name } : p));
     b.emit(modComponent(liveComponent(b, c.id), { variantProperties: next }));
@@ -747,11 +881,13 @@ export function planSetVariantPropertyValue(
   const c = getComponent(file, componentId);
   if (!c?.variantId) throw new ComponentError(`component ${componentId} is not a variant`);
   const v = preparePropertyValue(value);
-  if (v === null) throw new ComponentError(`invalid property value "${value}"`);
+  if (v === null)
+    throw new ComponentError(`invalid property value "${value}"${invalidReason(value, false)}`);
   const props = c.variantProperties ?? [];
   if (pos < 0 || pos >= props.length) throw new ComponentError(`no property at position ${pos}`);
   const next = props.map((p, i) => (i === pos ? { ...p, value: v } : p));
   const b = new PlanBuilder(file);
+  noteStored(b, 'value', value, v);
   setComponentProps(b, c, next, c.mainInstancePage);
   b.rootIds.push(c.mainInstanceId);
   return b.finish();
@@ -778,6 +914,15 @@ export function planRemoveVariantProperty(
   const stripped = members.map((c) => (c.variantProperties ?? []).filter((_, i) => i !== pos));
   const sanitized = sanitizePropertiesSet(stripped);
   const b = new PlanBuilder(file);
+  members.forEach((c, i) => {
+    stripped[i]!.forEach((p, j) => {
+      const after = sanitized[i]![j]!;
+      if (after.value !== p.value)
+        b.warn(
+          `"${propertiesToName(stripped[i]!) || c.name}": value "${p.value}" of ${after.name} stored as "${after.value}" (two variants would be identical without ${props[pos]!.name})`,
+        );
+    });
+  });
   members.forEach((c, i) => setComponentProps(b, liveComponent(b, c.id), sanitized[i]!, pageId));
   b.rootIds.push(variantId);
   return b.finish();
@@ -827,26 +972,27 @@ export function planSwitchVariant(
     throw new ComponentError(`"${String(shape.name)}" is not a copy of a variant`);
   const props = comp.variantProperties ?? [];
   const pos =
-    typeof opts.property === 'number'
-      ? opts.property
-      : props.findIndex((p) => p.name === opts.property);
+    typeof opts.property === 'number' ? opts.property : propertyIndex(props, opts.property);
   if (pos < 0 || pos >= props.length)
-    throw new ComponentError(`no property ${String(opts.property)} in "${comp.name}"`);
+    throw new ComponentError(
+      `no property ${String(opts.property)} in "${comp.name}" (${props.map((p) => p.name).join(', ')})`,
+    );
   const b = new PlanBuilder(file);
-  if (props[pos]!.value === opts.value) {
+  // The caller's spelling, or the form Penpot stored it in (no "," / "=").
+  const all = variantComponents(lib, comp.variantId);
+  const value = all.some((c) => c.variantProperties?.[pos]?.value === opts.value)
+    ? opts.value
+    : normalizePropertyText(opts.value);
+  if (props[pos]!.value === value) {
     b.warn('the copy already has that value');
     return { ...b.finish(), componentId: comp.id };
   }
-  const target = props.map((p, i) => (i === pos ? { ...p, value: opts.value } : p));
-  const valid = variantComponents(lib, comp.variantId)
-    .filter((c) => c.id !== comp.id && c.variantProperties?.[pos]?.value === opts.value)
+  const target = props.map((p, i) => (i === pos ? { ...p, value } : p));
+  const valid = all
+    .filter((c) => c.id !== comp.id && c.variantProperties?.[pos]?.value === value)
     .reverse();
   if (!valid.length) {
-    const values = [
-      ...new Set(
-        variantComponents(lib, comp.variantId).map((c) => c.variantProperties?.[pos]?.value),
-      ),
-    ];
+    const values = [...new Set(all.map((c) => c.variantProperties?.[pos]?.value))];
     throw new ComponentError(
       `no variant with ${props[pos]!.name}=${opts.value} (values: ${values.join(', ')})`,
     );

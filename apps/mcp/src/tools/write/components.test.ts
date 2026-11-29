@@ -102,6 +102,29 @@ describe('components tool: component references', () => {
     ]);
   });
 
+  it('combine-as-variants: properties name the path columns; the line lists the set', async () => {
+    const s = scene();
+    const { res, comps } = await run(s.file, [
+      { op: 'create', ids: s.ids.a, name: 'Nav item / Active / Row' },
+      { op: 'create', ids: s.ids.b, name: 'Nav item / Inactive / Stacked' },
+      { op: 'combine-as-variants', ids: ['$0', '$1'], properties: ['State', 'Layout, mode'] },
+      // the caller's spelling still finds the property Penpot stored without the comma
+      { op: 'rename-variant-property', component: '$0', property: 'Layout, mode', name: 'Layout' },
+    ]);
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(
+      /op #2 combine-as-variants: variant set [0-9a-f-]{36} .*· Nav item: State=Active\|Inactive, Layout mode=Row\|Stacked/,
+    );
+    expect(res.text).toContain(
+      'property name "Layout, mode" stored as "Layout mode" ("," and "=" are not allowed)',
+    );
+    const pri = compOfOp(res.text, 0)!;
+    expect(comps[pri]!['variantProperties']).toEqual([
+      { name: 'State', value: 'Active' },
+      { name: 'Layout', value: 'Row' },
+    ]);
+  });
+
   it('instantiate / swap by id use that variant; a set name defaults and says so', async () => {
     const s = scene();
     const { res, objs, comps } = await run(s.file, [

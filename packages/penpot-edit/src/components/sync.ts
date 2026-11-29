@@ -101,9 +101,22 @@ export function attrEqual(attr: string, origin: Rec, dest: Rec): boolean {
   return false;
 }
 
-/** Penpot `shape-attr->token-attrs` for the synced attrs. */
+/**
+ * Penpot `shape-attr->token-attrs` for the synced attrs: the token bindings
+ * that follow an attr when a sync (or a keep-touched swap) copies it.
+ *
+ * Deliberate differences: Penpot maps no token to `layout-gap` (`row-gap` /
+ * `column-gap` tokens are applied to it) nor to a text's `content` (where
+ * `text-case` / `text-decoration` live), so a main edit there leaves the
+ * copies' bindings stale (the value synced, the old token kept: lint's
+ * `stale-token-value`). Here they follow the value.
+ */
 export function tokenAttrsOf(attr: string): string[] {
   switch (attr) {
+    case 'layoutGap':
+      return ['rowGap', 'columnGap'];
+    case 'content':
+      return ['textCase', 'textDecoration'];
     case 'fills':
       return ['fill'];
     case 'strokes':
