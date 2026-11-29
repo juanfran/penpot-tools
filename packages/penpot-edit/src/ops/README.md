@@ -111,7 +111,9 @@ with a warning, so a selector can mix types.
   `initial-grid-layout`). A new grid track count moves the cells as
   Penpot's add/remove track (`resizeGridTracks`, `layout/grid-cells.ts`):
   tracks change at the end; children of cut cells go to free cells, with
-  tracks added on the other axis for them (warned).
+  tracks added on the other axis for them (warned). An empty track list on
+  a grid with in-flow children keeps one 1fr track (as Penpot's
+  `assign-cells`, warned).
 - Layout item: `layoutItemHSizing`, `layoutItemVSizing`, `layoutItemMinW/MaxW/MinH/MaxH`,
   `layoutItemAlignSelf`, `layoutItemAbsolute`, `layoutItemZIndex`,
   `layoutItemMargin`, `layoutItemMarginType` (warned when the parent has no layout).

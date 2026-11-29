@@ -97,8 +97,11 @@ export interface GridTracksResult {
  * for them when there are too few. Unlike the editor (which adds them along
  * its direction, columns for a row grid, undoing a column cut) the tracks
  * are added on the axis the caller left alone (rows when only columns
- * changed; with both, rows for a row grid, as CSS auto-flow). Each such
- * addition and re-placed child is warned.
+ * changed; with both, rows for a row grid, as CSS auto-flow). An axis left
+ * with no track while the board has in-flow children keeps one 1fr track
+ * (as `assign-cells`). Only children in the board's `shapes` are re-placed:
+ * pass the board without the ones the same edit deletes or moves out. Each
+ * such addition and re-placed child is warned.
  */
 export function resizeGridTracks(
   board: ShapeRecord,
@@ -115,6 +118,19 @@ export function resizeGridTracks(
     rows: ((board['layoutGridRows'] as Rec[] | undefined) ?? []).length,
   };
   const before = { ...count };
+  const warnings: string[] = [];
+  const children = new Set((board['shapes'] as Uuid[] | undefined) ?? []);
+  // A grid with children keeps at least one track per axis: assign-cells
+  // adds a default (1fr) one to an emptied axis before placing them.
+  if ([...children].some((id) => !absent(objects, id))) {
+    for (const axis of ['rows', 'columns'] as const) {
+      if (want[axis].length) continue;
+      want[axis].push({ type: 'flex', value: 1 });
+      warnings.push(
+        `kept 1 ${axis === 'rows' ? 'row' : 'column'} (1fr): a grid with children needs at least one row and one column`,
+      );
+    }
+  }
   const cells: Record<string, Rec> = {};
   for (const [k, c] of Object.entries((board['layoutGridCells'] as Record<string, Rec>) ?? {}))
     cells[k] = { ...c, shapes: [...((c['shapes'] as Uuid[] | undefined) ?? [])] };
@@ -163,14 +179,15 @@ export function resizeGridTracks(
   for (const axis of ['columns', 'rows'] as const)
     while (count[axis] > want[axis].length) removeTrack(axis);
 
-  const warnings: string[] = [];
   const byRow = (board['layoutGridDir'] ?? 'row') === 'row';
   const name = (id: Uuid) => `"${String(objects[id]?.name ?? id)}"`;
   // compact the auto cells as the editor does, then place the orphans
+  // (only the board's own in-flow children: one the caller deletes or moves
+  // out in the same edit is not in its `shapes` and needs no cell)
   let laid = { ...board, layoutGridCells: cells } as unknown as ShapeRecord;
   let placed = assignCellPositions(laid, objects);
   const homeless = orphans
-    .filter((o) => !absent(objects, o.id))
+    .filter((o) => children.has(o.id) && !absent(objects, o.id))
     .sort((a, b) =>
       byRow ? a.row - b.row || a.column - b.column : a.column - b.column || a.row - b.row,
     );

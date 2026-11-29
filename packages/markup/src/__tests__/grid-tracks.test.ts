@@ -21,9 +21,11 @@ import { sameSizeText } from './helpers.ts';
 type Rec = Record<string, any>;
 const fr = { type: 'flex', value: 1 };
 
-function scene() {
+/** The grid, inside an `Outer` board when `outer` is set. */
+function scene(outer?: Uuid) {
   const file = makeFile();
   const g = uuid();
+  const parent = outer ? { parentId: outer, frameId: outer } : {};
   const kids = ['A', 'B', 'C', 'D'].map(() => uuid());
   const cells: Rec = {};
   kids.forEach((k, i) => {
@@ -56,6 +58,7 @@ function scene() {
     layoutPadding: { p1: 0, p2: 0, p3: 0, p4: 0 },
     layoutAlignItems: 'start',
     layoutJustifyItems: 'start',
+    ...parent,
   });
   const rects = kids.map((id, i) =>
     rect({
@@ -71,7 +74,10 @@ function scene() {
       layoutItemVSizing: 'fix',
     }),
   );
-  seed(file, file.pageId, [grid, ...[...rects].reverse()]);
+  const wrap = outer
+    ? [frame({ id: outer, name: 'Outer', x: 0, y: 0, width: 600, height: 300 })]
+    : [];
+  seed(file, file.pageId, [...wrap, grid, ...[...rects].reverse()]);
   return { file, g, kids };
 }
 
@@ -143,6 +149,65 @@ describe('patch: grid track count', () => {
         .map((x) => `${x.row},${x.column}`)
         .sort(),
     ).toEqual(['1,1', '1,2', '2,1', '2,2']);
+  });
+
+  it('a cut column whose child the same patch deletes adds no row', async () => {
+    const { file, g, kids } = scene();
+    const markup = await toEditableMarkup(file, [g], { pageId: file.pageId });
+    const d = markup.split('\n').filter((l) => l.includes(`data-id="${kids[3]}"`));
+    expect(d).toHaveLength(1);
+    const plan = await planMarkupPatch({
+      file,
+      pageId: file.pageId,
+      target: g,
+      markup: markup
+        .replace('grid-template-columns:1fr 1fr 1fr 1fr', 'grid-template-columns:1fr 1fr 1fr')
+        .replace(`${d[0]}\n`, ''),
+      measureText: sameSizeText,
+      prune: true,
+    });
+    expect(plan.warnings.join('\n')).not.toMatch(/added|auto-placed/);
+    const ops = (plan.changes.find((ch: Rec) => ch['id'] === g) as Rec)['operations'] as Rec[];
+    expect(ops.find((o) => o['attr'] === 'layoutGridRows')?.val ?? [{}]).toHaveLength(1);
+    const cells = Object.values(ops.find((o) => o['attr'] === 'layoutGridCells')!.val as Rec);
+    expect(cells).toHaveLength(3);
+    expect(cells.flatMap((c) => c['shapes'])).not.toContain(kids[3]);
+    expect(plan.changes.some((ch: Rec) => ch['type'] === 'del-obj' && ch['id'] === kids[3])).toBe(
+      true,
+    );
+  });
+
+  it('a cut column whose child the same patch moves out of the grid adds no row', async () => {
+    const outer = uuid();
+    const { file, g, kids } = scene(outer);
+    const markup = await toEditableMarkup(file, [outer], { pageId: file.pageId });
+    const lines = markup.split('\n');
+    const i = lines.findIndex((l) => l.includes(`data-id="${kids[3]}"`));
+    const [dLine] = lines.splice(i, 1);
+    // D becomes the grid's sibling: just before Outer's closing tag (the last line)
+    lines.splice(lines.length - 1, 0, dLine!);
+    const plan = await planMarkupPatch({
+      file,
+      pageId: file.pageId,
+      target: outer,
+      markup: lines
+        .join('\n')
+        .replace('grid-template-columns:1fr 1fr 1fr 1fr', 'grid-template-columns:1fr 1fr 1fr'),
+      measureText: sameSizeText,
+    });
+    expect(plan.warnings.join('\n')).not.toMatch(/added|auto-placed/);
+    const ops = (plan.changes.find((ch: Rec) => ch['id'] === g) as Rec)['operations'] as Rec[];
+    const cells = Object.values(ops.find((o) => o['attr'] === 'layoutGridCells')!.val as Rec);
+    expect(cells).toHaveLength(3);
+    expect(cells.flatMap((c) => c['shapes'])).not.toContain(kids[3]);
+    expect(
+      plan.changes.some(
+        (ch: Rec) =>
+          ch['type'] === 'mov-objects' &&
+          ch['parentId'] === outer &&
+          ch['shapes'].includes(kids[3]),
+      ),
+    ).toBe(true);
   });
 
   it('removing every track is refused', async () => {

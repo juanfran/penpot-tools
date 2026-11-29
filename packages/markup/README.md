@@ -393,7 +393,8 @@ moves something, which is then correct).
   patch mode. A track count change adds/removes tracks at the end (Penpot's
   add/remove track via penpot-edit `resizeGridTracks`); children whose cell
   was cut go to the free cells in reading order, with rows (or columns, when
-  only rows changed) added for them, warned.
+  only rows changed) added for them, warned; a child the same patch deletes
+  (`prune`) or moves out of the grid is not re-placed.
 - Components: copies, overrides, swaps and variant switches as above;
   creating components, detaching and resetting go through the components
   tool. Copies are not added to grid boards in patch mode (as any new layer).

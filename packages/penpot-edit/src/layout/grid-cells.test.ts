@@ -100,6 +100,85 @@ describe('resizeGridTracks', () => {
     expect(r.warnings[0]).toMatch(/^2 children lost their cell/);
   });
 
+  it('no rows left while the grid has children: one 1fr row is kept, warned (as assign-cells)', () => {
+    const { board, objects } = grid(2, 1, ['A', 'B']);
+    const r = resizeGridTracks(board, objects, { rows: [] }, newId);
+    expect(r.layoutGridRows).toEqual([fr]);
+    expect(r.layoutGridColumns).toHaveLength(2);
+    expect(layoutOf(r.layoutGridCells)).toEqual({ at: { A: [1, 1], B: [1, 2] }, cells: 2 });
+    expect(r.warnings).toEqual([
+      'kept 1 row (1fr): a grid with children needs at least one row and one column',
+    ]);
+  });
+
+  it('no columns left: one 1fr column, the cut children go to new rows', () => {
+    const { board, objects } = grid(2, 1, ['A', 'B']);
+    const r = resizeGridTracks(board, objects, { columns: [] }, newId);
+    expect(r.layoutGridColumns).toEqual([fr]);
+    expect(r.layoutGridRows).toHaveLength(2);
+    expect(layoutOf(r.layoutGridCells)).toEqual({ at: { A: [1, 1], B: [2, 1] }, cells: 2 });
+    expect(r.warnings[0]).toBe(
+      'kept 1 column (1fr): a grid with children needs at least one row and one column',
+    );
+    expect(r.warnings.slice(1)).toEqual([
+      'added 1 row (80px) for the children left without a cell',
+      '1 child lost its cell and was auto-placed: "B" row 1, column 2 → row 2, column 1',
+    ]);
+  });
+
+  it('an empty grid may lose every track; absolute and hidden children need no cell', () => {
+    const empty = grid(2, 1, []);
+    const r = resizeGridTracks(empty.board, empty.objects, { rows: [] }, newId);
+    expect(r.layoutGridRows).toEqual([]);
+    expect(r.layoutGridCells).toEqual({});
+    expect(r.warnings).toEqual([]);
+    const { board, objects } = grid(2, 1, ['A', 'B']);
+    objects['A' as Uuid]!['layoutItemAbsolute'] = true;
+    objects['B' as Uuid]!['hidden'] = true;
+    expect(resizeGridTracks(board, objects, { rows: [] }, newId).layoutGridRows).toEqual([]);
+  });
+
+  it('a child no longer in the board is not re-placed', () => {
+    const { board, objects } = grid(4, 1, ['A', 'B', 'C', 'D']);
+    // the caller already took D out (deleted or moved by the same edit)
+    const r = resizeGridTracks(
+      { ...board, shapes: ['C', 'B', 'A'] } as unknown as ShapeRecord,
+      objects,
+      { columns: [fr, fr, fr] },
+      newId,
+    );
+    expect(r.layoutGridRows).toHaveLength(1);
+    expect(layoutOf(r.layoutGridCells)).toEqual({
+      at: { A: [1, 1], B: [1, 2], C: [1, 3] },
+      cells: 3,
+    });
+    expect(r.warnings).toEqual([]);
+  });
+
+  it('column grid: the cut children go to new columns (the axis left alone)', () => {
+    const { board, objects } = grid(1, 4, ['A', 'B', 'C', 'D']);
+    board['layoutGridDir'] = 'column';
+    const r = resizeGridTracks(
+      board,
+      objects,
+      {
+        rows: [
+          { type: 'fixed', value: 80 },
+          { type: 'fixed', value: 80 },
+        ],
+      },
+      newId,
+    );
+    expect(r.layoutGridColumns).toHaveLength(2);
+    expect(layoutOf(r.layoutGridCells).at).toEqual({
+      A: [1, 1],
+      B: [2, 1],
+      C: [1, 2],
+      D: [2, 2],
+    });
+    expect(r.warnings[0]).toBe('added 1 column (1fr) for the children left without a cell');
+  });
+
   it('a removed track shortens the spans crossing it', () => {
     const { board, objects } = grid(3, 1, ['A']);
     const cells = board['layoutGridCells'] as Record<string, Rec>;

@@ -759,7 +759,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   }
 
   // A grid whose track count changed: its cells follow, as Penpot's
-  // add / remove track (children of cut cells re-placed, warned).
+  // add / remove track (children of cut cells re-placed, warned). A child
+  // this patch deletes (prune) or moves out of the grid is not re-placed.
   for (const [id, e] of edits) {
     const cols = e.attrs['layoutGridColumns'] as Rec[] | undefined;
     const rows = e.attrs['layoutGridRows'] as Rec[] | undefined;
@@ -771,8 +772,12 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       (!rows || rows.length === len(shape['layoutGridRows']))
     )
       continue;
+    const leaves = (c: Uuid) => {
+      const t = newById.get(c);
+      return t ? t.parent?.key !== id : !!input.prune && baseById.has(c);
+    };
     const r = resizeGridTracks(
-      shape as never,
+      { ...shape, shapes: childrenOf(objects, id).filter((c) => !leaves(c)) } as never,
       objects as never,
       { ...(cols ? { columns: cols } : {}), ...(rows ? { rows } : {}) },
       newId,

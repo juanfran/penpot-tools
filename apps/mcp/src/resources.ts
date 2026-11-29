@@ -160,9 +160,10 @@ Dialect (it is the converter's own output):
   carry no transform: they are laid out in its unrotated frame, and turning
   the board turns them with it. No scale/skew; no new layers inside a
   rotated board in patch mode.
-- A new \`grid-template-columns\`/\`-rows\` count adds/removes tracks at the end
-  (as Penpot): added tracks are empty cells, children of cut cells move to free
-  cells in reading order (rows added if needed, warned).
+- A new \`grid-template-columns\`/\`-rows\` count adds/removes tracks at the end:
+  added tracks are empty cells, children of cut cells move to free cells in
+  reading order; tracks they still need go on the axis you left alone (unlike
+  the editor), warned. Children the same patch deletes or moves out need none.
 - \`prune: true\` deletes layers of the target missing from the markup (without
   it they are kept and warned).
 - Not in patch: margins outside flex/grid, % sizes outside flex/grid, floats,
