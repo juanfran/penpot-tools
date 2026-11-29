@@ -193,7 +193,7 @@ export interface TextSizingFacts {
  */
 export function textGrowForSizing(
   grow: TextGrowType,
-  item: { layoutItemHSizing?: unknown; layoutItemVSizing?: unknown },
+  item: Record<string, unknown> & { layoutItemHSizing?: unknown; layoutItemVSizing?: unknown },
   facts: TextSizingFacts = {},
 ): TextGrowType {
   if (grow === 'fixed') return grow;

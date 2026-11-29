@@ -306,7 +306,9 @@ function landedLines(
         >,
       );
       const cell = cells.find((c) => (c.shapes ?? []).includes(id));
-      return cell ? `grid ${where}, row ${cell.row} column ${cell.column}` : `grid ${where}, no cell`;
+      return cell
+        ? `grid ${where}, row ${cell.row} column ${cell.column}`
+        : `grid ${where}, no cell`;
     }
     const k = kids.indexOf(id);
     const pos = k === kids.length - 1 ? 'on top' : `layer ${k + 1} of ${kids.length} from the back`;

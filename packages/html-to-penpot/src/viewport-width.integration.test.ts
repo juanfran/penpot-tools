@@ -25,7 +25,10 @@ describe('top-level width from the import viewport', () => {
   });
 
   it('names the viewport actually used', async () => {
-    const built = await build(`<section data-name="Page"><h1>Hi</h1><div style="height:10px;background:#000"></div></section>`, 1440);
+    const built = await build(
+      `<section data-name="Page"><h1>Hi</h1><div style="height:10px;background:#000"></div></section>`,
+      1440,
+    );
     expect(built.warnings.join('\n')).toContain('"Page": no width set: it took the 1440px');
   });
 
@@ -36,7 +39,9 @@ describe('top-level width from the import viewport', () => {
       'display:inline-flex',
       'max-width:600px',
     ]) {
-      const built = await build(`<div data-name="Card" style="${style}"><h1>Hi</h1><div style="width:10px;height:10px;background:#000"></div></div>`);
+      const built = await build(
+        `<div data-name="Card" style="${style}"><h1>Hi</h1><div style="width:10px;height:10px;background:#000"></div></div>`,
+      );
       expect(built.warnings.join('\n'), style).not.toMatch(/import viewport/);
     }
   });

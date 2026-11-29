@@ -139,7 +139,9 @@ describe('planMarkupImport into a board', () => {
     const r = await importInto(f, f.ids.row, box('New'));
     const id = r.byName('New');
     expect(r.visual()).toEqual([f.ids.rowA, f.ids.rowB, id]);
-    expect(r.plan.landed[0]).toMatch(new RegExp(`^"New" ${id}: item 3 of 3 of flex row "Row" · at `));
+    expect(r.plan.landed[0]).toMatch(
+      new RegExp(`^"New" ${id}: item 3 of 3 of flex row "Row" · at `),
+    );
     // withLayout re-lays out the target: New is right of B.
     const lay = await withLayout(f.file, r.plan.changes);
     const laid = pageObjects(simulate(f.file, lay.changes).post, f.file.pageId);
@@ -269,7 +271,9 @@ describe('planMarkupImport into a board without layout: CSS placement', () => {
   it('landed lines carry parent-relative bounds in flex and grid targets too', async () => {
     const f = fixture();
     const row = await importInto(f, f.ids.row, box('New'));
-    expect(row.plan.landed[0]).toMatch(/item 3 of 3 of flex row "Row" · at -?\d+(\.\d+)?,-?\d+(\.\d+)? 40×40$/);
+    expect(row.plan.landed[0]).toMatch(
+      /item 3 of 3 of flex row "Row" · at -?\d+(\.\d+)?,-?\d+(\.\d+)? 40×40$/,
+    );
     const grid = await importInto(f, f.ids.grid, box('G'));
     expect(grid.plan.landed[0]).toMatch(/row 1 column 2 · at .* 40×40$/);
   });
