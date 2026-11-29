@@ -221,6 +221,8 @@ Edit a main directly (patch or edit): its copies in the same file are synced in 
 ## tokens
 
 \`tokens({ ops })\`: library ops never replace the whole library.
+In markup a token is \`var(--name)\` with every \`.\` of its name turned into
+\`-\` (\`color.black\` → \`var(--color-black)\`); get_page_tokens lists each one.
 
 | op | input |
 | --- | --- |

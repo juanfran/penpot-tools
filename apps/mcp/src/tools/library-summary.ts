@@ -1,7 +1,8 @@
 /**
  * Compact view of a file's token library, colours and typographies: what
- * the write tools can reference by name.
+ * the write tools can reference by name, and each token's CSS variable.
  */
+import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
 import { effectiveStatus, resolveTokens, type ReplicaFile } from '@penpot-tools/penpot-edit';
 
 const MAX_TOKENS = 300;
@@ -72,7 +73,9 @@ export function librarySummary(file: ReplicaFile): string {
           active && win?.setId && win.setId !== set.id
             ? ` (overridden by set "${win.setName}"${win.resolved !== undefined ? ` → ${short(win.resolved)}` : ''})`
             : '';
-        lines.push(`  ${t.name} ${t.type} ${value}${res}${err}${note}`);
+        // the CSS variable markup uses for it (color.black → var(--color-black))
+        const css = `var(--${tokenToCssVarName(t.name)})`;
+        lines.push(`  ${t.name} ${css} ${t.type} ${value}${res}${err}${note}`);
       }
     }
     if (n > MAX_TOKENS) lines.push(`  … ${n - MAX_TOKENS} more tokens`);

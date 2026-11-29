@@ -517,7 +517,8 @@ export async function requireSelection(): Promise<McpSelection> {
   if (!state.selection) {
     throw new Error(
       'No active selection. Open a page in the viewer (http://localhost:3000) — ' +
-        'the file/page you have open in dev mode is what these tools operate on.',
+        'the file/page you have open in dev mode is what these tools operate on — ' +
+        'or pass fileId/pageId (list_files lists the files).',
     );
   }
   return state.selection;

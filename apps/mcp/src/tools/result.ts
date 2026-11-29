@@ -30,6 +30,10 @@ function issuesOf(err: unknown): string[] | undefined {
   return undefined;
 }
 
+/** Appended to every Penpot 404 (a deleted file, a stale viewer selection, a wrong id). */
+export const LIST_FILES_HINT =
+  'If the file was deleted or the viewer selection is stale, list_files lists the files this token can open (pass fileId/pageId).';
+
 export function errorText(err: unknown, tool: string): string {
   if (err instanceof PenpotAccessError) return `${tool}: ${err.message}`;
   if (err instanceof PenpotApiError) {
@@ -39,7 +43,8 @@ export function errorText(err: unknown, tool: string): string {
       body: err.body ?? { type: err.type, code: err.code, hint: err.hint },
     });
     const hint = err.hint && !explained.message.includes(err.hint) ? ` (${err.hint})` : '';
-    return `${tool}: ${explained.message}${hint}`;
+    const missing = err.status === 404 && tool !== 'list_files' ? ` ${LIST_FILES_HINT}` : '';
+    return `${tool}: ${explained.message}${hint}${missing}`;
   }
   if (err instanceof PenpotNetworkError) return `${tool}: ${err.message}`;
   const issues = issuesOf(err);

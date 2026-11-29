@@ -1,8 +1,9 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { planPages, type PageOp, type Uuid } from '@penpot-tools/penpot-edit';
+import { PenpotApiError, planPages, type PageOp, type Uuid } from '@penpot-tools/penpot-edit';
 import { engine } from '../../runtime.ts';
 import { requireWriteToken } from '../../state.ts';
+import { draftsProject } from '../files.ts';
 import { fail, guard, ok } from '../result.ts';
 import { pageName, resolveIds, targetLine } from '../target.ts';
 import { runWrite } from './run.ts';
@@ -25,7 +26,7 @@ export function registerPagesTool(server: McpServer): void {
     {
       title: 'Pages and files',
       description:
-        'Page ops in order: create {name?, index?} rename {pageId, name} duplicate {pageId, name?} delete {pageId, force?} move {pageId, index} set-background {pageId, color}. pageId "$N" = the page of op N of this call (e.g. the page a create made). A duplicate keeps the layer ids (as Penpot): pass pageId with them. File ops (alone): create-file {name, projectId?} (default: the current file\'s project), rename-file {name}.',
+        'Page ops in order: create {name?, index?} rename {pageId, name} duplicate {pageId, name?} delete {pageId, force?} move {pageId, index} set-background {pageId, color}. pageId "$N" = the page of op N of this call (e.g. the page a create made). A duplicate keeps the layer ids (as Penpot): pass pageId with them. File ops (alone): create-file {name, projectId?} (default: the current file\'s project; list_files lists projects), rename-file {name}.',
       inputSchema: {
         ops: z.array(opSchema(PAGE_OPS)).min(1).max(50),
         fileId: writeCommon.fileId,
@@ -88,7 +89,19 @@ async function fileOp(
     const ctx = await engine();
     if (!projectId) {
       const ids = await resolveIds({ fileId: fileIdArg });
-      projectId = (await ctx.store.get(ids.fileId as never)).projectId;
+      try {
+        projectId = (await ctx.store.get(ids.fileId as never)).projectId;
+      } catch (err) {
+        if (!(err instanceof PenpotApiError && err.status === 404)) throw err;
+        // The file is gone (a stale viewer selection): never guess a project.
+        const teamId = ids.from === 'selection' ? ids.selection?.teamId : undefined;
+        const drafts = teamId ? await draftsProject(ctx, teamId) : undefined;
+        return fail(
+          `pages: create-file: file ${ids.fileId} no longer exists, so its project is unknown. Pass projectId` +
+            (drafts ? ` (the selected team's Drafts: "${drafts}")` : '') +
+            '; list_files lists the projects.',
+        );
+      }
       if (!projectId)
         return fail('pages: create-file: pass projectId (the current file has none).');
     }

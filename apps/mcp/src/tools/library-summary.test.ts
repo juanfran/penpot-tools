@@ -55,12 +55,12 @@ describe('librarySummary', () => {
     expect(out).toContain('active: theme Mode/Light · sets core, mode/light (later sets win)');
     expect(out).toContain('set "mode/light" (active): 2 token(s)');
     // Light's own value, not Dark's (#1a1512) as before
-    expect(out).toMatch(/^ {2}color\.bg color #FBF6EF$/m);
-    expect(out).not.toMatch(/color\.bg color #FBF6EF = /);
-    expect(out).toContain('  space.l spacing {space.m} * 3 = 72');
+    expect(out).toMatch(/^ {2}color\.bg var\(--color-bg\) color #FBF6EF$/m);
+    expect(out).not.toMatch(/color\.bg var\(--color-bg\) color #FBF6EF = /);
+    expect(out).toContain('  space.l var(--space-l) spacing {space.m} * 3 = 72');
     // an inactive set shows its own values, labelled inactive
     expect(out).toContain('set "mode/dark" (inactive): 2 token(s)');
-    expect(out).toMatch(/^ {2}color\.surface color #2A211C$/m);
+    expect(out).toMatch(/^ {2}color\.surface var\(--color-surface\) color #2A211C$/m);
   });
 
   it('follows the theme switch', () => {
@@ -78,6 +78,8 @@ describe('librarySummary', () => {
       file.data as unknown as { tokensStatus: { activeSetIds: string[] } }
     ).tokensStatus.activeSetIds = lib.sets.map((s) => s.id);
     const out = librarySummary(file);
-    expect(out).toContain('  color.bg color #FBF6EF (overridden by set "mode/dark" → #1a1512)');
+    expect(out).toContain(
+      '  color.bg var(--color-bg) color #FBF6EF (overridden by set "mode/dark" → #1a1512)',
+    );
   });
 });

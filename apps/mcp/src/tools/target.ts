@@ -36,7 +36,7 @@ export async function resolveIds(args: {
   }
   if (!sel) {
     throw new Error(
-      'No file given and no viewer selection. Pass fileId (and pageId), or open a file in the viewer (http://localhost:3000).',
+      'No file given and no viewer selection. Pass fileId (and pageId; list_files lists them), or open a file in the viewer (http://localhost:3000).',
     );
   }
   const explicit = !!(args.pageId || args.shapeId);

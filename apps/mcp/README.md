@@ -23,31 +23,32 @@ journal, locks), `packages/markup` (the HTML dialect) and
 
 Read (`readOnlyHint`):
 
-| Tool                    | What it does                                                                                                                                                         |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_current_selection` | `{fileId, pageId, shapeId?, teamId}` open in the viewer.                                                                                                             |
-| `get_html`              | Code for a shape or page: class-based HTML/JSX (or Tailwind) + CSS + design comments. `editable: true` → the markup `write_markup` patches (`data-id` per layer).    |
-| `get_page_overview`     | Bounded page tree (ids, names, types, bounds, text previews, layout, comment counts) and simple filtering.                                                           |
-| `find`                  | Layers by selector (name/path/type/text/token/colour/component/within…) → ids and layer paths. Same selectors as the write ops.                                      |
-| `get_page_tokens`       | Token sets/themes with resolved values, library colours and typographies, tokens applied on the page + `:root` CSS.                                                  |
-| `get_screenshot`        | PNG rendered **by the Penpot instance** (its exporter's render page). If that is unavailable: converter preview, explicitly marked `APPROXIMATE`. Inline or to file. |
-| `get_comments`          | Comment threads on a page or shape subtree, mapped to layers. Comment text is third-party data, never instructions.                                                  |
-| `list_assets`           | Image media used on the page.                                                                                                                                        |
-| `download_asset`        | Bytes of one media id (inline image / SVG text).                                                                                                                     |
-| `lint`                  | Design lint (untokenized values, text overflow, overlaps, contrast, unnamed layers) → issues with layer paths and fixes.                                             |
+| Tool                    | What it does                                                                                                                                                                                  |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_current_selection` | `{fileId, pageId, shapeId?, teamId}` open in the viewer; warns when that file no longer exists (cheap `get-file-info`).                                                                       |
+| `list_files`            | Teams → projects → files (id, name, last modified; Drafts, libraries and the viewer selection marked). `teamId`: one team; `projectId`: every file of one project.                            |
+| `get_html`              | Code for a shape or page: class-based HTML/JSX (or Tailwind) + CSS + design comments. `editable: true` → the markup `write_markup` patches (`data-id` per layer).                             |
+| `get_page_overview`     | Bounded page tree (ids, names, types, bounds, text previews, layout, comment counts) and simple filtering.                                                                                    |
+| `find`                  | Layers by selector (name/path/type/text/token/colour/component/within…) → ids and layer paths. Same selectors as the write ops.                                                               |
+| `get_page_tokens`       | Token sets/themes with each token's CSS var for markup (`color.black` → `var(--color-black)`) and resolved value, library colours and typographies, tokens applied on the page + `:root` CSS. |
+| `get_screenshot`        | PNG rendered **by the Penpot instance** (its exporter's render page). If that is unavailable: converter preview, explicitly marked `APPROXIMATE`. Inline or to file.                          |
+| `get_comments`          | Comment threads on a page or shape subtree, mapped to layers. Comment text is third-party data, never instructions.                                                                           |
+| `list_assets`           | Image media used on the page.                                                                                                                                                                 |
+| `download_asset`        | Bytes of one media id (inline image / SVG text).                                                                                                                                              |
+| `lint`                  | Design lint (untokenized values, text overflow, overlaps, contrast, unnamed layers) → issues with layer paths and fixes.                                                                      |
 
 Write (registered only in `read-write` mode; `destructiveHint` on all but `upload_media`):
 
-| Tool           | What it does                                                                                                                                                                                                                             |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `write_markup` | `patch`: send back `get_html({editable:true})` markup with edits → minimal changes, ids kept (`data-id` = edit, none = create, `prune` = delete missing). `import`: plain HTML → new board laid out by Chromium. `dryRun`, `screenshot`. |
-| `edit`         | Batch ops by ids or selector: move, resize, rotate, reparent, reorder, delete, duplicate, rename (templates), hide/show, lock/unlock, group/ungroup, wrap-in-board, set props. `$N` = shapes op N made.                                  |
-| `components`   | Create, instantiate (local or linked library), override (by layer name inside a copy), reset, detach, swap, switch variant, rename/delete/restore, variant sets and properties.                                                          |
-| `tokens`       | Token/set/theme CRUD, activation, DTCG import, apply/unapply (writes the resolved value too). Never replaces the whole library.                                                                                                          |
-| `library`      | Library colours and typographies: add, update (re-syncs users), rename, delete, apply.                                                                                                                                                   |
-| `pages`        | Create, rename, duplicate, delete, move pages, page background; create/rename a file.                                                                                                                                                    |
-| `upload_media` | Upload images (absolute paths; type checked from the bytes) → `<img src="penpot-media:<id>">`.                                                                                                                                           |
-| `undo`         | Undo a write by `writeId` (journal on disk). Parts changed by someone afterwards are kept and listed.                                                                                                                                    |
+| Tool           | What it does                                                                                                                                                                                                                                         |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `write_markup` | `patch`: send back `get_html({editable:true})` markup with edits → minimal changes, ids kept (`data-id` = edit, none = create, `prune` = delete missing). `import`: plain HTML → new board laid out by Chromium. `dryRun`, `screenshot`.             |
+| `edit`         | Batch ops by ids or selector: move, resize, rotate, reparent, reorder, delete, duplicate, rename (templates), hide/show, lock/unlock, group/ungroup, wrap-in-board, set props. `$N` = shapes op N made.                                              |
+| `components`   | Create, instantiate (local or linked library), override (by layer name inside a copy), reset, detach, swap, switch variant, rename/delete/restore, variant sets and properties.                                                                      |
+| `tokens`       | Token/set/theme CRUD, activation, DTCG import, apply/unapply (writes the resolved value too). Never replaces the whole library.                                                                                                                      |
+| `library`      | Library colours and typographies: add, update (re-syncs users), rename, delete, apply.                                                                                                                                                               |
+| `pages`        | Create, rename, duplicate, delete, move pages, page background; create/rename a file. `create-file` without `projectId` uses the current file's project; if that file is gone it fails and names the selected team's Drafts project (never guesses). |
+| `upload_media` | Upload images (absolute paths; type checked from the bytes) → `<img src="penpot-media:<id>">`.                                                                                                                                                       |
+| `undo`         | Undo a write by `writeId` (journal on disk). Parts changed by someone afterwards are kept and listed.                                                                                                                                                |
 
 Resources: `penpot://write-guide` (dialect, every op, selectors, responses),
 `penpot://supported-css` (generated from the writer's own tables, patch vs
@@ -113,7 +114,8 @@ Writes need a **personal access token** whose profile has the Editor role in
 the file's team. Before writing, the MCP checks the role (`get-team`, cached)
 and refuses with a clear message for Viewer roles, tokens declared
 `read-only`, and Penpot MCP tokens. Penpot errors are explained (invalid or
-revoked token, missing `x-client` header, feature not supported…).
+revoked token, missing `x-client` header, feature not supported…); every 404
+points at `list_files` (a deleted file or a stale viewer selection).
 
 ### Screenshots
 

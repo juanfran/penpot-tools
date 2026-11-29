@@ -15,15 +15,46 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
+import { PenpotApiError, type ReplicaFile, type Uuid } from '@penpot-tools/penpot-edit';
 import { FakePenpotClient, makeFile } from '@penpot-tools/penpot-edit/testing';
 import { startFakePenpot, type FakePenpot, type FakePenpotOptions } from './fake-penpot.ts';
 import { createServer, type Mode } from '../server.ts';
 import { configureRuntime } from '../runtime.ts';
 import type { McpSelection, McpState } from '../state.ts';
 
-/** FakePenpotClient plus the extra calls the tools use (media, files). */
+/** Ids of the files each client serves (FakePenpotClient keeps its map private). */
+const served = new WeakMap<object, Set<string>>();
+
+const notFound = (method: string) =>
+  new PenpotApiError(method, 404, {
+    type: 'not-found',
+    code: 'object-not-found',
+    hint: 'database object not found',
+  });
+
+export interface FakeTeam {
+  id: string;
+  name: string;
+  isDefault?: boolean;
+  canEdit?: boolean;
+}
+
+export interface FakeProject {
+  id: string;
+  name: string;
+  teamId: string;
+  isDefault?: boolean;
+}
+
+/**
+ * FakePenpotClient plus the extra calls the tools use (media, files, the
+ * listing RPCs). A file it does not serve answers 404 `object-not-found`,
+ * like Penpot.
+ */
 export class TestPenpotClient extends FakePenpotClient {
+  /** Teams and projects `rpc` lists; files are listed by their `projectId`. */
+  teams: FakeTeam[] = [];
+  projects: FakeProject[] = [];
   readonly uploads: Array<{ fileId: string; name: string; mime?: string; bytes: number }> = [];
   /** Delay every updateFile (concurrency tests). */
   writeDelayMs = 0;
@@ -40,6 +71,76 @@ export class TestPenpotClient extends FakePenpotClient {
     } finally {
       this.inflight--;
     }
+  }
+
+  override addFile(file: ReplicaFile): void {
+    super.addFile(file);
+    let ids = served.get(this);
+    if (!ids) served.set(this, (ids = new Set()));
+    ids.add(file.id);
+  }
+
+  private has(fileId: string): boolean {
+    return served.get(this)?.has(fileId) ?? false;
+  }
+
+  override async getFile(fileId: Uuid) {
+    if (!this.has(fileId)) throw notFound('get-file');
+    return super.getFile(fileId);
+  }
+
+  override async getRevision(fileId: Uuid) {
+    if (!this.has(fileId)) throw notFound('get-file');
+    return super.getRevision(fileId);
+  }
+
+  /** The listing commands (`get-teams`, `get-projects`, …) and `get-file-info`. */
+  async rpc<T = unknown>(method: string, body: Record<string, unknown> = {}): Promise<T> {
+    const files = () =>
+      [...(served.get(this) ?? [])].map((id) => {
+        const f = this.server(id as Uuid);
+        return {
+          id: f.id,
+          name: f.name,
+          projectId: f.projectId,
+          revn: f.revn,
+          vern: f.vern,
+          modifiedAt: '2026-11-20T10:30:00.000Z',
+        };
+      });
+    const projectFiles = (projectId: unknown) => files().filter((f) => f.projectId === projectId);
+    const answer = (): unknown => {
+      switch (method) {
+        case 'get-file-info':
+          if (!this.has(String(body['id']))) throw notFound(method);
+          return { id: body['id'], deletedAt: null };
+        case 'get-teams':
+          return this.teams.map(({ canEdit, ...t }) => ({
+            ...t,
+            permissions: { canEdit: canEdit ?? true },
+          }));
+        case 'get-projects':
+          return this.projects
+            .filter((p) => p.teamId === body['teamId'])
+            .map((p) => ({ ...p, count: projectFiles(p.id).length }));
+        case 'get-project': {
+          const p = this.projects.find((x) => x.id === body['id']);
+          if (!p) throw notFound(method);
+          return { ...p, count: projectFiles(p.id).length };
+        }
+        case 'get-project-files':
+          return projectFiles(body['projectId']);
+        case 'get-team-recent-files': {
+          const mine = new Set(
+            this.projects.filter((p) => p.teamId === body['teamId']).map((p) => p.id),
+          );
+          return files().filter((f) => f.projectId && mine.has(f.projectId));
+        }
+        default:
+          throw new PenpotApiError(method, 400, { type: 'restriction', code: 'method-not-found' });
+      }
+    };
+    return answer() as T;
   }
 
   async uploadMedia(fileId: Uuid, bytes: Uint8Array, name: string, mime?: string) {

@@ -20,6 +20,7 @@ import { registerGuideResources } from './resources.ts';
 import { configureRuntime, engine, loadPage, type RuntimeConfig } from './runtime.ts';
 import { shotContent, takeShot } from './shots.ts';
 import { registerAssetTools } from './tools/assets.ts';
+import { fileStatus, registerFilesTool } from './tools/files.ts';
 import { editableMarkup, registerEngineReadTools } from './tools/engine-read.ts';
 import { pageForShapes } from './tools/target.ts';
 import { librarySummary } from './tools/library-summary.ts';
@@ -48,6 +49,7 @@ export const READ_TOOLS = [
   'get_screenshot',
   'lint',
   'list_assets',
+  'list_files',
 ] as const;
 
 export const WRITE_TOOLS = [
@@ -144,6 +146,7 @@ export function createServer(opts: CreateServerOptions): McpServer {
   withStrictArgs(server);
   registerReadTools(server);
   registerAssetTools(server);
+  registerFilesTool(server);
   registerEngineReadTools(server);
   registerGuideResources(server, { writable });
   if (writable) {
@@ -164,11 +167,24 @@ function registerReadTools(server: McpServer): void {
     'get_current_selection',
     {
       title: 'Current viewer selection',
-      description: 'Returns {fileId, pageId, shapeId?, teamId} open in the viewer.',
+      description:
+        'Returns {fileId, pageId, shapeId?, teamId} open in the viewer, and warns when that file no longer exists.',
       inputSchema: {},
       annotations: READ_ANNOTATIONS,
     },
-    guard('get_current_selection', async () => ok(JSON.stringify(await requireSelection()))),
+    guard('get_current_selection', async () => {
+      const sel = await requireSelection();
+      // No token yet: the selection is still worth returning.
+      const status = await engine().then(
+        (ctx) => fileStatus(ctx, sel.fileId),
+        () => 'unknown' as const,
+      );
+      const warning =
+        status === 'missing'
+          ? `\nwarning: file ${sel.fileId} no longer exists (deleted): tools without fileId will fail. Pass fileId/pageId from list_files, or open another file in the viewer.`
+          : '';
+      return ok(JSON.stringify(sel) + warning);
+    }),
   );
 
   server.registerTool(
@@ -340,7 +356,7 @@ function registerReadTools(server: McpServer): void {
     {
       title: 'Design tokens and library',
       description:
-        "The file's token sets/themes (names, types, resolved values), library colours and typographies, and the tokens applied on the page with a :root CSS block.",
+        "The file's token sets/themes (name, CSS var for markup, type, resolved value), library colours and typographies, and the tokens applied on the page with a :root CSS block.",
       inputSchema: { fileId, pageId },
       annotations: READ_ANNOTATIONS,
     },

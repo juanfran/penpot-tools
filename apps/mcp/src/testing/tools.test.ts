@@ -577,7 +577,7 @@ describe('tokens', () => {
     expect(shape(fx.ids.card)['r1']).toBe(24);
     const tokens = await h!.callTool('get_page_tokens');
     expect(tokens.text).toMatch(/set "Kitchen" \(active\)/);
-    expect(tokens.text).toMatch(/color\.brand color #1d6f42/);
+    expect(tokens.text).toMatch(/color\.brand var\(--color-brand\) color #1d6f42/);
   });
 
   it('refuses to apply a token that does not exist', async () => {
@@ -791,6 +791,68 @@ describe('read tools', () => {
     expect(res.text).toMatch(/APPROXIMATE/);
     expect(res.content.some((c) => c.type === 'image')).toBe(true);
   }, 60_000);
+});
+
+describe('file discovery', () => {
+  const TEAM = '22222222-2222-4222-8222-222222222222';
+  const DRAFTS = '33333333-3333-4333-8333-333333333333';
+  const DESIGN = '44444444-4444-4444-8444-444444444444';
+  const GONE = '55555555-5555-4555-8555-555555555555';
+
+  async function withListing(opts: Parameters<typeof createTestServer>[0] = {}) {
+    fx = recipeFile();
+    fx.file.projectId = DESIGN as never;
+    fx.file.name = 'Recipes';
+    h = await createTestServer({ files: [fx.file], ...opts });
+    h.penpotClient.teams = [{ id: TEAM, name: 'Kitchen' }];
+    h.penpotClient.projects = [
+      { id: DESIGN, name: 'Design', teamId: TEAM },
+      { id: DRAFTS, name: 'Drafts', teamId: TEAM, isDefault: true },
+    ];
+    return h;
+  }
+
+  it('list_files: teams → projects (Drafts first) → files, selection marked', async () => {
+    await withListing({ mode: 'read-only' });
+    const res = await h!.callTool('list_files');
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toBe(
+      [
+        `team "Kitchen" ${TEAM}`,
+        `  project "Drafts" ${DRAFTS} · drafts · 0 file(s)`,
+        `  project "Design" ${DESIGN} · 1 file(s)`,
+        `    "Recipes" ${fx.file.id} · 2026-11-20 10:30 · viewer selection`,
+      ].join('\n'),
+    );
+    const one = await h!.callTool('list_files', { projectId: DESIGN });
+    expect(one.text).toMatch(
+      new RegExp(`^project "Design" ${DESIGN} · 1 file\\(s\\)\n {4}"Recipes"`),
+    );
+    const bad = await h!.callTool('list_files', { teamId: GONE });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toMatch(/not one of the token's teams/);
+  });
+
+  it('a selection on a deleted file: warned, 404s point at list_files, create-file names Drafts', async () => {
+    await withListing({ selection: { fileId: GONE, pageId: GONE, teamId: TEAM } });
+    const sel = await h!.callTool('get_current_selection');
+    expect(sel.isError).toBe(false);
+    expect(sel.text).toMatch(new RegExp(`warning: file ${GONE} no longer exists .*list_files`));
+    const html = await h!.callTool('get_html', { editable: true });
+    expect(html.isError).toBe(true);
+    expect(html.text).toMatch(/HTTP 404 object-not-found.*list_files lists the files/);
+    const created = await h!.callTool('pages', { ops: [{ op: 'create-file', name: 'New' }] });
+    expect(created.isError).toBe(true);
+    expect(created.text).toBe(
+      `pages: create-file: file ${GONE} no longer exists, so its project is unknown. Pass projectId (the selected team's Drafts: "${DRAFTS}"); list_files lists the projects.`,
+    );
+  });
+
+  it('get_current_selection says nothing more while the file exists', async () => {
+    await withListing();
+    const sel = await h!.callTool('get_current_selection');
+    expect(sel.text).not.toMatch(/warning/);
+  });
 });
 
 describe('tokens and permissions', () => {

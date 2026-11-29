@@ -9,7 +9,7 @@ Monorepo for converting between Penpot design files and HTML, in both directions
 - `packages/penpot-model`, `penpot-geom`, `penpot-text`, `markup`, `penpot-edit` — the write engine every write path shares (model + Transit wire, geometry, text, editable markup, planners + `executeWrite`). Map in [`docs/write-engine.md`](docs/write-engine.md).
 - `apps/cli` — `penpot-tools` CLI on the engine (tokens/icons sync, markup, lint, undo, render). [`apps/cli/README.md`](apps/cli/README.md).
 - `apps/viewer` — React app that consumes the converter. Writes the active selection (file/page/shape) and Penpot token to `~/.config/penpot-tools/state.json` so the MCP can read them.
-- `apps/mcp` — `@penpot-tools/mcp`: stdio MCP server. Read tools (`get_html` incl. `editable` markup, `get_page_overview`, `find`, `lint`, `get_page_tokens`, `get_comments`, Penpot-rendered `get_screenshot`, assets) and write tools on the `penpot-edit` engine (`write_markup` patch/import, `edit`, `components`, `tokens`, `library`, `pages`, `upload_media`, `undo`). `createServer({mode})` in `src/server.ts`; `read-only` registers no write tool. Setup and tool reference in [`apps/mcp/README.md`](apps/mcp/README.md).
+- `apps/mcp` — `@penpot-tools/mcp`: stdio MCP server. Read tools (`get_html` incl. `editable` markup, `get_page_overview`, `find`, `lint`, `get_page_tokens`, `get_comments`, Penpot-rendered `get_screenshot`, assets, `list_files`) and write tools on the `penpot-edit` engine (`write_markup` patch/import, `edit`, `components`, `tokens`, `library`, `pages`, `upload_media`, `undo`). `createServer({mode})` in `src/server.ts`; `read-only` registers no write tool. Setup and tool reference in [`apps/mcp/README.md`](apps/mcp/README.md).
 
 ## Where to look
 
