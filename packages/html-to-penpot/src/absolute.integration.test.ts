@@ -68,3 +68,34 @@ describe('absolute children', () => {
     expect([s('Art').x, s('Mid').x, s('Mid').y, s('Auto').x]).toEqual([500, 280, 130, 280]);
   });
 });
+
+describe('top-level position:fixed in a board without layout (cssParent)', () => {
+  const inBoard = (html: string) =>
+    buildShapesFromHtml(html, {
+      pageId: PAGE_ID,
+      parentId: '00000000-0000-0000-0000-000000000002' as Uuid,
+      wrap: 'never',
+      cssParent: { x: 1000, y: 500, width: 400, height: 300 },
+      rootPosition: { x: 1450, y: 500 },
+      autoLoadFonts: false,
+    });
+
+  it('lands where position:absolute would, in the board, warned', async () => {
+    const abs = await inBoard(
+      box('Badge', 'position:absolute;right:0;bottom:0;width:20px;height:20px'),
+    );
+    const fixed = await inBoard(
+      box('Badge', 'position:fixed;right:0;bottom:0;width:20px;height:20px'),
+    );
+    const at = (b: typeof abs) => {
+      const s = b.shapes.find((x) => x.name === 'Badge')! as Record<string, any>;
+      return [s.x, s.y, s.width, s.height, s.constraintsH, s.constraintsV];
+    };
+    expect(at(abs)).toEqual([1380, 780, 20, 20, 'right', 'bottom']);
+    expect(at(fixed)).toEqual(at(abs));
+    expect(fixed.warnings).toContain(
+      '"Badge": position:fixed in a board without layout: placed as position:absolute in the board (Penpot has no viewport to fix it to)',
+    );
+    expect(abs.warnings.join('\n')).not.toMatch(/fixed/);
+  });
+});

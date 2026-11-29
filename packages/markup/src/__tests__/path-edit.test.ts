@@ -1,9 +1,16 @@
 /** Path layers in editable markup: every path has its id and paint, and is edited in place. */
 import { describe, expect, it } from 'vitest';
-import { applyChanges, type Change, type Uuid } from '@penpot-tools/penpot-edit';
+import {
+  applyChanges,
+  planEdit,
+  planTokens,
+  type Change,
+  type Uuid,
+} from '@penpot-tools/penpot-edit';
+import type { Box } from '../measure.ts';
 import { MarkupError, planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
-import { pageObjects } from '../shapes.ts';
+import { pageObjects, type Rec } from '../shapes.ts';
 import { cardFile, sameSizeText } from './helpers.ts';
 
 type Mod = Change & { id: string; operations: Array<{ attr: string; val: unknown }> };
@@ -46,10 +53,13 @@ const svgOf = (markup: string, id: string) =>
   new RegExp(`<svg data-id="${id}"[^]*?</svg>`).exec(markup)![0];
 
 describe('path layers in editable markup', () => {
-  it('every path of a group has its own data-id, real fill and stroke, gradients in <defs>', async () => {
+  it('every path of an svg board has its own data-id, real fill and stroke, gradients in <defs>', async () => {
     const { file, area, line, group } = await scene();
     const m = await read(file);
-    expect(m).toContain(`<div data-id="${group}" data-type="group"`);
+    // a new <svg> lands as a clipping board (as import)
+    expect(m).toMatch(
+      new RegExp(`<div data-id="${group}" data-name="Wave" style="[^"]*overflow:hidden`),
+    );
     expect(svgOf(m, area)).toMatch(
       /<linearGradient id="fill-grad-[^"]+" gradientUnits="userSpaceOnUse"/,
     );
@@ -220,5 +230,113 @@ describe('path layers in editable markup', () => {
     const path = Object.values(pageObjects(file, file.pageId)).find((o) => o['type'] === 'path')!;
     expect(path['appliedTokens']).toEqual({ strokeColor: 'color.ink' });
     expect((path['strokes'] as Array<Record<string, unknown>>)[0]!['strokeColor']).toBe('#075e78');
+  });
+});
+
+describe('path edits: tokens, viewBox, rotated ancestors', () => {
+  it('a var() paint of a token only in an inactive set: its value, bound, one warning (as import)', async () => {
+    const { file, objects, line } = await scene();
+    applyChanges(
+      file,
+      planTokens(file, [
+        {
+          op: 'create-set',
+          name: 'on',
+          tokens: [{ name: 'color.on', type: 'color', value: '#ff0000' }],
+        },
+        {
+          op: 'create-set',
+          name: 'extra',
+          tokens: [{ name: 'color.only-off', type: 'color', value: '#00ff00' }],
+        },
+        { op: 'create-theme', group: 'M', name: 'A', sets: ['on'] },
+        { op: 'activate-theme', theme: 'M/A' },
+      ]).changes,
+    );
+    delete objects[line]!['appliedTokens'];
+    const m = await read(file);
+    const p = await patch(
+      file,
+      m.replace('stroke="#00aa00"', 'stroke="var(--color-only-off, #00aa00)"'),
+    );
+    applyChanges(file, p.changes);
+    expect(objects[line]!['appliedTokens']).toEqual({ strokeColor: 'color.only-off' });
+    expect((objects[line]!['strokes'] as Rec[])[0]).toMatchObject({ strokeColor: '#00ff00' });
+    const about = p.warnings.filter((w) => w.includes('only-off'));
+    expect(about).toEqual([
+      expect.stringContaining(
+        'token "color.only-off" is in no active set or theme: the svg paint uses its value #00ff00 and links it',
+      ),
+    ]);
+  });
+
+  it('a new viewBox fits the box as the browser draws it (xMidYMid meet), or as preserveAspectRatio says', async () => {
+    const { file, objects, line } = await scene();
+    const m = await read(file);
+    const svg = svgOf(m, line);
+    const vb = /viewBox="([^"]+)"/.exec(svg)![1]!.split(' ').map(Number);
+    const old = objects[line]!['selrect'] as Box;
+    const wider = `${vb[0]} ${vb[1]} ${vb[2]! * 2} ${vb[3]}`;
+    const run = async (attrs: string) => {
+      const p = await patch(
+        file,
+        m.replace(svg, svg.replace(/viewBox="[^"]+"/, `viewBox="${wider}"${attrs}`)),
+      );
+      const mod = p.changes.find((c) => c.type === 'mod-obj' && (c as Mod).id === line) as Mod;
+      return {
+        sr: mod.operations.find((o) => o.attr === 'selrect')!.val as Box,
+        warnings: p.warnings,
+      };
+    };
+    // default: scaled ×0.5 on both axes, centred vertically; the fit is warned
+    const meet = await run('');
+    expect(meet.sr.width).toBeCloseTo(old.width / 2, 1);
+    expect(meet.sr.height).toBeCloseTo(old.height / 2, 1);
+    expect(meet.sr.y).toBeCloseTo(old.y + old.height / 4, 1);
+    expect(meet.warnings.join('\n')).toMatch(/xMidYMid meet scales it ×0\.5 and centres it/);
+    const top = await run(' preserveAspectRatio="xMinYMin meet"');
+    expect(top.sr.y).toBeCloseTo(old.y, 1);
+    const none = await run(' preserveAspectRatio="none"');
+    expect(none.sr.width).toBeCloseTo(old.width / 2, 1);
+    expect(none.sr.height).toBeCloseTo(old.height, 1);
+    expect(none.warnings.join('\n')).not.toMatch(/meet/);
+  });
+
+  it('new path data of a rotated path is stored unrotated, warned', async () => {
+    const { file, line } = await scene();
+    applyChanges(
+      file,
+      planEdit(file, { pageId: file.pageId, ops: [{ op: 'rotate', ids: line, to: 30 }] }).changes,
+    );
+    const m = await read(file);
+    const d = /<path d="([^"]+)"/.exec(svgOf(m, line))![1]!;
+    const p = await patch(file, m.replace(d, 'M510,150L610,150'));
+    const mod = p.changes.find((c) => c.type === 'mod-obj' && (c as Mod).id === line) as Mod;
+    expect(mod.operations.find((o) => o.attr === 'rotation')?.val).toBe(0);
+    expect(p.warnings.join('\n')).toMatch(/new path data is stored unrotated \(rotation 30° → 0\)/);
+  });
+
+  it('inside a rotated board: a colour edit is written, a geometry edit is refused', async () => {
+    const { file, objects, line, group } = await scene();
+    applyChanges(
+      file,
+      planEdit(file, { pageId: file.pageId, ops: [{ op: 'rotate', ids: group, to: 90 }] }).changes,
+    );
+    const content = objects[line]!['content'];
+    const m = await read(file);
+    const p = await patch(file, m.replace('stroke="#00aa00"', 'stroke="#ff0000"'));
+    const mod = p.changes.find((c) => c.type === 'mod-obj' && (c as Mod).id === line) as Mod;
+    expect(mod.operations.map((o) => o.attr)).toContain('strokes');
+    applyChanges(file, p.changes);
+    expect(objects[line]!['content']).toEqual(content);
+    expect((objects[line]!['strokes'] as Rec[])[0]).toMatchObject({ strokeColor: '#ff0000' });
+    const again = await read(file);
+    const d = /<path d="([^"]+)"/.exec(svgOf(again, line))![1]!;
+    const refused = /editing a path's geometry or gradient inside a rotated or flipped layer/;
+    await expect(patch(file, again.replace(d, 'M0,0L10,10'))).rejects.toThrow(refused);
+    // a gradient is placed by the drawing: refused too
+    await expect(
+      patch(file, again.replace('stop-color="#113d4e"', 'stop-color="#000000"')),
+    ).rejects.toThrow(refused);
   });
 });

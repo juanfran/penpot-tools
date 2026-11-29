@@ -479,9 +479,11 @@ export function editTextContent(
     const groups = groupLeaves(origLeaves, bp.leaves) ?? [origLeaves.map((_, j) => j)];
     if (i >= slots.length && para['key']) para['key'] = newKey();
     // paragraph-level declarations
+    let lineHeightSet = false;
     for (const prop of PARAGRAPH_PROPS) {
       if (valuesEqual(prop, np.decls.get(prop), bp.decls.get(prop))) continue;
       applyParagraphProp(para, prop, np.decls.get(prop), np, ctx);
+      if (prop === 'line-height') lineHeightSet = true;
     }
     const samePosition = i < slots.length && i < basePars.length;
     const nLeaves = collapseParagraphKeep(np.leaves, bp.leaves);
@@ -520,6 +522,13 @@ export function editTextContent(
       leavesOut.push(leaf);
     }
     para.children = leavesOut;
+    if (lineHeightSet) {
+      // the paragraph's new line height (and its typography detach) on every leaf
+      for (const leaf of leavesOut) {
+        if ('lineHeight' in leaf) leaf['lineHeight'] = para['lineHeight'];
+        detachTypography(leaf, ctx, 'line-height');
+      }
+    }
     // The paragraph mirrors its first leaf's font set (Penpot editor rule).
     const first = leavesOut[0]!;
     for (const k of [
@@ -595,6 +604,9 @@ function applyParagraphProp(
     para['lineHeight'] = String(n);
     for (const leaf of (para.children ?? []) as Node[])
       if ('lineHeight' in leaf) leaf['lineHeight'] = String(n);
+    // a typography value set by value detaches the library typography
+    // (Penpot, on any typography value); the leaves follow in editTextContent
+    detachTypography(para, ctx, prop);
   }
 }
 

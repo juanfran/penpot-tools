@@ -174,7 +174,10 @@ inward (and becomes `layoutItemMargin` inside a layout).
   svg and its viewBox: how a viewBox of another aspect fits (`fit`: scale,
   empty bands or cropped sides), and the layers drawn outside the viewport
   (`its 358×164 viewport (viewBox "…") crops 1 layer … as the browser
-does`; as a `data-type="group"` / single path nothing clips, warned).
+does`; as a `data-type="group"` / single path nothing clips, warned). A
+  `slice` crop is the fit line's; the crop line names only layers drawn
+  outside the viewBox too. The markup patch builds a new `<svg>` with the
+  same `buildSvgShapes`.
 - Inline `<svg>`: SVG `<linearGradient>`/`<radialGradient>` paints become
   `fillColorGradient`/`strokeColorGradient` (penpot-geom, see its README
   "Gradients"); `build/svg.ts` re-expresses them (`remapGradient`) when the
@@ -218,9 +221,13 @@ reported, not linked. Without `ctx.tokens` the CSS name is the token name.
 
 Inline `<svg>`: `var(--x, fallback)` in `fill` / `stroke` / `color` (attribute,
 `style`, `<style>`) is resolved by penpot-geom (`resolveVar`) to the
-catalog token's `value` (markup import: the active theme's) and linked as
+catalog token's `value` (markup import: the active theme's; a token only
+inactive sets hold: that set's value, `inactive`, warned once —
+`inactiveSvgPaintNote`, the markup patch says the same) and linked as
 `fill` / `strokeColor` on that path/rect/circle (`build/svg.ts` `tokenRefs`,
-linked in `tree.ts`); an unknown name takes its fallback (warned); a
+linked in `tree.ts`); not when `fill-opacity` / `stroke-opacity` makes the
+paint's alpha differ from the token's (penpot-geom: kept, `translucent, not
+linked`); an unknown name takes its fallback (warned); a
 `stop-color` takes the value only (Penpot stops hold no token, warned).
 
 ## Layout
@@ -337,7 +344,9 @@ A single top-level container or text is the root itself (name: `rootName` >
 With `cssParent` (markup import into a board without layout) the measure
 page treats the top-level elements as children of that board
 (`MeasureInput.container`): a static one with `left`/`top` becomes
-`position:absolute` (warned: a plain board has no flow), and when any is
+`position:absolute` (warned: a plain board has no flow), a `fixed` one too
+(warned: it would resolve against the measuring viewport; Penpot has no
+viewport), and when any is
 positioned (absolute/fixed, offset relative) the content's containing block
 takes the board's size and the shapes keep their CSS coordinates from the
 board's top-left (`MeasureOutput.origin` + `placed`), instead of

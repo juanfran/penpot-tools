@@ -26,6 +26,16 @@ export interface CatalogToken {
   attrs?: readonly string[];
   /** CSS value in the active theme: what `var()` in an inline SVG resolves to. */
   value?: string;
+  /** In no active set or theme: `value` is the one its own set gives (warned when an SVG paint links it). */
+  inactive?: boolean;
+}
+
+/**
+ * An SVG paint linked to a token that only inactive sets hold (import and
+ * markup patch say the same): it draws that set's value.
+ */
+export function inactiveSvgPaintNote(name: string, value: string): string {
+  return `token "${name}" is in no active set or theme: the svg paint uses its value ${value} and links it`;
 }
 
 export interface TokenCatalog {
@@ -75,9 +85,14 @@ export class TokenLinker {
 
   /** The CSS value of the token a custom property names (exact name first), or undefined. */
   value(css: string): string | undefined {
+    return this.find(css)?.value;
+  }
+
+  /** The catalog token a custom property names (exact name first). */
+  find(css: string): CatalogToken | undefined {
     const list = this.byKey.get(key(css));
     const plain = css.replace(/\\(.)/g, '$1');
-    return (list?.find((t) => t.name === plain) ?? list?.[0])?.value;
+    return list?.find((t) => t.name === plain) ?? list?.[0];
   }
 
   /** The token a reference names, or null (with a warning). */

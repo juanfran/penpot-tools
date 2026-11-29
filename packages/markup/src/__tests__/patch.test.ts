@@ -388,7 +388,7 @@ describe('more edits', () => {
     expect(post[ids.list]!['height']).toBe(174);
   });
 
-  it('a new inline svg becomes a group of paths', async () => {
+  it('a new inline svg becomes a clipping board of paths, as in import', async () => {
     const { ids, markup, plan } = await setup();
     const c = block(markup, ids.c);
     const svg =
@@ -397,13 +397,22 @@ describe('more edits', () => {
     const adds = p.changes.filter((x) => x.type === 'add-obj') as Array<
       Change & { obj: Record<string, unknown> }
     >;
-    expect(adds[0]!.obj).toMatchObject({ type: 'group', name: 'Check' });
+    expect(adds[0]!.obj).toMatchObject({
+      type: 'frame',
+      name: 'Check',
+      width: 24,
+      height: 24,
+      showContent: false,
+      fills: [],
+      layoutItemHSizing: 'fix',
+      layoutItemVSizing: 'fix',
+    });
     expect(adds[1]!.obj).toMatchObject({
       name: 'Tick',
       type: 'path',
+      parentId: adds[0]!.obj['id'],
       strokes: [expect.objectContaining({ strokeColor: '#00aa00', strokeWidth: 2 })],
     });
-    expect(types(p.changes)).toContain('reg-objects');
   });
 
   it('text style edits touch only the edited attributes', async () => {

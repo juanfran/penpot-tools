@@ -129,6 +129,7 @@ export function tokenCatalogOf(file: ReplicaFile): TokenCatalog {
   const seen = new Set<string>();
   const tokens: TokenCatalog['tokens'][number][] = [];
   const resolved = resolvedTokens(file);
+  const active = new Set(resolveTokens(file).keys());
   for (const t of tokensInScope(file, { scope: 'all' })) {
     if (seen.has(t.name)) continue;
     seen.add(t.name);
@@ -139,6 +140,7 @@ export function tokenCatalogOf(file: ReplicaFile): TokenCatalog {
       type: t.type,
       attrs: isTokenType(t.type) ? TOKEN_TYPE_INFO[t.type].all : [],
       ...(value !== null ? { value } : {}),
+      ...(active.has(t.name) ? {} : { inactive: true }),
     });
   }
   return {
@@ -224,6 +226,10 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const parent = objects[parentId];
   if (!parent) throw new Error(`parent ${parentId} is not a layer of page ${pageId}`);
   const intoBoard = parentId !== rootId;
+  if (intoBoard && parent['type'] !== 'frame' && parent['type'] !== 'group')
+    throw new Error(
+      `target "${String(parent['name'])}" ${parentId} is a ${String(parent['type'])}: import into a board or a group (Penpot draws no children of a ${String(parent['type'])})`,
+    );
   const flex = parent['layout'] === 'flex';
   const reverse = flex && String(parent['layoutFlexDir'] ?? 'row').endsWith('reverse');
   const grid = parent['layout'] === 'grid';

@@ -1,5 +1,6 @@
 import type { Gradient, Shape, Uuid } from '@penpot-tools/converter/types';
 import {
+  applyToPoint,
   applyToPoints,
   geometryFromPoints,
   groupGeometry,
@@ -68,13 +69,30 @@ function lower(c: string): string {
  * circles get rotated geometry, groups are the union of their children.
  */
 export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
-  const { root, warnings, viewBox, fit } = svgToShapeSpecs(input.svg, input.box, {
+  const {
+    root,
+    warnings,
+    viewBox,
+    fit,
+    matrix: vbMatrix,
+  } = svgToShapeSpecs(input.svg, input.box, {
     ...(input.currentColor ? { currentColor: input.currentColor } : {}),
     name: input.name,
     ...(input.resolveVar ? { resolveVar: input.resolveVar } : {}),
     ...(input.clip ? { clips: true } : {}),
   });
   if (fit) warnings.push(`svg: ${fit}`);
+  // `slice` crops what its viewBox maps outside the box: the fit line says
+  // so; the crop warning names only layers drawn outside the viewBox too.
+  const sliced =
+    fit && / slice /.test(fit) && viewBox
+      ? boundsOf(
+          [
+            { x: viewBox.x, y: viewBox.y },
+            { x: viewBox.x + viewBox.width, y: viewBox.y + viewBox.height },
+          ].map((p) => applyToPoint(vbMatrix, p)),
+        )
+      : undefined;
   const shapes: Record<string, unknown>[] = [];
   const tokenRefs: SvgTokenRef[] = [];
   const refsOf = (s: ShapeSpec, id: Uuid) => {
@@ -207,12 +225,12 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
       input.name,
       input.parentId,
     );
-    cropWarning(root.children, input, viewBox, false, warnings);
+    cropWarning(root.children, input, viewBox, false, warnings, sliced);
     return { shapes, rootId: input.id, warnings, tokenRefs };
   }
   if (input.forcedType === 'group') {
     build(root, input.id, input.name, input.parentId);
-    cropWarning(root.children, input, viewBox, false, warnings);
+    cropWarning(root.children, input, viewBox, false, warnings, sliced);
     return { shapes, rootId: input.id, warnings, tokenRefs };
   }
   // The <svg> keeps its CSS box: a board with no fill (clipping like the
@@ -236,8 +254,28 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
   shapes.push(board);
   const kids = root.children.map((c) => build(c, newShapeId(), c.name, input.id, input.id));
   board['shapes'] = kids.map((k) => k['id']);
-  cropWarning(root.children, input, viewBox, true, warnings);
+  cropWarning(root.children, input, viewBox, true, warnings, sliced);
   return { shapes, rootId: input.id, warnings, tokenRefs };
+}
+
+function boundsOf(pts: readonly { x: number; y: number }[]) {
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+
+function union(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+) {
+  return boundsOf([
+    { x: a.x, y: a.y },
+    { x: a.x + a.width, y: a.y + a.height },
+    { x: b.x, y: b.y },
+    { x: b.x + b.width, y: b.y + b.height },
+  ]);
 }
 
 /** px a drawing may pass the viewport before it counts (anti-aliasing, rounding). */
@@ -257,9 +295,12 @@ function cropWarning(
   viewBox: { x: number; y: number; width: number; height: number } | undefined,
   board: boolean,
   warnings: string[],
+  /** Page box of a `slice` viewBox: what it crops is in the fit line already. */
+  sliced?: { x: number; y: number; width: number; height: number },
 ): void {
   if (!input.clip) return;
   const b = input.box;
+  const r = sliced ? union(b, sliced) : b;
   const over = { left: 0, right: 0, above: 0, below: 0 };
   let layers = 0;
   const visit = (s: ShapeSpec) => {
@@ -272,10 +313,10 @@ function cropWarning(
     const xs = pts.map((p) => p.x);
     const ys = pts.map((p) => p.y);
     const o = {
-      left: b.x - Math.min(...xs),
-      right: Math.max(...xs) - (b.x + b.width),
-      above: b.y - Math.min(...ys),
-      below: Math.max(...ys) - (b.y + b.height),
+      left: r.x - Math.min(...xs),
+      right: Math.max(...xs) - (r.x + r.width),
+      above: r.y - Math.min(...ys),
+      below: Math.max(...ys) - (r.y + r.height),
     };
     if (Object.values(o).every((v) => v <= CROP_TOL)) return;
     layers++;

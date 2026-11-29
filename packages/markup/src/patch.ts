@@ -33,7 +33,11 @@ import type {
   NormalLineHeight,
 } from '@penpot-tools/penpot-text';
 import { contentToText, measureNormalLineHeights, measureTexts } from '@penpot-tools/penpot-text';
-import { findTypography as findTypographyIn } from '@penpot-tools/html-to-penpot';
+import {
+  findTypography as findTypographyIn,
+  inactiveSvgPaintNote,
+  textGrowForSizing,
+} from '@penpot-tools/html-to-penpot';
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
 import { parseStyle, parsePx, splitTopLevel, valuesEqual, fmtPx, type DeclMap } from './css.ts';
 import {
@@ -58,6 +62,7 @@ import {
   isLayoutAffecting,
   layoutFromDecls,
   mapDecls,
+  negativeMarginNote,
   type MapContext,
   type TokenResolver,
 } from './map.ts';
@@ -419,6 +424,20 @@ function index(
 // Tokens
 // ---------------------------------------------------------------------------
 
+/** The patch's tokens: CSS `var()` values, and the SVG paint rules shared with import. */
+export interface PatchTokens extends TokenResolver {
+  /** Token name of a CSS name, in any set. */
+  known(cssName: string): string | undefined;
+  /**
+   * Value an SVG `var()` paint draws (import's rule): the active value, else
+   * the value of the inactive set that holds it. No warning: the link site
+   * reports an inactive token (`inactiveSvgPaintNote`).
+   */
+  paint(cssName: string): string | undefined;
+  /** The value of a token only inactive sets hold (undefined when active or unknown). */
+  inactiveValue(cssName: string): string | undefined;
+}
+
 /**
  * `var(--x, fallback)` in a patch: the token's value in the ACTIVE sets and
  * themes, resolved by penpot-edit exactly as the tokens tool applies it. A
@@ -430,12 +449,15 @@ export function tokenResolver(
   file: ReplicaFile,
   extra: MarkupPatchInput['tokens'],
   warnings: string[],
-): TokenResolver & { known(cssName: string): string | undefined } {
+): PatchTokens {
   const active = new Map<string, ResolvedToken>();
   const anyScope = new Map<string, string>();
+  const allValues = new Map<string, ResolvedToken>();
   try {
-    for (const t of resolveTokens(file, { scope: 'all' }).values())
+    for (const t of resolveTokens(file, { scope: 'all' }).values()) {
       anyScope.set(tokenToCssVarName(t.name), t.name);
+      allValues.set(tokenToCssVarName(t.name), t);
+    }
     for (const t of resolveTokens(file).values()) active.set(tokenToCssVarName(t.name), t);
   } catch (err) {
     warnings.push(`tokens could not be resolved (${(err as Error).message}): fallbacks used`);
@@ -446,6 +468,12 @@ export function tokenResolver(
     if (warned.has(key)) return;
     warned.add(key);
     warnings.push(msg);
+  };
+  const inactiveValue = (css: string): string | undefined => {
+    if (active.has(css)) return undefined;
+    const t = allValues.get(css);
+    const v = t && t.errors.length === 0 ? tokenCssValue(t) : null;
+    return v ?? undefined;
   };
   return {
     value(css) {
@@ -467,6 +495,14 @@ export function tokenResolver(
       return undefined;
     },
     known: (css) => anyScope.get(css),
+    paint(css) {
+      const e = extraMap.get(css) ?? extraMap.get(anyScope.get(css) ?? '\0');
+      if (e !== undefined) return e;
+      const t = active.get(css);
+      const v = t && t.errors.length === 0 ? tokenCssValue(t) : null;
+      return v ?? inactiveValue(css);
+    },
+    inactiveValue,
     tokenName(css) {
       const t = anyScope.get(css);
       if (t) return t;
@@ -611,6 +647,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     return a === 'stretch' ? 'stretch' : 'flex-start';
   };
   const tokens = tokenResolver(file, input.tokens, warnings);
+  /** Tokens only inactive sets hold that an SVG paint linked (reported once). */
+  const notedInactive = new Set<string>();
   /** Paragraphs whose line height is CSS `normal`, measured before the texts. */
   const normalLineHeights: NonNullable<TextMapContext['normalLineHeights']> = [];
   const textCtx = (label: string): TextMapContext => ({
@@ -746,6 +784,39 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     // texts
     if (t.type === 'text') {
       const job = planTextEdit(t, b, shape, changed, textCtx(t.label), edit, file);
+      // a sizing or grow type change: the grow type agrees with the sizing (as import)
+      const e = edits.get(t.key)?.attrs;
+      if (
+        pLayout &&
+        e &&
+        ['layoutItemHSizing', 'layoutItemVSizing', 'growType'].some((k) => k in e)
+      ) {
+        const before = String(e['growType'] ?? shape['growType'] ?? 'fixed');
+        const item: Rec = {
+          layoutItemHSizing: e['layoutItemHSizing'] ?? shape['layoutItemHSizing'] ?? 'fix',
+          layoutItemVSizing: e['layoutItemVSizing'] ?? shape['layoutItemVSizing'] ?? 'fix',
+        };
+        const after = textGrowForSizing(before as 'auto-width', item, {
+          fixedHeight: changed.has('height') && parsePx(t.style.get('height')) !== null,
+          explicitV:
+            t.el.attrs.get(ATTR.sizing) !== b.el.attrs.get(ATTR.sizing) &&
+            t.el.attrs.has(ATTR.sizing),
+        });
+        if (after !== before && t.el.attrs.get(ATTR.grow) !== b.el.attrs.get(ATTR.grow))
+          warnings.push(
+            `${t.label}: data-grow="${before}" cannot size a fill axis; written as ${after}`,
+          );
+        for (const [k, v] of [
+          ['growType', after],
+          ['layoutItemHSizing', item['layoutItemHSizing']],
+          ['layoutItemVSizing', item['layoutItemVSizing']],
+        ] as const) {
+          if (v === (e[k] ?? shape[k] ?? (k === 'growType' ? 'fixed' : 'fix'))) continue;
+          if (v === shape[k]) delete e[k];
+          else e[k] = v;
+        }
+        if (job) job.growType = after;
+      }
       if (job) {
         textJobs.push({ ...job, id: t.key, isNew: false });
       }
@@ -894,13 +965,54 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     if (!t.existing) touchAxes(t.parent ? t.parent.key : parentKeyOf(t));
   if (errors.length) throw new MarkupError(errors);
 
+  // `position:fixed` would resolve against the measuring viewport: Penpot has
+  // no viewport, so in a board without layout it is placed as absolute (as import).
+  for (const t of newById.values()) {
+    if (t.existing || t.style.get('position') !== 'fixed') continue;
+    if (t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)])) continue;
+    t.style.set('position', 'absolute');
+    warnings.push(
+      `${t.label}: position:fixed in a board without layout: placed as position:absolute in the board (Penpot has no viewport to fix it to)`,
+    );
+  }
+
   // 4. new layers: texts first (their size feeds the layout) ------------------
   const newTexts = new Map<Uuid, { content: Rec; growType: string; fillToken?: string }>();
+  /** Layout sizing of new texts, as their grow type left it (import's `textGrowForSizing`). */
+  const newTextSizing = new Map<Uuid, [Sizing, Sizing]>();
   for (const t of newById.values()) {
     if (t.existing || t.type !== 'text') continue;
     const inherited = inheritedTextDecls(t);
     const paras = readTextParagraphs(t.el, inherited);
-    const growType = (t.el.attrs.get(ATTR.grow) as string | undefined) ?? inferGrow(t.style);
+    const authoredGrow = t.el.attrs.get(ATTR.grow) as string | undefined;
+    let growType = authoredGrow ?? inferGrow(t.style);
+    const pl = t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)]);
+    if (pl && t.style.get('position') !== 'absolute') {
+      const explicit = parseSizing(t.el.attrs.get(ATTR.sizing));
+      const row = rowOf(t.parent ?? undefined, parentKeyOf(t));
+      const item: Rec = {
+        layoutItemHSizing: explicit?.[0] ?? inferSizing(t.style, 'h', pl, row, alignItemsOf(t)),
+        layoutItemVSizing: explicit?.[1] ?? inferSizing(t.style, 'v', pl, row, alignItemsOf(t)),
+      };
+      const after = textGrowForSizing(growType as 'auto-width', item, {
+        fixedHeight: parsePx(t.style.get('height')) !== null,
+        explicitV: !!explicit,
+      });
+      if (after !== growType && authoredGrow)
+        warnings.push(
+          `${t.label}: data-grow="${growType}" cannot size a fill axis; written as ${after}`,
+        );
+      growType = after;
+      newTextSizing.set(t.key, [
+        item['layoutItemHSizing'] as Sizing,
+        item['layoutItemVSizing'] as Sizing,
+      ]);
+      const ws = t.style.get('white-space');
+      if ((ws === 'nowrap' || ws === 'pre') && !authoredGrow && growType !== 'auto-width')
+        warnings.push(
+          `${t.label}: white-space:${ws} on a ${item['layoutItemHSizing'] === 'fill' ? 'fill' : 'fixed'}-width text: imported as ${growType}, so it wraps if its line outgrows the box`,
+        );
+    }
     const built = buildNewTextContent(
       paras,
       { growType: growType as 'auto-width', verticalAlign: verticalAlignOf(t.style) },
@@ -981,6 +1093,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     const pl = t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)]);
     const row = rowOf(t.parent ?? undefined, parentKeyOf(t));
     const s =
+      newTextSizing.get(t.key) ??
       parseSizing(t.el.attrs.get(ATTR.sizing)) ??
       (t.existing
         ? null
@@ -1079,6 +1192,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     };
     markDirty();
     const sizingOf = (t: TNode): [Sizing, Sizing] => {
+      const textSizing = newTextSizing.get(t.key);
+      if (textSizing) return textSizing;
       // auto-width texts take their content size on both axes
       if (t.type === 'text' && t.el.attrs.get(ATTR.grow) === 'auto-width') return ['auto', 'auto'];
       const s = parseSizing(t.el.attrs.get(ATTR.sizing));
@@ -1438,12 +1553,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     if (deletedSet.has(id)) continue;
     const turned = (a: Uuid) =>
       a !== rootId && !isIdentityLinear(linearOf(objects[a]?.['transform']), 1e-9);
-    if (ancestors(objects, id).some(turned)) {
-      errors.push(
-        `${t.label}: editing a path inside a rotated or flipped layer is not supported; delete it and add a new <svg> (without data-id)`,
-      );
-      continue;
-    }
+    const underTurn = ancestors(objects, id).some(turned);
     const vb = viewBoxOf(b.el)!;
     const d = measured.get(id) ?? { dx: 0, dy: 0, dw: 0, dh: 0 };
     const r = planPathEdit({
@@ -1452,10 +1562,31 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       base: b.el,
       target: { x: vb.x + d.dx, y: vb.y + d.dy, width: vb.width + d.dw, height: vb.height + d.dh },
       label: t.label,
-      resolveVar: (n) => tokens.value(n),
+      resolveVar: (n) => tokens.paint(n),
     });
     if (r.error) {
       errors.push(r.error);
+      continue;
+    }
+    // Under a rotated / flipped ancestor the markup's drawing is not in the
+    // stored frame: colour, opacity and width edits are written; a new
+    // drawing (or a gradient, placed by it) is refused.
+    const gradientOf = (list: unknown, k: string) =>
+      ((list as Rec[] | undefined)?.[0] as Rec | undefined)?.[k];
+    const newGradient = (attr: 'fills' | 'strokes', k: string) =>
+      attr in r.attrs &&
+      gradientOf(r.attrs[attr], k) !== undefined &&
+      !deepEqual(gradientOf(r.attrs[attr], k), gradientOf(objects[id]![attr], k));
+    if (
+      underTurn &&
+      (r.geometry ||
+        !isZeroDelta(d) ||
+        newGradient('fills', 'fillColorGradient') ||
+        newGradient('strokes', 'strokeColorGradient'))
+    ) {
+      errors.push(
+        `${t.label}: editing a path's geometry or gradient inside a rotated or flipped layer is not supported (its solid fill and stroke can be edited); delete it and add a new <svg> (without data-id)`,
+      );
       continue;
     }
     warnings.push(...r.warnings);
@@ -1476,6 +1607,11 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       const name = tokens.known(css);
       if (!name || applied[slot] === name || edit(id).tokens[slot] !== undefined) continue;
       edit(id).tokens[slot] = name;
+      const inactive = tokens.inactiveValue(css);
+      if (inactive !== undefined && !notedInactive.has(name)) {
+        notedInactive.add(name);
+        warnings.push(`${t.label}: ${inactiveSvgPaintNote(name, inactive)}`);
+      }
     }
   }
 
@@ -1651,7 +1787,21 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       (t.el.attrs.get('aria-label')?.trim() || undefined) ??
       (t.el.attrs.get('class')?.trim().split(/\s+/)[0] || undefined);
     if (t.type === 'svg') {
-      const shapes = svgShapes(t.el, box, name, pk, frameId, warnings, tokens);
+      const shapes = svgShapes({
+        el: t.el,
+        box,
+        matrix: isIdentityLinear(own.m)
+          ? null
+          : aroundPoint(own.m, { x: box.x + box.width / 2, y: box.y + box.height / 2 }),
+        id: t.key,
+        name,
+        parentId: pk,
+        frameId,
+        style: t.style,
+        warnings,
+        tokens,
+        noted: notedInactive,
+      });
       if (pLayout === 'flex' && shapes[0])
         Object.assign(shapes[0], layoutItemAttrs(t, pLayout, rowOf(parentT, pk), alignItemsOf(t)));
       newShapes.set(t.key, shapes);
@@ -1696,7 +1846,10 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     if (t.el.attrs.has(ATTR.hidden)) shape['hidden'] = true;
     if (t.el.attrs.has(ATTR.locked)) shape['blocked'] = true;
     if (pLayout)
-      Object.assign(shape, layoutItemAttrs(t, pLayout, rowOf(parentT, pk), alignItemsOf(t)));
+      Object.assign(
+        shape,
+        layoutItemAttrs(t, pLayout, rowOf(parentT, pk), alignItemsOf(t), newTextSizing.get(t.key)),
+      );
     for (const a of READ_ONLY_ATTRS) {
       if (t.el.attrs.has(a))
         errors.push(
@@ -1734,6 +1887,20 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     newShapes.set(t.key, [shape]);
   }
   if (errors.length) throw new MarkupError(errors);
+
+  // a negative cross margin on a layer the patch leaves `fill`, new or edited
+  for (const t of newById.values()) {
+    const pk = parentKeyOf(t);
+    if (finalLayout(t.parent ?? undefined, pk) !== 'flex') continue;
+    const e = edits.get(t.key)?.attrs;
+    const layer = t.existing
+      ? e && ['layoutItemMargin', 'layoutItemHSizing', 'layoutItemVSizing'].some((k) => k in e)
+        ? { ...objects[t.key], ...e }
+        : null
+      : newShapes.get(t.key)?.[0];
+    const note = layer && negativeMarginNote(layer, rowOf(t.parent ?? undefined, pk));
+    if (note) warnings.push(`${t.label}: ${note}`);
+  }
 
   // 8. assemble ----------------------------------------------------------------
   const changes: Change[] = [];
@@ -1934,11 +2101,14 @@ function layoutItemAttrs(
   pLayout: 'flex' | 'grid',
   parentRow: boolean,
   parentAlign: string,
+  /** The sizing already decided (a new text's, after its grow type). */
+  decided?: readonly [Sizing, Sizing],
 ): Rec {
-  const s = parseSizing(t.el.attrs.get(ATTR.sizing)) ?? [
-    inferSizing(t.style, 'h', pLayout, parentRow, parentAlign),
-    inferSizing(t.style, 'v', pLayout, parentRow, parentAlign),
-  ];
+  const s = decided ??
+    parseSizing(t.el.attrs.get(ATTR.sizing)) ?? [
+      inferSizing(t.style, 'h', pLayout, parentRow, parentAlign),
+      inferSizing(t.style, 'v', pLayout, parentRow, parentAlign),
+    ];
   return { layoutItemHSizing: s[0], layoutItemVSizing: s[1] };
 }
 

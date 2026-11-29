@@ -113,8 +113,9 @@ export interface MeasureInput {
   sizeOverrides?: ReadonlyArray<SizeOverride>;
   /**
    * The top-level elements are children of a board of this size without a
-   * layout (no flow in Penpot): a static one with `left`/`top` is measured as
-   * `position:absolute` (marked `data-penpot-placed`), and when any top-level
+   * layout (no flow in Penpot): a static one with `left`/`top`, or a `fixed`
+   * one (no viewport in Penpot), is measured as `position:absolute` (marked
+   * `data-penpot-placed`, `="fixed"`), and when any top-level
    * element is positioned the content's containing block takes this size, so
    * `right`/`bottom`/`%` resolve against the board (`MeasureOutput.placed`).
    */
@@ -381,6 +382,12 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
             if (cs.position === 'static' && offsets) {
               el.style.setProperty('position', 'absolute');
               el.setAttribute('data-penpot-placed', '');
+            }
+            // `fixed` would resolve against the measuring viewport, far from
+            // the board: Penpot has no viewport, so it sits in the board.
+            if (cs.position === 'fixed') {
+              el.style.setProperty('position', 'absolute', 'important');
+              el.setAttribute('data-penpot-placed', 'fixed');
             }
             if (cs.position !== 'static' && (cs.position !== 'relative' || offsets))
               positioned = true;

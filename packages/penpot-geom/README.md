@@ -55,7 +55,9 @@ pathSelrect(segments, { exact? }): Selrect / pathExtremities(segments, { exact? 
 svgToShapeSpecs(svg: string, target: { x, y, width?, height? }, { currentColor?, name?, preserveAspectRatio?, resolveVar?, clips? })
   // → { root: GroupSpec, specs: ShapeSpec[], viewport, matrix, warnings: string[], viewBox, fit? }
   // resolveVar(name) → value of `--name`: var() in paints resolves through it (else its
-  // fallback, warned); a solid fill/stroke painted by one lists it in spec.tokens
+  // fallback, warned); a solid fill/stroke painted by one lists it in spec.tokens,
+  // unless fill-/stroke-opacity makes its alpha differ from the token's (a colour
+  // token sets the paint's opacity: not listed, warned `translucent, not linked`)
 parseXml / parseCssColor / parsePaint / parseTransformAttr
 
 // gradient.ts — Penpot gradient ⇄ page space (see Gradients)
