@@ -153,5 +153,5 @@ without printing it.
 
 The components suite drives Penpot's own editor as its oracle and needs a
 development frontend build (the devenv); it skips on release images. CI runs
-the whole set on every engine PR, daily and on demand, against Penpot `2.19.5`
+the whole set on every engine PR and push to main (no cron) and on demand, against Penpot `2.19.5`
 and `latest` (`.github/workflows/conformance.yml`).

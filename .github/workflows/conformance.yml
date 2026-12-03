@@ -1,6 +1,7 @@
 # Live conformance: the engine against a real Penpot started in Docker, one
 # job per Penpot image tag. A new Penpot release that changes its model or
-# API breaks a test here (scheduled run on `latest`), not a user's file.
+# API breaks a test here (the `latest` job), not a user's file. Runs only on
+# this repo's commits (engine PRs and pushes to main) and on demand; no cron.
 #
 # Instance: the verify-penpot-design compose file
 # (.claude/skills/verify-penpot-design/scripts/compose.yaml), started and
@@ -16,10 +17,9 @@ on:
         description: 'Extra Penpot image tag to test (e.g. 2.20.0); empty = only the matrix'
         required: false
         default: ''
-  schedule:
-    - cron: '23 5 * * *' # daily, catches new `latest` images
-  pull_request:
-    paths:
+  push:
+    branches: [main]
+    paths: &engine-paths
       - 'packages/penpot-edit/**'
       - 'packages/penpot-model/**'
       - 'packages/penpot-geom/**'
@@ -31,6 +31,8 @@ on:
       - '.claude/skills/verify-penpot-design/scripts/compose.yaml'
       - '.github/workflows/conformance.yml'
       - 'pnpm-lock.yaml'
+  pull_request:
+    paths: *engine-paths
 
 concurrency:
   group: conformance-${{ github.ref }}
@@ -61,7 +63,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # On PRs a brand-new upstream `latest` must not block unrelated work; the
-    # scheduled run still fails loudly on it.
+    # push to main still fails loudly on it.
     continue-on-error: ${{ matrix.penpot == 'latest' && github.event_name == 'pull_request' }}
     strategy:
       fail-fast: false
