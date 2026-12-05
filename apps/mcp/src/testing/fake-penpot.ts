@@ -110,6 +110,8 @@ export interface FakeProfile {
   id: string;
   email: string;
   fullname: string;
+  /** `get-team-members` row flag (false: deactivated account). */
+  isActive?: boolean;
 }
 
 /**

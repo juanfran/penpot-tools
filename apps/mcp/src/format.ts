@@ -223,8 +223,10 @@ export function commentsSection(
     const header = `- #${t.seqn} · ${t.resolved ? 'resolved' : 'open'}${id} · ${describeAnchor(t, classByShapeId)}`;
     const lines = t.comments.map((c, i) => {
       const date = c.createdAt.slice(0, 10);
-      // #seqn.n: the ref the comments tool's edit/delete take
-      const by = `  - #${t.seqn}.${i + 1} ${inlineLabel(c.author) || 'Unknown'}${date ? ` (${date})` : ''} wrote:`;
+      // #seqn.n (and, in get_comments, the short id: numbers shift when one is
+      // deleted) are the refs the comments tool's edit/delete take
+      const cid = opts.threadIds && c.id ? ` (id …${c.id.slice(-8)})` : '';
+      const by = `  - #${t.seqn}.${i + 1}${cid} ${inlineLabel(c.author) || 'Unknown'}${date ? ` (${date})` : ''} wrote:`;
       return `${by}\n${quoteBody(c.text, '    ')}`;
     });
     const missing = t.commentCount - t.comments.length;

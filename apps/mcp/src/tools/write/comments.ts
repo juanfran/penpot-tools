@@ -59,6 +59,8 @@ export const COMMENT_MAX_LENGTH = 750;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Penpot's inline mention markup. */
 const MENTION_MARKUP_RE = /@\[[^\]]*\]\([^)]*\)/;
+/** Threads whose comments are fetched at once when looking a comment up by id. */
+const LOOKUP_CONCURRENCY = 6;
 
 type Op = { op: string } & Record<string, unknown>;
 
@@ -138,11 +140,15 @@ interface Undo {
   text: string;
   threadId: string;
   commentId?: string;
+  /** It deletes its thread: the other take-back ops on that thread are moot. */
+  deletesThread?: boolean;
 }
 
-function footer(undo: Undo[], gone: ReadonlySet<string>): string {
+export function footer(undo: Undo[], gone: ReadonlySet<string>): string {
+  const deleted = new Set(undo.filter((u) => u.deletesThread).map((u) => u.threadId));
   const left = undo
     .filter((u) => !gone.has(u.threadId) && !(u.commentId && gone.has(u.commentId)))
+    .filter((u) => u.deletesThread || !deleted.has(u.threadId))
     .reverse()
     .map((u) => u.text);
   return (
@@ -167,6 +173,8 @@ function checkCreateTargets(ops: Op[]): void {
       errs.push(`op #${i} create: needs shapeId or selector (a layer), or x and y (a page point)`);
     if (!layer && o['at'] !== undefined)
       errs.push(`op #${i} create: at places the pin on a layer; give shapeId or selector`);
+    if (layer && hasX && o['at'] !== undefined)
+      errs.push(`op #${i} create: give at or x/y (px from the layer's top-left), not both`);
   });
   if (errs.length) throw new OpsInputError(errs);
 }
@@ -176,7 +184,7 @@ interface Step {
   op: string;
   /** What it would do (dry run). */
   plan: string;
-  /** Page of a created thread. */
+  /** Page of the thread it acts on (the `target:` line names the first). */
   pageId?: string;
   warnings: string[];
   /** Created thread (for `$N`). */
@@ -284,21 +292,34 @@ class CommentSession {
         );
       return { thread, comment, n };
     }
-    if (!UUID_RE.test(raw))
+    // a full id, or the short one get_comments prints (`…042ebe37`: its last 8 hex)
+    const short = /^…?([0-9a-f]{8})$/i.exec(raw)?.[1]?.toLowerCase();
+    if (!UUID_RE.test(raw) && !short)
       throw new Error(
-        `op #${i}: comment ${q(raw)} is not "#7.2" (thread 7, 2nd comment) or a comment id`,
+        `op #${i}: comment ${q(raw)} is not "#7.2" (thread 7, 2nd comment), a comment id or its short id`,
       );
+    const hit = (c: Comment) => (short ? c.id.toLowerCase().endsWith(short) : c.id === raw);
     const threads = await this.allThreads();
-    const known = knownComments.get(raw);
+    const known = short ? undefined : knownComments.get(raw);
     const order = known
       ? [...threads.filter((t) => t.id === known), ...threads.filter((t) => t.id !== known)]
       : threads;
-    for (const thread of order) {
-      const list = await this.threadComments(thread.id);
-      const at = list.findIndex((c) => c.id === raw);
-      if (at >= 0) return { thread, comment: list[at]!, n: at + 1 };
+    const found: Array<{ thread: CommentThread; comment: Comment; n: number }> = [];
+    // a few threads at a time (one request each); a full id stops at the first hit
+    for (let k = 0; k < order.length && !(found.length && !short); k += LOOKUP_CONCURRENCY) {
+      const batch = order.slice(k, k + LOOKUP_CONCURRENCY);
+      const lists = await Promise.all(batch.map((t) => this.threadComments(t.id)));
+      for (const [j, list] of lists.entries())
+        list.forEach((c, at) => {
+          if (hit(c)) found.push({ thread: batch[j]!, comment: c, n: at + 1 });
+        });
     }
-    throw new Error(`op #${i}: no comment ${raw} in file "${this.file.name}"`);
+    if (found.length > 1)
+      throw new Error(
+        `op #${i}: short id ${raw} matches ${found.map((f) => `#${f.thread.seqn}.${f.n}`).join(', ')}: pass the full id`,
+      );
+    if (!found.length) throw new Error(`op #${i}: no comment ${raw} in file "${this.file.name}"`);
+    return found[0]!;
   }
 
   private async mine(ownerId: string, what: string, i: number): Promise<void> {
@@ -309,11 +330,16 @@ class CommentSession {
       );
   }
 
-  /** The comment body: text with `mentions` turned into Penpot's `@[Name](id)` markup. */
+  /**
+   * The comment body: text with `mentions` turned into Penpot's `@[Name](id)`
+   * markup. `warnings` gets a note when the text has `@word`s but no mention
+   * (nobody is notified).
+   */
   private async body(
     text: unknown,
     mentions: unknown,
     i: number,
+    warnings: string[],
   ): Promise<{ content: string; mentions: string[]; names: string[] }> {
     let content = String(text ?? '').trim();
     if (!content) throw new Error(`op #${i}: text is empty`);
@@ -336,16 +362,20 @@ class CommentSession {
               .map((x) => memberName(x))
               .join(', ')}${members.length > 20 ? ' …' : ''}`,
           );
+        if (ids.includes(m.member.id)) continue;
         const name = memberName(m.member);
-        const markup = `@[${name.replace(/[[\]]/g, '')}](${m.member.id})`;
-        const at = content.toLowerCase().indexOf(`@${w.toLowerCase()}`);
-        content =
-          at >= 0
-            ? content.slice(0, at) + markup + content.slice(at + 1 + w.length)
-            : `${markup} ${content}`;
-        if (!ids.includes(m.member.id)) ids.push(m.member.id);
+        content = placeMention(
+          content,
+          [name, w],
+          `@[${name.replace(/[[\]]/g, '')}](${m.member.id})`,
+        );
+        ids.push(m.member.id);
         names.push(name);
       }
+    } else if (/(^|[\s(])@[\p{L}\p{N}]/u.test(content)) {
+      warnings.push(
+        'the text has "@…" but no mentions: nobody is notified (mentions: ["Name"] makes it a Penpot mention)',
+      );
     }
     if (content.length > COMMENT_MAX_LENGTH)
       throw new Error(
@@ -354,10 +384,11 @@ class CommentSession {
     return { content, mentions: ids, names };
   }
 
+  /** Active members of the file's team (who can be mentioned). */
   private teamMembers(): Promise<TeamMember[]> {
-    return (this.members ??= fetchFileTeam(this.token, this.file.id).then((t) =>
-      fetchTeamMembers(this.token, t.id),
-    ));
+    return (this.members ??= fetchFileTeam(this.token, this.file.id)
+      .then((t) => fetchTeamMembers(this.token, t.id))
+      .then((ms) => ms.filter((m) => m.isActive !== false)));
   }
 
   /** Comments in a thread after the earlier ops of this call; `delta` updates it. */
@@ -376,6 +407,7 @@ class CommentSession {
         const t = ref.thread;
         return {
           label: `#${t.seqn}`,
+          pageId: t.pageId as string | undefined,
           key: t.id,
           name: () => `#${t.seqn}`,
           get: () => t,
@@ -390,6 +422,7 @@ class CommentSession {
       };
       return {
         label: `$${step.index}`,
+        pageId: step.pageId,
         key: `$${step.index}`,
         name: () => `#${get().seqn}`,
         get,
@@ -401,11 +434,12 @@ class CommentSession {
         return this.prepareCreate(op, i, base);
       case 'reply': {
         const t = await threadOf();
-        const body = await this.body(op['text'], op['mentions'], i);
+        const body = await this.body(op['text'], op['mentions'], i, base.warnings);
         const tag = mentionTag(body.names);
         const n = this.count(t.key, t.thread, 1);
         return {
           ...base,
+          pageId: t.pageId,
           plan: `reply on thread ${t.label} (comment ${t.label}.${n})${tag}`,
           run: async () => {
             const thread = t.get();
@@ -433,6 +467,7 @@ class CommentSession {
         const already = before === resolved;
         return {
           ...base,
+          pageId: t.pageId,
           plan: already
             ? `leave thread ${t.label} (already ${state(resolved)})`
             : `${op.op} thread ${t.label}`,
@@ -454,17 +489,21 @@ class CommentSession {
       case 'edit': {
         const c = await this.comment(String(op['comment']), i);
         await this.mine(c.comment.ownerId, `comment #${c.thread.seqn}.${c.n}`, i);
-        const body = await this.body(op['text'], op['mentions'], i);
+        const body = await this.body(op['text'], op['mentions'], i, base.warnings);
         const ref = `#${c.thread.seqn}.${c.n}`;
+        const prev = previousBody(c.comment.content);
+        const was = excerpt(prev.text);
         return {
           ...base,
-          plan: `edit comment ${ref}${mentionTag(body.names)}`,
+          pageId: c.thread.pageId,
+          plan: `edit comment ${ref} (currently "${was}")${mentionTag(body.names)}`,
           run: async () => {
             await updateComment(token, { id: c.comment.id, ...body });
+            const back = prev.mentions.length ? `, mentions: ${JSON.stringify(prev.mentions)}` : '';
             return {
-              line: `comment ${ref} ${c.comment.id} edited${mentionTag(body.names)}`,
+              line: `comment ${ref} ${c.comment.id} edited (was "${was}")${mentionTag(body.names)}`,
               undo: {
-                text: `{op: "edit", comment: "${c.comment.id}", text: ${q(previousText(c.comment.content))}}`,
+                text: `{op: "edit", comment: "${c.comment.id}", text: ${q(prev.text)}${back}}`,
                 threadId: c.thread.id,
                 commentId: c.comment.id,
               },
@@ -481,12 +520,17 @@ class CommentSession {
           );
         await this.mine(c.comment.ownerId, `comment ${ref}`, i);
         this.count(c.thread.id, c.thread, -1);
+        const was = excerpt(previousBody(c.comment.content).text);
         return {
           ...base,
-          plan: `delete comment ${ref}`,
+          pageId: c.thread.pageId,
+          plan: `delete comment ${ref} ${c.comment.id} ("${was}")`,
           run: async () => {
             await deleteComment(token, c.comment.id);
-            return { line: `comment ${ref} deleted (cannot be restored)`, gone: c.comment.id };
+            return {
+              line: `comment ${ref} ${c.comment.id} deleted (was "${was}"; cannot be restored)`,
+              gone: c.comment.id,
+            };
           },
         };
       }
@@ -497,6 +541,7 @@ class CommentSession {
         const many = `${n} comment${n === 1 ? '' : 's'}`;
         return {
           ...base,
+          pageId: t.pageId,
           plan: `delete thread ${t.label} (${many})`,
           run: async () => {
             const thread = t.get();
@@ -555,7 +600,7 @@ class CommentSession {
     } else {
       pin = pinAt(page, { x: x!, y: y! });
     }
-    const body = await this.body(op['text'], op['mentions'], i);
+    const body = await this.body(op['text'], op['mentions'], i, base.warnings);
     const board =
       pin.frameId === ROOT_ID
         ? 'the canvas'
@@ -578,7 +623,11 @@ class CommentSession {
         if (t.commentId) knownComments.set(t.commentId, t.id);
         return {
           line: `thread #${t.seqn} ${t.id} · comment #${t.seqn}.1 · page "${pageName(file, pageId)}" · ${where}${tag}`,
-          undo: { text: `{op: "delete-thread", thread: ${t.seqn}}`, threadId: t.id },
+          undo: {
+            text: `{op: "delete-thread", thread: ${t.seqn}}`,
+            threadId: t.id,
+            deletesThread: true,
+          },
         };
       },
     };
@@ -586,14 +635,41 @@ class CommentSession {
   }
 }
 
+/** One line, at most 60 chars, of a comment's text (to name it in results). */
+function excerpt(text: string): string {
+  const one = text.replace(/\s+/g, ' ').trim().replace(/"/g, "'");
+  return one.length > 60 ? `${one.slice(0, 59)}…` : one;
+}
+
 const state = (resolved: boolean) => (resolved ? 'resolved' : 'open');
 
 const mentionTag = (names: string[]) =>
   names.length ? ` · mentions ${names.map((n) => `@${n}`).join(' ')}` : '';
 
-/** The text of a comment as it can be sent back by `edit` (mentions as written, plain). */
-function previousText(content: string): string {
-  return content.replace(/@\[([^\]]*)\]\([^)]*\)/g, '@$1');
+/** A comment's content as `edit` fields that write it back: `@Name` in text + `mentions` ids. */
+export function previousBody(content: string): { text: string; mentions: string[] } {
+  const mentions = [...content.matchAll(/@\[[^\]]*\]\(([^)]*)\)/g)].map((m) => m[1]!);
+  return {
+    text: content.replace(/@\[([^\]]*)\]\([^)]*\)/g, '@$1'),
+    mentions: [...new Set(mentions)],
+  };
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Put `markup` where the text says `@<name>`: the longest of `names` (the
+ * member's full name, then what was passed in `mentions`) found
+ * case-insensitively and followed by a non-word character, matched on the
+ * original string. Not found: `markup` goes first.
+ */
+export function placeMention(content: string, names: readonly string[], markup: string): string {
+  const candidates = [...new Set(names.filter(Boolean))].sort((a, b) => b.length - a.length);
+  for (const name of candidates) {
+    const m = new RegExp(`@${escapeRe(name)}(?![\\p{L}\\p{N}_])`, 'iu').exec(content);
+    if (m) return content.slice(0, m.index) + markup + content.slice(m.index + m[0].length);
+  }
+  return `${markup} ${content}`;
 }
 
 function describeAnchor(a: CommentAnchor): string {

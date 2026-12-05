@@ -15,6 +15,8 @@
 import type { Comment, CommentThread, GeomPoint, Page, Shape } from '../penpot.types';
 
 export interface DesignComment {
+  /** Penpot comment id, when the thread's comments were fetched (`get-comments`). */
+  id?: string;
   author: string;
   createdAt: string;
   /** Cleaned body (see `cleanCommentText`); mentions read `@Full Name`. */
@@ -120,7 +122,10 @@ function toDesignComment(author: unknown, createdAt: unknown, raw: unknown): Des
 export function repliesToDesignComments(replies: readonly Comment[]): DesignComment[] {
   return [...replies]
     .sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')))
-    .map((c) => toDesignComment(c.ownerFullname, c.createdAt, c.content));
+    .map((c) => {
+      const d = toDesignComment(c.ownerFullname, c.createdAt, c.content);
+      return typeof c.id === 'string' ? { id: c.id, ...d } : d;
+    });
 }
 
 // ---------------------------------------------------------------------------

@@ -437,7 +437,7 @@ describe('anchorThreads robustness', () => {
       threads: [thread(1, 50, 220, { countComments: 2 })],
       commentsByThread: new Map([['t1', replies]]),
     });
-    expect(t!.comments).toEqual([{ author: 'Unknown', createdAt: '', text: 'hola' }]);
+    expect(t!.comments).toEqual([{ id: 'c', author: 'Unknown', createdAt: '', text: 'hola' }]);
   });
 
   it('attachReplies swaps in the full conversation', () => {
@@ -452,6 +452,8 @@ describe('anchorThreads robustness', () => {
     ] as unknown as Comment[];
     const [t] = attachReplies(anchored, new Map([['t1', replies]]));
     expect(t!.comments.map((c) => c.author)).toEqual(['A', 'B']);
+    // the comment ids (get_comments prints a short form the comments tool takes)
+    expect(t!.comments.map((c) => c.id)).toEqual(['b', 'a']);
   });
 });
 
