@@ -65,8 +65,9 @@ parents before children).
 | `remeasure`       |                                                                                                                   | Every text in the targets' subtrees is measured again by `executeWrite` (fixed ones too: fresh position-data; auto-sized ones: their content size) and their flex/grid boards re-laid out (`WritePlan.remeasure`). A cheap fallback for stale text geometry; nothing to write when it was fresh; warned and skipped without a text measurer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 `atomic` (refuse the whole plan when any precondition fails at send time)
-defaults to true when the batch has a tree op (reparent, reorder, delete,
-duplicate, group, ungroup, wrap-in-board).
+defaults to true: a batch is one decision. `atomic: false` writes the ops on
+the layers nobody else changed and drops the rest (`partitionChanges`;
+refused whole when that would break the tree).
 
 `rename` `{index}`: with a `selector`, targets are numbered in reading order
 (`readingOrder` in `props.ts`): per container, a flex board's visual order

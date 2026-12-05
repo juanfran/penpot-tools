@@ -6,6 +6,8 @@
 import { createHash } from 'node:crypto';
 import { parseSvgPath, toCamel, type Change } from '@penpot-tools/penpot-model';
 import { getChildrenIds } from './apply/util.ts';
+import type { EntityTouch } from './changelog.ts';
+import { entityKey } from './partition.ts';
 import type { Precondition, PreconditionKind, ReplicaFile, Uuid } from './types.ts';
 
 /** `attrs: ['*']` in a precondition = every attribute of the shape/entity. */
@@ -15,6 +17,8 @@ export interface PreconditionFailure extends Precondition {
   reason: string;
   /** Attributes whose value differs (when the target still exists). */
   changedAttrs?: string[];
+  /** Set when the change happened after the caller's read (`basedOn`), not only after planning. */
+  since?: number;
 }
 
 type Rec = Record<string, unknown>;
@@ -393,6 +397,69 @@ function checkOne(file: ReplicaFile, p: Precondition): PreconditionFailure | nul
 function rank(attr: string): number {
   const i = ATTR_RANK.indexOf(attr);
   return i < 0 ? ATTR_RANK.length : i;
+}
+
+// ---------------------------------------------------------------------------
+// Since the caller's read (basedOn)
+// ---------------------------------------------------------------------------
+
+/**
+ * The preconditions of a plan that rely on something another session changed
+ * after `baseRevn` (the revision the caller read), given what changed since
+ * (`ReplicaStore.changesSince`). Attribute level: a precondition fails only
+ * when an attribute it covers was changed by someone else and differs now
+ * from what it was at the read (changed and changed back is no conflict);
+ * `*` covers every attribute; `[]` only the entity's existence. Entities
+ * created since the read are not conflicts (the caller could not rely on
+ * them), nor are shapes the plan creates (`hash: null`).
+ */
+export function baseConflicts(
+  now: ReplicaFile,
+  preconditions: readonly Precondition[],
+  touches: ReadonlyMap<string, EntityTouch>,
+  baseRevn: number,
+): PreconditionFailure[] {
+  const out: PreconditionFailure[] = [];
+  const seen = new Set<string>();
+  for (const p of preconditions) {
+    if (p.hash === null) continue;
+    const kind = p.kind ?? 'shape';
+    const key = entityKey(p);
+    const t = touches.get(key);
+    if (!t?.before || seen.has(key)) continue;
+    const before = t.before;
+    const cur = lookupEntity(now, kind, p.pageId, p.shapeId);
+    const what = describeTarget(p, now, cur ?? before);
+    const by = `since your read at revn ${baseRevn}`;
+    if (!cur) {
+      seen.add(key);
+      out.push({ ...p, since: baseRevn, reason: `${what} was deleted by someone else ${by}` });
+      continue;
+    }
+    if (p.attrs.length === 0) continue;
+    const all = p.attrs.includes(ALL_ATTRS);
+    const covered = all ? [...new Set([...Object.keys(before), ...Object.keys(cur)])] : p.attrs;
+    const changed = covered.filter(
+      (a) =>
+        (t.attrs.has(ALL_ATTRS) || t.attrs.has(a)) &&
+        JSON.stringify(canonical(before[a], a)) !== JSON.stringify(canonical(cur[a], a)),
+    );
+    if (!changed.length) continue;
+    seen.add(key);
+    const shown = changed
+      .filter((a) => !(DERIVED[a] ?? []).some((d) => changed.includes(d)))
+      .sort((a, b) => rank(a) - rank(b));
+    const details = [
+      ...new Set(shown.map((a) => changeDetail(a, attrForm(a, before[a]), attrForm(a, cur[a])))),
+    ];
+    out.push({
+      ...p,
+      since: baseRevn,
+      changedAttrs: changed,
+      reason: `${what} was changed by someone else ${by}: ${details.slice(0, 6).join('; ')}${details.length > 6 ? `; +${details.length - 6} more` : ''}`,
+    });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------

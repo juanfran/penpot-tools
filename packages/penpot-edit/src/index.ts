@@ -42,9 +42,19 @@ export {
   captureEntityPrecondition,
   capturePostconditions,
   checkPreconditions,
+  baseConflicts,
   lookupEntity,
   type PreconditionFailure,
 } from './preconditions.ts';
+export {
+  diffReplicas,
+  applyForeignRow,
+  ForeignLog,
+  MAX_FOREIGN_ENTRIES,
+  type EntityTouch,
+  type ForeignEntry,
+  type ChangesSince,
+} from './changelog.ts';
 export { simulate, hazardsOf, validateTree, type Simulation } from './simulate.ts';
 export { partitionChanges, changeDeps, entityKey, type PartitionResult } from './partition.ts';
 export { diffOf, layerPath, withDiffNotes } from './diff.ts';

@@ -10,15 +10,31 @@
  *   if so those changes are applied locally in revision order
  *   (`ingestLagged`), and only if one cannot be reproduced do we fall back to
  *   a refetch on the next `get`.
+ * - Whatever other sessions changed is recorded in a per-file foreign change
+ *   log (`changelog.ts`), so a write can be checked against the revision its
+ *   caller read (`changesSince`, `executeWrite({ basedOn })`).
  */
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from './apply/index.ts';
+import { applyForeignRow, diffReplicas, ForeignLog, type ChangesSince } from './changelog.ts';
 import type { PenpotWriteClient, ReplicaFile, UpdateFileResponse, Uuid } from './types.ts';
 
 interface Entry {
   file: ReplicaFile;
   /** Set when the local copy may differ from the backend; next `get` refetches. */
   stale: boolean;
+  /**
+   * Set when the local copy may lack changes other sessions made after this
+   * revision (a lagged row we could not reproduce or attribute): the refetch
+   * logs the difference from there, even at the same revision.
+   */
+  foreignPending?: number;
+  /**
+   * Set when a write of ours may or may not have landed (a network error):
+   * a refetch at another revision cannot tell its changes from others', so
+   * the log restarts there instead of blaming them on someone else.
+   */
+  ownOutcomeUnknown?: boolean;
   fetchedAt: number;
 }
 
@@ -45,6 +61,7 @@ export interface IngestResult {
 export class ReplicaStore {
   private readonly entries = new Map<Uuid, Entry>();
   private readonly inflight = new Map<Uuid, Promise<ReplicaFile>>();
+  private readonly logs = new Map<Uuid, ForeignLog>();
   /** Refetches done, for tests and diagnostics. */
   fetches = 0;
 
@@ -83,7 +100,13 @@ export class ReplicaStore {
     const p = (async () => {
       try {
         this.fetches++;
+        const prev = this.entries.get(fileId);
         const file = await this.client.getFile(fileId);
+        // Our own write may have been installed while this fetch ran: keep
+        // the newer copy, and compare against what we hold now.
+        const cur = this.entries.get(fileId);
+        if (cur && cur !== prev && !cur.stale && cur.file.revn > file.revn) return cur.file;
+        this.logRefetch(fileId, cur, file);
         this.entries.set(fileId, { file, stale: false, fetchedAt: Date.now() });
         return file;
       } finally {
@@ -94,18 +117,68 @@ export class ReplicaStore {
     return p;
   }
 
+  /**
+   * What other sessions changed since `revn` (a revision a caller read),
+   * entity by entity, up to the cached revision. Not ok when this store
+   * cannot tell: it never read the file, the revision is older than what it
+   * logged, or ahead of the file.
+   */
+  changesSince(fileId: Uuid, revn: number): ChangesSince {
+    const entry = this.entries.get(fileId);
+    const log = this.logs.get(fileId);
+    if (!entry || !log)
+      return { ok: false, reason: 'this server has not read the file at that revision' };
+    return log.since(revn, entry.file.revn);
+  }
+
+  /** Log what a refetch shows that the previous copy did not have. */
+  private logRefetch(fileId: Uuid, prev: Entry | undefined, file: ReplicaFile): void {
+    const log = this.logs.get(fileId);
+    if (!prev || !log) {
+      this.logs.set(fileId, new ForeignLog(file.revn));
+      return;
+    }
+    // A restored version, a revision behind ours, or a write of ours that
+    // may have landed: nothing before is comparable.
+    if (
+      file.vern !== prev.file.vern ||
+      file.revn < prev.file.revn ||
+      (prev.ownOutcomeUnknown && file.revn !== prev.file.revn)
+    ) {
+      log.reset(file.revn);
+      return;
+    }
+    // Same revision: only our own local approximations can differ.
+    const pending = prev.foreignPending;
+    if (file.revn === prev.file.revn && pending === undefined) return;
+    const fromRevn = Math.min(pending ?? prev.file.revn, prev.file.revn);
+    try {
+      log.add({ fromRevn, revn: file.revn, touches: diffReplicas(prev.file, file) });
+    } catch {
+      log.reset(file.revn);
+    }
+  }
+
   /** Replace the cached copy (e.g. a file just created by us). */
   set(file: ReplicaFile): void {
     this.entries.set(file.id, { file, stale: false, fetchedAt: Date.now() });
+    this.logs.set(file.id, new ForeignLog(file.revn));
   }
 
-  invalidate(fileId: Uuid): void {
+  /**
+   * The cached copy may differ from the backend: the next `get` refetches.
+   * `ownOutcomeUnknown`: a write of ours may have landed (see `Entry`).
+   */
+  invalidate(fileId: Uuid, opts: { ownOutcomeUnknown?: boolean } = {}): void {
     const e = this.entries.get(fileId);
-    if (e) e.stale = true;
+    if (!e) return;
+    e.stale = true;
+    if (opts.ownOutcomeUnknown) e.ownOutcomeUnknown = true;
   }
 
   forget(fileId: Uuid): void {
     this.entries.delete(fileId);
+    this.logs.delete(fileId);
   }
 
   /**
@@ -129,10 +202,24 @@ export class ReplicaStore {
     const ordered = [...lagged]
       .filter((l) => l.revn > entry.file.revn)
       .sort((a, b) => a.revn - b.revn);
+    const log = this.logs.get(fileId);
     for (const l of ordered) {
+      const foreign = !opts.ownSessionId || l.sessionId !== opts.ownSessionId;
       try {
-        const report = applyChanges(entry.file, l.changes ?? []);
-        if (report.approximate.length) entry.stale = true;
+        const from = entry.file.revn;
+        if (foreign) {
+          const row = applyForeignRow(entry.file, l.changes ?? []);
+          if (row.report.approximate.length) entry.stale = true;
+          if (!row.complete) {
+            // applied, but we cannot say what it changed: the refetch will
+            entry.stale = true;
+            entry.foreignPending ??= from;
+          }
+          log?.add({ fromRevn: from, revn: l.revn, touches: row.touches });
+        } else {
+          const report = applyChanges(entry.file, l.changes ?? []);
+          if (report.approximate.length) entry.stale = true;
+        }
       } catch (err) {
         // An unsupported change type, or a change in a form we do not expect
         // (lagged rows come from other clients): the copy is no longer
@@ -140,12 +227,13 @@ export class ReplicaStore {
         // write itself already landed.
         void err;
         entry.stale = true;
+        if (foreign) entry.foreignPending ??= entry.file.revn;
         result.needsRefetch = true;
         return result;
       }
       entry.file.revn = l.revn;
       result.applied++;
-      if (!opts.ownSessionId || l.sessionId !== opts.ownSessionId) {
+      if (foreign) {
         for (const id of touchedIds(l.changes ?? [])) result.foreignTouched.add(id);
       }
     }
@@ -183,12 +271,15 @@ export class ReplicaStore {
     if (foreign.length === 0 || !entry || entry.file.revn !== baseRevn) {
       const file = args.post;
       file.revn = newRevn;
+      // Others' rows we do not replay here: the refetch logs them.
+      const missed = foreign.length > 0;
       this.entries.set(fileId, {
         file,
-        stale:
-          !!args.approximate || (foreign.length > 0 && (!entry || entry.file.revn !== baseRevn)),
+        stale: !!args.approximate || missed,
+        ...(missed ? { foreignPending: baseRevn } : {}),
         fetchedAt: Date.now(),
       });
+      if (!this.logs.has(fileId)) this.logs.set(fileId, new ForeignLog(baseRevn));
       return {
         applied: lagged.length,
         needsRefetch: false,
