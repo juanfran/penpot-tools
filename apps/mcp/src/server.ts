@@ -19,7 +19,14 @@ import { prepareOutputPath, saveScreenshot } from './screenshot.ts';
 import { requireSelection, requireToken } from './state.ts';
 import { registerGuideResources } from './resources.ts';
 import { withRenderPrewarm } from './render/session-prewarm.ts';
-import { configureRuntime, engine, loadPage, noteRead, type RuntimeConfig } from './runtime.ts';
+import {
+  configureRuntime,
+  engine,
+  layersUnder,
+  loadPage,
+  noteRead,
+  type RuntimeConfig,
+} from './runtime.ts';
 import { shotContent, takeShot } from './shots.ts';
 import { registerAssetTools } from './tools/assets.ts';
 import { fileStatus, registerFilesTool } from './tools/files.ts';
@@ -335,8 +342,9 @@ function registerReadTools(server: McpServer): void {
       const commentThreads = loadPageThreads(token, target.fileId, target.pageId);
       const needFontsCss = !!args.includeFontsCss;
       let text: string;
-      // the revision the converted page was read at
+      // the revision the converted page was read at, and the layers it showed
       let readAt: number | undefined;
+      let shown: string[] | undefined;
       if (target.shapeId) {
         const bundle = await convertShapeToCode(
           token,
@@ -350,6 +358,7 @@ function registerReadTools(server: McpServer): void {
           },
         );
         readAt = bundle.revn;
+        shown = bundle.shown;
         const fontsCss = needFontsCss ? await bundle.buildFontsCss() : '';
         const comments = await renderComments(token, bundle.page, await commentThreads, {
           scopeId: target.shapeId,
@@ -389,9 +398,7 @@ function registerReadTools(server: McpServer): void {
           ctx,
           target.fileId,
           readAt,
-          target.shapeId
-            ? { pageId: target.pageId, subtrees: [target.shapeId] }
-            : { page: target.pageId },
+          shown ? { pageId: target.pageId, layers: shown } : { page: target.pageId },
         );
       const content: ToolResult['content'] = [{ type: 'text', text }];
       if (args.includeScreenshot) {
@@ -616,6 +623,10 @@ function registerReadTools(server: McpServer): void {
       // Penpot renders the file as it is when the render runs: at least this
       // revision, the read it counts as (what the agent decides next is based on it)
       const file = await ctx.store.get(resolved.fileId as never);
+      // what the shot shows, listed now (the replica changes in place later)
+      const shownByShot = shapeId
+        ? layersUnder(file.data.pagesIndex[resolved.pageId as never]?.objects as never, [shapeId])
+        : [];
       const shot = await takeShot({
         ctx,
         file,
@@ -632,7 +643,7 @@ function registerReadTools(server: McpServer): void {
         ctx,
         resolved.fileId,
         file.revn,
-        shapeId ? { pageId: resolved.pageId, subtrees: [shapeId] } : { page: resolved.pageId },
+        shapeId ? { pageId: resolved.pageId, layers: shownByShot } : { page: resolved.pageId },
       );
       const what = shapeId ? `shape ${shapeId}` : `page ${resolved.pageId}`;
       if (savePath !== undefined) {

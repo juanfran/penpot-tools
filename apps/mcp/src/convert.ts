@@ -11,7 +11,7 @@ import {
 import { readSemanticsFromDisk } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
 import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
-import { loadPage as fetchPage, loadPageAt } from './runtime.ts';
+import { layersUnder, loadPage as fetchPage, loadPageAt } from './runtime.ts';
 import { commentCountsBySubtree, type DesignCommentThread } from '@penpot-tools/converter/comments';
 import { loadPageThreads, resolveDesignComments } from './comments.ts';
 
@@ -130,6 +130,8 @@ export interface ShapeCodeBundle {
   page: Page;
   /** The file revision `page` was read at. */
   revn: number;
+  /** The shape and every layer under it when `page` was read. */
+  shown: string[];
 }
 
 export interface ShapeCodeOptions {
@@ -154,6 +156,7 @@ export async function convertShapeToCode(
   options: ShapeCodeOptions = {},
 ): Promise<ShapeCodeBundle> {
   const { page, revn } = await loadPageAt(token, fileId, pageId);
+  const shown = layersUnder(page.objects as never, [shapeId]);
   const shape = page.objects[shapeId];
   if (!shape) {
     throw new Error(`Shape ${shapeId} not found in page ${pageId}`);
@@ -187,6 +190,7 @@ export async function convertShapeToCode(
     classByShapeId,
     page,
     revn,
+    shown,
   };
 }
 
