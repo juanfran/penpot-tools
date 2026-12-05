@@ -38,6 +38,7 @@ import {
   checkPreconditions,
   checkedSinceRead,
   describeTarget,
+  removedBy,
   indexFor,
   lookupEntity,
   type PreconditionFailure,
@@ -198,12 +199,14 @@ async function executeLockedBody(
     // 1. preconditions ----------------------------------------------------
     let failed: PreconditionFailure[] = checkPreconditions(replica, args.plan.preconditions);
     if (args.basedOn !== undefined) {
+      // what the plan deletes: its children lists count (others' layers in it go too)
+      const removed = removedBy(replica, args.plan.changes);
       // Preconditions grouped by the revision their entity was read at.
       const groups = new Map<number, Precondition[]>();
       const fixed = typeof args.basedOn === 'number' ? args.basedOn : undefined;
       if (fixed !== undefined) groups.set(fixed, []);
       for (const p of args.plan.preconditions) {
-        if (!checkedSinceRead(p)) continue;
+        if (!checkedSinceRead(p, removed)) continue;
         const b =
           fixed ??
           (args.basedOn as BaseOf)({
@@ -238,7 +241,7 @@ async function executeLockedBody(
             since: { revn, unknown: log.reason, ...(unchecked.length ? { unchecked } : {}) },
           });
         }
-        base.push(...baseConflicts(replica, ps, log.touches, revn));
+        base.push(...baseConflicts(replica, ps, log.touches, revn, removed));
         if (log.revns)
           others = others
             ? [Math.min(others[0], log.revns[0]), Math.max(others[1], log.revns[1])]

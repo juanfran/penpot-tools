@@ -459,17 +459,39 @@ const POSITION_ATTRS = ['x', 'y', 'selrect', 'points'];
  * A board's or group's children list: others' changes to it (a layer added,
  * removed, moved) merge with ours (`add-obj` / `mov-objects` insert, they do
  * not overwrite), so it is not checked since the caller's read; the plan's
- * own check still covers it from planning to send.
+ * own check still covers it from planning to send. Except on a layer the
+ * plan deletes (`removed`): deleting it takes whatever others put in it.
  */
 const MERGED_ATTRS = new Set(['shapes']);
 
 /**
  * Whether a precondition is checked against changes since the caller's read
  * (`basedOn`): not one the plan creates, nor one on existence only (a
- * deletion fails the plan's own check), nor one on a children list only.
+ * deletion fails the plan's own check), nor one on a children list only,
+ * unless the plan deletes that layer (`removed`: `removedBy`).
  */
-export function checkedSinceRead(p: Precondition): boolean {
-  return p.hash !== null && p.attrs.some((a) => !MERGED_ATTRS.has(a));
+export function checkedSinceRead(p: Precondition, removed?: ReadonlySet<string>): boolean {
+  if (p.hash === null || p.attrs.length === 0) return false;
+  return removed?.has(entityKey(p)) || p.attrs.some((a) => !MERGED_ATTRS.has(a));
+}
+
+/**
+ * Entity keys of the layers `changes` delete: each `del-obj` and everything
+ * under it in `file` (deleting a board deletes its children).
+ */
+export function removedBy(file: ReplicaFile, changes: readonly Change[]): Set<string> {
+  const out = new Set<string>();
+  for (const c of changes as unknown as Rec[]) {
+    if (c['type'] !== 'del-obj') continue;
+    const pageId = c['pageId'] as Uuid;
+    const id = c['id'] as Uuid;
+    out.add(entityKey({ kind: 'shape', pageId, shapeId: id }));
+    const objs = file.data.pagesIndex[pageId]?.objects as Objects | undefined;
+    if (objs?.[id])
+      for (const d of getChildrenIds(objs, id))
+        out.add(entityKey({ kind: 'shape', pageId, shapeId: d }));
+  }
+  return out;
 }
 
 /**
@@ -522,6 +544,7 @@ export function baseConflicts(
   preconditions: readonly Precondition[],
   touches: ReadonlyMap<string, EntityTouch>,
   baseRevn: number,
+  removed?: ReadonlySet<string>,
 ): PreconditionFailure[] {
   const out: PreconditionFailure[] = [];
   const seen = new Set<string>();
@@ -545,7 +568,7 @@ export function baseConflicts(
     const all = p.attrs.includes(ALL_ATTRS);
     const covered = (
       all ? [...new Set([...Object.keys(before), ...Object.keys(cur)])] : p.attrs
-    ).filter((a) => !MERGED_ATTRS.has(a));
+    ).filter((a) => !MERGED_ATTRS.has(a) || removed?.has(key));
     const objects =
       kind === 'shape'
         ? (now.data.pagesIndex[p.pageId]?.objects as Objects | undefined)
