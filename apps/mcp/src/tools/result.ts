@@ -44,6 +44,7 @@ const TOOL_TOPIC: Record<string, string> = {
   components: 'components',
   tokens: 'tokens',
   library: 'tokens',
+  comments: 'comments',
 };
 
 /**

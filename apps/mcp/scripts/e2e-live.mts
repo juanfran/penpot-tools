@@ -429,7 +429,58 @@ async function main() {
     const delta2 = await inOriginal('Balance delta');
     check(!JSON.stringify(delta2['content']).includes('#4f8a5b'), 'undo restored the text colour');
 
-    // 9. lint + final render ----------------------------------------------------
+    // 9. comments (not file changes) ------------------------------------------
+    const me = await api.rpc<{ id: string; fullname: string }>('get-profile', {});
+    const made = expectOk(
+      await call('comment on a nested layer', 'comments', {
+        ops: [
+          {
+            op: 'create',
+            selector: { name: 'Balance delta', within: boardId },
+            text: `@${me.fullname} is this delta weekly or monthly?`,
+            mentions: [me.fullname],
+          },
+          { op: 'reply', thread: '$0', text: 'Monthly, per the brief.' },
+          { op: 'resolve', thread: '$0' },
+        ],
+      }),
+    );
+    const seqn = Number(/thread #(\d+) /.exec(made.text)![1]);
+    type LiveThread = {
+      id: string;
+      seqn: number;
+      frameId: string;
+      isResolved: boolean;
+      content: string;
+      mentions: string[];
+      countComments: number;
+    };
+    const threadsNow = () => api.rpc<LiveThread[]>('get-comment-threads', { fileId });
+    const t = (await threadsNow()).find((x) => x.seqn === seqn)!;
+    check(t.frameId === boardId, 'thread filed under the top-level board');
+    check(t.isResolved && t.countComments === 2, 'reply sent and thread resolved');
+    check(
+      t.content.startsWith(`@[${me.fullname}](${me.id})`) && t.mentions.includes(me.id),
+      'mention stored as Penpot markup + mentions',
+    );
+    const listed = expectOk(await call('get_comments after', 'get_comments', { fileId, pageId }));
+    check(
+      listed.text.includes(`- #${seqn} · resolved · thread ${t.id} · on "Balance delta"`),
+      'get_comments maps the pin to the layer, with number and id',
+    );
+    expectOk(
+      await call('edit + delete comments', 'comments', {
+        ops: [
+          { op: 'edit', comment: `#${seqn}.2`, text: 'Monthly (confirmed).' },
+          { op: 'delete', comment: `#${seqn}.2` },
+          { op: 'reopen', thread: seqn },
+          { op: 'delete-thread', thread: seqn },
+        ],
+      }),
+    );
+    check(!(await threadsNow()).some((x) => x.seqn === seqn), 'thread deleted');
+
+    // 10. lint + final render ---------------------------------------------------
     expectOk(await call('lint', 'lint', { shapeIds: [boardId] }));
     expectOk(await call('final page render', 'get_screenshot', { target: 'page' }));
     const fin = expectOk(

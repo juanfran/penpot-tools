@@ -1,8 +1,17 @@
-import type { Comment, CommentThread } from '@penpot-tools/converter/types';
+/**
+ * The plain JSON RPC calls the MCP makes outside the engine's `PenpotClient`:
+ * comment threads (read and write) and the profile / team lookups they
+ * need. Every request carries the token and the `x-client` header; errors
+ * are `PenpotApiError` / `PenpotNetworkError`, like the engine's, so
+ * `guard()` explains them the same way.
+ */
+import { PenpotApiError, PenpotNetworkError } from '@penpot-tools/penpot-edit';
+import type { Comment, CommentThread, GeomPoint } from '@penpot-tools/converter/types';
 import { CLIENT_NAME } from './client-name.ts';
 import { readStateSync } from './state.ts';
 
 const DEFAULT_BASE = 'https://design.penpot.app';
+const RPC_TIMEOUT_MS = 30_000;
 
 /**
  * Penpot instance to talk to: `PENPOT_BASE_URL`, else the one the viewer
@@ -14,26 +23,38 @@ export function getPenpotBase(): string {
   return base.replace(/\/+$/, '');
 }
 
-function rpcUrl(method: string): string {
-  return `${getPenpotBase()}/api/rpc/command/${method}`;
+async function answer<T>(method: string, res: Response): Promise<T> {
+  const text = await res.text().catch(() => '');
+  if (!res.ok) {
+    let body: Record<string, unknown> | string = text;
+    try {
+      body = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      /* keep the text */
+    }
+    throw new PenpotApiError(method, res.status, body);
+  }
+  return (text ? JSON.parse(text) : null) as T;
 }
 
 async function rpcJson<T>(token: string, method: string, body: unknown): Promise<T> {
-  const res = await fetch(rpcUrl(method), {
-    method: 'POST',
-    headers: {
-      Authorization: `Token ${token}`,
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      'x-client': CLIENT_NAME,
-    },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Penpot ${method} failed (${res.status}): ${text}`);
+  let res: Response;
+  try {
+    res = await fetch(`${getPenpotBase()}/api/rpc/command/${method}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Token ${token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'x-client': CLIENT_NAME,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
+    });
+  } catch (cause) {
+    throw new PenpotNetworkError(method, cause);
   }
-  return (await res.json()) as T;
+  return answer<T>(method, res);
 }
 
 /**
@@ -51,4 +72,110 @@ export async function fetchComments(token: string, threadId: string): Promise<Co
 
 export function imageUrlFor(id: string): string {
   return `${getPenpotBase()}/assets/by-file-media-id/${id}`;
+}
+
+// ---------------------------------------------------------------------------
+// Comment writes (backend/src/app/rpc/commands/comments.clj)
+// ---------------------------------------------------------------------------
+
+/** What `create-comment-thread` answers: the thread plus the id of its first comment. */
+export interface CreatedThread {
+  id: string;
+  seqn: number;
+  commentId: string;
+  position?: GeomPoint;
+  frameId?: string;
+}
+
+export interface CommentBody {
+  /** At most 750 chars; mentions inline as `@[Full Name](profile-id)`. */
+  content: string;
+  /** Profile ids mentioned in `content` (Penpot emails them). */
+  mentions?: string[];
+}
+
+/** A new thread pinned at `position` (page coordinates), filed under board `frameId`. */
+export function createCommentThread(
+  token: string,
+  args: CommentBody & { fileId: string; pageId: string; position: GeomPoint; frameId: string },
+): Promise<CreatedThread> {
+  return rpcJson<CreatedThread>(token, 'create-comment-thread', {
+    fileId: args.fileId,
+    pageId: args.pageId,
+    position: args.position,
+    frameId: args.frameId,
+    content: args.content,
+    mentions: args.mentions ?? [],
+  });
+}
+
+/** A reply on a thread. */
+export function createComment(
+  token: string,
+  args: CommentBody & { threadId: string },
+): Promise<{ id: string }> {
+  return rpcJson<{ id: string }>(token, 'create-comment', {
+    threadId: args.threadId,
+    content: args.content,
+    mentions: args.mentions ?? [],
+  });
+}
+
+/** Resolve or reopen a thread (anyone who can comment). */
+export async function setThreadResolved(
+  token: string,
+  threadId: string,
+  resolved: boolean,
+): Promise<void> {
+  await rpcJson(token, 'update-comment-thread', { id: threadId, isResolved: resolved });
+}
+
+/** Replace a comment's text (its author only). */
+export async function updateComment(
+  token: string,
+  args: CommentBody & { id: string },
+): Promise<void> {
+  await rpcJson(token, 'update-comment', {
+    id: args.id,
+    content: args.content,
+    mentions: args.mentions ?? [],
+  });
+}
+
+/** Delete one comment (its author only). */
+export async function deleteComment(token: string, id: string): Promise<void> {
+  await rpcJson(token, 'delete-comment', { id });
+}
+
+/** Delete a thread and all its comments (the thread's author only). */
+export async function deleteCommentThread(token: string, id: string): Promise<void> {
+  await rpcJson(token, 'delete-comment-thread', { id });
+}
+
+export interface Profile {
+  id: string;
+  fullname?: string;
+}
+
+/** The token's profile (who comments are posted as). */
+export function fetchProfile(token: string): Promise<Profile> {
+  return rpcJson<Profile>(token, 'get-profile', {});
+}
+
+export interface TeamMember {
+  id: string;
+  name?: string;
+  fullname?: string;
+  email?: string;
+  isActive?: boolean;
+}
+
+/** Members of a team (who can be `@`-mentioned). */
+export function fetchTeamMembers(token: string, teamId: string): Promise<TeamMember[]> {
+  return rpcJson<TeamMember[]>(token, 'get-team-members', { teamId });
+}
+
+/** The team a file belongs to. */
+export function fetchFileTeam(token: string, fileId: string): Promise<{ id: string }> {
+  return rpcJson<{ id: string }>(token, 'get-team', { fileId });
 }
