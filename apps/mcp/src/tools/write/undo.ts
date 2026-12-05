@@ -11,6 +11,7 @@ import {
   fileOfWrite,
   getJournal,
   lockOptions,
+  noteOwnWrite,
   rememberWrite,
   textOptions,
 } from '../../runtime.ts';
@@ -68,6 +69,7 @@ export function registerUndoTool(server: McpServer): void {
       }
       if (res.status === 'written') {
         rememberWrite(res.writeId, target);
+        noteOwnWrite(ctx, target, res.revn, res.plan.changes);
       }
       const status = res.status ?? 'written';
       const lines = [

@@ -20,6 +20,7 @@ import {
   advanceMarkupSnapshot,
   getJournal,
   lockOptions,
+  noteOwnWrite,
   readBase,
   rememberWrite,
   textOptions,
@@ -471,6 +472,7 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     if (call.markup)
       advanceMarkupSnapshot(fileId, call.markup.rev, call.markup.read, call.base, res.plan.changes);
     rememberWrite(res.writeId, fileId);
+    noteOwnWrite(ctx, fileId, res.revn, res.plan.changes);
   }
   const status = res.status ?? 'written';
   const failed = status === 'refused' || status === 'rejected';
