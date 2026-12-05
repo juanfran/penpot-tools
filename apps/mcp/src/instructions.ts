@@ -35,8 +35,8 @@ Write (read penpot://write-guide first; it indexes penpot://guide/<topic>):
   get_html({editable:true}) markup with your edits (keep its first line and
   data-id; new elements have none). Unchanged markup writes nothing.
 - edit: move/resize/rotate/reparent/reorder/delete/duplicate/rename/group/set…,
-  by ids or selector (bulk). components, tokens, library, pages: typed ops
-  (fields: penpot://ops/<tool>).
+  by ids or selector (bulk). components, tokens, library, pages, comments:
+  typed ops (fields: penpot://ops/<tool>); comments: people read them.
 - upload_media → <img src="penpot-media:<id>">. undo({writeId}) reverts a write.
 Every write returns writeId, a diff, ALL warnings (read them) and failed
 preconditions. A write is all or nothing, refused if someone else changed what
