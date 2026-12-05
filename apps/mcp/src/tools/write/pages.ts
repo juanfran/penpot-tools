@@ -23,6 +23,7 @@ export function registerPagesTool(server: McpServer): void {
         ops: z.array(opSchema(PAGE_OPS)).min(1).max(50),
         fileId: writeCommon.fileId,
         dryRun: writeCommon.dryRun,
+        basedOn: writeCommon.basedOn,
       },
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Pages' },
     },
@@ -57,6 +58,7 @@ export function registerPagesTool(server: McpServer): void {
         base: file,
         plan,
         dryRun: args.dryRun,
+        basedOn: args.basedOn,
         targetLine: targetLine(
           file,
           file.data.pagesIndex[pageId as Uuid] ? pageId : (file.data.pages[0] as string),

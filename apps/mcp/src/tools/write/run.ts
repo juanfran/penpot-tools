@@ -20,6 +20,7 @@ import {
   advanceMarkupSnapshot,
   getJournal,
   lockOptions,
+  readBase,
   rememberWrite,
   textOptions,
   type EngineContext,
@@ -59,6 +60,17 @@ export interface WriteCall {
    * diff (a duplicated page: one line, not one per layer).
    */
   summarisedPages?: ReadonlySet<string>;
+  /**
+   * The revision the agent's decision is based on (the tool's `basedOn`).
+   * Default: its last read of the page (`readBase`); a markup patch has its
+   * own (the header's read snapshot) and takes only an explicit one.
+   */
+  basedOn?: number;
+  /**
+   * `false`: write the parts nobody else changed meanwhile and skip the rest
+   * (`edit({atomic:false})`). Default: all or nothing.
+   */
+  atomic?: boolean;
 }
 
 const MAX_DIFF_LINES = 40;
@@ -306,6 +318,34 @@ function changeSummary(plan: WritePlan): string {
   return [...by].map(([t, n]) => `${n} ${t}`).join(', ');
 }
 
+/**
+ * What the `basedOn` check found, for the agent: that others wrote and none
+ * of it mattered (a rebase), or how to go on after a conflict.
+ */
+export function sinceLines(res: WriteResult, explicit: boolean): string[] {
+  const since = res.since;
+  if (!since) return [];
+  const read = explicit
+    ? `basedOn ${since.revn}`
+    : `your last read of this page (revn ${since.revn})`;
+  if (since.unknown)
+    return [
+      `next: re-read the page (get_html, find, get_page_overview…) and send the write again; ${read} cannot be checked.`,
+    ];
+  const conflicts = res.failedPreconditions.filter((f) => f.since !== undefined).length;
+  if (conflicts)
+    return [
+      `next: someone else changed what this write relies on since ${read}. Re-read those layers, decide again and resend; to write over their change as is, resend with basedOn: ${res.revn}.`,
+    ];
+  if (since.others && res.status !== 'refused' && res.status !== 'rejected') {
+    const [a, b] = since.others;
+    return [
+      `others saved revn ${a === b ? a : `${a}–${b}`} since ${read}; none of it touches what this write changes.`,
+    ];
+  }
+  return [];
+}
+
 const STATUS_TEXT: Record<NonNullable<WriteResult['status']>, string> = {
   written: 'written',
   'dry-run': 'dry run (nothing written)',
@@ -386,11 +426,15 @@ export function shotIds(file: ReplicaFile, pageId: string, plan: WritePlan): str
 export async function runWrite(call: WriteCall): Promise<ToolResult> {
   const { ctx, fileId, pageId } = call;
   const measured = await completeTexts(ctx, call.base, call.plan, pageId);
+  // One call = one decision: all of it or nothing, unless the tool opted out.
+  const plan = call.atomic === false ? measured.plan : { ...measured.plan, atomic: true };
+  const basedOn = call.basedOn ?? (call.markup ? undefined : readBase(ctx, fileId, pageId));
   const res = await executeWrite({
     client: ctx.client,
     store: ctx.store,
     fileId: fileId as never,
-    plan: measured.plan,
+    plan,
+    ...(basedOn !== undefined ? { basedOn } : {}),
     dryRun: call.dryRun,
     journal: getJournal(),
     lock: lockOptions(),
@@ -451,6 +495,7 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     lines.push(`failed preconditions (${res.failedPreconditions.length}):`);
     for (const f of res.failedPreconditions) lines.push(`- ${f.reason}`);
   }
+  lines.push(...sinceLines(res, call.basedOn !== undefined));
   // A failed precondition is listed once, above; the engine also repeats it as a warning.
   const listed = new Set(res.failedPreconditions.map((f) => `precondition failed: ${f.reason}`));
   const warnings = [

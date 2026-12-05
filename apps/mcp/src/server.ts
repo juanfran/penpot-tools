@@ -19,7 +19,7 @@ import { prepareOutputPath, saveScreenshot } from './screenshot.ts';
 import { requireSelection, requireToken } from './state.ts';
 import { registerGuideResources } from './resources.ts';
 import { withRenderPrewarm } from './render/session-prewarm.ts';
-import { configureRuntime, engine, loadPage, type RuntimeConfig } from './runtime.ts';
+import { configureRuntime, engine, loadPage, noteRead, type RuntimeConfig } from './runtime.ts';
 import { shotContent, takeShot } from './shots.ts';
 import { registerAssetTools } from './tools/assets.ts';
 import { fileStatus, registerFilesTool } from './tools/files.ts';
@@ -423,7 +423,7 @@ function registerReadTools(server: McpServer): void {
       const bundle = await getPageTokens(token, page.fileId, page.pageId);
       const firstPage = !ids.pageId && file.data.pages.length > 1;
       const text = [
-        `# Tokens — file "${file.name}" · page "${bundle.pageName}"${firstPage ? ' (first page; pageId for another)' : ''}`,
+        `# Tokens — file "${file.name}" · page "${bundle.pageName}"${firstPage ? ' (first page; pageId for another)' : ''} · revn ${file.revn}`,
         '\n## Library\n' + librarySummary(file),
         bundle.css ? '\n## Applied on the page (CSS)\n```css\n' + bundle.css + '\n```' : '',
         '\n## Usages\n```json\n' + JSON.stringify(bundle.tokens) + '\n```',
@@ -496,11 +496,13 @@ function registerReadTools(server: McpServer): void {
         maxResults: args.maxResults,
       });
       const { pageName, pageId: pid, fileId: fid, tree, treeMeta, ...rest } = overview;
+      const revn = (await engine(token)).store.peek(page.fileId as never)?.revn;
       return ok(
         JSON.stringify({
           pageName,
           pageId: pid,
           fileId: fid,
+          ...(revn !== undefined ? { revn } : {}),
           ...(page.note ? { note: page.note } : {}),
           ...(tree ? { tree, treeMeta } : {}),
           ...rest,
@@ -571,6 +573,9 @@ function registerReadTools(server: McpServer): void {
         fullSize: savePath !== undefined,
         ...(args.region ? { region: args.region } : {}),
       });
+      // a look at the page is a read too (what the agent decides next is based on it)
+      const seen = ctx.store.peek(resolved.fileId as never);
+      if (seen) noteRead(ctx, resolved.fileId, resolved.pageId, seen.revn);
       const what = shapeId ? `shape ${shapeId}` : `page ${resolved.pageId}`;
       if (savePath !== undefined) {
         const saved = await saveScreenshot(shot.output, savePath, { overwrite });

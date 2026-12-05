@@ -41,7 +41,7 @@ export function registerEditTool(server: McpServer): void {
           .boolean()
           .optional()
           .describe(
-            'All or nothing if a shape changed meanwhile (default: when the tree changes).',
+            'false: write the ops on layers nobody else changed meanwhile, skip the rest (default: all or nothing).',
           ),
         ...writeCommon,
       },
@@ -69,6 +69,8 @@ export function registerEditTool(server: McpServer): void {
         plan,
         dryRun: args.dryRun,
         screenshot: args.screenshot,
+        basedOn: args.basedOn,
+        atomic: args.atomic,
         targetLine: targetLine(file, pageId, ids),
         extra: [
           ...formatOpResults(plan),

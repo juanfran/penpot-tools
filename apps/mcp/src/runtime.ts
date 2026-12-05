@@ -8,6 +8,9 @@
  * - read snapshots: the file as `get_html({editable:true})` served it, so a
  *   later `write_markup` patch is planned against what the agent read and
  *   the per-shape preconditions catch edits made by others in between;
+ * - read bases: the revision of the agent's last read of each page, the
+ *   default `basedOn` of the other write tools (what others changed since
+ *   is checked against what the write touches);
  * - media uploaded in this process (so markup can reference it right away).
  *
  * Tests replace the client factory and the directories with
@@ -47,6 +50,8 @@ export interface EngineContext {
   token: string;
   client: EngineClient;
   store: ReplicaStore;
+  /** `${fileId}|${pageId}` (or `|*`: every page) → revision of the agent's last read. */
+  reads: Map<string, number>;
 }
 
 export interface RuntimeConfig {
@@ -105,7 +110,7 @@ export async function engine(token?: string): Promise<EngineContext> {
     const client =
       config.createClient?.(baseUrl, tk) ??
       new PenpotClient({ baseUrl, token: tk, clientName: CLIENT_NAME, timeoutMs: 60_000 });
-    ctx = { baseUrl, token: tk, client, store: new ReplicaStore(client) };
+    ctx = { baseUrl, token: tk, client, store: new ReplicaStore(client), reads: new Map() };
     contexts.set(key, ctx);
   }
   return ctx;
@@ -158,9 +163,33 @@ export async function readFile(fileId: string, token?: string): Promise<ReplicaF
   return ctx.store.get(fileId as Uuid);
 }
 
-/** One page as the converter expects it, read through the replica. */
+/**
+ * The agent read `pageId` of the file (`*`: every page) at `revn`: what it
+ * decides from now on is based on that. Reads only move forward.
+ */
+export function noteRead(ctx: EngineContext, fileId: string, pageId: string, revn: number): void {
+  const key = `${fileId}|${pageId}`;
+  if ((ctx.reads.get(key) ?? -1) < revn) ctx.reads.set(key, revn);
+}
+
+/**
+ * The default `basedOn` of a write on `pageId`: the agent's last read of
+ * that page (or of every page), else its last read of any page of the file;
+ * undefined when it read nothing of the file in this session.
+ */
+export function readBase(ctx: EngineContext, fileId: string, pageId: string): number | undefined {
+  const page = ctx.reads.get(`${fileId}|${pageId}`);
+  const all = ctx.reads.get(`${fileId}|*`);
+  if (page !== undefined || all !== undefined) return Math.max(page ?? -1, all ?? -1);
+  let any: number | undefined;
+  for (const [k, v] of ctx.reads) if (k.startsWith(`${fileId}|`)) any = Math.max(any ?? -1, v);
+  return any;
+}
+
+/** One page as the converter expects it, read through the replica (a read of that page). */
 export async function loadPage(token: string, fileId: string, pageId: string): Promise<Page> {
-  const file = await readFile(fileId, token);
+  const ctx = await engine(token);
+  const file = await ctx.store.get(fileId as Uuid);
   const page = file.data.pagesIndex[pageId as Uuid] as unknown as Page | undefined;
   if (!page) {
     throw new Error(
@@ -169,6 +198,7 @@ export async function loadPage(token: string, fileId: string, pageId: string): P
         .join(', ')}).`,
     );
   }
+  noteRead(ctx, fileId, pageId, file.revn);
   return page;
 }
 

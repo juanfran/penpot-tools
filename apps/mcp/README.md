@@ -5,9 +5,11 @@ Penpot design as code and write to it, through Penpot's HTTP API only:
 
 - **No browser tab or plugin.** It talks to the instance with an access token.
 - **Safe in parallel.** Writes to a file are queued in the process and locked
-  across processes; each layer a write touches is checked against what was
-  read (per-layer preconditions), so concurrent agents, users and CI jobs do
-  not overwrite each other silently.
+  across processes. Every write tool checks what it touches against what the
+  agent read (its last read of the page, or `basedOn`): an attribute a
+  designer, another agent or a CI job changed since is refused with
+  old → new, never overwritten silently; their other edits are kept and the
+  write goes on top. A tool call is all or nothing (one `update-file`).
 - **Few tokens, no Penpot knowledge needed.** The agent reads and writes HTML
   (the markup the reader emits is the markup the writer accepts) and typed
   ops; short descriptions, detail in resources.
@@ -42,7 +44,7 @@ Write (registered only in `read-write` mode; `destructiveHint` on all but `uploa
 | Tool           | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `write_markup` | `patch`: send back `get_html({editable:true})` markup with edits → minimal changes, ids kept (`data-id` = edit, none = create, `prune` = delete missing). `import`: plain HTML → new board laid out by Chromium (into a `target` board: one child per top-level element, last items of a flex board; `index`/`above`/`below` as in `edit`; `data-typography` links a library typography; `tokenize: true` links values equal to one token in the same write). Both modes: `data-component` (+ `data-variant`) on an element = a component copy there, `data-name` children override its layers; in patch, changing a copy's `data-variant` switches it. Import: `data-main="Name"` = a new component main, `data-variants="Set"` = a variant set board (children `data-main` + `data-variant`), copies of them in the same markup. `dryRun`, `screenshot`. |
-| `edit`         | Batch ops by ids or selector: move, resize (children follow constraints, the ones that won't are listed; `scale: true` scales the content like Penpot's K), rotate, reparent, reorder, delete, duplicate, rename (templates), hide/show, lock/unlock, group/ungroup, wrap-in-board, set props, remeasure (fresh text layout + re-layout). `$N` = shapes op N made.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `edit`         | Batch ops by ids or selector: move, resize (children follow constraints, the ones that won't are listed; `scale: true` scales the content like Penpot's K), rotate, reparent, reorder, delete, duplicate, rename (templates), hide/show, lock/unlock, group/ungroup, wrap-in-board, set props, remeasure (fresh text layout + re-layout). `$N` = shapes op N made. All ops or none; `atomic: false` writes the ops on layers nobody else changed.                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `components`   | Up to 200 ops: create, instantiate (local or linked library), override / reset / swap / switch variant (by layer name or path inside a copy; swap and switch keep compatible overrides, by name else by place among siblings, and a resized copy's size; `color` recolours an icon copy), detach, rename/delete/restore, variant sets (combine names the path columns with `properties`; it wraps the mains in place as Penpot and warns the layers it overlaps) and properties.                                                                                                                                                                                                                                                                                                                                                                           |
 | `tokens`       | Token/set/theme CRUD, activation, DTCG import, apply/unapply (writes the resolved value too), `link-matching` (links every hand-set value equal to exactly one theme-safe token or library asset, mixed paddings side by side; lists ambiguous ones). Never replaces the whole library.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `library`      | Library colours and typographies: add, update (re-syncs users), rename, delete, apply.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -92,6 +94,20 @@ screenshot: Rendered by Penpot (wasm renderer, 3911 ms) (390×844 px)
 
 - `writeId` (for `undo`), `revn`, and the `target` the call acted on (the viewer
   selection is read once per call and echoed).
+- Concurrent edits: every write tool takes `basedOn` (a revn; default: the
+  agent's last read of that page in this session — `get_html`, `find`,
+  `get_page_overview`, `get_screenshot`, `lint`, `get_page_tokens`; none: only
+  changes made while the call runs are checked). What others changed since is
+  checked attribute by attribute against what the write touches (engine:
+  [`docs/write-engine.md`](../../docs/write-engine.md#concurrent-edits)). A
+  conflict refuses the whole call and is listed under failed preconditions
+  (`… was changed by someone else since your read at revn 4: fills: …`), then
+  a `next:` line: re-read, decide again and resend, or resend with
+  `basedOn: <current revn>` to write over it. When others saved only
+  unrelated changes the write goes on top and says so
+  (`others saved revn 5–7 since …`). A `basedOn` the server cannot account for (another
+  process's read, a restored version) is refused with `next: re-read`. A
+  `write_markup` patch uses the revision in its header instead.
 - The diff with layer paths (`+` created with ids, `~` modified [attributes],
   `-` deleted, `↕` moved; layers inside a created/deleted parent are folded;
   long lists capped with counts).
@@ -192,7 +208,9 @@ holds the render browser (~280 MB PSS) until that idle close.
   the revision moved (cheap `get-project-files` check). One `Journal`. Read
   snapshots: the file as `get_html({editable:true})` served it, so a patch is
   planned against what the agent read and preconditions catch layers others
-  changed since (they are refused, never reverted).
+  changed since (they are refused, never reverted). Read bases (`noteRead` /
+  `readBase`): the revision of the agent's last read of each page, the
+  default `basedOn` of the other write tools.
 - `src/tools/write/run.ts` — the one write path: complete texts
   (`position-data` measured with penpot-text against the instance's fonts) →
   `executeWrite` (queue, lockfile, preconditions, simulate, validate, Transit
@@ -208,8 +226,9 @@ holds the render browser (~280 MB PSS) until that idle close.
   Penpot HTTP server for profile/team/comments (`src/testing/test-server.ts`).
   Covers every tool (happy path + refusal), read-only mode (also through the
   real stdio entry), zero-change round trip, one text = one `mod-obj`, dryRun,
-  undo, preconditions against a concurrent edit, serialised concurrent
-  writes, token permissions.
+  undo, preconditions against a concurrent edit (patch, and every other write
+  tool against the last read: refused, rebased, `basedOn` override, atomic
+  batches), serialised concurrent writes, token permissions.
 - `PENPOT_BASE_URL=http://localhost:3450 npx tsx scripts/e2e-live.mts` — live
   run over stdio against a real Penpot: creates a throwaway file in the test
   project, imports an original design, patches it (text, colour, reorder,

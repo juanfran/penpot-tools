@@ -38,6 +38,10 @@ internals live in each package's README / AGENTS.md; this file is the map.
 1. **Read.** `PenpotClient.getFile` (one Transit request; keeps token ids the
    JSON API drops) fills the `ReplicaStore`. Later reads cost a 304
    (`getFileIfChanged`) or a `getRevision` while the revision is unchanged.
+   What other sessions changed goes to the store's foreign change log
+   (`changelog.ts`): entity, attributes and the value before, from the
+   refetch (old vs new replica, ~0.1 s for 10k shapes) or from the `lagged`
+   rows replayed after our own write. Our own writes are not logged.
 2. **Plan.** A planner turns intent into a `WritePlan`: `changes`, their
    `inverse`, `preconditions` (hashes of the attributes it read), a `diff` for
    the caller, `warnings`, `rootIds`. Planners are pure: no I/O.
@@ -65,7 +69,9 @@ internals live in each package's README / AGENTS.md; this file is the map.
    lock across processes), re-checks preconditions against the latest
    revision (a shape changed by someone else since the read is refused with
    old → new values; unrelated edits are kept), encodes the changes as
-   Transit and calls `update-file`.
+   Transit and calls `update-file`. With `basedOn` (the revision the caller
+   read; see [Concurrent edits](#concurrent-edits)) the preconditions are
+   also checked against what others changed since then.
 6. **Commit.** Other sessions' `lagged` changes are replayed into the replica,
    ours applied once; the inverse goes to the undo journal under a `writeId`.
    `undo({writeId})` is another `executeWrite` of the inverse, itself undoable.
@@ -78,6 +84,40 @@ internals live in each package's README / AGENTS.md; this file is the map.
    A token-library write whose layers changed since is undone at the token
    level instead (library inverse + re-resolve the layers from the current
    file; `packages/penpot-edit/src/tokens/README.md`).
+
+## Concurrent edits
+
+A designer in the editor, another agent or a CI job may save while a caller
+decides. Two windows, one answer (failed preconditions, old → new):
+
+- **Planning → send.** The plan's preconditions (hashes of the attributes it
+  writes, of the entities it relies on) against the latest replica. Always on.
+- **Read → planning.** Planners plan on the current file, so a change made
+  after the caller read is invisible to those hashes. `executeWrite` with
+  `basedOn` asks the store's foreign log what others changed since that
+  revision (no request: the log is local) and fails a precondition only when
+  an attribute it covers was changed by someone else and differs from its
+  value at the read (`baseConflicts`): other attributes and other layers are
+  written over ("rebased"), changed-and-back is no conflict, our own writes
+  in between never conflict. A base the log cannot vouch for (never read
+  here, older than its 200 entries, a restored version, ahead of the file) is
+  refused. A `write_markup` patch has its own base: it is planned against the
+  snapshot its header names, so its hashes already span both windows.
+
+The MCP passes `basedOn` on every write tool: the agent's explicit one, else
+its last read of the page in this session (`runtime.ts` `readBase`; reads:
+get_html, find, get_page_overview, get_screenshot, lint, get_page_tokens).
+No read in the session: only the first window, as before.
+
+**Atomicity.** A tool call is one plan and one `update-file` request; Penpot
+applies a request's `changes` in one transaction (a change it fails on saves
+none of the others: `concurrency` live suite). So a write is never cut by
+the transport. The only partial write left is the precondition split
+(`partitionChanges`) of a non-atomic plan: every MCP tool sends atomic plans
+(`edit({atomic:false})` opts out), and `planEdit` / component / page / patch
+plans are atomic by default, as are token and library plans that re-sync
+layers. The client's commit-by-commit emulation (`commits`, Penpot < 2.20)
+is not used by `executeWrite`.
 
 ## Deliberate deviations
 
@@ -92,6 +132,12 @@ These are not visible in any config; each is pinned by a conformance test.
 - `update-file` accepts a stale `revn` (rejects one ahead of the server with
   `revn-conflict`, a different `vern` with `vern-conflict`). The response
   `revn` is the pre-save revision, and `lagged` includes our own row.
+- One `update-file` with plain `changes` is all or nothing: a change the
+  backend fails on saves none of the request (`concurrency` suite).
+- The devenv (Penpot main) may store a new file's page objects as
+  `penpot/objects-map/v2`, which `getFile` does not decode yet: the suites
+  that seed shapes then fail in setup there; run them against
+  `pnpm penpot:docker up` (2.19.5).
 - The JSON body breaks several change types (uuids in `mov-objects` left as
   strings, kebab-cased `mod-obj` values, typed set ops, whole-page
   `add-page`). Writes therefore go as Transit (`penpot-model/src/wire.ts`).

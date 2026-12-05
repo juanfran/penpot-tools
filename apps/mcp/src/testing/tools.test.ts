@@ -540,6 +540,147 @@ describe('edit', () => {
   });
 });
 
+/** Another session (a designer in Penpot) recolours the Cook button. */
+function designerRecolours(color = '#000000') {
+  h!.penpotClient.externalEdit(fx.file.id, [
+    {
+      type: 'mod-obj',
+      pageId: fx.file.pageId,
+      id: fx.ids.button,
+      operations: [{ type: 'set', attr: 'fills', val: [{ fillColor: color, fillOpacity: 1 }] }],
+    } as unknown as Change,
+  ]);
+}
+const fillOf = (id: string) => (shape(id)['fills'] as Array<{ fillColor: string }>)[0]!.fillColor;
+
+describe('concurrent edits since the last read (every write tool)', () => {
+  it('edit: an attribute someone changed since the read is refused; other attributes go on top', async () => {
+    await setup();
+    const read = await h!.callTool('find', { selector: { name: 'Cook button' } });
+    expect(read.text).toMatch(/revn 0/);
+    designerRecolours();
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } }],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/REFUSED/);
+    expect(res.text).toMatch(
+      /Cook button\) was changed by someone else since your read at revn 0: fills: #e4572e → #000000/,
+    );
+    expect(res.text).toMatch(/next: someone else changed .* resend with basedOn: 1/);
+    expect(updates()).toHaveLength(0);
+    expect(fillOf(fx.ids.button)).toBe('#000000');
+    // another attribute of the same layer: written over their change, said so
+    const ok = await h!.callTool('edit', {
+      ops: [{ op: 'rename', ids: fx.ids.button, name: 'Cook now' }],
+    });
+    expect(ok.isError, ok.text).toBe(false);
+    expect(ok.text).toMatch(
+      /others saved revn 1 since your last read of this page \(revn 0\); none of it touches/,
+    );
+    expect(shape(fx.ids.button)['name']).toBe('Cook now');
+    expect(fillOf(fx.ids.button)).toBe('#000000');
+    // to write over their change knowingly: basedOn the revision the refusal gave
+    const over = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } }],
+      basedOn: 1,
+    });
+    expect(over.isError, over.text).toBe(false);
+    expect(fillOf(fx.ids.button)).toBe('#2e86e4');
+  });
+
+  it('a fresh read moves the base: the same write then goes through', async () => {
+    await setup();
+    await h!.callTool('get_page_overview');
+    designerRecolours();
+    const op = { op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } };
+    expect((await h!.callTool('edit', { ops: [op] })).isError).toBe(true);
+    const overview = await h!.callTool('get_page_overview');
+    expect(JSON.parse(overview.text).revn).toBe(1);
+    const res = await h!.callTool('edit', { ops: [op] });
+    expect(res.isError, res.text).toBe(false);
+    expect(fillOf(fx.ids.button)).toBe('#2e86e4');
+  });
+
+  it('without any read in the session, only changes after planning are checked (as before)', async () => {
+    await setup();
+    designerRecolours();
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } }],
+    });
+    expect(res.isError, res.text).toBe(false);
+  });
+
+  it('edit with several ops is all or nothing; atomic:false writes what nobody touched', async () => {
+    await setup();
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.card });
+    designerRecolours();
+    const ops = [
+      { op: 'rename', ids: fx.ids.note, name: 'Note!' },
+      { op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } },
+      { op: 'hide', ids: fx.ids.dot },
+    ];
+    const res = await h!.callTool('edit', { ops });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/plan is atomic: nothing was written/);
+    expect(updates()).toHaveLength(0);
+    expect(shape(fx.ids.note)['name']).toBe('Note');
+    const part = await h!.callTool('edit', { ops, atomic: false });
+    expect(part.isError, part.text).toBe(false);
+    expect(part.text).toMatch(/failed preconditions \(1\)/);
+    expect(shape(fx.ids.note)['name']).toBe('Note!');
+    expect(shape(fx.ids.dot)['hidden']).toBe(true);
+    expect(fillOf(fx.ids.button)).toBe('#000000');
+  });
+
+  it('tokens, library and components are checked the same way', async () => {
+    await setup();
+    await h!.callTool('tokens', {
+      ops: [
+        {
+          op: 'create-set',
+          name: 'Kitchen',
+          tokens: [{ name: 'brand', type: 'color', value: '#1d6f42' }],
+        },
+      ],
+    });
+    await h!.callTool('get_page_tokens');
+    designerRecolours();
+    const tok = await h!.callTool('tokens', {
+      ops: [{ op: 'apply', ids: [fx.ids.button], token: 'brand' }],
+    });
+    expect(tok.isError).toBe(true);
+    expect(tok.text).toMatch(/changed by someone else since your read at revn 1: fills/);
+    const lib = await h!.callTool('library', {
+      ops: [
+        { op: 'add-color', name: 'Sky', color: '#2e86e4' },
+        { op: 'apply-color', color: 'Sky', ids: [fx.ids.button] },
+      ],
+    });
+    expect(lib.isError).toBe(true);
+    expect(lib.text).toMatch(/changed by someone else since your read/);
+    expect(server().data.colors ?? {}).toEqual({});
+    const comp = await h!.callTool('components', {
+      ops: [{ op: 'create', ids: [fx.ids.button], name: 'Button' }],
+    });
+    // creating a component from a layer does not rewrite its fills: no conflict
+    expect(comp.isError, comp.text).toBe(false);
+    expect(fillOf(fx.ids.button)).toBe('#000000');
+  });
+
+  it('a basedOn this server cannot account for is refused with how to go on', async () => {
+    await setup();
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'rename', ids: fx.ids.note, name: 'x' }],
+      basedOn: 9,
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/cannot check what others changed since revn 9/);
+    expect(res.text).toMatch(/next: re-read the page/);
+    expect(updates()).toHaveLength(0);
+  });
+});
+
 describe('undo', () => {
   it('restores what a write changed', async () => {
     await setup();

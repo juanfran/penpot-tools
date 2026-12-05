@@ -172,6 +172,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           plan: write,
           dryRun: args.dryRun,
           screenshot: args.screenshot,
+          basedOn: args.basedOn,
           targetLine: targetLine(current, pageId, ids, parentId ? ` · into ${parentId}` : ''),
           extra: (written) => [
             ...created(written),
@@ -250,6 +251,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
         plan,
         dryRun: args.dryRun,
         screenshot: args.screenshot,
+        basedOn: args.basedOn,
         targetLine: targetLine(current, pageId, ids, ` · target ${target}`),
         warnings,
         ...(header.rev !== undefined && header.read

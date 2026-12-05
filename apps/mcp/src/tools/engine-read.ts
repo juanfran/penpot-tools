@@ -16,7 +16,7 @@ import {
   type Selector,
   type Uuid,
 } from '@penpot-tools/penpot-edit';
-import { engine, rememberRead } from '../runtime.ts';
+import { engine, noteRead, rememberRead } from '../runtime.ts';
 import { requireToken } from '../state.ts';
 import { EDITABLE_OPTIONS, markupHeader } from './markup-header.ts';
 import { guard, ok } from './result.ts';
@@ -149,6 +149,7 @@ export async function editableMarkup(args: {
     throw new Error(`Shape ${target} not found on page "${pageName(file, pageId)}" ${pageId}`);
   }
   const read = rememberRead(file);
+  noteRead(ctx, file.id, pageId, file.revn);
   const markup = await toEditableMarkup(file, target === 'page' ? [] : [target], {
     ...EDITABLE_OPTIONS,
     ...(args.maxPathLength ? { maxPathLength: args.maxPathLength } : {}),
@@ -244,6 +245,7 @@ export function registerEngineReadTools(server: McpServer): void {
         limit: args.limit ?? (args.selector['limit'] === undefined ? 50 : undefined),
         ...(args.offset ? { offset: args.offset } : {}),
       });
+      noteRead(ctx, file.id, pageId ?? '*', file.revn);
       const from = args.offset ?? 0;
       const partial = res.truncated || from > 0;
       const shown = from
@@ -318,8 +320,9 @@ export function registerEngineReadTools(server: McpServer): void {
         ...(rootIds ? { rootIds: rootIds as Uuid[] } : {}),
         ...(args.checks ? { checks: args.checks as LintCheck[] } : {}),
       });
+      noteRead(ctx, file.id, pageId, file.revn);
       const lines = [
-        `lint: ${res.issues.length} issue(s) in ${res.checked} layer(s) · page "${pageName(file, pageId)}"${rootIds ? ` · ${rootIds.length} subtree(s)` : ''}`,
+        `lint: ${res.issues.length} issue(s) in ${res.checked} layer(s) · page "${pageName(file, pageId)}"${rootIds ? ` · ${rootIds.length} subtree(s)` : ''} · revn ${file.revn}`,
         ...(note ? [`note: ${note}`] : []),
         ...formatLintIssues(res.issues, {
           includeInfo: args.includeInfo,
