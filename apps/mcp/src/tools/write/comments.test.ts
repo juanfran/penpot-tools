@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { recipeFile, type RecipeFixture } from '../../testing/fixture.ts';
 import { createTestServer, type TestServer } from '../../testing/test-server.ts';
-import { matchMember } from './comments.ts';
+import { footer, matchMember, placeMention, previousBody } from './comments.ts';
 
 let h: TestServer | undefined;
 let fx: RecipeFixture;
@@ -107,7 +107,21 @@ describe('comments tool', () => {
     );
     expect(edit.text).toContain('{op: "edit", comment: ');
     expect(edit.text).toContain('text: "Not yet"');
-    expect(edit.text).toContain('comment #2.2 deleted (cannot be restored)');
+    // results name the old text: a #N.n may have shifted since the read
+    expect(edit.text).toMatch(/comment #1\.2 [0-9a-f-]{36} edited \(was "Not yet"\)/);
+    expect(edit.text).toMatch(
+      /comment #2\.2 [0-9a-f-]{36} deleted \(was "checking"; cannot be restored\)/,
+    );
+
+    // a delete after an edit in the same call quotes the edited text
+    const twice = await h!.callTool('comments', {
+      ops: [
+        { op: 'edit', comment: '#1.2', text: 'Final answer' },
+        { op: 'delete', comment: '#1.2' },
+      ],
+    });
+    expect(twice.text).toMatch(/edited \(was "Not yet, waiting on legal"\)/);
+    expect(twice.text).toMatch(/deleted \(was "Final answer"; cannot be restored\)/);
     expect(h!.penpot.comments.threads[0]!.isResolved).toBe(false);
   });
 
@@ -123,6 +137,10 @@ describe('comments tool', () => {
       [[{ op: 'create', shapeId: fx.ids.card, text: 'x'.repeat(751) }], /at most 750/],
       [[{ op: 'create', text: 'x' }], /needs shapeId or selector .* or x and y/],
       [[{ op: 'create', x: 1, text: 'x' }], /give both x and y/],
+      [
+        [{ op: 'create', shapeId: fx.ids.card, at: 'center', x: 1, y: 2, text: 'x' }],
+        /give at or x\/y .* not both/,
+      ],
       [[{ op: 'create', shapeId: fx.ids.card, text: '@[Ana](1)' }], /mentions/],
       [[{ op: 'reply', thread: 1, text: 'x', mentions: ['Zed'] }], /not a member.*Ana García/],
       [[{ op: 'reply', thread: 1 }], /missing text/],
@@ -183,6 +201,111 @@ describe('comments tool', () => {
     expect(h!.penpot.comments.threads.map((t) => t.seqn)).toEqual([2]);
   });
 
+  it('the take-back of a created thread is just its delete-thread', async () => {
+    await setup();
+    const res = await h!.callTool('comments', {
+      ops: [
+        { op: 'create', shapeId: fx.ids.card, text: 'a' },
+        { op: 'reply', thread: '$0', text: 'b' },
+        { op: 'resolve', thread: '$0' },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toContain('to take back: comments({ops: [{op: "delete-thread", thread: 1}]})');
+  });
+
+  it('edits a comment with mentions; its take-back puts the mentions back', async () => {
+    await setup();
+    const ana = h!.penpot.comments.members[1]!;
+    const made = await h!.callTool('comments', {
+      ops: [{ op: 'create', shapeId: fx.ids.card, text: '@Ana thoughts?', mentions: ['Ana'] }],
+    });
+    expect(made.isError, made.text).toBe(false);
+    const edit = await h!.callTool('comments', {
+      ops: [{ op: 'edit', comment: '#1.1', text: 'never mind' }],
+    });
+    expect(edit.isError, edit.text).toBe(false);
+    const back = /to take back: comments\(\{ops: \[(.*)\]\}\)/.exec(edit.text)![1]!;
+    expect(back).toContain('text: "@Ana García thoughts?"');
+    expect(back).toContain(`mentions: ["${ana.id}"]`);
+    // running it restores the markup and the mention
+    const undo = await h!.callTool('comments', {
+      ops: [{ op: 'edit', comment: '#1.1', text: '@Ana García thoughts?', mentions: [ana.id] }],
+    });
+    expect(undo.isError, undo.text).toBe(false);
+    const c = h!.penpot.comments.comments[0]!;
+    expect(c.content).toBe(`@[Ana García](${ana.id}) thoughts?`);
+    expect(sent('update-comment').at(-1)!.body).toMatchObject({ mentions: [ana.id] });
+  });
+
+  it('finds a comment by the short id get_comments prints; an ambiguous one is refused', async () => {
+    await setup();
+    const t = h!.penpot.comments.addThread({ content: 'theirs' });
+    h!.penpot.comments.addThread({ content: 'other' });
+    await h!.callTool('comments', { ops: [{ op: 'reply', thread: 2, text: 'mine' }] });
+    const mine = h!.penpot.comments.comments.find((c) => c.content === 'mine')!;
+    // a short id of only digits is still an id, not thread #20261205
+    mine.id = `${mine.id.slice(0, -8)}20261205`;
+    const read = await h!.callTool('get_comments', {});
+    expect(read.text).toContain(`  - #2.2 (id …${mine.id.slice(-8)}) Fake Designer`);
+    const res = await h!.callTool('comments', {
+      ops: [{ op: 'edit', comment: `…${mine.id.slice(-8)}`, text: 'mine, edited' }],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toContain('comment #2.2');
+    expect(mine.content).toBe('mine, edited');
+
+    // two comments ending alike: pass the full id
+    const first = h!.penpot.comments.comments.find((c) => c.threadId === t.id)!;
+    const tail = mine.id.slice(-8);
+    first.id = `${first.id.slice(0, -8)}${tail}`;
+    const amb = await h!.callTool('comments', {
+      ops: [{ op: 'edit', comment: tail, text: 'x' }],
+    });
+    expect(amb.isError).toBe(true);
+    expect(amb.text).toMatch(/matches #1\.1, #2\.2: pass the full id/);
+  });
+
+  it('a reply names the page of the thread it answers', async () => {
+    fx = recipeFile();
+    const other = '6a1b2c3d-0000-4000-8000-000000000002';
+    const first = fx.file.data.pagesIndex[fx.file.pageId]!;
+    fx.file.data.pages.push(other as never);
+    (fx.file.data.pagesIndex as Record<string, unknown>)[other] = {
+      id: other,
+      name: 'Checkout',
+      objects: { [ROOT]: structuredClone((first.objects as Record<string, unknown>)[ROOT]) },
+    };
+    h = await createTestServer({ files: [fx.file] });
+    h.penpot.comments.addThread({ content: 'theirs', pageId: other });
+    const res = await h.callTool('comments', { ops: [{ op: 'reply', thread: 1, text: 'ok' }] });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/target: file "Recipe app" \S+ · page "Checkout" /);
+  });
+
+  it('warns that "@Name" without mentions notifies nobody; skips inactive members', async () => {
+    await setup();
+    h!.penpot.comments.members.push({
+      id: '0d1e2f3a-0000-4000-8000-000000000009',
+      email: 'old@example.test',
+      fullname: 'Ana Old',
+      isActive: false,
+    });
+    const res = await h!.callTool('comments', {
+      ops: [
+        { op: 'create', shapeId: fx.ids.card, text: '@Bo is this final? mail x@y.test' },
+        { op: 'reply', thread: '$0', text: 'cc @Ana', mentions: ['Ana'] },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toContain(
+      'warning: op #0: the text has "@…" but no mentions: nobody is notified',
+    );
+    expect(res.text).not.toContain('warning: op #1');
+    // "Ana" is a unique prefix once the inactive "Ana Old" is left out
+    expect(res.text).toContain('mentions @Ana García');
+  });
+
   it('dryRun resolves everything and sends nothing', async () => {
     await setup();
     const res = await h!.callTool('comments', {
@@ -228,6 +351,45 @@ describe('comments tool', () => {
 
     await setup({ mode: 'read-only' });
     expect(await h!.listToolNames()).not.toContain('comments');
+  });
+});
+
+describe('placeMention', () => {
+  const ana = '@[Ana García](a1)';
+  it("replaces '@<full name>' first, then '@<what was passed>', whole words only", () => {
+    // the full name wins over a shorter "mentions" entry: no leftover "García"
+    expect(placeMention('@Ana García can you check?', ['Ana García', 'Ana'], ana)).toBe(
+      `${ana} can you check?`,
+    );
+    expect(placeMention('hey @ana, check', ['Ana García', 'ana'], ana)).toBe(`hey ${ana}, check`);
+    // an email passed in mentions, the text names the person
+    expect(
+      placeMention('@test 0 nested: ok?', ['test 0 nested', 'test0@x.test'], '@[test 0 nested](t)'),
+    ).toBe('@[test 0 nested](t): ok?');
+    // "@Anabel" is not "@Ana": the markup goes first instead
+    expect(placeMention('@Anabel said so', ['Ana García', 'Ana'], ana)).toBe(
+      `${ana} @Anabel said so`,
+    );
+    expect(placeMention('cc @ANA GARCÍA.', ['Ana García'], ana)).toBe(`cc ${ana}.`);
+    expect(placeMention('no tag here', ['Ana García'], ana)).toBe(`${ana} no tag here`);
+  });
+});
+
+describe('the take-back', () => {
+  it('previousBody turns markup back into "@Name" text and mention ids', () => {
+    expect(previousBody('@[Ana García](a1) and @[Bo](b2), @[Ana García](a1)')).toEqual({
+      text: '@Ana García and @Bo, @Ana García',
+      mentions: ['a1', 'b2'],
+    });
+  });
+  it('drops ops on threads deleted by it or by the call, newest first', () => {
+    const u = [
+      { text: 'A', threadId: 't1', deletesThread: true },
+      { text: 'B', threadId: 't1', commentId: 'c2' },
+      { text: 'C', threadId: 't2', commentId: 'c3' },
+      { text: 'D', threadId: 't3' },
+    ];
+    expect(footer(u, new Set(['t3']))).toContain('comments({ops: [C, A]})');
   });
 });
 

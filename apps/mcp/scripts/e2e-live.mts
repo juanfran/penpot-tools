@@ -460,23 +460,44 @@ async function main() {
     check(t.frameId === boardId, 'thread filed under the top-level board');
     check(t.isResolved && t.countComments === 2, 'reply sent and thread resolved');
     check(
-      t.content.startsWith(`@[${me.fullname}](${me.id})`) && t.mentions.includes(me.id),
-      'mention stored as Penpot markup + mentions',
+      t.content === `@[${me.fullname}](${me.id}) is this delta weekly or monthly?` &&
+        t.mentions.includes(me.id),
+      'mention stored as Penpot markup (once, in place) + mentions',
+    );
+    check(
+      made.text.includes(`to take back: comments({ops: [{op: "delete-thread", thread: ${seqn}}]})`),
+      'take-back of a created thread is just its delete-thread',
     );
     const listed = expectOk(await call('get_comments after', 'get_comments', { fileId, pageId }));
     check(
       listed.text.includes(`- #${seqn} · resolved · thread ${t.id} · on "Balance delta"`),
       'get_comments maps the pin to the layer, with number and id',
     );
-    expectOk(
+    const shortId = new RegExp(`#${seqn}\\.2 \\(id (…[0-9a-f]{8})\\)`).exec(listed.text)?.[1];
+    check(!!shortId, 'get_comments prints the comment short id');
+    const first = expectOk(
+      await call('edit a comment with a mention', 'comments', {
+        ops: [{ op: 'edit', comment: `#${seqn}.1`, text: 'weekly or monthly?' }],
+      }),
+    );
+    check(
+      first.text.includes(`mentions: ["${me.id}"]`),
+      'take-back of an edit puts the old mentions back',
+    );
+    const edited = expectOk(
       await call('edit + delete comments', 'comments', {
         ops: [
-          { op: 'edit', comment: `#${seqn}.2`, text: 'Monthly (confirmed).' },
+          { op: 'edit', comment: shortId ?? `#${seqn}.2`, text: 'Monthly (confirmed).' },
           { op: 'delete', comment: `#${seqn}.2` },
           { op: 'reopen', thread: seqn },
           { op: 'delete-thread', thread: seqn },
         ],
       }),
+    );
+    check(
+      /edited \(was "Monthly, per the brief\."\)/.test(edited.text) &&
+        /deleted \(was "Monthly \(confirmed\)\.";/.test(edited.text),
+      'edit by short id; results quote the old text',
     );
     check(!(await threadsNow()).some((x) => x.seqn === seqn), 'thread deleted');
 

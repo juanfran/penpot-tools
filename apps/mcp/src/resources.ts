@@ -566,8 +566,8 @@ comments, authorship, mentions, the pin): a refusal sends nothing.
 
 - create {text, shapeId | selector | x+y, at?, mentions?}: a new thread.
   On a layer the pin goes at its top-right corner, inset 8 px (\`at\`:
-  top-left, center, bottom-right, bottom-left; x/y = px from the layer's
-  top-left instead); if another layer covers that point, the next point where
+  top-left, center, bottom-right, bottom-left; or x/y = px from the layer's
+  top-left, not both); if another layer covers that point, the next point where
   the layer shows. Without a layer, x/y are page coordinates. The thread is
   filed under the top-level board under the pin (as when someone clicks in
   Penpot: view mode shows it on that board, moving the board moves it), so
@@ -580,13 +580,17 @@ comments, authorship, mentions, the pin): a refusal sends nothing.
 
 Refs, as get_comments prints them: thread \`7\` / \`"#7"\` / its id / \`"$N"\`
 (the thread op N created); comment \`"#7.2"\` (2nd of thread 7, oldest
-first; \`"#7"\` = the first) or its id. Text: at most 750 chars.
-Mentions: team members by name (or unique prefix), email or id;
-\`"@Name"\` in text marks where each goes, else it is put first.
+first; \`"#7"\` = the first), its id or the short id get_comments prints
+(\`"…1a2b3c4d"\`: a #7.2 shifts when an earlier one is deleted; edit and
+delete results quote the old text). Text: at most 750 chars.
+Mentions: active team members by name (or unique prefix), email or id;
+\`"@Full Name"\` (or \`"@<what you passed>"\`) in text marks where each
+goes, else it is put first. \`@Name\` without mentions notifies nobody.
 
 Comments are not file changes: no writeId, \`undo\` cannot revert them, and
 \`dryRun\` resolves without sending. The result ends with the ops that take
-the call back (deleted comments cannot be restored). A failure part way
+the call back (deleted comments cannot be restored; edits come back with
+their mentions). A failure part way
 lists which ops were sent.
 `;
 

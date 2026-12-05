@@ -107,6 +107,18 @@ describe('commentsSection', () => {
     expect(commentsSection(threads, { threadIds: true })).toContain(
       '- #2 · resolved · thread t2 · on the canvas',
     );
+    // and each fetched comment's short id (#N.n shifts when one is deleted)
+    const withIds = threads.map((t) => ({
+      ...t,
+      comments: t.comments.map((c, i) => ({
+        ...c,
+        id: `0000000${t.seqn}-aaaa-bbbb-cccc-00000000c0${i}${t.seqn}`,
+      })),
+    }));
+    expect(commentsSection(withIds, { threadIds: true })).toContain(
+      '  - #1.2 (id …0000c011) Miryam (2026-09-23) wrote:',
+    );
+    expect(commentsSection(withIds)).toContain('  - #1.2 Miryam (2026-09-23) wrote:');
   });
 
   it('quotes comment text as data so it cannot pose as tool output', () => {
