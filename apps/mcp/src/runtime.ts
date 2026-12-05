@@ -24,10 +24,8 @@ import {
   Journal,
   PenpotClient,
   ReplicaStore,
-  entityKey,
   type BaseOf,
   type Change,
-  type EntityTouch,
   type ClientWarning,
   type PenpotWriteClient,
   type ReplicaFile,
@@ -82,15 +80,12 @@ export interface FileReads {
   first: number;
   /** Page id → a read of the whole page. */
   pages: Map<string, number>;
-  /** `${pageId}|${shapeId}` → a read of the layer and everything under it. */
-  subtrees: Map<string, number>;
   /**
-   * `${pageId}|${shapeId}` → our own writes that moved the layer (oldest
-   * first): their revision and the layer's ancestors before the move. A
-   * subtree read before the first of them showed the layer only if its root
-   * was among those ancestors.
+   * `${pageId}|${shapeId}` → the last read that showed this layer (it was in
+   * what that read returned, at the time of the read), or the write of ours
+   * that created it.
    */
-  moved: Map<string, OwnMoves>;
+  shown: Map<string, number>;
   /** Tokens, library colours / typographies, components. */
   library?: number;
 }
@@ -244,21 +239,15 @@ export async function readFile(fileId: string, token?: string): Promise<ReplicaF
   return ctx.store.get(fileId as Uuid);
 }
 
-/** Our own moves of one layer (see {@link FileReads.moved}). */
-export interface OwnMoves {
-  list: Array<{ revn: number; from: readonly string[] }>;
-  /** Older moves were dropped (past {@link MAX_OWN_MOVES}). */
-  truncated: boolean;
-}
-
-const MAX_OWN_MOVES = 16;
-
 /** What a read showed the agent (see {@link noteRead}). */
 export type ReadScope =
   /** a whole page (get_html / get_screenshot of the page) */
   | { page: string }
-  /** layers and everything under them (get_html / get_screenshot of a layer) */
-  | { pageId: string; subtrees: readonly string[] }
+  /**
+   * these layers (get_html / get_screenshot of a layer: it and everything
+   * under it, listed when the read is made: {@link layersUnder})
+   */
+  | { pageId: string; layers: readonly string[] }
   /** tokens and library assets (get_page_tokens) */
   | { library: true }
   /**
@@ -267,193 +256,96 @@ export type ReadScope =
    */
   | { file: true };
 
-/** Subtree reads kept per file (past it the least recently read go). */
-const MAX_READ_KEYS = 5000;
+/** Layers whose last read is kept per file (past it the least recently read go). */
+const MAX_SHOWN = 50_000;
 
-/** Keep `map` (insertion-ordered) within `MAX_READ_KEYS`, refreshing `key`. */
-function touchKey<V>(map: Map<string, V>, key: string, value: V): void {
-  map.delete(key);
-  map.set(key, value);
-  while (map.size > MAX_READ_KEYS) map.delete(map.keys().next().value!);
-}
-
-function bump(map: Map<string, number>, key: string, revn: number): void {
+function bump(map: Map<string, number>, key: string, revn: number, max: number): void {
   const prev = map.get(key);
   if (prev !== undefined && prev >= revn) return;
   map.delete(key);
   map.set(key, revn);
-  while (map.size > MAX_READ_KEYS) map.delete(map.keys().next().value!);
+  while (map.size > max) map.delete(map.keys().next().value!);
+}
+
+/**
+ * `roots` and every layer under them in `objects`, as they are now: what a
+ * read of those layers shows. Call it when the read is made (the replica is
+ * updated in place by later writes).
+ */
+export function layersUnder(
+  objects: Record<string, { shapes?: readonly string[] } | undefined> | undefined,
+  roots: readonly string[],
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const stack = [...roots];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    for (const c of objects?.[id]?.shapes ?? []) stack.push(c);
+  }
+  return out;
+}
+
+function readsOf(ctx: EngineContext, fileId: string, revn: number): FileReads {
+  let r = ctx.reads.get(fileId);
+  if (!r) {
+    r = { first: revn, pages: new Map(), shown: new Map() };
+    ctx.reads.set(fileId, r);
+  }
+  return r;
 }
 
 /**
  * The agent read `scope` of the file at `revn`: what it decides about those
- * layers from now on is based on that. A read of one layer moves only that
- * layer's base (and its children's for a subtree), never the page's. Reads
- * only move forward.
+ * layers from now on is based on that. A read vouches only for the layers it
+ * showed, never for the page. Reads only move forward.
  */
 export function noteRead(ctx: EngineContext, fileId: string, revn: number, scope: ReadScope): void {
-  let r = ctx.reads.get(fileId);
-  if (!r) {
-    r = { first: revn, pages: new Map(), subtrees: new Map(), moved: new Map() };
-    ctx.reads.set(fileId, r);
-  }
-  if ('page' in scope) bump(r.pages, scope.page, revn);
-  else if ('subtrees' in scope)
-    for (const id of scope.subtrees) bump(r.subtrees, `${scope.pageId}|${id}`, revn);
+  const r = readsOf(ctx, fileId, revn);
+  if ('page' in scope) bump(r.pages, scope.page, revn, Infinity);
+  else if ('layers' in scope)
+    for (const id of scope.layers) bump(r.shown, `${scope.pageId}|${id}`, revn, MAX_SHOWN);
   else if ('library' in scope) r.library = Math.max(r.library ?? -1, revn);
 }
 
 /**
  * The default `basedOn` of a write: for each layer it relies on, the last
- * read that showed that layer (the page, the layer or a layer above it, as
- * long as nobody else moved it in there since); for tokens and library
- * assets the last `get_page_tokens`; else the first read of the file in this
- * session. Undefined when the agent read nothing of the file (no check, as
- * before).
+ * read that showed that layer (a read of it, of a layer it was under at the
+ * time, or of its page) or the write of ours that created it; for tokens and
+ * library assets the last `get_page_tokens`; else the first read of the file
+ * in this session. Undefined when the agent read nothing of the file (no
+ * check, as before). Where a layer is now does not matter: only what each
+ * read showed.
  */
 export function readBase(ctx: EngineContext, fileId: string): BaseOf | undefined {
   const r = ctx.reads.get(fileId);
   if (!r) return undefined;
-  // what others changed since a subtree read, once per revision per write
-  const since = new Map<number, ReadonlyMap<string, EntityTouch> | null>();
-  // our own move brought it under `root` after `revn`: the first of our
-  // moves since then started outside `root`
-  const movedInByUs = (pageId: string, id: string, root: string, revn: number) => {
-    const m = r.moved.get(`${pageId}|${id}`);
-    if (!m) return false;
-    const first = m.list.find((x) => x.revn > revn);
-    if (!first) return false;
-    if (m.truncated && first === m.list[0]) return true; // an earlier one may be gone
-    return !first.from.includes(root);
-  };
-  const reparented = (pageId: string, ids: readonly string[], root: string, revn: number) => {
-    if (ids.some((id) => movedInByUs(pageId, id, root, revn))) return true;
-    let t = since.get(revn);
-    if (t === undefined) {
-      const c = ctx.store.changesSince(fileId as Uuid, revn);
-      t = c.ok ? c.touches : null;
-      since.set(revn, t);
-    }
-    if (!t) return false; // unverifiable: the write is refused for it anyway
-    return ids.some((id) => {
-      const a = t.get(
-        entityKey({ kind: 'shape', pageId: pageId as Uuid, shapeId: id as Uuid }),
-      )?.attrs;
-      return !!a && (a.has('parentId') || a.has('*'));
-    });
-  };
   return ({ kind, pageId, shapeId }) => {
     if (kind === 'page') return r.pages.get(shapeId) ?? r.first;
     if (kind !== 'shape') return r.library ?? r.first;
-    let b = r.pages.get(pageId) ?? -1;
-    if (r.subtrees.size) {
-      const objects = ctx.store.peek(fileId as Uuid)?.data.pagesIndex[pageId as Uuid]?.objects as
-        | Record<string, { parentId?: string } | undefined>
-        | undefined;
-      // `below`: the layers between the one written and the subtree's root
-      const below: string[] = [];
-      let id: string | undefined = shapeId;
-      for (let guard = 0; id && guard < 500; guard++) {
-        const read = r.subtrees.get(`${pageId}|${id}`);
-        // a layer someone else moved under it later was not in that read
-        if (read !== undefined && read > b && !reparented(pageId, below, id, read)) b = read;
-        below.push(id);
-        const parent: string | undefined = objects?.[id]?.parentId;
-        id = parent && parent !== id ? parent : undefined;
-      }
-    }
+    const b = Math.max(r.pages.get(pageId) ?? -1, r.shown.get(`${pageId}|${shapeId}`) ?? -1);
     return b >= 0 ? b : r.first;
   };
 }
 
-/** `(pageId, id)` → the layer's ancestors (parent first) in a file as it was. */
-export type AncestorsOf = (pageId: string, id: string) => readonly string[];
-
 /**
- * The ancestors of every layer of `file` as it is now, for
- * {@link noteOwnWrite} after a write whose moves are not known yet (undo):
- * a parent map, so later in-place updates of the replica do not change it.
- */
-export function ancestorsSnapshot(file: ReplicaFile | undefined): AncestorsOf {
-  const parents = new Map<string, string>();
-  for (const pid of file?.data.pages ?? []) {
-    const objects = (file!.data.pagesIndex[pid]?.objects ?? {}) as Record<
-      string,
-      { parentId?: string }
-    >;
-    for (const [id, o] of Object.entries(objects))
-      if (o.parentId && o.parentId !== id) parents.set(`${pid}|${id}`, o.parentId);
-  }
-  return (pageId, id) => {
-    const out: string[] = [];
-    let cur = parents.get(`${pageId}|${id}`);
-    for (let guard = 0; cur && guard < 500; guard++) {
-      out.push(cur);
-      cur = parents.get(`${pageId}|${cur}`);
-    }
-    return out;
-  };
-}
-
-/**
- * The ancestors, in `file` as it is now, of the layers `changes` move: taken
- * before the write (the replica is updated in place after it).
- */
-export function ancestorsOfMoved(
-  file: ReplicaFile | undefined,
-  changes: readonly Change[],
-): AncestorsOf {
-  const known = new Map<string, readonly string[]>();
-  for (const c of changes as unknown as Array<Record<string, unknown>>) {
-    if (c['type'] !== 'mov-objects') continue;
-    const pageId = c['pageId'] as string;
-    const objects = (file?.data.pagesIndex[pageId as Uuid]?.objects ?? {}) as Record<
-      string,
-      { parentId?: string } | undefined
-    >;
-    for (const id of (c['shapes'] as string[] | undefined) ?? []) {
-      const out: string[] = [];
-      let cur = objects[id]?.parentId;
-      for (let guard = 0; cur && guard < 500; guard++) {
-        out.push(cur);
-        const next: string | undefined = objects[cur]?.parentId;
-        cur = next && next !== cur ? next : undefined;
-      }
-      known.set(`${pageId}|${id}`, out);
-    }
-  }
-  return (pageId, id) => known.get(`${pageId}|${id}`) ?? [];
-}
-
-/**
- * Our write `changes` landed at `revn`; `before` gives each layer's
- * ancestors before it. A layer it moved does not take the base of a subtree
- * read made before, unless it was already under that subtree's root (a
- * reorder, a group, a move within what was read: see `readBase`).
+ * Our write `changes` landed at `revn`: the layers it created are known as
+ * of that revision (what others change on them later is still checked).
  */
 export function noteOwnWrite(
   ctx: EngineContext,
   fileId: string,
   revn: number,
   changes: readonly Change[],
-  before: AncestorsOf,
 ): void {
   const r = ctx.reads.get(fileId);
   if (!r) return;
-  for (const c of changes as unknown as Array<Record<string, unknown>>) {
-    if (c['type'] !== 'mov-objects') continue;
-    const pageId = c['pageId'] as string;
-    for (const id of (c['shapes'] as string[] | undefined) ?? []) {
-      const key = `${pageId}|${id}`;
-      const m = r.moved.get(key) ?? { list: [], truncated: false };
-      m.list.push({ revn, from: before(pageId, id) });
-      if (m.list.length > MAX_OWN_MOVES) {
-        m.list.shift();
-        m.truncated = true;
-      }
-      touchKey(r.moved, key, m);
-    }
-  }
+  for (const c of changes as unknown as Array<Record<string, unknown>>)
+    if (c['type'] === 'add-obj' && typeof c['id'] === 'string')
+      bump(r.shown, `${c['pageId'] as string}|${c['id']}`, revn, MAX_SHOWN);
 }
 
 /** One page as the converter expects it, read through the replica (callers note what they show). */

@@ -20,7 +20,6 @@ import {
   advanceMarkupSnapshot,
   getJournal,
   lockOptions,
-  ancestorsOfMoved,
   noteOwnWrite,
   readBase,
   rememberWrite,
@@ -453,8 +452,6 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   // One call = one decision: all of it or nothing, unless the tool opted out.
   const plan = call.atomic === false ? measured.plan : { ...measured.plan, atomic: true };
   const basedOn = call.basedOn ?? (call.markup ? undefined : readBase(ctx, fileId));
-  // where the layers it moves were, before the write updates the replica in place
-  const movedFrom = ancestorsOfMoved(ctx.store.peek(fileId as never), plan.changes);
   const res = await executeWrite({
     client: ctx.client,
     store: ctx.store,
@@ -475,7 +472,7 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     if (call.markup)
       advanceMarkupSnapshot(fileId, call.markup.rev, call.markup.read, call.base, res.plan.changes);
     rememberWrite(res.writeId, fileId);
-    noteOwnWrite(ctx, fileId, res.revn, res.plan.changes, movedFrom);
+    noteOwnWrite(ctx, fileId, res.revn, res.plan.changes);
   }
   const status = res.status ?? 'written';
   const failed = status === 'refused' || status === 'rejected';

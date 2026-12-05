@@ -113,8 +113,9 @@ decides. Two windows, one answer (failed preconditions, old → new):
   children list (`shapes`: others' inserts and moves merge with ours) are not
   checked since the read (`checkedSinceRead`), except on the layers the plan
   deletes (`removedBy`): deleting a board takes whatever others put in it, so
-  layers they added or moved in since are a conflict (ones they removed or
-  reordered are not). A
+  layers they created there or moved in from outside the deleted subtree
+  since are a conflict (ones they removed, reordered or moved within it, and
+  ones our own writes added, are not). A
   write of ours supersedes what others had set on the attributes it wrote
   (`ForeignLog.supersede`): after writing over a change knowingly, the next
   write is not refused over our own value. A base the log cannot vouch for
@@ -128,12 +129,13 @@ decides. Two windows, one answer (failed preconditions, old → new):
 
 `basedOn` is one revision or a function giving each entity its own (`BaseOf`).
 The MCP passes the agent's explicit `basedOn`, else, per entity, its last read
-that showed it (`runtime.ts` `noteRead` / `readBase`): a layer's base is the
-latest `get_html` / `get_screenshot` of it, of a layer above it (unless
-someone else, or one of our own writes, moved it in there from outside
-after that read: `noteOwnWrite` keeps where our moves took it from) or of its
-page, at the
-revision that read was served from; tokens and library assets take the last
+that showed it (`runtime.ts` `noteRead` / `readBase`): each `get_html` /
+`get_screenshot` of a layer records every layer it showed, listed when the
+read is made, at the revision it was served from; a layer's base is the last
+read that showed it (or of its page), or the write of ours that created it
+(`noteOwnWrite`). Where the layer is now plays no part, so moves (ours or
+others') never earn a layer a read that did not show it. Tokens and library
+assets take the last
 `get_page_tokens`; anything else the first read of the file in the session.
 `find`, `lint` and `get_page_overview` never show a layer's fills, strokes or
 opacity and move no base. No read in the session: only the first window, as

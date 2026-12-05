@@ -115,7 +115,8 @@ screenshot: Rendered by Penpot (wasm renderer, 3911 ms) (390×844 px)
   selection is read once per call and echoed).
 - Concurrent edits: every write tool takes `basedOn` (a revn; default, per
   layer: the agent's last read that showed it in this session — `get_html` or
-  `get_screenshot` of it, of a layer above it or of its page; tokens and
+  `get_screenshot` of it, of a layer it was under at the time or of its page;
+  tokens and
   library: `get_page_tokens`; else the session's first read of the file;
   `find`, `lint` and `get_page_overview` move no base; no
   read at all: only changes made while the call runs are checked). Layout
@@ -237,7 +238,8 @@ holds the render browser (~280 MB PSS) until that idle close.
   planned against what the agent read and preconditions catch layers others
   changed since (they are refused, never reverted). Read bases (`noteRead` /
   `readBase`): per file, the revision of the agent's last read of each page,
-  subtree and of the library; the default `basedOn` of the
+  of each layer (every layer a read showed) and of the library; the default
+  `basedOn` of the
   other write tools, per entity.
 - `src/tools/write/run.ts` — the one write path: complete texts
   (`position-data` measured with penpot-text against the instance's fonts) →
