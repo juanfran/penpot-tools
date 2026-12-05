@@ -84,12 +84,16 @@ Every handler runs in `guard` (`src/tools/result.ts`): a thrown error becomes
 an `isError` result naming the tool, and the call's engine notices
 (`src/call-notices.ts`) are attached as `warning:` lines — a text block before
 a read's result, after a refusal's error, inside a write's `warnings` list.
-They are told once per call and on every call they concern:
+Each is told at most once per call:
 
 - the file's team uses a Penpot feature penpot-tools does not know (stored on
   the file or demanded by the backend): data depending on it may be missing
-  from the read and not preserved by writes;
-- other client notices (e.g. a backend without partial saves).
+  from the read and not preserved by writes. Repeated on every call that
+  reads the file;
+- other client notices (e.g. a backend without partial saves). Each fires
+  once per Penpot client (one per instance + token, for the life of the
+  process) and is told only on the call that raised it; one raised outside
+  any call goes to the next call that uses the same instance and token.
 
 ### Every write answers the same way
 
