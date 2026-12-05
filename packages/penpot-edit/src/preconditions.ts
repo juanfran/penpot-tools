@@ -475,6 +475,12 @@ export function checkedSinceRead(p: Precondition, removed?: ReadonlySet<string>)
   return removed?.has(entityKey(p)) || p.attrs.some((a) => !MERGED_ATTRS.has(a));
 }
 
+/** Children of `cur` that `before` did not have (added or moved in). */
+function addedChildren(before: Rec, cur: Rec): string[] {
+  const had = new Set((before['shapes'] as string[] | undefined) ?? []);
+  return ((cur['shapes'] as string[] | undefined) ?? []).filter((id) => !had.has(id));
+}
+
 /**
  * Entity keys of the layers `changes` delete: each `del-obj` and everything
  * under it in `file` (deleting a board deletes its children).
@@ -576,18 +582,33 @@ export function baseConflicts(
     const derived = objects
       ? layoutDerived(objects, cur as ShapeRecord, before, p.pageId, touches)
       : undefined;
+    // a layer the plan deletes: only layers others put in it since count
+    // (one they removed or reordered is not lost by the delete)
+    const added =
+      kind === 'shape' && removed?.has(key) ? addedChildren(before, cur) : ([] as string[]);
     const changed = covered.filter(
       (a) =>
         (t.attrs.has(ALL_ATTRS) || t.attrs.has(a)) &&
         !derived?.has(a) &&
-        JSON.stringify(canonical(before[a], a)) !== JSON.stringify(canonical(cur[a], a)),
+        (a === 'shapes'
+          ? added.length > 0
+          : JSON.stringify(canonical(before[a], a)) !== JSON.stringify(canonical(cur[a], a))),
     );
     if (!changed.length) continue;
     seen.add(key);
     const shown = changed
-      .filter((a) => !(DERIVED[a] ?? []).some((d) => changed.includes(d)))
+      .filter((a) => a !== 'shapes' && !(DERIVED[a] ?? []).some((d) => changed.includes(d)))
       .sort((a, b) => rank(a) - rank(b));
+    const name = (id: string) => (objects?.[id as Uuid] as Rec | undefined)?.['name'];
     const details = [
+      ...(added.length
+        ? [
+            `${added.length} layer${added.length === 1 ? '' : 's'} added by someone else, deleted with it: ${added
+              .slice(0, 3)
+              .map((id) => (typeof name(id) === 'string' ? `"${name(id) as string}"` : id))
+              .join(', ')}${added.length > 3 ? ` +${added.length - 3} more` : ''}`,
+          ]
+        : []),
       ...new Set(shown.map((a) => changeDetail(a, attrForm(a, before[a]), attrForm(a, cur[a])))),
     ];
     out.push({

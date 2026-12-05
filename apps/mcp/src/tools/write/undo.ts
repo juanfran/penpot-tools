@@ -10,6 +10,7 @@ import {
   engine,
   fileOfWrite,
   getJournal,
+  ancestorsSnapshot,
   lockOptions,
   noteOwnWrite,
   rememberWrite,
@@ -42,6 +43,10 @@ export function registerUndoTool(server: McpServer): void {
       const target = fileId ?? fileOfWrite(writeId) ?? (await resolveIds({})).fileId;
       const token = await requireWriteToken(target);
       const ctx = await engine(token);
+      // where the layers the undo moves are now (its changes are known after it)
+      const before = ctx.reads.has(target)
+        ? ancestorsSnapshot(ctx.store.peek(target as Uuid))
+        : () => [];
       let res;
       try {
         res = await executeUndo({
@@ -69,7 +74,7 @@ export function registerUndoTool(server: McpServer): void {
       }
       if (res.status === 'written') {
         rememberWrite(res.writeId, target);
-        noteOwnWrite(ctx, target, res.revn, res.plan.changes);
+        noteOwnWrite(ctx, target, res.revn, res.plan.changes, before);
       }
       const status = res.status ?? 'written';
       const lines = [

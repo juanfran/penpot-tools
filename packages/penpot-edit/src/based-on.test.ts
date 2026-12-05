@@ -621,7 +621,7 @@ describe('review fixes (3)', () => {
     const res = await executeWrite({ ...common, plan, basedOn: read });
     expect(res.status).toBe('refused');
     expect(res.failedPreconditions[0]!.reason).toMatch(
-      /\(Board\) was changed by someone else .*shapes|children/,
+      /\(Board\) was changed by someone else since your read at revn 0: 1 layer added by someone else, deleted with it: "Theirs"/,
     );
     expect(server()[theirs.id]).toBeDefined();
     // a layer the plan only adds to (not deletes) still merges: no refusal
