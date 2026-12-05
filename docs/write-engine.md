@@ -101,25 +101,32 @@ decides. Two windows, one answer (failed preconditions, old → new):
   written over ("rebased"), changed-and-back is no conflict, our own writes
   in between never conflict, and attributes the layout or the content
   recomputes (a flow child's position, fill / hug / auto sizes, a text's
-  position-data: `undo-derived.ts`) are not someone's edit of that layer. A
+  position-data: `undo-derived.ts`) are not someone's edit of that layer; a
+  layer inside a grouped flow item counts as moved by the layout only when it
+  moved exactly with its group. Existence-only preconditions and a parent's
+  children list (`shapes`: others' inserts and moves merge with ours) are not
+  checked since the read (`checkedSinceRead`). A
   write of ours supersedes what others had set on the attributes it wrote
   (`ForeignLog.supersede`): after writing over a change knowingly, the next
   write is not refused over our own value. A base the log cannot vouch for
   is refused: never read here, ahead of the file, older than the log (200
   entries / 20 000 entities), a restored version, or a revision crossed by a
   write of ours whose outcome is unknown (a lost response, a lagged replay
-  that stopped: its changes would otherwise look like someone else's). A
-  `write_markup` patch has its own base: it is planned against the snapshot
-  its header names, so its hashes already span both windows.
+  that stopped: its changes would otherwise look like someone else's); the
+  refusal names those entities (`since.unchecked`). A `write_markup` patch
+  has its own base: it is planned against the snapshot its header names, so
+  its hashes already span both windows.
 
 `basedOn` is one revision or a function giving each entity its own (`BaseOf`).
 The MCP passes the agent's explicit `basedOn`, else, per entity, its last read
 that showed it (`runtime.ts` `noteRead` / `readBase`): a layer's base is the
-latest `get_html` / `get_screenshot` of it, of a layer above it or of its page,
-or a `get_page_overview` that listed it; tokens and library assets take the
-last `get_page_tokens`; anything else the first read of the file in the
-session. `find` and `lint` show no layer's state and move no base. No read in
-the session: only the first window, as before.
+latest `get_html` / `get_screenshot` of it, of a layer above it (unless
+someone else moved it in there since that read) or of its page, at the
+revision that read was served from; tokens and library assets take the last
+`get_page_tokens`; anything else the first read of the file in the session.
+`find`, `lint` and `get_page_overview` never show a layer's fills, strokes or
+opacity and move no base. No read in the session: only the first window, as
+before.
 
 **Atomicity.** A tool call is one plan and one `update-file` request; Penpot
 applies a request's `changes` in one transaction (a change it fails on saves

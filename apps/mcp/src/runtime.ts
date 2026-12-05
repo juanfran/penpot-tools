@@ -24,8 +24,10 @@ import {
   Journal,
   PenpotClient,
   ReplicaStore,
+  entityKey,
   type BaseOf,
   type Change,
+  type EntityTouch,
   type ClientWarning,
   type PenpotWriteClient,
   type ReplicaFile,
@@ -82,8 +84,6 @@ export interface FileReads {
   pages: Map<string, number>;
   /** `${pageId}|${shapeId}` → a read of the layer and everything under it. */
   subtrees: Map<string, number>;
-  /** `${pageId}|${shapeId}` → a read of the layer alone (a listing of it). */
-  layers: Map<string, number>;
   /** Tokens, library colours / typographies, components. */
   library?: number;
 }
@@ -243,14 +243,15 @@ export type ReadScope =
   | { page: string }
   /** layers and everything under them (get_html / get_screenshot of a layer) */
   | { pageId: string; subtrees: readonly string[] }
-  /** these layers alone (listed by get_page_overview) */
-  | { layers: ReadonlyArray<{ pageId: string; id: string }> }
   /** tokens and library assets (get_page_tokens) */
   | { library: true }
-  /** no layer's state (find, lint): only starts the session's reads of the file */
+  /**
+   * no layer's fills, strokes, opacity… (find, lint, get_page_overview): only
+   * starts the session's reads of the file
+   */
   | { file: true };
 
-/** Subtree / layer reads kept per file (past it the least recently read go). */
+/** Subtree reads kept per file (past it the least recently read go). */
 const MAX_READ_KEYS = 5000;
 
 function bump(map: Map<string, number>, key: string, revn: number): void {
@@ -270,44 +271,73 @@ function bump(map: Map<string, number>, key: string, revn: number): void {
 export function noteRead(ctx: EngineContext, fileId: string, revn: number, scope: ReadScope): void {
   let r = ctx.reads.get(fileId);
   if (!r) {
-    r = { first: revn, pages: new Map(), subtrees: new Map(), layers: new Map() };
+    r = { first: revn, pages: new Map(), subtrees: new Map() };
     ctx.reads.set(fileId, r);
   }
   if ('page' in scope) bump(r.pages, scope.page, revn);
   else if ('subtrees' in scope)
     for (const id of scope.subtrees) bump(r.subtrees, `${scope.pageId}|${id}`, revn);
-  else if ('layers' in scope)
-    for (const l of scope.layers) bump(r.layers, `${l.pageId}|${l.id}`, revn);
   else if ('library' in scope) r.library = Math.max(r.library ?? -1, revn);
 }
 
 /**
  * The default `basedOn` of a write: for each layer it relies on, the last
- * read that showed that layer (the page, the layer, a subtree holding it);
- * for tokens and library assets the last `get_page_tokens`; else the first
- * read of the file in this session. Undefined when the agent read nothing of
- * the file (no check, as before).
+ * read that showed that layer (the page, the layer or a layer above it, as
+ * long as nobody else moved it in there since); for tokens and library
+ * assets the last `get_page_tokens`; else the first read of the file in this
+ * session. Undefined when the agent read nothing of the file (no check, as
+ * before).
  */
 export function readBase(ctx: EngineContext, fileId: string): BaseOf | undefined {
   const r = ctx.reads.get(fileId);
   if (!r) return undefined;
+  // what others changed since a subtree read, once per revision per write
+  const since = new Map<number, ReadonlyMap<string, EntityTouch> | null>();
+  const reparented = (pageId: string, ids: readonly string[], revn: number) => {
+    let t = since.get(revn);
+    if (t === undefined) {
+      const c = ctx.store.changesSince(fileId as Uuid, revn);
+      t = c.ok ? c.touches : null;
+      since.set(revn, t);
+    }
+    if (!t) return false; // unverifiable: the write is refused for it anyway
+    return ids.some((id) => {
+      const a = t.get(
+        entityKey({ kind: 'shape', pageId: pageId as Uuid, shapeId: id as Uuid }),
+      )?.attrs;
+      return !!a && (a.has('parentId') || a.has('*'));
+    });
+  };
   return ({ kind, pageId, shapeId }) => {
     if (kind === 'page') return r.pages.get(shapeId) ?? r.first;
     if (kind !== 'shape') return r.library ?? r.first;
-    let b = Math.max(r.pages.get(pageId) ?? -1, r.layers.get(`${pageId}|${shapeId}`) ?? -1);
+    let b = r.pages.get(pageId) ?? -1;
     if (r.subtrees.size) {
       const objects = ctx.store.peek(fileId as Uuid)?.data.pagesIndex[pageId as Uuid]?.objects as
         | Record<string, { parentId?: string } | undefined>
         | undefined;
+      // `below`: the layers between the one written and the subtree's root
+      const below: string[] = [];
       let id: string | undefined = shapeId;
       for (let guard = 0; id && guard < 500; guard++) {
-        b = Math.max(b, r.subtrees.get(`${pageId}|${id}`) ?? -1);
+        const read = r.subtrees.get(`${pageId}|${id}`);
+        // a layer someone else moved under it later was not in that read
+        if (read !== undefined && read > b && !reparented(pageId, below, read)) b = read;
+        below.push(id);
         const parent: string | undefined = objects?.[id]?.parentId;
         id = parent && parent !== id ? parent : undefined;
       }
     }
     return b >= 0 ? b : r.first;
   };
+}
+
+/** The revision each page object was served at by {@link loadPage}. */
+const servedAt = new WeakMap<object, number>();
+
+/** The revision `page` (from {@link loadPage}) was read at. */
+export function revnOfPage(page: object): number | undefined {
+  return servedAt.get(page);
 }
 
 /** One page as the converter expects it, read through the replica (callers note what they show). */
@@ -322,6 +352,7 @@ export async function loadPage(token: string, fileId: string, pageId: string): P
         .join(', ')}).`,
     );
   }
+  servedAt.set(page, file.revn);
   return page;
 }
 
