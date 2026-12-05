@@ -16,7 +16,7 @@ import {
 import { commentsSection, describePageCodeBundle, describeShapeCodeBundle } from './format.ts';
 import { loadPageThreads, resolveDesignComments, type ThreadsResult } from './comments.ts';
 import { prepareOutputPath, saveScreenshot } from './screenshot.ts';
-import { requireSelection, requireToken, resolvePage, resolveTarget } from './state.ts';
+import { requireSelection, requireToken } from './state.ts';
 import { registerGuideResources } from './resources.ts';
 import { withRenderPrewarm } from './render/session-prewarm.ts';
 import { configureRuntime, engine, loadPage, type RuntimeConfig } from './runtime.ts';
@@ -24,7 +24,7 @@ import { shotContent, takeShot } from './shots.ts';
 import { registerAssetTools } from './tools/assets.ts';
 import { fileStatus, registerFilesTool } from './tools/files.ts';
 import { editableMarkup, registerEngineReadTools, selectOne } from './tools/engine-read.ts';
-import { pageForShapes, pageOf, resolveIds } from './tools/target.ts';
+import { pageOf, resolveIds, resolveReadTarget } from './tools/target.ts';
 import { librarySummary } from './tools/library-summary.ts';
 import { guard, ok, type ToolResult } from './tools/result.ts';
 import { READ_ANNOTATIONS } from './tools/write/schemas.ts';
@@ -294,20 +294,14 @@ function registerReadTools(server: McpServer): void {
         }
         return { content };
       }
-      const target = await resolveTarget({
+      // A layer id without pageId: the page that has it (a duplicated page
+      // keeps the ids, so several may: refused unless the viewer shows one).
+      const target = await resolveReadTarget(token, {
         fileId: args.fileId,
         pageId: args.pageId,
         shapeId: args.shapeId,
       });
-      // A layer id without pageId: the page that has it (a duplicated page
-      // keeps the ids, so several may: refused unless the viewer shows one).
-      let pageNote = '';
-      if (target.shapeId && !args.pageId) {
-        const file = await (await engine(token)).store.get(target.fileId as never);
-        const r = pageForShapes(file, undefined, [target.shapeId], target.pageId);
-        target.pageId = r.pageId;
-        if (r.note) pageNote = `note: ${r.note}\n`;
-      }
+      const pageNote = target.note ? `note: ${target.note}\n` : '';
       const commentThreads = loadPageThreads(token, target.fileId, target.pageId);
       const needFontsCss = !!args.includeFontsCss;
       let text: string;
@@ -347,11 +341,13 @@ function registerReadTools(server: McpServer): void {
           scopeLabel: `page "${bundle.pageName}"`,
           classByShapeId: bundle.classByShapeId,
         });
-        text = describePageCodeBundle(bundle, {
-          includeFontsCss: needFontsCss,
-          fontsCss,
-          comments,
-        });
+        text =
+          pageNote +
+          describePageCodeBundle(bundle, {
+            includeFontsCss: needFontsCss,
+            fontsCss,
+            comments,
+          });
       }
       const content: ToolResult['content'] = [{ type: 'text', text }];
       if (args.includeScreenshot) {
@@ -385,7 +381,7 @@ function registerReadTools(server: McpServer): void {
     },
     guard('get_comments', async ({ fileId, pageId, shapeId, includeResolved }) => {
       const token = await requireToken();
-      const target = await resolveTarget({ fileId, pageId, shapeId });
+      const target = await resolveReadTarget(token, { fileId, pageId, shapeId });
       const [page, loaded] = await Promise.all([
         loadPage(token, target.fileId, target.pageId),
         loadPageThreads(token, target.fileId, target.pageId, { includeResolved }),
@@ -402,7 +398,7 @@ function registerReadTools(server: McpServer): void {
         scopeId: target.shapeId,
         scopeLabel,
       });
-      return ok(title + comments);
+      return ok((target.note ? `note: ${target.note}\n` : '') + title + comments);
     }),
   );
 
@@ -421,7 +417,7 @@ function registerReadTools(server: McpServer): void {
     guard('get_page_tokens', async ({ fileId, pageId }) => {
       const token = await requireToken();
       // tokens and library are file-level: a fileId alone is enough
-      const ids = fileId ? await resolveIds({ fileId, pageId }) : await resolvePage(fileId, pageId);
+      const ids = await resolveIds({ fileId, pageId });
       const file = await (await engine(token)).store.get(ids.fileId as never);
       const page = { fileId: ids.fileId, pageId: pageOf(file, ids.pageId) };
       const bundle = await getPageTokens(token, page.fileId, page.pageId);
@@ -488,7 +484,7 @@ function registerReadTools(server: McpServer): void {
     },
     guard('get_page_overview', async (args) => {
       const token = await requireToken();
-      const page = await resolvePage(args.fileId, args.pageId);
+      const page = await resolveReadTarget(token, { fileId: args.fileId, pageId: args.pageId });
       const overview = await getPageOverview(token, page.fileId, page.pageId, {
         maxDepth: args.maxDepth,
         maxNodes: args.maxNodes,
@@ -505,6 +501,7 @@ function registerReadTools(server: McpServer): void {
           pageName,
           pageId: pid,
           fileId: fid,
+          ...(page.note ? { note: page.note } : {}),
           ...(tree ? { tree, treeMeta } : {}),
           ...rest,
         }),
@@ -551,7 +548,7 @@ function registerReadTools(server: McpServer): void {
       const savePath =
         outputPath === undefined ? undefined : await prepareOutputPath(outputPath, { overwrite });
       const token = await requireToken();
-      const resolved = await resolveTarget({
+      const resolved = await resolveReadTarget(token, {
         fileId: args.fileId,
         pageId: args.pageId,
         shapeId: args.shapeId,
@@ -578,10 +575,12 @@ function registerReadTools(server: McpServer): void {
       if (savePath !== undefined) {
         const saved = await saveScreenshot(shot.output, savePath, { overwrite });
         return ok(
-          `${what} saved to ${saved.path}: ${shot.output.pixelWidth}×${shot.output.pixelHeight} px, ${saved.bytes} bytes. ${shot.caption}`,
+          `${resolved.note ? `note: ${resolved.note}\n` : ''}${what} saved to ${saved.path}: ${shot.output.pixelWidth}×${shot.output.pixelHeight} px, ${saved.bytes} bytes. ${shot.caption}`,
         );
       }
-      return { content: shotContent(shot, what) };
+      const content = shotContent(shot, what);
+      if (resolved.note) content.unshift({ type: 'text', text: `note: ${resolved.note}` });
+      return { content };
     }),
   );
 }

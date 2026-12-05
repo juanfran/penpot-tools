@@ -115,7 +115,7 @@ screenshot: Rendered by Penpot (wasm renderer, 3911 ms) (390×844 px)
 The viewer (`apps/viewer`) writes the access token, the instance URL and the
 current selection to `~/.config/penpot-tools/state.json` (mode 0600); the MCP
 re-reads it on every call. Without the viewer, set the env vars below and
-pass `fileId`/`pageId` to the tools.
+pass `fileId` to the tools (and `pageId` for any page but the first).
 
 ### Claude Code
 
