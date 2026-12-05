@@ -441,6 +441,57 @@ describe('pruneDeclarations — no-op values out, lengths short', () => {
     expect(prune([['text-transform', 'none']], 'p')).toEqual([]);
   });
 
+  it('drops text-transform: unset (inherited anyway) on any tag', () => {
+    expect(prune([['text-transform', 'unset']], 'span')).toEqual([]);
+    expect(prune([['text-transform', 'unset']], 'p')).toEqual([]);
+  });
+
+  it('drops the gap across a single-line flex box', () => {
+    const col: [string, string][] = [
+      ['display', 'flex'],
+      ['flex-direction', 'column'],
+      ['row-gap', '8px'],
+      ['column-gap', '16px'],
+    ];
+    expect(prune(col)).toEqual([
+      ['display', 'flex'],
+      ['flex-direction', 'column'],
+      ['row-gap', '8px'],
+    ]);
+    const row: [string, string][] = [
+      ['display', 'flex'],
+      ['row-gap', '8px'],
+      ['column-gap', '16px'],
+    ];
+    expect(prune(row)).toEqual([
+      ['display', 'flex'],
+      ['column-gap', '16px'],
+    ]);
+    // wrapping: both gaps space something
+    expect(prune([...row, ['flex-wrap', 'wrap']])).toEqual([
+      ['display', 'flex'],
+      ['row-gap', '8px'],
+      ['column-gap', '16px'],
+      ['flex-wrap', 'wrap'],
+    ]);
+    // grid keeps both
+    expect(
+      prune([
+        ['display', 'grid'],
+        ['row-gap', '8px'],
+      ]),
+    ).toEqual([
+      ['display', 'grid'],
+      ['row-gap', '8px'],
+    ]);
+  });
+
+  it('rounds exponent-notation float noise away', () => {
+    expect(prune([['padding', '0px 3.1937543099047616e-7px 0px 3.1937543099047616e-7px']])).toEqual(
+      [],
+    );
+  });
+
   it('shortens lengths and boxes', () => {
     expect(
       prune([

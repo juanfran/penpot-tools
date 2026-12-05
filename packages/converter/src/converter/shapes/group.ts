@@ -12,9 +12,9 @@ import { IDENTITY_MATRIX } from '../utils/transform';
 import { baseStylesNoTransform } from '../visual/base';
 import { hexOpacityToCss } from '../utils/color';
 import { renderShape } from './dispatch';
-import { vectorContainerSvg } from './vector-svg';
+import { svgSizeAttrs, vectorContainerSvg } from './vector-svg';
 import { shapeBox } from '../utils/geometry';
-import { pathContentToD } from '../utils/path-content';
+import { compactPathD, pathContentToD, svgNum } from '../utils/path-content';
 import { svgGradient } from '../utils/svg-gradient';
 
 function isSvgOnlyGroup(children: Shape[]): boolean {
@@ -25,8 +25,32 @@ function isSvgOnlyGroup(children: Shape[]): boolean {
   return visible.every((c) => c.type === 'path' || c.type === 'circle');
 }
 
+/**
+ * Where an svg-drawn group's elements are drawn from: page coordinates
+ * (read mode), or the group's own box with rounded numbers (code export).
+ */
+interface Frame {
+  ox: number;
+  oy: number;
+  n: (v: number) => string;
+  /** Path data per path id, already shifted (code export). */
+  d?: Map<string, string>;
+}
+
+const PAGE: Frame = { ox: 0, oy: 0, n: String };
+
+/** The gradient frame of `shape`, moved by the frame's origin. */
+function gradFrame(shape: Shape, f: Frame) {
+  if (f.ox === 0 && f.oy === 0) return shape;
+  const b = shapeBox(shape);
+  return {
+    selrect: { ...b, x: b.x - f.ox, y: b.y - f.oy },
+    transform: shape.transform,
+  } as Parameters<typeof svgGradient>[1];
+}
+
 /** A path of an svg-drawn group: its `<path>` and the gradients it paints with. */
-function renderPathElement(shape: PathShape): { el: string; defs: string } {
+function renderPathElement(shape: PathShape, f: Frame = PAGE): { el: string; defs: string } {
   const fills = shape.fills ?? [];
   const strokes = shape.strokes ?? [];
   const firstFill = fills[0];
@@ -37,7 +61,7 @@ function renderPathElement(shape: PathShape): { el: string; defs: string } {
   let fillOpacityAttr: string | undefined;
   if (firstFill?.fillColorGradient) {
     const id = `fill-grad-${shape.id}`;
-    defs += svgGradient(firstFill.fillColorGradient, shape, id);
+    defs += svgGradient(firstFill.fillColorGradient, gradFrame(shape, f), id);
     fillAttr = `url(#${id})`;
     if ((firstFill.fillOpacity ?? 1) < 1) fillOpacityAttr = String(firstFill.fillOpacity);
   } else if (firstFill?.fillColor) {
@@ -48,14 +72,14 @@ function renderPathElement(shape: PathShape): { el: string; defs: string } {
   let strokeOpacityAttr: string | undefined;
   if (firstStroke?.strokeColorGradient) {
     const id = `stroke-grad-${shape.id}`;
-    defs += svgGradient(firstStroke.strokeColorGradient, shape, id);
+    defs += svgGradient(firstStroke.strokeColorGradient, gradFrame(shape, f), id);
     strokeAttr = `url(#${id})`;
     if ((firstStroke.strokeOpacity ?? 1) < 1) strokeOpacityAttr = String(firstStroke.strokeOpacity);
   } else if (firstStroke?.strokeColor) {
     strokeAttr = hexOpacityToCss(firstStroke.strokeColor, firstStroke.strokeOpacity ?? 1);
   }
 
-  const strokeWidthAttr = firstStroke?.strokeWidth ? String(firstStroke.strokeWidth) : undefined;
+  const strokeWidthAttr = firstStroke?.strokeWidth ? f.n(firstStroke.strokeWidth) : undefined;
 
   const svgAttrs =
     ((shape as unknown as Record<string, unknown>).svgAttrs as
@@ -63,7 +87,7 @@ function renderPathElement(shape: PathShape): { el: string; defs: string } {
       | undefined) ?? {};
 
   const el = tag('path', {
-    d: pathContentToD(shape.content),
+    d: f.d?.get(shape.id) ?? pathContentToD(shape.content),
     fill: fillAttr,
     'fill-opacity': fillOpacityAttr,
     stroke: strokeAttr,
@@ -75,7 +99,7 @@ function renderPathElement(shape: PathShape): { el: string; defs: string } {
   return { el, defs };
 }
 
-function renderCircleElement(shape: CircleShape): string {
+function renderCircleElement(shape: CircleShape, f: Frame = PAGE): string {
   const fills = shape.fills ?? [];
   const strokes = shape.strokes ?? [];
   const firstFill = fills[0];
@@ -92,8 +116,8 @@ function renderCircleElement(shape: CircleShape): string {
   const strokeWidthAttr =
     firstStroke?.strokeWidth != null ? String(firstStroke.strokeWidth) : undefined;
 
-  const cx = shape.x + shape.width / 2;
-  const cy = shape.y + shape.height / 2;
+  const cx = shape.x + shape.width / 2 - f.ox;
+  const cy = shape.y + shape.height / 2 - f.oy;
   let rx = shape.width / 2;
   let ry = shape.height / 2;
 
@@ -108,21 +132,21 @@ function renderCircleElement(shape: CircleShape): string {
     }
   }
 
-  if (rx === ry) {
+  if (f.n(rx) === f.n(ry)) {
     return tag('circle', {
-      cx: String(cx),
-      cy: String(cy),
-      r: String(rx),
+      cx: f.n(cx),
+      cy: f.n(cy),
+      r: f.n(rx),
       fill: fillAttr,
       stroke: strokeAttr,
       'stroke-width': strokeWidthAttr,
     });
   }
   return tag('ellipse', {
-    cx: String(cx),
-    cy: String(cy),
-    rx: String(rx),
-    ry: String(ry),
+    cx: f.n(cx),
+    cy: f.n(cy),
+    rx: f.n(rx),
+    ry: f.n(ry),
     fill: fillAttr,
     stroke: strokeAttr,
     'stroke-width': strokeWidthAttr,
@@ -148,16 +172,35 @@ function renderGroupAsSvg(shape: GroupShape, children: Shape[], ctx: ConverterCo
   // would cut it, so overflow is set inline.
   const style = mergeStyles(posStyle, base, decl.overflow('visible'));
 
+  // Code export (what vectorContainerSvg refused, e.g. a masked group):
+  // still the group's own box and rounded numbers, unless some path data
+  // can't be shifted.
+  const visible = children.filter((c) => !c.hidden);
+  let f = PAGE;
+  if (ctx.compact) {
+    const d = new Map<string, string>();
+    for (const c of visible) {
+      if (c.type !== 'path') continue;
+      const shifted = compactPathD(c.content, vx, vy);
+      if (shifted === null) {
+        d.clear();
+        break;
+      }
+      d.set(c.id, shifted);
+    }
+    const allShifted = visible.every((c) => c.type !== 'path' || d.has(c.id));
+    if (allShifted) f = { ox: vx, oy: vy, n: svgNum, d };
+  }
+
   let defs = '';
-  const inner = children
-    .filter((c) => !c.hidden)
+  const inner = visible
     .map((c) => {
       if (c.type === 'path') {
-        const p = renderPathElement(c as PathShape);
+        const p = renderPathElement(c as PathShape, f);
         defs += p.defs;
         return p.el;
       }
-      if (c.type === 'circle') return renderCircleElement(c as CircleShape);
+      if (c.type === 'circle') return renderCircleElement(c as CircleShape, f);
       return '';
     })
     .filter(Boolean)
@@ -168,10 +211,9 @@ function renderGroupAsSvg(shape: GroupShape, children: Shape[], ctx: ConverterCo
     {
       'data-id': shape.id,
       'data-type': shape.type,
-      width: String(vw),
-      height: String(vh),
-      viewBox: `${vx} ${vy} ${vw} ${vh}`,
-      xmlns: 'http://www.w3.org/2000/svg',
+      ...svgSizeAttrs(ctx, style, f.n(vw), f.n(vh)),
+      viewBox: `${f.n(vx - f.ox)} ${f.n(vy - f.oy)} ${f.n(vw)} ${f.n(vh)}`,
+      xmlns: ctx.compact ? undefined : 'http://www.w3.org/2000/svg',
       fill: 'none',
       style: style || undefined,
     },

@@ -8,11 +8,16 @@
  * would otherwise nest a div per layer and one page-coordinate `<svg>` per
  * path (`viewBox="2575 -8164 …"`, 16-digit floats).
  *
- * Anything this can't reproduce exactly (masks, shadows / blur / blend on a
- * vector, image fills, marker caps, dashed strokes, rotated non-path
- * shapes, a clipping nested board its content overflows, token-coloured
- * rects / circles) makes it return null and the caller renders the layers
- * one by one as before.
+ * What the per-layer render would draw differently (masks, shadows / blur /
+ * blend on a vector, image fills, marker caps, dashed strokes, rotated
+ * rects / circles, a clipping nested board its content overflows,
+ * token-coloured rects / circles) makes it return null and the caller
+ * renders the layers one by one as before.
+ *
+ * Not exact, as in read mode: a path / bool's `inner` / `outer` stroke is
+ * drawn centred on the outline (SVG has no stroke alignment; the per-layer
+ * render does the same). Rects and circles do honour it, by insetting /
+ * outsetting their outline by half the stroke width.
  */
 import type { Fill, Shape, Stroke } from '../../penpot.types';
 import type { ConverterContext } from '../types';
@@ -46,7 +51,7 @@ export function vectorContainerSvg(
   if (shape.type !== 'frame' && shape.type !== 'group') return null;
   if (shape.type === 'frame' && shape.parentId === shape.id) return null;
   if (ctx.tagOverride?.(shape)) return null;
-  // A container with its own fill / stroke / shadow is a box (a button, a
+  // A board with its own fill / stroke / shadow is a box (a button, a
   // badge), not an icon: it stays a div around its vectors.
   if (!isBareContainer(shape)) return null;
 
@@ -71,8 +76,7 @@ export function vectorContainerSvg(
     {
       'data-id': shape.id,
       'data-type': shape.type,
-      width: svgNum(box.width),
-      height: svgNum(box.height),
+      ...svgSizeAttrs(ctx, style, svgNum(box.width), svgNum(box.height)),
       viewBox: `0 0 ${svgNum(box.width)} ${svgNum(box.height)}`,
       fill: 'none',
       style: style || undefined,
@@ -80,6 +84,28 @@ export function vectorContainerSvg(
     (out.defs ? tag('defs', {}, out.defs) : '') + inner,
   );
 }
+
+/**
+ * The svg's `width` / `height` attributes, or none in code export when its
+ * style already fixes both in px — the attributes then size nothing. Kept on
+ * a flex item that may shrink: its min-content floor comes from them.
+ */
+export function svgSizeAttrs(
+  ctx: ConverterContext,
+  style: string,
+  width: string,
+  height: string,
+): { width?: string; height?: string } {
+  const fixed =
+    ctx.compact &&
+    PX_WIDTH_RE.test(style) &&
+    PX_HEIGHT_RE.test(style) &&
+    (!ctx._parentIsLayout || /flex-shrink:\s*0\b/.test(style));
+  return fixed ? {} : { width, height };
+}
+
+const PX_WIDTH_RE = /(^|[\s;])width:\s*-?[\d.]+px/;
+const PX_HEIGHT_RE = /(^|[\s;])height:\s*-?[\d.]+px/;
 
 /** Shared fill/stroke attrs (and gradient defs) for a vector drawn in compact svg. */
 export function vectorPaint(
@@ -219,7 +245,7 @@ function drawShape(
         cx: svgNum(b.x + b.width / 2 - origin.ox),
         cy: svgNum(b.y + b.height / 2 - origin.oy),
       };
-      return rx === ry
+      return svgNum(rx) === svgNum(ry)
         ? tag('circle', { ...center, r: svgNum(rx), ...paint.attrs })
         : tag('ellipse', { ...center, rx: svgNum(rx), ry: svgNum(ry), ...paint.attrs });
     }
@@ -241,12 +267,14 @@ function drawShape(
 
 /** Container that adds nothing a flat list of its vectors would lose. */
 function isBareContainer(s: Shape): boolean {
+  // Penpot draws neither a group's own fill / stroke nor its transform: its
+  // children are already in page coordinates, rotation included (a rotated
+  // circle / rect child is refused on its own). Shadow / blur / opacity
+  // are checked where they matter (nested: drawShape; top: CSS on the svg).
+  if (s.type === 'group') return !s.maskedGroup;
   if (s.transform && !isIdentityMatrix(s.transform)) return false;
-  if (s.type === 'group' && s.maskedGroup) return false;
-  if (s.type === 'frame') {
-    const layout = (s as unknown as { layout?: string }).layout;
-    if (s.layoutType || layout) return false;
-  }
+  const { layout, layoutType } = s as unknown as { layout?: string; layoutType?: string };
+  if (layoutType || layout) return false;
   return !hasPaint(s);
 }
 

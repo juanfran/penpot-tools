@@ -11,6 +11,7 @@ import { shadowsToStyle } from '../visual/shadows';
 import { radiusToStyle } from '../visual/radius';
 import { hexOpacityToCss } from '../utils/color';
 import { shapeBox } from '../utils/geometry';
+import { svgSizeAttrs } from './vector-svg';
 import { compactPathD, pathContentToD, svgNum } from '../utils/path-content';
 import { svgGradient } from '../utils/svg-gradient';
 
@@ -296,8 +297,7 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
     {
       'data-id': shape.id,
       'data-type': shape.type,
-      width: n(svgWidth),
-      height: n(svgHeight),
+      ...svgSizeAttrs(ctx, style, n(svgWidth), n(svgHeight)),
       viewBox: `${n(svgX - ox)} ${n(svgY - oy)} ${n(svgWidth)} ${n(svgHeight)}`,
       // inline `overflow: visible` (below) is what applies; inline svg in
       // HTML needs no xmlns

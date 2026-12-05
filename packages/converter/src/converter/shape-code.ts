@@ -639,6 +639,9 @@ const UA_MARGINED = new Set(
   ),
 );
 
+/** A px length (`12.5px`, `-3px`, `3.19e-7px`) at a value boundary. */
+const PX_RE = /(^|[\s(,])(-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)px\b/gi;
+
 /** A 4-value box shorthand (`padding`, `margin`, `border-radius`) at its shortest. */
 function shortBox(v: string): string {
   const p = v.split(/\s+/);
@@ -657,19 +660,29 @@ function shortBox(v: string): string {
  *     `opacity: 1`, `justify-content: flex-start` on a flex box (its
  *     `normal`), `padding: 0` / `margin: 0` on tags without UA padding /
  *     margin, `text-transform: none` on a text `<p>` (no ancestor the
- *     converter emits sets it);
- *   - `0px` → `0`, px lengths to ≤ 2 decimals, 4-value boxes collapsed.
+ *     converter emits sets it), `text-transform: unset` anywhere (an
+ *     inherited property: unset = inherit), the gap across a single-line
+ *     flex box (`column-gap` on a non-wrapping column, `row-gap` on a
+ *     non-wrapping row: there is no second line to space);
+ *   - `0px` → `0`, px lengths to ≤ 2 decimals (`3.19e-7px` → `0`), 4-value
+ *     boxes collapsed.
  */
 export function pruneDeclarations(decls: [string, string][], tagName: string): [string, string][] {
-  const isFlex = decls.some(([p, v]) => p === 'display' && (v === 'flex' || v === 'inline-flex'));
+  const get = (prop: string) => [...decls].reverse().find(([p]) => p === prop)?.[1];
+  const isFlex = ['flex', 'inline-flex'].includes(get('display') ?? '');
+  const wraps = (get('flex-wrap') ?? 'nowrap') !== 'nowrap';
+  const column = (get('flex-direction') ?? 'row').startsWith('column');
+  // the gap between lines of a flex box that has one line
+  const idleGap = isFlex && !wraps ? (column ? 'column-gap' : 'row-gap') : null;
   const out: [string, string][] = [];
   for (const [prop, raw] of decls) {
     let v = raw;
     // `flex: 1 1 0px` keeps its unit (a bare 0 there can read as a factor)
     if (!v.includes('calc(') && prop !== 'flex') {
-      v = v
-        .replace(/(-?\d+\.\d{3,})px/g, (_m, n: string) => `${Math.round(Number(n) * 100) / 100}px`)
-        .replace(/(^|[\s(,])-?0(?:\.0+)?px\b/g, '$10');
+      v = v.replace(PX_RE, (_m, pre: string, n: string) => {
+        const r = Math.round(Number(n) * 100) / 100;
+        return `${pre}${r === 0 ? '0' : `${r}px`}`;
+      });
     }
     if (prop === 'padding' || prop === 'margin' || prop === 'border-radius') v = shortBox(v);
     const zero = v === '0';
@@ -681,6 +694,8 @@ export function pruneDeclarations(decls: [string, string][], tagName: string): [
     if (prop === 'opacity' && v === '1') continue;
     if (prop === 'justify-content' && v === 'flex-start' && isFlex) continue;
     if (prop === 'text-transform' && v === 'none' && tagName === 'p') continue;
+    if (prop === 'text-transform' && v === 'unset') continue;
+    if (prop === idleGap) continue;
     out.push([prop, v]);
   }
   return out;
