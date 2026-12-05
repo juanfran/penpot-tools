@@ -7,15 +7,22 @@
  *
  * Deduplicated per call: one line per set of unknown features (naming the
  * files), each client warning once. Repeated on every call that reads such a
- * file, since the agent may act on any of those results.
+ * file, since the agent may act on any of those results. Other client
+ * warnings fire once per client: they reach the call that raised them, or,
+ * raised outside any call, the next call that uses the same client
+ * (instance + token; see {@link noteClientUsed}).
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ClientWarning } from '@penpot-tools/penpot-edit';
 
 /** How to ask about one file the call read. */
 export interface FileNoticeSource {
-  /** Unknown features of the file or its team (`PenpotClient.unknownFeatures`). */
-  unknownFeatures(): string[];
+  /**
+   * Unknown features of the file or its team (`PenpotClient.unknownFeatures`),
+   * or undefined when the client cannot tell (then the client's own warning
+   * message is told instead).
+   */
+  unknownFeatures(): string[] | undefined;
   /** The file's name, when known. */
   name(): string | undefined;
 }
@@ -25,10 +32,12 @@ class CallNotes {
   readonly warnings = new Set<string>();
   /** Lines already taken: never told twice in one call. */
   readonly told = new Set<string>();
+  /** Queues of the clients this call used: their warnings raised outside any call. */
+  readonly queues = new Set<Set<string>>();
 }
 
 const scope = new AsyncLocalStorage<CallNotes>();
-/** Client warnings raised outside any call (a background warm-up): told on the next call. */
+/** Client warnings raised outside any call by a client without its own queue: told on the next call. */
 const pending = new Set<string>();
 
 /** Run `fn` as one tool call; its notices are read with {@link takeCallNotices}. */
@@ -42,22 +51,35 @@ export function noteFileRead(fileId: string, source: FileNoticeSource): void {
 }
 
 /**
+ * The current call uses the client whose out-of-call warnings go to `queue`
+ * (the `queue` it passes to {@link noteClientWarning}): the call tells them.
+ */
+export function noteClientUsed(queue: Set<string>): void {
+  scope.getStore()?.queues.add(queue);
+}
+
+/**
  * A Penpot client warning. An unknown feature is told through the file it
- * belongs to (it is in `unknownFeatures` from now on); anything else as is.
+ * belongs to (it is in `unknownFeatures` from now on), unless the client
+ * cannot list them; anything else as is. Raised outside any call, it waits
+ * in `queue` (the client's own, see {@link noteClientUsed}) or, without
+ * one, for the next call of any client.
  */
 export function noteClientWarning(
   message: string,
   warning: ClientWarning,
   file?: (fileId: string) => FileNoticeSource,
+  queue?: Set<string>,
 ): void {
   const notes = scope.getStore();
-  if (warning.kind === 'unknown-feature' && file) {
-    if (notes) {
-      if (!notes.files.has(warning.fileId)) notes.files.set(warning.fileId, file(warning.fileId));
+  if (warning.kind === 'unknown-feature' && file && notes) {
+    const src = file(warning.fileId);
+    if (src.unknownFeatures() !== undefined) {
+      if (!notes.files.has(warning.fileId)) notes.files.set(warning.fileId, src);
       return;
     }
   }
-  (notes?.warnings ?? pending).add(message);
+  (notes?.warnings ?? queue ?? pending).add(message);
 }
 
 /** The line about files whose team uses features penpot-tools does not know. */
@@ -83,7 +105,7 @@ export function takeCallNotices(): string[] {
     const byFeatures = new Map<string, { features: string[]; files: string[] }>();
     for (const [fileId, src] of notes.files) {
       const features = src.unknownFeatures();
-      if (!features.length) continue;
+      if (!features?.length) continue;
       const key = features.join('\n');
       let group = byFeatures.get(key);
       if (!group) byFeatures.set(key, (group = { features, files: [] }));
@@ -94,6 +116,10 @@ export function takeCallNotices(): string[] {
     for (const g of byFeatures.values()) out.push(unknownFeaturesLine(g.files, g.features));
     out.push(...notes.warnings);
     notes.warnings.clear();
+    for (const q of notes.queues) {
+      out.push(...q);
+      q.clear();
+    }
   }
   out.push(...pending);
   pending.clear();

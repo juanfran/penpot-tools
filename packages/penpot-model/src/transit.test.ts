@@ -6,6 +6,7 @@ import {
   JSON_COMPAT,
   Keyword,
   kw,
+  OBJECTS_MAP_TAG,
   orderedEntries,
   parse,
   stringify,
@@ -186,10 +187,10 @@ describe('transit decode: maps and tags', () => {
   });
 
   it('keeps unknown tags as TaggedValue and writes them back', () => {
-    const v = decode({ '~#penpot/objects-map/v2': ['^ ', '~:x', 1] });
+    const v = decode({ '~#penpot/future-encoding': ['^ ', '~:x', 1] });
     expect(v).toBeInstanceOf(TaggedValue);
-    expect((v as TaggedValue).tag).toBe('penpot/objects-map/v2');
-    expect(encode(v, { verbose: true })).toEqual({ '~#penpot/objects-map/v2': { '~:x': 1 } });
+    expect((v as TaggedValue).tag).toBe('penpot/future-encoding');
+    expect(encode(v, { verbose: true })).toEqual({ '~#penpot/future-encoding': { '~:x': 1 } });
   });
 
   it('accepts extra handlers', () => {
@@ -249,6 +250,76 @@ describe('transit decode: real get-file response', () => {
   it('round-trips losslessly (decode → encode verbose = original tree)', () => {
     const original = JSON.parse(raw);
     expect(encode(decode(original, LOSSLESS), { verbose: true })).toEqual(original);
+  });
+});
+
+describe('transit decode: penpot/objects-map/v2 (fdata/objects-map)', () => {
+  // Captured from Penpot 2.20 (develop): a file stored with
+  // `fdata/objects-map`, read with get-file in Transit and in JSON. Since
+  // backend commit a474de4abf the objects-map is sent whatever features the
+  // client declares; ids, names and dates sanitized.
+  const raw = fixture('get-file.objects-map.transit.json');
+  const json = JSON.parse(fixture('get-file.objects-map.json')) as Record<string, any>;
+
+  it('the fixture really carries an objects-map', () => {
+    expect(raw).toContain(`"~#${OBJECTS_MAP_TAG}"`);
+  });
+
+  it('JSON_COMPAT decodes it to exactly the JSON API data', () => {
+    const file = parse(raw, JSON_COMPAT) as Record<string, any>;
+    expect(file['data']).toEqual(json['data']);
+    const page = Object.values<any>(file['data']['pagesIndex'])[0];
+    const shapes = Object.values<any>(page.objects);
+    expect(shapes.map((s) => s.name).sort()).toEqual(['Bg', 'Card', 'Line', 'Root Frame', 'Title']);
+    // Escaped strings inside the nested documents come back unescaped.
+    const title = shapes.find((s) => s.name === 'Title');
+    expect(title.content.children[0].children[0].children[0].text).toBe('~escaped ^text');
+    // Path content inside the nested document goes through the path-data handler.
+    expect(typeof shapes.find((s) => s.name === 'Line').content).toBe('string');
+  });
+
+  it('default options: plain id → shape object, records tagged', () => {
+    const file = parse(raw) as Record<string, any>;
+    const page = Object.values<any>(file['data']['pages-index'])[0];
+    expect(page.objects).not.toBeInstanceOf(TaggedValue);
+    const root = page.objects['00000000-0000-0000-0000-000000000000'];
+    expect(tagOf(root)).toBe('shape');
+    expect(tagOf(root.selrect)).toBe('rect');
+    expect(root['parent-id']).toBe('00000000-0000-0000-0000-000000000000');
+  });
+
+  it('maps: map gives a Map keyed like the payload', () => {
+    const file = parse(raw, LOSSLESS) as Map<unknown, any>;
+    const data = file.get(kw('data')) ?? [...file].find(([k]) => String(k) === ':data')![1];
+    const pages = [...data].find(([k]: [unknown]) => String(k) === ':pages-index')[1];
+    const page = [...pages.values()][0];
+    const objects = [...page].find(([k]: [unknown]) => String(k) === ':objects')[1];
+    expect(objects).toBeInstanceOf(Map);
+    expect(objects.size).toBe(5);
+    const root = [...objects].find(
+      ([k]) => String(k) === '00000000-0000-0000-0000-000000000000',
+    )![1];
+    expect(tagOf(root)).toBe('shape');
+  });
+
+  it('each nested document has its own cache and leaves the outer one intact', () => {
+    // Inside, `^1` is the nested `~:name` key. Outside, after the map, `^0`
+    // must still be the outer `~:objects` and `^1` the objects-map tag.
+    const inner = JSON.stringify(['~#shape', ['^ ', '~:name', 'A', '~:type', '~:rect', '^1', 'B']]);
+    const tree = [
+      '^ ',
+      '~:objects',
+      ['~#penpot/objects-map/v2', ['^ ', '~u1', inner, '~u2', null]],
+      '~:other',
+      '^0',
+      '~:again',
+      ['^1', ['^ ']],
+    ];
+    const out = decode(tree) as Record<string, any>;
+    expect(out['objects']['1']).toMatchObject({ name: 'B', type: 'rect' });
+    expect(out['objects']['2']).toBeNull();
+    expect(out['other']).toBe('objects');
+    expect(out['again']).toEqual({});
   });
 });
 

@@ -40,6 +40,9 @@ export interface ComponentQuery {
   name?: string;
 }
 
+/** Largest `selector.limit` (as find's own `limit`). */
+export const MAX_SELECTOR_LIMIT = 500;
+
 export interface Selector {
   /** This layer (exact id). Mostly useful inside `any`. */
   id?: Uuid;
@@ -91,9 +94,11 @@ export interface Selector {
   /** Any of these sub-selectors (OR). */
   any?: Selector[];
   /**
-   * Keep at most this many matches (layer-panel order); in `find`, with its
-   * own `limit` the smaller wins. Top level only: refused in a sub-selector
-   * (`any`, `within`, `childOf`, `has`), where it would cap nothing.
+   * Only the first N matches (layer-panel order), at most
+   * {@link MAX_SELECTOR_LIMIT}: what an op targets, the set `find` pages
+   * through with its own `limit` / `offset`. Top level only: refused in a
+   * sub-selector (`any`, `within`, `childOf`, `has`), where it would cap
+   * nothing.
    */
   limit?: number;
 }
@@ -225,6 +230,10 @@ export function checkSelector(sel: unknown, where = 'selector', nested = false):
       );
     else if (typeof s['limit'] !== 'number' || !Number.isInteger(s['limit']) || s['limit'] < 1)
       errors.push(`${where}.limit: expected a positive whole number`);
+    else if (s['limit'] > MAX_SELECTOR_LIMIT)
+      errors.push(
+        `${where}.limit: at most ${MAX_SELECTOR_LIMIT} (omit it to match every layer; find pages with limit/offset)`,
+      );
   }
   for (const k of ['within', 'childOf'] as const) {
     const v = s[k];

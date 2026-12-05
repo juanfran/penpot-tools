@@ -40,8 +40,16 @@ export interface Runtime {
   io: Io;
   env: Record<string, string | undefined>;
   cwd: string;
-  /** Penpot client factory. Default: `PenpotClient` over HTTP. */
-  createClient?: (cfg: { baseUrl: string; token: string }) => PenpotWriteClient;
+  /**
+   * Penpot client factory. Default: `PenpotClient` over HTTP. `onWarning`
+   * prints the client's notices (unknown team features, no partial saves)
+   * to stderr.
+   */
+  createClient?: (cfg: {
+    baseUrl: string;
+    token: string;
+    onWarning: (message: string) => void;
+  }) => PenpotWriteClient;
   /** Test doubles for markup's measurers (default: Chromium + penpot-text). */
   markup?: { measureText?: TextMeasurer; measure?: MeasureFn };
   /** Test double for `lint --measure`. */
@@ -140,7 +148,11 @@ export class Context {
 
   get client(): PenpotWriteClient {
     if (!this.clientInstance) {
-      const cfg = { baseUrl: this.baseUrl, token: this.getToken() };
+      const cfg = {
+        baseUrl: this.baseUrl,
+        token: this.getToken(),
+        onWarning: (message: string) => this.err(`warning: ${message}\n`),
+      };
       this.clientInstance = this.rt.createClient
         ? this.rt.createClient(cfg)
         : new PenpotClient({ ...cfg, clientName: 'penpot-tools-cli/0.1.0' });

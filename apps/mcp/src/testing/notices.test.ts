@@ -5,6 +5,12 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { makeFile, objectsOf, rect, seed } from '@penpot-tools/penpot-edit/testing';
+import {
+  noteClientUsed,
+  noteClientWarning,
+  takeCallNotices,
+  withCallNotices,
+} from '../call-notices.ts';
 import { CLIENT_NAME } from '../client-name.ts';
 import { parsePenpotLocation } from '../render/plan.ts';
 import { rpc as renderRpc } from '../render/rpc.ts';
@@ -98,6 +104,41 @@ describe('unknown team features', () => {
   });
 });
 
+describe('client notices without a test server', () => {
+  it('an unknown feature the client cannot list is told as its raw message', async () => {
+    const lines = await withCallNotices(async () => {
+      noteClientWarning(
+        'raw unknown-feature message',
+        { kind: 'unknown-feature', fileId: 'f1' as never, feature: 'shapes/v9' },
+        () => ({ unknownFeatures: () => undefined, name: () => undefined }),
+      );
+      return takeCallNotices();
+    });
+    expect(lines).toEqual(['raw unknown-feature message']);
+  });
+
+  it('a warning raised outside any call waits for a call of the same client', async () => {
+    const mine = new Set<string>();
+    const other = new Set<string>();
+    noteClientWarning('no partial saves', { kind: 'no-partial-saves' }, undefined, mine);
+    // a call using another client does not get it
+    expect(
+      await withCallNotices(async () => {
+        noteClientUsed(other);
+        return takeCallNotices();
+      }),
+    ).toEqual([]);
+    // the next call using this client does, once
+    const take = () =>
+      withCallNotices(async () => {
+        noteClientUsed(mine);
+        return takeCallNotices();
+      });
+    expect(await take()).toEqual(['no partial saves']);
+    expect(await take()).toEqual([]);
+  });
+});
+
 describe('raw Penpot requests', () => {
   it('comments and assets send the engine client name as x-client', async () => {
     await setup();
@@ -169,12 +210,25 @@ describe('selector.limit', () => {
     const def = await h.callTool('find', { selector: { type: 'rect' } });
     expect(def.text).toMatch(/^find: 60 match\(es\), showing 50 /);
     const capped = await h.callTool('find', { selector: { type: 'rect', limit: 5 } });
-    expect(capped.text).toMatch(/^find: 60 match\(es\), showing 5 /);
+    expect(capped.text).toMatch(/^find: 60 match\(es\), showing 5 \(selector\.limit 5\) /);
     expect(capped.text.split('\n').filter((l) => / rect /.test(l))).toHaveLength(5);
+    expect(capped.text).not.toMatch(/next: offset/);
     const above = await h.callTool('find', { selector: { type: 'rect', limit: 55 } });
     expect(above.text).toMatch(/showing 55 /);
+    // the call's limit / offset page through the selector's first N
     const both = await h.callTool('find', { selector: { type: 'rect', limit: 5 }, limit: 3 });
     expect(both.text).toMatch(/showing 3 /);
+    expect(both.text).toMatch(/next: offset 3$/);
+    const rest = await h.callTool('find', {
+      selector: { type: 'rect', limit: 5 },
+      limit: 3,
+      offset: 3,
+    });
+    expect(rest.text).toMatch(/showing 4–5 /);
+    expect(rest.text).not.toMatch(/next: offset/);
+    const tooMany = await h.callTool('find', { selector: { type: 'rect', limit: 501 } });
+    expect(tooMany.isError).toBe(true);
+    expect(tooMany.text).toMatch(/selector\.limit: at most 500/);
   });
 
   it('caps an edit op, and is refused inside a sub-selector', async () => {

@@ -38,7 +38,12 @@ import {
   type FontCatalog,
 } from '@penpot-tools/penpot-text';
 import type { Page } from '@penpot-tools/converter/types';
-import { noteClientWarning, noteFileRead, type FileNoticeSource } from './call-notices.ts';
+import {
+  noteClientUsed,
+  noteClientWarning,
+  noteFileRead,
+  type FileNoticeSource,
+} from './call-notices.ts';
 import { CLIENT_NAME } from './client-name.ts';
 import { getStateBaseUrl, requireToken } from './state.ts';
 
@@ -112,6 +117,8 @@ export interface RuntimeConfig {
 
 let config: RuntimeConfig = {};
 const contexts = new Map<string, EngineContext>();
+/** Per context: its client's warnings raised outside any tool call, for the next call using it. */
+const warningQueues = new WeakMap<EngineContext, Set<string>>();
 let journal: Journal | null = null;
 
 export function configureRuntime(next: RuntimeConfig): void {
@@ -141,11 +148,12 @@ export async function engine(token?: string): Promise<EngineContext> {
   let ctx = contexts.get(key);
   if (!ctx) {
     let source: (fileId: string) => FileNoticeSource = () => ({
-      unknownFeatures: () => [],
+      unknownFeatures: () => undefined,
       name: () => undefined,
     });
+    const queue = new Set<string>();
     const hooks: ClientHooks = {
-      onWarning: (message, warning) => noteClientWarning(message, warning, source),
+      onWarning: (message, warning) => noteClientWarning(message, warning, source, queue),
     };
     const client =
       config.createClient?.(baseUrl, tk, hooks) ??
@@ -157,14 +165,18 @@ export async function engine(token?: string): Promise<EngineContext> {
         onWarning: hooks.onWarning,
       });
     const store = new NoticingStore(client);
+    const listUnknown = client.unknownFeatures?.bind(client);
     source = (fileId) => ({
-      unknownFeatures: () => client.unknownFeatures?.(fileId as Uuid) ?? [],
+      unknownFeatures: () => listUnknown?.(fileId as Uuid),
       name: () => store.peek(fileId as Uuid)?.name,
     });
     store.source = source;
     ctx = { baseUrl, token: tk, client, store, reads: new Map() };
     contexts.set(key, ctx);
+    warningQueues.set(ctx, queue);
   }
+  const queue = warningQueues.get(ctx);
+  if (queue) noteClientUsed(queue);
   return ctx;
 }
 

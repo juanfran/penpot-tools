@@ -305,6 +305,21 @@ describe('cli', () => {
     expect(bad.err).toContain('unknown command');
   });
 
+  it('prints the Penpot client warnings to stderr, token redacted', async () => {
+    const file = makeFile();
+    const h = harness([file]);
+    const fake = h.rt.createClient!;
+    h.rt.createClient = (cfg) => {
+      cfg.onWarning(`team uses feature "shapes/v9" (token ${SECRET})`);
+      return fake(cfg);
+    };
+    const r = await h.run('lint', '--file', file.id, '--format', 'json');
+    expect(r.code).toBe(0);
+    expect(r.err).toContain('warning: team uses feature "shapes/v9" (token ***)');
+    expect(r.err).not.toContain(SECRET);
+    expect(r.json).toBeDefined();
+  });
+
   it('reports engine errors as exit 1 without leaking the token', async () => {
     const h = harness([], {
       createClient: () => {

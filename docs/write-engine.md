@@ -154,7 +154,10 @@ These are not visible in any config; each is pinned by a conformance test.
   strings, kebab-cased `mod-obj` values, typed set ops, whole-page
   `add-page`). Writes therefore go as Transit (`penpot-model/src/wire.ts`).
 - Never declare `fdata/pointer-map` or `fdata/objects-map`; `create-file`
-  declares no features. Unsupported features come back as
+  declares no features. Penpot ≥ 2.20 sends `fdata/objects-map` pages as
+  `penpot/objects-map/v2` anyway (decoded in `penpot-model/src/transit.ts`);
+  `getFile` throws on any page or shape still encoded. Writes to such files
+  are the same `update-file` changes. Unsupported features come back as
   `feature-not-supported` and are negotiated per file. One penpot-tools does
   not know fires `onWarning` once; `PenpotClient.unknownFeatures(fileId)`
   lists them for the file and its team (stored or demanded) on every read.
