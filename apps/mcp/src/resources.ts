@@ -468,8 +468,8 @@ list), \`text\`, \`token\`, \`tokenAttr\`, \`fill\`/\`stroke\`/\`color\` (hex or
 \`{color, tolerance}\`), \`component\` (true, main, copy, \`{name}\`; false = not a main/copy head nor
 inside a copy), \`within\` / \`childOf\` (id or selector), \`has\` (a descendant
 matches: \`{component:{name:'Row'}, has:{text:'Sun 6'}}\`), \`hidden\`, \`locked\`,
-\`any\` (list, ORed: alternatives for the same layer), \`limit\` (top level only: the first N matches).
-\`find\` pages with \`offset\` (a cut list ends with \`next: offset N\`).
+\`any\` (list, ORed: alternatives for the same layer), \`limit\` (top level only, max 500: only the first N matches).
+\`find\` pages through the matches with its own \`limit\` / \`offset\` (a cut list ends with \`next: offset N\`).
 
 \`op #N scope:\` = a selector matched layers in several top-level boards or
 inside component copies (listed): check it reached only what you meant.

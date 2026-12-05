@@ -16,7 +16,7 @@
  */
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import { type ShapeRecord } from '../apply/util.ts';
-import { didYouMean, findShapes } from '../find/index.ts';
+import { checkSelector, didYouMean, findShapes, SelectorError } from '../find/index.ts';
 import type { Selector } from '../find/index.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import {
@@ -139,50 +139,58 @@ function hasLayout(s: ShapeRecord | undefined): boolean {
   return s?.type === 'frame' && (s['layout'] === 'flex' || s['layout'] === 'grid');
 }
 
+/**
+ * The shapes `t` names, groups expanded to their leaves (unless
+ * `expandGroups: false`), in layer-panel order. `selector.limit` caps what
+ * the selector targets after that expansion: never more than N shapes
+ * through it.
+ */
 export function resolveTargets(b: PlanBuilder, t: TokenTarget): Target[] {
   const out: Target[] = [];
   const seen = new Set<string>();
-  const push = (pageId: Uuid, id: Uuid) => {
+  /** Adds `id` (a group: its leaves, when expanding); false once `cap` is reached. */
+  const add = (pageId: Uuid, id: Uuid, cap: { left: number }): boolean => {
+    const s = b.shape(pageId, id);
+    if (s?.type === 'group' && t.expandGroups !== false) {
+      const children = (s['shapes'] as Uuid[] | undefined) ?? [];
+      // the panel lists a parent's last child first
+      for (let i = children.length - 1; i >= 0; i--) {
+        if (!add(pageId, children[i]!, cap)) return false;
+      }
+      return true;
+    }
     const k = `${pageId}|${id}`;
     if (!seen.has(k)) {
+      if (cap.left <= 0) return false;
+      cap.left--;
       seen.add(k);
       out.push({ pageId, id });
     }
+    return true;
   };
   if (t.shapeIds?.length) {
+    const all = { left: Infinity };
     for (const id of t.shapeIds) {
       const pages = t.pageId ? [t.pageId] : b.work.data.pages;
       const pageId = pages.find((p) => !!b.shape(p, id));
       if (!pageId) b.fail(`shape ${id} not found${t.pageId ? ` on page ${t.pageId}` : ''}`);
-      push(pageId, id);
+      add(pageId, id, all);
     }
   }
   if (t.selector) {
+    const errors = checkSelector(t.selector);
+    if (errors.length) throw new SelectorError(errors);
+    const { limit, ...unlimited } = t.selector;
     const r = findShapes(b.work, {
       ...(t.pageId ? { pageId: t.pageId } : {}),
-      selector: t.selector,
+      selector: unlimited,
     });
-    for (const m of r.matches) push(m.pageId, m.id);
+    const cap = { left: limit ?? Infinity };
+    for (const m of r.matches) if (!add(m.pageId, m.id, cap)) break;
     if (r.suggestions) b.warn(`selector matched nothing; ${didYouMean(r.suggestions)}`);
   }
   if (!t.shapeIds?.length && !t.selector) b.fail('no target: give shapeIds or a selector');
-  if (t.expandGroups === false) return out;
-  const expanded: Target[] = [];
-  const seen2 = new Set<string>();
-  const add = (pageId: Uuid, id: Uuid) => {
-    const s = b.shape(pageId, id);
-    if (s?.type === 'group') {
-      for (const c of (s['shapes'] as Uuid[] | undefined) ?? []) add(pageId, c);
-      return;
-    }
-    const k = `${pageId}|${id}`;
-    if (!seen2.has(k)) {
-      seen2.add(k);
-      expanded.push({ pageId, id });
-    }
-  };
-  for (const x of out) add(x.pageId, x.id);
-  return expanded;
+  return out;
 }
 
 /** Resolve `name` for application: active sets; a token only in inactive sets is forced in (with a warning). */

@@ -225,7 +225,9 @@ export function registerEngineReadTools(server: McpServer): void {
           .min(1)
           .max(500)
           .optional()
-          .describe('Default 50 (selector.limit too: the smaller wins).'),
+          .describe(
+            'Page size (default 50, or selector.limit). selector.limit keeps only the first N matches; limit/offset page through them.',
+          ),
         offset: z.number().int().min(0).optional(),
         fileId: z.string().optional(),
         pageId: z.string().optional(),
@@ -240,17 +242,19 @@ export function registerEngineReadTools(server: McpServer): void {
       const res = findShapes(file, {
         ...(pageId ? { pageId: pageId as Uuid } : {}),
         selector: args.selector as Selector,
-        // selector.limit caps too (the smaller wins); the default only without either
-        limit: args.limit ?? (args.selector['limit'] === undefined ? 50 : undefined),
+        // selector.limit is the set (its first N matches); limit / offset page through it
+        limit: args.limit ?? (args.selector['limit'] as number | undefined) ?? 50,
         ...(args.offset ? { offset: args.offset } : {}),
       });
       const from = args.offset ?? 0;
-      const partial = res.truncated || from > 0;
+      const capped =
+        args.selector['limit'] !== undefined && res.total > Number(args.selector['limit']);
+      const partial = res.truncated || from > 0 || capped;
       const shown = from
         ? `${res.matches.length ? `${from + 1}–${from + res.matches.length}` : 'none'}`
         : String(res.matches.length);
       const lines = [
-        `find: ${res.total} match(es)${partial ? `, showing ${shown}` : ''} · ${pageId ? `page "${pageName(file, pageId)}"` : 'all pages'} · revn ${file.revn}`,
+        `find: ${res.total} match(es)${partial ? `, showing ${shown}` : ''}${capped ? ` (selector.limit ${String(args.selector['limit'])})` : ''} · ${pageId ? `page "${pageName(file, pageId)}"` : 'all pages'} · revn ${file.revn}`,
       ];
       for (const m of res.matches) {
         lines.push(
