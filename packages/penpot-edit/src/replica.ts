@@ -22,7 +22,9 @@ import {
   ForeignLog,
   ownWrites,
   type ChangesSince,
+  type ForeignEntry,
 } from './changelog.ts';
+import { entityKey } from './partition.ts';
 import type { PenpotWriteClient, ReplicaFile, UpdateFileResponse, Uuid } from './types.ts';
 
 interface Entry {
@@ -68,6 +70,12 @@ export class ReplicaStore {
   private readonly entries = new Map<Uuid, Entry>();
   private readonly inflight = new Map<Uuid, Promise<ReplicaFile>>();
   private readonly logs = new Map<Uuid, ForeignLog>();
+  /**
+   * Per file, the layers our own writes created or moved to another parent
+   * (entity keys), until someone else moves, creates or deletes them: a
+   * delete does not count them as layers others put in what it deletes.
+   */
+  private readonly placed = new Map<Uuid, Set<string>>();
   /** Refetches done, for tests and diagnostics. */
   fetches = 0;
 
@@ -137,6 +145,20 @@ export class ReplicaStore {
     return log.since(revn, entry.file.revn);
   }
 
+  /** Layers our own writes put where they are (see `placed`). */
+  placedByUs(fileId: Uuid): ReadonlySet<string> {
+    return this.placed.get(fileId) ?? new Set();
+  }
+
+  /** Add a foreign entry; what it re-parents is no longer ours to vouch for. */
+  private logForeign(fileId: Uuid, log: ForeignLog, entry: ForeignEntry): void {
+    log.add(entry);
+    const placed = this.placed.get(fileId);
+    if (!placed?.size) return;
+    for (const [key, t] of entry.touches)
+      if (t.attrs.has('parentId') || t.attrs.has('*')) placed.delete(key);
+  }
+
   /** Log what a refetch shows that the previous copy did not have. */
   private logRefetch(fileId: Uuid, prev: Entry | undefined, file: ReplicaFile): void {
     const log = this.logs.get(fileId);
@@ -159,7 +181,11 @@ export class ReplicaStore {
     if (file.revn === prev.file.revn && pending === undefined) return;
     const fromRevn = Math.min(pending ?? prev.file.revn, prev.file.revn);
     try {
-      log.add({ fromRevn, revn: file.revn, touches: diffReplicas(prev.file, file) });
+      this.logForeign(fileId, log, {
+        fromRevn,
+        revn: file.revn,
+        touches: diffReplicas(prev.file, file),
+      });
     } catch {
       log.reset(file.revn);
     }
@@ -185,6 +211,7 @@ export class ReplicaStore {
   forget(fileId: Uuid): void {
     this.entries.delete(fileId);
     this.logs.delete(fileId);
+    this.placed.delete(fileId);
   }
 
   /**
@@ -216,7 +243,8 @@ export class ReplicaStore {
         if (foreign) {
           const row = applyForeignRow(entry.file, l.changes ?? []);
           // what it changed up to a failure is logged too: the copy has it
-          log?.add({ fromRevn: from, revn: l.revn, touches: row.touches });
+          if (log)
+            this.logForeign(fileId, log, { fromRevn: from, revn: l.revn, touches: row.touches });
           if (row.error !== undefined) throw row.error;
           if (row.report?.approximate.length) entry.stale = true;
           if (!row.complete) {
@@ -256,6 +284,34 @@ export class ReplicaStore {
   }
 
   /**
+   * Our accepted write `changes`: the layers it creates, and those it moves
+   * to another parent (read on the replica before it is updated), are ours.
+   * Restarts the set past `MAX_PLACED` (a delete is then refused more often,
+   * never less).
+   */
+  private notePlaced(fileId: Uuid, changes: readonly Change[]): void {
+    const pre = this.entries.get(fileId)?.file;
+    let placed = this.placed.get(fileId);
+    for (const c of changes as unknown as Array<Record<string, unknown>>) {
+      const pageId = c['pageId'] as Uuid;
+      const key = (id: string) => entityKey({ kind: 'shape', pageId, shapeId: id as Uuid });
+      const ids: string[] = [];
+      if (c['type'] === 'add-obj' && typeof c['id'] === 'string') ids.push(c['id']);
+      else if (c['type'] === 'mov-objects') {
+        const objects = pre?.data.pagesIndex[pageId]?.objects as
+          | Record<string, { parentId?: string } | undefined>
+          | undefined;
+        for (const id of (c['shapes'] as string[] | undefined) ?? [])
+          if (objects?.[id]?.parentId !== c['parentId']) ids.push(id);
+      }
+      if (!ids.length) continue;
+      if (!placed) this.placed.set(fileId, (placed = new Set()));
+      for (const id of ids) placed.add(key(id));
+    }
+    if (placed && placed.size > MAX_PLACED) placed.clear();
+  }
+
+  /**
    * Install the result of our own accepted write. `post` is the replica with
    * our changes applied locally (from `simulate`); it is used as is when the
    * backend saw no other writer in between, otherwise the lagged list is
@@ -271,6 +327,7 @@ export class ReplicaStore {
     approximate?: boolean;
   }): IngestResult {
     const { fileId, baseRevn, sessionId, response } = args;
+    this.notePlaced(fileId, args.changes);
     const lagged = (response.lagged ?? []).filter((l) => l.revn > baseRevn);
     const maxLagged = lagged.reduce((m, l) => Math.max(m, l.revn), 0);
     const newRevn = Math.max(maxLagged, response.revn ?? 0, baseRevn + 1);
@@ -320,6 +377,9 @@ export class ReplicaStore {
     return r;
   }
 }
+
+/** Layers kept in `ReplicaStore.placed` per file; past it the set restarts. */
+const MAX_PLACED = 50_000;
 
 /** Ids a list of changes touches (shape ids, parents, pages, library ids). */
 export function touchedIds(changes: readonly Change[]): Set<string> {

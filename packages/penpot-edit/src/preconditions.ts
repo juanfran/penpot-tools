@@ -478,10 +478,10 @@ export function checkedSinceRead(p: Precondition, removed?: ReadonlySet<string>)
 /** Children of `cur` that `before` did not have (added or moved in). */
 /**
  * Children of `cur` that `before` did not have and that someone else put
- * there from outside what the plan deletes: created by another session, or
- * moved in by one from a parent the plan does not delete. Layers our own
- * writes added (not in `touches`) and moves within the deleted subtree are
- * not lost to anyone.
+ * there from outside what the plan deletes. Ours only when our own writes
+ * created or moved them there (`ours`: `ReplicaStore.placedByUs`), never
+ * because nothing says otherwise; a move by others from inside the deleted
+ * subtree is not lost to anyone.
  */
 function addedByOthers(
   before: Rec,
@@ -489,14 +489,14 @@ function addedByOthers(
   pageId: Uuid,
   touches: ReadonlyMap<string, EntityTouch>,
   removed: ReadonlySet<string>,
+  ours?: ReadonlySet<string>,
 ): string[] {
   const had = new Set((before['shapes'] as string[] | undefined) ?? []);
   return ((cur['shapes'] as string[] | undefined) ?? []).filter((id) => {
     if (had.has(id)) return false;
-    const t = touches.get(entityKey({ kind: 'shape', pageId, shapeId: id as Uuid }));
-    if (!t) return false; // ours
-    if (!t.before) return true; // created by someone else
-    const from = t.before['parentId'] as Uuid | undefined;
+    const key = entityKey({ kind: 'shape', pageId, shapeId: id as Uuid });
+    if (ours?.has(key)) return false;
+    const from = touches.get(key)?.before?.['parentId'] as Uuid | undefined;
     return !(from && removed.has(entityKey({ kind: 'shape', pageId, shapeId: from })));
   });
 }
@@ -571,6 +571,7 @@ export function baseConflicts(
   touches: ReadonlyMap<string, EntityTouch>,
   baseRevn: number,
   removed?: ReadonlySet<string>,
+  ours?: ReadonlySet<string>,
 ): PreconditionFailure[] {
   const out: PreconditionFailure[] = [];
   const seen = new Set<string>();
@@ -606,7 +607,7 @@ export function baseConflicts(
     // (one they removed or reordered is not lost by the delete)
     const added =
       kind === 'shape' && removed?.has(key)
-        ? addedByOthers(before, cur, p.pageId, touches, removed)
+        ? addedByOthers(before, cur, p.pageId, touches, removed, ours)
         : ([] as string[]);
     const changed = covered.filter(
       (a) =>
