@@ -29,6 +29,9 @@ It mirrors the Penpot layer tree literally. Do NOT paste it verbatim:
 5. Prefer normal flow + flex/grid over the absolute positions a canvas needs;
    keep \`position:absolute\` only where the design overlaps things.
 6. Images: use the project's asset mechanism (\`download_asset\` gets the bytes).
+7. Icons: a board / group of only vectors arrives as ONE \`<svg viewBox="0 0 w h">\`
+   in its own coordinates — use the project's icon set when one matches,
+   else keep it as an inline SVG / icon component.
 
 Call \`get_html({ includeScreenshot: true })\` to get the code and Penpot's own
 render in one round trip.
