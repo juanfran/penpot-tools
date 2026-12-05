@@ -8,6 +8,15 @@ export * from './path/serialize.ts';
 export * from './path/transform.ts';
 export * from './path/bounds.ts';
 export * from './bool.ts';
+export { boolContent } from './path/bool-content.ts';
+export {
+  boolShapeContent,
+  pathShapeGeometry,
+  shapePathContent,
+  type PathShapeGeometry,
+  type PathSourceShape,
+  type ShapeLookup,
+} from './path/shape-to-path.ts';
 export {
   gradientCovers,
   gradientFromPage,

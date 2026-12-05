@@ -12,12 +12,15 @@ export { SET_KEYS, replaceText } from './props.ts';
 export { assignGridCell, fixFlexSizing, hugAxesToFix, placementIndex } from './tree.ts';
 export type {
   Anchor,
+  BooleanOp,
   DeleteOp,
   DuplicateOp,
   EditOp,
   EditOpKind,
   FlagOp,
+  FlattenOp,
   GroupOp,
+  MaskOp,
   MoveOp,
   OpResult,
   Placement,
@@ -32,5 +35,6 @@ export type {
   SetProps,
   Target,
   UngroupOp,
+  UnmaskOp,
   WrapInBoardOp,
 } from './types.ts';

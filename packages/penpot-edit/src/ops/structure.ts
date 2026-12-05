@@ -45,7 +45,7 @@ import { calculateFlexParams, type ParamShape } from '../layout/params.ts';
 
 type Rec = Record<string, unknown>;
 
-function refuseCopyStructure(ctx: PlanContext, id: Uuid, what: string): void {
+export function refuseCopyStructure(ctx: PlanContext, id: Uuid, what: string): void {
   const s = ctx.need(id);
   if (inCopyNotHead(s) || hasCopyAncestor(ctx, id)) {
     ctx.fail(
@@ -59,7 +59,7 @@ function refuseCopyStructure(ctx: PlanContext, id: Uuid, what: string): void {
  * container itself is a plain board for moving/reordering (the editor allows
  * it), so callers pass `allowContainer` where that holds.
  */
-function refuseVariant(
+export function refuseVariant(
   ctx: PlanContext,
   id: Uuid,
   what: string,
@@ -529,7 +529,7 @@ function cloneTree(
 // group / ungroup / wrap-in-board
 // ---------------------------------------------------------------------------
 
-function siblingsFor(
+export function siblingsFor(
   ctx: PlanContext,
   ids: Uuid[],
   what: string,

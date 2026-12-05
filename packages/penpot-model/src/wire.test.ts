@@ -433,6 +433,19 @@ describe('mod-obj', () => {
     expect(ops(rect)[0]!['~:val']).toBe(pathStr);
   });
 
+  it('a type change (rect → path) types the values after it as the new type', () => {
+    const pathStr = 'M0.0,0.0L10.5,0.0L10.5,10.0Z';
+    const change = tree([
+      rectAdd,
+      modObj(U(1), [
+        { type: 'set', attr: 'type', val: 'path' },
+        { type: 'set', attr: 'content', val: pathStr },
+      ]),
+    ])['~:changes'][1];
+    expect(ops(change)[0]!['~:val']).toBe('~:path');
+    expect(ops(change)[1]!['~:val']).toHaveProperty('~#penpot/path-data');
+  });
+
   it('falls back to assign for SVG paths it cannot parse (Penpot decodes assign values)', () => {
     const arc = 'M0 0 A 5 5 0 0 1 10 10';
     const o = ops(
