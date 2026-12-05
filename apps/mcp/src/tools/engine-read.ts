@@ -20,12 +20,13 @@ import { engine, rememberRead } from '../runtime.ts';
 import { requireToken } from '../state.ts';
 import { EDITABLE_OPTIONS, markupHeader } from './markup-header.ts';
 import { guard, ok } from './result.ts';
-import { pageForShapes, pageName, pageOf, resolveIds, type Target } from './target.ts';
-
-/** The viewer's page, when the viewer shows this file. */
-function viewerPage(t: Target, fileId: string): string | undefined {
-  return t.selection?.fileId === fileId ? t.selection.pageId : undefined;
-}
+import {
+  pageForShapes,
+  pageName,
+  pageOf,
+  resolveIds,
+  viewerPageOf as viewerPage,
+} from './target.ts';
 import { READ_ANNOTATIONS } from './write/schemas.ts';
 
 const ROOT = '00000000-0000-0000-0000-000000000000';

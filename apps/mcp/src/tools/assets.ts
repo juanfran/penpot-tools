@@ -3,7 +3,8 @@ import { z } from 'zod';
 import type { Page, Shape } from '@penpot-tools/converter/types';
 import { getPenpotBase, imageUrlFor } from '../penpot-api.ts';
 import { loadPage as fetchPage } from '../runtime.ts';
-import { requireToken, resolvePage } from '../state.ts';
+import { requireToken } from '../state.ts';
+import { resolveReadTarget } from './target.ts';
 import { READ_ANNOTATIONS } from './write/schemas.ts';
 
 const MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024;
@@ -115,10 +116,11 @@ export function registerAssetTools(server: McpServer): void {
     },
     async ({ fileId, pageId }) => {
       const token = await requireToken();
-      const ids = await resolvePage(fileId, pageId);
+      const ids = await resolveReadTarget(token, { fileId, pageId });
       const page = await fetchPage(token, ids.fileId, ids.pageId);
       const assets = collectPageAssets(page);
       const text = [
+        ...(ids.note ? [`note: ${ids.note}`] : []),
         `# Assets — page "${page.name}" (${assets.length} unique)`,
         '',
         '```json',

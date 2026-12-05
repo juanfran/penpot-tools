@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Change, ReplicaFile } from '@penpot-tools/penpot-edit';
-import { objectsOf } from '@penpot-tools/penpot-edit/testing';
+import { makeFile, objectsOf } from '@penpot-tools/penpot-edit/testing';
 import { READ_TOOLS, WRITE_TOOLS } from '../server.ts';
 import { recipeFile, type RecipeFixture } from './fixture.ts';
 import { createTestServer, spawnStdioServer, type TestServer } from './test-server.ts';
@@ -1148,6 +1148,67 @@ describe('read tools', () => {
     expect(assets.text).toMatch(/0 unique/);
     const comments = await h!.callTool('get_comments', {});
     expect(comments.isError, comments.text).toBe(false);
+  });
+
+  it("fileId without pageId never reads the viewer's page of another file", async () => {
+    const other = makeFile();
+    other.name = 'Other file';
+    fx = recipeFile();
+    h = await createTestServer({
+      files: [fx.file, other],
+      selection: { fileId: other.id, pageId: other.data.pages[0]! },
+    });
+    const p0 = fx.file.pageId;
+    const overviewOf = async (args: Record<string, unknown>) => {
+      const res = await h!.callTool('get_page_overview', { includeTree: false, ...args });
+      expect(res.isError, res.text).toBe(false);
+      return JSON.parse(res.text) as { pageId: string; fileId: string; note?: string };
+    };
+
+    // one page: that page, no note
+    expect(await overviewOf({ fileId: fx.file.id })).toMatchObject({
+      fileId: fx.file.id,
+      pageId: p0,
+    });
+    for (const tool of ['get_html', 'get_comments', 'list_assets'] as const) {
+      const res = await h!.callTool(tool, { fileId: fx.file.id });
+      expect(res.isError, `${tool}: ${res.text}`).toBe(false);
+    }
+
+    // several pages: the first, and the note lists the others
+    const created = await h!.callTool('pages', {
+      fileId: fx.file.id,
+      ops: [
+        { op: 'create', name: 'Second' },
+        { op: 'move', pageId: '$0', index: 1 },
+      ],
+    });
+    expect(created.isError, created.text).toBe(false);
+    const p1 = server().data.pages[1]!;
+    const first = await overviewOf({ fileId: fx.file.id });
+    expect(first.pageId).toBe(p0);
+    expect(first.note).toMatch(/first page "Page 1" .*the viewer shows another file.*"Second"/);
+    const html = await h!.callTool('get_html', { fileId: fx.file.id });
+    expect(html.text).toMatch(/^note: no pageId: read the first page/);
+
+    // a layer id: the page that holds it, whatever the viewer shows
+    const card = await h!.callTool('get_comments', { fileId: fx.file.id, shapeId: fx.ids.card });
+    expect(card.isError, card.text).toBe(false);
+    expect(card.text).toContain('Recipe card');
+
+    // the viewer shows this file: its page
+    await h!.writeState({
+      baseUrl: h!.penpot.url,
+      selection: { fileId: fx.file.id, pageId: p1 },
+    } as never);
+    expect(await overviewOf({ fileId: fx.file.id })).toMatchObject({ pageId: p1 });
+    expect((await overviewOf({ fileId: fx.file.id })).note).toBeUndefined();
+
+    // no viewer selection at all: fileId alone is enough
+    await h!.writeState({ baseUrl: h!.penpot.url } as never);
+    const none = await overviewOf({ fileId: fx.file.id });
+    expect(none.pageId).toBe(p0);
+    expect(none.note).toMatch(/the viewer shows no file/);
   });
 
   it('get_screenshot falls back to an APPROXIMATE preview when Penpot cannot render', async () => {

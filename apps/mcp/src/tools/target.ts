@@ -4,6 +4,7 @@
  * in the middle of a task cannot silently change what a later call edits.
  */
 import type { ReplicaFile } from '@penpot-tools/penpot-edit';
+import { readFile } from '../runtime.ts';
 import { readState, type McpSelection } from '../state.ts';
 
 export interface Target {
@@ -47,6 +48,43 @@ export async function resolveIds(args: {
     selection: sel,
     from: args.pageId || args.shapeId ? 'args' : 'selection',
   };
+}
+
+/**
+ * File, page and layer for the read tools that work on one page (get_html,
+ * get_comments, get_page_overview, get_screenshot, list_assets). An explicit
+ * pageId wins. Without one:
+ * - a shapeId passed in → the page that holds it (`pageForShapes`);
+ * - the viewer's file → the viewer's page;
+ * - any other file → its first page. The viewer's page belongs to another
+ *   file there, so it is never used.
+ * `note` says when the page was picked rather than given, and how to get
+ * another one.
+ */
+export async function resolveReadTarget(
+  token: string,
+  args: { fileId?: string; pageId?: string; shapeId?: string },
+): Promise<{ fileId: string; pageId: string; shapeId?: string; note?: string }> {
+  const t = await resolveIds(args);
+  const base = { fileId: t.fileId, ...(t.shapeId ? { shapeId: t.shapeId } : {}) };
+  if (args.pageId) return { ...base, pageId: args.pageId };
+  if (!args.shapeId && t.pageId) return { ...base, pageId: t.pageId };
+  const file = await readFile(t.fileId, token);
+  if (args.shapeId) {
+    const r = pageForShapes(file, undefined, [args.shapeId], viewerPageOf(t, file.id));
+    return { ...base, pageId: r.pageId, ...(r.note ? { note: r.note } : {}) };
+  }
+  const first = pageOf(file, undefined);
+  const note =
+    file.data.pages.length > 1
+      ? `no pageId: read the first page "${pageName(file, first)}" of file "${file.name}" (the viewer shows ${t.selection ? 'another file' : 'no file'}). ${pagesList(file)}`
+      : undefined;
+  return { ...base, pageId: first, ...(note ? { note } : {}) };
+}
+
+/** The viewer's page, when the viewer shows this file. */
+export function viewerPageOf(t: Pick<Target, 'selection'>, fileId: string): string | undefined {
+  return t.selection?.fileId === fileId ? t.selection.pageId : undefined;
 }
 
 export function pageOf(file: ReplicaFile, pageId: string | undefined): string {
