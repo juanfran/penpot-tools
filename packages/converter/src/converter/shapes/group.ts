@@ -1,6 +1,7 @@
 import type { CircleShape, GroupShape, PathShape, Shape } from '../../penpot.types';
 import type { ConverterContext } from '../types';
 import { tag } from '../utils/html';
+import { decl } from '../decl';
 import { mergeStyles } from '../utils/style';
 import {
   combinedTransformStyle,
@@ -11,6 +12,7 @@ import { IDENTITY_MATRIX } from '../utils/transform';
 import { baseStylesNoTransform } from '../visual/base';
 import { hexOpacityToCss } from '../utils/color';
 import { renderShape } from './dispatch';
+import { vectorContainerSvg } from './vector-svg';
 import { shapeBox } from '../utils/geometry';
 import { pathContentToD } from '../utils/path-content';
 import { svgGradient } from '../utils/svg-gradient';
@@ -141,7 +143,10 @@ function renderGroupAsSvg(shape: GroupShape, children: Shape[], ctx: ConverterCo
   );
   const posStyle = resolvePositionOutput(shape, ctx);
 
-  const style = mergeStyles(posStyle, base);
+  // A group never clips in Penpot: a stroke on its box edge (a menu icon's
+  // top line) paints past it. The UA `svg:not(:root) { overflow: hidden }`
+  // would cut it, so overflow is set inline.
+  const style = mergeStyles(posStyle, base, decl.overflow('visible'));
 
   let defs = '';
   const inner = children
@@ -180,6 +185,8 @@ export function renderGroup(
   objects: Record<string, Shape>,
   ctx: ConverterContext,
 ): string {
+  const asSvg = vectorContainerSvg(shape, children, objects, ctx);
+  if (asSvg !== null) return asSvg;
   if (ctx.svgGroups !== false && isSvgOnlyGroup(children)) {
     return renderGroupAsSvg(shape, children, ctx);
   }

@@ -1,0 +1,329 @@
+{
+  "id": "icon-header",
+  "name": "Icon header",
+  "objects": {
+    "00000000-0000-0000-0000-000000000000": {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "parentId": "00000000-0000-0000-0000-000000000000",
+      "frameId": "00000000-0000-0000-0000-000000000000",
+      "type": "frame",
+      "name": "Root Frame",
+      "x": 0,
+      "y": 0,
+      "width": 400,
+      "height": 120,
+      "fills": [
+        {
+          "fillColor": "#ffffff",
+          "fillOpacity": 1
+        }
+      ],
+      "strokes": [],
+      "shapes": ["header"]
+    },
+    "header": {
+      "id": "header",
+      "parentId": "00000000-0000-0000-0000-000000000000",
+      "frameId": "00000000-0000-0000-0000-000000000000",
+      "type": "frame",
+      "name": "Header",
+      "x": 20,
+      "y": 30,
+      "width": 320,
+      "height": 56,
+      "fills": [
+        {
+          "fillColor": "#f8fafc",
+          "fillOpacity": 1
+        }
+      ],
+      "strokes": [],
+      "r1": 0,
+      "r2": 0,
+      "r3": 0,
+      "r4": 0,
+      "layout": "flex",
+      "layoutFlexDir": "row",
+      "layoutAlignItems": "center",
+      "layoutJustifyContent": "start",
+      "layoutWrapType": "nowrap",
+      "layoutPadding": {
+        "p1": 12,
+        "p2": 12,
+        "p3": 12,
+        "p4": 12
+      },
+      "layoutGap": {
+        "rowGap": 0,
+        "columnGap": 12
+      },
+      "clipContent": true,
+      "shapes": ["avatar", "bell", "more", "chevron"]
+    },
+    "chevron": {
+      "id": "chevron",
+      "parentId": "header",
+      "frameId": "header",
+      "type": "frame",
+      "name": "Icons / chevron-down",
+      "x": 32,
+      "y": 50,
+      "width": 16,
+      "height": 16,
+      "fills": [],
+      "strokes": [],
+      "r1": 0,
+      "r2": 0,
+      "r3": 0,
+      "r4": 0,
+      "clipContent": true,
+      "shapes": ["chevron-hit", "chevron-path"]
+    },
+    "chevron-hit": {
+      "id": "chevron-hit",
+      "parentId": "chevron",
+      "frameId": "chevron",
+      "type": "rect",
+      "name": "hit-area",
+      "x": 32,
+      "y": 50,
+      "width": 16,
+      "height": 16,
+      "fills": [],
+      "strokes": []
+    },
+    "chevron-path": {
+      "id": "chevron-path",
+      "parentId": "chevron",
+      "frameId": "chevron",
+      "type": "path",
+      "name": "chevron-path",
+      "x": null,
+      "y": null,
+      "width": null,
+      "height": null,
+      "selrect": {
+        "x": 36,
+        "y": 56,
+        "width": 8,
+        "height": 4,
+        "x1": 36,
+        "y1": 56,
+        "x2": 44,
+        "y2": 60
+      },
+      "content": "M36.000244140625,55.99993896484375L40.0,60.000030517578125L44.000244140625,55.99993896484375",
+      "fills": [],
+      "strokes": [
+        {
+          "strokeColor": "#151a30",
+          "strokeOpacity": 1,
+          "strokeWidth": 1.5,
+          "strokeAlignment": "center",
+          "strokeStyle": "solid",
+          "strokeCapStart": "round",
+          "strokeCapEnd": "round"
+        }
+      ]
+    },
+    "more": {
+      "id": "more",
+      "parentId": "header",
+      "frameId": "header",
+      "type": "frame",
+      "name": "Icons / more-vertical",
+      "x": 60,
+      "y": 46,
+      "width": 24,
+      "height": 24,
+      "fills": [],
+      "strokes": [],
+      "clipContent": true,
+      "shapes": ["dot-1", "dot-2", "dot-3"]
+    },
+    "dot-1": {
+      "id": "dot-1",
+      "parentId": "more",
+      "frameId": "more",
+      "type": "path",
+      "name": "dot-1",
+      "x": null,
+      "y": null,
+      "width": null,
+      "height": null,
+      "selrect": {
+        "x": 70.5,
+        "y": 50.5,
+        "width": 3,
+        "height": 3,
+        "x1": 70.5,
+        "y1": 50.5,
+        "x2": 73.5,
+        "y2": 53.5
+      },
+      "content": "M72.0,53.5C72.82842712474618,53.5,73.5,52.82842712474619,73.5,52.0C73.5,51.17157287525381,72.82842712474618,50.5,72.0,50.5C71.17157287525382,50.5,70.5,51.17157287525381,70.5,52.0C70.5,52.82842712474619,71.17157287525382,53.5,72.0,53.5Z",
+      "fills": [
+        {
+          "fillColor": "#0f172a",
+          "fillOpacity": 1
+        }
+      ],
+      "strokes": []
+    },
+    "dot-2": {
+      "id": "dot-2",
+      "parentId": "more",
+      "frameId": "more",
+      "type": "path",
+      "name": "dot-2",
+      "x": null,
+      "y": null,
+      "width": null,
+      "height": null,
+      "selrect": {
+        "x": 70.5,
+        "y": 56.5,
+        "width": 3,
+        "height": 3,
+        "x1": 70.5,
+        "y1": 56.5,
+        "x2": 73.5,
+        "y2": 59.5
+      },
+      "content": "M72.0,59.5C72.82842712474618,59.5,73.5,58.82842712474619,73.5,58.0C73.5,57.17157287525381,72.82842712474618,56.5,72.0,56.5C71.17157287525382,56.5,70.5,57.17157287525381,70.5,58.0C70.5,58.82842712474619,71.17157287525382,59.5,72.0,59.5Z",
+      "fills": [
+        {
+          "fillColor": "#0f172a",
+          "fillOpacity": 1
+        }
+      ],
+      "strokes": []
+    },
+    "dot-3": {
+      "id": "dot-3",
+      "parentId": "more",
+      "frameId": "more",
+      "type": "path",
+      "name": "dot-3",
+      "x": null,
+      "y": null,
+      "width": null,
+      "height": null,
+      "selrect": {
+        "x": 70.5,
+        "y": 62.5,
+        "width": 3,
+        "height": 3,
+        "x1": 70.5,
+        "y1": 62.5,
+        "x2": 73.5,
+        "y2": 65.5
+      },
+      "content": "M72.0,65.5C72.82842712474618,65.5,73.5,64.82842712474618,73.5,64.0C73.5,63.17157287525381,72.82842712474618,62.5,72.0,62.5C71.17157287525382,62.5,70.5,63.17157287525381,70.5,64.0C70.5,64.82842712474618,71.17157287525382,65.5,72.0,65.5Z",
+      "fills": [
+        {
+          "fillColor": "#0f172a",
+          "fillOpacity": 1
+        }
+      ],
+      "strokes": []
+    },
+    "bell": {
+      "id": "bell",
+      "parentId": "header",
+      "frameId": "header",
+      "type": "group",
+      "name": "bell",
+      "x": 96,
+      "y": 47,
+      "width": 19,
+      "height": 22,
+      "shapes": ["bell-body"]
+    },
+    "bell-body": {
+      "id": "bell-body",
+      "parentId": "bell",
+      "frameId": "header",
+      "type": "group",
+      "name": "body",
+      "x": 96,
+      "y": 47,
+      "width": 19,
+      "height": 22,
+      "shapes": ["bell-shell", "bell-clapper"]
+    },
+    "bell-shell": {
+      "id": "bell-shell",
+      "parentId": "bell-body",
+      "frameId": "header",
+      "type": "path",
+      "name": "bell-shell",
+      "x": null,
+      "y": null,
+      "width": null,
+      "height": null,
+      "selrect": {
+        "x": 96,
+        "y": 47,
+        "width": 19,
+        "height": 17.5,
+        "x1": 96,
+        "y1": 47,
+        "x2": 115,
+        "y2": 64.5
+      },
+      "content": "M98.0,62.5L98.0,54.5C98.0,50.35786437626905,101.35786437626905,47.0,105.5,47.0C109.64213562373095,47.0,113.0,50.35786437626905,113.0,54.5L113.0,62.5L115.0,64.5L96.0,64.5ZM100.0,62.5L111.0,62.5L111.0,54.5C111.0,51.46243,108.53757,49.0,105.5,49.0C102.46243,49.0,100.0,51.46243,100.0,54.5Z",
+      "fills": [
+        {
+          "fillColor": "#2a4252",
+          "fillOpacity": 1
+        }
+      ],
+      "strokes": [],
+      "svgAttrs": {
+        "fillRule": "evenodd",
+        "clipRule": "evenodd"
+      }
+    },
+    "bell-clapper": {
+      "id": "bell-clapper",
+      "parentId": "bell-body",
+      "frameId": "header",
+      "type": "circle",
+      "name": "clapper",
+      "x": 103.5,
+      "y": 65,
+      "width": 4,
+      "height": 4,
+      "fills": [
+        {
+          "fillColor": "#2a4252",
+          "fillOpacity": 1
+        }
+      ],
+      "strokes": []
+    },
+    "avatar": {
+      "id": "avatar",
+      "parentId": "header",
+      "frameId": "header",
+      "type": "rect",
+      "name": "avatar",
+      "x": 127,
+      "y": 42,
+      "width": 32,
+      "height": 32,
+      "r1": 16,
+      "r2": 16,
+      "r3": 16,
+      "r4": 16,
+      "fills": [
+        {
+          "fillColor": "#c7d2fe",
+          "fillOpacity": 1
+        }
+      ],
+      "strokes": []
+    }
+  }
+}

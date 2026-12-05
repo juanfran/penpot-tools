@@ -126,6 +126,41 @@ describe('shapeToCode — end-to-end against a real fixture', () => {
     expect(result.code).toMatch(/<button[\s>]/);
   });
 
+  it('draws icons as compact box-relative svg (one per vector-only board / group)', async () => {
+    const page = await loadPage('icon-header');
+    const shape = page.objects['header']!;
+
+    const tailwind = await shapeToCode(shape, page.objects, makeCtx(), {
+      format: 'html',
+      styling: 'tailwind',
+    });
+    // no page coordinates, no float noise, no per-path wrapper
+    expect(tailwind.code).not.toMatch(/viewBox="(?!0 0 )/);
+    expect(tailwind.code).not.toMatch(/\d\.\d{3,}/);
+    expect(tailwind.code).not.toContain('xmlns');
+    expect(tailwind.code).toContain('<path d="M4 6L8 10L12 6"');
+    // three icons, three svgs: the hit-area rect and the nested group are gone
+    expect(tailwind.code.match(/<svg/g)).toHaveLength(3);
+    expect(tailwind.code).not.toMatch(/rounded-\[0px\]|gap-\[0px\]|flex-row\b|justify-start/);
+
+    const css = await shapeToCode(shape, page.objects, makeCtx(), {
+      format: 'html',
+      styling: 'css',
+    });
+    expect(css.code.match(/<svg/g)).toHaveLength(3);
+    expect(css.classByShapeId['chevron']).toBe('icons-chevron-down');
+
+    // JSX spells svg presentation attributes the React way
+    const jsx = await shapeToCode(shape, page.objects, makeCtx(), {
+      format: 'jsx',
+      styling: 'tailwind',
+    });
+    expect(jsx.code).toContain('strokeWidth="1.5"');
+    expect(jsx.code).toContain('strokeLinecap="round"');
+    expect(jsx.code).toContain('fillRule="evenodd"');
+    expect(jsx.code).not.toMatch(/stroke-width|fill-rule|clip-rule/);
+  });
+
   it('returns the fonts referenced by the shape so callers can build @font-face', async () => {
     const page = await loadPage('card');
     const shape = topLevelShape(page);

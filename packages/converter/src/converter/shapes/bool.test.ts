@@ -126,3 +126,13 @@ describe('renderBool', () => {
     expect(renderBool(makeBool(), ctx)).not.toContain('class=');
   });
 });
+
+describe('renderBool — compact (code export)', () => {
+  it('shifts the data into the box instead of a translate', () => {
+    const html = renderBool(makeBool(), { ...ctx, compact: true });
+    expect(html).toContain('d="M-10 -20L90 -20L90 30Z"');
+    expect(html).toContain('viewBox="0 0 100 50"');
+    expect(html).not.toContain('transform=');
+    expect(html).not.toContain('xmlns=');
+  });
+});

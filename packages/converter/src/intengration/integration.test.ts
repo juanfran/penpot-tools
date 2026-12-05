@@ -5,6 +5,7 @@ import type { ConverterContext } from '../converter/index';
 import { extractTokens } from '../converter/tokens';
 import { getPage } from './utils';
 import { mount } from './mount';
+import { compactStyleAttrs } from '../converter/shape-code';
 
 // Deterministic placeholder for image fills so screenshots don't depend on network.
 // 1x1 PNG with a neutral gray pixel.
@@ -283,5 +284,79 @@ describe('integration', () => {
     const { html, fonts } = await convertShape(rootShape, page.objects, { ...ctx, tokens });
     const el = await mount({ html, fonts, tokens });
     await expect(el).toMatchScreenshot('transparent-fill-token');
+  });
+
+  it('icon header with vector boards and groups (page-coordinate paths, hit-area rect)', async () => {
+    // A flex header whose icons are a 16px board (transparent hit-area rect +
+    // round-capped stroked chevron), a 24px board of three curve dots and a
+    // nested group (evenodd path + circle). Its code-export twin below draws
+    // each icon as one box-relative <svg>.
+    const page = getPage('icon-header');
+    const { html, fonts } = await convertShape(page.objects['header'], page.objects, ctx);
+    const el = await mount({ html, fonts });
+    await expect(el).toMatchScreenshot('icon-header');
+  });
+});
+
+// The code-export output (`shapeToCode` / MCP `get_html`) is the same tree
+// with `compact: true` (box-relative rounded SVG, one <svg> per icon, lean
+// spans) and no-op declarations pruned. It must draw
+// exactly what read-mode HTML draws, so it is checked against the SAME
+// baselines.
+describe('code-export output matches the read-mode baselines', () => {
+  const cases: [fixture: string, shapeId: string, baseline: string, withTokens?: boolean][] = [
+    ['example1', '00000000-0000-0000-0000-000000000000', 'example1'],
+    ['svg-group', '183a99e5-79eb-8075-8007-d6f23cf397ee', 'svg-group'],
+    ['card', '5526cb94-722e-8010-8007-d712339272fd', 'card'],
+    [
+      'grid-stroke-shadow-overflow',
+      '4300202f-9c79-80a5-8007-d842dc435658',
+      'grid-stroke-shadow-overflow',
+    ],
+    ['tokens', '4300202f-9c79-80a5-8007-d85d33499c1b', 'tokens', true],
+    ['image-fill-cover', 'a1b2c3d4-0000-0000-0000-000000000001', 'image-fill-cover'],
+    ['image-fill', '0d3e2d55-6b68-8009-8007-d9885486fad8', 'image-fill'],
+    ['icon-menu', 'eaa1384c-05db-801a-8007-d98e7c8afad3', 'icon-menu'],
+    ['button-stroke', 'eaa1384c-05db-801a-8007-d98c8c7c6455', 'button-stroke'],
+    ['flex-auto-sizing', 'col-container', 'flex-auto-sizing'],
+    ['flex-absolute-item', 'flex-container', 'flex-absolute-item'],
+    ['flex-column-order', 'col-container', 'flex-column-order'],
+    ['text-grow-type', 'frame-a', 'text-grow-type'],
+    [
+      'text-stale-paragraph-font',
+      '0bd8b953-af75-808e-8008-ad4bc037b969',
+      'text-stale-paragraph-font',
+    ],
+    ['flex-reverse-direction', 'row-rev-panel', 'flex-reverse-direction-row'],
+    ['flex-reverse-direction', 'col-rev-panel', 'flex-reverse-direction-col'],
+    ['flex-fill-cross-overflow', 'outer-row', 'flex-fill-cross-overflow'],
+    ['path-image-fill', 'eaa1384c-05db-801a-8007-d9937f4003e2', 'path-image-fill'],
+    ['group-text-arrow', '00000000-0000-0000-0000-000000000000', 'group-text-arrow'],
+    ['group-vertical-arrow', '00000000-0000-0000-0000-000000000000', 'group-vertical-arrow'],
+    ['flex-column-path-line', '00000000-0000-0000-0000-000000000000', 'flex-column-path-line'],
+    ['fab-shadow-and-icon', 'fab-root', 'fab-shadow-and-icon'],
+    ['flex-item-stale-min-size', 'toolbar', 'flex-item-stale-min-size'],
+    ['flex-group-absolute-children', 'col-card', 'flex-group-absolute-children'],
+    ['flex-wrap-from-positions', 'chip-bar', 'flex-wrap-from-positions'],
+    ['text-html-escape', 'snippet-card', 'text-html-escape'],
+    ['rotation-flip', '7a1e0000-0000-4000-8000-000000000001', 'rotation-flip'],
+    ['transparent-fill-token', 'root-frame', 'transparent-fill-token', true],
+    // Own baseline: read mode gives every path its own <svg> at a fractional
+    // offset (`left: 10.5px`), which Chrome snaps to a whole pixel; the
+    // code export draws the path at 10.5 inside the icon's one svg, as
+    // Penpot's single-svg render does. A ≤ 1px anti-aliasing difference.
+    ['icon-header', 'header', 'icon-header-code'],
+  ];
+
+  it.each(cases)('%s (%s)', async (fixture, shapeId, baseline, withTokens) => {
+    const page = getPage(fixture);
+    const tokens = withTokens ? extractTokens(page.objects) : undefined;
+    const { html, fonts } = await convertShape(page.objects[shapeId], page.objects, {
+      ...ctx,
+      tokens,
+      compact: true,
+    });
+    const el = await mount({ html: compactStyleAttrs(html), fonts, tokens });
+    await expect(el).toMatchScreenshot(baseline);
   });
 });
