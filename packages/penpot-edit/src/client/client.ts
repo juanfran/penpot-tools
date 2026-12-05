@@ -32,6 +32,7 @@ import {
 import type { FileData, Page, Uuid } from '@penpot-tools/converter/types';
 import type { PenpotWriteClient, ReplicaFile, UpdateFileResponse } from '../types.ts';
 import { PenpotApiError, PenpotNetworkError, type PenpotErrorBody } from './errors.ts';
+import { assertDecodedFileData } from './file-data.ts';
 import { featuresFromError, isKnownFeature, KNOWN_FEATURES, NEVER_DECLARE } from './features.ts';
 import { sniffImageType, type ImageType } from './media.ts';
 import { dtcgFromFile, tokensLibFromTransit } from './tokens.ts';
@@ -480,6 +481,7 @@ export class PenpotClient implements PenpotWriteClient {
     if (res.status === 304) return null;
     const raw = res.data;
     const data = (raw['data'] ?? {}) as Record<string, unknown>;
+    assertDecodedFileData(fileId, data);
     const tokens = tokensLibFromTransit(data['tokensLib']);
     delete data['tokensLib'];
     const file: ReplicaFile = {

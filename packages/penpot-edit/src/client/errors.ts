@@ -90,3 +90,27 @@ export class PenpotNetworkError extends Error {
 export function isPenpotError(e: unknown, code?: string): e is PenpotApiError {
   return e instanceof PenpotApiError && (code === undefined || e.code === code);
 }
+
+/**
+ * `get-file` answered with data still in a storage encoding the engine
+ * cannot read (an unresolved `penpot/pointer`, an unknown Transit tag where
+ * a page or shape belongs). Thrown instead of reading the file as empty.
+ */
+export class PenpotUndecodedDataError extends Error {
+  readonly fileId: string;
+  /** Where in the file data, e.g. `pagesIndex.<id>.objects`. */
+  readonly path: string;
+  /** The Transit tag left undecoded. */
+  readonly tag: string;
+  constructor(fileId: string, path: string, tag: string) {
+    super(
+      `Penpot file ${fileId}: ${path} arrived as Transit tag '${tag}', a storage encoding ` +
+        `penpot-tools cannot decode, so the file cannot be read safely. Update penpot-tools ` +
+        `or report the Penpot version.`,
+    );
+    this.name = 'PenpotUndecodedDataError';
+    this.fileId = fileId;
+    this.path = path;
+    this.tag = tag;
+  }
+}

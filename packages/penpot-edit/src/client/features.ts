@@ -10,9 +10,11 @@
  * carries no `features` at all, the check is skipped.
  *
  * What the declared set changes besides that check:
- *   - `get-file`: declaring `fdata/pointer-map` / `fdata/objects-map` makes
- *     the backend send pointers / objects-maps instead of plain data. We
- *     never declare them, so we always get resolved data.
+ *   - `get-file`: declaring `fdata/pointer-map` makes the backend send
+ *     unresolved pointers instead of plain data, so we never declare it.
+ *     `fdata/objects-map` stopped being negotiated in Penpot 2.20: a file
+ *     stored with it always comes as `penpot/objects-map/v2`, decoded by
+ *     penpot-model (`client/file-data.ts` refuses anything left encoded).
  *   - `create-file`: declared no-migration, non-frontend features are
  *     persisted on the new file and the team. We send no features there.
  *   - `update-file`: only checked; the stored features come from the team.
@@ -34,7 +36,7 @@ export const KNOWN_FEATURES: readonly string[] = [
   'variants/v1',
 ];
 
-/** Features we must never declare: they switch get-file to pointer/objects-map payloads. */
+/** Features we never declare: they switch get-file to pointer/objects-map payloads (Penpot ≤ 2.19). */
 export const NEVER_DECLARE: ReadonlySet<string> = new Set([
   'fdata/pointer-map',
   'fdata/objects-map',

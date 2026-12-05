@@ -65,6 +65,13 @@ import {
   objects/arrays/Sets; `tagOf(v)` returns the tag (non-enumerable symbol) and
   `encode` writes it back. Unknown tags stay `TaggedValue {tag, value}`.
   Decode → encode of a real response gives back the identical tree.
+- `penpot/objects-map/v2` (a page's `objects` stored with
+  `fdata/objects-map`; Penpot ≥ 2.20 sends it whatever features the client
+  declares) is `{id: "<transit>"}`, each shape its own compact Transit
+  document with its own cache. It decodes to the plain id → shape map, the
+  same as the JSON API (fixture `get-file.objects-map.*`), and is not
+  re-encoded (writes send changes, never whole pages). Handlers get a
+  `ctx.decodeNested(text)` for such embedded documents.
 
 Cache rules implemented (both directions): a string is cached when longer
 than 3 chars and it is a map key, or starts with `~:`, `~$` or `~#` (so tags

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   InvalidChangesError,
@@ -8,7 +9,7 @@ import {
 } from '@penpot-tools/penpot-model';
 import type { Uuid } from '@penpot-tools/converter/types';
 import { PenpotClient, REPAIR_SESSION_ID } from './client.ts';
-import { PenpotApiError } from './errors.ts';
+import { PenpotApiError, PenpotUndecodedDataError } from './errors.ts';
 import { featuresFromError, KNOWN_FEATURES } from './features.ts';
 import { sniffImageType } from './media.ts';
 
@@ -220,6 +221,52 @@ describe('PenpotClient: requests', () => {
     expect(calls[0]!.headers.get('content-type')).toBe('application/transit+json');
     expect(calls[0]!.raw).toBe(`["^ ","~:id","${FILE}"]`);
     expect(out).toEqual({ id: FILE });
+  });
+});
+
+describe('PenpotClient.getFile: storage encodings (fdata/objects-map, pointer-map)', () => {
+  const fixture = (name: string) =>
+    readFileSync(
+      new URL(`../../../penpot-model/src/__fixtures__/${name}`, import.meta.url),
+      'utf8',
+    );
+
+  it('reads a file stored with fdata/objects-map as plain objects (Penpot ≥ 2.20 sends it)', async () => {
+    const raw = fixture('get-file.objects-map.transit.json');
+    const json = JSON.parse(fixture('get-file.objects-map.json')) as { data: unknown };
+    const { c } = client({ 'get-file': [{ transit: raw }] });
+    const f = await c.getFile('bbbbbbbb-0000-4000-8000-000000000002' as Uuid);
+    expect(f.data).toEqual(json.data);
+    const page = Object.values(f.data.pagesIndex)[0]!;
+    expect(Object.keys(page.objects)).toHaveLength(5);
+  });
+
+  it('refuses a page left as an unresolved pointer instead of reading it as empty', async () => {
+    const raw = JSON.parse(transitFile()) as Record<string, any>;
+    raw['~:data']['~:pages-index'][`~u${PAGE}`] = {
+      '~#penpot/pointer': [`~u${SHAPE}`, { '~:created-at': '~m1' }],
+    };
+    const { c } = client({ 'get-file': [{ transit: JSON.stringify(raw) }] });
+    const err = await c.getFile(FILE).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PenpotUndecodedDataError);
+    expect(err).toMatchObject({ path: `pagesIndex.${PAGE}`, tag: 'penpot/pointer' });
+  });
+
+  it('refuses objects or shapes left in an unknown encoding', async () => {
+    const raw = JSON.parse(transitFile()) as Record<string, any>;
+    const page = raw['~:data']['~:pages-index'][`~u${PAGE}`];
+    page['~:objects'] = { '~#penpot/objects-map/v9': { [`~u${SHAPE}`]: 'x' } };
+    const { c } = client({ 'get-file': [{ transit: JSON.stringify(raw) }] });
+    await expect(c.getFile(FILE)).rejects.toThrow(
+      /objects arrived as Transit tag 'penpot\/objects-map\/v9'/,
+    );
+
+    page['~:objects'] = { [`~u${SHAPE}`]: { '~#shape/v2': {} } };
+    const { c: c2 } = client({ 'get-file': [{ transit: JSON.stringify(raw) }] });
+    await expect(c2.getFile(FILE)).rejects.toMatchObject({
+      path: `pagesIndex.${PAGE}.objects.${SHAPE}`,
+      tag: 'shape/v2',
+    });
   });
 });
 

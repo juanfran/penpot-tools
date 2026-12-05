@@ -18,8 +18,12 @@
  *   - tags: `set`, `list`, `cmap`, `'` plus Penpot's `ordered-map`,
  *     `ordered-set`, `shape`, `matrix`, `point`, `rect`, `penpot/tokens-lib`,
  *     `penpot/token-set`, `penpot/token-theme`, `penpot/token`,
- *     `penpot/tokens-status`, `penpot/fills`. Any other tag is kept as a
- *     {@link TaggedValue} so nothing is lost; pass `handlers` to add more.
+ *     `penpot/tokens-status`, `penpot/fills`, and the two storage encodings
+ *     a `get-file` can carry: `penpot/objects-map/v2` (decoded to the plain
+ *     id → shape map) and `penpot/pointer` (kept as a {@link TaggedValue}:
+ *     the engine's client refuses a file that still holds one). Any other
+ *     tag is kept as a {@link TaggedValue} so nothing is lost; pass
+ *     `handlers` to add more.
  *
  * Record tags (`shape`, `matrix`, `penpot/token`…) decode to plain objects.
  * Their tag is remembered in a non-enumerable symbol property (see
@@ -175,7 +179,21 @@ function indexToCode(i: number): string {
 // Decoding
 // ---------------------------------------------------------------------------
 
-export type TagHandler = (value: unknown, tag: string, opts: ResolvedDecodeOptions) => unknown;
+/** What a {@link TagHandler} can do besides reading its payload. */
+export interface TagContext {
+  /**
+   * Decode a Transit-JSON string embedded in the payload (its own document:
+   * fresh cache), with the same options as the outer decode.
+   */
+  decodeNested(text: string): unknown;
+}
+
+export type TagHandler = (
+  value: unknown,
+  tag: string,
+  opts: ResolvedDecodeOptions,
+  ctx: TagContext,
+) => unknown;
 
 export interface DecodeOptions {
   /** Convert keyword map keys from kebab-case to camelCase (as Penpot's JSON API does). Default false. */
@@ -277,6 +295,45 @@ function orderedMapHandler(value: unknown, tag: string, opts: ResolvedDecodeOpti
   return out;
 }
 
+/** Tag of Penpot's `ObjectsMap` (`common/src/app/common/types/objects_map.cljc`). */
+export const OBJECTS_MAP_TAG = 'penpot/objects-map/v2';
+/** Tag of an unresolved pointer-map fragment (`app.common.transit/Pointer`). */
+export const POINTER_TAG = 'penpot/pointer';
+
+/**
+ * `penpot/objects-map/v2`: a page's `objects` stored with the
+ * `fdata/objects-map` feature. The payload is `{id: "<transit>"}` where each
+ * value is one shape written by `t/encode-str` as its own compact Transit
+ * document (own cache), or `null` for an entry never compacted. Penpot
+ * ≥ 2.20 sends it whatever features the client declares (backend commit
+ * a474de4abf), so it decodes to the same plain id → shape map the backend
+ * sends for a file without the feature.
+ */
+function objectsMapHandler(
+  value: unknown,
+  tag: string,
+  opts: ResolvedDecodeOptions,
+  ctx: TagContext,
+): unknown {
+  const nested = (v: unknown): unknown => (typeof v === 'string' ? ctx.decodeNested(v) : v);
+  if (value instanceof Map) {
+    const out = new Map<unknown, unknown>();
+    for (const [k, v] of value) out.set(k, nested(v));
+    return out;
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return new TaggedValue(tag, value);
+  }
+  const obj = value as Record<string, unknown>;
+  if (opts.maps === 'map') {
+    const out = new Map<unknown, unknown>();
+    for (const k of Object.keys(obj)) out.set(k, nested(obj[k]));
+    return out;
+  }
+  for (const k of Object.keys(obj)) obj[k] = nested(obj[k]);
+  return obj;
+}
+
 export const DEFAULT_HANDLERS: Readonly<Record<string, TagHandler>> = {
   "'": (v) => v,
   set: setHandler,
@@ -299,6 +356,7 @@ export const DEFAULT_HANDLERS: Readonly<Record<string, TagHandler>> = {
   'penpot/token': recordHandler,
   'penpot/tokens-status': recordHandler,
   'penpot/fills': recordHandler,
+  [OBJECTS_MAP_TAG]: objectsMapHandler,
 };
 
 function keyToString(k: unknown): string | undefined {
@@ -328,9 +386,29 @@ class Decoder {
   private readonly opts: ResolvedDecodeOptions;
   /** Wire key → object key, for `maps: 'object'` (keys repeat a lot). */
   private readonly keyMemo = new Map<string, string>();
+  private readonly ctx: TagContext;
 
   constructor(opts: ResolvedDecodeOptions) {
     this.opts = opts;
+    this.ctx = { decodeNested: (text) => this.decodeNested(text) };
+  }
+
+  /**
+   * An embedded Transit document: its cache starts empty and the outer one
+   * is restored after. The key memo is shared (it maps resolved wire text,
+   * which does not depend on the cache).
+   */
+  private decodeNested(text: string): unknown {
+    const cache = this.cache;
+    const idx = this.idx;
+    this.cache = [];
+    this.idx = 0;
+    try {
+      return this.decode(JSON.parse(text), false, false);
+    } finally {
+      this.cache = cache;
+      this.idx = idx;
+    }
   }
 
   private cacheWrite(v: string): void {
@@ -434,7 +512,7 @@ class Decoder {
 
   private applyTag(tag: string, payload: unknown, asMapKey: boolean): unknown {
     const handler = this.opts.handlers[tag];
-    if (handler) return handler(this.decode(payload, asMapKey, true), tag, this.opts);
+    if (handler) return handler(this.decode(payload, asMapKey, true), tag, this.opts, this.ctx);
     return new TaggedValue(tag, this.decode(payload, asMapKey, false));
   }
 
