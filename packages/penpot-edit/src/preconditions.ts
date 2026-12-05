@@ -476,9 +476,29 @@ export function checkedSinceRead(p: Precondition, removed?: ReadonlySet<string>)
 }
 
 /** Children of `cur` that `before` did not have (added or moved in). */
-function addedChildren(before: Rec, cur: Rec): string[] {
+/**
+ * Children of `cur` that `before` did not have and that someone else put
+ * there from outside what the plan deletes: created by another session, or
+ * moved in by one from a parent the plan does not delete. Layers our own
+ * writes added (not in `touches`) and moves within the deleted subtree are
+ * not lost to anyone.
+ */
+function addedByOthers(
+  before: Rec,
+  cur: Rec,
+  pageId: Uuid,
+  touches: ReadonlyMap<string, EntityTouch>,
+  removed: ReadonlySet<string>,
+): string[] {
   const had = new Set((before['shapes'] as string[] | undefined) ?? []);
-  return ((cur['shapes'] as string[] | undefined) ?? []).filter((id) => !had.has(id));
+  return ((cur['shapes'] as string[] | undefined) ?? []).filter((id) => {
+    if (had.has(id)) return false;
+    const t = touches.get(entityKey({ kind: 'shape', pageId, shapeId: id as Uuid }));
+    if (!t) return false; // ours
+    if (!t.before) return true; // created by someone else
+    const from = t.before['parentId'] as Uuid | undefined;
+    return !(from && removed.has(entityKey({ kind: 'shape', pageId, shapeId: from })));
+  });
 }
 
 /**
@@ -585,7 +605,9 @@ export function baseConflicts(
     // a layer the plan deletes: only layers others put in it since count
     // (one they removed or reordered is not lost by the delete)
     const added =
-      kind === 'shape' && removed?.has(key) ? addedChildren(before, cur) : ([] as string[]);
+      kind === 'shape' && removed?.has(key)
+        ? addedByOthers(before, cur, p.pageId, touches, removed)
+        : ([] as string[]);
     const changed = covered.filter(
       (a) =>
         (t.attrs.has(ALL_ATTRS) || t.attrs.has(a)) &&
