@@ -1175,41 +1175,76 @@ describe('read tools', () => {
       expect(res.isError, `${tool}: ${res.text}`).toBe(false);
     }
 
-    // several pages: the first, and the note lists the others
+    // several pages: the first one (an empty page put before the card's),
+    // and a note naming the others, in every read tool
     const created = await h!.callTool('pages', {
       fileId: fx.file.id,
       ops: [
-        { op: 'create', name: 'Second' },
-        { op: 'move', pageId: '$0', index: 1 },
+        { op: 'create', name: 'Blank' },
+        { op: 'move', pageId: '$0', index: 0 },
       ],
     });
     expect(created.isError, created.text).toBe(false);
-    const p1 = server().data.pages[1]!;
+    const blank = server().data.pages[0]!;
+    expect(server().data.pages[1]).toBe(p0);
     const first = await overviewOf({ fileId: fx.file.id });
-    expect(first.pageId).toBe(p0);
-    expect(first.note).toMatch(/first page "Page 1" .*the viewer shows another file.*"Second"/);
-    const html = await h!.callTool('get_html', { fileId: fx.file.id });
-    expect(html.text).toMatch(/^note: no pageId: read the first page/);
+    expect(first.pageId).toBe(blank);
+    expect(first.note).toBe(
+      `no pageId: read the first page "Blank" of file "Recipe app" (the viewer shows another file). Other pages: "Page 1" ${p0}.`,
+    );
+    for (const [tool, extra] of [
+      ['get_html', {}],
+      ['get_html', { editable: true }],
+      ['get_comments', {}],
+      ['list_assets', {}],
+    ] as const) {
+      const res = await h!.callTool(tool, { fileId: fx.file.id, ...extra });
+      expect(res.isError, `${tool}: ${res.text}`).toBe(false);
+      expect(res.text, tool).toContain('note: no pageId: read the first page "Blank"');
+    }
 
-    // a layer id: the page that holds it, whatever the viewer shows
+    // a layer id: the page that holds it (not the first), whatever the viewer shows
+    const onPage = (text: string) => /— page "([^"]+)"/.exec(text)?.[1];
     const card = await h!.callTool('get_comments', { fileId: fx.file.id, shapeId: fx.ids.card });
     expect(card.isError, card.text).toBe(false);
-    expect(card.text).toContain('Recipe card');
-
-    // the viewer shows this file: its page
+    expect(onPage(card.text)).toBe('Page 1');
+    const shot = await h!.callTool('get_screenshot', { fileId: fx.file.id, shapeId: fx.ids.card });
+    expect(shot.isError, shot.text).toBe(false);
+    expect(shot.content.some((c) => c.type === 'image')).toBe(true);
     await h!.writeState({
       baseUrl: h!.penpot.url,
-      selection: { fileId: fx.file.id, pageId: p1 },
+      selection: { fileId: fx.file.id, pageId: blank },
     } as never);
-    expect(await overviewOf({ fileId: fx.file.id })).toMatchObject({ pageId: p1 });
-    expect((await overviewOf({ fileId: fx.file.id })).note).toBeUndefined();
+    for (const args of [{ fileId: fx.file.id, shapeId: fx.ids.card }, { shapeId: fx.ids.card }]) {
+      const res = await h!.callTool('get_comments', args);
+      expect(onPage(res.text), JSON.stringify(args)).toBe('Page 1');
+    }
+
+    // the viewer shows this file: its page, no note
+    await h!.writeState({
+      baseUrl: h!.penpot.url,
+      selection: { fileId: fx.file.id, pageId: p0 },
+    } as never);
+    const viewer = await overviewOf({ fileId: fx.file.id });
+    expect(viewer.pageId).toBe(p0);
+    expect(viewer.note).toBeUndefined();
+    const editable = await h!.callTool('get_html', { fileId: fx.file.id, editable: true });
+    expect(editable.text).not.toContain('note:');
 
     // no viewer selection at all: fileId alone is enough
     await h!.writeState({ baseUrl: h!.penpot.url } as never);
     const none = await overviewOf({ fileId: fx.file.id });
-    expect(none.pageId).toBe(p0);
+    expect(none.pageId).toBe(blank);
     expect(none.note).toMatch(/the viewer shows no file/);
-  });
+
+    // the note names at most 10 other pages
+    await h!.callTool('pages', {
+      fileId: fx.file.id,
+      ops: Array.from({ length: 11 }, (_, i) => ({ op: 'create', name: `P${i}` })),
+    });
+    const many = await overviewOf({ fileId: fx.file.id });
+    expect(many.note).toMatch(/"P8" [0-9a-f-]{36} … \+2 more\.$/);
+  }, 60_000);
 
   it('get_screenshot falls back to an APPROXIMATE preview when Penpot cannot render', async () => {
     await setup();

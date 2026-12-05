@@ -37,7 +37,7 @@ export async function resolveIds(args: {
   }
   if (!sel) {
     throw new Error(
-      'No file given and no viewer selection. Pass fileId (and pageId; list_files lists them), or open a file in the viewer (http://localhost:3000).',
+      'No file given and no viewer selection. Pass fileId (pageId optional: default the first page; list_files lists files), or open a file in the viewer (http://localhost:3000).',
     );
   }
   const explicit = !!(args.pageId || args.shapeId);
@@ -75,11 +75,27 @@ export async function resolveReadTarget(
     return { ...base, pageId: r.pageId, ...(r.note ? { note: r.note } : {}) };
   }
   const first = pageOf(file, undefined);
-  const note =
-    file.data.pages.length > 1
-      ? `no pageId: read the first page "${pageName(file, first)}" of file "${file.name}" (the viewer shows ${t.selection ? 'another file' : 'no file'}). ${pagesList(file)}`
-      : undefined;
+  const note = firstPageNote(file, t.selection);
   return { ...base, pageId: first, ...(note ? { note } : {}) };
+}
+
+const NOTE_PAGES = 10;
+
+/**
+ * Says the first page of `file` was read because no pageId was given and the
+ * viewer shows another file (or none), naming up to 10 other pages with ids.
+ * Undefined for a one-page file.
+ */
+export function firstPageNote(file: ReplicaFile, selection: McpSelection | undefined) {
+  const pages = file.data.pages as string[];
+  if (pages.length < 2) return undefined;
+  const others = pages.slice(1, 1 + NOTE_PAGES).map((p) => `"${pageName(file, p)}" ${p}`);
+  const more = pages.length - 1 - others.length;
+  return (
+    `no pageId: read the first page "${pageName(file, pages[0]!)}" of file "${file.name}" ` +
+    `(the viewer shows ${selection ? 'another file' : 'no file'}). Other pages: ${others.join(', ')}` +
+    `${more ? ` … +${more} more` : ''}.`
+  );
 }
 
 /** The viewer's page, when the viewer shows this file. */

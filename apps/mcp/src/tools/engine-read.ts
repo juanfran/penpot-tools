@@ -25,7 +25,8 @@ import {
   pageName,
   pageOf,
   resolveIds,
-  viewerPageOf as viewerPage,
+  firstPageNote,
+  viewerPageOf,
 } from './target.ts';
 import { READ_ANNOTATIONS } from './write/schemas.ts';
 
@@ -133,12 +134,12 @@ export async function editableMarkup(args: {
   const ids = await resolveIds(args);
   const ctx = await engine(await requireToken());
   const file = await ctx.store.get(ids.fileId as Uuid);
-  const { pageId, note } = pageForShapes(
-    file,
-    args.pageId,
-    args.shapeId ? [args.shapeId] : [],
-    viewerPage(ids, file.id),
-  );
+  const viewer = viewerPageOf(ids, file.id);
+  const picked = pageForShapes(file, args.pageId, args.shapeId ? [args.shapeId] : [], viewer);
+  const { pageId } = picked;
+  const note =
+    picked.note ??
+    (!args.pageId && !args.shapeId && !viewer ? firstPageNote(file, ids.selection) : undefined);
   const objects = file.data.pagesIndex[pageId as Uuid]!.objects as Record<
     string,
     { name?: string; type?: string }
@@ -305,7 +306,7 @@ export function registerEngineReadTools(server: McpServer): void {
         file,
         args.pageId,
         explicit.length ? explicit : ids.shapeId ? [ids.shapeId] : [],
-        viewerPage(ids, file.id),
+        viewerPageOf(ids, file.id),
       );
       const rootIds = explicit.length
         ? explicit

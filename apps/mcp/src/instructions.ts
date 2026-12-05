@@ -9,9 +9,8 @@ const COMMON = `
 Tools for the Penpot file open in the penpot-tools viewer (http://localhost:3000),
 or any file by fileId/pageId. With no ids, tools use the viewer selection
 (call get_current_selection if unsure; never ask the user for ids;
-list_files lists teams, projects and files). fileId without pageId: the
-viewer's page only if it shows that file, else the page with shapeId, else
-the first page.
+list_files lists teams, projects and files). No pageId: the page holding
+shapeId, else the viewer's page if it shows that file, else the first page.
 
 Read: get_html (code for a shape or page; editable:true = the markup
 write_markup patches), get_page_overview (bounded tree), find (layers by
