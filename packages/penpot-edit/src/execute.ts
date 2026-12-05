@@ -44,6 +44,7 @@ import { simulate } from './simulate.ts';
 import type {
   PenpotWriteClient,
   Precondition,
+  PreconditionKind,
   ReplicaFile,
   Uuid,
   WritePlan,
@@ -54,6 +55,13 @@ export type ChangeValidator = (
   changes: readonly Change[],
   file: ReplicaFile,
 ) => string[] | Promise<string[]>;
+
+/** The revision the caller read an entity at (`undefined`: not checked). */
+export type BaseOf = (target: {
+  kind: PreconditionKind;
+  pageId: Uuid;
+  shapeId: Uuid;
+}) => number | undefined;
 
 export interface ExecuteWriteArgs {
   client: PenpotWriteClient;
@@ -69,9 +77,12 @@ export interface ExecuteWriteArgs {
    * precondition (old → new), like a change made after planning. Without
    * it, only changes made after planning are caught. A revision this store
    * cannot account for (never read here, older than its log, a restored
-   * version) refuses the write.
+   * version, a write of ours whose outcome was lost) refuses the write.
+   *
+   * A function gives each entity its own base (what the caller last read of
+   * that layer, page or asset); `undefined` leaves the entity unchecked.
    */
-  basedOn?: number;
+  basedOn?: number | BaseOf;
   /** Where to record the write for undo. `null` = do not journal. Default: a `Journal` in the default dir. */
   journal?: Journal | null;
   /** In-process queue. Default: the process-wide one. */
@@ -183,22 +194,48 @@ async function executeLockedBody(
     // 1. preconditions ----------------------------------------------------
     let failed: PreconditionFailure[] = checkPreconditions(replica, args.plan.preconditions);
     if (args.basedOn !== undefined) {
-      const log = store.changesSince(fileId, args.basedOn);
-      if (!log.ok) {
-        warnings.push(
-          `cannot check what others changed since revn ${args.basedOn}: ${log.reason}. Nothing was written: read the file again and plan from that.`,
-        );
-        return result(args, writeId, replica.revn, args.plan, {
-          status: 'refused',
-          warnings,
-          since: { revn: args.basedOn, unknown: log.reason },
-        });
+      // Preconditions grouped by the revision their entity was read at.
+      const groups = new Map<number, Precondition[]>();
+      const fixed = typeof args.basedOn === 'number' ? args.basedOn : undefined;
+      if (fixed !== undefined) groups.set(fixed, []);
+      for (const p of args.plan.preconditions) {
+        const b =
+          fixed ??
+          (args.basedOn as BaseOf)({
+            kind: p.kind ?? 'shape',
+            pageId: p.pageId,
+            shapeId: p.shapeId,
+          });
+        if (b === undefined) continue;
+        const g = groups.get(b);
+        if (g) g.push(p);
+        else groups.set(b, [p]);
       }
-      const base = baseConflicts(replica, args.plan.preconditions, log.touches, args.basedOn);
+      const base: PreconditionFailure[] = [];
+      let others: [number, number] | undefined;
+      for (const [revn, ps] of [...groups].sort((a, b) => a[0] - b[0])) {
+        const log = store.changesSince(fileId, revn);
+        if (!log.ok) {
+          warnings.push(
+            `cannot check what others changed since revn ${revn}: ${log.reason}. Nothing was written: read the file again and plan from that.`,
+          );
+          return result(args, writeId, replica.revn, args.plan, {
+            status: 'refused',
+            warnings,
+            since: { revn, unknown: log.reason },
+          });
+        }
+        base.push(...baseConflicts(replica, ps, log.touches, revn));
+        if (log.revns)
+          others = others
+            ? [Math.min(others[0], log.revns[0]), Math.max(others[1], log.revns[1])]
+            : log.revns;
+      }
       // A change since the read explains a change since planning: one line per entity.
       const keys = new Set(base.map(entityKey));
       failed = [...base, ...failed.filter((f) => !keys.has(entityKey(f)))];
-      meta.since = { revn: args.basedOn, ...(log.revns ? { others: log.revns } : {}) };
+      const oldest = Math.min(...groups.keys());
+      if (groups.size) meta.since = { revn: oldest, ...(others ? { others } : {}) };
     }
     let changes = args.plan.changes;
     if (failed.length) {

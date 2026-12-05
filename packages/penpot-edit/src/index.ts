@@ -51,6 +51,8 @@ export {
   applyForeignRow,
   ForeignLog,
   MAX_FOREIGN_ENTRIES,
+  MAX_FOREIGN_TOUCHES,
+  ownWrites,
   type EntityTouch,
   type ForeignEntry,
   type ChangesSince,
@@ -97,6 +99,7 @@ export {
   executeUndo,
   defaultValidator,
   type ExecuteWriteArgs,
+  type BaseOf,
   type ChangeValidator,
 } from './execute.ts';
 
