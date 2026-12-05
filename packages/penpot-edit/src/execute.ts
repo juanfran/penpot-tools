@@ -241,7 +241,9 @@ async function executeLockedBody(
             since: { revn, unknown: log.reason, ...(unchecked.length ? { unchecked } : {}) },
           });
         }
-        base.push(...baseConflicts(replica, ps, log.touches, revn, removed));
+        base.push(
+          ...baseConflicts(replica, ps, log.touches, revn, removed, store.placedByUs(fileId)),
+        );
         if (log.revns)
           others = others
             ? [Math.min(others[0], log.revns[0]), Math.max(others[1], log.revns[1])]

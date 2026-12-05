@@ -259,12 +259,22 @@ export type ReadScope =
 /** Layers whose last read is kept per file (past it the least recently read go). */
 const MAX_SHOWN = 50_000;
 
-function bump(map: Map<string, number>, key: string, revn: number, max: number): void {
+/** `key` read at `revn` (reads only move forward), made the most recent entry. */
+function bump(map: Map<string, number>, key: string, revn: number): void {
   const prev = map.get(key);
-  if (prev !== undefined && prev >= revn) return;
   map.delete(key);
-  map.set(key, revn);
-  while (map.size > max) map.delete(map.keys().next().value!);
+  map.set(key, prev !== undefined && prev > revn ? prev : revn);
+}
+
+/**
+ * Past `max`, keep the `max` most recent entries: one rebuild, linear (not
+ * one eviction per entry, which is quadratic on a Map with many deletes).
+ */
+function cap(map: Map<string, number>, max: number): void {
+  if (map.size <= max) return;
+  const keep = [...map].slice(map.size - max);
+  map.clear();
+  for (const [k, v] of keep) map.set(k, v);
 }
 
 /**
@@ -305,10 +315,15 @@ function readsOf(ctx: EngineContext, fileId: string, revn: number): FileReads {
  */
 export function noteRead(ctx: EngineContext, fileId: string, revn: number, scope: ReadScope): void {
   const r = readsOf(ctx, fileId, revn);
-  if ('page' in scope) bump(r.pages, scope.page, revn, Infinity);
-  else if ('layers' in scope)
-    for (const id of scope.layers) bump(r.shown, `${scope.pageId}|${id}`, revn, MAX_SHOWN);
-  else if ('library' in scope) r.library = Math.max(r.library ?? -1, revn);
+  if ('page' in scope) bump(r.pages, scope.page, revn);
+  else if ('layers' in scope) {
+    // one read past the cap keeps its root and the first layers under it;
+    // they go in last, so the cap keeps them
+    const layers = scope.layers.slice(0, MAX_SHOWN);
+    for (let i = layers.length - 1; i >= 0; i--)
+      bump(r.shown, `${scope.pageId}|${layers[i]!}`, revn);
+    cap(r.shown, MAX_SHOWN);
+  } else if ('library' in scope) r.library = Math.max(r.library ?? -1, revn);
 }
 
 /**
@@ -345,7 +360,8 @@ export function noteOwnWrite(
   if (!r) return;
   for (const c of changes as unknown as Array<Record<string, unknown>>)
     if (c['type'] === 'add-obj' && typeof c['id'] === 'string')
-      bump(r.shown, `${c['pageId'] as string}|${c['id']}`, revn, MAX_SHOWN);
+      bump(r.shown, `${c['pageId'] as string}|${c['id']}`, revn);
+  cap(r.shown, MAX_SHOWN);
 }
 
 /** One page as the converter expects it, read through the replica (callers note what they show). */

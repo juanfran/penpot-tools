@@ -115,7 +115,8 @@ decides. Two windows, one answer (failed preconditions, old → new):
   deletes (`removedBy`): deleting a board takes whatever others put in it, so
   layers they created there or moved in from outside the deleted subtree
   since are a conflict (ones they removed, reordered or moved within it, and
-  ones our own writes added, are not). A
+  ones our own writes created or moved there, recorded as such by the store:
+  `placedByUs`, are not). A
   write of ours supersedes what others had set on the attributes it wrote
   (`ForeignLog.supersede`): after writing over a change knowingly, the next
   write is not refused over our own value. A base the log cannot vouch for
