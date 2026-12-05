@@ -146,10 +146,6 @@ These are not visible in any config; each is pinned by a conformance test.
   `revn` is the pre-save revision, and `lagged` includes our own row.
 - One `update-file` with plain `changes` is all or nothing: a change the
   backend fails on saves none of the request (`concurrency` suite).
-- The devenv (Penpot main) may store a new file's page objects as
-  `penpot/objects-map/v2`, which `getFile` does not decode yet: the suites
-  that seed shapes then fail in setup there; run them against
-  `pnpm penpot:docker up` (2.19.5).
 - The JSON body breaks several change types (uuids in `mov-objects` left as
   strings, kebab-cased `mod-obj` values, typed set ops, whole-page
   `add-page`). Writes therefore go as Transit (`penpot-model/src/wire.ts`).
