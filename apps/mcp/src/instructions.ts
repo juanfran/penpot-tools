@@ -40,7 +40,7 @@ Write (read penpot://write-guide first; it indexes penpot://guide/<topic>):
 - upload_media → <img src="penpot-media:<id>">. undo({writeId}) reverts a write.
 Every write returns writeId, a diff, ALL warnings (read them) and failed
 preconditions. A write is all or nothing, refused if someone else changed what
-it touches since your last read of the page (basedOn: another revn).
+it touches since your last read of it (basedOn: another revn).
 dryRun:true plans and simulates (diff + warnings, nothing written); screenshot:true returns Penpot's render of what changed (dry run:
 an approximate preview). isError = nothing was written. The user refreshes
 Penpot to see changes.`;

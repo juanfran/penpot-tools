@@ -24,6 +24,7 @@ import {
   Journal,
   PenpotClient,
   ReplicaStore,
+  type BaseOf,
   type Change,
   type ClientWarning,
   type PenpotWriteClient,
@@ -61,8 +62,25 @@ export interface EngineContext {
   token: string;
   client: EngineClient;
   store: ReplicaStore;
-  /** `${fileId}|${pageId}` (or `|*`: every page) → revision of the agent's last read. */
-  reads: Map<string, number>;
+  /** File id → what the agent read of it, and at which revision (`noteRead`). */
+  reads: Map<string, FileReads>;
+}
+
+/**
+ * What the agent read of one file in this session: the revision each write
+ * is checked against, per layer (`readBase`).
+ */
+export interface FileReads {
+  /** The first read of the file: the base of what it never read itself. */
+  first: number;
+  /** Page id → a read of the whole page. */
+  pages: Map<string, number>;
+  /** `${pageId}|${shapeId}` → a read of the layer and everything under it. */
+  subtrees: Map<string, number>;
+  /** `${pageId}|${shapeId}` → a read of the layer alone (a listing of it). */
+  layers: Map<string, number>;
+  /** Tokens, library colours / typographies, components. */
+  library?: number;
 }
 
 /** What the runtime hands a client it builds. */
@@ -207,30 +225,80 @@ export async function readFile(fileId: string, token?: string): Promise<ReplicaF
   return ctx.store.get(fileId as Uuid);
 }
 
-/**
- * The agent read `pageId` of the file (`*`: every page) at `revn`: what it
- * decides from now on is based on that. Reads only move forward.
- */
-export function noteRead(ctx: EngineContext, fileId: string, pageId: string, revn: number): void {
-  const key = `${fileId}|${pageId}`;
-  if ((ctx.reads.get(key) ?? -1) < revn) ctx.reads.set(key, revn);
+/** What a read showed the agent (see {@link noteRead}). */
+export type ReadScope =
+  /** a whole page (get_html / get_screenshot of the page) */
+  | { page: string }
+  /** layers and everything under them (get_html / get_screenshot of a layer) */
+  | { pageId: string; subtrees: readonly string[] }
+  /** these layers alone (listed by get_page_overview) */
+  | { layers: ReadonlyArray<{ pageId: string; id: string }> }
+  /** tokens and library assets (get_page_tokens) */
+  | { library: true }
+  /** no layer's state (find, lint): only starts the session's reads of the file */
+  | { file: true };
+
+/** Subtree / layer reads kept per file (past it the least recently read go). */
+const MAX_READ_KEYS = 5000;
+
+function bump(map: Map<string, number>, key: string, revn: number): void {
+  const prev = map.get(key);
+  if (prev !== undefined && prev >= revn) return;
+  map.delete(key);
+  map.set(key, revn);
+  while (map.size > MAX_READ_KEYS) map.delete(map.keys().next().value!);
 }
 
 /**
- * The default `basedOn` of a write on `pageId`: the agent's last read of
- * that page (or of every page), else its last read of any page of the file;
- * undefined when it read nothing of the file in this session.
+ * The agent read `scope` of the file at `revn`: what it decides about those
+ * layers from now on is based on that. A read of one layer moves only that
+ * layer's base (and its children's for a subtree), never the page's. Reads
+ * only move forward.
  */
-export function readBase(ctx: EngineContext, fileId: string, pageId: string): number | undefined {
-  const page = ctx.reads.get(`${fileId}|${pageId}`);
-  const all = ctx.reads.get(`${fileId}|*`);
-  if (page !== undefined || all !== undefined) return Math.max(page ?? -1, all ?? -1);
-  let any: number | undefined;
-  for (const [k, v] of ctx.reads) if (k.startsWith(`${fileId}|`)) any = Math.max(any ?? -1, v);
-  return any;
+export function noteRead(ctx: EngineContext, fileId: string, revn: number, scope: ReadScope): void {
+  let r = ctx.reads.get(fileId);
+  if (!r) {
+    r = { first: revn, pages: new Map(), subtrees: new Map(), layers: new Map() };
+    ctx.reads.set(fileId, r);
+  }
+  if ('page' in scope) bump(r.pages, scope.page, revn);
+  else if ('subtrees' in scope)
+    for (const id of scope.subtrees) bump(r.subtrees, `${scope.pageId}|${id}`, revn);
+  else if ('layers' in scope)
+    for (const l of scope.layers) bump(r.layers, `${l.pageId}|${l.id}`, revn);
+  else if ('library' in scope) r.library = Math.max(r.library ?? -1, revn);
 }
 
-/** One page as the converter expects it, read through the replica (a read of that page). */
+/**
+ * The default `basedOn` of a write: for each layer it relies on, the last
+ * read that showed that layer (the page, the layer, a subtree holding it);
+ * for tokens and library assets the last `get_page_tokens`; else the first
+ * read of the file in this session. Undefined when the agent read nothing of
+ * the file (no check, as before).
+ */
+export function readBase(ctx: EngineContext, fileId: string): BaseOf | undefined {
+  const r = ctx.reads.get(fileId);
+  if (!r) return undefined;
+  return ({ kind, pageId, shapeId }) => {
+    if (kind === 'page') return r.pages.get(shapeId) ?? r.first;
+    if (kind !== 'shape') return r.library ?? r.first;
+    let b = Math.max(r.pages.get(pageId) ?? -1, r.layers.get(`${pageId}|${shapeId}`) ?? -1);
+    if (r.subtrees.size) {
+      const objects = ctx.store.peek(fileId as Uuid)?.data.pagesIndex[pageId as Uuid]?.objects as
+        | Record<string, { parentId?: string } | undefined>
+        | undefined;
+      let id: string | undefined = shapeId;
+      for (let guard = 0; id && guard < 500; guard++) {
+        b = Math.max(b, r.subtrees.get(`${pageId}|${id}`) ?? -1);
+        const parent: string | undefined = objects?.[id]?.parentId;
+        id = parent && parent !== id ? parent : undefined;
+      }
+    }
+    return b >= 0 ? b : r.first;
+  };
+}
+
+/** One page as the converter expects it, read through the replica (callers note what they show). */
 export async function loadPage(token: string, fileId: string, pageId: string): Promise<Page> {
   const ctx = await engine(token);
   const file = await ctx.store.get(fileId as Uuid);
@@ -242,7 +310,6 @@ export async function loadPage(token: string, fileId: string, pageId: string): P
         .join(', ')}).`,
     );
   }
-  noteRead(ctx, fileId, pageId, file.revn);
   return page;
 }
 

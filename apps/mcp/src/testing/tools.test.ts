@@ -576,7 +576,7 @@ describe('concurrent edits since the last read (every write tool)', () => {
     });
     expect(ok.isError, ok.text).toBe(false);
     expect(ok.text).toMatch(
-      /others saved revn 1 since your last read of this page \(revn 0\); none of it touches/,
+      /others saved revn 1 since your last read of those layers \(revn 0\); none of it touches/,
     );
     expect(shape(fx.ids.button)['name']).toBe('Cook now');
     expect(fillOf(fx.ids.button)).toBe('#000000');
@@ -676,8 +676,108 @@ describe('concurrent edits since the last read (every write tool)', () => {
     });
     expect(res.isError).toBe(true);
     expect(res.text).toMatch(/cannot check what others changed since revn 9/);
-    expect(res.text).toMatch(/next: re-read the page/);
+    expect(res.text).toMatch(/next: re-read what this write changes/);
     expect(updates()).toHaveLength(0);
+  });
+
+  it('reading other layers (or tokens, lint, find) does not move the base of the one written', async () => {
+    await setup();
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.card });
+    designerRecolours();
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.note });
+    await h!.callTool('get_html', { shapeId: fx.ids.chips });
+    await h!.callTool('find', { selector: { name: 'Note' } });
+    await h!.callTool('find', { selector: { name: 'Cook button' }, allPages: true });
+    await h!.callTool('get_page_tokens');
+    await h!.callTool('lint');
+    await h!.callTool('get_screenshot', { shapeId: fx.ids.note });
+    const op = { op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } };
+    const res = await h!.callTool('edit', { ops: [op] });
+    expect(res.isError, res.text).toBe(true);
+    expect(res.text).toMatch(/since your read at revn 0: fills: #e4572e → #000000/);
+    expect(fillOf(fx.ids.button)).toBe('#000000');
+    // a read that shows the button (its subtree, here the card's) moves its base
+    await h!.callTool('get_html', { shapeId: fx.ids.card });
+    const again = await h!.callTool('edit', { ops: [op] });
+    expect(again.isError, again.text).toBe(false);
+    expect(fillOf(fx.ids.button)).toBe('#2e86e4');
+  });
+
+  it('after writing over a change knowingly (basedOn), later writes of it are not refused', async () => {
+    await setup();
+    await h!.callTool('find', { selector: { name: 'Cook button' } });
+    designerRecolours();
+    const set = (c: string) => [
+      { op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: c }] } },
+    ];
+    expect((await h!.callTool('edit', { ops: set('#2e86e4') })).isError).toBe(true);
+    const over = await h!.callTool('edit', { ops: set('#2e86e4'), basedOn: 1 });
+    expect(over.isError, over.text).toBe(false);
+    const next = await h!.callTool('edit', { ops: set('#ff0000') });
+    expect(next.isError, next.text).toBe(false);
+    expect(fillOf(fx.ids.button)).toBe('#ff0000');
+    // a new change of theirs is caught again
+    designerRecolours('#111111');
+    const caught = await h!.callTool('edit', { ops: set('#00ff00') });
+    expect(caught.isError).toBe(true);
+    expect(caught.text).toMatch(/→ #111111/);
+  });
+
+  it('a flow child the layout moved (a sibling changed) can still be resized', async () => {
+    await setup();
+    await h!.callTool('get_page_overview');
+    // the designer widens chip A: the flex row moves chip B along
+    const a = shape(fx.ids.chipA) as { width: number; selrect: Record<string, number> };
+    const b = shape(fx.ids.chipB) as {
+      x: number;
+      selrect: Record<string, number>;
+      points: Array<{ x: number; y: number }>;
+    };
+    const dx = 30;
+    h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mod-obj',
+        pageId: fx.file.pageId,
+        id: fx.ids.chipA,
+        operations: [
+          { type: 'set', attr: 'width', val: a.width + dx },
+          {
+            type: 'set',
+            attr: 'selrect',
+            val: { ...a.selrect, width: a.width + dx, x2: a.selrect['x2']! + dx },
+          },
+        ],
+      },
+      {
+        type: 'mod-obj',
+        pageId: fx.file.pageId,
+        id: fx.ids.chipB,
+        operations: [
+          { type: 'set', attr: 'x', val: b.x + dx },
+          {
+            type: 'set',
+            attr: 'selrect',
+            val: {
+              ...b.selrect,
+              x: b.selrect['x']! + dx,
+              x1: b.selrect['x1']! + dx,
+              x2: b.selrect['x2']! + dx,
+            },
+          },
+          { type: 'set', attr: 'points', val: b.points.map((p) => ({ ...p, x: p.x + dx })) },
+        ],
+      },
+    ] as unknown as Change[]);
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'resize', ids: fx.ids.chipB, height: 40 }],
+    });
+    expect(res.isError, res.text).toBe(false);
+    // chip A's own size is the designer's: resizing it is a conflict
+    const onA = await h!.callTool('edit', {
+      ops: [{ op: 'resize', ids: fx.ids.chipA, width: 50 }],
+    });
+    expect(onA.isError).toBe(true);
+    expect(onA.text).toMatch(/changed by someone else since your read at revn 0: .*width/);
   });
 });
 

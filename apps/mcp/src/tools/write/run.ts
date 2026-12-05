@@ -63,7 +63,7 @@ export interface WriteCall {
   summarisedPages?: ReadonlySet<string>;
   /**
    * The revision the agent's decision is based on (the tool's `basedOn`).
-   * Default: its last read of the page (`readBase`); a markup patch has its
+   * Default: per layer, its last read of that layer (`readBase`); a markup patch has its
    * own (the header's read snapshot) and takes only an explicit one.
    */
   basedOn?: number;
@@ -328,10 +328,10 @@ export function sinceLines(res: WriteResult, explicit: boolean): string[] {
   if (!since) return [];
   const read = explicit
     ? `basedOn ${since.revn}`
-    : `your last read of this page (revn ${since.revn})`;
+    : `your last read of those layers (revn ${since.revn})`;
   if (since.unknown)
     return [
-      `next: re-read the page (get_html, find, get_page_overview…) and send the write again; ${read} cannot be checked.`,
+      `next: re-read what this write changes (get_html or get_screenshot of those layers or of the page; get_page_tokens for tokens) and send it again; ${read} cannot be checked.`,
     ];
   const conflicts = res.failedPreconditions.filter((f) => f.since !== undefined).length;
   if (conflicts)
@@ -429,7 +429,7 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   const measured = await completeTexts(ctx, call.base, call.plan, pageId);
   // One call = one decision: all of it or nothing, unless the tool opted out.
   const plan = call.atomic === false ? measured.plan : { ...measured.plan, atomic: true };
-  const basedOn = call.basedOn ?? (call.markup ? undefined : readBase(ctx, fileId, pageId));
+  const basedOn = call.basedOn ?? (call.markup ? undefined : readBase(ctx, fileId));
   const res = await executeWrite({
     client: ctx.client,
     store: ctx.store,

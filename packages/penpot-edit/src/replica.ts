@@ -16,7 +16,13 @@
  */
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from './apply/index.ts';
-import { applyForeignRow, diffReplicas, ForeignLog, type ChangesSince } from './changelog.ts';
+import {
+  applyForeignRow,
+  diffReplicas,
+  ForeignLog,
+  ownWrites,
+  type ChangesSince,
+} from './changelog.ts';
 import type { PenpotWriteClient, ReplicaFile, UpdateFileResponse, Uuid } from './types.ts';
 
 interface Entry {
@@ -203,22 +209,26 @@ export class ReplicaStore {
       .filter((l) => l.revn > entry.file.revn)
       .sort((a, b) => a.revn - b.revn);
     const log = this.logs.get(fileId);
-    for (const l of ordered) {
+    for (const [i, l] of ordered.entries()) {
       const foreign = !opts.ownSessionId || l.sessionId !== opts.ownSessionId;
       try {
         const from = entry.file.revn;
         if (foreign) {
           const row = applyForeignRow(entry.file, l.changes ?? []);
-          if (row.report.approximate.length) entry.stale = true;
+          // what it changed up to a failure is logged too: the copy has it
+          log?.add({ fromRevn: from, revn: l.revn, touches: row.touches });
+          if (row.error !== undefined) throw row.error;
+          if (row.report?.approximate.length) entry.stale = true;
           if (!row.complete) {
             // applied, but we cannot say what it changed: the refetch will
             entry.stale = true;
             entry.foreignPending ??= from;
           }
-          log?.add({ fromRevn: from, revn: l.revn, touches: row.touches });
         } else {
-          const report = applyChanges(entry.file, l.changes ?? []);
+          const changes = l.changes ?? [];
+          const report = applyChanges(entry.file, changes);
           if (report.approximate.length) entry.stale = true;
+          log?.supersede(ownWrites(changes));
         }
       } catch (err) {
         // An unsupported change type, or a change in a form we do not expect
@@ -228,6 +238,10 @@ export class ReplicaStore {
         void err;
         entry.stale = true;
         if (foreign) entry.foreignPending ??= entry.file.revn;
+        // A row of ours not (fully) replayed would look like someone else's
+        // in the refetch: restart the log there instead.
+        if (ordered.slice(i).some((x) => opts.ownSessionId && x.sessionId === opts.ownSessionId))
+          entry.ownOutcomeUnknown = true;
         result.needsRefetch = true;
         return result;
       }
@@ -279,7 +293,9 @@ export class ReplicaStore {
         ...(missed ? { foreignPending: baseRevn } : {}),
         fetchedAt: Date.now(),
       });
-      if (!this.logs.has(fileId)) this.logs.set(fileId, new ForeignLog(baseRevn));
+      const log = this.logs.get(fileId);
+      if (log) log.supersede(ownWrites(args.changes));
+      else this.logs.set(fileId, new ForeignLog(baseRevn));
       return {
         applied: lagged.length,
         needsRefetch: false,
@@ -297,7 +313,9 @@ export class ReplicaStore {
     ].sort((a, b) => a.revn - b.revn);
     const r = this.ingestLagged(fileId, replay, { ownSessionId: sessionId });
     if (!r.needsRefetch && entry.file.revn < newRevn) entry.file.revn = newRevn;
-    r.revn = entry.file.revn;
+    // A replay that stopped leaves the copy behind (refetched next): the
+    // write itself is at the server's revision all the same.
+    r.revn = Math.max(entry.file.revn, newRevn);
     if (args.approximate) this.invalidate(fileId);
     return r;
   }

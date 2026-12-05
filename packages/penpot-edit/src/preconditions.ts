@@ -8,7 +8,17 @@ import { parseSvgPath, toCamel, type Change } from '@penpot-tools/penpot-model';
 import { getChildrenIds } from './apply/util.ts';
 import type { EntityTouch } from './changelog.ts';
 import { entityKey } from './partition.ts';
-import type { Precondition, PreconditionKind, ReplicaFile, Uuid } from './types.ts';
+import type {
+  Precondition,
+  PreconditionKind,
+  ReplicaFile,
+  TokenModel,
+  TokenSetModel,
+  TokenThemeModel,
+  Uuid,
+} from './types.ts';
+import type { Objects } from './apply/util.ts';
+import { derivedAttrs } from './undo-derived.ts';
 
 /** `attrs: ['*']` in a precondition = every attribute of the shape/entity. */
 export const ALL_ATTRS = '*';
@@ -246,11 +256,31 @@ function changeDetail(attr: string, then: string, now: string): string {
  * does not exist. Server timestamps (`modifiedAt`) are left out: they move
  * on every save and say nothing about the content.
  */
+/** Token sets, tokens and themes by id, for many lookups on one file. */
+export interface TokenIndex {
+  sets: Map<Uuid, TokenSetModel>;
+  /** `${setId}|${tokenId}` */
+  tokens: Map<string, TokenModel>;
+  themes: Map<Uuid, TokenThemeModel>;
+}
+
+export function tokenIndex(file: ReplicaFile): TokenIndex {
+  const idx: TokenIndex = { sets: new Map(), tokens: new Map(), themes: new Map() };
+  for (const s of file.tokens?.sets ?? []) {
+    idx.sets.set(s.id, s);
+    for (const t of s.tokens) idx.tokens.set(`${s.id}|${t.id}`, t);
+  }
+  for (const t of file.tokens?.themes ?? []) idx.themes.set(t.id, t);
+  return idx;
+}
+
+/** `index`: a {@link tokenIndex} of `file`, for token lookups in a loop. */
 export function lookupEntity(
   file: ReplicaFile,
   kind: PreconditionKind,
   container: Uuid,
   id: Uuid,
+  index?: TokenIndex,
 ): Rec | undefined {
   const strip = (o: unknown): Rec | undefined => {
     if (!o || typeof o !== 'object') return undefined;
@@ -273,15 +303,16 @@ export function lookupEntity(
     case 'component':
       return strip((file.data.components as Rec | undefined)?.[id]);
     case 'token': {
+      if (index) return strip(index.tokens.get(`${container}|${id}`));
       const set = file.tokens?.sets.find((s) => s.id === container);
       return strip(set?.tokens.find((t) => t.id === id));
     }
     case 'token-set': {
-      const set = file.tokens?.sets.find((s) => s.id === id);
+      const set = index ? index.sets.get(id) : file.tokens?.sets.find((s) => s.id === id);
       return set ? (strip(set) as Rec) : undefined;
     }
     case 'token-theme': {
-      const t = file.tokens?.themes.find((x) => x.id === id);
+      const t = index ? index.themes.get(id) : file.tokens?.themes.find((x) => x.id === id);
       return t ? { ...(strip(t) as Rec), sets: [...t.sets].sort() } : undefined;
     }
   }
@@ -411,7 +442,10 @@ function rank(attr: string): number {
  * from what it was at the read (changed and changed back is no conflict);
  * `*` covers every attribute; `[]` only the entity's existence. Entities
  * created since the read are not conflicts (the caller could not rely on
- * them), nor are shapes the plan creates (`hash: null`).
+ * them), nor are shapes the plan creates (`hash: null`). Attributes the
+ * layout or the content recomputes (a flow child's position, a hugging or
+ * filling size, a text's line layout: `derivedAttrs`) are not someone's
+ * edit of that layer: a sibling resized in a flex board moves it.
  */
 export function baseConflicts(
   now: ReplicaFile,
@@ -439,9 +473,15 @@ export function baseConflicts(
     if (p.attrs.length === 0) continue;
     const all = p.attrs.includes(ALL_ATTRS);
     const covered = all ? [...new Set([...Object.keys(before), ...Object.keys(cur)])] : p.attrs;
+    const objects =
+      kind === 'shape'
+        ? (now.data.pagesIndex[p.pageId]?.objects as Objects | undefined)
+        : undefined;
+    const derived = objects ? derivedAttrs(objects, cur as never) : undefined;
     const changed = covered.filter(
       (a) =>
         (t.attrs.has(ALL_ATTRS) || t.attrs.has(a)) &&
+        !derived?.has(a) &&
         JSON.stringify(canonical(before[a], a)) !== JSON.stringify(canonical(cur[a], a)),
     );
     if (!changed.length) continue;

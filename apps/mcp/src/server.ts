@@ -12,6 +12,8 @@ import {
   convertShapeToCode,
   getPageOverview,
   getPageTokens,
+  type PageOverview,
+  type PageTreeNode,
 } from './convert.ts';
 import { commentsSection, describePageCodeBundle, describeShapeCodeBundle } from './format.ts';
 import { loadPageThreads, resolveDesignComments, type ThreadsResult } from './comments.ts';
@@ -230,6 +232,18 @@ export function createServer(opts: CreateServerOptions): McpServer {
   return server;
 }
 
+/** Layer ids an overview lists (its tree and its matches). */
+function listedIds(o: PageOverview): string[] {
+  const out: string[] = [];
+  const walk = (n: PageTreeNode) => {
+    if (n.type !== 'page') out.push(n.id);
+    for (const c of n.children ?? []) walk(c);
+  };
+  if (o.tree) walk(o.tree);
+  for (const m of o.matches ?? []) out.push(m.id);
+  return out;
+}
+
 function registerReadTools(server: McpServer): void {
   server.registerTool(
     'get_current_selection',
@@ -366,10 +380,21 @@ function registerReadTools(server: McpServer): void {
             comments,
           });
       }
+      const ctx = await engine(token);
+      const seen = ctx.store.peek(target.fileId as never);
+      if (seen)
+        noteRead(
+          ctx,
+          target.fileId,
+          seen.revn,
+          target.shapeId
+            ? { pageId: target.pageId, subtrees: [target.shapeId] }
+            : { page: target.pageId },
+        );
       const content: ToolResult['content'] = [{ type: 'text', text }];
       if (args.includeScreenshot) {
         const shot = await takeShot({
-          ctx: await engine(token),
+          ctx,
           fileId: target.fileId,
           pageId: target.pageId,
           ids: target.shapeId ? [target.shapeId] : [],
@@ -435,9 +460,12 @@ function registerReadTools(server: McpServer): void {
       const token = await requireToken();
       // tokens and library are file-level: a fileId alone is enough
       const ids = await resolveIds({ fileId, pageId });
-      const file = await (await engine(token)).store.get(ids.fileId as never);
+      const ctx = await engine(token);
+      const file = await ctx.store.get(ids.fileId as never);
       const page = { fileId: ids.fileId, pageId: pageOf(file, ids.pageId) };
       const bundle = await getPageTokens(token, page.fileId, page.pageId);
+      // tokens and library assets, not the page's layers
+      noteRead(ctx, file.id, file.revn, { library: true });
       const firstPage = !ids.pageId && file.data.pages.length > 1;
       const text = [
         `# Tokens — file "${file.name}" · page "${bundle.pageName}"${firstPage ? ' (first page; pageId for another)' : ''} · revn ${file.revn}`,
@@ -513,7 +541,13 @@ function registerReadTools(server: McpServer): void {
         maxResults: args.maxResults,
       });
       const { pageName, pageId: pid, fileId: fid, tree, treeMeta, ...rest } = overview;
-      const revn = (await engine(token)).store.peek(page.fileId as never)?.revn;
+      const ctx = await engine(token);
+      const revn = ctx.store.peek(page.fileId as never)?.revn;
+      // a read of the layers it lists (bounds, layout, texts), not of the page
+      if (revn !== undefined)
+        noteRead(ctx, page.fileId, revn, {
+          layers: listedIds(overview).map((id) => ({ pageId: page.pageId, id })),
+        });
       return ok(
         JSON.stringify({
           pageName,
@@ -592,7 +626,13 @@ function registerReadTools(server: McpServer): void {
       });
       // a look at the page is a read too (what the agent decides next is based on it)
       const seen = ctx.store.peek(resolved.fileId as never);
-      if (seen) noteRead(ctx, resolved.fileId, resolved.pageId, seen.revn);
+      if (seen)
+        noteRead(
+          ctx,
+          resolved.fileId,
+          seen.revn,
+          shapeId ? { pageId: resolved.pageId, subtrees: [shapeId] } : { page: resolved.pageId },
+        );
       const what = shapeId ? `shape ${shapeId}` : `page ${resolved.pageId}`;
       if (savePath !== undefined) {
         const saved = await saveScreenshot(shot.output, savePath, { overwrite });

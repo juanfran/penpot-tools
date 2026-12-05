@@ -22,7 +22,13 @@ import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from './apply/index.ts';
 import { deepEqual, getChildrenIds, type Objects } from './apply/util.ts';
 import { entityKey } from './partition.ts';
-import { ALL_ATTRS, canonical, lookupEntity } from './preconditions.ts';
+import {
+  ALL_ATTRS,
+  canonical,
+  lookupEntity,
+  tokenIndex,
+  type TokenIndex,
+} from './preconditions.ts';
 import type { PreconditionKind, ReplicaFile, Uuid } from './types.ts';
 
 type Rec = Record<string, unknown>;
@@ -52,6 +58,11 @@ export type ChangesSince =
 
 /** Foreign entries kept per file; older bases are refused as unverifiable. */
 export const MAX_FOREIGN_ENTRIES = 200;
+/**
+ * Entities logged per file, all entries together (each keeps the entity as
+ * it was): past it the oldest entries go, as past `MAX_FOREIGN_ENTRIES`.
+ */
+export const MAX_FOREIGN_TOUCHES = 20_000;
 
 const keyOf = (kind: PreconditionKind, container: Uuid, id: Uuid) =>
   entityKey({ kind, pageId: container, shapeId: id });
@@ -131,6 +142,8 @@ function tokenRefs(file: ReplicaFile): Ref[] {
 export function diffReplicas(prev: ReplicaFile, next: ReplicaFile): Map<string, EntityTouch> {
   const out = new Map<string, EntityTouch>();
   const seen = new Set<string>();
+  const prevIdx = tokenIndex(prev);
+  const nextIdx = tokenIndex(next);
   for (const file of [prev, next]) {
     for (const r of allRefs(file)) {
       const key = keyOf(r.kind, r.container, r.id);
@@ -141,8 +154,8 @@ export function diffReplicas(prev: ReplicaFile, next: ReplicaFile): Map<string, 
         r.kind,
         r.container,
         r.id,
-        lookupEntity(prev, r.kind, r.container, r.id),
-        lookupEntity(next, r.kind, r.container, r.id),
+        lookupEntity(prev, r.kind, r.container, r.id, prevIdx),
+        lookupEntity(next, r.kind, r.container, r.id, nextIdx),
       );
     }
   }
@@ -253,8 +266,10 @@ function candidates(file: ReplicaFile, change: Change): Ref[] | null {
 
 /**
  * Apply another session's row to `file` (in place) and return what it
- * changed, entity by entity. `null` when a change could not be attributed:
- * the row is applied all the same, and the caller marks the log incomplete.
+ * changed, entity by entity. `complete: false` when a change could not be
+ * attributed: the row is applied all the same, and the caller has the
+ * refetch log the rest. A row that fails partway (`error`) is left half
+ * applied: what it changed up to there is still in `touches`.
  */
 export function applyForeignRow(
   file: ReplicaFile,
@@ -262,7 +277,8 @@ export function applyForeignRow(
 ): {
   touches: Map<string, EntityTouch>;
   complete: boolean;
-  report: ReturnType<typeof applyChanges>;
+  report?: ReturnType<typeof applyChanges>;
+  error?: unknown;
 } {
   const refs = new Map<string, Ref>();
   let complete = true;
@@ -275,12 +291,20 @@ export function applyForeignRow(
     for (const r of list) refs.set(keyOf(r.kind, r.container, r.id), r);
   }
   const before = new Map<string, Rec | undefined>();
+  let idx: TokenIndex | undefined = refs.size > 8 ? tokenIndex(file) : undefined;
   for (const [k, r] of refs) {
-    const e = lookupEntity(file, r.kind, r.container, r.id);
+    const e = lookupEntity(file, r.kind, r.container, r.id, idx);
     before.set(k, e ? structuredClone(e) : undefined);
   }
-  const report = applyChanges(file, changes as Change[]);
+  let report: ReturnType<typeof applyChanges> | undefined;
+  let error: unknown;
+  try {
+    report = applyChanges(file, changes as Change[]);
+  } catch (err) {
+    error = err;
+  }
   const touches = new Map<string, EntityTouch>();
+  idx = refs.size > 8 ? tokenIndex(file) : undefined;
   for (const [k, r] of refs)
     touch(
       touches,
@@ -288,14 +312,86 @@ export function applyForeignRow(
       r.container,
       r.id,
       before.get(k),
-      lookupEntity(file, r.kind, r.container, r.id),
+      lookupEntity(file, r.kind, r.container, r.id, idx),
     );
-  return { touches, complete, report };
+  return error === undefined
+    ? { touches, complete, ...(report ? { report } : {}) }
+    : { touches, complete: false, error };
+}
+
+/**
+ * What our own changes set, entity by entity (`*`: the whole entity): after
+ * our write those values are ours, whatever others had set before
+ * (`ForeignLog.supersede`). Change types not listed set nothing here.
+ */
+export function ownWrites(changes: readonly Change[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const none = '' as Uuid;
+  const add = (kind: PreconditionKind, container: Uuid, id: unknown, attrs: string[]) => {
+    if (typeof id !== 'string' || !attrs.length) return;
+    const key = keyOf(kind, container, id as Uuid);
+    const set = out.get(key) ?? new Set<string>();
+    for (const a of attrs) set.add(a);
+    out.set(key, set);
+  };
+  for (const change of changes) {
+    const c = change as unknown as Rec;
+    const pageId = c['pageId'] as Uuid;
+    switch (change.type) {
+      case 'mod-obj': {
+        const ops = (c['operations'] as Rec[] | undefined) ?? [];
+        const attrs = ops.flatMap((o) =>
+          o['type'] === 'set'
+            ? [String(o['attr'])]
+            : o['type'] === 'set-touched'
+              ? ['touched']
+              : o['type'] === 'set-remote-synced'
+                ? ['remoteSynced']
+                : [],
+        );
+        add('shape', pageId, c['id'], attrs);
+        break;
+      }
+      case 'add-obj':
+      case 'del-obj':
+        add('shape', pageId, c['id'], [ALL_ATTRS]);
+        break;
+      case 'mov-objects':
+        for (const id of (c['shapes'] as unknown[] | undefined) ?? [])
+          add('shape', pageId, id, ['parentId', 'frameId']);
+        break;
+      case 'add-color':
+      case 'mod-color':
+      case 'del-color':
+        add('color', none, c['id'] ?? (c['color'] as Rec | undefined)?.['id'], [ALL_ATTRS]);
+        break;
+      case 'add-typography':
+      case 'mod-typography':
+      case 'del-typography':
+        add('typography', none, c['id'] ?? (c['typography'] as Rec | undefined)?.['id'], [
+          ALL_ATTRS,
+        ]);
+        break;
+      case 'add-component':
+      case 'mod-component':
+      case 'del-component':
+        add('component', none, c['id'], [ALL_ATTRS]);
+        break;
+      case 'set-token':
+        add('token', c['setId'] as Uuid, c['tokenId'], [ALL_ATTRS]);
+        break;
+      default:
+        break;
+    }
+  }
+  return out;
 }
 
 /** The foreign change log of one file. */
 export class ForeignLog {
   private entries: ForeignEntry[] = [];
+  /** Touches in all entries (bounded by `MAX_FOREIGN_TOUCHES`). */
+  private size = 0;
 
   /** Bases at or after this revision can be checked. */
   constructor(public coveredFrom: number) {}
@@ -303,8 +399,10 @@ export class ForeignLog {
   add(entry: ForeignEntry): void {
     if (!entry.touches.size) return;
     this.entries.push(entry);
-    while (this.entries.length > MAX_FOREIGN_ENTRIES) {
+    this.size += entry.touches.size;
+    while (this.entries.length > MAX_FOREIGN_ENTRIES || this.size > MAX_FOREIGN_TOUCHES) {
       const dropped = this.entries.shift()!;
+      this.size -= dropped.touches.size;
       this.coveredFrom = dropped.revn;
     }
   }
@@ -312,7 +410,29 @@ export class ForeignLog {
   /** Forget everything before `revn` (a change we could not attribute, a restore). */
   reset(revn: number): void {
     this.entries = [];
+    this.size = 0;
     this.coveredFrom = revn;
+  }
+
+  /**
+   * Our own write set these attributes (`ownWrites`): what others had set
+   * there before is overwritten, so it no longer conflicts with what the
+   * caller writes next (they chose to write over it, e.g. with an explicit
+   * `basedOn` past that change).
+   */
+  supersede(own: ReadonlyMap<string, ReadonlySet<string>>): void {
+    if (!own.size) return;
+    for (const e of this.entries) {
+      for (const [key, attrs] of own) {
+        const t = e.touches.get(key);
+        if (!t) continue;
+        if (!attrs.has(ALL_ATTRS)) for (const a of attrs) t.attrs.delete(a);
+        if (attrs.has(ALL_ATTRS) || !t.attrs.size) {
+          e.touches.delete(key);
+          this.size--;
+        }
+      }
+    }
   }
 
   /**

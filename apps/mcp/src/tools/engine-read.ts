@@ -149,7 +149,12 @@ export async function editableMarkup(args: {
     throw new Error(`Shape ${target} not found on page "${pageName(file, pageId)}" ${pageId}`);
   }
   const read = rememberRead(file);
-  noteRead(ctx, file.id, pageId, file.revn);
+  noteRead(
+    ctx,
+    file.id,
+    file.revn,
+    target === 'page' ? { page: pageId } : { pageId, subtrees: [target] },
+  );
   const markup = await toEditableMarkup(file, target === 'page' ? [] : [target], {
     ...EDITABLE_OPTIONS,
     ...(args.maxPathLength ? { maxPathLength: args.maxPathLength } : {}),
@@ -245,7 +250,8 @@ export function registerEngineReadTools(server: McpServer): void {
         limit: args.limit ?? (args.selector['limit'] === undefined ? 50 : undefined),
         ...(args.offset ? { offset: args.offset } : {}),
       });
-      noteRead(ctx, file.id, pageId ?? '*', file.revn);
+      // finding a layer does not show its state: not a read of any layer
+      noteRead(ctx, file.id, file.revn, { file: true });
       const from = args.offset ?? 0;
       const partial = res.truncated || from > 0;
       const shown = from
@@ -320,7 +326,8 @@ export function registerEngineReadTools(server: McpServer): void {
         ...(rootIds ? { rootIds: rootIds as Uuid[] } : {}),
         ...(args.checks ? { checks: args.checks as LintCheck[] } : {}),
       });
-      noteRead(ctx, file.id, pageId, file.revn);
+      // issues name layers, they do not show them: not a read of any layer
+      noteRead(ctx, file.id, file.revn, { file: true });
       const lines = [
         `lint: ${res.issues.length} issue(s) in ${res.checked} layer(s) · page "${pageName(file, pageId)}"${rootIds ? ` · ${rootIds.length} subtree(s)` : ''} · revn ${file.revn}`,
         ...(note ? [`note: ${note}`] : []),

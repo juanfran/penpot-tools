@@ -8,7 +8,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
-import { diffReplicas, ForeignLog, MAX_FOREIGN_ENTRIES } from './changelog.ts';
+import {
+  applyForeignRow,
+  diffReplicas,
+  ForeignLog,
+  MAX_FOREIGN_ENTRIES,
+  MAX_FOREIGN_TOUCHES,
+} from './changelog.ts';
 import { executeWrite } from './execute.ts';
 import { Journal } from './journal.ts';
 import { planEdit } from './ops/plan.ts';
@@ -342,5 +348,143 @@ describe('multi-op edits are atomic by default', () => {
     const fetches = store.fetches;
     await store.get(f.id);
     expect(store.fetches).toBe(fetches + 1);
+  });
+});
+
+describe('review fixes', () => {
+  it('per-entity bases: each layer is checked from its own read', async () => {
+    const { store, client, f, p, a, b, common, edit } = setup();
+    await store.get(f.id);
+    client.externalEdit(f.id, [setFills(p, a.id, '#ff0000'), setFills(p, b.id, '#ff0000')]);
+    await store.get(f.id);
+    // a was read before the change (0), b after it (1)
+    const baseOf = ({ shapeId }: { shapeId: Uuid }) => (shapeId === a.id ? 0 : 1);
+    const onB = await edit([{ op: 'set', ids: [b.id], props: { fills: fill('#00ff00') } }]);
+    const okB = await executeWrite({ ...common, plan: onB, basedOn: baseOf });
+    expect(okB.status).toBe('written');
+    const onA = await edit([{ op: 'set', ids: [a.id], props: { fills: fill('#00ff00') } }]);
+    const noA = await executeWrite({ ...common, plan: onA, basedOn: baseOf });
+    expect(noA.status).toBe('refused');
+    expect(noA.failedPreconditions[0]!.reason).toMatch(/since your read at revn 0: fills/);
+    // an entity with no base is not checked
+    const free = await executeWrite({ ...common, plan: onA, basedOn: () => undefined });
+    expect(free.status).toBe('written');
+    expect(free.since).toBeUndefined();
+  });
+
+  it('writing over a change knowingly makes the value ours; a new change is caught again', async () => {
+    const { store, client, f, p, a, common, edit, server } = setup();
+    const readRevn = (await store.get(f.id)).revn;
+    const revn = client.externalEdit(f.id, [setFills(p, a.id, '#ff0000')]);
+    const set = (c: string) => edit([{ op: 'set', ids: [a.id], props: { fills: fill(c) } }]);
+    const refused = await executeWrite({ ...common, plan: await set('#00ff00'), basedOn: 0 });
+    expect(refused.status).toBe('refused');
+    const over = await executeWrite({ ...common, plan: await set('#00ff00'), basedOn: revn });
+    expect(over.status).toBe('written');
+    // the next write from the old read is not refused over our own value
+    const next = await executeWrite({ ...common, plan: await set('#0000ff'), basedOn: readRevn });
+    expect(next.status, next.failedPreconditions[0]?.reason).toBe('written');
+    expect(server()[a.id]!['fills']).toEqual(fill('#0000ff'));
+    client.externalEdit(f.id, [setFills(p, a.id, '#111111')]);
+    const again = await executeWrite({ ...common, plan: await set('#222222'), basedOn: readRevn });
+    expect(again.status).toBe('refused');
+    expect(again.failedPreconditions[0]!.reason).toMatch(/→ #111111/);
+  });
+
+  it('a foreign row the replay cannot finish: theirs is not lost, ours is not blamed on them', async () => {
+    const { store, client, f, p, a, b, common, edit, server } = setup();
+    const readRevn = (await store.get(f.id)).revn;
+    const history = (client as unknown as { history: Map<Uuid, Array<{ changes: unknown[] }>> })
+      .history;
+    const racing = Object.create(client) as FakePenpotClient;
+    racing.updateFile = async (args) => {
+      client.externalEdit(f.id, [setFills(p, a.id, '#ff0000')]);
+      // the same row also carries a change type this engine does not know
+      history.get(f.id)!.at(-1)!.changes.push({ type: 'some-future-change' });
+      return client.updateFile(args);
+    };
+    const first = await executeWrite({
+      ...common,
+      client: racing,
+      plan: await edit([{ op: 'rename', ids: [b.id], name: 'B!' }]),
+    });
+    expect(first.status).toBe('written');
+    expect(first.revn).toBe(2); // the server's revision, not the stalled replica's
+    // our own rename: unverifiable (re-read), never "changed by someone else"
+    const mine = await executeWrite({
+      ...common,
+      plan: await edit([{ op: 'rename', ids: [b.id], name: 'B!!' }]),
+      basedOn: readRevn,
+    });
+    expect(mine.status).toBe('refused');
+    expect(mine.failedPreconditions).toEqual([]);
+    expect(mine.since?.unknown).toBeDefined();
+    // their fill: never silently overwritten
+    const theirs = await executeWrite({
+      ...common,
+      plan: await edit([{ op: 'set', ids: [a.id], props: { fills: fill('#00ff00') } }]),
+      basedOn: readRevn,
+    });
+    expect(theirs.status).toBe('refused');
+    expect(server()[a.id]!['fills']).toEqual(fill('#ff0000'));
+  });
+
+  it('applyForeignRow keeps what a failing row changed up to the failure', () => {
+    const { f, p, a } = setup();
+    const file = structuredClone(f) as ReplicaFile;
+    const row = applyForeignRow(file, [setFills(p, a.id, '#ff0000'), ch({ type: 'nope' })]);
+    expect(row.error).toBeDefined();
+    expect(row.complete).toBe(false);
+    expect([...row.touches.get(`shape|${p}|${a.id}`)!.attrs]).toEqual(['fills']);
+  });
+
+  it('the log is bounded in entities too, not only in entries', () => {
+    const log = new ForeignLog(0);
+    const many = (n: number) =>
+      new Map(
+        Array.from({ length: n }, (_, i) => [
+          `shape|p|${i}`,
+          {
+            kind: 'shape' as const,
+            container: 'p' as Uuid,
+            id: String(i) as Uuid,
+            before: {},
+            attrs: new Set(['name']),
+          },
+        ]),
+      );
+    log.add({ fromRevn: 0, revn: 1, touches: many(MAX_FOREIGN_TOUCHES - 10) });
+    expect(log.coveredFrom).toBe(0);
+    log.add({ fromRevn: 1, revn: 2, touches: many(20) });
+    expect(log.coveredFrom).toBe(1);
+    expect(log.since(0, 2).ok).toBe(false);
+    expect(log.since(1, 2).ok).toBe(true);
+    // one entry past the cap on its own: nothing up to it can be vouched for
+    log.add({ fromRevn: 2, revn: 3, touches: many(MAX_FOREIGN_TOUCHES + 1) });
+    expect(log.coveredFrom).toBe(3);
+  });
+
+  it('diffReplicas stays linear in the number of tokens', () => {
+    const { f } = setup();
+    const prev = structuredClone(f) as ReplicaFile;
+    const sets = Array.from({ length: 2 }, (_, s) => ({
+      id: `set-${s}` as Uuid,
+      name: `S${s}`,
+      tokens: Array.from({ length: 20_000 }, (_, t) => ({
+        id: `t-${s}-${t}` as Uuid,
+        name: `t${t}`,
+        type: 'color',
+        value: '#000',
+      })),
+    }));
+    prev.tokens = { sets, themes: [], activeThemes: [] };
+    const next = structuredClone(prev);
+    next.tokens!.sets[1]!.tokens[7]!.value = '#111';
+    const t0 = performance.now();
+    const d = diffReplicas(prev, next);
+    const ms = performance.now() - t0;
+    expect([...d.get('token|set-1|t-1-7')!.attrs]).toEqual(['value']);
+    // 40k tokens: lookups by scan took seconds
+    expect(ms).toBeLessThan(1000);
   });
 });

@@ -100,8 +100,9 @@ preconditions), validates them, sends them, and journals their inverse.
   lists the ops of a batch that changed nothing.
 - Someone else may edit at the same time (a designer in Penpot, another
   agent). Each write is checked against what changed since your last read of
-  the page (get_html, find, get_page_overview, get_screenshot, lint,
-  get_page_tokens; \`basedOn: <revn>\` names another read): an attribute it
+  what it touches (get_html / get_screenshot of it, of a parent or of the
+  page, get_page_overview listing it; tokens: get_page_tokens; find and lint
+  do not count; \`basedOn: <revn>\` names another read): an attribute it
   touches that someone else changed since is refused with old → new
   (\`changed by someone else since your read\`). Re-read, decide again and
   resend, or resend with \`basedOn\` = the revn it gives to write over it.
