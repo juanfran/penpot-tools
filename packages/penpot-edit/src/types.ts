@@ -204,7 +204,13 @@ export interface WriteResult {
    * sessions saved since (`others`, first–last; absent when none), or why
    * it could not be checked (`unknown`, the write was refused).
    */
-  since?: { revn: number; others?: [number, number]; unknown?: string };
+  since?: {
+    revn: number;
+    others?: [number, number];
+    unknown?: string;
+    /** With `unknown`: the entities whose read could not be checked. */
+    unchecked?: Array<{ kind: PreconditionKind; pageId: Uuid; id: Uuid; what: string }>;
+  };
   /** dryRun only: the replica with the plan applied, for previews. */
   preview?: ReplicaFile;
 }

@@ -16,11 +16,12 @@ import {
   MAX_FOREIGN_TOUCHES,
 } from './changelog.ts';
 import { executeWrite } from './execute.ts';
+import { captureEntityPrecondition } from './preconditions.ts';
 import { Journal } from './journal.ts';
 import { planEdit } from './ops/plan.ts';
 import { ReplicaStore } from './replica.ts';
 import { FakePenpotClient } from './testing/fake-client.ts';
-import { frame, makeFile, objectsOf, rect, seed } from './testing/fixtures.ts';
+import { frame, group, makeFile, objectsOf, rect, seed } from './testing/fixtures.ts';
 import type { EditOp } from './ops/types.ts';
 import type { ReplicaFile, Uuid } from './types.ts';
 
@@ -486,5 +487,117 @@ describe('review fixes', () => {
     expect([...d.get('token|set-1|t-1-7')!.attrs]).toEqual(['value']);
     // 40k tokens: lookups by scan took seconds
     expect(ms).toBeLessThan(1000);
+  });
+});
+
+describe('review fixes (2)', () => {
+  /** A flex row holding a group (icon + label), as a button's content often is. */
+  function grouped() {
+    const f = makeFile();
+    const row = frame({
+      name: 'Row',
+      width: 300,
+      height: 40,
+      layout: 'flex',
+      layoutFlexDir: 'row',
+    });
+    const g = group({
+      name: 'G',
+      x: 0,
+      y: 0,
+      width: 60,
+      height: 20,
+      parentId: row.id,
+      frameId: row.id,
+    });
+    const icon = rect({ name: 'Icon', width: 20, height: 20, parentId: g.id, frameId: row.id });
+    const label = rect({
+      name: 'Label',
+      x: 40,
+      width: 20,
+      height: 20,
+      parentId: g.id,
+      frameId: row.id,
+    });
+    seed(f, f.pageId, [row, g, icon, label]);
+    const client = new FakePenpotClient([f]);
+    const store = new ReplicaStore(client);
+    const dir = mkdtempSync(join(tmpdir(), 'penpot-based-on-'));
+    dirs.push(dir);
+    const common = {
+      client,
+      store,
+      fileId: f.id,
+      journal: new Journal({ dir: join(dir, 'journal') }),
+      lock: { dir: join(dir, 'locks') },
+    };
+    const p = f.pageId;
+    const shift = (id: Uuid, dx: number) => {
+      const s = objectsOf(client.server(f.id), p)[id]! as unknown as {
+        x: number;
+        selrect: Record<string, number>;
+        points: Array<{ x: number; y: number }>;
+      };
+      return ch({
+        type: 'mod-obj',
+        pageId: p,
+        id,
+        operations: [
+          { type: 'set', attr: 'x', val: s.x + dx },
+          {
+            type: 'set',
+            attr: 'selrect',
+            val: {
+              ...s.selrect,
+              x: s.selrect['x']! + dx,
+              x1: s.selrect['x1']! + dx,
+              x2: s.selrect['x2']! + dx,
+            },
+          },
+          { type: 'set', attr: 'points', val: s.points.map((q) => ({ ...q, x: q.x + dx })) },
+        ],
+      });
+    };
+    const moveIcon = async () =>
+      planEdit(await store.get(f.id), { pageId: p, ops: [{ op: 'move', ids: [icon.id], dy: 5 }] });
+    return { f, p, g, icon, label, client, store, common, shift, moveIcon };
+  }
+
+  it('a layer nudged inside a grouped flow item is an edit, not the layout', async () => {
+    const { f, icon, client, store, common, shift, moveIcon } = grouped();
+    const read = (await store.get(f.id)).revn;
+    client.externalEdit(f.id, [shift(icon.id, 3)]);
+    const res = await executeWrite({ ...common, plan: await moveIcon(), basedOn: read });
+    expect(res.status).toBe('refused');
+    expect(res.failedPreconditions[0]!.reason).toMatch(/\(Icon\) was changed by someone else/);
+  });
+
+  it('a layer that moved with its grouped flow item (a reflow) is not a conflict', async () => {
+    const { f, g, icon, label, client, store, common, shift, moveIcon } = grouped();
+    const read = (await store.get(f.id)).revn;
+    client.externalEdit(f.id, [shift(g.id, 30), shift(icon.id, 30), shift(label.id, 30)]);
+    const res = await executeWrite({ ...common, plan: await moveIcon(), basedOn: read });
+    expect(res.status, res.failedPreconditions[0]?.reason).toBe('written');
+  });
+
+  it('existence-only preconditions skip the base check; an unverifiable base names its entity', async () => {
+    const { store, f, p, a, b, c, common, edit } = setup();
+    await store.get(f.id);
+    const plan = await edit([{ op: 'rename', ids: [a.id], name: 'Mine' }]);
+    // b only has to exist, c's children list merges: their unverifiable base does not matter
+    plan.preconditions.push({ pageId: p, shapeId: b.id, attrs: [], hash: 'exists' });
+    plan.preconditions.push(
+      captureEntityPrecondition(await store.get(f.id), 'shape', p, c.id, ['shapes']),
+    );
+    const at =
+      (...bad: Uuid[]) =>
+      ({ shapeId }: { shapeId: Uuid }) =>
+        bad.includes(shapeId) ? 99 : 0;
+    const dry = await executeWrite({ ...common, plan, basedOn: at(b.id, c.id), dryRun: true });
+    expect(dry.status).toBe('dry-run');
+    const res = await executeWrite({ ...common, plan, basedOn: at(a.id) });
+    expect(res.status).toBe('refused');
+    expect(res.since?.unchecked?.map((u) => u.what)).toEqual([expect.stringMatching(/\(A\)$/)]);
+    expect(res.warnings?.join('\n')).toMatch(/since revn 99 \(shape .* \(A\)\)/);
   });
 });

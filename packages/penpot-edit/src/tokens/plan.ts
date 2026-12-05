@@ -12,7 +12,7 @@ import { deepEqual, ROOT_ID, type Objects, type ShapeRecord } from '../apply/uti
 import { diffOf } from '../diff.ts';
 import { PlanContext, PlanError, runLabelled } from '../ops/context.ts';
 import { GeometryEdit } from '../ops/geometry.ts';
-import { captureEntityPrecondition } from '../preconditions.ts';
+import { captureEntityPrecondition, tokenIndex, type TokenIndex } from '../preconditions.ts';
 import { simulate } from '../simulate.ts';
 import type { NoopOp } from '../noop.ts';
 import type { Precondition, PreconditionKind, ReplicaFile, Uuid, WritePlan } from '../types.ts';
@@ -50,6 +50,7 @@ export class PlanBuilder {
   readonly rootIds: Uuid[] = [];
   readonly textsToMeasure = new Map<string, TextToMeasure>();
   private readonly guards = new Map<string, Precondition>();
+  private tokenIdx: TokenIndex | undefined;
   /** Prefix for warnings (`op #2 (apply)`). */
   label = '';
   readonly noopOps: NoopOp[] = [];
@@ -182,7 +183,12 @@ export class PlanBuilder {
   guard(kind: PreconditionKind, container: Uuid, id: Uuid, attrs?: string[]): void {
     const key = `${kind}|${container}|${id}`;
     if (this.guards.has(key)) return;
-    this.guards.set(key, captureEntityPrecondition(this.original, kind, container, id, attrs));
+    // the original never changes: one token index for every guard
+    if (kind.startsWith('token')) this.tokenIdx ??= tokenIndex(this.original);
+    this.guards.set(
+      key,
+      captureEntityPrecondition(this.original, kind, container, id, attrs, this.tokenIdx),
+    );
   }
 
   measureLater(pageId: Uuid, id: Uuid): void {
