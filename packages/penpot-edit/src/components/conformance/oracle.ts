@@ -123,6 +123,11 @@ export class PenpotOracle {
   readonly saves: string[] = [];
   private readonly base: string;
   private readonly timeout: number;
+  /**
+   * Cross-origin requests we aborted and whose console error is not seen yet
+   * (Penpot's frontend loads e.g. fonts.bunny.net CSS; the error names no URL).
+   */
+  private aborted = 0;
 
   constructor(private readonly opts: OracleOptions) {
     this.base = opts.baseUrl.replace(/\/+$/, '');
@@ -137,7 +142,10 @@ export class PenpotOracle {
     await this.context.route('**/*', async (route) => {
       const req = route.request();
       const url = new URL(req.url());
-      if (url.origin !== origin) return route.abort();
+      if (url.origin !== origin) {
+        this.aborted++;
+        return route.abort();
+      }
       const headers = { ...req.headers() };
       if (/\/(api|assets)\//.test(url.pathname))
         headers['authorization'] = `Token ${this.opts.token}`;
@@ -174,6 +182,11 @@ export class PenpotOracle {
       if (m.type() !== 'error') return;
       const t = m.text();
       if (/WebSocket|shadow-cljs|remote-error|ERR_CERT|favicon|net::ERR_ABORTED/i.test(t)) return;
+      // our own abort of a cross-origin request, not an editor error
+      if (t === 'Failed to load resource: net::ERR_FAILED' && this.aborted > 0) {
+        this.aborted--;
+        return;
+      }
       this.errors.push(`console: ${t.slice(0, 300)}`);
     });
     await page.goto(
