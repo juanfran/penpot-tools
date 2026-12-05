@@ -118,7 +118,8 @@ run).
 
 The engine's contract with Penpot is pinned by suites that write to a real
 instance and read back what it stored (client, Transit wire, applier, ops,
-tokens, components, text, html-to-penpot, markup, Penpot render, geometry).
+concurrency, tokens, components, text, html-to-penpot, markup, Penpot render,
+geometry).
 They skip unless `PENPOT_CONFORMANCE=1`; `pnpm test:conformance` sets it,
 runs them one after the other and prints a summary (`--list`, `--only a,b`,
 `--skip a,b`, `--bail`, `--json out.json`).

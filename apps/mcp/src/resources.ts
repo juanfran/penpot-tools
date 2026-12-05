@@ -98,9 +98,18 @@ preconditions), validates them, sends them, and journals their inverse.
   every op: \`penpot://ops/<tool>\` (edit, components, tokens, library, pages).
   Messages name ops \`op #N\`, 0-based like \`$N\` (in every tool); one warning
   lists the ops of a batch that changed nothing.
-- Several agents/processes can write at once: writes to one file are queued
-  and locked; a layer changed by someone else since you read it is refused
-  with the old → new values (re-read and retry).
+- Someone else may edit at the same time (a designer in Penpot, another
+  agent). Each write is checked against what changed since your last read of
+  the page (get_html, find, get_page_overview, get_screenshot, lint,
+  get_page_tokens; \`basedOn: <revn>\` names another read): an attribute it
+  touches that someone else changed since is refused with old → new
+  (\`changed by someone else since your read\`). Re-read, decide again and
+  resend, or resend with \`basedOn\` = the revn it gives to write over it.
+  Their other edits are kept and yours goes on top. A markup patch is checked
+  against its header's revision.
+- A call is one write: all its ops or none (\`edit({atomic:false})\` writes
+  the ops on layers nobody else changed). Writes to a file are queued and
+  locked across processes.
 - The viewer selection is read once per call and echoed (\`target:\` line).
   The user must refresh Penpot to see remote changes.
 

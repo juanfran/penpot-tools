@@ -101,7 +101,16 @@ export function planLibrary(
     runLabelled(b.label || `op #${i} (${String(op?.op)})`, () => runOp(b, op, catalog), !!b.label);
   });
   b.label = '';
-  return b.finish();
+  const plan = b.finish();
+  // A colour / typography and the layers re-synced to it go together (as
+  // tokens): writing the asset without one of its layers would leave that
+  // layer showing the old value. Refuse it whole.
+  if (
+    plan.changes.some((c) => /-(color|typography)$/.test(c.type)) &&
+    plan.changes.some((c) => c.type === 'mod-obj')
+  )
+    plan.atomic = true;
+  return plan;
 }
 
 // ---------------------------------------------------------------------------

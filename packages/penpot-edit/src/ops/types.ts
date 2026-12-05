@@ -250,9 +250,9 @@ export interface PlanEditInput {
   pageId: Uuid;
   ops: EditOp[];
   /**
-   * All-or-nothing when a precondition fails at send time. Default: true
-   * when the batch changes the layer tree (anything but move/resize/rotate/
-   * rename/flags/set), false otherwise.
+   * All-or-nothing when a precondition fails at send time (default true).
+   * `false`: write the ops on the layers nobody else changed and skip the
+   * rest (refused anyway when that would break the layer tree).
    */
   atomic?: boolean;
 }

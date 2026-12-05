@@ -10,7 +10,7 @@ import { recipeFile } from './testing/fixture.ts';
 import { createTestServer, type TestServer } from './testing/test-server.ts';
 
 const TOOLS_BUDGET = 13_500;
-const INSTRUCTIONS_BUDGET = 1_900;
+const INSTRUCTIONS_BUDGET = 2_050;
 
 let h: TestServer | undefined;
 afterEach(async () => {

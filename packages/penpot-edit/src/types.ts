@@ -183,8 +183,12 @@ export interface WriteResult {
   revn: number;
   plan: WritePlan;
   dryRun: boolean;
-  /** Preconditions that failed; their shapes were not written. */
-  failedPreconditions: Array<Precondition & { reason: string }>;
+  /**
+   * Preconditions that failed; their shapes were not written. `since`: the
+   * change was made after the caller's read (`basedOn`), not only after
+   * planning.
+   */
+  failedPreconditions: Array<Precondition & { reason: string; since?: number }>;
   /** Changes the backend refused (Penpot answers with `rejected`). */
   rejected?: unknown;
   /**
@@ -195,6 +199,12 @@ export interface WriteResult {
   status?: 'written' | 'dry-run' | 'noop' | 'refused' | 'rejected';
   /** Everything worth telling the caller beyond `plan.warnings`. */
   warnings?: string[];
+  /**
+   * With `basedOn`: the revision checked from, and the revisions other
+   * sessions saved since (`others`, first–last; absent when none), or why
+   * it could not be checked (`unknown`, the write was refused).
+   */
+  since?: { revn: number; others?: [number, number]; unknown?: string };
   /** dryRun only: the replica with the plan applied, for previews. */
   preview?: ReplicaFile;
 }

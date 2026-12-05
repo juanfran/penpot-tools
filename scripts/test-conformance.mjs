@@ -32,6 +32,11 @@ export const SUITES = [
     file: 'src/conformance/applier.conformance.test.ts',
   },
   { name: 'ops', dir: 'packages/penpot-edit', file: 'src/ops/conformance.test.ts' },
+  {
+    name: 'concurrency',
+    dir: 'packages/penpot-edit',
+    file: 'src/conformance/concurrency.conformance.test.ts',
+  },
   { name: 'tokens', dir: 'packages/penpot-edit', file: 'src/tokens/conformance.test.ts' },
   {
     name: 'components',

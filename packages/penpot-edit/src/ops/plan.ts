@@ -23,16 +23,6 @@ import {
 import { cleanLoops, isFlex, isGrid, moveChange } from './tree.ts';
 import type { EditOp, OpResult, PlanEditInput, PlanEditOptions, Target } from './types.ts';
 
-const TREE_OPS = new Set([
-  'reparent',
-  'reorder',
-  'delete',
-  'duplicate',
-  'group',
-  'ungroup',
-  'wrap-in-board',
-]);
-
 const OP_KINDS = new Set([
   'move',
   'resize',
@@ -111,7 +101,8 @@ export function planEdit(
     };
   }
   if (noops.length) ctx.warnings.push(noopOpsWarning(noops, input.ops.length));
-  const atomic = input.atomic ?? input.ops.some((o) => TREE_OPS.has(o.op));
+  // A batch is one decision: all of it or nothing (`atomic: false` opts out).
+  const atomic = input.atomic ?? true;
   const plan = finalizePlan(file, ctx.changes, ctx.warnings, ctx.rootIds, { atomic });
   return { ...plan, results, ...extra };
 }

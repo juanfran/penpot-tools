@@ -63,6 +63,7 @@ export function registerLibraryTool(server: McpServer): void {
         plan,
         dryRun: args.dryRun,
         screenshot: args.screenshot,
+        basedOn: args.basedOn,
         targetLine: targetLine(file, pageId, ids),
         extra: scope,
       });

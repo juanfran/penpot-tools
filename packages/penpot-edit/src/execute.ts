@@ -2,7 +2,8 @@
  * `executeWrite`: the one path every write takes.
  *
  *   queue (per file, in process) → lockfile (per file, across processes)
- *   → refresh replica → check preconditions → drop the failing parts
+ *   → refresh replica → check preconditions (and, with `basedOn`, what
+ *   others changed since the caller's read) → drop the failing parts
  *   → simulate (inverse, hazards, structure) → validate → send
  *   → handle `rejected` → install the result locally → journal.
  *
@@ -31,6 +32,7 @@ import { layoutFitWarnings } from './lint/fit.ts';
 import { acquireFileLock, type FileLock, type LockOptions } from './lock.ts';
 import { entityKey, partitionChanges } from './partition.ts';
 import {
+  baseConflicts,
   captureEntityPrecondition,
   capturePostconditions,
   checkPreconditions,
@@ -59,6 +61,17 @@ export interface ExecuteWriteArgs {
   fileId: Uuid;
   plan: WritePlan;
   dryRun?: boolean;
+  /**
+   * The revision the caller read before deciding this write. What other
+   * sessions changed since then (the replica's foreign change log) is checked
+   * against the plan's preconditions, attribute by attribute: a part that
+   * relies on an attribute someone else changed since is a failed
+   * precondition (old → new), like a change made after planning. Without
+   * it, only changes made after planning are caught. A revision this store
+   * cannot account for (never read here, older than its log, a restored
+   * version) refuses the write.
+   */
+  basedOn?: number;
   /** Where to record the write for undo. `null` = do not journal. Default: a `Journal` in the default dir. */
   journal?: Journal | null;
   /** In-process queue. Default: the process-wide one. */
@@ -150,6 +163,15 @@ function result(
 }
 
 async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
+  const meta: { since?: WriteResult['since'] } = {};
+  const res = await executeLockedBody(args, meta);
+  return meta.since && !res.since ? { ...res, since: meta.since } : res;
+}
+
+async function executeLockedBody(
+  args: ExecuteWriteArgs,
+  meta: { since?: WriteResult['since'] },
+): Promise<WriteResult> {
   const { client, store, fileId, dryRun } = args;
   const writeId = randomUUID();
   let lock: FileLock | null = null;
@@ -159,7 +181,25 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
     const warnings: string[] = [];
 
     // 1. preconditions ----------------------------------------------------
-    const failed: PreconditionFailure[] = checkPreconditions(replica, args.plan.preconditions);
+    let failed: PreconditionFailure[] = checkPreconditions(replica, args.plan.preconditions);
+    if (args.basedOn !== undefined) {
+      const log = store.changesSince(fileId, args.basedOn);
+      if (!log.ok) {
+        warnings.push(
+          `cannot check what others changed since revn ${args.basedOn}: ${log.reason}. Nothing was written: read the file again and plan from that.`,
+        );
+        return result(args, writeId, replica.revn, args.plan, {
+          status: 'refused',
+          warnings,
+          since: { revn: args.basedOn, unknown: log.reason },
+        });
+      }
+      const base = baseConflicts(replica, args.plan.preconditions, log.touches, args.basedOn);
+      // A change since the read explains a change since planning: one line per entity.
+      const keys = new Set(base.map(entityKey));
+      failed = [...base, ...failed.filter((f) => !keys.has(entityKey(f)))];
+      meta.since = { revn: args.basedOn, ...(log.revns ? { others: log.revns } : {}) };
+    }
     let changes = args.plan.changes;
     if (failed.length) {
       for (const f of failed) warnings.push(`precondition failed: ${f.reason}`);
@@ -446,7 +486,7 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       });
     } catch (err) {
       // We cannot know whether it landed: never trust the replica again.
-      store.invalidate(fileId);
+      store.invalidate(fileId, { ownOutcomeUnknown: true });
       throw err;
     }
     if (response.rejected) {

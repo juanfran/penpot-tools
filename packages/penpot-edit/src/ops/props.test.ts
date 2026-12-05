@@ -280,7 +280,7 @@ describe('bulk edits by selector (P2.21)', () => {
     expect(obj(post, s.p, s.note.id).appliedTokens).toEqual({ fill: 'content.primary' });
     expect(obj(post, s.p, s.other.id).appliedTokens).toBeUndefined();
     expect(plan.results[0]!.targets).toHaveLength(2);
-    expect(plan.atomic).toBeUndefined();
+    expect(plan.atomic).toBe(true); // a batch is all or nothing by default
   });
 
   it('a later op sees what an earlier one did', () => {
