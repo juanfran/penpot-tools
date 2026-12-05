@@ -42,6 +42,32 @@ const makeRect = (id: string): Shape => ({
   fills: [{ fillColor: '#ff0000' as HexColor }],
 });
 
+describe('renderGroup — compact svg group the icon merge refuses', () => {
+  it('still draws a masked group in its own box with rounded numbers', () => {
+    const p = {
+      id: 'p' as Uuid,
+      name: 'p',
+      type: 'path',
+      content: 'M10.123456,20.0L30.0,40.0',
+      x: null,
+      y: null,
+      selrect: { x: 10.123456, y: 20, width: 19.876544, height: 20 },
+      points: [],
+      transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
+      transformInverse: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
+      parentId: 'group-1' as Uuid,
+      frameId: 'frame-1' as Uuid,
+      fills: [],
+      strokes: [{ strokeColor: '#000000' as HexColor, strokeWidth: 1.5 }],
+    } as unknown as Shape;
+    const group = makeGroup({ maskedGroup: true, shapes: ['p' as Uuid] });
+    const html = renderGroup(group, [p], { 'group-1': group, p }, { ...ctx, compact: true });
+    expect(html).toContain('viewBox="0 0 200 100"');
+    expect(html).toContain('d="M0.12 0L20 20"');
+    expect(html).not.toContain('xmlns');
+  });
+});
+
 describe('renderGroup', () => {
   it('renders a div element', () => {
     const html = renderGroup(makeGroup(), [], {}, ctx);

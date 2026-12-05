@@ -8,6 +8,7 @@ import { baseStylesNoTransform } from '../visual/base';
 import { decl } from '../decl';
 import { hexOpacityToCss } from '../utils/color';
 import { shapeBox } from '../utils/geometry';
+import { svgSizeAttrs } from './vector-svg';
 import { compactPathD, pathContentToD, svgNum } from '../utils/path-content';
 
 export function renderBool(shape: BoolShape, ctx: ConverterContext): string {
@@ -56,8 +57,7 @@ export function renderBool(shape: BoolShape, ctx: ConverterContext): string {
     {
       'data-id': shape.id,
       'data-type': shape.type,
-      width: n(box.width),
-      height: n(box.height),
+      ...svgSizeAttrs(ctx, style, n(box.width), n(box.height)),
       viewBox: ctx.compact ? `0 0 ${n(box.width)} ${n(box.height)}` : undefined,
       xmlns: ctx.compact ? undefined : 'http://www.w3.org/2000/svg',
       style: style || undefined,

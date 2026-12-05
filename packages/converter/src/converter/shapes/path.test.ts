@@ -500,7 +500,8 @@ describe('renderPath — compact (code export)', () => {
   it('draws in its own box: viewBox 0 0 w h, shifted and rounded data', () => {
     const html = renderPath(page, compact);
     expect(html).toContain('viewBox="0 0 4 8"');
-    expect(html).toContain('width="4" height="8"');
+    // the inline style fixes the size in px: the attributes would size nothing
+    expect(html).not.toContain('width="4"');
     expect(html).toContain('d="M0 0L4 4L0 8"');
   });
 
@@ -511,6 +512,19 @@ describe('renderPath — compact (code export)', () => {
     expect(html).toContain('overflow: visible;');
     // stroke-width 1 is the SVG default
     expect(html).not.toContain('stroke-width');
+  });
+
+  it('keeps width / height attributes on a flex item that may shrink', () => {
+    const inFlex: ConverterContext = {
+      ...compact,
+      _parentIsLayout: true,
+      _parentIsLayoutAutoW: true,
+      _parentIsLayoutAutoH: true,
+    };
+    expect(renderPath(page, inFlex)).toContain('width="4" height="8"');
+    expect(
+      renderPath(page, { ...inFlex, _parentLayoutItemStyles: 'flex-shrink: 0;' }),
+    ).not.toContain('width="4"');
   });
 
   it('drops a fully transparent stroke', () => {
