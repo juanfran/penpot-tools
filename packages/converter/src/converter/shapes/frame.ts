@@ -23,6 +23,7 @@ import {
 import { gridTracksToStyle, gridCellStyle, findCellForShape } from '../layout/grid';
 import { decl } from '../decl';
 import { renderShape } from './dispatch';
+import { vectorContainerSvg } from './vector-svg';
 import { shapeBox } from '../utils/geometry';
 
 function shadowBorderRadiusFromChildren(shape: FrameShape, children: Shape[]): string {
@@ -58,6 +59,9 @@ export function renderFrame(
   objects: Record<string, Shape>,
   ctx: ConverterContext,
 ): string {
+  const asSvg = vectorContainerSvg(shape, children, objects, ctx);
+  if (asSvg !== null) return asSvg;
+
   const isRoot = shape.parentId === shape.id;
   const rawLayout = (shape as unknown as { layout?: string }).layout;
   const isFlex = shape.layoutType === 'flex' || rawLayout === 'flex';

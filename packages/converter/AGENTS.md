@@ -18,7 +18,8 @@ packages/converter/src/
     tokens.ts               # extractTokens(), tokensToCss(), tokenToCssVarName()
     comments.ts             # anchorThreads() — maps Penpot comment pins onto layers (shared by MCP + viewer)
 
-    shapes/                 # dispatch.ts + frame/rect/circle/group/text/image/path/bool/svg-raw
+    shape-code.ts           # shapeToCode()/pageToCode(): code export (CSS classes / Tailwind) for the MCP get_html + viewer
+    shapes/                 # dispatch.ts + frame/rect/circle/group/text/image/path/bool/svg-raw; vector-svg.ts (compact icons)
     visual/                 # base/fills/strokes/shadows/radius/blur/blend/position
     layout/                 # flex/grid/layout-item
 
@@ -62,6 +63,7 @@ All styling is emitted as inline `style=` attributes.
 | `_fontCollector`          | Map populated by text renderers                                                                      |
 | `tokens`                  | `Map<tokenName, cssColor>` for design token → CSS var substitution                                   |
 | `format`                  | When `false`, skip `oxfmt` formatting (required in the browser)                                      |
+| `compact`                 | Code export only (`shapeToCode` sets it): see "Code export" below                                    |
 
 ## Shape positioning (`resolvePositionOutput` in `visual/position.ts`)
 
@@ -132,6 +134,20 @@ Always `border-radius: 50%;` regardless of whether width equals height.
 2. Use `decl.<newProp>(...)` from the relevant visual / layout / shape module instead of writing a template literal.
 3. Cover the new entry in `decl.test.ts`.
 4. `SUPPORTED_PROPS` updates automatically.
+
+## Code export (`shape-code.ts`, `ctx.compact`)
+
+`shapeToCode` / `pageToCode` (MCP `get_html`, viewer export) render with `compact: true` and then prune declarations. Everything here is pixel-equivalent; read-mode HTML and the editable markup (page-coordinate paths, a layer per element) are unchanged.
+
+- **Icons**: a board / group whose visible content is only vectors (paths, bools, circles, rects, through paint-less nested groups/boards) is ONE `<svg viewBox="0 0 w h" fill="none">` in its own coordinates (`shapes/vector-svg.ts`). Anything it can't draw exactly (masks, shadow/blur/blend on a vector, image fills, marker caps, dashes, rotated rects/circles, token-coloured rects/circles, a clipping nested board its content overflows, a container with its own paint or layout, a semantic tag override) falls back to the per-layer render.
+- **Paths / bools**: `viewBox="0 0 w h"`, data shifted into the box and rounded to 2 decimals (`compactPathD`, `svgNum`); no `xmlns`, no `overflow` attribute (the inline style wins), no transparent stroke, no `stroke-width="1"`.
+- **Text**: a `<span>` keeps only the declarations its `<p>` doesn't already give it.
+- **JSX**: svg presentation attributes in React spelling (`strokeWidth`, `fillRule`, …).
+- **Declarations** (`pruneDeclarations`, both stylings): initial / no-op values dropped (`border-radius: 0`, zero gaps, `flex-direction: row`, `flex-wrap: nowrap`, `opacity: 1`, `justify-content: flex-start` on flex, zero padding/margin on tags without UA padding/margin, `text-transform: none` on the text `<p>`), `0px` → `0`, px to ≤ 2 decimals, 4-value boxes collapsed. Tailwind uses `left-0` / `p-0` … for zeros and drops the space after commas (`rgba(71,97,142,0.05)`).
+
+Paint-less rects are kept on purpose: a transparent rect named `close-btn` is a hit area the developer needs to see (inside an icon they disappear with the merge).
+
+The screenshot suite renders every fixture a second time this way (`code-export output matches the read-mode baselines`) against the same baselines. Only `icon-header` has its own `icon-header-code` baseline: read mode gives each path its own `<svg>` at a fractional offset, which Chrome snaps to a whole pixel, while the icon's single svg keeps the half pixel (as Penpot's render does).
 
 ## Integration tests (visual regression)
 

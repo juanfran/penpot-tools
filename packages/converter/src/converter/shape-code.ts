@@ -146,6 +146,8 @@ function withTagOverrides(
     tagOverride: tagOverrides.size > 0 ? (s) => tagOverrides.get(s.id) : undefined,
     // Read-mode code reproduces what Penpot draws (see `frameWillWrap`).
     inferWrapFromPositions: ctx.inferWrapFromPositions ?? true,
+    // Box-relative rounded SVG, one <svg> per icon, no paint-less layers.
+    compact: ctx.compact ?? true,
     // We format below with oxfmt using the right extension.
     format: false,
   };
@@ -170,7 +172,8 @@ async function finishCode(
     : stylesToCssClasses(html, classAttr, names);
 
   // Class extraction depends on `data-id`; only strip after.
-  const stripped = options.includeDataAttrs ? classed : stripDataAttrs(classed);
+  const kept = options.includeDataAttrs ? classed : stripDataAttrs(classed);
+  const stripped = options.format === 'jsx' ? jsxSvgAttrs(kept) : kept;
   const fileName = options.format === 'jsx' ? 'shape.jsx' : 'shape.html';
   const oxfmt = await import('oxfmt');
   // `htmlWhitespaceSensitivity: 'css'` (oxfmt's default, matching Prettier)
@@ -275,8 +278,8 @@ export function stylesToCssClasses(
 
   let next = html.replace(
     STYLE_WITH_ID_RE,
-    (_match, prefix: string, shapeId: string, declarations: string) => {
-      const decoded = decodeHtmlEntities(declarations).trim();
+    (_match, prefix: string, shapeId: string, declarations: string, offset: number) => {
+      const decoded = compactDeclarations(decodeHtmlEntities(declarations), tagAt(html, offset));
       if (!decoded) return prefix;
       const cls = take(decoded, slugifyName(names.get(shapeId)));
       classByShapeId[shapeId] = cls;
@@ -291,7 +294,7 @@ export function stylesToCssClasses(
   // `<div class="cancel">` becomes `class="cancel-text"`. Falls through to
   // `s-N` only when there's no parent class to anchor on.
   next = next.replace(STYLE_ATTR_RE, (_match, declarations: string, offset: number) => {
-    const decoded = decodeHtmlEntities(declarations).trim();
+    const decoded = compactDeclarations(decodeHtmlEntities(declarations), tagAt(next, offset));
     if (!decoded) return '';
     const parent = findPrecedingClass(next, offset);
     const cls = take(decoded, parent ? `${parent}-text` : null);
@@ -355,15 +358,10 @@ const STYLE_ATTR_RE = /\sstyle="([^"]*)"/g;
  * round-trip preserves the visual.
  */
 export function stylesToTailwind(html: string, classAttr: 'class' | 'className'): string {
-  return html.replace(STYLE_ATTR_RE, (_match, declarations: string) => {
-    const decoded = decodeHtmlEntities(declarations);
+  return html.replace(STYLE_ATTR_RE, (_match, declarations: string, offset: number) => {
+    const decls = parseDeclarations(decodeHtmlEntities(declarations));
     const utilities: string[] = [];
-    for (const decl of decoded.split(';')) {
-      const idx = decl.indexOf(':');
-      if (idx < 0) continue;
-      const prop = decl.slice(0, idx).trim().toLowerCase();
-      const value = decl.slice(idx + 1).trim();
-      if (!prop || !value) continue;
+    for (const [prop, value] of pruneDeclarations(decls, tagAt(html, offset))) {
       const util = declToTailwind(prop, value);
       if (util) utilities.push(util);
     }
@@ -392,23 +390,23 @@ export function declToTailwind(prop: string, value: string): string | null {
     case 'position':
       return ['static', 'relative', 'absolute', 'fixed', 'sticky'].includes(v) ? v : arb(prop, v);
     case 'top':
-      return `top-[${tw(v)}]`;
+      return len('top', v);
     case 'right':
-      return `right-[${tw(v)}]`;
+      return len('right', v);
     case 'bottom':
-      return `bottom-[${tw(v)}]`;
+      return len('bottom', v);
     case 'left':
-      return `left-[${tw(v)}]`;
+      return len('left', v);
     case 'z-index':
       return `z-[${tw(v)}]`;
     case 'width':
       if (v === '100%') return 'w-full';
       if (v === 'auto') return 'w-auto';
-      return `w-[${tw(v)}]`;
+      return len('w', v);
     case 'height':
       if (v === '100%') return 'h-full';
       if (v === 'auto') return 'h-auto';
-      return `h-[${tw(v)}]`;
+      return len('h', v);
     case 'min-width':
       return `min-w-[${tw(v)}]`;
     case 'min-height':
@@ -418,9 +416,9 @@ export function declToTailwind(prop: string, value: string): string | null {
     case 'max-height':
       return `max-h-[${tw(v)}]`;
     case 'margin':
-      return `m-[${tw(v)}]`;
+      return len('m', v);
     case 'padding':
-      return `p-[${tw(v)}]`;
+      return len('p', v);
     case 'flex-direction':
       if (v === 'row') return 'flex-row';
       if (v === 'column') return 'flex-col';
@@ -463,11 +461,11 @@ export function declToTailwind(prop: string, value: string): string | null {
       if (v === 'stretch') return 'justify-self-stretch';
       return arb(prop, v);
     case 'gap':
-      return `gap-[${tw(v)}]`;
+      return len('gap', v);
     case 'row-gap':
-      return `gap-y-[${tw(v)}]`;
+      return len('gap-y', v);
     case 'column-gap':
-      return `gap-x-[${tw(v)}]`;
+      return len('gap-x', v);
     case 'flex':
       if (v === '1' || v === '1 1 0%') return 'flex-1';
       if (v === 'auto' || v === '1 1 auto') return 'flex-auto';
@@ -510,6 +508,7 @@ export function declToTailwind(prop: string, value: string): string | null {
       return arb(prop, v);
     case 'border-radius':
       if (v === '50%') return 'rounded-full';
+      if (v === '0' || v === '0px') return 'rounded-none';
       return `rounded-[${tw(v)}]`;
     case 'box-shadow':
       return `shadow-[${tw(v)}]`;
@@ -588,6 +587,11 @@ export function declToTailwind(prop: string, value: string): string | null {
   }
 }
 
+/** `left-0` for a zero length (a built-in utility), else `left-[12px]`. */
+function len(prefix: string, v: string): string {
+  return v === '0' || v === '0px' ? `${prefix}-0` : `${prefix}-[${tw(v)}]`;
+}
+
 /** Tailwind v4 arbitrary-property form. */
 function arb(prop: string, value: string): string {
   return `[${prop}:${tw(value)}]`;
@@ -599,7 +603,106 @@ function arb(prop: string, value: string): string {
  * the class-attribute parser and Tailwind already treats the value verbatim.
  */
 function tw(value: string): string {
-  return value.replace(/\s+/g, '_').replace(/"/g, '');
+  // `rgba(71, 97, 142, 0.05)` → `rgba(71,97,142,0.05)`: no CSS value needs
+  // a space after a comma, and each one would cost a `_`.
+  return value
+    .replace(/\s*,\s*/g, ',')
+    .replace(/\s+/g, '_')
+    .replace(/"/g, '');
+}
+
+/** Name of the element whose attribute starts at `offset`. */
+function tagAt(html: string, offset: number): string {
+  const lt = html.lastIndexOf('<', offset);
+  return /^<([a-zA-Z][\w-]*)/.exec(html.slice(lt, lt + 40))?.[1]?.toLowerCase() ?? '';
+}
+
+function parseDeclarations(style: string): [string, string][] {
+  const out: [string, string][] = [];
+  for (const d of style.split(';')) {
+    const idx = d.indexOf(':');
+    if (idx < 0) continue;
+    const prop = d.slice(0, idx).trim().toLowerCase();
+    const value = d.slice(idx + 1).trim();
+    if (prop && value) out.push([prop, value]);
+  }
+  return out;
+}
+
+/** Tags the UA stylesheet pads / gives margins, where a `0` is not a no-op. */
+const UA_PADDED = new Set(
+  'ul ol menu button fieldset legend dialog input select textarea td th'.split(' '),
+);
+const UA_MARGINED = new Set(
+  'p h1 h2 h3 h4 h5 h6 ul ol menu blockquote figure dl dd pre hr fieldset button body dialog input select textarea'.split(
+    ' ',
+  ),
+);
+
+/** A 4-value box shorthand (`padding`, `margin`, `border-radius`) at its shortest. */
+function shortBox(v: string): string {
+  const p = v.split(/\s+/);
+  if (p.length !== 4) return v;
+  const [t, r, b, l] = p;
+  if (r !== l) return v;
+  if (t !== b) return `${t} ${r} ${b}`;
+  return t === r ? t! : `${t} ${r}`;
+}
+
+/**
+ * Exported code drops what the browser does anyway and writes lengths
+ * short; every change renders identically:
+ *   - initial / no-op values: `border-radius: 0`, `gap` / `row-gap` /
+ *     `column-gap: 0`, `flex-direction: row`, `flex-wrap: nowrap`,
+ *     `opacity: 1`, `justify-content: flex-start` on a flex box (its
+ *     `normal`), `padding: 0` / `margin: 0` on tags without UA padding /
+ *     margin, `text-transform: none` on a text `<p>` (no ancestor the
+ *     converter emits sets it);
+ *   - `0px` → `0`, px lengths to ≤ 2 decimals, 4-value boxes collapsed.
+ */
+export function pruneDeclarations(decls: [string, string][], tagName: string): [string, string][] {
+  const isFlex = decls.some(([p, v]) => p === 'display' && (v === 'flex' || v === 'inline-flex'));
+  const out: [string, string][] = [];
+  for (const [prop, raw] of decls) {
+    let v = raw;
+    // `flex: 1 1 0px` keeps its unit (a bare 0 there can read as a factor)
+    if (!v.includes('calc(') && prop !== 'flex') {
+      v = v
+        .replace(/(-?\d+\.\d{3,})px/g, (_m, n: string) => `${Math.round(Number(n) * 100) / 100}px`)
+        .replace(/(^|[\s(,])-?0(?:\.0+)?px\b/g, '$10');
+    }
+    if (prop === 'padding' || prop === 'margin' || prop === 'border-radius') v = shortBox(v);
+    const zero = v === '0';
+    if (zero && ['border-radius', 'gap', 'row-gap', 'column-gap'].includes(prop)) continue;
+    if (zero && prop === 'padding' && !UA_PADDED.has(tagName)) continue;
+    if (zero && prop === 'margin' && !UA_MARGINED.has(tagName)) continue;
+    if (prop === 'flex-direction' && v === 'row') continue;
+    if (prop === 'flex-wrap' && v === 'nowrap') continue;
+    if (prop === 'opacity' && v === '1') continue;
+    if (prop === 'justify-content' && v === 'flex-start' && isFlex) continue;
+    if (prop === 'text-transform' && v === 'none' && tagName === 'p') continue;
+    out.push([prop, v]);
+  }
+  return out;
+}
+
+/**
+ * `pruneDeclarations` applied to every inline `style` in place — the same
+ * clean-up the class extraction does, kept inline. The screenshot suite
+ * renders this to prove the clean-up changes no pixel.
+ */
+export function compactStyleAttrs(html: string): string {
+  return html.replace(STYLE_ATTR_RE, (_match, declarations: string, offset: number) => {
+    const decoded = compactDeclarations(decodeHtmlEntities(declarations), tagAt(html, offset));
+    return decoded ? ` style="${decoded.replace(/"/g, '&quot;')}"` : '';
+  });
+}
+
+/** `pruneDeclarations` on a style string, back as `a: 1; b: 2` ('' when nothing is left). */
+function compactDeclarations(style: string, tagName: string): string {
+  return pruneDeclarations(parseDeclarations(style), tagName)
+    .map(([p, v]) => `${p}: ${v}`)
+    .join('; ');
 }
 
 function decodeHtmlEntities(s: string): string {
@@ -608,6 +711,20 @@ function decodeHtmlEntities(s: string): string {
     .replace(/&gt;/g, '>')
     .replace(/&lt;/g, '<')
     .replace(/&amp;/g, '&');
+}
+
+const SVG_HYPHEN_ATTR_RE =
+  /\s(fill-rule|clip-rule|fill-opacity|stroke-width|stroke-linecap|stroke-linejoin|stroke-opacity|stop-color|stop-opacity)=/g;
+
+/** SVG presentation attributes in their React spelling (`stroke-width` → `strokeWidth`). */
+function jsxSvgAttrs(html: string): string {
+  // inside tags only: text content is left alone
+  return html.replace(/<[a-zA-Z][^>]*>/g, (t) =>
+    t.replace(
+      SVG_HYPHEN_ATTR_RE,
+      (_m, name: string) => ` ${name.replace(/-([a-z])/g, (_x, c: string) => c.toUpperCase())}=`,
+    ),
+  );
 }
 
 const DATA_ATTR_RE = /\s+data-[a-z][a-z0-9-]*="[^"]*"/gi;

@@ -76,6 +76,15 @@ export interface ConverterContext {
    * `data-id`, so a path can be edited in place.
    */
   svgGroups?: boolean;
+  /**
+   * Code-export output (`shapeToCode` / `pageToCode` set it): vectors drawn
+   * in their own box (`viewBox="0 0 w h"`, path data shifted and rounded to
+   * 2 decimals), a board/group holding only vectors as ONE `<svg>` (see
+   * `shapes/vector-svg.ts`), text spans carrying only what differs from
+   * their paragraph. Pixel-equivalent; off by default because the editable
+   * markup keeps every layer as its own element with page coordinates.
+   */
+  compact?: boolean;
   /** When true (default), format the output HTML with oxfmt */
   format?: boolean;
 }
