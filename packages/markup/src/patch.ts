@@ -127,7 +127,7 @@ import {
   translationMap,
   type Delta,
 } from './geometry.ts';
-import { multiply, rotationFlipMatrix, type Matrix } from '@penpot-tools/penpot-geom';
+import { BOOL_TYPES, multiply, rotationFlipMatrix, type Matrix } from '@penpot-tools/penpot-geom';
 import { mergeKept, orderOps, type StructOp } from './structure.ts';
 import { baseShape, newId, svgShapes } from './build.ts';
 import { checkPathSvg, planPathEdit, viewBoxOf } from './path-edit.ts';
@@ -2012,6 +2012,13 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
         ),
       );
       if (geom) markUp(cc['id'] as Uuid);
+      // a bool's operation, a group's mask: their own geometry follows
+      if (
+        (cc['operations'] as Array<{ attr?: string }>).some((o) =>
+          ['boolType', 'maskedGroup'].includes(String(o.attr)),
+        )
+      )
+        markUp(cc['id'] as Uuid);
     }
     if (c.type === 'add-obj' || c.type === 'mov-objects') markUp(cc['parentId'] as Uuid);
     if (c.type === 'mov-objects')
@@ -2219,6 +2226,24 @@ function diffDataAttrs(
   }
   if (t.el.attrs.has(ATTR.locked) !== b.el.attrs.has(ATTR.locked)) {
     edit(t.key).attrs['blocked'] = t.el.attrs.has(ATTR.locked);
+  }
+  // a boolean's operation (its content follows through reg-objects)
+  const boolType = get(t, ATTR.bool);
+  if (boolType !== get(b, ATTR.bool)) {
+    if (shape.type !== 'bool')
+      errors.push(
+        `${t.label}: data-bool is a boolean's operation; make a boolean with edit {op:"boolean"}`,
+      );
+    else if (!BOOL_TYPES.includes(boolType as never))
+      errors.push(`${t.label}: data-bool must be one of ${BOOL_TYPES.join(', ')}`);
+    else edit(t.key).attrs['boolType'] = boolType;
+  }
+  // mask / unmask a group (its box: the mask's, or all its children again)
+  if (t.el.attrs.has(ATTR.mask) !== b.el.attrs.has(ATTR.mask)) {
+    if (shape.type !== 'group')
+      errors.push(`${t.label}: data-mask is for groups (edit {op:"mask"} groups shapes first)`);
+    else edit(t.key).attrs['maskedGroup'] = t.el.attrs.has(ATTR.mask) ? true : null;
+    dirty();
   }
   const copyHead = isCopyHead(shape);
   for (const a of READ_ONLY_ATTRS) {

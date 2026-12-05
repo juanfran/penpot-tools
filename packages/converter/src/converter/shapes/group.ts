@@ -237,7 +237,10 @@ export function renderGroup(
   // its unrotated frame.
   const base = mergeStyles(baseStylesNoTransform(shape, ctx), combinedTransformStyle(shape, ctx));
   const posStyle = resolvePositionOutput(shape, ctx);
-  const maskStyle = shape.maskedGroup ? 'overflow: hidden;' : '';
+  const mask = shape.maskedGroup ? children[0] : undefined;
+  const maskStyle = shape.maskedGroup
+    ? `overflow: hidden;${mask ? maskClip(mask, shapeBox(shape)) : ''}`
+    : '';
 
   // Group children render with position: absolute offset by the group's x/y.
   // When the group itself is a flex/grid child, resolvePositionOutput emits no
@@ -261,11 +264,61 @@ export function renderGroup(
     _offsetY: shapeBox(shape).y,
     _parentTransform: ownParentTransform(shape),
   };
-  const inner = children.map((child) => renderShape(child, objects, childCtx)).join('');
+  // the mask shapes the group; Penpot does not paint it
+  const inner = children
+    .map((child) => {
+      const html = renderShape(child, objects, childCtx);
+      return child === mask ? hideRoot(html) : html;
+    })
+    .join('');
 
   return tag(
     ctx.tagOverride?.(shape) ?? 'div',
     { 'data-id': shape.id, 'data-type': shape.type, style: style || undefined },
     inner,
   );
+}
+
+/**
+ * A masked group shows its other children through its first one (Penpot
+ * draws the mask white into an SVG mask, `ui/shapes/mask.cljs`): the group
+ * box is the mask's box, so `overflow: hidden` clips to it; this adds the
+ * mask's outline when it is not a plain rectangle (radius, ellipse, path,
+ * boolean, rotated). Alpha masks (gradients, images, texts) are clipped to
+ * their box.
+ */
+function maskClip(
+  mask: Shape,
+  box: { x: number; y: number; width: number; height: number },
+): string {
+  const rotated = (mask.rotation ?? 0) % 360 !== 0;
+  if (mask.type === 'path' || mask.type === 'bool') {
+    const d = compactPathD(mask.content, box.x, box.y);
+    return d ? ` clip-path: path('${d}');` : '';
+  }
+  if (rotated && (mask.type === 'rect' || mask.type === 'circle') && mask.points?.length === 4) {
+    const pts = mask.points.map((p) => `${svgNum(p.x - box.x)}px ${svgNum(p.y - box.y)}px`);
+    return ` clip-path: polygon(${pts.join(', ')});`;
+  }
+  if (mask.type === 'circle') return ' clip-path: ellipse(50% 50% at 50% 50%);';
+  if (mask.type === 'rect') {
+    const r = [mask.r1, mask.r2, mask.r3, mask.r4].map((v) => v ?? 0);
+    if (r.some((v) => v > 0))
+      return ` clip-path: inset(0 round ${r.map((v) => `${svgNum(v)}px`).join(' ')});`;
+  }
+  return '';
+}
+
+/** The element's own paint hidden (`visibility: hidden` on its root tag); its box stays. */
+function hideRoot(html: string): string {
+  const m = /^<([a-zA-Z][\w-]*)([^>]*)>/.exec(html);
+  if (!m) return html;
+  const attrs = m[2]!;
+  const withStyle = /\sstyle="/.test(attrs)
+    ? attrs.replace(/\sstyle="([^"]*)"/, (_, st: string) => {
+        const t = st.trim();
+        return ` style="${t}${t && !t.endsWith(';') ? ';' : ''} visibility: hidden;"`;
+      })
+    : `${attrs} style="visibility: hidden;"`;
+  return `<${m[1]}${withStyle}>${html.slice(m[0].length)}`;
 }

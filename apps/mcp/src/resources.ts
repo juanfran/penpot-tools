@@ -453,6 +453,9 @@ or a \`selector\` (same as \`find\`, evaluated after the previous ops).
 | rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\`; with a selector \`{index}\` (1-based) is reading order: a flex board's visual order, a grid's cells row by row, elsewhere top-to-bottom then left-to-right; an \`ids\` list keeps its own order |
 | hide / show / lock / unlock | — |
 | group / ungroup / wrap-in-board | \`name\`; wrap-in-board: \`layout: flex\\|grid\`, \`props\` |
+| boolean | \`type: union\\|difference\\|intersection\\|exclude\`, \`name\`: siblings → a new bool (bottom first; difference cuts the upper ones out of the bottom one), one group → becomes a bool, one bool → type changed. No boards or texts. \`ungroup\` releases the children |
+| mask / unmask | \`name\`: one group → masked by its bottom layer; siblings → grouped (\`Mask\`), the bottom one masks. unmask: back to a plain group |
+| flatten | — booleans, rects, ellipses → a path of the same outline (a bool's children are deleted); a rotated path gets its rotation baked in |
 | remeasure | — re-measures every text in the targets (fresh line layout, auto sizes) and re-lays out their boards; a fallback when a text looks stale |
 | set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock |
 

@@ -164,6 +164,8 @@ class Decorator {
     if (name !== undefined) attrs.set(ATTR.name, name);
     if (shape['hidden']) attrs.set(ATTR.hidden, '');
     if (shape['blocked']) attrs.set(ATTR.locked, '');
+    if (shape.type === 'bool' && shape['boolType']) attrs.set(ATTR.bool, String(shape['boolType']));
+    if (shape.type === 'group' && shape['maskedGroup'] === true) attrs.set(ATTR.mask, '');
 
     const parentLayout = layoutOf(parent ?? undefined);
     const ownLayout = layoutOf(shape);

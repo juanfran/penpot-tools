@@ -515,6 +515,35 @@ describe('edit', () => {
     expect(notes).toHaveLength(2);
   });
 
+  it('boolean / mask: created in one call, shown by the reads, undone exactly', async () => {
+    await setup();
+    const res = await h!.callTool('edit', {
+      ops: [
+        { op: 'boolean', ids: [fx.ids.chipA, fx.ids.chipB], type: 'union' },
+        { op: 'duplicate', ids: fx.ids.dot, dx: 8 },
+        { op: 'mask', ids: [fx.ids.dot, '$1'] },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).not.toMatch(/approximate/);
+    const objs = Object.values(objectsOf(server(), fx.file.pageId));
+    const bool = objs.find((s) => s['type'] === 'bool')!;
+    expect(bool).toMatchObject({ boolType: 'union', shapes: [fx.ids.chipB, fx.ids.chipA] });
+    const mask = objs.find((s) => s['maskedGroup'] === true)!;
+    expect(mask).toMatchObject({ name: 'Mask', shapes: [fx.ids.dot, expect.any(String)] });
+    const overview = await h!.callTool('get_page_overview', {});
+    expect(overview.text).toMatch(/bool:union/);
+    expect(overview.text).toMatch(/masked/);
+    const m = await readEditable();
+    expect(m).toMatch(/data-bool="union"/);
+    expect(m).toMatch(/data-mask/);
+    const undo = await h!.callTool('undo', { writeId: writeIdOf(res.text)! });
+    expect(undo.isError, undo.text).toBe(false);
+    const after = Object.values(objectsOf(server(), fx.file.pageId));
+    expect(after.some((s) => s['type'] === 'bool' || s['maskedGroup'])).toBe(false);
+    expect(shape(fx.ids.chipA)['parentId']).toBe(fx.ids.chips);
+  });
+
   it('rejects an unknown id and writes nothing', async () => {
     await setup();
     const res = await h!.callTool('edit', {
