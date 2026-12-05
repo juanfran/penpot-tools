@@ -1,0 +1,104 @@
+/**
+ * Engine notices of one tool call: what the Penpot client warned about while
+ * the call ran, and the files the call read whose team uses a Penpot feature
+ * penpot-tools does not know. `guard` runs every handler in its own scope
+ * and attaches the notices to that call's result (write tools fold them into
+ * their `warnings` list with {@link takeCallNotices}).
+ *
+ * Deduplicated per call: one line per set of unknown features (naming the
+ * files), each client warning once. Repeated on every call that reads such a
+ * file, since the agent may act on any of those results.
+ */
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { ClientWarning } from '@penpot-tools/penpot-edit';
+
+/** How to ask about one file the call read. */
+export interface FileNoticeSource {
+  /** Unknown features of the file or its team (`PenpotClient.unknownFeatures`). */
+  unknownFeatures(): string[];
+  /** The file's name, when known. */
+  name(): string | undefined;
+}
+
+class CallNotes {
+  readonly files = new Map<string, FileNoticeSource>();
+  readonly warnings = new Set<string>();
+  /** Lines already taken: never told twice in one call. */
+  readonly told = new Set<string>();
+}
+
+const scope = new AsyncLocalStorage<CallNotes>();
+/** Client warnings raised outside any call (a background warm-up): told on the next call. */
+const pending = new Set<string>();
+
+/** Run `fn` as one tool call; its notices are read with {@link takeCallNotices}. */
+export function withCallNotices<T>(fn: () => Promise<T>): Promise<T> {
+  return scope.run(new CallNotes(), fn);
+}
+
+/** The current call read `fileId`. */
+export function noteFileRead(fileId: string, source: FileNoticeSource): void {
+  scope.getStore()?.files.set(fileId, source);
+}
+
+/**
+ * A Penpot client warning. An unknown feature is told through the file it
+ * belongs to (it is in `unknownFeatures` from now on); anything else as is.
+ */
+export function noteClientWarning(
+  message: string,
+  warning: ClientWarning,
+  file?: (fileId: string) => FileNoticeSource,
+): void {
+  const notes = scope.getStore();
+  if (warning.kind === 'unknown-feature' && file) {
+    if (notes) {
+      if (!notes.files.has(warning.fileId)) notes.files.set(warning.fileId, file(warning.fileId));
+      return;
+    }
+  }
+  (notes?.warnings ?? pending).add(message);
+}
+
+/** The line about files whose team uses features penpot-tools does not know. */
+export function unknownFeaturesLine(files: readonly string[], features: readonly string[]): string {
+  const which = files.length === 1 ? `file ${files[0]}` : `files ${files.join(', ')}`;
+  const one = features.length === 1;
+  const list = features.map((f) => `"${f}"`).join(', ');
+  return (
+    `${which}: its Penpot team uses feature${one ? '' : 's'} ${list} unknown to penpot-tools ` +
+    `(a newer Penpot?): data that depends on ${one ? 'it' : 'them'} may be missing from what this ` +
+    'call read and may not be preserved by writes; check the result in Penpot.'
+  );
+}
+
+/**
+ * The current call's notices, removed from it (a second take returns only
+ * what was not told yet). Includes the warnings raised outside any call.
+ */
+export function takeCallNotices(): string[] {
+  const notes = scope.getStore();
+  const out: string[] = [];
+  if (notes) {
+    const byFeatures = new Map<string, { features: string[]; files: string[] }>();
+    for (const [fileId, src] of notes.files) {
+      const features = src.unknownFeatures();
+      if (!features.length) continue;
+      const key = features.join('\n');
+      let group = byFeatures.get(key);
+      if (!group) byFeatures.set(key, (group = { features, files: [] }));
+      const name = src.name();
+      group.files.push(name ? `"${name}" (${fileId})` : fileId);
+    }
+    notes.files.clear();
+    for (const g of byFeatures.values()) out.push(unknownFeaturesLine(g.files, g.features));
+    out.push(...notes.warnings);
+    notes.warnings.clear();
+  }
+  out.push(...pending);
+  pending.clear();
+  if (!notes) return out;
+  const fresh = out.filter((l) => !notes.told.has(l));
+  for (const l of fresh) notes.told.add(l);
+  return fresh;
+}

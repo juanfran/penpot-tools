@@ -369,4 +369,29 @@ describe('findShapes', () => {
     );
     expect(() => findShapes(f, { pageId: uuid() as Uuid, selector: {} })).toThrow(/not found/);
   });
+
+  it('limit: top level only, a positive whole number, capping every page together', () => {
+    const { f, p } = fixture();
+    // across all pages (no pageId) it caps the whole result
+    expect(findShapes(f, { selector: { type: 'text', limit: 2 } }).matches).toHaveLength(2);
+    expect(findShapes(f, { pageId: p, selector: { type: 'text', limit: 2 } }).matches).toHaveLength(
+      2,
+    );
+    for (const bad of [0, 1.5, '2']) {
+      expect(() => findShapes(f, { selector: { type: 'text', limit: bad as number } })).toThrow(
+        /selector\.limit: expected a positive whole number/,
+      );
+    }
+    // in a sub-selector it would cap nothing: refused, saying where it goes
+    for (const sel of [
+      { any: [{ type: 'text', limit: 1 }] },
+      { within: { name: 'Card', limit: 1 } },
+      { childOf: { name: 'Card', limit: 1 } },
+      { has: { type: 'text', limit: 1 } },
+    ]) {
+      expect(() => findShapes(f, { selector: sel as never })).toThrow(
+        /limit: limit caps the whole selector's matches; put it at the top level/,
+      );
+    }
+  });
 });

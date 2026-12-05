@@ -1,9 +1,12 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Page, Shape } from '@penpot-tools/converter/types';
+import { CLIENT_NAME } from '../client-name.ts';
 import { getPenpotBase, imageUrlFor } from '../penpot-api.ts';
 import { loadPage as fetchPage } from '../runtime.ts';
 import { requireToken } from '../state.ts';
+import type { McpImageBlock } from '../screenshot.ts';
+import { fail, guard, ok, type ToolResult } from './result.ts';
 import { resolveReadTarget } from './target.ts';
 import { READ_ANNOTATIONS } from './write/schemas.ts';
 
@@ -70,6 +73,7 @@ export function collectPageAssets(page: Page): AssetEntry[] {
 }
 
 const PNG_LIKE = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp']);
+type McpImageMime = McpImageBlock['mimeType'];
 
 async function fetchAssetBytes(
   token: string,
@@ -79,6 +83,7 @@ async function fetchAssetBytes(
   const res = await fetch(url, {
     headers: {
       Authorization: `Token ${token}`,
+      'x-client': CLIENT_NAME,
     },
   });
   if (!res.ok) {
@@ -114,7 +119,7 @@ export function registerAssetTools(server: McpServer): void {
       },
       annotations: READ_ANNOTATIONS,
     },
-    async ({ fileId, pageId }) => {
+    guard('list_assets', async ({ fileId, pageId }) => {
       const token = await requireToken();
       const ids = await resolveReadTarget(token, { fileId, pageId });
       const page = await fetchPage(token, ids.fileId, ids.pageId);
@@ -128,7 +133,7 @@ export function registerAssetTools(server: McpServer): void {
         '```',
       ].join('\n');
       return { content: [{ type: 'text' as const, text }] };
-    },
+    }),
   );
 
   server.registerTool(
@@ -143,40 +148,19 @@ export function registerAssetTools(server: McpServer): void {
       },
       annotations: READ_ANNOTATIONS,
     },
-    async ({ id }) => {
+    guard('download_asset', async ({ id }): Promise<ToolResult> => {
       const token = await requireToken();
       const result = await fetchAssetBytes(token, id);
-      if ('errorText' in result) {
-        return {
-          content: [{ type: 'text' as const, text: result.errorText }],
-          isError: true,
-        };
-      }
+      if ('errorText' in result) return fail(`download_asset: ${result.errorText}`);
       const { buffer, mimeType } = result;
-
       if (PNG_LIKE.has(mimeType)) {
-        const normalized = mimeType === 'image/jpg' ? 'image/jpeg' : mimeType;
+        const normalized = (mimeType === 'image/jpg' ? 'image/jpeg' : mimeType) as McpImageMime;
         return {
-          content: [
-            {
-              type: 'image' as const,
-              data: buffer.toString('base64'),
-              mimeType: normalized,
-            },
-          ],
+          content: [{ type: 'image', data: buffer.toString('base64'), mimeType: normalized }],
         };
       }
-
-      if (mimeType === 'image/svg+xml') {
-        return {
-          content: [{ type: 'text' as const, text: buffer.toString('utf8') }],
-        };
-      }
-
-      return {
-        content: [{ type: 'text' as const, text: `unsupported mime: ${mimeType || '(none)'}` }],
-        isError: true,
-      };
-    },
+      if (mimeType === 'image/svg+xml') return ok(buffer.toString('utf8'));
+      return fail(`download_asset: unsupported mime ${mimeType || '(none)'}`);
+    }),
   );
 }

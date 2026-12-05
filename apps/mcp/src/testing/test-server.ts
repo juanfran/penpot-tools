@@ -19,7 +19,7 @@ import { PenpotApiError, type ReplicaFile, type Uuid } from '@penpot-tools/penpo
 import { FakePenpotClient, makeFile } from '@penpot-tools/penpot-edit/testing';
 import { startFakePenpot, type FakePenpot, type FakePenpotOptions } from './fake-penpot.ts';
 import { createServer, type Mode } from '../server.ts';
-import { configureRuntime } from '../runtime.ts';
+import { configureRuntime, type ClientHooks } from '../runtime.ts';
 import type { McpSelection, McpState } from '../state.ts';
 
 /** Ids of the files each client serves (FakePenpotClient keeps its map private). */
@@ -61,6 +61,14 @@ export class TestPenpotClient extends FakePenpotClient {
   /** In-flight updateFile calls, and the maximum seen. */
   inflight = 0;
   maxInflight = 0;
+  /** File id → what `unknownFeatures` answers (features penpot-tools does not know). */
+  readonly unknownFeatureMap = new Map<string, string[]>();
+  /** The runtime's warning hook (`PenpotClient`'s `onWarning`): call it to raise one. */
+  onWarning: ClientHooks['onWarning'] | undefined;
+
+  unknownFeatures(fileId: Uuid): string[] {
+    return this.unknownFeatureMap.get(fileId) ?? [];
+  }
 
   override async updateFile(args: Parameters<FakePenpotClient['updateFile']>[0]) {
     this.inflight++;
@@ -276,7 +284,10 @@ export async function createTestServer(opts: TestServerOptions = {}): Promise<Te
   const server = createServer({
     mode: opts.mode ?? 'read-write',
     runtime: {
-      createClient: () => penpotClient,
+      createClient: (_baseUrl, _token, hooks) => {
+        penpotClient.onWarning = hooks.onWarning;
+        return penpotClient;
+      },
       journalDir,
       lockDir: join(dir, 'locks'),
       textMeasurement: false,

@@ -32,7 +32,7 @@ import {
 import type { FileData, Page, Uuid } from '@penpot-tools/converter/types';
 import type { PenpotWriteClient, ReplicaFile, UpdateFileResponse } from '../types.ts';
 import { PenpotApiError, PenpotNetworkError, type PenpotErrorBody } from './errors.ts';
-import { featuresFromError, KNOWN_FEATURES, NEVER_DECLARE } from './features.ts';
+import { featuresFromError, isKnownFeature, KNOWN_FEATURES, NEVER_DECLARE } from './features.ts';
 import { sniffImageType, type ImageType } from './media.ts';
 import { dtcgFromFile, tokensLibFromTransit } from './tokens.ts';
 
@@ -41,6 +41,11 @@ export const DEFAULT_CLIENT_NAME = `penpot-tools/${CLIENT_VERSION}`;
 
 /** Session id Penpot uses for its own auto-repair commits (files_update.clj). */
 export const REPAIR_SESSION_ID = 'a11c0de5-0000-4000-8000-000000000001';
+
+/** What a {@link PenpotClientOptions.onWarning} notice is about. */
+export type ClientWarning =
+  | { kind: 'unknown-feature'; fileId: Uuid; feature: string }
+  | { kind: 'no-partial-saves' };
 
 export interface PenpotClientOptions {
   /** Instance root, e.g. `http://localhost:3450` or `https://design.penpot.app`. */
@@ -57,8 +62,13 @@ export interface PenpotClientOptions {
   maxFeatureRetries?: number;
   /** Per-request timeout in ms (default: none). */
   timeoutMs?: number;
-  /** Non-fatal notices (e.g. the team uses a feature we do not know). */
-  onWarning?: (message: string) => void;
+  /**
+   * Non-fatal notices (e.g. the team uses a feature we do not know), with
+   * a typed {@link ClientWarning} so a caller can group or deduplicate them.
+   * Each fires once per client: for an unknown feature on later reads, ask
+   * {@link PenpotClient.unknownFeatures}.
+   */
+  onWarning?: (message: string, warning: ClientWarning) => void;
   /** Encoding of `update-file` bodies (default `transit`; see {@link UpdateFileArgs.wire}). */
   wire?: 'transit' | 'json';
   /**
@@ -235,6 +245,8 @@ interface FileInfo {
   etag?: string;
   /** Shape id → type, from the last read plus what we added since. */
   shapeTypes?: Map<string, ShapeType>;
+  /** Unknown features the backend demanded for this file (`feature-not-supported`). */
+  demanded?: Set<string>;
 }
 
 export class PenpotClient implements PenpotWriteClient {
@@ -245,11 +257,13 @@ export class PenpotClient implements PenpotWriteClient {
   private readonly initialFeatures: readonly string[];
   private readonly maxFeatureRetries: number;
   private readonly timeoutMs: number | undefined;
-  private readonly warn: (m: string) => void;
+  private readonly warn: (m: string, w: ClientWarning) => void;
   private readonly wire: 'transit' | 'json';
   private readonly files = new Map<Uuid, FileInfo>();
   /** Features learned from any negotiation, used as the start for files never seen. */
   private readonly learned = new Set<string>();
+  /** Team id → unknown features its files made us declare. */
+  private readonly teamUnknown = new Map<Uuid, Set<string>>();
   /** Partial-save support: forced by the options, else probed once on demand. */
   private partialSavesProbe: Promise<boolean> | undefined;
   /** `get-file-tokens` exists (Penpot ≥ 2.20); learned from its first 404. */
@@ -358,6 +372,23 @@ export class PenpotClient implements PenpotWriteClient {
   }
 
   /**
+   * Features of `fileId` or of its team that penpot-tools does not know
+   * ({@link isKnownFeature}): stored on the file, or demanded by the backend
+   * for it or for another file of its team. Such a feature (a newer Penpot)
+   * may store data the engine neither reads nor preserves. Empty until the
+   * file was read; sorted.
+   */
+  unknownFeatures(fileId: Uuid): string[] {
+    const info = this.files.get(fileId);
+    if (!info) return [];
+    const out = new Set<string>();
+    for (const f of info.fileFeatures ?? []) if (!isKnownFeature(f)) out.add(f);
+    for (const f of info.demanded ?? []) out.add(f);
+    for (const f of (info.teamId && this.teamUnknown.get(info.teamId)) || []) out.add(f);
+    return [...out].sort();
+  }
+
+  /**
    * Run `call` with the file's declared features; on `feature-not-supported`
    * add the features the backend named and retry. The result is cached per
    * file and reused for writes.
@@ -387,10 +418,12 @@ export class PenpotClient implements PenpotWriteClient {
         if (named.length === 0) throw e;
         for (const f of named) {
           this.learned.add(f);
-          if (!KNOWN_FEATURES.includes(f)) {
+          if (!isKnownFeature(f)) {
+            (this.info(fileId).demanded ??= new Set()).add(f);
             this.warn(
               `Penpot team of file ${fileId} uses feature "${f}", unknown to penpot-tools ${CLIENT_VERSION}; ` +
                 'declared it to keep working, but data that depends on it may not be handled.',
+              { kind: 'unknown-feature', fileId, feature: f },
             );
           }
         }
@@ -463,6 +496,11 @@ export class PenpotClient implements PenpotWriteClient {
     info.fileFeatures = Array.isArray(raw['features']) ? (raw['features'] as string[]) : undefined;
     info.projectId = file.projectId ?? info.projectId;
     info.teamId = file.teamId ?? info.teamId;
+    if (info.teamId && info.demanded?.size) {
+      let team = this.teamUnknown.get(info.teamId);
+      if (!team) this.teamUnknown.set(info.teamId, (team = new Set()));
+      for (const f of info.demanded) team.add(f);
+    }
     info.revn = file.revn;
     info.vern = file.vern;
     info.etag = res.headers.get('etag') ?? undefined;
@@ -614,6 +652,7 @@ export class PenpotClient implements PenpotWriteClient {
         if (e.status === 404) {
           this.warn(
             'Penpot backend has no partial saves (< 2.20): multi-commit writes are sent one commit per request when one fails.',
+            { kind: 'no-partial-saves' },
           );
           return false;
         }

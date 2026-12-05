@@ -190,7 +190,8 @@ export interface McpTextBlock {
 export interface McpImageBlock {
   type: 'image';
   data: string;
-  mimeType: 'image/png';
+  /** PNG for renders; `download_asset` also returns jpeg, gif and webp. */
+  mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
 }
 export type McpContentBlock = McpTextBlock | McpImageBlock;
 

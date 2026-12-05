@@ -24,6 +24,7 @@ import {
   textOptions,
   type EngineContext,
 } from '../../runtime.ts';
+import { takeCallNotices } from '../../call-notices.ts';
 import { shotContent, takeShot } from '../../shots.ts';
 import type { McpContentBlock } from '../../screenshot.ts';
 import type { ToolResult } from '../result.ts';
@@ -459,6 +460,8 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
       ...measured.warnings,
       ...res.plan.warnings,
       ...(res.warnings ?? []),
+      // the client's (an unknown team feature, no partial saves): this call's, once
+      ...takeCallNotices(),
     ]),
   ].filter((w) => !listed.has(w));
   if (warnings.length) {

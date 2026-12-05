@@ -1,4 +1,5 @@
-import type { Comment, CommentThread, Page } from '@penpot-tools/converter/types';
+import type { Comment, CommentThread } from '@penpot-tools/converter/types';
+import { CLIENT_NAME } from './client-name.ts';
 import { readStateSync } from './state.ts';
 
 const DEFAULT_BASE = 'https://design.penpot.app';
@@ -24,6 +25,7 @@ async function rpcJson<T>(token: string, method: string, body: unknown): Promise
       Authorization: `Token ${token}`,
       'Content-Type': 'application/json',
       Accept: 'application/json',
+      'x-client': CLIENT_NAME,
     },
     body: JSON.stringify(body),
   });
@@ -32,22 +34,6 @@ async function rpcJson<T>(token: string, method: string, body: unknown): Promise
     throw new Error(`Penpot ${method} failed (${res.status}): ${text}`);
   }
   return (await res.json()) as T;
-}
-
-export async function fetchPage(token: string, fileId: string, pageId: string): Promise<Page> {
-  const base = getPenpotBase();
-  const url = `${base}/api/main/methods/get-page?file-id=${encodeURIComponent(fileId)}&page-id=${encodeURIComponent(pageId)}`;
-  const res = await fetch(url, {
-    headers: {
-      Authorization: `Token ${token}`,
-      Accept: 'application/json',
-    },
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Penpot get-page failed (${res.status}): ${text}`);
-  }
-  return (await res.json()) as Page;
 }
 
 /**

@@ -8,7 +8,9 @@
  * - read snapshots: the file as `get_html({editable:true})` served it, so a
  *   later `write_markup` patch is planned against what the agent read and
  *   the per-shape preconditions catch edits made by others in between;
- * - media uploaded in this process (so markup can reference it right away).
+ * - media uploaded in this process (so markup can reference it right away);
+ * - engine notices: every file read through the store and every client
+ *   warning is noted on the current tool call (`call-notices.ts`).
  *
  * Tests replace the client factory and the directories with
  * `configureRuntime`.
@@ -20,6 +22,7 @@ import {
   PenpotClient,
   ReplicaStore,
   type Change,
+  type ClientWarning,
   type PenpotWriteClient,
   type ReplicaFile,
   type Uuid,
@@ -31,6 +34,8 @@ import {
   type FontCatalog,
 } from '@penpot-tools/penpot-text';
 import type { Page } from '@penpot-tools/converter/types';
+import { noteClientWarning, noteFileRead, type FileNoticeSource } from './call-notices.ts';
+import { CLIENT_NAME } from './client-name.ts';
 import { getStateBaseUrl, requireToken } from './state.ts';
 
 /** What the tools need from a Penpot client. `PenpotClient` implements all of it. */
@@ -38,7 +43,13 @@ export type EngineClient = PenpotWriteClient &
   Partial<
     Pick<
       PenpotClient,
-      'uploadMedia' | 'createFile' | 'renameFile' | 'getFileLibraries' | 'rpc' | 'getProjectFiles'
+      | 'uploadMedia'
+      | 'createFile'
+      | 'renameFile'
+      | 'getFileLibraries'
+      | 'rpc'
+      | 'getProjectFiles'
+      | 'unknownFeatures'
     >
   >;
 
@@ -49,9 +60,15 @@ export interface EngineContext {
   store: ReplicaStore;
 }
 
+/** What the runtime hands a client it builds. */
+export interface ClientHooks {
+  /** Pass as the client's `onWarning`: the warning reaches the current tool call. */
+  onWarning: (message: string, warning: ClientWarning) => void;
+}
+
 export interface RuntimeConfig {
   /** Build the client for an instance + token. Default: a real `PenpotClient`. */
-  createClient?: (baseUrl: string, token: string) => EngineClient;
+  createClient?: (baseUrl: string, token: string, hooks: ClientHooks) => EngineClient;
   /** Undo journal directory. Default `~/.config/penpot-tools/journal` (or `PENPOT_JOURNAL_DIR`). */
   journalDir?: string;
   /** Lock directory. Default `~/.config/penpot-tools/locks` (or `PENPOT_LOCK_DIR`). */
@@ -85,8 +102,6 @@ export function configureRuntime(next: RuntimeConfig): void {
   catalogs.clear();
 }
 
-export const CLIENT_NAME = 'penpot-tools-mcp/0.2.0';
-
 function keyOf(baseUrl: string, token: string): string {
   return `${baseUrl}|${createHash('sha256').update(token).digest('hex').slice(0, 16)}`;
 }
@@ -102,13 +117,42 @@ export async function engine(token?: string): Promise<EngineContext> {
   const key = keyOf(baseUrl, tk);
   let ctx = contexts.get(key);
   if (!ctx) {
+    let source: (fileId: string) => FileNoticeSource = () => ({
+      unknownFeatures: () => [],
+      name: () => undefined,
+    });
+    const hooks: ClientHooks = {
+      onWarning: (message, warning) => noteClientWarning(message, warning, source),
+    };
     const client =
-      config.createClient?.(baseUrl, tk) ??
-      new PenpotClient({ baseUrl, token: tk, clientName: CLIENT_NAME, timeoutMs: 60_000 });
-    ctx = { baseUrl, token: tk, client, store: new ReplicaStore(client) };
+      config.createClient?.(baseUrl, tk, hooks) ??
+      new PenpotClient({
+        baseUrl,
+        token: tk,
+        clientName: CLIENT_NAME,
+        timeoutMs: 60_000,
+        onWarning: hooks.onWarning,
+      });
+    const store = new NoticingStore(client);
+    source = (fileId) => ({
+      unknownFeatures: () => client.unknownFeatures?.(fileId as Uuid) ?? [],
+      name: () => store.peek(fileId as Uuid)?.name,
+    });
+    store.source = source;
+    ctx = { baseUrl, token: tk, client, store };
     contexts.set(key, ctx);
   }
   return ctx;
+}
+
+/** A replica store that notes every file read on the current tool call. */
+class NoticingStore extends ReplicaStore {
+  source: ((fileId: string) => FileNoticeSource) | undefined;
+
+  override get(fileId: Uuid, opts?: Parameters<ReplicaStore['get']>[1]): Promise<ReplicaFile> {
+    if (this.source) noteFileRead(fileId, this.source(fileId));
+    return super.get(fileId, opts);
+  }
 }
 
 /** Whether tool calls may warm the render browser ({@link RuntimeConfig.prewarmRender}). */
@@ -140,7 +184,7 @@ export function fontCatalog(ctx: EngineContext, teamId: string | undefined): Pro
   const key = `${keyOf(ctx.baseUrl, ctx.token)}|${teamId}`;
   let p = catalogs.get(key);
   if (!p) {
-    p = fetchTeamFonts({ baseUrl: ctx.baseUrl, token: ctx.token, teamId })
+    p = fetchTeamFonts({ baseUrl: ctx.baseUrl, token: ctx.token, teamId, clientName: CLIENT_NAME })
       .then((fonts) => (fonts.length ? catalogWithTeamFonts(fonts) : penpotFontCatalog()))
       .catch(() => penpotFontCatalog());
     catalogs.set(key, p);

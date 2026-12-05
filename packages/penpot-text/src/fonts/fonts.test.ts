@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   catalogWithTeamFonts,
+  fetchTeamFonts,
   googleFontId,
   googleFonts,
   penpotFontCatalog,
@@ -99,6 +100,18 @@ describe('team fonts', () => {
     const r = resolveFont({ family: 'Inter', weight: 700 }, catalog);
     expect(r.fontId).toBe('custom-aaaaaaaa-0000-4000-8000-000000000001');
     expect(r.fontVariantId).toBe('normal-700');
+  });
+
+  it("fetches them with the caller's x-client", async () => {
+    const seen: string[] = [];
+    const fetch = (async (_url: string, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get('x-client') ?? '');
+      return new Response('[]', { headers: { 'content-type': 'application/json' } });
+    }) as typeof globalThis.fetch;
+    const opts = { baseUrl: 'http://penpot.test', token: 't', teamId: 'x', fetch };
+    await fetchTeamFonts(opts);
+    await fetchTeamFonts({ ...opts, clientName: 'penpot-tools-mcp/9' });
+    expect(seen).toEqual(['penpot-tools/penpot-text', 'penpot-tools-mcp/9']);
   });
 });
 

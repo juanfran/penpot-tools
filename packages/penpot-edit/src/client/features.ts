@@ -40,6 +40,32 @@ export const NEVER_DECLARE: ReadonlySet<string> = new Set([
   'fdata/objects-map',
 ]);
 
+/**
+ * Penpot's frontend-only features (`frontend-only-features` in
+ * `features.cljc`) that do not change the stored data: the backend never
+ * checks them and they are not persisted on files, so meeting one is not a
+ * sign of data the engine does not model.
+ */
+const DATA_NEUTRAL_FEATURES: ReadonlySet<string> = new Set([
+  'text-editor/v2',
+  'text-editor/v2-html-paste',
+  'text-editor-wasm/v1',
+  'text-editor-wasm/v1-html-paste',
+  'render-wasm/v1',
+]);
+
+/**
+ * Whether penpot-tools knows what `feature` means for a file's data. An
+ * unknown one (a newer Penpot) may store data the engine does not model.
+ */
+export function isKnownFeature(feature: string): boolean {
+  return (
+    KNOWN_FEATURES.includes(feature) ||
+    NEVER_DECLARE.has(feature) ||
+    DATA_NEUTRAL_FEATURES.has(feature)
+  );
+}
+
 /** Features named by a `feature-not-supported` error body. */
 export function featuresFromError(
   body: { feature?: unknown; hint?: unknown } | undefined,

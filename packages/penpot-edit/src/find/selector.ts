@@ -90,7 +90,11 @@ export interface Selector {
   locked?: boolean;
   /** Any of these sub-selectors (OR). */
   any?: Selector[];
-  /** Keep at most this many matches (layer-panel order); in `find`, with its own `limit` the smaller wins. */
+  /**
+   * Keep at most this many matches (layer-panel order); in `find`, with its
+   * own `limit` the smaller wins. Top level only: refused in a sub-selector
+   * (`any`, `within`, `childOf`, `has`), where it would cap nothing.
+   */
   limit?: number;
 }
 
@@ -145,8 +149,11 @@ const KINDS = new Set([
   'svg',
 ]);
 
-/** Readable problems with a selector (unknown keys, bad regex, bad colors). Empty = ok. */
-export function checkSelector(sel: unknown, where = 'selector'): string[] {
+/**
+ * Readable problems with a selector (unknown keys, bad regex, bad colors).
+ * Empty = ok. `nested`: a sub-selector (no `limit`).
+ */
+export function checkSelector(sel: unknown, where = 'selector', nested = false): string[] {
   const errors: string[] = [];
   if (!sel || typeof sel !== 'object' || Array.isArray(sel)) {
     return [`${where}: expected an object`];
@@ -211,23 +218,29 @@ export function checkSelector(sel: unknown, where = 'selector'): string[] {
       errors.push(`${where}.${k}: expected true or false`);
     }
   }
-  if (s['limit'] !== undefined && (typeof s['limit'] !== 'number' || s['limit'] < 1)) {
-    errors.push(`${where}.limit: expected a positive number`);
+  if (s['limit'] !== undefined) {
+    if (nested)
+      errors.push(
+        `${where}.limit: limit caps the whole selector's matches; put it at the top level, not in a sub-selector`,
+      );
+    else if (typeof s['limit'] !== 'number' || !Number.isInteger(s['limit']) || s['limit'] < 1)
+      errors.push(`${where}.limit: expected a positive whole number`);
   }
   for (const k of ['within', 'childOf'] as const) {
     const v = s[k];
-    if (v !== undefined && typeof v !== 'string') errors.push(...checkSelector(v, `${where}.${k}`));
+    if (v !== undefined && typeof v !== 'string')
+      errors.push(...checkSelector(v, `${where}.${k}`, true));
   }
   if (s['has'] !== undefined) {
     if (typeof s['has'] === 'string')
       errors.push(`${where}.has: expected a selector (use within/childOf for ids)`);
-    else errors.push(...checkSelector(s['has'], `${where}.has`));
+    else errors.push(...checkSelector(s['has'], `${where}.has`, true));
   }
   if (s['any'] !== undefined) {
     if (!Array.isArray(s['any'])) errors.push(`${where}.any: expected an array of selectors`);
     else
       (s['any'] as unknown[]).forEach((x, i) =>
-        errors.push(...checkSelector(x, `${where}.any[${i}]`)),
+        errors.push(...checkSelector(x, `${where}.any[${i}]`, true)),
       );
   }
   const c = s['component'];

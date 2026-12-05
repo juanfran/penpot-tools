@@ -2,6 +2,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { CLIENT_NAME } from './client-name.ts';
 
 export interface McpSelection {
   fileId: string;
@@ -219,7 +220,6 @@ export function getStateBaseUrl(): string {
   return base.replace(/\/+$/, '');
 }
 
-const CLIENT_HEADER = 'penpot-tools-mcp/0.1.0';
 const PROBE_TIMEOUT_MS = 10_000;
 const ANONYMOUS_PROFILE_ID = '00000000-0000-0000-0000-000000000000';
 
@@ -240,7 +240,7 @@ async function getJson(
       headers: {
         Authorization: `Token ${token}`,
         Accept: 'application/json',
-        'x-client': CLIENT_HEADER,
+        'x-client': CLIENT_NAME,
       },
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });

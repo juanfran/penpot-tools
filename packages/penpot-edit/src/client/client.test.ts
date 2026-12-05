@@ -343,6 +343,53 @@ describe('PenpotClient.getFile', () => {
     expect((calls[2]!.body as { features: string[] }).features).toEqual(second);
   });
 
+  it('lists the unknown features of a file and of its team', async () => {
+    const OTHER = '08e7d139-0000-4000-8000-000000000009' as Uuid;
+    /** transitFile with another id and stored features. */
+    const variant = (id: Uuid, features: string[]) => {
+      const raw = JSON.parse(transitFile()) as Record<string, unknown>;
+      raw['~:id'] = `~u${id}`;
+      raw['~:features'] = { '~#set': features };
+      return JSON.stringify(raw);
+    };
+    const warnings: string[] = [];
+    const kinds: unknown[] = [];
+    const f = fakeFetch({
+      'get-file': (call) => {
+        const { id, features } = call.body as { id: string; features: string[] };
+        if (id === FILE && !features.includes('shapes/v9'))
+          return {
+            status: 400,
+            body: { type: 'restriction', code: 'feature-not-supported', feature: 'shapes/v9' },
+          };
+        return {
+          transit:
+            id === FILE
+              ? variant(FILE, ['components/v2', 'text-editor/v2'])
+              : variant(OTHER, ['components/v2', 'fdata/pointer-map', 'grids/v3']),
+        };
+      },
+    });
+    const c = new PenpotClient({
+      baseUrl: 'http://penpot.test/',
+      token: 'secret',
+      fetch: f.impl,
+      onWarning: (m, w) => {
+        warnings.push(m);
+        kinds.push(w);
+      },
+    });
+    expect(c.unknownFeatures(FILE)).toEqual([]);
+    await c.getFile(FILE);
+    // demanded by the backend; text-editor/v2 is frontend-only (data-neutral)
+    expect(c.unknownFeatures(FILE)).toEqual(['shapes/v9']);
+    expect(kinds).toEqual([{ kind: 'unknown-feature', fileId: FILE, feature: 'shapes/v9' }]);
+    // Same team: declared from the start (no warning), still reported for it.
+    await c.getFile(OTHER);
+    expect(warnings).toHaveLength(1);
+    expect(c.unknownFeatures(OTHER)).toEqual(['grids/v3', 'shapes/v9']);
+  });
+
   it('gives up when the error names nothing new', async () => {
     const err = {
       status: 400,
