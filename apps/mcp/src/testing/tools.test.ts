@@ -886,6 +886,28 @@ describe('concurrent edits since the last read (every write tool)', () => {
     expect(within.isError, within.text).toBe(false);
   });
 
+  it('our own reorder of a layer others moved in does not make it ours: the delete is refused', async () => {
+    await setup();
+    await h!.callTool('get_html', { shapeId: fx.ids.card });
+    const revn = h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mov-objects',
+        pageId: fx.file.pageId,
+        parentId: fx.ids.card,
+        shapes: [fx.ids.note],
+      } as unknown as Change,
+    ]);
+    const reorder = await h!.callTool('edit', {
+      basedOn: revn,
+      ops: [{ op: 'reorder', ids: fx.ids.note, to: 'back' }],
+    });
+    expect(reorder.isError, reorder.text).toBe(false);
+    const res = await h!.callTool('edit', { ops: [{ op: 'delete', ids: fx.ids.card }] });
+    expect(res.isError, res.text).toBe(true);
+    expect(res.text).toMatch(/1 layer added by someone else, deleted with it: "Note"/);
+    expect(shape(fx.ids.note)).toBeDefined();
+  });
+
   it('a delete refused for a layer someone else added does not list ours', async () => {
     await setup();
     await h!.callTool('get_html', { editable: true, shapeId: fx.ids.card });
