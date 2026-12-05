@@ -78,6 +78,19 @@ required one or a wrong type is refused with the op index, the field and the
 expected shape (`op #2 create-theme: sets must be an array of set names, got
 object`), then the op's fields.
 
+### Warnings on any result
+
+Every handler runs in `guard` (`src/tools/result.ts`): a thrown error becomes
+an `isError` result naming the tool, and the call's engine notices
+(`src/call-notices.ts`) are attached as `warning:` lines — a text block before
+a read's result, after a refusal's error, inside a write's `warnings` list.
+They are told once per call and on every call they concern:
+
+- the file's team uses a Penpot feature penpot-tools does not know (stored on
+  the file or demanded by the backend): data depending on it may be missing
+  from the read and not preserved by writes;
+- other client notices (e.g. a backend without partial saves).
+
 ### Every write answers the same way
 
 ```
@@ -147,7 +160,9 @@ the file's team. Before writing, the MCP checks the role (`get-team`, cached)
 and refuses with a clear message for Viewer roles, tokens declared
 `read-only`, and Penpot MCP tokens. Penpot errors are explained (invalid or
 revoked token, missing `x-client` header, feature not supported…); every 404
-points at `list_files` (a deleted file or a stale viewer selection).
+points at `list_files` (a deleted file or a stale viewer selection). Every
+request to Penpot (engine, comments, assets, render RPCs, token probes, team
+fonts) sends `x-client: penpot-tools-mcp/<version>` (`src/client-name.ts`).
 
 ### Screenshots
 
