@@ -11,7 +11,7 @@ import {
 import { readSemanticsFromDisk } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
 import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
-import { loadPage as fetchPage, revnOfPage } from './runtime.ts';
+import { loadPage as fetchPage, loadPageAt } from './runtime.ts';
 import { commentCountsBySubtree, type DesignCommentThread } from '@penpot-tools/converter/comments';
 import { loadPageThreads, resolveDesignComments } from './comments.ts';
 
@@ -128,6 +128,8 @@ export interface ShapeCodeBundle {
   classByShapeId: Record<string, string>;
   /** The fetched page, so callers can derive more context without refetching. */
   page: Page;
+  /** The file revision `page` was read at. */
+  revn: number;
 }
 
 export interface ShapeCodeOptions {
@@ -151,7 +153,7 @@ export async function convertShapeToCode(
   shapeId: string,
   options: ShapeCodeOptions = {},
 ): Promise<ShapeCodeBundle> {
-  const page = await fetchPage(token, fileId, pageId);
+  const { page, revn } = await loadPageAt(token, fileId, pageId);
   const shape = page.objects[shapeId];
   if (!shape) {
     throw new Error(`Shape ${shapeId} not found in page ${pageId}`);
@@ -184,6 +186,7 @@ export async function convertShapeToCode(
     styling,
     classByShapeId,
     page,
+    revn,
   };
 }
 
@@ -202,6 +205,8 @@ export interface PageCodeBundle {
   classByShapeId: Record<string, string>;
   /** The fetched page, so callers can derive more context without refetching. */
   page: Page;
+  /** The file revision `page` was read at. */
+  revn: number;
 }
 
 /**
@@ -217,7 +222,7 @@ export async function convertPageToCode(
   pageId: string,
   options: ShapeCodeOptions = {},
 ): Promise<PageCodeBundle> {
-  const page = await fetchPage(token, fileId, pageId);
+  const { page, revn } = await loadPageAt(token, fileId, pageId);
   const tokens = extractTokens(page.objects);
   const ctx: ConverterContext = {
     resolveImageUrl: imageUrlFor,
@@ -243,6 +248,7 @@ export async function convertPageToCode(
     styling,
     classByShapeId,
     page,
+    revn,
   };
 }
 
@@ -871,12 +877,11 @@ export async function getPageOverview(
 ): Promise<PageOverview> {
   // Replies aren't fetched: the overview only previews each thread's first
   // comment, which already travels on the thread itself.
-  const [page, loaded] = await Promise.all([
-    fetchPage(token, fileId, pageId),
+  const [{ page, revn }, loaded] = await Promise.all([
+    loadPageAt(token, fileId, pageId),
     loadPageThreads(token, fileId, pageId),
   ]);
-  const revn = revnOfPage(page);
-  const at = revn !== undefined ? { revn } : {};
+  const at = { revn };
   const comments = await resolveDesignComments(token, page, loaded, { withReplies: false });
   if ('error' in comments) {
     return {

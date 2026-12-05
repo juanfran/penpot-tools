@@ -601,3 +601,31 @@ describe('review fixes (2)', () => {
     expect(res.warnings?.join('\n')).toMatch(/since revn 99 \(shape .* \(A\)\)/);
   });
 });
+
+describe('review fixes (3)', () => {
+  it('deleting a board others put a layer in since the read is refused; nothing of theirs is lost', async () => {
+    const { store, client, f, p, board, a, common, edit, server } = setup();
+    const read = (await store.get(f.id)).revn;
+    const theirs = rect({ name: 'Theirs', parentId: board.id, frameId: board.id });
+    client.externalEdit(f.id, [
+      ch({
+        type: 'add-obj',
+        pageId: p,
+        id: theirs.id,
+        parentId: board.id,
+        frameId: board.id,
+        obj: theirs,
+      }),
+    ]);
+    const plan = await edit([{ op: 'delete', ids: [board.id] }]);
+    const res = await executeWrite({ ...common, plan, basedOn: read });
+    expect(res.status).toBe('refused');
+    expect(res.failedPreconditions[0]!.reason).toMatch(
+      /\(Board\) was changed by someone else .*shapes|children/,
+    );
+    expect(server()[theirs.id]).toBeDefined();
+    // a layer the plan only adds to (not deletes) still merges: no refusal
+    const add = await edit([{ op: 'rename', ids: [a.id], name: 'A!' }]);
+    expect((await executeWrite({ ...common, plan: add, basedOn: read })).status).toBe('written');
+  });
+});

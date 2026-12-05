@@ -19,14 +19,7 @@ import { prepareOutputPath, saveScreenshot } from './screenshot.ts';
 import { requireSelection, requireToken } from './state.ts';
 import { registerGuideResources } from './resources.ts';
 import { withRenderPrewarm } from './render/session-prewarm.ts';
-import {
-  configureRuntime,
-  engine,
-  loadPage,
-  noteRead,
-  revnOfPage,
-  type RuntimeConfig,
-} from './runtime.ts';
+import { configureRuntime, engine, loadPage, noteRead, type RuntimeConfig } from './runtime.ts';
 import { shotContent, takeShot } from './shots.ts';
 import { registerAssetTools } from './tools/assets.ts';
 import { fileStatus, registerFilesTool } from './tools/files.ts';
@@ -356,7 +349,7 @@ function registerReadTools(server: McpServer): void {
             includeDataAttrs: args.includeDataAttrs,
           },
         );
-        readAt = revnOfPage(bundle.page);
+        readAt = bundle.revn;
         const fontsCss = needFontsCss ? await bundle.buildFontsCss() : '';
         const comments = await renderComments(token, bundle.page, await commentThreads, {
           scopeId: target.shapeId,
@@ -376,7 +369,7 @@ function registerReadTools(server: McpServer): void {
           styling: args.styling,
           includeDataAttrs: args.includeDataAttrs,
         });
-        readAt = revnOfPage(bundle.page);
+        readAt = bundle.revn;
         const fontsCss = needFontsCss ? await bundle.buildFontsCss() : '';
         const comments = await renderComments(token, bundle.page, await commentThreads, {
           scopeLabel: `page "${bundle.pageName}"`,
