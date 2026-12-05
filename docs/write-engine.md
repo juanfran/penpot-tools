@@ -97,7 +97,9 @@ These are not visible in any config; each is pinned by a conformance test.
   `add-page`). Writes therefore go as Transit (`penpot-model/src/wire.ts`).
 - Never declare `fdata/pointer-map` or `fdata/objects-map`; `create-file`
   declares no features. Unsupported features come back as
-  `feature-not-supported` and are negotiated per file.
+  `feature-not-supported` and are negotiated per file. One penpot-tools does
+  not know fires `onWarning` once; `PenpotClient.unknownFeatures(fileId)`
+  lists them for the file and its team (stored or demanded) on every read.
 - The backend computes `touched` sync groups for copies (when
   `ignoreTouched` is unset) but does not propagate main → copy edits, does
   not recompute a path's selrect, and needs `reg-objects` for bool content.

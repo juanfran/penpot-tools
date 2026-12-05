@@ -2,9 +2,11 @@
  * Tool results and error mapping. Every handler is wrapped in `guard`: a
  * thrown error becomes an `isError` result whose text the agent can act on
  * (Penpot answers through `explainPenpotError`, planner refusals listing
- * every issue).
+ * every issue), and the engine notices of the call (`call-notices.ts`) are
+ * attached to its result as `warning:` lines.
  */
 import { PenpotApiError, PenpotNetworkError } from '@penpot-tools/penpot-edit';
+import { takeCallNotices, withCallNotices } from '../call-notices.ts';
 import type { McpContentBlock } from '../screenshot.ts';
 import { explainPenpotError, noteTokenAnswer, PenpotAccessError } from '../state.ts';
 
@@ -94,20 +96,50 @@ export function errorText(err: unknown, tool: string): string {
   return `${tool}: ${err instanceof Error ? err.message : String(err)}`;
 }
 
+const GUARDED = new WeakSet<object>();
+
+/** Whether `fn` is a {@link guard}ed tool handler (`createServer` refuses any other). */
+export function isGuarded(fn: unknown): boolean {
+  return typeof fn === 'function' && GUARDED.has(fn);
+}
+
 export function guard<A>(
   tool: string,
   handler: (args: A) => Promise<ToolResult>,
   opts: { token?: () => string | undefined } = {},
 ): (args: A) => Promise<ToolResult> {
-  return async (args: A) => {
-    try {
-      return await handler(args);
-    } catch (err) {
-      if (err instanceof PenpotApiError) {
-        const token = opts.token?.();
-        if (token) noteTokenAnswer(token, err.status, err.body);
+  const guarded = (args: A) =>
+    withCallNotices(async () => {
+      let result: ToolResult;
+      try {
+        result = await handler(args);
+      } catch (err) {
+        if (err instanceof PenpotApiError) {
+          const token = opts.token?.();
+          if (token) noteTokenAnswer(token, err.status, err.body);
+        }
+        result = fail(errorText(err, tool));
       }
-      return fail(errorText(err, tool));
-    }
-  };
+      return withNotices(result, takeCallNotices());
+    });
+  GUARDED.add(guarded);
+  return guarded;
+}
+
+/**
+ * `notices` as `warning:` lines: after the error of a refusal (they may
+ * explain it), else in a text block before the result, so they are read
+ * first and JSON or markup results stay intact.
+ */
+export function withNotices(result: ToolResult, notices: readonly string[]): ToolResult {
+  if (!notices.length) return result;
+  const text = notices.map((n) => `warning: ${n}`).join('\n');
+  const first = result.content[0];
+  if (result.isError && first?.type === 'text') {
+    return {
+      ...result,
+      content: [{ ...first, text: `${first.text}\n${text}` }, ...result.content.slice(1)],
+    };
+  }
+  return { ...result, content: [{ type: 'text', text }, ...result.content] };
 }

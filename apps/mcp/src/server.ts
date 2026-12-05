@@ -26,7 +26,7 @@ import { fileStatus, registerFilesTool } from './tools/files.ts';
 import { editableMarkup, registerEngineReadTools, selectOne } from './tools/engine-read.ts';
 import { pageOf, resolveIds, resolveReadTarget } from './tools/target.ts';
 import { librarySummary } from './tools/library-summary.ts';
-import { guard, ok, type ToolResult } from './tools/result.ts';
+import { guard, isGuarded, ok, type ToolResult } from './tools/result.ts';
 import { READ_ANNOTATIONS } from './tools/write/schemas.ts';
 import { registerComponentsTool } from './tools/write/components.ts';
 import { registerEditTool } from './tools/write/edit.ts';
@@ -128,6 +128,22 @@ function isRawShape(v: unknown): v is z.ZodRawShape {
   );
 }
 
+/**
+ * Every tool handler must be wrapped in `guard` (error mapping, engine
+ * notices): registering one that is not throws, so a new tool cannot skip it.
+ */
+function requireGuard(server: McpServer): void {
+  const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
+  (server as { registerTool: unknown }).registerTool = (
+    name: string,
+    config: unknown,
+    cb: unknown,
+  ) => {
+    if (!isGuarded(cb)) throw new Error(`tool ${name}: wrap its handler in guard()`);
+    return register(name, config, cb);
+  };
+}
+
 /** Every tool registered on `server` gets {@link strictArgs}. */
 function withStrictArgs(server: McpServer): void {
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
@@ -195,6 +211,7 @@ export function createServer(opts: CreateServerOptions): McpServer {
   withStrictArgs(server);
   withRenderPrewarm(server, WRITE_TOOLS);
   compactToolListing(server);
+  requireGuard(server);
   registerReadTools(server);
   registerAssetTools(server);
   registerFilesTool(server);

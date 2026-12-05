@@ -3,6 +3,7 @@
  * personal access token. Errors come back as `PenpotRenderError` so the
  * caller can fall back to the converter preview.
  */
+import { CLIENT_NAME } from '../client-name.ts';
 import {
   errorCodeForStatus,
   PenpotRenderError,
@@ -26,7 +27,7 @@ export async function rpc<T>(
         Authorization: `Token ${token}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',
-        'x-client': 'penpot-tools/mcp',
+        'x-client': CLIENT_NAME,
       },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
