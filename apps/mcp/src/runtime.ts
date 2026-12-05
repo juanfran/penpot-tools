@@ -85,10 +85,12 @@ export interface FileReads {
   /** `${pageId}|${shapeId}` → a read of the layer and everything under it. */
   subtrees: Map<string, number>;
   /**
-   * `${pageId}|${shapeId}` → the revision of our own write that moved the
-   * layer to another parent: a subtree read before it did not show it.
+   * `${pageId}|${shapeId}` → our own writes that moved the layer (oldest
+   * first): their revision and the layer's ancestors before the move. A
+   * subtree read before the first of them showed the layer only if its root
+   * was among those ancestors.
    */
-  moved: Map<string, number>;
+  moved: Map<string, OwnMoves>;
   /** Tokens, library colours / typographies, components. */
   library?: number;
 }
@@ -242,6 +244,15 @@ export async function readFile(fileId: string, token?: string): Promise<ReplicaF
   return ctx.store.get(fileId as Uuid);
 }
 
+/** Our own moves of one layer (see {@link FileReads.moved}). */
+export interface OwnMoves {
+  list: Array<{ revn: number; from: readonly string[] }>;
+  /** Older moves were dropped (past {@link MAX_OWN_MOVES}). */
+  truncated: boolean;
+}
+
+const MAX_OWN_MOVES = 16;
+
 /** What a read showed the agent (see {@link noteRead}). */
 export type ReadScope =
   /** a whole page (get_html / get_screenshot of the page) */
@@ -258,6 +269,13 @@ export type ReadScope =
 
 /** Subtree reads kept per file (past it the least recently read go). */
 const MAX_READ_KEYS = 5000;
+
+/** Keep `map` (insertion-ordered) within `MAX_READ_KEYS`, refreshing `key`. */
+function touchKey<V>(map: Map<string, V>, key: string, value: V): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > MAX_READ_KEYS) map.delete(map.keys().next().value!);
+}
 
 function bump(map: Map<string, number>, key: string, revn: number): void {
   const prev = map.get(key);
@@ -298,14 +316,24 @@ export function readBase(ctx: EngineContext, fileId: string): BaseOf | undefined
   if (!r) return undefined;
   // what others changed since a subtree read, once per revision per write
   const since = new Map<number, ReadonlyMap<string, EntityTouch> | null>();
-  const reparented = (pageId: string, ids: readonly string[], revn: number) => {
+  // our own move brought it under `root` after `revn`: the first of our
+  // moves since then started outside `root`
+  const movedInByUs = (pageId: string, id: string, root: string, revn: number) => {
+    const m = r.moved.get(`${pageId}|${id}`);
+    if (!m) return false;
+    const first = m.list.find((x) => x.revn > revn);
+    if (!first) return false;
+    if (m.truncated && first === m.list[0]) return true; // an earlier one may be gone
+    return !first.from.includes(root);
+  };
+  const reparented = (pageId: string, ids: readonly string[], root: string, revn: number) => {
+    if (ids.some((id) => movedInByUs(pageId, id, root, revn))) return true;
     let t = since.get(revn);
     if (t === undefined) {
       const c = ctx.store.changesSince(fileId as Uuid, revn);
       t = c.ok ? c.touches : null;
       since.set(revn, t);
     }
-    if (ids.some((id) => (r.moved.get(`${pageId}|${id}`) ?? -1) > revn)) return true;
     if (!t) return false; // unverifiable: the write is refused for it anyway
     return ids.some((id) => {
       const a = t.get(
@@ -328,7 +356,7 @@ export function readBase(ctx: EngineContext, fileId: string): BaseOf | undefined
       for (let guard = 0; id && guard < 500; guard++) {
         const read = r.subtrees.get(`${pageId}|${id}`);
         // a layer someone else moved under it later was not in that read
-        if (read !== undefined && read > b && !reparented(pageId, below, read)) b = read;
+        if (read !== undefined && read > b && !reparented(pageId, below, id, read)) b = read;
         below.push(id);
         const parent: string | undefined = objects?.[id]?.parentId;
         id = parent && parent !== id ? parent : undefined;
@@ -338,22 +366,93 @@ export function readBase(ctx: EngineContext, fileId: string): BaseOf | undefined
   };
 }
 
+/** `(pageId, id)` → the layer's ancestors (parent first) in a file as it was. */
+export type AncestorsOf = (pageId: string, id: string) => readonly string[];
+
 /**
- * Our write `changes` landed at `revn`: the layers it moved to another parent
- * do not take the base of a subtree read made before (see `readBase`).
+ * The ancestors of every layer of `file` as it is now, for
+ * {@link noteOwnWrite} after a write whose moves are not known yet (undo):
+ * a parent map, so later in-place updates of the replica do not change it.
+ */
+export function ancestorsSnapshot(file: ReplicaFile | undefined): AncestorsOf {
+  const parents = new Map<string, string>();
+  for (const pid of file?.data.pages ?? []) {
+    const objects = (file!.data.pagesIndex[pid]?.objects ?? {}) as Record<
+      string,
+      { parentId?: string }
+    >;
+    for (const [id, o] of Object.entries(objects))
+      if (o.parentId && o.parentId !== id) parents.set(`${pid}|${id}`, o.parentId);
+  }
+  return (pageId, id) => {
+    const out: string[] = [];
+    let cur = parents.get(`${pageId}|${id}`);
+    for (let guard = 0; cur && guard < 500; guard++) {
+      out.push(cur);
+      cur = parents.get(`${pageId}|${cur}`);
+    }
+    return out;
+  };
+}
+
+/**
+ * The ancestors, in `file` as it is now, of the layers `changes` move: taken
+ * before the write (the replica is updated in place after it).
+ */
+export function ancestorsOfMoved(
+  file: ReplicaFile | undefined,
+  changes: readonly Change[],
+): AncestorsOf {
+  const known = new Map<string, readonly string[]>();
+  for (const c of changes as unknown as Array<Record<string, unknown>>) {
+    if (c['type'] !== 'mov-objects') continue;
+    const pageId = c['pageId'] as string;
+    const objects = (file?.data.pagesIndex[pageId as Uuid]?.objects ?? {}) as Record<
+      string,
+      { parentId?: string } | undefined
+    >;
+    for (const id of (c['shapes'] as string[] | undefined) ?? []) {
+      const out: string[] = [];
+      let cur = objects[id]?.parentId;
+      for (let guard = 0; cur && guard < 500; guard++) {
+        out.push(cur);
+        const next: string | undefined = objects[cur]?.parentId;
+        cur = next && next !== cur ? next : undefined;
+      }
+      known.set(`${pageId}|${id}`, out);
+    }
+  }
+  return (pageId, id) => known.get(`${pageId}|${id}`) ?? [];
+}
+
+/**
+ * Our write `changes` landed at `revn`; `before` gives each layer's
+ * ancestors before it. A layer it moved does not take the base of a subtree
+ * read made before, unless it was already under that subtree's root (a
+ * reorder, a group, a move within what was read: see `readBase`).
  */
 export function noteOwnWrite(
   ctx: EngineContext,
   fileId: string,
   revn: number,
   changes: readonly Change[],
+  before: AncestorsOf,
 ): void {
   const r = ctx.reads.get(fileId);
   if (!r) return;
   for (const c of changes as unknown as Array<Record<string, unknown>>) {
     if (c['type'] !== 'mov-objects') continue;
-    for (const id of (c['shapes'] as string[] | undefined) ?? [])
-      bump(r.moved, `${c['pageId'] as string}|${id}`, revn);
+    const pageId = c['pageId'] as string;
+    for (const id of (c['shapes'] as string[] | undefined) ?? []) {
+      const key = `${pageId}|${id}`;
+      const m = r.moved.get(key) ?? { list: [], truncated: false };
+      m.list.push({ revn, from: before(pageId, id) });
+      if (m.list.length > MAX_OWN_MOVES) {
+        m.list.shift();
+        m.truncated = true;
+      }
+      touchKey(r.moved, key, m);
+    }
   }
 }
 
