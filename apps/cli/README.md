@@ -21,7 +21,9 @@ write goes through `executeWrite`:
 
 The token is a Penpot personal access token. It is never printed: any output
 or error that would contain it shows `***`. `--json` switches every command
-to machine-readable output.
+to machine-readable output. Penpot client notices (the team uses a feature
+penpot-tools does not know, a backend without partial saves) go to stderr as
+`warning: …` lines.
 
 Exit codes:
 
