@@ -112,6 +112,16 @@ describe('comments tool', () => {
     expect(edit.text).toMatch(
       /comment #2\.2 [0-9a-f-]{36} deleted \(was "checking"; cannot be restored\)/,
     );
+
+    // a delete after an edit in the same call quotes the edited text
+    const twice = await h!.callTool('comments', {
+      ops: [
+        { op: 'edit', comment: '#1.2', text: 'Final answer' },
+        { op: 'delete', comment: '#1.2' },
+      ],
+    });
+    expect(twice.text).toMatch(/edited \(was "Not yet, waiting on legal"\)/);
+    expect(twice.text).toMatch(/deleted \(was "Final answer"; cannot be restored\)/);
     expect(h!.penpot.comments.threads[0]!.isResolved).toBe(false);
   });
 
@@ -234,6 +244,8 @@ describe('comments tool', () => {
     h!.penpot.comments.addThread({ content: 'other' });
     await h!.callTool('comments', { ops: [{ op: 'reply', thread: 2, text: 'mine' }] });
     const mine = h!.penpot.comments.comments.find((c) => c.content === 'mine')!;
+    // a short id of only digits is still an id, not thread #20261205
+    mine.id = `${mine.id.slice(0, -8)}20261205`;
     const read = await h!.callTool('get_comments', {});
     expect(read.text).toContain(`  - #2.2 (id …${mine.id.slice(-8)}) Fake Designer`);
     const res = await h!.callTool('comments', {

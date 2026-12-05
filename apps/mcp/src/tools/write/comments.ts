@@ -210,6 +210,8 @@ class CommentSession {
   private readonly counts = new Map<string, number>();
   /** Resolved state per thread as the ops of this call leave it. */
   private readonly resolved = new Map<string, boolean>();
+  /** A comment's content after the earlier edit ops of this call, by id. */
+  private readonly contents = new Map<string, string>();
 
   constructor(
     private readonly token: string,
@@ -280,7 +282,10 @@ class CommentSession {
     i: number,
   ): Promise<{ thread: CommentThread; comment: Comment; n: number }> {
     const raw = ref.trim();
-    const m = /^#?(\d+)(?:\.(\d+))?$/.exec(raw);
+    // the short id get_comments prints (`…042ebe37`: its last 8 hex), checked
+    // first: one of only digits is not thread #04293817
+    const short = /^…?([0-9a-f]{8})$/i.exec(raw)?.[1]?.toLowerCase();
+    const m = short ? null : /^#?(\d+)(?:\.(\d+))?$/.exec(raw);
     if (m) {
       const { thread } = (await this.thread(m[1], i, [])) as ThreadRef;
       const list = await this.threadComments(thread.id);
@@ -292,8 +297,6 @@ class CommentSession {
         );
       return { thread, comment, n };
     }
-    // a full id, or the short one get_comments prints (`…042ebe37`: its last 8 hex)
-    const short = /^…?([0-9a-f]{8})$/i.exec(raw)?.[1]?.toLowerCase();
     if (!UUID_RE.test(raw) && !short)
       throw new Error(
         `op #${i}: comment ${q(raw)} is not "#7.2" (thread 7, 2nd comment), a comment id or its short id`,
@@ -491,8 +494,9 @@ class CommentSession {
         await this.mine(c.comment.ownerId, `comment #${c.thread.seqn}.${c.n}`, i);
         const body = await this.body(op['text'], op['mentions'], i, base.warnings);
         const ref = `#${c.thread.seqn}.${c.n}`;
-        const prev = previousBody(c.comment.content);
+        const prev = previousBody(this.contents.get(c.comment.id) ?? c.comment.content);
         const was = excerpt(prev.text);
+        this.contents.set(c.comment.id, body.content);
         return {
           ...base,
           pageId: c.thread.pageId,
@@ -520,7 +524,9 @@ class CommentSession {
           );
         await this.mine(c.comment.ownerId, `comment ${ref}`, i);
         this.count(c.thread.id, c.thread, -1);
-        const was = excerpt(previousBody(c.comment.content).text);
+        const was = excerpt(
+          previousBody(this.contents.get(c.comment.id) ?? c.comment.content).text,
+        );
         return {
           ...base,
           pageId: c.thread.pageId,
