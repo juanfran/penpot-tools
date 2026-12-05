@@ -12,8 +12,6 @@ import {
   convertShapeToCode,
   getPageOverview,
   getPageTokens,
-  type PageOverview,
-  type PageTreeNode,
 } from './convert.ts';
 import { commentsSection, describePageCodeBundle, describeShapeCodeBundle } from './format.ts';
 import { loadPageThreads, resolveDesignComments, type ThreadsResult } from './comments.ts';
@@ -21,7 +19,14 @@ import { prepareOutputPath, saveScreenshot } from './screenshot.ts';
 import { requireSelection, requireToken } from './state.ts';
 import { registerGuideResources } from './resources.ts';
 import { withRenderPrewarm } from './render/session-prewarm.ts';
-import { configureRuntime, engine, loadPage, noteRead, type RuntimeConfig } from './runtime.ts';
+import {
+  configureRuntime,
+  engine,
+  loadPage,
+  noteRead,
+  revnOfPage,
+  type RuntimeConfig,
+} from './runtime.ts';
 import { shotContent, takeShot } from './shots.ts';
 import { registerAssetTools } from './tools/assets.ts';
 import { fileStatus, registerFilesTool } from './tools/files.ts';
@@ -232,18 +237,6 @@ export function createServer(opts: CreateServerOptions): McpServer {
   return server;
 }
 
-/** Layer ids an overview lists (its tree and its matches). */
-function listedIds(o: PageOverview): string[] {
-  const out: string[] = [];
-  const walk = (n: PageTreeNode) => {
-    if (n.type !== 'page') out.push(n.id);
-    for (const c of n.children ?? []) walk(c);
-  };
-  if (o.tree) walk(o.tree);
-  for (const m of o.matches ?? []) out.push(m.id);
-  return out;
-}
-
 function registerReadTools(server: McpServer): void {
   server.registerTool(
     'get_current_selection',
@@ -336,6 +329,8 @@ function registerReadTools(server: McpServer): void {
       const commentThreads = loadPageThreads(token, target.fileId, target.pageId);
       const needFontsCss = !!args.includeFontsCss;
       let text: string;
+      // the revision the converted page was read at
+      let readAt: number | undefined;
       if (target.shapeId) {
         const bundle = await convertShapeToCode(
           token,
@@ -348,6 +343,7 @@ function registerReadTools(server: McpServer): void {
             includeDataAttrs: args.includeDataAttrs,
           },
         );
+        readAt = revnOfPage(bundle.page);
         const fontsCss = needFontsCss ? await bundle.buildFontsCss() : '';
         const comments = await renderComments(token, bundle.page, await commentThreads, {
           scopeId: target.shapeId,
@@ -367,6 +363,7 @@ function registerReadTools(server: McpServer): void {
           styling: args.styling,
           includeDataAttrs: args.includeDataAttrs,
         });
+        readAt = revnOfPage(bundle.page);
         const fontsCss = needFontsCss ? await bundle.buildFontsCss() : '';
         const comments = await renderComments(token, bundle.page, await commentThreads, {
           scopeLabel: `page "${bundle.pageName}"`,
@@ -381,12 +378,11 @@ function registerReadTools(server: McpServer): void {
           });
       }
       const ctx = await engine(token);
-      const seen = ctx.store.peek(target.fileId as never);
-      if (seen)
+      if (readAt !== undefined)
         noteRead(
           ctx,
           target.fileId,
-          seen.revn,
+          readAt,
           target.shapeId
             ? { pageId: target.pageId, subtrees: [target.shapeId] }
             : { page: target.pageId },
@@ -540,14 +536,11 @@ function registerReadTools(server: McpServer): void {
         scopeId: args.scopeId,
         maxResults: args.maxResults,
       });
-      const { pageName, pageId: pid, fileId: fid, tree, treeMeta, ...rest } = overview;
-      const ctx = await engine(token);
-      const revn = ctx.store.peek(page.fileId as never)?.revn;
-      // a read of the layers it lists (bounds, layout, texts), not of the page
-      if (revn !== undefined)
-        noteRead(ctx, page.fileId, revn, {
-          layers: listedIds(overview).map((id) => ({ pageId: page.pageId, id })),
-        });
+      const { pageName, pageId: pid, fileId: fid, revn, tree, treeMeta, ...rest } = overview;
+      // names, bounds, layout and texts, never fills, strokes or opacity: it
+      // vouches for no layer's state (a write over a fill it never showed
+      // is still checked from the read that showed it)
+      if (revn !== undefined) noteRead(await engine(token), page.fileId, revn, { file: true });
       return ok(
         JSON.stringify({
           pageName,
@@ -613,8 +606,12 @@ function registerReadTools(server: McpServer): void {
         );
       }
       const ctx = await engine(token);
+      // Penpot renders the file as it is when the render runs: at least this
+      // revision, the read it counts as (what the agent decides next is based on it)
+      const file = await ctx.store.get(resolved.fileId as never);
       const shot = await takeShot({
         ctx,
+        file,
         fileId: resolved.fileId,
         pageId: resolved.pageId,
         ids: shapeId ? [shapeId] : [],
@@ -624,15 +621,12 @@ function registerReadTools(server: McpServer): void {
         fullSize: savePath !== undefined,
         ...(args.region ? { region: args.region } : {}),
       });
-      // a look at the page is a read too (what the agent decides next is based on it)
-      const seen = ctx.store.peek(resolved.fileId as never);
-      if (seen)
-        noteRead(
-          ctx,
-          resolved.fileId,
-          seen.revn,
-          shapeId ? { pageId: resolved.pageId, subtrees: [shapeId] } : { page: resolved.pageId },
-        );
+      noteRead(
+        ctx,
+        resolved.fileId,
+        file.revn,
+        shapeId ? { pageId: resolved.pageId, subtrees: [shapeId] } : { page: resolved.pageId },
+      );
       const what = shapeId ? `shape ${shapeId}` : `page ${resolved.pageId}`;
       if (savePath !== undefined) {
         const saved = await saveScreenshot(shot.output, savePath, { overwrite });

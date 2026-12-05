@@ -11,7 +11,7 @@ import {
 import { readSemanticsFromDisk } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
 import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
-import { loadPage as fetchPage } from './runtime.ts';
+import { loadPage as fetchPage, revnOfPage } from './runtime.ts';
 import { commentCountsBySubtree, type DesignCommentThread } from '@penpot-tools/converter/comments';
 import { loadPageThreads, resolveDesignComments } from './comments.ts';
 
@@ -314,6 +314,8 @@ export interface PageOverview {
   pageName: string;
   pageId: string;
   fileId: string;
+  /** The file revision the overview was built from. */
+  revn?: number;
   totalShapes: number;
   typeCounts: Partial<Record<ShapeType, number>>;
   commonNames: { name: string; count: number }[];
@@ -873,12 +875,18 @@ export async function getPageOverview(
     fetchPage(token, fileId, pageId),
     loadPageThreads(token, fileId, pageId),
   ]);
+  const revn = revnOfPage(page);
+  const at = revn !== undefined ? { revn } : {};
   const comments = await resolveDesignComments(token, page, loaded, { withReplies: false });
   if ('error' in comments) {
     return {
       ...buildPageOverview(page, fileId, pageId, options),
+      ...at,
       commentsError: comments.error,
     };
   }
-  return buildPageOverview(page, fileId, pageId, { ...options, comments: comments.threads });
+  return {
+    ...buildPageOverview(page, fileId, pageId, { ...options, comments: comments.threads }),
+    ...at,
+  };
 }

@@ -7,7 +7,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Change, ReplicaFile } from '@penpot-tools/penpot-edit';
+import { MAX_FOREIGN_ENTRIES, type Change, type ReplicaFile } from '@penpot-tools/penpot-edit';
 import { makeFile, objectsOf } from '@penpot-tools/penpot-edit/testing';
 import { READ_TOOLS, WRITE_TOOLS } from '../server.ts';
 import { recipeFile, type RecipeFixture } from './fixture.ts';
@@ -589,14 +589,20 @@ describe('concurrent edits since the last read (every write tool)', () => {
     expect(fillOf(fx.ids.button)).toBe('#2e86e4');
   });
 
-  it('a fresh read moves the base: the same write then goes through', async () => {
+  it('a fresh read that shows the layer moves its base; an overview (no fills) does not', async () => {
     await setup();
-    await h!.callTool('get_page_overview');
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.card });
     designerRecolours();
     const op = { op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } };
     expect((await h!.callTool('edit', { ops: [op] })).isError).toBe(true);
+    // the overview lists the button but never shows its fill
     const overview = await h!.callTool('get_page_overview');
     expect(JSON.parse(overview.text).revn).toBe(1);
+    const still = await h!.callTool('edit', { ops: [op] });
+    expect(still.isError).toBe(true);
+    expect(still.text).toMatch(/since your read at revn 0: fills: #e4572e → #000000/);
+    expect(fillOf(fx.ids.button)).toBe('#000000');
+    await h!.callTool('get_screenshot', { shapeId: fx.ids.button });
     const res = await h!.callTool('edit', { ops: [op] });
     expect(res.isError, res.text).toBe(false);
     expect(fillOf(fx.ids.button)).toBe('#2e86e4');
@@ -675,9 +681,73 @@ describe('concurrent edits since the last read (every write tool)', () => {
       basedOn: 9,
     });
     expect(res.isError).toBe(true);
-    expect(res.text).toMatch(/cannot check what others changed since revn 9/);
-    expect(res.text).toMatch(/next: re-read what this write changes/);
+    expect(res.text).toMatch(/cannot check what others changed since revn 9 \(shape .* \(Note\)\)/);
+    // names what to read again, and how
+    expect(res.text).toMatch(
+      /next: .*cannot be checked .*Read it again \(get_html \(or get_screenshot\) of shape .* \(Note\)/,
+    );
     expect(updates()).toHaveLength(0);
+  });
+
+  it('a layer never read whose base the server cannot check is named, and one read of it fixes it', async () => {
+    await setup();
+    await h!.callTool('find', { selector: { name: 'Note' } }); // first read: revn 0
+    // a long session: the change log since revn 0 overflows (one entry per refetch)
+    for (let i = 0; i < MAX_FOREIGN_ENTRIES + 3; i++) {
+      h!.penpotClient.externalEdit(fx.file.id, [
+        {
+          type: 'mod-obj',
+          pageId: fx.file.pageId,
+          id: fx.ids.dot,
+          operations: [{ type: 'set', attr: 'name', val: `Dot ${i}` }],
+        } as unknown as Change,
+      ]);
+      await h!.callTool('find', { selector: { name: `Dot ${i}` } });
+    }
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.button });
+    // duplicating the button relies on the button; its parent only on its
+    // children list, which merges: no read of the parent needed
+    const dup = await h!.callTool('edit', { ops: [{ op: 'duplicate', ids: fx.ids.button }] });
+    expect(dup.isError, dup.text).toBe(false);
+    const imp = await h!.callTool('write_markup', {
+      mode: 'import',
+      markup: '<div style="width:10px;height:10px;background:#f00"></div>',
+    });
+    expect(imp.isError, imp.text).toBe(false);
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.note, props: { opacity: 0.5 } }],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/next: .*get_html \(or get_screenshot\) of shape .* \(Note\)/);
+    await h!.callTool('get_html', { shapeId: fx.ids.note });
+    const ok = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.note, props: { opacity: 0.5 } }],
+    });
+    expect(ok.isError, ok.text).toBe(false);
+  });
+
+  it('a layer someone else moved into a subtree read earlier keeps its own (older) base', async () => {
+    await setup();
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.card }); // revn 0
+    designerRecolours(); // revn 1: the button's fill
+    // the chips row, read after that (the button is not in it)
+    await h!.callTool('get_html', { shapeId: fx.ids.chips });
+    // revn 2: the designer moves the button into the chips row
+    h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mov-objects',
+        pageId: fx.file.pageId,
+        parentId: fx.ids.chips,
+        shapes: [fx.ids.button],
+        index: 0,
+      } as unknown as Change,
+    ]);
+    // the chips read did not show the button: it keeps the card's read (0)
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } }],
+    });
+    expect(res.isError, res.text).toBe(true);
+    expect(res.text).toMatch(/fills: #e4572e → #000000/);
   });
 
   it('reading other layers (or tokens, lint, find) does not move the base of the one written', async () => {

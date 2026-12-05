@@ -34,27 +34,42 @@ const POSITION = ['x', 'y', 'selrect', 'points'];
 const BOX = ['selrect', 'points'];
 const GEOMETRY = new Set(['x', 'y', 'width', 'height', 'selrect', 'points']);
 
-/** The layout board `s` is a flow item of (walking up through groups). */
-function flowParent(objects: Objects, s: ShapeRecord): ShapeRecord | undefined {
+/**
+ * The flow item of a layout board that holds `s`: `s` itself when it is a
+ * flow child, else the outermost group (or bool) holding it that is one.
+ */
+export function flowItemOf(objects: Objects, s: ShapeRecord): ShapeRecord | undefined {
   if (s['layoutItemAbsolute'] === true) return undefined;
+  let item = s;
   let pid = s.parentId as Uuid | undefined;
   for (let guard = 0; pid && guard < 200; guard++) {
     const p = objects[pid];
     if (!p || p.id === s.id) return undefined;
     if (p.type === 'group' || p.type === 'bool') {
+      item = p;
       pid = p.parentId as Uuid | undefined;
       continue;
     }
-    return layoutKind(p) ? p : undefined;
+    return layoutKind(p) && item['layoutItemAbsolute'] !== true ? item : undefined;
   }
   return undefined;
 }
 
-/** Attributes of `s` that are recomputed from others, in its current file. */
-export function derivedAttrs(objects: Objects, s: ShapeRecord): Set<string> {
+/**
+ * Attributes of `s` that are recomputed from others, in its current file.
+ * `groupChildren: false`: a layer inside a group that is the flow item
+ * does not count as placed by the layout (it may have been moved inside
+ * its group; see `baseConflicts`).
+ */
+export function derivedAttrs(
+  objects: Objects,
+  s: ShapeRecord,
+  opts: { groupChildren?: boolean } = {},
+): Set<string> {
   const out = new Set<string>();
   if (s.type === 'text') out.add('positionData');
-  const inFlow = !!flowParent(objects, s);
+  const item = flowItemOf(objects, s);
+  const inFlow = !!item && (item === s || opts.groupChildren !== false);
   if (inFlow) for (const a of POSITION) out.add(a);
   const sizing = (axis: 'H' | 'V') => String(s[`layoutItem${axis}Sizing`] ?? '');
   const grow = s.type === 'text' ? String(s['growType'] ?? 'fixed') : '';
