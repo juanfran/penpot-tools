@@ -84,6 +84,11 @@ export interface FileReads {
   pages: Map<string, number>;
   /** `${pageId}|${shapeId}` → a read of the layer and everything under it. */
   subtrees: Map<string, number>;
+  /**
+   * `${pageId}|${shapeId}` → the revision of our own write that moved the
+   * layer to another parent: a subtree read before it did not show it.
+   */
+  moved: Map<string, number>;
   /** Tokens, library colours / typographies, components. */
   library?: number;
 }
@@ -271,7 +276,7 @@ function bump(map: Map<string, number>, key: string, revn: number): void {
 export function noteRead(ctx: EngineContext, fileId: string, revn: number, scope: ReadScope): void {
   let r = ctx.reads.get(fileId);
   if (!r) {
-    r = { first: revn, pages: new Map(), subtrees: new Map() };
+    r = { first: revn, pages: new Map(), subtrees: new Map(), moved: new Map() };
     ctx.reads.set(fileId, r);
   }
   if ('page' in scope) bump(r.pages, scope.page, revn);
@@ -300,6 +305,7 @@ export function readBase(ctx: EngineContext, fileId: string): BaseOf | undefined
       t = c.ok ? c.touches : null;
       since.set(revn, t);
     }
+    if (ids.some((id) => (r.moved.get(`${pageId}|${id}`) ?? -1) > revn)) return true;
     if (!t) return false; // unverifiable: the write is refused for it anyway
     return ids.some((id) => {
       const a = t.get(
@@ -332,16 +338,39 @@ export function readBase(ctx: EngineContext, fileId: string): BaseOf | undefined
   };
 }
 
-/** The revision each page object was served at by {@link loadPage}. */
-const servedAt = new WeakMap<object, number>();
-
-/** The revision `page` (from {@link loadPage}) was read at. */
-export function revnOfPage(page: object): number | undefined {
-  return servedAt.get(page);
+/**
+ * Our write `changes` landed at `revn`: the layers it moved to another parent
+ * do not take the base of a subtree read made before (see `readBase`).
+ */
+export function noteOwnWrite(
+  ctx: EngineContext,
+  fileId: string,
+  revn: number,
+  changes: readonly Change[],
+): void {
+  const r = ctx.reads.get(fileId);
+  if (!r) return;
+  for (const c of changes as unknown as Array<Record<string, unknown>>) {
+    if (c['type'] !== 'mov-objects') continue;
+    for (const id of (c['shapes'] as string[] | undefined) ?? [])
+      bump(r.moved, `${c['pageId'] as string}|${id}`, revn);
+  }
 }
 
 /** One page as the converter expects it, read through the replica (callers note what they show). */
 export async function loadPage(token: string, fileId: string, pageId: string): Promise<Page> {
+  return (await loadPageAt(token, fileId, pageId)).page;
+}
+
+/**
+ * {@link loadPage} and the revision it was read at, taken together: the
+ * replica's page is updated in place by later writes, so ask now, not after.
+ */
+export async function loadPageAt(
+  token: string,
+  fileId: string,
+  pageId: string,
+): Promise<{ page: Page; revn: number }> {
   const ctx = await engine(token);
   const file = await ctx.store.get(fileId as Uuid);
   const page = file.data.pagesIndex[pageId as Uuid] as unknown as Page | undefined;
@@ -352,8 +381,7 @@ export async function loadPage(token: string, fileId: string, pageId: string): P
         .join(', ')}).`,
     );
   }
-  servedAt.set(page, file.revn);
-  return page;
+  return { page, revn: file.revn };
 }
 
 // ---------------------------------------------------------------------------

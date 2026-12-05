@@ -726,6 +726,53 @@ describe('concurrent edits since the last read (every write tool)', () => {
     expect(ok.isError, ok.text).toBe(false);
   });
 
+  it('deleting a layer others moved or added layers into since the read is refused', async () => {
+    await setup();
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.note });
+    h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mov-objects',
+        pageId: fx.file.pageId,
+        parentId: fx.ids.note,
+        shapes: [fx.ids.chipA],
+      } as unknown as Change,
+    ]);
+    const res = await h!.callTool('edit', { ops: [{ op: 'delete', ids: fx.ids.note }] });
+    expect(res.isError, res.text).toBe(true);
+    expect(res.text).toMatch(/\(Note\) was changed by someone else since your read at revn 0/);
+    expect(shape(fx.ids.chipA)).toBeDefined();
+    // after a read that shows what is in it now, the delete is the agent's decision
+    await h!.callTool('get_html', { shapeId: fx.ids.note });
+    const again = await h!.callTool('edit', { ops: [{ op: 'delete', ids: fx.ids.note }] });
+    expect(again.isError, again.text).toBe(false);
+  });
+
+  it('a layer the agent itself moved into a subtree read earlier keeps its own base', async () => {
+    await setup();
+    await h!.callTool('find', { selector: { name: 'Rice' } }); // first read: revn 0
+    h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mod-obj',
+        pageId: fx.file.pageId,
+        id: fx.ids.chipA,
+        operations: [
+          { type: 'set', attr: 'fills', val: [{ fillColor: '#000000', fillOpacity: 1 }] },
+        ],
+      } as unknown as Change,
+    ]);
+    await h!.callTool('get_html', { shapeId: fx.ids.note }); // chip A is not in it
+    const moved = await h!.callTool('edit', {
+      ops: [{ op: 'reparent', ids: fx.ids.chipA, parent: fx.ids.note }],
+    });
+    expect(moved.isError, moved.text).toBe(false);
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.chipA, props: { fills: [{ fillColor: '#2e86e4' }] } }],
+    });
+    expect(res.isError, res.text).toBe(true);
+    expect(res.text).toMatch(/→ #000000/);
+    expect(fillOf(fx.ids.chipA)).toBe('#000000');
+  });
+
   it('a layer someone else moved into a subtree read earlier keeps its own (older) base', async () => {
     await setup();
     await h!.callTool('get_html', { editable: true, shapeId: fx.ids.card }); // revn 0

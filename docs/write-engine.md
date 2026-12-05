@@ -111,7 +111,8 @@ decides. Two windows, one answer (failed preconditions, old → new):
   layer inside a grouped flow item counts as moved by the layout only when it
   moved exactly with its group. Existence-only preconditions and a parent's
   children list (`shapes`: others' inserts and moves merge with ours) are not
-  checked since the read (`checkedSinceRead`). A
+  checked since the read (`checkedSinceRead`), except on the layers the plan
+  deletes (`removedBy`): deleting a board takes whatever others put in it. A
   write of ours supersedes what others had set on the attributes it wrote
   (`ForeignLog.supersede`): after writing over a change knowingly, the next
   write is not refused over our own value. A base the log cannot vouch for
@@ -127,7 +128,8 @@ decides. Two windows, one answer (failed preconditions, old → new):
 The MCP passes the agent's explicit `basedOn`, else, per entity, its last read
 that showed it (`runtime.ts` `noteRead` / `readBase`): a layer's base is the
 latest `get_html` / `get_screenshot` of it, of a layer above it (unless
-someone else moved it in there since that read) or of its page, at the
+someone else, or one of our own writes, moved it in there after that read:
+`noteOwnWrite`) or of its page, at the
 revision that read was served from; tokens and library assets take the last
 `get_page_tokens`; anything else the first read of the file in the session.
 `find`, `lint` and `get_page_overview` never show a layer's fills, strokes or
