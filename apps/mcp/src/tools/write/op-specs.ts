@@ -102,6 +102,13 @@ const EDIT = {
   group: editOp({ name: str }),
   ungroup: editOp(),
   'wrap-in-board': editOp({ name: str, layout: oneOf('flex', 'grid'), props: obj }),
+  boolean: editOp({
+    type: req(oneOf('union', 'difference', 'intersection', 'exclude')),
+    name: str,
+  }),
+  mask: editOp({ name: str }),
+  unmask: editOp(),
+  flatten: editOp(),
   set: editOp({ props: req(obj) }),
   remeasure: editOp(),
 } satisfies Record<string, OpSpec>;

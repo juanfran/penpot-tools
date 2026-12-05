@@ -454,6 +454,10 @@ function shapeFlags(shape: Shape): string[] | undefined {
   if (shape.componentRoot) flags.push('component-root');
   if (shape.mainInstance) flags.push('main-instance');
   if (shape.remoteSynced) flags.push('remote-synced');
+  // what the type alone does not say: a bool's operation, a masked group
+  // (its first child is the mask)
+  if (shape.type === 'bool' && shape.boolType) flags.push(`bool:${shape.boolType}`);
+  if (shape.type === 'group' && shape.maskedGroup === true) flags.push('masked');
   return flags.length > 0 ? flags : undefined;
 }
 

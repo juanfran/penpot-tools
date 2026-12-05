@@ -22,10 +22,11 @@ import type {
   SetTokenSetChange,
   SetTokenThemeChange,
 } from '@penpot-tools/penpot-model';
+import { parsePathContent } from '@penpot-tools/penpot-geom';
 import { toCamel } from '@penpot-tools/penpot-model';
 import { applyChanges } from './apply/index.ts';
 import { pluginDataTarget, type AddComponentWire } from './apply/library.ts';
-import { setMaskSelrect, updateGroupSelrect } from './apply/geometry.ts';
+import { setMaskSelrect, updateBoolShape, updateGroupSelrect } from './apply/geometry.ts';
 import { containerObjects, movObjectsInvalidReason, type ContainerRef } from './apply/shapes.ts';
 import { closeAttrs } from './apply/touched.ts';
 import {
@@ -472,6 +473,8 @@ function predictFrameIds(objects: Objects, changes: Change[]): Map<Uuid, Uuid> {
 }
 
 const GEOMETRY_ATTRS = ['selrect', 'points', 'x', 'y', 'width', 'height', 'flipX', 'flipY'];
+/** A bool's content is derived too (`update-bool-shape`). */
+const BOOL_GEOMETRY_ATTRS = [...GEOMETRY_ATTRS, 'content'];
 
 /** Does `group` in `file` already have the geometry `reg-objects` would compute from its children? */
 function groupConsistent(file: ReplicaFile, cref: ContainerRef, id: Uuid): boolean {
@@ -481,12 +484,36 @@ function groupConsistent(file: ReplicaFile, cref: ContainerRef, id: Uuid): boole
   const kids = childList(group)
     .map((k) => objects[k])
     .filter((x): x is ShapeRecord => !!x);
-  if (kids.length === 0 || group.type === 'bool') return true;
+  if (kids.length === 0) return true;
   const probe = clone(group);
+  if (group.type === 'bool') {
+    // content stored by the WASM editor (its own algorithm) is not what
+    // `reg-objects` recomputes: restore it as it was
+    updateBoolShape(probe, objects);
+    return sameContent(probe['content'], group['content']);
+  }
   if (probe.maskedGroup) setMaskSelrect(probe, kids[0]);
   else updateGroupSelrect(probe, kids);
   return ['selrect', 'points', 'x', 'y', 'width', 'height'].every((a) =>
     closeAttrs(a, probe[a], group[a]),
+  );
+}
+
+const attrsOf = (s: ShapeRecord) => (s.type === 'bool' ? BOOL_GEOMETRY_ATTRS : GEOMETRY_ATTRS);
+
+/** Same path content to 1/1000 px (float32 strings and segment arrays alike). */
+function sameContent(a: unknown, b: unknown): boolean {
+  const pa = parsePathContent(a as never);
+  const pb = parsePathContent(b as never);
+  return (
+    pa.length === pb.length &&
+    pa.every((sa, i) => {
+      const sb = pb[i]!;
+      if (sa.command !== sb.command) return false;
+      const ka = (sa.params ?? {}) as Record<string, number>;
+      const kb = (sb.params ?? {}) as Record<string, number>;
+      return Object.keys(ka).every((k) => Math.abs(ka[k]! - (kb[k] ?? NaN)) < 1e-3);
+    })
   );
 }
 
@@ -516,7 +543,7 @@ function prepRegObjects(
   const prev = new Map(
     [...explicit].map((g) => [
       g,
-      Object.fromEntries(GEOMETRY_ATTRS.map((a) => [a, clone(objects[g]![a])])),
+      Object.fromEntries(attrsOf(objects[g]!).map((a) => [a, clone(objects[g]![a])])),
     ]),
   );
   return (post) => {
@@ -526,7 +553,7 @@ function prepRegObjects(
       const now = postObjects[g];
       if (!now) continue;
       const ops: ObjOperation[] = [];
-      for (const a of GEOMETRY_ATTRS) {
+      for (const a of attrsOf(now)) {
         if (!deepEqual(attrs[a] ?? null, now[a] ?? null)) {
           ops.push({ type: 'set', attr: a, val: attrs[a] ?? null, ignoreTouched: true });
         }

@@ -179,7 +179,10 @@ These are not visible in any config; each is pinned by a conformance test.
   lists them for the file and its team (stored or demanded) on every read.
 - The backend computes `touched` sync groups for copies (when
   `ignoreTouched` is unset) but does not propagate main → copy edits, does
-  not recompute a path's selrect, and needs `reg-objects` for bool content.
+  not recompute a path's selrect, and recomputes a bool's content only on
+  `reg-objects` (Penpot's CLJS algorithm, which penpot-geom re-implements:
+  `ops/bool.conformance.ts`). `mod-obj` may change a shape's `type` (the
+  editor's group ↔ bool and bool / rect / circle → path conversions).
 - The backend never lays out flex/grid boards; the editor does after each
   edit, and from a stale state it lays a parent out once per update (a
   nested hug may need a second update). Its WASM layout differs from the

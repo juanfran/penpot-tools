@@ -34,7 +34,7 @@ Write (read penpot://write-guide first; it indexes penpot://guide/<topic>):
 - write_markup: import = plain HTML → new board; patch = send back
   get_html({editable:true}) markup with your edits (keep its first line and
   data-id; new elements have none). Unchanged markup writes nothing.
-- edit: move/resize/rotate/reparent/reorder/delete/duplicate/rename/group/set…,
+- edit: move/resize/rotate/reparent/delete/duplicate/group/boolean/mask/set…,
   by ids or selector (bulk). components, tokens, library, pages, comments:
   typed ops (fields: penpot://ops/<tool>); comments: people read them.
 - upload_media → <img src="penpot-media:<id>">. undo({writeId}) reverts a write.

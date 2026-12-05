@@ -66,8 +66,12 @@ gradientFromPage(pg, frame): Gradient | null
 remapGradient(g, from, m, to): Gradient | null    // shape moved by m from `from` to `to`
 gradientCovers(pg, pagePoints): boolean            // all points within t ∈ [0, 1]
 
-// bool.ts
-BOOL_TYPES, boolPlaceholder(children): { selrect, points, transform, …, content: [] }
+// bool.ts, path/bool-content.ts, path/shape-to-path.ts — booleans (see Paths and bools)
+BOOL_TYPES
+boolContent(type, contents: PathSegment[][]): PathSegment[]   // Penpot calculate-content
+shapePathContent(shape, lookup): PathSegment[] | null          // convert-to-path (rect radius, ellipse, box of image/text)
+boolShapeContent(bool, lookup): PathSegment[]                  // calc-bool-content: visible children, float32
+pathShapeGeometry(shape, content): { selrect, points }        // update-geometry around the shape's transform
 ```
 
 `StoredGeometry` is the subset of a Penpot shape the edit helpers read
@@ -147,14 +151,22 @@ Spec references are paths in the Penpot repo (`common/src/app/common/…`).
 'evenodd' }`, `{ strokeLinejoin: 'round' }`), read by both renderers
   (`render_wasm/api/props.cljs` `set-shape-svg-attrs`).
 - **Bools** (`schema:bool-attrs`): `boolType`, `shapes` (children, as a group)
-  and `content` (required; may be `[]`). Content is NOT needed upfront: a
-  `reg-objects` change naming the bool makes the backend run
-  `update-bool-shape` (`files/changes.cljc`), which computes `content`,
-  `selrect` and `points` from the visible children. Recipe: add-obj the bool
-  with `boolPlaceholder(children)`, add-obj the children with
-  `parentId = boolId`, then `{ type: 'reg-objects', pageId, shapes: [boolId] }`.
-  Repeat `reg-objects` after editing a child. No boolean path algebra is
-  implemented here because the backend does it.
+  and `content` (required; may be `[]`). A `reg-objects` change naming the
+  bool makes the backend run `update-bool-shape` (`files/changes.cljc`):
+  `content`, `selrect` and `points` from the visible children, with the
+  CLJS algorithm (`types/path/bool.cljc`). `boolShapeContent` +
+  `pathShapeGeometry` re-implement it (children as paths: `convert-to-path`,
+  float32 like `PathData`), so a plan carries the real content and the
+  replica stays exact; penpot-edit's `ops/bool.conformance.ts` pins it
+  against the backend. Recipe: add-obj the bool with that content and
+  geometry, move / add the children under it, then `{ type: 'reg-objects',
+pageId, shapes: [boolId] }`; repeat `reg-objects` after editing a child.
+  The editor with the WASM renderer stores its own algorithm's content
+  (`render-wasm/src/math/bools.rs`) and draws bools from their children; the
+  CLJS one is what the backend and Penpot's SVG renderers (exports,
+  thumbnails, viewer without WASM) use. The one known approximation:
+  `remove-duplicated-segments` looks segments up in a tolerant
+  `sorted-set-by`; a linear scan stands in for the tree lookup.
 
 ### `mod-obj` gotcha
 
