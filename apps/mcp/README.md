@@ -6,7 +6,7 @@ Penpot design as code and write to it, through Penpot's HTTP API only:
 - **No browser tab or plugin.** It talks to the instance with an access token.
 - **Safe in parallel.** Writes to a file are queued in the process and locked
   across processes. Every write tool checks what it touches against what the
-  agent read (its last read of the page, or `basedOn`): an attribute a
+  agent read (its last read of each layer, or `basedOn`): an attribute a
   designer, another agent or a CI job changed since is refused with
   old → new, never overwritten silently; their other edits are kept and the
   write goes on top. A tool call is all or nothing (one `update-file`).
@@ -107,10 +107,15 @@ screenshot: Rendered by Penpot (wasm renderer, 3911 ms) (390×844 px)
 
 - `writeId` (for `undo`), `revn`, and the `target` the call acted on (the viewer
   selection is read once per call and echoed).
-- Concurrent edits: every write tool takes `basedOn` (a revn; default: the
-  agent's last read of that page in this session — `get_html`, `find`,
-  `get_page_overview`, `get_screenshot`, `lint`, `get_page_tokens`; none: only
-  changes made while the call runs are checked). What others changed since is
+- Concurrent edits: every write tool takes `basedOn` (a revn; default, per
+  layer: the agent's last read that showed it in this session — `get_html` or
+  `get_screenshot` of it, of a layer above it or of its page, a
+  `get_page_overview` listing it; tokens and library: `get_page_tokens`; else
+  the session's first read of the file; `find` and `lint` move no base; no
+  read at all: only changes made while the call runs are checked). Layout
+  moves (a sibling resized in a flex board) are not conflicts, and after
+  writing over a change with `basedOn` later writes of it are not refused.
+  What others changed since is
   checked attribute by attribute against what the write touches (engine:
   [`docs/write-engine.md`](../../docs/write-engine.md#concurrent-edits)). A
   conflict refuses the whole call and is listed under failed preconditions
@@ -119,7 +124,8 @@ screenshot: Rendered by Penpot (wasm renderer, 3911 ms) (390×844 px)
   `basedOn: <current revn>` to write over it. When others saved only
   unrelated changes the write goes on top and says so
   (`others saved revn 5–7 since …`). A `basedOn` the server cannot account for (another
-  process's read, a restored version) is refused with `next: re-read`. A
+  process's read, a restored version, a write whose response was lost) is
+  refused with `next: re-read`. A
   `write_markup` patch uses the revision in its header instead.
 - The diff with layer paths (`+` created with ids, `~` modified [attributes],
   `-` deleted, `↕` moved; layers inside a created/deleted parent are folded;
@@ -224,8 +230,9 @@ holds the render browser (~280 MB PSS) until that idle close.
   snapshots: the file as `get_html({editable:true})` served it, so a patch is
   planned against what the agent read and preconditions catch layers others
   changed since (they are refused, never reverted). Read bases (`noteRead` /
-  `readBase`): the revision of the agent's last read of each page, the
-  default `basedOn` of the other write tools.
+  `readBase`): per file, the revision of the agent's last read of each page,
+  subtree, listed layer and of the library; the default `basedOn` of the
+  other write tools, per entity.
 - `src/tools/write/run.ts` — the one write path: complete texts
   (`position-data` measured with penpot-text against the instance's fonts) →
   `executeWrite` (queue, lockfile, preconditions, simulate, validate, Transit
