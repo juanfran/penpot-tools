@@ -141,6 +141,7 @@ Throwaway files are created in that project and deleted at the end.
 pnpm test:conformance                      # devenv, viewer token
 
 pnpm penpot:docker up                      # Penpot 2.19.5 on :9101, seeded user + project
+pnpm penpot:docker dev-frontend            # development JS for the editor oracle (components, layout)
 pnpm penpot:docker exec -- pnpm test:conformance
 # another image tag: its own Compose project, port and volumes
 PENPOT_DOCKER_PROJECT=penpot-latest PPV_PORT=9102 PPV_PENPOT_VERSION=latest pnpm penpot:docker up
@@ -152,7 +153,16 @@ and seed as the verify skill's `ppv` (`penpot-verify`, `tmp/verify/.instance.jso
 so both work against one instance. `exec` passes the token to the command
 without printing it.
 
-The components suite drives Penpot's own editor as its oracle and needs a
-development frontend build (the devenv); it skips on release images. CI runs
-the whole set on every engine PR and push to main (no cron) and on demand, against Penpot `2.19.5`
-and `latest` (`.github/workflows/conformance.yml`).
+The `components` and `layout` suites drive Penpot's own editor as their
+oracle (`?wasm=true`, so it lays out with render-wasm) and need a development
+frontend build: the devenv has one; release images do not, and the suites skip
+there. `pnpm penpot:docker dev-frontend` (or `up --dev-frontend`) compiles one
+for the instance's exact frontend version (`scripts/penpot-dev-frontend.mjs`:
+the tag's sources, shadow-cljs `compile`, ~1 min; needs the Clojure CLI and
+JDK ≥ 23; cached in `tmp/penpot-dev-frontend/<version>`) and copies it into
+the frontend container (gone after `down`). `--require-oracle` turns their
+skip into a failure.
+
+CI runs the whole set, with the development build and `--require-oracle`, on
+every engine PR and push to main (no cron) and on demand, against Penpot
+`2.19.5` and `latest` (`.github/workflows/conformance.yml`).

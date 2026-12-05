@@ -8,8 +8,12 @@
 //   PENPOT_TEST_PROJECT_ID  project for throwaway files (default: devenv Drafts)
 //
 // Usage: pnpm test:conformance [--only a,b] [--skip a,b] [--bail] [--list]
-//        [--json <summary.json>]
+//        [--json <summary.json>] [--require-oracle]
 // PENPOT_CONFORMANCE=1 is set for the children.
+//
+// `oracle` suites compare against Penpot's own editor and skip on a release
+// frontend build; `--require-oracle` (CI) makes that a failure instead
+// (`pnpm penpot:docker dev-frontend` lays a development build over Docker).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -42,8 +46,14 @@ export const SUITES = [
     name: 'components',
     dir: 'packages/penpot-edit',
     file: 'src/components/conformance/components.conformance.test.ts',
+    oracle: true,
   },
-  { name: 'layout', dir: 'packages/penpot-edit', file: 'src/layout/conformance.test.ts' },
+  {
+    name: 'layout',
+    dir: 'packages/penpot-edit',
+    file: 'src/layout/conformance.test.ts',
+    oracle: true,
+  },
   { name: 'text', dir: 'packages/penpot-text', file: 'src/conformance.test.ts' },
   { name: 'html-to-penpot', dir: 'packages/html-to-penpot', file: 'src/conformance.test.ts' },
   { name: 'markup', dir: 'packages/markup', file: 'src/conformance.test.ts' },
@@ -52,7 +62,14 @@ export const SUITES = [
 ];
 
 function parseArgs(argv) {
-  const out = { only: null, skip: new Set(), bail: false, list: false, json: null };
+  const out = {
+    only: null,
+    skip: new Set(),
+    bail: false,
+    list: false,
+    json: null,
+    requireOracle: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--only') out.only = new Set(argv[++i].split(','));
@@ -60,6 +77,7 @@ function parseArgs(argv) {
     else if (a === '--bail') out.bail = true;
     else if (a === '--list') out.list = true;
     else if (a === '--json') out.json = argv[++i];
+    else if (a === '--require-oracle') out.requireOracle = true;
     else if (a === '--') continue;
     else throw new Error(`unknown argument ${a}`);
   }
@@ -166,7 +184,25 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pt-conformance-'));
 const results = [];
 for (const suite of selected) {
   console.log(`\n━━━ ${suite.name} (${suite.dir}/${suite.file})`);
+  if (suite.oracle && args.requireOracle && !front.devBuild) {
+    console.error(
+      `${suite.name}: needs a development frontend build (--require-oracle); run \`pnpm penpot:docker dev-frontend\``,
+    );
+    results.push({
+      ...suite,
+      status: 'fail',
+      ms: 0,
+      counts: null,
+      note: 'not run: release frontend build',
+    });
+    if (args.bail) break;
+    continue;
+  }
   const r = runSuite(suite, tmp);
+  if (suite.oracle && args.requireOracle && r.status === 'skip') {
+    r.status = 'fail';
+    r.note = 'skipped, but --require-oracle';
+  }
   results.push({ ...suite, ...r });
   if (args.bail && r.status === 'fail') break;
 }
@@ -182,7 +218,7 @@ for (const r of results) {
       ? 'script'
       : 'no report';
   console.log(
-    `${r.status.toUpperCase().padEnd(5)} ${r.name.padEnd(16)} ${(r.ms / 1000).toFixed(1).padStart(6)}s  ${c}`,
+    `${r.status.toUpperCase().padEnd(5)} ${r.name.padEnd(16)} ${(r.ms / 1000).toFixed(1).padStart(6)}s  ${c}${r.note ? ` (${r.note})` : ''}`,
   );
 }
 const failed = results.filter((r) => r.status === 'fail');
