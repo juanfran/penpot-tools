@@ -33,6 +33,7 @@ import {
   planOverride,
   planSwap,
   setFileShared,
+  type LibrarySyncPlan,
 } from '../index.ts';
 import type { Objects, Rec } from '../model.ts';
 import { sweepStale, trackFiles } from './cleanup.ts';
@@ -272,9 +273,16 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     );
   }
 
-  async function syncOurs(): Promise<WritePlan> {
+  /**
+   * `sameStore`: the library as the store has it after our own write to it
+   * (not refetched by the test), as an MCP session that just edited it.
+   */
+  async function syncOurs(
+    opts: { sameStore?: boolean } = {},
+  ): Promise<WritePlan & Pick<LibrarySyncPlan, 'librarySync'>> {
     const file = await store.get(C.ours, { force: true });
-    const plan = planLibrarySync(file, [await libFile()]);
+    const lib = opts.sameStore ? await store.get(L) : await libFile();
+    const plan = planLibrarySync(file, [lib]);
     const res = await executeWrite({
       client,
       store,
@@ -285,7 +293,7 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     });
     expect(['written', 'noop']).toContain(res.status);
     await markLibrarySynced(client, C.ours, L);
-    return res.plan;
+    return { ...res.plan, librarySync: plan.librarySync };
   }
 
   async function syncTheirs(): Promise<void> {
@@ -299,9 +307,12 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
   /**
    * The editor, opened on our consumer: its "library updated" notice has
    * nothing to offer for L (`assets-need-sync`), and its own sync would
-   * change nothing either. Text content that differs only by the keys its
-   * typography merge leaks into the nodes (`modified-at`, `path`) is not a
-   * change; position data is derived.
+   * change nothing either: strict, text content included (the typography's
+   * `modified-at` its merge writes into the nodes too: a stale one makes it
+   * rewrite every copy text without `ignore-touched`, as overrides). Position
+   * data is derived. One gap is Penpot's own: its component pass would give
+   * copy texts their main's nodes, which lack the server's stamp (written
+   * with `ignore-touched`: no override); accepted only for that key.
    */
   async function editorHasNothingToSync(): Promise<void> {
     await oracle.open(C.ours, page.ours);
@@ -318,18 +329,28 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
       const canon = (v) => {
         if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
         if (v && typeof v === 'object')
-          return '{' + Object.keys(v).filter((k) => k !== 'modified-at' && k !== 'path').sort().map((k) => k + ':' + canon(v[k])).join(',') + '}';
+          return '{' + Object.keys(v).sort().map((k) => k + ':' + canon(v[k])).join(',') + '}';
         return JSON.stringify(v);
+      };
+      // where the editor's value differs from ours: 'path: theirs ≠ ours'
+      const diff = (a, b, at) => {
+        if (canon(a) === canon(b)) return [];
+        if (a && b && typeof a === 'object' && typeof b === 'object')
+          return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => diff(a[k], b[k], at + '/' + k)).slice(0, 8);
+        return [at + ': ' + JSON.stringify(a) + ' ≠ ' + JSON.stringify(b)];
       };
       const pending = [];
       for (const c of P.toJs(P.c.get(ch, P.kw('redo-changes')))) {
         if (c.type === 'reg-objects') continue;
         const sid = c.id ? String(c.id) : null;
         const cur = sid ? P.shape(sid) : null;
-        const ops = (c.operations || []).filter((op) =>
-          !(op.attr === 'position-data' || (op.attr === 'content' && cur && canon(op.val) === canon(cur.content))));
+        const ops = (c.operations || []).filter((op) => {
+          if (op.attr === 'position-data') return false;
+          const d = diff(op.val, cur && cur[op.attr], '');
+          return !(op['ignore-touched'] && op.attr === 'content' && d.every((x) => x.includes('/modified-at: undefined ≠ ')));
+        });
         if (c.type !== 'mod-obj' || ops.length)
-          pending.push({ type: c.type, id: sid, name: cur && cur.name, ops: ops.map((o) => ({ attr: o.attr, val: o.val, cur: cur && cur[o.attr] })) });
+          pending.push({ type: c.type, id: sid, name: cur && cur.name, ops: ops.map((o) => ({ attr: o.attr, ignoreTouched: !!o['ignore-touched'], diff: diff(o.val, cur && cur[o.attr], '') })) });
       }
       return { notice: P.c.count(need), pending };`);
     expect(JSON.stringify(res.pending).slice(0, 4000)).toBe('[]');
@@ -510,6 +531,20 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
       (await fileLibraries(client, f)).find((l) => l.id === L)?.syncedAt;
     expect(Date.parse((await synced(C.ours))!)).toBeGreaterThan(Date.now() - 120_000);
     expect(Date.parse((await synced(C.theirs))!)).toBeGreaterThan(Date.now() - 120_000);
+    await editorHasNothingToSync();
+  }, 300_000);
+
+  it('a typography changed through the same store syncs with its server stamp (strict)', async () => {
+    await write(L, (f) =>
+      planLibrary(f, [{ op: 'update-typography', typography: 'Body', fontSize: 22 }]),
+    );
+    const plan = await syncOurs({ sameStore: true });
+    expect(plan.librarySync[0]!.typographies).toBeGreaterThan(0);
+    // synced: planning again finds nothing
+    const again = planLibrarySync(await store.get(C.ours, { force: true }), [await store.get(L)]);
+    expect(again.changes).toEqual([]);
+    await syncTheirs();
+    expect(withoutTypographyTouch(await compareConsumers())).toEqual([]);
     await editorHasNothingToSync();
   }, 300_000);
 

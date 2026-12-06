@@ -315,6 +315,10 @@ const LIBRARY = {
   consumers: { fields: { check: bool } },
   'sync-consumers': { fields: { files: strs('file ids') } },
   'pull-updates': { fields: { library: { ...str, noun: 'a library file id or name' } } },
+  publish: { fields: {} },
+  unpublish: { fields: { force: bool } },
+  link: { fields: { library: req({ ...str, noun: 'a shared library file id or name' }) } },
+  unlink: { fields: { library: req({ ...str, noun: 'a library file id or name' }) } },
 } satisfies Record<string, OpSpec>;
 
 // --- pages ----------------------------------------------------------------

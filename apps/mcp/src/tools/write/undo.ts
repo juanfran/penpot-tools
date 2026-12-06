@@ -82,6 +82,19 @@ export function registerUndoTool(server: McpServer): void {
         } · revn ${res.revn}`,
         ...(res.tokenLevel ? [res.tokenLevel] : []),
       ];
+      // a library sync undone: the file keeps the sync date it was marked with
+      const label = (
+        await getJournal()
+          .get(target as Uuid, writeId)
+          .catch(() => undefined)
+      )?.label;
+      if (
+        status === 'written' &&
+        (label === 'library sync-consumers' || label === 'library pull-updates')
+      )
+        lines.push(
+          "note: the file stays marked synced with its libraries (Penpot's update notice will not offer these changes again); library({ops:[{op:'pull-updates'}]}) on it re-applies them.",
+        );
       const post =
         status === 'dry-run' ? res.preview : (ctx.store.peek(target as Uuid) ?? undefined);
       lines.push(
