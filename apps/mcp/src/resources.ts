@@ -214,13 +214,15 @@ Dialect (it is the converter's own output; the rest: \`penpot://guide/markup\`):
 ### import (plain HTML → new layers)
 
 \`mode:'import'\` (the default when the markup has no \`data-id\`). Chromium lays
-it out. Each top-level element is its own layer. On the page: boards side by
-side, 100px apart, right of the content (or at \`position\`); \`left\`/\`top\`
-= page coordinates. Into \`target\` (a board id): its last flex items, next
-free grid cells, on top elsewhere; \`index\`/\`above\`/\`below\` as in Placement
-(\`penpot://guide/layout\`). \`created\` lines end with the bounds (\`at x,y w×h\`).
-No width = hugs its content; a screen: \`width:390px\` (or \`data-viewport="390"\`
-for \`%\`/\`vw\`/media queries); in a flex/grid target \`flex:1\`,
+it out. On the page, top-level elements with a width (a screen:
+\`width:390px\`, or \`data-viewport="390"\` for \`%\`/\`vw\`/media queries) or that are
+components are boards of their own, side by side, 100px apart, right of the
+content (or at \`position\`); \`left\`/\`top\` = page coordinates. Blocks without a
+width (header/main/footer, sections) flow as ONE page board,
+\`<body data-viewport>\` wide (else 1440). Into \`target\` (a board id): one
+layer each, its last flex items, next free grid cells, on top elsewhere;
+\`index\`/\`above\`/\`below\` as in Placement (\`penpot://guide/layout\`). \`created\`
+lines end with the bounds (\`at x,y w×h\`). In a flex/grid target \`flex:1\`,
 \`align-self:stretch\`, \`%\` fill. Put \`data-name\` on every element. Use
 flex/grid for structure, \`position:absolute\` for overlaps; later siblings
 paint on top. Inline styles and \`<style>\` blocks (in \`<head>\` or the body)
@@ -355,8 +357,8 @@ Edit a main directly (patch or edit): its copies in the same file are synced in 
 \`data-component="Name | Path / Name | id"\` (+ \`data-variant="Prop=Value, …"\`)
 makes that element a copy of the component (local or linked library), placed
 where the element sits: flex/grid slot, order, absolute position. Sizing from
-its CSS: \`flex:1\` / \`align-self:stretch\` / \`%\` = fill, px \`width\`/\`height\` =
-fixed at that size, nothing = the main's size and sizing (a hugging main's
+its CSS: \`flex:1\` / \`align-self:stretch\` / \`%\` = fill, px \`width\`/\`height\` (a class
+too) = fixed at that size, nothing = the main's size and sizing (a hugging main's
 copies hug). Its children override layers:
 \`data-name\` = a layer name (or \`A / B\` path) of the main (in names and
 \`layer\` refs, \`\\/\` is a slash inside one layer name: \`Badge / Icon \\/ Wind\`); their text replaces the
@@ -392,8 +394,8 @@ the response lists \`copies: "Day" ×7 (Day cell / State=Default) · 9 overrides
 \`data-variants="Set"\` makes a board a variant set laid out as the HTML lays
 it out; every child is a variant: \`data-main\` (empty) +
 \`data-variant="Prop=Value, …"\` (nothing else inside a set: labels go
-outside). A main hugs its content unless its own CSS sizes it (the set's
-\`align-items\` stretch is not kept). Copies of them may follow in the same markup. Import into an
+outside). A variant hugs its content unless its own CSS sizes it (the set's
+\`align-items\` stretch is not kept); other mains keep the size drawn. Copies of them may follow in the same markup. Import into an
 existing set (\`target\` = its id) adds variants to it (a duplicate value is
 renamed on the new variant, never an existing one; changes to existing
 variants are warned). The response lists

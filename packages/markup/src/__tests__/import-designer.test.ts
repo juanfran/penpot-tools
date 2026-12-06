@@ -137,3 +137,55 @@ describe('import: a designer’s set + screen', () => {
     expect(create['height']).toBe(one(file, 'Create')['height']);
   });
 });
+
+/** Import `markup` on an empty page and run the layout pass, as executeWrite does. */
+async function importOnly(markup: string) {
+  const file: ReplicaFile = makeFile();
+  const plan = await planMarkupImport({
+    file,
+    pageId: pageOf(file),
+    markup,
+    build: { autoLoadFonts: false },
+  });
+  return { plan, file: await written(file, plan as never) };
+}
+const box = (f: ReplicaFile, n: string) => {
+  const s = one(f, n);
+  return { y: Number(s['y']), w: Number(s['width']), h: Number(s['height']) };
+};
+
+describe('import: component sizes from CSS classes', () => {
+  it('a copy keeps its main’s class size; the next sibling sits below it', async () => {
+    for (const set of [false, true]) {
+      const main = set
+        ? '<div data-variants="Btn" style="display:flex"><div data-main data-variant="Size=L" class="btn" style="display:flex"><span data-name="Label">Go</span></div></div>'
+        : '<div data-main="Btn" class="btn" style="display:flex"><span data-name="Label">Go</span></div>';
+      const { file } = await importOnly(
+        `<style>.btn{width:200px;height:48px}</style>${main}<div data-name="Screen" style="width:390px"><div data-name="Go" data-component="Btn"></div><div data-name="After" style="height:30px;background:#000"></div></div>`,
+      );
+      const go = box(file, 'Go');
+      expect([go.w, go.h], String(set)).toEqual([200, 48]);
+      expect(box(file, 'After').y, String(set)).toBeGreaterThanOrEqual(go.y + 48);
+    }
+  });
+
+  it('a copy’s own class width sizes it', async () => {
+    const { file } = await importOnly(
+      `<style>.wide{width:300px}</style><div data-main="Btn" style="display:flex;padding:8px"><span data-name="Label">Go</span></div><div data-name="Screen" style="width:390px;display:flex;flex-direction:column;align-items:flex-start"><div data-name="Go" class="wide" data-component="Btn"></div></div>`,
+    );
+    expect(box(file, 'Go').w).toBe(300);
+    expect(one(file, 'Go')['layoutItemHSizing']).toBe('fix');
+  });
+
+  it('a main keeps a fill its class asks for, and the width the browser drew outside a set', async () => {
+    const { file } = await importOnly(
+      `<style>.grow{flex:1}</style><div data-name="Row" style="width:400px;display:flex;gap:8px"><div data-main="Grow" class="grow" style="display:flex;padding:4px"><span data-name="Label">Hi</span></div><div style="width:50px;height:20px;background:#000"></div></div><div data-name="Column" style="width:390px;display:flex;flex-direction:column"><div data-main="Card" style="display:flex;padding:8px;background:#eee"><span data-name="Label">Card</span></div><div data-name="Card copy" data-component="Card"></div></div>`,
+    );
+    const grow = one(file, 'Grow');
+    expect(grow['layoutItemHSizing']).toBe('fill');
+    expect(box(file, 'Grow').w).toBe(342);
+    const card = named(file, 'Card').find((s) => s['mainInstance'])!;
+    expect(Number(card['width'])).toBe(390);
+    expect(box(file, 'Card copy').w).toBe(390);
+  });
+});
