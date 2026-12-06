@@ -66,6 +66,34 @@ export class TestPenpotClient extends FakePenpotClient {
   /** The runtime's warning hook (`PenpotClient`'s `onWarning`): call it to raise one. */
   onWarning: ClientHooks['onWarning'] | undefined;
 
+  /** Consumer file id → library id → its sync date (`link`, `update-file-library-sync-status`). */
+  readonly libraryLinks = new Map<string, Map<string, string>>();
+  /** `update-file-library-sync-status` calls, in order. */
+  readonly syncMarks: Array<{ fileId: string; libraryId: string }> = [];
+
+  /** Link `libraryId` to `fileId` (Penpot `link-file-to-library`: synced now). */
+  link(fileId: string, libraryId: string, syncedAt = new Date().toISOString()): void {
+    let m = this.libraryLinks.get(fileId);
+    if (!m) this.libraryLinks.set(fileId, (m = new Map()));
+    m.set(libraryId, syncedAt);
+  }
+
+  async getFileLibraries(fileId: Uuid): Promise<Array<Record<string, unknown>>> {
+    if (!this.has(fileId)) throw notFound('get-file-libraries');
+    return [...(this.libraryLinks.get(fileId) ?? [])].map(([id, syncedAt]) => {
+      const f = this.server(id as Uuid);
+      return {
+        id,
+        name: f.name,
+        revn: f.revn,
+        isShared: true,
+        isIndirect: false,
+        modifiedAt: '2026-11-20T10:30:00.000Z',
+        syncedAt,
+      };
+    });
+  }
+
   unknownFeatures(fileId: Uuid): string[] {
     return this.unknownFeatureMap.get(fileId) ?? [];
   }
@@ -138,6 +166,18 @@ export class TestPenpotClient extends FakePenpotClient {
         }
         case 'get-project-files':
           return projectFiles(body['projectId']);
+        case 'get-library-file-references':
+          return [...this.libraryLinks]
+            .filter(([, libs]) => libs.has(String(body['fileId'])))
+            .map(([id]) => ({ id, name: this.server(id as Uuid).name }));
+        case 'update-file-library-sync-status': {
+          const fileId = String(body['fileId']);
+          const libraryId = String(body['libraryId']);
+          if (!this.libraryLinks.get(fileId)?.has(libraryId)) throw notFound(method);
+          this.syncMarks.push({ fileId, libraryId });
+          this.link(fileId, libraryId);
+          return null;
+        }
         case 'get-team-recent-files': {
           const mine = new Set(
             this.projects.filter((p) => p.teamId === body['teamId']).map((p) => p.id),

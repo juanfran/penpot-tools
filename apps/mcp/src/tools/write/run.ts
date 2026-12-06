@@ -73,6 +73,8 @@ export interface WriteCall {
    * (`edit({atomic:false})`). Default: all or nothing.
    */
   atomic?: boolean;
+  /** Called with the engine's result before the response is built (multi-file ops). */
+  onResult?: (res: WriteResult) => void | Promise<void>;
 }
 
 const MAX_DIFF_LINES = 40;
@@ -468,6 +470,7 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
       return t ? { measureText: penpotTextMeasurer(t) } : {};
     })(),
   });
+  await call.onResult?.(res);
   if (res.status === 'written') {
     if (call.markup)
       advanceMarkupSnapshot(fileId, call.markup.rev, call.markup.read, call.base, res.plan.changes);

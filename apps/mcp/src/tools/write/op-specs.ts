@@ -312,6 +312,9 @@ const LIBRARY = {
   'rename-typography': { fields: { typography, name: req(str), path: str } },
   'delete-typography': { fields: { typography } },
   'apply-typography': { fields: { typography, ...layers }, target: LAYERS },
+  consumers: { fields: { check: bool } },
+  'sync-consumers': { fields: { files: strs('file ids') } },
+  'pull-updates': { fields: { library: { ...str, noun: 'a library file id or name' } } },
 } satisfies Record<string, OpSpec>;
 
 // --- pages ----------------------------------------------------------------
