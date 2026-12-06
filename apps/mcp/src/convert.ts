@@ -10,7 +10,12 @@ import {
   type ShapeCodeFormat,
   type ShapeCodeStyling,
 } from '@penpot-tools/converter/shape-code';
-import { componentsOf, loadLinkedLibraries, type ReplicaFile } from '@penpot-tools/penpot-edit';
+import {
+  componentsOf,
+  loadLinkedLibraries,
+  resolveTokens,
+  type ReplicaFile,
+} from '@penpot-tools/penpot-edit';
 import { readSemanticsFromDisk } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
 import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
@@ -143,6 +148,8 @@ export interface ShapeCodeBundle {
   iconDefs: number;
   /** Layer id → estimated characters of its part of the code + CSS. */
   sizeByShapeId: Record<string, number>;
+  /** Design block + icon definitions: what a part's own get_html repeats. */
+  sharedChars: number;
 }
 
 export interface ShapeCodeOptions {
@@ -211,6 +218,7 @@ export async function convertShapeToCode(
     components: out.components,
     iconDefs: out.iconDefs,
     sizeByShapeId: out.sizeByShapeId,
+    sharedChars: out.sharedChars,
   };
 }
 
@@ -235,6 +243,8 @@ export interface PageCodeBundle {
   components: ComponentUse[];
   iconDefs: number;
   sizeByShapeId: Record<string, number>;
+  /** Design block + icon definitions: what a part's own get_html repeats. */
+  sharedChars: number;
 }
 
 /**
@@ -286,6 +296,7 @@ export async function convertPageToCode(
     components: out.components,
     iconDefs: out.iconDefs,
     sizeByShapeId: out.sizeByShapeId,
+    sharedChars: out.sharedChars,
   };
 }
 
@@ -330,12 +341,20 @@ async function codeLibrary(token: string, fileId: string, page: Page): Promise<C
     }
     libs = await hit.libs;
   }
-  const out: Required<CodeLibrary> = { colors: {}, typographies: {}, components: {} };
+  const out: Required<CodeLibrary> = { colors: {}, typographies: {}, components: {}, tokens: {} };
   for (const f of [...libs, file]) {
     const data = f.data as unknown as CodeLibrary;
     Object.assign(out.colors, data.colors ?? {});
     Object.assign(out.typographies, data.typographies ?? {});
     Object.assign(out.components, componentsOf(f) as CodeLibrary['components']);
+  }
+  // what each token applies as now: the design block's values (a layer
+  // storing another value keeps its literal)
+  try {
+    for (const [name, t] of resolveTokens(file))
+      if (t.resolved !== undefined) out.tokens[name] = { type: t.type, resolved: t.resolved };
+  } catch {
+    // unresolvable tokens: the values the layers store stand in
   }
   return out;
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { HexColor, Shape, Uuid } from '../penpot.types';
-import { shapeToCode, type CodeLibrary } from './shape-code';
+import { pascal } from './code-export';
+import { settleVars, shapeToCode, type CodeLibrary } from './shape-code';
 import type { ConverterContext } from './types';
 
 const ctx: ConverterContext = { resolveImageUrl: (id) => `img/${id}` };
@@ -342,5 +343,242 @@ describe('fill / hug sizing', () => {
     expect(rule('fill')).toContain('align-self: stretch');
     expect(rule('fill')).not.toMatch(/\s(width|height):/);
     expect(rule('fix')).toContain('width: 70px');
+  });
+});
+
+describe('design-system block = the design system, never a layer’s stale value', () => {
+  const card = (id: string, x: number, r: number) =>
+    frame(id, {
+      ...box(x, 0, 40, 40),
+      parentId: 'wrap',
+      frameId: 'wrap',
+      r1: r,
+      r2: r,
+      r3: r,
+      r4: r,
+      fills: [{ fillColor: '#eeeeee', fillOpacity: 1 }],
+      appliedTokens: { r1: 'radius.md', r2: 'radius.md', r3: 'radius.md', r4: 'radius.md' },
+    });
+  const wrap = frame('wrap', { ...box(0, 0, 200, 40), shapes: ['a', 'b', 'c'] });
+  // b stores the token's 8px; a and c a stale 4px
+  const objects = page(wrap, [card('a', 0, 4), card('b', 50, 8), card('c', 100, 4)]);
+
+  it(':root gives the token its resolved value; a layer storing another keeps its literal', async () => {
+    const library: CodeLibrary = {
+      tokens: { 'radius.md': { type: 'border-radius', resolved: 8 } },
+    };
+    const r = await code(objects, 'wrap', { library });
+    expect(r.designCss).toContain('--radius-md: 8px;');
+    expect(r.css).toContain('border-radius: var(--radius-md, 8px)');
+    expect(r.css).toContain('border-radius: 4px');
+    expect(r.css).not.toContain('var(--radius-md, 4px)');
+  });
+
+  it('no layer stores the token value: no var, every layer its literal', async () => {
+    const library: CodeLibrary = {
+      tokens: { 'radius.md': { type: 'border-radius', resolved: 12 } },
+    };
+    const r = await code(objects, 'wrap', { library });
+    expect(r.css).not.toContain('var(--radius-md');
+    expect(r.designCss).not.toContain('--radius-md');
+  });
+
+  it('token value unknown: the value most layers store, the others keep theirs, said so', async () => {
+    const r = await code(objects, 'wrap');
+    expect(r.designCss).toMatch(/--radius-md: 4px; \/\* the value most layers store/);
+    expect(r.css).toContain('border-radius: var(--radius-md, 4px)');
+    expect(r.css).toContain('border-radius: 8px');
+  });
+
+  it('settleVars compares colours by value, not spelling', () => {
+    const html =
+      '<div style="color: var(--c, rgba(255, 0, 0, 1))"></div><div style="color: var(--c, #00ff00)"></div>';
+    const out = settleVars(html, { tokens: { c: { type: 'color', resolved: '#FF0000' } } });
+    expect(out.html).toContain('var(--c, rgba(255, 0, 0, 1))');
+    expect(out.html).toContain('color: #00ff00');
+    expect(out.vars.get('c')).toBe('rgba(255, 0, 0, 1)');
+  });
+
+  it('a colour token without a stored value is still in the block', async () => {
+    const t = text(
+      't',
+      'Hi',
+      { fontFamily: 'Inter', fontSize: '14', fills: [{ fillColor: '#123456', fillOpacity: 1 }] },
+      { appliedTokens: { fill: 'color.text' } },
+    );
+    const bare = await code(page(t), 't');
+    expect(bare.css).toContain('color: var(--color-text)');
+    expect(bare.designCss).toMatch(/\/\* --color-text: a design token the page holds no value/);
+    const known = await code(page(t), 't', {
+      library: { tokens: { 'color.text': { type: 'color', resolved: '#123456' } } },
+    });
+    expect(known.designCss).toContain('--color-text: #123456;');
+  });
+
+  it('two library colours of one name get distinct vars', async () => {
+    const library: CodeLibrary = {
+      colors: {
+        c1: { name: 'Primary', color: '#ff0000', opacity: 1 },
+        c2: { name: 'primary', color: '#00ff00', opacity: 1 },
+      },
+    };
+    const fill = (id: string, x: number, ref: string, color: string) =>
+      frame(id, {
+        ...box(x, 0, 40, 40),
+        parentId: 'w',
+        frameId: 'w',
+        fills: [{ fillColor: color as HexColor, fillOpacity: 1, fillColorRefId: ref }],
+      });
+    const w = frame('w', { ...box(0, 0, 100, 40), shapes: ['x', 'y'] });
+    const objects = page(w, [fill('x', 0, 'c1', '#ff0000'), fill('y', 50, 'c2', '#00ff00')]);
+    const r = await code(objects, 'w', { library });
+    expect(r.designCss).toContain('--color-primary: #ff0000;');
+    expect(r.designCss).toContain('--color-primary-2: #00ff00;');
+    expect(r.css).toContain('var(--color-primary, #ff0000)');
+    expect(r.css).toContain('var(--color-primary-2, #00ff00)');
+  });
+});
+
+describe('typography class = the library typography, only on texts that match it', () => {
+  const library: CodeLibrary = {
+    typographies: {
+      ty: {
+        name: 'Caps',
+        fontFamily: 'Inter',
+        fontSize: '14',
+        fontWeight: '400',
+        lineHeight: '1.2',
+        letterSpacing: '2',
+        textTransform: 'uppercase',
+      },
+    },
+  };
+  const leaf = (over: Record<string, unknown>) => ({
+    fontFamily: 'Inter',
+    fontSize: '14',
+    fontWeight: '400',
+    lineHeight: '1.2',
+    typographyRefId: 'ty',
+    fills: [{ fillColor: '#000000', fillOpacity: 1 }],
+    ...over,
+  });
+  const caps = leaf({ letterSpacing: '2', textTransform: 'uppercase' });
+  const plain = leaf({ letterSpacing: '0', textTransform: 'none' });
+
+  it.each([
+    ['the matching text first', ['one', 'two']],
+    ['the differing text first', ['two', 'one']],
+  ])('%s', async (_, order) => {
+    const one = text('one', 'One', caps, { parentId: 'w', frameId: 'w' });
+    const two = text('two', 'Two', plain, { ...box(0, 30, 60, 20), parentId: 'w', frameId: 'w' });
+    const w = frame('w', { ...box(0, 0, 200, 60), shapes: order });
+    const r = await code(page(w, [one, two]), 'w', { library });
+    expect(r.code).toMatch(/<p class="typo-caps [\w-]+">One<\/p>/);
+    expect(r.code).toMatch(/<p class="[\w-]+">Two<\/p>/);
+    const cls = /\.typo-caps \{[^}]*\}/.exec(r.designCss)?.[0] ?? '';
+    expect(cls).toContain('letter-spacing: 2px');
+    expect(cls).toContain('text-transform: uppercase');
+    const twoRule = /\.two-text \{[^}]*\}/.exec(r.css)?.[0] ?? '';
+    expect(twoRule).toContain('font-size: 14px');
+    expect(twoRule).not.toContain('uppercase');
+  });
+
+  it('a typography token: the class from its resolved value, a stale text keeps its own', async () => {
+    const tok = { appliedTokens: { typography: 'type.body' }, parentId: 'w', frameId: 'w' };
+    const now = text(
+      'now',
+      'Now',
+      { fontFamily: 'Inter', fontSize: '16', fontWeight: '400', lineHeight: '1.5' },
+      tok,
+    );
+    const old = text(
+      'old',
+      'Old',
+      { fontFamily: 'Inter', fontSize: '14', fontWeight: '700', lineHeight: '1.2' },
+      { ...tok, ...box(0, 30, 60, 20) },
+    );
+    const w = frame('w', { ...box(0, 0, 200, 60), shapes: ['old', 'now'] });
+    const tokens = {
+      'type.body': {
+        type: 'typography',
+        resolved: { fontFamily: ['Inter'], fontSize: 16, fontWeight: '400', lineHeight: 1.5 },
+      },
+    };
+    const r = await code(page(w, [now, old]), 'w', { library: { tokens } });
+    expect(r.code).toMatch(/<p class="typo-type-body">Now<\/p>/);
+    expect(r.code).toMatch(/<p class="old-text">Old<\/p>/);
+    expect(/\.old-text \{[^}]*\}/.exec(r.css)?.[0]).toContain('font-weight: 700');
+    expect(r.designCss).toMatch(/\.typo-type-body \{[^}]*font-size: 16px/);
+  });
+});
+
+describe('repeated icons named without letters', () => {
+  it('pascal falls back to Icon', () => {
+    expect(pascal('✕')).toBe('Icon');
+    expect(pascal('→ next')).toBe('Next');
+    expect(pascal('🔍')).toBe('Icon');
+    expect(pascal('arrow-left')).toBe('ArrowLeft');
+  });
+
+  it('jsx: one component per icon, unique names', async () => {
+    const icon = (id: string, x: number, name: string, k: number): Shape[] => {
+      const path = {
+        id: `${id}-p` as Uuid,
+        name: 'Vector',
+        type: 'path',
+        ...box(x + 2, 2, 12, 12),
+        parentId: id as Uuid,
+        frameId: id as Uuid,
+        fills: [{ fillColor: '#111111', fillOpacity: 1 }],
+        content: [
+          { command: 'move-to', params: { x: x + 2 + k, y: 2 } },
+          { command: 'line-to', params: { x: x + 14, y: 2 } },
+          { command: 'line-to', params: { x: x + 14, y: 14 } },
+          { command: 'line-to', params: { x: x + 11.5, y: 11.25 } },
+          { command: 'line-to', params: { x: x + 8, y: 9 } },
+          { command: 'line-to', params: { x: x + 4.5, y: 11.25 } },
+          { command: 'line-to', params: { x: x + 3.25, y: 12.75 } },
+          { command: 'line-to', params: { x: x + 2, y: 14 - k } },
+          { command: 'close-path', params: {} },
+        ],
+      } as unknown as Shape;
+      const g = frame(id, {
+        ...box(x, 0, 16, 16),
+        name,
+        shapes: [path.id],
+        layoutItemHSizing: 'fix',
+        layoutItemVSizing: 'fix',
+        parentId: 'row',
+        frameId: 'row',
+      });
+      return [g, path];
+    };
+    const row = frame('row', {
+      ...box(0, 0, 100, 16),
+      layout: 'flex',
+      layoutFlexDir: 'row',
+      shapes: ['d', 'c', 'b', 'a'],
+    });
+    const objects = page(row, [
+      ...icon('a', 0, '✕', 0),
+      ...icon('b', 20, '✕', 0),
+      ...icon('c', 40, '→', 4),
+      ...icon('d', 60, '→', 4),
+    ]);
+    const r = await code(objects, 'row', { format: 'jsx' });
+    expect(r.code).toMatch(/function Icon\(props\)/);
+    expect(r.code).toMatch(/function Icon2\(props\)/);
+    expect(r.code.match(/<Icon className/g)).toHaveLength(2);
+    expect(r.code.match(/<Icon2 className/g)).toHaveLength(2);
+  });
+});
+
+describe('box model', () => {
+  it('the css output starts with the border-box rule the sizes assume', async () => {
+    const red = frame('b', { fills: [{ fillColor: '#ff0000', fillOpacity: 1 }] });
+    const r = await code(page(red), 'b');
+    expect(r.css.startsWith('*,\n*::before,\n*::after {\n  box-sizing: border-box;\n}')).toBe(true);
+    const tw = await code(page(red), 'b', { styling: 'tailwind' });
+    expect(tw.css).toBe('');
   });
 });
