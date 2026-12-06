@@ -140,6 +140,53 @@ function codeBody(bundle: ShapeCodeBundle | PageCodeBundle, opts: DescribeOption
   );
 }
 
+/**
+ * What a part's own code answer adds around its code, css and design block
+ * (which the converter's `partSizes` counts), at most: its title and
+ * section headings, `around` (the target's comments and prototype: a part's
+ * are a subset), the fonts and repeated-icon note of the whole, and the
+ * components under it.
+ */
+export function partAnswerOverhead(
+  bundle: Pick<
+    ShapeCodeBundle,
+    'pageName' | 'format' | 'styling' | 'fontsUsed' | 'components' | 'iconDefs' | 'page'
+  > & { css: string },
+  around: string,
+  notes: boolean,
+): (shapeId: string) => number {
+  // component copies by the layers above them
+  const under = new Map<string, Set<ComponentUse>>();
+  for (const c of bundle.components)
+    for (const id of c.ids) {
+      for (let cur = bundle.page.objects[id]; cur; ) {
+        const set = under.get(cur.id) ?? new Set();
+        set.add(c);
+        under.set(cur.id, set);
+        if (!cur.parentId || cur.parentId === cur.id) break;
+        cur = bundle.page.objects[cur.parentId];
+      }
+    }
+  return (id) => {
+    const s = bundle.page.objects[id];
+    const shell = describeShapeCodeBundle(
+      {
+        ...(bundle as ShapeCodeBundle),
+        shapeId: id,
+        shapeName: s?.name ?? '',
+        shapeType: s?.type ?? '',
+        code: 'x',
+        css: bundle.css ? 'x' : '',
+        designCss: 'x',
+        components: [...(under.get(id) ?? [])],
+      },
+      { notes, comments: around },
+    );
+    // the placeholders, and a few characters of counts and wording
+    return shell.length - 3 + 40;
+  };
+}
+
 export function describeShapeCodeBundle(
   bundle: ShapeCodeBundle,
   opts: DescribeOptions = {},
