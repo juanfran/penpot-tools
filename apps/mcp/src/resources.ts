@@ -629,6 +629,15 @@ Other files never follow a library by themselves (Penpot shows them a
   itself is named: sync-consumers on it passes the update on.
 - pull-updates {library?} on a consumer: the same from all its libraries
   (or one, by id or name), one write.
+A file is marked synced only if the library did not change while the op
+ran; undoing a sync leaves it marked (pull-updates re-applies). Read-only:
+list_files({consumersOf}).
+
+Sharing (alone in a call too): publish / unpublish {force?} the call's file
+as a team library (unpublishing one in use makes Penpot copy its assets into
+every file using it and unlink them: force:true, dryRun lists them);
+link / unlink {library} (id or name) in the call's file. Unlinking keeps
+the file's copies and colour / typography values.
 `;
 
 const COMMENTS_GUIDE = `# Comment threads
