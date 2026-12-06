@@ -314,13 +314,20 @@ export const setSelectionFn = createServerFn({ method: 'POST' })
       pageId: z.uuid(),
       shapeId: z.string().optional(),
       teamId: z.string().optional(),
+      /** No layer chosen yet (a page load): keep the stored one of the same file and page. */
+      keep: z.boolean().optional(),
     }),
   )
   .middleware([authMiddleware])
   .handler(async ({ data, context }) => {
     // Record the session's instance and token with the selection: the ids
     // only exist there, and state.json may still hold another login's pair.
-    await updateMcpSelection(data, { token: context.token, baseUrl: getPenpotBaseUrl() });
+    const { keep, ...selection } = data;
+    await updateMcpSelection(
+      selection,
+      { token: context.token, baseUrl: getPenpotBaseUrl() },
+      keep ?? false,
+    );
   });
 
 export const getLibraryComponentsFn = createServerFn({ method: 'GET' })

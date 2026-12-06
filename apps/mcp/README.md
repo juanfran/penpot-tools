@@ -117,10 +117,16 @@ screenshot: Rendered by Penpot (wasm renderer, 3911 ms) (390×844 px)
   `(session file: …)` or `(viewer selection)`. Calls without `fileId` follow
   the most recent intent (`src/session.ts`): the agent's last real write
   (written, not a dry run or no-op, not a fan-out such as `sync-consumers`;
-  `create-file` and `undo` count; reads never do), its file and page, when it
-  came after the viewer selection's last change (its `updatedAt`, else when a
-  call saw its file/page change); otherwise the viewer selection, read once
-  per call (refused when its file no longer exists). A call whose implicit
+  every write tool counts, incl. `create-file`, `rename-file`, library
+  link / unlink / publish / unpublish, `upload_media` and `undo`; `comments`
+  and reads do not), its file and page, dated when its call resolved the
+  target, when it came after the viewer selection's last change; otherwise
+  the viewer selection, read once per call (refused when its file no longer
+  exists). The viewer dates that change in `selectionChangedAt`, moved only
+  when the user opens another file or page (a login, a token, a layer click
+  or a page reload leave it; a reload rewrites nothing). From an older viewer
+  without it: when a call sees the file/page change. An unreadable state file
+  (mid-write, corrupt) is no change. A call whose implicit
   file is not the viewer's says so, once per change of either side; so does a
   call that follows the viewer after a write elsewhere, one whose remembered
   page is gone, and the first call after the session file 404s. A `pageId`

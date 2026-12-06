@@ -3,6 +3,7 @@
  * viewer selection), what the `target:` line says about it, header-less
  * markup patches and the diff's `moved a → b` labels.
  */
+import { writeFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
 import { frame, makeFile, objectsOf, rect, seed } from '@penpot-tools/penpot-edit/testing';
 import { recipeFile, type RecipeFixture } from './fixture.ts';
@@ -18,10 +19,14 @@ afterEach(async () => {
 
 const targetOf = (text: string) => /^target: .*$/m.exec(text)?.[0] ?? '';
 
-/** get_page_overview's header: `# Page "name" <pageId> · file <fileId> …`, then `note: …`. */
+/**
+ * get_page_overview's header: `# Page "name" <pageId> · file <fileId> …`, and
+ * its `note: …` / `warning: …` lines (target notes are call warnings).
+ */
 function overviewHead(text: string): { fileId?: string; note?: string } {
   const fileId = /^# Page ".*" \S+ · file (\S+)/m.exec(text)?.[1];
-  const note = /^note: (.*)$/m.exec(text)?.[1];
+  const note =
+    [...text.matchAll(/^(?:note|warning): (.*)$/gm)].map((m) => m[1]).join(' ') || undefined;
   return { ...(fileId ? { fileId } : {}), ...(note ? { note } : {}) };
 }
 
@@ -157,6 +162,44 @@ describe('a write_markup patch without its header line', () => {
     const objects = objectsOf(h.penpotClient.server(fx.file.id), fx.file.pageId);
     expect(objects[fx.ids.card]).toMatchObject({ x: 300, y: 150 });
     expect(JSON.stringify(objects[fx.ids.title])).toContain('Pea risotto');
+  });
+
+  it("page markup of the session's page: the viewer's layer on another page is not the target", async () => {
+    fx = recipeFile();
+    // the viewer shows page 1 of the same file with the card selected
+    h = await createTestServer({ files: [fx.file], selection: { shapeId: fx.ids.card } });
+    const made = await h.callTool('pages', { ops: [{ op: 'create', name: 'Second' }] });
+    expect(made.isError, made.text).toBe(false);
+    const second = h.penpotClient.server(fx.file.id).data.pages[1]!;
+    // two top-level boards: page markup with two roots (no inferred target)
+    for (const [name, colour] of [
+      ['One', '#ff0000'],
+      ['Two', '#00ff00'],
+    ])
+      expect(
+        (
+          await h.callTool('write_markup', {
+            mode: 'import',
+            pageId: second,
+            markup: `<div data-name="${name}" style="width:10px;height:10px;background:${colour}"></div>`,
+          })
+        ).isError,
+      ).toBe(false);
+    const page = await h.callTool('get_html', { editable: true });
+    expect(page.text).toContain('data-name="Two"');
+    const body = page.text
+      .split('\n')
+      .filter((l) => !l.startsWith('<!-- penpot file='))
+      .join('\n')
+      .replace(/#00ff00/i, '#0000ff');
+    const res = await h.callTool('write_markup', { mode: 'patch', markup: body });
+    expect(res.isError, res.text).toBe(false);
+    expect(targetOf(res.text)).toContain(`page "Second" ${second}`);
+    expect(targetOf(res.text)).not.toContain(fx.ids.card);
+    const two = Object.values(objectsOf(h.penpotClient.server(fx.file.id), second as never)).find(
+      (o) => (o as { name?: string }).name === 'Two',
+    ) as { fills?: Array<{ fillColor?: string }> };
+    expect(two.fills?.[0]?.fillColor?.toLowerCase()).toBe('#0000ff');
   });
 
   it('a nested positioned layer cut out of its parent markup keeps its place', async () => {
@@ -326,18 +369,87 @@ describe('the implicit target: the most recent intent (the agent last write, or 
     expect(named(other, 'Box')).toBe(true);
   });
 
-  it("the viewer's updatedAt dates its last change: a newer one wins, an older one does not", async () => {
+  it("the viewer's selectionChangedAt dates its last change; a bare updatedAt bump (login, shape click) is none", async () => {
     const { other } = await writtenTo();
-    const at = (ms: number) =>
+    const state = (extra: Record<string, unknown>) =>
       h!.writeState({
         baseUrl: h!.penpot.url,
         selection: { fileId: other.id, pageId: other.pageId },
-        updatedAt: new Date(ms).toISOString(),
+        ...extra,
       } as never);
-    await at(Date.now() - 60_000);
+    // a re-login / shape click: same file and page, fresh updatedAt
+    await state({ token: 'relogin', updatedAt: new Date().toISOString() });
+    const imp = await h!.callTool('write_markup', {
+      mode: 'import',
+      markup: '<div data-name="Box" style="width:10px;height:10px;background:#f00"></div>',
+    });
+    expect(imp.isError, imp.text).toBe(false);
+    expect(targetOf(imp.text)).toContain(`file "Recipe app" ${fx.file.id}`);
+    expect(imp.text).not.toMatch(/viewer selection changed/);
+    // an older choice than the write: still the session file
+    await state({ selectionChangedAt: new Date(Date.now() - 60_000).toISOString() });
     expect((await fileOf()).fileId).toBe(fx.file.id);
-    await at(Date.now() + 1_000);
+    // the user chose this page again after the write
+    await state({ selectionChangedAt: new Date(Date.now() + 1_000).toISOString() });
     expect((await fileOf()).fileId).toBe(other.id);
+  });
+
+  it('an unreadable state file (being rewritten) is no viewer change', async () => {
+    const { other } = await writtenTo();
+    expect((await fileOf()).fileId).toBe(fx.file.id);
+    for (const junk of ['{ not json', '']) {
+      await writeFile(h!.stateFile, junk);
+      expect((await fileOf()).fileId).toBe(fx.file.id);
+      await view(other);
+      expect((await fileOf()).fileId).toBe(fx.file.id);
+    }
+  });
+
+  it('a viewer change while the write is in flight is the newer intent', async () => {
+    const { third } = await writtenTo();
+    const client = h!.penpotClient as unknown as { updateFile: (a: unknown) => Promise<unknown> };
+    const orig = client.updateFile.bind(client);
+    let first = true;
+    client.updateFile = async (a: unknown) => {
+      if (first) {
+        first = false;
+        await h!.writeState({
+          baseUrl: h!.penpot.url,
+          selection: { fileId: third.id, pageId: third.pageId },
+          selectionChangedAt: new Date().toISOString(),
+        } as never);
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      return orig(a);
+    };
+    const w = await h!.callTool('edit', { ops: [{ op: 'rename', ids: fx.ids.note, name: 'X2' }] });
+    expect(w.isError, w.text).toBe(false);
+    expect((await fileOf()).fileId).toBe(third.id);
+  });
+
+  it('the target note reaches the agent even when the read then fails', async () => {
+    await writtenTo();
+    const bad = await h!.callTool('get_html', { shapeId: '12345678-1234-4234-8234-123456789012' });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toMatch(/calls without fileId use file/);
+  });
+
+  it('rename-file and library publish count as writes to that file; comments do not', async () => {
+    const { third } = await writtenTo();
+    const r = await h!.callTool('pages', {
+      fileId: third.id,
+      ops: [{ op: 'rename-file', name: 'T2' }],
+    });
+    expect(r.isError, r.text).toBe(false);
+    expect((await fileOf()).fileId).toBe(third.id);
+    const p = await h!.callTool('library', { fileId: fx.file.id, ops: [{ op: 'publish' }] });
+    expect(p.isError, p.text).toBe(false);
+    expect((await fileOf()).fileId).toBe(fx.file.id);
+    await h!.callTool('comments', {
+      fileId: third.id,
+      ops: [{ op: 'create', pageId: third.pageId, x: 0, y: 0, content: 'hi' }],
+    });
+    expect((await fileOf()).fileId).toBe(fx.file.id);
   });
 
   it('create-file, the user opens it, then goes back: calls follow the viewer', async () => {

@@ -45,6 +45,8 @@ export interface CallTarget {
   why?: 'written' | 'created';
   /** The viewer selection as read by the call. */
   selection?: { fileId: string; pageId?: string };
+  /** When the call resolved its target: its write is dated then (`session.ts`). */
+  at?: number;
 }
 
 const scope = new AsyncLocalStorage<CallNotes>();

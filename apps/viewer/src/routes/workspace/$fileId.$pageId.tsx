@@ -210,9 +210,15 @@ function RouteComponent() {
     void recordFileAccessFn({ data: { fileId, teamId } });
   }, [fileId, teamId]);
 
+  // The page (re)loads with no layer chosen yet: keep the stored one, so a
+  // reload rewrites nothing; a layer chosen (or cleared) later is recorded.
+  const recordedPlaceRef = useRef<string | undefined>(undefined);
   useEffect(() => {
+    const place = `${fileId}|${pageId}`;
+    const keep = selectedShapeId === undefined && recordedPlaceRef.current !== place;
+    recordedPlaceRef.current = place;
     void setSelectionFn({
-      data: { fileId, pageId, shapeId: selectedShapeId, teamId },
+      data: { fileId, pageId, shapeId: selectedShapeId, teamId, keep },
     });
   }, [fileId, pageId, selectedShapeId, teamId]);
 

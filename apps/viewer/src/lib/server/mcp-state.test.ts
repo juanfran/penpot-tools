@@ -130,4 +130,52 @@ describe('withLogin / withSelection', () => {
     ).toBeNull();
     expect(withSelection(state, { ...selection }, undefined, now)).toBeNull();
   });
+
+  describe('selectionChangedAt: only another file or page moves it', () => {
+    const before = '2026-11-25T00:00:00.000Z';
+    const base: McpState = {
+      token: 't',
+      baseUrl: 'http://localhost:3450',
+      selection: { ...selection, shapeId: 's1' },
+      updatedAt: before,
+      selectionChangedAt: before,
+    };
+    const session = { token: 't', baseUrl: 'http://localhost:3450' };
+
+    it('another page or file: now', () => {
+      const next = withSelection(base, { fileId: 'f', pageId: 'p2' }, session, now)!;
+      expect(next.selectionChangedAt).toBe(now.toISOString());
+      const other = withSelection(base, { fileId: 'g', pageId: 'p' }, session, now)!;
+      expect(other.selectionChangedAt).toBe(now.toISOString());
+    });
+
+    it('a shape click, a cleared shape or a new token: updatedAt only', () => {
+      for (const next of [
+        withSelection(base, { ...selection, shapeId: 's2' }, session, now)!,
+        withSelection(base, { ...selection }, session, now)!,
+        withSelection(base, { ...selection, shapeId: 's1' }, { ...session, token: 'u' }, now)!,
+      ]) {
+        expect(next.updatedAt).toBe(now.toISOString());
+        expect(next.selectionChangedAt).toBe(before);
+      }
+    });
+
+    it('a state from an older viewer: its updatedAt stands for it on the same page', () => {
+      const old: McpState = { ...base, selectionChangedAt: undefined };
+      const next = withSelection(old, { ...selection, shapeId: 's2' }, session, now)!;
+      expect(next.selectionChangedAt).toBe(before);
+    });
+
+    it('a page load with no layer chosen yet (keep) rewrites nothing', () => {
+      expect(withSelection(base, { ...selection }, session, now, true)).toBeNull();
+      // the tokens route passes no team either
+      const withTeam: McpState = { ...base, selection: { ...base.selection!, teamId: 'team' } };
+      expect(withSelection(withTeam, { ...selection }, session, now, true)).toBeNull();
+      // on another page it is a change
+      expect(withSelection(base, { fileId: 'f', pageId: 'p2' }, session, now, true)).toMatchObject({
+        selection: { fileId: 'f', pageId: 'p2' },
+        selectionChangedAt: now.toISOString(),
+      });
+    });
+  });
 });

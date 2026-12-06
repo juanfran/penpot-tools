@@ -23,12 +23,14 @@ import {
   forgetPage,
   knownToExist,
   noteExists,
+  intentNow,
+  lastSeenViewer,
   observeViewer,
   once,
   takeGoneFile,
   type AgentWrite,
 } from '../session.ts';
-import { readState, type McpSelection } from '../state.ts';
+import { readStateChecked, type McpSelection } from '../state.ts';
 import { fileStatus } from './files.ts';
 
 export interface Target {
@@ -65,12 +67,20 @@ async function assertSelectionExists(sel: McpSelection): Promise<void> {
   if (status === 'ok') noteExists(sel.fileId);
 }
 
-/** The viewer selection for this call, and when it last changed (seen by the session). */
+/**
+ * The viewer selection for this call, and when it last changed (seen by the
+ * session). An unreadable state file (being rewritten, corrupt) is no change:
+ * the selection last seen stands.
+ */
 export async function viewerNow(): Promise<{ selection?: McpSelection; at: number }> {
-  const state = await readState();
+  const { state, unreadable } = await readStateChecked();
+  if (unreadable) {
+    const seen = lastSeenViewer();
+    return { ...(seen?.selection ? { selection: seen.selection } : {}), at: seen?.at ?? 0 };
+  }
   return {
     ...(state.selection ? { selection: state.selection } : {}),
-    at: observeViewer(state.selection, state.updatedAt),
+    at: observeViewer(state.selection, state),
   };
 }
 
@@ -134,6 +144,8 @@ async function resolveTarget(args: {
 }): Promise<Target> {
   const t = await resolve(args);
   noteCallTarget({
+    // after the viewer was seen: a write of this call is newer than what it saw
+    at: intentNow(),
     fileId: t.fileId,
     from: t.from,
     ...(t.why ? { why: t.why } : {}),
@@ -269,10 +281,9 @@ export async function resolveReadTarget(
   token: string,
   args: { fileId?: string; pageId?: string; shapeId?: string },
 ): Promise<{ fileId: string; pageId: string; shapeId?: string; note?: string }> {
-  const t = await resolveTarget(args);
-  const r = await readPage(token, args, t);
-  const note = [t.note, r.note].filter(Boolean).join(' ');
-  return { ...r, ...(note ? { note } : {}) };
+  // the target note goes with the call's warnings: told even when the read then fails
+  const t = await resolveIds(args);
+  return readPage(token, args, t);
 }
 
 async function readPage(

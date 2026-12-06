@@ -31,6 +31,8 @@ import { requireWriteToken } from '../../state.ts';
 import { fail, ok, type ToolResult } from '../result.ts';
 import { resolveIds, targetLine } from '../target.ts';
 import { runWrite } from './run.ts';
+import { callTarget } from '../../call-notices.ts';
+import { noteAgentWrite } from '../../session.ts';
 
 /** The ops on files (not assets); each goes alone in its call. */
 export const SYNC_OPS = new Set([
@@ -455,6 +457,7 @@ async function publish(op: Op, args: SyncArgs): Promise<ToolResult> {
   if (op.op === 'publish') {
     if (args.dryRun) return ok(`${label}: dry run: would share ${libLabel(file)} as a library.`);
     await setFileShared(client, file.id);
+    noteAgentWrite(file.id, undefined, 'written', callTarget()?.at);
     return ok(
       `${label}: ${libLabel(file)} is a shared library: other files of the team can link it (library link) and use its components, colours and typographies.`,
     );
@@ -470,6 +473,7 @@ async function publish(op: Op, args: SyncArgs): Promise<ToolResult> {
   if (users.length && op['force'] !== true)
     return fail(`${label}: ${libLabel(file)} is in use: ${what}. Send force:true to unpublish.`);
   await setFileShared(client, file.id, false);
+  noteAgentWrite(file.id, undefined, 'written', callTarget()?.at);
   // the backend rewrote every consumer (and the library's flag)
   for (const u of users) ctx.store.invalidate(u.id);
   ctx.store.invalidate(file.id);
@@ -565,6 +569,7 @@ async function linkOp(op: Op, args: SyncArgs): Promise<ToolResult> {
     if (args.dryRun)
       return ok(`${label}: dry run: would unlink ${libLabel(lib)} from ${libLabel(file)}.${keep}`);
     await unlinkLibrary(client, file.id, lib.id);
+    noteAgentWrite(file.id, undefined, 'written', callTarget()?.at);
     return ok(`${label}: ${libLabel(lib)} unlinked from ${libLabel(file)}.${keep}`);
   }
   if (linked.some((l) => l.id === want || l.name === want))
@@ -581,6 +586,7 @@ async function linkOp(op: Op, args: SyncArgs): Promise<ToolResult> {
   if (args.dryRun)
     return ok(`${label}: dry run: would link ${libLabel(lib)} to ${libLabel(file)}.`);
   await linkLibrary(client, file.id, lib.id as Uuid);
+  noteAgentWrite(file.id, undefined, 'written', callTarget()?.at);
   return ok(
     `${label}: ${libLabel(lib)} linked to ${libLabel(file)}: its components instantiate here (components instantiate, libraryFileId) and its colours / typographies apply; library pull-updates brings its later changes.`,
   );

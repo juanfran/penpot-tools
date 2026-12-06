@@ -75,7 +75,8 @@ function RouteComponent() {
   const { fileId, pageId } = Route.useParams();
   const { teamId } = Route.useSearch();
   useEffect(() => {
-    void setSelectionFn({ data: { fileId, pageId, teamId } });
+    // no layer is chosen here: keep the one stored for this page
+    void setSelectionFn({ data: { fileId, pageId, teamId, keep: true } });
   }, [fileId, pageId, teamId]);
   return (
     <div className="flex h-screen flex-col bg-gray-50">
