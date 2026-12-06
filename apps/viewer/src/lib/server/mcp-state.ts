@@ -66,6 +66,22 @@ export async function writeState(next: McpState): Promise<void> {
   cache = next;
 }
 
+let pending: Promise<unknown> = Promise.resolve();
+
+/**
+ * Read-modify-write of the state, one at a time in call order: two
+ * selections sent a few ms apart (a layer chosen, then cleared) both land,
+ * the later one last. `change` returns null when nothing changes.
+ */
+export function updateState(change: (state: McpState) => McpState | null): Promise<void> {
+  const run = pending.then(async () => {
+    const next = change(await readState());
+    if (next) await writeState(next);
+  });
+  pending = run.catch(() => {});
+  return run;
+}
+
 /** Test hook: forget the in-memory copy so the next read hits the disk. */
 export function _resetStateCache(): void {
   cache = null;
@@ -129,12 +145,11 @@ export function withSelection(
 }
 
 export const updateMcpLogin = createServerOnlyFn(async (token: string, baseUrl: string) => {
-  await writeState(withLogin(await readState(), token, baseUrl, new Date()));
+  await updateState((state) => withLogin(state, token, baseUrl, new Date()));
 });
 
 export const updateMcpSelection = createServerOnlyFn(
   async (selection: McpSelection, session?: McpSession) => {
-    const next = withSelection(await readState(), selection, session, new Date());
-    if (next) await writeState(next);
+    await updateState((state) => withSelection(state, selection, session, new Date()));
   },
 );

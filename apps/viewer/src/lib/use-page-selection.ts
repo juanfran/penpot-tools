@@ -47,3 +47,16 @@ export function useRecordSelection(
     });
   }, [fileId, pageId, shapeId, teamId, send]);
 }
+
+/**
+ * The workspace route's selection: the layer chosen on this page, recorded
+ * for the MCP as the UI shows it (none after a load or on another page).
+ */
+export function useWorkspaceSelection(
+  place: { fileId: string; pageId: string; teamId?: string },
+  send: (selection: ViewerSelection) => unknown,
+): [string | undefined, (shapeId: string | undefined) => void] {
+  const [shapeId, select] = usePageSelection(place.fileId, place.pageId);
+  useRecordSelection({ ...place, ...(shapeId ? { shapeId } : {}) }, send);
+  return [shapeId, select];
+}

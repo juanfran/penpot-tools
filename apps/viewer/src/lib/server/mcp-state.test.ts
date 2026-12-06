@@ -6,6 +6,7 @@ import {
   _resetStateCache,
   getStateFilePath,
   readState,
+  updateState,
   withLogin,
   withSelection,
   writeState,
@@ -179,5 +180,33 @@ describe('withLogin / withSelection', () => {
       // sent again (StrictMode runs effects twice): nothing to write
       expect(withSelection(next, { ...selection }, session, now)).toBeNull();
     });
+  });
+});
+
+describe('updateState', () => {
+  it('two selections sent a few ms apart both land, the later one last (file and memory)', async () => {
+    const session = { token: 't', baseUrl: 'http://localhost:3450' };
+    await writeState({ ...session, selection: { fileId: 'f', pageId: 'p' } });
+    for (let i = 0; i < 20; i++) {
+      const chosen = { fileId: 'f', pageId: 'p', shapeId: `s${i}` };
+      const cleared = { fileId: 'f', pageId: 'p' };
+      await Promise.all([
+        updateState((s) => withSelection(s, chosen, session, new Date())),
+        updateState((s) => withSelection(s, cleared, session, new Date())),
+      ]);
+      expect((await readState()).selection).toEqual(cleared);
+      const onDisk = JSON.parse(await readFile(getStateFilePath(), 'utf8')) as McpState;
+      expect(onDisk.selection).toEqual(cleared);
+    }
+  });
+
+  it('a failed update does not block the next', async () => {
+    await expect(
+      updateState(() => {
+        throw new Error('boom');
+      }),
+    ).rejects.toThrow('boom');
+    await updateState(() => ({ token: 'after' }));
+    expect((await readState()).token).toBe('after');
   });
 });
