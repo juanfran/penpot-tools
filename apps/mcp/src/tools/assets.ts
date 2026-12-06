@@ -2,14 +2,22 @@ import { isAbsolute, join } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Page, Shape } from '@penpot-tools/converter/types';
-import { sniffImageType } from '@penpot-tools/penpot-edit';
+import {
+  fileLibraries,
+  sniffImageType,
+  type ReplicaFile,
+  type Uuid,
+} from '@penpot-tools/penpot-edit';
+import { noteCallWarning } from '../call-notices.ts';
 import { CLIENT_NAME } from '../client-name.ts';
 import { getPenpotBase } from '../penpot-api.ts';
-import { loadPage as fetchPage } from '../runtime.ts';
+import { engine, loadPage as fetchPage, noteRead, type EngineContext } from '../runtime.ts';
 import { requireToken } from '../state.ts';
 import { saveBytes, type McpContentBlock, type McpImageBlock } from '../screenshot.ts';
+import { componentCatalog } from './component-catalog.ts';
+import { exportShapes, MAX_EXPORT } from './export-shapes.ts';
 import { fail, guard, ok, type ToolResult } from './result.ts';
-import { resolveReadTarget } from './target.ts';
+import { resolveIds, resolveReadTarget } from './target.ts';
 import { READ_ANNOTATIONS } from './write/schemas.ts';
 
 interface AssetReference {
@@ -125,6 +133,30 @@ async function fetchAssetBytes(
   return { buffer, mimeType: assetMime(buffer, res.headers.get('content-type')) };
 }
 
+/**
+ * The libraries `fileId` links directly (the ones its assets panel lists),
+ * through the replica store: a later call refetches only what changed. A
+ * library that cannot be read is a warning, not a failure.
+ */
+async function linkedLibraries(ctx: EngineContext, fileId: string): Promise<ReplicaFile[]> {
+  const c = ctx.client;
+  if (!c.getFileLibraries) return [];
+  const linked = (
+    await fileLibraries(c as Parameters<typeof fileLibraries>[0], fileId as Uuid)
+  ).filter((l) => !l.indirect);
+  const files = await Promise.all(
+    linked.map((l) =>
+      ctx.store.get(l.id).catch((err: unknown) => {
+        noteCallWarning(
+          `library "${l.name}" ${l.id} could not be read (${(err as Error).message}); its components are not listed.`,
+        );
+        return undefined;
+      }),
+    ),
+  );
+  return files.filter((f): f is ReplicaFile => !!f);
+}
+
 /** `Shape A` 1a2b3c4d, `Shape B` …: who uses an asset, capped. */
 function usedBy(refs: readonly AssetReference[]): string {
   const shown = refs.slice(0, 3).map((r) => `"${r.shapeName}" ${r.shapeId}`);
@@ -135,17 +167,41 @@ export function registerAssetTools(server: McpServer): void {
   server.registerTool(
     'list_assets',
     {
-      title: 'Image assets of a page',
+      title: 'Images and components',
       description:
-        'Images the page uses (image layers, fill/stroke images), once each: id (download_asset), type, size, name, layers using it.',
+        'Images the page uses, once each: id (download_asset), type, size, name, layers using it. kind "components": components and variant sets of the file and its libraries (ids, size, variants, annotation); query = words that must all appear.',
       inputSchema: {
         fileId: z.string().optional(),
         pageId: z.string().optional(),
+        kind: z.enum(['images', 'components']).optional(),
+        query: z.string().optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+        offset: z.number().int().min(0).optional(),
       },
       annotations: READ_ANNOTATIONS,
     },
-    guard('list_assets', async ({ fileId, pageId }) => {
+    guard('list_assets', async ({ fileId, pageId, kind, query, limit, offset }) => {
       const token = await requireToken();
+      if (kind === 'components') {
+        const ids = await resolveIds({ fileId });
+        const ctx = await engine(token);
+        const file = await ctx.store.get(ids.fileId as Uuid);
+        const libraries = await linkedLibraries(ctx, file.id);
+        // components are library assets: read with tokens and colours
+        noteRead(ctx, file.id, file.revn, { library: true });
+        return ok(
+          componentCatalog(
+            [{ file, local: true }, ...libraries.map((l) => ({ file: l, local: false }))],
+            {
+              query,
+              limit,
+              offset,
+            },
+          ),
+        );
+      }
+      if (query !== undefined || limit !== undefined || offset !== undefined)
+        return fail('list_assets: query / limit / offset go with kind "components".');
       const ids = await resolveReadTarget(token, { fileId, pageId });
       const page = await fetchPage(token, ids.fileId, ids.pageId);
       const assets = collectPageAssets(page);
@@ -167,7 +223,7 @@ export function registerAssetTools(server: McpServer): void {
     {
       title: 'Download image assets',
       description:
-        'Images by id (list_assets): inline (≤8, svg as text) or saved: dir (absolute) as <id>.<ext>, outputPath one.',
+        'Images by id (list_assets): inline (≤8, svg as text) or saved: dir (absolute) as <id>.<ext>, outputPath one. Layers (icons…): shapeIds or selector + dir → files named after them; format (default png), scale (png).',
       inputSchema: {
         id: z.string().optional(),
         ids: z.array(z.string()).optional(),
@@ -175,10 +231,24 @@ export function registerAssetTools(server: McpServer): void {
         outputPath: z.string().optional(),
         overwrite: z.boolean().optional(),
         fileId: z.string().optional(),
+        pageId: z.string().optional(),
+        shapeIds: z.array(z.string()).min(1).max(MAX_EXPORT).optional(),
+        selector: z.record(z.string(), z.unknown()).optional(),
+        format: z.enum(['png', 'svg', 'both']).optional(),
+        scale: z.number().min(0.25).max(4).optional(),
       },
       annotations: READ_ANNOTATIONS,
     },
     guard('download_asset', async (args): Promise<ToolResult> => {
+      if (args.shapeIds || args.selector) {
+        if (args.id || args.ids || args.outputPath)
+          return fail(
+            'download_asset: layers (shapeIds / selector) go to dir; id / ids / outputPath are for images.',
+          );
+        return exportShapes(args);
+      }
+      if (args.format || args.scale !== undefined || args.pageId)
+        return fail('download_asset: format / scale / pageId go with shapeIds or selector.');
       const list = [...new Set([...(args.id ? [args.id] : []), ...(args.ids ?? [])])];
       if (!list.length) return fail('download_asset: pass id or ids (list_assets lists them).');
       if (args.outputPath && args.dir)

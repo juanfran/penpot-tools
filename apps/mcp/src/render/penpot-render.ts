@@ -21,6 +21,7 @@ import {
   MEASURE_SOURCE,
   SETTLE_SOURCE,
   STATUS_SOURCE,
+  SVG_EXPORT_SOURCE,
   TRIGGER_SOURCE,
 } from './page-scripts.ts';
 import {
@@ -674,6 +675,217 @@ export async function renderWithPenpot(opts: RenderWithPenpotOptions): Promise<P
   } finally {
     renderBrowser.end();
   }
+}
+
+export interface RenderEachOptions {
+  baseUrl: string;
+  token: string;
+  fileId: string;
+  pageId: string;
+  /** The objects, each rendered on its own (transparent background). */
+  objectIds: string[];
+  /** `png`: the team's renderer (as the editor); `svg`: Penpot's SVG renderer's DOM. */
+  format: 'png' | 'svg';
+  /** Device pixels per design px (png). Default 1. */
+  scale?: number;
+  renderer?: RendererChoice;
+  /** Objects per page load. Default 24. */
+  chunk?: number;
+  /** Deadline per page load. Default 45 s. */
+  timeoutMs?: number;
+}
+
+export interface RenderEachItem {
+  id: string;
+  png?: Buffer;
+  svg?: string;
+  /** Pixels (png) or design px (svg). */
+  width: number;
+  height: number;
+  /** svg: `<text>` / `<foreignObject>` texts in it, the fonts they name, images not inlined. */
+  texts?: number;
+  foreign?: number;
+  fonts?: string[];
+  failedImages?: number;
+  /** This object failed; the others are still rendered. */
+  error?: string;
+}
+
+export interface RenderEachResult {
+  renderer: PenpotRenderer;
+  items: RenderEachItem[];
+  warnings: string[];
+  totalMs: number;
+}
+
+/**
+ * Render each object on its own — the files an export writes — loading the
+ * render page once per `chunk` objects instead of once per object. PNG with
+ * the team's renderer (wasm falls back to SVG as in `renderWithPenpot`);
+ * SVG: the cleaned `<svg>` Penpot's SVG renderer drew (what its exporter
+ * serialises). Throws `PenpotRenderError` when the page cannot render at all;
+ * a single object that fails is an item with `error`.
+ */
+export async function renderEachWithPenpot(opts: RenderEachOptions): Promise<RenderEachResult> {
+  const t0 = performance.now();
+  validate({ ...opts, objectId: undefined });
+  const loc = parsePenpotLocation(opts.baseUrl);
+  const warnings: string[] = [];
+  renderBrowser.begin();
+  try {
+    const features =
+      opts.format === 'png' && (!opts.renderer || opts.renderer === 'auto')
+        ? await fetchTeamFeatures(loc, opts.token, opts.fileId)
+        : undefined;
+    let renderer: PenpotRenderer =
+      opts.format === 'svg' ? 'svg' : chooseRenderer(opts.renderer, features);
+    const target = await prepareTarget(loc, { ...opts, objectId: undefined });
+    const items: RenderEachItem[] = [];
+    const size = opts.chunk ?? 24;
+    const ids = [...new Set(opts.objectIds)];
+    for (let i = 0; i < ids.length; i += size) {
+      const chunk = ids.slice(i, i + size);
+      try {
+        items.push(...(await renderChunk(renderer, loc, opts, chunk, target, warnings)));
+      } catch (err) {
+        if (renderer === 'wasm' && wasmInitErrors.has(err as Error) && opts.renderer !== 'wasm') {
+          warnings.push(
+            `Penpot's wasm renderer is not available in headless Chromium here (${(err as Error).message}); used its SVG renderer instead.`,
+          );
+          renderer = 'svg';
+          items.push(...(await renderChunk(renderer, loc, opts, chunk, target, warnings)));
+        } else throw err;
+      }
+    }
+    return { renderer, items, warnings, totalMs: Math.round(performance.now() - t0) };
+  } catch (err) {
+    if (err instanceof PenpotRenderError) throw err;
+    throw new PenpotRenderError(
+      'render-failed',
+      `Penpot render failed: ${err instanceof Error ? err.message : String(err)}`,
+      { cause: err },
+    );
+  } finally {
+    renderBrowser.end();
+  }
+}
+
+interface SvgExport {
+  svg: string;
+  texts: number;
+  foreign: number;
+  fonts: string[];
+  failedImages: number;
+}
+
+async function renderChunk(
+  renderer: PenpotRenderer,
+  loc: PenpotLocation,
+  opts: RenderEachOptions,
+  ids: string[],
+  target: PreparedTarget,
+  warnings: string[],
+): Promise<RenderEachItem[]> {
+  const deadline = new Deadline(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const scale = opts.format === 'png' ? (opts.scale ?? 1) : 1;
+  const dpr = renderer === 'svg' ? scale : 1;
+  const renderScale = renderer === 'wasm' ? wasmRenderScale(scale, ids.length) : 1;
+  const rc = await renderBrowser.context(loc, opts.token, dpr);
+  const query = buildRenderQuery({
+    fileId: opts.fileId,
+    pageId: opts.pageId,
+    objectIds: ids,
+    renderer,
+    scale: renderScale,
+  });
+  const run = await runRender(
+    rc,
+    query,
+    ids,
+    renderer === 'wasm' ? 'canvas' : 'svg',
+    deadline,
+    warnings,
+    Promise.resolve(target),
+  );
+  const out: RenderEachItem[] = [];
+  try {
+    const { failedFonts } = await settle(run.page, ids, run.tracker, deadline);
+    for (const f of failedFonts) warnings.push(`Font "${f}" failed to load in the Penpot render.`);
+    const measured = (await callInPage(run.page, MEASURE_SOURCE, ids)) as Measured[];
+    for (const m of measured) {
+      if (m.kind === 'missing' || !m.width || !m.height) {
+        out.push({ id: m.id, width: 0, height: 0, error: 'Penpot drew nothing for it.' });
+        continue;
+      }
+      try {
+        if (opts.format === 'svg') {
+          const r = (await callInPage(run.page, SVG_EXPORT_SOURCE, m.id)) as SvgExport | null;
+          if (!r) throw new Error('no <svg> for it in the render page');
+          out.push({
+            id: m.id,
+            width: m.width,
+            height: m.height,
+            ...r,
+            svg: tidySvgNumbers(r.svg),
+          });
+          continue;
+        }
+        const width = m.kind === 'canvas' ? m.width / renderScale : m.width;
+        const height = m.kind === 'canvas' ? m.height / renderScale : m.height;
+        const fit = fitToMaxSize(width, height, scale);
+        const k = renderer === 'svg' ? 1 : fit.effectiveScale;
+        await callInPage(run.page, COMPOSE_SOURCE, {
+          placements: [{ id: m.id, left: 0, top: 0, width, height }],
+          k,
+          width: fit.pixelWidth / dpr,
+          height: fit.pixelHeight / dpr,
+          background: null,
+        });
+        const png = await run.page.locator('#penpot-tools-composite').screenshot({
+          type: 'png',
+          omitBackground: true,
+          animations: 'disabled',
+          timeout: deadline.left(),
+        });
+        const px = readPngSize(png);
+        out.push({ id: m.id, png, width: px.width, height: px.height });
+      } catch (err) {
+        out.push({
+          id: m.id,
+          width: 0,
+          height: 0,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    for (const w of run.tracker.warnings) if (!warnings.includes(w)) warnings.push(w);
+    return out;
+  } finally {
+    release(run);
+  }
+}
+
+/** Geometry attributes whose numbers an exported SVG rounds. */
+const SVG_NUMBER_ATTRS =
+  /\s(d|points|transform|viewBox|x|y|x1|x2|y1|y2|cx|cy|r|rx|ry|width|height|stroke-width|offset|fx|fy)="([^"]*)"/g;
+
+/**
+ * Coordinates in an exported SVG to 3 decimals (svgo's default), trailing
+ * zeros dropped: Penpot's float noise (`59.643310546875`) out of geometry
+ * attributes. Attribute values only: text content is left alone.
+ */
+export function tidySvgNumbers(svg: string): string {
+  const round = (v: string) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return v;
+    const r = Math.round(n * 1000) / 1000;
+    return String(Object.is(r, -0) ? 0 : r);
+  };
+  return svg.replace(
+    SVG_NUMBER_ATTRS,
+    (_m, name: string, value: string) =>
+      ` ${name}="${value.replace(/-?(?:\d+\.\d+|\.\d+|\d+)(?:e-?\d+)?/gi, round)}"`,
+  );
 }
 
 /**
