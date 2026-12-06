@@ -49,6 +49,7 @@ import {
 } from '../index.ts';
 import type { Objects, Rec } from '../model.ts';
 import { PenpotOracle } from './oracle.ts';
+import { failGoneKnownDiffs, unknownDiffs } from './known.ts';
 import { compareComponents, compareTrees, IdMap } from './twins.ts';
 // Main → copy sync cases (same suite: `pnpm test:conformance --only components`).
 import './sync.conformance.ts';
@@ -133,6 +134,7 @@ function twin(shapes: Shape[], ids: IdMap): Shape[] {
 }
 
 describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
+  failGoneKnownDiffs();
   let client: PenpotClient;
   let store: ReplicaStore;
   let oracle: PenpotOracle;
@@ -269,7 +271,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     theirRoot: Uuid,
     ignore: string[] = [],
   ): void {
-    expect(compareTrees(o, ourRoot, o, theirRoot, ids, { ignore })).toEqual([]);
+    expect(unknownDiffs(compareTrees(o, ourRoot, o, theirRoot, ids, { ignore }))).toEqual([]);
     void f;
   }
 

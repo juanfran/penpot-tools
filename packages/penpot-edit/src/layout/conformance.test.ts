@@ -30,13 +30,14 @@ import {
   planOverride,
 } from '../components/index.ts';
 import { trackFiles } from '../components/conformance/cleanup.ts';
-import { PenpotOracle } from '../components/conformance/oracle.ts';
+import { oracleRenderer, PenpotOracle } from '../components/conformance/oracle.ts';
 import { executeWrite } from '../execute.ts';
 import { planEdit } from '../ops/index.ts';
 import type { EditOp } from '../ops/index.ts';
 import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../testing/conformance-env.ts';
 import { frame, rect } from '../testing/fixtures.ts';
+import { knownDiffs } from '../testing/known-diffs.ts';
 import {
   multiply,
   rotate,
@@ -50,7 +51,15 @@ import type { TextMeasurer } from './reflow.ts';
 
 const CONF = conformanceEnv();
 const enabled = CONF.enabled;
-const devBuild = enabled && (await frontendInfo(CONF.baseUrl)).devBuild;
+const FRONT = enabled ? await frontendInfo(CONF.baseUrl) : null;
+const devBuild = !!FRONT?.devBuild;
+// Cases where the instance's editor is known to differ (strict: testing/known-diffs.ts).
+const known = knownDiffs({
+  suite: 'layout',
+  version: FRONT?.version,
+  renderer: oracleRenderer(),
+  out: process.env['PENPOT_KNOWN_DIFFS_OUT'],
+});
 
 type Rec = Record<string, unknown>;
 type Objects = Record<string, Rec>;
@@ -1411,10 +1420,18 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
     const failures: string[] = [];
     CASES.forEach((c, i) => {
       const b = builtCases[i]!;
-      const out: string[] = [];
-      geomDiff(o, theirs, b.root, b.root, out);
+      const raw: string[] = [];
+      geomDiff(o, theirs, b.root, b.root, raw);
+      const out = [...known.take(c.name, raw, 'parity'), ...known.gone(c.name, 'parity')];
+      const label = out.length
+        ? b.nested
+          ? 'DIFF(nested)'
+          : 'FAIL'
+        : raw.length
+          ? 'KNOWN'
+          : 'ok  ';
       report.push(
-        `parity  ${out.length ? (b.nested ? 'DIFF(nested)' : 'FAIL') : 'ok  '} ${c.name}${out.length ? `: ${out.slice(0, 6).join('; ')}` : ''}`,
+        `parity  ${label} ${c.name}${raw.length || out.length ? `: ${[...out, ...raw].slice(0, 6).join('; ')}` : ''}`,
       );
       if (out.length && !b.nested) failures.push(`${c.name}: ${out.slice(0, 6).join('; ')}`);
     });
@@ -1507,10 +1524,12 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
     CASES.forEach((c, i) => {
       if (!c.edit) return;
       const b = builtCases[i]!;
-      const out: string[] = [];
-      geomDiff(o, t, b.root, b.root, out);
+      const raw: string[] = [];
+      geomDiff(o, t, b.root, b.root, raw);
+      const out = [...known.take(c.name, raw, 'edit'), ...known.gone(c.name, 'edit')];
+      const label = out.length ? 'FAIL' : raw.length ? 'KNOWN' : 'ok  ';
       report.push(
-        `edit    ${out.length ? 'FAIL' : 'ok  '} ${c.name}${out.length ? `: ${out.slice(0, 6).join('; ')}` : ''}`,
+        `edit    ${label} ${c.name}${raw.length || out.length ? `: ${[...out, ...raw].slice(0, 6).join('; ')}` : ''}`,
       );
       if (out.length) failures.push(`${c.name}: ${out.slice(0, 6).join('; ')}`);
     });

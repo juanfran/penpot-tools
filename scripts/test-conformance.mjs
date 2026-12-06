@@ -14,6 +14,10 @@
 // `oracle` suites compare against Penpot's own editor and skip on a release
 // frontend build; `--require-oracle` (CI) makes that a failure instead
 // (`pnpm penpot:docker dev-frontend` lays a development build over Docker).
+// Their accepted differences per Penpot version (strict: a listed one that
+// no longer shows fails) live in packages/penpot-edit/src/testing/known-diffs.ts
+// and are listed in the summary. PENPOT_ORACLE_RENDERER=wasm|svg|profile picks
+// how the oracle's editor lays out (default wasm).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -121,7 +125,9 @@ async function preflight(cfg) {
 
 function runSuite(suite, tmp) {
   const cwd = path.join(REPO, suite.dir);
-  const env = { ...process.env, PENPOT_CONFORMANCE: '1' };
+  // Known differences the suite accepted (packages/penpot-edit/src/testing/known-diffs.ts).
+  const knownOut = path.join(tmp, `${suite.name}.known.jsonl`);
+  const env = { ...process.env, PENPOT_CONFORMANCE: '1', PENPOT_KNOWN_DIFFS_OUT: knownOut };
   const started = Date.now();
   if (suite.node) {
     const r = spawnSync(process.execPath, [suite.file], { cwd, env, stdio: 'inherit' });
@@ -156,7 +162,25 @@ function runSuite(suite, tmp) {
   }
   const ok = r.status === 0;
   const allSkipped = ok && counts && counts.passed === 0 && counts.failed === 0;
-  return { status: ok ? (allSkipped ? 'skip' : 'pass') : 'fail', ms: Date.now() - started, counts };
+  return {
+    status: ok ? (allSkipped ? 'skip' : 'pass') : 'fail',
+    ms: Date.now() - started,
+    counts,
+    known: readKnown(knownOut),
+  };
+}
+
+/** Known diffs a suite hit, one per case/check (a case may hit from several comparisons). */
+function readKnown(file) {
+  if (!fs.existsSync(file)) return [];
+  const byKey = new Map();
+  for (const line of fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
+    const h = JSON.parse(line);
+    const key = `${h.check ?? ''}\0${h.case}`;
+    const prev = byKey.get(key);
+    byKey.set(key, prev ? { ...prev, lines: [...prev.lines, ...h.lines] } : h);
+  }
+  return [...byKey.values()];
 }
 
 const args = parseArgs(process.argv.slice(2));
@@ -217,9 +241,12 @@ for (const r of results) {
     : r.node
       ? 'script'
       : 'no report';
+  const k = r.known?.length ? `, ${r.known.length} known diff${r.known.length > 1 ? 's' : ''}` : '';
   console.log(
-    `${r.status.toUpperCase().padEnd(5)} ${r.name.padEnd(16)} ${(r.ms / 1000).toFixed(1).padStart(6)}s  ${c}${r.note ? ` (${r.note})` : ''}`,
+    `${r.status.toUpperCase().padEnd(5)} ${r.name.padEnd(16)} ${(r.ms / 1000).toFixed(1).padStart(6)}s  ${c}${k}${r.note ? ` (${r.note})` : ''}`,
   );
+  for (const h of r.known ?? [])
+    console.log(`        known diff: ${h.check ? `${h.check} ` : ''}${h.case} — ${h.reason}`);
 }
 const failed = results.filter((r) => r.status === 'fail');
 const notRun = selected.length - results.length;
@@ -234,7 +261,13 @@ if (args.json) {
       {
         baseUrl: cfg.baseUrl,
         frontend: front,
-        results: results.map(({ name, status, ms, counts }) => ({ name, status, ms, counts })),
+        results: results.map(({ name, status, ms, counts, known }) => ({
+          name,
+          status,
+          ms,
+          counts,
+          known: known ?? [],
+        })),
       },
       null,
       2,
@@ -244,17 +277,25 @@ if (args.json) {
 if (process.env.GITHUB_STEP_SUMMARY) {
   const rows = results.map((r) => {
     const c = r.counts;
-    return `| ${r.status.toUpperCase()} | ${r.name} | ${c ? c.passed : '-'} | ${c ? c.failed : '-'} | ${c ? c.skipped : '-'} | ${(r.ms / 1000).toFixed(1)}s |`;
+    return `| ${r.status.toUpperCase()} | ${r.name} | ${c ? c.passed : '-'} | ${c ? c.failed : '-'} | ${c ? c.skipped : '-'} | ${r.known?.length ?? 0} | ${(r.ms / 1000).toFixed(1)}s |`;
   });
+  const known = results.flatMap((r) =>
+    (r.known ?? []).map(
+      (h) => `- **${r.name}** › ${h.check ? `${h.check} ` : ''}${h.case}: ${h.reason}`,
+    ),
+  );
   fs.appendFileSync(
     process.env.GITHUB_STEP_SUMMARY,
     [
       `### Conformance: ${cfg.baseUrl} (frontend ${front.version ?? '?'})`,
       '',
-      '| | suite | passed | failed | skipped | time |',
-      '|---|---|---|---|---|---|',
+      '| | suite | passed | failed | skipped | known diffs | time |',
+      '|---|---|---|---|---|---|---|',
       ...rows,
       '',
+      ...(known.length
+        ? ['Known diffs (accepted for this Penpot version):', '', ...known, '']
+        : []),
     ].join('\n') + '\n',
   );
 }

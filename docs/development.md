@@ -161,7 +161,14 @@ for the instance's exact frontend version (`scripts/penpot-dev-frontend.mjs`:
 the tag's sources, shadow-cljs `compile`, ~1 min; needs the Clojure CLI and
 JDK ≥ 23; cached in `tmp/penpot-dev-frontend/<version>`) and copies it into
 the frontend container (gone after `down`). `--require-oracle` turns their
-skip into a failure.
+skip into a failure. `PENPOT_ORACLE_RENDERER=wasm|svg|profile` picks how the
+oracle's editor lays out (default `wasm`, i.e. `?wasm=true`). Where a release's
+editor is known to differ from the engine, the case is listed per suite, case
+and version range in
+[`known-diffs.ts`](../packages/penpot-edit/src/testing/known-diffs.ts) with a
+one-line reason: covered diff lines are reported as `known diff` in the
+summary instead of failing, and a listed difference that no longer shows fails
+the run, so the list cannot rot.
 
 CI runs the whole set, with the development build and `--require-oracle`, on
 every engine PR and push to main (no cron) and on demand, against Penpot
