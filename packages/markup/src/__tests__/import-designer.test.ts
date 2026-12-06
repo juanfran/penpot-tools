@@ -189,3 +189,28 @@ describe('import: component sizes from CSS classes', () => {
     expect(box(file, 'Card copy').w).toBe(390);
   });
 });
+
+describe('import: a page of HTML', () => {
+  it('an fr grid of cards keeps its width and its cards their height after the layout pass', async () => {
+    const card = (n: number, lines: number) =>
+      `<div data-name="Card ${n}" style="display:flex;flex-direction:column;gap:4px;padding:16px;background:#eeeeee;font-family:sans-serif;font-size:14px">${'<p>Line</p>'.repeat(lines)}</div>`;
+    const { file } = await importOnly(
+      `<section data-name="Grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:24px;padding:24px">${card(1, 1)}${card(2, 3)}${card(3, 2)}</section>`,
+    );
+    expect(box(file, 'Grid').w).toBe(1440);
+    const hs = [1, 2, 3].map((n) => box(file, `Card ${n}`).h);
+    expect(Math.min(...hs)).toBeGreaterThan(40);
+    expect(new Set(hs).size).toBe(1); // equal heights, the tallest card's
+    expect(box(file, 'Grid').h).toBeCloseTo(hs[0]! + 48, 0);
+  });
+
+  it('header / main / footer land as one page board whose sections span it', async () => {
+    const { plan, file } = await importOnly(
+      '<header data-name="Header" style="height:40px;background:#222222"></header><main data-name="Main" style="padding:24px;font-family:sans-serif"><h1>Hello</h1><p>World</p></main><footer data-name="Footer" style="height:30px;background:#dddddd"></footer>',
+    );
+    expect(plan.rootIds).toHaveLength(1);
+    expect(box(file, 'Page').w).toBe(1440);
+    for (const n of ['Header', 'Main', 'Footer']) expect(box(file, n).w, n).toBe(1440);
+    expect(box(file, 'Page').h).toBe(box(file, 'Header').h + box(file, 'Main').h + 30);
+  });
+});

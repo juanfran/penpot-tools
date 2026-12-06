@@ -37,6 +37,41 @@ const column = (id: string, content: number, extra: Rec = {}): Rec[] => [
 ];
 
 describe('resolveFillInHug', () => {
+  it('a grid auto row of stretched cards: the tallest holds the row, the others stretch', () => {
+    const cards = [column('a', 40), column('b', 90), column('c', 60)].flat();
+    const grid: Rec = {
+      id: 'grid',
+      type: 'frame',
+      layout: 'grid',
+      layoutPadding: pad,
+      layoutItemVSizing: 'auto',
+      layoutGridRows: [{ type: 'auto' }],
+      layoutGridColumns: [
+        { type: 'flex', value: 1 },
+        { type: 'flex', value: 1 },
+        { type: 'flex', value: 1 },
+      ],
+      layoutGridCells: Object.fromEntries(
+        ['a', 'b', 'c'].map((id, i) => [
+          id + '-cell',
+          { id: id + '-cell', row: 1, rowSpan: 1, column: i + 1, columnSpan: 1, shapes: [id] },
+        ]),
+      ),
+      shapes: ['a', 'b', 'c'],
+    };
+    const shapes = [grid, ...cards];
+    resolveFillInHug(shapes);
+    const v = (id: string) => shapes.find((s) => s['id'] === id)!['layoutItemVSizing'];
+    expect([v('a'), v('b'), v('c')]).toEqual(['fill', 'auto', 'fill']);
+    // a fixed track, or a row a non-fill item holds, is left alone
+    const fixed = [
+      { ...grid, layoutGridRows: [{ type: 'fixed', value: 90 }] },
+      ...[column('a', 40), column('b', 90), column('c', 60)].flat(),
+    ];
+    resolveFillInHug(fixed);
+    expect(fixed.filter((s) => s['layoutItemVSizing'] === 'fill')).toHaveLength(3);
+  });
+
   it('the tallest boxed board hugs and holds the line; the others stretch to it, no derived min', () => {
     const shapes = [row({ shapes: ['a', 'b'] }), ...column('a', 200), ...column('b', 60)];
     resolveFillInHug(shapes);

@@ -135,6 +135,9 @@ describe("topLevel: 'page': a flowing document", () => {
     expect(named(grid, 'Grid')).toMatchObject({ x: 1000, width: 1440, layout: 'grid' });
     // implicit rows grow with their content
     expect(named(grid, 'Grid')['layoutGridRows']).toEqual([{ type: 'auto' }]);
+    // and one card holds the row (Penpot sizes an auto row without its fill items)
+    const v = [1, 2, 3].map((n) => named(grid, `Card ${n}`)['layoutItemVSizing']);
+    expect(v.filter((x) => x !== 'fill')).toHaveLength(1);
     const band = await page(
       `<div data-name="Hero" style="height:400px;background:linear-gradient(90deg,#ff0000,#0000ff)"></div>`,
     );

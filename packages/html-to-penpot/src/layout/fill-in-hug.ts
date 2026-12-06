@@ -124,6 +124,10 @@ export function resolveFillInHug(shapes: readonly Rec[]): void {
   };
 
   for (const p of shapes) {
+    if (p['layout'] === 'grid') {
+      autoTracksHeld(p, kidsOf(p), contentSize);
+      continue;
+    }
     if (p['layout'] !== 'flex') continue;
     const row = String(p['layoutFlexDir'] ?? 'row').startsWith('row');
     const kids = kidsOf(p);
@@ -178,6 +182,43 @@ export function resolveFillInHug(shapes: readonly Rec[]): void {
         tallest[key] = contentSizing(tallest, axis);
       }
     }
+  }
+}
+
+/**
+ * A grid's `auto` track is sized by its items like a hugging flex line: a
+ * `fill` item counts only with its minimum, so a row of stretched cards
+ * (CSS `align-items: normal`) collapses to 0.01. Per auto track (items
+ * spanning only it) that no non-fill item holds, the item whose content is
+ * the largest hugs (or keeps its size) and the others stretch to it.
+ */
+function autoTracksHeld(
+  grid: Rec,
+  kids: readonly Rec[],
+  contentSize: (s: Rec, axis: Axis) => number,
+): void {
+  const cells = Object.values((grid['layoutGridCells'] ?? {}) as Record<string, Rec>);
+  for (const axis of ['v', 'h'] as const) {
+    const tracks = (grid[axis === 'v' ? 'layoutGridRows' : 'layoutGridColumns'] ?? []) as Rec[];
+    const key = sizingKey(axis);
+    tracks.forEach((t, i) => {
+      if (t['type'] !== 'auto') return;
+      const ids = new Set<unknown>();
+      for (const c of cells) {
+        const at = Number(c[axis === 'v' ? 'row' : 'column']);
+        const span = Number(c[axis === 'v' ? 'rowSpan' : 'columnSpan'] ?? 1);
+        if (at === i + 1 && span === 1)
+          for (const id of (c['shapes'] as unknown[]) ?? []) ids.add(id);
+      }
+      const line = kids.filter((k) => ids.has(k['id']));
+      const fills = line.filter((k) => k[key] === 'fill');
+      if (!fills.length || line.some((k) => k[key] !== 'fill')) return;
+      const sizeOf = (k: Rec) =>
+        Math.max((k[minKey(axis)] as number | undefined) ?? 0, contentSize(k, axis)) +
+        margins(k, axis);
+      const largest = fills.reduce((a, b) => (sizeOf(b) > sizeOf(a) ? b : a));
+      largest[key] = contentSizing(largest, axis);
+    });
   }
 }
 

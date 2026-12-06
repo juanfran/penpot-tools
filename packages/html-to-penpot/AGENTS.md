@@ -334,6 +334,10 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
     others keep `fill` and stretch to it. No `layoutItemMinW/H` is derived:
     a min frozen at the measured stretch made a card overflow as soon as a
     row was added to it. An authored min stays.
+  - a grid's `auto` track (implicit rows) is sized the same way: per track
+    no non-fill item holds, the item with the largest content hugs (or keeps
+    its size) and the others stretch to it, so a row of stretched cards
+    keeps its height instead of collapsing to 0.01.
 - **Stretched boards never hug** (`resolveStretchedHug`, after
   `fill-in-hug`, parents first): a flex board left `auto` on an axis where
   Chromium drew it larger than its content (hugging children counted by
