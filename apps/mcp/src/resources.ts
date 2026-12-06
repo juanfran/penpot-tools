@@ -102,10 +102,9 @@ preconditions), validates them, sends them, and journals their inverse.
   someone changed afterwards are kept and listed. A token edit is undone in
   the library and its layers re-resolved, so later layout changes never block it.
 - Refused writes (\`isError\`) wrote nothing: fix what they list and retry.
-  Op fields are checked first (\`op #N <op>: <field> must be …\`); the fields of
-  every op: \`penpot://ops/<tool>\`.
-  Messages name ops \`op #N\`, 0-based like \`$N\` (in every tool); one warning
-  lists the ops of a batch that changed nothing.
+  Messages name ops \`op #N\` (0-based like \`$N\`); op fields are checked
+  first; every op's fields: \`penpot://ops/<tool>\`. One warning lists the
+  ops of a batch that changed nothing.
 - Someone else may edit at the same time (a designer in Penpot, another
   agent). Each write is checked against what changed since your last read of
   what it touches (get_html / get_screenshot of it, of a parent or of the
@@ -119,8 +118,9 @@ preconditions), validates them, sends them, and journals their inverse.
 - A call is one write: all its ops or none (\`edit({atomic:false})\` writes
   the ops on layers nobody else changed). Writes to a file are queued and
   locked across processes.
-- The viewer selection is read once per call and echoed (\`target:\` line).
-  The user must refresh Penpot to see remote changes.
+- \`target:\` says its source (markup header, a fileId the session
+  passed or created, else the viewer selection).
+- Open editors show each write live; their Ctrl+Z skips it (use undo).
 
 ## Topics
 

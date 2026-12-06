@@ -218,6 +218,13 @@ These are not visible in any config; each is pinned by a conformance test.
   `library-sync.conformance.ts`).
 - Penpot ≤ 2.19 has no partial saves (`rejected`) and no `get-file-tokens`;
   the client emulates both (see `packages/penpot-edit/src/client/README.md`).
+- Every `update-file` is pushed to the editors that have the file open
+  (`files_update.clj` `send-notifications!` → websocket, skipping only the
+  sender's `session-id`; ours is random per write): the editor's
+  `handle-file-change` commits it as a remote change (not on its undo stack)
+  and its own later saves go on the new `revn`. Checked with a headless
+  editor on a throwaway demo profile; not pinned by a test (the websocket
+  needs a session cookie, a token does not open it).
 
 ## Tests
 

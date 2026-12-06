@@ -7,10 +7,10 @@
 
 const COMMON = `
 Tools for the Penpot file open in the penpot-tools viewer (http://localhost:3000),
-or any file by fileId/pageId. With no ids, tools use the viewer selection
-(call get_current_selection if unsure; never ask the user for ids;
-list_files lists the files). No pageId: the page holding
-shapeId, else the viewer's page if it shows that file, else the first page.
+or any file by fileId/pageId. No ids: the file an earlier call named
+(fileId, create-file), else the viewer selection (never ask the user for ids;
+list_files lists files). No pageId: shapeId's page, else the session's or
+viewer's page of that file, else the first.
 
 Read: get_html (code for a shape or page; editable:true = the markup
 write_markup patches), get_page_overview (bounded tree), find (layers by
@@ -42,5 +42,5 @@ Every write returns writeId, a diff, ALL warnings (read them) and failed
 preconditions. A write is all or nothing, refused if someone else changed what
 it touches since your last read of it (basedOn: another revn).
 dryRun:true plans and simulates (diff + warnings, nothing written); screenshot:true returns Penpot's render of what changed (dry run:
-an approximate preview). isError = nothing was written. The user refreshes
-Penpot to see changes.`;
+an approximate preview). isError = nothing was written. Open Penpot editors
+show each write live.`;
