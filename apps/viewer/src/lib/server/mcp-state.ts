@@ -16,7 +16,14 @@ export interface McpState {
   /** Penpot instance the token belongs to, e.g. `https://design.penpot.app`. */
   baseUrl?: string;
   selection?: McpSelection;
+  /** Any change of this file (login, token, selection, shape click). */
   updatedAt?: string;
+  /**
+   * When the user last opened another file or page: the MCP follows the
+   * viewer when this is newer than the agent's last write. A login, a token
+   * or a shape click leaves it as it was.
+   */
+  selectionChangedAt?: string;
 }
 
 /** The viewer session the selection was made in: its token and instance. */
@@ -87,18 +94,40 @@ export function withLogin(state: McpState, token: string, baseUrl: string, now: 
  * changes. The session's instance and token are recorded with it: the
  * selection's ids only exist on that instance, so the MCP must not pair them
  * with a token or base URL left over from another login.
+ *
+ * `keep`: the page was (re)loaded and no layer is chosen yet: a stored
+ * layer (and team) of the same file and page is kept, so a reload rewrites
+ * nothing. `selectionChangedAt` moves only when the file or page changes.
  */
 export function withSelection(
   state: McpState,
-  selection: McpSelection,
+  requested: McpSelection,
   session: McpSession | undefined,
   now: Date,
+  keep = false,
 ): McpState | null {
   const token = session?.token ?? state.token;
   const baseUrl = session?.baseUrl ?? state.baseUrl;
   const sessionChanged = token !== state.token || baseUrl !== state.baseUrl;
-  if (!sessionChanged && sameSelection(state.selection, selection)) return null;
-  const next: McpState = { ...state, selection, updatedAt: now.toISOString() };
+  const prev = state.selection;
+  const samePlace = !!prev && prev.fileId === requested.fileId && prev.pageId === requested.pageId;
+  const selection: McpSelection =
+    keep && samePlace
+      ? {
+          ...requested,
+          ...(requested.shapeId === undefined && prev.shapeId ? { shapeId: prev.shapeId } : {}),
+          ...(requested.teamId === undefined && prev.teamId ? { teamId: prev.teamId } : {}),
+        }
+      : requested;
+  if (!sessionChanged && sameSelection(prev, selection)) return null;
+  // same file and page: when it was chosen stays (a state from an older viewer: its last write)
+  const changedAt = samePlace ? (state.selectionChangedAt ?? state.updatedAt) : now.toISOString();
+  const next: McpState = {
+    ...state,
+    selection,
+    updatedAt: now.toISOString(),
+    ...(changedAt ? { selectionChangedAt: changedAt } : {}),
+  };
   if (token !== undefined) next.token = token;
   if (baseUrl !== undefined) next.baseUrl = baseUrl;
   return next;
@@ -109,8 +138,8 @@ export const updateMcpLogin = createServerOnlyFn(async (token: string, baseUrl: 
 });
 
 export const updateMcpSelection = createServerOnlyFn(
-  async (selection: McpSelection, session?: McpSession) => {
-    const next = withSelection(await readState(), selection, session, new Date());
+  async (selection: McpSelection, session?: McpSession, keep = false) => {
+    const next = withSelection(await readState(), selection, session, new Date(), keep);
     if (next) await writeState(next);
   },
 );
