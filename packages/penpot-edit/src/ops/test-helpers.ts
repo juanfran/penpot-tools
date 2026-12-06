@@ -171,7 +171,14 @@ export function roundTrip(
   plan: WritePlan,
   opts: { inverseHazards?: boolean } = {},
 ): ReplicaFile {
-  expect(validateChanges(plan.changes)).toEqual({ ok: true });
+  const typeIn = (f: ReplicaFile) => (id: string) => {
+    for (const p of f.data.pages) {
+      const s = (f.data.pagesIndex[p]?.objects as Rec | undefined)?.[id] as Rec | undefined;
+      if (s) return s['type'] as never;
+    }
+    return undefined;
+  };
+  expect(validateChanges(plan.changes, { shapeType: typeIn(file) })).toEqual({ ok: true });
   const post = structuredClone(file);
   const r = applyChanges(post, plan.changes);
   expect(r.skipped).toEqual([]);

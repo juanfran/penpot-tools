@@ -764,6 +764,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       () => (layoutDirty = true),
       changed,
       alignItemsOf(t),
+      (id) => objects[id],
     );
     // a copy whose component / variant changed: switched after the edits
     if (isCopyHead(shape)) {
@@ -2199,6 +2200,13 @@ function copySwitch(t: TNode, b: TNode, shape: ShapeRec, errors: string[]): Copy
   };
 }
 
+function hasTextInside(shape: ShapeRec, lookup: (id: Uuid) => ShapeRec | undefined): boolean {
+  return ((shape['shapes'] as Uuid[] | undefined) ?? []).some((k) => {
+    const kid = lookup(k);
+    return !!kid && (kid.type === 'text' || hasTextInside(kid, lookup));
+  });
+}
+
 function diffDataAttrs(
   t: TNode,
   b: TNode,
@@ -2212,6 +2220,7 @@ function diffDataAttrs(
   dirty: () => void,
   changedProps: Set<string>,
   parentAlign: string,
+  lookup: (id: Uuid) => ShapeRec | undefined,
 ): void {
   const get = (n: TNode, a: string) => n.el.attrs.get(a);
   const name = get(t, ATTR.name);
@@ -2236,13 +2245,37 @@ function diffDataAttrs(
       );
     else if (!BOOL_TYPES.includes(boolType as never))
       errors.push(`${t.label}: data-bool must be one of ${BOOL_TYPES.join(', ')}`);
-    else edit(t.key).attrs['boolType'] = boolType;
+    else {
+      edit(t.key).attrs['boolType'] = boolType;
+      if (hasTextInside(shape, lookup))
+        warnings.push(
+          `${t.label}: holds a text: the stored path is computed from the text's box (the WASM editor still draws its letters)`,
+        );
+    }
   }
   // mask / unmask a group (its box: the mask's, or all its children again)
   if (t.el.attrs.has(ATTR.mask) !== b.el.attrs.has(ATTR.mask)) {
+    const kids = (shape['shapes'] as Uuid[] | undefined) ?? [];
+    const mask = kids[0] ? lookup(kids[0]) : undefined;
     if (shape.type !== 'group')
       errors.push(`${t.label}: data-mask is for groups (edit {op:"mask"} groups shapes first)`);
-    else edit(t.key).attrs['maskedGroup'] = t.el.attrs.has(ATTR.mask) ? true : null;
+    else if (!t.el.attrs.has(ATTR.mask)) edit(t.key).attrs['maskedGroup'] = null;
+    else if (!mask) errors.push(`${t.label}: an empty group has no mask`);
+    else {
+      // as the editor's mask-group: the mask's geometry, children scale
+      Object.assign(edit(t.key).attrs, {
+        maskedGroup: true,
+        selrect: structuredClone(mask['selrect']),
+        points: structuredClone(mask['points']),
+        transform: structuredClone(mask['transform']),
+        transformInverse: structuredClone(mask['transformInverse']),
+      });
+      for (const k of kids) {
+        const kid = lookup(k);
+        if (kid && kid['constraintsH'] !== 'scale') edit(k).attrs['constraintsH'] = 'scale';
+        if (kid && kid['constraintsV'] !== 'scale') edit(k).attrs['constraintsV'] = 'scale';
+      }
+    }
     dirty();
   }
   const copyHead = isCopyHead(shape);

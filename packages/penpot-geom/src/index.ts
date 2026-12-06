@@ -8,7 +8,7 @@ export * from './path/serialize.ts';
 export * from './path/transform.ts';
 export * from './path/bounds.ts';
 export * from './bool.ts';
-export { boolContent } from './path/bool-content.ts';
+export { boolContent, type BoolContentReport } from './path/bool-content.ts';
 export {
   boolShapeContent,
   pathShapeGeometry,

@@ -114,7 +114,7 @@ describe.skipIf(!CONF.enabled)('bool content: penpot-geom vs the backend (reg-ob
     if (fileId) await client.deleteFile(fileId).catch(() => undefined);
   }, 30_000);
 
-  it('every type over rects, rounded / rotated rects, ellipses, paths, shared edges, holes', async () => {
+  it('every type over rects, rounded / rotated rects, ellipses, paths, shared edges, holes, degenerate inputs', async () => {
     const store = new ReplicaStore(client);
     const pageId = (await store.get(fileId)).data.pages[0]!;
     const at = (ox: number, s: Shape): Shape => {
@@ -155,6 +155,40 @@ describe.skipIf(!CONF.enabled)('bool content: penpot-geom vs the backend (reg-ob
       (ox) => [
         at(ox, rect({ x: 0, y: 0, width: 50, height: 50 })),
         at(ox, rect({ x: 50, y: 0, width: 50, height: 50 })),
+      ],
+      // degenerate: identical, near-coincident, touching, tangent, self-crossing
+      (ox) => [
+        at(ox, rect({ x: 0, y: 0, width: 100, height: 100 })),
+        at(ox, rect({ x: 0, y: 0, width: 100, height: 100 })),
+      ],
+      (ox) => [
+        at(ox, circle({ x: 0, y: 0, width: 100, height: 100 })),
+        at(ox, circle({ x: 0, y: 0, width: 100, height: 100 })),
+      ],
+      (ox) => [
+        at(ox, rect({ x: 0, y: 0, width: 100, height: 100 })),
+        at(ox, rect({ x: 0.0001, y: 0, width: 100, height: 100.0001 })),
+      ],
+      (ox) => [
+        at(ox, rect({ x: 0, y: 0, width: 50, height: 50 })),
+        at(ox, rect({ x: 50, y: 50, width: 50, height: 50 })),
+      ],
+      (ox) => [
+        at(ox, rect({ x: 0, y: 0, width: 50, height: 50 })),
+        at(ox, circle({ x: 50, y: 0, width: 50, height: 50 })),
+      ],
+      (ox) => [
+        at(ox, rect({ x: 0, y: 0, width: 100, height: 50 })),
+        at(ox, rect({ x: 25, y: 50, width: 50, height: 50 })),
+        at(ox, rect({ x: 0, y: 0, width: 50, height: 120 })),
+      ],
+      (ox) => [
+        path({
+          d: `M${ox},0L${ox + 150},0L${ox + 150},150L${ox},150ZM${ox + 40},40L${ox + 110},40L${ox + 110},110L${ox + 40},110Z`,
+        }),
+        path({
+          d: `M${ox - 10},70C${ox + 50},-30 ${ox + 110},170 ${ox + 170},70C${ox + 110},-30 ${ox + 50},170 ${ox - 10},70Z`,
+        }),
       ],
     ];
     const changes: Change[] = [];
@@ -197,15 +231,21 @@ describe.skipIf(!CONF.enabled)('bool content: penpot-geom vs the backend (reg-ob
       plan: raw(changes),
     });
     expect(res.status, JSON.stringify(res.warnings)).toBe('written');
-    expect((res.warnings ?? []).filter((w) => /approximate/.test(w))).toEqual([]);
     const server = await client.getFile(fileId);
     const objs = server.data.pagesIndex[pageId]!.objects as unknown as Record<string, Rec>;
     const lookup = (id: string) => objs[id] as never;
     const problems: string[] = [];
+    const inexact: string[] = [];
     for (const id of bools) {
       const b = objs[id]!;
-      const local = boolShapeContent(b as never, lookup);
+      const report: { inexact?: boolean } = {};
+      const local = boolShapeContent(b as never, lookup, report);
       const geo = pathShapeGeometry(b as never, local);
+      // coincident curves: not reproducible bit for bit, flagged (the replica re-reads)
+      if (report.inexact) {
+        inexact.push(`${String(b['name'])} #${bools.indexOf(id)}`);
+        continue;
+      }
       const a = segs(b['content']).join(' ');
       const l = segs(local).join(' ');
       if (a !== l)
@@ -217,10 +257,68 @@ describe.skipIf(!CONF.enabled)('bool content: penpot-geom vs the backend (reg-ob
       if (out.length) problems.push(`${String(b['name'])}: ${out.join(', ')}`);
     }
     expect(problems).toEqual([]);
+    // only the identical circles (diff / intersect / exclude) and the
+    // self-crossing curves meet that case
+    expect(inexact.length).toBeLessThanOrEqual(8);
+    expect(inexact.length).toBeGreaterThan(0);
+    // the write said so, and the store re-read: its replica is the stored file
+    expect((res.warnings ?? []).join('\n')).toMatch(/run along each other/);
     // and the store's replica (local applier) equals the stored file
     expect(
       compareReplicas(pathsAsSegments(await store.get(fileId)), pathsAsSegments(server)),
     ).toEqual([]);
+  }, 120_000);
+});
+
+describe.skipIf(!CONF.enabled)('type changes in one session (no re-read between writes)', () => {
+  it('group → bool, flatten, then both undone: each write validates against the stored types', async () => {
+    const client = new PenpotClient({ baseUrl: CONF.baseUrl, token: CONF.token() });
+    const store = new ReplicaStore(client);
+    const dir = mkdtempSync(join(tmpdir(), 'penpot-bool-types-'));
+    const journal = new Journal({ dir: join(dir, 'journal') });
+    const lock = { dir: join(dir, 'locks') };
+    const fileId = (
+      await createFileInProject(
+        client,
+        CONF.projectId as Uuid,
+        `bool-types-${new Date().toISOString()}`,
+      )
+    ).id;
+    try {
+      const pageId = (await store.get(fileId)).data.pages[0]!;
+      const a = rect({ name: 'a', x: 0, y: 0, width: 50, height: 50 });
+      const b = circle({ name: 'b', x: 25, y: 25, width: 50, height: 50 });
+      const g = groupOf([a, b], { name: 'G' });
+      a.parentId = g.id;
+      b.parentId = g.id;
+      const seed = await executeWrite({
+        client,
+        store,
+        fileId,
+        journal: null,
+        lock: false,
+        plan: raw(addAll(pageId, [g, a, b])),
+      });
+      expect(seed.status).toBe('written');
+      const write = async (ops: unknown[]) => {
+        const plan = planEdit(await store.get(fileId), { pageId, ops: ops as never });
+        const r = await executeWrite({ client, store, fileId, journal, lock, plan });
+        expect(r.status, JSON.stringify(r.warnings)).toBe('written');
+        return r.writeId!;
+      };
+      const w1 = await write([{ op: 'boolean', ids: g.id, type: 'union' }]);
+      const w2 = await write([{ op: 'flatten', ids: g.id }]);
+      for (const writeId of [w2, w1]) {
+        const u = await executeUndo({ client, store, fileId, journal, lock, writeId });
+        expect(u.status, JSON.stringify(u.warnings)).toBe('written');
+      }
+      const objs = (await client.getFile(fileId)).data.pagesIndex[pageId]!
+        .objects as unknown as Record<string, Rec>;
+      expect(objs[g.id]).toMatchObject({ type: 'group', shapes: [a.id, b.id] });
+    } finally {
+      await client.deleteFile(fileId).catch(() => undefined);
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   }, 120_000);
 });
 

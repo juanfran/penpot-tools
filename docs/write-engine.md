@@ -181,7 +181,8 @@ These are not visible in any config; each is pinned by a conformance test.
 - The backend computes `touched` sync groups for copies (when
   `ignoreTouched` is unset) but does not propagate main → copy edits, does
   not recompute a path's selrect, and recomputes a bool's content only on
-  `reg-objects` (Penpot's CLJS algorithm, which penpot-geom re-implements:
+  `reg-objects` (Penpot's CLJS algorithm, which penpot-geom re-implements to
+  float32 precision, coincident curves flagged approximate:
   `ops/bool.conformance.ts`). `mod-obj` may change a shape's `type` (the
   editor's group ↔ bool and bool / rect / circle → path conversions).
 - The backend never lays out flex/grid boards; the editor does after each

@@ -217,10 +217,10 @@ export function maskOp(ctx: PlanContext, ids: Uuid[], name?: string): Uuid {
   const one = ids.length === 1 ? ctx.need(ids[0]!) : undefined;
   if (one && one.type === 'group') {
     gid = ids[0]!;
-    if (one['maskedGroup'] === true) return gid;
     refuseCopyStructure(ctx, gid, 'masking it');
     refuseVariant(ctx, gid, 'masking it');
     if (name !== undefined) ctx.mod(gid, { name });
+    if (one['maskedGroup'] === true) return gid;
   } else {
     if (ids.length === 1)
       ctx.warn(

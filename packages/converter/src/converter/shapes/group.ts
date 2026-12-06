@@ -172,7 +172,7 @@ function renderGroupAsSvg(shape: GroupShape, children: Shape[], ctx: ConverterCo
   // would cut it, so overflow is set inline.
   const style = mergeStyles(posStyle, base, decl.overflow('visible'));
 
-  // Code export (what vectorContainerSvg refused, e.g. a masked group):
+  // Code export (what vectorContainerSvg refused, e.g. a dashed stroke):
   // still the group's own box and rounded numbers, unless some path data
   // can't be shifted.
   const visible = children.filter((c) => !c.hidden);
@@ -229,7 +229,8 @@ export function renderGroup(
 ): string {
   const asSvg = vectorContainerSvg(shape, children, objects, ctx);
   if (asSvg !== null) return asSvg;
-  if (ctx.svgGroups !== false && isSvgOnlyGroup(children)) {
+  // a masked group is never one svg: its mask is not painted, it clips
+  if (ctx.svgGroups !== false && !shape.maskedGroup && isSvgOnlyGroup(children)) {
     return renderGroupAsSvg(shape, children, ctx);
   }
 
@@ -239,7 +240,7 @@ export function renderGroup(
   const posStyle = resolvePositionOutput(shape, ctx);
   const mask = shape.maskedGroup ? children[0] : undefined;
   const maskStyle = shape.maskedGroup
-    ? `overflow: hidden;${mask ? maskClip(mask, shapeBox(shape)) : ''}`
+    ? `overflow: hidden;${mask ? maskClip(mask, shape, shapeBox(shape)) : ''}`
     : '';
 
   // Group children render with position: absolute offset by the group's x/y.
@@ -281,32 +282,75 @@ export function renderGroup(
 
 /**
  * A masked group shows its other children through its first one (Penpot
- * draws the mask white into an SVG mask, `ui/shapes/mask.cljs`): the group
- * box is the mask's box, so `overflow: hidden` clips to it; this adds the
- * mask's outline when it is not a plain rectangle (radius, ellipse, path,
- * boolean, rotated). Alpha masks (gradients, images, texts) are clipped to
- * their box.
+ * draws the mask into an SVG mask by its alpha, `ui/shapes/mask.cljs`). The
+ * group has the mask's geometry (box and rotation) and lays its children out
+ * in its own unrotated frame, so `overflow: hidden` already clips to the
+ * mask's box; this adds the mask's outline in that frame when it is not a
+ * plain rectangle (radius, ellipse, path, boolean). A mask with no visible
+ * paint hides everything; partial alpha (translucent, gradient, image, text
+ * masks) is not reproduced: clipped to the outline.
  */
 function maskClip(
   mask: Shape,
+  group: Shape,
   box: { x: number; y: number; width: number; height: number },
 ): string {
-  const rotated = (mask.rotation ?? 0) % 360 !== 0;
+  if (!paintsSomething(mask)) return ' clip-path: inset(50%);';
+  const groupRotated = !isIdentity(group.transform);
+  // the mask in the group's frame: unrotated when they share the rotation
+  const aligned = sameMatrix(mask.transform, group.transform);
   if (mask.type === 'path' || mask.type === 'bool') {
+    // page-space data: only an unrotated group's frame is the page's
+    if (groupRotated) return '';
     const d = compactPathD(mask.content, box.x, box.y);
     return d ? ` clip-path: path('${d}');` : '';
   }
-  if (rotated && (mask.type === 'rect' || mask.type === 'circle') && mask.points?.length === 4) {
+  if (mask.type !== 'rect' && mask.type !== 'circle') return '';
+  if (!aligned) {
+    if (groupRotated || mask.points?.length !== 4) return '';
     const pts = mask.points.map((p) => `${svgNum(p.x - box.x)}px ${svgNum(p.y - box.y)}px`);
     return ` clip-path: polygon(${pts.join(', ')});`;
   }
   if (mask.type === 'circle') return ' clip-path: ellipse(50% 50% at 50% 50%);';
-  if (mask.type === 'rect') {
-    const r = [mask.r1, mask.r2, mask.r3, mask.r4].map((v) => v ?? 0);
-    if (r.some((v) => v > 0))
-      return ` clip-path: inset(0 round ${r.map((v) => `${svgNum(v)}px`).join(' ')});`;
-  }
+  const r = [mask.r1, mask.r2, mask.r3, mask.r4].map((v) => v ?? 0);
+  if (r.some((v) => v > 0))
+    return ` clip-path: inset(0 round ${r.map((v) => `${svgNum(v)}px`).join(' ')});`;
   return '';
+}
+
+type M = { a: number; b: number; c: number; d: number; e: number; f: number };
+const IDENT: M = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+
+function sameMatrix(a: M | undefined | null, b: M | undefined | null): boolean {
+  const x = a ?? IDENT;
+  const y = b ?? IDENT;
+  return (['a', 'b', 'c', 'd'] as const).every((k) => Math.abs(x[k] - y[k]) < 1e-6);
+}
+
+function isIdentity(m: M | undefined | null): boolean {
+  return sameMatrix(m, IDENT);
+}
+
+/** Whether the mask shows anything at all (its alpha is not zero everywhere). */
+function paintsSomething(mask: Shape): boolean {
+  if ((mask.opacity ?? 1) === 0) return false;
+  if (
+    mask.type === 'group' ||
+    mask.type === 'frame' ||
+    mask.type === 'text' ||
+    mask.type === 'image'
+  )
+    return true;
+  const fills = (mask.fills ?? []) as Array<{ fillOpacity?: number; hidden?: boolean }>;
+  const strokes = (mask.strokes ?? []) as Array<{
+    strokeOpacity?: number;
+    strokeWidth?: number;
+    hidden?: boolean;
+  }>;
+  return (
+    fills.some((f) => !f.hidden && (f.fillOpacity ?? 1) > 0) ||
+    strokes.some((st) => !st.hidden && (st.strokeOpacity ?? 1) > 0 && (st.strokeWidth ?? 1) > 0)
+  );
 }
 
 /** The element's own paint hidden (`visibility: hidden` on its root tag); its box stays. */

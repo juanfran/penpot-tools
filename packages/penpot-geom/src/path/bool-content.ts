@@ -10,10 +10,9 @@
  *
  * Every step keeps Penpot's thresholds (`almost-zero?` 1e-4, rects at least
  * 0.01 wide, 0.1 px node matching), so the result matches the backend's to
- * float32 precision. One known approximation: `remove-duplicated-segments`
- * looks segments up in a `sorted-set-by` with a tolerant comparator; a linear
- * scan stands in for that tree lookup (they only differ for near-duplicates
- * a lexicographic descent would miss).
+ * float32 precision; `remove-duplicated-segments`'s `sorted-set-by` (a
+ * tolerant, non-transitive comparator) is a red-black tree built like
+ * Clojure's, so near-duplicates are found or missed as there.
  */
 import type { BoolType } from '../bool.ts';
 import type { Point } from '../types.ts';
@@ -469,6 +468,9 @@ function curveCurveIntersect(c1: Bezier, c2: Bezier): [number[], number[]] {
     ts1.push(cur.t1);
     ts2.push(cur.t2);
   }
+  // Two transversal cubics cross at most 9 times: more means they run along
+  // each other, where the result hangs on the last bits of every float
+  if (ts1.length > 9) inexact = true;
   return [ts1, ts2];
 }
 
@@ -746,20 +748,119 @@ function fixMoveTo(content: readonly Seg[]): Seg[] {
   return out;
 }
 
+type Key = [number, number, number, number];
+
+/** Penpot's comparator: equal when every coordinate is `close?`, else `compare` of the vectors. */
+function compareKeys(a: Key, b: Key): number {
+  if (close(a[2], b[2]) && close(a[3], b[3]) && close(a[0], b[0]) && close(a[1], b[1])) return 0;
+  for (let i = 0; i < 4; i++) if (a[i]! !== b[i]!) return a[i]! < b[i]! ? -1 : 1;
+  return 0;
+}
+
+interface RBNode {
+  key: Key;
+  red: boolean;
+  left: RBNode | null;
+  right: RBNode | null;
+}
+
+const red = (key: Key, left: RBNode | null, right: RBNode | null): RBNode => ({
+  key,
+  red: true,
+  left,
+  right,
+});
+const black = (key: Key, left: RBNode | null, right: RBNode | null): RBNode => ({
+  key,
+  red: false,
+  left,
+  right,
+});
+const blacken = (n: RBNode): RBNode => (n.red ? black(n.key, n.left, n.right) : n);
+const isRed = (n: RBNode | null) => !!n && n.red;
+
+/**
+ * Clojure's `sorted-set-by` (`PersistentTreeMap`: a persistent red-black
+ * tree, same insertion and balancing): with Penpot's tolerant comparator,
+ * which is not transitive, whether a near-duplicate is found depends on the
+ * tree's shape, so the shape is reproduced, not just the set semantics.
+ */
+class SortedSetBy {
+  private root: RBNode | null = null;
+
+  contains(key: Key): boolean {
+    let t = this.root;
+    while (t) {
+      const c = compareKeys(key, t.key);
+      if (c === 0) return true;
+      t = c < 0 ? t.left : t.right;
+    }
+    return false;
+  }
+
+  conj(key: Key): void {
+    const t = this.add(this.root, key);
+    if (t) this.root = blacken(t);
+  }
+
+  /** `PersistentTreeMap.add`: null when the key is already there. */
+  private add(t: RBNode | null, key: Key): RBNode | null {
+    if (!t) return red(key, null, null);
+    const c = compareKeys(key, t.key);
+    if (c === 0) return null;
+    const ins = this.add(c < 0 ? t.left : t.right, key);
+    if (!ins) return null;
+    return c < 0 ? addLeft(t, ins) : addRight(t, ins);
+  }
+}
+
+function addLeft(t: RBNode, ins: RBNode): RBNode {
+  return t.red ? red(t.key, ins, t.right) : balanceLeft(ins, t);
+}
+
+function addRight(t: RBNode, ins: RBNode): RBNode {
+  return t.red ? red(t.key, t.left, ins) : balanceRight(ins, t);
+}
+
+/** `ins.balanceLeft(parent)` (Red / Black node classes). */
+function balanceLeft(n: RBNode, parent: RBNode): RBNode {
+  if (n.red) {
+    if (isRed(n.left))
+      return red(n.key, blacken(n.left!), black(parent.key, n.right, parent.right));
+    if (isRed(n.right))
+      return red(
+        n.right!.key,
+        black(n.key, n.left, n.right!.left),
+        black(parent.key, n.right!.right, parent.right),
+      );
+  }
+  return black(parent.key, n, parent.right);
+}
+
+function balanceRight(n: RBNode, parent: RBNode): RBNode {
+  if (n.red) {
+    if (isRed(n.right))
+      return red(n.key, black(parent.key, parent.left, n.left), blacken(n.right!));
+    if (isRed(n.left))
+      return red(
+        n.left!.key,
+        black(parent.key, parent.left, n.left!.left),
+        black(n.key, n.left!.right, n.right),
+      );
+  }
+  return black(parent.key, parent.left, n);
+}
+
 function removeDuplicatedSegments(content: readonly Seg[]): Seg[] {
-  const seen: Array<[number, number, number, number]> = [];
-  const has = (k: [number, number, number, number]) =>
-    seen.some(
-      (v) => close(k[2], v[2]) && close(k[3], v[3]) && close(k[0], v[0]) && close(k[1], v[1]),
-    );
+  const segments = new SortedSetBy();
   const out: Seg[] = [];
   for (const cur of content) {
     const fx = cur.prev!.x;
     const fy = cur.prev!.y;
     const tx = cur.params.x!;
     const ty = cur.params.y!;
-    if (!has([fx, fy, tx, ty]) && !has([tx, ty, fx, fy])) out.push(cur);
-    seen.push([fx, fy, tx, ty]);
+    if (!segments.contains([fx, fy, tx, ty]) && !segments.contains([tx, ty, fx, fy])) out.push(cur);
+    segments.conj([fx, fy, tx, ty]);
   }
   return out;
 }
@@ -901,18 +1002,35 @@ function fromSeg(s: Seg): PathSegment {
   }
 }
 
+/** Set while a computation meets curves that run along each other (see `boolContent`). */
+let inexact = false;
+
+export interface BoolContentReport {
+  /**
+   * Operands with curves that run along each other (identical or nearly
+   * coincident arcs): the curve intersection search then finds dozens of
+   * hits whose rounding differs between JS and the JVM, so the result may
+   * differ from the backend's. The caller should not trust it as exact.
+   */
+  inexact?: boolean;
+}
+
 /**
  * The content of a bool of `kind` over `contents` (its visible children's
  * paths, bottom first): Penpot's `calculate-content`, the operation folded
  * pairwise. Not rounded: Penpot stores the result as float32
- * (`toFloat32Content`).
+ * (`toFloat32Content`). `report.inexact` flags inputs where it may differ
+ * from the backend's (coincident curves).
  */
 export function boolContent(
   kind: BoolKind,
   contents: ReadonlyArray<readonly PathSegment[]>,
+  report?: BoolContentReport,
 ): PathSegment[] {
   if (contents.length === 0) return [];
+  inexact = false;
   let acc: Seg[] = contents[0]!.map(toSeg);
   for (let i = 1; i < contents.length; i++) acc = boolPair(kind, acc, contents[i]!.map(toSeg));
+  if (report && inexact) report.inexact = true;
   return acc.map(fromSeg);
 }

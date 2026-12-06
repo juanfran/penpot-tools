@@ -223,6 +223,13 @@ describe('mask / unmask', () => {
     const back = roundTrip(post, un);
     expect(obj(back, s.p, s.g.id).maskedGroup).toBeUndefined();
     expect(obj(back, s.p, s.g.id)).toMatchObject({ width: 60, height: 60 });
+    // already masked: only the name (when given) changes
+    const renamed = planEdit(post, {
+      pageId: s.p,
+      ops: [{ op: 'mask', ids: s.g.id, name: 'Clipped' }],
+    });
+    expect(renamed.changes).toHaveLength(1);
+    expect(obj(roundTrip(post, renamed), s.p, s.g.id).name).toBe('Clipped');
     // not masked: warned, nothing written
     const again = planEdit(s.f, { pageId: s.p, ops: [{ op: 'unmask', ids: s.g.id }] });
     expect(again.changes).toEqual([]);

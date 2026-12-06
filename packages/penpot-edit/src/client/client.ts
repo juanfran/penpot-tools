@@ -24,6 +24,7 @@ import {
   stringify as stringifyTransit,
   type Change,
   encodeUpdateFileBody,
+  toCamel,
   toKebab,
   type DecodeOptions,
   type ShapeType,
@@ -605,14 +606,10 @@ export class PenpotClient implements PenpotWriteClient {
       const savedChanges = commits
         ? commits.filter((c) => !rejectedSet.has(c.commitId)).flatMap((c) => c.changes)
         : args.changes;
-      for (const c of savedChanges) {
-        if (c.type === 'add-obj') info.shapeTypes.set(c.id, c.obj.type as ShapeType);
-        if (c.type === 'add-page' && c.page) {
-          for (const [id, o] of Object.entries(c.page.objects ?? {})) {
-            info.shapeTypes.set(id, (o as { type: ShapeType }).type);
-          }
-        }
-      }
+      // what others saved meanwhile, then ours
+      for (const l of allLagged)
+        if (l.sessionId !== sessionId) trackShapeTypes(info.shapeTypes, l.changes ?? []);
+      trackShapeTypes(info.shapeTypes, savedChanges);
     }
 
     const result: PenpotUpdateResult = {
@@ -888,6 +885,40 @@ function toJsonWire(c: Change): Change {
 }
 
 /** Shape id → type for every page and component of a file. */
+/**
+ * Keep the per-file shape types the validator and the wire read in step with
+ * saved changes: shapes added (`add-obj`, `add-page`), retyped (`mod-obj` set
+ * `type`: group ↔ bool, flatten to path, and their undo) or deleted. A later
+ * write in the same session validates against the types Penpot now stores.
+ */
+export function trackShapeTypes(types: Map<string, ShapeType>, changes: readonly Change[]): void {
+  for (const c of changes as unknown as Array<Record<string, unknown>>) {
+    switch (c['type']) {
+      case 'add-obj': {
+        const obj = c['obj'] as { type?: unknown } | undefined;
+        if (typeof obj?.type === 'string') types.set(c['id'] as string, obj.type as ShapeType);
+        break;
+      }
+      case 'add-page': {
+        const page = c['page'] as { objects?: Record<string, { type?: unknown }> } | undefined;
+        for (const [id, o] of Object.entries(page?.objects ?? {}))
+          if (typeof o?.type === 'string') types.set(id, o.type as ShapeType);
+        break;
+      }
+      case 'mod-obj':
+        for (const op of (c['operations'] as Array<Record<string, unknown>> | undefined) ?? []) {
+          if (op['type'] !== 'set' || typeof op['attr'] !== 'string') continue;
+          if (toCamel(op['attr']) === 'type' && typeof op['val'] === 'string')
+            types.set(c['id'] as string, op['val'].replace(/^:/, '') as ShapeType);
+        }
+        break;
+      case 'del-obj':
+        types.delete(c['id'] as string);
+        break;
+    }
+  }
+}
+
 function collectShapeTypes(data: FileData): Map<string, ShapeType> {
   const out = new Map<string, ShapeType>();
   const add = (objects: Record<string, { type?: unknown }> | undefined) => {
