@@ -120,6 +120,22 @@ describe('patch: renaming a component main', () => {
     // the set and its variants given the same new name: one rename
     const both = renamed(renamed(k.markup, k.set, 'Tags / Chip'), k.a, 'Tags / Chip');
     expect((await k.plan(both)).changes).toEqual(plan.changes);
+    // the same name in another spelling (not path form) is the same rename
+    const spelled = renamed(
+      renamed(renamed(k.markup, k.set, 'Pills/Chip'), k.a, 'Pills/Chip'),
+      k.b,
+      'Pills / Chip',
+    );
+    const sp = simulate(k.file, (await k.plan(spelled)).changes).post;
+    for (const id of [k.set, k.a, k.b] as Uuid[])
+      expect(pageObjects(sp, k.pageId)[id]!['name']).toBe('Pills / Chip');
+    expect(validateTree(sp, k.pageId)).toEqual([]);
+    // a variant alone, its name in another spelling: nothing to write
+    const a0 = String(pageObjects(k.file, k.pageId)[k.a]!['name']);
+    expect(a0).toBe('Chip');
+    expect((await k.plan(renamed(k.markup, k.a, ` ${a0.replace(/ \/ /g, '/')} `))).changes).toEqual(
+      [],
+    );
     const out = await refusal(k.plan(renamed(k.markup, k.a, 'Other')));
     expect(out).toMatch(/rename-variant-set/);
     const clash = await refusal(

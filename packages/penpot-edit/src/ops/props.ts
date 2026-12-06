@@ -701,6 +701,8 @@ export function renameShapes(
   if (typeof template !== 'string' || !template.trim())
     ctx.fail('name: expected a non-empty string');
   const q = new PageQuery(ctx.work, ctx.pageId);
+  // a set renamed here names its variants (they carry its name): not their own rename
+  ids = ids.filter((id) => !variantOfSetIn(ctx, id, ids));
   const ordered = byReadingOrder && template.includes('{index}') ? readingOrder(ctx, ids) : ids;
   ordered.forEach((id, i) => {
     const s = ctx.need(id);
@@ -726,6 +728,14 @@ export function renameShapes(
       .replaceAll('{type}', String(s.type));
     renameLayer(ctx, id, name);
   });
+}
+
+/** `id` is a variant main whose set (its parent board) is one of `ids`. */
+export function variantOfSetIn(ctx: PlanContext, id: Uuid, ids: readonly Uuid[]): boolean {
+  const s = ctx.shape(id);
+  if (!s?.mainInstance || !s['variantId']) return false;
+  const p = ctx.parentOf(id);
+  return !!p && p['isVariantContainer'] === true && ids.includes(p.id as Uuid);
 }
 
 /**

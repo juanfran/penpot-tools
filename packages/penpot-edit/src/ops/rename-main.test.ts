@@ -13,6 +13,8 @@ import {
   planCreateComponent,
   planInstantiate,
 } from '../components/index.ts';
+import { normalizePathName, splitPath } from '../components/model.ts';
+import { planPages } from '../pages/pages.ts';
 import { simulate, validateTree } from '../simulate.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { PlanError } from './context.ts';
@@ -201,5 +203,70 @@ describe('validateTree: main names', () => {
       ops: [{ op: 'move', ids: s.copy, dx: 10 }],
     });
     expect(simulate(s.f, plan.changes).structure).toEqual([]);
+  });
+});
+
+describe('names as Penpot trims them', () => {
+  it('only \\n \\f \\r \\t and space are trimmed (cuerdas trim); blank is Unicode-aware', () => {
+    expect(normalizePathName(' a/b ')).toBe('a / b');
+    expect(normalizePathName('Tags / Chip\u00a0')).toBe('Tags / Chip\u00a0');
+    expect(splitPath('\u3000a\t/ b')).toEqual(['\u3000a', 'b']);
+    expect(normalizePathName('\u00a0\u3000')).toBeNull();
+    expect(normalizePathName('a /')).toBeNull();
+  });
+
+  it('a set named with a trailing NBSP (Penpot keeps it) is valid: renamed and its page duplicated', () => {
+    const s = scene();
+    const post = roundTrip(
+      s.f,
+      planEdit(s.f, {
+        pageId: s.p,
+        ops: [{ op: 'rename', ids: s.set, name: 'Tags / Chip\u00a0' }],
+      }),
+    );
+    expect(obj(post, s.p, s.set).name).toBe('Tags / Chip\u00a0');
+    expect(obj(post, s.p, s.a).name).toBe('Tags / Chip\u00a0');
+    expect(validateTree(post, s.p)).toEqual([]);
+    const dup = planPages(post, [{ op: 'duplicate', pageId: s.p, name: 'Copy' }]);
+    expect(dup.changes.length).toBeGreaterThan(0);
+  });
+});
+
+describe('variant mains in a rename', () => {
+  it('keeping their name ({name}) is no rename', () => {
+    const s = scene();
+    const plan = planEdit(s.f, { pageId: s.p, ops: [{ op: 'rename', ids: s.a, name: '{name}' }] });
+    expect(plan.changes).toEqual([]);
+  });
+
+  it('a rename of a set together with its own variants renames the set', () => {
+    const s = scene();
+    const kids = obj(s.f, s.p, s.set).shapes as Uuid[];
+    for (const ids of [
+      [...kids, s.set],
+      [s.set, ...kids],
+    ]) {
+      const post = roundTrip(
+        s.f,
+        planEdit(s.f, { pageId: s.p, ops: [{ op: 'rename', ids, name: 'Pills {index}' }] }),
+      );
+      expect(obj(post, s.p, s.set).name).toBe('Pills 1');
+      for (const k of kids) expect(obj(post, s.p, k).name).toBe('Pills 1');
+      expect(validateTree(post, s.p)).toEqual([]);
+    }
+  });
+
+  it('set name on variants and their set, variants listed first', () => {
+    const s = scene();
+    const kids = obj(s.f, s.p, s.set).shapes as Uuid[];
+    const post = roundTrip(
+      s.f,
+      planEdit(s.f, {
+        pageId: s.p,
+        ops: [{ op: 'set', ids: [...kids, s.set], props: { name: 'Pills/Chip' } }],
+      }),
+    );
+    for (const id of [s.set, ...kids]) expect(obj(post, s.p, id).name).toBe('Pills / Chip');
+    expect(validateTree(post, s.p)).toEqual([]);
   });
 });
