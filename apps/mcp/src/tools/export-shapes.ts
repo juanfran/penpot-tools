@@ -19,7 +19,7 @@
  *   converter preview, marked APPROXIMATE; a non-vector SVG is not written.
  *
  * Files are named after the layer (a main: its component's path, name and
- * variant values), kebab-case, deduplicated; PNG at another scale ends in
+ * variant values), kebab-case, distinct within the call (`uniqueNames`); PNG at another scale ends in
  * `@<scale>x` (Penpot's suffix).
  */
 import { isAbsolute, join } from 'node:path';
@@ -72,14 +72,53 @@ interface Target {
 
 const ROOT = '00000000-0000-0000-0000-000000000000';
 
+/** Latin letters NFKD does not split into a base letter and a mark. */
+const FOLD: Record<string, string> = {
+  ø: 'o',
+  æ: 'ae',
+  œ: 'oe',
+  ß: 'ss',
+  đ: 'd',
+  ð: 'd',
+  ł: 'l',
+  þ: 'th',
+  ı: 'i',
+  ħ: 'h',
+  ŧ: 't',
+  ŋ: 'n',
+};
+
+/**
+ * A file name from a layer name: lower case, Latin letters folded to ASCII
+ * (accents dropped, ø → o, ß → ss), letters of other scripts kept, anything
+ * else a single `-`.
+ */
 export function slug(text: string): string {
-  return text
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
+  const s = text
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 120);
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
+    .replace(/[øæœßđðłþıħŧŋ]/g, (c) => FOLD[c]!)
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '');
+  return Array.from(s).slice(0, 120).join('').replace(/-+$/, '');
+}
+
+/**
+ * One distinct file name per layer: a repeated name gets `-2`, `-3`, … (a
+ * suffix is skipped while another layer's own name holds it), so no file
+ * of the call replaces another. Names depend on the layers only, never on
+ * the folder: exporting again names the same layer the same.
+ */
+export function uniqueNames(roots: readonly string[]): string[] {
+  const own = new Set(roots);
+  const used = new Set<string>();
+  return roots.map((root) => {
+    let name = root;
+    for (let n = 2; used.has(name) || (name !== root && own.has(name)); n++) name = `${root}-${n}`;
+    used.add(name);
+    return name;
+  });
 }
 
 /** What a layer is called in the file name: a main by its component, else its name. */
@@ -115,9 +154,10 @@ function targetsOf(file: ReplicaFile, args: ExportArgs): Target[] {
         `layer(s) not found ${args.pageId ? `on page ${args.pageId}` : 'in the file'}: ${missing.join(', ')}`,
       );
   } else {
+    const selector = args.selector as Selector;
     const res = findShapes(file, {
       ...(args.pageId ? { pageId: args.pageId as Uuid } : {}),
-      selector: args.selector as Selector,
+      selector,
       limit: MAX_EXPORT + 1,
     });
     if (!res.total)
@@ -125,22 +165,20 @@ function targetsOf(file: ReplicaFile, args: ExportArgs): Target[] {
         `selector matched no layer on ${args.pageId ? `page "${pageName(file, args.pageId)}"` : 'any page'}${res.suggestions ? `. ${didYouMean(res.suggestions)}` : ''}`,
       );
     for (const m of res.matches) found.push({ id: m.id, pageId: m.pageId });
-    if (res.total > MAX_EXPORT)
+    // the set is the selector's first selector.limit matches
+    const set = selector.limit !== undefined ? Math.min(res.total, selector.limit) : res.total;
+    if (set > MAX_EXPORT)
       throw new Error(
-        `selector matched ${res.total} layers; at most ${MAX_EXPORT} per call (narrow it, or page with selector.limit and several calls).`,
+        `selector matched ${set} layers; at most ${MAX_EXPORT} per call. Narrow it (pageId, name, type, component), or export them in batches by shapeIds: find({selector, limit:${MAX_EXPORT}, offset}) lists ${MAX_EXPORT} ids at a time.`,
       );
   }
   if (found.length > MAX_EXPORT)
     throw new Error(`${found.length} layers; at most ${MAX_EXPORT} per call.`);
-  const used = new Map<string, number>();
-  return found.map(({ id, pageId }) => {
-    const label = exportLabel(file, objectsOf(file, pageId)[id]!);
-    let base = slug(label) || `layer-${id.slice(0, 8)}`;
-    const n = (used.get(base) ?? 0) + 1;
-    used.set(base, n);
-    if (n > 1) base = `${base}-${n}`;
-    return { id, pageId, base, label };
-  });
+  const labels = found.map(({ id, pageId }) => exportLabel(file, objectsOf(file, pageId)[id]!));
+  const bases = uniqueNames(
+    found.map(({ id }, i) => slug(labels[i]!) || `layer-${id.slice(0, 8)}`),
+  );
+  return found.map(({ id, pageId }, i) => ({ id, pageId, base: bases[i]!, label: labels[i]! }));
 }
 
 /**
@@ -168,7 +206,9 @@ export async function converterSvg(
     }
     stack.push(...((s['shapes'] as string[] | undefined) ?? []));
   }
-  const shape = objects[id]!;
+  const root = standalone(objects, id);
+  if (!root) return undefined;
+  const shape = objects[root]!;
   const { html } = await convertShape(shape, objects, {
     resolveImageUrl: imageUrlFor,
     compact: true,
@@ -189,6 +229,88 @@ export async function converterSvg(
       return `<svg xmlns="http://www.w3.org/2000/svg"${sized}${kept}>`;
     })
     .replace(/\sdata-[\w-]+="[^"]*"/g, '');
+}
+
+const GEOMETRY = [
+  'x',
+  'y',
+  'width',
+  'height',
+  'selrect',
+  'points',
+  'transform',
+  'transformInverse',
+];
+const RADII = ['r1', 'r2', 'r3', 'r4', 'rx', 'ry'];
+
+/** A stroke the box does not hold (centre / outer): the svg's viewBox would cut it. */
+const spills = (s: Record<string, unknown>) =>
+  ((s['strokes'] as Array<Record<string, unknown>> | undefined) ?? []).some(
+    (st) => st['strokeAlignment'] !== 'inner' && Number(st['strokeWidth'] ?? 1) > 0,
+  );
+
+/**
+ * The id to convert so that the converter writes `id` as one svg (in the
+ * `objects` copy, changed in place): a rect / circle is wrapped in a group
+ * of its box; a board with its own fill / stroke becomes a bare board over
+ * a background rect of that paint (the converter draws a painted board as
+ * a box). Undefined when the result would not be exact: a stroke outside
+ * the box, or paint the root svg would carry in its style (opacity, blend,
+ * shadow, blur), which a file drops.
+ */
+function standalone(objects: Record<string, Shape>, id: string): string | undefined {
+  const s = objects[id] as unknown as Record<string, unknown>;
+  const hidden = (list: unknown) =>
+    ((list as Array<Record<string, unknown>> | undefined) ?? []).every((x) => x['hidden']);
+  if (
+    (s['opacity'] !== undefined && s['opacity'] !== 1) ||
+    (s['blendMode'] && s['blendMode'] !== 'normal') ||
+    !hidden(s['shadow']) ||
+    (s['blur'] && !(s['blur'] as Record<string, unknown>)['hidden'])
+  )
+    return undefined;
+  const pick = (keys: string[]) =>
+    Object.fromEntries(keys.filter((k) => k in s).map((k) => [k, s[k]]));
+  if (s['type'] === 'rect' || s['type'] === 'circle') {
+    if (spills(s)) return undefined;
+    const wrap = `${id}-export`;
+    objects[wrap] = {
+      ...pick(GEOMETRY),
+      id: wrap,
+      type: 'group',
+      name: s['name'],
+      parentId: s['parentId'],
+      frameId: s['frameId'],
+      shapes: [id],
+    } as unknown as Shape;
+    objects[id] = { ...s, parentId: wrap } as unknown as Shape;
+    return wrap;
+  }
+  const painted =
+    ((s['fills'] as unknown[] | undefined) ?? []).length ||
+    ((s['strokes'] as unknown[] | undefined) ?? []).length;
+  if (s['type'] === 'frame' && painted) {
+    if (spills(s)) return undefined;
+    const bg = `${id}-export-bg`;
+    objects[bg] = {
+      ...pick([...GEOMETRY, ...RADII]),
+      id: bg,
+      type: 'rect',
+      name: 'background',
+      parentId: id,
+      frameId: id,
+      fills: s['fills'] ?? [],
+      strokes: s['strokes'] ?? [],
+      ...(s['appliedTokens'] ? { appliedTokens: s['appliedTokens'] } : {}),
+    } as unknown as Shape;
+    objects[id] = {
+      ...s,
+      fills: [],
+      strokes: [],
+      shapes: [bg, ...((s['shapes'] as string[] | undefined) ?? [])],
+    } as unknown as Shape;
+  }
+  return id;
 }
 
 function size(n: number): string {
@@ -260,7 +382,7 @@ export async function exportShapes(args: ExportArgs): Promise<ToolResult> {
           for (const w of r.warnings) if (!warnings.includes(w)) warnings.push(w);
           used.penpot =
             fmt === 'svg'
-              ? "Penpot's SVG renderer (layers with text, images or effects: the <svg> its exporter serialises, cleaned)"
+              ? "Penpot's SVG renderer (layers the converter does not write as one SVG: text, images, boards, shapes with effects…; the <svg> its exporter serialises, cleaned)"
               : `Penpot's ${r.renderer} renderer`;
         }
       } catch (err) {
@@ -279,7 +401,7 @@ export async function exportShapes(args: ExportArgs): Promise<ToolResult> {
             width: 0,
             height: 0,
             from: 'penpot',
-            error: `holds text, images or effects: needs Penpot's render page (${unavailable})`,
+            error: `not a vector-only layer (text, images, a board…): needs Penpot's render page (${unavailable})`,
           });
           continue;
         }

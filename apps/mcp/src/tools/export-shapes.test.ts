@@ -4,7 +4,7 @@
  * Penpot serves none), marked APPROXIMATE. The Penpot-rendered path
  * (`renderEachWithPenpot`) is checked live (README: live checks).
  */
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -13,7 +13,7 @@ import { frame, group, makeFile, rect, seed } from '@penpot-tools/penpot-edit/te
 import { tidySvgNumbers } from '../render/penpot-render.ts';
 import { textShape } from '../testing/fixture.ts';
 import { createTestServer, type TestServer } from '../testing/test-server.ts';
-import { slug } from './export-shapes.ts';
+import { slug, uniqueNames } from './export-shapes.ts';
 
 let h: TestServer | undefined;
 let dir: string | undefined;
@@ -95,7 +95,7 @@ describe('download_asset layer exports', () => {
     expect(res.text).toContain(`→ ${join(dir, 'icons-star.svg')}`);
     expect(res.text).toContain(`→ ${join(dir, 'icons-star-2.svg')}`);
     expect(res.text).toMatch(
-      /"Card" svg: not exported \(holds text, images or effects: needs Penpot's render page \(Penpot's render page is unavailable/,
+      /"Card" svg: not exported \(not a vector-only layer \(text, images, a board…\): needs Penpot's render page \(Penpot's render page is unavailable/,
     );
     const svg = await readFile(join(dir, 'icons-star.svg'), 'utf8');
     expect(svg).toMatch(
@@ -131,6 +131,124 @@ describe('download_asset layer exports', () => {
     const png = await readFile(join(dir, 'card@2x.png'));
     expect(png.subarray(1, 4).toString()).toBe('PNG');
   }, 60_000);
+
+  it('names stay distinct within a call: "icon", "icon", "icon 2" → three files, overwrite or not', async () => {
+    const file = makeFile();
+    file.name = 'Names';
+    const shapes = ['icon', 'icon', 'icon 2'].map((name, i) =>
+      group({ name, x: i * 40, y: 0, width: 24, height: 24 }),
+    );
+    const kids = shapes.map((g, i) =>
+      rect({
+        name: 'Dot',
+        parentId: g.id,
+        x: i * 40 + 4,
+        y: 4,
+        width: 16,
+        height: 16,
+        fills: [{ fillColor: '#123456', fillOpacity: 1 }],
+      }),
+    );
+    seed(file, file.pageId, [...shapes, ...kids]);
+    h = await createTestServer({ files: [file] });
+    dir = await mkdtemp(join(tmpdir(), 'export-'));
+    for (const overwrite of [false, true]) {
+      const res = await h.callTool('download_asset', {
+        shapeIds: shapes.map((s) => s.id),
+        format: 'svg',
+        dir,
+        overwrite,
+      });
+      expect(res.isError, res.text).toBe(false);
+      expect(res.text).toMatch(/exported 3 of 3 file/);
+    }
+    expect((await readdir(dir)).sort()).toEqual(['icon-2.svg', 'icon-3.svg', 'icon.svg']);
+  });
+
+  it('rects and painted boards are written by the converter', async () => {
+    const file = makeFile();
+    file.name = 'Shapes';
+    const square = rect({
+      name: 'Square',
+      x: 0,
+      y: 0,
+      width: 24,
+      height: 24,
+      fills: [{ fillColor: '#ff0000', fillOpacity: 1 }],
+    });
+    const badge = frame({
+      name: 'Badge',
+      x: 40,
+      y: 0,
+      width: 24,
+      height: 24,
+      fills: [{ fillColor: '#00ff00', fillOpacity: 1 }],
+    });
+    const dot = rect({
+      name: 'Dot',
+      parentId: badge.id,
+      frameId: badge.id,
+      x: 44,
+      y: 4,
+      width: 16,
+      height: 16,
+      fills: [{ fillColor: '#0000ff', fillOpacity: 1 }],
+    });
+    // a centred stroke goes past the box: Penpot's render, not the converter
+    const outlined = rect({
+      name: 'Outlined',
+      x: 80,
+      y: 0,
+      width: 24,
+      height: 24,
+      strokes: [{ strokeColor: '#000000', strokeWidth: 2, strokeAlignment: 'center' }],
+    });
+    seed(file, file.pageId, [square, badge, dot, outlined]);
+    h = await createTestServer({ files: [file] });
+    dir = await mkdtemp(join(tmpdir(), 'export-'));
+    const res = await h.callTool('download_asset', {
+      shapeIds: [square.id, badge.id, outlined.id],
+      format: 'svg',
+      dir,
+    });
+    expect(res.text).toMatch(/exported 2 of 3 file/);
+    expect(await readFile(join(dir, 'square.svg'), 'utf8')).toBe(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="0" y="0" width="24" height="24" fill="#ff0000" /></svg>',
+    );
+    expect(await readFile(join(dir, 'badge.svg'), 'utf8')).toBe(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="0" y="0" width="24" height="24" fill="#00ff00" /><rect x="4" y="4" width="16" height="16" fill="#0000ff" /></svg>',
+    );
+    expect(res.text).toMatch(/"Outlined" svg: not exported/);
+  });
+
+  it("the cap counts the selector's set (selector.limit) and points at batches that work", async () => {
+    const file = makeFile();
+    file.name = 'Many';
+    seed(
+      file,
+      file.pageId,
+      Array.from({ length: 201 }, (_, i) =>
+        rect({ name: `r${i}`, x: i * 30, y: 0, width: 24, height: 24 }),
+      ),
+    );
+    h = await createTestServer({ files: [file] });
+    dir = await mkdtemp(join(tmpdir(), 'export-'));
+    const all = await h.callTool('download_asset', {
+      selector: { type: 'rect' },
+      format: 'svg',
+      dir,
+    });
+    expect(all.isError).toBe(true);
+    expect(all.text).toContain('selector matched 201 layers; at most 200 per call');
+    expect(all.text).toContain('find({selector, limit:200, offset})');
+    const some = await h.callTool('download_asset', {
+      selector: { type: 'rect', limit: 3 },
+      format: 'svg',
+      dir,
+    });
+    expect(some.isError, some.text).toBe(false);
+    expect(some.text).toMatch(/exported 3 of 3 file\(s\) for 3 layer/);
+  });
 
   it('refusals: no dir, both targets, scale on svg, image args mixed in, nothing matched', async () => {
     const s = scene();
@@ -170,10 +288,20 @@ describe('download_asset layer exports', () => {
 });
 
 describe('export helpers', () => {
-  it('slug: kebab-case ASCII from layer and component names', () => {
+  it('slug: kebab-case from layer and component names, Latin folded to ASCII', () => {
     expect(slug('Icons / Arrow left')).toBe('icons-arrow-left');
     expect(slug('Botón Ñandú — Primary, Hover')).toBe('boton-nandu-primary-hover');
+    expect(slug('Ünïcødé')).toBe('unicode');
+    expect(slug('Straße Æsir Łódź')).toBe('strasse-aesir-lodz');
+    // other scripts keep their letters
+    expect(slug('Иконка / Стрелка')).toBe('иконка-стрелка');
+    expect(slug('图标 2')).toBe('图标-2');
     expect(slug('///')).toBe('');
+  });
+
+  it('uniqueNames: suffixes never take a name another layer holds', () => {
+    expect(uniqueNames(['icon', 'icon', 'icon-2'])).toEqual(['icon', 'icon-3', 'icon-2']);
+    expect(uniqueNames(['a', 'a', 'a'])).toEqual(['a', 'a-2', 'a-3']);
   });
 
   it('tidySvgNumbers rounds geometry attributes only', () => {
