@@ -252,9 +252,12 @@ is decided per user, in the browser (`app/main/features.cljs`
 `PenpotWriteClient.editorRenderer(teamId)`: `PenpotClient` reads the
 instance flags (`/js/config.js`), the token owner's profile and, without the
 switch, the team (cached a minute; anything unreadable counts as Penpot's
-defaults), else `wasm`. `LayoutPassOptions.renderer` forces it for one
+defaults, i.e. SVG under the switch, and is read again next time); a client
+without `editorRenderer` gets `wasm`. `LayoutPassOptions.renderer` forces it for one
 write; the text measurer gets the same renderer (penpot-text `renderer`),
-and the MCP measures the texts a write leaves unmeasured with it too.
+and the MCP measures the texts a write leaves unmeasured, and those of
+markup import / patch (`penpot.renderer`), with it too, as does the CLI's
+`markup apply`.
 `plan.layout.renderer` is `svg` when the CLJS rules were used.
 
 The two layouts (re-implemented side by side in `penpot-edit/src/layout`:
@@ -273,7 +276,9 @@ alignment (CLJS `center` uses the whole vertical margins). Each file header
 lists its rules; every difference has an oracle case
 (`layout/conformance.test.ts` `rendererCases`), run against both editors in
 CI. Text: WASM breaks words that do not fit and adds 1 px to auto-width
-texts; the SVG renderer does neither.
+texts; the SVG renderer does neither. Propagation is the engine's for both
+(until nothing moves); either editor can stop one update short of that
+when a fill board's hugging parent grows ([deviations](penpot-deviations.md#layout)).
 
 ## Tests
 

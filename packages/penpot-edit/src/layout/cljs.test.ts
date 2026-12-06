@@ -219,3 +219,98 @@ describe('props per renderer', () => {
     expect(containerProps(s, 'svg').alignItems).toBe('stretch');
   });
 });
+
+describe('reflow, CLJS propagation', () => {
+  it('new content in a fill flex board lays its grid parent out again (the content is its min there)', async () => {
+    const { frame, makeFile, objectsOf, rect, seed } = await import('../testing/fixtures.ts');
+    const { reflowBoards } = await import('./engine.ts');
+    const { PlanBuilder } = await import('../components/builder.ts');
+    const f = makeFile();
+    const g = frame({
+      name: 'G',
+      x: 0,
+      y: 0,
+      width: 240,
+      height: 120,
+      layout: 'grid',
+      layoutGridDir: 'row',
+      layoutGap: { rowGap: 0, columnGap: 10 },
+      layoutPadding: { p1: 0, p2: 0, p3: 0, p4: 0 },
+      layoutGridColumns: [
+        { type: 'flex', value: 1 },
+        { type: 'fixed', value: 150 },
+      ],
+      layoutGridRows: [{ type: 'fixed', value: 90 }],
+      layoutJustifyContent: 'start',
+      layoutAlignContent: 'start',
+      layoutJustifyItems: 'start',
+      layoutAlignItems: 'start',
+    });
+    const fb = frame({
+      name: 'F',
+      x: 0,
+      y: 0,
+      width: 60,
+      height: 40,
+      parentId: g.id,
+      frameId: g.id,
+      layout: 'flex',
+      layoutFlexDir: 'row',
+      layoutGap: { rowGap: 0, columnGap: 6 },
+      layoutPadding: { p1: 5, p2: 5, p3: 5, p4: 5 },
+      layoutJustifyContent: 'start',
+      layoutAlignItems: 'start',
+      layoutItemHSizing: 'fill',
+      layoutItemVSizing: 'fill',
+    });
+    const kid = (name: string, parent: string, w: number, h: number) =>
+      rect({ name, x: 3, y: 3, width: w, height: h, parentId: parent, frameId: parent } as never);
+    const f1 = kid('f1', fb.id, 40, 20);
+    const f2 = kid('f2', fb.id, 30, 30);
+    const c = kid('c', g.id, 30, 30);
+    const cell = (column: number, shape: string) => ({
+      id: `${shape}-cell`,
+      row: 1,
+      column,
+      rowSpan: 1,
+      columnSpan: 1,
+      position: 'manual',
+      alignSelf: 'auto',
+      justifySelf: 'auto',
+      shapes: [shape],
+    });
+    (g as unknown as Record<string, unknown>)['layoutGridCells'] = {
+      a: cell(1, fb.id),
+      b: cell(2, c.id),
+    };
+    seed(f, f.pageId, [g, c, fb, f2, f1]);
+    const run = async (roots: string[]) => {
+      const res = await reflowBoards(f, f.pageId, roots as never, { renderer: 'svg' });
+      const b = new PlanBuilder(f);
+      b.emit(...res.changes);
+      Object.assign(f, b.scratch);
+      return objectsOf(f, f.pageId);
+    };
+    // content 5 + 40 + 6 + 30 + 5 = 86 over a free space of 80
+    let o = await run([g.id]);
+    expect(o[fb.id]!['width']).toBeCloseTo(86, 3);
+    expect(o[c.id]!['x']).toBeCloseTo(96, 3);
+    // f1 grows (its board F is dirty, as after an edit): the track and c follow F's content
+    const s1 = o[f1.id]!;
+    const x = Number(s1['x']);
+    const y = Number(s1['y']);
+    Object.assign(s1, {
+      width: 70,
+      selrect: { x, y, width: 70, height: 20, x1: x, y1: y, x2: x + 70, y2: y + 20 },
+      points: [
+        { x, y },
+        { x: x + 70, y },
+        { x: x + 70, y: y + 20 },
+        { x, y: y + 20 },
+      ],
+    });
+    o = await run([f1.id]);
+    expect(o[fb.id]!['width']).toBeCloseTo(116, 3);
+    expect(o[c.id]!['x']).toBeCloseTo(126, 3);
+  });
+});

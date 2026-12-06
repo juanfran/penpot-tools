@@ -8,13 +8,17 @@
  * rules (`flex-cljs.ts`, `grid-cljs.ts`, mins from `min-size-layout`) on the
  * same propagation: the CLJS one (`geom/modifiers.cljc`
  * `set-objects-modifiers`) lays the tree out top-down once, then re-lays out
- * each hugging board's tree bottom-up; on a settled file both reach the
- * same fixed point (checked with the oracle), from a stale nested state the
- * editor may need a second update:
+ * each hugging board's tree bottom-up. That is not always a fixed point: a
+ * fill board laid out before its hugging parent grew stays as it was until
+ * the next update (WASM rewraps it but leaves that parent's height:
+ * conformance 'hugging column: a sibling grows, a fill wrap board
+ * rewraps'); we write the settled result. From a stale nested
+ * state the editor may also need a second update:
  *
  * - dirty boards are laid out in rounds, deepest first; a board whose
  *   layout resized a child board marks that child dirty, and a hugging
  *   board that changes size marks its layout parent dirty (through groups);
+ *   CLJS: so does a fill board whose content size changed (its min there);
  * - a child is moved / resized only when it is off by more than 0.01;
  * - moving a shape moves its whole subtree; resizing propagates to the
  *   children: flow children of a layout board keep their offset from its
@@ -214,6 +218,8 @@ export class LayoutWork {
   /** Dirty boards left alone (skewed transform). */
   private skipped = new Set<Uuid>();
   private dirty = new Set<Uuid>();
+  /** CLJS: the content size each fill layout board was last laid out with. */
+  private readonly contentSeen = new Map<Uuid, string>();
   /** Debug trace of rounds and measurement phases (tests). */
   readonly trace: string[] = [];
   private measuredKey = new Map<Uuid, string>();
@@ -600,6 +606,19 @@ export class LayoutWork {
       this.boards.set(id, b);
       this.markItemChanged(id);
       changed = true;
+    }
+    // CLJS: a fill board's content is its min in its layout parent
+    // (`min-size-layout`), so new content lays the parent out again.
+    if (cljs && this.layoutParentOf(id)) {
+      const it = itemProps(s, 'svg');
+      if (it.hSizing === 'fill' || it.vSizing === 'fill') {
+        const c = this.contentOf(id);
+        const key = c ? `${c.width.toFixed(3)},${c.height.toFixed(3)}` : '';
+        if (this.contentSeen.get(id) !== key) {
+          this.contentSeen.set(id, key);
+          this.markItemChanged(id);
+        }
+      }
     }
     return changed;
   }
