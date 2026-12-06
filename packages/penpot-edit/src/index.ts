@@ -97,6 +97,7 @@ export {
 export {
   executeWrite,
   executeUndo,
+  writeRenderer,
   defaultValidator,
   type ExecuteWriteArgs,
   type BaseOf,

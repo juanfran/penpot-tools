@@ -4,7 +4,13 @@
  *
  * Spec: the editor's WASM modifier propagation (render-wasm
  * `shapes/modifiers.rs` `propagate_modifiers`, `constraints.rs`; read,
- * re-implemented):
+ * re-implemented). With `renderer: 'svg'` each board is solved with the CLJS
+ * rules (`flex-cljs.ts`, `grid-cljs.ts`, mins from `min-size-layout`) on the
+ * same propagation: the CLJS one (`geom/modifiers.cljc`
+ * `set-objects-modifiers`) lays the tree out top-down once, then re-lays out
+ * each hugging board's tree bottom-up; on a settled file both reach the
+ * same fixed point (checked with the oracle), from a stale nested state the
+ * editor may need a second update:
  *
  * - dirty boards are laid out in rounds, deepest first; a board whose
  *   layout resized a child board marks that child dirty, and a hugging
@@ -39,9 +45,12 @@ import {
 } from '@penpot-tools/penpot-geom';
 import { getParentIds, ROOT_ID, type Objects, type ShapeRecord } from '../apply/util.ts';
 import type { Uuid } from '../types.ts';
+import type { EditorRenderer } from '../client/editor-renderer.ts';
 import { flexOrder, MIN_SIZE, solveFlex, type Box, type LayoutResult } from './flex.ts';
-import { solveGrid, type GridCell, type GridTrack } from './grid.ts';
-import { containerProps, itemProps, layoutKind } from './props.ts';
+import { cljsFlexContentBounds, solveFlexCljs } from './flex-cljs.ts';
+import { solveGrid, type GridCell, type GridInput, type GridTrack } from './grid.ts';
+import { cljsGridContentSize, solveGridCljs } from './grid-cljs.ts';
+import { containerProps, itemProps, layoutKind, storedPadding } from './props.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -61,11 +70,23 @@ export interface MeasureOutput {
   warnings: string[];
 }
 
-/** penpot-text's `measureTexts` shape (injected so the engine stays I/O free in tests). */
-export type TextMeasurer = (inputs: MeasureInput[]) => Promise<MeasureOutput[]>;
+/**
+ * penpot-text's `measureTexts` shape (injected so the engine stays I/O free
+ * in tests). `renderer`: which Penpot text renderer to agree with.
+ */
+export type TextMeasurer = (
+  inputs: MeasureInput[],
+  opts?: { renderer?: EditorRenderer },
+) => Promise<MeasureOutput[]>;
 
 export interface ReflowOptions {
   measureText?: TextMeasurer | null;
+  /**
+   * Which editor to lay out as (`client/editor-renderer.ts`): `wasm`
+   * (default) the WASM layout, `svg` the CLJS one; texts are measured for
+   * the same renderer.
+   */
+  renderer?: EditorRenderer;
   /** Rounds of layout + text measurement before giving up. Default 24. */
   maxRounds?: number;
 }
@@ -409,14 +430,97 @@ export class LayoutWork {
 
   // ------------------------------------------------------------------ layout
 
+  private get renderer(): EditorRenderer {
+    return this.opts.renderer ?? 'wasm';
+  }
+
   private layoutInput(id: Uuid) {
     const s = this.objects[id]!;
-    const props = containerProps(s);
-    const it = itemProps(s);
+    const props = containerProps(s, this.renderer);
+    const it = itemProps(s, this.renderer);
     const kids = this.children(id);
     const visible = kids.filter((k) => this.objects[k]!['hidden'] !== true);
     const box = selrectOf(s);
     return { s, props, it, kids, visible, box };
+  }
+
+  /** In-flow children of a flex board, in layout order. */
+  private flexItems(id: Uuid, reverse: boolean): Uuid[] {
+    return flexOrder(this.children(id), reverse).filter((k) => {
+      const c = this.objects[k]!;
+      return c['layoutItemAbsolute'] !== true && c['hidden'] !== true;
+    });
+  }
+
+  private gridInput(id: Uuid, rinv: Matrix): GridInput {
+    const { s, props, it, kids, box } = this.layoutInput(id);
+    const cljs = this.renderer === 'svg';
+    const cells = Object.values(
+      (s['layoutGridCells'] as Record<string, Rec> | undefined) ?? {},
+    ).map((c): GridCell => {
+      const shapes = (c['shapes'] as Uuid[] | undefined) ?? [];
+      const cell: GridCell = {
+        row: Number(c['row'] ?? 1),
+        column: Number(c['column'] ?? 1),
+        rowSpan: Number(c['rowSpan'] ?? 1),
+        columnSpan: Number(c['columnSpan'] ?? 1),
+      };
+      if (typeof c['alignSelf'] === 'string') cell.alignSelf = c['alignSelf'];
+      if (typeof c['justifySelf'] === 'string') cell.justifySelf = c['justifySelf'];
+      if (shapes[0] && kids.includes(shapes[0])) cell.shape = shapes[0];
+      if (cljs) cell.shapes = shapes.filter((x) => kids.includes(x));
+      return cell;
+    });
+    const tracks = (v: unknown): GridTrack[] =>
+      ((v as Rec[] | undefined) ?? []).map((t) => ({
+        type: (t['type'] as GridTrack['type']) ?? 'flex',
+        value: Number(t['value'] ?? 1),
+      }));
+    // CLJS: the grid sees its visible, in-flow children only
+    const children = cljs
+      ? kids.filter((k) => {
+          const c = this.objects[k]!;
+          return c['layoutItemAbsolute'] !== true && c['hidden'] !== true;
+        })
+      : kids;
+    return {
+      box,
+      props,
+      autoW: it.hSizing === 'auto',
+      autoH: it.vSizing === 'auto',
+      columns: tracks(s['layoutGridColumns']),
+      rows: tracks(s['layoutGridRows']),
+      cells,
+      children: children.map((k) => this.flexChild(k, rinv)),
+    };
+  }
+
+  /**
+   * CLJS (`min-size-layout`): the size a fill flex / grid board's own
+   * content needs, in its own frame (its children where they are now).
+   */
+  private contentOf(
+    id: Uuid,
+  ): { kind: 'flex' | 'grid'; width: number; height: number } | undefined {
+    const s = this.objects[id];
+    const kind = layoutKind(s);
+    if (!s || !kind || !isRigid(s.transform)) return undefined;
+    const rinv = invOrId(renderOf(s));
+    const { props, box } = this.layoutInput(id);
+    const stored = storedPadding(s);
+    if (kind === 'grid') {
+      const size = cljsGridContentSize({ ...this.gridInput(id, rinv), storedPadding: stored });
+      return { kind, ...size };
+    }
+    const items = this.flexItems(id, props.dir.endsWith('reverse')).map((k) =>
+      this.flexChild(k, rinv, false),
+    );
+    const b = cljsFlexContentBounds(
+      { box, props, autoW: false, autoH: false, children: items },
+      new Map(items.map((c) => [c.id, c.box])),
+      stored,
+    );
+    return { kind, width: b ? b.width : box.width, height: b ? b.height : box.height };
   }
 
   /** Lay out board `id` once. Returns true when anything moved or resized. */
@@ -429,7 +533,8 @@ export class LayoutWork {
       return false;
     }
     this.laidOut.add(id);
-    const { props, it, kids, visible, box } = this.layoutInput(id);
+    const { props, it, visible, box } = this.layoutInput(id);
+    const cljs = this.renderer === 'svg';
     // Lay out in the board's own frame (rotated / flipped boards included),
     // then map every move and resize back through it.
     const r = renderOf(s);
@@ -437,52 +542,24 @@ export class LayoutWork {
     const toPage = (local: Matrix) => multiply(r, local, rinv);
     let res: LayoutResult;
     if (kind === 'flex') {
-      const inFlow = flexOrder(kids, props.dir.endsWith('reverse')).filter((k) => {
-        const c = this.objects[k]!;
-        return c['layoutItemAbsolute'] !== true && c['hidden'] !== true;
-      });
-      res = solveFlex({
+      const inFlow = this.flexItems(id, props.dir.endsWith('reverse'));
+      const input = {
         box,
         props,
         autoW: visible.length > 0 && it.hSizing === 'auto',
         autoH: visible.length > 0 && it.vSizing === 'auto',
         children: inFlow.map((k) => this.flexChild(k, rinv)),
-      });
+      };
+      res = cljs ? solveFlexCljs({ ...input, storedPadding: storedPadding(s) }) : solveFlex(input);
       if (inFlow.length === 0) {
         res = { ...res, width: box.width, height: box.height };
       }
     } else {
-      const placed = kids.filter((k) => this.objects[k]!['layoutItemAbsolute'] !== true);
-      const cells = Object.values(
-        (s['layoutGridCells'] as Record<string, Rec> | undefined) ?? {},
-      ).map((c): GridCell => {
-        const shapes = (c['shapes'] as Uuid[] | undefined) ?? [];
-        const cell: GridCell = {
-          row: Number(c['row'] ?? 1),
-          column: Number(c['column'] ?? 1),
-          rowSpan: Number(c['rowSpan'] ?? 1),
-          columnSpan: Number(c['columnSpan'] ?? 1),
-        };
-        if (typeof c['alignSelf'] === 'string') cell.alignSelf = c['alignSelf'];
-        if (typeof c['justifySelf'] === 'string') cell.justifySelf = c['justifySelf'];
-        if (shapes[0] && kids.includes(shapes[0])) cell.shape = shapes[0];
-        return cell;
-      });
-      const tracks = (v: unknown): GridTrack[] =>
-        ((v as Rec[] | undefined) ?? []).map((t) => ({
-          type: (t['type'] as GridTrack['type']) ?? 'flex',
-          value: Number(t['value'] ?? 1),
-        }));
-      res = solveGrid({
-        box,
-        props,
-        autoW: it.hSizing === 'auto',
-        autoH: it.vSizing === 'auto',
-        columns: tracks(s['layoutGridColumns']),
-        rows: tracks(s['layoutGridRows']),
-        cells,
-        children: kids.map((k) => this.flexChild(k, rinv)),
-      });
+      const input = this.gridInput(id, rinv);
+      res = cljs ? solveGridCljs({ ...input, storedPadding: storedPadding(s) }) : solveGrid(input);
+      const placed = this.children(id).filter(
+        (k) => this.objects[k]!['layoutItemAbsolute'] !== true,
+      );
       if (placed.length === 0) res = { ...res, width: box.width, height: box.height };
     }
 
@@ -527,9 +604,9 @@ export class LayoutWork {
     return changed;
   }
 
-  private flexChild(k: Uuid, inv: Matrix) {
+  private flexChild(k: Uuid, inv: Matrix, withContent = true) {
     const c = this.objects[k]!;
-    const it = itemProps(c);
+    const it = itemProps(c, this.renderer);
     // An auto-sized text keeps its content size along its grow axes: the
     // editor's layout snaps it back right after a fill resize and does not
     // lay it out again (render-wasm `propagate_transform`), so `fill` has no
@@ -547,6 +624,10 @@ export class LayoutWork {
       ...(it.maxH !== undefined ? { maxH: it.maxH } : {}),
       ...(it.alignSelf ? { alignSelf: it.alignSelf } : {}),
     };
+    if (withContent && this.renderer === 'svg' && (out.hFill || out.vFill)) {
+      const content = this.contentOf(k);
+      if (content) return { ...out, content };
+    }
     return out;
   }
 
@@ -585,7 +666,10 @@ export class LayoutWork {
     if (!jobs.length) return false;
     let res: MeasureOutput[];
     try {
-      res = await measure(jobs.map((j) => j.input));
+      res = await measure(
+        jobs.map((j) => j.input),
+        { renderer: this.renderer },
+      );
     } catch (err) {
       this.warn(`texts resized by the layout could not be measured (${(err as Error).message})`);
       for (const j of jobs) this.textsUnmeasured.add(j.id);

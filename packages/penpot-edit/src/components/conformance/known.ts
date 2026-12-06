@@ -2,9 +2,9 @@
  * Known differences (testing/known-diffs.ts) for the component oracle suites:
  * one tracker for the instance under test, keyed by the running test's name.
  */
-import { afterEach, expect } from 'vitest';
+import { afterAll, afterEach, expect } from 'vitest';
 import { conformanceEnv, frontendInfo } from '../../testing/conformance-env.ts';
-import { knownDiffs } from '../../testing/known-diffs.ts';
+import { knownDiffs, suiteLeftTestsOut } from '../../testing/known-diffs.ts';
 import { oracleRenderer } from './oracle.ts';
 
 const CONF = conformanceEnv();
@@ -15,6 +15,16 @@ const known = knownDiffs({
   version: FRONT?.version,
   renderer: oracleRenderer(),
   out: process.env['PENPOT_KNOWN_DIFFS_OUT'],
+});
+
+// After the file: an entry whose test never ran its comparison (renamed?)
+// fails, unless tests were left out.
+// (vitest hands the suite as the 2nd argument; the 1st must be destructured)
+// oxlint-disable-next-line no-empty-pattern
+afterAll(({}, suite) => {
+  if (suiteLeftTestsOut(suite)) return;
+  const unchecked = known.unchecked();
+  if (unchecked.length) throw new Error(unchecked.join('\n'));
 });
 
 const currentTest = () => expect.getState().currentTestName?.split(' > ').pop() ?? '';

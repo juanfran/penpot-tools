@@ -162,14 +162,20 @@ the tag's sources, shadow-cljs `compile`, ~1 min; needs the Clojure CLI and
 JDK ≥ 23; cached in `tmp/penpot-dev-frontend/<version>`) and copies it into
 the frontend container (gone after `down`). `--require-oracle` turns their
 skip into a failure. `PENPOT_ORACLE_RENDERER=wasm|svg|profile` picks how the
-oracle's editor lays out (default `wasm`, i.e. `?wasm=true`). Where a release's
+oracle's editor lays out (default `wasm`, i.e. `?wasm=true`; `svg` is the
+SVG renderer and its CLJS layout, a profile's default; `profile` follows the
+token's profile setting); the `layout` suite makes the engine lay out the
+same way (`renderer` of the layout pass, see
+[`write-engine.md`](write-engine.md#which-layout-the-editor-runs)). Where a release's
 editor is known to differ from the engine, the case is listed per suite, case
 and version range in
 [`known-diffs.ts`](../packages/penpot-edit/src/testing/known-diffs.ts) with a
 one-line reason: covered diff lines are reported as `known diff` in the
 summary instead of failing, and a listed difference that no longer shows fails
-the run, so the list cannot rot.
+the run, so the list cannot rot; so does an entry whose case never ran its
+comparison (a renamed case).
 
 CI runs the whole set, with the development build and `--require-oracle`, on
 every engine PR and push to main (no cron) and on demand, against Penpot
-`2.19.5` and `latest` (`.github/workflows/conformance.yml`).
+`2.19.5` and `latest` (`.github/workflows/conformance.yml`), then the
+`layout` suite again with `PENPOT_ORACLE_RENDERER=svg` (about 8 min locally).

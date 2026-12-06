@@ -10,6 +10,7 @@ import {
   penpotTextMeasurer,
   simulate,
   touchedIds,
+  writeRenderer,
   type DiffEntry,
   type ReplicaFile,
   type TokenWritePlan,
@@ -126,10 +127,12 @@ export async function completeTexts(
     };
   }
   try {
+    // measured for the renderer the user's editor runs, as the layout pass does
+    const renderer = await writeRenderer(ctx.client, file.teamId);
     const measured = await measureTextChanges(
       file,
       { ...plan, textsToMeasure: texts } as unknown as TokenWritePlan,
-      opts,
+      { ...opts, renderer },
     );
     // Keep what the measured plan does not carry (intents, per-op results…).
     const out: WritePlan = {

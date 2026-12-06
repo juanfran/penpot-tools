@@ -35,6 +35,7 @@ import type { DiffEntry, ReplicaFile, Uuid } from '../types.ts';
 import { CONTAINER_ATTRS, GEOMETRY_ATTRS, ITEM_ATTRS, layoutKind } from './props.ts';
 import { assignCellPositions, reorderGridChildren } from './grid-cells.ts';
 import { LayoutWork, type ReflowOptions, type TextMeasurer } from './reflow.ts';
+import type { EditorRenderer } from '../client/editor-renderer.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -61,6 +62,14 @@ export interface LayoutPassOptions {
   /** Text measurer (penpot-text `measureTexts` bound to the instance). Without it texts resized by the layout lose their position-data (warned). */
   measureText?: TextMeasurer | null;
   maxRounds?: number;
+  /**
+   * Which editor to lay out as: `wasm` (render-wasm's layout) or `svg` (the
+   * CLJS layout of the SVG renderer); texts are measured for it too.
+   * `executeWrite` resolves it per write from the client
+   * (`PenpotWriteClient.editorRenderer`) when unset; elsewhere the default
+   * is `wasm`.
+   */
+  renderer?: EditorRenderer;
   /**
    * `reflowBoards` only: also measure every auto-width / auto-height text in
    * the boards first, as the editor does when it opens a file (its texts
@@ -350,6 +359,7 @@ export async function withLayout(
   const reflowOpts: ReflowOptions = {
     ...(opts.measureText !== undefined ? { measureText: opts.measureText } : {}),
     ...(opts.maxRounds !== undefined ? { maxRounds: opts.maxRounds } : {}),
+    ...(opts.renderer ? { renderer: opts.renderer } : {}),
   };
   for (const [pageId, seeds] of seedsOf(pre, post, seedChanges)) {
     const objects = objectsOf(post, pageId);
@@ -391,6 +401,7 @@ export async function reflowBoards(
   const work = new LayoutWork(objects, {
     ...(opts.measureText !== undefined ? { measureText: opts.measureText } : {}),
     ...(opts.maxRounds !== undefined ? { maxRounds: opts.maxRounds } : {}),
+    ...(opts.renderer ? { renderer: opts.renderer } : {}),
   });
   const seeds: Uuid[] = [];
   const visit = (id: Uuid) => {

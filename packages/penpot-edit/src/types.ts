@@ -174,7 +174,8 @@ export interface WritePlan {
    * Set when the engine re-laid out flex / grid boards after the plan (what
    * the editor does after an edit): how many boards and layers it moved.
    */
-  layout?: { boards: number; layers: number };
+  /** `renderer`: set when the layout followed the editor's CLJS (SVG renderer) layout. */
+  layout?: { boards: number; layers: number; renderer?: 'svg' };
   /** Data removals the plan intends (see {@link PlanIntent}); honoured by the hazard check. */
   intents?: PlanIntent[];
   /** Labels for diff entries (see {@link DiffNote}); appended to their `attrs`. */
@@ -251,6 +252,12 @@ export interface PenpotWriteClient {
     changes: Change[];
     sessionId?: string;
   }): Promise<UpdateFileResponse>;
+  /**
+   * Which renderer (and so which layout) the editor runs for this user in
+   * the team (`client/editor-renderer.ts`). Optional: without it writes lay
+   * out with the WASM rules.
+   */
+  editorRenderer?(teamId?: Uuid): Promise<{ renderer: 'wasm' | 'svg'; reason: string }>;
 }
 
 export type { Change, FileData, Page, Shape, Uuid };

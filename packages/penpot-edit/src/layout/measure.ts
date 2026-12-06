@@ -8,6 +8,10 @@ import { measureTexts, type TextMeasurerOptions } from '@penpot-tools/penpot-tex
 import type { MeasureOutput, TextMeasurer } from './reflow.ts';
 
 export function penpotTextMeasurer(opts: TextMeasurerOptions): TextMeasurer {
-  return async (inputs) =>
-    (await measureTexts(inputs as never, opts)) as unknown as MeasureOutput[];
+  // the layout pass says which renderer it lays out for; the texts follow it
+  return async (inputs, o) =>
+    (await measureTexts(inputs as never, {
+      ...opts,
+      ...(o?.renderer ? { renderer: o.renderer } : {}),
+    })) as unknown as MeasureOutput[];
 }

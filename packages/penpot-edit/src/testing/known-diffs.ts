@@ -70,23 +70,28 @@ export const KNOWN_DIFFS: KnownDiff[] = [
       [
         'parity',
         'planner: instantiate into a flex parent',
-        /^Case\/(Chip|Row)(\/[^./]+)?\./,
+        /^Case\/(Chip|Row)(\/[^./]+)?\.(x|y|width|height|points\[\d\])(:|$)/,
         NESTED_HUG,
       ],
       [
         'parity',
         'planner: main enlarged, synced copy re-hugs',
-        /^Case\/Pill(\/dot)?\./,
+        /^Case\/Pill(\/dot)?\.(x|y|width|height|points\[\d\])(:|$)/,
         NESTED_HUG,
       ],
       [
         'parity',
         'planner: text override on a component copy re-hugs it',
-        /^Case\/Tag(\/label)?\./,
-        AUTOGROW,
+        /^Case\/Tag(\/label)?\.(x|y|width|height|points\[\d\])(:|$)/,
+        NESTED_HUG,
       ],
       ['edit', 'text grows in a hug button', /^Button(\/label)?\.(width|points\[\d\])/, AUTOGROW],
-      ['edit', 'planner: instantiate into a flex parent', /^Case\/Row\//, NESTED_HUG],
+      [
+        'edit',
+        'planner: instantiate into a flex parent',
+        /^Case\/Row(\/[^./]+)+\.(x|y|width|height|points\[\d\])(:|$)/,
+        NESTED_HUG,
+      ],
       [
         'edit',
         'planner: text override on a component copy re-hugs it',
@@ -167,6 +172,11 @@ export interface KnownDiffTracker {
    * diff that covered nothing, i.e. Penpot no longer differs there.
    */
   gone(name: string, check?: string): string[];
+  /**
+   * After the suite: one line per applicable entry whose case/check was never
+   * compared (`take` / `gone`): a renamed case, or one that lost its edit.
+   */
+  unchecked(): string[];
 }
 
 export function knownDiffs(opts: {
@@ -184,8 +194,12 @@ export function knownDiffs(opts: {
       inRange(opts.version, k.penpot),
   );
   const seen = new Set<KnownDiff>();
-  const of = (name: string, check?: string) =>
-    active.filter((k) => k.case === name && k.check === check);
+  const looked = new Set<KnownDiff>();
+  const of = (name: string, check?: string) => {
+    const entries = active.filter((k) => k.case === name && k.check === check);
+    for (const k of entries) looked.add(k);
+    return entries;
+  };
   return {
     active,
     take(name, lines, check) {
@@ -222,5 +236,24 @@ export function knownDiffs(opts: {
             `known diff gone on Penpot ${opts.version ?? '?'} (remove it from testing/known-diffs.ts): ${k.reason}`,
         );
     },
+    unchecked() {
+      return active
+        .filter((k) => !looked.has(k))
+        .map(
+          (k) =>
+            `known diff never checked (case renamed or without a ${k.check ?? 'comparison'}? fix testing/known-diffs.ts): ${k.suite} › ${k.check ? `${k.check} ` : ''}${k.case}`,
+        );
+    },
   };
+}
+
+/**
+ * Whether a vitest suite (what `afterAll` receives) left tests out (skipped,
+ * todo, filtered): then an unchecked known diff may just not have run.
+ */
+export function suiteLeftTestsOut(suite: unknown): boolean {
+  type Task = { mode?: string; tasks?: Task[] };
+  const walk = (t: Task): boolean =>
+    t.mode === 'skip' || t.mode === 'todo' || (t.tasks ?? []).some(walk);
+  return walk(suite as Task);
 }
