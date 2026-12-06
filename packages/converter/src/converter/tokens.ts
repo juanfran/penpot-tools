@@ -1,4 +1,5 @@
 import type { Shape, TextLeaf, TextShape } from '../penpot.types';
+import { trimFloatNoise } from './utils/css';
 
 function getFirstTextLeafFill(shape: TextShape): string | undefined {
   if (!shape.content) return undefined;
@@ -337,7 +338,7 @@ export function extractAllTokens(objects: Record<string, Shape>): TokenInfo[] {
       name,
       category: v.category,
       attribute: v.attribute,
-      value: v.value,
+      value: trimFloatNoise(v.value),
       numericValue: v.numericValue,
       usageCount: v.count,
     });

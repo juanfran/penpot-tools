@@ -11,6 +11,7 @@ import {
 import { IDENTITY_MATRIX } from '../utils/transform';
 import { baseStylesNoTransform } from '../visual/base';
 import { hexOpacityToCss } from '../utils/color';
+import { num } from '../utils/css';
 import { renderShape } from './dispatch';
 import { svgSizeAttrs, vectorContainerSvg } from './vector-svg';
 import { shapeBox } from '../utils/geometry';
@@ -63,7 +64,7 @@ function renderPathElement(shape: PathShape, f: Frame = PAGE): { el: string; def
     const id = `fill-grad-${shape.id}`;
     defs += svgGradient(firstFill.fillColorGradient, gradFrame(shape, f), id);
     fillAttr = `url(#${id})`;
-    if ((firstFill.fillOpacity ?? 1) < 1) fillOpacityAttr = String(firstFill.fillOpacity);
+    if ((firstFill.fillOpacity ?? 1) < 1) fillOpacityAttr = num(firstFill.fillOpacity ?? 1);
   } else if (firstFill?.fillColor) {
     fillAttr = hexOpacityToCss(firstFill.fillColor, firstFill.fillOpacity ?? 1);
   }
@@ -74,7 +75,8 @@ function renderPathElement(shape: PathShape, f: Frame = PAGE): { el: string; def
     const id = `stroke-grad-${shape.id}`;
     defs += svgGradient(firstStroke.strokeColorGradient, gradFrame(shape, f), id);
     strokeAttr = `url(#${id})`;
-    if ((firstStroke.strokeOpacity ?? 1) < 1) strokeOpacityAttr = String(firstStroke.strokeOpacity);
+    if ((firstStroke.strokeOpacity ?? 1) < 1)
+      strokeOpacityAttr = num(firstStroke.strokeOpacity ?? 1);
   } else if (firstStroke?.strokeColor) {
     strokeAttr = hexOpacityToCss(firstStroke.strokeColor, firstStroke.strokeOpacity ?? 1);
   }

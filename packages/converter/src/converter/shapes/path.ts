@@ -10,6 +10,7 @@ import { blurToStyle } from '../visual/blur';
 import { shadowsToStyle } from '../visual/shadows';
 import { radiusToStyle } from '../visual/radius';
 import { hexOpacityToCss } from '../utils/color';
+import { num } from '../utils/css';
 import { shapeBox } from '../utils/geometry';
 import { svgSizeAttrs } from './vector-svg';
 import { compactPathD, pathContentToD, svgNum } from '../utils/path-content';
@@ -173,7 +174,7 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
   }
   const fillOpacityAttr =
     firstFill?.fillColorGradient && (firstFill.fillOpacity ?? 1) < 1
-      ? String(firstFill.fillOpacity)
+      ? num(firstFill.fillOpacity ?? 1)
       : undefined;
 
   let strokeColor: string | undefined;
@@ -182,7 +183,8 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
     const gradId = `stroke-grad-${shape.id}`;
     defsInner += svgGradient(firstStroke.strokeColorGradient, gradFrame, gradId);
     strokeColor = `url(#${gradId})`;
-    if ((firstStroke.strokeOpacity ?? 1) < 1) strokeOpacityAttr = String(firstStroke.strokeOpacity);
+    if ((firstStroke.strokeOpacity ?? 1) < 1)
+      strokeOpacityAttr = num(firstStroke.strokeOpacity ?? 1);
   } else if (firstStroke?.strokeColor && !(ctx.compact && firstStroke.strokeOpacity === 0)) {
     strokeColor = hexOpacityToCss(firstStroke.strokeColor, firstStroke.strokeOpacity);
   }

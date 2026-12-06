@@ -11,9 +11,25 @@ const CONVERT_GUIDE = `# Converting Penpot designs to your target framework
 
 \`get_html\` (default mode) returns class-based HTML or JSX (CSS classes named
 after the layers, or Tailwind utilities with \`styling:'tailwind'\`), the
-matching CSS, \`var(--token, fallback)\` for design tokens, a \`fontsUsed\`
-summary and the design comments. Pass \`includeFontsCss:true\` only if you need
-the raw \`@font-face\` block.
+matching CSS, a \`fontsUsed\` summary and the design comments. Pass
+\`includeFontsCss:true\` only if you need the raw \`@font-face\` block.
+
+What it already carries from the design system:
+
+- **Design system** block: every applied token is \`var(--token, value)\` in
+  the code (never inlined), library colours \`var(--color-<name>, value)\`,
+  library typographies one \`typo-<name>\` class each; the block defines them
+  (\`:root\` + the \`typo-*\` classes; Tailwind: add those as \`@utility\`).
+- **Components used**: copies carry \`data-component\` (and \`data-variant\`);
+  the list gives name, variant, count and the main's id.
+- **Sizing**: fill is \`flex: 1\` / \`align-self: stretch\`, hug has no length,
+  fixed keeps px.
+- **Icons**: a board / group of only vectors is ONE \`<svg viewBox>\`, one-colour
+  ones in \`currentColor\`; an icon used twice or more is defined once
+  (\`<symbol>\` + \`<use>\`, or a JSX component).
+- **Budget**: past \`maxChars\` (default 40000) the answer is an outline of the
+  parts (ids, sizes) and the exact \`get_html\` calls for each; nothing is cut.
+  \`maxChars: 0\` returns everything.
 
 It mirrors the Penpot layer tree literally. Do NOT paste it verbatim:
 
@@ -22,16 +38,15 @@ It mirrors the Penpot layer tree literally. Do NOT paste it verbatim:
    its components when the visual matches.
 2. Replace generic \`<div>\`s with semantic tags (header, nav, main, section,
    h1–h6, p, ul/li, button, a, input, label, form). Drop wrappers that only
-   group layers in the designer. The response's \`## Notes\` lists candidates.
+   group layers in the designer.
 3. Keep the layout intent (flex, grid, spacing) in the target's idiom.
-4. Keep design tokens: port the \`:root\` block (or the Tailwind theme) and
-   reference \`var(--token)\`; never inline a hex when a token exists.
-5. Prefer normal flow + flex/grid over the absolute positions a canvas needs;
+4. Keep the design-system names: port the block (or the Tailwind theme) and
+   reference \`var(--…)\` / \`typo-…\`; never inline a value a name exists for.
+5. Reuse your components for \`data-component\` copies (one component per
+   entry of "Components used"), your icon set for icons.
+6. Prefer normal flow + flex/grid over the absolute positions a canvas needs;
    keep \`position:absolute\` only where the design overlaps things.
-6. Images: use the project's asset mechanism (\`download_asset\` gets the bytes).
-7. Icons: a board / group of only vectors arrives as ONE \`<svg viewBox="0 0 w h">\`
-   in its own coordinates — use the project's icon set when one matches,
-   else keep it as an inline SVG / icon component.
+7. Images: use the project's asset mechanism (\`download_asset\` gets the bytes).
 
 Call \`get_html({ includeScreenshot: true })\` to get the code and Penpot's own
 render in one round trip.

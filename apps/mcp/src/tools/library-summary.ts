@@ -2,6 +2,7 @@
  * Compact view of a file's token library, colours and typographies: what
  * the write tools can reference by name, and each token's CSS variable.
  */
+import { trimFloatNoise } from '@penpot-tools/converter';
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
 import { effectiveStatus, resolveTokens, type ReplicaFile } from '@penpot-tools/penpot-edit';
 
@@ -14,7 +15,7 @@ type Resolved = Map<
 >;
 
 function short(v: unknown): string {
-  const s = typeof v === 'string' ? v : JSON.stringify(v);
+  const s = trimFloatNoise(typeof v === 'string' ? v : JSON.stringify(v));
   return s.length > 80 ? `${s.slice(0, 77)}…` : s;
 }
 
@@ -110,7 +111,7 @@ export function librarySummary(file: ReplicaFile): string {
         .slice(0, 100)
         .map(
           (c) =>
-            `${c['path'] ? `${c['path']} / ` : ''}${c['name']} ${c['color'] ?? (c['gradient'] ? 'gradient' : '')}${c['opacity'] !== undefined && c['opacity'] !== 1 ? `@${c['opacity']}` : ''}`,
+            `${c['path'] ? `${c['path']} / ` : ''}${c['name']} ${c['color'] ?? (c['gradient'] ? 'gradient' : '')}${c['opacity'] !== undefined && c['opacity'] !== 1 ? `@${Math.round(Number(c['opacity']) * 1e4) / 1e4}` : ''}`,
         )
         .join('; ')}`,
     );

@@ -73,6 +73,18 @@ function applyTokens(tokens?: Map<string, string>): void {
   if (!existing) document.head.appendChild(style);
 }
 
+function applyCss(css?: string): void {
+  const existing = document.querySelector<HTMLStyleElement>('style[data-penpot-code-css]');
+  if (!css) {
+    existing?.remove();
+    return;
+  }
+  const style = existing ?? document.createElement('style');
+  style.dataset.penpotCodeCss = '';
+  style.textContent = css;
+  if (!existing) document.head.appendChild(style);
+}
+
 async function waitForImages(root: HTMLElement): Promise<void> {
   const imgs = Array.from(root.querySelectorAll('img'));
   await Promise.all(
@@ -91,6 +103,8 @@ export interface MountOptions {
   html: string;
   fonts?: FontInfo[];
   tokens?: Map<string, string>;
+  /** Extra stylesheet (the code export's typography classes). */
+  css?: string;
 }
 
 /**
@@ -98,12 +112,13 @@ export interface MountOptions {
  * and waits for fonts/images to finish loading so the screenshot is deterministic.
  * Returns the container element to pass to `expect(...).toMatchScreenshot()`.
  */
-export async function mount({ html, fonts, tokens }: MountOptions): Promise<HTMLElement> {
+export async function mount({ html, fonts, tokens, css }: MountOptions): Promise<HTMLElement> {
   const prev = document.getElementById('penpot-root');
   prev?.remove();
 
   injectPreflight();
   applyTokens(tokens);
+  applyCss(css);
 
   if (fonts && fonts.length > 0) await injectPenpotFonts(fonts);
 

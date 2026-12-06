@@ -1,0 +1,1936 @@
+{
+  "id": "nav-sidebar-page",
+  "name": "Nav sidebar",
+  "objects": {
+    "00000000-0000-0000-0000-000000000000": {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "type": "frame",
+      "name": "Root",
+      "parentId": "00000000-0000-0000-0000-000000000000",
+      "frameId": "00000000-0000-0000-0000-000000000000",
+      "x": 0,
+      "y": 0,
+      "width": 280,
+      "height": 341,
+      "selrect": {
+        "x": 0,
+        "y": 0,
+        "width": 280,
+        "height": 341,
+        "x1": 0,
+        "y1": 0,
+        "x2": 280,
+        "y2": 341
+      },
+      "points": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 280,
+          "y": 0
+        },
+        {
+          "x": 280,
+          "y": 341
+        },
+        {
+          "x": 0,
+          "y": 341
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [
+        {
+          "fillColor": "#f3f4f6",
+          "fillOpacity": 1
+        }
+      ],
+      "strokes": [],
+      "shapes": ["sidebar"]
+    },
+    "title": {
+      "id": "title",
+      "type": "text",
+      "name": "Title",
+      "parentId": "sidebar",
+      "frameId": "sidebar",
+      "x": 56,
+      "y": 56,
+      "width": 168,
+      "height": 20,
+      "selrect": {
+        "x": 56,
+        "y": 56,
+        "width": 168,
+        "height": 20,
+        "x1": 56,
+        "y1": 56,
+        "x2": 224,
+        "y2": 76
+      },
+      "points": [
+        {
+          "x": 56,
+          "y": 56
+        },
+        {
+          "x": 224,
+          "y": 56
+        },
+        {
+          "x": 224,
+          "y": 76
+        },
+        {
+          "x": 56,
+          "y": 76
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [],
+      "strokes": [],
+      "content": {
+        "type": "root",
+        "verticalAlign": "top",
+        "children": [
+          {
+            "type": "paragraph-set",
+            "children": [
+              {
+                "fontFamily": "Inter",
+                "fontId": "gfont-inter",
+                "fontVariantId": "regular",
+                "fontSize": "16",
+                "fontWeight": "600",
+                "fontStyle": "normal",
+                "lineHeight": "1.25",
+                "letterSpacing": "0",
+                "textTransform": "none",
+                "textDecoration": "none",
+                "textAlign": "left",
+                "typographyRefId": "70000000-0000-4000-8000-000000000001",
+                "typographyRefFile": "f0000000-0000-4000-8000-00000000b001",
+                "fills": [
+                  {
+                    "fillColor": "#1f2937",
+                    "fillOpacity": 1,
+                    "fillColorRefId": "c0000000-0000-4000-8000-000000000004",
+                    "fillColorRefFile": "f0000000-0000-4000-8000-00000000b001"
+                  }
+                ],
+                "type": "paragraph",
+                "children": [
+                  {
+                    "text": "Workspace",
+                    "fontFamily": "Inter",
+                    "fontId": "gfont-inter",
+                    "fontVariantId": "regular",
+                    "fontSize": "16",
+                    "fontWeight": "600",
+                    "fontStyle": "normal",
+                    "lineHeight": "1.25",
+                    "letterSpacing": "0",
+                    "textTransform": "none",
+                    "textDecoration": "none",
+                    "textAlign": "left",
+                    "typographyRefId": "70000000-0000-4000-8000-000000000001",
+                    "typographyRefFile": "f0000000-0000-4000-8000-00000000b001",
+                    "fills": [
+                      {
+                        "fillColor": "#1f2937",
+                        "fillOpacity": 1,
+                        "fillColorRefId": "c0000000-0000-4000-8000-000000000004",
+                        "fillColorRefFile": "f0000000-0000-4000-8000-00000000b001"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "growType": "auto-height",
+      "layoutItemHSizing": "fill",
+      "layoutItemVSizing": "auto"
+    },
+    "nav-item-1": {
+      "id": "nav-item-1",
+      "type": "frame",
+      "name": "Nav item",
+      "parentId": "sidebar",
+      "frameId": "sidebar",
+      "x": 56,
+      "y": 80,
+      "width": 168,
+      "height": 36,
+      "selrect": {
+        "x": 56,
+        "y": 80,
+        "width": 168,
+        "height": 36,
+        "x1": 56,
+        "y1": 80,
+        "x2": 224,
+        "y2": 116
+      },
+      "points": [
+        {
+          "x": 56,
+          "y": 80
+        },
+        {
+          "x": 224,
+          "y": 80
+        },
+        {
+          "x": 224,
+          "y": 116
+        },
+        {
+          "x": 56,
+          "y": 116
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [
+        {
+          "fillColor": "#eef2ff",
+          "fillOpacity": 1,
+          "fillColorRefId": "c0000000-0000-4000-8000-000000000003",
+          "fillColorRefFile": "f0000000-0000-4000-8000-00000000b001"
+        }
+      ],
+      "strokes": [],
+      "layout": "flex",
+      "layoutFlexDir": "row",
+      "layoutAlignItems": "center",
+      "layoutJustifyContent": "start",
+      "layoutPadding": {
+        "p1": 8,
+        "p2": 8,
+        "p3": 8,
+        "p4": 8
+      },
+      "layoutGap": {
+        "rowGap": 0,
+        "columnGap": 8
+      },
+      "layoutItemHSizing": "fill",
+      "layoutItemVSizing": "auto",
+      "r1": 8,
+      "r2": 8,
+      "r3": 8,
+      "r4": 8,
+      "componentId": "0c000000-0000-4000-8000-000000000001",
+      "componentFile": "f0000000-0000-4000-8000-00000000b001",
+      "componentRoot": true,
+      "shapeRef": "0c000000-0000-4000-8000-0000000000a1",
+      "shapes": ["nav-item-1-label", "nav-item-1-icon"]
+    },
+    "nav-item-1-icon": {
+      "id": "nav-item-1-icon",
+      "type": "group",
+      "name": "Icon",
+      "parentId": "nav-item-1",
+      "frameId": "nav-item-1",
+      "x": 64,
+      "y": 88,
+      "width": 20,
+      "height": 20,
+      "selrect": {
+        "x": 64,
+        "y": 88,
+        "width": 20,
+        "height": 20,
+        "x1": 64,
+        "y1": 88,
+        "x2": 84,
+        "y2": 108
+      },
+      "points": [
+        {
+          "x": 64,
+          "y": 88
+        },
+        {
+          "x": 84,
+          "y": 88
+        },
+        {
+          "x": 84,
+          "y": 108
+        },
+        {
+          "x": 64,
+          "y": 108
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [],
+      "strokes": [],
+      "shapes": ["nav-item-1-icon-path"]
+    },
+    "nav-item-1-icon-path": {
+      "id": "nav-item-1-icon-path",
+      "type": "path",
+      "name": "Vector",
+      "parentId": "nav-item-1-icon",
+      "frameId": "nav-item-1",
+      "x": 64,
+      "y": 88,
+      "width": 20,
+      "height": 20,
+      "selrect": {
+        "x": 64,
+        "y": 88,
+        "width": 20,
+        "height": 20,
+        "x1": 64,
+        "y1": 88,
+        "x2": 84,
+        "y2": 108
+      },
+      "points": [
+        {
+          "x": 64,
+          "y": 88
+        },
+        {
+          "x": 84,
+          "y": 88
+        },
+        {
+          "x": 84,
+          "y": 108
+        },
+        {
+          "x": 64,
+          "y": 108
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [
+        {
+          "fillColor": "#6b7280",
+          "fillOpacity": 1
+        }
+      ],
+      "strokes": [],
+      "content": "M66,90 L73,90 L73,97 L66,97 Z M75,90 L82,90 L82,97 L75,97 Z M66,99 L73,99 L73,106 L66,106 Z M75,99 L82,99 L82,106 L75,106 Z"
+    },
+    "nav-item-1-label": {
+      "id": "nav-item-1-label",
+      "type": "text",
+      "name": "Label",
+      "parentId": "nav-item-1",
+      "frameId": "nav-item-1",
+      "x": 92,
+      "y": 88,
+      "width": 124,
+      "height": 20,
+      "selrect": {
+        "x": 92,
+        "y": 88,
+        "width": 124,
+        "height": 20,
+        "x1": 92,
+        "y1": 88,
+        "x2": 216,
+        "y2": 108
+      },
+      "points": [
+        {
+          "x": 92,
+          "y": 88
+        },
+        {
+          "x": 216,
+          "y": 88
+        },
+        {
+          "x": 216,
+          "y": 108
+        },
+        {
+          "x": 92,
+          "y": 108
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [],
+      "strokes": [],
+      "content": {
+        "type": "root",
+        "verticalAlign": "top",
+        "children": [
+          {
+            "type": "paragraph-set",
+            "children": [
+              {
+                "fontFamily": "Inter",
+                "fontId": "gfont-inter",
+                "fontVariantId": "regular",
+                "fontSize": "14",
+                "fontWeight": "400",
+                "fontStyle": "normal",
+                "lineHeight": "1.4285714285714286",
+                "letterSpacing": "0",
+                "textTransform": "none",
+                "textDecoration": "none",
+                "textAlign": "left",
+                "typographyRefId": "70000000-0000-4000-8000-000000000002",
+                "typographyRefFile": "f0000000-0000-4000-8000-00000000b001",
+                "fills": [
+                  {
+                    "fillColor": "#4338ca",
+                    "fillOpacity": 1,
+                    "fillColorRefId": "c0000000-0000-4000-8000-000000000005",
+                    "fillColorRefFile": "f0000000-0000-4000-8000-00000000b001"
+                  }
+                ],
+                "type": "paragraph",
+                "children": [
+                  {
+                    "text": "Overview",
+                    "fontFamily": "Inter",
+                    "fontId": "gfont-inter",
+                    "fontVariantId": "regular",
+                    "fontSize": "14",
+                    "fontWeight": "400",
+                    "fontStyle": "normal",
+                    "lineHeight": "1.4285714285714286",
+                    "letterSpacing": "0",
+                    "textTransform": "none",
+                    "textDecoration": "none",
+                    "textAlign": "left",
+                    "typographyRefId": "70000000-0000-4000-8000-000000000002",
+                    "typographyRefFile": "f0000000-0000-4000-8000-00000000b001",
+                    "fills": [
+                      {
+                        "fillColor": "#4338ca",
+                        "fillOpacity": 1,
+                        "fillColorRefId": "c0000000-0000-4000-8000-000000000005",
+                        "fillColorRefFile": "f0000000-0000-4000-8000-00000000b001"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "growType": "auto-height",
+      "layoutItemHSizing": "fill",
+      "layoutItemVSizing": "auto"
+    },
+    "nav-item-2": {
+      "id": "nav-item-2",
+      "type": "frame",
+      "name": "Nav item",
+      "parentId": "sidebar",
+      "frameId": "sidebar",
+      "x": 56,
+      "y": 120,
+      "width": 168,
+      "height": 36,
+      "selrect": {
+        "x": 56,
+        "y": 120,
+        "width": 168,
+        "height": 36,
+        "x1": 56,
+        "y1": 120,
+        "x2": 224,
+        "y2": 156
+      },
+      "points": [
+        {
+          "x": 56,
+          "y": 120
+        },
+        {
+          "x": 224,
+          "y": 120
+        },
+        {
+          "x": 224,
+          "y": 156
+        },
+        {
+          "x": 56,
+          "y": 156
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [],
+      "strokes": [],
+      "layout": "flex",
+      "layoutFlexDir": "row",
+      "layoutAlignItems": "center",
+      "layoutJustifyContent": "start",
+      "layoutPadding": {
+        "p1": 8,
+        "p2": 8,
+        "p3": 8,
+        "p4": 8
+      },
+      "layoutGap": {
+        "rowGap": 0,
+        "columnGap": 8
+      },
+      "layoutItemHSizing": "fill",
+      "layoutItemVSizing": "auto",
+      "r1": 8,
+      "r2": 8,
+      "r3": 8,
+      "r4": 8,
+      "componentId": "0c000000-0000-4000-8000-000000000001",
+      "componentFile": "f0000000-0000-4000-8000-00000000b001",
+      "componentRoot": true,
+      "shapeRef": "0c000000-0000-4000-8000-0000000000a1",
+      "shapes": ["nav-item-2-label", "nav-item-2-icon"]
+    },
+    "nav-item-2-icon": {
+      "id": "nav-item-2-icon",
+      "type": "group",
+      "name": "Icon",
+      "parentId": "nav-item-2",
+      "frameId": "nav-item-2",
+      "x": 64,
+      "y": 128,
+      "width": 20,
+      "height": 20,
+      "selrect": {
+        "x": 64,
+        "y": 128,
+        "width": 20,
+        "height": 20,
+        "x1": 64,
+        "y1": 128,
+        "x2": 84,
+        "y2": 148
+      },
+      "points": [
+        {
+          "x": 64,
+          "y": 128
+        },
+        {
+          "x": 84,
+          "y": 128
+        },
+        {
+          "x": 84,
+          "y": 148
+        },
+        {
+          "x": 64,
+          "y": 148
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [],
+      "strokes": [],
+      "shapes": ["nav-item-2-icon-path"]
+    },
+    "nav-item-2-icon-path": {
+      "id": "nav-item-2-icon-path",
+      "type": "path",
+      "name": "Vector",
+      "parentId": "nav-item-2-icon",
+      "frameId": "nav-item-2",
+      "x": 64,
+      "y": 128,
+      "width": 20,
+      "height": 20,
+      "selrect": {
+        "x": 64,
+        "y": 128,
+        "width": 20,
+        "height": 20,
+        "x1": 64,
+        "y1": 128,
+        "x2": 84,
+        "y2": 148
+      },
+      "points": [
+        {
+          "x": 64,
+          "y": 128
+        },
+        {
+          "x": 84,
+          "y": 128
+        },
+        {
+          "x": 84,
+          "y": 148
+        },
+        {
+          "x": 64,
+          "y": 148
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [
+        {
+          "fillColor": "#6b7280",
+          "fillOpacity": 1
+        }
+      ],
+      "strokes": [],
+      "content": "M66,130 L73,130 L73,137 L66,137 Z M75,130 L82,130 L82,137 L75,137 Z M66,139 L73,139 L73,146 L66,146 Z M75,139 L82,139 L82,146 L75,146 Z"
+    },
+    "nav-item-2-label": {
+      "id": "nav-item-2-label",
+      "type": "text",
+      "name": "Label",
+      "parentId": "nav-item-2",
+      "frameId": "nav-item-2",
+      "x": 92,
+      "y": 128,
+      "width": 124,
+      "height": 20,
+      "selrect": {
+        "x": 92,
+        "y": 128,
+        "width": 124,
+        "height": 20,
+        "x1": 92,
+        "y1": 128,
+        "x2": 216,
+        "y2": 148
+      },
+      "points": [
+        {
+          "x": 92,
+          "y": 128
+        },
+        {
+          "x": 216,
+          "y": 128
+        },
+        {
+          "x": 216,
+          "y": 148
+        },
+        {
+          "x": 92,
+          "y": 148
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [],
+      "strokes": [],
+      "content": {
+        "type": "root",
+        "verticalAlign": "top",
+        "children": [
+          {
+            "type": "paragraph-set",
+            "children": [
+              {
+                "fontFamily": "Inter",
+                "fontId": "gfont-inter",
+                "fontVariantId": "regular",
+                "fontSize": "14",
+                "fontWeight": "400",
+                "fontStyle": "normal",
+                "lineHeight": "1.4285714285714286",
+                "letterSpacing": "0",
+                "textTransform": "none",
+                "textDecoration": "none",
+                "textAlign": "left",
+                "typographyRefId": "70000000-0000-4000-8000-000000000002",
+                "typographyRefFile": "f0000000-0000-4000-8000-00000000b001",
+                "fills": [
+                  {
+                    "fillColor": "#1f2937",
+                    "fillOpacity": 1,
+                    "fillColorRefId": "c0000000-0000-4000-8000-000000000004",
+                    "fillColorRefFile": "f0000000-0000-4000-8000-00000000b001"
+                  }
+                ],
+                "type": "paragraph",
+                "children": [
+                  {
+                    "text": "Projects",
+                    "fontFamily": "Inter",
+                    "fontId": "gfont-inter",
+                    "fontVariantId": "regular",
+                    "fontSize": "14",
+                    "fontWeight": "400",
+                    "fontStyle": "normal",
+                    "lineHeight": "1.4285714285714286",
+                    "letterSpacing": "0",
+                    "textTransform": "none",
+                    "textDecoration": "none",
+                    "textAlign": "left",
+                    "typographyRefId": "70000000-0000-4000-8000-000000000002",
+                    "typographyRefFile": "f0000000-0000-4000-8000-00000000b001",
+                    "fills": [
+                      {
+                        "fillColor": "#1f2937",
+                        "fillOpacity": 1,
+                        "fillColorRefId": "c0000000-0000-4000-8000-000000000004",
+                        "fillColorRefFile": "f0000000-0000-4000-8000-00000000b001"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "growType": "auto-height",
+      "layoutItemHSizing": "fill",
+      "layoutItemVSizing": "auto"
+    },
+    "nav-item-3": {
+      "id": "nav-item-3",
+      "type": "frame",
+      "name": "Nav item",
+      "parentId": "sidebar",
+      "frameId": "sidebar",
+      "x": 56,
+      "y": 160,
+      "width": 168,
+      "height": 36,
+      "selrect": {
+        "x": 56,
+        "y": 160,
+        "width": 168,
+        "height": 36,
+        "x1": 56,
+        "y1": 160,
+        "x2": 224,
+        "y2": 196
+      },
+      "points": [
+        {
+          "x": 56,
+          "y": 160
+        },
+        {
+          "x": 224,
+          "y": 160
+        },
+        {
+          "x": 224,
+          "y": 196
+        },
+        {
+          "x": 56,
+          "y": 196
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [],
+      "strokes": [],
+      "layout": "flex",
+      "layoutFlexDir": "row",
+      "layoutAlignItems": "center",
+      "layoutJustifyContent": "start",
+      "layoutPadding": {
+        "p1": 8,
+        "p2": 8,
+        "p3": 8,
+        "p4": 8
+      },
+      "layoutGap": {
+        "rowGap": 0,
+        "columnGap": 8
+      },
+      "layoutItemHSizing": "fill",
+      "layoutItemVSizing": "auto",
+      "r1": 8,
+      "r2": 8,
+      "r3": 8,
+      "r4": 8,
+      "componentId": "0c000000-0000-4000-8000-000000000001",
+      "componentFile": "f0000000-0000-4000-8000-00000000b001",
+      "componentRoot": true,
+      "shapeRef": "0c000000-0000-4000-8000-0000000000a1",
+      "shapes": ["nav-item-3-label", "nav-item-3-icon"]
+    },
+    "nav-item-3-icon": {
+      "id": "nav-item-3-icon",
+      "type": "group",
+      "name": "Icon",
+      "parentId": "nav-item-3",
+      "frameId": "nav-item-3",
+      "x": 64,
+      "y": 168,
+      "width": 20,
+      "height": 20,
+      "selrect": {
+        "x": 64,
+        "y": 168,
+        "width": 20,
+        "height": 20,
+        "x1": 64,
+        "y1": 168,
+        "x2": 84,
+        "y2": 188
+      },
+      "points": [
+        {
+          "x": 64,
+          "y": 168
+        },
+        {
+          "x": 84,
+          "y": 168
+        },
+        {
+          "x": 84,
+          "y": 188
+        },
+        {
+          "x": 64,
+          "y": 188
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [],
+      "strokes": [],
+      "shapes": ["nav-item-3-icon-path"]
+    },
+    "nav-item-3-icon-path": {
+      "id": "nav-item-3-icon-path",
+      "type": "path",
+      "name": "Vector",
+      "parentId": "nav-item-3-icon",
+      "frameId": "nav-item-3",
+      "x": 64,
+      "y": 168,
+      "width": 20,
+      "height": 20,
+      "selrect": {
+        "x": 64,
+        "y": 168,
+        "width": 20,
+        "height": 20,
+        "x1": 64,
+        "y1": 168,
+        "x2": 84,
+        "y2": 188
+      },
+      "points": [
+        {
+          "x": 64,
+          "y": 168
+        },
+        {
+          "x": 84,
+          "y": 168
+        },
+        {
+          "x": 84,
+          "y": 188
+        },
+        {
+          "x": 64,
+          "y": 188
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [
+        {
+          "fillColor": "#6b7280",
+          "fillOpacity": 1
+        }
+      ],
+      "strokes": [],
+      "content": "M66,170 L73,170 L73,177 L66,177 Z M75,170 L82,170 L82,177 L75,177 Z M66,179 L73,179 L73,186 L66,186 Z M75,179 L82,179 L82,186 L75,186 Z"
+    },
+    "nav-item-3-label": {
+      "id": "nav-item-3-label",
+      "type": "text",
+      "name": "Label",
+      "parentId": "nav-item-3",
+      "frameId": "nav-item-3",
+      "x": 92,
+      "y": 168,
+      "width": 124,
+      "height": 20,
+      "selrect": {
+        "x": 92,
+        "y": 168,
+        "width": 124,
+        "height": 20,
+        "x1": 92,
+        "y1": 168,
+        "x2": 216,
+        "y2": 188
+      },
+      "points": [
+        {
+          "x": 92,
+          "y": 168
+        },
+        {
+          "x": 216,
+          "y": 168
+        },
+        {
+          "x": 216,
+          "y": 188
+        },
+        {
+          "x": 92,
+          "y": 188
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [],
+      "strokes": [],
+      "content": {
+        "type": "root",
+        "verticalAlign": "top",
+        "children": [
+          {
+            "type": "paragraph-set",
+            "children": [
+              {
+                "fontFamily": "Inter",
+                "fontId": "gfont-inter",
+                "fontVariantId": "regular",
+                "fontSize": "14",
+                "fontWeight": "400",
+                "fontStyle": "normal",
+                "lineHeight": "1.4285714285714286",
+                "letterSpacing": "0",
+                "textTransform": "none",
+                "textDecoration": "none",
+                "textAlign": "left",
+                "typographyRefId": "70000000-0000-4000-8000-000000000002",
+                "typographyRefFile": "f0000000-0000-4000-8000-00000000b001",
+                "fills": [
+                  {
+                    "fillColor": "#1f2937",
+                    "fillOpacity": 1,
+                    "fillColorRefId": "c0000000-0000-4000-8000-000000000004",
+                    "fillColorRefFile": "f0000000-0000-4000-8000-00000000b001"
+                  }
+                ],
+                "type": "paragraph",
+                "children": [
+                  {
+                    "text": "Reports",
+                    "fontFamily": "Inter",
+                    "fontId": "gfont-inter",
+                    "fontVariantId": "regular",
+                    "fontSize": "14",
+                    "fontWeight": "400",
+                    "fontStyle": "normal",
+                    "lineHeight": "1.4285714285714286",
+                    "letterSpacing": "0",
+                    "textTransform": "none",
+                    "textDecoration": "none",
+                    "textAlign": "left",
+                    "typographyRefId": "70000000-0000-4000-8000-000000000002",
+                    "typographyRefFile": "f0000000-0000-4000-8000-00000000b001",
+                    "fills": [
+                      {
+                        "fillColor": "#1f2937",
+                        "fillOpacity": 1,
+                        "fillColorRefId": "c0000000-0000-4000-8000-000000000004",
+                        "fillColorRefFile": "f0000000-0000-4000-8000-00000000b001"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "growType": "auto-height",
+      "layoutItemHSizing": "fill",
+      "layoutItemVSizing": "auto"
+    },
+    "nav-item-4": {
+      "id": "nav-item-4",
+      "type": "frame",
+      "name": "Nav item",
+      "parentId": "sidebar",
+      "frameId": "sidebar",
+      "x": 56,
+      "y": 200,
+      "width": 168,
+      "height": 36,
+      "selrect": {
+        "x": 56,
+        "y": 200,
+        "width": 168,
+        "height": 36,
+        "x1": 56,
+        "y1": 200,
+        "x2": 224,
+        "y2": 236
+      },
+      "points": [
+        {
+          "x": 56,
+          "y": 200
+        },
+        {
+          "x": 224,
+          "y": 200
+        },
+        {
+          "x": 224,
+          "y": 236
+        },
+        {
+          "x": 56,
+          "y": 236
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [],
+      "strokes": [],
+      "layout": "flex",
+      "layoutFlexDir": "row",
+      "layoutAlignItems": "center",
+      "layoutJustifyContent": "start",
+      "layoutPadding": {
+        "p1": 8,
+        "p2": 8,
+        "p3": 8,
+        "p4": 8
+      },
+      "layoutGap": {
+        "rowGap": 0,
+        "columnGap": 8
+      },
+      "layoutItemHSizing": "fill",
+      "layoutItemVSizing": "auto",
+      "r1": 8,
+      "r2": 8,
+      "r3": 8,
+      "r4": 8,
+      "componentId": "0c000000-0000-4000-8000-000000000001",
+      "componentFile": "f0000000-0000-4000-8000-00000000b001",
+      "componentRoot": true,
+      "shapeRef": "0c000000-0000-4000-8000-0000000000a1",
+      "shapes": ["nav-item-4-label", "nav-item-4-icon"]
+    },
+    "nav-item-4-icon": {
+      "id": "nav-item-4-icon",
+      "type": "group",
+      "name": "Icon",
+      "parentId": "nav-item-4",
+      "frameId": "nav-item-4",
+      "x": 64,
+      "y": 208,
+      "width": 20,
+      "height": 20,
+      "selrect": {
+        "x": 64,
+        "y": 208,
+        "width": 20,
+        "height": 20,
+        "x1": 64,
+        "y1": 208,
+        "x2": 84,
+        "y2": 228
+      },
+      "points": [
+        {
+          "x": 64,
+          "y": 208
+        },
+        {
+          "x": 84,
+          "y": 208
+        },
+        {
+          "x": 84,
+          "y": 228
+        },
+        {
+          "x": 64,
+          "y": 228
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [],
+      "strokes": [],
+      "shapes": ["nav-item-4-icon-path"]
+    },
+    "nav-item-4-icon-path": {
+      "id": "nav-item-4-icon-path",
+      "type": "path",
+      "name": "Vector",
+      "parentId": "nav-item-4-icon",
+      "frameId": "nav-item-4",
+      "x": 64,
+      "y": 208,
+      "width": 20,
+      "height": 20,
+      "selrect": {
+        "x": 64,
+        "y": 208,
+        "width": 20,
+        "height": 20,
+        "x1": 64,
+        "y1": 208,
+        "x2": 84,
+        "y2": 228
+      },
+      "points": [
+        {
+          "x": 64,
+          "y": 208
+        },
+        {
+          "x": 84,
+          "y": 208
+        },
+        {
+          "x": 84,
+          "y": 228
+        },
+        {
+          "x": 64,
+          "y": 228
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [
+        {
+          "fillColor": "#6b7280",
+          "fillOpacity": 1
+        }
+      ],
+      "strokes": [],
+      "content": "M74,210 L82,218 L74,226 L66,218 Z"
+    },
+    "nav-item-4-label": {
+      "id": "nav-item-4-label",
+      "type": "text",
+      "name": "Label",
+      "parentId": "nav-item-4",
+      "frameId": "nav-item-4",
+      "x": 92,
+      "y": 208,
+      "width": 124,
+      "height": 20,
+      "selrect": {
+        "x": 92,
+        "y": 208,
+        "width": 124,
+        "height": 20,
+        "x1": 92,
+        "y1": 208,
+        "x2": 216,
+        "y2": 228
+      },
+      "points": [
+        {
+          "x": 92,
+          "y": 208
+        },
+        {
+          "x": 216,
+          "y": 208
+        },
+        {
+          "x": 216,
+          "y": 228
+        },
+        {
+          "x": 92,
+          "y": 228
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [],
+      "strokes": [],
+      "content": {
+        "type": "root",
+        "verticalAlign": "top",
+        "children": [
+          {
+            "type": "paragraph-set",
+            "children": [
+              {
+                "fontFamily": "Inter",
+                "fontId": "gfont-inter",
+                "fontVariantId": "regular",
+                "fontSize": "14",
+                "fontWeight": "400",
+                "fontStyle": "normal",
+                "lineHeight": "1.4285714285714286",
+                "letterSpacing": "0",
+                "textTransform": "none",
+                "textDecoration": "none",
+                "textAlign": "left",
+                "typographyRefId": "70000000-0000-4000-8000-000000000002",
+                "typographyRefFile": "f0000000-0000-4000-8000-00000000b001",
+                "fills": [
+                  {
+                    "fillColor": "#1f2937",
+                    "fillOpacity": 1,
+                    "fillColorRefId": "c0000000-0000-4000-8000-000000000004",
+                    "fillColorRefFile": "f0000000-0000-4000-8000-00000000b001"
+                  }
+                ],
+                "type": "paragraph",
+                "children": [
+                  {
+                    "text": "Settings",
+                    "fontFamily": "Inter",
+                    "fontId": "gfont-inter",
+                    "fontVariantId": "regular",
+                    "fontSize": "14",
+                    "fontWeight": "400",
+                    "fontStyle": "normal",
+                    "lineHeight": "1.4285714285714286",
+                    "letterSpacing": "0",
+                    "textTransform": "none",
+                    "textDecoration": "none",
+                    "textAlign": "left",
+                    "typographyRefId": "70000000-0000-4000-8000-000000000002",
+                    "typographyRefFile": "f0000000-0000-4000-8000-00000000b001",
+                    "fills": [
+                      {
+                        "fillColor": "#1f2937",
+                        "fillOpacity": 1,
+                        "fillColorRefId": "c0000000-0000-4000-8000-000000000004",
+                        "fillColorRefFile": "f0000000-0000-4000-8000-00000000b001"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "growType": "auto-height",
+      "layoutItemHSizing": "fill",
+      "layoutItemVSizing": "auto"
+    },
+    "divider": {
+      "id": "divider",
+      "type": "rect",
+      "name": "Divider",
+      "parentId": "sidebar",
+      "frameId": "sidebar",
+      "x": 56,
+      "y": 240,
+      "width": 168,
+      "height": 1,
+      "selrect": {
+        "x": 56,
+        "y": 240,
+        "width": 168,
+        "height": 1,
+        "x1": 56,
+        "y1": 240,
+        "x2": 224,
+        "y2": 241
+      },
+      "points": [
+        {
+          "x": 56,
+          "y": 240
+        },
+        {
+          "x": 224,
+          "y": 240
+        },
+        {
+          "x": 224,
+          "y": 241
+        },
+        {
+          "x": 56,
+          "y": 241
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [
+        {
+          "fillColor": "#e5e7eb",
+          "fillOpacity": 1,
+          "fillColorRefId": "c0000000-0000-4000-8000-000000000002",
+          "fillColorRefFile": "f0000000-0000-4000-8000-00000000b001"
+        }
+      ],
+      "strokes": [],
+      "layoutItemHSizing": "fill",
+      "layoutItemVSizing": "fix"
+    },
+    "user": {
+      "id": "user",
+      "type": "frame",
+      "name": "User chip",
+      "parentId": "sidebar",
+      "frameId": "sidebar",
+      "x": 56,
+      "y": 245,
+      "width": 168,
+      "height": 40,
+      "selrect": {
+        "x": 56,
+        "y": 245,
+        "width": 168,
+        "height": 40,
+        "x1": 56,
+        "y1": 245,
+        "x2": 224,
+        "y2": 285
+      },
+      "points": [
+        {
+          "x": 56,
+          "y": 245
+        },
+        {
+          "x": 224,
+          "y": 245
+        },
+        {
+          "x": 224,
+          "y": 285
+        },
+        {
+          "x": 56,
+          "y": 285
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [],
+      "strokes": [],
+      "layout": "flex",
+      "layoutFlexDir": "row",
+      "layoutAlignItems": "center",
+      "layoutJustifyContent": "start",
+      "layoutPadding": {
+        "p1": 8,
+        "p2": 8,
+        "p3": 8,
+        "p4": 8
+      },
+      "layoutGap": {
+        "rowGap": 0,
+        "columnGap": 8
+      },
+      "layoutItemHSizing": "fill",
+      "layoutItemVSizing": "auto",
+      "componentId": "0c000000-0000-4000-8000-000000000002",
+      "componentFile": "f0000000-0000-4000-8000-00000000b001",
+      "componentRoot": true,
+      "shapeRef": "0c000000-0000-4000-8000-0000000000a2",
+      "shapes": ["user-name", "user-avatar"]
+    },
+    "user-avatar": {
+      "id": "user-avatar",
+      "type": "circle",
+      "name": "Avatar",
+      "parentId": "user",
+      "frameId": "user",
+      "x": 64,
+      "y": 253,
+      "width": 24,
+      "height": 24,
+      "selrect": {
+        "x": 64,
+        "y": 253,
+        "width": 24,
+        "height": 24,
+        "x1": 64,
+        "y1": 253,
+        "x2": 88,
+        "y2": 277
+      },
+      "points": [
+        {
+          "x": 64,
+          "y": 253
+        },
+        {
+          "x": 88,
+          "y": 253
+        },
+        {
+          "x": 88,
+          "y": 277
+        },
+        {
+          "x": 64,
+          "y": 277
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [
+        {
+          "fillColor": "#c7d2fe",
+          "fillOpacity": 1
+        }
+      ],
+      "strokes": [
+        {
+          "strokeColor": "#4338ca",
+          "strokeOpacity": 1,
+          "strokeColorRefId": "c0000000-0000-4000-8000-000000000005",
+          "strokeColorRefFile": "f0000000-0000-4000-8000-00000000b001",
+          "strokeStyle": "solid",
+          "strokeAlignment": "inner",
+          "strokeWidth": 2
+        }
+      ]
+    },
+    "user-name": {
+      "id": "user-name",
+      "type": "text",
+      "name": "Name",
+      "parentId": "user",
+      "frameId": "user",
+      "x": 96,
+      "y": 255,
+      "width": 120,
+      "height": 20,
+      "selrect": {
+        "x": 96,
+        "y": 255,
+        "width": 120,
+        "height": 20,
+        "x1": 96,
+        "y1": 255,
+        "x2": 216,
+        "y2": 275
+      },
+      "points": [
+        {
+          "x": 96,
+          "y": 255
+        },
+        {
+          "x": 216,
+          "y": 255
+        },
+        {
+          "x": 216,
+          "y": 275
+        },
+        {
+          "x": 96,
+          "y": 275
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [],
+      "strokes": [],
+      "content": {
+        "type": "root",
+        "verticalAlign": "top",
+        "children": [
+          {
+            "type": "paragraph-set",
+            "children": [
+              {
+                "fontFamily": "Inter",
+                "fontId": "gfont-inter",
+                "fontVariantId": "regular",
+                "fontSize": "14",
+                "fontWeight": "400",
+                "fontStyle": "normal",
+                "lineHeight": "1.4285714285714286",
+                "letterSpacing": "0",
+                "textTransform": "none",
+                "textDecoration": "none",
+                "textAlign": "left",
+                "typographyRefId": "70000000-0000-4000-8000-000000000002",
+                "typographyRefFile": "f0000000-0000-4000-8000-00000000b001",
+                "fills": [
+                  {
+                    "fillColor": "#1f2937",
+                    "fillOpacity": 1,
+                    "fillColorRefId": "c0000000-0000-4000-8000-000000000004",
+                    "fillColorRefFile": "f0000000-0000-4000-8000-00000000b001"
+                  }
+                ],
+                "type": "paragraph",
+                "children": [
+                  {
+                    "text": "Sam Doe",
+                    "fontFamily": "Inter",
+                    "fontId": "gfont-inter",
+                    "fontVariantId": "regular",
+                    "fontSize": "14",
+                    "fontWeight": "400",
+                    "fontStyle": "normal",
+                    "lineHeight": "1.4285714285714286",
+                    "letterSpacing": "0",
+                    "textTransform": "none",
+                    "textDecoration": "none",
+                    "textAlign": "left",
+                    "typographyRefId": "70000000-0000-4000-8000-000000000002",
+                    "typographyRefFile": "f0000000-0000-4000-8000-00000000b001",
+                    "fills": [
+                      {
+                        "fillColor": "#1f2937",
+                        "fillOpacity": 1,
+                        "fillColorRefId": "c0000000-0000-4000-8000-000000000004",
+                        "fillColorRefFile": "f0000000-0000-4000-8000-00000000b001"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "growType": "auto-height",
+      "layoutItemHSizing": "fill",
+      "layoutItemVSizing": "auto"
+    },
+    "sidebar": {
+      "id": "sidebar",
+      "type": "frame",
+      "name": "Sidebar",
+      "parentId": "00000000-0000-0000-0000-000000000000",
+      "frameId": "00000000-0000-0000-0000-000000000000",
+      "x": 40,
+      "y": 40,
+      "width": 200,
+      "height": 261,
+      "selrect": {
+        "x": 40,
+        "y": 40,
+        "width": 200,
+        "height": 261,
+        "x1": 40,
+        "y1": 40,
+        "x2": 240,
+        "y2": 301
+      },
+      "points": [
+        {
+          "x": 40,
+          "y": 40
+        },
+        {
+          "x": 240,
+          "y": 40
+        },
+        {
+          "x": 240,
+          "y": 301
+        },
+        {
+          "x": 40,
+          "y": 301
+        }
+      ],
+      "transform": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "transformInverse": {
+        "a": 1,
+        "b": 0,
+        "c": 0,
+        "d": 1,
+        "e": 0,
+        "f": 0
+      },
+      "rotation": 0,
+      "fills": [
+        {
+          "fillColor": "#ffffff",
+          "fillOpacity": 1,
+          "fillColorRefId": "c0000000-0000-4000-8000-000000000001",
+          "fillColorRefFile": "f0000000-0000-4000-8000-00000000b001"
+        }
+      ],
+      "strokes": [],
+      "layout": "flex",
+      "layoutFlexDir": "column",
+      "layoutAlignItems": "start",
+      "layoutJustifyContent": "start",
+      "layoutPadding": {
+        "p1": 16,
+        "p2": 16,
+        "p3": 16,
+        "p4": 16
+      },
+      "layoutGap": {
+        "rowGap": 4,
+        "columnGap": 0
+      },
+      "r1": 12,
+      "r2": 12,
+      "r3": 12,
+      "r4": 12,
+      "shapes": ["user", "divider", "nav-item-4", "nav-item-3", "nav-item-2", "nav-item-1", "title"]
+    }
+  }
+}

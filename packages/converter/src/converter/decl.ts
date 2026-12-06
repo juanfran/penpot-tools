@@ -12,7 +12,7 @@
  * shape/visual/layout module. The `SUPPORTED_PROPS` runtime list updates
  * automatically.
  */
-import { px } from './utils/css';
+import { num, numText, px } from './utils/css';
 
 /** Numeric pixel value, or a CSS keyword the converter actually emits. */
 export type Length = number | 'auto' | '100%';
@@ -40,7 +40,7 @@ export const decl = {
   display: (v: 'flex' | 'grid' | 'block' | 'inline' | 'inline-block' | 'inline-flex' | 'none') =>
     fmt('display', v),
   overflow: (v: 'visible' | 'hidden' | 'auto' | 'scroll') => fmt('overflow', v),
-  opacity: (v: number) => fmt('opacity', String(v)),
+  opacity: (v: number) => fmt('opacity', num(v)),
 
   // Position
   position: (v: 'static' | 'relative' | 'absolute' | 'fixed' | 'sticky') => fmt('position', v),
@@ -161,8 +161,8 @@ export const decl = {
   fontSize: (v: number) => fmt('font-size', px(v)),
   fontWeight: (v: number | string) => fmt('font-weight', String(v)),
   fontStyle: (v: 'normal' | 'italic' | 'oblique') => fmt('font-style', v),
-  lineHeight: (v: number | string) => fmt('line-height', String(v)),
-  letterSpacing: (v: number) => fmt('letter-spacing', `${v}px`),
+  lineHeight: (v: number | string) => fmt('line-height', numText(v)),
+  letterSpacing: (v: number) => fmt('letter-spacing', `${num(v)}px`),
   textAlign: (v: 'left' | 'right' | 'center' | 'justify' | 'start' | 'end') => fmt('text-align', v),
   textTransform: (v: 'uppercase' | 'lowercase' | 'capitalize' | 'none') => fmt('text-transform', v),
   textDecoration: (v: 'underline' | 'line-through' | 'none') => fmt('text-decoration', v),

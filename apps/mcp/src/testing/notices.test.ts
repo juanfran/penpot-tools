@@ -42,9 +42,9 @@ describe('unknown team features', () => {
 
     const overview = await h!.callTool('get_page_overview');
     expect(overview.isError, overview.text).toBe(false);
-    // its own block, before the result: the JSON stays parseable
+    // its own block, before the result
     expect(overview.content[0]!.text).toMatch(UNKNOWN);
-    expect(() => JSON.parse(overview.content[1]!.text!)).not.toThrow();
+    expect(overview.content[1]!.text).toMatch(/^# Page /);
     expect(overview.text.match(/shapes\/v9/g)).toHaveLength(1);
 
     const html = await h!.callTool('get_html', { editable: true });

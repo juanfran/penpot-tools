@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DesignCommentThread } from '@penpot-tools/converter/comments';
 import type { Page, Shape } from '@penpot-tools/converter/types';
 import { buildPageOverview } from './convert.ts';
+import { pageOverviewText } from './overview-text.ts';
 import { commentsSection } from './format.ts';
 
 // Anchoring itself is covered in packages/converter/src/converter/comments.test.ts;
@@ -173,10 +174,14 @@ describe('buildPageOverview with comments', () => {
       { seqn: 2, resolved: true, preview: 'comment 2', commentCount: 1 },
       { seqn: 3, resolved: false, nearBoards: ['Card'], preview: 'comment 3', commentCount: 3 },
     ]);
-    expect(out.tree?.commentCount).toBe(3);
-    const card = out.tree?.children?.find((n) => n.id === 'card');
-    expect(card?.commentCount).toBe(2);
-    expect(card?.children?.find((n) => n.id === 'title')?.commentCount).toBeUndefined();
-    expect(card?.children?.find((n) => n.id === 'submit')?.commentCount).toBe(1);
+    const text = pageOverviewText(page, 'file-1', 'page-1', { comments: threads });
+    const line = (id: string) => text.split('\n').find((l) => l.endsWith(` · ${id}`));
+    expect(line('card')).toMatch(/· 2 comment threads · card$/);
+    expect(line('title')).not.toMatch(/comment/);
+    expect(line('submit')).toMatch(/· 1 comment thread · submit$/);
+    expect(text).toContain(
+      '- #1 open · on "Card > Submit > Label" submit-label · "deshabilitado hasta validar" (+1 replies)',
+    );
+    expect(text).toContain('- #3 open · on the canvas near "Card" · "comment 3" (+2 replies)');
   });
 });

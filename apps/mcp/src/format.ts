@@ -6,6 +6,7 @@ import type {
   ShapeHtmlBundle,
 } from './convert.ts';
 import type { DesignCommentThread } from '@penpot-tools/converter/comments';
+import type { ComponentUse } from '@penpot-tools/converter/shape-code';
 
 /**
  * The "do not paste verbatim, convert to the user's framework" guidance lives
@@ -49,6 +50,8 @@ export interface DescribeOptions {
   fontsCss?: string;
   /** Pre-rendered `commentsSection(...)` block, placed right under the title. */
   comments?: string;
+  /** Append the cleanup notes (the server sends them once per session). */
+  notes?: boolean;
 }
 
 export function describePageBundle(
@@ -74,64 +77,84 @@ export function describeShapeBundle(bundle: ShapeHtmlBundle, opts: DescribeOptio
 }
 
 /**
- * Static guidance the MCP appends to every shape-code response. The converter
- * mirrors the Penpot tree literally — useful for fidelity, noisy for
- * production code — so the LLM is reminded to flatten / rename / inline
- * before pasting. Keep this block short; it ships on every call.
+ * Cleanup guidance for code read with `get_html`. The server sends it with
+ * the first code response of a session only (the convert guide has it too).
  */
 const CLEANUP_NOTES = `
-## Notes
-This output mirrors the Penpot design tree literally. Before pasting into a
-project the agent should review and **adapt** — common cleanups:
-- **Flatten single-child wrappers.** Designs often nest a label inside a
-  frame inside the button; collapse them when only one descendant carries
-  the actual content (e.g. \`<button><div><p>Submit</p></div></button>\` →
-  \`<button>Submit</button>\`).
-- **Drop redundant text wrappers.** A \`<p>\` whose only purpose is holding
-  the button's label can usually disappear; merge its styles upward.
-- **Promote semantic tags.** If a layer is named like a button / link /
-  list but no rule was added in the viewer, switch the tag yourself
-  (\`<div role="button">\` → \`<button>\`, anchor needs an \`href\`, etc.).
-- **Consolidate styles.** Identical class definitions across siblings are
-  already deduped; identical *values* across the project (colours, spacing)
-  should be lifted to design tokens / Tailwind theme variables.
-- **Layer-name fallbacks.** Shapes without a meaningful name produce
-  \`s-1\` / \`s-2\` classes — rename those to something the project will
-  recognise (or rename the layers in Penpot for next time).
+## Notes (once per session; also in penpot://convert-guide)
+The code mirrors the Penpot layer tree. Adapt it before pasting: flatten
+single-child wrappers, use semantic tags (button, a, ul/li, h1–h6), reuse
+your components for \`data-component\` copies (see "Components used") and
+your icon set for icons, keep the \`var(--…)\` / \`typo-…\` design-system
+names, rename \`s-N\` classes.
 `.trimStart();
+
+const MAX_COMPONENT_LINES = 30;
+
+/**
+ * `## Components used`: one line per component (and variant) the code has
+ * copies of, so the developer reuses those components instead of
+ * restyling their markup.
+ */
+export function componentsSection(components: readonly ComponentUse[]): string {
+  if (components.length === 0) return '';
+  const sorted = [...components].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const lines = sorted.slice(0, MAX_COMPONENT_LINES).map((c) => {
+    const variant = c.variant ? ` [${c.variant}]` : '';
+    const main = c.mainId ? ` · main ${c.mainId}` : '';
+    return `- ${c.name}${c.nameFromLayer ? '*' : ''}${variant} ×${c.count}${main}`;
+  });
+  const more = sorted.length - MAX_COMPONENT_LINES;
+  if (more > 0) lines.push(`- … ${more} more`);
+  const guessed = sorted.some((c) => c.nameFromLayer)
+    ? "\n_* the copy's layer name: its component's library could not be read._"
+    : '';
+  return `\n## Components used (\`data-component\` in the code: use your component there)\n${lines.join('\n')}${guessed}`;
+}
+
+function designSection(css: string, styling: string): string {
+  if (!css) return '';
+  const note =
+    styling === 'tailwind'
+      ? '\n_`typo-*` classes: add them as `@utility` (Tailwind v4) or plain CSS._'
+      : '';
+  return section('Design system (tokens, library colours, typographies)', 'css', css) + note;
+}
+
+function codeBody(bundle: ShapeCodeBundle | PageCodeBundle, opts: DescribeOptions): string {
+  const codeLang = bundle.format === 'jsx' ? 'jsx' : 'html';
+  const icons = bundle.iconDefs
+    ? `\n_${bundle.iconDefs} repeated icon(s) defined once at the top (${bundle.format === 'jsx' ? 'components' : '`<symbol>` + `<use>`'})._`
+    : '';
+  return (
+    (opts.comments ?? '') +
+    designSection(bundle.designCss, bundle.styling) +
+    fontsUsedSection(bundle.fontsUsed) +
+    (opts.includeFontsCss ? section('fontsCss', 'css', opts.fontsCss ?? '') : '') +
+    icons +
+    section(bundle.format.toUpperCase(), codeLang, bundle.code) +
+    (bundle.styling === 'css' ? section('css', 'css', bundle.css) : '') +
+    componentsSection(bundle.components) +
+    (opts.notes ? `\n${CLEANUP_NOTES}` : '')
+  );
+}
 
 export function describeShapeCodeBundle(
   bundle: ShapeCodeBundle,
   opts: DescribeOptions = {},
 ): string {
-  // Pick the right fenced-code language so syntax highlighting works in
-  // markdown-aware UIs.
-  const codeLang = bundle.format === 'jsx' ? 'jsx' : 'html';
   return (
     `# Shape "${bundle.shapeName}" (${bundle.shapeType}, id ${bundle.shapeId}) — page "${bundle.pageName}"` +
     `\n_format: ${bundle.format} · styling: ${bundle.styling}_` +
-    (opts.comments ?? '') +
-    section('tokensCss', 'css', bundle.tokensCss) +
-    fontsUsedSection(bundle.fontsUsed) +
-    (opts.includeFontsCss ? section('fontsCss', 'css', opts.fontsCss ?? '') : '') +
-    section(bundle.format.toUpperCase(), codeLang, bundle.code) +
-    (bundle.styling === 'css' ? section('css', 'css', bundle.css) : '') +
-    `\n${CLEANUP_NOTES}`
+    codeBody(bundle, opts)
   );
 }
 
 export function describePageCodeBundle(bundle: PageCodeBundle, opts: DescribeOptions = {}): string {
-  const codeLang = bundle.format === 'jsx' ? 'jsx' : 'html';
   return (
     `# Page "${bundle.pageName}"` +
     `\n_format: ${bundle.format} · styling: ${bundle.styling}_` +
-    (opts.comments ?? '') +
-    section('tokensCss', 'css', bundle.tokensCss) +
-    fontsUsedSection(bundle.fontsUsed) +
-    (opts.includeFontsCss ? section('fontsCss', 'css', opts.fontsCss ?? '') : '') +
-    section(bundle.format.toUpperCase(), codeLang, bundle.code) +
-    (bundle.styling === 'css' ? section('css', 'css', bundle.css) : '') +
-    `\n${CLEANUP_NOTES}`
+    codeBody(bundle, opts)
   );
 }
 
