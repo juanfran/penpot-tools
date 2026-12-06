@@ -34,7 +34,7 @@ export interface AgentWrite {
 }
 
 let lastWrite: AgentWrite | undefined;
-/** The viewer selection as last seen, and when it last changed. */
+
 /** The selection as read: its layer and team too (an unreadable state file keeps them). */
 export interface SeenSelection {
   fileId: string;
@@ -43,6 +43,7 @@ export interface SeenSelection {
   teamId?: string;
 }
 
+/** The viewer selection as last seen, and when it last changed. */
 let viewerSeen: { key: string; at: number; selection: SeenSelection | undefined } | undefined;
 /** A session file found gone (404), said once by the next call. */
 let goneFile: string | undefined;

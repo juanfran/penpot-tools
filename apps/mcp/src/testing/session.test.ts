@@ -405,11 +405,13 @@ describe('the implicit target: the most recent intent (the agent last write, or 
     }
   });
 
-  it('an unreadable state file keeps the whole selection last seen: its layer and team too', async () => {
+  it('an unreadable state file keeps the whole state last seen: the token, the layer and team too', async () => {
     fx = recipeFile();
+    // the token lives in the state file too (the real setup): it stands as well
     h = await createTestServer({
       files: [fx.file],
       selection: { shapeId: fx.ids.card, teamId: 'team-1' },
+      tokenVia: 'state-file',
     });
     const before = await h.callTool('get_current_selection', {});
     expect(before.text).toContain(fx.ids.card);

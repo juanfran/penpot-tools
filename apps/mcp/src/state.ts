@@ -64,45 +64,66 @@ export function _resetStateWarnings(): void {
   warnedLoosePath = null;
 }
 
-export async function readState(): Promise<McpState> {
-  const path = getStateFilePath();
+/**
+ * The last state read whole from each path. A file that exists but cannot be
+ * read or is not JSON (the viewer rewriting it, corrupt) reads as that: its
+ * token, instance and selection stand until the file reads again.
+ */
+const lastReadable = new Map<string, McpState>();
+
+function parsed(path: string, raw: string): McpState | undefined {
   try {
-    const raw = await readFile(path, 'utf8');
-    warnIfShared(path);
-    return JSON.parse(raw) as McpState;
+    const state = JSON.parse(raw) as unknown;
+    if (!state || typeof state !== 'object' || Array.isArray(state)) return undefined;
+    lastReadable.set(path, state as McpState);
+    return state as McpState;
   } catch {
-    return {};
+    return undefined;
   }
+}
+
+/** A read failed: missing (empty state) or unreadable (the last state read stands). */
+function failed(path: string, err: unknown): { state: McpState; unreadable: boolean } {
+  if ((err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+    lastReadable.delete(path);
+    return { state: {}, unreadable: false };
+  }
+  return { state: lastReadable.get(path) ?? {}, unreadable: true };
+}
+
+export async function readState(): Promise<McpState> {
+  return (await readStateChecked()).state;
 }
 
 /**
  * The state, and whether it could not be read: a file that exists but is
- * unreadable or not JSON (being rewritten, corrupt). A missing file is
- * readable (empty state).
+ * unreadable or not JSON (being rewritten, corrupt) gives the last state read
+ * from it. A missing file is readable (empty state).
  */
 export async function readStateChecked(): Promise<{ state: McpState; unreadable: boolean }> {
   const path = getStateFilePath();
+  let raw: string;
   try {
-    const raw = await readFile(path, 'utf8');
-    warnIfShared(path);
-    const state = JSON.parse(raw) as unknown;
-    if (!state || typeof state !== 'object') return { state: {}, unreadable: true };
-    return { state: state as McpState, unreadable: false };
+    raw = await readFile(path, 'utf8');
   } catch (err) {
-    return { state: {}, unreadable: (err as NodeJS.ErrnoException).code !== 'ENOENT' };
+    return failed(path, err);
   }
+  warnIfShared(path);
+  const state = parsed(path, raw);
+  return state ? { state, unreadable: false } : failed(path, undefined);
 }
 
 /** Sync read for callers that build URLs synchronously (see `getPenpotBase`). */
 export function readStateSync(): McpState {
   const path = getStateFilePath();
+  let raw: string;
   try {
-    const raw = readFileSync(path, 'utf8');
-    warnIfShared(path);
-    return JSON.parse(raw) as McpState;
-  } catch {
-    return {};
+    raw = readFileSync(path, 'utf8');
+  } catch (err) {
+    return failed(path, err).state;
   }
+  warnIfShared(path);
+  return parsed(path, raw) ?? failed(path, undefined).state;
 }
 
 // ---------------------------------------------------------------------------
