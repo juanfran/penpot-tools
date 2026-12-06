@@ -206,10 +206,18 @@ export class PenpotOracle {
     page.on('console', (m: { type(): string; text(): string; location(): { url: string } }) => {
       if (m.type() !== 'error') return;
       const t = m.text();
-      if (/WebSocket|shadow-cljs|remote-error|ERR_CERT|favicon|net::ERR_ABORTED/i.test(t)) return;
-      // Our own abort of a cross-origin request (fonts CDN, …), not an editor
-      // error: Chromium reports it at the failed resource's URL.
-      if (t.startsWith('Failed to load resource:') && !sameOrigin(m.location().url, origin)) return;
+      // Any origin: the notifications WebSocket we close ourselves, and
+      // shadow-cljs / remote-error noise of a development build.
+      if (/WebSocket|shadow-cljs|remote-error/i.test(t)) return;
+      // Cross-origin only: requests we abort ourselves (fonts CDN, …), which
+      // Chromium reports at the failed resource's URL; same-origin ones are
+      // the instance's and stay errors.
+      const crossOrigin = !sameOrigin(m.location().url, origin);
+      if (
+        crossOrigin &&
+        (t.startsWith('Failed to load resource:') || /ERR_CERT|favicon|net::ERR_ABORTED/i.test(t))
+      )
+        return;
       this.errors.push(`console: ${t.slice(0, 300)}`);
     });
     // `wasm=true|false` overrides the team features and the profile's
