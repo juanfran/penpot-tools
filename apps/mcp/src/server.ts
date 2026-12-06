@@ -377,7 +377,7 @@ function registerReadTools(server: McpServer): void {
           text =
             `# Editable markup of ${read.target === 'page' ? 'the page' : `layer ${read.target}`} (not sent: over maxChars)
 Each part's editable markup is a write_markup patch of its own: fetch and patch the parts you change.` +
-            outline({
+            (await outline({
               page: { objects } as never,
               fileId: read.file.id,
               pageId: read.pageId,
@@ -386,7 +386,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
               total: read.text.length,
               maxChars,
               args: partArgs,
-            });
+            }));
         }
         const content: ToolResult['content'] = [{ type: 'text', text }];
         if (args.includeScreenshot) {
@@ -411,6 +411,23 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
       });
       const pageNote = target.note ? `note: ${target.note}\n` : '';
       const commentThreads = loadPageThreads(token, target.fileId, target.pageId);
+      // the length of a part's own get_html answer (the outline's fetch calls)
+      const partCodeSize = async (pageId: string, id: string): Promise<number> => {
+        const b = await convertShapeToCode(token, target.fileId, pageId, id, {
+          format: args.format,
+          styling: args.styling,
+          includeDataAttrs: args.includeDataAttrs,
+        });
+        const c = await renderComments(token, b.page, await commentThreads, {
+          scopeId: id,
+          scopeLabel: `shape "${b.shapeName}"`,
+          classByShapeId: b.classByShapeId,
+        });
+        return describeShapeCodeBundle(b, {
+          notes: !notesSent,
+          comments: c + prototypeSection(b.page, { scopeId: id, classByShapeId: b.classByShapeId }),
+        }).length;
+      };
       const needFontsCss = !!args.includeFontsCss;
       let text: string;
       // the revision the converted page was read at, and the layers it showed
@@ -455,7 +472,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
             `# Shape "${bundle.shapeName}" (${bundle.shapeType}, id ${bundle.shapeId}) — page "${bundle.pageName}"` +
             commentCount(comments) +
             componentsSection(bundle.components) +
-            outline({
+            (await outline({
               page: bundle.page,
               fileId: target.fileId,
               pageId: target.pageId,
@@ -465,7 +482,8 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
               total: text.length,
               maxChars,
               args: partArgs,
-            });
+              measure: (id) => partCodeSize(target.pageId, id),
+            }));
         } else if (!notesSent) notesSent = true;
         text = pageNote + text;
       } else {
@@ -493,7 +511,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
             `# Page "${bundle.pageName}"` +
             commentCount(comments) +
             componentsSection(bundle.components) +
-            outline({
+            (await outline({
               page: bundle.page,
               fileId: target.fileId,
               pageId: target.pageId,
@@ -502,7 +520,8 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
               total: text.length,
               maxChars,
               args: partArgs,
-            });
+              measure: (id) => partCodeSize(target.pageId, id),
+            }));
         } else if (!notesSent) notesSent = true;
         text = pageNote + text;
       }

@@ -138,24 +138,48 @@ describe('outline', () => {
     d3: 9000,
   };
 
-  it('estimates each part with the shared design block, symbols and a margin', () => {
-    const lean = outline({ ...base, sizeByShapeId: sizes });
+  it('estimates each part with the shared design block, symbols and a margin', async () => {
+    const lean = await outline({ ...base, sizeByShapeId: sizes });
     expect(lean).toMatch(/- small · rect 100×50 · ~1\.8k chars · id small\n/);
     expect(lean).toContain('"shapeId":"small"');
     expect(lean).toMatch(/a part that still runs over maxChars comes back as its own outline/);
     // the design block every part repeats pushes it over
-    const heavy = outline({ ...base, sizeByShapeId: sizes, sharedChars: 2000 });
+    const heavy = await outline({ ...base, sizeByShapeId: sizes, sharedChars: 2000 });
     expect(heavy).toMatch(/~3\.8k chars · id small · over budget, one piece/);
     expect(heavy).not.toContain('"shapeId":"small"');
   });
 
-  it('tells one-piece parts from parts cut by the depth limit', () => {
-    const text = outline({ ...base, sizeByShapeId: sizes });
+  it('tells one-piece parts from parts cut by the depth limit', async () => {
+    const text = await outline({ ...base, sizeByShapeId: sizes });
     expect(text).toMatch(/- text · text .* · over budget, one piece/);
     expect(text).toMatch(/- d2 · frame .* · over budget, get_html it for its parts/);
     expect(text).toMatch(/in one piece \(an icon, a long text…\): "text" text;/);
     expect(text).toMatch(/deeper than this outline goes: "d2" d2; call get_html on it/);
     expect(text).not.toMatch(/in one piece[^\n]*"d2"/);
+  });
+
+  it('measures the parts near the budget when it can', async () => {
+    // small's estimate (1.8k) fits; measured it does not. text's (10.8k) is
+    // far over: not measured.
+    const asked: string[] = [];
+    const measure = async (id: string) => {
+      asked.push(id);
+      return id === 'small' ? 3200 : 1000;
+    };
+    const text = await outline({ ...base, sizeByShapeId: sizes, measure });
+    expect(asked).toContain('small');
+    expect(asked).not.toContain('text');
+    expect(text).toMatch(/~3\.2k chars · id small · over budget, one piece/);
+    expect(text).not.toContain('"shapeId":"small"');
+    // and an estimate just over that measures within the budget is fetchable
+    const fits = await outline({
+      ...base,
+      sizeByShapeId: { ...sizes, small: 2500 },
+      measure: async () => 2900,
+    });
+    expect(fits).toMatch(/~2\.9k chars · id small\n/);
+    expect(fits).toContain('"shapeId":"small"');
+    expect(fits).toMatch(/Sizes near maxChars are measured/);
   });
 });
 
