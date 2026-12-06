@@ -467,6 +467,12 @@ or a \`selector\` (same as \`find\`, evaluated after the previous ops).
 | set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock exports hideInViewer |
 
 Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fills:[{fillColor:'#111111', fillOpacity:1}]}}\`.
+CSS names that map onto one attribute are read as it (said in a warning):
+padding, margin, gap, border-radius, background(-color) (a colour), display
+(flex|grid|none), flex-direction, flex-wrap, justify-/align-content,
+align-items, justify-items, align-self, z-index, min-/max-width/height,
+mix-blend-mode, font-size/letter-spacing in px. width/height/x/y/color/border…
+are refused with the op or prop to use.
 On a text, \`fills\` and the font props are written into every paragraph and
 run (as Penpot's editor does); a font change re-measures the text and keeps
 its grow type. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizing to

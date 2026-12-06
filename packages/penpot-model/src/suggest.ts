@@ -25,7 +25,8 @@ const fold = (s: string) => s.toLowerCase().replace(/[\s_\-./]+/g, '');
  * Up to `max` candidates close to `want`, best first: the same name
  * ignoring case and separators, one containing the other, the same last
  * segment (`color.primary` ~ `brand.primary`), or within an edit distance
- * of about a third of the name.
+ * of about a third of the name. Ranked by edit distance (a one-letter
+ * typo before a longer name containing it).
  */
 export function suggestNames(want: string, candidates: Iterable<string>, max = 3): string[] {
   const w = fold(want);
@@ -35,16 +36,12 @@ export function suggestNames(want: string, candidates: Iterable<string>, max = 3
   for (const name of new Set(candidates)) {
     if (name === want) continue;
     const c = fold(name);
-    let score: number | undefined;
-    if (c === w) score = 0;
-    else if (w.length >= 3 && (c.includes(w) || w.includes(c)))
-      score = 1 + Math.abs(c.length - w.length) / 100;
-    else if (wl.length >= 3 && last(name) === wl) score = 2;
-    else {
-      const dist = distance(w, c);
-      if (dist <= Math.max(1, Math.floor(Math.max(w.length, c.length) / 3))) score = 3 + dist;
-    }
-    if (score !== undefined) scored.push({ name, score });
+    const dist = distance(w, c);
+    const close =
+      (w.length >= 3 && (c.includes(w) || w.includes(c))) ||
+      (wl.length >= 3 && last(name) === wl) ||
+      dist <= Math.max(1, Math.floor(Math.max(w.length, c.length) / 3));
+    if (close) scored.push({ name, score: dist });
   }
   return scored
     .sort((a, b) => a.score - b.score || a.name.localeCompare(b.name))
