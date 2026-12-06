@@ -13,6 +13,7 @@ import {
   componentsSection,
   describePageCodeBundle,
   describeShapeCodeBundle,
+  partAnswerOverhead,
 } from './format.ts';
 import { editableSizes, outline } from './outline.ts';
 import { getPageOverviewText, OVERVIEW_MAX_CHARS } from './overview-text.ts';
@@ -387,6 +388,17 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
               total: read.text.length,
               maxChars,
               args: partArgs,
+              // slices of this markup: the part's own adds only its header
+              bounds: { lo: 0.8, hi: 1.15 },
+              measure: async (id) =>
+                (
+                  await editableMarkup({
+                    fileId: read.file.id,
+                    pageId: read.pageId,
+                    shapeId: id,
+                    ...(args.fullPaths ? { maxPathLength: Infinity } : {}),
+                  })
+                ).text.length,
             }));
         }
         const content: ToolResult['content'] = [{ type: 'text', text }];
@@ -469,6 +481,12 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
         text = describe(!notesSent);
         if (over(text.length)) {
           readAt = undefined;
+          const around =
+            comments +
+            prototypeSection(bundle.page, {
+              scopeId: target.shapeId,
+              classByShapeId: bundle.classByShapeId,
+            });
           text =
             `# Shape "${bundle.shapeName}" (${bundle.shapeType}, id ${bundle.shapeId}) — page "${bundle.pageName}"` +
             commentCount(comments) +
@@ -479,10 +497,10 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
               pageId: target.pageId,
               targetId: target.shapeId,
               sizeByShapeId: bundle.sizeByShapeId,
-              sharedChars: bundle.sharedChars,
               total: text.length,
               maxChars,
               args: partArgs,
+              overhead: partAnswerOverhead(bundle, around, !notesSent),
               measure: (id) => partCodeSize(target.pageId, id),
             }));
         } else if (!notesSent) notesSent = true;
@@ -508,6 +526,8 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
         });
         if (over(text.length)) {
           readAt = undefined;
+          const around =
+            comments + prototypeSection(bundle.page, { classByShapeId: bundle.classByShapeId });
           text =
             `# Page "${bundle.pageName}"` +
             commentCount(comments) +
@@ -517,10 +537,10 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
               fileId: target.fileId,
               pageId: target.pageId,
               sizeByShapeId: bundle.sizeByShapeId,
-              sharedChars: bundle.sharedChars,
               total: text.length,
               maxChars,
               args: partArgs,
+              overhead: partAnswerOverhead(bundle, around, !notesSent),
               measure: (id) => partCodeSize(target.pageId, id),
             }));
         } else if (!notesSent) notesSent = true;

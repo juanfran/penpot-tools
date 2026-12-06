@@ -17,17 +17,10 @@
 import type { Page, Shape } from '../penpot.types';
 import type { ConverterContext, FontInfo } from './types';
 import { convertPage, convertShape } from './index';
-import { cssVarIdent } from './tokens';
+import { cssVarIdent, cssVarKey } from './tokens';
+import { partSizes } from './code-sizes';
 import { applyExportPasses, dedupeIcons, type CodeLibrary, type ComponentUse } from './code-export';
-import {
-  elements,
-  type HElement,
-  type HNode,
-  parseFragment,
-  serializeNode,
-  serializeNodes,
-  splitTopLevel,
-} from './utils/html-tree';
+import { parseFragment, serializeNodes, splitTopLevel } from './utils/html-tree';
 
 export type { CodeLibrary, ComponentUse } from './code-export';
 
@@ -125,13 +118,12 @@ export interface ShapeCodeResult {
   components: ComponentUse[];
   /** Repeated icons defined once (`<symbol>`s / JSX components). */
   iconDefs: number;
-  /** Shape id → estimated characters of its part of `code` + `css`. */
-  sizeByShapeId: Record<string, number>;
   /**
-   * What any part's own code repeats: the design block and the CSS reset.
-   * Icon definitions count in `sizeByShapeId` of the layers that use them.
+   * Shape id → characters of that layer's own export (its code, the CSS
+   * rules, design-block entries and icon definitions it uses), read off
+   * this build (`partSizes`).
    */
-  sharedChars: number;
+  sizeByShapeId: Record<string, number>;
 }
 
 /**
@@ -204,7 +196,8 @@ export function exportPasses(
   iconCount: number;
   typographyClasses: Map<string, string>;
   components: ComponentUse[];
-  rawSizes: Map<string, number>;
+  /** Repeated icon definition name → its characters. */
+  iconSizes: Map<string, number>;
   /** CSS var → the value the design block gives it (see `settleVars`). */
   vars: Map<string, string>;
   /** Vars whose layers store different values and no resolved value said which is right. */
@@ -219,7 +212,7 @@ export function exportPasses(
       iconCount: 0,
       typographyClasses: new Map(),
       components: [],
-      rawSizes: new Map(),
+      iconSizes: new Map(),
       vars: settled.vars,
       mixed: settled.mixed,
     };
@@ -233,29 +226,6 @@ export function exportPasses(
     options.format,
     components.flatMap((c) => [c.name, c.name.split('/').pop()!]),
   );
-  // a layer's size: its markup, plus the definitions of the icons it uses
-  // (what its own get_html repeats), each once
-  const iconsUnder = new Map<HElement, Set<string>>();
-  const collect = (n: HNode): Set<string> | undefined => {
-    if (n.type !== 'element') return undefined;
-    const own = icons.uses.get(n);
-    let set: Set<string> | undefined = own ? new Set([own]) : undefined;
-    for (const c of n.children) {
-      const sub = collect(c);
-      if (sub) for (const x of sub) (set ??= new Set()).add(x);
-    }
-    if (set) iconsUnder.set(n, set);
-    return set;
-  };
-  for (const n of nodes) collect(n);
-  const rawSizes = new Map<string, number>();
-  for (const el of elements(nodes)) {
-    const id = el.attrs.get('data-id');
-    if (!id) continue;
-    let size = serializeNode(el).length;
-    for (const d of iconsUnder.get(el) ?? []) size += icons.sizes.get(d) ?? 0;
-    rawSizes.set(id, size);
-  }
   const settled = settleVars(serializeNodes(nodes), options.library);
   return {
     html: settled.html,
@@ -263,7 +233,7 @@ export function exportPasses(
     iconCount: icons.count,
     typographyClasses,
     components,
-    rawSizes,
+    iconSizes: icons.sizes,
     vars: settled.vars,
     mixed: settled.mixed,
   };
@@ -414,7 +384,8 @@ export function rootVarsCss(
 ): string {
   const lines: string[] = [];
   const used = new Set<string>();
-  for (const m of text.matchAll(/var\(--((?:[\w-]|\\.)+)/g)) used.add(m[1]!);
+  // Tailwind writes `space_md` as `space\_md`: one key per var however written
+  for (const m of text.matchAll(/var\(--((?:[\w-]|\\.)+)/g)) used.add(cssVarKey(m[1]!));
   for (const name of [...used].sort()) {
     const v = vars.get(name);
     lines.push(
@@ -452,7 +423,6 @@ async function finishCode(
   components: ComponentUse[];
   iconDefs: number;
   sizeByShapeId: Record<string, number>;
-  sharedChars: number;
 }> {
   const classAttr = options.format === 'jsx' ? 'className' : 'class';
   const names = new Map<string, string>();
@@ -499,13 +469,17 @@ async function finishCode(
     .join('\n');
   const designCss = designRaw ? (await oxfmt.format('design.css', designRaw)).code : '';
 
-  // each layer's share of the output, from its share of the passes' HTML
-  const total = passed.html.length + passed.iconDefs.length || 1;
-  const ratio = (code.length + cssOut.length) / total;
-  const sizeByShapeId: Record<string, number> = {};
-  for (const [id, n] of passed.rawSizes) sizeByShapeId[id] = Math.round(n * ratio);
-  // the icon definitions are counted in the layers that use them
-  const sharedChars = designCss.length + (css ? CSS_PREAMBLE.length : 0);
+  // each layer's own export, read off this build
+  const sizeByShapeId = partSizes({
+    html: merged,
+    format: options.format,
+    css,
+    preamble: css ? CSS_PREAMBLE : '',
+    typographyClasses: passed.typographyClasses,
+    vars: passed.vars,
+    mixed: passed.mixed,
+    iconDefs: passed.iconSizes,
+  });
 
   return {
     code,
@@ -515,7 +489,6 @@ async function finishCode(
     components: passed.components,
     iconDefs: passed.iconCount,
     sizeByShapeId,
-    sharedChars,
   };
 }
 

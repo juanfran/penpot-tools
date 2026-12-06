@@ -146,10 +146,8 @@ export interface ShapeCodeBundle {
   components: ComponentUse[];
   /** Repeated icons defined once. */
   iconDefs: number;
-  /** Layer id → estimated characters of its part of the code + CSS. */
+  /** Layer id → characters of its own export (converter `partSizes`). */
   sizeByShapeId: Record<string, number>;
-  /** Design block + icon definitions: what a part's own get_html repeats. */
-  sharedChars: number;
 }
 
 export interface ShapeCodeOptions {
@@ -218,7 +216,6 @@ export async function convertShapeToCode(
     components: out.components,
     iconDefs: out.iconDefs,
     sizeByShapeId: out.sizeByShapeId,
-    sharedChars: out.sharedChars,
   };
 }
 
@@ -243,8 +240,6 @@ export interface PageCodeBundle {
   components: ComponentUse[];
   iconDefs: number;
   sizeByShapeId: Record<string, number>;
-  /** Design block + icon definitions: what a part's own get_html repeats. */
-  sharedChars: number;
 }
 
 /**
@@ -296,7 +291,6 @@ export async function convertPageToCode(
     components: out.components,
     iconDefs: out.iconDefs,
     sizeByShapeId: out.sizeByShapeId,
-    sharedChars: out.sharedChars,
   };
 }
 

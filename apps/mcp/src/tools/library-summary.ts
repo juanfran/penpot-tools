@@ -3,7 +3,7 @@
  * the write tools can reference by name, and each token's CSS variable.
  */
 import { trimFloatNoise } from '@penpot-tools/converter';
-import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
+import { cssVarIdent } from '@penpot-tools/converter/tokens';
 import { effectiveStatus, resolveTokens, type ReplicaFile } from '@penpot-tools/penpot-edit';
 
 const MAX_TOKENS = 300;
@@ -94,7 +94,7 @@ export function librarySummary(file: ReplicaFile): string {
             ? ` (overridden by set "${win.setName}"${win.resolved !== undefined ? ` → ${short(win.resolved)}` : ''})`
             : '';
         // the CSS variable markup uses for it (color.black → var(--color-black))
-        const css = `var(--${tokenToCssVarName(t.name)})`;
+        const css = `var(--${cssVarIdent(t.name)})`;
         lines.push(`  ${t.name} ${css} ${t.type} ${value}${res}${err}${note}`);
       }
     }
