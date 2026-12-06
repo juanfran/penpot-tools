@@ -107,8 +107,9 @@ describe('planPages', () => {
       string,
       Record<string, unknown>
     >;
+    // valid as Penpot checks it: the set, its main and its component share one name
     const set = frame({
-      name: 'Set',
+      name: 'Btn / Primary',
       x: 500,
       y: 0,
       width: 200,
@@ -116,7 +117,7 @@ describe('planPages', () => {
       isVariantContainer: true,
     });
     const v = frame({
-      name: 'Primary',
+      name: 'Btn / Primary',
       parentId: set.id,
       frameId: set.id,
       x: 510,
@@ -149,7 +150,7 @@ describe('planPages', () => {
     const np = plan.pages[0]!;
     const newObjs = post.data.pagesIndex[np]!.objects as Record<string, any>;
     expect(newObjs[v.id]).toBeUndefined();
-    const nv = Object.values(newObjs).find((o) => o.name === 'Primary')!;
+    const nv = Object.values(newObjs).find((o) => o.mainInstance && o.variantId)!;
     expect(nv.mainInstance).toBe(true);
     expect(nv.componentId).not.toBe(vc);
     expect(newObjs[nv.variantId].isVariantContainer).toBe(true);
