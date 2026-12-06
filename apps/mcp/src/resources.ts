@@ -402,7 +402,7 @@ Placement: \`penpot://guide/layout\`.
 | --- | --- |
 | create | \`ids\` or \`selector\` (one board becomes the main; several get wrapped), \`name\` |
 | instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\` (default: the \`above\`/\`below\` sibling's), \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (see Placement), \`libraryFileId\`. Many copies: \`data-component\` in \`write_markup\` |
-| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (children follow constraints), \`color\` (hex or colour token name: recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)) |
+| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr or the CSS names edit set reads, \`radius\`, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (children follow constraints), \`color\` (hex or colour token name: recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)) |
 | reset / detach | \`id\` (copy root), \`layer\` (reset: a nested copy inside it) |
 | swap | \`id\` (copy), \`layer\` (nested copy inside it, as override), \`component\`, \`variant\`, \`keepOverrides\` (default true; false = plain swap) |
 | switch-variant | \`id\`, \`layer\`, \`property\` (name), \`value\` (several: \`data-variant\` in write_markup) |
@@ -636,6 +636,16 @@ Other files never follow a library by themselves (Penpot shows them a
   itself is named: sync-consumers on it passes the update on.
 - pull-updates {library?} on a consumer: the same from all its libraries
   (or one, by id or name), one write.
+A file is marked synced only if the library did not change while the op
+ran; undoing a sync leaves it marked (pull-updates re-applies). Read-only:
+list_files({consumersOf}).
+
+Sharing (alone in a call too): publish / unpublish {force?} the call's file
+as a team library (unpublishing one in use makes Penpot copy its assets into
+every file using it and unlink them: force:true, dryRun lists them; it
+cannot be undone, not in the undo journal); link / unlink {library} (a
+shared library's id or name) in the call's file. Unlinking keeps
+the file's copies and colour / typography values.
 `;
 
 const COMMENTS_GUIDE = `# Comment threads

@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { recipeFile } from './testing/fixture.ts';
 import { createTestServer, type TestServer } from './testing/test-server.ts';
 
-const TOOLS_BUDGET = 14_450; // 13_500 + the comments tool + the prototype / export edit ops + the library sync ops + download_asset batches / saving
+const TOOLS_BUDGET = 14_600; // 13_500 + the comments tool + the prototype / export edit ops + the library sync and file ops + list_files consumersOf + download_asset batches / saving
 const INSTRUCTIONS_BUDGET = 2_050;
 
 let h: TestServer | undefined;

@@ -71,11 +71,14 @@ export class TestPenpotClient extends FakePenpotClient {
 
   /** Consumer file id → library id → its sync date (`link`, `update-file-library-sync-status`). */
   readonly libraryLinks = new Map<string, Map<string, string>>();
+  /** Shared libraries (`set-file-shared`; `link` shares the library too). */
+  readonly shared = new Set<string>();
   /** `update-file-library-sync-status` calls, in order. */
   readonly syncMarks: Array<{ fileId: string; libraryId: string }> = [];
 
   /** Link `libraryId` to `fileId` (Penpot `link-file-to-library`: synced now). */
   link(fileId: string, libraryId: string, syncedAt = new Date().toISOString()): void {
+    this.shared.add(libraryId);
     let m = this.libraryLinks.get(fileId);
     if (!m) this.libraryLinks.set(fileId, (m = new Map()));
     m.set(libraryId, syncedAt);
@@ -173,6 +176,22 @@ export class TestPenpotClient extends FakePenpotClient {
           return [...this.libraryLinks]
             .filter(([, libs]) => libs.has(String(body['fileId'])))
             .map(([id]) => ({ id, name: this.server(id as Uuid).name }));
+        case 'set-file-shared':
+          if (body['isShared']) this.shared.add(String(body['id']));
+          else {
+            this.shared.delete(String(body['id']));
+            for (const libs of this.libraryLinks.values()) libs.delete(String(body['id']));
+          }
+          return null;
+        case 'get-team-shared-files':
+          return [...this.shared].map((id) => ({ id, name: this.server(id as Uuid).name }));
+        case 'link-file-to-library':
+          if (!this.shared.has(String(body['libraryId']))) throw notFound(method);
+          this.link(String(body['fileId']), String(body['libraryId']));
+          return [];
+        case 'unlink-file-from-library':
+          this.libraryLinks.get(String(body['fileId']))?.delete(String(body['libraryId']));
+          return null;
         case 'update-file-library-sync-status': {
           const fileId = String(body['fileId']);
           const libraryId = String(body['libraryId']);

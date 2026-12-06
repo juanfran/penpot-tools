@@ -52,7 +52,9 @@ import {
   type PreconditionFailure,
 } from './preconditions.ts';
 import { defaultWriteQueue, type KeyedQueue } from './queue.ts';
-import { touchedIds, type ReplicaStore } from './replica.ts';
+import { stampsServerDates, touchedIds, type ReplicaStore } from './replica.ts';
+
+export { stampsServerDates } from './replica.ts';
 import { simulate } from './simulate.ts';
 import type {
   PenpotWriteClient,
@@ -613,7 +615,10 @@ async function executeLockedBody(
       changes,
       post: sim.post,
       response,
-      approximate: sim.report.approximate.length > 0,
+      // the backend stamps library assets' `modifiedAt` (what the sync of
+      // other files merges into their texts, and what Penpot's notice
+      // compares): the next read refetches instead of trusting our copy
+      approximate: sim.report.approximate.length > 0 || stampsServerDates(changes),
     });
     let finalConditions: Precondition[] = postconditions;
     if (ingest.foreignTouched.size) {
