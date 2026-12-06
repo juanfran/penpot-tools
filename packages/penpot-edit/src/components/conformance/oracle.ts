@@ -223,7 +223,8 @@ export class PenpotOracle {
     // `wasm=true|false` overrides the team features and the profile's
     // renderer. Releases with the `render-switch` flag (on by default) default
     // a profile to the SVG renderer, which lays out with the CLJS modifiers;
-    // the engine follows the WASM rules (docs/penpot-deviations.md).
+    // the engine lays out like the renderer a write resolves
+    // (docs/write-engine.md#which-layout-the-editor-runs).
     const renderer = this.opts.renderer ?? oracleRenderer();
     const wasm = renderer === 'profile' ? '' : `&wasm=${renderer === 'wasm'}`;
     await page.goto(

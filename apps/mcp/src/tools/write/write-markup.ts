@@ -17,7 +17,13 @@ import {
   type Uuid,
   type WritePlan,
 } from '@penpot-tools/penpot-edit';
-import { engine, fontCatalog, readSnapshot, textOptions, uploadedMedia } from '../../runtime.ts';
+import {
+  engine,
+  fontCatalog,
+  markupTextOptions,
+  readSnapshot,
+  uploadedMedia,
+} from '../../runtime.ts';
 import { prewarmRenderer } from '../../shots.ts';
 import { requireWriteToken } from '../../state.ts';
 import {
@@ -180,7 +186,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           ? pageForShapes(current, undefined, [inferred], ids.pageId).pageId
           : pageOf(current, ids.pageId);
       const catalog = await fontCatalog(ctx, current.teamId);
-      const penpot = textOptions(ctx);
+      const penpot = await markupTextOptions(ctx, current.teamId);
       const warnings: string[] = [];
       // `data-component` may name a library component
       const libraries = /data-(component|variant)/.test(args.markup)
