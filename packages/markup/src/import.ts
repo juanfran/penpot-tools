@@ -466,7 +466,12 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     {
       changes: all,
       inverse: sim.inverse,
-      preconditions: capturePreconditions(file, pageId, [parentId], preconditionAttrs(flex, grid)),
+      preconditions: capturePreconditions(
+        file,
+        pageId,
+        [parentId],
+        preconditionAttrs(flex, grid, given > 0),
+      ),
       diff: diffOf(file, sim.post, all),
       warnings,
       rootIds,
@@ -477,10 +482,21 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
 }
 
 /** What the plan read of the target: its children, a grid's cells, a flex board's sizing. */
-function preconditionAttrs(flex: boolean, grid: boolean): string[] {
-  if (grid) return ['shapes', 'layoutGridCells'];
-  if (flex) return ['shapes', 'layoutItemHSizing', 'layoutItemVSizing'];
-  return ['shapes'];
+/** The new layers go to a given slot of their parent (index / above / below). */
+const slotted = (input: MarkupImportInput) =>
+  input.index !== undefined || input.above !== undefined || input.below !== undefined;
+
+/**
+ * What the import relies on in its parent. Its children list only when the
+ * new layers go to a given slot (index / above / below): appended ones
+ * (`add-obj` without index) merge with layers someone else added meanwhile,
+ * so a shape the user draws while the import is measured never refuses it.
+ */
+function preconditionAttrs(flex: boolean, grid: boolean, slotted: boolean): string[] {
+  const shapes = slotted ? ['shapes'] : [];
+  if (grid) return [...shapes, 'layoutGridCells'];
+  if (flex) return [...shapes, 'layoutItemHSizing', 'layoutItemVSizing'];
+  return shapes;
 }
 
 /** A board's layout padding as CSS sides. */
@@ -714,7 +730,7 @@ async function importWithInstances(
         file,
         pageId,
         [parentId],
-        grid ? ['shapes', 'layoutGridCells'] : ['shapes'],
+        [...(slotted(input) ? ['shapes'] : []), ...(grid ? ['layoutGridCells'] : [])],
       ),
       diff: [],
       warnings,
