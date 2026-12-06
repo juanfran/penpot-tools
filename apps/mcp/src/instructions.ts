@@ -31,7 +31,7 @@ This server is READ-ONLY: it has no write tools, so do not offer to modify the d
 export const READ_WRITE_INSTRUCTIONS = `${COMMON}
 
 Write (read penpot://write-guide first; it indexes penpot://guide/<topic>):
-- write_markup: import = plain HTML → new board; patch = send back
+- write_markup: import = plain HTML → new layers; patch = send back
   get_html({editable:true}) markup with your edits (keep its first line and
   data-id; new elements have none). Unchanged markup writes nothing.
 - edit: move/resize/rotate/reparent/delete/duplicate/group/boolean/mask/set…,

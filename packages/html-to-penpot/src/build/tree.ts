@@ -936,7 +936,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         ? gridLayoutFromComputed(
             cs,
             inFlow.map((c) => ({ node: c, shapeId: wrapperIds.get(c.index) ?? ids[c.index]! })),
-            { authored: node.authored ?? {}, warnings: layoutWarnings },
+            { ...(node.authored ? { authored: node.authored } : {}), warnings: layoutWarnings },
           )
         : null;
       Object.assign(base, {

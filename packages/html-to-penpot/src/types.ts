@@ -405,6 +405,8 @@ export interface BuildContext {
     width: number;
     height: number;
     layout?: 'flex' | 'grid';
+    /** A flex board's direction is a row (its items are not stretched across its width). */
+    row?: boolean;
     padding?: { top: number; right: number; bottom: number; left: number };
   };
   /**
@@ -421,18 +423,20 @@ export interface BuildContext {
   /**
    * How the top-level elements are laid out (the markup import sets it; default
    * the CSS block flow of the measuring viewport):
-   * - `page`: every top-level element is a root of its own (implies
-   *   `wrap: 'never'`). In-flow ones hug their content (no authored width =
-   *   fit-content, wrapping at — and `100%` resolving against — their
-   *   `data-viewport`, else `<body data-viewport>`, else `maxWidth`, else 2400)
-   *   and are placed side by side, 100px apart, top-aligned, from
-   *   `rootPosition` (else the free spot right of `existingObjects`). One with
-   *   `left` / `top` (static, absolute or fixed) is placed at those page
-   *   coordinates. A single `data-viewport` value is also the measuring
-   *   viewport (media queries, `vw`).
-   * - `hug`: in-flow top-level elements hug their content within the board
-   *   imported into (`cssParent`'s content width; else the viewport) instead
-   *   of stretching to it.
+   * - `page` (implies `wrap: 'never'`): top-level artboards (an authored
+   *   width, `data-viewport`, a component, inline-level, a picture, a lone
+   *   text) are roots of their own, hugging their content, side by side
+   *   100px apart, top-aligned, from `rootPosition` (else the free spot right
+   *   of `existingObjects`); `left` / `top` (not both 0) place one at those
+   *   page coordinates. The others flow as one document: ONE page board
+   *   (`rootName`, else `<body data-name>`, else `Page`) holding them, as
+   *   wide as the page: `maxWidth`, else `<body data-viewport>`, else 1440.
+   *   A document of a single element is that element at the page width.
+   *   `measure/tops.ts` has the details.
+   * - `hug`: in-flow top-level elements are measured in the board imported
+   *   into (`cssParent`'s content width; else the viewport): artboards hug
+   *   their content, flowing blocks take the width in a plain board or flex
+   *   column.
    */
   topLevel?: 'page' | 'hug';
   /**

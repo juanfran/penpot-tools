@@ -2,9 +2,10 @@
  * `planMarkupImport`: plain web HTML → new layers (no ids, no diff). Wraps
  * html-to-penpot's builder (Chromium lays the page out, boxes are copied).
  *
- * - On the page: one root (the top element, or a synthetic board holding
- *   several), on top, in a free spot right of the existing content unless
- *   `position`.
+ * - On the page (html-to-penpot `topLevel: 'page'`): artboards (an authored
+ *   width, `data-viewport`, components) are boards of their own, side by
+ *   side; a flowing document (blocks without a width) is one page board. On
+ *   top, from a free spot right of the existing content unless `position`.
  * - Into a board (`parentId`): every top-level element is its own child of
  *   the board, in document order. A flex board takes them as its last items
  *   (CSS append), a grid board in its next free cells (reading order), any
@@ -17,6 +18,7 @@ import {
   regObjectsChange,
   shapesToAddChanges,
   type BuildContext,
+  type MeasuredNode,
   type TokenCatalog,
 } from '@penpot-tools/html-to-penpot';
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
@@ -56,6 +58,7 @@ import { parseStyle } from './css.ts';
 import { ATTR, parseSizing } from './dialect.ts';
 import { parseHtml, serializeNodes } from './html.ts';
 import {
+  authoredCopySize,
   extractInstances,
   fillAxes,
   INSTANCE_ATTR,
@@ -330,7 +333,11 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
           cssParent: {
             ...boxOf(parent as never),
             ...(flex || grid
-              ? { layout: flex ? ('flex' as const) : ('grid' as const), padding: paddingOf(parent) }
+              ? {
+                  layout: flex ? ('flex' as const) : ('grid' as const),
+                  padding: paddingOf(parent),
+                  ...(flex ? { row: isRowFlex(parent as never) } : {}),
+                }
               : {}),
           },
         }
@@ -344,7 +351,14 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const rootIds = (built.rootIds ?? [built.rootShapeId]) as Uuid[];
   const rootSet = new Set<string>(rootIds);
   const nodeOf = (id: string) => built.measured[built.shapeToNode.get(id as Uuid) ?? -1];
-  if (decls) mainsKeepTheirSize(changes, nodeOf);
+  if (decls)
+    mainsKeepTheirSize(
+      changes,
+      nodeOf,
+      built.measured,
+      objects as Record<string, Rec>,
+      new Set(decls.sets.map((s) => s.key as string)),
+    );
   /** Absolute / fixed roots of a flex / grid target: out of its flow. */
   const positioned = new Set<string>();
   // Measured at the top of the page, the roots knew no flex/grid parent: what
@@ -408,7 +422,11 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     }
   }
   warnings.push(...built.warnings);
-  if (input.name && rootIds.length > 1)
+  // (a flowing document's page board takes the name)
+  const tookName = built.shapes.some(
+    (sh) => rootSet.has(sh.id as string) && sh.name === input.name,
+  );
+  if (input.name && rootIds.length > 1 && !tookName)
     warnings.push(
       `name "${input.name}" was not used: ${rootIds.length} top-level elements were imported, each named by its data-name`,
     );
@@ -503,36 +521,72 @@ function preconditionAttrs(flex: boolean, grid: boolean, slotted: boolean): stri
 }
 
 /**
- * A component main never takes `fill` from how the browser laid it out
- * (the variants of a set stretched to the tallest one, `align-items`'
- * default): its copies keep only a hugging size (Penpot drops `fill` /
- * `fix` from a copy root), so a stretched main left its copies fixed at the
- * size Chromium measured while the main itself hugged. It hugs (`auto`, a
- * board with a layout) or keeps its size; a `fill` its own CSS asks for
- * (`flex:1`, `align-self:stretch`, `%`, `data-sizing`) stays.
+ * The variants of a set never take `fill` from how the browser laid them
+ * out (stretched to the tallest one, `align-items`' default): Penpot drops
+ * `fill` / `fix` from a copy root, so a stretched variant left its copies
+ * fixed at the size Chromium measured while the main itself hugged. It hugs
+ * (`auto`, a board with a layout) or keeps its size; a `fill` its own CSS
+ * asks for (`flex:1`, `align-self:stretch`, `%` — from a class too —,
+ * `data-sizing`) stays. Other mains keep what the browser drew (a card main
+ * in a column is as wide as the column).
  */
 function mainsKeepTheirSize(
   changes: readonly Change[],
-  nodeOf: (id: string) => { dataAttrs: Record<string, string>; inlineStyle?: string } | undefined,
+  nodeOf: (id: string) => MeasuredNode | undefined,
+  measured: readonly MeasuredNode[],
+  objects: Record<string, Rec>,
+  sets: ReadonlySet<string>,
 ): void {
   for (const c of changes as unknown as Array<Record<string, unknown>>) {
     if (c['type'] !== 'add-obj') continue;
     const node = nodeOf(c['id'] as string);
     if (!node || node.dataAttrs[DECL_ATTR] === undefined) continue;
     const obj = c['obj'] as Rec;
-    if (obj['isVariantContainer'] === true) continue;
-    const style = parseStyle(node.inlineStyle ?? '');
-    const asked = parseSizing(node.dataAttrs[ATTR.sizing]);
-    const row = fillAxes(style, { layout: 'flex', row: true });
-    const col = fillAxes(style, { layout: 'flex', row: false });
-    const explicit = {
-      w: asked?.[0] === 'fill' || row.w || col.w,
-      h: asked?.[1] === 'fill' || row.h || col.h,
-    };
+    if (sets.has(node.dataAttrs[DECL_ATTR]!)) continue;
+    const parentNode = node.parentIndex !== null ? measured[node.parentIndex] : undefined;
+    const inSet = parentNode
+      ? sets.has(parentNode.dataAttrs[DECL_ATTR] ?? '')
+      : objects[obj['parentId'] as string]?.['isVariantContainer'] === true;
+    if (!inSet) continue;
+    const explicit = explicitFill(node, parentNode);
     const hug = obj['layout'] === 'flex' || obj['layout'] === 'grid' ? 'auto' : 'fix';
     if (obj['layoutItemHSizing'] === 'fill' && !explicit.w) obj['layoutItemHSizing'] = hug;
     if (obj['layoutItemVSizing'] === 'fill' && !explicit.h) obj['layoutItemVSizing'] = hug;
   }
+}
+
+/**
+ * Axes the element's CSS fills in its parent (computed values: a class
+ * counts): `data-sizing` fill, a `%` size, growing on the main axis,
+ * `align-self` / `justify-self: stretch` written on the cross axis.
+ */
+function explicitFill(
+  node: MeasuredNode,
+  parent: MeasuredNode | undefined,
+): { w: boolean; h: boolean } {
+  const asked = parseSizing(node.dataAttrs[ATTR.sizing]);
+  const pct = (v: string | undefined) => !!v && v.trim().endsWith('%');
+  const cs = node.computedStyle;
+  const ps = parent?.computedStyle;
+  const flex = !!ps && /flex/.test(ps.display);
+  const grid = !!ps && /grid/.test(ps.display);
+  const row = flex && !(ps!.flexDirection ?? 'row').startsWith('column');
+  const grows = flex && parseFloat(cs.flexGrow ?? '0') > 0;
+  const stretch = cs.alignSelf === 'stretch';
+  return {
+    w:
+      asked?.[0] === 'fill' ||
+      pct(node.authored?.['width']) ||
+      (row && grows) ||
+      (flex && !row && stretch) ||
+      (grid && cs.justifySelf === 'stretch'),
+    h:
+      asked?.[1] === 'fill' ||
+      pct(node.authored?.['height']) ||
+      (flex && !row && grows) ||
+      (row && stretch) ||
+      (grid && stretch),
+  };
 }
 
 /** A board's layout padding as CSS sides. */
@@ -699,7 +753,9 @@ async function importWithInstances(
     if (built.nodeToShape.get(node) !== shapeId) continue;
     const key = built.measured[node]?.dataAttrs[INSTANCE_ATTR];
     const spec = key ? byKey.get(key) : undefined;
-    if (spec) slots.set(shapeId as Uuid, spec);
+    if (!spec) continue;
+    slots.set(shapeId as Uuid, spec);
+    authoredCopySize(spec, built.measured[node]?.authored);
   }
   // A copy of a component declared here was measured as a clone of its main:
   // only its root (the slot) is kept, the copy replaces it.

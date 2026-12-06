@@ -345,13 +345,13 @@ describe('planMarkupImport on the page', () => {
     ]);
   });
 
-  it('a top-level element without a width hugs its content; width:100% takes its data-viewport', async () => {
+  it('a component hugs its content; width:100% takes its data-viewport, else the 1440 page width', async () => {
     const f = fixture();
     const plan = await planMarkupImport({
       file: f.file,
       pageId: f.file.pageId,
       position: { x: 0, y: 1000 },
-      markup: `<div data-name="Set" style="display:flex;gap:8px;padding:8px"><div style="width:30px;height:20px;background:#111"></div><div style="width:30px;height:20px;background:#222"></div></div>
+      markup: `<div data-main="Set" style="display:flex;gap:8px;padding:8px"><div style="width:30px;height:20px;background:#111"></div><div style="width:30px;height:20px;background:#222"></div></div>
 <div data-name="Screen" data-viewport="390" style="width:100%;display:flex;flex-direction:column;padding:16px"><div style="height:40px;background:#333"></div></div>
 <div data-name="Full" style="width:100%;display:flex;height:10px"></div>`,
       build: { autoLoadFonts: false },
@@ -360,9 +360,9 @@ describe('planMarkupImport on the page', () => {
     const [set, screen, full] = plan.rootIds.map((id) => objects[id]!);
     expect(set).toMatchObject({ x: 0, y: 1000, width: 84, layoutItemHSizing: 'auto' });
     expect(screen).toMatchObject({ x: 184, y: 1000, width: 390, layoutItemHSizing: 'fix' });
-    expect(full).toMatchObject({ x: 674, width: 2400 });
-    expect(plan.warnings.filter((w) => /import viewport/.test(w))).toEqual([
-      '"Full": width:100% took the 2400px import viewport; set a width, or data-viewport="<px>" (the screen width it fills)',
+    expect(full).toMatchObject({ x: 674, width: 1440 });
+    expect(plan.warnings.filter((w) => /page width/.test(w))).toEqual([
+      '"Full": no width of its own: laid out at the default 1440px page width (<body data-viewport="<px>"> sets another); set a width or data-viewport="<px>"',
     ]);
   });
 

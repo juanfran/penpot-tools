@@ -433,6 +433,25 @@ export async function reflowBoards(
 }
 
 /**
+ * A copy of `v` without float noise: every number within 1e-9 of a value
+ * with 6 decimals is that value (a hugging board 125.99999999999999 wide, the
+ * sum of its children and padding, is written 126); other numbers are kept.
+ */
+export function denoise<T>(v: T): T {
+  if (typeof v === 'number') {
+    const r = Math.round(v * 1e6) / 1e6 + 0; // (no -0)
+    return (Number.isFinite(v) && Math.abs(v - r) < 1e-9 ? r : v) as T;
+  }
+  if (Array.isArray(v)) return v.map((x) => denoise(x)) as T;
+  if (v && typeof v === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) out[k] = denoise(x);
+    return out as T;
+  }
+  return v;
+}
+
+/**
  * The reflow as changes: one `mod-obj` per moved shape (parents first, the
  * transform attrs that differ, `ignoreTouched`), `reg-objects` for groups,
  * and for the grid boards the editor would re-assign (`grids`) their cell
@@ -459,7 +478,7 @@ function changesOf(
       ops.push({
         type: 'set',
         attr,
-        val: v === undefined ? null : structuredClone(v),
+        val: v === undefined ? null : denoise(v),
         ignoreTouched: true,
       } as ObjOperation);
     }

@@ -1,20 +1,27 @@
 import type { Uuid } from '@penpot-tools/converter/types';
 import { penpotFontCatalog } from '@penpot-tools/penpot-text';
+import { familyHint, measureHtml, viewportWidth, type MeasureInput } from './measure/headless';
 import {
-  DEFAULT_VIEWPORT_WIDTH,
-  familyHint,
-  measureHtml,
-  viewportWidth,
-  type MeasureInput,
-} from './measure/headless';
-import { bodyViewport, VIEWPORT_ATTR, viewportsIn } from './measure/tops';
+  ANCHORED_ATTR,
+  bodyAttrs,
+  bodyViewport,
+  DEFAULT_PAGE_WIDTH,
+  DOC_ATTR,
+  FIXED_ATTR,
+  PAGE_ATTR,
+  ROW_ATTR,
+  slotWidth,
+  viewportsIn,
+} from './measure/tops';
+import { moveShape } from '@penpot-tools/penpot-geom';
 import { prevalidateHtml } from './measure/prevalidate';
 import { buildTree, ROOT_ID } from './build/tree';
 import { measureTextJobs } from './build/measure-texts';
 import { mergeFittedNodes, textFitOverrides } from './build/text-fit';
 import { penpotFontsCss } from './build/fonts';
-import { PLACEMENT_GAP, placeFreeSpot } from './build/placement';
+import { overlapping, PLACEMENT_GAP, placeFreeSpot } from './build/placement';
 import { isFixedLength } from './layout/layout-item';
+import { laidOutSize } from './layout/fill-in-hug';
 import { regObjectsChange, shapesToAddChanges } from './changes/builder';
 import { resolveTypographies, typographyFamily } from './build/typography';
 import type { BuildContext, BuiltShapes, ChangeBundle, MeasuredNode } from './types';
@@ -60,6 +67,8 @@ export {
 } from './build/typography';
 export { gradientFillFromBackgroundImage, type GradientBox } from './visual/gradients';
 export { shapesToAddChanges, regObjectsChange } from './changes/builder';
+
+type ShapeRecord = ReturnType<typeof buildTree>['shapes'][number];
 
 /** Content bounds of the measured nodes (what the root board will cover). */
 /** Top-left of the nodes' boxes (what `buildTree` places at `rootOffset`). */
@@ -122,38 +131,145 @@ function viewportWidthWarnings(
   nodes: readonly MeasuredNode[],
   tree: ReturnType<typeof buildTree>,
   viewport: number | null,
-  page: boolean,
 ): string[] {
   if (viewport === null) return [];
   const out: string[] = [];
   for (const n of nodes) {
     if (n.parentIndex !== null || isFixedLength(n.authored?.['width'])) continue;
-    // a screen laid out at its own width
-    if (n.dataAttrs[VIEWPORT_ATTR] !== undefined) continue;
     if (Math.abs(n.rect.width - viewport) > 0.5) continue;
-    const id = tree.nodeToShape.get(n.index);
-    const shape = id ? tree.shapes.find((s) => s.id === id) : undefined;
+    const shape = shapeOfNode(tree, n);
     // An auto-width text sizes itself from its content in Penpot.
     if (!shape || (shape as { growType?: string }).growType === 'auto-width') continue;
-    const name = JSON.stringify(shape.name);
-    const rel = n.authored?.['width'];
     out.push(
-      !page
-        ? `${name}: no width set: it took the ${viewport}px import viewport; set a width (or width:fit-content)`
-        : rel
-          ? `${name}: width:${rel} took the ${viewport}px import viewport; set a width, or data-viewport="<px>" (the screen width it fills)`
-          : `${name}: no width set: its content filled the ${viewport}px import viewport; set a width`,
+      `${JSON.stringify(shape.name)}: no width set: it took the ${viewport}px import viewport; set a width (or width:fit-content)`,
     );
   }
   return out;
 }
 
+function shapeOfNode(tree: ReturnType<typeof buildTree>, n: MeasuredNode) {
+  const id = tree.nodeToShape.get(n.index);
+  return id ? tree.shapes.find((s) => s.id === id) : undefined;
+}
+
+/** A layer's name for a message: its `data-name`, else its tag. */
+function nodeLabel(tree: ReturnType<typeof buildTree>, n: MeasuredNode): string {
+  return JSON.stringify(shapeOfNode(tree, n)?.name ?? n.dataAttrs['data-name'] ?? n.semanticTag);
+}
+
+/**
+ * What `topLevel: 'page'` decided, for the author: the flowing document
+ * imported as one page board (and how to get separate boards), the page
+ * width taken without a `data-viewport`, the boards fixed instead of
+ * hugging, and positioned boards drawn over existing content.
+ */
+function pageWarnings(
+  nodes: readonly MeasuredNode[],
+  tree: ReturnType<typeof buildTree>,
+  pageWidth: { width: number; chosen: boolean },
+  existing: BuildContext['existingObjects'],
+  parentId: Uuid,
+): string[] {
+  const out: string[] = [];
+  const width = pageWidth.chosen
+    ? `the ${pageWidth.width}px page width`
+    : `the default ${pageWidth.width}px page width (<body data-viewport="<px>"> sets another)`;
+  for (const n of nodes) {
+    if (n.parentIndex !== null) continue;
+    const name = nodeLabel(tree, n);
+    if (n.dataAttrs[DOC_ATTR] !== undefined) {
+      const kids = n.childIndices.map((i) => nodeLabel(tree, nodes[i]!));
+      const list =
+        kids.slice(0, 6).join(', ') + (kids.length > 6 ? `, +${kids.length - 6} more` : '');
+      out.push(
+        `${list}: top-level elements without a width of their own flow as one document: imported as one page board ${name} at ${width}; give each a width (or data-viewport, data-main) to import them as separate boards`,
+      );
+    } else if (n.dataAttrs[PAGE_ATTR] !== undefined && !pageWidth.chosen) {
+      out.push(
+        `${name}: no width of its own: laid out at ${width}; set a width or data-viewport="<px>"`,
+      );
+    } else if (n.dataAttrs[FIXED_ATTR] !== undefined) {
+      const w = Math.round(n.rect.width);
+      out.push(
+        n.dataAttrs[FIXED_ATTR] === 'fr'
+          ? `${name}: its fr / % columns need a width (Penpot cannot hug them): fixed at ${w}px; set a width`
+          : `${name}: no width and no content to size it: fixed at ${w}px (its column); set a width`,
+      );
+    } else if (n.dataAttrs[ANCHORED_ATTR] !== undefined && existing) {
+      const hit = overlapping(existing, n.rect, { parentId });
+      if (hit.length)
+        out.push(
+          `${name}: placed at its left/top page coordinates (${Math.round(n.rect.x)}, ${Math.round(n.rect.y)}), over ${hit.length} existing layer${hit.length === 1 ? '' : 's'}; drop left/top to place it beside them`,
+        );
+    }
+  }
+  return out;
+}
+
+/**
+ * Re-pack the row of a page import with the boards' final sizes (after text
+ * fitting and Penpot's text sizes): each row root and its layers move so the
+ * boards sit `gap` apart from where the first one starts.
+ */
+function repackRow(
+  tree: ReturnType<typeof buildTree>,
+  nodes: readonly MeasuredNode[],
+  gap: number,
+): void {
+  const row = nodes.filter((n) => n.parentIndex === null && n.dataAttrs[ROW_ATTR] !== undefined);
+  if (row.length < 2) return;
+  const byId = new Map(tree.shapes.map((s) => [s.id as string, s]));
+  const kids = new Map<string, string[]>();
+  for (const s of tree.shapes) {
+    const p = (s as unknown as { parentId?: string }).parentId;
+    if (p && p !== s.id) kids.set(p, [...(kids.get(p) ?? []), s.id]);
+  }
+  const box = (s: ShapeRecord | undefined) =>
+    (s as unknown as { selrect?: { x: number; width: number } } | undefined)?.selrect;
+  let cursor: number | null = null;
+  for (const n of row) {
+    const id = tree.nodeToShape.get(n.index);
+    const root = id ? byId.get(id) : undefined;
+    const sr = box(root);
+    if (!root || !sr) continue;
+    cursor ??= sr.x;
+    const dx = cursor - sr.x;
+    // the width Penpot's layout pass will give it (a hugging board)
+    const width = laidOutSize(tree.shapes as never, root as never, 'h');
+    if (Math.abs(dx) > 0.01) {
+      const stack = [root.id as string];
+      while (stack.length) {
+        const sid = stack.pop()!;
+        const s = byId.get(sid);
+        if (!s) continue;
+        Object.assign(s, moved(s, dx));
+        stack.push(...(kids.get(sid) ?? []));
+      }
+    }
+    cursor += slotWidth(width) + gap;
+  }
+}
+
+/** `shape` moved by `dx` (selrect, points, path content, text positions). */
+function moved(shape: ShapeRecord, dx: number): Partial<ShapeRecord> {
+  const s = shape as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = s['selrect']
+    ? { ...moveShape(s as unknown as Parameters<typeof moveShape>[0], dx, 0) }
+    : {};
+  const pd = s['positionData'];
+  if (Array.isArray(pd))
+    out['positionData'] = pd.map((e: Record<string, unknown>) =>
+      typeof e['x'] === 'number' ? { ...e, x: (e['x'] as number) + dx } : e,
+    );
+  return out as Partial<ShapeRecord>;
+}
+
 /**
  * `BuildContext.topLevel` → what `measureHtml` lays the top level out with:
- * the viewport (a single `data-viewport` of a page import is also the
- * viewport: media queries, `vw`), the top-level layout, the width a
- * top-level element without a `data-viewport` can take (null: none is
- * reported), and notes.
+ * the viewport (a page import: the page width, a single top-level
+ * `data-viewport` wins: media queries, `vw`), the top-level layout, the width
+ * a top-level block takes without a width of its own (null: not reported),
+ * and notes.
  */
 function topLevelLayout(
   html: string,
@@ -163,13 +279,14 @@ function topLevelLayout(
   viewport: number | undefined;
   tops?: MeasureInput['tops'];
   track: number | null;
+  page?: { width: number; chosen: boolean };
   warnings: string[];
 } {
   if (ctx.topLevel === 'page') {
     const viewports = viewportsIn(html);
     const body = bodyViewport(html);
-    const track = ctx.maxWidth ?? body ?? DEFAULT_VIEWPORT_WIDTH;
-    const viewport = ctx.maxWidth ?? viewports[0];
+    const width = ctx.maxWidth ?? body ?? DEFAULT_PAGE_WIDTH;
+    const viewport = ctx.maxWidth ?? viewports[0] ?? width;
     const warnings =
       viewports.length > 1 && ctx.maxWidth === undefined
         ? [
@@ -181,11 +298,19 @@ function topLevelLayout(
       (ctx.existingObjects
         ? placeFreeSpot(ctx.existingObjects, 0, 0, { parentId })
         : { x: 0, y: 0 });
+    const attrs = bodyAttrs(html);
     return {
       viewport,
-      tops: { mode: 'page', at, gap: PLACEMENT_GAP, track },
-      // `<body data-viewport>` / `maxWidth`: the author chose the width
-      track: body !== undefined || ctx.maxWidth !== undefined ? null : track,
+      tops: {
+        mode: 'page',
+        at,
+        gap: PLACEMENT_GAP,
+        page: width,
+        docName: ctx.rootName ?? attrs.name ?? 'Page',
+        ...(attrs.style ? { bodyStyle: attrs.style } : {}),
+      },
+      track: null,
+      page: { width, chosen: body !== undefined || ctx.maxWidth !== undefined },
       warnings,
     };
   }
@@ -197,7 +322,15 @@ function topLevelLayout(
         ? Math.max(1, p.width - (p.padding?.left ?? 0) - (p.padding?.right ?? 0))
         : p.width
       : viewportWidth(viewport);
-    return { viewport, tops: { mode: 'hug', width }, track: viewportWidth(viewport), warnings: [] };
+    // CSS stretches a block without a width across a plain board or a flex
+    // column; a flex row or a grid cell sizes it otherwise.
+    const stretch = !p?.layout || (p.layout === 'flex' && p.row === false);
+    return {
+      viewport,
+      tops: { mode: 'hug', width, stretch },
+      track: viewportWidth(viewport),
+      warnings: [],
+    };
   }
   return { viewport, track: viewportWidth(viewport), warnings: [] };
 }
@@ -352,6 +485,7 @@ export async function buildShapesFromHtml(
       textWarnings = await measureTexts(tree);
     }
   }
+  if (page) repackRow(tree, nodes, PLACEMENT_GAP);
 
   return {
     shapes: tree.shapes,
@@ -365,7 +499,16 @@ export async function buildShapesFromHtml(
       ...walkerWarnings,
       ...tree.warnings,
       ...layoutTops.warnings,
-      ...viewportWidthWarnings(nodes, tree, layoutTops.track, page),
+      ...viewportWidthWarnings(nodes, tree, layoutTops.track),
+      ...(ctx.topLevel
+        ? pageWarnings(
+            nodes,
+            tree,
+            layoutTops.page ?? { width: 0, chosen: true },
+            ctx.existingObjects,
+            parentId,
+          )
+        : []),
       ...placedWarnings(nodes, tree, ctx.cssParent?.layout),
       ...textWarnings,
     ],

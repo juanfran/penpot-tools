@@ -81,6 +81,11 @@ import {
 
 /** Marks a slot element; its value is the slot's key (a uuid). */
 export const INSTANCE_ATTR = 'data-penpot-instance';
+/**
+ * The import's `<style>` of stand-in default sizes. html-to-penpot's walker
+ * does not read it as authored CSS (only what the author wrote counts).
+ */
+const STAND_IN_ATTR = 'data-penpot-walker';
 
 export interface InstanceSpec {
   /** Slot key: the new layer's id in patch mode; the marker value in import. */
@@ -96,6 +101,28 @@ export interface InstanceSpec {
   authored: { w: boolean; h: boolean };
   /** Axes its CSS (or `data-sizing`) makes fill / hug in a layout parent. */
   sizing: { w?: 'fill' | 'auto' | 'fix'; h?: 'fill' | 'auto' | 'fix' };
+  /** Its parent has a flex / grid layout (a copy's own size there is `fix`). */
+  inLayout?: boolean;
+}
+
+/** A length that fixes a size (px, em…), not auto / % / a content keyword. */
+const FIXED_LENGTH = /^(-?[\d.]+[a-z]*|calc\(.*\))$/i;
+
+/**
+ * The copy's own size, from the measured stand-in: a width / height its CSS
+ * fixes (a class too, not only inline) is the copy's size, `fix` in a
+ * layout. The stand-in's default sizes are not authored CSS (`STAND_IN_ATTR`).
+ */
+export function authoredCopySize(spec: InstanceSpec, authored: Record<string, string> = {}): void {
+  for (const [axis, prop] of [
+    ['w', 'width'],
+    ['h', 'height'],
+  ] as const) {
+    if (spec.authored[axis] || spec.sizing[axis] !== undefined) continue;
+    if (!FIXED_LENGTH.test((authored[prop] ?? '').trim())) continue;
+    spec.authored[axis] = true;
+    if (spec.inLayout) spec.sizing[axis] = 'fix';
+  }
 }
 
 export interface ExtractOptions {
@@ -244,6 +271,7 @@ export function extractInstances(
       label: n.attrs.get(ATTR.name) ?? resolved.component.name,
       authored,
       sizing,
+      ...(layoutParent ? { inLayout: true } : {}),
     };
     specs.push(spec);
     // the slot: placement CSS, the main's size where nothing sizes it
@@ -258,26 +286,33 @@ export function extractInstances(
       if (fill.h) slot.delete('height');
     }
     for (const [k, v] of style) if (SLOT_PROP.test(k)) slot.set(k, v);
-    if (clone && /flex|grid/.test(slot.get('display') ?? '')) {
-      // A copy keeps its main's hug: the stand-in is not stretched by its
-      // parent (`align-items` defaults) where the main sizes from its content.
-      if (!slot.has('width') && !fill.w) slot.set('width', 'fit-content');
-      if (!slot.has('height') && !fill.h) slot.set('height', 'fit-content');
+    // The stand-in's default size: in an import a rule any of the author's
+    // CSS beats (`:where`, specificity 0; class sizes apply, and the walker
+    // reads only the author's as authored), inline in a patch.
+    const defaults: DeclMap = opts.mode === 'import' ? new Map() : slot;
+    if (clone && /flex|grid/.test(slot.get('display') ?? '') && resolved.component['variantId']) {
+      // A copy of a variant keeps its main's hug (the set's mains hug, see
+      // `mainsKeepTheirSize`): the stand-in is not stretched by its parent
+      // (`align-items` defaults) where the main sizes from its content.
+      if (!slot.has('width') && !fill.w) defaults.set('width', 'fit-content');
+      if (!slot.has('height') && !fill.h) defaults.set('height', 'fit-content');
     }
     if (style.has('transform') || style.has('rotate'))
       warnings.push(`"${spec.label}": transform ignored on a component copy`);
     if (!('type' in size)) {
-      if (!style.has('width') && !fill.w) slot.set('width', `${size.width}px`);
-      if (!style.has('height') && !fill.h) slot.set('height', `${size.height}px`);
+      if (!style.has('width') && !fill.w) defaults.set('width', `${size.width}px`);
+      if (!style.has('height') && !fill.h) defaults.set('height', `${size.height}px`);
       // A top-level slot is measured hugging (html-to-penpot `tops`): on a
       // fill axis (sized by the board on write) it still needs a box.
       if (parent === opts.topLayout) {
         if (fill.w && !style.has('width') && !style.has('min-width'))
-          slot.set('min-width', `${size.width}px`);
+          defaults.set('min-width', `${size.width}px`);
         if (fill.h && !style.has('height') && !style.has('min-height'))
-          slot.set('min-height', `${size.height}px`);
+          defaults.set('min-height', `${size.height}px`);
       }
     }
+    if (defaults !== slot && defaults.size)
+      standIn.push(`:where([${INSTANCE_ATTR}="${key}"]){${serializeStyle(defaults)}}`);
     if (flex && !grows(style) && !slot.has('flex-shrink')) slot.set('flex-shrink', '0');
     // an empty flex box is a board on its own (never wrapped as a root)
     if (opts.mode === 'import' && !clone) slot.set('display', 'flex');
@@ -299,6 +334,8 @@ export function extractInstances(
     if (clone) n.tag = clone.tag;
   };
   const pending: Array<Pending & { mainEl: MElement }> = [];
+  /** Default sizes of the import's stand-ins: one `<style>` in front. */
+  const standIn: string[] = [];
   visit(nodes, opts.topLayout);
   // copies of components declared here, inner ones first (a Nav item main holding an Icon copy)
   const contains = (root: MElement, node: MElement): boolean =>
@@ -320,6 +357,13 @@ export function extractInstances(
     const d = pending.splice(i, 1)[0]!;
     toSlot(d, d.mainEl);
   }
+  if (standIn.length)
+    nodes.unshift({
+      type: 'element',
+      tag: 'style',
+      attrs: new Map([[STAND_IN_ATTR, '']]),
+      children: [{ type: 'text', text: standIn.join('\n') }],
+    });
   return specs;
 }
 
