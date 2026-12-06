@@ -58,6 +58,9 @@ import {
   type ShapeRecord,
 } from './model.ts';
 import { attrsOf, syncShapeDirect, type SyncedCopy } from './sync.ts';
+import type { FontCatalog } from '@penpot-tools/penpot-text';
+import { propagateInto } from '../tokens/apply.ts';
+import { PlanBuilder as TokenPlanBuilder } from '../tokens/plan.ts';
 
 export type LibraryAssetKind = 'components' | 'colors' | 'typographies';
 
@@ -69,6 +72,15 @@ export interface LibrarySyncOptions {
   libraryIds?: readonly Uuid[];
   /** Asset kinds to sync (default all three, as the editor's notice). */
   assets?: readonly LibraryAssetKind[];
+  /**
+   * Re-resolve the applied tokens of the layers the sync changed with this
+   * file's own tokens (default true: the editor's notice runs
+   * `propagate-workspace-tokens` after its sync, so copies show the file's
+   * token values, not the library's).
+   */
+  propagateTokens?: boolean;
+  /** Fonts for typography tokens (default: Penpot's builtin + Google fonts). */
+  catalog?: FontCatalog;
 }
 
 /** What one library's sync changes in the file. */
@@ -136,6 +148,7 @@ export function planLibrarySync(
     warnDeletedContainers(b, libId, r);
     reports.push(r);
   }
+  if (opts.propagateTokens !== false) propagateSyncedTokens(b, opts.catalog);
   const plan = b.finish();
   const names = new Map<Uuid, string>();
   for (const r of reports)
@@ -400,6 +413,23 @@ function syncTypographies(b: PlanBuilder, lib: ReplicaFile, r: LibrarySyncReport
  * (`object-containers-seq`); the engine writes pages only. Warned, so a
  * restore that brings them back stale is no surprise.
  */
+/**
+ * The editor's notice runs `propagate-workspace-tokens` on the whole file
+ * after the sync; ours re-resolves only the layers the sync changed (the
+ * rest is the tokens tool's business), with `ignoreTouched` as Penpot.
+ */
+function propagateSyncedTokens(b: PlanBuilder, catalog: FontCatalog | undefined): void {
+  if (!b.scratch.tokens?.sets?.length) return;
+  const ids = new Set<string>();
+  for (const c of b.changes as unknown as Rec[])
+    if (c['type'] === 'mod-obj' || c['type'] === 'add-obj') ids.add(String(c['id']));
+  if (!ids.size) return;
+  const tb = new TokenPlanBuilder(b.scratch);
+  propagateInto(tb, { shapeIds: ids, ...(catalog ? { catalog } : {}) });
+  b.emit(...tb.changes);
+  for (const w of tb.warnings) b.warn(w);
+}
+
 function warnDeletedContainers(b: PlanBuilder, libId: Uuid, r: LibrarySyncReport): void {
   let n = 0;
   for (const c of Object.values(componentsOf(b.scratch))) {

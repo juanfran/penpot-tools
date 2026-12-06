@@ -56,7 +56,7 @@ loadLinkedLibraries(client, fileId)           // replicas for the `libraries` ar
 setFileShared(client, fileId) / linkLibrary(client, fileId, libraryId) / unlinkLibrary(…)
 
 // library sync (library-sync.ts, libraries.ts)
-planLibrarySync(file, libraries, { libraryIds?, assets?: ['components' | 'colors' | 'typographies'] })
+planLibrarySync(file, libraries, { libraryIds?, assets?: ['components' | 'colors' | 'typographies'], propagateTokens?, catalog? })
   → plan & { librarySync: [{ libraryId, libraryName, copies, components, colors, typographies, detached, missing, deleted }] }
 fileLibraries(client, fileId)            // [{ id, name, isShared, indirect, modifiedAt?, syncedAt? }]
 libraryFileReferences(client, libraryId) // files linking it directly
@@ -169,7 +169,9 @@ The editor syncs a file from a library only when its user accepts the
 `sync-file` event, then `update-file-library-sync-status` once the save is
 flushed, which moves the file's sync date for that library so the notice
 goes away. `planLibrarySync` is that sync (header of library-sync.ts for
-the spec and the order: components, colours, typographies); send it with
+the spec and the order: components, colours, typographies; then, as the
+notice's Update, the applied tokens of the layers it changed are re-resolved
+with the file's own tokens); send it with
 `executeWrite` (one `update-file`, undoable, the usual cascade: copies of
 the file's own mains nesting a synced copy follow), then call
 `markLibrarySynced`. The notice (`assets-need-sync`) shows when the library

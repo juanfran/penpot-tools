@@ -16,6 +16,7 @@ import {
 } from '../testing/index.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
 import { planCreateComponent, planInstantiate, planLibrarySync, planOverride } from './index.ts';
+import { withTokens } from '../tokens/testing.ts';
 import { touchComponents } from './sync.ts';
 
 type Rec = Record<string, any>;
@@ -313,6 +314,38 @@ describe('planLibrarySync', () => {
     for (const id of sub) expect(touched).not.toContain(id);
     // the page's own copies still sync
     expect(plan.librarySync[0]!.copies.length).toBeGreaterThan(0);
+  });
+
+  it("a token the main binds takes this file's value (the notice's token propagation)", () => {
+    const k = kit();
+    // the library binds Bg's fill and radius to tokens; this file defines them its own way
+    const lib = step(k.lib, {
+      changes: [
+        mod(k.lp, k.ids.bg, {
+          r1: 6,
+          fills: [{ fillColor: '#ff0000', fillOpacity: 1 }],
+          appliedTokens: { fill: 'color.primary', r1: 'radius.m' },
+        }),
+      ],
+    });
+    const file = structuredClone(k.file);
+    withTokens(
+      file,
+      { base: { 'color.primary': ['color', '#00aa00'], 'radius.m': ['border-radius', '12'] } },
+      { activeSets: ['base'] },
+    );
+    const plan = planLibrarySync(file, [lib], { assets: ['components'] });
+    const o = objectsOf(step(file, plan), k.pageId);
+    const bg = o[k.kids(file, k.ids.b1)[0]!]!;
+    expect(bg['appliedTokens']).toEqual({ fill: 'color.primary', r1: 'radius.m' });
+    expect(bg['fills'][0]['fillColor']).toBe('#00aa00');
+    expect(bg['r1']).toBe(12);
+    // off: the main's values, as the libraries dialog's update
+    const raw = planLibrarySync(file, [lib], { assets: ['components'], propagateTokens: false });
+    const r = objectsOf(step(file, raw), k.pageId)[k.kids(file, k.ids.b1)[0]!]!;
+    expect(r['fills'][0]['fillColor']).toBe('#ff0000');
+    // a file without tokens: nothing re-resolved, no warning
+    expect(planLibrarySync(k.file, [lib]).warnings).toEqual([]);
   });
 
   it('refuses the file itself and an unloaded library', () => {
