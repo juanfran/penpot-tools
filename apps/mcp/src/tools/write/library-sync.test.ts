@@ -267,26 +267,40 @@ describe('library sync across files', () => {
     let r = await lib([{ op: 'link', library: 'Lib' }], k.a.id);
     expect(r.isError).toBe(true);
     expect(r.text).toContain('no shared library of the team is named "Lib"');
+    // by id too: a file that is not shared is no library
+    r = await lib([{ op: 'link', library: k.lib.id }], k.a.id);
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain(`no shared library of the team has the id "${k.lib.id}"`);
+    expect(c.libraryLinks.get(k.a.id)?.has(k.lib.id) ?? false).toBe(false);
+    r = await lib([{ op: 'unpublish' }], k.lib.id);
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).toContain('is not a shared library: nothing to unpublish');
     r = await lib([{ op: 'publish' }], k.lib.id);
     expect(r.text).toContain('is a shared library');
     r = await lib([{ op: 'link', library: 'Lib' }], k.a.id);
     expect(r.isError, r.text).toBe(false);
     expect(c.libraryLinks.get(k.a.id)?.has(k.lib.id)).toBe(true);
     r = await lib([{ op: 'link', library: k.lib.id }], k.b.id);
+    expect(r.text).toMatch(/library link: "Lib" [0-9a-f-]{36} linked to "Other"/);
     expect(c.libraryLinks.get(k.b.id)?.has(k.lib.id)).toBe(true);
-    // A uses it: unlinking keeps its references
+    // A uses it (a copy of Button, whose Bg is Primary, and Loose): unlinking keeps them
     r = await lib([{ op: 'unlink', library: 'Lib' }], k.a.id, { dryRun: true });
-    expect(r.text).toMatch(/would unlink .* references? to it/);
+    expect(r.text).toContain(
+      'What uses it stays (1 copy of its components, 1 layer with its colours / typographies)',
+    );
     r = await lib([{ op: 'unlink', library: 'Lib' }], k.a.id);
     expect(c.libraryLinks.get(k.a.id)?.has(k.lib.id)).toBe(false);
-    // B still links it: unpublishing needs force
+    // B still links it: unpublishing needs force, and is not undoable
+    r = await lib([{ op: 'unpublish' }], k.lib.id, { dryRun: true });
+    expect(r.text).toContain('cannot be undone (not in the undo journal)');
     r = await lib([{ op: 'unpublish' }], k.lib.id);
     expect(r.isError).toBe(true);
     expect(r.text).toContain('"Other"');
     expect(r.text).toContain('force:true');
+    expect(r.text).toContain('cannot be undone (not in the undo journal)');
     r = await lib([{ op: 'unpublish', force: true }], k.lib.id);
     expect(r.isError, r.text).toBe(false);
-    expect(r.text).toContain('absorbed its assets');
+    expect(r.text).toContain('1 file absorbed its assets and was unlinked (not undoable)');
     expect(c.shared.has(k.lib.id)).toBe(false);
     expect(c.libraryLinks.get(k.b.id)?.has(k.lib.id)).toBe(false);
   });
