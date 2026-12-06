@@ -865,7 +865,11 @@ const UNSTAMPED_COMPONENT_KEYS = new Set([
 /**
  * Changes after which the server's file has `modifiedAt` stamps our local
  * apply cannot know (Penpot's `touch` of colours, typographies and
- * components, at its own clock).
+ * components, at its own clock). The stamp the backend gives a component
+ * whose main a `mod-obj` changes (`process-touched-change`) is left out:
+ * nothing copies a component's `modifiedAt` into other data, and what
+ * compares it (the library notice) reads the server's file, so a refetch
+ * after every main edit would buy nothing.
  */
 export function stampsServerDates(changes: readonly Change[]): boolean {
   return (changes as unknown as Array<Record<string, unknown>>).some((c) => {

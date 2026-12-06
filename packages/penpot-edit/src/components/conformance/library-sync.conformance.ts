@@ -540,6 +540,9 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     );
     const plan = await syncOurs({ sameStore: true });
     expect(plan.librarySync[0]!.typographies).toBeGreaterThan(0);
+    // synced: planning again finds nothing
+    const again = planLibrarySync(await store.get(C.ours, { force: true }), [await store.get(L)]);
+    expect(again.changes).toEqual([]);
     await syncTheirs();
     expect(withoutTypographyTouch(await compareConsumers())).toEqual([]);
     await editorHasNothingToSync();

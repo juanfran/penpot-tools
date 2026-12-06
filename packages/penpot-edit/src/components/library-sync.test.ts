@@ -242,6 +242,19 @@ describe('planLibrarySync', () => {
     expect(compareReplicas(back, k.file)).toEqual([]);
   });
 
+  it("a file synced once plans nothing more (the typography's server stamp, missing from the main's nodes)", () => {
+    const k = kit();
+    const lib = edited(k);
+    // the backend's stamp: the main's text nodes (merged before the save) lack it
+    (lib.data as Rec)['typographies'][k.typoId].modifiedAt = '2026-12-06T10:00:00.000Z';
+    const once = step(k.file, planLibrarySync(k.file, [lib]));
+    const label = objectsOf(once, k.pageId)[k.kids(once, k.ids.b1)[1]!]!;
+    expect(leaves(label)[0]!['modifiedAt']).toBe('2026-12-06T10:00:00.000Z');
+    const again = planLibrarySync(once, [lib]);
+    expect(again.changes).toEqual([]);
+    expect(again.librarySync[0]).toMatchObject({ copies: [], colors: 0, typographies: 0 });
+  });
+
   it('nothing to sync: no changes', () => {
     const k = kit();
     const plan = planLibrarySync(k.file, [k.lib]);
@@ -434,6 +447,11 @@ describe('touchComponents', () => {
       mod(k.lp, id, { x: o[id]!['x'] + dx, y: o[id]!['y'] + 5 });
     const whole = [k.ids.btn, k.ids.bg, k.ids.lb].map((id) => move(id, 40));
     expect(touchComponents(k.lib, whole)).toEqual([]);
+    // along one axis: the other is not in the change
+    const alongX = [k.ids.btn, k.ids.bg, k.ids.lb].map((id) =>
+      mod(k.lp, id, { x: o[id]!['x'] + 50 }),
+    );
+    expect(touchComponents(k.lib, alongX)).toEqual([]);
     // a layer moved inside it is a change of the main
     expect(touchComponents(k.lib, [move(k.ids.bg, 40)])).toHaveLength(1);
     // so is a layer moved by another offset, or anything else with the move

@@ -1014,7 +1014,9 @@ const MOVE_ATTRS = new Set([
 /**
  * The changes only translate a main as a whole (its root moved, its layers
  * along by the same offset): the editor's commit is `translation?` and
- * neither syncs nor touches the component; copies have nothing to take.
+ * sends no `touch-component`; copies have nothing to take. The backend
+ * still stamps the component (`process-touched-change`: a geometry set on a
+ * main's shape without `ignore-geometry`), as it does for the editor.
  */
 function movesMainRigidly(
   file: ReplicaFile,
@@ -1034,9 +1036,11 @@ function movesMainRigidly(
       return false;
     const before = objects[c['id'] as Uuid];
     const val = (k: string) => ops.find((op) => toCamel(String(op['attr'])) === k)?.['val'];
-    const nx = val('x');
-    const ny = val('y');
-    if (!before || typeof nx !== 'number' || typeof ny !== 'number') return false;
+    if (!before) return false;
+    // an axis the move left alone is not in the change
+    const nx = val('x') ?? before['x'];
+    const ny = val('y') ?? before['y'];
+    if (typeof nx !== 'number' || typeof ny !== 'number') return false;
     const d: [number, number] = [nx - Number(before['x']), ny - Number(before['y'])];
     if (delta && (Math.abs(d[0] - delta[0]) > 1e-6 || Math.abs(d[1] - delta[1]) > 1e-6))
       return false;

@@ -178,9 +178,16 @@ the file's own mains nesting a synced copy follow), then call
 did not move while it ran). Plan from the server's library: the typography
 merge writes the typography's server-stamped `modifiedAt` into the nodes,
 and a stale one is what makes the editor's own sync turn copy texts into
-overrides (`executeWrite` refetches after writes the backend stamps). A
-main moved as a whole is not touched (the editor's `translation?` commits
-are not). The notice (`assets-need-sync`) shows when the library
+overrides (`executeWrite` refetches after writes the backend stamps). Attribute
+sets whose net effect is nothing are dropped (the component pass gives copy
+texts their main's unstamped nodes, the typography pass stamps them back):
+a file in sync plans nothing. A
+main moved as a whole gets no `mod-component` (the editor's `translation?`
+commits send none), but its `modifiedAt` still moves: the backend stamps
+the component of any main whose shapes a change sets a component attribute
+of (`process-touched-change` in `common/files/changes.cljc`; the editor
+sends `ignore-geometry` only for copies), so moving a main shows the notice
+to its users in Penpot too. The notice (`assets-need-sync`) shows when the library
 file changed after `max(syncedAt, ignore-sync-until)` and one of its assets
 the file uses has a newer `modifiedAt` (components: the `touch-component`
 date; colours and typographies: set by the backend). Which files to look
