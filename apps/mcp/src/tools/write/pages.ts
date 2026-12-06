@@ -18,7 +18,7 @@ export function registerPagesTool(server: McpServer): void {
     {
       title: 'Pages and files',
       description:
-        'Page ops in order; pageId "$N" = the page of op N (e.g. one a create made). A duplicate keeps the layer ids: pass pageId with them. File and version ops go alone, outside undo (versions: list_files versionsOf). Fields: penpot://ops/pages.',
+        'Page ops in order; pageId "$N" = the page of op N (e.g. one a create made). A duplicate keeps the layer ids: pass pageId with them. File / version ops go alone, outside undo. Fields: penpot://ops/pages.',
       inputSchema: {
         ops: z.array(opSchema(PAGE_OPS)).min(1).max(50),
         fileId: writeCommon.fileId,

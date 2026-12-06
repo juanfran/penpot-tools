@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { recipeFile } from './testing/fixture.ts';
 import { createTestServer, type TestServer } from './testing/test-server.ts';
 
-const TOOLS_BUDGET = 15_500; // 13_500 + the comments tool + the prototype / export edit ops + the library sync and file ops + list_files consumersOf + download_asset batches / saving + get_html / get_page_overview maxChars + list_assets components catalog (kind, query, limit, offset) + download_asset layer export (shapeIds, selector, format, scale) + pages file / version ops (8 op names; fields in penpot://ops/pages) + list_files versionsOf
+const TOOLS_BUDGET = 15_500; // 13_500 + the comments tool + the prototype / export edit ops + the library sync and file ops + list_files consumersOf + download_asset batches / saving + get_html / get_page_overview maxChars + list_assets components catalog (kind, query, limit, offset) + download_asset layer export (shapeIds, selector, format, scale) + pages file / version ops (10 op names; fields in penpot://ops/pages) + list_files versionsOf (measured 15_425)
 const INSTRUCTIONS_BUDGET = 2_050;
 
 let h: TestServer | undefined;

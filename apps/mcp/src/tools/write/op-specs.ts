@@ -337,7 +337,7 @@ const PAGES = {
   'create-file': { fields: { name: req(str), projectId: str } },
   'rename-file': { fields: { name: req(str) } },
   'duplicate-file': { fields: { name: str } },
-  'move-file': { fields: { projectId: req(str) } },
+  'move-file': { fields: { projectId: req(str), force: bool } },
   'delete-file': {
     fields: { confirm: { kind: 'string', noun: "the file's exact name" }, force: bool },
   },
@@ -348,6 +348,8 @@ const PAGES = {
   },
   'rename-version': { fields: { id: req(str), label: req(str) } },
   'delete-version': { fields: { id: req(str) } },
+  'lock-version': { fields: { id: req(str) } },
+  'unlock-version': { fields: { id: req(str) } },
 } satisfies Record<string, OpSpec>;
 
 // --- comments -------------------------------------------------------------

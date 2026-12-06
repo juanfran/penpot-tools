@@ -77,6 +77,15 @@ export class TestPenpotClient extends FakePenpotClient {
   readonly syncMarks: Array<{ fileId: string; libraryId: string }> = [];
   /** Deleted files (`delete-file`): the file as it was, until `restoreFromTrash`. */
   readonly trash = new Map<string, ReplicaFile>();
+  /** When each trashed file was deleted (ms): Penpot's `willBeDeletedAt` is it + 7 days. */
+  readonly trashedAt = new Map<string, number>();
+  /**
+   * Penpot's `delete-object` job: when set, it runs this many ms after
+   * `delete-file`: a shared library is absorbed (its consumers unlinked) and
+   * unshared, and the file is marked deleted again even if it was restored
+   * meanwhile. Undefined: no job (the file just stays in the trash).
+   */
+  deleteJobMs: number | undefined;
   /** File id → saved versions, newest last, each with the file as it was. */
   readonly versions = new Map<
     string,
@@ -86,6 +95,7 @@ export class TestPenpotClient extends FakePenpotClient {
       createdBy: string;
       revn: number;
       createdAt: string;
+      lockedBy?: string | null;
       file: ReplicaFile;
     }>
   >();
@@ -95,7 +105,14 @@ export class TestPenpotClient extends FakePenpotClient {
     const f = this.trash.get(fileId);
     if (!f) throw notFound('restore-deleted-team-files', fileId);
     this.trash.delete(fileId);
+    this.trashedAt.delete(fileId);
     this.addFile(f);
+  }
+
+  private trashFile(id: string): void {
+    this.trash.set(id, structuredClone(this.server(id as Uuid)));
+    this.trashedAt.set(id, Date.now());
+    this.removeFile(id);
   }
 
   private snapshot(fileId: string, label: string, createdBy: string) {
@@ -246,8 +263,13 @@ export class TestPenpotClient extends FakePenpotClient {
         case 'delete-file': {
           const id = String(body['id']);
           if (!this.has(id)) throw notFound(method, id);
-          this.trash.set(id, structuredClone(this.server(id as Uuid)));
-          this.removeFile(id);
+          this.trashFile(id);
+          if (this.deleteJobMs !== undefined)
+            setTimeout(() => {
+              if (this.shared.delete(id))
+                for (const libs of this.libraryLinks.values()) libs.delete(id);
+              if (this.has(id)) this.trashFile(id);
+            }, this.deleteJobMs).unref();
           return null;
         }
         case 'get-team-deleted-files':
@@ -258,14 +280,17 @@ export class TestPenpotClient extends FakePenpotClient {
               name: f.name,
               projectId: f.projectId,
               teamId: f.teamId,
-              willBeDeletedAt: '2026-12-13T10:00:00.000Z',
+              willBeDeletedAt: new Date(
+                (this.trashedAt.get(f.id) ?? Date.now()) + 7 * 86_400_000,
+              ).toISOString(),
             }));
         case 'duplicate-file': {
           const id = String(body['fileId']);
           if (!this.has(id)) throw notFound(method, id);
           const copy = structuredClone(this.server(id as Uuid));
           copy.id = randomUUID() as Uuid;
-          copy.name = String(body['name'] ?? `${copy.name} (copy)`);
+          // Penpot keeps the name when none is sent (the dashboard sends "… (copy)")
+          copy.name = String(body['name'] ?? copy.name);
           copy.revn = 0;
           this.addFile(copy);
           return { id: copy.id, name: copy.name, projectId: copy.projectId };
@@ -309,6 +334,19 @@ export class TestPenpotClient extends FakePenpotClient {
           const live = this.server(fileId as Uuid);
           live.data = structuredClone(v.file.data);
           live.revn += 1;
+          return null;
+        }
+        case 'lock-file-snapshot':
+        case 'unlock-file-snapshot': {
+          const v = this.versions.get(String(body['fileId']))?.find((x) => x.id === body['id']);
+          if (!v) throw notFound(method);
+          const lock = method === 'lock-file-snapshot';
+          if (lock === !!v.lockedBy)
+            throw new PenpotApiError(method, 400, {
+              type: 'validation',
+              code: lock ? 'snapshot-already-locked' : 'snapshot-not-locked',
+            });
+          v.lockedBy = lock ? 'profile-1' : null;
           return null;
         }
         case 'update-file-snapshot': {
