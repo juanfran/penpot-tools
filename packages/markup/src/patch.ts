@@ -18,6 +18,7 @@ import {
   capturePreconditions,
   ComponentError,
   layerRename,
+  normalizePathName,
   deleteCleanupOf,
   deleteCleanupPageChanges,
   diffOf,
@@ -2339,11 +2340,14 @@ function renameComponents(
   for (const { id, name } of renamed) {
     const set = bySet.get(id);
     if (set !== undefined) {
-      if (name !== set) errors.push(`${label(id)}: a variant takes its set's name "${set}"`);
+      if (normalizePathName(name) !== set)
+        errors.push(`${label(id)}: a variant takes its set's name "${set}"`);
       continue;
     }
     try {
       const r = layerRename(file, pageId, id, name);
+      // a variant keeping its name (another spelling of it): nothing to write
+      if (!r.names.length) delete edits.get(id)!.attrs['name'];
       for (const n of r.names) {
         if (n.id !== id) bySet.set(n.id, n.name);
         const e = edits.get(n.id) ?? { attrs: {}, tokens: {} };

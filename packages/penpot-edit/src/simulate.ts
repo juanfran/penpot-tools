@@ -7,6 +7,7 @@
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges, type ApplyReport } from './apply/index.ts';
 import { containerObjects } from './apply/shapes.ts';
+import { cleanPath } from './components/model.ts';
 import { setsInGroup } from './apply/tokens.ts';
 import { ROOT_ID, type Objects } from './apply/util.ts';
 import { InverseBuilder } from './inverse.ts';
@@ -201,14 +202,6 @@ export function validateTree(file: ReplicaFile, pageId: Uuid): string[] {
 
 const componentsOf = (file: ReplicaFile): Record<string, Rec> =>
   ((file.data as unknown as Rec)['components'] ?? {}) as Record<string, Rec>;
-
-/** Penpot `clean-path`: `a/ b /c` → `a / b / c`. */
-const cleanPath = (s: string) =>
-  s
-    .split('/')
-    .map((x) => x.trim())
-    .filter(Boolean)
-    .join(' / ');
 
 /**
  * A main's name is its component's `path / name` (Penpot

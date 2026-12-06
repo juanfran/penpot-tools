@@ -323,10 +323,24 @@ export function findSwapSlot(
 
 // --- names (Penpot `path_names.cljc`) ------------------------------------------
 
+/**
+ * Penpot's `trim` (cuerdas): only `\n \f \r \t` and the space, unlike
+ * `String.trim()`, which also strips NBSP, ideographic space… A name
+ * Penpot keeps as is must not be rewritten (or judged invalid) here.
+ */
+export function penpotTrim(s: string): string {
+  return s.replace(/^[\n\f\r\t ]+|[\n\f\r\t ]+$/g, '');
+}
+
+/** Penpot's `blank?` (cuerdas): empty, or only whitespace / Unicode separators. */
+export function penpotBlank(s: string): boolean {
+  return s.length === 0 || /^[\s\p{Z}]+$/u.test(s);
+}
+
 export function splitPath(path: string): string[] {
   return path
     .split('/')
-    .map((s) => s.trim())
+    .map(penpotTrim)
     .filter((s) => s.length > 0);
 }
 
@@ -351,9 +365,9 @@ export function cleanPath(path: string): string {
 
 /** Penpot `normalize-path-name`: trimmed, cleaned, or null when unusable. */
 export function normalizePathName(name: string): string | null {
-  const t = name.trim();
+  const t = penpotTrim(name);
   const clean = cleanPath(t);
-  if (t.endsWith('/') || clean.trim() === '') return null;
+  if (t.endsWith('/') || penpotBlank(clean)) return null;
   return clean;
 }
 
