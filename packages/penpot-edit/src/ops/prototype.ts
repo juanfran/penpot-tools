@@ -325,7 +325,9 @@ export function buildInteraction(
       for (const k of ['x', 'y'] as const)
         if (input[k] !== undefined && (typeof input[k] !== 'number' || !Number.isFinite(input[k])))
           ctx.fail(`${k}: expected a number`);
-      out['overlayPosition'] = { x: input.x ?? 0, y: input.y ?? 0 };
+      // Penpot `calc-overlay-pos-initial`: centred over the layer's board
+      const centre = manualStart(ctx, src, out['destination'] as Uuid | undefined);
+      out['overlayPosition'] = { x: input.x ?? centre.x, y: input.y ?? centre.y };
       // manual positions are relative to the layer (the editor sets it, the viewer forces it)
       if (input.relativeTo != null && input.relativeTo !== 'self' && input.relativeTo !== sourceId)
         ctx.fail('relativeTo: a manual position is always relative to the layer itself (self)');
@@ -361,6 +363,26 @@ export function buildInteraction(
     out['animation'] = buildAnimation(ctx, action, input.animation);
   return out;
 }
+
+/**
+ * Penpot `calc-overlay-pos-initial`: a manual overlay starts centred over the
+ * layer's board (the layer itself when it is a board), as an offset from that
+ * board's corner.
+ */
+function manualStart(ctx: PlanContext, src: ShapeRecord, dest: Uuid | undefined): Pt {
+  const d = dest ? ctx.shape(dest) : undefined;
+  const orig = src.type === 'frame' ? src : ctx.shape(src.frameId as Uuid);
+  if (!d || !orig) return { x: 0, y: 0 };
+  const size = (s: ShapeRecord) => {
+    const r = s['selrect'] as { width?: number; height?: number } | undefined;
+    return { w: Number(r?.width ?? s['width'] ?? 0), h: Number(r?.height ?? s['height'] ?? 0) };
+  };
+  const o = size(orig);
+  const t = size(d);
+  return { x: (o.w - t.w) / 2, y: (o.h - t.h) / 2 };
+}
+
+type Pt = { x: number; y: number };
 
 function buildAnimation(ctx: PlanContext, action: string, a: AnimationInput): Rec {
   if (typeof a !== 'object') ctx.fail('animation: expected {type, duration?, easing?, …} or null');
@@ -403,11 +425,19 @@ function buildAnimation(ctx: PlanContext, action: string, a: AnimationInput): Re
 const interactionsOf = (s: ShapeRecord | undefined): Rec[] =>
   Array.isArray(s?.['interactions']) ? (s!['interactions'] as unknown as Rec[]) : [];
 
-/** Penpot `flow-origin?`: an interaction that starts or continues a flow. */
-const flowOrigin = (i: Rec) =>
-  ['navigate', 'open-overlay', 'toggle-overlay', 'close-overlay'].includes(
+/**
+ * Penpot `has-destination`: the actions whose `destination` means something.
+ * Another action can carry a stale one (Penpot keeps it when the action
+ * changes); it leads nowhere.
+ */
+export function hasDestination(i: Rec): boolean {
+  return ['navigate', 'open-overlay', 'toggle-overlay', 'close-overlay'].includes(
     String(i['actionType']),
-  ) && i['destination'] != null;
+  );
+}
+
+/** Penpot `flow-origin?` / `destination?`: an interaction that starts or continues a flow. */
+const flowOrigin = (i: Rec) => hasDestination(i) && i['destination'] != null;
 
 function flowsOf(ctx: PlanContext): Rec[] {
   const page = ctx.work.data.pagesIndex[ctx.pageId] as unknown as Rec;
@@ -518,8 +548,31 @@ export function updateInteraction(
       if (!('y' in fields)) delete merged['y'];
     }
     if (fields.position === 'manual' && !('relativeTo' in fields)) delete merged['relativeTo'];
+    // an animation kept from before follows Penpot's `set-action-type`: one
+    // the new action does not allow (push off navigate) goes; a slide keeps
+    // its stored way / offset-effect (only a navigate plays them)
+    const stored = list[i]!['animation'] as Rec | undefined;
+    const carried = !('animation' in fields) && merged['animation'] != null ? stored : undefined;
+    if (carried) {
+      if (carried['animationType'] === 'push' && action !== 'navigate') {
+        delete merged['animation'];
+        ctx.warn(
+          `animation push of ${ctx.describe(id)} #${i} dropped: ${action} cannot push (as Penpot)`,
+        );
+      } else if (carried['animationType'] === 'slide') {
+        const { way: _w, offsetEffect: _o, ...rest } = merged['animation'] as Rec;
+        void _w;
+        void _o;
+        merged['animation'] = rest;
+      }
+    }
     for (const [k, v] of Object.entries(merged)) if (v === undefined) delete merged[k];
     const inter = buildInteraction(ctx, id, merged as InteractionInput, resolve);
+    const anim = inter['animation'] as Rec | undefined;
+    if (carried?.['animationType'] === 'slide' && anim?.['animationType'] === 'slide') {
+      if (carried['way'] !== undefined) anim['way'] = carried['way'];
+      if (carried['offsetEffect'] !== undefined) anim['offsetEffect'] = carried['offsetEffect'];
+    }
     const next = [...list];
     next[i] = inter;
     ctx.mod(id, { interactions: next });
@@ -547,7 +600,7 @@ export function removeInteraction(
       const i = indexIn(ctx, id, list, opts.index);
       next = list.filter((_, k) => k !== i);
     } else if (opts.destination !== undefined) {
-      next = list.filter((x) => x['destination'] !== opts.destination);
+      next = list.filter((x) => !(hasDestination(x) && x['destination'] === opts.destination));
     } else next = [];
     if (next.length !== list.length) ctx.mod(id, { interactions: next });
   }
@@ -630,30 +683,81 @@ export function removeFlow(ctx: PlanContext, ids: Uuid[]): void {
   }
 }
 
+/** What deleting some layers takes with it (Penpot `generate-delete-shapes`). */
+export interface DeleteCleanup {
+  /** Layers left with fewer interactions: those leading to a deleted layer are gone. */
+  interactions: Array<{ id: Uuid; interactions: Rec[]; removed: number }>;
+  /** Flows starting at a deleted board. */
+  flows: Rec[];
+  /** Guides on a deleted board. */
+  guides: Rec[];
+}
+
 /**
- * Flows starting at `boards` and guides on them, removed with them (the
- * editor's `generate-delete-shapes`).
+ * The cleanup a delete needs, from the page as it is before the delete:
+ * `deleted` is every layer that goes (descendants included). As the
+ * editor's `generate-delete-shapes`: interactions whose action has a
+ * destination (`has-destination`) leading to a deleted layer go (a stale
+ * destination on an open-url stays), flows starting at a deleted board go,
+ * guides on one go. Shared by every delete path (edit, markup prune).
  */
-export function dropPageEntriesOf(ctx: PlanContext, boards: ReadonlySet<Uuid>): void {
-  const page = ctx.work.data.pagesIndex[ctx.pageId] as unknown as Rec;
-  const flows = Object.values((page['flows'] ?? {}) as Record<string, Rec>).filter((f) =>
-    boards.has(f['startingFrame'] as Uuid),
-  );
-  for (const f of flows) {
-    ctx.emit({ type: 'set-flow', pageId: ctx.pageId, id: f['id'] as Uuid, params: null } as Change);
-    ctx.warn(`flow "${String(f['name'])}" started at a deleted board: removed (as Penpot)`);
+export function deleteCleanupOf(page: unknown, deleted: ReadonlySet<string>): DeleteCleanup {
+  const p = (page ?? {}) as Rec;
+  const objects = (p['objects'] ?? {}) as Record<string, Rec>;
+  const interactions: DeleteCleanup['interactions'] = [];
+  for (const [id, o] of Object.entries(objects)) {
+    if (deleted.has(id)) continue;
+    const list = o['interactions'];
+    if (!Array.isArray(list)) continue;
+    const keep = (list as Rec[]).filter(
+      (i) => !(hasDestination(i) && deleted.has(String(i['destination']))),
+    );
+    if (keep.length !== list.length)
+      interactions.push({ id: id as Uuid, interactions: keep, removed: list.length - keep.length });
   }
-  const guides = Object.values((page['guides'] ?? {}) as Record<string, Rec>).filter((g) =>
-    boards.has(g['frameId'] as Uuid),
+  const flows = Object.values((p['flows'] ?? {}) as Record<string, Rec>).filter((f) =>
+    deleted.has(String(f['startingFrame'])),
   );
-  for (const g of guides)
-    ctx.emit({
-      type: 'set-guide',
-      pageId: ctx.pageId,
-      id: g['id'] as Uuid,
-      params: null,
-    } as Change);
-  if (guides.length) ctx.warn(`${guides.length} guide(s) of a deleted board removed (as Penpot)`);
+  const guides = Object.values((p['guides'] ?? {}) as Record<string, Rec>).filter(
+    (g) => g['frameId'] != null && deleted.has(String(g['frameId'])),
+  );
+  return { interactions, flows, guides };
+}
+
+/**
+ * The page-level changes of a cleanup (`set-flow` / `set-guide` to nil) and
+ * its warnings; `describe` names a layer. Interactions are left to the
+ * caller (a mod-obj on each layer).
+ */
+export function deleteCleanupPageChanges(
+  pageId: Uuid,
+  c: DeleteCleanup,
+  describe: (id: Uuid) => string,
+): { changes: Change[]; warnings: string[] } {
+  const changes: Change[] = [];
+  const warnings: string[] = [];
+  for (const x of c.interactions)
+    warnings.push(
+      `removed ${x.removed} interaction(s) of ${describe(x.id)} that led to a deleted board (as Penpot)`,
+    );
+  for (const f of c.flows) {
+    changes.push({ type: 'set-flow', pageId, id: f['id'] as Uuid, params: null } as Change);
+    warnings.push(`flow "${String(f['name'])}" started at a deleted board: removed (as Penpot)`);
+  }
+  for (const g of c.guides)
+    changes.push({ type: 'set-guide', pageId, id: g['id'] as Uuid, params: null } as Change);
+  if (c.guides.length)
+    warnings.push(`${c.guides.length} guide(s) of a deleted board removed (as Penpot)`);
+  return { changes, warnings };
+}
+
+/** {@link deleteCleanupOf} applied in a plan: `deleted` is every layer that goes. */
+export function applyDeleteCleanup(ctx: PlanContext, deleted: ReadonlySet<Uuid>): void {
+  const c = deleteCleanupOf(ctx.work.data.pagesIndex[ctx.pageId], deleted);
+  for (const x of c.interactions) ctx.mod(x.id, { interactions: x.interactions });
+  const { changes, warnings } = deleteCleanupPageChanges(ctx.pageId, c, (id) => ctx.describe(id));
+  for (const ch of changes) ctx.emit(ch);
+  for (const w of warnings) ctx.warn(w);
 }
 
 /**

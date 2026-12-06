@@ -162,12 +162,24 @@ op vocabulary (reads print it).
   optional for close-overlay. A navigate to a board with `hideInViewer` is
   warned (the viewer falls back to the first board).
 - Overlays: `position` (default center) with `overlayPosition` {0,0}, or
-  manual `x`/`y` relative to the layer; `relativeTo` null (auto), `self` or
-  an enclosing board. `push` only for navigate; `way` / `offsetEffect` only
-  for a navigate slide (stored with their defaults on overlay slides, as the
-  schema wants). `url` through `normalize-url`.
+  manual `x`/`y`: the overlay's offset from the corner of the layer's board
+  (the layer itself when it is a board), as the viewer places it; a missing
+  one starts centred over that board (`calc-overlay-pos-initial`). The
+  stored `positionRelativeTo` of a manual position is the layer (the editor
+  sets it). Otherwise `relativeTo` null (auto), `self` or an enclosing board.
+  `push` only for navigate; `way` / `offsetEffect` only for a navigate slide
+  (stored with their defaults on overlay slides, as the schema wants). `url`
+  through `normalize-url`.
 - Fields the action does not use are refused; `update-interaction` drops
-  them when the action changes (Penpot keeps them stale: deviation).
+  them when the action changes (Penpot keeps them stale: deviation). An
+  animation it keeps follows `set-action-type`: a push goes when the new
+  action is not navigate (warned), a slide keeps its stored `way` /
+  `offsetEffect`.
+- Deletes (`delete`, and a `write_markup` prune through
+  `deleteCleanupOf`) take with them, as `generate-delete-shapes`: the
+  interactions whose action has a destination (`has-destination`: navigate,
+  the overlays) leading to a deleted board (a stale destination on an
+  open-url stays), the flows starting at one and its guides.
 - As `add-interaction`: the destination loses a `hideInViewer: false` flag
   (`show-in-viewer`), and the first flow link out of a top-level board that
   is in no flow and not linked yet starts a flow there (`Flow N`, warned).

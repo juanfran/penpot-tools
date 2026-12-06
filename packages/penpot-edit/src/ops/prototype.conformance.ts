@@ -59,6 +59,28 @@ const raw = (changes: Change[]): WritePlan => ({
   rootIds: [],
 });
 
+/**
+ * An interaction without the fields its action does not read: the editor
+ * keeps them stale on an action change (`set-action-type`), we drop them
+ * (docs/penpot-deviations.md, "Fields of another action"); a null
+ * `positionRelativeTo` is the absent one (auto).
+ */
+function liveFields(i: Rec): Rec {
+  const action = String(i['actionType']);
+  const overlay = action === 'open-overlay' || action === 'toggle-overlay';
+  const uses: Record<string, boolean> = {
+    destination: ['navigate', 'open-overlay', 'toggle-overlay', 'close-overlay'].includes(action),
+    preserveScroll: action === 'navigate',
+    url: action === 'open-url',
+    overlayPosType: overlay,
+    overlayPosition: overlay,
+    positionRelativeTo: overlay && i['positionRelativeTo'] != null,
+    closeClickOutside: overlay,
+    backgroundOverlay: overlay,
+  };
+  return Object.fromEntries(Object.entries(i).filter(([k]) => uses[k] ?? true));
+}
+
 /** What the prototype ops write, per layer, and the page's flows (ids left out). */
 function protoState(file: ReplicaFile, pageId: Uuid): Rec {
   const page = file.data.pagesIndex[pageId] as unknown as Rec;
@@ -67,7 +89,7 @@ function protoState(file: ReplicaFile, pageId: Uuid): Rec {
   for (const [id, s] of Object.entries(objs)) {
     const e: Rec = {};
     if (Array.isArray(s['interactions']) && (s['interactions'] as unknown[]).length)
-      e['interactions'] = s['interactions'];
+      e['interactions'] = (s['interactions'] as Rec[]).map(liveFields);
     if (Array.isArray(s['exports']) && (s['exports'] as unknown[]).length)
       e['exports'] = s['exports'];
     // the editor writes the flag either way; absent = false
@@ -328,6 +350,63 @@ describe.skipIf(!devBuild)('prototype and export settings vs the Penpot editor (
       set(ids['Icon']!, `P.c.vector(${png(1, '', 'svg')})`),
     ]);
   }, 180_000);
+
+  it('change of action keeps the animation as set-action-type; manual overlay starts centred (set-overlay-pos-type)', async () => {
+    const CTSI = `P.ns('app.common.types.shape.interactions')`;
+    const upd = (index: number, fn: string) =>
+      `${INTER}.update_interaction(${shapeOf(ids['Buy']!)}, ${index}, (i) => ${fn})`;
+    // Buy #1 navigate with push, #2 navigate with a slide out + offset
+    await both(
+      [
+        {
+          op: 'add-interaction',
+          ids: ids['Buy'],
+          event: 'mouse-enter',
+          destination: ids['Menu'],
+          animation: { type: 'push', direction: 'up' },
+        },
+        {
+          op: 'add-interaction',
+          ids: ids['Buy'],
+          event: 'mouse-leave',
+          destination: ids['Menu'],
+          animation: { type: 'slide', direction: 'left', way: 'out', offsetEffect: true },
+        },
+      ],
+      (f) => {
+        const i = (f.data.pagesIndex[ours]!.objects as unknown as Record<string, Rec>)[
+          ids['Buy']!
+        ]!['interactions'] as Rec[];
+        return [1, 2].map(
+          (k) =>
+            `${INTER}.add_interaction(P.uuid('${theirs}'), P.uuid('${ids['Buy']}'), ${cljInteraction(i[k]!)})`,
+        );
+      },
+    );
+    // the editor's action select: `set-action-type` (push dropped, slide way / offset kept)
+    const { plan } = await both(
+      [
+        { op: 'update-interaction', ids: ids['Buy'], index: 1, action: 'open-overlay' },
+        { op: 'update-interaction', ids: ids['Buy'], index: 2, action: 'toggle-overlay' },
+      ],
+      () => [
+        upd(1, `${CTSI}.set_action_type(i, P.kw('open-overlay'))`),
+        upd(2, `${CTSI}.set_action_type(i, P.kw('toggle-overlay'))`),
+      ],
+    );
+    expect(plan.warnings.join('\n')).toMatch(/animation push of "Buy" #1 dropped/);
+    // the editor's position select → manual: centred over Buy's board, relative to Buy
+    await both(
+      [{ op: 'update-interaction', ids: ids['Buy'], index: 1, position: 'manual' }],
+      () => [
+        upd(
+          1,
+          `${CTSI}.set_overlay_pos_type(i, P.kw('manual'), ${shapeOf(ids['Buy']!)}, P.objects())`,
+        ),
+        upd(1, `${CTSI}.set_position_relative_to(i, P.uuid('${ids['Buy']}'))`),
+      ],
+    );
+  }, 240_000);
 
   it('delete a board an interaction and a flow point at (delete-shapes)', async () => {
     const { after } = await both([{ op: 'delete', ids: ids['Checkout'] }], () => [

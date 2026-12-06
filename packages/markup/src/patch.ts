@@ -14,7 +14,10 @@
  * 6. Preconditions on everything touched; inverse + diff via simulate.
  */
 import {
+  captureEntityPrecondition,
   capturePreconditions,
+  deleteCleanupOf,
+  deleteCleanupPageChanges,
   diffOf,
   resizeGridTracks,
   resolveTokens,
@@ -1988,6 +1991,30 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     if (ops.length) changes.push({ type: 'mod-obj', pageId, id, operations: ops } as Change);
   }
 
+  // what a delete takes with it, as `edit delete` (Penpot `generate-delete-shapes`):
+  // interactions leading to a deleted board, flows starting at one, its guides
+  const pagePreconditionAttrs: string[] = [];
+  if (deletedSet.size) {
+    const cleanup = deleteCleanupOf(file.data.pagesIndex[pageId], deletedSet);
+    for (const x of cleanup.interactions) {
+      changes.push({
+        type: 'mod-obj',
+        pageId,
+        id: x.id,
+        operations: [{ type: 'set', attr: 'interactions', val: x.interactions }],
+      } as Change);
+      touch(x.id, 'interactions');
+    }
+    const page = deleteCleanupPageChanges(
+      pageId,
+      cleanup,
+      (id) => `"${String(objects[id]?.name ?? id)}" ${shortId(id)}`,
+    );
+    changes.push(...page.changes);
+    warnings.push(...page.warnings);
+    if (cleanup.flows.length) pagePreconditionAttrs.push('flows');
+    if (cleanup.guides.length) pagePreconditionAttrs.push('guides');
+  }
   for (const id of deleted) {
     changes.push({ type: 'del-obj', pageId, id } as Change);
     touch(id, '*');
@@ -2037,6 +2064,10 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     if (!objects[id]) continue;
     preconditions.push(...capturePreconditions(file, pageId, [id], [...attrs]));
   }
+  if (pagePreconditionAttrs.length)
+    preconditions.push(
+      captureEntityPrecondition(file, 'page', pageId, pageId, pagePreconditionAttrs),
+    );
   const sim = simulate(file, changes);
   for (const h of sim.hazards) warnings.push(`hazard: ${h}`);
   for (const s of sim.structure) warnings.push(`structure: ${s}`);
