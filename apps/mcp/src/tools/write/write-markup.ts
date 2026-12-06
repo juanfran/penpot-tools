@@ -117,8 +117,13 @@ export function registerWriteMarkupTool(server: McpServer): void {
         position: z
           .object({ x: z.number(), y: z.number() })
           .optional()
-          .describe('import: top-left on the page (default: a free spot right of the content).'),
-        name: z.string().optional().describe('import: name of the new board.'),
+          .describe(
+            'import: top-left on the page of the first new board (default: a free spot right of the content).',
+          ),
+        name: z
+          .string()
+          .optional()
+          .describe('import: name of the new board (one top-level element).'),
         index: z
           .number()
           .int()

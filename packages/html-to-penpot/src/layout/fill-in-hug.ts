@@ -29,7 +29,7 @@
  * texts), else `fix` (the stored size).
  */
 type Rec = Record<string, unknown>;
-type Axis = 'h' | 'v';
+export type Axis = 'h' | 'v';
 type Pad = { p1: number; p2: number; p3: number; p4: number };
 
 function contentSizing(s: Rec, axis: Axis): 'auto' | 'fix' {
@@ -210,8 +210,18 @@ const strokeRoom = (s: Rec, axis: Axis): number => {
  * not hug that axis (cross axis), else `fix` at the measured size. Wrapping
  * boards (their lines add up) and absolute ones are left alone. Run after
  * {@link resolveFillInHug}; parents first (`shapes` is in DOM order).
+ *
+ * `stretchable(s, axis)`: whether CSS can make the box larger than its
+ * content on that axis at all (a block's width, a stretched or growing flex
+ * item, a `%` size). Where it cannot (a column's height, an item centred
+ * across), a larger measured box is only Chromium measuring differently
+ * from Penpot (texts, component copies measured from their stand-in): the
+ * board keeps hugging, so a child added later grows it.
  */
-export function resolveStretchedHug(shapes: readonly Rec[]): void {
+export function resolveStretchedHug(
+  shapes: readonly Rec[],
+  stretchable: (s: Rec, axis: Axis) => boolean = () => true,
+): void {
   const { byId, contentSize } = contentSizer(shapes, true);
   for (const s of shapes) {
     if (s['type'] !== 'frame' || s['layout'] !== 'flex' || s['layoutWrapType'] === 'wrap') continue;
@@ -219,6 +229,7 @@ export function resolveStretchedHug(shapes: readonly Rec[]): void {
     for (const axis of ['h', 'v'] as const) {
       const key = sizingKey(axis);
       if (s[key] !== 'auto') continue;
+      if (!stretchable(s, axis)) continue;
       const measured = (s[dimKey(axis)] as number | null) ?? 0;
       const content = Math.max((s[minKey(axis)] as number | undefined) ?? 0, contentSize(s, axis));
       // The padding is stored as written (a border, an inner stroke, takes no

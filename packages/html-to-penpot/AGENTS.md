@@ -33,7 +33,8 @@ instance), `tokens` (the file's tokens: see Tokens), `typographies`
 (the file's library typographies, `{ fileId, typographies }`), `tokensCss`,
 `fontsCss`, `autoLoadFonts`, `background`, `maxWidth/Height` (the measuring
 viewport), `cssParent` (page box of the plain board the top-level elements
-go into: positioned ones keep their CSS coordinates in it, see Root).
+go into: positioned ones keep their CSS coordinates in it, see Root),
+`topLevel` (`page` | `hug`: how the top-level elements are laid out, see Root).
 
 ## Pipeline
 
@@ -309,7 +310,8 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
   absolute) hug where CSS
   sized them from their content: the height unless one (or a min-height) is
   authored, the width when CSS shrink-wraps them (inline-block/-flex,
-  absolute) without an authored width; else they keep their size.
+  absolute, `fit-content`, a top-level element measured hugging: `topLevel`)
+  without an authored width; else they keep their size.
 - **`fill` in a hugging board** (`layout/fill-in-hug.ts`): Penpot sizes an
   `auto` board without its `fill` children (they count with their min,
   0.01), so a sibling's edit would squeeze them. CSS sizes the line from
@@ -336,7 +338,13 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
   their own content) was stretched by the browser (a block in its
   containing block, a `space-between` row spread across it): it becomes
   `fill` where it spans the content box of a flex parent that does not hug
-  that axis, else `fix` at the measured size. Wrapping boards are skipped.
+  that axis, else `fix` at the measured size. Wrapping boards are skipped,
+  and so is an axis CSS cannot stretch (`cssCanStretch`: not a block's width,
+  a growing or cross-stretched flex/grid item, a `%` size; e.g. a column's
+  height): there a larger box is Chromium measuring texts or a copy's
+  stand-in differently from Penpot, and the board keeps hugging, so a child
+  added later grows it. `width/height: fit-content` (or min/max-content) is
+  never stretched across a flex line (CSS stretches only `auto`): `auto`.
   The markup import adds the editor's own rule on top (`hugAxesToFix`):
   a created board that ends up hugging around `fill` children (copies sized
   after the build) is fixed at its measured size, one note.
@@ -364,7 +372,7 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
 ## Root
 
 A single top-level container or text is the root itself (name: `rootName` >
-`data-name` > `New design`); several get a synthetic white board.
+`data-name` > `New design`); several get a synthetic white board (not with `topLevel`, below).
 `wrap: 'never'` makes every top-level element a root under `parentId`.
 
 With `cssParent` (markup import into a board) the measure
@@ -383,8 +391,24 @@ viewport), instead of `rootPosition`. Into a flex / grid board
 board's padding box (in-flow ones in its content box, `cssParent.padding`)
 and the markup import makes them `layoutItemAbsolute` items.
 
-The measuring viewport is `maxWidth` wide (`DEFAULT_VIEWPORT_WIDTH`, 2400;
-markup import: `build.maxWidth`; `write_markup` does not expose it). A
+`topLevel: 'page'` (markup import on a page; `measure/tops.ts`): every
+top-level element is a root (`wrap: 'never'`), as a designer lays boards on
+the canvas. In-flow ones are laid out each in a grid column of its own
+(`data-viewport`, else `<body data-viewport>` / `maxWidth` / 2400 wide;
+`justify-items: start`): no width = fit-content (hugs, `hugOutsideLayout`
+via `data-penpot-hug`), wrapping at the column; `100%` = the column (warned
+without a `data-viewport`). `packTops` moves each (with its subtree) to its
+slot: side by side in document order, `PLACEMENT_GAP` apart, top-aligned at
+`rootPosition` (else `placeFreeSpot`). One with `left` / `top` (static,
+absolute, fixed) is placed at those page coordinates; absolute / fixed ones
+without them go in the row. A single `data-viewport` is also the viewport
+(media queries, `vw`); several are warned. Rects are page coordinates
+(`pageCoordinates`). `topLevel: 'hug'` (markup import into a board): in-flow
+elements are measured in a `flex-start` column of the board's content width,
+so they hug instead of taking the viewport's width.
+
+Without `topLevel`, the measuring viewport is `maxWidth` wide (`DEFAULT_VIEWPORT_WIDTH`, 2400;
+`write_markup` does not expose it). A
 top-level block without an authored width fills it, as CSS says, and is
 kept that wide, with a warning (`"X": no width set: it took the 2400px
 import viewport; set a width (or width:fit-content)`; auto-width texts size

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { style } from '../__fixtures__/style';
 import { flexLayoutFromComputed } from './flex';
-import { layoutItemFromComputed, textGrowForSizing } from './layout-item';
+import { cssCanStretch, layoutItemFromComputed, textGrowForSizing } from './layout-item';
 
 describe('textGrowForSizing', () => {
   const run = (grow: 'auto-width' | 'auto-height' | 'fixed', h: string, v: string, facts = {}) => {
@@ -194,5 +194,44 @@ describe('layoutItemFromComputed: relative lengths', () => {
     expect(
       layoutItemFromComputed(grid, style(), { authored: { width: '100%' } }, { grid: true }),
     ).toMatchObject({ layoutItemHSizing: 'fill', layoutItemVSizing: 'auto' });
+  });
+});
+
+describe('content-sized lengths and cssCanStretch', () => {
+  const stretchCol = style({ display: 'flex', flexDirection: 'column', alignItems: 'normal' });
+  it('width:fit-content is not stretched across a column (CSS stretches only auto)', () => {
+    expect(
+      layoutItemFromComputed(stretchCol, style(), { authored: { width: 'fit-content' } }),
+    ).toMatchObject({ layoutItemHSizing: 'auto' });
+    expect(layoutItemFromComputed(stretchCol, style(), { authored: {} })).toMatchObject({
+      layoutItemHSizing: 'fill',
+    });
+  });
+
+  it('only a CSS reason makes a box larger than its content', () => {
+    const node = (cs = {}, authored: Record<string, string> = {}) => ({
+      computedStyle: style(cs),
+      authored,
+    });
+    const col = { computedStyle: stretchCol };
+    const centred = {
+      computedStyle: style({ display: 'flex', flexDirection: 'column', alignItems: 'center' }),
+    };
+    // a column's child: stretched across (width), never down (height) unless it grows
+    expect(cssCanStretch(node(), col, 'h')).toBe(true);
+    expect(cssCanStretch(node(), col, 'v')).toBe(false);
+    expect(cssCanStretch(node({ flexGrow: '1' }), col, 'v')).toBe(true);
+    expect(cssCanStretch(node(), centred, 'h')).toBe(false);
+    expect(cssCanStretch(node({}, { width: 'fit-content' }), col, 'h')).toBe(false);
+    expect(cssCanStretch(node({}, { height: '100%' }), centred, 'v')).toBe(true);
+    // block flow: a block's width, not its height
+    expect(cssCanStretch(node(), { computedStyle: style() }, 'h')).toBe(true);
+    expect(cssCanStretch(node(), { computedStyle: style() }, 'v')).toBe(false);
+    expect(cssCanStretch(node({ display: 'inline-flex' }), { computedStyle: style() }, 'h')).toBe(
+      false,
+    );
+    // top level: a block takes the viewport; one measured hugging (`tops`) does not
+    expect(cssCanStretch(node({ display: 'flex' }), undefined, 'h')).toBe(true);
+    expect(cssCanStretch(node({ display: 'flex' }), undefined, 'h', true)).toBe(false);
   });
 });

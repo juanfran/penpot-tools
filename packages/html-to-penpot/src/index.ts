@@ -1,12 +1,19 @@
 import type { Uuid } from '@penpot-tools/converter/types';
 import { penpotFontCatalog } from '@penpot-tools/penpot-text';
-import { familyHint, measureHtml, viewportWidth } from './measure/headless';
+import {
+  DEFAULT_VIEWPORT_WIDTH,
+  familyHint,
+  measureHtml,
+  viewportWidth,
+  type MeasureInput,
+} from './measure/headless';
+import { bodyViewport, VIEWPORT_ATTR, viewportsIn } from './measure/tops';
 import { prevalidateHtml } from './measure/prevalidate';
 import { buildTree, ROOT_ID } from './build/tree';
 import { measureTextJobs } from './build/measure-texts';
 import { mergeFittedNodes, textFitOverrides } from './build/text-fit';
 import { penpotFontsCss } from './build/fonts';
-import { placeFreeSpot } from './build/placement';
+import { PLACEMENT_GAP, placeFreeSpot } from './build/placement';
 import { isFixedLength } from './layout/layout-item';
 import { regObjectsChange, shapesToAddChanges } from './changes/builder';
 import { resolveTypographies, typographyFamily } from './build/typography';
@@ -114,21 +121,85 @@ export function normalizeVarNames(html: string): string {
 function viewportWidthWarnings(
   nodes: readonly MeasuredNode[],
   tree: ReturnType<typeof buildTree>,
-  viewport: number,
+  viewport: number | null,
+  page: boolean,
 ): string[] {
+  if (viewport === null) return [];
   const out: string[] = [];
   for (const n of nodes) {
     if (n.parentIndex !== null || isFixedLength(n.authored?.['width'])) continue;
+    // a screen laid out at its own width
+    if (n.dataAttrs[VIEWPORT_ATTR] !== undefined) continue;
     if (Math.abs(n.rect.width - viewport) > 0.5) continue;
     const id = tree.nodeToShape.get(n.index);
     const shape = id ? tree.shapes.find((s) => s.id === id) : undefined;
     // An auto-width text sizes itself from its content in Penpot.
     if (!shape || (shape as { growType?: string }).growType === 'auto-width') continue;
+    const name = JSON.stringify(shape.name);
+    const rel = n.authored?.['width'];
     out.push(
-      `${JSON.stringify(shape.name)}: no width set: it took the ${viewport}px import viewport; set a width (or width:fit-content)`,
+      !page
+        ? `${name}: no width set: it took the ${viewport}px import viewport; set a width (or width:fit-content)`
+        : rel
+          ? `${name}: width:${rel} took the ${viewport}px import viewport; set a width, or data-viewport="<px>" (the screen width it fills)`
+          : `${name}: no width set: its content filled the ${viewport}px import viewport; set a width`,
     );
   }
   return out;
+}
+
+/**
+ * `BuildContext.topLevel` → what `measureHtml` lays the top level out with:
+ * the viewport (a single `data-viewport` of a page import is also the
+ * viewport: media queries, `vw`), the top-level layout, the width a
+ * top-level element without a `data-viewport` can take (null: none is
+ * reported), and notes.
+ */
+function topLevelLayout(
+  html: string,
+  ctx: BuildContext,
+  parentId: Uuid,
+): {
+  viewport: number | undefined;
+  tops?: MeasureInput['tops'];
+  track: number | null;
+  warnings: string[];
+} {
+  if (ctx.topLevel === 'page') {
+    const viewports = viewportsIn(html);
+    const body = bodyViewport(html);
+    const track = ctx.maxWidth ?? body ?? DEFAULT_VIEWPORT_WIDTH;
+    const viewport = ctx.maxWidth ?? viewports[0];
+    const warnings =
+      viewports.length > 1 && ctx.maxWidth === undefined
+        ? [
+            `data-viewport ${viewports.join(', ')}: each element is laid out at its own width, but media queries and vw resolve against ${viewports[0]}px (the first); import screens of other widths separately when their CSS depends on it`,
+          ]
+        : [];
+    const at =
+      ctx.rootPosition ??
+      (ctx.existingObjects
+        ? placeFreeSpot(ctx.existingObjects, 0, 0, { parentId })
+        : { x: 0, y: 0 });
+    return {
+      viewport,
+      tops: { mode: 'page', at, gap: PLACEMENT_GAP, track },
+      // `<body data-viewport>` / `maxWidth`: the author chose the width
+      track: body !== undefined || ctx.maxWidth !== undefined ? null : track,
+      warnings,
+    };
+  }
+  const viewport = ctx.maxWidth;
+  if (ctx.topLevel === 'hug') {
+    const p = ctx.cssParent;
+    const width = p
+      ? p.layout
+        ? Math.max(1, p.width - (p.padding?.left ?? 0) - (p.padding?.right ?? 0))
+        : p.width
+      : viewportWidth(viewport);
+    return { viewport, tops: { mode: 'hug', width }, track: viewportWidth(viewport), warnings: [] };
+  }
+  return { viewport, track: viewportWidth(viewport), warnings: [] };
 }
 
 /** Top-level elements measured as absolute (`MeasureInput.container`): static with `left`/`top`, or `fixed`. */
@@ -181,6 +252,9 @@ export async function buildShapesFromHtml(
       ? penpotFontsCss([html, ...typoFamilies.map(familyHint)].join('\n'), baseUrl, ctx.fontCatalog)
       : undefined);
 
+  const parentId = (ctx.parentId ?? ROOT_ID) as Uuid;
+  const page = ctx.topLevel === 'page';
+  const layoutTops = topLevelLayout(html, ctx, parentId);
   const measureInput = {
     html,
     tokensCss: ctx.tokensCss,
@@ -188,7 +262,8 @@ export async function buildShapesFromHtml(
     ...(typographies.css ? { extraCss: typographies.css, extraFamilies: typoFamilies } : {}),
     autoLoadFonts: baseUrl ? false : ctx.autoLoadFonts,
     background: ctx.background,
-    maxWidth: ctx.maxWidth,
+    maxWidth: layoutTops.viewport,
+    ...(layoutTops.tops ? { tops: layoutTops.tops } : {}),
     maxHeight: ctx.maxHeight,
     ...(baseUrl ? { network: { penpotBaseUrl: baseUrl } } : {}),
     ...(ctx.cssParent
@@ -206,8 +281,9 @@ export async function buildShapesFromHtml(
   const { nodes: firstNodes, warnings: walkerWarnings } = first;
   let measured = first;
 
-  const parentId = (ctx.parentId ?? ROOT_ID) as Uuid;
   const offsetFor = (list: MeasuredNode[]) => {
+    // `topLevel: 'page'`: the rects are page coordinates already.
+    if (page) return { x: 0, y: 0 };
     // Positioned top-level elements: their CSS coordinates in the parent box.
     // `rootOffset` is where the top-left of the nodes' boxes goes; the
     // walker's origin can lie further out (an svg's paths drawn outside its
@@ -236,7 +312,11 @@ export async function buildShapesFromHtml(
       parentBoardId: parentId,
       ...(ctx.frameId ? { frameId: ctx.frameId } : {}),
       ...(ctx.preserveIds ? { preserveIds: true } : {}),
-      ...(ctx.wrap ? { wrap: ctx.wrap } : {}),
+      ...(page
+        ? { wrap: 'never' as const, pageCoordinates: true }
+        : ctx.wrap
+          ? { wrap: ctx.wrap }
+          : {}),
       ...(ctx.fontCatalog ? { fontCatalog: ctx.fontCatalog } : {}),
       ...(ctx.tokens ? { tokens: ctx.tokens } : {}),
       typographies: {
@@ -284,7 +364,8 @@ export async function buildShapesFromHtml(
       ...prevalidation.warnings,
       ...walkerWarnings,
       ...tree.warnings,
-      ...viewportWidthWarnings(nodes, tree, viewportWidth(ctx.maxWidth)),
+      ...layoutTops.warnings,
+      ...viewportWidthWarnings(nodes, tree, layoutTops.track, page),
       ...placedWarnings(nodes, tree, ctx.cssParent?.layout),
       ...textWarnings,
     ],

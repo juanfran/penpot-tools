@@ -37,13 +37,13 @@ const imp = await planMarkupImport({ file, pageId, markup: html, parentId?, posi
 
 ## API
 
-| Function           | Signature                                                                                                                                                                                                                                                                                                            |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `toEditableMarkup` | `(source: ReplicaFile \| { objects, file? }, rootIds: string[], opts?: EditableMarkupOptions) → Promise<string>`. `rootIds` empty or the root frame id = whole page.                                                                                                                                                 |
-| `planMarkupPatch`  | `(input: MarkupPatchInput) → Promise<WritePlan>`; throws `MarkupError { issues: string[] }` listing **every** problem.                                                                                                                                                                                               |
-| `planMarkupImport` | `(input: MarkupImportInput) → Promise<MarkupImportPlan>` (`landed`: where each root went). Page: one root, on top. Into a board: one child per top-level element, document order — last items of a flex board, next free cells of a grid, on top elsewhere; `index`/`above`/`below` as penpot-edit `placementIndex`. |
-| `describeLanded`   | `(file, pageId, rootIds, parentId?) → string[]`: the `landed` lines (place + parent-relative bounds) read from any state of the file, e.g. the written one after the layout pass.                                                                                                                                    |
-| `previewMarkup`    | `(plan, file, { pageId }) → Promise<{ html, tokensCss, approximate: true, file }>`                                                                                                                                                                                                                                   |
+| Function           | Signature                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `toEditableMarkup` | `(source: ReplicaFile \| { objects, file? }, rootIds: string[], opts?: EditableMarkupOptions) → Promise<string>`. `rootIds` empty or the root frame id = whole page.                                                                                                                                                                                                          |
+| `planMarkupPatch`  | `(input: MarkupPatchInput) → Promise<WritePlan>`; throws `MarkupError { issues: string[] }` listing **every** problem.                                                                                                                                                                                                                                                        |
+| `planMarkupImport` | `(input: MarkupImportInput) → Promise<MarkupImportPlan>` (`landed`: where each root went). Page: one root per top-level element (a board of its own, side by side), on top. Into a board: one child per top-level element, document order — last items of a flex board, next free cells of a grid, on top elsewhere; `index`/`above`/`below` as penpot-edit `placementIndex`. |
+| `describeLanded`   | `(file, pageId, rootIds, parentId?) → string[]`: the `landed` lines (place + parent-relative bounds) read from any state of the file, e.g. the written one after the layout pass.                                                                                                                                                                                             |
+| `previewMarkup`    | `(plan, file, { pageId }) → Promise<{ html, tokensCss, approximate: true, file }>`                                                                                                                                                                                                                                                                                            |
 
 `EditableMarkupOptions`: `pageId`, `resolveImageUrl` (default
 `penpot-media:<id>`), `tokens` (default `extractTokens(objects)`, as
@@ -208,10 +208,24 @@ rest is written).
 Whatever html-to-penpot supports (see its CLAUDE.md): the page is laid out by
 Chromium and boxes are copied. `planMarkupImport` passes the file's tokens and
 library typographies, so `var(--token)` and `data-typography` link like in
-patch mode (an unknown typography is warned and the text keeps its styles). The new board is appended on top of its
-siblings (no `index`) and, without `position`, placed 100px right of the
-existing content (top aligned with it). A `parentId` that is not a board or
-a group (a rect, a path…) is refused: Penpot draws no children there.
+patch mode (an unknown typography is warned and the text keeps its styles).
+The new layers are appended on top of their siblings (no `index`). A
+`parentId` that is not a board or a group (a rect, a path…) is refused:
+Penpot draws no children there.
+
+**On the page** (html-to-penpot `topLevel: 'page'`), each top-level element
+is a layer of its own, as a designer lays boards out on the canvas: a variant
+set and a screen land as two boards, side by side, 100px apart, top-aligned,
+from `position` (else 100px right of the existing content). One without a
+width hugs its content (fit-content, wrapping at the 2400px import track),
+never the viewport's width; `width:100%` takes its `data-viewport="390"`
+(else the track, warned), and a single `data-viewport` is also the measuring
+viewport (media queries, `vw`). One with `left` / `top` (static, absolute or
+fixed) is placed at those page coordinates (the page is its containing
+block, as a board is below); `right` / `bottom` alone anchor nothing. This
+replaced a synthetic 2400px "New design" board around several elements.
+Into a board (`topLevel: 'hug'`), in-flow elements are measured hugging
+within the board's content width.
 
 Into a board **without layout** (no `position` given), a top-level element
 that is positioned (`position:absolute|fixed`, `relative` with offsets, or
@@ -330,9 +344,16 @@ variants, each `data-main` (empty: it takes the set's name) +
    marks the elements and gives each main its component id. `declaredFile`
    adds stand-ins of the new components so `extractInstances` resolves copies
    of them; such a copy is measured as a clone of its main element (its box
-   and content, the copy's placement CSS), after the copies inside that main.
+   and content, the copy's placement CSS; `fit-content` on an axis neither
+   sizes, so its parent does not stretch it: the copy keeps its main's hug),
+   after the copies inside that main.
 2. The builder lays everything out as HTML; only the root of a clone is kept
-   (the slot).
+   (the slot). A main takes no `fill` from the layout around it
+   (`mainsKeepTheirSize`: the variants of a set stretched to the tallest by
+   `align-items`' default), only from its own CSS (`flex:1`,
+   `align-self:stretch`, `%`, `data-sizing`): Penpot drops `fill` / `fix` from
+   a copy root (keeps `auto`), so its copies were left fixed at Chromium's
+   size while the main hugged at Penpot's (37 vs 35px).
 3. `declarationSteps`, run by `planInstanceSlots` between the copies (a main
    after the copies inside it, a main holding copies of another new component
    after that one): a plain main is `planCreateComponent`; a set is
