@@ -321,6 +321,30 @@ describe('declToTailwind — arbitrary values', () => {
     );
   });
 
+  it('a var() on a utility Tailwind types by its look takes the arbitrary-property form', () => {
+    // text-[var(…)] would be read as a colour, dropping the font size
+    expect(declToTailwind('font-size', 'var(--font-size-body, 14px)')).toBe(
+      '[font-size:var(--font-size-body,14px)]',
+    );
+    expect(declToTailwind('color', 'var(--color-text, #111111)')).toBe(
+      '[color:var(--color-text,#111111)]',
+    );
+    expect(declToTailwind('background-color', 'var(--color-bg)')).toBe(
+      '[background-color:var(--color-bg)]',
+    );
+    expect(declToTailwind('font-weight', 'var(--font-weight-bold, 600)')).toBe(
+      '[font-weight:var(--font-weight-bold,600)]',
+    );
+    expect(declToTailwind('border', '1px solid var(--color-line, #ddd)')).toBe(
+      '[border:1px_solid_var(--color-line,#ddd)]',
+    );
+    // unambiguous utilities keep their short form
+    expect(declToTailwind('border-radius', 'var(--radius-md, 8px)')).toBe(
+      'rounded-[var(--radius-md,8px)]',
+    );
+    expect(declToTailwind('padding', 'var(--space-md, 16px)')).toBe('p-[var(--space-md,16px)]');
+  });
+
   it('preserves z-index numerics inside arbitrary brackets', () => {
     expect(declToTailwind('z-index', '10')).toBe('z-[10]');
     expect(declToTailwind('opacity', '0.6')).toBe('opacity-[0.6]');

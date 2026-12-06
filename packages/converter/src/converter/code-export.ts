@@ -8,13 +8,17 @@
  *   `var(--token, value)` (radius, padding, margin, gaps, sizes, min/max,
  *   opacity, border width, shadow, the text's font size / weight / family /
  *   line height / letter spacing / case / decoration; fill and stroke colours
- *   the converter already writes as vars).
- * - **Library colours** (no token): `var(--color-<name>, value)`; a
+ *   the converter already writes as vars). `settleVars` (shape-code.ts)
+ *   later puts a layer whose stored value is not the token's back to its
+ *   literal.
+ * - **Library colours** (no token): `var(--color-<name>, value)`, names
+ *   unique; a
  *   one-colour SVG paints with `currentColor` and its colour moves to the
  *   `<svg>`'s `color` (same pixels, recolourable, and identical icons
  *   in other colours share one definition).
  * - **Typographies** (library typography or typography token): the text's
- *   font declarations move to one `typo-<name>` class.
+ *   font declarations move to one `typo-<name>` class, defined from the
+ *   typography itself, when they all match it.
  * - **Components**: copies carry `data-component` (+ `data-variant`), and
  *   are summarised (name, variant, count, main id).
  * - **Layout sizing**: inside flex boards, `fill` is `flex: 1` /
@@ -51,6 +55,12 @@ export interface CodeLibrary {
     }
   >;
   typographies?: Record<string, Partial<Typography>>;
+  /**
+   * Token name → what applying it resolves to now (active sets / theme).
+   * Defines the design block's values; a layer whose stored value differs
+   * (a stale token) keeps its literal value.
+   */
+  tokens?: Record<string, { type?: string; resolved?: unknown }>;
   components?: Record<
     string,
     {
@@ -101,6 +111,30 @@ export function slug(name: string | undefined): string {
   return /^\d/.test(s) ? `_${s}` : s;
 }
 
+/**
+ * `color-<name>` per library colour, unique: two colours whose names slug
+ * alike (or a token's var of the same name) get `-2`, `-3`…
+ */
+function libraryColorVarNames(library: CodeLibrary, objects: Objects): Map<string, string> {
+  const taken = new Set<string>();
+  for (const s of Object.values(objects))
+    for (const t of Object.values((s.appliedTokens ?? {}) as Applied))
+      if (t) taken.add(tokenToCssVarName(t));
+  const out = new Map<string, string>();
+  const ids = Object.keys(library.colors ?? {}).sort();
+  for (const id of ids) {
+    const c = library.colors![id]!;
+    const s = slug(joinPath(c.path, c.name));
+    if (!s) continue;
+    const base = s.startsWith('color') ? s : `color-${s}`;
+    let name = base;
+    for (let i = 2; taken.has(name); i++) name = `${base}-${i}`;
+    taken.add(name);
+    out.set(id, name);
+  }
+  return out;
+}
+
 const cssVar = (tokenName: string, fallback: string) =>
   `var(--${tokenToCssVarName(tokenName)}, ${fallback})`;
 
@@ -117,6 +151,7 @@ export function applyExportPasses(
   const state: PassState = {
     objects,
     library,
+    colorVars: libraryColorVarNames(library, objects),
     typographyClasses: new Map(),
     typographySlugs: new Map(),
     components: new Map(),
@@ -128,7 +163,7 @@ export function applyExportPasses(
     markComponent(el, shape, state);
     relaxLayoutSize(el, shape, objects);
     tokenizeOwnStyle(el, shape);
-    libraryColorsOwnStyle(el, shape, library);
+    libraryColorsOwnStyle(el, shape, state);
     if (shape.type === 'text') textPass(el, shape as TextShape, state);
   }
   for (const el of elements(nodes))
@@ -147,7 +182,9 @@ export function applyExportPasses(
 interface PassState {
   objects: Objects;
   library: CodeLibrary;
-  /** class → declarations (as first matched). */
+  /** Library colour id → its CSS var name (unique, never a token's). */
+  colorVars: Map<string, string>;
+  /** class → declarations (the typography's own values). */
   typographyClasses: Map<string, [string, string][]>;
   /** typography key (library id / token name) → class. */
   typographySlugs: Map<string, string>;
@@ -428,36 +465,38 @@ function tokenizeOwnStyle(el: HElement, shape: Shape): void {
 
 /** `var(--color-<name>, value)` for a library colour the paint still matches. */
 function libraryColorVar(
-  library: CodeLibrary,
+  state: Pick<PassState, 'library' | 'colorVars'>,
   refId: string | undefined,
   value: string,
 ): string | undefined {
   if (!refId) return undefined;
-  const c = library.colors?.[refId];
+  const c = state.library.colors?.[refId];
   if (!c?.color || c.gradient || c.image) return undefined;
   if (hexOpacityToCss(c.color as HexColor, c.opacity ?? 1).toLowerCase() !== value.toLowerCase())
     return undefined;
-  const s = slug(joinPath(c.path, c.name));
-  if (!s) return undefined;
-  return `var(--${s.startsWith('color') ? s : `color-${s}`}, ${value})`;
+  const name = state.colorVars.get(refId);
+  return name ? `var(--${name}, ${value})` : undefined;
 }
 
 /** Paint value → library var, for a layer (its fills and strokes). */
-function libraryPaints(shape: Shape, library: CodeLibrary): Map<string, string> {
+function libraryPaints(
+  shape: Shape,
+  state: Pick<PassState, 'library' | 'colorVars'>,
+): Map<string, string> {
   const out = new Map<string, string>();
   const applied = (shape.appliedTokens ?? {}) as Applied;
   if (!applied['fill'])
     for (const f of shape.fills ?? []) {
       if (!f.fillColor || f.fillColorGradient || f.fillImage) continue;
       const v = hexOpacityToCss(f.fillColor, f.fillOpacity);
-      const lib = libraryColorVar(library, f.fillColorRefId, v);
+      const lib = libraryColorVar(state, f.fillColorRefId, v);
       if (lib) out.set(v, lib);
     }
   if (!applied['strokeColor'])
     for (const s of shape.strokes ?? []) {
       if (!s.strokeColor) continue;
       const v = hexOpacityToCss(s.strokeColor, s.strokeOpacity);
-      const lib = libraryColorVar(library, s.strokeColorRefId, v);
+      const lib = libraryColorVar(state, s.strokeColorRefId, v);
       if (lib) out.set(v, lib);
     }
   return out;
@@ -474,9 +513,9 @@ function swapColorParts(value: string, paints: Map<string, string>): string {
     .join(', ');
 }
 
-function libraryColorsOwnStyle(el: HElement, shape: Shape, library: CodeLibrary): void {
-  if (!library.colors || shape.type === 'text') return;
-  const paints = libraryPaints(shape, library);
+function libraryColorsOwnStyle(el: HElement, shape: Shape, state: PassState): void {
+  if (!state.library.colors || shape.type === 'text') return;
+  const paints = libraryPaints(shape, state);
   if (!paints.size) return;
   const style = new StyleMap(el);
   let changed = false;
@@ -544,7 +583,7 @@ function currentColorSvg(svg: HElement, state: PassState): void {
   const shape = id ? state.objects[id] : undefined;
   if (shape && state.library.colors) {
     for (const s of [shape, ...descendants(shape, state.objects)]) {
-      const lib = libraryPaints(s, state.library).get(color);
+      const lib = libraryPaints(s, state).get(color);
       if (lib) {
         value = lib;
         break;
@@ -600,32 +639,49 @@ const FONT_PROPS = [
   'font-style',
 ] as const;
 
-/** The declarations of `style` a typography accounts for, or undefined when it does not match. */
-function typographyDecls(style: StyleMap, t: Partial<Typography>): [string, string][] | undefined {
-  const size = style.get('font-size');
-  const family = style.get('font-family');
-  const weight = style.get('font-weight');
-  if (!size || !family || !weight || !t.fontSize || !t.fontFamily) return undefined;
-  if (size !== px(Number(t.fontSize))) return undefined;
-  if (firstFamily(family).toLowerCase() !== t.fontFamily.toLowerCase()) return undefined;
-  if (weight !== String(t.fontWeight ?? '400')) return undefined;
-  const lh = style.get('line-height');
-  if (lh !== undefined && t.lineHeight !== undefined && lh !== numText(t.lineHeight))
-    return undefined;
-  const out: [string, string][] = [
-    ['font-size', size],
+/** What a text without the declaration draws (the converter prunes these). */
+const TYPO_DEFAULTS: Record<string, string> = {
+  'letter-spacing': '0px',
+  'text-transform': 'none',
+  'font-style': 'normal',
+  'line-height': 'normal',
+};
+
+const typoNorm = (prop: string, v: string | undefined): string | undefined => {
+  const x = v ?? TYPO_DEFAULTS[prop];
+  if (prop === 'letter-spacing' && (x === '0' || x === 'normal')) return '0px';
+  return x;
+};
+
+/**
+ * A typography's declarations (all of FONT_PROPS, defaults included), in
+ * the converter's spelling; `family` is the text's own `font-family` (its
+ * fallback list), used when its first family is the typography's.
+ */
+function typographySpec(t: Partial<Typography>, family: string): Map<string, string> | undefined {
+  if (!t.fontSize || !t.fontFamily) return undefined;
+  if (firstFamily(family).toLowerCase() !== String(t.fontFamily).toLowerCase()) return undefined;
+  const spec = new Map<string, string>([
+    ['font-size', px(Number(t.fontSize))],
     ['font-family', family],
-    ['font-weight', weight],
-  ];
-  if (lh !== undefined) out.push(['line-height', lh]);
-  const ls = style.get('letter-spacing');
-  if (ls !== undefined && ls === `${num(Number(t.letterSpacing ?? 0))}px`)
-    out.push(['letter-spacing', ls]);
-  const tt = style.get('text-transform');
-  if (tt !== undefined && tt === (t.textTransform || 'none')) out.push(['text-transform', tt]);
-  const fs = style.get('font-style');
-  if (fs !== undefined && fs === (t.fontStyle || 'normal')) out.push(['font-style', fs]);
-  return out;
+    ['font-weight', String(t.fontWeight ?? '400')],
+    ['line-height', t.lineHeight !== undefined ? numText(t.lineHeight) : 'normal'],
+    ['letter-spacing', `${num(Number(t.letterSpacing ?? 0))}px`],
+    ['text-transform', t.textTransform || 'none'],
+    ['font-style', t.fontStyle || 'normal'],
+  ]);
+  return spec;
+}
+
+/** The text's own font declarations as a spec (a typography token without a resolved value). */
+function ownSpec(style: StyleMap): Map<string, string> | undefined {
+  if (!style.get('font-size') || !style.get('font-family')) return undefined;
+  return new Map(FONT_PROPS.map((p) => [p, typoNorm(p, style.get(p))!] as [string, string]));
+}
+
+/** `style` draws exactly what `spec` does (a declaration it lacks counts as its default). */
+function matchesSpec(style: StyleMap, spec: Map<string, string>): boolean {
+  return FONT_PROPS.every((p) => typoNorm(p, style.get(p)) === typoNorm(p, spec.get(p)));
 }
 
 function addClass(el: HElement, cls: string): void {
@@ -633,31 +689,67 @@ function addClass(el: HElement, cls: string): void {
   el.attrs.set('data-ds-class', cur ? `${cur} ${cls}` : cls);
 }
 
-/** Move `decls` from `style` into class `key`'s rule (the first match defines it). */
+/**
+ * The typography's class on a text that draws exactly that typography: its
+ * font declarations leave the element. The class holds the typography's own
+ * values (defaults left out), so a text that differs in anything (an
+ * override, a stale token) keeps its own declarations and no class.
+ */
 function useTypographyClass(
   el: HElement,
   style: StyleMap,
   key: string,
   name: string,
-  decls: [string, string][],
+  spec: Map<string, string>,
   state: PassState,
-): void {
+): boolean {
+  if (!matchesSpec(style, spec)) return false;
   let cls = state.typographySlugs.get(key);
   if (!cls) {
     const base = `typo-${slug(name) || 'text'}`;
     cls = base;
     for (let i = 2; state.typographyClasses.has(cls); i++) cls = `${base}-${i}`;
     state.typographySlugs.set(key, cls);
+    const decls = [...spec].filter(
+      ([p, v]) =>
+        ['font-size', 'font-family', 'font-weight'].includes(p) ||
+        typoNorm(p, v) !== TYPO_DEFAULTS[p],
+    );
     state.typographyClasses.set(cls, decls);
-  }
-  const rule = state.typographyClasses.get(cls)!;
-  let moved = 0;
-  for (const [p, v] of rule)
-    if (style.get(p) === v) {
-      style.delete(p);
-      moved++;
-    }
-  if (moved) addClass(el, cls);
+  } else if (!sameRule(state.typographyClasses.get(cls)!, spec)) return false;
+  for (const p of FONT_PROPS) style.delete(p);
+  addClass(el, cls);
+  return true;
+}
+
+/** The class's rule draws what `spec` does (the font-family spelling may differ). */
+function sameRule(rule: [string, string][], spec: Map<string, string>): boolean {
+  const r = new Map(rule);
+  return FONT_PROPS.every((p) => typoNorm(p, r.get(p)) === typoNorm(p, spec.get(p)));
+}
+
+/** A resolved typography token as a library typography. */
+function resolvedTypography(v: unknown): Partial<Typography> | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const r = v as {
+    fontFamily?: string[] | string;
+    fontSize?: number;
+    fontWeight?: string;
+    lineHeight?: number;
+    letterSpacing?: number;
+    textCase?: string;
+  };
+  if (r.fontSize === undefined || !r.fontFamily) return undefined;
+  const [weight, style] = String(r.fontWeight ?? '400').split(/\s+/);
+  return {
+    fontFamily: Array.isArray(r.fontFamily) ? r.fontFamily[0] : r.fontFamily,
+    fontSize: String(r.fontSize),
+    fontWeight: weight,
+    ...(style === 'italic' ? { fontStyle: 'italic' } : {}),
+    ...(r.lineHeight !== undefined ? { lineHeight: String(r.lineHeight) } : {}),
+    letterSpacing: String(r.letterSpacing ?? 0),
+    textTransform: r.textCase && r.textCase !== 'none' ? r.textCase : 'none',
+  } as Partial<Typography>;
 }
 
 function textPass(el: HElement, shape: TextShape, state: PassState): void {
@@ -674,7 +766,7 @@ function textPass(el: HElement, shape: TextShape, state: PassState): void {
       for (const f of l.fills ?? []) {
         if (!f.fillColor) continue;
         const v = hexOpacityToCss(f.fillColor as HexColor, f.fillOpacity);
-        const lib = libraryColorVar(state.library, f.fillColorRefId, v);
+        const lib = libraryColorVar(state, f.fillColorRefId, v);
         if (lib) paints.set(v, lib);
       }
   const partTokens = (
@@ -695,21 +787,16 @@ function textPass(el: HElement, shape: TextShape, state: PassState): void {
     if (!inner.attrs.has('style')) continue;
     const style = new StyleMap(inner);
     // typography: a typography token, else the library typography it matches
-    if (typoToken && inner.name === 'p') {
-      const decls = FONT_PROPS.flatMap((p) => {
-        const v = style.get(p);
-        return v !== undefined && p !== 'text-transform' && p !== 'font-style'
-          ? [[p, v] as [string, string]]
-          : [];
-      });
-      if (decls.length)
-        useTypographyClass(inner, style, `token:${typoToken}`, typoToken, decls, state);
-    } else if (!typoToken) {
+    const family = style.get('font-family');
+    if (typoToken && inner.name === 'p' && family) {
+      const resolved = resolvedTypography(state.library.tokens?.[typoToken]?.resolved);
+      const spec = resolved ? typographySpec(resolved, family) : ownSpec(style);
+      if (spec) useTypographyClass(inner, style, `token:${typoToken}`, typoToken, spec, state);
+    } else if (!typoToken && family) {
       for (const [id, t] of typos) {
-        const decls = typographyDecls(style, t);
-        if (!decls) continue;
-        useTypographyClass(inner, style, id, joinPath(t.path, t.name), decls, state);
-        break;
+        const spec = typographySpec(t, family);
+        if (spec && useTypographyClass(inner, style, id, joinPath(t.path, t.name), spec, state))
+          break;
       }
     }
     for (const [slot, prop] of partTokens) {
@@ -734,11 +821,12 @@ export interface IconDefs {
 
 const ICON_MIN_CHARS = 80;
 
-function pascal(name: string): string {
+/** A JSX component name from a layer name (`✕`, `→`, emoji: `Icon`). */
+export function pascal(name: string): string {
   const p = name
     .replace(/[^A-Za-z0-9]+/g, ' ')
-    .trim()
-    .split(/\s+/)
+    .split(' ')
+    .filter(Boolean)
     .map((w) => w[0]!.toUpperCase() + w.slice(1))
     .join('');
   return /^[A-Z]/.test(p) ? p : `Icon${p}`;
