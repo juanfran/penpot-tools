@@ -21,7 +21,7 @@ import {
   type MeasuredNode,
   type TokenCatalog,
 } from '@penpot-tools/html-to-penpot';
-import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
+import { cssVarIdent } from '@penpot-tools/converter/tokens';
 import {
   appliableAttrs,
   assignGridCell,
@@ -196,7 +196,7 @@ export function tokensCssOf(file: ReplicaFile): string {
   const decls: string[] = [];
   for (const t of resolvedTokens(file).values()) {
     const css = tokenCssValue(t);
-    if (css !== null) decls.push(`  --${tokenToCssVarName(t.name)}: ${css};`);
+    if (css !== null) decls.push(`  --${cssVarIdent(t.name)}: ${css};`);
   }
   return decls.length ? `:root {\n${decls.join('\n')}\n}` : '';
 }

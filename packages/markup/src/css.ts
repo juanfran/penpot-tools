@@ -99,6 +99,9 @@ export interface VarRef {
   fallback?: string;
 }
 
+/** A var name as CSS writes it (`a\$b`, converter `cssVarIdent`) to the name it stands for (`a$b`). */
+const unescapeIdent = (name: string) => name.replace(/\\(.)/g, '$1');
+
 /**
  * `var(--name, fallback)` when the whole value is one var(), else null
  * (`var(--a, 1px) var(--b, 2px)` is two values, not one var whose fallback
@@ -106,7 +109,7 @@ export interface VarRef {
  */
 export function parseVar(value: string): VarRef | null {
   const v = value.trim();
-  const m = /^var\(\s*--([\w-]+)\s*(?:,\s*([\s\S]*))?\)$/.exec(v);
+  const m = /^var\(\s*--((?:[\w-]|\\.)+)\s*(?:,\s*([\s\S]*))?\)$/.exec(v);
   if (!m) return null;
   // the paren closing `var(` must be the last character
   let depth = 0;
@@ -114,13 +117,13 @@ export function parseVar(value: string): VarRef | null {
     if (v[i] === '(') depth++;
     else if (v[i] === ')' && --depth === 0 && i !== v.length - 1) return null;
   }
-  return { name: m[1]!, ...(m[2] !== undefined ? { fallback: m[2].trim() } : {}) };
+  return { name: unescapeIdent(m[1]!), ...(m[2] !== undefined ? { fallback: m[2].trim() } : {}) };
 }
 
 /** Every var() inside a value (for multi-part values like `padding`). */
 export function findVars(value: string): VarRef[] {
   const out: VarRef[] = [];
-  const re = /var\(\s*--([\w-]+)/g;
+  const re = /var\(\s*--((?:[\w-]|\\.)+)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(value))) {
     // find the matching paren to extract the fallback
@@ -138,7 +141,7 @@ export function findVars(value: string): VarRef[] {
     }
     const inner = value.slice(m.index + 4, end);
     const comma = splitTopLevel(inner, ',');
-    const ref: VarRef = { name: m[1]! };
+    const ref: VarRef = { name: unescapeIdent(m[1]!) };
     if (comma.length > 1) ref.fallback = comma.slice(1).join(',').trim();
     out.push(ref);
   }
