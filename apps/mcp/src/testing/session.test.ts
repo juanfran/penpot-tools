@@ -18,6 +18,13 @@ afterEach(async () => {
 
 const targetOf = (text: string) => /^target: .*$/m.exec(text)?.[0] ?? '';
 
+/** get_page_overview's header: `# Page "name" <pageId> · file <fileId> …`, then `note: …`. */
+function overviewHead(text: string): { fileId?: string; note?: string } {
+  const fileId = /^# Page ".*" \S+ · file (\S+)/m.exec(text)?.[1];
+  const note = /^note: (.*)$/m.exec(text)?.[1];
+  return { ...(fileId ? { fileId } : {}), ...(note ? { note } : {}) };
+}
+
 describe('the session working file', () => {
   it('the file a write named is where later calls without fileId go, not the viewer selection', async () => {
     fx = recipeFile();
@@ -225,19 +232,21 @@ describe('the implicit target: the last file written to, else the viewer', () =>
     });
     // viewer unchanged (still "Other file"): the session file
     const same = await h.callTool('get_page_overview', {});
-    expect(JSON.parse(same.text).fileId).toBe(fx.file.id);
-    expect(JSON.parse(same.text).note).toMatch(
+    expect(overviewHead(same.text).fileId).toBe(fx.file.id);
+    expect(overviewHead(same.text).note).toMatch(
       /calls without fileId use file .* \(session file: the file this session last wrote to\); the viewer shows file .*Said once\./,
     );
-    expect(JSON.parse((await h.callTool('get_page_overview', {})).text).note).toBeUndefined();
+    expect(overviewHead((await h.callTool('get_page_overview', {})).text).note).toBeUndefined();
     // the user opens the third file: calls follow the viewer
     await h.writeState({
       baseUrl: h.penpot.url,
       selection: { fileId: third.id, pageId: third.pageId },
     } as never);
     const moved = await h.callTool('get_page_overview', {});
-    expect(JSON.parse(moved.text)).toMatchObject({ fileId: third.id });
-    expect(JSON.parse(moved.text).note).toMatch(/the viewer moved to file .* following the viewer/);
+    expect(overviewHead(moved.text)).toMatchObject({ fileId: third.id });
+    expect(overviewHead(moved.text).note).toMatch(
+      /the viewer moved to file .* following the viewer/,
+    );
     const sel = await h.callTool('get_current_selection', {});
     expect(sel.text).toMatch(/session file: file .* the viewer moved to another file since/);
   });
