@@ -213,7 +213,13 @@ These are not visible in any config; each is pinned by a conformance test.
   with each used asset's `modifiedAt`: components get theirs only from the
   editor's `touch-component` (`mod-component` with `modifiedAt`, which
   `executeWrite` sends for every main a write changes); colours and
-  typographies get theirs from the backend. `planLibrarySync` +
+  typographies get theirs from the backend (its clock: our replica cannot
+  know it, so `executeWrite` leaves the store's copy stale after a write
+  that adds or changes one, or a component record: `stampsServerDates`,
+  and the next read refetches). The typography sync merges that stamp into
+  every text node; a stale one makes the editor's own sync rewrite each copy
+  text without `ignoreTouched`, as an override. Undoing a sync does not move
+  the sync date back. `planLibrarySync` +
   `markLibrarySynced` reproduce it (`components/README.md`, Library sync;
   `library-sync.conformance.ts`).
 - Penpot ≤ 2.19 has no partial saves (`rejected`) and no `get-file-tokens`;

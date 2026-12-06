@@ -51,6 +51,7 @@ import {
   ROOT_ID,
   touchedOf,
   type ComponentContainer,
+  type ComponentRecord,
   type Libraries,
   type Objects,
   type Rec,
@@ -999,6 +1000,52 @@ export { componentContainer };
 // touch-component: the main's `modifiedAt`
 // ---------------------------------------------------------------------------
 
+/** Attributes a translation of a whole main changes (and nothing else). */
+const MOVE_ATTRS = new Set([
+  'x',
+  'y',
+  'selrect',
+  'points',
+  'positionData',
+  'transform',
+  'transformInverse',
+]);
+
+/**
+ * The changes only translate a main as a whole (its root moved, its layers
+ * along by the same offset): the editor's commit is `translation?` and
+ * neither syncs nor touches the component; copies have nothing to take.
+ */
+function movesMainRigidly(
+  file: ReplicaFile,
+  comp: ComponentRecord,
+  by: readonly Change[],
+): boolean {
+  const pageId = comp.mainInstancePage as Uuid | undefined;
+  const rootId = comp.mainInstanceId as Uuid | undefined;
+  if (!pageId || !rootId) return false;
+  const objects = (file.data.pagesIndex[pageId]?.objects ?? {}) as unknown as Objects;
+  let delta: [number, number] | undefined;
+  let root = false;
+  for (const c of by as unknown as Rec[]) {
+    if (c['type'] !== 'mod-obj' || c['pageId'] !== pageId) return false;
+    const ops = (c['operations'] as Rec[]) ?? [];
+    if (!ops.every((op) => op['type'] === 'set' && MOVE_ATTRS.has(toCamel(String(op['attr'])))))
+      return false;
+    const before = objects[c['id'] as Uuid];
+    const val = (k: string) => ops.find((op) => toCamel(String(op['attr'])) === k)?.['val'];
+    const nx = val('x');
+    const ny = val('y');
+    if (!before || typeof nx !== 'number' || typeof ny !== 'number') return false;
+    const d: [number, number] = [nx - Number(before['x']), ny - Number(before['y'])];
+    if (delta && (Math.abs(d[0] - delta[0]) > 1e-6 || Math.abs(d[1] - delta[1]) > 1e-6))
+      return false;
+    delta = d;
+    if (c['id'] === rootId) root = true;
+  }
+  return root;
+}
+
 /**
  * Penpot `touch-component`: after any commit that changes a main (Penpot
  * `components-changed`), the editor sends `mod-component` with a new
@@ -1020,7 +1067,7 @@ export function touchComponents(
   changes: readonly Change[],
   now: Date = new Date(),
 ): Change[] {
-  const ids = new Set<Uuid>();
+  const ids = new Map<Uuid, Change[]>();
   const skip = new Set<Uuid>();
   for (const c of changes) {
     const r = c as unknown as Rec;
@@ -1031,13 +1078,18 @@ export function touchComponents(
       r['type'] === 'purge-component'
     )
       skip.add(r['id'] as Uuid);
-    for (const id of componentsChanged(file, c)) ids.add(id);
+    for (const id of componentsChanged(file, c)) {
+      const list = ids.get(id) ?? [];
+      list.push(c);
+      ids.set(id, list);
+    }
   }
   const out: Change[] = [];
-  for (const id of ids) {
+  for (const [id, by] of ids) {
     if (skip.has(id)) continue;
     const comp = getComponent(file, id);
     if (!comp) continue;
+    if (movesMainRigidly(file, comp, by)) continue;
     const touch: Rec = { type: 'mod-component', id, modifiedAt: now.toISOString() };
     if (comp.annotation !== undefined && comp.annotation !== null)
       touch['annotation'] = comp.annotation;

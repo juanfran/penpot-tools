@@ -174,7 +174,13 @@ notice's Update, the applied tokens of the layers it changed are re-resolved
 with the file's own tokens); send it with
 `executeWrite` (one `update-file`, undoable, the usual cascade: copies of
 the file's own mains nesting a synced copy follow), then call
-`markLibrarySynced`. The notice (`assets-need-sync`) shows when the library
+`markLibrarySynced` (the MCP marks a file only when the library's revision
+did not move while it ran). Plan from the server's library: the typography
+merge writes the typography's server-stamped `modifiedAt` into the nodes,
+and a stale one is what makes the editor's own sync turn copy texts into
+overrides (`executeWrite` refetches after writes the backend stamps). A
+main moved as a whole is not touched (the editor's `translation?` commits
+are not). The notice (`assets-need-sync`) shows when the library
 file changed after `max(syncedAt, ignore-sync-until)` and one of its assets
 the file uses has a newer `modifiedAt` (components: the `touch-component`
 date; colours and typographies: set by the backend). Which files to look

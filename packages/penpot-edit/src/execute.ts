@@ -590,7 +590,10 @@ async function executeLockedBody(
       changes,
       post: sim.post,
       response,
-      approximate: sim.report.approximate.length > 0,
+      // the backend stamps library assets' `modifiedAt` (what the sync of
+      // other files merges into their texts, and what Penpot's notice
+      // compares): the next read refetches instead of trusting our copy
+      approximate: sim.report.approximate.length > 0 || stampsServerDates(changes),
     });
     let finalConditions: Precondition[] = postconditions;
     if (ingest.foreignTouched.size) {
@@ -847,4 +850,37 @@ function dropNoopSets(file: ReplicaFile, changes: readonly Change[]): Change[] {
     else if (ops.length) out.push({ ...r, operations: ops } as unknown as Change);
   }
   return out;
+}
+
+/** `mod-component` fields that do not make the backend stamp a new `modifiedAt`. */
+const UNSTAMPED_COMPONENT_KEYS = new Set([
+  'type',
+  'id',
+  'modifiedAt',
+  'annotation',
+  'variantId',
+  'variantProperties',
+]);
+
+/**
+ * Changes after which the server's file has `modifiedAt` stamps our local
+ * apply cannot know (Penpot's `touch` of colours, typographies and
+ * components, at its own clock).
+ */
+export function stampsServerDates(changes: readonly Change[]): boolean {
+  return (changes as unknown as Array<Record<string, unknown>>).some((c) => {
+    switch (c['type']) {
+      case 'add-color':
+      case 'mod-color':
+      case 'add-typography':
+      case 'mod-typography':
+      case 'add-component':
+      case 'restore-component':
+        return true;
+      case 'mod-component':
+        return Object.keys(c).some((k) => !UNSTAMPED_COMPONENT_KEYS.has(k));
+      default:
+        return false;
+    }
+  });
 }
