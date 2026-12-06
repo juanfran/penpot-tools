@@ -17,9 +17,12 @@
 import type { Page, Shape } from '../penpot.types';
 import type { ConverterContext, FontInfo } from './types';
 import { convertPage, convertShape } from './index';
+import { cssVarIdent } from './tokens';
 import { applyExportPasses, dedupeIcons, type CodeLibrary, type ComponentUse } from './code-export';
 import {
   elements,
+  type HElement,
+  type HNode,
   parseFragment,
   serializeNode,
   serializeNodes,
@@ -124,6 +127,11 @@ export interface ShapeCodeResult {
   iconDefs: number;
   /** Shape id → estimated characters of its part of `code` + `css`. */
   sizeByShapeId: Record<string, number>;
+  /**
+   * What any part's own code repeats: the design block and the CSS reset.
+   * Icon definitions count in `sizeByShapeId` of the layers that use them.
+   */
+  sharedChars: number;
 }
 
 /**
@@ -197,34 +205,67 @@ export function exportPasses(
   typographyClasses: Map<string, string>;
   components: ComponentUse[];
   rawSizes: Map<string, number>;
+  /** CSS var → the value the design block gives it (see `settleVars`). */
+  vars: Map<string, string>;
+  /** Vars whose layers store different values and no resolved value said which is right. */
+  mixed: Set<string>;
 } {
   const nodes = parseFragment(html);
-  if (!nodes)
+  if (!nodes) {
+    const settled = settleVars(html, options.library);
     return {
-      html,
+      html: settled.html,
       iconDefs: '',
       iconCount: 0,
       typographyClasses: new Map(),
       components: [],
       rawSizes: new Map(),
+      vars: settled.vars,
+      mixed: settled.mixed,
     };
+  }
   const { typographyClasses, components } = applyExportPasses(nodes, allObjects, {
     library: options.library,
     format: options.format,
   });
-  const icons = dedupeIcons(nodes, options.format);
+  const icons = dedupeIcons(
+    nodes,
+    options.format,
+    components.flatMap((c) => [c.name, c.name.split('/').pop()!]),
+  );
+  // a layer's size: its markup, plus the definitions of the icons it uses
+  // (what its own get_html repeats), each once
+  const iconsUnder = new Map<HElement, Set<string>>();
+  const collect = (n: HNode): Set<string> | undefined => {
+    if (n.type !== 'element') return undefined;
+    const own = icons.uses.get(n);
+    let set: Set<string> | undefined = own ? new Set([own]) : undefined;
+    for (const c of n.children) {
+      const sub = collect(c);
+      if (sub) for (const x of sub) (set ??= new Set()).add(x);
+    }
+    if (set) iconsUnder.set(n, set);
+    return set;
+  };
+  for (const n of nodes) collect(n);
   const rawSizes = new Map<string, number>();
   for (const el of elements(nodes)) {
     const id = el.attrs.get('data-id');
-    if (id) rawSizes.set(id, serializeNode(el).length);
+    if (!id) continue;
+    let size = serializeNode(el).length;
+    for (const d of iconsUnder.get(el) ?? []) size += icons.sizes.get(d) ?? 0;
+    rawSizes.set(id, size);
   }
+  const settled = settleVars(serializeNodes(nodes), options.library);
   return {
-    html: serializeNodes(nodes),
+    html: settled.html,
     iconDefs: icons.defs,
     iconCount: icons.count,
     typographyClasses,
     components,
     rawSizes,
+    vars: settled.vars,
+    mixed: settled.mixed,
   };
 }
 
@@ -253,15 +294,138 @@ function typographyCss(classes: Map<string, string>): string {
   return [...classes].map(([cls, decls]) => `.${cls} { ${decls} }`).join('\n');
 }
 
-const VAR_RE = /var\(--([\w-]+),\s*((?:[^()]|\([^()]*\))*)\)/g;
+/**
+ * What the code relies on from a reset (Tailwind's preflight sets both): the
+ * design's sizes include padding and border, and a text's `<p>` has no
+ * browser margin.
+ */
+const CSS_PREAMBLE =
+  '*,\n*::before,\n*::after {\n  box-sizing: border-box;\n}\np {\n  margin: 0;\n}\n';
 
-/** `:root` with every `var(--name, fallback)` in `text` (first fallback wins). */
-export function rootVarsCss(text: string): string {
+const VAR_RE = /var\(--((?:[\w-]|\\.)+),\s*((?:[^()]|\([^()]*\))*)\)/g;
+const BARE_VAR_RE = /var\(--((?:[\w-]|\\.)+)\)/g;
+
+const unescapeAttr = (v: string) =>
+  v
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .trim();
+
+/** A colour as [r, g, b, a] (hex 3/4/6/8, rgb(), rgba()), else undefined. */
+function rgbaOf(v: string): number[] | undefined {
+  const x = v.trim().toLowerCase();
+  let m = /^#([0-9a-f]{3,8})$/.exec(x);
+  if (m) {
+    let h = m[1]!;
+    if (h.length === 3 || h.length === 4) h = [...h].map((c) => c + c).join('');
+    if (h.length !== 6 && h.length !== 8) return undefined;
+    const n = (i: number) => parseInt(h.slice(i, i + 2), 16);
+    return [n(0), n(2), n(4), h.length === 8 ? Math.round((n(6) / 255) * 100) / 100 : 1];
+  }
+  m = /^rgba?\(([^)]*)\)$/.exec(x);
+  if (!m) return undefined;
+  const p = m[1]!
+    .split(/[\s,/]+/)
+    .filter(Boolean)
+    .map(Number);
+  if (p.length < 3 || p.some((n) => Number.isNaN(n))) return undefined;
+  return [p[0]!, p[1]!, p[2]!, Math.round((p[3] ?? 1) * 100) / 100];
+}
+
+/** The stored value `fallback` (as the code writes it) is what the token resolves to. */
+export function sameTokenValue(fallback: string, resolved: unknown): boolean {
+  const fb = unescapeAttr(fallback);
+  if (typeof resolved === 'number') {
+    const m = /^(-?[\d.]+)(px)?$/.exec(fb);
+    return !!m && Math.abs(Number(m[1]) - resolved) < 1e-3;
+  }
+  if (Array.isArray(resolved)) return sameTokenValue(fallback, resolved[0]);
+  if (typeof resolved !== 'string') return false;
+  const r = resolved.trim();
+  if (fb.toLowerCase().replace(/\s+/g, '') === r.toLowerCase().replace(/\s+/g, '')) return true;
+  const a = rgbaOf(fb);
+  const b = rgbaOf(r);
+  if (a && b) return a.every((n, i) => Math.abs(n - b[i]!) < 0.006);
+  const n = Number(r.replace(/px$/, ''));
+  return r !== '' && Number.isFinite(n) && sameTokenValue(fallback, n);
+}
+
+/** Resolved value per CSS var name: tokens, and library colours (their own value). */
+function knownVarValues(library: CodeLibrary | undefined): Map<string, unknown> {
+  const out = new Map<string, unknown>();
+  for (const [name, t] of Object.entries(library?.tokens ?? {}))
+    if (t.resolved !== undefined) out.set(cssVarIdent(name), t.resolved);
+  return out;
+}
+
+/**
+ * Every `var(--name, stored)` in `html` gets one design-block value: what
+ * the token resolves to (when known), else the value most layers store. A
+ * layer whose stored value differs (a stale token, an override, two library
+ * colours of one name) keeps its literal, so the code draws what each layer
+ * stores and the block never says a wrong token value.
+ */
+export function settleVars(
+  html: string,
+  library: CodeLibrary | undefined,
+): { html: string; vars: Map<string, string>; mixed: Set<string> } {
+  const seen = new Map<string, Map<string, number>>();
+  for (const m of html.matchAll(VAR_RE)) {
+    const fb = m[2]!.trim();
+    const counts = seen.get(m[1]!) ?? new Map<string, number>();
+    counts.set(fb, (counts.get(fb) ?? 0) + 1);
+    seen.set(m[1]!, counts);
+  }
+  const known = knownVarValues(library);
+  const canonical = new Map<string, string | null>();
+  const mixed = new Set<string>();
+  for (const [name, counts] of seen) {
+    const fbs = [...counts.keys()];
+    if (known.has(name)) {
+      canonical.set(name, fbs.find((fb) => sameTokenValue(fb, known.get(name))) ?? null);
+    } else {
+      canonical.set(name, [...counts].sort((a, b) => b[1] - a[1])[0]![0]);
+      if (counts.size > 1) mixed.add(name);
+    }
+  }
+  const out = html.replace(VAR_RE, (whole, name: string, fb: string) =>
+    canonical.get(name) === fb.trim() ? whole : fb.trim(),
+  );
   const vars = new Map<string, string>();
-  for (const m of text.matchAll(VAR_RE)) if (!vars.has(m[1]!)) vars.set(m[1]!, m[2]!.trim());
-  if (!vars.size) return '';
-  const lines = [...vars].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `  --${k}: ${v};`);
-  return `:root {\n${lines.join('\n')}\n}`;
+  for (const [name, value] of canonical) if (value !== null) vars.set(name, unescapeAttr(value));
+  for (const m of out.matchAll(BARE_VAR_RE)) {
+    const v = known.get(m[1]!);
+    if (!vars.has(m[1]!) && (typeof v === 'string' || typeof v === 'number'))
+      vars.set(m[1]!, String(v));
+  }
+  return { html: out, vars, mixed };
+}
+
+/**
+ * `:root` with the vars `text` uses, at their design-block values; a var the
+ * code names without a value anywhere (a colour token the page holds no
+ * value for) is listed as a comment.
+ */
+export function rootVarsCss(
+  text: string,
+  vars: Map<string, string> = new Map(),
+  mixed: Set<string> = new Set(),
+): string {
+  const lines: string[] = [];
+  const used = new Set<string>();
+  for (const m of text.matchAll(/var\(--((?:[\w-]|\\.)+)/g)) used.add(m[1]!);
+  for (const name of [...used].sort()) {
+    const v = vars.get(name);
+    lines.push(
+      v === undefined
+        ? `  /* --${name}: a design token the page holds no value for (get_page_tokens) */`
+        : mixed.has(name)
+          ? `  --${name}: ${v}; /* the value most layers store; the others keep theirs (get_page_tokens has the token's) */`
+          : `  --${name}: ${v};`,
+    );
+  }
+  return lines.length ? `:root {\n${lines.join('\n')}\n}` : '';
 }
 
 /** `data-ds-class` (design-system classes) merged in front of the element's class. */
@@ -288,6 +452,7 @@ async function finishCode(
   components: ComponentUse[];
   iconDefs: number;
   sizeByShapeId: Record<string, number>;
+  sharedChars: number;
 }> {
   const classAttr = options.format === 'jsx' ? 'className' : 'class';
   const names = new Map<string, string>();
@@ -326,16 +491,21 @@ async function finishCode(
   // trailing `;` — undesirable for a snippet meant to be pasted into a JSX
   // context.
   const code = options.format === 'jsx' ? formatted.replace(/;\s*$/, '\n') : formatted;
-  const cssOut = css ? (await oxfmt.format('shape.css', css)).code : '';
+  // the reset the code relies on (Tailwind's preflight already sets it)
+  const cssOut = css ? `${CSS_PREAMBLE}\n${(await oxfmt.format('shape.css', css)).code}` : '';
   const typo = typographyCss(passed.typographyClasses);
-  const designRaw = [rootVarsCss(`${code}\n${cssOut}\n${typo}`), typo].filter(Boolean).join('\n');
+  const designRaw = [rootVarsCss(`${code}\n${cssOut}\n${typo}`, passed.vars, passed.mixed), typo]
+    .filter(Boolean)
+    .join('\n');
   const designCss = designRaw ? (await oxfmt.format('design.css', designRaw)).code : '';
 
   // each layer's share of the output, from its share of the passes' HTML
-  const total = passed.html.length || 1;
+  const total = passed.html.length + passed.iconDefs.length || 1;
   const ratio = (code.length + cssOut.length) / total;
   const sizeByShapeId: Record<string, number> = {};
   for (const [id, n] of passed.rawSizes) sizeByShapeId[id] = Math.round(n * ratio);
+  // the icon definitions are counted in the layers that use them
+  const sharedChars = designCss.length + (css ? CSS_PREAMBLE.length : 0);
 
   return {
     code,
@@ -345,6 +515,7 @@ async function finishCode(
     components: passed.components,
     iconDefs: passed.iconCount,
     sizeByShapeId,
+    sharedChars,
   };
 }
 
@@ -415,17 +586,28 @@ export function stylesToCssClasses(
 ): { html: string; css: string; classByShapeId: Record<string, string> } {
   const classByDecls = new Map<string, string>();
   const classByShapeId: Record<string, string> = {};
-  const usedSlugs = new Map<string, number>();
+  // every class name taken: emitted rules, and the classes the markup
+  // already carries (design-system `typo-*`, …). A suffixed name must not
+  // be another layer's slug (the 41st "Rectangle" vs a layer "Rectangle
+  // 41"), or both rules would apply to both elements.
+  const taken = new Set<string>();
+  for (const m of html.matchAll(/\s(?:data-ds-class|class|className)="([^"]*)"/g))
+    for (const c of m[1]!.split(/\s+/)) if (c) taken.add(c);
   const rules: string[] = [];
   let fallbackCounter = 0;
 
   function take(decoded: string, preferredSlug: string | null): string {
     const existing = classByDecls.get(decoded);
     if (existing) return existing;
-    const base = preferredSlug ?? `s-${++fallbackCounter}`;
-    const occurrences = usedSlugs.get(base) ?? 0;
-    usedSlugs.set(base, occurrences + 1);
-    const cls = occurrences === 0 ? base : `${base}-${occurrences + 1}`;
+    let cls = preferredSlug ?? `s-${++fallbackCounter}`;
+    if (taken.has(cls)) {
+      const base = preferredSlug ?? 's';
+      let n = preferredSlug ? 2 : fallbackCounter;
+      while (taken.has(`${base}-${n}`)) n++;
+      if (!preferredSlug) fallbackCounter = n;
+      cls = `${base}-${n}`;
+    }
+    taken.add(cls);
     classByDecls.set(decoded, cls);
     rules.push(`.${cls} { ${decoded.replace(/;\s*$/, '')}; }`);
     return cls;
@@ -530,8 +712,28 @@ export function stylesToTailwind(html: string, classAttr: 'class' | 'className')
  * v4 arbitrary-property form `[prop:value]` for anything not handled
  * explicitly — keeps the output visually identical even for niche props.
  */
+/**
+ * Utilities whose arbitrary value Tailwind types by its look (`text-[14px]`
+ * is a size, `text-[#000]` a colour): a `var()` has no look, so these take
+ * the arbitrary-property form (`[font-size:var(--x,14px)]`).
+ */
+const VAR_AMBIGUOUS = new Set([
+  'color',
+  'font-size',
+  'font-family',
+  'font-weight',
+  'background',
+  'background-color',
+  'box-shadow',
+  'border-color',
+  'outline-color',
+  'stroke',
+  'fill',
+]);
+
 export function declToTailwind(prop: string, value: string): string | null {
   const v = value;
+  if (v.includes('var(') && VAR_AMBIGUOUS.has(prop)) return arb(prop, v);
   switch (prop) {
     case 'display':
       if (v === 'flex') return 'flex';
@@ -761,8 +963,10 @@ function arb(prop: string, value: string): string {
  */
 function tw(value: string): string {
   // `rgba(71, 97, 142, 0.05)` → `rgba(71,97,142,0.05)`: no CSS value needs
-  // a space after a comma, and each one would cost a `_`.
+  // a space after a comma, and each one would cost a `_`. A real `_` (a
+  // token's `var(--font_size)`) is `\_`, else Tailwind reads a space.
   return value
+    .replace(/_/g, '\\_')
     .replace(/\s*,\s*/g, ',')
     .replace(/\s+/g, '_')
     .replace(/"/g, '');

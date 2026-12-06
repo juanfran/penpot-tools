@@ -124,9 +124,10 @@ screenshot: Rendered by Penpot (wasm renderer, 3911 ms) (390×844 px)
   the viewer selection, read once per call (refused when its file no longer
   exists). The viewer dates that change in `selectionChangedAt`, moved only
   when the user opens another file or page (a login, a token, a layer click
-  or a page reload leave it; a reload rewrites nothing). From an older viewer
-  without it: when a call sees the file/page change. An unreadable state file
-  (mid-write, corrupt) is no change. A call whose implicit
+  or a reload leave it; the layer recorded is the one the UI shows, none
+  after a reload or on another page). From an older viewer without it: when
+  a call sees the file/page change. An unreadable state file (mid-write,
+  corrupt) is no change: the selection last seen (layer and team too) stands. A call whose implicit
   file is not the viewer's says so, once per change of either side; so does a
   call that follows the viewer after a write elsewhere, one whose remembered
   page is gone, and the first call after the session file 404s. A `pageId`

@@ -16,14 +16,20 @@ matching CSS, a \`fontsUsed\` summary and the design comments. Pass
 
 What it already carries from the design system:
 
-- **Design system** block: every applied token is \`var(--token, value)\` in
-  the code (never inlined), library colours \`var(--color-<name>, value)\`,
-  library typographies one \`typo-<name>\` class each; the block defines them
-  (\`:root\` + the \`typo-*\` classes; Tailwind: add those as \`@utility\`).
+- **Design system** block: an applied token is \`var(--token, value)\` in
+  the code, a library colour \`var(--color-<name>, value)\` (names made
+  unique); \`:root\` gives each its token / library value. A layer whose
+  stored value differs (a stale token, an override) keeps its literal. A
+  library typography is one \`typo-<name>\` class, from the library's own
+  values, on the texts that match it exactly (others keep their font
+  declarations). Tailwind: add the classes as \`@utility\`.
 - **Components used**: copies carry \`data-component\` (and \`data-variant\`);
   the list gives name, variant, count and the main's id.
-- **Sizing**: fill is \`flex: 1\` / \`align-self: stretch\`, hug has no length,
-  fixed keeps px.
+- **Sizing**: in flex boards fill is \`flex: 1\` / \`align-self: stretch\`;
+  hug has no length only where CSS adds up to the stored size (non-wrapping
+  flex, no border, no fill or rotated child; texts keep px); the rest keeps px.
+- **Reset**: the code assumes \`box-sizing: border-box\` and \`p { margin: 0 }\`
+  (the CSS output starts with those rules; Tailwind's preflight sets them).
 - **Icons**: a board / group of only vectors is ONE \`<svg viewBox>\`, one-colour
   ones in \`currentColor\`; an icon used twice or more is defined once
   (\`<symbol>\` + \`<use>\`, or a JSX component).

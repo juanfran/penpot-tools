@@ -3,7 +3,9 @@
  * calls that fetch them) instead of cut markup; the cleanup notes once per
  * session.
  */
+import type { Page, Shape } from '@penpot-tools/converter/types';
 import { afterEach, describe, expect, it } from 'vitest';
+import { editableSizes, outline } from '../outline.ts';
 import { recipeFile, type RecipeFixture } from './fixture.ts';
 import { createTestServer, type TestServer } from './test-server.ts';
 
@@ -28,7 +30,7 @@ describe('get_html maxChars', () => {
     expect(full.isError, full.text).toBe(false);
     expect(full.text).toMatch(/## HTML/);
 
-    const res = await h!.callTool('get_html', { shapeId: fx.ids.card, maxChars: 1200 });
+    const res = await h!.callTool('get_html', { shapeId: fx.ids.card, maxChars: 1500 });
     expect(res.isError, res.text).toBe(false);
     expect(res.text).not.toMatch(/## HTML|<div/);
     expect(res.text).toMatch(/## Outline \(the code is ~[\d.]+k chars/);
@@ -40,6 +42,16 @@ describe('get_html maxChars', () => {
       `get_html(${JSON.stringify({ fileId: fx.file.id, pageId: fx.file.pageId, shapeId: fx.ids.chips })})`,
     );
     expect(res.text).toContain('"maxChars":0');
+    // every part the outline calls fetchable comes back as code within the budget
+    const calls = [...res.text.matchAll(/^get_html\((\{.*\})\)  \/\//gm)].map(
+      (m) => JSON.parse(m[1]!) as Record<string, unknown>,
+    );
+    expect(calls.length).toBeGreaterThan(1);
+    for (const args of calls) {
+      const part = await h!.callTool('get_html', { ...args, maxChars: 1500 });
+      expect(part.text, String(args['shapeId'])).toMatch(/## HTML/);
+      expect(part.text.length).toBeLessThanOrEqual(1500);
+    }
 
     // a part's own call repeats format/styling
     const jsx = await h!.callTool('get_html', {
@@ -86,5 +98,109 @@ describe('get_page_overview compatibility', () => {
     expect(res.isError, res.text).toBe(false);
     expect(res.text).toMatch(/^note: maxNodes is deprecated/m);
     expect(res.text).toMatch(/## Layers: [12] of \d+/);
+  });
+});
+
+describe('outline', () => {
+  const shape = (id: string, parentId: string, type: string, shapes: string[] = []) =>
+    ({
+      id,
+      parentId,
+      frameId: parentId,
+      type,
+      name: id,
+      shapes,
+      selrect: { x: 0, y: 0, width: 100, height: 50 },
+    }) as unknown as Shape;
+  const ROOT = '00000000-0000-0000-0000-000000000000';
+  const page = {
+    id: 'p',
+    name: 'Page',
+    objects: {
+      [ROOT]: shape(ROOT, ROOT, 'frame', ['board']),
+      board: shape('board', ROOT, 'frame', ['small', 'text', 'deep']),
+      small: shape('small', 'board', 'rect'),
+      text: shape('text', 'board', 'text'),
+      deep: shape('deep', 'board', 'frame', ['d1']),
+      d1: shape('d1', 'deep', 'frame', ['d2']),
+      d2: shape('d2', 'd1', 'frame', ['d3']),
+      d3: shape('d3', 'd2', 'rect'),
+    },
+  } as unknown as Page;
+  const base = { page, fileId: 'f', pageId: 'p', total: 20_000, maxChars: 3000, args: {} };
+  const sizes = {
+    board: 19_000,
+    small: 1200,
+    text: 9000,
+    deep: 9000,
+    d1: 9000,
+    d2: 9000,
+    d3: 9000,
+  };
+
+  it('estimates each part with the shared design block, symbols and a margin', async () => {
+    const lean = await outline({ ...base, sizeByShapeId: sizes });
+    expect(lean).toMatch(/- small · rect 100×50 · ~1\.8k chars · id small\n/);
+    expect(lean).toContain('"shapeId":"small"');
+    expect(lean).toMatch(/a part that still runs over maxChars comes back as its own outline/);
+    // the design block every part repeats pushes it over
+    const heavy = await outline({ ...base, sizeByShapeId: sizes, sharedChars: 2000 });
+    expect(heavy).toMatch(/~3\.8k chars · id small · over budget, one piece/);
+    expect(heavy).not.toContain('"shapeId":"small"');
+  });
+
+  it('tells one-piece parts from parts cut by the depth limit', async () => {
+    const text = await outline({ ...base, sizeByShapeId: sizes });
+    expect(text).toMatch(/- text · text .* · over budget, one piece/);
+    expect(text).toMatch(/- d2 · frame .* · over budget, get_html it for its parts/);
+    expect(text).toMatch(/in one piece \(an icon, a long text…\): "text" text;/);
+    expect(text).toMatch(/deeper than this outline goes: "d2" d2; call get_html on it/);
+    expect(text).not.toMatch(/in one piece[^\n]*"d2"/);
+  });
+
+  it('measures the parts near the budget when it can', async () => {
+    // small's estimate (1.8k) fits; measured it does not. text's (10.8k) is
+    // far over: not measured.
+    const asked: string[] = [];
+    const measure = async (id: string) => {
+      asked.push(id);
+      return id === 'small' ? 3200 : 1000;
+    };
+    const text = await outline({ ...base, sizeByShapeId: sizes, measure });
+    expect(asked).toContain('small');
+    expect(asked).not.toContain('text');
+    expect(text).toMatch(/~3\.2k chars · id small · over budget, one piece/);
+    expect(text).not.toContain('"shapeId":"small"');
+    // and an estimate just over that measures within the budget is fetchable
+    const fits = await outline({
+      ...base,
+      sizeByShapeId: { ...sizes, small: 2500 },
+      measure: async () => 2900,
+    });
+    expect(fits).toMatch(/~2\.9k chars · id small\n/);
+    expect(fits).toContain('"shapeId":"small"');
+    expect(fits).toMatch(/Sizes near maxChars are measured/);
+  });
+});
+
+describe('editableSizes', () => {
+  it("counts a text's content lines (even at column 0) into its element", () => {
+    const markup = [
+      '<div data-id="a">',
+      ' <p data-id="t">',
+      'x'.repeat(5000),
+      'second line',
+      ' </p>',
+      ' <div data-id="b">',
+      '  <span data-id="c"></span>',
+      ' </div>',
+      '</div>',
+    ].join('\n');
+    const sizes = editableSizes(markup);
+    expect(sizes['a']).toBe(markup.length + 1);
+    expect(sizes['t']).toBeGreaterThan(5000);
+    expect(sizes['t']).toBeLessThan(5100);
+    expect(sizes['b']).toBeLessThan(100);
+    expect(sizes['c']).toBeLessThan(60);
   });
 });

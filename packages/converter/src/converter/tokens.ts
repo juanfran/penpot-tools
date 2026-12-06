@@ -1,4 +1,5 @@
-import type { Shape, TextLeaf, TextShape } from '../penpot.types';
+import type { HexColor, Shape, TextLeaf, TextShape } from '../penpot.types';
+import { hexOpacityToCss } from './utils/color';
 import { trimFloatNoise } from './utils/css';
 
 function getFirstTextLeafFill(shape: TextShape): string | undefined {
@@ -81,9 +82,42 @@ export function tokenToCssVarName(tokenName: string): string {
  * a safety net if the custom property is missing.
  */
 export function tokenToCssVar(tokenName: string, tokens?: Map<string, string>): string {
-  const varName = tokenToCssVarName(tokenName);
+  const varName = cssVarIdent(tokenName);
   const fallback = tokens?.get(tokenName);
   return fallback ? `var(--${varName}, ${fallback})` : `var(--${varName})`;
+}
+
+/**
+ * {@link tokenToCssVarName} as a valid CSS identifier: a character a custom
+ * property name cannot hold (Penpot allows `$` in token names) is escaped
+ * (`--a\$b`, which the browser reads as `--a$b`; html-to-penpot's linker
+ * drops the escape).
+ */
+export function cssVarIdent(tokenName: string): string {
+  return tokenToCssVarName(tokenName).replace(/[^\w-]/g, (c) => `\\${c}`);
+}
+
+/**
+ * The colour of a stroke / text run with a colour token applied: the token's
+ * var while the stored paint is still the token's value (the page's token
+ * map, at full opacity), else `undefined` (draw the stored colour): Penpot
+ * keeps the applied token after the user overrides the colour or opacity,
+ * as fills do (`fillsToOutput`). A token the map has no value for keeps the
+ * stored colour as its fallback.
+ */
+export function colorTokenVar(
+  tokenName: string,
+  tokens: Map<string, string> | undefined,
+  color: string | undefined,
+  opacity: number | undefined,
+): string | undefined {
+  const known = tokens?.get(tokenName);
+  if (!color) return tokenToCssVar(tokenName, tokens);
+  if (known === undefined)
+    return `var(--${cssVarIdent(tokenName)}, ${hexOpacityToCss(color as HexColor, opacity)})`;
+  return color.toLowerCase() === known.toLowerCase() && (opacity ?? 1) === 1
+    ? tokenToCssVar(tokenName, tokens)
+    : undefined;
 }
 
 /**
@@ -94,7 +128,7 @@ export function tokensToCss(tokens: Map<string, string>): string {
   if (tokens.size === 0) return '';
   const props = Array.from(tokens.entries())
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, value]) => `    --${tokenToCssVarName(name)}: ${value};`)
+    .map(([name, value]) => `    --${cssVarIdent(name)}: ${value};`)
     .join('\n');
   return `:root {\n${props}\n  }`;
 }

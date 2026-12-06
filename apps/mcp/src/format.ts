@@ -86,7 +86,8 @@ The code mirrors the Penpot layer tree. Adapt it before pasting: flatten
 single-child wrappers, use semantic tags (button, a, ul/li, h1–h6), reuse
 your components for \`data-component\` copies (see "Components used") and
 your icon set for icons, keep the \`var(--…)\` / \`typo-…\` design-system
-names, rename \`s-N\` classes.
+names, rename \`s-N\` classes. The code assumes \`box-sizing: border-box\`
+and \`p { margin: 0 }\` (Tailwind's preflight; the css output starts with them).
 `.trimStart();
 
 const MAX_COMPONENT_LINES = 30;

@@ -95,42 +95,37 @@ export function withLogin(state: McpState, token: string, baseUrl: string, now: 
  * selection's ids only exist on that instance, so the MCP must not pair them
  * with a token or base URL left over from another login.
  *
- * `keep`: the page was (re)loaded and no layer is chosen yet: a stored
- * layer (and team) of the same file and page is kept, so a reload rewrites
- * nothing. `selectionChangedAt` moves only when the file or page changes.
+ * The layer is what the UI shows (none after a reload). A team left out
+ * (a route without it) keeps the stored one of the same file.
+ * `selectionChangedAt` moves only when the file or page changes; on the same
+ * page a state without it (an older viewer) stays without it, so an old
+ * layer click is never taken for a choice of page.
  */
 export function withSelection(
   state: McpState,
   requested: McpSelection,
   session: McpSession | undefined,
   now: Date,
-  keep = false,
 ): McpState | null {
   const token = session?.token ?? state.token;
   const baseUrl = session?.baseUrl ?? state.baseUrl;
   const sessionChanged = token !== state.token || baseUrl !== state.baseUrl;
   const prev = state.selection;
   const samePlace = !!prev && prev.fileId === requested.fileId && prev.pageId === requested.pageId;
-  const selection: McpSelection =
-    keep && samePlace
-      ? {
-          ...requested,
-          ...(requested.shapeId === undefined && prev.shapeId ? { shapeId: prev.shapeId } : {}),
-          ...(requested.teamId === undefined && prev.teamId ? { teamId: prev.teamId } : {}),
-        }
-      : requested;
+  const keepTeam =
+    requested.teamId === undefined && prev?.teamId && prev.fileId === requested.fileId;
+  const selection: McpSelection = keepTeam ? { ...requested, teamId: prev.teamId } : requested;
   if (!sessionChanged && sameSelection(prev, selection)) return null;
-  // same file and page: when it was chosen stays (a state from an older viewer: its last write)
-  const changedAt = samePlace ? (state.selectionChangedAt ?? state.updatedAt) : now.toISOString();
-  const next: McpState = {
-    ...state,
+  const changedAt = samePlace ? state.selectionChangedAt : now.toISOString();
+  const { selectionChangedAt: _, ...rest } = state;
+  return {
+    ...rest,
     selection,
     updatedAt: now.toISOString(),
     ...(changedAt ? { selectionChangedAt: changedAt } : {}),
+    ...(token !== undefined ? { token } : {}),
+    ...(baseUrl !== undefined ? { baseUrl } : {}),
   };
-  if (token !== undefined) next.token = token;
-  if (baseUrl !== undefined) next.baseUrl = baseUrl;
-  return next;
 }
 
 export const updateMcpLogin = createServerOnlyFn(async (token: string, baseUrl: string) => {
@@ -138,8 +133,8 @@ export const updateMcpLogin = createServerOnlyFn(async (token: string, baseUrl: 
 });
 
 export const updateMcpSelection = createServerOnlyFn(
-  async (selection: McpSelection, session?: McpSession, keep = false) => {
-    const next = withSelection(await readState(), selection, session, new Date(), keep);
+  async (selection: McpSelection, session?: McpSession) => {
+    const next = withSelection(await readState(), selection, session, new Date());
     if (next) await writeState(next);
   },
 );
