@@ -30,6 +30,7 @@ import {
   type PenpotWriteClient,
   type ReplicaFile,
   type Uuid,
+  writeRenderer,
 } from '@penpot-tools/penpot-edit';
 import {
   catalogWithTeamFonts,
@@ -213,6 +214,18 @@ export function lockOptions(): { dir?: string } {
 export function textOptions(ctx: EngineContext): { baseUrl: string; token: string } | undefined {
   if (config.textMeasurement === false) return undefined;
   return { baseUrl: ctx.baseUrl, token: ctx.token };
+}
+
+/**
+ * `textOptions` plus the renderer the user's editor runs (`writeRenderer`),
+ * for the markup paths that measure texts themselves (import, patch).
+ */
+export async function markupTextOptions(
+  ctx: EngineContext,
+  teamId: string | undefined,
+): Promise<{ baseUrl: string; token: string; renderer: 'wasm' | 'svg' } | undefined> {
+  const t = textOptions(ctx);
+  return t && { ...t, renderer: await writeRenderer(ctx.client, teamId as Uuid | undefined) };
 }
 
 const catalogs = new Map<string, Promise<FontCatalog>>();

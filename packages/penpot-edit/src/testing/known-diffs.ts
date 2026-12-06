@@ -41,6 +41,26 @@ const NESTED_HUG =
 
 export const KNOWN_DIFFS: KnownDiff[] = [
   {
+    suite: 'layout',
+    case: 'hugging column: a sibling grows, a fill wrap board rewraps',
+    check: 'edit',
+    penpot: '>=2.18',
+    renderer: 'svg',
+    match: /^H(\/F(\/k\d)?)?\.(x|y|width|height|points\[\d\])(:|$)/,
+    reason:
+      "Penpot's CLJS layout lays a fill board out before its hugging parent grows and not again in that update: the wrap board keeps its old lines until the next edit (we write where that settles)",
+  },
+  {
+    suite: 'layout',
+    case: 'hugging column: a sibling grows, a fill wrap board rewraps',
+    check: 'edit',
+    penpot: '>=2.18',
+    renderer: 'wasm',
+    match: /^H\.(height|points\[\d\])(:|$)/,
+    reason:
+      "Penpot's WASM layout rewraps the fill board once its hugging parent grew but does not hug that parent again in the same update: it keeps the old height until the next edit (we write where that settles)",
+  },
+  {
     suite: 'components',
     case: 'a move inside the main (the editor syncs it on its next sync)',
     penpot: '<2.20',

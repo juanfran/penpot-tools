@@ -27,9 +27,8 @@ import {
   textOptions,
   type EngineContext,
 } from '../../runtime.ts';
-import { callTarget, takeCallNotices } from '../../call-notices.ts';
-import { rememberWorkingFile } from '../../session.ts';
-import { readState } from '../../state.ts';
+import { takeCallNotices } from '../../call-notices.ts';
+import { noteAgentWrite } from '../../session.ts';
 import { shotContent, takeShot } from '../../shots.ts';
 import type { McpContentBlock } from '../../screenshot.ts';
 import type { ToolResult } from '../result.ts';
@@ -47,6 +46,8 @@ export interface WriteCall {
   screenshot?: boolean;
   /** Where the target came from, echoed back (the selection is read once per call). */
   targetLine: string;
+  /** A write the agent did not target itself (a library's consumers synced): not the session's file. */
+  fanOut?: boolean;
   /**
    * Extra lines after the diff (per-op results, ids…). A function gets the
    * file as written (after the layout pass; the preview on a dry run), or
@@ -665,13 +666,12 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   }
   const status = res.status ?? 'written';
   const failed = status === 'refused' || status === 'rejected';
-  if (!failed) {
-    // the session's working file: where it writes (the page only while it exists)
-    const now = res.preview ?? ctx.store.peek(fileId as never) ?? call.base;
+  if (status === 'written' && !call.fanOut) {
+    // the agent's last write: calls without fileId go on there until the viewer changes
+    const now = ctx.store.peek(fileId as never) ?? call.base;
     // (page ops change the page list, not a page: they name no page to go on with)
     const page = call.tool !== 'pages' && now.data.pagesIndex[pageId as never] ? pageId : undefined;
-    const viewer = callTarget()?.selection ?? (await readState()).selection;
-    rememberWorkingFile(fileId, page, 'written', viewer);
+    noteAgentWrite(fileId, page, 'written');
   }
   const lines: string[] = [];
   lines.push(

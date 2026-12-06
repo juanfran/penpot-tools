@@ -139,8 +139,8 @@ preconditions), validates them, sends them, and journals their inverse.
 - A call is one write: all its ops or none (\`edit({atomic:false})\` writes
   the ops on layers nobody else changed). Writes to a file are queued and
   locked across processes.
-- \`target:\` says its source (markup header, the file this session last
-  wrote to or created, else the viewer's).
+- \`target:\` says its source (markup header; else the newer of your last
+  write's file and the viewer's).
 - Open editors show each write live; their Ctrl+Z skips it (use undo).
 
 ## Topics

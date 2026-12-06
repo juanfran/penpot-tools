@@ -113,17 +113,21 @@ screenshot: Rendered by Penpot (wasm renderer, 3911 ms) (390×844 px)
 ```
 
 - `writeId` (for `undo`), `revn`, and the `target` the call acted on, with its
-  source: none = the call's `fileId` (that call only: reads never change the
-  session target); `(markup header)`; `(session file: …)` = the file this
-  session last wrote to or `create-file` made (`src/session.ts`; used before
-  the viewer selection unless the user opened another file in the viewer
-  since, then the viewer wins and the call says so; forgotten when that file
-  404s; a remembered page that is gone, or a `pageId` that is not in it but in
-  the viewer's file, falls back to the viewer); `(viewer selection)`, read once
-  per call (refused when its file no longer exists). A read whose implicit file
-  differs from the viewer's says so once per session; `get_current_selection`
-  names the session file; a not-found error names the file looked in and its
-  source. The no-`pageId` note is said once per file.
+  source: none = the call's `fileId` (that call only); `(markup header)`;
+  `(session file: …)` or `(viewer selection)`. Calls without `fileId` follow
+  the most recent intent (`src/session.ts`): the agent's last real write
+  (written, not a dry run or no-op, not a fan-out such as `sync-consumers`;
+  `create-file` and `undo` count; reads never do), its file and page, when it
+  came after the viewer selection's last change (its `updatedAt`, else when a
+  call saw its file/page change); otherwise the viewer selection, read once
+  per call (refused when its file no longer exists). A call whose implicit
+  file is not the viewer's says so, once per change of either side; so does a
+  call that follows the viewer after a write elsewhere, one whose remembered
+  page is gone, and the first call after the session file 404s. A `pageId`
+  without `fileId` that the implicit file lacks is looked up in the other
+  side's file. `get_current_selection` names the session file; a not-found
+  error names the file looked in and its source; `undo` prints its `target:`.
+  The no-`pageId` note is said once per file.
 - A header-less patch whose root is the `data-id` it targets keeps that
   layer's place: the root's `position`/`top`/`left`/`inset` and leading
   `translate()` are dropped with a warning (page markup places boards in page

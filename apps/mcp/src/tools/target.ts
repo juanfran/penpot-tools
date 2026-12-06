@@ -1,30 +1,32 @@
 /**
  * Target resolution for write (and engine read) tools. The viewer selection
  * is read ONCE per call and echoed in the response, so a click in the viewer
- * in the middle of a task cannot silently change what a later call edits.
+ * in the middle of a task cannot change what that call edits.
  *
  * - An explicit `fileId` wins for that call, and only for that call.
- * - Without one: the session's working file (the file this session last
- *   wrote to or created: `session.ts`; reads never change it), unless the
- *   user moved the viewer to another file since that write, then the viewer
- *   selection (refused when that file no longer exists).
- * - No `pageId`: the viewer's page of that file when the user moved it since
- *   the last write, else the page of the last write (dropped when it no
- *   longer exists), else the viewer's page of that file; else none (the
- *   caller picks the first page). A `pageId` without `fileId` that the
- *   session file does not have is looked up in the viewer's file.
+ * - Without one, the most recent intent wins (`session.ts`): the agent's
+ *   last real write (its file and page) when it came after the viewer
+ *   selection's last change, else the viewer selection (refused when its
+ *   file no longer exists). A call whose implicit file is not the viewer's
+ *   says so, once per change of either side.
+ * - No `pageId`: the more recent of the last write's page (dropped, with a
+ *   note, when it no longer exists) and the viewer's page of that file; else
+ *   none (the caller picks the first page). A `pageId` without `fileId` that
+ *   the implicit file does not have is looked up in the other side's file.
  */
 import type { ReplicaFile } from '@penpot-tools/penpot-edit';
-import { noteCallTarget } from '../call-notices.ts';
+import { noteCallTarget, noteCallWarning } from '../call-notices.ts';
 import { engine, readFile } from '../runtime.ts';
 import {
-  forgetFile,
+  agentWrite,
+  changedSince,
   forgetPage,
   knownToExist,
   noteExists,
+  observeViewer,
   once,
-  workingFile,
-  type WorkingFile,
+  takeGoneFile,
+  type AgentWrite,
 } from '../session.ts';
 import { readState, type McpSelection } from '../state.ts';
 import { fileStatus } from './files.ts';
@@ -36,11 +38,11 @@ export interface Target {
   shapeId?: string;
   /** The selection as read for this call (undefined: none). */
   selection?: McpSelection;
-  /** Where fileId/pageId came from. */
+  /** Where fileId came from. */
   from: 'args' | 'selection' | 'markup' | 'session';
   /** `session`: how the file became the session's (last written to, or created). */
-  why?: WorkingFile['why'];
-  /** Said once: the implicit file is not the viewer's, or the call follows a viewer that moved. */
+  why?: AgentWrite['why'];
+  /** Notes for the agent: the implicit file is not the viewer's, a fallback, … */
   note?: string;
 }
 
@@ -59,40 +61,51 @@ async function assertSelectionExists(sel: McpSelection): Promise<void> {
     (ctx) => fileStatus(ctx, sel.fileId),
     () => 'unknown' as const,
   );
-  if (status === 'missing') {
-    forgetFile(sel.fileId);
-    throw new StaleSelectionError(sel);
-  }
+  if (status === 'missing') throw new StaleSelectionError(sel);
   if (status === 'ok') noteExists(sel.fileId);
 }
 
-/** The user moved the viewer to another file since the session's last write. */
-export function viewerMovedAway(w: WorkingFile, sel: McpSelection | undefined): boolean {
-  return !!sel && sel.fileId !== w.fileId && sel.fileId !== w.viewerFile;
+/** The viewer selection for this call, and when it last changed (seen by the session). */
+export async function viewerNow(): Promise<{ selection?: McpSelection; at: number }> {
+  const state = await readState();
+  return {
+    ...(state.selection ? { selection: state.selection } : {}),
+    at: observeViewer(state.selection, state.updatedAt),
+  };
+}
+
+/** The agent's last write is the more recent intent (calls without fileId use its file). */
+export function writeWins(
+  w: AgentWrite | undefined,
+  sel: McpSelection | undefined,
+  viewerAt: number,
+): boolean {
+  return !!w && (!sel || w.at > viewerAt);
 }
 
 const hasPage = (file: ReplicaFile, pageId: string) => !!file.data.pagesIndex[pageId as never];
 
 /**
- * The page to use in `fileId` when the call names none: the viewer's page
- * when the user moved there since the last write, else the last write's
- * page if it still exists, else the viewer's page of that file.
+ * The page to use in `fileId` when the call names none: the more recent of
+ * the last write's page there (if it still exists) and the viewer's page there.
  */
 async function implicitPage(
   fileId: string,
   sel: McpSelection | undefined,
-): Promise<string | undefined> {
-  const w = workingFile();
+  viewerAt: number,
+): Promise<{ pageId?: string; note?: string }> {
+  const w = agentWrite();
   const written = w?.fileId === fileId ? w.pageId : undefined;
   const viewer = sel?.fileId === fileId ? sel.pageId : undefined;
-  const viewerFresh =
-    !!viewer && !(w && w.viewerFile === sel?.fileId && w.viewerPage === sel?.pageId);
-  if (viewer && (viewerFresh || !written)) return viewer;
-  if (!written) return undefined;
+  if (viewer && (!written || viewerAt >= w!.at)) return { pageId: viewer };
+  if (!written) return {};
   const file = await readFile(fileId).catch(() => undefined);
-  if (!file || hasPage(file, written)) return written;
+  if (!file || hasPage(file, written)) return { pageId: written };
   forgetPage(fileId, written);
-  return viewer;
+  return {
+    ...(viewer ? { pageId: viewer } : {}),
+    note: `page ${written} of this session's last write no longer exists: ${viewer ? `used the viewer's page ${viewer}` : 'read the first page'} (pass pageId for another).`,
+  };
 }
 
 /** `(fileId given)`, `(session file: …)`, `(viewer selection)`, `(markup header)`. */
@@ -103,7 +116,18 @@ export function sourceText(t: Pick<Target, 'from' | 'why'>): string {
   return `session file: ${t.why === 'created' ? 'created by create-file' : 'the file this session last wrote to'}`;
 }
 
+/** The call's target; its note goes with the call's warnings. */
 export async function resolveIds(args: {
+  fileId?: string;
+  pageId?: string;
+  shapeId?: string;
+}): Promise<Target> {
+  const t = await resolveTarget(args);
+  if (t.note) noteCallWarning(t.note);
+  return t;
+}
+
+async function resolveTarget(args: {
   fileId?: string;
   pageId?: string;
   shapeId?: string;
@@ -118,87 +142,115 @@ export async function resolveIds(args: {
   return t;
 }
 
+type Side = Pick<Target, 'fileId' | 'from' | 'why'>;
+
 async function resolve(args: { fileId?: string; pageId?: string; shapeId?: string }) {
-  const state = await readState();
-  const sel = state.selection;
+  const { selection: sel, at: viewerAt } = await viewerNow();
+  const notes: string[] = [];
+  const gone = takeGoneFile();
+  if (gone)
+    notes.push(
+      `file ${gone} (this session's last write) no longer exists: calls without fileId follow the viewer selection.`,
+    );
+  const done = (t: Target): Target => {
+    const note = [...notes, t.note].filter(Boolean).join(' ');
+    return { ...t, ...(note ? { note } : { note: undefined }) };
+  };
   if (args.fileId) {
-    const pageId = args.pageId ?? (await implicitPage(args.fileId, sel));
-    return {
+    const p = args.pageId
+      ? { pageId: args.pageId }
+      : await implicitPage(args.fileId, sel, viewerAt);
+    if (p.note) notes.push(p.note);
+    return done({
       fileId: args.fileId,
-      ...(pageId ? { pageId } : {}),
+      ...(p.pageId ? { pageId: p.pageId } : {}),
       shapeId: args.shapeId,
       selection: sel,
       from: 'args',
-    } satisfies Target;
+    });
   }
-  const w = workingFile();
-  let note: string | undefined;
-  if (w && !viewerMovedAway(w, sel)) {
-    if (args.pageId) {
-      const elsewhere = await pageElsewhere(w.fileId, args.pageId, sel);
-      if (elsewhere) return elsewhere;
-    }
-    const pageId = args.pageId ?? (await implicitPage(w.fileId, sel));
-    const viewerHere = sel?.fileId === w.fileId ? sel : undefined;
-    const explicit = !!(args.pageId || args.shapeId);
-    const shapeId =
-      !explicit && viewerHere && viewerHere.pageId === pageId ? viewerHere.shapeId : args.shapeId;
-    if (sel && sel.fileId !== w.fileId && once(`session-vs-viewer|${w.fileId}|${sel.fileId}`))
-      note = `calls without fileId use file ${w.fileId} (${sourceText({ from: 'session', why: w.why })}); the viewer shows file ${sel.fileId}: pass fileId for it. Said once.`;
-    return {
-      fileId: w.fileId,
-      ...(pageId ? { pageId } : {}),
-      ...(shapeId ? { shapeId } : {}),
-      selection: sel,
-      from: 'session',
-      why: w.why,
-      ...(note ? { note } : {}),
-    } satisfies Target;
-  }
-  if (!sel) {
+  const w = agentWrite();
+  const session = writeWins(w, sel, viewerAt);
+  const mine = session ? w : undefined;
+  if (!session && !sel) {
     throw new Error(
       'No file given and no viewer selection. Pass fileId (pageId optional: default the first page; list_files lists files), or open a file in the viewer (http://localhost:3000).',
     );
   }
-  await assertSelectionExists(sel);
-  if (w)
-    note = `the viewer moved to file ${sel.fileId} after this session's last write to file ${w.fileId}: following the viewer (pass fileId=${w.fileId} to keep working there).`;
+  const primary: Side = session
+    ? { fileId: mine!.fileId, from: 'session', why: mine!.why }
+    : { fileId: sel!.fileId, from: 'selection' };
+  if (!session) await assertSelectionExists(sel!);
+  // the other side's file, for a pageId the implicit file does not have
+  const other: Side | undefined = session
+    ? sel && sel.fileId !== mine!.fileId
+      ? { fileId: sel.fileId, from: 'selection' }
+      : undefined
+    : w && w.fileId !== sel!.fileId
+      ? { fileId: w.fileId, from: 'session', why: w.why }
+      : undefined;
+  if (args.pageId) {
+    const elsewhere = await pageElsewhere(primary, other, args.pageId, sel);
+    if (elsewhere) return done(elsewhere);
+  }
+  const p = args.pageId
+    ? { pageId: args.pageId }
+    : session
+      ? await implicitPage(mine!.fileId, sel, viewerAt)
+      : { pageId: sel!.pageId };
+  if (p.note) notes.push(p.note);
   const explicit = !!(args.pageId || args.shapeId);
-  return {
-    fileId: sel.fileId,
-    pageId: args.pageId ?? sel.pageId,
-    shapeId: explicit ? args.shapeId : sel.shapeId,
+  const viewerHere = sel?.fileId === primary.fileId && sel.pageId === p.pageId ? sel : undefined;
+  const shapeId = explicit ? args.shapeId : viewerHere?.shapeId;
+  // the implicit file is not the viewer's: said once per change of either side
+  const differs = mine && sel && sel.fileId !== mine.fileId;
+  if (changedSince('differs', differs ? `${mine.fileId}|${sel.fileId}` : undefined))
+    notes.push(
+      `calls without fileId use file ${mine!.fileId} (this session's last write came after the viewer's last change); the viewer shows file ${sel!.fileId}: pass fileId for it (a new viewer selection takes over).`,
+    );
+  if (
+    !session &&
+    w &&
+    w.fileId !== sel!.fileId &&
+    changedSince('follow', `${w.fileId}|${sel!.fileId}|${viewerAt}`)
+  )
+    notes.push(
+      `the viewer selection changed to file ${sel!.fileId} after this session's last write to file ${w.fileId}: following the viewer (pass fileId=${w.fileId} to work there).`,
+    );
+  return done({
+    ...primary,
+    ...(p.pageId ? { pageId: p.pageId } : {}),
+    ...(shapeId ? { shapeId } : {}),
     selection: sel,
-    from: args.pageId || args.shapeId ? 'args' : 'selection',
-    ...(note ? { note } : {}),
-  } satisfies Target;
+  });
 }
 
+const sideName = (s: Side, file?: ReplicaFile) =>
+  `${s.from === 'session' ? 'the session file' : "the viewer's file"}${file ? ` "${file.name}"` : ''} ${s.fileId}`;
+
 /**
- * A `pageId` given without `fileId` that the session file does not have:
- * the viewer's file when it has it (a target on it), else an error naming
- * both files.
+ * A `pageId` given without `fileId` that the implicit file does not have:
+ * the other side's file when it has it (a target on it), else an error
+ * naming both files.
  */
 async function pageElsewhere(
-  sessionFile: string,
+  primary: Side,
+  other: Side | undefined,
   pageId: string,
   sel: McpSelection | undefined,
 ): Promise<Target | undefined> {
-  const file = await readFile(sessionFile).catch(() => undefined);
+  const file = await readFile(primary.fileId).catch(() => undefined);
   if (!file || hasPage(file, pageId)) return undefined;
-  if (sel && sel.fileId !== sessionFile) {
-    const viewer = await readFile(sel.fileId).catch(() => undefined);
-    if (viewer && hasPage(viewer, pageId))
-      return {
-        fileId: sel.fileId,
-        pageId,
-        selection: sel,
-        from: 'selection',
-        note: `page ${pageId} is not in the session file "${file.name}" ${file.id}; it is in the viewer's file "${viewer.name}": used that one (pass fileId to be explicit).`,
-      };
-  }
+  const alt = other ? await readFile(other.fileId).catch(() => undefined) : undefined;
+  if (other && alt && hasPage(alt, pageId))
+    return {
+      ...other,
+      pageId,
+      selection: sel,
+      note: `page ${pageId} is not in ${sideName(primary, file)}; it is in ${sideName(other, alt)}: used that one (pass fileId to be explicit).`,
+    };
   throw new Error(
-    `Page ${pageId} is not in the session file "${file.name}" ${file.id}${sel && sel.fileId !== sessionFile ? ` nor in the viewer's file ${sel.fileId}` : ''}. Pass fileId with it. ${pagesList(file)}`,
+    `Page ${pageId} is not in ${sideName(primary, file)}${other ? ` nor in ${sideName(other, alt)}` : ''}. Pass fileId with it. ${pagesList(file)}`,
   );
 }
 
@@ -217,7 +269,7 @@ export async function resolveReadTarget(
   token: string,
   args: { fileId?: string; pageId?: string; shapeId?: string },
 ): Promise<{ fileId: string; pageId: string; shapeId?: string; note?: string }> {
-  const t = await resolveIds(args);
+  const t = await resolveTarget(args);
   const r = await readPage(token, args, t);
   const note = [t.note, r.note].filter(Boolean).join(' ');
   return { ...r, ...(note ? { note } : {}) };

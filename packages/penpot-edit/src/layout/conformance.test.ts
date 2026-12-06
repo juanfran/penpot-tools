@@ -1297,13 +1297,15 @@ function rendererCases(): Case[] {
       edit: { ours: resize('wide', 190), editor: resizeEd('wide', 190) },
     },
     {
-      name: 'fill flex board in a grid cell',
+      // CLJS sizes the flex track with the fill board's content (86, then
+      // 116), WASM with its min: the free space (80) is the track.
+      name: 'fill flex board in a grid flex track narrower than its content',
       build: (x, y) => {
-        const g = grid('G', x, y, 340, 120, {
+        const g = grid('G', x, y, 240, 120, {
           layoutGap: { rowGap: 0, columnGap: 10 },
           layoutGridColumns: [
-            { type: 'fixed', value: 200 },
             { type: 'flex', value: 1 },
+            { type: 'fixed', value: 150 },
           ],
           layoutGridRows: [{ type: 'fixed', value: 90 }],
           layoutJustifyContent: 'start',
@@ -1333,6 +1335,42 @@ function rendererCases(): Case[] {
         return built(g, [c, f, f1, f2], { nested: true });
       },
       edit: { ours: resize('f1', 70), editor: resizeEd('f1', 70) },
+    },
+    {
+      // The CLJS editor lays F out (top-down) before H has grown, so after
+      // one update F keeps its four lines; the WASM one rewraps F but leaves
+      // H at its old height. We write where a second update settles (known
+      // diffs, both renderers).
+      name: 'hugging column: a sibling grows, a fill wrap board rewraps',
+      build: (x, y) => {
+        const h = board('H', x, y, 100, 100, {
+          layoutFlexDir: 'column',
+          layoutItemHSizing: 'auto',
+          layoutItemVSizing: 'auto',
+        });
+        const g = board(
+          'G',
+          x,
+          y,
+          100,
+          20,
+          { layoutItemHSizing: 'auto', layoutItemVSizing: 'auto' },
+          h.id,
+        );
+        const xs = kid('X', g, 100, 20);
+        const f = board(
+          'F',
+          x,
+          y,
+          100,
+          80,
+          { layoutWrapType: 'wrap', layoutItemHSizing: 'fill', layoutItemVSizing: 'auto' },
+          h.id,
+        );
+        const ks = [1, 2, 3, 4].map((n) => kid(`k${n}`, f, 60, 20));
+        return built(h, [f, ...ks, g, xs], { nested: true });
+      },
+      edit: { ours: resize('X', 250), editor: resizeEd('X', 250) },
     },
   ];
 }

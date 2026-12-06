@@ -278,9 +278,9 @@ export class PenpotClient implements PenpotWriteClient {
   private partialSavesProbe: Promise<boolean> | undefined;
   /** `get-file-tokens` exists (Penpot ≥ 2.20); learned from its first 404. */
   private fileTokensRpc = true;
-  /** The instance's `penpotFlags` (fetched once). */
-  private flagsProbe: Promise<string | undefined> | undefined;
-  /** Team id ('' = none) → the editor renderer, with when it was resolved. */
+  /** The instance's `penpotFlags` (kept once read). */
+  private flagsProbe: Promise<{ ok: boolean; value: string | undefined }> | undefined;
+  /** Team id ('' = none, or the team does not decide) → the editor renderer, with when it was resolved. */
   private readonly rendererCache = new Map<string, { at: number; p: Promise<ResolvedRenderer> }>();
 
   constructor(opts: PenpotClientOptions) {
@@ -650,6 +650,65 @@ export class PenpotClient implements PenpotWriteClient {
   }
 
   /**
+   * Which renderer (and layout) the editor runs for this token's user in
+   * `teamId` (`editor-renderer.ts`): the instance flags, the profile's
+   * renderer setting and, when the instance has no renderer switch, the
+   * team's `render-wasm/v1`. Cached for a minute (the setting can change),
+   * per team only when the team decides; a flags or profile read that fails
+   * is not cached (that answer uses Penpot's defaults for what it lacks).
+   */
+  async editorRenderer(teamId?: Uuid): Promise<ResolvedRenderer> {
+    const flags = await this.instanceFlags();
+    const switchOn = flagOn(flags.value, 'render-switch');
+    const key = switchOn ? '' : (teamId ?? '');
+    const hit = this.rendererCache.get(key);
+    if (hit && Date.now() - hit.at < 60_000) return hit.p;
+    let failed = !flags.ok;
+    const entry = { at: Date.now(), p: Promise.resolve(resolveEditorRenderer({})) };
+    entry.p = (async () => {
+      const profile = await this.rpc<{ props?: Record<string, unknown> }>('get-profile').catch(
+        () => {
+          failed = true;
+          return undefined;
+        },
+      );
+      let teamFeatures: string[] | undefined;
+      if (teamId && !switchOn) {
+        const team = await this.rpc<{ features?: string[] }>('get-team', { id: teamId }).catch(
+          () => {
+            failed = true;
+            return undefined;
+          },
+        );
+        teamFeatures = team?.features;
+      }
+      const r = resolveEditorRenderer({
+        flags: flags.value,
+        profileRenderer: profile?.props?.['renderer'],
+        teamFeatures,
+      });
+      if (failed && this.rendererCache.get(key) === entry) this.rendererCache.delete(key);
+      return r;
+    })();
+    this.rendererCache.set(key, entry);
+    return entry.p;
+  }
+
+  /** The instance's `penpotFlags` from `/js/config.js`, kept once read (a failed read is retried). */
+  private async instanceFlags(): Promise<{ ok: boolean; value: string | undefined }> {
+    const probe = (this.flagsProbe ??= this.fetchImpl(`${this.baseUrl}/js/config.js`)
+      .then(async (r) =>
+        r.ok
+          ? { ok: true, value: parsePenpotFlags(await r.text()) }
+          : { ok: false, value: undefined },
+      )
+      .catch(() => ({ ok: false, value: undefined })));
+    const res = await probe;
+    if (!res.ok && this.flagsProbe === probe) this.flagsProbe = undefined;
+    return res;
+  }
+
+  /**
    * Whether the backend keeps the valid prefix of a multi-commit save and
    * reports the rest as `rejected` (Penpot ≥ 2.20, together with
    * `commit-id`). Probed once without writing anything: an `update-file` on
@@ -657,43 +716,6 @@ export class PenpotClient implements PenpotWriteClient {
    * key fail its schema (`params-validation`); older ones ignore it and
    * answer `object-not-found`.
    */
-  /**
-   * Which renderer (and layout) the editor runs for this token's user in
-   * `teamId` (`editor-renderer.ts`): the instance flags, the profile's
-   * renderer setting and, when the instance has no renderer switch, the
-   * team's `render-wasm/v1`. Cached for a minute (the setting can change);
-   * anything unreadable counts as Penpot's default.
-   */
-  async editorRenderer(teamId?: Uuid): Promise<ResolvedRenderer> {
-    const key = teamId ?? '';
-    const hit = this.rendererCache.get(key);
-    if (hit && Date.now() - hit.at < 60_000) return hit.p;
-    const p = (async () => {
-      this.flagsProbe ??= this.fetchImpl(`${this.baseUrl}/js/config.js`)
-        .then((r) => (r.ok ? r.text() : ''))
-        .then((t) => parsePenpotFlags(t))
-        .catch(() => undefined);
-      const flags = await this.flagsProbe;
-      const profile = await this.rpc<{ props?: Record<string, unknown> }>('get-profile').catch(
-        () => undefined,
-      );
-      let teamFeatures: string[] | undefined;
-      if (teamId && !flagOn(flags, 'render-switch')) {
-        const team = await this.rpc<{ features?: string[] }>('get-team', { id: teamId }).catch(
-          () => undefined,
-        );
-        teamFeatures = team?.features;
-      }
-      return resolveEditorRenderer({
-        flags,
-        profileRenderer: profile?.props?.['renderer'],
-        teamFeatures,
-      });
-    })();
-    this.rendererCache.set(key, { at: Date.now(), p });
-    return p;
-  }
-
   async supportsPartialSaves(): Promise<boolean> {
     this.partialSavesProbe ??= this.rpc('update-file', {
       id: randomUUID(),

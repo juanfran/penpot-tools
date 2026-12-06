@@ -7,9 +7,9 @@
 
 const COMMON = `
 Tools for the Penpot file open in the penpot-tools viewer (http://localhost:3000),
-or any file by fileId/pageId. No ids: the file this session last wrote to
-or created; else (or once the user opens another file) the viewer's (never
-ask for ids; see list_files). No pageId: shapeId's page, else the session's
+or any file by fileId/pageId. No ids: the more recent of your last write's
+file (or create-file) and the viewer selection's last change (never ask for
+ids; see list_files). No pageId: shapeId's page, else the session's
 or viewer's page of that file, else the first.
 
 Read: get_html (code for a shape or page; editable:true = the markup

@@ -157,8 +157,11 @@ export interface MarkupPatchInput {
   prune?: boolean;
   /** Token values by CSS name (`--x` without dashes) or token name; beats the file's tokens. */
   tokens?: Record<string, string> | Map<string, string>;
-  /** Penpot instance used by the default text measurer (penpot-text). */
-  penpot?: { baseUrl: string; token?: string };
+  /**
+   * Penpot instance used by the default text measurer (penpot-text), for the
+   * renderer the user's editor runs (`writeRenderer`; default `wasm`).
+   */
+  penpot?: { baseUrl: string; token?: string; renderer?: 'wasm' | 'svg' };
   /** Text measurer override (tests). Without it nor `penpot`, texts are not re-measured. */
   measureText?: TextMeasurer;
   /**
@@ -1126,6 +1129,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
           measureTexts(inputs, {
             baseUrl: input.penpot!.baseUrl,
             token: input.penpot!.token,
+            ...(input.penpot!.renderer ? { renderer: input.penpot!.renderer } : {}),
             ...(input.fontCatalog ? { catalog: input.fontCatalog } : {}),
           })
       : null);

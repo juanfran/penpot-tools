@@ -18,7 +18,7 @@ import { editableSizes, outline } from './outline.ts';
 import { getPageOverviewText, OVERVIEW_MAX_CHARS } from './overview-text.ts';
 import { loadPageThreads, resolveDesignComments, type ThreadsResult } from './comments.ts';
 import { prepareOutputPath, saveScreenshot } from './screenshot.ts';
-import { readState, requireSelection, requireToken, type McpSelection } from './state.ts';
+import { requireSelection, requireToken, type McpSelection } from './state.ts';
 import { registerGuideResources } from './resources.ts';
 import { withRenderPrewarm } from './render/session-prewarm.ts';
 import {
@@ -39,7 +39,8 @@ import {
   resolveIds,
   resolveReadTarget,
   sourceText,
-  viewerMovedAway,
+  viewerNow,
+  writeWins,
 } from './tools/target.ts';
 import { librarySummary, tokenUsageLines } from './tools/library-summary.ts';
 import { guard, isGuarded, ok, type ToolResult } from './tools/result.ts';
@@ -54,7 +55,7 @@ import { registerUndoTool } from './tools/write/undo.ts';
 import { registerUploadMediaTool } from './tools/write/upload-media.ts';
 import { registerWriteMarkupTool } from './tools/write/write-markup.ts';
 import { READ_ONLY_INSTRUCTIONS, READ_WRITE_INSTRUCTIONS } from './instructions.ts';
-import { once, workingFile, type WorkingFile } from './session.ts';
+import { agentWrite, once, type AgentWrite } from './session.ts';
 
 export type Mode = 'read-only' | 'read-write';
 
@@ -274,12 +275,12 @@ function commentCount(comments: string): string {
 /** get_html's default `maxChars`: past it, an outline instead of the code. */
 export const GET_HTML_MAX_CHARS = 40_000;
 
-/** What calls without fileId use when the session has a working file. */
-function sessionLine(w: WorkingFile, sel: McpSelection | undefined): string {
+/** What calls without fileId use when the session has written: the more recent intent. */
+function sessionLine(w: AgentWrite, sel: McpSelection | undefined, viewerAt: number): string {
   const where = `file ${w.fileId}${w.pageId ? ` page ${w.pageId}` : ''} (${sourceText({ from: 'session', why: w.why }).replace(/^session file: /, '')})`;
-  return viewerMovedAway(w, sel)
-    ? `\nsession file: ${where}; the viewer moved to another file since, so calls without fileId follow the viewer.`
-    : `\nsession file: ${where}; calls without fileId use it${sel && sel.fileId !== w.fileId ? ', not the viewer selection' : ''}.`;
+  return writeWins(w, sel, viewerAt)
+    ? `\nsession file: ${where}; calls without fileId use it${sel && sel.fileId !== w.fileId ? ', not the viewer selection (the last write came after its last change)' : ''}.`
+    : `\nsession file: ${where}; the viewer selection changed since, so calls without fileId follow the viewer.`;
 }
 
 function registerReadTools(server: McpServer): void {
@@ -295,10 +296,11 @@ function registerReadTools(server: McpServer): void {
       annotations: READ_ANNOTATIONS,
     },
     guard('get_current_selection', async () => {
-      const w = workingFile();
-      const session = w ? sessionLine(w, (await readState()).selection) : '';
+      const w = agentWrite();
+      const viewer = await viewerNow();
+      const session = w ? sessionLine(w, viewer.selection, viewer.at) : '';
       if (!w) await requireSelection();
-      const sel = (await readState()).selection;
+      const sel = viewer.selection;
       if (!sel) return ok(`no viewer selection${session}`);
       // No token yet: the selection is still worth returning.
       const status = await engine().then(

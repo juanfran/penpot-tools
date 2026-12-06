@@ -17,9 +17,15 @@ import {
   type Uuid,
   type WritePlan,
 } from '@penpot-tools/penpot-edit';
-import { engine, fontCatalog, readSnapshot, textOptions, uploadedMedia } from '../../runtime.ts';
+import {
+  engine,
+  fontCatalog,
+  markupTextOptions,
+  readSnapshot,
+  uploadedMedia,
+} from '../../runtime.ts';
 import { prewarmRenderer } from '../../shots.ts';
-import { readState, requireWriteToken } from '../../state.ts';
+import { requireWriteToken } from '../../state.ts';
 import {
   EDITABLE_OPTIONS,
   fromHeader,
@@ -29,8 +35,15 @@ import {
   parseMarkupHeader,
 } from '../markup-header.ts';
 import { fail, guard } from '../result.ts';
-import { noteCallTarget } from '../../call-notices.ts';
-import { pageForShapes, pageOf, resolveIds, targetLine, type Target } from '../target.ts';
+import { noteCallTarget, takeCallNotices } from '../../call-notices.ts';
+import {
+  pageForShapes,
+  pageOf,
+  resolveIds,
+  targetLine,
+  viewerNow,
+  type Target,
+} from '../target.ts';
 import { libsOf } from './components.ts';
 import { runWrite } from './run.ts';
 import { WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
@@ -143,7 +156,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
       const mode = args.mode ?? (looksEditable(args.markup) ? 'patch' : 'import');
       let ids: Target;
       if (mode === 'patch' && !args.fileId && header.fileId) {
-        const { selection } = await readState();
+        const { selection } = await viewerNow();
         const pid = args.pageId ?? header.pageId;
         noteCallTarget({
           fileId: header.fileId,
@@ -173,7 +186,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           ? pageForShapes(current, undefined, [inferred], ids.pageId).pageId
           : pageOf(current, ids.pageId);
       const catalog = await fontCatalog(ctx, current.teamId);
-      const penpot = textOptions(ctx);
+      const penpot = await markupTextOptions(ctx, current.teamId);
       const warnings: string[] = [];
       // `data-component` may name a library component
       const libraries = /data-(component|variant)/.test(args.markup)
@@ -331,7 +344,12 @@ export function registerWriteMarkupTool(server: McpServer): void {
               text: [
                 `write_markup patch: nothing to write (markup equals the file) · revn ${current.revn}`,
                 targetLine(current, pageId, ids, ` · target ${target}`),
-                ...[...warnings, ...plan.warnings].map((w) => `- ${w}`),
+                ...(() => {
+                  const all = [...new Set([...warnings, ...plan.warnings, ...takeCallNotices()])];
+                  return all.length
+                    ? [`warnings (${all.length}):`, ...all.map((w) => `- ${w}`)]
+                    : [];
+                })(),
               ].join('\n'),
             },
           ],
