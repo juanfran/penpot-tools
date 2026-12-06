@@ -11,7 +11,7 @@ import {
 import { readSemanticsFromDisk } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
 import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
-import { loadPage as fetchPage } from './runtime.ts';
+import { layersUnder, loadPage as fetchPage, loadPageAt } from './runtime.ts';
 import { commentCountsBySubtree, type DesignCommentThread } from '@penpot-tools/converter/comments';
 import { loadPageThreads, resolveDesignComments } from './comments.ts';
 
@@ -128,6 +128,10 @@ export interface ShapeCodeBundle {
   classByShapeId: Record<string, string>;
   /** The fetched page, so callers can derive more context without refetching. */
   page: Page;
+  /** The file revision `page` was read at. */
+  revn: number;
+  /** The shape and every layer under it when `page` was read. */
+  shown: string[];
 }
 
 export interface ShapeCodeOptions {
@@ -151,7 +155,8 @@ export async function convertShapeToCode(
   shapeId: string,
   options: ShapeCodeOptions = {},
 ): Promise<ShapeCodeBundle> {
-  const page = await fetchPage(token, fileId, pageId);
+  const { page, revn } = await loadPageAt(token, fileId, pageId);
+  const shown = layersUnder(page.objects as never, [shapeId]);
   const shape = page.objects[shapeId];
   if (!shape) {
     throw new Error(`Shape ${shapeId} not found in page ${pageId}`);
@@ -184,6 +189,8 @@ export async function convertShapeToCode(
     styling,
     classByShapeId,
     page,
+    revn,
+    shown,
   };
 }
 
@@ -202,6 +209,8 @@ export interface PageCodeBundle {
   classByShapeId: Record<string, string>;
   /** The fetched page, so callers can derive more context without refetching. */
   page: Page;
+  /** The file revision `page` was read at. */
+  revn: number;
 }
 
 /**
@@ -217,7 +226,7 @@ export async function convertPageToCode(
   pageId: string,
   options: ShapeCodeOptions = {},
 ): Promise<PageCodeBundle> {
-  const page = await fetchPage(token, fileId, pageId);
+  const { page, revn } = await loadPageAt(token, fileId, pageId);
   const tokens = extractTokens(page.objects);
   const ctx: ConverterContext = {
     resolveImageUrl: imageUrlFor,
@@ -243,6 +252,7 @@ export async function convertPageToCode(
     styling,
     classByShapeId,
     page,
+    revn,
   };
 }
 
@@ -314,6 +324,8 @@ export interface PageOverview {
   pageName: string;
   pageId: string;
   fileId: string;
+  /** The file revision the overview was built from. */
+  revn?: number;
   totalShapes: number;
   typeCounts: Partial<Record<ShapeType, number>>;
   commonNames: { name: string; count: number }[];
@@ -442,6 +454,10 @@ function shapeFlags(shape: Shape): string[] | undefined {
   if (shape.componentRoot) flags.push('component-root');
   if (shape.mainInstance) flags.push('main-instance');
   if (shape.remoteSynced) flags.push('remote-synced');
+  // what the type alone does not say: a bool's operation, a masked group
+  // (its first child is the mask)
+  if (shape.type === 'bool' && shape.boolType) flags.push(`bool:${shape.boolType}`);
+  if (shape.type === 'group' && shape.maskedGroup === true) flags.push('masked');
   return flags.length > 0 ? flags : undefined;
 }
 
@@ -869,16 +885,21 @@ export async function getPageOverview(
 ): Promise<PageOverview> {
   // Replies aren't fetched: the overview only previews each thread's first
   // comment, which already travels on the thread itself.
-  const [page, loaded] = await Promise.all([
-    fetchPage(token, fileId, pageId),
+  const [{ page, revn }, loaded] = await Promise.all([
+    loadPageAt(token, fileId, pageId),
     loadPageThreads(token, fileId, pageId),
   ]);
+  const at = { revn };
   const comments = await resolveDesignComments(token, page, loaded, { withReplies: false });
   if ('error' in comments) {
     return {
       ...buildPageOverview(page, fileId, pageId, options),
+      ...at,
       commentsError: comments.error,
     };
   }
-  return buildPageOverview(page, fileId, pageId, { ...options, comments: comments.threads });
+  return {
+    ...buildPageOverview(page, fileId, pageId, { ...options, comments: comments.threads }),
+    ...at,
+  };
 }

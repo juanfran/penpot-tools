@@ -142,6 +142,8 @@ export interface CommentsSectionOptions {
   error?: string;
   /** What the threads were scoped to, for the empty-state line. */
   scopeLabel?: string;
+  /** Print each thread's id (get_comments; the `comments` tool takes it or the #number). */
+  threadIds?: boolean;
 }
 
 // Comment authors can be anyone with comment access to the file (possibly via a
@@ -217,10 +219,14 @@ export function commentsSection(
     .join(', ');
   const classByShapeId = opts.classByShapeId ?? {};
   const items = threads.map((t) => {
-    const header = `- #${t.seqn} · ${t.resolved ? 'resolved' : 'open'} · ${describeAnchor(t, classByShapeId)}`;
-    const lines = t.comments.map((c) => {
+    const id = opts.threadIds ? ` · thread ${t.id}` : '';
+    const header = `- #${t.seqn} · ${t.resolved ? 'resolved' : 'open'}${id} · ${describeAnchor(t, classByShapeId)}`;
+    const lines = t.comments.map((c, i) => {
       const date = c.createdAt.slice(0, 10);
-      const by = `  - ${inlineLabel(c.author) || 'Unknown'}${date ? ` (${date})` : ''} wrote:`;
+      // #seqn.n (and, in get_comments, the short id: numbers shift when one is
+      // deleted) are the refs the comments tool's edit/delete take
+      const cid = opts.threadIds && c.id ? ` (id …${c.id.slice(-8)})` : '';
+      const by = `  - #${t.seqn}.${i + 1}${cid} ${inlineLabel(c.author) || 'Unknown'}${date ? ` (${date})` : ''} wrote:`;
       return `${by}\n${quoteBody(c.text, '    ')}`;
     });
     const missing = t.commentCount - t.comments.length;

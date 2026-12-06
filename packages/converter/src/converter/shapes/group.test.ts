@@ -132,6 +132,21 @@ describe('renderGroup', () => {
     );
   });
 
+  it("a masked group clips to its mask's outline and does not paint the mask", () => {
+    const mask = { ...makeRect('m'), r1: 8, r2: 8, r3: 8, r4: 8 } as Shape;
+    const other = makeRect('o');
+    const html = renderGroup(
+      makeGroup({ maskedGroup: true, shapes: ['m', 'o'] as Uuid[] }),
+      [mask, other],
+      { m: mask, o: other },
+      ctx,
+    );
+    expect(html).toContain('clip-path: inset(0 round 8px 8px 8px 8px);');
+    const [m, o] = [html.indexOf('data-id="m"'), html.indexOf('data-id="o"')];
+    expect(html.slice(m, o)).toContain('visibility: hidden;');
+    expect(html.slice(o)).not.toContain('visibility: hidden;');
+  });
+
   it('has no class attribute', () => {
     expect(renderGroup(makeGroup(), [], {}, ctx)).not.toContain('class=');
   });

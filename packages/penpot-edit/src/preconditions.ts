@@ -18,7 +18,8 @@ import type {
   Uuid,
 } from './types.ts';
 import type { Objects } from './apply/util.ts';
-import { derivedAttrs } from './undo-derived.ts';
+import { derivedAttrs, flowItemOf } from './undo-derived.ts';
+import type { ShapeRecord } from './apply/util.ts';
 
 /** `attrs: ['*']` in a precondition = every attribute of the shape/entity. */
 export const ALL_ATTRS = '*';
@@ -318,7 +319,8 @@ export function lookupEntity(
   }
 }
 
-function describeTarget(p: Precondition, file: ReplicaFile, entity?: Rec): string {
+/** `shape <id> (Name)`, `token <id> (name)`…: how messages name an entity. */
+export function describeTarget(p: Precondition, file: ReplicaFile, entity?: Rec): string {
   const kind = p.kind ?? 'shape';
   const name =
     (entity?.['name'] as string | undefined) ?? (p.snapshot?.['name'] as string | undefined);
@@ -355,8 +357,9 @@ export function captureEntityPrecondition(
   container: Uuid,
   id: Uuid,
   attrs: string[] = [ALL_ATTRS],
+  index?: TokenIndex,
 ): Precondition {
-  const entity = lookupEntity(file, kind, container, id);
+  const entity = lookupEntity(file, kind, container, id, index);
   const p: Precondition = {
     pageId: container,
     shapeId: id,
@@ -379,16 +382,32 @@ export function checkPreconditions(
   preconditions: readonly Precondition[],
 ): PreconditionFailure[] {
   const failures: PreconditionFailure[] = [];
+  const index = indexFor(file, preconditions);
   for (const p of preconditions) {
-    const f = checkOne(file, p);
+    const f = checkOne(file, p, index);
     if (f) failures.push(f);
   }
   return failures;
 }
 
-function checkOne(file: ReplicaFile, p: Precondition): PreconditionFailure | null {
+/** A token index when `preconditions` name more than a few tokens / sets / themes. */
+export function indexFor(
+  file: ReplicaFile,
+  preconditions: readonly { kind?: PreconditionKind }[],
+): TokenIndex | undefined {
+  let n = 0;
+  for (const p of preconditions)
+    if (p.kind?.startsWith('token') && ++n > 4) return tokenIndex(file);
+  return undefined;
+}
+
+function checkOne(
+  file: ReplicaFile,
+  p: Precondition,
+  index?: TokenIndex,
+): PreconditionFailure | null {
   const kind = p.kind ?? 'shape';
-  const entity = lookupEntity(file, kind, p.pageId, p.shapeId);
+  const entity = lookupEntity(file, kind, p.pageId, p.shapeId, index);
   const what = describeTarget(p, file, entity);
   if (p.hash === null) {
     if (!entity) return null;
@@ -434,6 +453,102 @@ function rank(attr: string): number {
 // Since the caller's read (basedOn)
 // ---------------------------------------------------------------------------
 
+const POSITION_ATTRS = ['x', 'y', 'selrect', 'points'];
+
+/**
+ * A board's or group's children list: others' changes to it (a layer added,
+ * removed, moved) merge with ours (`add-obj` / `mov-objects` insert, they do
+ * not overwrite), so it is not checked since the caller's read; the plan's
+ * own check still covers it from planning to send. Except on a layer the
+ * plan deletes (`removed`): deleting it takes whatever others put in it.
+ */
+const MERGED_ATTRS = new Set(['shapes']);
+
+/**
+ * Whether a precondition is checked against changes since the caller's read
+ * (`basedOn`): not one the plan creates, nor one on existence only (a
+ * deletion fails the plan's own check), nor one on a children list only,
+ * unless the plan deletes that layer (`removed`: `removedBy`).
+ */
+export function checkedSinceRead(p: Precondition, removed?: ReadonlySet<string>): boolean {
+  if (p.hash === null || p.attrs.length === 0) return false;
+  return removed?.has(entityKey(p)) || p.attrs.some((a) => !MERGED_ATTRS.has(a));
+}
+
+/** Children of `cur` that `before` did not have (added or moved in). */
+/**
+ * Children of `cur` that `before` did not have and that someone else put
+ * there from outside what the plan deletes. Ours only when our own writes
+ * created or moved them there (`ours`: `ReplicaStore.placedByUs`), never
+ * because nothing says otherwise; a move by others from inside the deleted
+ * subtree is not lost to anyone.
+ */
+function addedByOthers(
+  before: Rec,
+  cur: Rec,
+  pageId: Uuid,
+  touches: ReadonlyMap<string, EntityTouch>,
+  removed: ReadonlySet<string>,
+  ours?: ReadonlySet<string>,
+): string[] {
+  const had = new Set((before['shapes'] as string[] | undefined) ?? []);
+  return ((cur['shapes'] as string[] | undefined) ?? []).filter((id) => {
+    if (had.has(id)) return false;
+    const key = entityKey({ kind: 'shape', pageId, shapeId: id as Uuid });
+    if (ours?.has(key)) return false;
+    const from = touches.get(key)?.before?.['parentId'] as Uuid | undefined;
+    return !(from && removed.has(entityKey({ kind: 'shape', pageId, shapeId: from })));
+  });
+}
+
+/**
+ * Entity keys of the layers `changes` delete: each `del-obj` and everything
+ * under it in `file` (deleting a board deletes its children).
+ */
+export function removedBy(file: ReplicaFile, changes: readonly Change[]): Set<string> {
+  const out = new Set<string>();
+  for (const c of changes as unknown as Rec[]) {
+    if (c['type'] !== 'del-obj') continue;
+    const pageId = c['pageId'] as Uuid;
+    const id = c['id'] as Uuid;
+    out.add(entityKey({ kind: 'shape', pageId, shapeId: id }));
+    const objs = file.data.pagesIndex[pageId]?.objects as Objects | undefined;
+    if (objs?.[id])
+      for (const d of getChildrenIds(objs, id))
+        out.add(entityKey({ kind: 'shape', pageId, shapeId: d }));
+  }
+  return out;
+}
+
+/**
+ * What the layout recomputed on `cur` since `before`: `derivedAttrs` for a
+ * flow child; for a layer inside a grouped flow item, its position only if
+ * it moved exactly as that group did (same delta, same size).
+ */
+function layoutDerived(
+  objects: Objects,
+  cur: ShapeRecord,
+  before: Rec,
+  pageId: Uuid,
+  touches: ReadonlyMap<string, EntityTouch>,
+): Set<string> {
+  const out = derivedAttrs(objects, cur, { groupChildren: false });
+  const item = flowItemOf(objects, cur);
+  if (!item || item === cur) return out;
+  const box = (r: Rec | undefined) => (r?.['selrect'] ?? {}) as Record<string, number | undefined>;
+  const itemBefore = touches.get(entityKey({ kind: 'shape', pageId, shapeId: item.id }))?.before;
+  const [i1, i0, s1, s0] = [box(item), box(itemBefore ?? item), box(cur), box(before)];
+  const same = (a: number | undefined, b: number | undefined) =>
+    Math.abs((a ?? 0) - (b ?? 0)) < 0.01;
+  const withGroup =
+    same((s1['x'] ?? 0) - (s0['x'] ?? 0), (i1['x'] ?? 0) - (i0['x'] ?? 0)) &&
+    same((s1['y'] ?? 0) - (s0['y'] ?? 0), (i1['y'] ?? 0) - (i0['y'] ?? 0)) &&
+    same(s1['width'], s0['width']) &&
+    same(s1['height'], s0['height']);
+  if (withGroup) for (const a of POSITION_ATTRS) out.add(a);
+  return out;
+}
+
 /**
  * The preconditions of a plan that rely on something another session changed
  * after `baseRevn` (the revision the caller read), given what changed since
@@ -445,16 +560,22 @@ function rank(attr: string): number {
  * them), nor are shapes the plan creates (`hash: null`). Attributes the
  * layout or the content recomputes (a flow child's position, a hugging or
  * filling size, a text's line layout: `derivedAttrs`) are not someone's
- * edit of that layer: a sibling resized in a flex board moves it.
+ * edit of that layer: a sibling resized in a flex board moves it. A layer
+ * inside a group that is the flow item counts as moved by the layout only
+ * when it moved exactly with that group (a nudge inside the group is an
+ * edit).
  */
 export function baseConflicts(
   now: ReplicaFile,
   preconditions: readonly Precondition[],
   touches: ReadonlyMap<string, EntityTouch>,
   baseRevn: number,
+  removed?: ReadonlySet<string>,
+  ours?: ReadonlySet<string>,
 ): PreconditionFailure[] {
   const out: PreconditionFailure[] = [];
   const seen = new Set<string>();
+  const index = indexFor(now, preconditions);
   for (const p of preconditions) {
     if (p.hash === null) continue;
     const kind = p.kind ?? 'shape';
@@ -462,7 +583,7 @@ export function baseConflicts(
     const t = touches.get(key);
     if (!t?.before || seen.has(key)) continue;
     const before = t.before;
-    const cur = lookupEntity(now, kind, p.pageId, p.shapeId);
+    const cur = lookupEntity(now, kind, p.pageId, p.shapeId, index);
     const what = describeTarget(p, now, cur ?? before);
     const by = `since your read at revn ${baseRevn}`;
     if (!cur) {
@@ -472,24 +593,45 @@ export function baseConflicts(
     }
     if (p.attrs.length === 0) continue;
     const all = p.attrs.includes(ALL_ATTRS);
-    const covered = all ? [...new Set([...Object.keys(before), ...Object.keys(cur)])] : p.attrs;
+    const covered = (
+      all ? [...new Set([...Object.keys(before), ...Object.keys(cur)])] : p.attrs
+    ).filter((a) => !MERGED_ATTRS.has(a) || removed?.has(key));
     const objects =
       kind === 'shape'
         ? (now.data.pagesIndex[p.pageId]?.objects as Objects | undefined)
         : undefined;
-    const derived = objects ? derivedAttrs(objects, cur as never) : undefined;
+    const derived = objects
+      ? layoutDerived(objects, cur as ShapeRecord, before, p.pageId, touches)
+      : undefined;
+    // a layer the plan deletes: only layers others put in it since count
+    // (one they removed or reordered is not lost by the delete)
+    const added =
+      kind === 'shape' && removed?.has(key)
+        ? addedByOthers(before, cur, p.pageId, touches, removed, ours)
+        : ([] as string[]);
     const changed = covered.filter(
       (a) =>
         (t.attrs.has(ALL_ATTRS) || t.attrs.has(a)) &&
         !derived?.has(a) &&
-        JSON.stringify(canonical(before[a], a)) !== JSON.stringify(canonical(cur[a], a)),
+        (a === 'shapes'
+          ? added.length > 0
+          : JSON.stringify(canonical(before[a], a)) !== JSON.stringify(canonical(cur[a], a))),
     );
     if (!changed.length) continue;
     seen.add(key);
     const shown = changed
-      .filter((a) => !(DERIVED[a] ?? []).some((d) => changed.includes(d)))
+      .filter((a) => a !== 'shapes' && !(DERIVED[a] ?? []).some((d) => changed.includes(d)))
       .sort((a, b) => rank(a) - rank(b));
+    const name = (id: string) => (objects?.[id as Uuid] as Rec | undefined)?.['name'];
     const details = [
+      ...(added.length
+        ? [
+            `${added.length} layer${added.length === 1 ? '' : 's'} added by someone else, deleted with it: ${added
+              .slice(0, 3)
+              .map((id) => (typeof name(id) === 'string' ? `"${name(id) as string}"` : id))
+              .join(', ')}${added.length > 3 ? ` +${added.length - 3} more` : ''}`,
+          ]
+        : []),
       ...new Set(shown.map((a) => changeDetail(a, attrForm(a, before[a]), attrForm(a, cur[a])))),
     ];
     out.push({
@@ -636,9 +778,10 @@ export function capturePostconditions(
     }
   }
   const out: Precondition[] = [];
+  const index = indexFor(post, [...targets.values()]);
   for (const t of targets.values()) {
     const attrs = t.attrs.has(ALL_ATTRS) ? [ALL_ATTRS] : [...t.attrs];
-    out.push(captureEntityPrecondition(post, t.kind, t.container, t.id, attrs));
+    out.push(captureEntityPrecondition(post, t.kind, t.container, t.id, attrs, index));
   }
   return out;
 }

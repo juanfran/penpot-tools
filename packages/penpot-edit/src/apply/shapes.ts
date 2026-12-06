@@ -20,7 +20,7 @@ import {
   type PathSegment,
 } from '@penpot-tools/penpot-model';
 import type { ReplicaFile, Uuid } from '../types.ts';
-import { setMaskSelrect, updateGroupSelrect } from './geometry.ts';
+import { setMaskSelrect, updateBoolShape, updateGroupSelrect } from './geometry.ts';
 import { setShapeAttr } from './touched.ts';
 import {
   appendAtTheEnd,
@@ -317,9 +317,7 @@ export function applyRegObjects(file: ReplicaFile, c: RegObjectsChange, ctx: App
     const kids = children(group);
     if (kids.length === 0) continue;
     if (group.type === 'bool') {
-      // Penpot recomputes the boolean path content here; we cannot reproduce
-      // that locally, so the replica keeps the old content and is flagged.
-      ctx.approximate(`bool ${id}: boolean content not recomputed locally`);
+      updateBoolShape(group, objects, ctx);
       continue;
     }
     const childShapes = kids.map((k) => objects[k]).filter((x): x is ShapeRecord => !!x);

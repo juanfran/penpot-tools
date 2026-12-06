@@ -16,6 +16,9 @@ import {
   findNearBoards,
   threadsInScope,
   threadsNeedingReplies,
+  commentFrameIdAt,
+  pinAt,
+  pinOnShape,
 } from './comments';
 
 const ROOT = '00000000-0000-0000-0000-000000000000';
@@ -434,7 +437,7 @@ describe('anchorThreads robustness', () => {
       threads: [thread(1, 50, 220, { countComments: 2 })],
       commentsByThread: new Map([['t1', replies]]),
     });
-    expect(t!.comments).toEqual([{ author: 'Unknown', createdAt: '', text: 'hola' }]);
+    expect(t!.comments).toEqual([{ id: 'c', author: 'Unknown', createdAt: '', text: 'hola' }]);
   });
 
   it('attachReplies swaps in the full conversation', () => {
@@ -449,6 +452,8 @@ describe('anchorThreads robustness', () => {
     ] as unknown as Comment[];
     const [t] = attachReplies(anchored, new Map([['t1', replies]]));
     expect(t!.comments.map((c) => c.author)).toEqual(['A', 'B']);
+    // the comment ids (get_comments prints a short form the comments tool takes)
+    expect(t!.comments.map((c) => c.id)).toEqual(['b', 'a']);
   });
 });
 
@@ -496,5 +501,83 @@ describe('fetching', () => {
       CommentsTimeoutError,
     );
     await expect(withTimeout(Promise.resolve(1), 10, 'Threads')).resolves.toBe(1);
+  });
+});
+
+describe('placing a pin', () => {
+  // card (top-level) > submit (nested board) > label; a cover rect over the
+  // card's top-right corner; a hidden layer; a rotated square.
+  const pinObjects: Record<string, Shape> = Object.fromEntries(
+    [
+      shape(ROOT, 'Root', 'frame', ROOT, [0, 0, 0, 0], { shapes: ['card', 'loose', 'rot'] }),
+      shape('card', 'Card', 'frame', ROOT, [0, 0, 400, 300], {
+        shapes: ['submit', 'cover', 'ghost'],
+      }),
+      shape('submit', 'Submit', 'frame', 'card', [20, 200, 120, 40], {
+        shapes: ['submit-label'],
+      }),
+      shape('submit-label', 'Label', 'text', 'submit', [30, 210, 100, 20]),
+      shape('cover', 'Cover', 'rect', 'card', [300, 0, 100, 100]),
+      shape('ghost', 'Ghost', 'rect', 'card', [10, 10, 10, 10], { hidden: true }),
+      shape('loose', 'Loose', 'rect', ROOT, [600, 600, 40, 40]),
+      shape('rot', 'Rotated', 'rect', ROOT, [1000, 0, 100, 100], {
+        // 90° clockwise: the local top-left corner is drawn at the top-right
+        points: [
+          { x: 1100, y: 0 },
+          { x: 1100, y: 100 },
+          { x: 1000, y: 100 },
+          { x: 1000, y: 0 },
+        ],
+      }),
+    ].map((s) => [s.id, s]),
+  );
+  const pinPage = { id: 'p', name: 'P', objects: pinObjects } as unknown as Page;
+
+  it('files the pin under the top-level board, as Penpot does on a click', () => {
+    expect(commentFrameIdAt(pinObjects, { x: 50, y: 220 })).toBe('card');
+    expect(commentFrameIdAt(pinObjects, { x: 620, y: 620 })).toBe(ROOT);
+    expect(commentFrameIdAt(pinObjects, { x: 5000, y: 5000 })).toBe(ROOT);
+  });
+
+  it('a nested layer: inset top-right, filed under the top-level board, anchored on the layer', () => {
+    const pin = pinOnShape(pinPage, 'submit')!;
+    expect(pin.position).toEqual({ x: 132, y: 208 });
+    expect(pin.frameId).toBe('card');
+    expect(pin.onTarget).toBe(true);
+    expect(pin.anchor.shapeId).toBe('submit');
+    expect(pinOnShape(pinPage, 'submit', { at: 'center' })!.position).toEqual({ x: 80, y: 220 });
+  });
+
+  it('a covered corner falls back to a point where the layer shows', () => {
+    const pin = pinOnShape(pinPage, 'card')!;
+    expect(pin.onTarget).toBe(true);
+    // top-right is under the cover: the next point where the card itself shows
+    expect(pin.anchor.shapeId).toBe('card');
+    expect(pin.position).toEqual({ x: 200, y: 150 });
+    // a board covered by its children everywhere: a point on a descendant
+    const label = pinOnShape(pinPage, 'submit-label')!;
+    expect(label.anchor.shapeId).toBe('submit-label');
+  });
+
+  it('a hidden layer keeps the requested point and says it is not on the layer', () => {
+    const pin = pinOnShape(pinPage, 'ghost')!;
+    expect(pin.onTarget).toBe(false);
+    expect(pin.position).toEqual({ x: 17.5, y: 12.5 });
+  });
+
+  it('offset is px from the layer top-left in its own box; rotation is kept', () => {
+    expect(pinOnShape(pinPage, 'loose', { offset: { x: 10, y: 5 } })!.position).toEqual({
+      x: 610,
+      y: 605,
+    });
+    // the local top-right of the rotated square is drawn at its bottom-right
+    expect(pinOnShape(pinPage, 'rot')!.position).toEqual({ x: 1092, y: 92 });
+    expect(pinOnShape(pinPage, 'nope')).toBeNull();
+  });
+
+  it('pinAt maps a page point to its board and anchor', () => {
+    const pin = pinAt(pinPage, { x: 31.123, y: 211 });
+    expect(pin).toMatchObject({ position: { x: 31.12, y: 211 }, frameId: 'card' });
+    expect(pin.anchor.shapeId).toBe('submit-label');
   });
 });

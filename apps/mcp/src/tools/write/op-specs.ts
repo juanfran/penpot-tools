@@ -1,6 +1,6 @@
 /**
  * The fields every op of every ops tool (edit, components, tokens, library,
- * pages) takes, as one declarative table per tool. It validates a call
+ * pages, comments) takes, as one declarative table per tool. It validates a call
  * before anything is planned (unknown fields, missing required ones, wrong
  * types: `op #2 create-theme: sets must be an array of set names, got
  * object`), lists the valid ops of a tool and renders `penpot://ops/<tool>`.
@@ -45,7 +45,7 @@ interface OpSpec {
   oneOf?: readonly string[][];
 }
 
-export type OpsTool = 'edit' | 'components' | 'tokens' | 'library' | 'pages';
+export type OpsTool = 'edit' | 'components' | 'tokens' | 'library' | 'pages' | 'comments';
 
 // --- field helpers --------------------------------------------------------
 
@@ -102,6 +102,13 @@ const EDIT = {
   group: editOp({ name: str }),
   ungroup: editOp(),
   'wrap-in-board': editOp({ name: str, layout: oneOf('flex', 'grid'), props: obj }),
+  boolean: editOp({
+    type: req(oneOf('union', 'difference', 'intersection', 'exclude')),
+    name: str,
+  }),
+  mask: editOp({ name: str }),
+  unmask: editOp(),
+  flatten: editOp(),
   set: editOp({ props: req(obj) }),
   remeasure: editOp(),
 } satisfies Record<string, OpSpec>;
@@ -293,12 +300,41 @@ const PAGES = {
   'rename-file': { fields: { name: req(str) } },
 } satisfies Record<string, OpSpec>;
 
+// --- comments -------------------------------------------------------------
+
+const thread = req({ kind: ['string', 'number'], noun: 'a thread: 7, "#7", its id or "$N"' });
+const commentRef = req({ ...str, noun: 'a comment: "#7.2" (2nd of thread 7) or its id' });
+const text = req(str);
+const mentions = strs('team member names, emails or ids');
+
+const COMMENTS = {
+  create: {
+    fields: {
+      text,
+      shapeId: str,
+      selector,
+      at: oneOf('top-right', 'top-left', 'center', 'bottom-right', 'bottom-left'),
+      x: num,
+      y: num,
+      mentions,
+    },
+    target: { keys: ['shapeId', 'selector'], required: false, exclusive: true },
+  },
+  reply: { fields: { thread, text, mentions } },
+  resolve: { fields: { thread } },
+  reopen: { fields: { thread } },
+  edit: { fields: { comment: commentRef, text, mentions } },
+  delete: { fields: { comment: commentRef } },
+  'delete-thread': { fields: { thread } },
+} satisfies Record<string, OpSpec>;
+
 const TABLES = {
   edit: EDIT,
   components: COMPONENTS,
   tokens: TOKENS,
   library: LIBRARY,
   pages: PAGES,
+  comments: COMMENTS,
 };
 
 export const OP_SPECS: Record<OpsTool, Record<string, OpSpec>> = TABLES;
@@ -521,6 +557,7 @@ const OPS_TOPIC: Record<OpsTool, string> = {
   components: 'components',
   tokens: 'tokens',
   library: 'tokens',
+  comments: 'comments',
 };
 
 /** `penpot://ops/<tool>`: one line per op with its fields. */

@@ -3,7 +3,14 @@
  * points from its children, honouring the group's own transform. Spec:
  * Penpot `update-group-selrect` (geom/shapes/transforms.cljc).
  */
-import type { ShapeRecord } from './util.ts';
+import {
+  boolShapeContent,
+  pathShapeGeometry,
+  type PathSourceShape,
+} from '@penpot-tools/penpot-geom';
+import { encodePathData, pathDataToString } from '@penpot-tools/penpot-model';
+import type { ApplyContext } from './context.ts';
+import type { Objects, ShapeRecord } from './util.ts';
 
 export interface Pt {
   x: number;
@@ -157,4 +164,34 @@ export function setMaskSelrect(group: ShapeRecord, mask: ShapeRecord | undefined
 function setOrDelete(s: ShapeRecord, k: string, v: unknown) {
   if (v === undefined || v === null) delete s[k];
   else s[k] = v;
+}
+
+/**
+ * Bools: Penpot's `update-bool-shape` (`types/path.cljc`), run by the
+ * backend on `reg-objects`: content recomputed from the visible children
+ * (penpot-geom `boolShapeContent`, the same algorithm), selrect and points
+ * from that content around the bool's transform. Stored in the read form
+ * (float32 string), as a fresh `get-file` returns it.
+ */
+export function updateBoolShape(bool: ShapeRecord, objects: Objects, ctx?: ApplyContext): void {
+  const lookup = (id: string) => objects[id] as unknown as PathSourceShape | undefined;
+  let content;
+  try {
+    content = boolShapeContent(bool as unknown as PathSourceShape, lookup);
+  } catch (e) {
+    ctx?.approximate(
+      `bool ${String(bool.id)}: boolean content not recomputed locally (${String(e)})`,
+    );
+    return;
+  }
+  const geo = pathShapeGeometry(bool as unknown as PathSourceShape, content);
+  bool['content'] = pathDataToString(
+    encodePathData(
+      content.map((sg) =>
+        sg.command === 'close-path' ? { command: 'close-path', params: {} } : sg,
+      ),
+    ),
+  );
+  bool.selrect = geo.selrect as unknown as ShapeRecord['selrect'];
+  bool.points = geo.points as unknown as ShapeRecord['points'];
 }

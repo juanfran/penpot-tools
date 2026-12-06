@@ -85,6 +85,12 @@ internals live in each package's README / AGENTS.md; this file is the map.
    level instead (library inverse + re-resolve the layers from the current
    file; `packages/penpot-edit/src/tokens/README.md`).
 
+Comment threads are not file data and never go through this path: the MCP's
+`comments` tool calls Penpot's comment RPCs directly (`apps/mcp/src/tools/write/comments.ts`),
+so they have no plan, preconditions, journal or `undo`; its result lists the
+ops that take a call back. Pin placement (`pinOnShape`, `commentFrameIdAt`)
+lives with the pin anchoring in `packages/converter/src/converter/comments.ts`.
+
 ## Concurrent edits
 
 A designer in the editor, another agent or a CI job may save while a caller
@@ -101,25 +107,40 @@ decides. Two windows, one answer (failed preconditions, old → new):
   written over ("rebased"), changed-and-back is no conflict, our own writes
   in between never conflict, and attributes the layout or the content
   recomputes (a flow child's position, fill / hug / auto sizes, a text's
-  position-data: `undo-derived.ts`) are not someone's edit of that layer. A
+  position-data: `undo-derived.ts`) are not someone's edit of that layer; a
+  layer inside a grouped flow item counts as moved by the layout only when it
+  moved exactly with its group. Existence-only preconditions and a parent's
+  children list (`shapes`: others' inserts and moves merge with ours) are not
+  checked since the read (`checkedSinceRead`), except on the layers the plan
+  deletes (`removedBy`): deleting a board takes whatever others put in it, so
+  layers they created there or moved in from outside the deleted subtree
+  since are a conflict (ones they removed, reordered or moved within it, and
+  ones our own writes created or moved there, recorded as such by the store:
+  `placedByUs`, are not). A
   write of ours supersedes what others had set on the attributes it wrote
   (`ForeignLog.supersede`): after writing over a change knowingly, the next
   write is not refused over our own value. A base the log cannot vouch for
   is refused: never read here, ahead of the file, older than the log (200
   entries / 20 000 entities), a restored version, or a revision crossed by a
   write of ours whose outcome is unknown (a lost response, a lagged replay
-  that stopped: its changes would otherwise look like someone else's). A
-  `write_markup` patch has its own base: it is planned against the snapshot
-  its header names, so its hashes already span both windows.
+  that stopped: its changes would otherwise look like someone else's); the
+  refusal names those entities (`since.unchecked`). A `write_markup` patch
+  has its own base: it is planned against the snapshot its header names, so
+  its hashes already span both windows.
 
 `basedOn` is one revision or a function giving each entity its own (`BaseOf`).
 The MCP passes the agent's explicit `basedOn`, else, per entity, its last read
-that showed it (`runtime.ts` `noteRead` / `readBase`): a layer's base is the
-latest `get_html` / `get_screenshot` of it, of a layer above it or of its page,
-or a `get_page_overview` that listed it; tokens and library assets take the
-last `get_page_tokens`; anything else the first read of the file in the
-session. `find` and `lint` show no layer's state and move no base. No read in
-the session: only the first window, as before.
+that showed it (`runtime.ts` `noteRead` / `readBase`): each `get_html` /
+`get_screenshot` of a layer records every layer it showed, listed when the
+read is made, at the revision it was served from; a layer's base is the last
+read that showed it (or of its page), or the write of ours that created it
+(`noteOwnWrite`). Where the layer is now plays no part, so moves (ours or
+others') never earn a layer a read that did not show it. Tokens and library
+assets take the last
+`get_page_tokens`; anything else the first read of the file in the session.
+`find`, `lint` and `get_page_overview` never show a layer's fills, strokes or
+opacity and move no base. No read in the session: only the first window, as
+before.
 
 **Atomicity.** A tool call is one plan and one `update-file` request; Penpot
 applies a request's `changes` in one transaction (a change it fails on saves
@@ -159,7 +180,10 @@ These are not visible in any config; each is pinned by a conformance test.
   lists them for the file and its team (stored or demanded) on every read.
 - The backend computes `touched` sync groups for copies (when
   `ignoreTouched` is unset) but does not propagate main → copy edits, does
-  not recompute a path's selrect, and needs `reg-objects` for bool content.
+  not recompute a path's selrect, and recomputes a bool's content only on
+  `reg-objects` (Penpot's CLJS algorithm, which penpot-geom re-implements:
+  `ops/bool.conformance.ts`). `mod-obj` may change a shape's `type` (the
+  editor's group ↔ bool and bool / rect / circle → path conversions).
 - The backend never lays out flex/grid boards; the editor does after each
   edit, and from a stale state it lays a parent out once per update (a
   nested hug may need a second update). Its WASM layout differs from the

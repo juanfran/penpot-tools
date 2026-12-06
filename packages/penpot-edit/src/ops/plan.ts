@@ -10,6 +10,7 @@ import { ALL_NOOP, noopOpsWarning, targetsLabel, type NoopOp } from '../noop.ts'
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { finalizePlan, PlanContext, PlanError, runLabelled } from './context.ts';
 import { centerOf, GeometryEdit, translation } from './geometry.ts';
+import { booleanOp, flattenOp, maskOp, unmaskOp } from './bool-mask.ts';
 import { applySetProps, checkSetProps, renameShapes, setFlag } from './props.ts';
 import {
   deleteShapes,
@@ -39,6 +40,10 @@ const OP_KINDS = new Set([
   'group',
   'ungroup',
   'wrap-in-board',
+  'boolean',
+  'mask',
+  'unmask',
+  'flatten',
   'set',
   'remeasure',
 ]);
@@ -309,6 +314,16 @@ function runOp(
         ),
       ];
     }
+    case 'boolean':
+      return [booleanOp(ctx, ids, op.type, op.name)];
+    case 'mask':
+      return [maskOp(ctx, ids, op.name)];
+    case 'unmask':
+      unmaskOp(ctx, ids);
+      return [];
+    case 'flatten':
+      flattenOp(ctx, ids);
+      return [];
     case 'set': {
       const props = checkSetProps(ctx, op.props);
       for (const id of ids) applySetProps(ctx, id, props, setOpts);

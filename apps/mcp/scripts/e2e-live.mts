@@ -429,7 +429,79 @@ async function main() {
     const delta2 = await inOriginal('Balance delta');
     check(!JSON.stringify(delta2['content']).includes('#4f8a5b'), 'undo restored the text colour');
 
-    // 9. lint + final render ----------------------------------------------------
+    // 9. comments (not file changes) ------------------------------------------
+    const me = await api.rpc<{ id: string; fullname: string }>('get-profile', {});
+    const made = expectOk(
+      await call('comment on a nested layer', 'comments', {
+        ops: [
+          {
+            op: 'create',
+            selector: { name: 'Balance delta', within: boardId },
+            text: `@${me.fullname} is this delta weekly or monthly?`,
+            mentions: [me.fullname],
+          },
+          { op: 'reply', thread: '$0', text: 'Monthly, per the brief.' },
+          { op: 'resolve', thread: '$0' },
+        ],
+      }),
+    );
+    const seqn = Number(/thread #(\d+) /.exec(made.text)![1]);
+    type LiveThread = {
+      id: string;
+      seqn: number;
+      frameId: string;
+      isResolved: boolean;
+      content: string;
+      mentions: string[];
+      countComments: number;
+    };
+    const threadsNow = () => api.rpc<LiveThread[]>('get-comment-threads', { fileId });
+    const t = (await threadsNow()).find((x) => x.seqn === seqn)!;
+    check(t.frameId === boardId, 'thread filed under the top-level board');
+    check(t.isResolved && t.countComments === 2, 'reply sent and thread resolved');
+    check(
+      t.content === `@[${me.fullname}](${me.id}) is this delta weekly or monthly?` &&
+        t.mentions.includes(me.id),
+      'mention stored as Penpot markup (once, in place) + mentions',
+    );
+    check(
+      made.text.includes(`to take back: comments({ops: [{op: "delete-thread", thread: ${seqn}}]})`),
+      'take-back of a created thread is just its delete-thread',
+    );
+    const listed = expectOk(await call('get_comments after', 'get_comments', { fileId, pageId }));
+    check(
+      listed.text.includes(`- #${seqn} · resolved · thread ${t.id} · on "Balance delta"`),
+      'get_comments maps the pin to the layer, with number and id',
+    );
+    const shortId = new RegExp(`#${seqn}\\.2 \\(id (…[0-9a-f]{8})\\)`).exec(listed.text)?.[1];
+    check(!!shortId, 'get_comments prints the comment short id');
+    const first = expectOk(
+      await call('edit a comment with a mention', 'comments', {
+        ops: [{ op: 'edit', comment: `#${seqn}.1`, text: 'weekly or monthly?' }],
+      }),
+    );
+    check(
+      first.text.includes(`mentions: ["${me.id}"]`),
+      'take-back of an edit puts the old mentions back',
+    );
+    const edited = expectOk(
+      await call('edit + delete comments', 'comments', {
+        ops: [
+          { op: 'edit', comment: shortId ?? `#${seqn}.2`, text: 'Monthly (confirmed).' },
+          { op: 'delete', comment: `#${seqn}.2` },
+          { op: 'reopen', thread: seqn },
+          { op: 'delete-thread', thread: seqn },
+        ],
+      }),
+    );
+    check(
+      /edited \(was "Monthly, per the brief\."\)/.test(edited.text) &&
+        /deleted \(was "Monthly \(confirmed\)\.";/.test(edited.text),
+      'edit by short id; results quote the old text',
+    );
+    check(!(await threadsNow()).some((x) => x.seqn === seqn), 'thread deleted');
+
+    // 10. lint + final render ---------------------------------------------------
     expectOk(await call('lint', 'lint', { shapeIds: [boardId] }));
     expectOk(await call('final page render', 'get_screenshot', { target: 'page' }));
     const fin = expectOk(

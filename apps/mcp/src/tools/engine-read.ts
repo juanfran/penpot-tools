@@ -16,7 +16,7 @@ import {
   type Selector,
   type Uuid,
 } from '@penpot-tools/penpot-edit';
-import { engine, noteRead, rememberRead } from '../runtime.ts';
+import { engine, layersUnder, noteRead, rememberRead } from '../runtime.ts';
 import { requireToken } from '../state.ts';
 import { EDITABLE_OPTIONS, markupHeader } from './markup-header.ts';
 import { guard, ok } from './result.ts';
@@ -153,7 +153,9 @@ export async function editableMarkup(args: {
     ctx,
     file.id,
     file.revn,
-    target === 'page' ? { page: pageId } : { pageId, subtrees: [target] },
+    target === 'page'
+      ? { page: pageId }
+      : { pageId, layers: layersUnder(objects as never, [target]) },
   );
   const markup = await toEditableMarkup(file, target === 'page' ? [] : [target], {
     ...EDITABLE_OPTIONS,

@@ -36,6 +36,11 @@ import {
   captureEntityPrecondition,
   capturePostconditions,
   checkPreconditions,
+  checkedSinceRead,
+  describeTarget,
+  removedBy,
+  indexFor,
+  lookupEntity,
   type PreconditionFailure,
 } from './preconditions.ts';
 import { defaultWriteQueue, type KeyedQueue } from './queue.ts';
@@ -194,11 +199,14 @@ async function executeLockedBody(
     // 1. preconditions ----------------------------------------------------
     let failed: PreconditionFailure[] = checkPreconditions(replica, args.plan.preconditions);
     if (args.basedOn !== undefined) {
+      // what the plan deletes: its children lists count (others' layers in it go too)
+      const removed = removedBy(replica, args.plan.changes);
       // Preconditions grouped by the revision their entity was read at.
       const groups = new Map<number, Precondition[]>();
       const fixed = typeof args.basedOn === 'number' ? args.basedOn : undefined;
       if (fixed !== undefined) groups.set(fixed, []);
       for (const p of args.plan.preconditions) {
+        if (!checkedSinceRead(p, removed)) continue;
         const b =
           fixed ??
           (args.basedOn as BaseOf)({
@@ -216,16 +224,26 @@ async function executeLockedBody(
       for (const [revn, ps] of [...groups].sort((a, b) => a[0] - b[0])) {
         const log = store.changesSince(fileId, revn);
         if (!log.ok) {
+          const index = indexFor(replica, ps);
+          const unchecked = ps.map((p) => {
+            const kind = p.kind ?? 'shape';
+            const e = lookupEntity(replica, kind, p.pageId, p.shapeId, index);
+            return { kind, pageId: p.pageId, id: p.shapeId, what: describeTarget(p, replica, e) };
+          });
+          const names = [...new Set(unchecked.map((u) => u.what))];
+          const listed = `${names.slice(0, 5).join(', ')}${names.length > 5 ? `, +${names.length - 5} more` : ''}`;
           warnings.push(
-            `cannot check what others changed since revn ${revn}: ${log.reason}. Nothing was written: read the file again and plan from that.`,
+            `cannot check what others changed since revn ${revn}${names.length ? ` (${listed})` : ''}: ${log.reason}. Nothing was written: read ${names.length ? (names.length === 1 ? 'it' : 'them') : 'the file'} again and plan from that.`,
           );
           return result(args, writeId, replica.revn, args.plan, {
             status: 'refused',
             warnings,
-            since: { revn, unknown: log.reason },
+            since: { revn, unknown: log.reason, ...(unchecked.length ? { unchecked } : {}) },
           });
         }
-        base.push(...baseConflicts(replica, ps, log.touches, revn));
+        base.push(
+          ...baseConflicts(replica, ps, log.touches, revn, removed, store.placedByUs(fileId)),
+        );
         if (log.revns)
           others = others
             ? [Math.min(others[0], log.revns[0]), Math.max(others[1], log.revns[1])]
@@ -558,8 +576,9 @@ async function executeLockedBody(
       }
       const now = ingest.needsRefetch ? undefined : store.peek(fileId);
       if (now) {
+        const index = indexFor(now, postconditions);
         finalConditions = postconditions.map((p) =>
-          captureEntityPrecondition(now, p.kind ?? 'shape', p.pageId, p.shapeId, p.attrs),
+          captureEntityPrecondition(now, p.kind ?? 'shape', p.pageId, p.shapeId, p.attrs, index),
         );
       }
     }

@@ -80,10 +80,12 @@ export interface FileReads {
   first: number;
   /** Page id → a read of the whole page. */
   pages: Map<string, number>;
-  /** `${pageId}|${shapeId}` → a read of the layer and everything under it. */
-  subtrees: Map<string, number>;
-  /** `${pageId}|${shapeId}` → a read of the layer alone (a listing of it). */
-  layers: Map<string, number>;
+  /**
+   * `${pageId}|${shapeId}` → the last read that showed this layer (it was in
+   * what that read returned, at the time of the read), or the write of ours
+   * that created it.
+   */
+  shown: Map<string, number>;
   /** Tokens, library colours / typographies, components. */
   library?: number;
 }
@@ -241,52 +243,97 @@ export async function readFile(fileId: string, token?: string): Promise<ReplicaF
 export type ReadScope =
   /** a whole page (get_html / get_screenshot of the page) */
   | { page: string }
-  /** layers and everything under them (get_html / get_screenshot of a layer) */
-  | { pageId: string; subtrees: readonly string[] }
-  /** these layers alone (listed by get_page_overview) */
-  | { layers: ReadonlyArray<{ pageId: string; id: string }> }
+  /**
+   * these layers (get_html / get_screenshot of a layer: it and everything
+   * under it, listed when the read is made: {@link layersUnder})
+   */
+  | { pageId: string; layers: readonly string[] }
   /** tokens and library assets (get_page_tokens) */
   | { library: true }
-  /** no layer's state (find, lint): only starts the session's reads of the file */
+  /**
+   * no layer's fills, strokes, opacity… (find, lint, get_page_overview): only
+   * starts the session's reads of the file
+   */
   | { file: true };
 
-/** Subtree / layer reads kept per file (past it the least recently read go). */
-const MAX_READ_KEYS = 5000;
+/** Layers whose last read is kept per file (past it the least recently read go). */
+const MAX_SHOWN = 50_000;
 
+/** `key` read at `revn` (reads only move forward), made the most recent entry. */
 function bump(map: Map<string, number>, key: string, revn: number): void {
   const prev = map.get(key);
-  if (prev !== undefined && prev >= revn) return;
   map.delete(key);
-  map.set(key, revn);
-  while (map.size > MAX_READ_KEYS) map.delete(map.keys().next().value!);
+  map.set(key, prev !== undefined && prev > revn ? prev : revn);
+}
+
+/**
+ * Past `max`, keep the `max` most recent entries: one rebuild, linear (not
+ * one eviction per entry, which is quadratic on a Map with many deletes).
+ */
+function cap(map: Map<string, number>, max: number): void {
+  if (map.size <= max) return;
+  const keep = [...map].slice(map.size - max);
+  map.clear();
+  for (const [k, v] of keep) map.set(k, v);
+}
+
+/**
+ * `roots` and every layer under them in `objects`, as they are now: what a
+ * read of those layers shows. Call it when the read is made (the replica is
+ * updated in place by later writes).
+ */
+export function layersUnder(
+  objects: Record<string, { shapes?: readonly string[] } | undefined> | undefined,
+  roots: readonly string[],
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const stack = [...roots];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    for (const c of objects?.[id]?.shapes ?? []) stack.push(c);
+  }
+  return out;
+}
+
+function readsOf(ctx: EngineContext, fileId: string, revn: number): FileReads {
+  let r = ctx.reads.get(fileId);
+  if (!r) {
+    r = { first: revn, pages: new Map(), shown: new Map() };
+    ctx.reads.set(fileId, r);
+  }
+  return r;
 }
 
 /**
  * The agent read `scope` of the file at `revn`: what it decides about those
- * layers from now on is based on that. A read of one layer moves only that
- * layer's base (and its children's for a subtree), never the page's. Reads
- * only move forward.
+ * layers from now on is based on that. A read vouches only for the layers it
+ * showed, never for the page. Reads only move forward.
  */
 export function noteRead(ctx: EngineContext, fileId: string, revn: number, scope: ReadScope): void {
-  let r = ctx.reads.get(fileId);
-  if (!r) {
-    r = { first: revn, pages: new Map(), subtrees: new Map(), layers: new Map() };
-    ctx.reads.set(fileId, r);
-  }
+  const r = readsOf(ctx, fileId, revn);
   if ('page' in scope) bump(r.pages, scope.page, revn);
-  else if ('subtrees' in scope)
-    for (const id of scope.subtrees) bump(r.subtrees, `${scope.pageId}|${id}`, revn);
-  else if ('layers' in scope)
-    for (const l of scope.layers) bump(r.layers, `${l.pageId}|${l.id}`, revn);
-  else if ('library' in scope) r.library = Math.max(r.library ?? -1, revn);
+  else if ('layers' in scope) {
+    // one read past the cap keeps its root and the first layers under it;
+    // they go in last, so the cap keeps them
+    const layers = scope.layers.slice(0, MAX_SHOWN);
+    for (let i = layers.length - 1; i >= 0; i--)
+      bump(r.shown, `${scope.pageId}|${layers[i]!}`, revn);
+    cap(r.shown, MAX_SHOWN);
+  } else if ('library' in scope) r.library = Math.max(r.library ?? -1, revn);
 }
 
 /**
  * The default `basedOn` of a write: for each layer it relies on, the last
- * read that showed that layer (the page, the layer, a subtree holding it);
- * for tokens and library assets the last `get_page_tokens`; else the first
- * read of the file in this session. Undefined when the agent read nothing of
- * the file (no check, as before).
+ * read that showed that layer (a read of it, of a layer it was under at the
+ * time, or of its page) or the write of ours that created it; for tokens and
+ * library assets the last `get_page_tokens`; else the first read of the file
+ * in this session. Undefined when the agent read nothing of the file (no
+ * check, as before). Where a layer is now does not matter: only what each
+ * read showed.
  */
 export function readBase(ctx: EngineContext, fileId: string): BaseOf | undefined {
   const r = ctx.reads.get(fileId);
@@ -294,24 +341,43 @@ export function readBase(ctx: EngineContext, fileId: string): BaseOf | undefined
   return ({ kind, pageId, shapeId }) => {
     if (kind === 'page') return r.pages.get(shapeId) ?? r.first;
     if (kind !== 'shape') return r.library ?? r.first;
-    let b = Math.max(r.pages.get(pageId) ?? -1, r.layers.get(`${pageId}|${shapeId}`) ?? -1);
-    if (r.subtrees.size) {
-      const objects = ctx.store.peek(fileId as Uuid)?.data.pagesIndex[pageId as Uuid]?.objects as
-        | Record<string, { parentId?: string } | undefined>
-        | undefined;
-      let id: string | undefined = shapeId;
-      for (let guard = 0; id && guard < 500; guard++) {
-        b = Math.max(b, r.subtrees.get(`${pageId}|${id}`) ?? -1);
-        const parent: string | undefined = objects?.[id]?.parentId;
-        id = parent && parent !== id ? parent : undefined;
-      }
-    }
+    const b = Math.max(r.pages.get(pageId) ?? -1, r.shown.get(`${pageId}|${shapeId}`) ?? -1);
     return b >= 0 ? b : r.first;
   };
 }
 
+/**
+ * Our write `changes` landed at `revn`: the layers it created are known as
+ * of that revision (what others change on them later is still checked).
+ */
+export function noteOwnWrite(
+  ctx: EngineContext,
+  fileId: string,
+  revn: number,
+  changes: readonly Change[],
+): void {
+  const r = ctx.reads.get(fileId);
+  if (!r) return;
+  for (const c of changes as unknown as Array<Record<string, unknown>>)
+    if (c['type'] === 'add-obj' && typeof c['id'] === 'string')
+      bump(r.shown, `${c['pageId'] as string}|${c['id']}`, revn);
+  cap(r.shown, MAX_SHOWN);
+}
+
 /** One page as the converter expects it, read through the replica (callers note what they show). */
 export async function loadPage(token: string, fileId: string, pageId: string): Promise<Page> {
+  return (await loadPageAt(token, fileId, pageId)).page;
+}
+
+/**
+ * {@link loadPage} and the revision it was read at, taken together: the
+ * replica's page is updated in place by later writes, so ask now, not after.
+ */
+export async function loadPageAt(
+  token: string,
+  fileId: string,
+  pageId: string,
+): Promise<{ page: Page; revn: number }> {
   const ctx = await engine(token);
   const file = await ctx.store.get(fileId as Uuid);
   const page = file.data.pagesIndex[pageId as Uuid] as unknown as Page | undefined;
@@ -322,7 +388,7 @@ export async function loadPage(token: string, fileId: string, pageId: string): P
         .join(', ')}).`,
     );
   }
-  return page;
+  return { page, revn: file.revn };
 }
 
 // ---------------------------------------------------------------------------

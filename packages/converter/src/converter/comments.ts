@@ -15,6 +15,8 @@
 import type { Comment, CommentThread, GeomPoint, Page, Shape } from '../penpot.types';
 
 export interface DesignComment {
+  /** Penpot comment id, when the thread's comments were fetched (`get-comments`). */
+  id?: string;
   author: string;
   createdAt: string;
   /** Cleaned body (see `cleanCommentText`); mentions read `@Full Name`. */
@@ -120,7 +122,10 @@ function toDesignComment(author: unknown, createdAt: unknown, raw: unknown): Des
 export function repliesToDesignComments(replies: readonly Comment[]): DesignComment[] {
   return [...replies]
     .sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')))
-    .map((c) => toDesignComment(c.ownerFullname, c.createdAt, c.content));
+    .map((c) => {
+      const d = toDesignComment(c.ownerFullname, c.createdAt, c.content);
+      return typeof c.id === 'string' ? { id: c.id, ...d } : d;
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -430,6 +435,174 @@ function anchorFor(
   const text = subtreeText(objects, shape);
   if (text) anchor.text = text;
   return anchor;
+}
+
+/** What a pin at `point` on `page` is about (the anchor `get_comments` reports for it). */
+export function anchorCommentAt(page: Page, point: GeomPoint): CommentAnchor {
+  const root = findRoot(page.objects);
+  return anchorFor(page.objects, root?.id ?? ROOT_ID, point);
+}
+
+// ---------------------------------------------------------------------------
+// Placing a pin (writing comments)
+// ---------------------------------------------------------------------------
+
+/**
+ * The board Penpot files a pin under (the thread's `frame-id`), as its editor
+ * does when someone clicks (`get-frame-id-by-position`): the first board that
+ * contains the point, ancestors before their children and the topmost first
+ * among siblings — so the top-level board, not a nested one — skipping boards
+ * clipped away by an ancestor. Hidden boards count, as in Penpot. The root id
+ * when no board contains it. View mode shows a board's pins by this id, and
+ * moving the board moves them.
+ */
+export function commentFrameIdAt(objects: Record<string, Shape>, point: GeomPoint): string {
+  const root = findRoot(objects);
+  if (!root || !isFinitePoint(point)) return root?.id ?? ROOT_ID;
+  const seen = new Set<string>([root.id]);
+  const visit = (id: string): string | undefined => {
+    if (seen.has(id)) return undefined;
+    seen.add(id);
+    const shape = objects[id];
+    if (!shape) return undefined;
+    const inside = containsPoint(shape, point);
+    if (shape.type === 'frame' && inside) return shape.id;
+    // a clipping board hides its children outside its bounds
+    if (!inside && clipsContent(shape)) return undefined;
+    for (const child of [...childrenInPaintOrder(objects, shape)].reverse()) {
+      const hit = visit(child);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  for (const child of [...childrenInPaintOrder(objects, root)].reverse()) {
+    const hit = visit(child);
+    if (hit) return hit;
+  }
+  return root.id;
+}
+
+/** Where on a layer a pin goes. Corners are inset so the bubble sits on the layer. */
+export type PinPlacement = 'top-right' | 'top-left' | 'center' | 'bottom-right' | 'bottom-left';
+
+/** Inset of a corner pin from the layer's edges, px (a quarter of a small side). */
+const PIN_INSET = 8;
+
+const PLACEMENTS: Record<PinPlacement, [number, number]> = {
+  'top-right': [1, 0],
+  'top-left': [0, 0],
+  center: [0.5, 0.5],
+  'bottom-right': [1, 1],
+  'bottom-left': [0, 1],
+};
+
+export interface CommentPin {
+  /** Page coordinates of the pin. */
+  position: GeomPoint;
+  /** Board the thread is filed under (`frame-id`), see {@link commentFrameIdAt}. */
+  frameId: string;
+  /** What `get_comments` will map the pin to. */
+  anchor: CommentAnchor;
+  /** The anchor is the layer or one of its descendants (so it scopes to the layer). */
+  onTarget: boolean;
+}
+
+/** The layer's box as an origin and two edge vectors in page coordinates (rotation kept). */
+function boxOf(shape: Shape): { o: GeomPoint; u: GeomPoint; v: GeomPoint } | null {
+  const pts = shape.points;
+  if (Array.isArray(pts) && pts.length === 4 && pts.every(isFinitePoint)) {
+    const [p0, p1, , p3] = pts as [GeomPoint, GeomPoint, GeomPoint, GeomPoint];
+    return { o: p0, u: { x: p1.x - p0.x, y: p1.y - p0.y }, v: { x: p3.x - p0.x, y: p3.y - p0.y } };
+  }
+  const r = shape.selrect;
+  if (!r || !Number.isFinite(r.x) || !Number.isFinite(r.y)) return null;
+  return { o: { x: r.x, y: r.y }, u: { x: r.width, y: 0 }, v: { x: 0, y: r.height } };
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+function pinFor(page: Page, shapeId: string, point: GeomPoint): CommentPin {
+  const position = { x: round2(point.x), y: round2(point.y) };
+  const anchor = anchorCommentAt(page, position);
+  return {
+    position,
+    frameId: commentFrameIdAt(page.objects, position),
+    anchor,
+    onTarget: !!anchor.ancestorIds?.includes(shapeId),
+  };
+}
+
+/**
+ * A pin for a comment about `shapeId`, where a designer would drop it:
+ * `at` (default `top-right`, inset 8 px so the bubble sits on the layer's
+ * corner rather than over its content), or `offset` px from the layer's
+ * top-left in its own (possibly rotated) box. An explicit `at` over one of
+ * the layer's children stays there. Otherwise, when another layer covers
+ * that point (or a clipping board hides it) the centre and the
+ * other corners are tried for one where the layer itself shows, then for one
+ * on a descendant of it, then a grid, so `get_comments` lists the thread
+ * under that layer. `onTarget: false` when no point does (hidden,
+ * fully covered or clipped away): the pin is then at the requested point.
+ * Null when the layer has no geometry.
+ */
+export function pinOnShape(
+  page: Page,
+  shapeId: string,
+  opts: { at?: PinPlacement; offset?: GeomPoint } = {},
+): CommentPin | null {
+  const shape = page.objects[shapeId];
+  const box = shape ? boxOf(shape) : null;
+  if (!box) return null;
+  const lu = Math.hypot(box.u.x, box.u.y);
+  const lv = Math.hypot(box.v.x, box.v.y);
+  const at = (s: number, t: number): GeomPoint => ({
+    x: box.o.x + s * box.u.x + t * box.v.x,
+    y: box.o.y + s * box.u.y + t * box.v.y,
+  });
+  if (opts.offset) {
+    return pinFor(page, shapeId, at(lu ? opts.offset.x / lu : 0, lv ? opts.offset.y / lv : 0));
+  }
+  // corner fractions moved inwards by the inset (half way on a tiny side)
+  const inset = (f: number, len: number) => {
+    if (f === 0.5 || !(len > 0)) return 0.5;
+    const d = Math.min(PIN_INSET, len / 4) / len;
+    return f === 0 ? d : 1 - d;
+  };
+  const point = (p: PinPlacement) => {
+    const [s, t] = PLACEMENTS[p];
+    return at(inset(s, lu), inset(t, lv));
+  };
+  const wanted = opts.at ?? 'top-right';
+  const order: PinPlacement[] = [
+    wanted,
+    ...(['center', 'top-right', 'top-left', 'bottom-right', 'bottom-left'] as const).filter(
+      (p) => p !== wanted,
+    ),
+  ];
+  const named = order.map((p) => pinFor(page, shapeId, point(p)));
+  // an explicit placement on the layer or a child of it stays there
+  if (opts.at && named[0]!.onTarget) return named[0]!;
+  // the layer itself shows at a named point; else a descendant of it does
+  const own = named.find((p) => p.anchor.shapeId === shapeId);
+  if (own) return own;
+  const near = named.find((p) => p.onTarget);
+  if (near) return near;
+  for (const t of [0.1, 0.3, 0.5, 0.7, 0.9])
+    for (const s of [0.9, 0.7, 0.5, 0.3, 0.1]) {
+      const pin = pinFor(page, shapeId, at(s, t));
+      if (pin.onTarget) return pin;
+    }
+  return named[0]!;
+}
+
+/** A pin at a page point: its board (`frame-id`) and what it is about. */
+export function pinAt(page: Page, point: GeomPoint): Omit<CommentPin, 'onTarget'> {
+  const position = { x: round2(point.x), y: round2(point.y) };
+  return {
+    position,
+    frameId: commentFrameIdAt(page.objects, position),
+    anchor: anchorCommentAt(page, position),
+  };
 }
 
 /**

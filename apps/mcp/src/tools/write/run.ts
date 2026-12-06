@@ -20,6 +20,7 @@ import {
   advanceMarkupSnapshot,
   getJournal,
   lockOptions,
+  noteOwnWrite,
   readBase,
   rememberWrite,
   textOptions,
@@ -329,10 +330,31 @@ export function sinceLines(res: WriteResult, explicit: boolean): string[] {
   const read = explicit
     ? `basedOn ${since.revn}`
     : `your last read of those layers (revn ${since.revn})`;
-  if (since.unknown)
-    return [
-      `next: re-read what this write changes (get_html or get_screenshot of those layers or of the page; get_page_tokens for tokens) and send it again; ${read} cannot be checked.`,
+  if (since.unknown) {
+    const u = since.unchecked ?? [];
+    if (!u.length)
+      return [
+        `next: re-read what this write changes (get_html or get_screenshot of those layers or of the page; get_page_tokens for tokens) and send it again; ${read} cannot be checked.`,
+      ];
+    const list = (xs: typeof u) =>
+      `${xs
+        .slice(0, 5)
+        .map((x) => x.what)
+        .join(', ')}${xs.length > 5 ? ` +${xs.length - 5} more` : ''}`;
+    const shapes = u.filter((x) => x.kind === 'shape');
+    const pages = u.filter((x) => x.kind === 'page');
+    const assets = u.filter((x) => x.kind !== 'shape' && x.kind !== 'page');
+    const reads = [
+      ...(shapes.length
+        ? [`get_html (or get_screenshot) of ${list(shapes)}, or of a layer above or their page`]
+        : []),
+      ...(pages.length ? [`get_html of ${list(pages)}`] : []),
+      ...(assets.length ? [`get_page_tokens for ${list(assets)}`] : []),
     ];
+    return [
+      `next: what others changed since ${read} cannot be checked for what this write relies on. Read it again (${reads.join('; ')}) and send the write again.`,
+    ];
+  }
   const conflicts = res.failedPreconditions.filter((f) => f.since !== undefined).length;
   if (conflicts)
     return [
@@ -450,6 +472,7 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     if (call.markup)
       advanceMarkupSnapshot(fileId, call.markup.rev, call.markup.read, call.base, res.plan.changes);
     rememberWrite(res.writeId, fileId);
+    noteOwnWrite(ctx, fileId, res.revn, res.plan.changes);
   }
   const status = res.status ?? 'written';
   const failed = status === 'refused' || status === 'rejected';

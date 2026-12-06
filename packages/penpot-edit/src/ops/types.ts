@@ -146,6 +146,34 @@ export interface WrapInBoardOp extends Target {
 }
 
 /**
+ * Boolean of the targets: several siblings → a new bool around them (back
+ * to front = bottom first); one group → it becomes a bool; one bool → its
+ * type changes.
+ */
+export interface BooleanOp extends Target {
+  op: 'boolean';
+  type: 'union' | 'difference' | 'intersection' | 'exclude';
+  /** Name of a new bool (default the type: `Union`, `Difference`…). */
+  name?: string;
+}
+
+/** Mask: one group → masked (its bottom layer is the mask); several siblings → grouped and masked by the bottom one. */
+export interface MaskOp extends Target {
+  op: 'mask';
+  /** Name of the new group (default `Mask`). */
+  name?: string;
+}
+
+export interface UnmaskOp extends Target {
+  op: 'unmask';
+}
+
+/** Booleans, rectangles and ellipses → paths with the same outline; rotated paths get the rotation baked in. */
+export interface FlattenOp extends Target {
+  op: 'flatten';
+}
+
+/**
  * Typed subset of shape attributes `set` accepts. Values are validated with
  * penpot-model's shape schemas; unknown keys are rejected.
  */
@@ -241,6 +269,10 @@ export type EditOp =
   | GroupOp
   | UngroupOp
   | WrapInBoardOp
+  | BooleanOp
+  | MaskOp
+  | UnmaskOp
+  | FlattenOp
   | SetOp
   | RemeasureOp;
 
