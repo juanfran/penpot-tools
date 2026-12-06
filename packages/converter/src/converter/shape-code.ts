@@ -17,10 +17,12 @@
 import type { Page, Shape } from '../penpot.types';
 import type { ConverterContext, FontInfo } from './types';
 import { convertPage, convertShape } from './index';
-import { tokenToCssVarName } from './tokens';
+import { cssVarIdent } from './tokens';
 import { applyExportPasses, dedupeIcons, type CodeLibrary, type ComponentUse } from './code-export';
 import {
   elements,
+  type HElement,
+  type HNode,
   parseFragment,
   serializeNode,
   serializeNodes,
@@ -125,7 +127,10 @@ export interface ShapeCodeResult {
   iconDefs: number;
   /** Shape id → estimated characters of its part of `code` + `css`. */
   sizeByShapeId: Record<string, number>;
-  /** What any part's own code repeats: the design block, icon definitions, preamble. */
+  /**
+   * What any part's own code repeats: the design block and the CSS reset.
+   * Icon definitions count in `sizeByShapeId` of the layers that use them.
+   */
   sharedChars: number;
 }
 
@@ -223,11 +228,33 @@ export function exportPasses(
     library: options.library,
     format: options.format,
   });
-  const icons = dedupeIcons(nodes, options.format);
+  const icons = dedupeIcons(
+    nodes,
+    options.format,
+    components.flatMap((c) => [c.name, c.name.split('/').pop()!]),
+  );
+  // a layer's size: its markup, plus the definitions of the icons it uses
+  // (what its own get_html repeats), each once
+  const iconsUnder = new Map<HElement, Set<string>>();
+  const collect = (n: HNode): Set<string> | undefined => {
+    if (n.type !== 'element') return undefined;
+    const own = icons.uses.get(n);
+    let set: Set<string> | undefined = own ? new Set([own]) : undefined;
+    for (const c of n.children) {
+      const sub = collect(c);
+      if (sub) for (const x of sub) (set ??= new Set()).add(x);
+    }
+    if (set) iconsUnder.set(n, set);
+    return set;
+  };
+  for (const n of nodes) collect(n);
   const rawSizes = new Map<string, number>();
   for (const el of elements(nodes)) {
     const id = el.attrs.get('data-id');
-    if (id) rawSizes.set(id, serializeNode(el).length);
+    if (!id) continue;
+    let size = serializeNode(el).length;
+    for (const d of iconsUnder.get(el) ?? []) size += icons.sizes.get(d) ?? 0;
+    rawSizes.set(id, size);
   }
   const settled = settleVars(serializeNodes(nodes), options.library);
   return {
@@ -267,10 +294,16 @@ function typographyCss(classes: Map<string, string>): string {
   return [...classes].map(([cls, decls]) => `.${cls} { ${decls} }`).join('\n');
 }
 
-const BORDER_BOX = '*,\n*::before,\n*::after {\n  box-sizing: border-box;\n}\n';
+/**
+ * What the code relies on from a reset (Tailwind's preflight sets both): the
+ * design's sizes include padding and border, and a text's `<p>` has no
+ * browser margin.
+ */
+const CSS_PREAMBLE =
+  '*,\n*::before,\n*::after {\n  box-sizing: border-box;\n}\np {\n  margin: 0;\n}\n';
 
-const VAR_RE = /var\(--([\w-]+),\s*((?:[^()]|\([^()]*\))*)\)/g;
-const BARE_VAR_RE = /var\(--([\w-]+)\)/g;
+const VAR_RE = /var\(--((?:[\w-]|\\.)+),\s*((?:[^()]|\([^()]*\))*)\)/g;
+const BARE_VAR_RE = /var\(--((?:[\w-]|\\.)+)\)/g;
 
 const unescapeAttr = (v: string) =>
   v
@@ -322,7 +355,7 @@ export function sameTokenValue(fallback: string, resolved: unknown): boolean {
 function knownVarValues(library: CodeLibrary | undefined): Map<string, unknown> {
   const out = new Map<string, unknown>();
   for (const [name, t] of Object.entries(library?.tokens ?? {}))
-    if (t.resolved !== undefined) out.set(tokenToCssVarName(name), t.resolved);
+    if (t.resolved !== undefined) out.set(cssVarIdent(name), t.resolved);
   return out;
 }
 
@@ -381,7 +414,7 @@ export function rootVarsCss(
 ): string {
   const lines: string[] = [];
   const used = new Set<string>();
-  for (const m of text.matchAll(/var\(--([\w-]+)/g)) used.add(m[1]!);
+  for (const m of text.matchAll(/var\(--((?:[\w-]|\\.)+)/g)) used.add(m[1]!);
   for (const name of [...used].sort()) {
     const v = vars.get(name);
     lines.push(
@@ -458,9 +491,8 @@ async function finishCode(
   // trailing `;` — undesirable for a snippet meant to be pasted into a JSX
   // context.
   const code = options.format === 'jsx' ? formatted.replace(/;\s*$/, '\n') : formatted;
-  // the boxes are border-box, as Tailwind's preflight sets (and the design's
-  // widths include padding and border)
-  const cssOut = css ? `${BORDER_BOX}\n${(await oxfmt.format('shape.css', css)).code}` : '';
+  // the reset the code relies on (Tailwind's preflight already sets it)
+  const cssOut = css ? `${CSS_PREAMBLE}\n${(await oxfmt.format('shape.css', css)).code}` : '';
   const typo = typographyCss(passed.typographyClasses);
   const designRaw = [rootVarsCss(`${code}\n${cssOut}\n${typo}`, passed.vars, passed.mixed), typo]
     .filter(Boolean)
@@ -468,12 +500,12 @@ async function finishCode(
   const designCss = designRaw ? (await oxfmt.format('design.css', designRaw)).code : '';
 
   // each layer's share of the output, from its share of the passes' HTML
-  const total = passed.html.length || 1;
+  const total = passed.html.length + passed.iconDefs.length || 1;
   const ratio = (code.length + cssOut.length) / total;
   const sizeByShapeId: Record<string, number> = {};
   for (const [id, n] of passed.rawSizes) sizeByShapeId[id] = Math.round(n * ratio);
-  const sharedChars =
-    designCss.length + Math.round(passed.iconDefs.length * ratio) + (css ? BORDER_BOX.length : 0);
+  // the icon definitions are counted in the layers that use them
+  const sharedChars = designCss.length + (css ? CSS_PREAMBLE.length : 0);
 
   return {
     code,
@@ -554,17 +586,28 @@ export function stylesToCssClasses(
 ): { html: string; css: string; classByShapeId: Record<string, string> } {
   const classByDecls = new Map<string, string>();
   const classByShapeId: Record<string, string> = {};
-  const usedSlugs = new Map<string, number>();
+  // every class name taken: emitted rules, and the classes the markup
+  // already carries (design-system `typo-*`, …). A suffixed name must not
+  // be another layer's slug (the 41st "Rectangle" vs a layer "Rectangle
+  // 41"), or both rules would apply to both elements.
+  const taken = new Set<string>();
+  for (const m of html.matchAll(/\s(?:data-ds-class|class|className)="([^"]*)"/g))
+    for (const c of m[1]!.split(/\s+/)) if (c) taken.add(c);
   const rules: string[] = [];
   let fallbackCounter = 0;
 
   function take(decoded: string, preferredSlug: string | null): string {
     const existing = classByDecls.get(decoded);
     if (existing) return existing;
-    const base = preferredSlug ?? `s-${++fallbackCounter}`;
-    const occurrences = usedSlugs.get(base) ?? 0;
-    usedSlugs.set(base, occurrences + 1);
-    const cls = occurrences === 0 ? base : `${base}-${occurrences + 1}`;
+    let cls = preferredSlug ?? `s-${++fallbackCounter}`;
+    if (taken.has(cls)) {
+      const base = preferredSlug ?? 's';
+      let n = preferredSlug ? 2 : fallbackCounter;
+      while (taken.has(`${base}-${n}`)) n++;
+      if (!preferredSlug) fallbackCounter = n;
+      cls = `${base}-${n}`;
+    }
+    taken.add(cls);
     classByDecls.set(decoded, cls);
     rules.push(`.${cls} { ${decoded.replace(/;\s*$/, '')}; }`);
     return cls;
@@ -920,8 +963,10 @@ function arb(prop: string, value: string): string {
  */
 function tw(value: string): string {
   // `rgba(71, 97, 142, 0.05)` → `rgba(71,97,142,0.05)`: no CSS value needs
-  // a space after a comma, and each one would cost a `_`.
+  // a space after a comma, and each one would cost a `_`. A real `_` (a
+  // token's `var(--font_size)`) is `\_`, else Tailwind reads a space.
   return value
+    .replace(/_/g, '\\_')
     .replace(/\s*,\s*/g, ',')
     .replace(/\s+/g, '_')
     .replace(/"/g, '');

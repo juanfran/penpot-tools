@@ -1,6 +1,6 @@
 import type { Stroke } from '../../penpot.types';
 import { hexOpacityToCss } from '../utils/color';
-import { tokenToCssVar } from '../tokens';
+import { colorTokenVar } from '../tokens';
 import { decl } from '../decl';
 
 const STROKE_STYLE_VALUE: Record<string, string> = {
@@ -21,7 +21,10 @@ export function solidStrokeToStyle(
   const rawColor = stroke.strokeColor
     ? hexOpacityToCss(stroke.strokeColor, stroke.strokeOpacity)
     : 'transparent';
-  const color = strokeTokenName ? tokenToCssVar(strokeTokenName, tokens) : rawColor;
+  const color =
+    (strokeTokenName &&
+      colorTokenVar(strokeTokenName, tokens, stroke.strokeColor, stroke.strokeOpacity)) ||
+    rawColor;
   const width = stroke.strokeWidth ?? 1;
   const alignment = stroke.strokeAlignment ?? 'center';
 

@@ -3,7 +3,7 @@ import type { ConverterContext, FontInfo } from '../types';
 import { tag, escapeHtml } from '../utils/html';
 import { mergeStyles } from '../utils/style';
 import { hexOpacityToCss } from '../utils/color';
-import { tokenToCssVar } from '../tokens';
+import { colorTokenVar } from '../tokens';
 import { resolvePositionOutput } from '../visual/position';
 import { baseStyles } from '../visual/base';
 import { decl } from '../decl';
@@ -52,8 +52,15 @@ export function textLeafColorStyle(
   tokens?: Map<string, string>,
   fallbackColor?: string,
 ): string {
-  if (fillTokenName) return decl.color(tokenToCssVar(fillTokenName, tokens));
   const fills = leaf.fills;
+  if (fillTokenName) {
+    const paint = fills?.[0];
+    const v =
+      paint?.fillColorGradient || paint?.fillImage
+        ? undefined
+        : colorTokenVar(fillTokenName, tokens, paint?.fillColor, paint?.fillOpacity);
+    if (v) return decl.color(v);
+  }
   if (!fills || fills.length === 0) {
     return fallbackColor ? decl.color(fallbackColor) : '';
   }

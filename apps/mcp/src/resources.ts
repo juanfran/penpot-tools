@@ -28,8 +28,8 @@ What it already carries from the design system:
 - **Sizing**: in flex boards fill is \`flex: 1\` / \`align-self: stretch\`;
   hug has no length only where CSS adds up to the stored size (non-wrapping
   flex, no border, no fill or rotated child; texts keep px); the rest keeps px.
-- **Box model**: the code assumes \`box-sizing: border-box\` (the CSS output
-  starts with that rule; Tailwind's preflight sets it).
+- **Reset**: the code assumes \`box-sizing: border-box\` and \`p { margin: 0 }\`
+  (the CSS output starts with those rules; Tailwind's preflight sets them).
 - **Icons**: a board / group of only vectors is ONE \`<svg viewBox>\`, one-colour
   ones in \`currentColor\`; an icon used twice or more is defined once
   (\`<symbol>\` + \`<use>\`, or a JSX component).

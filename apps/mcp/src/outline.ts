@@ -41,7 +41,8 @@ export interface OutlineInput {
   args: Record<string, unknown>;
   /**
    * Characters every part's response repeats whatever its size (the design
-   * block, icon symbols, the border-box rule), counted into each estimate.
+   * block, the CSS reset), counted into each estimate. Icon definitions are
+   * not: `sizeByShapeId` counts them in the layers that use them.
    */
   sharedChars?: number;
   /** The exact size of a part's own response, for the parts near the budget. */

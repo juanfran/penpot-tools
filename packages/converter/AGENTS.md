@@ -155,10 +155,13 @@ Design-system passes (`code-export.ts`, run on the compact HTML before classes /
 - **Components**: copies get `data-component` (+ `data-variant`), mains `data-main`; kept by `stripDataAttrs`; `components` summarises them (name, variant, count, main id; the layer name when the library is not loaded).
 - **Sizing**: in a flex parent, fill on the main axis is `flex: 1` + `min-<dim>: 0` (no length), across `align-self: stretch` (no length) when the parent's cross size is definite; hug drops the length only when the stored size equals the content's (`canHug`: flex, no wrap, no border, no fill / rotated children). Texts keep px (a font fallback changes their hug size).
 - **Icons**: a one-colour svg paints `currentColor` (colour on the svg's `color`); identical svgs (≥ 80 chars, no ids) used twice or more are defined once: HTML `<symbol>` + `<use>`, JSX a component.
-- `sizeByShapeId`: each layer's estimated share of the output; `sharedChars`: what every part's own response repeats (design block, icon defs, the border-box rule). Both feed the MCP `get_html` outline past `maxChars`.
-- **Box model**: the CSS output starts with `*, *::before, *::after { box-sizing: border-box }` (the sizes assume it; Tailwind's preflight sets it).
+- `sizeByShapeId`: each layer's estimated share of the output, plus the definitions of the repeated icons its subtree uses (each once); `sharedChars`: what every part's own response repeats (design block, the CSS reset). Both feed the MCP `get_html` outline past `maxChars`.
+- **Reset**: the CSS output starts with `*, *::before, *::after { box-sizing: border-box }` and `p { margin: 0 }` (the code assumes both; Tailwind's preflight sets them).
+- **Class names** (`stylesToCssClasses`): the layer's slug, suffixed `-2`, `-3`… against every class already taken (emitted rules, `typo-*` and other design classes), so a suffixed name is never another layer's slug.
+- **Colour tokens on strokes / text runs** (`colorTokenVar`, read mode too): the var only while the stored colour is the page token map's value at full opacity (as fills); else the stored colour. A token the map lacks keeps the stored colour as its fallback.
+- **Var names**: `cssVarIdent` escapes what a CSS name cannot hold (`$` → `\$`); the code-export parsers read escapes. Tailwind arbitrary values escape a real `_` as `\_` (v3 and v4 read `_` as a space).
 - **Tailwind + `var()`**: utilities Tailwind types by the value's look (`text-`, `bg-`, `font-`, `shadow-`, border / outline / stroke / fill colours) take the arbitrary-property form with a var (`[font-size:var(--x,14px)]`), else `text-[var(…)]` would be read as a colour.
-- **JSX icon names**: `pascal(layer name)`, `Icon` when the name has no letters or digits (`✕`, `→`), made unique (`Icon2`).
+- **JSX icon names**: `pascal(layer name)`, `Icon` when the name has no letters or digits (`✕`, `→`); `<Name>Icon` when it is a component of the code (`data-component`) or a React / global name (`React`, `Image`…); made unique (`Icon2`).
 
 `text-align: left` stays: a host ancestor (or a `button` / heading tag rule) may centre text, and the converted fragment must not inherit it. Paint-less rects are kept on purpose: a transparent rect named `close-btn` is a hit area the developer needs to see (inside an icon they disappear with the merge).
 
