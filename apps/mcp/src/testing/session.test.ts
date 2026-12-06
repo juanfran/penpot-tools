@@ -405,6 +405,26 @@ describe('the implicit target: the most recent intent (the agent last write, or 
     }
   });
 
+  it('an unreadable state file keeps the whole selection last seen: its layer and team too', async () => {
+    fx = recipeFile();
+    h = await createTestServer({
+      files: [fx.file],
+      selection: { shapeId: fx.ids.card, teamId: 'team-1' },
+    });
+    const before = await h.callTool('get_current_selection', {});
+    expect(before.text).toContain(fx.ids.card);
+    const read = await h.callTool('get_html', {});
+    expect(read.isError, read.text).toBe(false);
+    await writeFile(h.stateFile, '{ not json');
+    const during = await h.callTool('get_current_selection', {});
+    expect(during.isError, during.text).toBe(false);
+    expect(during.text).toContain(`"shapeId":"${fx.ids.card}"`);
+    expect(during.text).toContain('"teamId":"team-1"');
+    const again = await h.callTool('get_html', {});
+    expect(again.isError, again.text).toBe(false);
+    expect(again.text.split('\n')[0]).toBe(read.text.split('\n')[0]);
+  });
+
   it('a viewer change while the write is in flight is the newer intent', async () => {
     const { third } = await writtenTo();
     const client = h!.penpotClient as unknown as { updateFile: (a: unknown) => Promise<unknown> };
