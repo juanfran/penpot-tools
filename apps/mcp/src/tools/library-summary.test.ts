@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
 import { makeFile, uuid } from '@penpot-tools/penpot-edit/testing';
-import { librarySummary } from './library-summary.ts';
+import { librarySummary, tokenUsageLines } from './library-summary.ts';
 
 /** The independent run's library: core + mode/light + mode/dark, Light active. */
 function landing(active: 'Light' | 'Dark'): ReplicaFile {
@@ -81,5 +81,18 @@ describe('librarySummary', () => {
     expect(out).toContain(
       '  color.bg var(--color-bg) color #FBF6EF (overridden by set "mode/dark" → #1a1512)',
     );
+  });
+});
+
+describe('tokenUsageLines', () => {
+  it('one line per token and value, its attributes with layer counts', () => {
+    expect(
+      tokenUsageLines([
+        { name: 'space.m', attribute: 'p2', value: '16px', usageCount: 6 },
+        { name: 'radius.m', attribute: 'r1', value: '12px', usageCount: 7 },
+        { name: 'space.m', attribute: 'p4', value: '16px', usageCount: 6 },
+        { name: 'color.x', attribute: 'fill', value: '', usageCount: 1 },
+      ]),
+    ).toEqual(['space.m 16px — p2 ×6, p4 ×6', 'radius.m 12px — r1 ×7', 'color.x — fill ×1']);
   });
 });

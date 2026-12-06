@@ -29,7 +29,12 @@ describe('formatLintIssues', () => {
       issue({ severity: 'info', message: 'padding 3px not tokenized' }),
     ];
     const out = formatLintIssues(issues, { maxPerCheck: 3 });
-    expect(out.filter((l) => l.startsWith('error contrast'))).toHaveLength(2);
+    // identical errors: one line naming every layer
+    expect(out.filter((l) => l.startsWith('error contrast'))).toEqual([
+      expect.stringMatching(
+        /^error contrast 2 layers: contrast 2:1 — A \/ Price \(id-\w+\); B \/ Price \(id-\w+\)$/,
+      ),
+    ]);
     expect(out).toContainEqual(
       expect.stringMatching(
         /^warning untokenized-value 6 layers: radius 999px not tokenized: use \{radius\.pill\} → radius\.pill — Buttons \/ B0 \(id-\w+\); .*; \+3 more$/,
@@ -40,6 +45,26 @@ describe('formatLintIssues', () => {
       '… 3 more untokenized-value warning(s) in 3 group(s); checks:["untokenized-value"] with maxPerCheck lists them',
     );
     expect(out.at(-1)).toBe('+ 1 info (1 untokenized-value); includeInfo:true lists them');
+  });
+
+  it('a large group of identical errors keeps every layer id', () => {
+    const many = Array.from({ length: 6 }, (_, i) =>
+      issue({
+        check: 'text-overflow',
+        severity: 'error',
+        message: 'text cut by board "Number"',
+        shapeId: `t${i}` as never,
+        path: `Card / N${i}`,
+      }),
+    );
+    const out = formatLintIssues([
+      ...many,
+      issue({ check: 'text-overflow', severity: 'error', message: 'other', path: 'X' }),
+    ]);
+    expect(out[0]).toBe(
+      'error text-overflow 6 layers: text cut by board "Number" — Card / N0 (t0); Card / N1 (t1); Card / N2 (t2); +3 more: t3, t4, t5',
+    );
+    expect(out[1]).toMatch(/^error text-overflow X \(id-\w+\): other$/);
   });
 
   it('names every layer of a small group and lists infos only when asked', () => {
