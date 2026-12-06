@@ -42,6 +42,7 @@ import {
   textGrowForSizing,
 } from '@penpot-tools/html-to-penpot';
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
+import { didYouMeanNames } from '@penpot-tools/penpot-model';
 import { parseStyle, parsePx, splitTopLevel, valuesEqual, fmtPx, type DeclMap } from './css.ts';
 import {
   ATTR,
@@ -1917,7 +1918,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       const typo = t.el.attrs.get(ATTR.typography);
       if (typo) {
         const found = findTypography(file, typo);
-        if (!found) errors.push(`${t.label}: typography "${typo}" not found in this file`);
+        if (!found) errors.push(`${t.label}: ${typographyNotFound(file, typo)}`);
         else shape['content'] = applyTypography(shape['content'] as Rec, found, file.id);
       }
     }
@@ -2201,6 +2202,15 @@ function findTypography(file: ReplicaFile, name: string): Rec | undefined {
   return findTypographyIn(all, name) as unknown as Rec | undefined;
 }
 
+/** `typography "X" not found in this file; did you mean "Heading / H1"?` */
+function typographyNotFound(file: ReplicaFile, name: string): string {
+  const names = Object.values(file.data.typographies ?? {}).map((t) => {
+    const r = t as unknown as { name: string; path?: string | null };
+    return [r.path, r.name].filter(Boolean).join(' / ');
+  });
+  return `typography "${name}" not found in this file${didYouMeanNames(name, names)}`;
+}
+
 function findImageMeta(
   objects: Objects,
   file: ReplicaFile,
@@ -2441,7 +2451,7 @@ function planTextEdit(
     if (nt === undefined) content = removeTypography(content);
     else {
       const typo = findTypography(file, nt);
-      if (!typo) ctx.errors.push(`${t.label}: typography "${nt}" not found in this file`);
+      if (!typo) ctx.errors.push(`${t.label}: ${typographyNotFound(file, nt)}`);
       else content = applyTypography(content, typo, file.id);
     }
     contentChanged = true;

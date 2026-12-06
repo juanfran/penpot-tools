@@ -19,6 +19,7 @@ import {
   type ShapeRecord,
 } from './model.ts';
 import { formulaToProperties, propertiesToFormula, variantComponents } from './variants.ts';
+import { suggestNames } from '../suggest.ts';
 
 export interface ComponentRef {
   /** `path / name` (or just the name) of a component or of a variant set; or a component id. */
@@ -91,9 +92,16 @@ export function resolveComponentRef(
     matches = all.filter(t);
   }
   if (!matches.length) {
+    const every = [...new Set(all.flatMap((x) => [componentFullName(x.c), x.c.name]))];
+    const close = suggestNames(ref.component, every);
     const names = [...new Set(all.map((x) => componentFullName(x.c)))].slice(0, 30);
     throw new ComponentError(
-      `component "${ref.component}" not found${names.length ? ` (available: ${names.join(', ')})` : ''}`,
+      `component "${ref.component}" not found` +
+        (close.length
+          ? `; did you mean ${close.map((n) => `"${n}"`).join(', ')}?`
+          : names.length
+            ? ` (available: ${names.join(', ')})`
+            : ''),
     );
   }
   // Same name in several files: prefer the local one, else the first library.

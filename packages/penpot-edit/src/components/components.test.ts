@@ -807,6 +807,9 @@ describe('variants', () => {
       ids['primaryComp'],
     );
     expect(() => resolveComponentRef(file, [], { component: 'Nope' })).toThrow(/not found/);
+    expect(() => resolveComponentRef(file, [], { component: 'Buton' })).toThrow(
+      /did you mean "Button"/,
+    );
     const inst = planInstantiate(file, null, ids['primaryComp']!, { pageId, x: 0, y: 600 });
     const post = apply(file, inst);
     const m = mapOverrides(post, [], inst.copyId, ['Label', 'Bg', 'Missing']);

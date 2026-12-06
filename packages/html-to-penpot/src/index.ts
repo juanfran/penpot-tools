@@ -239,7 +239,13 @@ export async function buildShapesFromHtml(
       ...(ctx.wrap ? { wrap: ctx.wrap } : {}),
       ...(ctx.fontCatalog ? { fontCatalog: ctx.fontCatalog } : {}),
       ...(ctx.tokens ? { tokens: ctx.tokens } : {}),
-      typographies: { resolved: typographies.resolved, fileId: ctx.typographies?.fileId },
+      typographies: {
+        resolved: typographies.resolved,
+        fileId: ctx.typographies?.fileId,
+        names: (ctx.typographies?.typographies ?? []).map((t) =>
+          [t.path, t.name].filter(Boolean).join(' / '),
+        ),
+      },
       ...(ctx.cssParent && measured.placed ? { rootsInBoard: true } : {}),
     });
   const measureTexts = (t: ReturnType<typeof buildTree>) =>
