@@ -28,6 +28,7 @@ import { baseStylesNoTransform } from '../visual/base';
 import { combinedTransformStyle, resolvePositionOutput } from '../visual/position';
 import { IDENTITY_MATRIX, isIdentityMatrix } from '../utils/transform';
 import { hexOpacityToCss } from '../utils/color';
+import { num } from '../utils/css';
 import { shapeBox, type ShapeBox } from '../utils/geometry';
 import { compactPathD, svgNum } from '../utils/path-content';
 import { svgGradient } from '../utils/svg-gradient';
@@ -130,7 +131,7 @@ export function vectorPaint(
       const id = `fill-grad-${s.id}`;
       defs += svgGradient(f.fillColorGradient, frame, id);
       attrs['fill'] = `url(#${id})`;
-      if ((f.fillOpacity ?? 1) < 1) attrs['fill-opacity'] = String(f.fillOpacity);
+      if ((f.fillOpacity ?? 1) < 1) attrs['fill-opacity'] = num(f.fillOpacity ?? 1);
     } else if (f.fillColor && (f.fillOpacity ?? 1) > 0) {
       attrs['fill'] = hexOpacityToCss(f.fillColor, f.fillOpacity);
     }
@@ -148,7 +149,7 @@ export function vectorPaint(
       const id = `stroke-grad-${s.id}`;
       defs += svgGradient(st.strokeColorGradient, frame, id);
       attrs['stroke'] = `url(#${id})`;
-      if ((st.strokeOpacity ?? 1) < 1) attrs['stroke-opacity'] = String(st.strokeOpacity);
+      if ((st.strokeOpacity ?? 1) < 1) attrs['stroke-opacity'] = num(st.strokeOpacity ?? 1);
     } else if (st.strokeColor) {
       attrs['stroke'] = hexOpacityToCss(st.strokeColor, st.strokeOpacity);
     } else {
@@ -160,7 +161,7 @@ export function vectorPaint(
     if (cap) attrs['stroke-linecap'] = cap;
     stroked = true;
   }
-  if (s.opacity !== undefined && s.opacity < 1) attrs['opacity'] = String(s.opacity);
+  if (s.opacity !== undefined && s.opacity < 1) attrs['opacity'] = num(s.opacity);
   return { attrs, defs, stroked };
 }
 

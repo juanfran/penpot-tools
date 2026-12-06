@@ -84,10 +84,15 @@ function show(v: unknown): string {
     }
   }
   if (v && typeof v === 'object') {
-    const s = JSON.stringify(v);
+    const s = noFloatNoise(JSON.stringify(v));
     return s.length > 40 ? `${s.slice(0, 37)}…` : s;
   }
-  return String(v);
+  return noFloatNoise(String(v));
+}
+
+/** `0.20000000298023224` → `0.2`: float32 values widened to doubles, as stored. */
+function noFloatNoise(s: string): string {
+  return s.replace(/-?\d*\.\d{5,}/g, (m) => String(Math.round(Number(m) * 1e4) / 1e4));
 }
 
 /** Text style of every leaf (and paragraph) of a text content, in order. */
