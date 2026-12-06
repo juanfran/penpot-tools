@@ -112,6 +112,32 @@ export function diffOf(
       case 'reorder-children':
         put(entry('modified', c.parentId, ['shapes']));
         break;
+      case 'set-flow': {
+        // a flow is reported on the board it starts at
+        const was = (pre.data.pagesIndex[c.pageId] as unknown as Record<string, any> | undefined)?.[
+          'flows'
+        ]?.[c.id] as { name?: string; startingFrame?: Uuid } | undefined;
+        const board = c.params?.startingFrame ?? was?.startingFrame;
+        if (!board || (!after[board] && !before[board])) break;
+        const label = !c.params
+          ? `flow "${was?.name ?? ''}" removed`
+          : !was
+            ? `flow "${c.params.name}" starts here`
+            : was.name !== c.params.name
+              ? `flow "${was.name}" renamed "${c.params.name}"`
+              : `flow "${c.params.name}"`;
+        put(entry('modified', board, [label]));
+        break;
+      }
+      case 'set-guide': {
+        const was = (pre.data.pagesIndex[c.pageId] as unknown as Record<string, any> | undefined)?.[
+          'guides'
+        ]?.[c.id] as { frameId?: Uuid } | undefined;
+        const board = c.params?.frameId ?? was?.frameId;
+        if (board && (after[board] || before[board]))
+          put(entry('modified', board, [c.params ? 'guide' : 'guide removed']));
+        break;
+      }
       default:
         break;
     }

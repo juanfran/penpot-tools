@@ -213,6 +213,31 @@ export function planPages(
           } as unknown as Change);
         }
         for (const c of built.components) emit({ ...c, mainInstancePage: id } as unknown as Change);
+        // flows, guides and default grids come along (Penpot adds the whole page)
+        const r = built.remap;
+        for (const f of Object.values((src['flows'] ?? {}) as Record<string, Rec>))
+          emit({
+            type: 'set-flow',
+            pageId: id,
+            id: f['id'],
+            params: { ...f, startingFrame: r(f['startingFrame']) },
+          } as unknown as Change);
+        for (const g of Object.values((src['guides'] ?? {}) as Record<string, Rec>))
+          emit({
+            type: 'set-guide',
+            pageId: id,
+            id: g['id'],
+            params: { ...g, ...(g['frameId'] ? { frameId: r(g['frameId']) } : {}) },
+          } as unknown as Change);
+        for (const [gridType, params] of Object.entries(
+          (src['defaultGrids'] ?? {}) as Record<string, unknown>,
+        ))
+          emit({
+            type: 'set-default-grid',
+            pageId: id,
+            gridType,
+            params: structuredClone(params),
+          } as unknown as Change);
         const srcIndex = work.data.pages.indexOf(op.pageId);
         landAt(id, op.index ?? srcIndex + 1);
         pages.push(id);
@@ -243,7 +268,12 @@ function duplicatePageObjects(
   file: ReplicaFile,
   pageId: Uuid,
   newId: () => Uuid,
-): { ordered: ShapeRecord[]; components: Rec[]; warnings: string[] } {
+): {
+  ordered: ShapeRecord[];
+  components: Rec[];
+  warnings: string[];
+  remap: (id: unknown) => unknown;
+} {
   const page = file.data.pagesIndex[pageId] as unknown as Rec;
   const objects = page['objects'] as Objects;
   const warnings: string[] = [];
@@ -324,11 +354,6 @@ function duplicatePageObjects(
       `${mainRoots.length} main component(s) on the page became copies in the duplicate (as Penpot does), e.g. "${String(mainRoots[0]!.name)}"`,
     );
   }
-  for (const k of ['flows', 'guides', 'defaultGrids'] as const) {
-    if (page[k] && Object.keys(page[k] as Rec).length) {
-      warnings.push(`page ${k} were not duplicated (no undoable change for them yet)`);
-    }
-  }
   // preorder from the root keeps parents before children and the layer order
   const ordered: ShapeRecord[] = [];
   const walk = (id: Uuid) => {
@@ -351,7 +376,7 @@ function duplicatePageObjects(
     );
   // children are added after their parent: send parents with an empty child list
   for (const s of ordered) if (Array.isArray(s['shapes'])) s['shapes'] = [];
-  return { ordered, components, warnings };
+  return { ordered, components, warnings, remap: r };
 }
 
 // ---------------------------------------------------------------------------

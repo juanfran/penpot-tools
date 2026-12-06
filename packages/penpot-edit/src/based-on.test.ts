@@ -629,3 +629,39 @@ describe('review fixes (3)', () => {
     expect((await executeWrite({ ...common, plan: add, basedOn: read })).status).toBe('written');
   });
 });
+
+describe('prototype flows and interactions', () => {
+  it("a flow someone else added since the read refuses our flow edit; interactions are a layer's attribute", async () => {
+    const { store, client, f, p, board, a, common, server, edit } = setup();
+    const read = await store.get(f.id);
+    const theirs = '11111111-0000-4000-8000-000000000001';
+    const other = frame({ name: 'Other' });
+    client.externalEdit(f.id, [
+      ch({
+        type: 'set-flow',
+        pageId: p,
+        id: theirs,
+        params: { id: theirs, name: 'Theirs', startingFrame: board.id },
+      }),
+      ch({
+        type: 'add-obj',
+        pageId: p,
+        id: other.id,
+        obj: other,
+        parentId: other.parentId,
+        frameId: other.frameId,
+      }),
+    ]);
+    const plan = await edit([{ op: 'add-flow', ids: [other.id] }]);
+    const res = await executeWrite({ ...common, plan, basedOn: read.revn });
+    expect(res.status).toBe('refused');
+    expect(res.failedPreconditions[0]!.reason).toMatch(
+      /page .* was changed by someone else since your read at revn 0: flows/,
+    );
+    // an interaction is checked on its layer: their flow does not block it
+    const link = await edit([{ op: 'add-interaction', ids: [a.id], destination: other.id }]);
+    const ok = await executeWrite({ ...common, plan: link, basedOn: read.revn });
+    expect(ok.status, JSON.stringify(ok.failedPreconditions)).toBe('written');
+    expect(server()[a.id]!['interactions']).toHaveLength(1);
+  });
+});

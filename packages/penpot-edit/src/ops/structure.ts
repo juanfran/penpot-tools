@@ -18,6 +18,7 @@ import { inComponentCopy, ROOT_ID, type ShapeRecord } from '../apply/util.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
 import { GeometryEdit, translation } from './geometry.ts';
+import { dropPageEntriesOf, duplicatePageEntries } from './prototype.ts';
 import {
   assignGridCell,
   cellOf,
@@ -325,22 +326,8 @@ export function deleteShapes(ctx: PlanContext, ids: Uuid[], force: boolean): voi
       );
     }
   }
-  const page = ctx.work.data.pagesIndex[ctx.pageId] as unknown as Rec;
-  const flows = Object.values((page['flows'] ?? {}) as Record<string, Rec>).filter((f) =>
-    all.has(f['startingFrame'] as Uuid),
-  );
-  if (flows.length) {
-    ctx.warn(
-      `flow(s) ${flows.map((f) => `"${String(f['name'])}"`).join(', ')} start at a deleted board and were NOT removed (no undoable change for flows yet); remove them in Penpot`,
-    );
-  }
-  const guides = Object.values((page['guides'] ?? {}) as Record<string, Rec>).filter((g) =>
-    all.has(g['frameId'] as Uuid),
-  );
-  if (guides.length)
-    ctx.warn(
-      `${guides.length} guide(s) attached to a deleted board were NOT removed (no undoable change for guides yet)`,
-    );
+  // flows starting at deleted boards and their guides go with them
+  dropPageEntriesOf(ctx, new Set([...all].filter((d) => ctx.shape(d)?.type === 'frame')));
   for (const p of parents) freeGridCells(ctx, p, toDelete);
 
   for (const m of mains) {
@@ -405,6 +392,8 @@ export function duplicate(ctx: PlanContext, ids: Uuid[], args: DuplicateArgs): U
         ? args.name.replaceAll('{name}', String(s.name)).replaceAll('{index}', String(k))
         : String(s.name);
       const made = cloneTree(ctx, id, dx * k, dy * k, name, last.get(id) ?? id);
+      // a flow starting at a duplicated board starts again at the copy; its guides are copied
+      duplicatePageEntries(ctx, id, made, dx * k, dy * k);
       last.set(id, made);
       created.push(made);
     }
@@ -433,17 +422,6 @@ function cloneTree(
     if (s.mainInstance === true && s.componentId)
       for (const d of [x, ...ctx.descendants(x)]) if (!mainTree.has(d)) mainTree.set(d, x);
   }
-  const page = ctx.work.data.pagesIndex[ctx.pageId] as unknown as Rec;
-  const flowsHere = Object.values((page['flows'] ?? {}) as Record<string, Rec>).filter((f) =>
-    all.includes(f['startingFrame'] as Uuid),
-  );
-  if (flowsHere.length)
-    ctx.warn(`prototype flows starting at ${ctx.describe(id)} were not duplicated`);
-  const guidesHere = Object.values((page['guides'] ?? {}) as Record<string, Rec>).filter((g) =>
-    all.includes(g['frameId'] as Uuid),
-  );
-  if (guidesHere.length) ctx.warn(`guides of ${ctx.describe(id)} were not duplicated`);
-
   const index = ctx.children(parentId).indexOf(above) + 1;
   const newRoot = idsMap.get(id)!;
   // the clone's parent chain, to decide componentRoot

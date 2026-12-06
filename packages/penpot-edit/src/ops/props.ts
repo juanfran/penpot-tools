@@ -22,6 +22,7 @@ import {
 } from '../tokens/text.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
+import { buildExport, type ExportInput } from './prototype.ts';
 import { fixFlexSizing, hasLayout, isFlex, isGrid, layoutItemCleanup } from './tree.ts';
 
 type Rec = Record<string, unknown>;
@@ -96,6 +97,8 @@ export const SET_KEYS: readonly string[] = [
   'appliedTokens',
   ...CONTAINER_KEYS,
   ...ITEM_KEYS,
+  'exports',
+  'hideInViewer',
 ];
 
 const RADIUS_TYPES = new Set(['rect', 'frame', 'image']);
@@ -184,6 +187,15 @@ export function checkSetProps(ctx: PlanContext, props: unknown): Rec {
     (four as number[]).forEach((x, i) => (p[`r${i + 1}`] ??= x));
     delete p['radius'];
   }
+  if (p['exports'] !== undefined && p['exports'] !== null) {
+    if (!Array.isArray(p['exports']))
+      ctx.fail('props.exports: expected a list of {type, scale?, suffix?} ([] = none)');
+    p['exports'] = (p['exports'] as ExportInput[]).map((e, i) =>
+      buildExport(ctx, e, `props.exports[${i}]`),
+    );
+  }
+  if (p['hideInViewer'] !== undefined && typeof p['hideInViewer'] !== 'boolean')
+    ctx.fail('props.hideInViewer: expected a boolean');
   if (p['text'] !== undefined && typeof p['text'] !== 'string')
     ctx.fail('props.text: expected a string');
   checkFontProps(ctx, p);
@@ -235,6 +247,12 @@ export function applySetProps(
     if (k === 'fills' && s.type === 'text') continue;
     attrs[k] = props[k];
     byValue.add(k);
+  }
+  if ('exports' in props) attrs['exports'] = props['exports'] ?? [];
+  if ('hideInViewer' in props) {
+    if (s.type !== 'frame') skip('hideInViewer', 'only boards are listed in view mode');
+    // Penpot's `change-show-in-viewer` stores the flag either way
+    else attrs['hideInViewer'] = props['hideInViewer'];
   }
   // layout container
   const containerKeys = CONTAINER_KEYS.filter((k) => k in props);

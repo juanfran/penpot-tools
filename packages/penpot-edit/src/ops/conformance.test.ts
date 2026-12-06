@@ -596,3 +596,5 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
 import './text.conformance.ts';
 // booleans, masks and flatten vs the backend and the editor (same suite).
 import './bool.conformance.ts';
+// interactions, flows and export presets vs the editor (same suite).
+import './prototype.conformance.ts';
