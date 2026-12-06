@@ -133,8 +133,8 @@ preconditions), validates them, sends them, and journals their inverse.
 - A call is one write: all its ops or none (\`edit({atomic:false})\` writes
   the ops on layers nobody else changed). Writes to a file are queued and
   locked across processes.
-- \`target:\` says its source (markup header, a fileId the session
-  passed or created, else the viewer selection).
+- \`target:\` says its source (markup header, the file this session last
+  wrote to or created, else the viewer's).
 - Open editors show each write live; their Ctrl+Z skips it (use undo).
 
 ## Topics
@@ -483,7 +483,8 @@ or a \`selector\` (same as \`find\`, evaluated after the previous ops).
 
 Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fills:[{fillColor:'#111111', fillOpacity:1}]}}\`.
 CSS names that map onto one attribute are read as it (said in a warning):
-padding, margin, gap, border-radius, background(-color) (a colour), display
+padding, margin, gap, border-radius (and per corner), background(-color) (a colour;
+refused on an image or gradient fill: give fills), display
 (flex|grid|none), flex-direction, flex-wrap, justify-/align-content,
 align-items, justify-items, align-self, z-index, min-/max-width/height,
 mix-blend-mode, font-size/letter-spacing in px. width/height/x/y/color/border…

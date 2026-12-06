@@ -81,7 +81,12 @@ describe('ReplicaStore', () => {
     const color = [
       ch({
         type: 'add-color',
-        color: { id: '00000000-0000-0000-0000-0000000000c1', name: 'Red', color: '#ff0000', opacity: 1 },
+        color: {
+          id: '00000000-0000-0000-0000-0000000000c1',
+          name: 'Red',
+          color: '#ff0000',
+          opacity: 1,
+        },
       }),
     ];
     client.externalEdit(f.id, color);

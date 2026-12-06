@@ -24,11 +24,12 @@ import {
   EDITABLE_OPTIONS,
   fromHeader,
   looksEditable,
+  keepRootPlace,
   mediaForImport,
   parseMarkupHeader,
 } from '../markup-header.ts';
 import { fail, guard } from '../result.ts';
-import { rememberFile } from '../../session.ts';
+import { noteCallTarget } from '../../call-notices.ts';
 import { pageForShapes, pageOf, resolveIds, targetLine, type Target } from '../target.ts';
 import { libsOf } from './components.ts';
 import { runWrite } from './run.ts';
@@ -43,6 +44,36 @@ function withUploads(file: ReplicaFile): ReplicaFile {
   const media = ((file.data as { media?: Record<string, unknown> }).media ??= {});
   for (const m of ups.values()) media[m.id] ??= { ...m };
   return file;
+}
+
+type MediaRef = { width?: unknown; height?: unknown; mtype?: unknown };
+
+/**
+ * Every image the file holds or draws: its media library (session uploads
+ * included, `withUploads`) and the images its layers use on any page (an
+ * image layer's `metadata`, image fills and strokes), which `data.media`
+ * does not list.
+ */
+export function mediaOfFile(file: ReplicaFile): Record<string, MediaRef> {
+  const out: Record<string, MediaRef> = {};
+  const add = (m: unknown) => {
+    const r = m as (MediaRef & { id?: unknown }) | undefined;
+    if (r && typeof r.id === 'string' && !out[r.id]) out[r.id] = r;
+  };
+  for (const m of Object.values((file.data as { media?: Record<string, unknown> }).media ?? {}))
+    add(m);
+  for (const page of Object.values(file.data.pagesIndex ?? {}))
+    for (const o of Object.values((page as { objects?: Record<string, unknown> }).objects ?? {})) {
+      const s = o as {
+        metadata?: unknown;
+        fills?: Array<{ fillImage?: unknown }>;
+        strokes?: Array<{ strokeImage?: unknown }>;
+      };
+      add(s.metadata);
+      for (const f of s.fills ?? []) add(f?.fillImage);
+      for (const st of s.strokes ?? []) add(st?.strokeImage);
+    }
+  return out;
 }
 
 /**
@@ -114,7 +145,11 @@ export function registerWriteMarkupTool(server: McpServer): void {
       if (mode === 'patch' && !args.fileId && header.fileId) {
         const { selection } = await readState();
         const pid = args.pageId ?? header.pageId;
-        rememberFile(header.fileId, pid);
+        noteCallTarget({
+          fileId: header.fileId,
+          from: 'markup',
+          ...(selection ? { selection } : {}),
+        });
         ids = {
           fileId: header.fileId,
           ...(pid ? { pageId: pid } : {}),
@@ -147,10 +182,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
 
       if (mode === 'import') {
         const parentId = args.target && args.target !== 'page' ? args.target : undefined;
-        const media = mediaForImport(
-          args.markup,
-          (current.data as { media?: Record<string, never> }).media ?? {},
-        );
+        const media = mediaForImport(args.markup, mediaOfFile(current));
         if (media.unknown.length)
           return fail(
             `write_markup: penpot-media:${media.unknown.join(', penpot-media:')} is not an image of this file (upload_media returns the ids; list_assets lists the file's). Nothing was written.`,
@@ -264,11 +296,25 @@ export function registerWriteMarkupTool(server: McpServer): void {
           `ignored ${cut.dropped.length} chars before the <!-- penpot … --> header (elements go after it): "${cut.dropped.slice(0, 60)}"`,
         );
       }
+      // A root found by its data-id keeps its place: its page / parent
+      // placement would read as an offset in target mode.
+      let markup = cut.markup;
+      if (inferred && target === inferred) {
+        const kept = keepRootPlace(markup);
+        markup = kept.markup;
+        if (kept.dropped.length)
+          warnings.push(
+            `the root's placement (${kept.dropped.join('; ')}) was not applied: without the header it cannot tell page from parent coordinates, so "${
+              (current.data.pagesIndex[pageId as never]?.objects as never)?.[target]?.['name'] ??
+              target
+            }" stays where it is (move it with edit move).`,
+          );
+      }
       const plan = await planMarkupPatch({
         file: base,
         pageId: pageId as never,
         target: target as never,
-        markup: cut.markup,
+        markup,
         prune: args.prune,
         ...(penpot ? { penpot } : {}),
         serialize: { ...EDITABLE_OPTIONS, pageId: pageId as never },

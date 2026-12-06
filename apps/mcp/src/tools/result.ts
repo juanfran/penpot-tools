@@ -6,7 +6,7 @@
  * attached to its result as `warning:` lines.
  */
 import { PenpotApiError, PenpotNetworkError } from '@penpot-tools/penpot-edit';
-import { takeCallNotices, withCallNotices } from '../call-notices.ts';
+import { callTarget, takeCallNotices, withCallNotices } from '../call-notices.ts';
 import type { McpContentBlock } from '../screenshot.ts';
 import { forgetFile, workingFile } from '../session.ts';
 import { explainPenpotError, noteTokenAnswer, PenpotAccessError } from '../state.ts';
@@ -98,6 +98,29 @@ export function errorText(err: unknown, tool: string): string {
   return `${tool}: ${err instanceof Error ? err.message : String(err)}`;
 }
 
+/** Where the call's file came from, for an error that names it. */
+const SOURCES = {
+  args: 'fileId given',
+  markup: 'markup header',
+  selection: 'viewer selection',
+  session: 'session file',
+} as const;
+
+/**
+ * A "not found" error names the file the call acted on and where it came
+ * from (a layer or page missing from the file the agent did not mean).
+ */
+function withTarget(text: string): string {
+  const t = callTarget();
+  if (!t || !/not found|not on page|no longer exists/i.test(text) || text.includes(t.fileId))
+    return text;
+  const how =
+    t.from === 'session'
+      ? `${SOURCES.session}: ${t.why === 'created' ? 'created by create-file' : 'the file this session last wrote to'}`
+      : SOURCES[t.from];
+  return `${text}\n(looked in file ${t.fileId}: ${how}; pass fileId for another)`;
+}
+
 const GUARDED = new WeakSet<object>();
 
 /** Whether `fn` is a {@link guard}ed tool handler (`createServer` refuses any other). */
@@ -119,15 +142,11 @@ export function guard<A>(
         if (err instanceof PenpotApiError) {
           const token = opts.token?.();
           if (token) noteTokenAnswer(token, err.status, err.body);
-          // a file that is not there is not the session's file any more
-          if (err.status === 404 && (err.method ?? '').startsWith('get-file')) {
-            const given = (args as { fileId?: unknown } | undefined)?.fileId;
-            const working = workingFile()?.fileId;
-            const gone = typeof given === 'string' ? given : working;
-            if (gone) forgetFile(gone);
-          }
+          // the session's file, when Penpot says that file is not there
+          const working = workingFile()?.fileId;
+          if (err.status === 404 && working && err.fileId === working) forgetFile(working);
         }
-        result = fail(errorText(err, tool));
+        result = fail(withTarget(errorText(err, tool)));
       }
       return withNotices(result, takeCallNotices());
     });

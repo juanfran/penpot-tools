@@ -31,6 +31,8 @@ export class PenpotApiError extends Error {
   readonly hint: string | undefined;
   /** Full decoded error body. */
   readonly body: PenpotErrorBody | string | undefined;
+  /** The file the request named (`fileId`, or `id` of a file method), when it named one. */
+  fileId: string | undefined;
 
   constructor(method: string, status: number, body: PenpotErrorBody | string | undefined) {
     const b = typeof body === 'object' && body !== null ? body : undefined;
@@ -42,6 +44,7 @@ export class PenpotApiError extends Error {
     this.code = b?.code;
     this.hint = b?.hint;
     this.body = body;
+    this.fileId = undefined;
   }
 }
 

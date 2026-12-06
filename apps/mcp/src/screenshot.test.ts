@@ -187,6 +187,24 @@ describe('renderScreenshot region', () => {
     expect(shot).toMatchObject({ height: 200, region: { y: 2800, height: 200 } });
     await expect(render(tall, { region: { y: 3000 } })).rejects.toThrow(/outside the content/);
   }, 30_000);
+
+  it('a page box (a dry run cropped to the touched boards) is a window of content placed on the page', async () => {
+    // two boards at page coordinates, as the converter emits them: red at 500,300, blue at 900,300
+    const board = (x: number, colour: string) =>
+      `<div style="position:absolute;top:0;left:0;width:200px;height:100px;background:${colour};transform:translate(${x}px, 300px)"></div>`;
+    const shot = await render(board(500, 'red') + board(900, 'blue'), {
+      pageRegion: { x: 484, y: 284, width: 232, height: 132 },
+    });
+    // content starts at 500,300: the box's window of it is clipped to the content's edge
+    expect(shot).toMatchObject({
+      fullWidth: 600,
+      fullHeight: 100,
+      region: { x: 0, y: 0, width: 216, height: 100 },
+    });
+    const img = decodePng(Buffer.from(shot.base64, 'base64'));
+    expect(pixelAt(img, 100, 50).slice(0, 3)).toEqual([255, 0, 0]);
+    expect(pixelAt(img, 210, 50).slice(0, 3)).not.toEqual([0, 0, 255]);
+  }, 30_000);
 });
 
 describe('sliceHint', () => {

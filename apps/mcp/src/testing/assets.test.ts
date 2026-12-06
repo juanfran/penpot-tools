@@ -89,6 +89,13 @@ describe('download_asset', () => {
     const one = await h!.callTool('download_asset', { id: B, outputPath: join(dir, 'photo.jpeg') });
     expect(one.isError, one.text).toBe(false);
     expect(await readFile(join(dir, 'photo.jpeg'))).toEqual(JPEG);
+    // png bytes asked for as .jpg: saved as .png, and said so
+    const png = await h!.callTool('download_asset', { id: A, outputPath: join(dir, 'hero.jpg') });
+    expect(png.isError, png.text).toBe(false);
+    expect(png.text).toContain(`${join(dir, 'hero.png')} (image/png`);
+    expect(png.text).toMatch(/saved as \.png, not \.jpg: the bytes are png/);
+    expect(await readFile(join(dir, 'hero.png'))).toEqual(PNG);
+    await expect(readFile(join(dir, 'hero.jpg'))).rejects.toThrow();
     const two = await h!.callTool('download_asset', {
       ids: [A, B],
       outputPath: join(dir, 'x.png'),

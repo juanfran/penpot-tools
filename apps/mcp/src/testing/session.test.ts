@@ -4,7 +4,7 @@
  * markup patches and the diff's `moved a → b` labels.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { makeFile, objectsOf } from '@penpot-tools/penpot-edit/testing';
+import { frame, makeFile, objectsOf, rect, seed } from '@penpot-tools/penpot-edit/testing';
 import { recipeFile, type RecipeFixture } from './fixture.ts';
 import { createTestServer, type TestServer } from './test-server.ts';
 
@@ -19,7 +19,7 @@ afterEach(async () => {
 const targetOf = (text: string) => /^target: .*$/m.exec(text)?.[0] ?? '';
 
 describe('the session working file', () => {
-  it('a fileId passed once is where later calls without fileId go, not the viewer selection', async () => {
+  it('the file a write named is where later calls without fileId go, not the viewer selection', async () => {
     fx = recipeFile();
     const other = makeFile();
     other.name = 'Other file';
@@ -39,7 +39,7 @@ describe('the session working file', () => {
     });
     expect(next.isError, next.text).toBe(false);
     expect(targetOf(next.text)).toBe(
-      `target: file "Recipe app" ${fx.file.id} · page "Page 1" ${fx.file.pageId} (session file: the fileId of an earlier call; the viewer shows another file)`,
+      `target: file "Recipe app" ${fx.file.id} · page "Page 1" ${fx.file.pageId} (session file: the file this session last wrote to; the viewer shows another file)`,
     );
     expect(objectsOf(h.penpotClient.server(fx.file.id), fx.file.pageId)[fx.ids.note]!.name).toBe(
       'Footnote 2',
@@ -118,6 +118,183 @@ describe('a write_markup patch without its header line', () => {
     expect(res.text).not.toMatch(/repositioned/);
     const card = objectsOf(h.penpotClient.server(fx.file.id), fx.file.pageId)[fx.ids.card]!;
     expect(card).toMatchObject({ x: 200, y: 120 });
+  });
+
+  it('a top-level board cut out of PAGE markup stays where it is (not twice as far)', async () => {
+    fx = recipeFile();
+    h = await createTestServer({ files: [fx.file] });
+    await h.callTool('edit', { ops: [{ op: 'move', ids: fx.ids.card, x: 300, y: 150 }] });
+    const page = await h.callTool('get_html', { editable: true });
+    // the page's one top-level element, header and comments dropped (as an agent may send it)
+    const from = page.text.indexOf(`<div data-id="${fx.ids.card}"`);
+    const element = page.text.slice(from, page.text.indexOf('\n</div>', from) + 7);
+    expect(element).toMatch(/position:absolute;.*transform:translate\(300px, 150px\)/);
+    const res = await h.callTool('write_markup', {
+      markup: element.replace('Lemon risotto', 'Pea risotto'),
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(
+      /the root's placement \(position:absolute; .*translate\(300px, 150px\)\) was not applied/,
+    );
+    expect(res.text).not.toMatch(/repositioned/);
+    const objects = objectsOf(h.penpotClient.server(fx.file.id), fx.file.pageId);
+    expect(objects[fx.ids.card]).toMatchObject({ x: 300, y: 150 });
+    expect(JSON.stringify(objects[fx.ids.title])).toContain('Pea risotto');
+  });
+
+  it('a nested positioned layer cut out of its parent markup keeps its place', async () => {
+    const f = makeFile();
+    const outer = frame({ name: 'Outer', x: 700, y: 0, width: 400, height: 300 });
+    const inner = frame({
+      name: 'Inner',
+      x: 730,
+      y: 40,
+      width: 120,
+      height: 80,
+      parentId: outer.id,
+      frameId: outer.id,
+    });
+    const dot = rect({
+      name: 'Dot',
+      x: 740,
+      y: 50,
+      width: 20,
+      height: 20,
+      parentId: inner.id,
+      frameId: inner.id,
+    });
+    seed(f, f.pageId, [outer, inner, dot]);
+    h = await createTestServer({ files: [f] });
+    const read = await h.callTool('get_html', { editable: true, shapeId: outer.id });
+    const from = read.text.indexOf(`<div data-id="${inner.id}"`);
+    const innerMarkup = read.text.slice(from, read.text.indexOf('\n </div>', from) + 8);
+    expect(innerMarkup).toMatch(/position:absolute;.*left:30px;top:40px/);
+    const res = await h.callTool('write_markup', {
+      markup: innerMarkup.replace('#b1b2b5', '#333333'),
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/was not applied/);
+    const objects = objectsOf(h.penpotClient.server(f.id), f.pageId);
+    expect(objects[inner.id]).toMatchObject({ x: 730, y: 40 });
+    expect(objects[dot.id]).toMatchObject({ x: 740, y: 50 });
+  });
+});
+
+describe('the implicit target: the last file written to, else the viewer', () => {
+  /** Viewer on "Other file"; the recipe file is the session's after a write. */
+  async function writtenTo() {
+    fx = recipeFile();
+    const other = makeFile();
+    other.name = 'Other file';
+    h = await createTestServer({ files: [other, fx.file] });
+    const w = await h.callTool('edit', {
+      fileId: fx.file.id,
+      ops: [{ op: 'rename', ids: fx.ids.note, name: 'Footnote' }],
+    });
+    expect(w.isError, w.text).toBe(false);
+    return other;
+  }
+
+  it('a read with fileId never redirects later calls', async () => {
+    fx = recipeFile();
+    const other = makeFile();
+    other.name = 'Other file';
+    const r = rect({ name: 'Viewer box' });
+    seed(other, other.pageId, [r]);
+    h = await createTestServer({ files: [other, fx.file] });
+    const tokens = await h.callTool('get_page_tokens', { fileId: fx.file.id });
+    expect(tokens.isError, tokens.text).toBe(false);
+    const imp = await h.callTool('edit', {
+      ops: [{ op: 'set', ids: r.id, props: { opacity: 0.5 } }],
+      dryRun: true,
+    });
+    expect(imp.isError, imp.text).toBe(false);
+    expect(targetOf(imp.text)).toMatch(/^target: file "Other file" .*\(viewer selection\)$/);
+  });
+
+  it('the viewer moved to another file after the write: follow it, and say so', async () => {
+    const third = makeFile();
+    third.name = 'Third file';
+    fx = recipeFile();
+    const other = makeFile();
+    other.name = 'Other file';
+    h = await createTestServer({ files: [other, fx.file, third] });
+    await h.callTool('edit', {
+      fileId: fx.file.id,
+      ops: [{ op: 'rename', ids: fx.ids.note, name: 'Footnote' }],
+    });
+    // viewer unchanged (still "Other file"): the session file
+    const same = await h.callTool('get_page_overview', {});
+    expect(JSON.parse(same.text).fileId).toBe(fx.file.id);
+    expect(JSON.parse(same.text).note).toMatch(
+      /calls without fileId use file .* \(session file: the file this session last wrote to\); the viewer shows file .*Said once\./,
+    );
+    expect(JSON.parse((await h.callTool('get_page_overview', {})).text).note).toBeUndefined();
+    // the user opens the third file: calls follow the viewer
+    await h.writeState({
+      baseUrl: h.penpot.url,
+      selection: { fileId: third.id, pageId: third.pageId },
+    } as never);
+    const moved = await h.callTool('get_page_overview', {});
+    expect(JSON.parse(moved.text)).toMatchObject({ fileId: third.id });
+    expect(JSON.parse(moved.text).note).toMatch(/the viewer moved to file .* following the viewer/);
+    const sel = await h.callTool('get_current_selection', {});
+    expect(sel.text).toMatch(/session file: file .* the viewer moved to another file since/);
+  });
+
+  it('get_current_selection names the session file; "not found" names the file looked in', async () => {
+    const other = await writtenTo();
+    const sel = await h!.callTool('get_current_selection', {});
+    expect(sel.text).toContain(other.id);
+    expect(sel.text).toMatch(
+      new RegExp(
+        `session file: file ${fx.file.id} page .*calls without fileId use it, not the viewer selection`,
+      ),
+    );
+    const missing = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: '12345678-1234-4234-8234-123456789012', props: { opacity: 0.5 } }],
+    });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toMatch(/not found/);
+    expect(missing.text).toContain(
+      `(looked in file ${fx.file.id}: session file: the file this session last wrote to; pass fileId for another)`,
+    );
+  });
+
+  it('a pageId of the viewer file (not the session file) reads the viewer file; later calls still work', async () => {
+    const other = await writtenTo();
+    const read = await h!.callTool('get_html', { pageId: other.pageId });
+    expect(read.isError, read.text).toBe(false);
+    expect(read.text).toMatch(
+      /is not in the session file .* it is in the viewer's file "Other file"/,
+    );
+    const next = await h!.callTool('edit', {
+      ops: [{ op: 'rename', ids: fx.ids.note, name: 'Footnote 2' }],
+    });
+    expect(next.isError, next.text).toBe(false);
+    expect(targetOf(next.text)).toContain(`file "Recipe app" ${fx.file.id} · page "Page 1"`);
+    const bad = await h!.callTool('get_html', { pageId: '12345678-1234-4234-8234-123456789012' });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toMatch(/is not in the session file .* nor in the viewer's file/);
+  });
+
+  it('a page written to and then deleted is dropped: calls without pageId go on', async () => {
+    await writtenTo();
+    const made = await h!.callTool('pages', { ops: [{ op: 'create', name: 'Scratch' }] });
+    expect(made.isError, made.text).toBe(false);
+    const scratch = h!.penpotClient.server(fx.file.id).data.pages[1]!;
+    const put = await h!.callTool('write_markup', {
+      mode: 'import',
+      pageId: scratch,
+      markup: '<div data-name="Tmp" style="width:10px;height:10px;background:#f00"></div>',
+    });
+    expect(put.isError, put.text).toBe(false);
+    const del = await h!.callTool('pages', { ops: [{ op: 'delete', pageId: scratch }] });
+    expect(del.isError, del.text).toBe(false);
+    for (const tool of ['get_page_overview', 'get_html', 'lint'] as const) {
+      const r = await h!.callTool(tool, {});
+      expect(r.isError, `${tool}: ${r.text}`).toBe(false);
+    }
   });
 });
 

@@ -6,7 +6,7 @@
  * the way to do it; anything else gets a did-you-mean.
  */
 import { suggestNames } from '@penpot-tools/penpot-model';
-import { parseCssColor } from '@penpot-tools/penpot-text';
+import { parseCssColor } from '@penpot-tools/penpot-geom';
 
 type Rec = Record<string, unknown>;
 
@@ -39,10 +39,8 @@ function fourCorners(v: unknown): number[] | undefined {
 const FLEX_ALIGN: Record<string, string> = {
   start: 'start',
   'flex-start': 'start',
-  left: 'start',
   end: 'end',
   'flex-end': 'end',
-  right: 'end',
   center: 'center',
   stretch: 'stretch',
 };
@@ -57,8 +55,12 @@ type Alias = (v: unknown) => Rec | string;
 
 function keyword(target: string, map: Record<string, string>): Alias {
   return (v) => {
-    const k = typeof v === 'string' ? map[v.trim().toLowerCase()] : undefined;
-    return k ? { [target]: k } : `expected ${[...new Set(Object.keys(map))].join(' | ')}`;
+    const w = typeof v === 'string' ? v.trim().toLowerCase() : '';
+    const k = map[w];
+    if (k) return { [target]: k };
+    if (w === 'left' || w === 'right')
+      return 'give start or end (in a *-reverse board start is the right / bottom edge, so left / right depend on the direction)';
+    return `expected ${[...new Set(Object.keys(map))].join(' | ')}`;
   };
 }
 
@@ -69,10 +71,18 @@ function length(target: string): Alias {
   };
 }
 
+function corner(target: string): Alias {
+  return (v) => {
+    const n = px(v);
+    return n === undefined || n < 0 ? 'expected a length in px' : { [target]: n };
+  };
+}
+
 function fill(v: unknown): Rec | string {
   if (v === null || v === 'none' || v === 'transparent') return { fills: [] };
   const c = typeof v === 'string' ? parseCssColor(v) : null;
-  if (!c) return 'expected a colour (#hex, rgb()); a gradient or image goes in fills';
+  if (!c)
+    return 'expected a colour (#hex, rgb(), hsl(), a name); a gradient or image goes in fills';
   return { fills: [{ fillColor: c.hex, fillOpacity: Math.round(c.alpha * 1000) / 1000 }] };
 }
 
@@ -105,6 +115,10 @@ const ALIASES: Record<string, Alias> = {
     const r = fourCorners(v);
     return r ? { radius: r } : 'expected 1–4 lengths in px';
   },
+  borderTopLeftRadius: corner('r1'),
+  borderTopRightRadius: corner('r2'),
+  borderBottomRightRadius: corner('r3'),
+  borderBottomLeftRadius: corner('r4'),
   background: fill,
   backgroundColor: fill,
   display: (v) =>
@@ -179,6 +193,8 @@ export interface ExpandedProps {
   /** `padding → layoutPadding`, one per alias used. */
   read: string[];
   errors: string[];
+  /** Penpot key → the CSS name it came from (`fills` → `background`). */
+  aliased: Map<string, string>;
 }
 
 /** Set by an alias only when the props do not give them (`padding` picks a padding type). */
@@ -215,6 +231,11 @@ export function expandSetAliases(props: Rec, accepted: readonly string[]): Expan
         errors.push(`props.${key}: ${r}`);
         continue;
       }
+      for (const [k, v] of Object.entries(r))
+        if (SOFT.has(k) && k in props && v === 'multiple' && props[k] === 'simple')
+          errors.push(
+            `props.${key}: its sides are uneven, which ${k} simple cannot hold (simple = top and bottom alike, left and right alike); drop ${k} or give multiple`,
+          );
       const set = Object.entries(r).filter(([k]) => !(SOFT.has(k) && k in props));
       for (const [k, v] of set) put(k, v, key);
       if (set.some(([k]) => k !== key)) read.push(`${key} → ${set.map(([k]) => k).join(' + ')}`);
@@ -236,5 +257,6 @@ export function expandSetAliases(props: Rec, accepted: readonly string[]): Expan
         : `props: unknown key ${key} (accepted: ${accepted.join(', ')}; CSS names: ${Object.keys(ALIASES).join(', ')})`,
     );
   }
-  return { props: out, read, errors };
+  const aliased = new Map([...from].filter(([k, src]) => k !== src));
+  return { props: out, read, errors, aliased };
 }
