@@ -75,6 +75,44 @@ export class TestPenpotClient extends FakePenpotClient {
   readonly shared = new Set<string>();
   /** `update-file-library-sync-status` calls, in order. */
   readonly syncMarks: Array<{ fileId: string; libraryId: string }> = [];
+  /** Deleted files (`delete-file`): the file as it was, until `restoreFromTrash`. */
+  readonly trash = new Map<string, ReplicaFile>();
+  /** File id → saved versions, newest last, each with the file as it was. */
+  readonly versions = new Map<
+    string,
+    Array<{
+      id: string;
+      label: string;
+      createdBy: string;
+      revn: number;
+      createdAt: string;
+      file: ReplicaFile;
+    }>
+  >();
+
+  /** `restore-deleted-team-files`: the trashed file is served again. */
+  restoreFromTrash(fileId: string): void {
+    const f = this.trash.get(fileId);
+    if (!f) throw notFound('restore-deleted-team-files', fileId);
+    this.trash.delete(fileId);
+    this.addFile(f);
+  }
+
+  private snapshot(fileId: string, label: string, createdBy: string) {
+    const file = structuredClone(this.server(fileId as Uuid));
+    const list = this.versions.get(fileId) ?? [];
+    const v = {
+      id: randomUUID(),
+      label,
+      createdBy,
+      revn: file.revn,
+      createdAt: new Date(Date.now() + list.length).toISOString(),
+      file,
+    };
+    list.push(v);
+    this.versions.set(fileId, list);
+    return v;
+  }
 
   /** Link `libraryId` to `fileId` (Penpot `link-file-to-library`: synced now). */
   link(fileId: string, libraryId: string, syncedAt = new Date().toISOString()): void {
@@ -203,6 +241,87 @@ export class TestPenpotClient extends FakePenpotClient {
           if (!this.libraryLinks.get(fileId)?.has(libraryId)) throw notFound(method);
           this.syncMarks.push({ fileId, libraryId });
           this.link(fileId, libraryId);
+          return null;
+        }
+        case 'delete-file': {
+          const id = String(body['id']);
+          if (!this.has(id)) throw notFound(method, id);
+          this.trash.set(id, structuredClone(this.server(id as Uuid)));
+          this.removeFile(id);
+          return null;
+        }
+        case 'get-team-deleted-files':
+          return [...this.trash.values()]
+            .filter((f) => f.teamId === body['teamId'])
+            .map((f) => ({
+              id: f.id,
+              name: f.name,
+              projectId: f.projectId,
+              teamId: f.teamId,
+              willBeDeletedAt: '2026-12-13T10:00:00.000Z',
+            }));
+        case 'duplicate-file': {
+          const id = String(body['fileId']);
+          if (!this.has(id)) throw notFound(method, id);
+          const copy = structuredClone(this.server(id as Uuid));
+          copy.id = randomUUID() as Uuid;
+          copy.name = String(body['name'] ?? `${copy.name} (copy)`);
+          copy.revn = 0;
+          this.addFile(copy);
+          return { id: copy.id, name: copy.name, projectId: copy.projectId };
+        }
+        case 'move-files': {
+          const pid = String(body['projectId']);
+          if (!this.projects.some((p) => p.id === pid)) throw notFound(method);
+          for (const id of body['ids'] as string[]) {
+            if (this.server(id as Uuid).projectId === pid)
+              throw new PenpotApiError(method, 400, {
+                type: 'validation',
+                code: 'cant-move-to-same-project',
+              });
+            this.server(id as Uuid).projectId = pid as Uuid;
+          }
+          return null;
+        }
+        case 'get-file-snapshots':
+          if (!this.has(String(body['fileId']))) throw notFound(method);
+          return (this.versions.get(String(body['fileId'])) ?? []).map(({ file: _f, ...v }) => ({
+            ...v,
+            ...(v.createdBy === 'user' ? {} : { deletedAt: '2026-12-13T10:00:00.000Z' }),
+          }));
+        case 'create-file-snapshot': {
+          const { file: _f, ...v } = this.snapshot(
+            String(body['fileId']),
+            String(body['label'] ?? 'Version'),
+            'user',
+          );
+          return v;
+        }
+        case 'restore-file-snapshot': {
+          const fileId = String(body['fileId']);
+          const v = this.versions.get(fileId)?.find((x) => x.id === body['id']);
+          if (!v)
+            throw new PenpotApiError(method, 404, {
+              type: 'not-found',
+              code: 'snapshot-not-found',
+            });
+          this.snapshot(fileId, 'Automatic backup', 'system');
+          const live = this.server(fileId as Uuid);
+          live.data = structuredClone(v.file.data);
+          live.revn += 1;
+          return null;
+        }
+        case 'update-file-snapshot': {
+          const v = this.versions.get(String(body['fileId']))?.find((x) => x.id === body['id']);
+          if (!v) throw notFound(method);
+          v.label = String(body['label']);
+          return null;
+        }
+        case 'delete-file-snapshot': {
+          const list = this.versions.get(String(body['fileId'])) ?? [];
+          const i = list.findIndex((x) => x.id === body['id']);
+          if (i < 0) throw notFound(method);
+          list.splice(i, 1);
           return null;
         }
         case 'get-team-recent-files': {

@@ -53,6 +53,12 @@ It mirrors the Penpot layer tree literally. Do NOT paste it verbatim:
 6. Prefer normal flow + flex/grid over the absolute positions a canvas needs;
    keep \`position:absolute\` only where the design overlaps things.
 7. Images: use the project's asset mechanism (\`download_asset\` gets the bytes).
+   Icons and other layers as files: \`download_asset({shapeIds | selector,
+   format:'svg'|'png'|'both', scale, dir})\` (Penpot renders them; names
+   from the layer / component).
+8. Component catalog: \`list_assets({kind:'components', query})\` lists the
+   file's and its libraries' components and variant sets (properties, ids,
+   sizes, annotations): map each to one component of yours.
 
 Call \`get_html({ includeScreenshot: true })\` to get the code and Penpot's own
 render in one round trip.
@@ -159,10 +165,11 @@ ${topicIndex}
 | Move, resize, rotate, duplicate, group, rename, delete, bulk changes by selector | \`edit\` |
 | Find layer ids | \`find\`, \`get_page_overview\` |
 | Screens built from components (copies + overrides) | \`write_markup\` with \`data-component\` |
+| Which component to use, its variants | \`list_assets({kind:'components', query})\` |
 | Components, variants, swaps, resets | \`components\` |
 | Token sets, themes, tokens; apply a token | \`tokens\` |
 | Library colours / typographies | \`library\` |
-| Pages; new file | \`pages\` |
+| Pages; files (new, duplicate, move, delete); saved versions | \`pages\` |
 | Comment threads (ask / answer people) | \`comments\` |
 | Images | \`upload_media\` → \`<img src="penpot-media:<id>">\` |
 | Check the result | \`lint\`, \`get_screenshot\` (\`region\` = a full-scale slice of a long page) |
@@ -338,6 +345,9 @@ padding, so a stretched layer with a negative margin is imported fixed
 
 const COMPONENTS_GUIDE = `# Components and variants
 
+Which components exist (this file and its linked libraries), their variant
+properties, ids and sizes: \`list_assets({kind:'components', query:'button'})\`.
+
 ## Copies and mains in patch
 
 Copies (nested ones too) print \`data-component\` (+ \`data-variant\`): changing \`data-variant\`
@@ -508,11 +518,35 @@ Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius t
 
 \`pages({ ops })\`: create {name?, index?}, rename {pageId, name}, duplicate
 {pageId, name?}, delete {pageId, force?}, move {pageId, index},
-set-background {pageId, color}. Alone in a call: create-file {name,
-projectId?} (default: the current file's project), rename-file {name}.
+set-background {pageId, color}.
 \`pageId: "$N"\` = the page of op N of this call (e.g. the page a create
 made). A duplicate keeps the layer ids (as Penpot): pass \`pageId\` with them.
 \`list_files\` lists projects.
+
+### File ops (each alone in a call; the file is \`fileId\`, else the implicit one)
+
+Not \`update-file\` writes: no writeId, outside the undo journal; each
+result says how to take it back.
+
+- create-file {name, projectId?} (default: the current file's project; the
+  session works on the new file), rename-file {name}.
+- duplicate-file {name?}: a copy in the same project (pages, layer ids,
+  linked libraries; not shared). Calls without fileId stay on the original.
+- move-file {projectId}: to another project (another team drops its links
+  to the old team's libraries).
+- delete-file {confirm: "<the file's exact name>", force?}: moves it to the
+  team's trash; the result gives the date Penpot purges it.
+  \`force: true\` is needed too when it is the file open in the viewer or a
+  library other files use (their copies lose their main). restore-file
+  (with \`fileId\`) brings it back until then.
+- Versions (Penpot's version history; \`list_files({versionsOf: fileId})\`
+  lists saved and automatic ones): save-version {label},
+  rename-version {id, label}, delete-version {id} (saved ones only),
+  restore-version {id, confirm: true}: replaces the whole file with that
+  version for everyone. Penpot stores the state before it as an automatic
+  version (the result names it, to go back); nothing else is saved for you:
+  save-version first to keep a named one. \`id\` may be the exact label.
+  Read the file again after a restore.
 `;
 
 const PROTOTYPE_GUIDE = `# Prototype and export settings

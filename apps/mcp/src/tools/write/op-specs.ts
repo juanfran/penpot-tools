@@ -336,6 +336,18 @@ const PAGES = {
   },
   'create-file': { fields: { name: req(str), projectId: str } },
   'rename-file': { fields: { name: req(str) } },
+  'duplicate-file': { fields: { name: str } },
+  'move-file': { fields: { projectId: req(str) } },
+  'delete-file': {
+    fields: { confirm: { kind: 'string', noun: "the file's exact name" }, force: bool },
+  },
+  'restore-file': { fields: {} },
+  'save-version': { fields: { label: req(str) } },
+  'restore-version': {
+    fields: { id: req({ ...str, noun: 'a version id or its exact label' }), confirm: bool },
+  },
+  'rename-version': { fields: { id: req(str), label: req(str) } },
+  'delete-version': { fields: { id: req(str) } },
 } satisfies Record<string, OpSpec>;
 
 // --- comments -------------------------------------------------------------

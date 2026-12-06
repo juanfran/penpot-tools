@@ -179,3 +179,69 @@ export function fetchTeamMembers(token: string, teamId: string): Promise<TeamMem
 export function fetchFileTeam(token: string, fileId: string): Promise<{ id: string }> {
   return rpcJson<{ id: string }>(token, 'get-team', { fileId });
 }
+
+// ---------------------------------------------------------------------------
+// Streamed (server-sent events) commands
+// ---------------------------------------------------------------------------
+
+/** The events of a `text/event-stream` body, in order. */
+export function parseEventStream(text: string): Array<{ event: string; data: unknown }> {
+  const out: Array<{ event: string; data: unknown }> = [];
+  for (const block of text.split(/\r?\n\r?\n/)) {
+    let event = 'message';
+    const data: string[] = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+    }
+    if (!data.length) continue;
+    const raw = data.join('\n');
+    let parsed: unknown = raw;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      /* keep the text */
+    }
+    out.push({ event, data: parsed });
+  }
+  return out;
+}
+
+/**
+ * A command Penpot answers as a stream of events (`restore-deleted-team-files`):
+ * progress events, then `end` with the result or `error`. Resolves to the
+ * `end` data; an `error` event throws `PenpotApiError`, like an error answer.
+ */
+export async function rpcEventStream<T>(token: string, method: string, body: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${getPenpotBase()}/api/rpc/command/${method}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Token ${token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'x-client': CLIENT_NAME,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(RPC_TIMEOUT_MS * 4),
+    });
+  } catch (cause) {
+    throw new PenpotNetworkError(method, cause);
+  }
+  if (!res.ok || !(res.headers.get('content-type') ?? '').includes('event-stream'))
+    return answer<T>(method, res);
+  const events = parseEventStream(await res.text());
+  const error = events.find((e) => e.event === 'error');
+  if (error) {
+    const data =
+      error.data && typeof error.data === 'object'
+        ? (error.data as Record<string, unknown>)
+        : { hint: String(error.data) };
+    throw new PenpotApiError(method, 400, data);
+  }
+  const end = events.find((e) => e.event === 'end');
+  if (!end)
+    throw new PenpotNetworkError(method, new Error('the event stream ended without a result'));
+  return end.data as T;
+}
