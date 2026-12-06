@@ -503,11 +503,14 @@ async function measureIn(
           inner.style.justifyItems = 'start';
           inner.style.alignItems = 'start';
           inner.style.width = 'max-content';
-          const widthOf = (el: HTMLElement) => {
-            const v = parseFloat(el.getAttribute('data-viewport') ?? '');
-            return v > 0 ? Math.round(v) : track;
-          };
-          inner.style.gridTemplateColumns = flow.map((el) => `${widthOf(el)}px`).join(' ');
+          // (no named helpers in here: tsx's keepNames would wrap them in an
+          // `__name` call the page does not define)
+          inner.style.gridTemplateColumns = flow
+            .map((el) => {
+              const v = parseFloat(el.getAttribute('data-viewport') ?? '');
+              return `${v > 0 ? Math.round(v) : track}px`;
+            })
+            .join(' ');
           flow.forEach((el, i) => {
             el.style.setProperty('grid-column', String(i + 1), 'important');
             el.style.setProperty('grid-row', '1', 'important');
