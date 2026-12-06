@@ -17,6 +17,16 @@
 import type { Page, Shape } from '../penpot.types';
 import type { ConverterContext, FontInfo } from './types';
 import { convertPage, convertShape } from './index';
+import { applyExportPasses, dedupeIcons, type CodeLibrary, type ComponentUse } from './code-export';
+import {
+  elements,
+  parseFragment,
+  serializeNode,
+  serializeNodes,
+  splitTopLevel,
+} from './utils/html-tree';
+
+export type { CodeLibrary, ComponentUse } from './code-export';
 
 // Note on what this module deliberately does NOT do: structural cleanup
 // (collapsing `<frame><text>…</text></frame>` into `<frame>…</frame>`,
@@ -80,6 +90,12 @@ export interface ShapeCodeOptions {
   includeDataAttrs?: boolean;
   /** Per-file rules driving semantic-tag overrides. Empty / undefined = all `<div>`. */
   rules?: SemanticRule[];
+  /**
+   * Library colours / typographies / components (the file's and its linked
+   * libraries'): library colours become CSS variables, typographies classes,
+   * component copies are named. Without it copies are named after their layer.
+   */
+  library?: CodeLibrary;
 }
 
 export interface ShapeCodeResult {
@@ -96,6 +112,18 @@ export interface ShapeCodeResult {
    * reference a shape inside the generated code (e.g. design comments).
    */
   classByShapeId: Record<string, string>;
+  /**
+   * The design system the code uses, as CSS: a `:root` block with every
+   * `var(--…)` the code references (tokens, library colours; value = its
+   * fallback) and the `typo-…` typography classes.
+   */
+  designCss: string;
+  /** Component copies in the code, by component (and variant). */
+  components: ComponentUse[];
+  /** Repeated icons defined once (`<symbol>`s / JSX components). */
+  iconDefs: number;
+  /** Shape id → estimated characters of its part of `code` + `css`. */
+  sizeByShapeId: Record<string, number>;
 }
 
 /**
@@ -153,27 +181,137 @@ function withTagOverrides(
   };
 }
 
+/**
+ * The code-export passes (`code-export.ts`) on the converter's HTML, and
+ * the HTML back with inline styles. The icon definitions (HTML sprite / JSX
+ * components) are returned apart: they are placed before the code.
+ */
+export function exportPasses(
+  html: string,
+  allObjects: Record<string, Shape>,
+  options: Pick<ShapeCodeOptions, 'format' | 'library'>,
+): {
+  html: string;
+  iconDefs: string;
+  iconCount: number;
+  typographyClasses: Map<string, string>;
+  components: ComponentUse[];
+  rawSizes: Map<string, number>;
+} {
+  const nodes = parseFragment(html);
+  if (!nodes)
+    return {
+      html,
+      iconDefs: '',
+      iconCount: 0,
+      typographyClasses: new Map(),
+      components: [],
+      rawSizes: new Map(),
+    };
+  const { typographyClasses, components } = applyExportPasses(nodes, allObjects, {
+    library: options.library,
+    format: options.format,
+  });
+  const icons = dedupeIcons(nodes, options.format);
+  const rawSizes = new Map<string, number>();
+  for (const el of elements(nodes)) {
+    const id = el.attrs.get('data-id');
+    if (id) rawSizes.set(id, serializeNode(el).length);
+  }
+  return {
+    html: serializeNodes(nodes),
+    iconDefs: icons.defs,
+    iconCount: icons.count,
+    typographyClasses,
+    components,
+    rawSizes,
+  };
+}
+
+/**
+ * The code export with inline styles (what `shapeToCode` turns into classes),
+ * for the screenshot suite: `html` (icon sprite first) and the `css` its
+ * typography classes need.
+ */
+export async function codeExportInline(
+  shape: Shape,
+  allObjects: Record<string, Shape>,
+  ctx: ConverterContext,
+  library?: CodeLibrary,
+): Promise<{ html: string; css: string; fonts: FontInfo[] }> {
+  const innerCtx = withTagOverrides(ctx, [], allObjects);
+  const { html, fonts } = await convertShape(shape, allObjects, innerCtx);
+  const out = exportPasses(html, allObjects, { format: 'html', library });
+  return {
+    html: compactStyleAttrs(mergeDesignClasses(out.iconDefs + out.html, 'class')),
+    css: typographyCss(out.typographyClasses),
+    fonts,
+  };
+}
+
+function typographyCss(classes: Map<string, string>): string {
+  return [...classes].map(([cls, decls]) => `.${cls} { ${decls} }`).join('\n');
+}
+
+const VAR_RE = /var\(--([\w-]+),\s*((?:[^()]|\([^()]*\))*)\)/g;
+
+/** `:root` with every `var(--name, fallback)` in `text` (first fallback wins). */
+export function rootVarsCss(text: string): string {
+  const vars = new Map<string, string>();
+  for (const m of text.matchAll(VAR_RE)) if (!vars.has(m[1]!)) vars.set(m[1]!, m[2]!.trim());
+  if (!vars.size) return '';
+  const lines = [...vars].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `  --${k}: ${v};`);
+  return `:root {\n${lines.join('\n')}\n}`;
+}
+
+/** `data-ds-class` (design-system classes) merged in front of the element's class. */
+function mergeDesignClasses(html: string, classAttr: 'class' | 'className'): string {
+  return html.replace(/<[a-zA-Z][^>]*\sdata-ds-class="[^"]*"[^>]*>/g, (tagText) => {
+    const ds = /\sdata-ds-class="([^"]*)"/.exec(tagText)![1]!;
+    let t = tagText.replace(/\sdata-ds-class="[^"]*"/, '');
+    const re = new RegExp(`\\s${classAttr}="([^"]*)"`);
+    if (re.test(t)) t = t.replace(re, (_m, c: string) => ` ${classAttr}="${ds} ${c}"`);
+    else t = t.replace(/^<([a-zA-Z][\w-]*)/, `<$1 ${classAttr}="${ds}"`);
+    return t;
+  });
+}
+
 async function finishCode(
   html: string,
   allObjects: Record<string, Shape>,
   options: ShapeCodeOptions,
-): Promise<{ code: string; css: string; classByShapeId: Record<string, string> }> {
+): Promise<{
+  code: string;
+  css: string;
+  classByShapeId: Record<string, string>;
+  designCss: string;
+  components: ComponentUse[];
+  iconDefs: number;
+  sizeByShapeId: Record<string, number>;
+}> {
   const classAttr = options.format === 'jsx' ? 'className' : 'class';
   const names = new Map<string, string>();
   for (const [id, s] of Object.entries(allObjects)) {
     if (s.name) names.set(id, s.name);
   }
+  const passed = exportPasses(html, allObjects, options);
   const {
     html: classed,
     css,
     classByShapeId,
   } = options.styling === 'tailwind'
-    ? { html: stylesToTailwind(html, classAttr), css: '', classByShapeId: {} }
-    : stylesToCssClasses(html, classAttr, names);
+    ? { html: stylesToTailwind(passed.html, classAttr), css: '', classByShapeId: {} }
+    : stylesToCssClasses(passed.html, classAttr, names);
+  const merged = mergeDesignClasses(classed, classAttr);
 
   // Class extraction depends on `data-id`; only strip after.
-  const kept = options.includeDataAttrs ? classed : stripDataAttrs(classed);
-  const stripped = options.format === 'jsx' ? jsxSvgAttrs(kept) : kept;
+  const kept = options.includeDataAttrs ? merged : stripDataAttrs(merged);
+  const body = passed.iconDefs
+    ? options.format === 'jsx'
+      ? `${passed.iconDefs}\n\n${kept}`
+      : `${passed.iconDefs}\n${kept}`
+    : kept;
+  const stripped = options.format === 'jsx' ? jsxSvgAttrs(body) : body;
   const fileName = options.format === 'jsx' ? 'shape.jsx' : 'shape.html';
   const oxfmt = await import('oxfmt');
   // `htmlWhitespaceSensitivity: 'css'` (oxfmt's default, matching Prettier)
@@ -189,8 +327,25 @@ async function finishCode(
   // context.
   const code = options.format === 'jsx' ? formatted.replace(/;\s*$/, '\n') : formatted;
   const cssOut = css ? (await oxfmt.format('shape.css', css)).code : '';
+  const typo = typographyCss(passed.typographyClasses);
+  const designRaw = [rootVarsCss(`${code}\n${cssOut}\n${typo}`), typo].filter(Boolean).join('\n');
+  const designCss = designRaw ? (await oxfmt.format('design.css', designRaw)).code : '';
 
-  return { code, css: cssOut, classByShapeId };
+  // each layer's share of the output, from its share of the passes' HTML
+  const total = passed.html.length || 1;
+  const ratio = (code.length + cssOut.length) / total;
+  const sizeByShapeId: Record<string, number> = {};
+  for (const [id, n] of passed.rawSizes) sizeByShapeId[id] = Math.round(n * ratio);
+
+  return {
+    code,
+    css: cssOut,
+    classByShapeId,
+    designCss,
+    components: passed.components,
+    iconDefs: passed.iconCount,
+    sizeByShapeId,
+  };
 }
 
 /**
@@ -402,15 +557,17 @@ export function declToTailwind(prop: string, value: string): string | null {
     case 'width':
       if (v === '100%') return 'w-full';
       if (v === 'auto') return 'w-auto';
+      if (v === 'fit-content') return 'w-fit';
       return len('w', v);
     case 'height':
       if (v === '100%') return 'h-full';
       if (v === 'auto') return 'h-auto';
+      if (v === 'fit-content') return 'h-fit';
       return len('h', v);
     case 'min-width':
-      return `min-w-[${tw(v)}]`;
+      return v === '0' || v === '0px' ? 'min-w-0' : `min-w-[${tw(v)}]`;
     case 'min-height':
-      return `min-h-[${tw(v)}]`;
+      return v === '0' || v === '0px' ? 'min-h-0' : `min-h-[${tw(v)}]`;
     case 'max-width':
       return `max-w-[${tw(v)}]`;
     case 'max-height':
@@ -644,7 +801,7 @@ const PX_RE = /(^|[\s(,])(-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)px\b/gi;
 
 /** A 4-value box shorthand (`padding`, `margin`, `border-radius`) at its shortest. */
 function shortBox(v: string): string {
-  const p = v.split(/\s+/);
+  const p = splitTopLevel(v, ' ');
   if (p.length !== 4) return v;
   const [t, r, b, l] = p;
   if (r !== l) return v;
@@ -745,11 +902,14 @@ function jsxSvgAttrs(html: string): string {
 const DATA_ATTR_RE = /\s+data-[a-z][a-z0-9-]*="[^"]*"/gi;
 
 /**
- * Remove every `data-*="..."` attribute from the HTML. The converter's output
- * carries `data-id`, `data-type`, `data-name`, `data-penpot-*` to power the
- * inspector — none of which the user wants when pasting the code into their
- * own project.
+ * Remove the converter's `data-*="..."` attributes from the HTML (`data-id`,
+ * `data-type`, `data-name`, `data-penpot-*` power the inspector, not the
+ * user's project). `data-component` / `data-variant` / `data-main` stay:
+ * they say which component a copy is.
  */
 export function stripDataAttrs(html: string): string {
-  return html.replace(DATA_ATTR_RE, '');
+  return html.replace(DATA_ATTR_RE, (m) => (KEPT_DATA_ATTR_RE.test(m) ? m : ''));
 }
+
+/** What the code keeps for the developer: which component a copy is. */
+const KEPT_DATA_ATTR_RE = /^\s+data-(component|variant|main)=/;

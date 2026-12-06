@@ -19,13 +19,15 @@ packages/converter/src/
     comments.ts             # anchorThreads() — maps Penpot comment pins onto layers (shared by MCP + viewer)
 
     shape-code.ts           # shapeToCode()/pageToCode(): code export (CSS classes / Tailwind) for the MCP get_html + viewer
+    code-export.ts          # applyExportPasses()/dedupeIcons(): design-system passes of the code export (see "Code export")
     shapes/                 # dispatch.ts + frame/rect/circle/group/text/image/path/bool/svg-raw; vector-svg.ts (compact icons)
     visual/                 # base/fills/strokes/shadows/radius/blur/blend/position
     layout/                 # flex/grid/layout-item
 
     utils/
       html.ts               # tag(), escapeHtml()
-      css.ts                # px() — formats number as "120px"
+      css.ts                # px(), num()/trimFloatNoise() — float32 noise rounded to 4 decimals
+      html-tree.ts          # tiny parser/serializer for the converter's own HTML (code-export passes)
       style.ts              # mergeStyles() — joins CSS strings, merges box-shadow/transform
       color.ts              # hexOpacityToCss()
       transform.ts          # matrixToCss(), isIdentityMatrix()
@@ -146,9 +148,18 @@ Always `border-radius: 50%;` regardless of whether width equals height.
 - **JSX**: svg presentation attributes in React spelling (`strokeWidth`, `fillRule`, …).
 - **Declarations** (`pruneDeclarations`, both stylings): initial / no-op values dropped (`border-radius: 0`, zero gaps, `flex-direction: row`, `flex-wrap: nowrap`, `opacity: 1`, `justify-content: flex-start` on flex, zero padding/margin on tags without UA padding/margin, `text-transform: none` on the text `<p>`, `text-transform: unset` anywhere, `column-gap` on a non-wrapping flex column / `row-gap` on a non-wrapping row), `0px` → `0`, px to ≤ 2 decimals (exponent noise like `3.19e-7px` → `0`), 4-value boxes collapsed. Tailwind uses `left-0` / `p-0` … for zeros and drops the space after commas (`rgba(71,97,142,0.05)`).
 
+Design-system passes (`code-export.ts`, run on the compact HTML before classes / Tailwind; layers known by `data-id`):
+
+- **Tokens**: every applied token the style shows (radius, padding, margin, gap, sizes, opacity, stroke width, shadow, text font props, typography) becomes `var(--token, value)`; `designCss` lists each used var once in `:root`.
+- **Library** (`ShapeCodeOptions.library`: colours, typographies, components of the file + its linked libraries, loaded by the MCP): a `fillColorRefId` / `strokeColorRefId` colour is `var(--color-<name>, value)`; a `typographyRefId` text is one `typo-<name>` class (its declarations leave the paragraph and are defined in `designCss`).
+- **Components**: copies get `data-component` (+ `data-variant`), mains `data-main`; kept by `stripDataAttrs`; `components` summarises them (name, variant, count, main id; the layer name when the library is not loaded).
+- **Sizing**: in a flex parent, fill on the main axis is `flex: 1` + `min-<dim>: 0` (no length), across `align-self: stretch` (no length) when the parent's cross size is definite; hug drops the length only when the stored size equals the content's (`canHug`: flex, no wrap, no border, no fill / rotated children). Texts keep px (a font fallback changes their hug size).
+- **Icons**: a one-colour svg paints `currentColor` (colour on the svg's `color`); identical svgs (≥ 80 chars, no ids) used twice or more are defined once: HTML `<symbol>` + `<use>`, JSX a component.
+- `sizeByShapeId`: each layer's estimated share of the output (MCP `get_html` outline past `maxChars`).
+
 `text-align: left` stays: a host ancestor (or a `button` / heading tag rule) may centre text, and the converted fragment must not inherit it. Paint-less rects are kept on purpose: a transparent rect named `close-btn` is a hit area the developer needs to see (inside an icon they disappear with the merge).
 
-The screenshot suite renders every fixture a second time this way (`code-export output matches the read-mode baselines`) against the same baselines. Only `icon-header` has its own `icon-header-code` baseline: read mode gives each path its own `<svg>` at a fractional offset, which Chrome snaps to a whole pixel, while the icon's single svg keeps the half pixel (as Penpot's render does).
+The screenshot suite renders every fixture a second time this way (`code-export output matches the read-mode baselines`) against the same baselines. The code cases run the design-system passes too (`codeExportInline`, library built from the fixture's refs). `nav-sidebar` (component copies, library colours / typographies, a repeated icon, fill / hug) exercises every pass. Only `icon-header` has its own `icon-header-code` baseline: read mode gives each path its own `<svg>` at a fractional offset, which Chrome snaps to a whole pixel, while the icon's single svg keeps the half pixel (as Penpot's render does).
 
 ## Integration tests (visual regression)
 

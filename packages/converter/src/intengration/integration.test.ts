@@ -5,7 +5,8 @@ import type { ConverterContext } from '../converter/index';
 import { extractTokens } from '../converter/tokens';
 import { getPage } from './utils';
 import { mount } from './mount';
-import { compactStyleAttrs } from '../converter/shape-code';
+import { codeExportInline, type CodeLibrary } from '../converter/shape-code';
+import type { Shape } from '../penpot.types';
 
 // Deterministic placeholder for image fills so screenshots don't depend on network.
 // 1x1 PNG with a neutral gray pixel.
@@ -298,6 +299,58 @@ describe('integration', () => {
   });
 });
 
+// A component-built sidebar (synthetic, nav-sidebar.json): nested flex
+// boards with fill / hug sizing, component copies, library colours and
+// typographies, a repeated icon.
+describe('design-system sidebar', () => {
+  it('nav sidebar', async () => {
+    const page = getPage('nav-sidebar');
+    const { html, fonts } = await convertShape(page.objects['sidebar'], page.objects, ctx);
+    const el = await mount({ html, fonts });
+    await expect(el).toMatchScreenshot('nav-sidebar');
+  });
+});
+
+/**
+ * A library for the colour / typography refs the fixture's layers carry,
+ * built from the values they hold: the code-export passes then turn them
+ * into CSS variables and typography classes, which must draw the same.
+ */
+function libraryFromRefs(objects: Record<string, Shape>): CodeLibrary {
+  const colors: NonNullable<CodeLibrary['colors']> = {};
+  const typographies: NonNullable<CodeLibrary['typographies']> = {};
+  const visit = (n: unknown): void => {
+    if (!n || typeof n !== 'object') return;
+    const r = n as Record<string, unknown>;
+    for (const key of ['fills', 'strokes']) {
+      for (const f of (r[key] as Record<string, unknown>[] | undefined) ?? []) {
+        const ref = (f['fillColorRefId'] ?? f['strokeColorRefId']) as string | undefined;
+        const color = (f['fillColor'] ?? f['strokeColor']) as string | undefined;
+        if (ref && color && !colors[ref])
+          colors[ref] = {
+            name: `ref ${ref.slice(0, 4)}`,
+            color,
+            opacity: (f['fillOpacity'] ?? f['strokeOpacity'] ?? 1) as number,
+          };
+      }
+    }
+    const typo = r['typographyRefId'] as string | undefined;
+    if (typo && !typographies[typo] && r['fontSize'])
+      typographies[typo] = {
+        name: `typo ${typo.slice(0, 4)}`,
+        fontFamily: r['fontFamily'] as string,
+        fontSize: r['fontSize'] as string,
+        fontWeight: (r['fontWeight'] as string) ?? '400',
+        lineHeight: r['lineHeight'] as string,
+        letterSpacing: (r['letterSpacing'] as string) ?? '0',
+        textTransform: (r['textTransform'] as string) ?? 'none',
+      };
+    for (const v of Object.values(r)) if (v && typeof v === 'object') visit(v);
+  };
+  for (const s of Object.values(objects)) visit(s);
+  return { colors, typographies };
+}
+
 // The code-export output (`shapeToCode` / MCP `get_html`) is the same tree
 // with `compact: true` (box-relative rounded SVG, one <svg> per icon, lean
 // spans) and no-op declarations pruned. It must draw
@@ -346,17 +399,21 @@ describe('code-export output matches the read-mode baselines', () => {
     // code export draws the path at 10.5 inside the icon's one svg, as
     // Penpot's single-svg render does. A ≤ 1px anti-aliasing difference.
     ['icon-header', 'header', 'icon-header-code'],
+    // Every design-system pass fires here: vars for library colours,
+    // typography classes, data-component copies, fill / hug, <symbol>/<use>.
+    ['nav-sidebar', 'sidebar', 'nav-sidebar'],
   ];
 
   it.each(cases)('%s (%s)', async (fixture, shapeId, baseline, withTokens) => {
     const page = getPage(fixture);
     const tokens = withTokens ? extractTokens(page.objects) : undefined;
-    const { html, fonts } = await convertShape(page.objects[shapeId], page.objects, {
-      ...ctx,
-      tokens,
-      compact: true,
-    });
-    const el = await mount({ html: compactStyleAttrs(html), fonts, tokens });
+    const { html, css, fonts } = await codeExportInline(
+      page.objects[shapeId],
+      page.objects,
+      { ...ctx, tokens, compact: true },
+      libraryFromRefs(page.objects),
+    );
+    const el = await mount({ html, css, fonts, tokens });
     await expect(el).toMatchScreenshot(baseline);
   });
 });
