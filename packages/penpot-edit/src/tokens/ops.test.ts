@@ -550,4 +550,16 @@ describe('planTokens: no-op detection', () => {
   });
 });
 
+describe('unknown token names', () => {
+  it('suggest close names', () => {
+    const { file, rect: r, pageId } = themedFile();
+    expect(() => planApplyToken(file, { pageId, shapeIds: [r.id], token: 'color.gb' })).toThrow(
+      /does not exist in any set; did you mean "color.bg"/,
+    );
+    expect(() => planTokens(file, { op: 'delete-token', name: 'space.bse' })).toThrow(
+      /token "space.bse" not found; did you mean "space.base"/,
+    );
+  });
+});
+
 void (null as unknown as Uuid);

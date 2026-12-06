@@ -65,8 +65,8 @@ export interface RecordedRequest {
 export interface FakeReply {
   status: number;
   body?: unknown;
-  /** Defaults to application/json. */
-  contentType?: string;
+  /** Defaults to application/json. A list sends the header once per value. */
+  contentType?: string | string[];
 }
 
 export type FakeHandler = (req: RecordedRequest) => FakeReply | undefined;
@@ -274,10 +274,12 @@ function send(res: ServerResponse, reply: FakeReply): void {
   const payload =
     reply.body === undefined
       ? ''
-      : typeof reply.body === 'string'
+      : typeof reply.body === 'string' || Buffer.isBuffer(reply.body)
         ? reply.body
         : JSON.stringify(reply.body);
-  res.writeHead(reply.status, { 'content-type': contentType });
+  // a list sends the header once per value (as some proxies do)
+  res.setHeader('content-type', contentType);
+  res.writeHead(reply.status);
   res.end(payload);
 }
 
@@ -573,7 +575,15 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
         body: await parseBody(raw, contentType),
         status: 0,
       };
-      const reply = match ? answer(rec, req.headers.authorization) : { status: 404, body: '' };
+      // other paths (assets…): only what a test registered with on('', …)
+      const other = () => {
+        for (const handler of overrides.get('') ?? []) {
+          const r = handler(rec);
+          if (r) return r;
+        }
+        return { status: 404, body: '' };
+      };
+      const reply = match ? answer(rec, req.headers.authorization) : other();
       rec.status = reply.status;
       requests.push(rec);
       send(res, reply);

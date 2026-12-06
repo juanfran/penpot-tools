@@ -581,7 +581,12 @@ class CommentSession {
       shapeId = hit.shapeId;
       pageId = hit.pageId;
     } else if (shapeId) {
-      pageId = pageForShapes(file, this.pageArg, [shapeId], viewerPageOf(this.ids, file.id)).pageId;
+      pageId = pageForShapes(
+        file,
+        this.pageArg,
+        [shapeId],
+        this.ids.pageId ?? viewerPageOf(this.ids, file.id),
+      ).pageId;
     } else {
       pageId = pageOf(file, this.ids.pageId);
     }

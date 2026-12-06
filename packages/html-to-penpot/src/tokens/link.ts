@@ -16,6 +16,7 @@
  * the tokens afterwards).
  */
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
+import { suggestNames } from '@penpot-tools/penpot-model';
 import type { TokenClaim, TokenRef } from './extract';
 
 /** One token of the target file. */
@@ -100,7 +101,10 @@ export class TokenLinker {
     const plain = ref.css.replace(/\\(.)/g, '$1');
     const list = this.byKey.get(key(ref.css));
     if (!list?.length) {
-      warn(`--${ref.css} is not a token in this file; the value was used without a link`);
+      const near = suggestNames(key(ref.css), this.byKey.keys()).map((k) => `var(--${k})`);
+      warn(
+        `--${ref.css} is not a token in this file; the value was used without a link${near.length ? `; did you mean ${near.join(', ')}?` : ''}`,
+      );
       return null;
     }
     if (list.length === 1) return list[0]!;

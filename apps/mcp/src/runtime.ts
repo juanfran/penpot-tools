@@ -45,6 +45,7 @@ import {
   type FileNoticeSource,
 } from './call-notices.ts';
 import { CLIENT_NAME } from './client-name.ts';
+import { resetSession } from './session.ts';
 import { getStateBaseUrl, requireToken } from './state.ts';
 
 /** What the tools need from a Penpot client. `PenpotClient` implements all of it. */
@@ -128,6 +129,7 @@ export function configureRuntime(next: RuntimeConfig): void {
   contexts.clear();
   journal = null;
   snapshots.clear();
+  resetSession();
   patched.clear();
   uploads.clear();
   writeFiles.clear();

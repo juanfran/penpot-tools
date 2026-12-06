@@ -42,6 +42,7 @@ import {
   textGrowForSizing,
 } from '@penpot-tools/html-to-penpot';
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
+import { didYouMeanNames } from '@penpot-tools/penpot-model';
 import { parseStyle, parsePx, splitTopLevel, valuesEqual, fmtPx, type DeclMap } from './css.ts';
 import {
   ATTR,
@@ -423,6 +424,42 @@ function index(
   return into;
 }
 
+const PAGE_POSITION = ['position', 'top', 'left', 'right', 'bottom', 'inset'] as const;
+const LEADING_TRANSLATE = /^\s*translate\([^)]*\)\s*/;
+
+/**
+ * Page mode: a top-level layer is placed on the page by `position:absolute`
+ * + `transform:translate(x, y)` (as the page's editable markup writes it).
+ * An existing one sent without that (e.g. a board's own markup, read with
+ * it as target, pasted as the page) would land at 0,0: it keeps its place
+ * instead, its rotation / flip (the rest of `transform`) as the markup says.
+ */
+function keepPagePositions(
+  tops: readonly TNode[],
+  baseById: ReadonlyMap<Uuid, TNode>,
+  warnings: string[],
+): void {
+  for (const t of tops) {
+    const b = t.existing ? baseById.get(t.key) : undefined;
+    if (!b) continue;
+    const pos = t.style.get('position');
+    if (pos === 'absolute' || pos === 'fixed') continue;
+    for (const k of PAGE_POSITION) {
+      const v = b.style.get(k);
+      if (v === undefined) t.style.delete(k);
+      else t.style.set(k, v);
+    }
+    const move = LEADING_TRANSLATE.exec(b.style.get('transform') ?? '')?.[0].trim();
+    const own = (t.style.get('transform') ?? '').replace(LEADING_TRANSLATE, '').trim();
+    const transform = [move, own && own !== 'none' ? own : ''].filter(Boolean).join(' ');
+    if (transform) t.style.set('transform', transform);
+    else t.style.delete('transform');
+    warnings.push(
+      `${t.label}: top-level layer without its page position (position:absolute + transform:translate, as page markup has it): kept where it is`,
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Tokens
 // ---------------------------------------------------------------------------
@@ -608,6 +645,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       `data-id="${d}" appears twice; to duplicate a layer, remove data-id (and its children's) from the copy`,
     );
 
+  if (pageMode) keepPagePositions(newTree, baseById, warnings);
   if (!pageMode) {
     const tops = newTree.filter((t) => t);
     if (tops.length !== 1 || tops[0]!.key !== targetId) {
@@ -1880,7 +1918,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       const typo = t.el.attrs.get(ATTR.typography);
       if (typo) {
         const found = findTypography(file, typo);
-        if (!found) errors.push(`${t.label}: typography "${typo}" not found in this file`);
+        if (!found) errors.push(`${t.label}: ${typographyNotFound(file, typo)}`);
         else shape['content'] = applyTypography(shape['content'] as Rec, found, file.id);
       }
     }
@@ -2164,6 +2202,15 @@ function findTypography(file: ReplicaFile, name: string): Rec | undefined {
   return findTypographyIn(all, name) as unknown as Rec | undefined;
 }
 
+/** `typography "X" not found in this file; did you mean "Heading / H1"?` */
+function typographyNotFound(file: ReplicaFile, name: string): string {
+  const names = Object.values(file.data.typographies ?? {}).map((t) => {
+    const r = t as unknown as { name: string; path?: string | null };
+    return [r.path, r.name].filter(Boolean).join(' / ');
+  });
+  return `typography "${name}" not found in this file${didYouMeanNames(name, names)}`;
+}
+
 function findImageMeta(
   objects: Objects,
   file: ReplicaFile,
@@ -2404,7 +2451,7 @@ function planTextEdit(
     if (nt === undefined) content = removeTypography(content);
     else {
       const typo = findTypography(file, nt);
-      if (!typo) ctx.errors.push(`${t.label}: typography "${nt}" not found in this file`);
+      if (!typo) ctx.errors.push(`${t.label}: ${typographyNotFound(file, nt)}`);
       else content = applyTypography(content, typo, file.id);
     }
     contentChanged = true;

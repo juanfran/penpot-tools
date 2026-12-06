@@ -116,6 +116,8 @@ export interface ScreenshotOutput {
 export interface OutputPathOptions {
   /** Replace an existing regular file. Symbolic links are always refused. */
   overwrite?: boolean;
+  /** Extensions the path may end in (default: `png`). Empty: any. */
+  extensions?: readonly string[];
 }
 
 /**
@@ -125,13 +127,16 @@ export interface OutputPathOptions {
  */
 export async function prepareOutputPath(
   outputPath: string,
-  { overwrite = false }: OutputPathOptions = {},
+  { overwrite = false, extensions = ['png'] }: OutputPathOptions = {},
 ): Promise<string> {
   if (!isAbsolute(outputPath)) {
     throw new Error(`outputPath must be an absolute path, got "${outputPath}".`);
   }
-  if (!/\.png$/i.test(outputPath)) {
-    throw new Error(`outputPath must end in .png, got "${outputPath}".`);
+  const ext = /\.([a-z0-9]+)$/i.exec(outputPath)?.[1]?.toLowerCase() ?? '';
+  if (extensions.length && !extensions.includes(ext)) {
+    throw new Error(
+      `outputPath must end in ${extensions.map((e) => `.${e}`).join(' or ')}, got "${outputPath}".`,
+    );
   }
   const target = resolve(outputPath);
   const stat = await lstat(target).catch((err: NodeJS.ErrnoException) => {
@@ -159,8 +164,16 @@ export async function saveScreenshot(
   outputPath: string,
   options: OutputPathOptions = {},
 ): Promise<{ path: string; bytes: number }> {
+  return saveBytes(Buffer.from(shot.base64, 'base64'), outputPath, options);
+}
+
+/** `saveScreenshot` for any bytes (`extensions` decides what the path may end in). */
+export async function saveBytes(
+  data: Buffer,
+  outputPath: string,
+  options: OutputPathOptions = {},
+): Promise<{ path: string; bytes: number }> {
   const target = await prepareOutputPath(outputPath, options);
-  const data = Buffer.from(shot.base64, 'base64');
   await mkdir(dirname(target), { recursive: true });
   // O_NOFOLLOW / O_EXCL close the gap between the check above and the write.
   const flags =

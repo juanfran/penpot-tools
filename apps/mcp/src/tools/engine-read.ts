@@ -35,7 +35,8 @@ const ROOT = '00000000-0000-0000-0000-000000000000';
 const LAYERS_PER_GROUP = 3;
 
 /**
- * Lint issues as text, compact: errors one line each, in full. Warnings and
+ * Lint issues as text, compact: errors all listed, identical ones on one
+ * line (first layers by path, the rest by id). Warnings and
  * infos with the same check, message and fix are grouped ("N layers: …",
  * the first few layers named), and each check lists at most `maxPerCheck`
  * such lines per severity, the rest counted. Infos are only counted unless
@@ -49,8 +50,26 @@ export function formatLintIssues(
   const layer = (i: LintIssue) => `${i.path || i.name} (${i.shapeId})`;
   const tail = (i: LintIssue) => `${i.message}${i.fix ? ` → ${i.fix}` : ''}`;
   const lines: string[] = [];
-  for (const i of issues)
-    if (i.severity === 'error') lines.push(`error ${i.check} ${layer(i)}: ${tail(i)}`);
+  // errors: every layer, but one line per identical problem (the first
+  // layers named with their paths, the rest by id)
+  const errors = new Map<string, LintIssue[]>();
+  for (const i of issues) {
+    if (i.severity !== 'error') continue;
+    const k = `${i.check}\n${tail(i)}`;
+    errors.set(k, [...(errors.get(k) ?? []), i]);
+  }
+  for (const g of errors.values()) {
+    const first = g[0]!;
+    if (g.length === 1) {
+      lines.push(`error ${first.check} ${layer(first)}: ${tail(first)}`);
+      continue;
+    }
+    const named = g.slice(0, LAYERS_PER_GROUP).map(layer).join('; ');
+    const rest = g.slice(LAYERS_PER_GROUP).map((i) => i.shapeId);
+    lines.push(
+      `error ${first.check} ${g.length} layers: ${tail(first)} — ${named}${rest.length ? `; +${rest.length} more: ${rest.join(', ')}` : ''}`,
+    );
+  }
 
   for (const severity of ['warning', 'info'] as const) {
     const of = issues.filter((i) => i.severity === severity);
@@ -134,12 +153,13 @@ export async function editableMarkup(args: {
   const ids = await resolveIds(args);
   const ctx = await engine(await requireToken());
   const file = await ctx.store.get(ids.fileId as Uuid);
-  const viewer = viewerPageOf(ids, file.id);
+  // the page the session or the viewer is on for this file
+  const viewer = ids.pageId ?? viewerPageOf(ids, file.id);
   const picked = pageForShapes(file, args.pageId, args.shapeId ? [args.shapeId] : [], viewer);
   const { pageId } = picked;
   const note =
     picked.note ??
-    (!args.pageId && !args.shapeId && !viewer ? firstPageNote(file, ids.selection) : undefined);
+    (!args.pageId && !args.shapeId && !viewer ? firstPageNote(file, ids) : undefined);
   const objects = file.data.pagesIndex[pageId as Uuid]!.objects as Record<
     string,
     { name?: string; type?: string }
@@ -320,7 +340,7 @@ export function registerEngineReadTools(server: McpServer): void {
         file,
         args.pageId,
         explicit.length ? explicit : ids.shapeId ? [ids.shapeId] : [],
-        viewerPageOf(ids, file.id),
+        ids.pageId ?? viewerPageOf(ids, file.id),
       );
       const rootIds = explicit.length
         ? explicit

@@ -62,21 +62,25 @@ export function looksEditable(markup: string): boolean {
 /**
  * Import mode understands `<img data-penpot-media-id>`; the dialect (and the
  * docs) use `<img src="penpot-media:<id>">`. Add the attributes the builder
- * needs (id, and the size/type when the upload is known).
+ * needs (id, size, type) from the file's media (session uploads included);
+ * `unknown` lists the ids the file has no media for (nothing to draw).
  */
 export function mediaForImport(
   markup: string,
-  known: Map<string, { width: number; height: number; mtype: string }>,
-): string {
-  return markup.replace(
+  media: Record<string, { width?: unknown; height?: unknown; mtype?: unknown } | undefined>,
+): { markup: string; unknown: string[] } {
+  const unknown: string[] = [];
+  const out = markup.replace(
     /<img\b([^>]*?)\bsrc\s*=\s*(["'])penpot-media:([0-9a-f-]{36})\2([^>]*)>/gi,
     (all, pre: string, q: string, id: string, post: string) => {
+      const m = media[id];
+      if (!m) unknown.push(id);
       if (/data-penpot-media-id/i.test(all)) return all;
-      const m = known.get(id);
       const extra = m
-        ? ` data-penpot-media-width="${m.width}" data-penpot-media-height="${m.height}" data-penpot-media-type="${m.mtype}"`
+        ? ` data-penpot-media-width="${Number(m.width)}" data-penpot-media-height="${Number(m.height)}" data-penpot-media-type="${String(m.mtype)}"`
         : '';
       return `<img${pre}src=${q}penpot-media:${id}${q} data-penpot-media-id="${id}"${extra}${post}>`;
     },
   );
+  return { markup: out, unknown: [...new Set(unknown)] };
 }

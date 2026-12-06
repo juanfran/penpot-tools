@@ -188,7 +188,9 @@ describe('guard on every tool', () => {
       id: '0b1c0de5-0000-4000-8000-000000000001',
     });
     expect(asset.isError).toBe(true);
-    expect(asset.text).toMatch(/^download_asset: Penpot asset fetch failed \(404\)/);
+    expect(asset.text).toMatch(
+      /^download_asset: 0 of 1 fetched\n.*Penpot asset fetch failed \(404\)/,
+    );
   });
 });
 

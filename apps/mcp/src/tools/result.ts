@@ -8,6 +8,7 @@
 import { PenpotApiError, PenpotNetworkError } from '@penpot-tools/penpot-edit';
 import { takeCallNotices, withCallNotices } from '../call-notices.ts';
 import type { McpContentBlock } from '../screenshot.ts';
+import { forgetFile, workingFile } from '../session.ts';
 import { explainPenpotError, noteTokenAnswer, PenpotAccessError } from '../state.ts';
 
 export interface ToolResult {
@@ -118,6 +119,13 @@ export function guard<A>(
         if (err instanceof PenpotApiError) {
           const token = opts.token?.();
           if (token) noteTokenAnswer(token, err.status, err.body);
+          // a file that is not there is not the session's file any more
+          if (err.status === 404 && (err.method ?? '').startsWith('get-file')) {
+            const given = (args as { fileId?: unknown } | undefined)?.fileId;
+            const working = workingFile()?.fileId;
+            const gone = typeof given === 'string' ? given : working;
+            if (gone) forgetFile(gone);
+          }
         }
         result = fail(errorText(err, tool));
       }

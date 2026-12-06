@@ -24,6 +24,7 @@ import { runLabelled } from '../ops/context.ts';
 import { PlanBuilder, type TokenWritePlan } from '../tokens/plan.ts';
 import { mapTextNodes } from '../tokens/text.ts';
 import { withStrokeColor } from '../tokens/write.ts';
+import { didYouMeanNames } from '../suggest.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -138,15 +139,25 @@ function find<T extends { id: Uuid; name: string; path?: string | null }>(
   );
 }
 
+/** `; did you mean "Brand / Primary"?` among the library's assets ('' when none is close). */
+function assetHint(items: unknown, ref: AssetRef): string {
+  const all = Object.values(
+    (items ?? {}) as Record<string, { name: string; path?: string | null }>,
+  );
+  const names = all.map((x) => [normPath(x.path), x.name].filter(Boolean).join(' / '));
+  return didYouMeanNames(String(ref), names);
+}
+
 function needColor(b: PlanBuilder, ref: AssetRef): LibraryColor {
   const c = find(b.work.data.colors as Record<string, LibraryColor> | undefined, ref);
-  if (!c) b.fail(`library colour "${ref}" not found`);
+  if (!c) b.fail(`library colour "${ref}" not found${assetHint(b.work.data.colors, ref)}`);
   return c;
 }
 
 function needTypography(b: PlanBuilder, ref: AssetRef): Typography {
   const t = find(b.work.data.typographies as Record<string, Typography> | undefined, ref);
-  if (!t) b.fail(`library typography "${ref}" not found`);
+  if (!t)
+    b.fail(`library typography "${ref}" not found${assetHint(b.work.data.typographies, ref)}`);
   return t;
 }
 

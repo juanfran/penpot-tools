@@ -376,7 +376,35 @@ export function findNearBoards(objects: Record<string, Shape>, point: GeomPoint)
     .sort((a, b) => a.distance - b.distance);
 }
 
-/** Text of every visible text layer under `shape` (inclusive), in tree order. */
+/**
+ * Children in the order a reader meets them: a flex board's visual order
+ * (the `shapes` array reversed, kept for `*-reverse` directions); anything
+ * else top to bottom, left to right (boxes whose heights overlap by half
+ * share a line). Penpot keeps `shapes` back to front, the reverse of
+ * reading order for a column of texts.
+ */
+export function childrenInReadingOrder(objects: Record<string, Shape>, shape: Shape): string[] {
+  const ids = childIds(shape);
+  if (shape.type === 'frame' && shape.layoutType === 'flex') {
+    const reverse =
+      shape.layoutFlexDir === 'row-reverse' || shape.layoutFlexDir === 'column-reverse';
+    return reverse ? [...ids] : [...ids].reverse();
+  }
+  const boxOf = (id: string) => {
+    const s = objects[id];
+    const r = s?.selrect;
+    return r ? { x: r.x, y: r.y, h: r.height } : { x: s?.x ?? 0, y: s?.y ?? 0, h: s?.height ?? 0 };
+  };
+  return [...ids].sort((a, b) => {
+    const p = boxOf(a);
+    const q = boxOf(b);
+    const overlap = Math.min(p.y + p.h, q.y + q.h) - Math.max(p.y, q.y);
+    const sameLine = overlap > Math.min(p.h, q.h) / 2;
+    return sameLine ? p.x - q.x : p.y - q.y;
+  });
+}
+
+/** Text of every visible text layer under `shape` (inclusive), in reading order. */
 function subtreeText(objects: Record<string, Shape>, shape: Shape): string | undefined {
   const out: string[] = [];
   const walkContent = (node: unknown): void => {
@@ -390,7 +418,7 @@ function subtreeText(objects: Record<string, Shape>, shape: Shape): string | und
     if (!s || isInvisible(s) || seen.has(s.id)) return;
     seen.add(s.id);
     if (s.type === 'text') walkContent((s as { content?: unknown }).content);
-    childIds(s).forEach((id) => visit(objects[id]));
+    childrenInReadingOrder(objects, s).forEach((id) => visit(objects[id]));
   };
   visit(shape);
   const joined = out.join(' ').replace(/\s+/g, ' ').trim();

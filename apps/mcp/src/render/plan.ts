@@ -316,6 +316,26 @@ export function clampRegion(region: RenderRegion, width: number, height: number)
   return { x, y, width: w, height: h };
 }
 
+/**
+ * A page box (canvas design px) as a window of content laid out at
+ * `bounds`, clipped to it; undefined when it does not cut anything off
+ * (covers the content) or misses it.
+ */
+export function pageRegionIn(page: Box, bounds: Box): Box | undefined {
+  const x1 = Math.max(page.x, bounds.x);
+  const y1 = Math.max(page.y, bounds.y);
+  const x2 = Math.min(page.x + page.width, bounds.x + bounds.width);
+  const y2 = Math.min(page.y + page.height, bounds.y + bounds.height);
+  if (!(x2 > x1 && y2 > y1)) return undefined;
+  const r = { x: x1 - bounds.x, y: y1 - bounds.y, width: x2 - x1, height: y2 - y1 };
+  const whole =
+    r.x < 0.5 &&
+    r.y < 0.5 &&
+    Math.abs(r.width - bounds.width) < 0.5 &&
+    Math.abs(r.height - bounds.height) < 0.5;
+  return whole ? undefined : r;
+}
+
 export interface FitResult {
   /** Factor applied on top of `scale` so the PNG fits `maxSize` (≤ 1). */
   fit: number;
