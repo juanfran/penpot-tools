@@ -84,6 +84,12 @@ internals live in each package's README / AGENTS.md; this file is the map.
    A token-library write whose layers changed since is undone at the token
    level instead (library inverse + re-resolve the layers from the current
    file; `packages/penpot-edit/src/tokens/README.md`).
+   The journal keeps what each touched entity looked like after the write;
+   when the local result was approximate (a boolean over coincident curves)
+   that baseline is the file re-read from the server, else Penpot's own
+   content would read as someone's later edit. An undo whose parts were all
+   refused writes nothing and says so (`status: 'refused'`); one with some
+   parts refused is `partial`.
 
 Comment threads are not file data and never go through this path: the MCP's
 `comments` tool calls Penpot's comment RPCs directly (`apps/mcp/src/tools/write/comments.ts`),

@@ -73,7 +73,13 @@ export function registerUndoTool(server: McpServer): void {
       }
       const status = res.status ?? 'written';
       const lines = [
-        `undo ${writeId}: ${status === 'written' ? `undone · writeId ${res.writeId} (undo it to redo)` : status} · revn ${res.revn}`,
+        `undo ${writeId}: ${
+          status === 'written'
+            ? `${res.partial ? `partly undone (${res.refused.length} part(s) not undone, see warnings)` : 'undone'} · writeId ${res.writeId} (undo it to redo)`
+            : status === 'refused'
+              ? 'not undone (refused, nothing written: see warnings)'
+              : status
+        } · revn ${res.revn}`,
         ...(res.tokenLevel ? [res.tokenLevel] : []),
       ];
       const post =

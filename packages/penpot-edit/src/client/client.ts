@@ -247,6 +247,8 @@ interface FileInfo {
   etag?: string;
   /** Shape id → type, from the last read plus what we added since. */
   shapeTypes?: Map<string, ShapeType>;
+  /** Page id → the shape ids `shapeTypes` holds for it (a deleted page drops them). */
+  shapePages?: Map<string, Set<string>>;
   /** Unknown features the backend demanded for this file (`feature-not-supported`). */
   demanded?: Set<string>;
 }
@@ -507,7 +509,8 @@ export class PenpotClient implements PenpotWriteClient {
     info.revn = file.revn;
     info.vern = file.vern;
     info.etag = res.headers.get('etag') ?? undefined;
-    info.shapeTypes = collectShapeTypes(file.data);
+    info.shapePages = new Map();
+    info.shapeTypes = collectShapeTypes(file.data, info.shapePages);
     return file;
   }
 
@@ -608,8 +611,9 @@ export class PenpotClient implements PenpotWriteClient {
         : args.changes;
       // what others saved meanwhile, then ours
       for (const l of allLagged)
-        if (l.sessionId !== sessionId) trackShapeTypes(info.shapeTypes, l.changes ?? []);
-      trackShapeTypes(info.shapeTypes, savedChanges);
+        if (l.sessionId !== sessionId)
+          trackShapeTypes(info.shapeTypes, l.changes ?? [], info.shapePages);
+      trackShapeTypes(info.shapeTypes, savedChanges, info.shapePages);
     }
 
     const result: PenpotUpdateResult = {
@@ -891,20 +895,43 @@ function toJsonWire(c: Change): Change {
  * `type`: group ↔ bool, flatten to path, and their undo) or deleted. A later
  * write in the same session validates against the types Penpot now stores.
  */
-export function trackShapeTypes(types: Map<string, ShapeType>, changes: readonly Change[]): void {
+export function trackShapeTypes(
+  types: Map<string, ShapeType>,
+  changes: readonly Change[],
+  pages?: Map<string, Set<string>>,
+): void {
+  const onPage = (pageId: unknown, id: string) => {
+    if (!pages || typeof pageId !== 'string') return;
+    const set = pages.get(pageId) ?? new Set<string>();
+    set.add(id);
+    pages.set(pageId, set);
+  };
   for (const c of changes as unknown as Array<Record<string, unknown>>) {
     switch (c['type']) {
       case 'add-obj': {
         const obj = c['obj'] as { type?: unknown } | undefined;
-        if (typeof obj?.type === 'string') types.set(c['id'] as string, obj.type as ShapeType);
+        if (typeof obj?.type === 'string') {
+          types.set(c['id'] as string, obj.type as ShapeType);
+          onPage(c['pageId'], c['id'] as string);
+        }
         break;
       }
       case 'add-page': {
-        const page = c['page'] as { objects?: Record<string, { type?: unknown }> } | undefined;
+        const page = c['page'] as
+          | { id?: unknown; objects?: Record<string, { type?: unknown }> }
+          | undefined;
+        const pageId = page?.id ?? c['id'];
         for (const [id, o] of Object.entries(page?.objects ?? {}))
-          if (typeof o?.type === 'string') types.set(id, o.type as ShapeType);
+          if (typeof o?.type === 'string') {
+            types.set(id, o.type as ShapeType);
+            onPage(pageId, id);
+          }
         break;
       }
+      case 'del-page':
+        for (const id of pages?.get(c['id'] as string) ?? []) types.delete(id);
+        pages?.delete(c['id'] as string);
+        break;
       case 'mod-obj':
         for (const op of (c['operations'] as Array<Record<string, unknown>> | undefined) ?? []) {
           if (op['type'] !== 'set' || typeof op['attr'] !== 'string') continue;
@@ -919,14 +946,24 @@ export function trackShapeTypes(types: Map<string, ShapeType>, changes: readonly
   }
 }
 
-function collectShapeTypes(data: FileData): Map<string, ShapeType> {
+function collectShapeTypes(
+  data: FileData,
+  pages?: Map<string, Set<string>>,
+): Map<string, ShapeType> {
   const out = new Map<string, ShapeType>();
-  const add = (objects: Record<string, { type?: unknown }> | undefined) => {
+  const add = (objects: Record<string, { type?: unknown }> | undefined, ids?: Set<string>) => {
     for (const [id, o] of Object.entries(objects ?? {})) {
-      if (typeof o?.type === 'string') out.set(id, o.type as ShapeType);
+      if (typeof o?.type === 'string') {
+        out.set(id, o.type as ShapeType);
+        ids?.add(id);
+      }
     }
   };
-  for (const page of Object.values(data.pagesIndex ?? {})) add(page.objects as never);
+  for (const [pageId, page] of Object.entries(data.pagesIndex ?? {})) {
+    const ids = new Set<string>();
+    add(page.objects as never, ids);
+    pages?.set(pageId, ids);
+  }
   for (const comp of Object.values(
     (data as { components?: Record<string, { objects?: unknown }> }).components ?? {},
   )) {

@@ -32,6 +32,7 @@ import { layoutFitWarnings } from './lint/fit.ts';
 import { acquireFileLock, type FileLock, type LockOptions } from './lock.ts';
 import { entityKey, partitionChanges } from './partition.ts';
 import {
+  ALL_ATTRS,
   baseConflicts,
   captureEntityPrecondition,
   capturePostconditions,
@@ -585,6 +586,18 @@ async function executeLockedBody(
 
     // 7. journal --------------------------------------------------------------
     const journal = args.journal === undefined ? new Journal() : args.journal;
+    // An approximate local result (a boolean whose operands' curves run
+    // along each other, path content only Penpot parses): Penpot stored its
+    // own values, so the undo baseline is the file re-read from the server.
+    if (journal && sim.report.approximate.length) {
+      finalConditions = await serverPostconditions(
+        store,
+        fileId,
+        ingest.revn,
+        finalConditions,
+        sim.post,
+      );
+    }
     if (journal) {
       try {
         await journal.append({
@@ -677,10 +690,54 @@ async function remeasureSubtrees(
   return { ...out, texts };
 }
 
+/** Attributes Penpot computes itself for bools, paths and the groups around them. */
+const SERVER_DERIVED = new Set(['content', 'selrect', 'points', 'x', 'y', 'width', 'height']);
+const SERVER_DERIVED_TYPES = new Set(['bool', 'path', 'group']);
+
+/**
+ * Postconditions of an approximate write as the server stored it: captured
+ * from a re-read of the file at the write's revision. When someone else
+ * wrote in between (or the re-read fails), the local ones without the
+ * attributes Penpot derives on bools, paths and groups.
+ */
+async function serverPostconditions(
+  store: ReplicaStore,
+  fileId: Uuid,
+  revn: number,
+  conds: Precondition[],
+  post: ReplicaFile,
+): Promise<Precondition[]> {
+  let fresh: ReplicaFile | undefined;
+  try {
+    fresh = await store.get(fileId);
+  } catch {
+    fresh = undefined;
+  }
+  if (fresh?.revn === revn) {
+    const file = fresh;
+    const index = indexFor(file, conds);
+    return conds.map((p) =>
+      captureEntityPrecondition(file, p.kind ?? 'shape', p.pageId, p.shapeId, p.attrs, index),
+    );
+  }
+  return conds.map((p) => {
+    if ((p.kind ?? 'shape') !== 'shape' || p.hash === null) return p;
+    const shape = (
+      post.data.pagesIndex[p.pageId]?.objects as unknown as
+        | Record<string, Record<string, unknown>>
+        | undefined
+    )?.[p.shapeId];
+    if (!shape || !SERVER_DERIVED_TYPES.has(String(shape['type']))) return p;
+    const keys = p.attrs.includes(ALL_ATTRS) ? Object.keys(shape) : p.attrs;
+    const attrs = keys.filter((k) => !SERVER_DERIVED.has(k));
+    return captureEntityPrecondition(post, 'shape', p.pageId, p.shapeId, attrs);
+  });
+}
+
 /** Plan + execute the undo of `writeId` in one call. */
 export async function executeUndo(
   args: Omit<ExecuteWriteArgs, 'plan' | 'undoOf'> & { writeId: string; journal?: Journal },
-): Promise<WriteResult & { refused: string[]; tokenLevel?: string }> {
+): Promise<WriteResult & { refused: string[]; tokenLevel?: string; partial?: boolean }> {
   const journal = args.journal ?? new Journal();
   const file = await args.store.get(args.fileId);
   const plan = await journal.planUndo(file, args.writeId);
@@ -702,6 +759,8 @@ export async function executeUndo(
     status,
     warnings: [...plan.refused, ...(res.warnings ?? [])],
     refused: plan.refused,
+    // written, but parts were refused (listed in `refused`)
+    ...(status === 'written' && plan.refused.length ? { partial: true } : {}),
     ...(plan.tokenLevel ? { tokenLevel: plan.tokenLevel } : {}),
   };
 }

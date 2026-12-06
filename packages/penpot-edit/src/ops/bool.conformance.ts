@@ -322,6 +322,72 @@ describe.skipIf(!CONF.enabled)('type changes in one session (no re-read between 
   }, 120_000);
 });
 
+describe.skipIf(!CONF.enabled)('undo of an approximate boolean', () => {
+  it('a toggle (pill minus the circle on its end): create, change type, both undone for real', async () => {
+    const client = new PenpotClient({ baseUrl: CONF.baseUrl, token: CONF.token() });
+    const store = new ReplicaStore(client);
+    const dir = mkdtempSync(join(tmpdir(), 'penpot-bool-undo-'));
+    const journal = new Journal({ dir: join(dir, 'journal') });
+    const lock = { dir: join(dir, 'locks') };
+    const fileId = (
+      await createFileInProject(
+        client,
+        CONF.projectId as Uuid,
+        `bool-undo-${new Date().toISOString()}`,
+      )
+    ).id;
+    try {
+      const pageId = (await store.get(fileId)).data.pages[0]!;
+      const pill = rect({ name: 'pill', x: 0, y: 0, width: 120, height: 40 });
+      Object.assign(pill, { r1: 20, r2: 20, r3: 20, r4: 20 });
+      const knob = circle({ name: 'knob', x: 80, y: 0, width: 40, height: 40 });
+      const seed = await executeWrite({
+        client,
+        store,
+        fileId,
+        journal: null,
+        lock: false,
+        plan: raw(addAll(pageId, [pill, knob])),
+      });
+      expect(seed.status).toBe('written');
+      const before = await client.getFile(fileId);
+      const objsOf = (f: ReplicaFile) =>
+        f.data.pagesIndex[pageId]!.objects as unknown as Record<string, Rec>;
+      const write = async (ops: unknown[]) => {
+        const plan = planEdit(await store.get(fileId), { pageId, ops: ops as never });
+        const r = await executeWrite({ client, store, fileId, journal, lock, plan });
+        expect(r.status, JSON.stringify(r.warnings)).toBe('written');
+        return r;
+      };
+      const w1 = await write([{ op: 'boolean', ids: [pill.id, knob.id], type: 'difference' }]);
+      expect((w1.warnings ?? []).join('\n')).toMatch(/run along each other/);
+      const boolId = Object.values(objsOf(await client.getFile(fileId))).find(
+        (o) => o['type'] === 'bool',
+      )!['id'] as string;
+      const w2 = await write([{ op: 'boolean', ids: boolId, type: 'exclude' }]);
+      const changed = objsOf(await client.getFile(fileId))[boolId]!;
+      expect(changed['boolType']).toBe('exclude');
+
+      const u2 = await executeUndo({ client, store, fileId, journal, lock, writeId: w2.writeId });
+      expect(u2.refused, JSON.stringify(u2.warnings)).toEqual([]);
+      expect(u2.status).toBe('written');
+      expect(objsOf(await client.getFile(fileId))[boolId]!['boolType']).toBe('difference');
+
+      const u1 = await executeUndo({ client, store, fileId, journal, lock, writeId: w1.writeId });
+      expect(u1.refused, JSON.stringify(u1.warnings)).toEqual([]);
+      expect(u1.status).toBe('written');
+      const after = objsOf(await client.getFile(fileId));
+      expect(after[boolId]).toBeUndefined();
+      expect(after[pill.id]!['parentId']).toBe(ROOT);
+      expect(after[knob.id]!['parentId']).toBe(ROOT);
+      expect(after[ROOT]!['shapes']).toEqual(objsOf(before)[ROOT]!['shapes']);
+    } finally {
+      await client.deleteFile(fileId).catch(() => undefined);
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+});
+
 // ---------------------------------------------------------------------------
 // the editor
 // ---------------------------------------------------------------------------

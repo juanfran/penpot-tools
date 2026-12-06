@@ -553,6 +553,16 @@ describe('PenpotClient.updateFile', () => {
     // deleted: its type is forgotten (an unknown shape's type cannot change)
     await send([{ type: 'del-obj', id: r.id, pageId: PAGE }]);
     await expect(send([mod(r.id, [['type', 'path']])])).rejects.toThrow(/type cannot be changed/);
+    // a deleted page takes its shapes' types with it
+    await send([
+      mod(SHAPE, [
+        ['type', 'bool'],
+        ['boolType', 'union'],
+        ['content', d],
+      ]),
+    ]);
+    await send([{ type: 'del-page', id: PAGE }]);
+    await expect(send([mod(SHAPE, [['type', 'group']])])).rejects.toThrow(/type cannot be changed/);
   });
 
   it('validates before sending', async () => {
