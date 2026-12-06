@@ -356,7 +356,14 @@ export class PenpotClient implements PenpotWriteClient {
     }
     const text = await res.text();
     const isTransit = (res.headers.get('content-type') ?? '').includes('transit');
-    if (!res.ok) throw new PenpotApiError(method, res.status, decodeErrorBody(text, isTransit));
+    if (!res.ok) {
+      const err = new PenpotApiError(method, res.status, decodeErrorBody(text, isTransit));
+      const b = (body ?? {}) as { fileId?: unknown; id?: unknown };
+      const fid =
+        typeof b.fileId === 'string' ? b.fileId : method.includes('file') ? b.id : undefined;
+      if (typeof fid === 'string') err.fileId = fid;
+      throw err;
+    }
     let data: unknown;
     if (text.length === 0) data = null;
     else if (isTransit) data = parseTransit(text, opts.decode ?? JSON_COMPAT);

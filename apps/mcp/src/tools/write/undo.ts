@@ -20,7 +20,7 @@ import { fail, guard } from '../result.ts';
 import { resolveIds } from '../target.ts';
 import type { McpContentBlock } from '../../screenshot.ts';
 import { shotContent, takeShot } from '../../shots.ts';
-import { formatDiffBlock, shotIds } from './run.ts';
+import { formatDiffBlock, positionsOf, shotTarget, type Pos } from './run.ts';
 import { WRITE_ANNOTATIONS } from './schemas.ts';
 
 export function registerUndoTool(server: McpServer): void {
@@ -42,6 +42,14 @@ export function registerUndoTool(server: McpServer): void {
       const target = fileId ?? fileOfWrite(writeId) ?? (await resolveIds({})).fileId;
       const token = await requireWriteToken(target);
       const ctx = await engine(token);
+      // where the layers were, for the diff's `moved a → b` labels
+      const pre = await ctx.store.get(target as Uuid);
+      const positions = new Map<string, Map<string, Pos>>();
+      const before = (pid: string) => {
+        if (!positions.has(pid))
+          positions.set(pid, positionsOf(pre.data.pagesIndex[pid as Uuid]?.objects as never));
+        return positions.get(pid);
+      };
       let res;
       try {
         res = await executeUndo({
@@ -102,6 +110,7 @@ export function registerUndoTool(server: McpServer): void {
           label: status === 'written' || status === 'dry-run' ? 'diff' : 'planned (not written)',
           // created/deleted subtrees and layers that only moved fold, like the other writes
           objectsOf: (pid) => post?.data.pagesIndex[pid as Uuid]?.objects as never,
+          before,
         }),
       );
       const warnings = [...new Set([...(res.warnings ?? []), ...res.plan.warnings])];
@@ -114,14 +123,16 @@ export function registerUndoTool(server: McpServer): void {
       const shotPage = res.plan.diff.find((d) => d.pageId)?.pageId;
       if (screenshot && !failed && post && shotPage) {
         try {
+          const { ids, crop } = shotTarget(post, shotPage, {
+            ...res.plan,
+            diff: res.plan.diff.filter((d) => d.pageId === shotPage),
+          });
           const shot = await takeShot({
             ctx,
             fileId: target,
             pageId: shotPage,
-            ids: shotIds(post, shotPage, {
-              ...res.plan,
-              diff: res.plan.diff.filter((d) => d.pageId === shotPage),
-            }),
+            ids,
+            ...(crop ? { crop } : {}),
             file: post,
             ...(status === 'dry-run'
               ? { approximateOnly: 'dry run: nothing saved for Penpot to render' }

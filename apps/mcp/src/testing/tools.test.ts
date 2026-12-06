@@ -1222,6 +1222,20 @@ describe('undo', () => {
     expect(none.text).not.toMatch(/: undone/);
   });
 
+  it('undo of a move: the layer is labelled `moved a → b`, what it carried is folded', async () => {
+    await setup();
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'move', ids: fx.ids.note, x: 600, y: 40 }],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/moved 420,0 → 600,40/);
+    const undo = await h!.callTool('undo', { writeId: writeIdOf(res.text)! });
+    expect(undo.isError, undo.text).toBe(false);
+    expect(undo.text).toMatch(/^diff: .*\(1 repositioned\)$/m);
+    expect(undo.text).toMatch(/moved 600,40 → 420,0 with \d+ inside/);
+    expect(undo.text).not.toMatch(/selrect|points/);
+  });
+
   it('an unknown writeId is an error', async () => {
     await setup();
     const res = await h!.callTool('undo', { writeId: 'nope' });
@@ -1690,6 +1704,28 @@ describe('upload_media', () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it('import takes an image a layer of the file already uses (not in its media library)', async () => {
+    fx = recipeFile();
+    const MEDIA = '6106c63f-e2a3-8118-8009-0e0010b59ca2';
+    const objects = fx.file.data.pagesIndex[fx.file.pageId]!.objects as unknown as Record<
+      string,
+      Record<string, unknown>
+    >;
+    objects[fx.ids.button]!['fills'] = [
+      {
+        fillOpacity: 1,
+        fillImage: { id: MEDIA, width: 64, height: 48, mtype: 'image/jpeg', keepAspectRatio: true },
+      },
+    ];
+    h = await createTestServer({ files: [fx.file] });
+    const res = await h.callTool('write_markup', {
+      mode: 'import',
+      markup: `<img data-name="Again" src="penpot-media:${MEDIA}" style="width:64px;height:48px">`,
+      dryRun: true,
+    });
+    expect(res.isError, res.text).toBe(false);
   });
 });
 

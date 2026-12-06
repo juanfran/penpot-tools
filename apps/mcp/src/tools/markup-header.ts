@@ -84,3 +84,78 @@ export function mediaForImport(
   );
   return { markup: out, unknown: [...new Set(unknown)] };
 }
+
+/** `a; b(c; d); e` → declarations, splitting on `;` outside parentheses and quotes. */
+function declarations(style: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let quote = '';
+  let cur = '';
+  for (const ch of style) {
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else if (ch === ';' && depth === 0) {
+      if (cur.trim()) out.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+const PLACEMENT = new Set(['position', 'top', 'left', 'right', 'bottom', 'inset']);
+
+/**
+ * A header-less patch whose target is its root element's data-id: that
+ * markup may have been cut out of page markup (`position:absolute` +
+ * `transform:translate(x, y)` on the page) or out of its parent's markup
+ * (`left`/`top` in it), and target mode would read those as an offset from
+ * where the layer is. Nothing tells which, so the root keeps its place: its
+ * position / insets and a leading `translate()` are dropped (`dropped`
+ * lists them, to warn) and it is written as target markup has it
+ * (`position:relative`).
+ */
+export function keepRootPlace(markup: string): { markup: string; dropped: string[] } {
+  const tag = /<!--[\s\S]*?-->|<([a-zA-Z][\w-]*)\b([^>]*)>/g;
+  let m: RegExpExecArray | null;
+  while ((m = tag.exec(markup)) && !m[1]);
+  if (!m) return { markup, dropped: [] };
+  const attrs = m[2]!;
+  const style = /\bstyle\s*=\s*(["'])([\s\S]*?)\1/.exec(attrs);
+  if (!style) return { markup, dropped: [] };
+  const dropped: string[] = [];
+  const kept: string[] = [];
+  for (const d of declarations(style[2]!)) {
+    const i = d.indexOf(':');
+    const prop = d.slice(0, i).trim().toLowerCase();
+    const value = d.slice(i + 1).trim();
+    if (PLACEMENT.has(prop)) {
+      if (!(prop === 'position' && /^(relative|static)$/i.test(value))) dropped.push(d);
+      continue;
+    }
+    if (prop === 'transform') {
+      const lead = /^translate(?:3d|X|Y)?\([^)]*\)\s*/i.exec(value);
+      if (lead) {
+        dropped.push(`transform:${lead[0].trim()}`);
+        const rest = value.slice(lead[0].length).trim();
+        if (rest) kept.push(`transform:${rest}`);
+        continue;
+      }
+    }
+    kept.push(d);
+  }
+  if (!dropped.length) return { markup, dropped };
+  const q = style[1]!;
+  const styled = `style=${q}${['position:relative', ...kept].join(';')}${q}`;
+  const attrsAt = m.index + 1 + m[1]!.length;
+  const styleAt = attrsAt + style.index;
+  return {
+    markup: markup.slice(0, styleAt) + styled + markup.slice(styleAt + style[0].length),
+    dropped,
+  };
+}

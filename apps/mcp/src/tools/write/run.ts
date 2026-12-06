@@ -27,7 +27,9 @@ import {
   textOptions,
   type EngineContext,
 } from '../../runtime.ts';
-import { takeCallNotices } from '../../call-notices.ts';
+import { callTarget, takeCallNotices } from '../../call-notices.ts';
+import { rememberWorkingFile } from '../../session.ts';
+import { readState } from '../../state.ts';
 import { shotContent, takeShot } from '../../shots.ts';
 import type { McpContentBlock } from '../../screenshot.ts';
 import type { ToolResult } from '../result.ts';
@@ -278,7 +280,7 @@ type PosObjects = Record<
     layoutItemAbsolute?: boolean;
   }
 >;
-type Pos = { x: number; y: number };
+export type Pos = { x: number; y: number };
 
 /** x/y of every layer of a page, before a write changes the replica. */
 export function positionsOf(objects: PosObjects | undefined): Map<string, Pos> {
@@ -413,10 +415,16 @@ export function formatDiff(diff: readonly DiffEntry[]): string[] {
  */
 export function formatDiffBlock(
   diff: readonly DiffEntry[],
-  opts: { label?: string; objectsOf?: (pageId: string) => FoldObjects | undefined } = {},
+  opts: {
+    label?: string;
+    objectsOf?: (pageId: string) => (FoldObjects & PosObjects) | undefined;
+    /** Where each page's layers were before the write: moved layers get `moved a → b`. */
+    before?: (pageId: string) => ReadonlyMap<string, Pos> | undefined;
+  } = {},
 ): string[] {
   if (!diff.length) return [];
   let entries: DiffEntry[] = [...diff];
+  let repositioned = 0;
   if (opts.objectsOf) {
     const byPage = new Map<string, DiffEntry[]>();
     for (const d of diff) {
@@ -425,10 +433,18 @@ export function formatDiffBlock(
     }
     entries = [...byPage].flatMap(([pid, list]) => {
       const objects = pid ? opts.objectsOf!(pid) : undefined;
-      return objects ? foldLayoutOnly(list, objects) : list;
+      const was = pid ? opts.before?.(pid) : undefined;
+      const moves = was ? positionMoves(was, objects, list) : new Map<string, string>();
+      repositioned += moves.size;
+      const labelled = withMoves(list, moves, objects);
+      return objects ? foldLayoutOnly(labelled, objects) : labelled;
     });
   }
-  return [`${opts.label ?? 'diff'}: ${kindCounts(diff)}`, ...formatDiff(entries)];
+  return [
+    `${opts.label ?? 'diff'}: ${kindCounts(diff)}` +
+      (repositioned ? ` (${repositioned} repositioned)` : ''),
+    ...formatDiff(entries),
+  ];
 }
 
 function changeSummary(plan: WritePlan): string {
@@ -649,6 +665,14 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   }
   const status = res.status ?? 'written';
   const failed = status === 'refused' || status === 'rejected';
+  if (!failed) {
+    // the session's working file: where it writes (the page only while it exists)
+    const now = res.preview ?? ctx.store.peek(fileId as never) ?? call.base;
+    // (page ops change the page list, not a page: they name no page to go on with)
+    const page = call.tool !== 'pages' && now.data.pagesIndex[pageId as never] ? pageId : undefined;
+    const viewer = callTarget()?.selection ?? (await readState()).selection;
+    rememberWorkingFile(fileId, page, 'written', viewer);
+  }
   const lines: string[] = [];
   lines.push(
     `${call.tool}: ${STATUS_TEXT[status]}` +

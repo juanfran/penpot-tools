@@ -34,6 +34,17 @@ class CallNotes {
   readonly told = new Set<string>();
   /** Queues of the clients this call used: their warnings raised outside any call. */
   readonly queues = new Set<Set<string>>();
+  /** The file the call resolved and where it came from (`tools/target.ts`). */
+  target: CallTarget | undefined;
+}
+
+/** What a call acts on, for errors that name it and for the session's working file. */
+export interface CallTarget {
+  fileId: string;
+  from: 'args' | 'selection' | 'markup' | 'session';
+  why?: 'written' | 'created';
+  /** The viewer selection as read by the call. */
+  selection?: { fileId: string; pageId?: string };
 }
 
 const scope = new AsyncLocalStorage<CallNotes>();
@@ -43,6 +54,16 @@ const pending = new Set<string>();
 /** Run `fn` as one tool call; its notices are read with {@link takeCallNotices}. */
 export function withCallNotices<T>(fn: () => Promise<T>): Promise<T> {
   return scope.run(new CallNotes(), fn);
+}
+
+/** The current call acts on this file (set when its target is resolved). */
+export function noteCallTarget(t: CallTarget): void {
+  const notes = scope.getStore();
+  if (notes) notes.target = t;
+}
+
+export function callTarget(): CallTarget | undefined {
+  return scope.getStore()?.target;
 }
 
 /** The current call read `fileId`. */
