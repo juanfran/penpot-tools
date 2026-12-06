@@ -91,8 +91,11 @@ export interface MarkupImportInput {
   above?: Uuid;
   /** Right after this sibling in a flex board, right behind it elsewhere. */
   below?: Uuid;
-  /** Penpot instance: measure with its fonts, size texts with penpot-text. */
-  penpot?: { baseUrl: string; token?: string };
+  /**
+   * Penpot instance: measure with its fonts, size texts with penpot-text, for
+   * the renderer the user's editor runs (`writeRenderer`; default `wasm`).
+   */
+  penpot?: { baseUrl: string; token?: string; renderer?: 'wasm' | 'svg' };
   /** Linked libraries, for `data-component` of library components. */
   libraries?: readonly ReplicaFile[];
   /** Extra builder options (tokens CSS, fonts CSS, …). */
@@ -315,6 +318,7 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
       ? {
           penpotBaseUrl: input.penpot.baseUrl,
           ...(input.penpot.token ? { penpotToken: input.penpot.token } : {}),
+          ...(input.penpot.renderer ? { textRenderer: input.penpot.renderer } : {}),
         }
       : {}),
     ...(input.name ? { rootName: input.name } : {}),

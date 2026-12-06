@@ -10,7 +10,7 @@
  *     `--target`, or on the page).
  */
 import { readFileSync } from 'node:fs';
-import { executeWrite, type Uuid, type WritePlan } from '@penpot-tools/penpot-edit';
+import { executeWrite, writeRenderer, type Uuid, type WritePlan } from '@penpot-tools/penpot-edit';
 import {
   MarkupError,
   planMarkupImport,
@@ -81,7 +81,12 @@ export async function markupApply(ctx: Context, pos: string[], v: MarkupValues):
       : (() => {
           throw new UsageError('missing --page <pageId> (or --target <shapeId>)');
         })();
-  const penpot = { baseUrl: ctx.baseUrl, token: ctx.getToken() };
+  // texts measured for the renderer the user's editor runs, as the layout pass does
+  const penpot = {
+    baseUrl: ctx.baseUrl,
+    token: ctx.getToken(),
+    renderer: await writeRenderer(ctx.client, before.teamId),
+  };
   let plan: WritePlan;
   try {
     plan =
