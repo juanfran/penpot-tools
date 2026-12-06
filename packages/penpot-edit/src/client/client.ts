@@ -37,6 +37,12 @@ import { assertDecodedFileData } from './file-data.ts';
 import { featuresFromError, isKnownFeature, KNOWN_FEATURES, NEVER_DECLARE } from './features.ts';
 import { sniffImageType, type ImageType } from './media.ts';
 import { dtcgFromFile, tokensLibFromTransit } from './tokens.ts';
+import {
+  parsePenpotFlags,
+  resolveEditorRenderer,
+  flagOn,
+  type ResolvedRenderer,
+} from './editor-renderer.ts';
 
 export const CLIENT_VERSION = '0.1.0';
 export const DEFAULT_CLIENT_NAME = `penpot-tools/${CLIENT_VERSION}`;
@@ -272,6 +278,10 @@ export class PenpotClient implements PenpotWriteClient {
   private partialSavesProbe: Promise<boolean> | undefined;
   /** `get-file-tokens` exists (Penpot ≥ 2.20); learned from its first 404. */
   private fileTokensRpc = true;
+  /** The instance's `penpotFlags` (fetched once). */
+  private flagsProbe: Promise<string | undefined> | undefined;
+  /** Team id ('' = none) → the editor renderer, with when it was resolved. */
+  private readonly rendererCache = new Map<string, { at: number; p: Promise<ResolvedRenderer> }>();
 
   constructor(opts: PenpotClientOptions) {
     if (!opts.baseUrl) throw new Error('PenpotClient: baseUrl is required');
@@ -640,6 +650,43 @@ export class PenpotClient implements PenpotWriteClient {
    * key fail its schema (`params-validation`); older ones ignore it and
    * answer `object-not-found`.
    */
+  /**
+   * Which renderer (and layout) the editor runs for this token's user in
+   * `teamId` (`editor-renderer.ts`): the instance flags, the profile's
+   * renderer setting and, when the instance has no renderer switch, the
+   * team's `render-wasm/v1`. Cached for a minute (the setting can change);
+   * anything unreadable counts as Penpot's default.
+   */
+  async editorRenderer(teamId?: Uuid): Promise<ResolvedRenderer> {
+    const key = teamId ?? '';
+    const hit = this.rendererCache.get(key);
+    if (hit && Date.now() - hit.at < 60_000) return hit.p;
+    const p = (async () => {
+      this.flagsProbe ??= this.fetchImpl(`${this.baseUrl}/js/config.js`)
+        .then((r) => (r.ok ? r.text() : ''))
+        .then((t) => parsePenpotFlags(t))
+        .catch(() => undefined);
+      const flags = await this.flagsProbe;
+      const profile = await this.rpc<{ props?: Record<string, unknown> }>('get-profile').catch(
+        () => undefined,
+      );
+      let teamFeatures: string[] | undefined;
+      if (teamId && !flagOn(flags, 'render-switch')) {
+        const team = await this.rpc<{ features?: string[] }>('get-team', { id: teamId }).catch(
+          () => undefined,
+        );
+        teamFeatures = team?.features;
+      }
+      return resolveEditorRenderer({
+        flags,
+        profileRenderer: profile?.props?.['renderer'],
+        teamFeatures,
+      });
+    })();
+    this.rendererCache.set(key, { at: Date.now(), p });
+    return p;
+  }
+
   async supportsPartialSaves(): Promise<boolean> {
     this.partialSavesProbe ??= this.rpc('update-file', {
       id: randomUUID(),

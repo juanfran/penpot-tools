@@ -3,8 +3,9 @@
  * sizes, and the board's size when it hugs. Pure; boxes in the board's axes.
  *
  * Spec: the editor's WASM grid (render-wasm `shapes/modifiers/grid_layout.rs`;
- * read, re-implemented), which is what the workspace saves for files with
- * `render-wasm/v1`. Notable rules (all mirrored):
+ * read, re-implemented), what the workspace saves with the WebGL renderer
+ * (`render-wasm/v1`); the SVG renderer's CLJS grid is `grid-cljs.ts`
+ * (`client/editor-renderer.ts` picks). Notable rules (all mirrored):
  *
  * - tracks start at their fixed / percent size (percent of the padded
  *   size), `auto` and `flex` ones at 0.01 and grow to their single-span
@@ -39,6 +40,8 @@ export interface GridCell {
   justifySelf?: string;
   /** First shape of the cell, if any. */
   shape?: string;
+  /** CLJS solver: every shape of the cell (`shape-cells`). */
+  shapes?: string[];
 }
 
 export interface GridChild {
@@ -51,6 +54,8 @@ export interface GridChild {
   minH?: number;
   maxH?: number;
   margin: { top: number; right: number; bottom: number; left: number };
+  /** CLJS solver only: see `FlexChild.content`. */
+  content?: { kind: 'flex' | 'grid'; width: number; height: number };
 }
 
 export interface GridInput {

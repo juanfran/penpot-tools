@@ -174,14 +174,15 @@ through the bundled `tsx` (no build step).
 
 ### Environment
 
-| Var                                     | Purpose                                                                                                                                                         |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PENPOT_MCP_MODE`                       | `read-write` (default) or `read-only` (no write tool is registered; invalid values exit on startup).                                                            |
-| `PENPOT_BASE_URL`                       | Instance root, e.g. `https://penpot.example.com`; else the viewer login, else design.penpot.app. Set it together with `PENPOT_TOKEN`.                           |
-| `PENPOT_TOKEN`                          | Access token; else `token` from the state file.                                                                                                                 |
-| `PENPOT_TOKEN_KIND`                     | `auto` (default), `personal`, `read-only` (writes refused before anything is sent) or `mcp` (Penpot MCP tokens cannot read files: refused with an explanation). |
-| `PENPOT_RANDOM_STATE_FILE`              | Another state file (tests, sandboxes).                                                                                                                          |
-| `PENPOT_JOURNAL_DIR`, `PENPOT_LOCK_DIR` | Undo journal and lock files. Default `~/.config/penpot-tools/{journal,locks}`.                                                                                  |
+| Var                                     | Purpose                                                                                                                                                                                                                                |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PENPOT_MCP_MODE`                       | `read-write` (default) or `read-only` (no write tool is registered; invalid values exit on startup).                                                                                                                                   |
+| `PENPOT_BASE_URL`                       | Instance root, e.g. `https://penpot.example.com`; else the viewer login, else design.penpot.app. Set it together with `PENPOT_TOKEN`.                                                                                                  |
+| `PENPOT_TOKEN`                          | Access token; else `token` from the state file.                                                                                                                                                                                        |
+| `PENPOT_TOKEN_KIND`                     | `auto` (default), `personal`, `read-only` (writes refused before anything is sent) or `mcp` (Penpot MCP tokens cannot read files: refused with an explanation).                                                                        |
+| `PENPOT_RANDOM_STATE_FILE`              | Another state file (tests, sandboxes).                                                                                                                                                                                                 |
+| `PENPOT_JOURNAL_DIR`, `PENPOT_LOCK_DIR` | Undo journal and lock files. Default `~/.config/penpot-tools/{journal,locks}`.                                                                                                                                                         |
+| `PENPOT_EDITOR_RENDERER`                | `wasm` or `svg`: lay out and measure texts as the editor with that renderer does. Default: what the token's profile and the instance say the editor runs ([write-engine.md](../../docs/write-engine.md#which-layout-the-editor-runs)). |
 
 ### Permissions
 

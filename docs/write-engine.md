@@ -48,8 +48,9 @@ internals live in each package's README / AGENTS.md; this file is the map.
 3. **Layout + component sync.** What the editor does client side after an
    edit, and the backend never does: `withLayout` (`penpot-edit/src/layout`)
    re-lays out every flex/grid board the changes affect and its hugging
-   ancestors (the editor's WASM layout, re-implemented; texts it resizes are
-   measured with penpot-text), then `withComponentSync` makes copies follow
+   ancestors (the editor's layout, re-implemented in both its versions, the
+   one the user's editor runs: [Which layout the editor runs](#which-layout-the-editor-runs);
+   texts it resizes are measured with penpot-text for the same renderer), then `withComponentSync` makes copies follow
    the mains, then layout again on what the sync changed, until stable. Both
    append ordinary `mod-obj`s (`ignoreTouched`, as the editor) that the
    inverse, preconditions and diff cover; the diff folds them per board
@@ -192,21 +193,63 @@ These are not visible in any config; each is pinned by a conformance test.
   `ops/bool.conformance.ts`). `mod-obj` may change a shape's `type` (the
   editor's group ↔ bool and bool / rect / circle → path conversions).
 - The backend never lays out flex/grid boards; the editor does after each
-  edit, and from a stale state it lays a parent out once per update (a
-  nested hug may need a second update). Its WASM layout differs from the
-  older CLJS one: `center` ignores uneven paddings, `align-self: start`
-  falls back to `align-items`, children go last-of-`shapes` first, and grid
-  boards get their `shapes` re-sorted in reverse cell order
-  (`reorder-children`); paddings and item margins are read side by side
-  (`p1..p4`, `m1..m4`) whatever their `simple` / `multiple` type, where the
-  CLJS layout reads a simple one as `[top right top right]` (oracle case
-  `simple margin with uneven stored m1..m4`). Penpot 2.19.5 runs the WASM
-  layout only with `render-wasm/v1` on; the engine always follows it
-  ([`penpot-deviations.md`](penpot-deviations.md)).
+  edit and saves what it computed (opening a file re-lays nothing out,
+  except around auto-size texts the WASM renderer heals), and from a stale state it lays a parent out once per update (a
+  nested hug may need a second update). Grid boards get their `shapes`
+  re-sorted in reverse cell order (`reorder-children`). Which of its two
+  layouts runs, and how they differ: below.
+
 - `mov-objects` indexes count the parent's list before the move, the moved
   shape included.
 - Penpot ≤ 2.19 has no partial saves (`rejected`) and no `get-file-tokens`;
   the client emulates both (see `packages/penpot-edit/src/client/README.md`).
+
+## Which layout the editor runs
+
+The editor has two layouts and two text renderers, and saves whatever the
+active pair computes: the WASM ones (`render-wasm/v1`) and the CLJS layout
+with the SVG/DOM text renderer. Writing positions the other one computes
+makes the board jump the next time the designer touches it. Which one runs
+is decided per user, in the browser (`app/main/features.cljs`
+`setup-wasm-features`; Penpot 2.18 – 2.20 at least):
+
+1. `?wasm=true|false` in the URL (per tab; nothing outside the browser can
+   see it);
+2. with the instance flag `render-switch` (on by default), the profile's
+   renderer setting (Settings › WebGL renderer, `props.renderer`): **SVG
+   unless the user chose WebGL**, whatever the team's features;
+3. otherwise `render-wasm/v1`: on for everyone with the instance flag
+   `feature-render-wasm` (on by default), else when the team has it (a
+   frontend-only feature: never stored on files, so a file's features say
+   nothing).
+
+`executeWrite` picks the layout per write (`writeRenderer`):
+`PENPOT_EDITOR_RENDERER=wasm|svg` when set (manual override), else
+`PenpotWriteClient.editorRenderer(teamId)`: `PenpotClient` reads the
+instance flags (`/js/config.js`), the token owner's profile and, without the
+switch, the team (cached a minute; anything unreadable counts as Penpot's
+defaults), else `wasm`. `LayoutPassOptions.renderer` forces it for one
+write; the text measurer gets the same renderer (penpot-text `renderer`),
+and the MCP measures the texts a write leaves unmeasured with it too.
+`plan.layout.renderer` is `svg` when the CLJS rules were used.
+
+The two layouts (re-implemented side by side in `penpot-edit/src/layout`:
+`flex.ts` / `grid.ts` WASM, `flex-cljs.ts` / `grid-cljs.ts` CLJS; same input,
+same propagation in `reflow.ts`) differ in: paddings and margins (WASM reads
+`p1..p4` / `m1..m4` as stored; CLJS a `simple` one as `[top right top right]`
+and the hug the stored ones), `justify-content: center` (WASM centres in the
+whole board, CLJS in the padded box), `align-self: start` (WASM falls back
+to `align-items`), `align-items: stretch` (CLJS drops the cross start
+margin), fill shares (from the min size, capped), when a line wraps (CLJS
+tolerates 0.5 px), how a board hugs (WASM sums, CLJS takes the bounding box
+of its laid-out children, with its own way of counting fill children), grid
+track sizing (CLJS counts margins and a fill board's content, two-pass spans
+clamped before the last track, `fr` below 1 counted as 1) and grid
+alignment (CLJS `center` uses the whole vertical margins). Each file header
+lists its rules; every difference has an oracle case
+(`layout/conformance.test.ts` `rendererCases`), run against both editors in
+CI. Text: WASM breaks words that do not fit and adds 1 px to auto-width
+texts; the SVG renderer does neither.
 
 ## Tests
 

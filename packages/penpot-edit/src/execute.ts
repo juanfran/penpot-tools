@@ -28,6 +28,7 @@ import {
   type ReflowedBoard,
 } from './layout/index.ts';
 import { Journal } from './journal.ts';
+import { parseRendererOverride, type EditorRenderer } from './client/editor-renderer.ts';
 import { layoutFitWarnings } from './lint/fit.ts';
 import { acquireFileLock, type FileLock, type LockOptions } from './lock.ts';
 import { entityKey, partitionChanges } from './partition.ts';
@@ -127,6 +128,25 @@ export interface ExecuteWriteArgs {
    * the subtrees it touched or re-laid out (default: on when `layout` is).
    */
   layoutCheck?: boolean;
+}
+
+/**
+ * The editor whose layout a write follows: `PENPOT_EDITOR_RENDERER`
+ * (`wasm` / `svg`) when set, else what the client says the editor runs for
+ * this user in the file's team (`client/editor-renderer.ts`), else `wasm`.
+ */
+export async function writeRenderer(
+  client: PenpotWriteClient,
+  teamId: Uuid | undefined,
+): Promise<EditorRenderer> {
+  const forced = parseRendererOverride(process.env['PENPOT_EDITOR_RENDERER']);
+  if (forced) return forced;
+  if (!client.editorRenderer) return 'wasm';
+  try {
+    return (await client.editorRenderer(teamId)).renderer;
+  } catch {
+    return 'wasm';
+  }
 }
 
 /** Default validator: penpot-model's `validateChanges`, if present (guarded so this compiles without it). */
@@ -304,7 +324,9 @@ async function executeLockedBody(
     let sync: ComponentSyncResult | null = null;
     const layoutOn = args.layout !== false;
     const layoutOpts: LayoutPassOptions =
-      args.layout && typeof args.layout === 'object' ? args.layout : {};
+      args.layout && typeof args.layout === 'object' ? { ...args.layout } : {};
+    if (layoutOn && !layoutOpts.renderer)
+      layoutOpts.renderer = await writeRenderer(args.client, replica.teamId);
     const reflowed: ReflowedBoard[] = [];
     const engineAdded: Change[] = [];
     const engineWarnings: string[] = [];
@@ -512,6 +534,7 @@ async function executeLockedBody(
             layout: {
               boards: new Set(reflowedFinal.map((r) => r.boardId)).size,
               layers: new Set(reflowedFinal.flatMap((r) => r.items)).size,
+              ...(layoutOpts.renderer === 'svg' ? { renderer: 'svg' as const } : {}),
             },
           }
         : {}),
