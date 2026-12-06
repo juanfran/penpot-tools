@@ -451,8 +451,59 @@ const STATUS_TEXT: Record<NonNullable<WriteResult['status']>, string> = {
   rejected: 'REJECTED by Penpot (nothing written)',
 };
 
+/** Margin kept around the touched boards when the shot is cropped (shadows, strokes). */
+const CROP_MARGIN = 16;
+
+/**
+ * What a write's screenshot shows: the top-level boards the write touched,
+ * plus the untouched ones drawn over that area (`ids`), cropped to the
+ * touched boards (`crop`, page coordinates) when a neighbour reaches past them.
+ */
+export function shotTarget(
+  file: ReplicaFile,
+  pageId: string,
+  plan: WritePlan,
+): { ids: string[]; crop?: { x: number; y: number; width: number; height: number } } {
+  const { ids, touched, area } = shotPlan(file, pageId, plan);
+  if (!area || ids.every((id) => touched.has(id))) return { ids };
+  const objects = file.data.pagesIndex[pageId]?.objects as unknown as Record<
+    string,
+    { selrect?: { x: number; y: number; width: number; height: number } }
+  >;
+  // the drawn neighbours' extent: no crop when they stay inside the touched area
+  let outside = false;
+  for (const id of ids) {
+    const b = objects[id]?.selrect;
+    if (!b || touched.has(id)) continue;
+    if (b.x < area.x1 || b.y < area.y1 || b.x + b.width > area.x2 || b.y + b.height > area.y2)
+      outside = true;
+  }
+  if (!outside) return { ids };
+  return {
+    ids,
+    crop: {
+      x: area.x1 - CROP_MARGIN,
+      y: area.y1 - CROP_MARGIN,
+      width: area.x2 - area.x1 + 2 * CROP_MARGIN,
+      height: area.y2 - area.y1 + 2 * CROP_MARGIN,
+    },
+  };
+}
+
 /** Top-level boards that contain the diff's shapes (for the screenshot). */
 export function shotIds(file: ReplicaFile, pageId: string, plan: WritePlan): string[] {
+  return shotPlan(file, pageId, plan).ids;
+}
+
+function shotPlan(
+  file: ReplicaFile,
+  pageId: string,
+  plan: WritePlan,
+): {
+  ids: string[];
+  touched: Set<string>;
+  area: { x1: number; y1: number; x2: number; y2: number } | undefined;
+} {
   const objects = (file.data.pagesIndex[pageId]?.objects ?? {}) as Record<
     string,
     { parentId?: string; id: string }
@@ -517,7 +568,7 @@ export function shotIds(file: ReplicaFile, pageId: string, plan: WritePlan): str
   }
   // Touched shapes missing from the root list (should not happen) still count.
   for (const id of touched) if (!out.includes(id)) out.push(id);
-  return out;
+  return { ids: out, touched, area };
 }
 
 export async function runWrite(call: WriteCall): Promise<ToolResult> {
@@ -636,13 +687,14 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   if (call.screenshot && (status === 'written' || status === 'dry-run' || status === 'noop')) {
     const file =
       status === 'dry-run' ? res.preview! : (ctx.store.peek(fileId as never) ?? call.base);
-    const ids = shotIds(file, pageId, res.plan.diff.length ? res.plan : call.plan);
+    const { ids, crop } = shotTarget(file, pageId, res.plan.diff.length ? res.plan : call.plan);
     try {
       const shot = await takeShot({
         ctx,
         fileId,
         pageId,
         ids,
+        ...(crop ? { crop } : {}),
         file,
         ...(status === 'dry-run'
           ? { approximateOnly: 'dry run: nothing saved for Penpot to render' }

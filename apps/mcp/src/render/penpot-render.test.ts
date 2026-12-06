@@ -6,6 +6,7 @@ import {
   cachePolicyFor,
   chooseRenderer,
   clampRegion,
+  pageRegionIn,
   classifyRequest,
   errorCodeForStatus,
   fitToMaxSize,
@@ -214,6 +215,22 @@ describe('clampRegion', () => {
   it('refuses a window past the edge or a negative side', () => {
     expect(() => clampRegion({ y: 300 }, 400, 300)).toThrow(/outside the content \(400×300/);
     expect(() => clampRegion({ x: -1 }, 400, 300)).toThrow(/region.x must be/);
+  });
+});
+
+describe('pageRegionIn', () => {
+  const bounds = { x: -10, y: 0, width: 2410, height: 844 };
+  it('a page box as a window of the content, clipped to it', () => {
+    expect(pageRegionIn({ x: 84, y: -16, width: 422, height: 876 }, bounds)).toEqual({
+      x: 94,
+      y: 0,
+      width: 422,
+      height: 844,
+    });
+  });
+  it('nothing to cut (covers it) or nothing left (misses it): undefined', () => {
+    expect(pageRegionIn({ x: -20, y: -20, width: 3000, height: 900 }, bounds)).toBeUndefined();
+    expect(pageRegionIn({ x: 5000, y: 0, width: 10, height: 10 }, bounds)).toBeUndefined();
   });
 });
 

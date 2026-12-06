@@ -31,6 +31,7 @@ import {
   fitToMaxSize,
   isMeaningfulFailure,
   layoutObjects,
+  pageRegionIn,
   paintOrder,
   parsePenpotLocation,
   parseViewBox,
@@ -74,6 +75,12 @@ export interface RenderWithPenpotOptions {
   maxSize?: number;
   /** Only this window of the content (design px from its top-left), clipped in the page. */
   region?: RenderRegion;
+  /**
+   * Only this box of the page (canvas design px), clamped to the content;
+   * ignored with `region`. Composite renders use it to show what changed
+   * without the whole of the neighbours drawn over it.
+   */
+  pageRegion?: Box;
   /** `auto` (default) uses wasm when the team has `render-wasm/v1`, like the editor. */
   renderer?: RendererChoice;
   /** CSS colour under the render. Default transparent, like a Penpot PNG export. */
@@ -554,7 +561,9 @@ async function renderWith(
     const content = { width: layout.bounds.width, height: layout.bounds.height };
     const region = opts.region
       ? clampRegion(opts.region, content.width, content.height)
-      : undefined;
+      : opts.pageRegion
+        ? pageRegionIn(opts.pageRegion, layout.bounds)
+        : undefined;
     const view = region ?? { x: 0, y: 0, ...content };
     const fit = fitToMaxSize(view.width, view.height, scale, opts.maxSize);
     // CSS px per design px inside the page.

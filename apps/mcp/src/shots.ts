@@ -45,6 +45,8 @@ export interface ShotRequest {
   fullSize?: boolean;
   /** Only this window, in design px from the content's top-left. */
   region?: RenderRegion;
+  /** Only this box of the page (page design px): a write's touched boards. */
+  crop?: { x: number; y: number; width: number; height: number };
 }
 
 export interface Shot {
@@ -118,6 +120,7 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
           scale: req.scale ?? 1,
           ...(req.fullSize ? {} : { maxSize: Math.max(maxW, maxH) }),
           ...(req.region ? { region: req.region } : {}),
+          ...(req.crop && !req.region ? { pageRegion: req.crop } : {}),
         });
         const { width, height } = pngSize(r.png);
         const shrunk = r.scale < (req.scale ?? 1) - 1e-6;
@@ -133,12 +136,15 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
           pixelWidth: width,
           pixelHeight: height,
         };
-        const hint = sliceHint(output, { shrunk, maxWidth: maxW, maxHeight: maxH });
+        // a crop is the changed boards: no slices of the neighbours to page through
+        const cropped = !!req.crop && !req.region && !!r.region;
+        const hint = cropped ? '' : sliceHint(output, { shrunk, maxWidth: maxW, maxHeight: maxH });
         return {
           approximate: false,
           output,
           caption:
             `Rendered by Penpot (${r.renderer} renderer, ${r.timings.totalMs} ms)` +
+            (cropped ? ', cropped to the changed boards' : '') +
             (shrunk ? `, scaled to ${r.scale.toFixed(2)}x to fit` : '') +
             (hint ? `; ${hint}` : '') +
             (r.warnings.length
