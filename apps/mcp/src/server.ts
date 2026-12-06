@@ -16,7 +16,7 @@ import {
 import { commentsSection, describePageCodeBundle, describeShapeCodeBundle } from './format.ts';
 import { loadPageThreads, resolveDesignComments, type ThreadsResult } from './comments.ts';
 import { prepareOutputPath, saveScreenshot } from './screenshot.ts';
-import { requireSelection, requireToken } from './state.ts';
+import { readState, requireSelection, requireToken, type McpSelection } from './state.ts';
 import { registerGuideResources } from './resources.ts';
 import { withRenderPrewarm } from './render/session-prewarm.ts';
 import {
@@ -32,7 +32,13 @@ import { registerAssetTools } from './tools/assets.ts';
 import { fileStatus, registerFilesTool } from './tools/files.ts';
 import { prototypeSection } from './prototype.ts';
 import { editableMarkup, registerEngineReadTools, selectOne } from './tools/engine-read.ts';
-import { pageOf, resolveIds, resolveReadTarget } from './tools/target.ts';
+import {
+  pageOf,
+  resolveIds,
+  resolveReadTarget,
+  sourceText,
+  viewerMovedAway,
+} from './tools/target.ts';
 import { librarySummary, tokenUsageLines } from './tools/library-summary.ts';
 import { guard, isGuarded, ok, type ToolResult } from './tools/result.ts';
 import { READ_ANNOTATIONS } from './tools/write/schemas.ts';
@@ -46,7 +52,7 @@ import { registerUndoTool } from './tools/write/undo.ts';
 import { registerUploadMediaTool } from './tools/write/upload-media.ts';
 import { registerWriteMarkupTool } from './tools/write/write-markup.ts';
 import { READ_ONLY_INSTRUCTIONS, READ_WRITE_INSTRUCTIONS } from './instructions.ts';
-import { once } from './session.ts';
+import { once, workingFile, type WorkingFile } from './session.ts';
 
 export type Mode = 'read-only' | 'read-write';
 
@@ -254,6 +260,14 @@ export function createServer(opts: CreateServerOptions): McpServer {
   return server;
 }
 
+/** What calls without fileId use when the session has a working file. */
+function sessionLine(w: WorkingFile, sel: McpSelection | undefined): string {
+  const where = `file ${w.fileId}${w.pageId ? ` page ${w.pageId}` : ''} (${sourceText({ from: 'session', why: w.why })})`;
+  return viewerMovedAway(w, sel)
+    ? `\nsession file: ${where}; the viewer moved to another file since, so calls without fileId follow the viewer.`
+    : `\nsession file: ${where}; calls without fileId use it${sel && sel.fileId !== w.fileId ? ', not the viewer selection' : ''}.`;
+}
+
 function registerReadTools(server: McpServer): void {
   server.registerTool(
     'get_current_selection',
@@ -265,7 +279,11 @@ function registerReadTools(server: McpServer): void {
       annotations: READ_ANNOTATIONS,
     },
     guard('get_current_selection', async () => {
-      const sel = await requireSelection();
+      const w = workingFile();
+      const session = w ? sessionLine(w, (await readState()).selection) : '';
+      if (!w) await requireSelection();
+      const sel = (await readState()).selection;
+      if (!sel) return ok(`no viewer selection${session}`);
       // No token yet: the selection is still worth returning.
       const status = await engine().then(
         (ctx) => fileStatus(ctx, sel.fileId),
@@ -273,9 +291,9 @@ function registerReadTools(server: McpServer): void {
       );
       const warning =
         status === 'missing'
-          ? `\nwarning: file ${sel.fileId} no longer exists (deleted): tools without fileId will fail. Pass fileId/pageId from list_files, or open another file in the viewer.`
+          ? `\nwarning: file ${sel.fileId} no longer exists (deleted)${w ? '' : ': tools without fileId will fail'}. Pass fileId/pageId from list_files, or open another file in the viewer.`
           : '';
-      return ok(JSON.stringify(sel) + warning);
+      return ok(JSON.stringify(sel) + warning + session);
     }),
   );
 

@@ -2,7 +2,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { PenpotApiError, planPages, type PageOp, type Uuid } from '@penpot-tools/penpot-edit';
 import { engine } from '../../runtime.ts';
-import { rememberFile } from '../../session.ts';
+import { rememberWorkingFile } from '../../session.ts';
+import { readState } from '../../state.ts';
 import { requireWriteToken } from '../../state.ts';
 import { draftsProject } from '../files.ts';
 import { fail, guard, ok } from '../result.ts';
@@ -116,11 +117,11 @@ async function fileOp(
     const created = await ctx.store.get(f.id);
     const first = created.data.pages[0] as string;
     // the session works on it from now on: calls without fileId go there
-    rememberFile(f.id, first, 'created');
+    rememberWorkingFile(f.id, first, 'created', (await readState()).selection);
     return ok(
       `pages: created file "${f.name}" ${f.id} in project ${projectId} · revn ${created.revn}\n` +
         `first page "${pageName(created, first)}" ${first}\n` +
-        `This session's calls without fileId now use this file (not the viewer selection).`,
+        `This session's calls without fileId now use this file (until you write to another, or the user opens another file in the viewer).`,
     );
   }
   const ids = await resolveIds({ fileId: fileIdArg });

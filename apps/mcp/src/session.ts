@@ -1,10 +1,12 @@
 /**
  * What this MCP session (one server process, one agent) has settled on:
  *
- * - the working file (and page): the last `fileId` (`pageId`) a call passed,
- *   or the file `pages create-file` made. Calls without `fileId` use it
- *   before the viewer selection, so a click in the viewer (or a stale
- *   selection) never redirects a session that already named its file;
+ * - the working file (and page): the file (page) the agent last WROTE to,
+ *   or the file `pages create-file` made. Reads never change it. Calls
+ *   without `fileId` use it before the viewer selection, so a click in the
+ *   viewer never redirects a session that is writing to its file — unless
+ *   the user moved the viewer to another file since that write (fresher
+ *   intent): then the viewer wins (`tools/target.ts`);
  * - which one-time notes were already told (`once`): the comments safety
  *   preamble, the "no pageId" note of a file…
  *
@@ -13,10 +15,13 @@
 
 export interface WorkingFile {
   fileId: string;
-  /** The last pageId passed with (or for) this file. */
+  /** The page of the last write (it existed then). */
   pageId?: string;
   /** How it became the working file. */
-  why: 'fileId' | 'created';
+  why: 'written' | 'created';
+  /** The viewer's file and page when it became the working file (to tell when the user moved). */
+  viewerFile?: string;
+  viewerPage?: string;
 }
 
 let working: WorkingFile | undefined;
@@ -36,19 +41,28 @@ export function workingFile(): WorkingFile | undefined {
   return working;
 }
 
-/** A call named this file (and page): later calls without fileId use it. */
-export function rememberFile(fileId: string, pageId?: string, why: WorkingFile['why'] = 'fileId') {
-  if (working?.fileId === fileId) {
-    if (pageId) working.pageId = pageId;
-    if (why === 'created') working.why = why;
-    return;
-  }
-  working = { fileId, ...(pageId ? { pageId } : {}), why };
+/**
+ * A write landed on (or create-file made) this file and page: later calls
+ * without fileId use it. `viewer` is the viewer selection at that moment.
+ */
+export function rememberWorkingFile(
+  fileId: string,
+  pageId: string | undefined,
+  why: WorkingFile['why'],
+  viewer?: { fileId: string; pageId?: string },
+): void {
+  working = {
+    fileId,
+    ...(pageId ? { pageId } : {}),
+    why: working?.fileId === fileId && working.why === 'created' ? 'created' : why,
+    ...(viewer ? { viewerFile: viewer.fileId } : {}),
+    ...(viewer?.pageId ? { viewerPage: viewer.pageId } : {}),
+  };
 }
 
-/** A page of the working file named without fileId. */
-export function rememberPage(fileId: string, pageId: string): void {
-  if (working?.fileId === fileId) working.pageId = pageId;
+/** The working file's remembered page is gone (deleted): forget the page. */
+export function forgetPage(fileId: string, pageId: string): void {
+  if (working?.fileId === fileId && working.pageId === pageId) delete working.pageId;
 }
 
 /** The working file is gone (deleted): forget it. */

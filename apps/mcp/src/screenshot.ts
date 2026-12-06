@@ -3,7 +3,7 @@ import { lstat, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { sharedChromium, type Browser } from '@penpot-tools/chromium';
 import { CHROMIUM_ARGS } from './render/browser.ts';
-import { clampRegion, type Box, type RenderRegion } from './render/plan.ts';
+import { clampRegion, pageRegionIn, type Box, type RenderRegion } from './render/plan.ts';
 
 /**
  * Tailwind v3 preflight reset, copied from the converter's `intengration/mount.ts`.
@@ -94,6 +94,8 @@ export interface ScreenshotInput {
   fullSize?: boolean;
   /** Only this window of the content (CSS px from its top-left); the caps still apply. */
   region?: RenderRegion;
+  /** Only this box of the page (canvas px; ignored with `region`): a write's touched boards. */
+  pageRegion?: Box;
 }
 
 export interface ScreenshotOutput {
@@ -396,7 +398,7 @@ const MEASURE_SOURCE = `(() => {
     root.style.width = width + 'px';
     root.style.height = height + 'px';
   }
-  return { width, height };
+  return { width, height, x: total.l - cRect.left, y: total.t - cRect.top };
 })()`;
 
 /**
@@ -481,13 +483,29 @@ async function renderIn(
       );
     });
 
-    const box = (await page.evaluate(MEASURE_SOURCE)) as { width: number; height: number } | null;
+    const box = (await page.evaluate(MEASURE_SOURCE)) as {
+      width: number;
+      height: number;
+      x: number;
+      y: number;
+    } | null;
 
     if (!box) {
       throw new Error('Could not measure rendered content (empty bounding box).');
     }
 
-    const region = input.region ? clampRegion(input.region, box.width, box.height) : undefined;
+    // the content's top-left is (box.x, box.y) on the page: a page box is a window of it
+    const wanted =
+      input.region ??
+      (input.pageRegion
+        ? pageRegionIn(input.pageRegion, {
+            x: box.x,
+            y: box.y,
+            width: box.width,
+            height: box.height,
+          })
+        : undefined);
+    const region = wanted ? clampRegion(wanted, box.width, box.height) : undefined;
     const view = region ?? { x: 0, y: 0, width: box.width, height: box.height };
     if (input.fullSize) {
       const devW = Math.ceil(view.width * scale);

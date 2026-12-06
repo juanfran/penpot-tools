@@ -25,12 +25,15 @@ import type { McpSelection, McpState } from '../state.ts';
 /** Ids of the files each client serves (FakePenpotClient keeps its map private). */
 const served = new WeakMap<object, Set<string>>();
 
-const notFound = (method: string) =>
-  new PenpotApiError(method, 404, {
+const notFound = (method: string, fileId?: string) => {
+  const err = new PenpotApiError(method, 404, {
     type: 'not-found',
     code: 'object-not-found',
     hint: 'database object not found',
   });
+  err.fileId = fileId;
+  return err;
+};
 
 export interface FakeTeam {
   id: string;
@@ -79,7 +82,7 @@ export class TestPenpotClient extends FakePenpotClient {
   }
 
   async getFileLibraries(fileId: Uuid): Promise<Array<Record<string, unknown>>> {
-    if (!this.has(fileId)) throw notFound('get-file-libraries');
+    if (!this.has(fileId)) throw notFound('get-file-libraries', fileId);
     return [...(this.libraryLinks.get(fileId) ?? [])].map(([id, syncedAt]) => {
       const f = this.server(id as Uuid);
       return {
@@ -121,12 +124,12 @@ export class TestPenpotClient extends FakePenpotClient {
   }
 
   override async getFile(fileId: Uuid) {
-    if (!this.has(fileId)) throw notFound('get-file');
+    if (!this.has(fileId)) throw notFound('get-file', fileId);
     return super.getFile(fileId);
   }
 
   override async getRevision(fileId: Uuid) {
-    if (!this.has(fileId)) throw notFound('get-file');
+    if (!this.has(fileId)) throw notFound('get-file', fileId);
     return super.getRevision(fileId);
   }
 
@@ -148,7 +151,7 @@ export class TestPenpotClient extends FakePenpotClient {
     const answer = (): unknown => {
       switch (method) {
         case 'get-file-info':
-          if (!this.has(String(body['id']))) throw notFound(method);
+          if (!this.has(String(body['id']))) throw notFound(method, String(body['id']));
           return { id: body['id'], deletedAt: null };
         case 'get-teams':
           return this.teams.map(({ canEdit, ...t }) => ({

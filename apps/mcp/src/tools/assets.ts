@@ -211,16 +211,26 @@ export function registerAssetTools(server: McpServer): void {
             lines.push(`${id}: not an image (${mimeType || 'unknown type'}); not saved`);
             continue;
           }
-          const path = args.outputPath ?? join(args.dir!, `${id}.${ext}`);
+          // the file is named for what its bytes are: a .jpg path for png bytes saves a .png
+          const asked = args.outputPath;
+          const own = asked && /\.([a-z0-9]+)$/i.exec(asked)?.[1]?.toLowerCase();
+          const off =
+            own &&
+            IMAGE_EXTENSIONS.includes(own) &&
+            own !== ext &&
+            !(own === 'jpeg' && ext === 'jpg');
+          const path = asked
+            ? off
+              ? `${asked.slice(0, -own.length - 1)}.${ext}`
+              : asked
+            : join(args.dir!, `${id}.${ext}`);
           try {
             const saved = await saveBytes(buffer, path, {
               overwrite: args.overwrite,
               extensions: IMAGE_EXTENSIONS,
             });
-            const own = /\.([a-z0-9]+)$/i.exec(saved.path)?.[1]?.toLowerCase();
-            const off = own && own !== ext && !(own === 'jpeg' && ext === 'jpg');
             lines.push(
-              `${id} → ${saved.path} (${mimeType}, ${saved.bytes} bytes${off ? `; the bytes are ${ext}, not ${own}` : ''})`,
+              `${id} → ${saved.path} (${mimeType}, ${saved.bytes} bytes${off ? `; saved as .${ext}, not .${own}: the bytes are ${ext}` : ''})`,
             );
           } catch (err) {
             failed++;
