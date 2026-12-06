@@ -42,7 +42,15 @@ function scene() {
   f = step(f, comb);
   const inst = planInstantiate(f, null, created.componentId, { pageId: p, x: 0, y: 300 });
   f = step(f, inst);
-  return { f, p, main: btn.id, comp: created.componentId, copy: inst.copyId, a: a.id, set: comb.variantId };
+  return {
+    f,
+    p,
+    main: btn.id,
+    comp: created.componentId,
+    copy: inst.copyId,
+    a: a.id,
+    set: comb.variantId,
+  };
 }
 
 const comps = (f: ReplicaFile) => (f.data as Rec)['components'] as Record<string, Rec>;
@@ -67,7 +75,9 @@ describe('renaming a component main with edit', () => {
     expect(plan.changes.map((c) => c.type)).toEqual(['mod-obj', 'mod-component']);
     expect(plan.changes[1]).toMatchObject({ id: s.comp, name: 'Secondary', path: 'Buttons' });
     // a concurrent change to the component is a conflict
-    expect(plan.preconditions.some((p) => p.kind === 'component' && p.shapeId === s.comp)).toBe(true);
+    expect(plan.preconditions.some((p) => p.kind === 'component' && p.shapeId === s.comp)).toBe(
+      true,
+    );
     const post = roundTrip(s.f, plan);
     expect(obj(post, s.p, s.main).name).toBe('Buttons / Secondary');
     expect(comps(post)[s.comp]).toMatchObject({ name: 'Secondary', path: 'Buttons' });

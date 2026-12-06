@@ -40,7 +40,8 @@ async function kit() {
   seed(file, pageId, [btn, a, b]);
   const created = planCreateComponent(file, { pageId, shapeIds: [btn.id] });
   file = step(file, created);
-  for (const id of [a.id, b.id]) file = step(file, planCreateComponent(file, { pageId, shapeIds: [id] }));
+  for (const id of [a.id, b.id])
+    file = step(file, planCreateComponent(file, { pageId, shapeIds: [id] }));
   const comb = planCombineAsVariants(file, { pageId, mainIds: [a.id, b.id] });
   file = step(file, comb);
   const inst = planInstantiate(file, null, created.componentId, { pageId, x: 0, y: 300 });
