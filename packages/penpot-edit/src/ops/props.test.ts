@@ -191,6 +191,39 @@ describe('set', () => {
       /props.background: expected a colour/,
     );
     expect(err({ lineHeight: '24px' })).toMatch(/ratio of the font size/);
+    expect(err({ justifyContent: 'left' })).toMatch(/give start or end/);
+    expect(err({ padding: [1, 2, 3, 4], layoutPaddingType: 'simple' })).toMatch(
+      /sides are uneven, which layoutPaddingType simple cannot hold/,
+    );
+    // named colours and per-corner radii
+    const named = roundTrip(
+      s.f,
+      planEdit(s.f, {
+        pageId: s.p,
+        ops: [
+          {
+            op: 'set',
+            ids: s.box.id,
+            props: { background: 'rebeccapurple', 'border-top-left-radius': '6px' } as never,
+          },
+        ],
+      }),
+    );
+    expect(obj(named, s.p, s.box.id)).toMatchObject({
+      fills: [{ fillColor: '#663399', fillOpacity: 1 }],
+      r1: 6,
+    });
+    // background on a layer painted by an image: refused, not silently replaced
+    const img = structuredClone(s.f);
+    (obj(img, s.p, s.box.id) as Record<string, unknown>)['fills'] = [
+      { fillOpacity: 1, fillImage: { id: uuid(), width: 10, height: 10, mtype: 'image/png' } },
+    ];
+    expect(() =>
+      planEdit(img, {
+        pageId: s.p,
+        ops: [{ op: 'set', ids: s.box.id, props: { background: '#ff0000' } as never }],
+      }),
+    ).toThrow(/props.background: .* is painted by an image or gradient fill/);
     // an explicit padding type wins over the one padding implies
     const typed = planEdit(s.f, {
       pageId: s.p,

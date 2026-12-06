@@ -159,6 +159,9 @@ const LAYOUT_DEFAULTS: Record<'flex' | 'grid', Rec> = {
   },
 };
 
+/** Checked props → the CSS names some of their keys came from (`fills` ← `background`). */
+const ALIASED = new WeakMap<Rec, Map<string, string>>();
+
 /** Normalize and validate `props` once (shape-independent). Throws through `ctx.fail`. */
 export function checkSetProps(ctx: PlanContext, props: unknown): Rec {
   if (!props || typeof props !== 'object' || Array.isArray(props))
@@ -167,6 +170,7 @@ export function checkSetProps(ctx: PlanContext, props: unknown): Rec {
   if (x.errors.length) ctx.fail(x.errors.join('; '));
   if (x.read.length) ctx.warn(`props read as Penpot attributes: ${x.read.join(', ')}`);
   const p = x.props;
+  if (x.aliased.size) ALIASED.set(p, x.aliased);
   if (p['shadows'] !== undefined) {
     if (p['shadow'] !== undefined) ctx.fail('props: give either shadow or shadows, not both');
     p['shadow'] = p['shadows'];
@@ -230,6 +234,16 @@ export function applySetProps(
   opts: { catalog?: FontCatalog } = {},
 ): void {
   const s = ctx.need(id);
+  // A CSS `background` colour stands for a solid fill: on a layer painted by
+  // an image or a gradient it would silently drop that paint.
+  const bg = ALIASED.get(props)?.get('fills');
+  if (bg && s.type !== 'text') {
+    const fills = (s['fills'] as Rec[] | undefined) ?? [];
+    if (fills.some((f) => f['fillImage'] || f['fillColorGradient']))
+      ctx.fail(
+        `props.${bg}: ${ctx.describe(id)} is painted by an image or gradient fill, which ${bg} would replace; give fills (the whole list) to replace it`,
+      );
+  }
   const attrs: Rec = {};
   /** Props set by value (they unapply the tokens on those attributes). */
   const byValue = new Set<string>();
