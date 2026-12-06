@@ -10,6 +10,11 @@ import { listedChildIds } from './convert.ts';
 
 /** What a part's own `get_html` adds around its code (title, sections). */
 const PART_OVERHEAD = 400;
+/**
+ * Margin on a part's measured code: its own response re-derives classes,
+ * vars and wrappers, so it runs a little longer than its share of the whole.
+ */
+const PART_MARGIN = 1.15;
 const MAX_LINES = 60;
 const MAX_DEPTH = 4;
 const MAX_CALLS = 12;
@@ -27,6 +32,11 @@ export interface OutlineInput {
   maxChars: number;
   /** Other arguments a part's call repeats (format, styling, editable…). */
   args: Record<string, unknown>;
+  /**
+   * Characters every part's response repeats whatever its size (the design
+   * block, icon symbols, the border-box rule), counted into each estimate.
+   */
+  sharedChars?: number;
 }
 
 const k = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : `${(n / 1000).toFixed(1)}k`);
@@ -46,8 +56,11 @@ export function outline(input: OutlineInput): string {
   const size = (s: Shape) => sizeByShapeId[s.id] ?? 0;
   const lines: string[] = [];
   const fetchable: Shape[] = [];
-  const tooBig: Shape[] = [];
+  const onePiece: Shape[] = [];
+  const deeper: Shape[] = [];
   let omitted = 0;
+  const shared = input.sharedChars ?? 0;
+  const estimate = (n: number) => Math.round(n * PART_MARGIN) + PART_OVERHEAD + shared;
 
   const walk = (id: string | undefined, depth: number) => {
     for (const s of childrenOf(page, id)) {
@@ -59,18 +72,23 @@ export function outline(input: OutlineInput): string {
       }
       const box = `${Math.round(s.selrect?.width ?? 0)}×${Math.round(s.selrect?.height ?? 0)}`;
       const kids = childrenOf(page, s.id).filter((c) => size(c) > 0);
-      const over = n + PART_OVERHEAD > maxChars;
-      const flag = over
-        ? kids.length
+      const est = estimate(n);
+      const over = est > maxChars;
+      const goDeeper = over && kids.length > 0 && depth + 1 < MAX_DEPTH;
+      const flag = !over
+        ? ''
+        : goDeeper
           ? ' · over budget, parts below'
-          : ' · over budget, one piece'
-        : '';
+          : kids.length
+            ? ' · over budget, get_html it for its parts'
+            : ' · over budget, one piece';
       lines.push(
-        `${'  '.repeat(depth)}- ${s.name} · ${s.type} ${box} · ~${k(n + PART_OVERHEAD)} chars · id ${s.id}${flag}`,
+        `${'  '.repeat(depth)}- ${s.name} · ${s.type} ${box} · ~${k(est)} chars · id ${s.id}${flag}`,
       );
       if (!over) fetchable.push(s);
-      else if (kids.length && depth + 1 < MAX_DEPTH) walk(s.id, depth + 1);
-      else tooBig.push(s);
+      else if (goDeeper) walk(s.id, depth + 1);
+      else if (kids.length) deeper.push(s);
+      else onePiece.push(s);
     }
   };
   walk(input.targetId, 0);
@@ -89,22 +107,31 @@ export function outline(input: OutlineInput): string {
     ...input.args,
     maxChars: 0,
   })})`;
-  const big = tooBig.length
-    ? `\nOver the budget in one piece (an icon, a long text…): ${tooBig.map((s) => `"${s.name}" ${s.id}`).join(', ')}; fetch with maxChars: 0.`
-    : '';
+  const list = (xs: Shape[]) => xs.map((s) => `"${s.name}" ${s.id}`).join(', ');
+  const big = [
+    onePiece.length
+      ? `\nOver the budget in one piece (an icon, a long text…): ${list(onePiece)}; fetch with maxChars: 0.`
+      : '',
+    deeper.length
+      ? `\nOver the budget, with parts deeper than this outline goes: ${list(deeper)}; call get_html on it for an outline of its parts.`
+      : '',
+  ].join('');
+  const note =
+    '\nSizes are estimates; a part that still runs over maxChars comes back as its own outline.';
   return [
     `\n## Outline (the code is ~${k(input.total)} chars ≈ ${k(Math.round(input.total / 4))} tokens, over maxChars ${maxChars}: nothing was cut, fetch the parts you need)`,
     lines.length ? lines.join('\n') : '_No visible parts._',
     calls.length
-      ? `\n## Fetch\n\`\`\`\n${calls.join('\n')}\n\`\`\`\nEverything at once: \`${whole}\`.${big}`
-      : `\nNo part fits maxChars ${maxChars}: raise it, or everything at once: \`${whole}\`.`,
+      ? `\n## Fetch\n\`\`\`\n${calls.join('\n')}\n\`\`\`\nEverything at once: \`${whole}\`.${big}${note}`
+      : `\nNo part fits maxChars ${maxChars}: raise it, or everything at once: \`${whole}\`.${big}`,
   ].join('\n');
 }
 
 /**
  * Characters of each layer's element in the editable markup (one element
  * per line, one space of indent per level): from its line to the next
- * line indented as much or less.
+ * tag line indented as much or less. Only tag lines are structure: a text's
+ * content lines (any indent, even column 0) belong to the open element.
  */
 export function editableSizes(markup: string): Record<string, number> {
   const out: Record<string, number> = {};
@@ -120,7 +147,8 @@ export function editableSizes(markup: string): Record<string, number> {
   for (const line of lines) {
     const m = /^( *)<[a-zA-Z][^>]*?\sdata-id="([^"]+)"/.exec(line);
     const indent = /^ */.exec(line)![0].length;
-    if (m || (line.trim() && !line.trimStart().startsWith('</'))) close(indent, offset);
+    const tag = /^<[a-zA-Z!]/.test(line.trimStart());
+    if (m || tag) close(indent, offset);
     if (m) open.push({ id: m[2]!, indent: m[1]!.length, start: offset });
     offset += line.length + 1;
   }
