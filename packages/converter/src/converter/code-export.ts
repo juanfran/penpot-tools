@@ -28,7 +28,7 @@
  *   (an HTML `<symbol>` + `<use>`, a JSX component).
  */
 import type { HexColor, Shape, TextShape, Typography } from '../penpot.types';
-import { tokenToCssVarName } from './tokens';
+import { cssVarIdent } from './tokens';
 import { hexOpacityToCss } from './utils/color';
 import { shapeBox } from './utils/geometry';
 import { num, numText, px } from './utils/css';
@@ -119,7 +119,7 @@ function libraryColorVarNames(library: CodeLibrary, objects: Objects): Map<strin
   const taken = new Set<string>();
   for (const s of Object.values(objects))
     for (const t of Object.values((s.appliedTokens ?? {}) as Applied))
-      if (t) taken.add(tokenToCssVarName(t));
+      if (t) taken.add(cssVarIdent(t));
   const out = new Map<string, string>();
   const ids = Object.keys(library.colors ?? {}).sort();
   for (const id of ids) {
@@ -136,7 +136,7 @@ function libraryColorVarNames(library: CodeLibrary, objects: Objects): Map<strin
 }
 
 const cssVar = (tokenName: string, fallback: string) =>
-  `var(--${tokenToCssVarName(tokenName)}, ${fallback})`;
+  `var(--${cssVarIdent(tokenName)}, ${fallback})`;
 
 const plain = (v: string | undefined): v is string => v !== undefined && !v.includes('var(');
 const isLen = (v: string | undefined) => !!v && /^-?[\d.]+(px)?$/.test(v);
@@ -817,7 +817,56 @@ export interface IconDefs {
   /** HTML: one hidden `<svg>` of `<symbol>`s; JSX: one component per icon. */
   defs: string;
   count: number;
+  /** Each copy (the `<svg>` / component element) → its definition's name. */
+  uses: Map<HElement, string>;
+  /** Definition name → characters of its definition. */
+  sizes: Map<string, number>;
 }
+
+/**
+ * Names a JSX icon component must not take: React's own and common globals
+ * (`function Image` would shadow the DOM constructor, `React` the import).
+ */
+const RESERVED_COMPONENT_NAMES = new Set([
+  'React',
+  'Fragment',
+  'Component',
+  'PureComponent',
+  'Suspense',
+  'StrictMode',
+  'Profiler',
+  'Children',
+  'Image',
+  'Audio',
+  'Option',
+  'Text',
+  'Node',
+  'Element',
+  'Document',
+  'Window',
+  'Event',
+  'Object',
+  'Array',
+  'String',
+  'Number',
+  'Boolean',
+  'Symbol',
+  'Map',
+  'Set',
+  'Date',
+  'Math',
+  'JSON',
+  'Promise',
+  'Error',
+  'Function',
+  'Proxy',
+  'Reflect',
+  'Intl',
+  'URL',
+  'Link',
+  'Head',
+  'Script',
+]);
 
 const ICON_MIN_CHARS = 80;
 
@@ -839,7 +888,12 @@ export function pascal(name: string): string {
  * later with the rest of the code). Drawings with ids (gradients, clips) keep
  * their own copy: their references would point at another copy.
  */
-export function dedupeIcons(nodes: HNode[], format: 'html' | 'jsx'): IconDefs {
+export function dedupeIcons(
+  nodes: HNode[],
+  format: 'html' | 'jsx',
+  /** Names already taken (the components the code marks): an icon takes `<Name>Icon`. */
+  taken: Iterable<string> = [],
+): IconDefs {
   const groups = new Map<string, HElement[]>();
   for (const el of elements(nodes)) {
     if (el.name !== 'svg' || insideSvg(el) || el.children.length === 0) continue;
@@ -851,7 +905,10 @@ export function dedupeIcons(nodes: HNode[], format: 'html' | 'jsx'): IconDefs {
     else groups.set(key, [el]);
   }
   const used = new Set<string>();
+  const clash = new Set([...RESERVED_COMPONENT_NAMES, ...[...taken].map(pascal)]);
   const defs: string[] = [];
+  const uses = new Map<HElement, string>();
+  const sizes = new Map<string, number>();
   for (const [key, list] of groups) {
     if (list.length < 2) continue;
     const first = list[0]!;
@@ -860,12 +917,17 @@ export function dedupeIcons(nodes: HNode[], format: 'html' | 'jsx'): IconDefs {
     const fill = first.attrs.get('fill');
     const label = first.attrs.get('data-name') || 'icon';
     if (format === 'jsx') {
-      let name = pascal(label);
-      for (let i = 2; used.has(name); i++) name = `${pascal(label)}${i}`;
+      let base = pascal(label);
+      if (clash.has(base)) base = `${base}Icon`;
+      let name = base;
+      for (let i = 2; used.has(name) || clash.has(name); i++) name = `${base}${i}`;
       used.add(name);
       const attrs = `${viewBox ? ` viewBox="${viewBox}"` : ''}${fill ? ` fill="${fill}"` : ''}`;
-      defs.push(`function ${name}(props) {\n  return <svg${attrs} {...props}>${inner}</svg>;\n}`);
+      const def = `function ${name}(props) {\n  return <svg${attrs} {...props}>${inner}</svg>;\n}`;
+      defs.push(def);
+      sizes.set(name, def.length);
       for (const el of list) {
+        uses.set(el, name);
         el.name = name;
         el.attrs.delete('viewBox');
         el.attrs.delete('fill');
@@ -877,10 +939,11 @@ export function dedupeIcons(nodes: HNode[], format: 'html' | 'jsx'): IconDefs {
       const base = id;
       for (let i = 2; used.has(id); i++) id = `${base}-${i}`;
       used.add(id);
-      defs.push(
-        `<symbol id="${id}"${viewBox ? ` viewBox="${viewBox}"` : ''} overflow="visible">${inner}</symbol>`,
-      );
-      for (const el of list)
+      const def = `<symbol id="${id}"${viewBox ? ` viewBox="${viewBox}"` : ''} overflow="visible">${inner}</symbol>`;
+      defs.push(def);
+      sizes.set(id, def.length);
+      for (const el of list) {
+        uses.set(el, id);
         el.children = [
           {
             type: 'element',
@@ -891,10 +954,13 @@ export function dedupeIcons(nodes: HNode[], format: 'html' | 'jsx'): IconDefs {
             parent: el,
           },
         ];
+      }
     }
   }
-  if (!defs.length) return { defs: '', count: 0 };
+  if (!defs.length) return { defs: '', count: 0, uses, sizes };
   return {
+    uses,
+    sizes,
     defs:
       format === 'jsx'
         ? defs.join('\n\n')

@@ -345,6 +345,15 @@ describe('declToTailwind — arbitrary values', () => {
     expect(declToTailwind('padding', 'var(--space-md, 16px)')).toBe('p-[var(--space-md,16px)]');
   });
 
+  it('escapes a real underscore (Tailwind reads `_` as a space)', () => {
+    expect(declToTailwind('font-size', 'var(--font_size-base, 14px)')).toBe(
+      '[font-size:var(--font\\_size-base,14px)]',
+    );
+    expect(declToTailwind('border-radius', 'var(--radius_md, 8px)')).toBe(
+      'rounded-[var(--radius\\_md,8px)]',
+    );
+  });
+
   it('preserves z-index numerics inside arbitrary brackets', () => {
     expect(declToTailwind('z-index', '10')).toBe('z-[10]');
     expect(declToTailwind('opacity', '0.6')).toBe('opacity-[0.6]');
