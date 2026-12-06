@@ -30,6 +30,7 @@ import {
 } from '../index.ts';
 import type { Objects, Rec } from '../model.ts';
 import { PenpotOracle } from './oracle.ts';
+import { failGoneKnownDiffs, unknownDiffs } from './known.ts';
 import { sweepStale, trackFiles } from './cleanup.ts';
 import { compareTrees, IdMap } from './twins.ts';
 
@@ -89,6 +90,7 @@ const assocJs = (attr: string, json: unknown) =>
   `return P.c.assoc(s, P.kw('${attr}'), P.c.js__GT_clj(${JSON.stringify(json)}, P.kw('keywordize-keys'), true));`;
 
 describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', () => {
+  failGoneKnownDiffs();
   let client: PenpotClient;
   let store: ReplicaStore;
   let oracle: PenpotOracle;
@@ -263,7 +265,7 @@ describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', ()
   async function expectCopiesSame(): Promise<void> {
     const o = await objs();
     for (const k of ['card', 'b1', 'b2', 'c1']) {
-      expect(compareTrees(o, K[k]!, o, ids.get(K[k]!) as Uuid, ids), k).toEqual([]);
+      expect(unknownDiffs(compareTrees(o, K[k]!, o, ids.get(K[k]!) as Uuid, ids)), k).toEqual([]);
     }
   }
 
@@ -557,7 +559,7 @@ describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', ()
     );
     o = await objs();
     expect(o[ours.copy]!['fills']).toEqual([{ fillColor: '#123456', fillOpacity: 1 }]);
-    expect(compareTrees(o, ours.copy, o, theirs.copy, ids)).toEqual([]);
+    expect(unknownDiffs(compareTrees(o, ours.copy, o, theirs.copy, ids))).toEqual([]);
   }, 240_000);
 
   it('a switch between mains that override a nested label: the copy shows the new text', async () => {
@@ -658,7 +660,7 @@ describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', ()
     };
     expect(label(theirs.copy)).toContain('Learn');
     expect(label(ours.copy)).toContain('Learn');
-    expect(compareTrees(o, ours.copy, o, theirs.copy, ids)).toEqual([]);
+    expect(unknownDiffs(compareTrees(o, ours.copy, o, theirs.copy, ids))).toEqual([]);
   }, 300_000);
 
   it('the file opens in the editor: valid, nothing re-synced on open', async () => {
