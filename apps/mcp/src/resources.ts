@@ -531,20 +531,32 @@ result says how to take it back.
 - create-file {name, projectId?} (default: the current file's project; the
   session works on the new file), rename-file {name}.
 - duplicate-file {name?}: a copy in the same project (pages, layer ids,
-  linked libraries; not shared). Calls without fileId stay on the original.
-- move-file {projectId}: to another project (another team drops its links
-  to the old team's libraries).
+  linked libraries; not shared), named "<name> (copy)", "(copy 2)", … as
+  Penpot's dashboard does. Calls without fileId stay on the original.
+- move-file {projectId, force?}: to another project. To another team,
+  Penpot drops the file's links to the old team's libraries and, for a
+  shared library, the links of the old team's files using it (they keep
+  their copies of its components, unlinked): \`force: true\` then; moving
+  it back does not relink anything (library link does).
 - delete-file {confirm: "<the file's exact name>", force?}: moves it to the
-  team's trash; the result gives the date Penpot purges it.
-  \`force: true\` is needed too when it is the file open in the viewer or a
-  library other files use (their copies lose their main). restore-file
-  (with \`fileId\`) brings it back until then.
+  team's trash; the result gives the date Penpot purges it. A dry run needs
+  neither field and says what the call will. \`force: true\` is needed too
+  when it is the file open in the viewer or a library other live files use.
+  Deleting a shared library: Penpot copies the components, colours and
+  typographies each file using it uses into that file as local assets,
+  unlinks them and unshares it (as library unpublish). restore-file (with \`fileId\`) brings
+  it back until the purge, a library unshared and unlinked (library
+  publish, library link). Restoring seconds after the delete: Penpot's
+  background delete job deletes it again when it runs, so restore-file
+  waits for it (up to 15 s after the delete) and restores again.
 - Versions (Penpot's version history; \`list_files({versionsOf: fileId})\`
   lists saved and automatic ones): save-version {label},
-  rename-version {id, label}, delete-version {id} (saved ones only),
-  restore-version {id, confirm: true}: replaces the whole file with that
-  version for everyone. Penpot stores the state before it as an automatic
-  version (the result names it, to go back); nothing else is saved for you:
+  rename-version {id, label}, lock-version / unlock-version {id} (a locked
+  saved version only its creator can delete), delete-version {id} (saved
+  ones only), restore-version {id, confirm: true}: replaces the whole file
+  with that version for everyone. Penpot stores the state before it as an
+  automatic version (the result names it, to go back); nothing else is
+  saved for you:
   save-version first to keep a named one. \`id\` may be the exact label.
   Read the file again after a restore.
 `;

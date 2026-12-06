@@ -19,6 +19,7 @@ then fixed against the editor itself (see [Oracle](#oracle)).
 // lifecycle (create.ts)
 planCreateComponent(file, { pageId, shapeIds, name?, componentId?, boardId? })  → plan & { componentId, mainId }
 planRenameComponent(file, componentId, 'Path / Name')        // variant → renames the whole set
+layerRename(file, pageId, layerId, name)                      // a layer rename as end-rename-shape: names + mod-component (edit / markup use it)
 planDeleteComponent(file, componentId)                       // soft delete, like the editor
 planRestoreComponent(file, componentId, { pageId? })
 

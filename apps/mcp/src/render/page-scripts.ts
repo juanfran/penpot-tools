@@ -178,6 +178,13 @@ export const SVG_EXPORT_SOURCE = `async (id) => {
   for (const m of raw.matchAll(/url\\(\\s*['"]?#([^)'"\\s]+)/g)) refs.add(m[1]);
   for (const m of raw.matchAll(/href="#([^"]+)"/g)) refs.add(m[1]);
   const inText = (el) => !!el.closest('foreignObject');
+  // paint servers, clips, masks, filters… nothing references (e.g. a text's pattern)
+  const unrendered = 'defs > *, pattern, clipPath, mask, filter, linearGradient, radialGradient, symbol, marker';
+  for (const el of [...svg.querySelectorAll(unrendered)]) {
+    if (!svg.contains(el)) continue; // inside one removed already
+    if (inText(el) || el.tagName.toLowerCase() === 'style') continue;
+    if (!el.id || !refs.has(el.id)) el.remove();
+  }
   for (const el of [svg, ...svg.querySelectorAll('*')]) {
     if (inText(el) && el.tagName.toLowerCase() !== 'foreignobject') continue;
     if (el.id && !refs.has(el.id)) el.removeAttribute('id');

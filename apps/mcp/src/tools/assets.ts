@@ -169,7 +169,7 @@ export function registerAssetTools(server: McpServer): void {
     {
       title: 'Images and components',
       description:
-        'Images the page uses, once each: id (download_asset), type, size, name, layers using it. kind "components": components and variant sets of the file and its libraries (ids, size, variants, annotation); query = words that must all appear.',
+        'Images the page uses, once each: id (download_asset), type, size, name, layers using it. kind "components": the components and variants of the file and its libraries; query = words all present.',
       inputSchema: {
         fileId: z.string().optional(),
         pageId: z.string().optional(),
@@ -223,7 +223,7 @@ export function registerAssetTools(server: McpServer): void {
     {
       title: 'Download image assets',
       description:
-        'Images by id (list_assets): inline (≤8, svg as text) or saved: dir (absolute) as <id>.<ext>, outputPath one. Layers (icons…): shapeIds or selector + dir → files named after them; format (default png), scale (png).',
+        'Images by id (list_assets): inline (≤8, svg as text) or saved: dir (absolute) as <id>.<ext>, outputPath one. Layers (icons…): shapeIds or selector + dir → a file each; format (default png), scale (png).',
       inputSchema: {
         id: z.string().optional(),
         ids: z.array(z.string()).optional(),

@@ -467,7 +467,7 @@ async function publish(op: Op, args: SyncArgs): Promise<ToolResult> {
   const users = await libraryFileReferences(client, file.id);
   const list = users.map(libLabel).join(', ');
   const what = users.length
-    ? `${plural(users.length, 'file')} using it (${list}) get a local copy of its components, colours and typographies (and its tokens where it is their source) and are unlinked: Penpot absorbs it into each. This cannot be undone (not in the undo journal)`
+    ? `${plural(users.length, 'file')} using it (${list}) get a local copy of the components, colours and typographies they use from it (and its tokens where it is their source) and are unlinked: Penpot absorbs it into each. This cannot be undone (not in the undo journal)`
     : 'no file links it';
   if (args.dryRun) return ok(`${label}: dry run: would stop sharing ${libLabel(file)}; ${what}.`);
   if (users.length && op['force'] !== true)

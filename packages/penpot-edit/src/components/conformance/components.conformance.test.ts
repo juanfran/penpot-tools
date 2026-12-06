@@ -48,6 +48,7 @@ import {
   planSwitchVariant,
 } from '../index.ts';
 import type { Objects, Rec } from '../model.ts';
+import { planEdit } from '../../ops/plan.ts';
 import { PenpotOracle } from './oracle.ts';
 import { failGoneKnownDiffs, unknownDiffs } from './known.ts';
 import { compareComponents, compareTrees, IdMap } from './twins.ts';
@@ -81,6 +82,7 @@ const u = (x: string) => `P.uuid('${x}')`;
 const LIB = `P.ns('app.main.data.workspace.libraries')`;
 const SH = `P.ns('app.main.data.workspace.shapes')`;
 const VAR = `P.ns('app.main.data.workspace.variants')`;
+const WS = `P.ns('app.main.data.workspace')`;
 
 function content(text: string) {
   return {
@@ -529,6 +531,30 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       `${VAR}.rename_comp_or_variant_and_main(${u(ids.get(K['otherComp']!)!)}, 'Forms / Other thing')`,
     );
     const r = await objs(F, page);
+    expectSame(r.file, r.o, K['other']!, ids.get(K['other']!) as Uuid);
+    expectSame(r.file, r.o, K['copy']!, ids.get(K['copy']!) as Uuid);
+    expect(
+      compareComponents(r.file, K['otherComp']!, r.file, ids.get(K['otherComp']!) as Uuid, ids),
+    ).toEqual([]);
+  }, 120_000);
+
+  // `edit` rename of a main = the layer panel's rename (`end-rename-shape`):
+  // the main in path form and its component with it (a mod-obj alone was
+  // refused by Penpot, HTTP 400 invalid-main-instance-name)
+  it('rename a main as a layer (edit rename = end-rename-shape)', async () => {
+    await ours(F, (f) =>
+      planEdit(f, {
+        pageId: page,
+        ops: [{ op: 'rename', ids: K['other']!, name: 'Forms/Renamed layer' }],
+      }),
+    );
+    await editor(
+      F,
+      page,
+      `${WS}.end_rename_shape(${u(ids.get(K['other']!)!)}, 'Forms/Renamed layer')`,
+    );
+    const r = await objs(F, page);
+    expect(r.o[K['other']!]!['name']).toBe('Forms / Renamed layer');
     expectSame(r.file, r.o, K['other']!, ids.get(K['other']!) as Uuid);
     expectSame(r.file, r.o, K['copy']!, ids.get(K['copy']!) as Uuid);
     expect(

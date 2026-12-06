@@ -288,6 +288,13 @@ export function finalizePlan(
   }
   for (const [pid, attrs] of pageAttrs)
     preconditions.push(captureEntityPrecondition(original, 'page', pid, pid, [...attrs]));
+  // components a rename / delete rewrites: still the record the plan read
+  const components = new Set<Uuid>();
+  for (const c of changes as unknown as Array<Record<string, unknown>>)
+    if (c['type'] === 'mod-component' || c['type'] === 'del-component')
+      components.add(c['id'] as Uuid);
+  for (const id of components)
+    preconditions.push(captureEntityPrecondition(original, 'component', '' as Uuid, id));
   preconditions.push(...(opts.extraPreconditions ?? []));
   const plan: WritePlan = {
     changes,
