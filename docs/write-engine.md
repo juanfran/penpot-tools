@@ -199,6 +199,17 @@ These are not visible in any config; each is pinned by a conformance test.
   ([`penpot-deviations.md`](penpot-deviations.md)).
 - `mov-objects` indexes count the parent's list before the move, the moved
   shape included.
+- Copies in other files never follow a library by themselves: the editor
+  syncs a consumer only when its user accepts the "library updated" notice
+  (`sync-file`: components, then colours, then typographies, one save), then
+  sends `update-file-library-sync-status {fileId, libraryId}` to move the
+  file's sync date. The notice compares that date with the library's and
+  with each used asset's `modifiedAt`: components get theirs only from the
+  editor's `touch-component` (`mod-component` with `modifiedAt`, which
+  `executeWrite` sends for every main a write changes); colours and
+  typographies get theirs from the backend. `planLibrarySync` +
+  `markLibrarySynced` reproduce it (`components/README.md`, Library sync;
+  `library-sync.conformance.ts`).
 - Penpot ≤ 2.19 has no partial saves (`rejected`) and no `get-file-tokens`;
   the client emulates both (see `packages/penpot-edit/src/client/README.md`).
 

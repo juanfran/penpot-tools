@@ -52,6 +52,7 @@ import { PenpotOracle } from './oracle.ts';
 import { compareComponents, compareTrees, IdMap } from './twins.ts';
 // Main → copy sync cases (same suite: `pnpm test:conformance --only components`).
 import './sync.conformance.ts';
+import './library-sync.conformance.ts';
 import './placement.conformance.ts';
 import { sweepStale, trackFiles } from './cleanup.ts';
 
