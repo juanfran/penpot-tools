@@ -164,9 +164,12 @@ pageId, shapes: [boolId] }`; repeat `reg-objects` after editing a child.
   The editor with the WASM renderer stores its own algorithm's content
   (`render-wasm/src/math/bools.rs`) and draws bools from their children; the
   CLJS one is what the backend and Penpot's SVG renderers (exports,
-  thumbnails, viewer without WASM) use. The one known approximation:
-  `remove-duplicated-segments` looks segments up in a tolerant
-  `sorted-set-by`; a linear scan stands in for the tree lookup.
+  thumbnails, viewer without WASM) use. Exact to float32 precision
+  (`remove-duplicated-segments`' tolerant `sorted-set-by` is the same
+  red-black tree as Clojure's) except where curves run along each other
+  (identical or nearly coincident arcs: dozens of intersection hits whose
+  rounding differs between JS and the JVM); `boolContent` reports those
+  (`report.inexact`) and the applier marks the replica approximate.
 
 ### `mod-obj` gotcha
 

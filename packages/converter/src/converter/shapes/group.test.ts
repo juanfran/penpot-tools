@@ -43,7 +43,7 @@ const makeRect = (id: string): Shape => ({
 });
 
 describe('renderGroup — compact svg group the icon merge refuses', () => {
-  it('still draws a masked group in its own box with rounded numbers', () => {
+  it('still draws a group in its own box with rounded numbers', () => {
     const p = {
       id: 'p' as Uuid,
       name: 'p',
@@ -58,9 +58,10 @@ describe('renderGroup — compact svg group the icon merge refuses', () => {
       parentId: 'group-1' as Uuid,
       frameId: 'frame-1' as Uuid,
       fills: [],
-      strokes: [{ strokeColor: '#000000' as HexColor, strokeWidth: 1.5 }],
+      // a dash: the icon merge refuses it
+      strokes: [{ strokeColor: '#000000' as HexColor, strokeWidth: 1.5, strokeStyle: 'dashed' }],
     } as unknown as Shape;
-    const group = makeGroup({ maskedGroup: true, shapes: ['p' as Uuid] });
+    const group = makeGroup({ shapes: ['p' as Uuid] });
     const html = renderGroup(group, [p], { 'group-1': group, p }, { ...ctx, compact: true });
     expect(html).toContain('viewBox="0 0 200 100"');
     expect(html).toContain('d="M0.12 0L20 20"');
@@ -145,6 +146,97 @@ describe('renderGroup', () => {
     const [m, o] = [html.indexOf('data-id="m"'), html.indexOf('data-id="o"')];
     expect(html.slice(m, o)).toContain('visibility: hidden;');
     expect(html.slice(o)).not.toContain('visibility: hidden;');
+  });
+
+  describe('masks', () => {
+    const rot = (deg: number) => {
+      const r = (deg * Math.PI) / 180;
+      return { a: Math.cos(r), b: Math.sin(r), c: -Math.sin(r), d: Math.cos(r), e: 0, f: 0 };
+    };
+    const inv = (deg: number) => rot(-deg);
+    const green = [{ fillColor: '#00ff00' as HexColor, fillOpacity: 1 }];
+    const path = {
+      ...makeRect('p'),
+      type: 'path',
+      content: 'M10,20L210,20L210,120L10,120Z',
+      x: null,
+      y: null,
+      selrect: { x: 10, y: 20, width: 200, height: 100 },
+      fills: green,
+    } as unknown as Shape;
+    const masked = (mask: Shape, others: Shape[], extra: Partial<GroupShape> = {}) => {
+      const g = makeGroup({
+        maskedGroup: true,
+        shapes: [mask.id, ...others.map((o) => o.id)],
+        ...extra,
+      });
+      const objs = Object.fromEntries([mask, ...others].map((s) => [s.id, s]));
+      return renderGroup(g, [mask, ...others], objs, ctx);
+    };
+
+    it('a group of vectors with a mask is not merged into one svg: the mask clips', () => {
+      const circle = {
+        ...makeRect('m'),
+        type: 'circle',
+        x: 10,
+        y: 20,
+        width: 200,
+        height: 100,
+      } as Shape;
+      const html = masked(circle, [path]);
+      expect(html).toMatch(/^<div/);
+      expect(html).toContain('clip-path: ellipse(50% 50% at 50% 50%);');
+      expect(html.slice(html.indexOf('data-id="m"'), html.indexOf('data-id="p"'))).toContain(
+        'visibility: hidden;',
+      );
+      // code export too
+      const compact = renderGroup(
+        makeGroup({ maskedGroup: true, shapes: ['m', 'p'] as Uuid[] }),
+        [circle, path],
+        { m: circle, p: path },
+        { ...ctx, compact: true },
+      );
+      expect(compact).toMatch(/^<div/);
+      expect(compact).toContain('clip-path: ellipse');
+    });
+
+    it("a rotated mask is clipped in the group's (unrotated) frame, not rotated twice", () => {
+      const t = { transform: rot(25), transformInverse: inv(25), rotation: 25 };
+      const rounded = {
+        ...makeRect('m'),
+        x: 10,
+        y: 20,
+        width: 200,
+        height: 100,
+        r1: 12,
+        r2: 12,
+        r3: 12,
+        r4: 12,
+        ...t,
+      } as Shape;
+      const html = masked(rounded, [path], t as Partial<GroupShape>);
+      expect(html).toContain('clip-path: inset(0 round 12px 12px 12px 12px);');
+      expect(html).not.toContain('polygon');
+      const ellipse = { ...rounded, type: 'circle' } as Shape;
+      expect(masked(ellipse, [path], t as Partial<GroupShape>)).toContain(
+        'clip-path: ellipse(50% 50% at 50% 50%);',
+      );
+    });
+
+    it('a mask with no visible paint hides everything; a translucent one clips to its outline', () => {
+      const none = { ...makeRect('m'), fills: [], x: 10, y: 20, width: 200, height: 100 } as Shape;
+      expect(masked(none, [path])).toContain('clip-path: inset(50%);');
+      const zero = {
+        ...none,
+        fills: [{ fillColor: '#000000' as HexColor, fillOpacity: 0 }],
+      } as Shape;
+      expect(masked(zero, [path])).toContain('clip-path: inset(50%);');
+      const half = {
+        ...none,
+        fills: [{ fillColor: '#000000' as HexColor, fillOpacity: 0.5 }],
+      } as Shape;
+      expect(masked(half, [path])).not.toContain('clip-path');
+    });
   });
 
   it('has no class attribute', () => {

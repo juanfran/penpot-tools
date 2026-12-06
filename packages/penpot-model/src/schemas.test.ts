@@ -83,6 +83,8 @@ describe('validateChanges', () => {
     // after the type change, `content` is the bool's
     expect(errorsOf([mod('bool')], { shapeType: () => 'group' })).toEqual([]);
     expect(errorsOf([mod('bool')], { shapeType: () => 'text' }).join('\n')).toMatch(/from text/);
+    // a shape of unknown type: refused
+    expect(errorsOf([mod('bool')]).join('\n')).toMatch(/attr type cannot be changed to "bool"/);
   });
 
   it('names the change, the shape and the allowed values', () => {

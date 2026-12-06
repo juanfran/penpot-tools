@@ -176,8 +176,13 @@ function setOrDelete(s: ShapeRecord, k: string, v: unknown) {
 export function updateBoolShape(bool: ShapeRecord, objects: Objects, ctx?: ApplyContext): void {
   const lookup = (id: string) => objects[id] as unknown as PathSourceShape | undefined;
   let content;
+  const report: { inexact?: boolean } = {};
   try {
-    content = boolShapeContent(bool as unknown as PathSourceShape, lookup);
+    content = boolShapeContent(bool as unknown as PathSourceShape, lookup, report);
+    if (report.inexact)
+      ctx?.approximate(
+        `bool ${String(bool.id)}: its operands have curves that run along each other; Penpot's own result may differ slightly (re-read after the write)`,
+      );
   } catch (e) {
     ctx?.approximate(
       `bool ${String(bool.id)}: boolean content not recomputed locally (${String(e)})`,

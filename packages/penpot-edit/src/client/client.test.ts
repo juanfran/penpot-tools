@@ -8,6 +8,7 @@ import {
   type Change,
 } from '@penpot-tools/penpot-model';
 import type { Uuid } from '@penpot-tools/converter/types';
+import { group, rect } from '../testing/fixtures.ts';
 import { PenpotClient, REPAIR_SESSION_ID } from './client.ts';
 import { PenpotApiError, PenpotUndecodedDataError } from './errors.ts';
 import { featuresFromError, KNOWN_FEATURES } from './features.ts';
@@ -479,6 +480,81 @@ describe('PenpotClient.getRevision', () => {
 });
 
 describe('PenpotClient.updateFile', () => {
+  it('tracks type changes and deletes it saved: later writes validate against the new types', async () => {
+    const { c } = client({
+      'get-file': [{ transit: transitFile(3) }],
+      'update-file': [{ body: { revn: 3, lagged: [] } }],
+    });
+    await c.getFile(FILE);
+    const g = group({ id: SHAPE, name: 'G' });
+    const r = rect({ name: 'R', parentId: SHAPE });
+    const send = (changes: unknown[]) =>
+      c.updateFile({ fileId: FILE, revn: 3, vern: 0, features: [], changes: changes as Change[] });
+    const mod = (id: string, ops: Array<[string, unknown]>) => ({
+      type: 'mod-obj',
+      id,
+      pageId: PAGE,
+      operations: ops.map(([attr, val]) => ({ type: 'set', attr, val })),
+    });
+    const add = (o: Record<string, unknown>) => ({
+      type: 'add-obj',
+      id: o['id'],
+      pageId: PAGE,
+      parentId: o['parentId'],
+      frameId: o['frameId'],
+      obj: o,
+    });
+    const d = 'M0,0L10,0L10,10Z';
+    await send([add({ ...g, shapes: [] }), add(r as unknown as Record<string, unknown>)]);
+    // group → bool (boolean), then flatten, then the undo of both: one session, no re-read
+    await send([
+      mod(SHAPE, [
+        ['type', 'bool'],
+        ['boolType', 'union'],
+        ['content', d],
+      ]),
+    ]);
+    await send([
+      mod(SHAPE, [
+        ['type', 'path'],
+        ['boolType', null],
+        ['content', d],
+      ]),
+    ]);
+    await send([
+      mod(SHAPE, [
+        ['type', 'bool'],
+        ['boolType', 'union'],
+        ['content', d],
+      ]),
+    ]);
+    await send([
+      mod(SHAPE, [
+        ['type', 'group'],
+        ['boolType', null],
+        ['content', null],
+      ]),
+    ]);
+    await expect(send([mod(SHAPE, [['content', d]])])).rejects.toThrow(/content/);
+    await send([
+      mod(r.id, [
+        ['type', 'path'],
+        ['content', d],
+        ['x', null],
+      ]),
+    ]);
+    await send([
+      mod(r.id, [
+        ['type', 'rect'],
+        ['content', null],
+        ['x', 0],
+      ]),
+    ]);
+    // deleted: its type is forgotten (an unknown shape's type cannot change)
+    await send([{ type: 'del-obj', id: r.id, pageId: PAGE }]);
+    await expect(send([mod(r.id, [['type', 'path']])])).rejects.toThrow(/type cannot be changed/);
+  });
+
   it('validates before sending', async () => {
     const { c, calls } = client({});
     const bad = {

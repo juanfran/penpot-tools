@@ -107,4 +107,25 @@ describe('booleans and masks in the editable markup', () => {
     expect(g.maskedGroup).toBeUndefined();
     expect(g).toMatchObject({ x: 200, y: 10, width: 120, height: 120 });
   });
+
+  it('adding data-mask masks the group as the mask op does (mask geometry, scale constraints)', async () => {
+    const s = scene();
+    const un = planEdit(s.f, { pageId: s.p, ops: [{ op: 'unmask', ids: s.mask }] });
+    applyChanges(s.f, un.changes);
+    const m = await toEditableMarkup(s.f, [s.board.id], { pageId: s.p });
+    expect(m).not.toMatch(/data-mask[ >]/);
+    const masked = m.replace(
+      new RegExp(`(data-id="${s.mask}" data-type="group" data-name="Mask")`),
+      '$1 data-mask',
+    );
+    const plan = await patch(s.f, s.p, s.board.id, masked);
+    const post = structuredClone(s.f);
+    applyChanges(post, plan.changes);
+    const objs = post.data.pagesIndex[s.p]!.objects as unknown as Record<string, any>;
+    const g = objs[s.mask];
+    expect(g).toMatchObject({ maskedGroup: true, x: 200, y: 10, width: 50, height: 50 });
+    expect(g.selrect).toEqual(objs[g.shapes[0]].selrect);
+    for (const k of g.shapes)
+      expect(objs[k]).toMatchObject({ constraintsH: 'scale', constraintsV: 'scale' });
+  });
 });

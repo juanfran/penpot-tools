@@ -1319,7 +1319,6 @@ const TYPE_CHANGES: Partial<Record<string, readonly string[]>> = {
   circle: ['path'],
   path: ['bool', 'rect', 'circle'],
 };
-const TYPE_CHANGE_TARGETS = new Set(Object.values(TYPE_CHANGES).flat());
 
 /**
  * Validate a batch of changes before sending it. Messages are prefixed with
@@ -1383,9 +1382,8 @@ export function validateChanges(
           // the editor's own type changes: group ↔ bool, bool / rect /
           // circle → path (`group->bool`, `bool->group`, `convert-to-path`)
           const to = String(val);
-          const ok = shapeType
-            ? TYPE_CHANGES[shapeType]?.includes(to)
-            : TYPE_CHANGE_TARGETS.has(to);
+          // an unknown source type could be anything: refused
+          const ok = !!shapeType && TYPE_CHANGES[shapeType]?.includes(to);
           if (!ok) {
             errors.push(
               `${label}: ${where}: attr type cannot be changed${shapeType ? ` from ${shapeType}` : ''} to ${show(val)}`,

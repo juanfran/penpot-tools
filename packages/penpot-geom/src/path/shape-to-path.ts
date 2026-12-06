@@ -10,7 +10,7 @@ import { identity, invert, multiply, translate, applyToPoint } from '../matrix.t
 import { makeSelrect, pointsCenter, pointsToSelrect, rectToPoints } from '../rect.ts';
 import type { Matrix, Point, Points, Selrect } from '../types.ts';
 import type { BoolType as BoolKind } from '../bool.ts';
-import { boolContent } from './bool-content.ts';
+import { boolContent, type BoolContentReport } from './bool-content.ts';
 import { parsePathContent } from './parse.ts';
 import { pathSelrect } from './bounds.ts';
 import { toFloat32Content, transformPathContent } from './transform.ts';
@@ -210,7 +210,11 @@ function transformIn(c: Point, m: Matrix): Matrix {
  * children's; bools recomputed from their children. `null` for what is no
  * path (`svg-raw`).
  */
-export function shapePathContent(s: PathSourceShape, lookup: ShapeLookup): PathSegment[] | null {
+export function shapePathContent(
+  s: PathSourceShape,
+  lookup: ShapeLookup,
+  report?: BoolContentReport,
+): PathSegment[] | null {
   switch (s.type) {
     case 'path':
       return toFloat32Content(parsePathContent(s.content as PathContentInput));
@@ -218,7 +222,7 @@ export function shapePathContent(s: PathSourceShape, lookup: ShapeLookup): PathS
     case 'frame':
       return (s.shapes ?? []).flatMap((id) => {
         const k = lookup(id);
-        return (k && shapePathContent(k, lookup)) ?? [];
+        return (k && shapePathContent(k, lookup, report)) ?? [];
       });
     case 'bool':
       return toFloat32Content(
@@ -227,8 +231,9 @@ export function shapePathContent(s: PathSourceShape, lookup: ShapeLookup): PathS
           (s.shapes ?? [])
             .map(lookup)
             .filter((k): k is PathSourceShape => !!k)
-            .map((k) => shapePathContent(k, lookup))
+            .map((k) => shapePathContent(k, lookup, report))
             .filter((c): c is PathSegment[] => c !== null),
+          report,
         ),
       );
     case 'rect':
@@ -258,15 +263,19 @@ function boolKindOf(s: PathSourceShape): BoolKind {
  * `calc-bool-content`: the bool of the visible children that are not
  * `svg-raw`, bottom first. Float32, as stored.
  */
-export function boolShapeContent(bool: PathSourceShape, lookup: ShapeLookup): PathSegment[] {
+export function boolShapeContent(
+  bool: PathSourceShape,
+  lookup: ShapeLookup,
+  report?: BoolContentReport,
+): PathSegment[] {
   const contents: PathSegment[][] = [];
   for (const id of bool.shapes ?? []) {
     const k = lookup(id);
     if (!k || k.hidden === true || k.type === 'svg-raw') continue;
-    const c = shapePathContent(k, lookup);
+    const c = shapePathContent(k, lookup, report);
     if (c) contents.push(c);
   }
-  return toFloat32Content(boolContent(boolKindOf(bool), contents));
+  return toFloat32Content(boolContent(boolKindOf(bool), contents, report));
 }
 
 export interface PathShapeGeometry {
