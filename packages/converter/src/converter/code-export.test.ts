@@ -778,9 +778,17 @@ describe('outline sizes', () => {
     const r = await code(page(w, [icons, plain, ...icon('i1', 0), ...icon('i2', 20)]), 'w');
     expect(r.iconDefs).toBe(1);
     const symbol = /<symbol[\s\S]*?<\/symbol>/.exec(r.code)![0].length;
-    expect(r.sharedChars).toBeLessThan(symbol);
     expect(r.sizeByShapeId['icons']!).toBeGreaterThan(symbol);
-    expect(r.sizeByShapeId['plain']!).toBeLessThan(symbol);
+    // each size is close to that layer's own export (its own build)
+    const objects = page(w, [icons, plain, ...icon('i1', 0), ...icon('i2', 20)]);
+    for (const id of ['icons', 'plain']) {
+      const own = await code(objects, id);
+      const real = own.code.length + own.css.length + own.designCss.length;
+      const est = r.sizeByShapeId[id]!;
+      expect(real / est, id).toBeGreaterThan(0.75);
+      expect(real / est, id).toBeLessThan(1.25);
+    }
+    expect(r.sizeByShapeId['plain']!).toBeLessThan(r.sizeByShapeId['icons']! - symbol);
   });
 });
 
@@ -866,4 +874,29 @@ describe('token names with characters a CSS name cannot hold', () => {
     expect(r.css).toContain('border-radius: var(--radius\\$sm, 6px)');
     expect(r.designCss).toContain('--radius\\$sm: 6px;');
   });
+
+  it.each(['space_md', 'space$md'])(
+    'Tailwind: the design block keeps the value of `%s` (escaped in the class)',
+    async (token) => {
+      const card = frame('card', {
+        ...box(0, 0, 100, 40),
+        layout: 'flex',
+        layoutFlexDir: 'column',
+        layoutPadding: { p1: 16, p2: 16, p3: 16, p4: 16 },
+        fills: [{ fillColor: '#eeeeee', fillOpacity: 1 }],
+        appliedTokens: { p1: token, p2: token, p3: token, p4: token },
+      });
+      const r = await code(page(card), 'card', {
+        styling: 'tailwind',
+        library: { tokens: { [token]: { type: 'spacing', resolved: 16 } } },
+      });
+      expect(r.code).toContain(`var(--space\\${token[5]}md`);
+      const ident = token.replace('$', '\\$');
+      expect(r.designCss).toContain(`--${ident}: 16px;`);
+      expect(r.designCss).not.toContain('holds no value');
+      expect(r.designCss.match(/--space/g)).toHaveLength(1);
+      // the size model reads the same block
+      expect(r.sizeByShapeId['card']).toBeGreaterThan(r.designCss.length);
+    },
+  );
 });
