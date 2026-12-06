@@ -419,6 +419,23 @@ export interface BuildContext {
    */
   wrap?: 'auto' | 'never';
   /**
+   * How the top-level elements are laid out (the markup import sets it; default
+   * the CSS block flow of the measuring viewport):
+   * - `page`: every top-level element is a root of its own (implies
+   *   `wrap: 'never'`). In-flow ones hug their content (no authored width =
+   *   fit-content, wrapping at — and `100%` resolving against — their
+   *   `data-viewport`, else `<body data-viewport>`, else `maxWidth`, else 2400)
+   *   and are placed side by side, 100px apart, top-aligned, from
+   *   `rootPosition` (else the free spot right of `existingObjects`). One with
+   *   `left` / `top` (static, absolute or fixed) is placed at those page
+   *   coordinates. A single `data-viewport` value is also the measuring
+   *   viewport (media queries, `vw`).
+   * - `hug`: in-flow top-level elements hug their content within the board
+   *   imported into (`cssParent`'s content width; else the viewport) instead
+   *   of stretching to it.
+   */
+  topLevel?: 'page' | 'hug';
+  /**
    * Use `data-id="<uuid>"` (or legacy `data-penpot-id`) as the shape id.
    * Malformed or duplicated ids get a fresh id and a warning.
    */

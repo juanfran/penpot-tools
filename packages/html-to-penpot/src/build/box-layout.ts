@@ -29,7 +29,13 @@
  */
 import type { MeasuredNode, MeasuredRect, PickedComputedStyle } from '../types';
 import { isFlex, isGrid, layoutPadding } from '../layout/flex';
-import { isFixedLength, layoutItemFromComputed } from '../layout/layout-item';
+import {
+  isContentLength,
+  isFixedLength,
+  layoutItemFromComputed,
+  relativeLength,
+} from '../layout/layout-item';
+import { HUG_ATTR } from '../measure/tops';
 import { parsePx } from './css';
 import { hasChipVisuals } from './chip-split';
 
@@ -84,9 +90,18 @@ export function hugOutsideLayout(node: MeasuredNode): { hugH: boolean; hugV: boo
   const cs = node.computedStyle;
   const authored = node.authored ?? {};
   const out = cs.position === 'absolute' || cs.position === 'fixed';
-  const shrink = SHRINK_TO_FIT.has(cs.display) || out;
+  const shrink =
+    SHRINK_TO_FIT.has(cs.display) ||
+    out ||
+    isContentLength(authored['width']) ||
+    // a top-level element measured at its content width (`MeasureInput.tops`)
+    (node.parentIndex === null &&
+      node.dataAttrs[HUG_ATTR] !== undefined &&
+      !authored['width'] &&
+      cs.alignSelf !== 'stretch' &&
+      cs.justifySelf !== 'stretch');
   return {
-    hugH: shrink && !isFixedLength(authored['width']),
+    hugH: shrink && !isFixedLength(authored['width']) && relativeLength(authored['width']) === null,
     hugV: !isFixedLength(authored['height']) && !isFixedLength(authored['min-height']),
   };
 }

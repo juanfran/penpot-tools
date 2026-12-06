@@ -18,6 +18,7 @@ import {
 } from '../layout/flex';
 import { gridLayoutFromComputed } from '../layout/grid';
 import {
+  cssCanStretch,
   isFixedLength,
   layoutItemFromComputed,
   textGrowForSizing,
@@ -40,6 +41,7 @@ import { extractInlinePx, parseNumber } from './css';
 import { detectOcclusions } from './occlusion';
 import { detectTightFlexRows } from './tight-flex';
 import { constraintsFromInsets } from './constraints';
+import { HUG_ATTR } from '../measure/tops';
 
 export const ROOT_ID = '00000000-0000-0000-0000-000000000000' as Uuid;
 
@@ -82,6 +84,8 @@ export interface BuildTreeInput {
    * ones, so their insets become constraints too.
    */
   rootsInBoard?: boolean;
+  /** Node rects are already page coordinates (`topLevel: 'page'`): `rootOffset` is ignored. */
+  pageCoordinates?: boolean;
 }
 
 /** A text shape whose size/position-data the async pass measures. */
@@ -272,7 +276,9 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     maxX = 1;
     maxY = 1;
   }
-  const offset = { x: rootOffset.x - minX, y: rootOffset.y - minY };
+  const offset = input.pageCoordinates
+    ? { x: 0, y: 0 }
+    : { x: rootOffset.x - minX, y: rootOffset.y - minY };
   const matrices = nodeMatrices(nodes, offset);
 
   const nodeWarnings = new Map<number, string[]>();
@@ -1023,7 +1029,15 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
   // Penpot sizes a hugging board without its `fill` children (see the module).
   resolveFillInHug(shapes);
   // A board the browser drew larger than its content never hugs.
-  resolveStretchedHug(shapes);
+  // Only where CSS could stretch it: elsewhere a larger box is Chromium
+  // measuring differently (texts, copies' stand-ins), and it keeps hugging.
+  resolveStretchedHug(shapes, (s, axis) => {
+    const index = shapeToNode.get(s['id'] as Uuid);
+    const node = index !== undefined ? nodes[index] : undefined;
+    if (!node) return true;
+    const parent = node.parentIndex !== null ? nodes[node.parentIndex] : undefined;
+    return cssCanStretch(node, parent, axis, node.dataAttrs[HUG_ATTR] !== undefined);
+  });
   // A negative cross-axis margin widens a stretched item in CSS (a list that
   // bleeds to the card's edges). Penpot sizes a `fill` item to the board's
   // content box at most when the board's size is fixed (WASM flex layout:

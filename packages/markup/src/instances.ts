@@ -258,11 +258,25 @@ export function extractInstances(
       if (fill.h) slot.delete('height');
     }
     for (const [k, v] of style) if (SLOT_PROP.test(k)) slot.set(k, v);
+    if (clone && /flex|grid/.test(slot.get('display') ?? '')) {
+      // A copy keeps its main's hug: the stand-in is not stretched by its
+      // parent (`align-items` defaults) where the main sizes from its content.
+      if (!slot.has('width') && !fill.w) slot.set('width', 'fit-content');
+      if (!slot.has('height') && !fill.h) slot.set('height', 'fit-content');
+    }
     if (style.has('transform') || style.has('rotate'))
       warnings.push(`"${spec.label}": transform ignored on a component copy`);
     if (!('type' in size)) {
       if (!style.has('width') && !fill.w) slot.set('width', `${size.width}px`);
       if (!style.has('height') && !fill.h) slot.set('height', `${size.height}px`);
+      // A top-level slot is measured hugging (html-to-penpot `tops`): on a
+      // fill axis (sized by the board on write) it still needs a box.
+      if (parent === opts.topLayout) {
+        if (fill.w && !style.has('width') && !style.has('min-width'))
+          slot.set('min-width', `${size.width}px`);
+        if (fill.h && !style.has('height') && !style.has('min-height'))
+          slot.set('min-height', `${size.height}px`);
+      }
     }
     if (flex && !grows(style) && !slot.has('flex-shrink')) slot.set('flex-shrink', '0');
     // an empty flex box is a board on its own (never wrapped as a root)

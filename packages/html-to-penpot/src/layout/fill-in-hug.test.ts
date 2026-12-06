@@ -196,6 +196,13 @@ describe('resolveStretchedHug', () => {
     expect(shapes[1]).toMatchObject({ layoutItemHSizing: 'auto' });
   });
 
+  it('keeps hugging where CSS cannot stretch the board (Chromium measured it larger)', () => {
+    // a card hugging its height in a column: copies / texts Chromium drew taller
+    const shapes = spread(panel({ width: 600 }));
+    resolveStretchedHug(shapes, (s, axis) => !(s['id'] === 'row' && axis === 'h'));
+    expect(shapes[1]).toMatchObject({ layoutItemHSizing: 'auto' });
+  });
+
   it('a row that is its content size keeps hugging; wrapping boards are left alone', () => {
     const tight = spread(panel());
     tight[1]!['width'] = 90;

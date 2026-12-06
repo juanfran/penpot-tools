@@ -53,7 +53,8 @@ import {
   type Rec,
 } from './shapes.ts';
 import { parseStyle } from './css.ts';
-import { isMetadataElement, parseHtml, serializeNodes, type MElement } from './html.ts';
+import { ATTR, parseSizing } from './dialect.ts';
+import { parseHtml, serializeNodes } from './html.ts';
 import {
   extractInstances,
   fillAxes,
@@ -263,8 +264,6 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const warnings: string[] = [];
   let markup = input.markup;
   let specs: InstanceSpec[] = [];
-  /** Only instances at the top level: each is a root (a lone copy is not wrapped). */
-  let onlySlots = false;
   let decls: Declarations | null = null;
   const intoSet = intoBoard && parent['isVariantContainer'] === true;
   if (/data-(component|variant|main)/i.test(markup) || intoSet) {
@@ -297,10 +296,6 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     );
     const after = serializeNodes(parsed.nodes);
     if (after !== before) markup = after;
-    const tops = parsed.nodes.filter(
-      (n): n is MElement => n.type === 'element' && !isMetadataElement(n),
-    );
-    onlySlots = tops.length > 0 && tops.every((n) => n.attrs.has(INSTANCE_ATTR));
   }
   const buildCtx: BuildContext = {
     autoLoadFonts: !input.penpot,
@@ -312,8 +307,11 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     parentId,
     frameId: frameIdFor(objects, parentId),
     existingObjects: objects as never,
-    // Into a board every top-level element is its own child of it.
-    ...(intoBoard || onlySlots ? { wrap: 'never' as const } : {}),
+    // Every top-level element is its own layer, hugging its content where its
+    // CSS gives it no width: on the page a board of its own, side by side
+    // (left/top = page coordinates); into a board one child of it each.
+    topLevel: intoBoard ? ('hug' as const) : ('page' as const),
+    ...(intoBoard ? { wrap: 'never' as const } : {}),
     ...(input.penpot
       ? {
           penpotBaseUrl: input.penpot.baseUrl,
@@ -346,6 +344,7 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const rootIds = (built.rootIds ?? [built.rootShapeId]) as Uuid[];
   const rootSet = new Set<string>(rootIds);
   const nodeOf = (id: string) => built.measured[built.shapeToNode.get(id as Uuid) ?? -1];
+  if (decls) mainsKeepTheirSize(changes, nodeOf);
   /** Absolute / fixed roots of a flex / grid target: out of its flow. */
   const positioned = new Set<string>();
   // Measured at the top of the page, the roots knew no flex/grid parent: what
@@ -501,6 +500,39 @@ function preconditionAttrs(flex: boolean, grid: boolean, slotted: boolean): stri
   if (grid) return [...shapes, 'layoutGridCells'];
   if (flex) return [...shapes, 'layoutItemHSizing', 'layoutItemVSizing'];
   return shapes;
+}
+
+/**
+ * A component main never takes `fill` from how the browser laid it out
+ * (the variants of a set stretched to the tallest one, `align-items`'
+ * default): its copies keep only a hugging size (Penpot drops `fill` /
+ * `fix` from a copy root), so a stretched main left its copies fixed at the
+ * size Chromium measured while the main itself hugged. It hugs (`auto`, a
+ * board with a layout) or keeps its size; a `fill` its own CSS asks for
+ * (`flex:1`, `align-self:stretch`, `%`, `data-sizing`) stays.
+ */
+function mainsKeepTheirSize(
+  changes: readonly Change[],
+  nodeOf: (id: string) => { dataAttrs: Record<string, string>; inlineStyle?: string } | undefined,
+): void {
+  for (const c of changes as unknown as Array<Record<string, unknown>>) {
+    if (c['type'] !== 'add-obj') continue;
+    const node = nodeOf(c['id'] as string);
+    if (!node || node.dataAttrs[DECL_ATTR] === undefined) continue;
+    const obj = c['obj'] as Rec;
+    if (obj['isVariantContainer'] === true) continue;
+    const style = parseStyle(node.inlineStyle ?? '');
+    const asked = parseSizing(node.dataAttrs[ATTR.sizing]);
+    const row = fillAxes(style, { layout: 'flex', row: true });
+    const col = fillAxes(style, { layout: 'flex', row: false });
+    const explicit = {
+      w: asked?.[0] === 'fill' || row.w || col.w,
+      h: asked?.[1] === 'fill' || row.h || col.h,
+    };
+    const hug = obj['layout'] === 'flex' || obj['layout'] === 'grid' ? 'auto' : 'fix';
+    if (obj['layoutItemHSizing'] === 'fill' && !explicit.w) obj['layoutItemHSizing'] = hug;
+    if (obj['layoutItemVSizing'] === 'fill' && !explicit.h) obj['layoutItemVSizing'] = hug;
+  }
 }
 
 /** A board's layout padding as CSS sides. */

@@ -169,14 +169,14 @@ describe('planMarkupImport into a board', () => {
     const sized = (n: string) =>
       Object.values(post)
         .filter((o) => o['name'] === n && o['parentId'] === f.ids.col)
-        .map((o) => [o['width'], o['layoutItemHSizing']]);
+        .map((o) => [Math.round(Number(o['width']) * 1000) / 1000, o['layoutItemHSizing']]);
     expect(sized('Wide')).toEqual([[400, 'fill']]);
     expect(sized('Copy')).toEqual([[400, 'fill']]);
-    // the main itself has no width: it did take the viewport (warned)
-    expect(sized('Chip')).toEqual([[2400, 'fix']]);
-    expect(r.plan.warnings.filter((w) => /import viewport/.test(w))).toEqual([
-      '"Chip": no width set: it took the 2400px import viewport; set a width (or width:fit-content)',
-    ]);
+    // the main itself has no width: it hugs its content, as it would in the board
+    const [[chipW, chipSizing]] = sized('Chip') as [[number, string]];
+    expect(chipSizing).toBe('auto');
+    expect(chipW).toBeLessThan(40);
+    expect(r.plan.warnings.filter((w) => /import viewport/.test(w))).toEqual([]);
   });
 
   it('index 0 is the first item; -1 the last', async () => {
@@ -323,7 +323,7 @@ describe('describeLanded', () => {
 });
 
 describe('planMarkupImport on the page', () => {
-  it('several top-level elements still become one board, on top', async () => {
+  it('each top-level element is a board of its own, side by side right of the content, on top', async () => {
     const f = fixture();
     const plan = await planMarkupImport({
       file: f.file,
@@ -331,16 +331,56 @@ describe('planMarkupImport on the page', () => {
       markup: box('N1') + box('N2'),
       build: { autoLoadFonts: false },
     });
-    expect(plan.rootIds).toHaveLength(1);
     expect(plan.changes.some((c) => 'index' in c)).toBe(false);
     const objects = pageObjects(simulate(f.file, plan.changes).post, f.file.pageId);
     const root = objects[rootIdOf(objects)]!;
-    const board = objects[plan.rootIds[0]!]!;
-    expect((root['shapes'] as Uuid[]).at(-1)).toBe(board.id);
-    expect(board).toMatchObject({ type: 'frame', name: 'New design' });
-    expect((board['shapes'] as Uuid[]).map((id) => objects[id]!['name'])).toEqual(['N1', 'N2']);
+    const [n1, n2] = plan.rootIds.map((id) => objects[id]!);
+    expect([n1!['name'], n2!['name']]).toEqual(['N1', 'N2']);
+    expect((root['shapes'] as Uuid[]).slice(-2)).toEqual([n1!.id, n2!.id]);
+    // right of everything on the page (the boards end at x 1800), top-aligned, 100px apart
+    expect([n1!['x'], n1!['y'], n2!['x'], n2!['y']]).toEqual([1900, 0, 2040, 0]);
     expect(plan.landed).toEqual([
-      `"New design" ${board.id}: on top in the page · at ${board['x']},${board['y']} ${board['width']}×${board['height']}`,
+      `"N1" ${n1!.id}: layer 5 of 6 from the back in the page · at 1900,0 40×40`,
+      `"N2" ${n2!.id}: on top in the page · at 2040,0 40×40`,
     ]);
+  });
+
+  it('a top-level element without a width hugs its content; width:100% takes its data-viewport', async () => {
+    const f = fixture();
+    const plan = await planMarkupImport({
+      file: f.file,
+      pageId: f.file.pageId,
+      position: { x: 0, y: 1000 },
+      markup: `<div data-name="Set" style="display:flex;gap:8px;padding:8px"><div style="width:30px;height:20px;background:#111"></div><div style="width:30px;height:20px;background:#222"></div></div>
+<div data-name="Screen" data-viewport="390" style="width:100%;display:flex;flex-direction:column;padding:16px"><div style="height:40px;background:#333"></div></div>
+<div data-name="Full" style="width:100%;display:flex;height:10px"></div>`,
+      build: { autoLoadFonts: false },
+    });
+    const objects = pageObjects(simulate(f.file, plan.changes).post, f.file.pageId);
+    const [set, screen, full] = plan.rootIds.map((id) => objects[id]!);
+    expect(set).toMatchObject({ x: 0, y: 1000, width: 84, layoutItemHSizing: 'auto' });
+    expect(screen).toMatchObject({ x: 184, y: 1000, width: 390, layoutItemHSizing: 'fix' });
+    expect(full).toMatchObject({ x: 674, width: 2400 });
+    expect(plan.warnings.filter((w) => /import viewport/.test(w))).toEqual([
+      '"Full": width:100% took the 2400px import viewport; set a width, or data-viewport="<px>" (the screen width it fills)',
+    ]);
+  });
+
+  it('left/top on a top-level element are page coordinates; the others go to the free spot', async () => {
+    const f = fixture();
+    const plan = await planMarkupImport({
+      file: f.file,
+      pageId: f.file.pageId,
+      markup: `<div data-name="Pinned" style="position:absolute;left:40px;top:2000px;width:50px;height:50px;background:#111"></div>${box('Free')}<div data-name="Static" style="left:10px;top:3000px;width:20px;height:20px;background:#222"></div>`,
+      build: { autoLoadFonts: false },
+    });
+    const objects = pageObjects(simulate(f.file, plan.changes).post, f.file.pageId);
+    const at = (n: string) => {
+      const s = Object.values(objects).find((o) => o['name'] === n)!;
+      return [s['x'], s['y']];
+    };
+    expect(at('Pinned')).toEqual([40, 2000]);
+    expect(at('Static')).toEqual([10, 3000]);
+    expect(at('Free')).toEqual([1900, 0]);
   });
 });

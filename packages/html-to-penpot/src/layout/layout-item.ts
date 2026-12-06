@@ -32,6 +32,11 @@ export function isFixedLength(v: string | undefined): boolean {
   return /\d/.test(t);
 }
 
+/** A content-sized length (`fit-content`, `max-content`, `min-content`): the box hugs. */
+export function isContentLength(v: string | undefined): boolean {
+  return !!v && /^(min-content|max-content|fit-content)/.test(v.trim());
+}
+
 /**
  * A length relative to the containing block: `100%` / `stretch` (the
  * browser stretches the box to it) → `'full'`; any other `%` / `calc(%…)` →
@@ -98,6 +103,8 @@ export function layoutItemFromComputed(
   const alignSelf =
     childStyle.alignSelf && childStyle.alignSelf !== 'auto' ? childStyle.alignSelf : '';
   const crossAlign = alignSelf || parentStyle.alignItems || 'normal';
+  // CSS stretches only a box whose cross size is `auto` (not `fit-content`…).
+  const content = (k: string) => hasAuthored && isContentLength(authored[k]);
   const crossStretch = crossAlign === 'stretch' || crossAlign === 'normal';
 
   let h: LayoutItemSizing;
@@ -107,8 +114,10 @@ export function layoutItemFromComputed(
       childStyle.justifySelf && childStyle.justifySelf !== 'auto' ? childStyle.justifySelf : '';
     const jAlign = jSelf || parentStyle.justifyItems || 'normal';
     const hStretch =
-      (jAlign === 'stretch' || jAlign === 'normal' || jAlign === 'legacy') && !fixedW;
-    const vStretch = crossStretch && !fixedH;
+      (jAlign === 'stretch' || jAlign === 'normal' || jAlign === 'legacy') &&
+      !fixedW &&
+      !content('width');
+    const vStretch = crossStretch && !fixedH && !content('height');
     h = hStretch ? 'fill' : fixedW || leaf ? 'fix' : 'auto';
     v = vStretch ? 'fill' : fixedH || leaf ? 'fix' : 'auto';
   } else {
@@ -121,7 +130,11 @@ export function layoutItemFromComputed(
     const cross: LayoutItemSizing =
       // Wrapping lines too: CSS stretches an item to its line, and so does
       // Penpot's `fill` (`calc-fill-height-data`: the line's cross size).
-      crossStretch && !crossFixed ? 'fill' : crossFixed || leaf ? 'fix' : 'auto';
+      crossStretch && !crossFixed && !content(row ? 'height' : 'width')
+        ? 'fill'
+        : crossFixed || leaf
+          ? 'fix'
+          : 'auto';
     h = row ? main : cross;
     v = row ? cross : main;
   }
@@ -246,4 +259,43 @@ export function textGrowForSizing(
     }
   }
   return g;
+}
+
+const BLOCK_LEVEL = new Set(['block', 'flex', 'grid', 'list-item', 'flow-root']);
+
+/**
+ * Can CSS make `node` larger than its content on `axis` (`h` width, `v`
+ * height)? A `%` / `stretch` size; in a flex parent, growing on the main
+ * axis or stretching across it (cross size `auto`); in a grid cell,
+ * stretching; in block flow, a block-level box's width. `parent` undefined:
+ * the top level (`hugsTop`: measured hugging its content, `MeasureInput.tops`).
+ */
+export function cssCanStretch(
+  node: Pick<MeasuredNode, 'authored' | 'computedStyle'>,
+  parent: Pick<MeasuredNode, 'computedStyle'> | undefined,
+  axis: 'h' | 'v',
+  hugsTop = false,
+): boolean {
+  const key = axis === 'h' ? 'width' : 'height';
+  const authored = node.authored ?? {};
+  if (relativeLength(authored[key]) !== null) return true;
+  if (isContentLength(authored[key])) return false;
+  const cs = node.computedStyle;
+  const stretch = (v: string | undefined) => !v || v === 'stretch' || v === 'normal';
+  const self = (v: string | undefined) => (v && v !== 'auto' ? v : undefined);
+  if (!parent) {
+    if (hugsTop)
+      return axis === 'h' && (cs.alignSelf === 'stretch' || cs.justifySelf === 'stretch');
+    return axis === 'h' && BLOCK_LEVEL.has(cs.display);
+  }
+  const ps = parent.computedStyle;
+  if (ps.display === 'flex' || ps.display === 'inline-flex') {
+    if ((axis === 'h') === isRow(ps)) return (parseNumber(cs.flexGrow) ?? 0) > 0;
+    return stretch(self(cs.alignSelf) ?? ps.alignItems);
+  }
+  if (ps.display === 'grid' || ps.display === 'inline-grid')
+    return axis === 'h'
+      ? stretch(self(cs.justifySelf) ?? ps.justifyItems)
+      : stretch(self(cs.alignSelf) ?? ps.alignItems);
+  return axis === 'h' && BLOCK_LEVEL.has(cs.display);
 }

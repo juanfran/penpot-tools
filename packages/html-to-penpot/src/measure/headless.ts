@@ -2,6 +2,7 @@ import { sharedChromium, type Browser } from '@penpot-tools/chromium';
 import type { MeasuredNode } from '../types';
 import { WALKER_SOURCE } from './walk';
 import { LIST_MARKERS_SOURCE, listMarkerWarning } from './list-markers';
+import { packTops } from './tops';
 import { autoFontsCssFor, type FetchOptions } from './font-loader';
 import {
   blockedRequestWarnings,
@@ -128,6 +129,21 @@ export interface MeasureInput {
     /** The board's padding (CSS px): in-flow elements are measured in its content box. */
     padding?: { top: number; right: number; bottom: number; left: number };
   };
+  /**
+   * How the top-level elements are laid out (markup import, `measure/tops.ts`):
+   * - `page`: each one is a board of its own on the page. In-flow ones are
+   *   measured hugging their content (no authored width → fit-content, wrapping
+   *   at their `data-viewport` or `track` px; `100%` = that width) and come out
+   *   side by side, `gap` apart, from `at` (page coordinates). One with
+   *   `left` / `top` (static, absolute or fixed) is placed at those page
+   *   coordinates. Node rects are page coordinates (`origin` 0,0).
+   * - `hug`: in-flow ones hug their content (no stretch to the measuring
+   *   viewport) within `width` px (the board imported into), stacked.
+   * In-flow top-level elements measured this way carry `data-penpot-hug`.
+   */
+  tops?:
+    | { mode: 'page'; at: { x: number; y: number }; gap: number; track: number }
+    | { mode: 'hug'; width: number };
 }
 
 export interface SizeOverride {
@@ -433,6 +449,79 @@ async function measureIn(
         }, input.container)
       : false;
 
+    const tops = input.tops;
+    if (tops?.mode === 'hug' && !(placed && !input.container?.layout)) {
+      // In-flow top-level elements hug their content within the board's width
+      // (a plain board with positioned elements keeps the CSS flow instead).
+      await page.evaluate(
+        ({ width, sized }) => {
+          const inner = document.getElementById('penpot-inner');
+          if (!inner) return;
+          inner.style.display = 'flex';
+          inner.style.flexDirection = 'column';
+          inner.style.alignItems = 'flex-start';
+          if (!sized) inner.style.width = `${width}px`;
+          for (const el of Array.from(inner.children) as HTMLElement[]) {
+            const pos = getComputedStyle(el).position;
+            if (pos !== 'absolute' && pos !== 'fixed') el.setAttribute('data-penpot-hug', '');
+          }
+          document.documentElement.getBoundingClientRect();
+        },
+        { width: tops.width, sized: placed },
+      );
+    } else if (tops?.mode === 'page') {
+      // One grid column per in-flow top-level element (its `data-viewport`, else
+      // `track` wide), items at the start: no width = fit-content. Those with
+      // `left` / `top` are placed at those page coordinates (`#penpot-inner` is
+      // at the document's origin). `measure/tops.ts` packs the columns.
+      await page.evaluate(
+        ({ track }) => {
+          const inner = document.getElementById('penpot-inner');
+          if (!inner) return;
+          const SKIP = ['style', 'script', 'link', 'meta', 'title', 'template'];
+          const flow: HTMLElement[] = [];
+          for (const el of Array.from(inner.children) as HTMLElement[]) {
+            if (SKIP.includes(el.tagName.toLowerCase())) continue;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none') continue;
+            const pos = cs.position;
+            const offsets = cs.left !== 'auto' || cs.top !== 'auto';
+            if (offsets && pos !== 'relative' && pos !== 'sticky') {
+              if (pos !== 'absolute') el.style.setProperty('position', 'absolute', 'important');
+              continue;
+            }
+            if (pos === 'absolute' || pos === 'fixed') {
+              // no left/top: nothing anchors it on the page, it goes in the row
+              el.style.setProperty('position', 'relative', 'important');
+              el.style.setProperty('right', 'auto', 'important');
+              el.style.setProperty('bottom', 'auto', 'important');
+            }
+            flow.push(el);
+          }
+          inner.style.display = 'grid';
+          inner.style.gridAutoFlow = 'column';
+          inner.style.justifyItems = 'start';
+          inner.style.alignItems = 'start';
+          inner.style.width = 'max-content';
+          // (no named helpers in here: tsx's keepNames would wrap them in an
+          // `__name` call the page does not define)
+          inner.style.gridTemplateColumns = flow
+            .map((el) => {
+              const v = parseFloat(el.getAttribute('data-viewport') ?? '');
+              return `${v > 0 ? Math.round(v) : track}px`;
+            })
+            .join(' ');
+          flow.forEach((el, i) => {
+            el.style.setProperty('grid-column', String(i + 1), 'important');
+            el.style.setProperty('grid-row', '1', 'important');
+            el.setAttribute('data-penpot-hug', '');
+          });
+          document.documentElement.getBoundingClientRect();
+        },
+        { track: tops.track },
+      );
+    }
+
     if (input.sizeOverrides?.length) {
       // `data-penpot-walker`: the walker does not read it as authored CSS.
       await page.evaluate((css) => {
@@ -454,8 +543,10 @@ async function measureIn(
       throw new Error('measureHtml: walker returned no nodes — empty or invalid HTML?');
     }
 
+    const origin = result.origin ?? { x: 0, y: 0 };
+    const pageTops = tops?.mode === 'page' ? tops : null;
     return {
-      nodes: result.nodes,
+      nodes: pageTops ? packTops(result.nodes, origin, pageTops.at, pageTops.gap) : result.nodes,
       warnings: [
         ...fontWarnings,
         ...headWarnings(input.html),
@@ -466,7 +557,7 @@ async function measureIn(
         ...(result.warnings ?? []),
       ],
       blockedRequests: [...blocked],
-      origin: result.origin ?? { x: 0, y: 0 },
+      origin: pageTops ? { x: 0, y: 0 } : origin,
       placed,
     };
   } finally {
