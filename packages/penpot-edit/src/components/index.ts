@@ -79,5 +79,17 @@ export {
   setFileShared,
   linkLibrary,
   unlinkLibrary,
+  fileLibraries,
+  libraryFileReferences,
+  markLibrarySynced,
+  mapLimit,
   type LibraryClient,
+  type LinkedLibrary,
 } from './libraries.ts';
+export {
+  planLibrarySync,
+  type LibraryAssetKind,
+  type LibrarySyncOptions,
+  type LibrarySyncPlan,
+  type LibrarySyncReport,
+} from './library-sync.ts';

@@ -365,13 +365,14 @@ export function unapplyTokenInto(b: PlanBuilder, op: UnapplyTokenOp): void {
  */
 export function propagateInto(
   b: PlanBuilder,
-  opts: TokenApplyOptions & { pageIds?: Uuid[] } = {},
+  opts: TokenApplyOptions & { pageIds?: Uuid[]; shapeIds?: ReadonlySet<string> } = {},
 ): void {
   const resolved = resolveTokens(b.work);
   const broken = new Set<string>();
   for (const pageId of opts.pageIds ?? b.work.data.pages) {
     const ids = Object.keys(b.objects(pageId)) as Uuid[];
     for (const id of ids) {
+      if (opts.shapeIds && !opts.shapeIds.has(id)) continue;
       const s = b.shape(pageId, id);
       const applied = s?.['appliedTokens'] as Record<string, string> | undefined;
       if (!applied) continue;

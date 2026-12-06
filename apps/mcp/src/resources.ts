@@ -615,6 +615,20 @@ apply-color {color, ids|selector, to: fill|stroke}; add-typography {name,
 fontFamily, fontWeight, fontSize, lineHeight, letterSpacing, textTransform},
 update-typography, rename-typography, delete-typography, apply-typography
 {typography, ids|selector}. Assets by id, name or \`path / name\`.
+
+Other files never follow a library by themselves (Penpot shows them a
+"library updated" notice). Each of these ops goes alone in its call:
+- consumers {check?} on the library: the files linking it, when each last
+  synced and which library assets changed since (a hint); check:true plans
+  each file (copies, colour / typography uses to update).
+- sync-consumers {files?} on the library: each file (default all) takes the
+  library's components, colours and typographies as the editor's notice
+  does (overrides kept, nested and swapped copies, deleted assets detached).
+  One write per file, its own writeId (undo per file); then its notice is
+  cleared. dryRun:true = the diff per file. A synced file that is a library
+  itself is named: sync-consumers on it passes the update on.
+- pull-updates {library?} on a consumer: the same from all its libraries
+  (or one, by id or name), one write.
 `;
 
 const COMMENTS_GUIDE = `# Comment threads

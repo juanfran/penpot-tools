@@ -13,7 +13,13 @@
 import { randomUUID } from 'node:crypto';
 import * as model from '@penpot-tools/penpot-model';
 import type { Change } from '@penpot-tools/penpot-model';
-import { syncDiff, withComponentSync, type ComponentSyncResult } from './components/sync.ts';
+import {
+  ownSyncDiff,
+  syncDiff,
+  touchComponents,
+  withComponentSync,
+  type ComponentSyncResult,
+} from './components/sync.ts';
 import { preconditionsFor } from './components/builder.ts';
 import { applyChanges } from './apply/index.ts';
 import { deepEqual } from './apply/util.ts';
@@ -417,6 +423,16 @@ async function executeLockedBody(
       }
     }
 
+    // The editor's `touch-component` after a main changes: the new
+    // `modifiedAt` the library-update notice of consumer files reads.
+    if (args.componentSync !== false && changes.length) {
+      const touches = touchComponents(replica, changes);
+      if (touches.length) {
+        changes = [...touches, ...changes];
+        engineAdded.push(...touches);
+      }
+    }
+
     if (changes.length === 0) {
       // only a `remeasure` whose texts and layout were already up to date
       return result(
@@ -478,18 +494,23 @@ async function executeLockedBody(
       // Synced copies are reported once per copy, reflowed boards once per
       // board, not shape by shape.
       diff: withDiffNotes(
-        engineAdded.length
-          ? mergeDiff([
-              ...diffOf(replica, sim.post, [
-                ...planned,
-                ...changes.filter(
-                  (c) => c.type === 'mod-obj' && remeasured.has((c as { id: string }).id),
-                ),
-              ]),
-              ...(sync ? syncDiff(sim.post, sync) : []),
-              ...layoutDiff(sim.post, reflowedFinal),
-            ])
-          : diffOf(replica, sim.post, changes),
+        ownSyncDiff(
+          replica,
+          sim.post,
+          args.plan.copySync,
+          engineAdded.length
+            ? mergeDiff([
+                ...diffOf(replica, sim.post, [
+                  ...planned,
+                  ...changes.filter(
+                    (c) => c.type === 'mod-obj' && remeasured.has((c as { id: string }).id),
+                  ),
+                ]),
+                ...(sync ? syncDiff(sim.post, sync) : []),
+                ...layoutDiff(sim.post, reflowedFinal),
+              ])
+            : diffOf(replica, sim.post, changes),
+        ),
         args.plan.diffNotes,
       ),
       warnings: [
@@ -499,11 +520,16 @@ async function executeLockedBody(
       ...(engineAdded.length
         ? { preconditions: [...args.plan.preconditions, ...preconditionsFor(replica, engineAdded)] }
         : {}),
-      ...(sync
+      ...(sync || args.plan.copySync?.copies.length
         ? {
             componentSync: {
-              copies: sync.copies.length,
-              components: sync.components.map((c) => c.name),
+              copies: (args.plan.copySync?.copies.length ?? 0) + (sync?.copies.length ?? 0),
+              components: [
+                ...new Set([
+                  ...(args.plan.copySync?.components ?? []).map((c) => c.name),
+                  ...(sync?.components ?? []).map((c) => c.name),
+                ]),
+              ],
             },
           }
         : {}),

@@ -161,6 +161,16 @@ export interface WritePlan {
    */
   componentSync?: { copies: number; components: string[] };
   /**
+   * Copy heads the plan itself syncs from their mains (a library sync:
+   * `planLibrarySync`). `executeWrite` reports each one as one diff entry
+   * (`synced from "<component>"` + attrs) instead of one per layer, and
+   * counts them in `componentSync`.
+   */
+  copySync?: {
+    copies: Array<{ pageId: Uuid; copyId: Uuid; componentId: Uuid; attrs: string[] }>;
+    components: Array<{ id: Uuid; name: string }>;
+  };
+  /**
    * Set when the engine re-laid out flex / grid boards after the plan (what
    * the editor does after an edit): how many boards and layers it moved.
    */

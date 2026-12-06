@@ -445,6 +445,11 @@ const textStyleAttrs = {
   textTransform: text.optional(),
   typographyRefId: uuid.nullable().optional(),
   typographyRefFile: uuid.nullable().optional(),
+  /**
+   * Penpot's library sync merges the typography record (but its id and
+   * name) into the node, `modified-at` included: an instant, kept as one.
+   */
+  modifiedAt: instant.optional(),
   key: z.string().optional(),
 };
 

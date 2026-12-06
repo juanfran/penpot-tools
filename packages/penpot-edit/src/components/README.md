@@ -54,6 +54,14 @@ mapOverrides(file, libraries, copyRootId, ['Label', 'Icon / Path']) → { ids, m
 composePlans(file, [(f) => plan, …])          // chain planners into one atomic plan
 loadLinkedLibraries(client, fileId)           // replicas for the `libraries` arguments
 setFileShared(client, fileId) / linkLibrary(client, fileId, libraryId) / unlinkLibrary(…)
+
+// library sync (library-sync.ts, libraries.ts)
+planLibrarySync(file, libraries, { libraryIds?, assets?: ['components' | 'colors' | 'typographies'], propagateTokens?, catalog? })
+  → plan & { librarySync: [{ libraryId, libraryName, copies, components, colors, typographies, detached, missing, deleted }] }
+fileLibraries(client, fileId)            // [{ id, name, isShared, indirect, modifiedAt?, syncedAt? }]
+libraryFileReferences(client, libraryId) // files linking it directly
+markLibrarySynced(client, fileId, libraryId) // update-file-library-sync-status: the notice goes away
+mapLimit(items, limit, fn)
 ```
 
 `libraries` is an array (or map by id) of `ReplicaFile`s: the libraries the
@@ -141,8 +149,11 @@ a text's `content`, so its copies keep a stale `rowGap` / `columnGap` /
 (`tokenAttrsOf` in sync.ts). The editor does not sync a pure **translation**
 inside a main until the component's next sync (its commit is flagged
 `translation?`); we sync it at once, which equals the editor's state after
-that next sync. The editor's `touch-component` (`mod-component` with a new
-`modifiedAt`) is not sent: the model's `mod-component` has no `modifiedAt`.
+that next sync. Like the editor's `touch-component`, every write that
+changes a main also sends `mod-component` with a new `modifiedAt` for it
+(`touchComponents`, first in the changes, not undone): the library-updated
+notice of the files using the component compares that date with their sync
+date.
 A copy text whose box the sync moves but whose `positionData` it keeps
 (content overridden) gets its glyphs moved with the box (cleared, then
 measured, when its size changes): Penpot leaves them for the editor to
@@ -150,6 +161,31 @@ re-lay out on render; stored stale, each later reflow shifted them again
 (the drift of round 3: 24 → 72 → 120 px). A `text-change-value` equal to
 the copy's content but for the editor's draft `key`s is no change (Penpot
 rewrites it and resets the text layout).
+
+## Library sync (copies in other files)
+
+The editor syncs a file from a library only when its user accepts the
+"library updated" notice (or syncs it in the libraries dialog): the
+`sync-file` event, then `update-file-library-sync-status` once the save is
+flushed, which moves the file's sync date for that library so the notice
+goes away. `planLibrarySync` is that sync (header of library-sync.ts for
+the spec and the order: components, colours, typographies; then, as the
+notice's Update, the applied tokens of the layers it changed are re-resolved
+with the file's own tokens); send it with
+`executeWrite` (one `update-file`, undoable, the usual cascade: copies of
+the file's own mains nesting a synced copy follow), then call
+`markLibrarySynced`. The notice (`assets-need-sync`) shows when the library
+file changed after `max(syncedAt, ignore-sync-until)` and one of its assets
+the file uses has a newer `modifiedAt` (components: the `touch-component`
+date; colours and typographies: set by the backend). Which files to look
+at: `libraryFileReferences` (direct links). The dates are only a hint (on
+the devenv the library's `modifiedAt` that `get-file-libraries` returns did
+not move with every `update-file`), so "out of date" is answered by
+planning the sync (a dry run: no write, the diff per file).
+Deliberate differences: [`penpot-deviations.md`](../../../../docs/penpot-deviations.md)
+(Components, `Library sync:` rows). Live: `conformance/library-sync.conformance.ts`
+(our consumer vs the editor's twin, attribute by attribute; then the editor
+on ours has no notice and nothing left to sync).
 
 ## Oracle
 
@@ -231,8 +267,9 @@ PENPOT_CONFORMANCE=1 npx vitest run src/components/conformance
   A swap keeps the old copy's cell (same id, as Penpot's `target-cell`); it
   warns only when the new copy ends up in no cell or another one.
 - Text position data is cleared on text overrides unless provided.
-- Copies in other files are not synced (Penpot syncs them there when the
-  library update is accepted).
+- Copies in other files are synced only on request: `planLibrarySync` in
+  each consumer file (see Library sync), as the editor when its library
+  update is accepted.
 - Component sync: a copy rotated relative to its main gets translated, not
   rotated, geometry (warned); grid cells are taken from the main unless
   `layout-grid-cells` is touched.
