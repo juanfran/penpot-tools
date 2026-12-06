@@ -1672,6 +1672,21 @@ describe('upload_media', () => {
       expect(res.text).toMatch(/fake\.png: ERROR not a PNG/);
       expect(res.text).toMatch(/relative\.png: ERROR not an absolute path/);
       expect(h!.penpotClient.uploads).toHaveLength(1);
+      // an id the file has no media for (here: the file's own id) draws nothing: refused
+      const bad = await h!.callTool('write_markup', {
+        mode: 'import',
+        markup: `<img src="penpot-media:${fx.file.id}" style="width:48px;height:48px">`,
+        dryRun: true,
+      });
+      expect(bad.isError, bad.text).toBe(true);
+      expect(bad.text).toContain(`penpot-media:${fx.file.id} is not an image of this file`);
+      const id = /penpot-media:([0-9a-f-]{36})/.exec(res.text)![1]!;
+      const ok = await h!.callTool('write_markup', {
+        mode: 'import',
+        markup: `<img data-name="Leaf" src="penpot-media:${id}" style="width:48px;height:48px">`,
+        dryRun: true,
+      });
+      expect(ok.isError, ok.text).toBe(false);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -147,6 +147,14 @@ export function registerWriteMarkupTool(server: McpServer): void {
 
       if (mode === 'import') {
         const parentId = args.target && args.target !== 'page' ? args.target : undefined;
+        const media = mediaForImport(
+          args.markup,
+          (current.data as { media?: Record<string, never> }).media ?? {},
+        );
+        if (media.unknown.length)
+          return fail(
+            `write_markup: penpot-media:${media.unknown.join(', penpot-media:')} is not an image of this file (upload_media returns the ids; list_assets lists the file's). Nothing was written.`,
+          );
         const plan = await planMarkupImport({
           file: current,
           pageId: pageId as never,
@@ -156,7 +164,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           ...(args.index !== undefined ? { index: args.index } : {}),
           ...(args.above ? { above: args.above as never } : {}),
           ...(args.below ? { below: args.below as never } : {}),
-          markup: mediaForImport(args.markup, uploadedMedia(ids.fileId)),
+          markup: media.markup,
           ...(penpot ? { penpot } : {}),
           ...(libraries.length ? { libraries } : {}),
           build: { fontCatalog: catalog },

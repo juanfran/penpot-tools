@@ -324,12 +324,52 @@ export function positionMoves(
   return out;
 }
 
-function withMoves(diff: readonly DiffEntry[], moves: ReadonlyMap<string, string>): DiffEntry[] {
+/** What a layer that only moved with its parent changes (a text's glyphs are placed in page coordinates). */
+const CARRIED = new Set([...GEOMETRY, 'positionData']);
+
+/**
+ * The moved layers get their `moved …` label; layers inside one that changed
+ * nothing but their place (carried along) are folded into it
+ * (`moved 0,0 → 40,0 with 2 inside`).
+ */
+export function withMoves(
+  diff: readonly DiffEntry[],
+  moves: ReadonlyMap<string, string>,
+  after?: PosObjects,
+): DiffEntry[] {
   if (!moves.size) return [...diff];
-  return diff.map((d) => {
+  const carried = new Map<string, number>();
+  const movedAncestor = (id: string): string | undefined => {
+    const seen = new Set<string>();
+    for (
+      let p = after?.[id]?.parentId;
+      p && p !== ROOT_ID && !seen.has(p);
+      p = after?.[p]?.parentId
+    ) {
+      if (moves.has(p)) return p;
+      seen.add(p);
+    }
+    return undefined;
+  };
+  const kept = diff.filter((d) => {
+    if (d.kind !== 'modified' || moves.has(d.id) || !d.attrs?.length) return true;
+    if (!d.attrs.every((a) => CARRIED.has(a))) return true;
+    const root = movedAncestor(d.id);
+    if (!root) return true;
+    carried.set(root, (carried.get(root) ?? 0) + 1);
+    return false;
+  });
+  return kept.map((d) => {
     const label = moves.get(d.id);
     if (!label || d.kind !== 'modified') return d;
-    return { ...d, attrs: [label, ...(d.attrs ?? []).filter((a) => !GEOMETRY.has(a))] };
+    const n = carried.get(d.id);
+    return {
+      ...d,
+      attrs: [
+        n ? `${label} with ${n} inside` : label,
+        ...(d.attrs ?? []).filter((a) => !GEOMETRY.has(a)),
+      ],
+    };
   });
 }
 
@@ -631,7 +671,7 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     );
     // A markup patch re-lays out what an edit moves: fold those layers per board.
     const objects = call.tool.startsWith('write_markup') ? after : undefined;
-    const labelled = withMoves(diff, moves);
+    const labelled = withMoves(diff, moves, after);
     lines.push(...formatDiff(objects ? foldLayoutOnly(labelled, objects) : labelled));
   }
   const sync = res.plan.componentSync;

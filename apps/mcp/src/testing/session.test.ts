@@ -99,7 +99,9 @@ describe('a write_markup patch without its header line', () => {
     expect(moved.text).toMatch(
       /diff: 0 created · 8 modified · 0 deleted · 0 moved \(1 repositioned\)/,
     );
-    expect(moved.text).toMatch(/~ Recipe card \[moved 0,0 → 200,120/);
+    // the layers carried along are folded into it
+    expect(moved.text).toMatch(/~ Recipe card \[moved 0,0 → 200,120 with 7 inside\]\n/);
+    expect(moved.text.match(/^~ /gm)).toHaveLength(1);
     const read = await h.callTool('get_html', { editable: true, shapeId: fx.ids.card });
     const headerless = read.text
       .split('\n')
