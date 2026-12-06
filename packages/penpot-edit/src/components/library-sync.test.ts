@@ -255,6 +255,21 @@ describe('planLibrarySync', () => {
     expect(again.librarySync[0]).toMatchObject({ copies: [], colors: 0, typographies: 0 });
   });
 
+  it('a colour-only change: each copy reports only what is left of its changes', () => {
+    const k = kit();
+    const lib = edited(k);
+    (lib.data as Rec)['typographies'][k.typoId].modifiedAt = '2026-12-06T10:00:00.000Z';
+    const once = step(k.file, planLibrarySync(k.file, [lib]));
+    const fill = objectsOf(lib, k.lp)[k.ids.bg]!['fills'][0];
+    const green = step(lib, {
+      changes: [mod(k.lp, k.ids.bg, { fills: [{ ...fill, fillColor: '#00ff00' }] })],
+    });
+    (green.data as Rec)['colors'][k.colorId].color = '#00ff00';
+    const plan = planLibrarySync(once, [green]);
+    const b1 = plan.librarySync[0]!.copies.find((c) => c.copyId === k.ids.b1);
+    expect(b1?.attrs).toEqual(['fills']);
+  });
+
   it('nothing to sync: no changes', () => {
     const k = kit();
     const plan = planLibrarySync(k.file, [k.lib]);

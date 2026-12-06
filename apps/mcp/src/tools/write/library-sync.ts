@@ -458,10 +458,12 @@ async function publish(op: Op, args: SyncArgs): Promise<ToolResult> {
       `${label}: ${libLabel(file)} is a shared library: other files of the team can link it (library link) and use its components, colours and typographies.`,
     );
   }
+  if (!(await sharedFiles(client, file.teamId)).some((f) => f.id === file.id))
+    return ok(`${label}: ${libLabel(file)} is not a shared library: nothing to unpublish.`);
   const users = await libraryFileReferences(client, file.id);
   const list = users.map(libLabel).join(', ');
   const what = users.length
-    ? `${plural(users.length, 'file')} using it (${list}) get a local copy of its components, colours and typographies (and its tokens where it is their source) and are unlinked: Penpot absorbs it into each`
+    ? `${plural(users.length, 'file')} using it (${list}) get a local copy of its components, colours and typographies (and its tokens where it is their source) and are unlinked: Penpot absorbs it into each. This cannot be undone (not in the undo journal)`
     : 'no file links it';
   if (args.dryRun) return ok(`${label}: dry run: would stop sharing ${libLabel(file)}; ${what}.`);
   if (users.length && op['force'] !== true)
@@ -471,8 +473,66 @@ async function publish(op: Op, args: SyncArgs): Promise<ToolResult> {
   for (const u of users) ctx.store.invalidate(u.id);
   ctx.store.invalidate(file.id);
   return ok(
-    `${label}: ${libLabel(file)} is no longer a shared library${users.length ? `; ${plural(users.length, 'file')} absorbed its assets and were unlinked: ${list}` : ''}.`,
+    `${label}: ${libLabel(file)} is no longer a shared library${users.length ? `; ${plural(users.length, 'file')} absorbed its assets and ${users.length === 1 ? 'was' : 'were'} unlinked (not undoable): ${list}` : ''}.`,
   );
+}
+
+/** The team's shared libraries (`get-team-shared-files`). */
+async function sharedFiles(
+  client: ReturnType<typeof clientOf>,
+  teamId: string | undefined,
+): Promise<Array<{ id: string; name: string }>> {
+  const rows =
+    (await client.rpc<Array<Record<string, unknown>> | null>('get-team-shared-files', {
+      teamId,
+    })) ?? [];
+  return rows.map((f) => ({ id: String(f['id']), name: String(f['name']) }));
+}
+
+/**
+ * What in `file` refers to library `libId`: copies of its components (their
+ * heads), and the other layers whose fills, strokes or texts use its colours
+ * / typographies (`positionData` repeats the text's: not looked at).
+ */
+function libraryUses(file: ReplicaFile, libId: string): { copies: number; layers: number } {
+  let copies = 0;
+  let layers = 0;
+  const refers = (v: unknown): boolean => {
+    if (Array.isArray(v)) return v.some(refers);
+    if (!v || typeof v !== 'object') return false;
+    return Object.entries(v).some(([k, x]) =>
+      k.endsWith('RefFile') ? x === libId : k !== 'positionData' && refers(x),
+    );
+  };
+  for (const page of Object.values(file.data.pagesIndex)) {
+    const objects = (page.objects ?? {}) as unknown as Record<string, Record<string, unknown>>;
+    const inCopy = new Set<string>();
+    const mark = (id: string) => {
+      inCopy.add(id);
+      for (const k of (objects[id]?.['shapes'] as string[] | undefined) ?? []) mark(k);
+    };
+    const heads = new Set(
+      Object.keys(objects).filter(
+        (id) => objects[id]!['componentId'] && objects[id]!['componentFile'] === libId,
+      ),
+    );
+    const nested = (id: string): boolean => {
+      for (let p = objects[id]?.['parentId'] as string | undefined; p && p !== id; ) {
+        if (heads.has(p)) return true;
+        const up = objects[p]?.['parentId'] as string | undefined;
+        p = up === p ? undefined : up;
+      }
+      return false;
+    };
+    for (const id of heads)
+      if (!nested(id)) {
+        copies++;
+        mark(id);
+      }
+    // the layers of those copies use its assets as their main does: not counted again
+    for (const [id, s] of Object.entries(objects)) if (!inCopy.has(id) && refers(s)) layers++;
+  }
+  return { copies, layers };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -493,9 +553,13 @@ async function linkOp(op: Op, args: SyncArgs): Promise<ToolResult> {
         `${label}: "${want}" is ${hit.length ? 'ambiguous' : 'not linked to this file'}; its libraries: ${linked.map(libLabel).join(', ') || 'none'}.`,
       );
     const lib = hit[0]!;
-    const uses = JSON.stringify(file.data).split(lib.id).length - 1;
-    const keep = uses
-      ? ` ${plural(uses, 'reference')} to it (copies of its components, its colours / typographies) stay: copies show as from a missing library, colours and typographies keep their values.`
+    const uses = libraryUses(file, lib.id);
+    const parts = [
+      ...(uses.copies ? [`${plural(uses.copies, 'copy', 'copies')} of its components`] : []),
+      ...(uses.layers ? [`${plural(uses.layers, 'layer')} with its colours / typographies`] : []),
+    ];
+    const keep = parts.length
+      ? ` What uses it stays (${parts.join(', ')}): copies show as from a missing library, colours and typographies keep their values.`
       : '';
     if (args.dryRun)
       return ok(`${label}: dry run: would unlink ${libLabel(lib)} from ${libLabel(file)}.${keep}`);
@@ -504,20 +568,14 @@ async function linkOp(op: Op, args: SyncArgs): Promise<ToolResult> {
   }
   if (linked.some((l) => l.id === want || l.name === want))
     return ok(`${label}: "${want}" is already a library of ${libLabel(file)}.`);
-  let lib: { id: string; name: string };
-  if (UUID.test(want)) lib = { id: want, name: want };
-  else {
-    const shared =
-      (await client.rpc<Array<Record<string, unknown>> | null>('get-team-shared-files', {
-        teamId: file.teamId,
-      })) ?? [];
-    const hit = shared.filter((f) => f['name'] === want);
-    if (hit.length !== 1)
-      return fail(
-        `${label}: ${hit.length ? `"${want}" names ${hit.length} shared libraries: pass its id` : `no shared library of the team is named "${want}"`}; shared: ${shared.map((f) => `"${String(f['name'])}" ${String(f['id'])}`).join(', ') || 'none'}.`,
-      );
-    lib = { id: String(hit[0]!['id']), name: String(hit[0]!['name']) };
-  }
+  const byId = UUID.test(want);
+  const shared = await sharedFiles(client, file.teamId);
+  const hit = shared.filter((f) => (byId ? f.id === want.toLowerCase() : f.name === want));
+  if (hit.length !== 1)
+    return fail(
+      `${label}: ${hit.length ? `"${want}" names ${hit.length} shared libraries: pass its id` : `no shared library of the team ${byId ? 'has the id' : 'is named'} "${want}" (library publish shares a file)`}; shared: ${shared.map((f) => `"${f.name}" ${f.id}`).join(', ') || 'none'}.`,
+    );
+  const lib = hit[0]!;
   if (lib.id === file.id) return fail(`${label}: a file cannot be linked to itself.`);
   if (args.dryRun)
     return ok(`${label}: dry run: would link ${libLabel(lib)} to ${libLabel(file)}.`);

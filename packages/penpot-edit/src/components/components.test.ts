@@ -384,6 +384,23 @@ describe('overrides, reset, detach', () => {
     );
   });
 
+  it("override reads edit set's names: radius, CSS aliases; unknown keys get a did-you-mean", () => {
+    const c = withCopy();
+    const nbg = objectsOf(c.file, c.pageId)[c.nbg]!;
+    const radius = planOverride(c.file, c.nbg, { radius: 12 });
+    const o = objectsOf(apply(c.file, radius), c.pageId)[c.nbg]!;
+    expect(nbg['type']).toBe('rect');
+    expect([o['r1'], o['r2'], o['r3'], o['r4']]).toEqual([12, 12, 12, 12]);
+    const css = planOverride(c.file, c.nbg, { borderRadius: '4px 8px', background: '#00ff00' });
+    expect(css.warnings.join('\n')).toContain('borderRadius → radius');
+    const o2 = objectsOf(apply(c.file, css), c.pageId)[c.nbg]!;
+    expect([o2['r1'], o2['r2']]).toEqual([4, 8]);
+    expect(o2['fills']).toEqual([{ fillColor: '#00ff00', fillOpacity: 1 }]);
+    expect(() => planOverride(c.file, c.nbg, { radious: 4 })).toThrow(
+      /unknown key radious; did you mean radius/,
+    );
+  });
+
   it('move override moves the subtree and marks geometry', () => {
     const c = withCopy();
     const file = apply(c.file, planOverride(c.file, c.nested, { x: 80, y: 760 }));
