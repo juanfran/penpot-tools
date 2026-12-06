@@ -236,11 +236,11 @@ export function gridLayoutFromComputed(
     colPx,
     warnings,
   );
-  const explicitRows = parseTracks(
-    authored['grid-template-rows'] ?? parentStyle.gridTemplateRows,
-    rowPx,
-    warnings,
-  );
+  // No authored rows: Chromium reports the implicit ones it sized (`98px`),
+  // which are `grid-auto-rows` tracks (`auto`: they grow with their content).
+  const explicitRows = opts.authored
+    ? parseTracks(authored['grid-template-rows'] ?? 'none', rowPx, warnings)
+    : parseTracks(parentStyle.gridTemplateRows, rowPx, warnings);
   const areas = parseAreas(authored['grid-template-areas'] ?? parentStyle.gridTemplateAreas);
   const flow = parentStyle.gridAutoFlow || 'row';
   const flowAxis: 'row' | 'column' = flow.includes('column') ? 'column' : 'row';

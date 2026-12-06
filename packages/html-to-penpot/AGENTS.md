@@ -272,7 +272,9 @@ written on N boards with a border: …`), not one per board. The markup
   `minmax` → its max, warned); CSS placement re-run (explicit lines, spans,
   `grid-template-areas` → `position: 'area'` cells, sparse auto flow); cells
   tile the whole grid (free slots get empty `auto` cells); implicit tracks
-  from `grid-auto-rows/columns`; `justify-items`; per-cell align/justify-self.
+  from `grid-auto-rows/columns` (no authored rows: every row is implicit,
+  `auto` by default, so a card that gets a line grows its row; not the px
+  Chromium resolved); `justify-items`; per-cell align/justify-self.
 - Children of flex/grid boards (`layout/layout-item.ts`): fill (grow,
   stretch — also across wrapped lines: Penpot's `fill` takes the line's
   cross size like CSS stretch —, `100%` / `stretch` on either axis) · fix
@@ -391,21 +393,40 @@ viewport), instead of `rootPosition`. Into a flex / grid board
 board's padding box (in-flow ones in its content box, `cssParent.padding`)
 and the markup import makes them `layoutItemAbsolute` items.
 
-`topLevel: 'page'` (markup import on a page; `measure/tops.ts`): every
-top-level element is a root (`wrap: 'never'`), as a designer lays boards on
-the canvas. In-flow ones are laid out each in a grid column of its own
-(`data-viewport`, else `<body data-viewport>` / `maxWidth` / 2400 wide;
-`justify-items: start`): no width = fit-content (hugs, `hugOutsideLayout`
-via `data-penpot-hug`), wrapping at the column; `100%` = the column (warned
-without a `data-viewport`). `packTops` moves each (with its subtree) to its
-slot: side by side in document order, `PLACEMENT_GAP` apart, top-aligned at
-`rootPosition` (else `placeFreeSpot`). One with `left` / `top` (static,
-absolute, fixed) is placed at those page coordinates; absolute / fixed ones
-without them go in the row. A single `data-viewport` is also the viewport
-(media queries, `vw`); several are warned. Rects are page coordinates
-(`pageCoordinates`). `topLevel: 'hug'` (markup import into a board): in-flow
-elements are measured in a `flex-start` column of the board's content width,
-so they hug instead of taking the viewport's width.
+`topLevel: 'page'` (markup import on a page; `measure/tops.ts`, its in-page
+half `TOPS_SOURCE` is a string like the walker): every root is its own
+(`wrap: 'never'`). Artboards (an authored width — px or `fit-content` —,
+`data-viewport`, a component: `data-main` / `data-variants` / a copy,
+inline-level, a picture, a lone text) are laid out each in a grid column of
+its own (`data-viewport`, else the page width; `justify-items: start`):
+no width = fit-content (hugs, `hugOutsideLayout` via `data-penpot-hug`),
+wrapping at the column. One that cannot hug (`fr` / `%` / `auto-fill` grid
+columns, `%` flex children: Penpot would collapse it) or measures ~0 wide
+is fixed at its max-content width (at most its column), else the column
+(`data-penpot-fixed`, warned). Everything else is one flowing document
+(blocks without a width: header / main / footer, sections, two texts): a
+`data-penpot-doc` page board is inserted holding them and the document's
+positioned elements (fixed → absolute, against it), `page` wide (`maxWidth`,
+else `<body data-viewport>`, else `DEFAULT_PAGE_WIDTH` 1440), named
+`rootName` / `<body data-name>` / `Page`, with `<body style>` and the
+body's background and padding; a flex column when that keeps the CSS flow
+(block children, no adjacent margins that collapse), else `flow-root` (a
+plain board). A document of one element is that element stretched to the
+page width (`data-penpot-page`). Both warn how to get separate boards.
+`packTops` moves each row element (`data-penpot-row`, with its subtree) to
+its slot: side by side in document order, `PLACEMENT_GAP` apart, top-aligned
+at `rootPosition` (else `placeFreeSpot`); `repackRow` (index.ts) re-packs
+the roots with the final tree's sizes (after text fitting). An artboard with
+`left` / `top` not both 0 (static, absolute, fixed) is placed at those page
+coordinates (`data-penpot-anchored`, warned over existing content); others
+(`inset:0`, `right` / `bottom` alone) go in the row. A single top-level
+`data-viewport` (else the page width) is the viewport (media queries,
+`vw`); several are warned. Rects are page coordinates (`pageCoordinates`).
+`topLevel: 'hug'` (markup import into a board): in-flow elements are
+measured in a `flex-start` column of the board's content width: artboard-like
+ones hug, flowing ones stretch to the width (`align-self: stretch`) in a
+plain board or flex column (`cssParent.row` false), the collapsing ones are
+fixed as above.
 
 Without `topLevel`, the measuring viewport is `maxWidth` wide (`DEFAULT_VIEWPORT_WIDTH`, 2400;
 `write_markup` does not expose it). A

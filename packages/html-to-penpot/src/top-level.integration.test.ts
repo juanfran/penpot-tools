@@ -1,0 +1,195 @@
+/**
+ * `topLevel` (the markup import): artboards side by side, a flowing document
+ * as one page board, nothing collapsing to ~0 wide (`measure/tops.ts`).
+ */
+import { describe, expect, it } from 'vitest';
+import type { Uuid } from '@penpot-tools/converter/types';
+import { buildShapesFromHtml } from './index';
+import type { BuildContext, ExistingObject } from './types';
+
+const PAGE_ID = '00000000-0000-0000-0000-000000000001' as Uuid;
+type Built = Awaited<ReturnType<typeof buildShapesFromHtml>>;
+type Rec = Record<string, unknown>;
+
+const page = (html: string, extra: Partial<BuildContext> = {}) =>
+  buildShapesFromHtml(html, {
+    pageId: PAGE_ID,
+    autoLoadFonts: false,
+    topLevel: 'page',
+    rootPosition: { x: 1000, y: 50 },
+    ...extra,
+  });
+const named = (built: Built, n: string) => built.shapes.find((s) => s.name === n) as unknown as Rec;
+const roots = (built: Built) =>
+  built.rootIds.map((id) => built.shapes.find((s) => s.id === id)!.name);
+const childrenOf = (built: Built, n: string) =>
+  ((named(built, n)['shapes'] as string[]) ?? []).map(
+    (id) => built.shapes.find((s) => s.id === id)!.name,
+  );
+
+const SET = `<div data-name="Set" data-variants="Chip" style="display:flex;gap:8px;padding:8px"><div style="width:30px;height:20px;background:#111"></div><div style="width:30px;height:20px;background:#222"></div></div>`;
+const CARD = (n: number) =>
+  `<div data-name="Card ${n}" style="background:#eeeeee;padding:16px"><p style="font-size:14px">Card ${n} text</p></div>`;
+const GRID = `<section data-name="Grid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:24px;padding:24px">${CARD(1)}${CARD(2)}${CARD(3)}</section>`;
+
+describe("topLevel: 'page': artboards", () => {
+  it('a component set, a sized screen and a lone text are boards side by side, 100px apart', async () => {
+    const built = await page(
+      `${SET}<div data-name="Screen" style="width:390px;height:200px;margin:0 auto;display:flex;background:#eee"></div><p data-name="Note" style="font-size:14px">A note</p>`,
+    );
+    expect(roots(built)).toEqual(['Set', 'Screen', 'Note']);
+    expect(named(built, 'Set')).toMatchObject({ x: 1000, y: 50, width: 84 });
+    expect(named(built, 'Set')['layoutItemHSizing']).toBe('auto');
+    expect(named(built, 'Screen')).toMatchObject({ x: 1184, y: 50, width: 390 });
+    expect(named(built, 'Note')).toMatchObject({ x: 1674, y: 50, growType: 'auto-width' });
+    expect(built.warnings.join('\n')).not.toMatch(/page width|viewport|one document/);
+  });
+
+  it('data-viewport is the width a screen fills; width:100% alone takes the 1440 page width', async () => {
+    const screen = await page(
+      `<div data-name="Screen" data-viewport="390" style="width:100%;display:flex;flex-direction:column"><div style="height:40px;background:#333"></div></div>${SET}`,
+    );
+    expect(named(screen, 'Screen')).toMatchObject({ x: 1000, width: 390 });
+    expect(named(screen, 'Set')).toMatchObject({ x: 1490 });
+    const wide = await page(
+      `<div data-name="Wide" style="width:100%;height:10px;display:flex"></div>`,
+    );
+    expect(named(wide, 'Wide')).toMatchObject({ x: 1000, width: 1440 });
+    expect(wide.warnings).toContain(
+      '"Wide": no width of its own: laid out at the default 1440px page width (<body data-viewport="<px>"> sets another); set a width or data-viewport="<px>"',
+    );
+  });
+
+  it('a single data-viewport is the viewport too (media queries, vw)', async () => {
+    const built = await page(
+      `<style>.s { background: #00ff00 } @media (max-width: 500px) { .s { background: #ff0000 } }</style><div data-name="Screen" class="s" data-viewport="390" style="width:100vw;height:20px;display:flex"></div>`,
+    );
+    expect(named(built, 'Screen')['width']).toBe(390);
+    expect(named(built, 'Screen')['fills']).toEqual([{ fillColor: '#ff0000', fillOpacity: 1 }]);
+  });
+
+  it('an artboard that cannot hug (fr columns) or measures ~0 wide is fixed, never collapsed', async () => {
+    const built = await page(
+      GRID.replace('data-name="Grid"', 'data-name="Grid" data-main') +
+        `<div data-name="Band" data-main style="height:40px;background:linear-gradient(90deg,#ff0000,#0000ff)"></div>`,
+    );
+    const grid = named(built, 'Grid');
+    expect(grid['layoutItemHSizing']).not.toBe('auto');
+    expect(Number(grid['width'])).toBeGreaterThan(300);
+    expect(Number(grid['width'])).toBeLessThanOrEqual(1440);
+    const cards = [1, 2, 3].map((n) => named(built, `Card ${n}`));
+    for (const c of cards) expect(Number(c['width'])).toBeGreaterThan(50);
+    expect(Number(cards[1]!['x'])).toBeGreaterThanOrEqual(
+      Number(cards[0]!['x']) + Number(cards[0]!['width']),
+    );
+    expect(named(built, 'Band')).toMatchObject({ width: 1440, height: 40 });
+    expect(built.warnings).toContain(
+      `"Grid": its fr / % columns need a width (Penpot cannot hug them): fixed at ${grid['width']}px; set a width`,
+    );
+    expect(built.warnings).toContain(
+      '"Band": no width and no content to size it: fixed at 1440px (its column); set a width',
+    );
+  });
+
+  it('left/top (not 0) are page coordinates, warned over existing content; 0/0 goes in the row', async () => {
+    const existing: Record<string, ExistingObject> = {
+      a: { id: 'a' as Uuid, type: 'frame', selrect: { x: -250, y: 280, width: 100, height: 100 } },
+    };
+    const built = await page(
+      `<div data-name="Pinned" style="position:absolute;left:-200px;top:300px;width:50px;height:50px;background:#111"></div>${SET}<div data-name="Overlay" style="position:fixed;inset:0;width:60px;height:60px;background:#222"></div>`,
+      { existingObjects: existing },
+    );
+    expect([named(built, 'Pinned')['x'], named(built, 'Pinned')['y']]).toEqual([-200, 300]);
+    expect([named(built, 'Set')['x'], named(built, 'Set')['y']]).toEqual([1000, 50]);
+    expect([named(built, 'Overlay')['x'], named(built, 'Overlay')['y']]).toEqual([1184, 50]);
+    expect(built.warnings).toContain(
+      '"Pinned": placed at its left/top page coordinates (-200, 300), over 1 existing layer; drop left/top to place it beside them',
+    );
+  });
+});
+
+describe("topLevel: 'page': a flowing document", () => {
+  it('header / main / footer are ONE page board, a flex column at <body data-viewport>', async () => {
+    const built = await page(
+      `<body data-viewport="1200" data-name="Home" style="background:#fafafa"><header data-name="Header" style="display:flex;justify-content:space-between;padding:16px;background:#222222;color:#fff"><span>Logo</span><span>Menu</span></header><main data-name="Main" style="padding:24px"><h1>Title</h1><p>Body</p></main><footer data-name="Footer" style="height:60px;background:#dddddd"></footer></body>`,
+    );
+    expect(roots(built)).toEqual(['Home']);
+    const home = named(built, 'Home');
+    expect(home).toMatchObject({ x: 1000, y: 50, width: 1200, layout: 'flex' });
+    expect(home['layoutFlexDir']).toBe('column');
+    expect(home['layoutItemVSizing']).toBe('auto');
+    expect(home['fills']).toEqual([{ fillColor: '#fafafa', fillOpacity: 1 }]);
+    expect(childrenOf(built, 'Home').sort()).toEqual(['Footer', 'Header', 'Main']);
+    for (const n of ['Header', 'Main', 'Footer']) {
+      expect(named(built, n)['width'], n).toBe(1200);
+      expect(named(built, n)['layoutItemHSizing'], n).toBe('fill');
+    }
+    expect(built.warnings).toContain(
+      '"Header", "Main", "Footer": top-level elements without a width of their own flow as one document: imported as one page board "Home" at the 1200px page width; give each a width (or data-viewport, data-main) to import them as separate boards',
+    );
+  });
+
+  it('a single flowing element is the board, at the page width: an fr grid, a gradient band', async () => {
+    const grid = await page(GRID);
+    expect(roots(grid)).toEqual(['Grid']);
+    expect(named(grid, 'Grid')).toMatchObject({ x: 1000, width: 1440, layout: 'grid' });
+    // implicit rows grow with their content
+    expect(named(grid, 'Grid')['layoutGridRows']).toEqual([{ type: 'auto' }]);
+    const band = await page(
+      `<div data-name="Hero" style="height:400px;background:linear-gradient(90deg,#ff0000,#0000ff)"></div>`,
+    );
+    expect(named(band, 'Hero')).toMatchObject({ width: 1440, height: 400 });
+  });
+
+  it('components stay boards of their own beside the page; positioned elements stay in it', async () => {
+    const built = await page(
+      `${SET}<header data-name="Header" style="height:40px;background:#222"></header><main data-name="Main" style="height:100px"></main><div data-name="Modal" style="position:fixed;top:20px;left:30px;width:50px;height:50px;background:#f00"></div>`,
+    );
+    expect(roots(built)).toEqual(['Set', 'Page']);
+    expect(named(built, 'Set')).toMatchObject({ x: 1000, y: 50 });
+    expect(named(built, 'Page')).toMatchObject({ x: 1184, y: 50, width: 1440 });
+    expect(childrenOf(built, 'Page')).toContain('Modal');
+    expect(named(built, 'Modal')).toMatchObject({ x: 1214, y: 70, layoutItemAbsolute: true });
+  });
+});
+
+describe("topLevel: 'hug' (into a board)", () => {
+  const into = (html: string, layout?: 'flex' | 'grid', row?: boolean) =>
+    buildShapesFromHtml(html, {
+      pageId: PAGE_ID,
+      autoLoadFonts: false,
+      topLevel: 'hug',
+      wrap: 'never',
+      rootPosition: { x: 0, y: 0 },
+      cssParent: {
+        x: 0,
+        y: 0,
+        width: 600,
+        height: 400,
+        ...(layout ? { layout, ...(row !== undefined ? { row } : {}) } : {}),
+      },
+    });
+
+  it('a divider takes the board width; a text and a sized box hug; an fr grid is fixed', async () => {
+    const built = await into(
+      `<div data-name="Divider" style="height:1px;background:#ccc"></div><p data-name="Label" style="font-size:14px">Label</p>${GRID}`,
+      'flex',
+      false,
+    );
+    expect(named(built, 'Divider')['width']).toBe(600);
+    expect(named(built, 'Label')['growType']).toBe('auto-width');
+    const grid = named(built, 'Grid');
+    expect(Number(grid['width'])).toBeGreaterThan(300);
+    expect(Number(grid['width'])).toBeLessThanOrEqual(600);
+  });
+
+  it('in a flex row, a box without a width hugs; an empty one is not left ~0 wide', async () => {
+    const built = await into(
+      `<div data-name="Box" style="display:flex;padding:4px"><span>Hi</span></div><div data-name="Empty" style="height:4px;background:#000"></div>`,
+      'flex',
+      true,
+    );
+    expect(Number(named(built, 'Box')['width'])).toBeLessThan(100);
+    expect(named(built, 'Empty')['width']).toBe(600);
+  });
+});

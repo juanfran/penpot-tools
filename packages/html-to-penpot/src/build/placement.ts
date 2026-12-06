@@ -63,3 +63,29 @@ export function placeFreeSpot(
   }
   return { x: Math.ceil(x2 + gap), y: Math.floor(y1) };
 }
+
+/**
+ * The page's top-level content (children of `parentId`, default the page
+ * root) that `rect` overlaps.
+ */
+export function overlapping(
+  objects: Record<string, ExistingObject> | readonly ExistingObject[],
+  rect: { x: number; y: number; width: number; height: number },
+  opts: { parentId?: string } = {},
+): ExistingObject[] {
+  const parentId = opts.parentId ?? ROOT;
+  const list: readonly ExistingObject[] = Array.isArray(objects)
+    ? (objects as readonly ExistingObject[])
+    : Object.values(objects as Record<string, ExistingObject>);
+  return list.filter((o) => {
+    if (o.id === ROOT || o.id === parentId || (o.parentId ?? ROOT) !== parentId) return false;
+    const b = boundsOf(o);
+    return (
+      !!b &&
+      b.x1 < rect.x + rect.width &&
+      rect.x < b.x2 &&
+      b.y1 < rect.y + rect.height &&
+      rect.y < b.y2
+    );
+  });
+}
