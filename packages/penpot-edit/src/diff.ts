@@ -48,16 +48,29 @@ export function diffOf(
   // deleted shapes report only that.
   const out = new Map<string, DiffEntry>();
   const slot = (e: DiffEntry) => `${e.pageId ?? ''}|${e.id}`;
+  // a flow that goes with its deleted board is still worth a line: its label
+  // stays on the board's `deleted` entry
+  const flowLabels = (attrs: readonly string[] | undefined) =>
+    (attrs ?? []).filter((a) => a.startsWith('flow "'));
   const put = (e: DiffEntry) => {
     const lived = out.get(`${slot(e)}|life`);
     if (e.kind === 'created' || e.kind === 'deleted') {
+      const flows = e.kind === 'deleted' ? flowLabels(out.get(`${slot(e)}|modified`)?.attrs) : [];
       out.delete(`${slot(e)}|modified`);
       out.delete(`${slot(e)}|moved`);
-      if (!lived || e.kind === 'deleted')
-        out.set(`${slot(e)}|life`, lived ? { ...lived, ...e } : e);
+      if (!lived || e.kind === 'deleted') {
+        const next = lived ? { ...lived, ...e } : { ...e };
+        if (flows.length) next.attrs = [...new Set([...(next.attrs ?? []), ...flows])];
+        out.set(`${slot(e)}|life`, next);
+      }
       return;
     }
-    if (lived) return;
+    if (lived) {
+      const flows = flowLabels(e.attrs);
+      if (lived.kind === 'deleted' && flows.length)
+        lived.attrs = [...new Set([...(lived.attrs ?? []), ...flows])];
+      return;
+    }
     const key = `${slot(e)}|${e.kind}`;
     const prev = out.get(key);
     if (!prev) return void out.set(key, e);

@@ -16,9 +16,13 @@ export {
   EVENT_TYPES,
   EXPORT_FORMATS,
   OVERLAY_POSITIONS,
+  deleteCleanupOf,
+  deleteCleanupPageChanges,
+  hasDestination,
   interactionToInput,
   normalizeUrl,
   type AnimationInput,
+  type DeleteCleanup,
   type ExportInput,
   type InteractionInput,
 } from './prototype.ts';

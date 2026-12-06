@@ -291,6 +291,130 @@ describe('update / remove interaction', () => {
     );
   });
 
+  it('a kept animation follows set-action-type: push goes off navigate, a slide keeps way / offset', () => {
+    const s = scene();
+    const linkedAnim = roundTrip(
+      s.f,
+      planEdit(s.f, {
+        pageId: s.p,
+        ops: [
+          {
+            op: 'add-interaction',
+            ids: s.button.id,
+            destination: s.checkout.id,
+            animation: { type: 'push', direction: 'up' },
+          },
+          {
+            op: 'add-interaction',
+            ids: s.button.id,
+            event: 'mouse-enter',
+            destination: s.checkout.id,
+            animation: { type: 'slide', direction: 'left', way: 'out', offsetEffect: true },
+          },
+        ],
+      }),
+    );
+    const plan = planEdit(linkedAnim, {
+      pageId: s.p,
+      ops: [
+        { op: 'update-interaction', ids: s.button.id, index: 0, action: 'open-overlay' },
+        { op: 'update-interaction', ids: s.button.id, index: 1, action: 'toggle-overlay' },
+      ],
+    });
+    expect(plan.warnings.join('\n')).toMatch(/animation push of "Buy" #0 dropped/);
+    const post = roundTrip(linkedAnim, plan);
+    const [a, b] = obj(post, s.p, s.button.id).interactions;
+    expect(a.actionType).toBe('open-overlay');
+    expect(a.animation).toBeUndefined();
+    expect(b.actionType).toBe('toggle-overlay');
+    expect(b.animation).toEqual({
+      animationType: 'slide',
+      duration: 300,
+      easing: 'linear',
+      direction: 'left',
+      way: 'out',
+      offsetEffect: true,
+    });
+    // back to navigate: the stored way / offset play again
+    const back = roundTrip(
+      post,
+      planEdit(post, {
+        pageId: s.p,
+        ops: [{ op: 'update-interaction', ids: s.button.id, index: 1, action: 'navigate' }],
+      }),
+    );
+    expect(obj(back, s.p, s.button.id).interactions[1].animation).toMatchObject({
+      way: 'out',
+      offsetEffect: true,
+    });
+    // an animation sent with the update is still checked
+    fails(
+      () =>
+        planEdit(linkedAnim, {
+          pageId: s.p,
+          ops: [
+            {
+              op: 'update-interaction',
+              ids: s.button.id,
+              index: 0,
+              action: 'open-overlay',
+              animation: { type: 'push' },
+            },
+          ],
+        }),
+      /push is for navigate only/,
+    );
+  });
+
+  it('manual overlay position starts centred over the layer’s board (calc-overlay-pos-initial)', () => {
+    const s = scene();
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [
+        // Buy is in Home (360×640), Menu is 200×300
+        {
+          op: 'add-interaction',
+          ids: s.button.id,
+          action: 'open-overlay',
+          destination: s.menu.id,
+          position: 'manual',
+        },
+        // Icon is in Card (300×200); y given
+        {
+          op: 'add-interaction',
+          ids: s.icon.id,
+          action: 'open-overlay',
+          destination: s.menu.id,
+          position: 'manual',
+          y: 5,
+        },
+      ],
+    });
+    const post = roundTrip(s.f, plan);
+    expect(obj(post, s.p, s.button.id).interactions[0].overlayPosition).toEqual({ x: 80, y: 170 });
+    expect(obj(post, s.p, s.icon.id).interactions[0].overlayPosition).toEqual({ x: 50, y: 5 });
+  });
+
+  it('a stale destination (open-url) is not a link: remove by destination and delete keep it', () => {
+    const s = scene();
+    const stale = {
+      eventType: 'click',
+      actionType: 'open-url',
+      url: 'http://example.com',
+      destination: s.checkout.id,
+    };
+    obj(s.f, s.p, s.button.id).interactions = [stale];
+    const removed = planEdit(s.f, {
+      pageId: s.p,
+      ops: [{ op: 'remove-interaction', ids: s.button.id, destination: s.checkout.id }],
+    });
+    expect(removed.changes).toEqual([]);
+    const del = planEdit(s.f, { pageId: s.p, ops: [{ op: 'delete', ids: s.checkout.id }] });
+    const post = roundTrip(s.f, del);
+    expect(obj(post, s.p, s.button.id).interactions).toEqual([stale]);
+    expect(del.warnings.join('\n')).not.toMatch(/interaction/);
+  });
+
   it('remove by index, by destination, all', () => {
     const s = linked();
     const one = roundTrip(
@@ -376,6 +500,11 @@ describe('flows', () => {
     expect(flows(post, s.p).map((f) => f.startingFrame)).toEqual([s.home.id]);
     expect(page(post, s.p).guides).toBeUndefined();
     expect(plan.warnings.join('\n')).toMatch(/flow "Flow 2" started at a deleted board: removed/);
+    // the diff names the removed flow on the deleted board's line
+    expect(plan.diff.find((d) => d.id === s.checkout.id)).toMatchObject({
+      kind: 'deleted',
+      attrs: ['flow "Flow 2" removed'],
+    });
   });
 
   it('duplicating a board that starts a flow starts one at the copy and copies its guides', () => {

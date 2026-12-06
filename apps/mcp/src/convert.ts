@@ -453,7 +453,11 @@ function descendantCount(objects: Record<string, Shape>, shape: Shape): number {
   return count;
 }
 
-function shapeFlags(shape: Shape, page?: Page): string[] | undefined {
+/** Overview flags; `proto` = the layer's {@link overviewPrototype} (computed once per node). */
+function shapeFlags(
+  shape: Shape,
+  proto?: { flags: string[]; interactions?: string[] },
+): string[] | undefined {
   const flags: string[] = [];
   if (shape.hidden) flags.push('hidden');
   if (shape.locked) flags.push('locked');
@@ -466,13 +470,13 @@ function shapeFlags(shape: Shape, page?: Page): string[] | undefined {
   if (shape.type === 'bool' && shape.boolType) flags.push(`bool:${shape.boolType}`);
   if (shape.type === 'group' && shape.maskedGroup === true) flags.push('masked');
   // prototype: flow start, export presets, a top-level board left out of view mode
-  if (page) flags.push(...overviewPrototype(page, shape as never).flags);
+  if (proto) flags.push(...proto.flags);
   return flags.length > 0 ? flags : undefined;
 }
 
-/** Prototype links of a layer, compact, for the overview. */
-function shapeInteractions(shape: Shape, page?: Page): string[] | undefined {
-  return page ? overviewPrototype(page, shape as never).interactions : undefined;
+/** Prototype fields of a layer (flags + compact links), once per overview node. */
+function shapePrototype(shape: Shape, page?: Page) {
+  return page ? overviewPrototype(page, shape as never) : undefined;
 }
 
 function shapeLayout(shape: Shape): string | undefined {
@@ -504,10 +508,10 @@ function baseOverviewNode(
   if (text) node.text = text;
   const layout = shapeLayout(shape);
   if (layout) node.layout = layout;
-  const flags = shapeFlags(shape, page);
+  const proto = shapePrototype(shape, page);
+  const flags = shapeFlags(shape, proto);
   if (flags) node.flags = flags;
-  const links = shapeInteractions(shape, page);
-  if (links) node.interactions = links;
+  if (proto?.interactions) node.interactions = proto.interactions;
   const comments = commentCounts?.get(shape.id);
   if (comments) node.commentCount = comments;
   return node;
@@ -559,10 +563,10 @@ function buildTreeNode(
   if (text) node.text = text;
   const layout = shapeLayout(shape);
   if (layout) node.layout = layout;
-  const flags = shapeFlags(shape, state.page);
+  const proto = shapePrototype(shape, state.page);
+  const flags = shapeFlags(shape, proto);
   if (flags) node.flags = flags;
-  const links = shapeInteractions(shape, state.page);
-  if (links) node.interactions = links;
+  if (proto?.interactions) node.interactions = proto.interactions;
   const comments = state.commentCounts?.get(shape.id);
   if (comments) node.commentCount = comments;
 

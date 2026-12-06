@@ -510,7 +510,7 @@ navigate to that board. Fields (defaults as Penpot's editor):
   gets \`http://\`).
 - overlays: \`position\` center (default), top-left, top-right, top-center,
   bottom-left, bottom-right, bottom-center, or manual with \`x\`/\`y\` (offset
-  from the layer's board); \`relativeTo\`: null = auto (the screen, default),
+  from the layer's board; default: centred over it); \`relativeTo\`: null = auto (the screen, default),
   \`self\`, or an enclosing board; \`closeOnClickOutside\`, \`backgroundOverlay\`.
 - \`animation\`: \`{type: dissolve|slide|push, duration (ms, 300), easing
   (linear, ease, ease-in, ease-out, ease-in-out), direction (right, left, up,
@@ -530,7 +530,7 @@ hidden in view mode (\`hideInViewer\`) shows the first board instead (warned):
 
 A flow is a starting board for view mode, one per board:
 \`{op:'add-flow', ids:'<board>', name?}\`, \`rename-flow\` {ids, name},
-\`remove-flow\` {ids}. Deleting a board removes its flow, the interactions
+\`remove-flow\` {ids}. Deleting a board (also by a write_markup prune) removes its flow, the interactions
 leading to it and its guides; duplicating it starts a new flow at the copy.
 
 ## Export settings

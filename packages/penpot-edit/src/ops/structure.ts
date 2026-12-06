@@ -18,7 +18,7 @@ import { inComponentCopy, ROOT_ID, type ShapeRecord } from '../apply/util.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
 import { GeometryEdit, translation } from './geometry.ts';
-import { dropPageEntriesOf, duplicatePageEntries } from './prototype.ts';
+import { applyDeleteCleanup, duplicatePageEntries } from './prototype.ts';
 import {
   assignGridCell,
   cellOf,
@@ -311,23 +311,8 @@ export function deleteShapes(ctx: PlanContext, ids: Uuid[], force: boolean): voi
       ctx.mod(p.id as Uuid, { maskedGroup: false });
     }
   }
-  // interactions pointing at deleted boards
-  for (const [oid, o] of Object.entries(ctx.objects())) {
-    if (all.has(oid as Uuid)) continue;
-    const inter = o['interactions'] as Rec[] | undefined;
-    if (!Array.isArray(inter)) continue;
-    const keep = inter.filter(
-      (i) => !(typeof i['destination'] === 'string' && all.has(i['destination'] as Uuid)),
-    );
-    if (keep.length !== inter.length) {
-      ctx.mod(oid as Uuid, { interactions: keep });
-      ctx.warn(
-        `removed ${inter.length - keep.length} interaction(s) of ${ctx.describe(oid as Uuid)} that led to a deleted board`,
-      );
-    }
-  }
-  // flows starting at deleted boards and their guides go with them
-  dropPageEntriesOf(ctx, new Set([...all].filter((d) => ctx.shape(d)?.type === 'frame')));
+  // interactions leading to deleted boards, flows starting at them, their guides
+  applyDeleteCleanup(ctx, all);
   for (const p of parents) freeGridCells(ctx, p, toDelete);
 
   for (const m of mains) {
