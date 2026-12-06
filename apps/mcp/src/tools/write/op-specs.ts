@@ -6,7 +6,13 @@
  * object`), lists the valid ops of a tool and renders `penpot://ops/<tool>`.
  * The tool schemas stay untyped per op (token-cheap); this is the contract.
  */
-import { checkSelector } from '@penpot-tools/penpot-edit';
+import {
+  ACTION_TYPES,
+  checkSelector,
+  EVENT_TYPES,
+  EXPORT_FORMATS,
+  OVERLAY_POSITIONS,
+} from '@penpot-tools/penpot-edit';
 
 /** A field's type: one kind, or several (`['string', 'null']`). */
 type Kind =
@@ -70,6 +76,23 @@ const editOp = (fields: Record<string, Field> = {}, extra: Partial<OpSpec> = {})
   ...extra,
 });
 
+/** add-interaction / update-interaction fields (engine: `InteractionInput`). */
+const INTERACTION: Record<string, Field> = {
+  event: oneOf(...EVENT_TYPES),
+  delay: num,
+  action: oneOf(...ACTION_TYPES),
+  destination: { kind: ['string', 'null'] },
+  url: str,
+  preserveScroll: bool,
+  position: oneOf(...OVERLAY_POSITIONS),
+  x: num,
+  y: num,
+  relativeTo: { kind: ['string', 'null'] },
+  closeOnClickOutside: bool,
+  backgroundOverlay: bool,
+  animation: { kind: ['object', 'null'] },
+};
+
 const EDIT = {
   move: editOp({ dx: num, dy: num, x: num, y: num, relativeTo: oneOf('parent', 'page') }),
   resize: editOp({
@@ -109,6 +132,14 @@ const EDIT = {
   mask: editOp({ name: str }),
   unmask: editOp(),
   flatten: editOp(),
+  'add-interaction': editOp(INTERACTION),
+  'update-interaction': editOp({ index: req(num), ...INTERACTION }),
+  'remove-interaction': editOp({ index: num, destination: str }),
+  'add-flow': editOp({ name: str }),
+  'rename-flow': editOp({ name: req(str) }),
+  'remove-flow': editOp(),
+  'add-export': editOp({ type: oneOf(...EXPORT_FORMATS), scale: num, suffix: str }),
+  'remove-export': editOp({ index: num }),
   set: editOp({ props: req(obj) }),
   remeasure: editOp(),
 } satisfies Record<string, OpSpec>;

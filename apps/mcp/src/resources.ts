@@ -64,6 +64,10 @@ export const GUIDE_TOPICS = {
     title: 'edit and pages ops',
     when: 'move/resize/…/set ops and their props (fills, strokes, gradients), page and file ops',
   },
+  prototype: {
+    title: 'Prototype and export settings',
+    when: 'interactions, flows, exports',
+  },
   selectors: {
     title: 'Selectors',
     when: 'every selector key (find, edit, tokens, library, get_html), `op #N scope:` lines',
@@ -99,7 +103,7 @@ preconditions), validates them, sends them, and journals their inverse.
   the library and its layers re-resolved, so later layout changes never block it.
 - Refused writes (\`isError\`) wrote nothing: fix what they list and retry.
   Op fields are checked first (\`op #N <op>: <field> must be …\`); the fields of
-  every op: \`penpot://ops/<tool>\` (edit, components, tokens, library, pages, comments).
+  every op: \`penpot://ops/<tool>\`.
   Messages name ops \`op #N\`, 0-based like \`$N\` (in every tool); one warning
   lists the ops of a batch that changed nothing.
 - Someone else may edit at the same time (a designer in Penpot, another
@@ -456,8 +460,11 @@ or a \`selector\` (same as \`find\`, evaluated after the previous ops).
 | boolean | \`type: union\\|difference\\|intersection\\|exclude\`, \`name\`: siblings → a new bool (bottom first; difference cuts the upper ones out of the bottom one), one group → becomes a bool, one bool → type changed. No boards or texts. \`ungroup\` releases the children |
 | mask / unmask | \`name\`: one group → masked by its bottom layer; siblings → grouped (\`Mask\`), the bottom one masks. unmask: back to a plain group |
 | flatten | — booleans, rects, ellipses → a path of the same outline (a bool's children are deleted); a rotated path gets its rotation baked in |
+| add-interaction / update-interaction / remove-interaction | prototype links: \`event\`, \`action\`, \`destination\` (a board), overlay \`position\`, \`animation\`… (\`penpot://guide/prototype\`); update / remove by \`index\` (remove: or \`destination\`, or all) |
+| add-flow / rename-flow / remove-flow | a prototype flow starting at the target board (\`name\`, default \`Flow N\`); one per board |
+| add-export / remove-export | export preset \`type: png\\|jpeg\\|webp\\|svg\\|pdf\`, \`scale\`, \`suffix\` (added first, as Penpot); remove by \`index\` or all |
 | remeasure | — re-measures every text in the targets (fresh line layout, auto sizes) and re-lays out their boards; a fallback when a text looks stale |
-| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock |
+| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock exports hideInViewer |
 
 Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fills:[{fillColor:'#111111', fillOpacity:1}]}}\`.
 On a text, \`fills\` and the font props are written into every paragraph and
@@ -477,6 +484,62 @@ projectId?} (default: the current file's project), rename-file {name}.
 \`pageId: "$N"\` = the page of op N of this call (e.g. the page a create
 made). A duplicate keeps the layer ids (as Penpot): pass \`pageId\` with them.
 \`list_files\` lists projects.
+`;
+
+const PROTOTYPE_GUIDE = `# Prototype and export settings
+
+Written with \`edit\` ops (fields: \`penpot://ops/edit\`); undo, dryRun and the
+read checks work as for any edit. Read them back with \`get_html\` (its
+\`## Prototype\` section: which element goes where, in this same vocabulary)
+and \`get_page_overview\` (\`flows\`, per layer \`interactions\` and flags
+\`flow-start\`, \`exports:png@2x,svg\`, \`hidden-in-view\`).
+
+## Interactions
+
+\`{op:'add-interaction', ids:'<button>', destination:'<board>'}\` = on click,
+navigate to that board. Fields (defaults as Penpot's editor):
+
+- \`event\`: click (default), mouse-enter, mouse-leave, mouse-press,
+  mouse-over, after-delay (boards only; \`delay\` ms, default 600).
+- \`action\`: navigate (default), open-overlay, toggle-overlay,
+  close-overlay, prev-screen, open-url.
+- \`destination\`: a board id (or \`$N\`) on this page, not the layer's own
+  board; required for navigate and the overlays; close-overlay without one
+  closes the overlay holding the layer.
+- navigate: \`preserveScroll\`. open-url: \`url\` (http/https; \`example.com\`
+  gets \`http://\`).
+- overlays: \`position\` center (default), top-left, top-right, top-center,
+  bottom-left, bottom-right, bottom-center, or manual with \`x\`/\`y\` (offset
+  from the layer's board); \`relativeTo\`: null = auto (the screen, default),
+  \`self\`, or an enclosing board; \`closeOnClickOutside\`, \`backgroundOverlay\`.
+- \`animation\`: \`{type: dissolve|slide|push, duration (ms, 300), easing
+  (linear, ease, ease-in, ease-out, ease-in-out), direction (right, left, up,
+  down; slide/push), way (in|out) and offsetEffect (slide of a navigate)}\`;
+  push is for navigate only; null = none.
+
+Only boards and layers inside a board take interactions. A field the action
+does not use is refused. \`update-interaction\` {index (0 = first, -1 = last),
+fields to change}: the others are kept while the action uses them.
+\`remove-interaction\`: \`index\`, or every one leading to \`destination\`,
+or (neither) all. The first link out of a top-level board that is in no
+flow starts a flow there (\`Flow N\`, as Penpot; warned). Navigating to a board
+hidden in view mode (\`hideInViewer\`) shows the first board instead (warned):
+\`set {hideInViewer:false}\` on it. Nested boards are hidden there by default.
+
+## Flows
+
+A flow is a starting board for view mode, one per board:
+\`{op:'add-flow', ids:'<board>', name?}\`, \`rename-flow\` {ids, name},
+\`remove-flow\` {ids}. Deleting a board removes its flow, the interactions
+leading to it and its guides; duplicating it starts a new flow at the copy.
+
+## Export settings
+
+\`{op:'add-export', ids, type?:'png', scale?:1, suffix?:''}\` (png, jpeg,
+webp, svg, pdf; scale is ignored for svg/pdf) goes first in the list, as the
+editor's +. \`remove-export\` {index?} (none = all). \`set {exports:[…]}\`
+replaces the list. They are presets for Penpot's Export panel; nothing is
+exported by writing them.
 `;
 
 const SELECTORS_GUIDE = `# Selectors (find / edit / tokens / library / get_html)
@@ -603,6 +666,7 @@ const GUIDES: Record<GuideTopic, string> = {
   components: COMPONENTS_GUIDE,
   tokens: TOKENS_GUIDE,
   edit: EDIT_GUIDE,
+  prototype: PROTOTYPE_GUIDE,
   selectors: SELECTORS_GUIDE,
   comments: COMMENTS_GUIDE,
 };
