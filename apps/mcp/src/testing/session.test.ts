@@ -125,6 +125,16 @@ describe('a write_markup patch without its header line', () => {
     expect(res.text).not.toMatch(/repositioned/);
     const card = objectsOf(h.penpotClient.server(fx.file.id), fx.file.pageId)[fx.ids.card]!;
     expect(card).toMatchObject({ x: 200, y: 120 });
+    // sent again unchanged: nothing to write, its warnings under their header
+    const again = await h.callTool('get_html', { editable: true, shapeId: fx.ids.card });
+    const same = again.text
+      .split('\n')
+      .filter((l) => !l.startsWith('<!-- penpot file='))
+      .join('\n');
+    const noop = await h.callTool('write_markup', { markup: same });
+    expect(noop.isError, noop.text).toBe(false);
+    expect(noop.text).toMatch(/nothing to write/);
+    expect(noop.text).toMatch(/^warnings \(\d+\):\n- no <!-- penpot … --> header line/m);
   });
 
   it('a top-level board cut out of PAGE markup stays where it is (not twice as far)', async () => {
@@ -187,20 +197,38 @@ describe('a write_markup patch without its header line', () => {
   });
 });
 
-describe('the implicit target: the last file written to, else the viewer', () => {
-  /** Viewer on "Other file"; the recipe file is the session's after a write. */
-  async function writtenTo() {
+describe('the implicit target: the most recent intent (the agent last write, or the viewer last change)', () => {
+  /** Viewer on "Other file"; also a "Third file". */
+  async function serve3() {
     fx = recipeFile();
     const other = makeFile();
     other.name = 'Other file';
-    h = await createTestServer({ files: [other, fx.file] });
-    const w = await h.callTool('edit', {
+    const third = makeFile();
+    third.name = 'Third file';
+    h = await createTestServer({ files: [other, fx.file, third] });
+    return { other, third };
+  }
+  /** Viewer on "Other file"; the recipe file is the session's after a write. */
+  async function writtenTo() {
+    const { other, third } = await serve3();
+    const w = await h!.callTool('edit', {
       fileId: fx.file.id,
       ops: [{ op: 'rename', ids: fx.ids.note, name: 'Footnote' }],
     });
     expect(w.isError, w.text).toBe(false);
-    return other;
+    return { other, third };
   }
+  const view = (f: { id: string; pageId: string }) =>
+    h!.writeState({
+      baseUrl: h!.penpot.url,
+      selection: { fileId: f.id, pageId: f.pageId },
+    } as never);
+  const fileOf = async () => overviewHead((await h!.callTool('get_page_overview', {})).text);
+  const box = '<div data-name="Box" style="width:10px;height:10px;background:#f00"></div>';
+  const named = (file: { id: string; pageId: string }, name: string) =>
+    Object.values(objectsOf(h!.penpotClient.server(file.id as never), file.pageId as never)).some(
+      (o) => (o as { name?: string }).name === name,
+    );
 
   it('a read with fileId never redirects later calls', async () => {
     fx = recipeFile();
@@ -219,40 +247,120 @@ describe('the implicit target: the last file written to, else the viewer', () =>
     expect(targetOf(imp.text)).toMatch(/^target: file "Other file" .*\(viewer selection\)$/);
   });
 
-  it('the viewer moved to another file after the write: follow it, and say so', async () => {
-    const third = makeFile();
-    third.name = 'Third file';
-    fx = recipeFile();
-    const other = makeFile();
-    other.name = 'Other file';
-    h = await createTestServer({ files: [other, fx.file, third] });
-    await h.callTool('edit', {
+  it('a dry run or a no-op with fileId changes nothing: calls still go to the viewer file', async () => {
+    const { other } = await serve3();
+    const dry = await h!.callTool('edit', {
       fileId: fx.file.id,
+      dryRun: true,
       ops: [{ op: 'rename', ids: fx.ids.note, name: 'Footnote' }],
     });
-    // viewer unchanged (still "Other file"): the session file
-    const same = await h.callTool('get_page_overview', {});
-    expect(overviewHead(same.text).fileId).toBe(fx.file.id);
-    expect(overviewHead(same.text).note).toMatch(
-      /calls without fileId use file .* \(session file: the file this session last wrote to\); the viewer shows file .*Said once\./,
+    expect(dry.isError, dry.text).toBe(false);
+    expect((await fileOf()).fileId).toBe(other.id);
+    const noop = await h!.callTool('edit', {
+      fileId: fx.file.id,
+      ops: [{ op: 'rename', ids: fx.ids.note, name: 'Note' }],
+    });
+    expect(noop.isError, noop.text).toBe(false);
+    expect(noop.text).not.toMatch(/writeId/);
+    expect((await fileOf()).fileId).toBe(other.id);
+    const html = await h!.callTool('get_html', {
+      fileId: fx.file.id,
+      shapeId: fx.ids.note,
+      editable: true,
+    });
+    const same = await h!.callTool('write_markup', {
+      fileId: fx.file.id,
+      mode: 'patch',
+      markup: html.text.slice(html.text.indexOf('<!-- penpot')).split('\n```')[0]!,
+    });
+    expect(same.text, same.text).toMatch(/nothing to write/);
+    expect((await fileOf()).fileId).toBe(other.id);
+  });
+
+  it('after a write the implicit file is the written one, said once per change of either side', async () => {
+    const { other, third } = await writtenTo();
+    const first = await fileOf();
+    expect(first.fileId).toBe(fx.file.id);
+    expect(first.note).toMatch(
+      new RegExp(
+        `calls without fileId use file ${fx.file.id} \\(this session's last write came after the viewer's last change\\); the viewer shows file ${other.id}`,
+      ),
     );
-    expect(overviewHead((await h.callTool('get_page_overview', {})).text).note).toBeUndefined();
-    // the user opens the third file: calls follow the viewer
-    await h.writeState({
-      baseUrl: h.penpot.url,
-      selection: { fileId: third.id, pageId: third.pageId },
-    } as never);
-    const moved = await h.callTool('get_page_overview', {});
-    expect(overviewHead(moved.text)).toMatchObject({ fileId: third.id });
-    expect(overviewHead(moved.text).note).toMatch(
-      /the viewer moved to file .* following the viewer/,
+    expect((await fileOf()).note).toBeUndefined();
+    // a write gets it too (in its warnings), when it is news
+    await view(third);
+    expect((await fileOf()).fileId).toBe(third.id);
+    const again = await h!.callTool('edit', {
+      fileId: fx.file.id,
+      ops: [{ op: 'rename', ids: fx.ids.note, name: 'Footnote 2' }],
+    });
+    expect(again.isError, again.text).toBe(false);
+    const after = await h!.callTool('edit', {
+      ops: [{ op: 'rename', ids: fx.ids.note, name: 'Footnote 3' }],
+    });
+    expect(after.isError, after.text).toBe(false);
+    expect(after.text).toMatch(
+      new RegExp(
+        `- calls without fileId use file ${fx.file.id} .*the viewer shows file ${third.id}`,
+      ),
     );
-    const sel = await h.callTool('get_current_selection', {});
-    expect(sel.text).toMatch(/session file: file .* the viewer moved to another file since/);
+  });
+
+  it('the viewer changing after the write wins, also back to a file it showed before', async () => {
+    const { other, third } = await writtenTo();
+    expect((await fileOf()).fileId).toBe(fx.file.id);
+    await view(third);
+    const moved = await fileOf();
+    expect(moved.fileId).toBe(third.id);
+    expect(moved.note).toMatch(
+      /the viewer selection changed to file .* after this session's last write to file .*: following the viewer/,
+    );
+    const sel = await h!.callTool('get_current_selection', {});
+    expect(sel.text).toMatch(/session file: file .* the viewer selection changed since/);
+    // back to the file it showed at the write
+    await view(other);
+    expect((await fileOf()).fileId).toBe(other.id);
+    const imp = await h!.callTool('write_markup', { mode: 'import', markup: box });
+    expect(imp.isError, imp.text).toBe(false);
+    expect(targetOf(imp.text)).toContain(`file "Other file" ${other.id}`);
+    expect(named(other, 'Box')).toBe(true);
+  });
+
+  it("the viewer's updatedAt dates its last change: a newer one wins, an older one does not", async () => {
+    const { other } = await writtenTo();
+    const at = (ms: number) =>
+      h!.writeState({
+        baseUrl: h!.penpot.url,
+        selection: { fileId: other.id, pageId: other.pageId },
+        updatedAt: new Date(ms).toISOString(),
+      } as never);
+    await at(Date.now() - 60_000);
+    expect((await fileOf()).fileId).toBe(fx.file.id);
+    await at(Date.now() + 1_000);
+    expect((await fileOf()).fileId).toBe(other.id);
+  });
+
+  it('create-file, the user opens it, then goes back: calls follow the viewer', async () => {
+    const { other } = await serve3();
+    const made = await h!.callTool('pages', {
+      ops: [
+        { op: 'create-file', name: 'Fresh', projectId: '11111111-1111-4111-8111-111111111111' },
+      ],
+    });
+    expect(made.isError, made.text).toBe(false);
+    const fresh = /created file "Fresh" (\S+)/.exec(made.text)![1]!;
+    const freshPage = /first page "[^"]*" (\S+)/.exec(made.text)![1]!;
+    expect((await fileOf()).fileId).toBe(fresh);
+    await view({ id: fresh, pageId: freshPage });
+    expect((await fileOf()).fileId).toBe(fresh);
+    await view(other);
+    const imp = await h!.callTool('write_markup', { mode: 'import', markup: box });
+    expect(imp.isError, imp.text).toBe(false);
+    expect(named(other, 'Box')).toBe(true);
   });
 
   it('get_current_selection names the session file; "not found" names the file looked in', async () => {
-    const other = await writtenTo();
+    const { other } = await writtenTo();
     const sel = await h!.callTool('get_current_selection', {});
     expect(sel.text).toContain(other.id);
     expect(sel.text).toMatch(
@@ -270,8 +378,18 @@ describe('the implicit target: the last file written to, else the viewer', () =>
     );
   });
 
+  it('only a pageId given: the file is still the viewer selection (said so)', async () => {
+    const { other } = await serve3();
+    const missing = await h!.callTool('edit', {
+      pageId: other.pageId,
+      ops: [{ op: 'set', ids: '12345678-1234-4234-8234-123456789012', props: { opacity: 0.5 } }],
+    });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain(`(looked in file ${other.id}: viewer selection;`);
+  });
+
   it('a pageId of the viewer file (not the session file) reads the viewer file; later calls still work', async () => {
-    const other = await writtenTo();
+    const { other } = await writtenTo();
     const read = await h!.callTool('get_html', { pageId: other.pageId });
     expect(read.isError, read.text).toBe(false);
     expect(read.text).toMatch(
@@ -287,23 +405,51 @@ describe('the implicit target: the last file written to, else the viewer', () =>
     expect(bad.text).toMatch(/is not in the session file .* nor in the viewer's file/);
   });
 
-  it('a page written to and then deleted is dropped: calls without pageId go on', async () => {
+  it('the page of the last write deleted by someone else: dropped, with a note; calls go on', async () => {
     await writtenTo();
     const made = await h!.callTool('pages', { ops: [{ op: 'create', name: 'Scratch' }] });
     expect(made.isError, made.text).toBe(false);
     const scratch = h!.penpotClient.server(fx.file.id).data.pages[1]!;
-    const put = await h!.callTool('write_markup', {
-      mode: 'import',
-      pageId: scratch,
-      markup: '<div data-name="Tmp" style="width:10px;height:10px;background:#f00"></div>',
-    });
+    const put = await h!.callTool('write_markup', { mode: 'import', pageId: scratch, markup: box });
     expect(put.isError, put.text).toBe(false);
-    const del = await h!.callTool('pages', { ops: [{ op: 'delete', pageId: scratch }] });
-    expect(del.isError, del.text).toBe(false);
+    h!.penpotClient.externalEdit(fx.file.id, [{ type: 'del-page', id: scratch } as never]);
+    const r = await fileOf();
+    expect(r.fileId).toBe(fx.file.id);
+    expect(r.note).toMatch(/page \S+ of this session's last write no longer exists/);
     for (const tool of ['get_page_overview', 'get_html', 'lint'] as const) {
-      const r = await h!.callTool(tool, {});
-      expect(r.isError, `${tool}: ${r.text}`).toBe(false);
+      const res = await h!.callTool(tool, {});
+      expect(res.isError, `${tool}: ${res.text}`).toBe(false);
     }
+  });
+
+  it('the session file deleted: the 404 names it, then calls follow the viewer and say so', async () => {
+    const { other } = await writtenTo();
+    h!.penpotClient.removeFile(fx.file.id);
+    h!.penpotClient.externalEdit(fx.file.id, []);
+    const gone = await h!.callTool('get_page_overview', {});
+    expect(gone.isError).toBe(true);
+    const next = await fileOf();
+    expect(next.fileId).toBe(other.id);
+    expect(next.note).toMatch(
+      new RegExp(`file ${fx.file.id} \\(this session's last write\\) no longer exists`),
+    );
+  });
+
+  it('undo says its target, and counts as a write to that file', async () => {
+    const { third } = await serve3();
+    const w = await h!.callTool('edit', {
+      fileId: fx.file.id,
+      ops: [{ op: 'rename', ids: fx.ids.note, name: 'Footnote' }],
+    });
+    const writeId = /writeId (\S+)/.exec(w.text)![1]!;
+    await view(third);
+    expect((await fileOf()).fileId).toBe(third.id);
+    const u = await h!.callTool('undo', { writeId });
+    expect(u.isError, u.text).toBe(false);
+    expect(u.text).toContain(
+      `target: file "Recipe app" ${fx.file.id} · page "Page 1" ${fx.file.pageId} (the file of write ${writeId})`,
+    );
+    expect((await fileOf()).fileId).toBe(fx.file.id);
   });
 });
 

@@ -19,7 +19,7 @@ import {
 } from '@penpot-tools/penpot-edit';
 import { engine, fontCatalog, readSnapshot, textOptions, uploadedMedia } from '../../runtime.ts';
 import { prewarmRenderer } from '../../shots.ts';
-import { readState, requireWriteToken } from '../../state.ts';
+import { requireWriteToken } from '../../state.ts';
 import {
   EDITABLE_OPTIONS,
   fromHeader,
@@ -29,8 +29,15 @@ import {
   parseMarkupHeader,
 } from '../markup-header.ts';
 import { fail, guard } from '../result.ts';
-import { noteCallTarget } from '../../call-notices.ts';
-import { pageForShapes, pageOf, resolveIds, targetLine, type Target } from '../target.ts';
+import { noteCallTarget, takeCallNotices } from '../../call-notices.ts';
+import {
+  pageForShapes,
+  pageOf,
+  resolveIds,
+  targetLine,
+  viewerNow,
+  type Target,
+} from '../target.ts';
 import { libsOf } from './components.ts';
 import { runWrite } from './run.ts';
 import { WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
@@ -143,7 +150,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
       const mode = args.mode ?? (looksEditable(args.markup) ? 'patch' : 'import');
       let ids: Target;
       if (mode === 'patch' && !args.fileId && header.fileId) {
-        const { selection } = await readState();
+        const { selection } = await viewerNow();
         const pid = args.pageId ?? header.pageId;
         noteCallTarget({
           fileId: header.fileId,
@@ -331,7 +338,12 @@ export function registerWriteMarkupTool(server: McpServer): void {
               text: [
                 `write_markup patch: nothing to write (markup equals the file) · revn ${current.revn}`,
                 targetLine(current, pageId, ids, ` · target ${target}`),
-                ...[...warnings, ...plan.warnings].map((w) => `- ${w}`),
+                ...(() => {
+                  const all = [...new Set([...warnings, ...plan.warnings, ...takeCallNotices()])];
+                  return all.length
+                    ? [`warnings (${all.length}):`, ...all.map((w) => `- ${w}`)]
+                    : [];
+                })(),
               ].join('\n'),
             },
           ],

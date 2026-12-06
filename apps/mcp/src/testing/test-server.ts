@@ -122,6 +122,11 @@ export class TestPenpotClient extends FakePenpotClient {
     ids.add(file.id);
   }
 
+  /** The file is deleted: every call on it answers 404 from now on. */
+  removeFile(fileId: string): void {
+    served.get(this)?.delete(fileId);
+  }
+
   private has(fileId: string): boolean {
     return served.get(this)?.has(fileId) ?? false;
   }
