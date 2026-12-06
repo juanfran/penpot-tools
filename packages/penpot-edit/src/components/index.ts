@@ -22,7 +22,9 @@ export {
   planRenameComponent,
   planDeleteComponent,
   planRestoreComponent,
+  layerRename,
   type CreateComponentOptions,
+  type LayerRename,
 } from './create.ts';
 export { planInstantiate, SWAP_KEEP_ATTRS, type InstantiateOptions } from './instantiate.ts';
 export {

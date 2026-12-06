@@ -3,7 +3,7 @@
  * only the attributes that change. Values are checked with penpot-model's
  * shape attribute schemas before anything is emitted.
  */
-import { formatIssues, shapeAttrSchemas } from '@penpot-tools/penpot-model';
+import { formatIssues, shapeAttrSchemas, type Change } from '@penpot-tools/penpot-model';
 import {
   parseFontStyle,
   parseFontWeight,
@@ -11,6 +11,8 @@ import {
   type FontCatalog,
 } from '@penpot-tools/penpot-text';
 import type { ShapeRecord } from '../apply/util.ts';
+import { layerRename } from '../components/create.ts';
+import { ComponentError } from '../components/model.ts';
 import { resizeGridTracks } from '../layout/grid-cells.ts';
 import { PageQuery, shapeText } from '../find/find.ts';
 import {
@@ -369,7 +371,10 @@ export function applySetProps(
     );
   }
   if (tokensChanged) attrs['appliedTokens'] = Object.keys(tokens).length ? tokens : null;
+  const name = attrs['name'];
+  delete attrs['name'];
   ctx.mod(id, attrs);
+  if (typeof name === 'string') renameLayer(ctx, id, name);
   if (itemKeys.length) fixLayoutSizing(ctx, id);
 }
 
@@ -719,8 +724,27 @@ export function renameShapes(
       .replaceAll('{name}', String(s.name))
       .replaceAll('{index}', String(i + 1))
       .replaceAll('{type}', String(s.type));
-    ctx.mod(id, { name });
+    renameLayer(ctx, id, name);
   });
+}
+
+/**
+ * Name layer `id` as the editor's rename does (`layerRename`): a main's
+ * component and a variant set's mains and components follow, a variant
+ * main is refused.
+ */
+export function renameLayer(ctx: PlanContext, id: Uuid, name: string): void {
+  const label = ctx.describe(id);
+  let r;
+  try {
+    r = layerRename(ctx.work, ctx.pageId, id, name);
+  } catch (err) {
+    if (err instanceof ComponentError) ctx.fail(`${label}: ${err.message}`);
+    throw err;
+  }
+  for (const n of r.names) ctx.mod(n.id, { name: n.name });
+  ctx.emit(...(r.components as unknown as Change[]));
+  for (const note of r.notes) ctx.warn(`${label}: ${note}`);
 }
 
 type Box = { x: number; y: number; width: number; height: number };

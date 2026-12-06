@@ -16,6 +16,8 @@
 import {
   captureEntityPrecondition,
   capturePreconditions,
+  ComponentError,
+  layerRename,
   deleteCleanupOf,
   deleteCleanupPageChanges,
   diffOf,
@@ -1015,6 +1017,16 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   }
   for (const t of newById.values())
     if (!t.existing) touchAxes(t.parent ? t.parent.key : parentKeyOf(t));
+  const componentChanges = renameComponents(
+    file,
+    pageId,
+    objects,
+    edits,
+    deleted,
+    errors,
+    warnings,
+    (id) => newById.get(id)?.label ?? id,
+  );
   if (errors.length) throw new MarkupError(errors);
 
   // `position:fixed` would resolve against the measuring viewport: Penpot has
@@ -2032,6 +2044,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     }
     if (ops.length) changes.push({ type: 'mod-obj', pageId, id, operations: ops } as Change);
   }
+  changes.push(...componentChanges);
 
   // what a delete takes with it, as `edit delete` (Penpot `generate-delete-shapes`):
   // interactions leading to a deleted board, flows starting at one, its guides
@@ -2109,6 +2122,10 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   if (pagePreconditionAttrs.length)
     preconditions.push(
       captureEntityPrecondition(file, 'page', pageId, pageId, pagePreconditionAttrs),
+    );
+  for (const c of componentChanges)
+    preconditions.push(
+      captureEntityPrecondition(file, 'component', '' as Uuid, (c as unknown as Rec)['id'] as Uuid),
     );
   const sim = simulate(file, changes);
   for (const h of sim.hazards) warnings.push(`hazard: ${h}`);
@@ -2287,6 +2304,60 @@ function hasTextInside(shape: ShapeRec, lookup: (id: Uuid) => ShapeRec | undefin
     const kid = lookup(k);
     return !!kid && (kid.type === 'text' || hasTextInside(kid, lookup));
   });
+}
+
+/**
+ * A changed `data-name` renames as the editor does (`layerRename`): a main's
+ * component follows (Penpot refuses a main named otherwise), a variant
+ * set's name goes to its mains and components, a variant main alone is
+ * refused. Sets first: a variant main given the set's new name is that
+ * rename, not its own. Returns the `mod-component` changes; layer names
+ * land in `edits`.
+ */
+function renameComponents(
+  file: ReplicaFile,
+  pageId: Uuid,
+  objects: Record<string, ShapeRec>,
+  edits: Map<Uuid, ShapeEdit>,
+  deleted: readonly Uuid[],
+  errors: string[],
+  warnings: string[],
+  label: (id: Uuid) => string,
+): Change[] {
+  const renamed = [...edits]
+    .filter(
+      ([id, e]) => typeof e.attrs['name'] === 'string' && objects[id] && !deleted.includes(id),
+    )
+    .map(([id, e]) => ({ id, name: e.attrs['name'] as string }))
+    .sort(
+      (a, b) =>
+        Number(!!objects[b.id]!['isVariantContainer']) -
+        Number(!!objects[a.id]!['isVariantContainer']),
+    );
+  const bySet = new Map<Uuid, string>();
+  const out: Change[] = [];
+  for (const { id, name } of renamed) {
+    const set = bySet.get(id);
+    if (set !== undefined) {
+      if (name !== set) errors.push(`${label(id)}: a variant takes its set's name "${set}"`);
+      continue;
+    }
+    try {
+      const r = layerRename(file, pageId, id, name);
+      for (const n of r.names) {
+        if (n.id !== id) bySet.set(n.id, n.name);
+        const e = edits.get(n.id) ?? { attrs: {}, tokens: {} };
+        e.attrs['name'] = n.name;
+        edits.set(n.id, e);
+      }
+      out.push(...(r.components as unknown as Change[]));
+      for (const note of r.notes) warnings.push(`${label(id)}: ${note}`);
+    } catch (err) {
+      if (!(err instanceof ComponentError)) throw err;
+      errors.push(`${label(id)}: ${err.message}`);
+    }
+  }
+  return out;
 }
 
 function diffDataAttrs(
