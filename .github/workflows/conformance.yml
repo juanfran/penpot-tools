@@ -102,24 +102,36 @@ jobs:
 
       - name: Frontend version
         id: front
-        run: echo "version=$(node scripts/penpot-dev-frontend.mjs version "http://localhost:$PPV_PORT")" >> "$GITHUB_OUTPUT"
-      - name: Cache the development frontend build
+        run: |
+          v=$(node scripts/penpot-dev-frontend.mjs version "http://localhost:$PPV_PORT")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      # Restore/save split so a build is kept even when the suites fail. The key
+      # carries the matrix tag (2.19.5 and latest may be the same version: two
+      # jobs saving one key collide); restore-keys share a build across tags.
+      - name: Restore the development frontend build
         id: devfront
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: tmp/penpot-dev-frontend/${{ steps.front.outputs.version }}
-          key: penpot-dev-frontend-${{ steps.front.outputs.version }}-${{ hashFiles('scripts/penpot-dev-frontend.mjs') }}
+          key: penpot-dev-frontend-${{ steps.front.outputs.version }}-${{ hashFiles('scripts/penpot-dev-frontend.mjs') }}-${{ matrix.penpot }}
+          restore-keys: penpot-dev-frontend-${{ steps.front.outputs.version }}-${{ hashFiles('scripts/penpot-dev-frontend.mjs') }}-
       # Penpot's deps.edn passes JVM options that need JDK >= 23.
-      - if: steps.devfront.outputs.cache-hit != 'true'
+      - if: steps.devfront.outputs.cache-matched-key == ''
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '25'
       - name: Install the Clojure CLI
-        if: steps.devfront.outputs.cache-hit != 'true'
-        run: curl -fsSL https://github.com/clojure/brew-install/releases/latest/download/linux-install.sh | sudo bash
+        if: steps.devfront.outputs.cache-matched-key == ''
+        run: curl -fsSL --retry 3 https://github.com/clojure/brew-install/releases/download/1.12.8.1686/linux-install.sh | sudo bash
       - name: Development frontend for the editor oracle
         run: pnpm penpot:docker dev-frontend
+      - name: Save the development frontend build
+        if: steps.devfront.outputs.cache-matched-key == ''
+        uses: actions/cache/save@v4
+        with:
+          path: tmp/penpot-dev-frontend/${{ steps.front.outputs.version }}
+          key: ${{ steps.devfront.outputs.cache-primary-key }}
 
       - name: Conformance suites
         run: pnpm test:conformance --require-oracle --json tmp/conformance-summary.json

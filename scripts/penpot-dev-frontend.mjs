@@ -27,6 +27,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { frontendVersion, REPO } from './lib/penpot-instance.mjs';
 
 const SOURCES = 'https://codeload.github.com/penpot/penpot/tar.gz/refs/tags';
@@ -114,7 +115,7 @@ function fetchSources(tag, dir) {
   const root = `penpot-${tag}`;
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
-  const curl = spawnSync('curl', ['-sfL', `${SOURCES}/${tag}`], {
+  const curl = spawnSync('curl', ['-fsSL', '--retry', '3', `${SOURCES}/${tag}`], {
     maxBuffer: 1 << 30,
     stdio: ['ignore', 'pipe', 'inherit'],
   });
@@ -122,12 +123,13 @@ function fetchSources(tag, dir) {
   const tar = spawnSync(
     'tar',
     [
-      'xz',
+      'xzf',
+      '-',
       '--strip-components=1',
-      '--wildcards',
-      `${root}/frontend/*`,
-      `${root}/common/*`,
-      `${root}/render-wasm/src/*`,
+      // Directory members extract recursively in GNU tar and bsdtar alike (no --wildcards).
+      `${root}/frontend`,
+      `${root}/common`,
+      `${root}/render-wasm/src`,
     ],
     { cwd: dir, input: curl.stdout, stdio: ['pipe', 'inherit', 'inherit'] },
   );
@@ -193,7 +195,14 @@ function build(version, out) {
   return out;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isMain = (() => {
+  try {
+    return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1] ?? '')).href;
+  } catch {
+    return false;
+  }
+})();
+if (isMain) {
   const [cmd, arg, ...rest] = process.argv.slice(2);
   try {
     if (cmd === 'build') {
