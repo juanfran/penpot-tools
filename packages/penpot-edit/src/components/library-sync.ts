@@ -232,9 +232,20 @@ function withoutNetNoops(
     const t = tracked.get(r)!;
     r.colors = [...t.colors].filter((id) => live.has(id)).length;
     r.typographies = [...t.typographies].filter((id) => live.has(id)).length;
-    r.copies = r.copies.filter((c) => {
-      const objects = (pruned.post.data.pagesIndex[c.pageId]?.objects ?? {}) as unknown as Objects;
-      return [c.copyId, ...getChildrenIds(objects, c.copyId)].some((id) => live.has(id));
+    // each copy reports what is left of its changes (the passes' sum overstates it)
+    r.copies = r.copies.flatMap((c) => {
+      const ids = new Set<string>();
+      for (const f of [pruned.post, file]) {
+        const objects = (f.data.pagesIndex[c.pageId]?.objects ?? {}) as unknown as Objects;
+        if (objects[c.copyId])
+          for (const id of [c.copyId, ...getChildrenIds(objects, c.copyId)]) ids.add(id);
+      }
+      const own = changes.filter((x) => {
+        const rec = x as unknown as Rec;
+        const id = rec['type'] === 'mov-objects' ? rec['parentId'] : rec['id'];
+        return typeof id === 'string' && ids.has(id);
+      });
+      return own.length ? [{ ...c, attrs: attrsOf(own) }] : [];
     });
     const kept = r.copies.map((c) => t.copies.get(c.copyId)!).filter(Boolean);
     r.components = [...new Set(kept.map((k) => k.name))];
