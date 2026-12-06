@@ -66,6 +66,11 @@ export function callTarget(): CallTarget | undefined {
   return scope.getStore()?.target;
 }
 
+/** A line for the current call's warnings (a target note: the file it acts on is not the viewer's, …). */
+export function noteCallWarning(message: string): void {
+  scope.getStore()?.warnings.add(message);
+}
+
 /** The current call read `fileId`. */
 export function noteFileRead(fileId: string, source: FileNoticeSource): void {
   scope.getStore()?.files.set(fileId, source);

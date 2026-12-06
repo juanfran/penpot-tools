@@ -6,7 +6,7 @@ import { sniffImageType, type Uuid } from '@penpot-tools/penpot-edit';
 import { engine, rememberUpload } from '../../runtime.ts';
 import { requireWriteToken } from '../../state.ts';
 import { fail, guard } from '../result.ts';
-import { rememberWorkingFile, workingFile } from '../../session.ts';
+import { agentWrite, noteAgentWrite } from '../../session.ts';
 import { resolveIds } from '../target.ts';
 import { WRITE_ANNOTATIONS } from './schemas.ts';
 
@@ -59,9 +59,8 @@ export function registerUploadMediaTool(server: McpServer): void {
       }
       if (okCount) {
         // uploading to a file is writing to it: the session's working file
-        const w = workingFile();
-        const page = w?.fileId === ids.fileId ? w.pageId : undefined;
-        rememberWorkingFile(ids.fileId, page, 'written', ids.selection);
+        const w = agentWrite();
+        noteAgentWrite(ids.fileId, w?.fileId === ids.fileId ? w.pageId : undefined, 'written');
       }
       const text = [
         `upload_media: ${okCount}/${paths.length} uploaded to file ${ids.fileId}`,

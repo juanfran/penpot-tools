@@ -164,6 +164,23 @@ describe('library sync across files', () => {
     expect(back[back[k.copyId]!['shapes'][0]]!['fills'][0]['fillColor']).toBe('#3366ff');
   });
 
+  it('sync-consumers does not make a consumer the session file: calls without fileId stay on the library', async () => {
+    const k = kit();
+    await serve(k);
+    await editLibrary(h!, k);
+    const r = await h!.callTool('library', { fileId: k.lib.id, ops: [{ op: 'sync-consumers' }] });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).toMatch(/1 written/);
+    const sel = await h!.callTool('get_current_selection', {});
+    expect(sel.text).toContain(`session file: file ${k.lib.id}`);
+    const next = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: [k.bg], props: { opacity: 0.9 } }],
+      dryRun: true,
+    });
+    expect(next.isError, next.text).toBe(false);
+    expect(next.text).toMatch(new RegExp(`^target: file "Lib" ${k.lib.id}`, 'm'));
+  });
+
   it('sync-consumers refuses a file that does not link the library; ops go alone', async () => {
     const k = kit();
     await serve(k);

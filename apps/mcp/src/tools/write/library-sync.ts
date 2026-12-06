@@ -322,6 +322,7 @@ async function syncConsumers(op: Op, args: SyncArgs): Promise<ToolResult> {
         plan,
         dryRun: args.dryRun,
         targetLine: targetLine(file, pageId, { from: 'args', selection: undefined }),
+        fanOut: true,
         onResult: async (r) => {
           res = r;
           if (r.status === 'written') marks = await markSynced(ctx, ref.id, [libAt]);

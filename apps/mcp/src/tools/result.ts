@@ -8,7 +8,7 @@
 import { PenpotApiError, PenpotNetworkError } from '@penpot-tools/penpot-edit';
 import { callTarget, takeCallNotices, withCallNotices } from '../call-notices.ts';
 import type { McpContentBlock } from '../screenshot.ts';
-import { forgetFile, workingFile } from '../session.ts';
+import { fileNotFound } from '../session.ts';
 import { explainPenpotError, noteTokenAnswer, PenpotAccessError } from '../state.ts';
 
 export interface ToolResult {
@@ -143,8 +143,7 @@ export function guard<A>(
           const token = opts.token?.();
           if (token) noteTokenAnswer(token, err.status, err.body);
           // the session's file, when Penpot says that file is not there
-          const working = workingFile()?.fileId;
-          if (err.status === 404 && working && err.fileId === working) forgetFile(working);
+          if (err.status === 404) fileNotFound(err.fileId);
         }
         result = fail(withTarget(errorText(err, tool)));
       }
