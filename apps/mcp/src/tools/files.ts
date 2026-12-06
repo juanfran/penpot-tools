@@ -10,6 +10,7 @@ import { PenpotApiError } from '@penpot-tools/penpot-edit';
 import { engine, type EngineContext } from '../runtime.ts';
 import { readState } from '../state.ts';
 import { fail, guard, ok } from './result.ts';
+import { versionsReport } from './write/file-ops.ts';
 import { consumersReport } from './write/library-sync.ts';
 import { READ_ANNOTATIONS } from './write/schemas.ts';
 
@@ -167,17 +168,21 @@ export function registerFilesTool(server: McpServer): void {
     {
       title: 'Teams, projects and files',
       description:
-        "Teams → projects → files the token can open (id, name, last modified), newest first; marks Drafts, libraries and the viewer selection. teamId: one team; projectId: all of one project's files; consumersOf: a library's users.",
+        "Teams → projects → files the token can open (id, name, last modified), newest first; marks Drafts, libraries and the viewer selection. teamId: one team; projectId: all of one project's files; consumersOf: a library's users; versionsOf: a file's saved versions.",
       inputSchema: {
         teamId: z.string().optional(),
         projectId: z.string().optional(),
         consumersOf: z.string().optional(),
+        versionsOf: z.string().optional(),
       },
       annotations: READ_ANNOTATIONS,
     },
     guard('list_files', async (args) => {
-      if ([args.teamId, args.projectId, args.consumersOf].filter(Boolean).length > 1)
-        return fail('list_files: pass one of teamId, projectId, consumersOf.');
+      if (
+        [args.teamId, args.projectId, args.consumersOf, args.versionsOf].filter(Boolean).length > 1
+      )
+        return fail('list_files: pass one of teamId, projectId, consumersOf, versionsOf.');
+      if (args.versionsOf) return ok(await versionsReport(await engine(), args.versionsOf));
       if (args.consumersOf)
         return ok(await consumersReport(await engine(), args.consumersOf, false));
       return ok(await listFiles(await engine(), args));
