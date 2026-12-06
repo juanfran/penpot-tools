@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { PenpotApiError, planPages, type PageOp, type Uuid } from '@penpot-tools/penpot-edit';
 import { engine } from '../../runtime.ts';
 import { noteAgentWrite } from '../../session.ts';
+import { callTarget } from '../../call-notices.ts';
 import { requireWriteToken } from '../../state.ts';
 import { draftsProject } from '../files.ts';
 import { fail, guard, ok } from '../result.ts';
@@ -116,7 +117,7 @@ async function fileOp(
     const created = await ctx.store.get(f.id);
     const first = created.data.pages[0] as string;
     // the session works on it from now on: calls without fileId go there
-    noteAgentWrite(f.id, first, 'created');
+    noteAgentWrite(f.id, first, 'created', callTarget()?.at);
     return ok(
       `pages: created file "${f.name}" ${f.id} in project ${projectId} · revn ${created.revn}\n` +
         `first page "${pageName(created, first)}" ${first}\n` +
@@ -130,5 +131,6 @@ async function fileOp(
   if (!ctx.client.renameFile) return fail('pages: this client cannot rename files.');
   await ctx.client.renameFile(ids.fileId as Uuid, name);
   ctx.store.invalidate(ids.fileId as Uuid);
+  noteAgentWrite(ids.fileId, undefined, 'written', callTarget()?.at);
   return ok(`pages: renamed file ${ids.fileId} to "${name}".`);
 }

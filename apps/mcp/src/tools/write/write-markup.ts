@@ -36,6 +36,7 @@ import {
 } from '../markup-header.ts';
 import { fail, guard } from '../result.ts';
 import { noteCallTarget, takeCallNotices } from '../../call-notices.ts';
+import { intentNow } from '../../session.ts';
 import {
   pageForShapes,
   pageOf,
@@ -159,6 +160,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
         const { selection } = await viewerNow();
         const pid = args.pageId ?? header.pageId;
         noteCallTarget({
+          at: intentNow(),
           fileId: header.fileId,
           from: 'markup',
           ...(selection ? { selection } : {}),
@@ -264,10 +266,8 @@ export function registerWriteMarkupTool(server: McpServer): void {
 
       // patch -----------------------------------------------------------------
       let target = args.target ?? header.target ?? inferred;
-      if (!target) {
-        const sel = ids.selection;
-        target = sel && sel.fileId === ids.fileId && sel.shapeId ? sel.shapeId : 'page';
-      }
+      // the viewer's layer only when the call is on the viewer's file and page (ids.shapeId)
+      if (!target) target = ids.shapeId ?? 'page';
       if (target === ROOT) target = 'page';
       if (headerless) {
         const name = (current.data.pagesIndex[pageId as never]?.objects as never)?.[target]?.[

@@ -27,7 +27,7 @@ import {
   textOptions,
   type EngineContext,
 } from '../../runtime.ts';
-import { takeCallNotices } from '../../call-notices.ts';
+import { callTarget, takeCallNotices } from '../../call-notices.ts';
 import { noteAgentWrite } from '../../session.ts';
 import { shotContent, takeShot } from '../../shots.ts';
 import type { McpContentBlock } from '../../screenshot.ts';
@@ -671,7 +671,7 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     const now = ctx.store.peek(fileId as never) ?? call.base;
     // (page ops change the page list, not a page: they name no page to go on with)
     const page = call.tool !== 'pages' && now.data.pagesIndex[pageId as never] ? pageId : undefined;
-    noteAgentWrite(fileId, page, 'written');
+    noteAgentWrite(fileId, page, 'written', callTarget()?.at);
   }
   const lines: string[] = [];
   lines.push(

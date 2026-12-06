@@ -7,8 +7,17 @@
  *   not a dry run nor a no-op, not a fan-out (a library's consumers synced);
  *   `create-file` and `undo` count. Reads never count;
  * - the viewer selection's last change (`observeViewer`): the state file's
- *   `updatedAt`, else the moment a call saw its file/page change.
+ *   `selectionChangedAt` (moved only when the user opens another file or
+ *   page); from an older viewer without it, when a call saw the file/page
+ *   change (dated by `updatedAt` when that is newer). A login, a token, a
+ *   shape click or an unreadable state file is not a change.
  * Whichever is more recent wins. An explicit `fileId` is for that call only.
+ * The write is dated when its call resolved its target (`intentNow`), so a
+ * viewer change while it is in flight is the newer one. Counted writes:
+ * every write tool's (edit, write_markup, components, tokens, library ops
+ * incl. link / unlink / publish / unpublish, pages incl. create-file and
+ * rename-file, upload_media, undo). Not counted: dry runs, no-ops, the
+ * consumers written by sync-consumers, comments (not design writes).
  *
  * Also: which one-time notes were already told (`once`), files known to
  * exist. Reset with the runtime (`configureRuntime`, tests).
@@ -26,7 +35,9 @@ export interface AgentWrite {
 
 let lastWrite: AgentWrite | undefined;
 /** The viewer selection as last seen, and when it last changed. */
-let viewerSeen: { key: string; at: number } | undefined;
+let viewerSeen:
+  | { key: string; at: number; selection: { fileId: string; pageId: string } | undefined }
+  | undefined;
 /** A session file found gone (404), said once by the next call. */
 let goneFile: string | undefined;
 let clock = 0;
@@ -36,6 +47,10 @@ const said = new Map<string, string>();
 const exists = new Set<string>();
 
 /** Now, strictly after every earlier tick (two events in one ms stay ordered). */
+export function intentNow(): number {
+  return tick();
+}
+
 function tick(): number {
   clock = Math.max(Date.now(), clock + 0.001);
   return clock;
@@ -53,38 +68,67 @@ export function agentWrite(): AgentWrite | undefined {
   return lastWrite;
 }
 
-/** The agent wrote to (or created) this file and page. */
+/**
+ * The agent wrote to (or created) this file and page. `at`: when the call
+ * resolved its target (`intentNow`), else now.
+ */
 export function noteAgentWrite(
   fileId: string,
   pageId: string | undefined,
   why: AgentWrite['why'],
+  at: number = tick(),
 ): void {
+  // two writes in flight: the one issued last stays the last
+  if (lastWrite && lastWrite.fileId !== fileId && lastWrite.at > at) return;
   lastWrite = {
     fileId,
     ...(pageId ? { pageId } : {}),
     why: lastWrite?.fileId === fileId && lastWrite.why === 'created' ? 'created' : why,
-    at: tick(),
+    at: Math.max(at, lastWrite?.fileId === fileId ? lastWrite.at : 0),
   };
 }
 
+const stampOf = (iso: string | undefined): number | undefined => {
+  const t = iso ? Date.parse(iso) : Number.NaN;
+  return Number.isFinite(t) ? t : undefined;
+};
+
 /**
  * Sees the viewer selection (read once per call) and returns when it last
- * changed: its `updatedAt` when the state file has one, else the moment a
- * call first saw its file/page differ. The first sight is not a change
- * (time 0 without `updatedAt`).
+ * changed: its `selectionChangedAt`; from an older viewer, the moment a call
+ * first saw its file/page differ (its `updatedAt` when newer). The same file
+ * and page is never a change by itself. The first sight dates it by those
+ * stamps (0 without).
  */
 export function observeViewer(
-  sel: { fileId: string; pageId?: string } | undefined,
-  updatedAt?: string,
+  sel: { fileId: string; pageId: string } | undefined,
+  stamps: { selectionChangedAt?: string; updatedAt?: string } = {},
 ): number {
-  const key = sel ? `${sel.fileId}|${sel.pageId ?? ''}` : '';
-  const parsed = updatedAt ? Date.parse(updatedAt) : Number.NaN;
-  const stamp = Number.isFinite(parsed) ? parsed : undefined;
-  if (!viewerSeen) viewerSeen = { key, at: stamp ?? 0 };
-  else if (viewerSeen.key !== key)
-    viewerSeen = { key, at: stamp !== undefined && stamp > viewerSeen.at ? stamp : tick() };
-  else if (stamp !== undefined && stamp > viewerSeen.at) viewerSeen.at = stamp;
+  const key = sel ? `${sel.fileId}|${sel.pageId}` : '';
+  const chosen = stampOf(stamps.selectionChangedAt);
+  const updated = stampOf(stamps.updatedAt);
+  const selection = sel ? { fileId: sel.fileId, pageId: sel.pageId } : undefined;
+  if (!viewerSeen) {
+    viewerSeen = { key, at: chosen ?? updated ?? 0, selection };
+  } else if (chosen !== undefined && viewerSeen.key === key) {
+    // the viewer dates its own choice; same place: only a later choice moves it
+    viewerSeen = { key, at: Math.max(viewerSeen.at, chosen), selection };
+  } else if (viewerSeen.key !== key) {
+    const stamp = chosen ?? updated;
+    viewerSeen = {
+      key,
+      at: stamp !== undefined && stamp > viewerSeen.at ? stamp : tick(),
+      selection,
+    };
+  }
   return viewerSeen.at;
+}
+
+/** The viewer selection as last seen, and when it changed (an unreadable state file keeps it). */
+export function lastSeenViewer():
+  | { selection: { fileId: string; pageId: string } | undefined; at: number }
+  | undefined {
+  return viewerSeen && { selection: viewerSeen.selection, at: viewerSeen.at };
 }
 
 /** The last write's page is gone (deleted): forget the page. */

@@ -18,7 +18,10 @@ export interface McpState {
   /** Optional declaration of what `token` may do (see `TokenKind`). */
   tokenKind?: string;
   selection?: McpSelection;
+  /** Any change of the file (login, token, selection, shape click). */
   updatedAt?: string;
+  /** When the user last opened another file or page (the viewer writes it; older viewers do not). */
+  selectionChangedAt?: string;
 }
 
 export function getStateFilePath(): string {
@@ -69,6 +72,24 @@ export async function readState(): Promise<McpState> {
     return JSON.parse(raw) as McpState;
   } catch {
     return {};
+  }
+}
+
+/**
+ * The state, and whether it could not be read: a file that exists but is
+ * unreadable or not JSON (being rewritten, corrupt). A missing file is
+ * readable (empty state).
+ */
+export async function readStateChecked(): Promise<{ state: McpState; unreadable: boolean }> {
+  const path = getStateFilePath();
+  try {
+    const raw = await readFile(path, 'utf8');
+    warnIfShared(path);
+    const state = JSON.parse(raw) as unknown;
+    if (!state || typeof state !== 'object') return { state: {}, unreadable: true };
+    return { state: state as McpState, unreadable: false };
+  } catch (err) {
+    return { state: {}, unreadable: (err as NodeJS.ErrnoException).code !== 'ENOENT' };
   }
 }
 
