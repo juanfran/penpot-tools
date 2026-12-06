@@ -160,22 +160,24 @@ describe('withLogin / withSelection', () => {
       }
     });
 
-    it('a state from an older viewer: its updatedAt stands for it on the same page', () => {
+    it('a state from an older viewer: no selectionChangedAt is made up on the same page', () => {
+      // its updatedAt may be a layer click: not a choice of page
       const old: McpState = { ...base, selectionChangedAt: undefined };
       const next = withSelection(old, { ...selection, shapeId: 's2' }, session, now)!;
-      expect(next.selectionChangedAt).toBe(before);
+      expect(next).not.toHaveProperty('selectionChangedAt');
+      expect(next.updatedAt).toBe(now.toISOString());
+      // another page: now
+      const moved = withSelection(old, { fileId: 'f', pageId: 'p2' }, session, now)!;
+      expect(moved.selectionChangedAt).toBe(now.toISOString());
     });
 
-    it('a page load with no layer chosen yet (keep) rewrites nothing', () => {
-      expect(withSelection(base, { ...selection }, session, now, true)).toBeNull();
-      // the tokens route passes no team either
+    it('a reload (no layer shown) clears the stored layer, keeps the team, and is no choice of page', () => {
       const withTeam: McpState = { ...base, selection: { ...base.selection!, teamId: 'team' } };
-      expect(withSelection(withTeam, { ...selection }, session, now, true)).toBeNull();
-      // on another page it is a change
-      expect(withSelection(base, { fileId: 'f', pageId: 'p2' }, session, now, true)).toMatchObject({
-        selection: { fileId: 'f', pageId: 'p2' },
-        selectionChangedAt: now.toISOString(),
-      });
+      const next = withSelection(withTeam, { ...selection }, session, now)!;
+      expect(next.selection).toEqual({ ...selection, teamId: 'team' });
+      expect(next.selectionChangedAt).toBe(before);
+      // sent again (StrictMode runs effects twice): nothing to write
+      expect(withSelection(next, { ...selection }, session, now)).toBeNull();
     });
   });
 });
