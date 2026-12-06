@@ -544,6 +544,106 @@ describe('edit', () => {
     expect(shape(fx.ids.chipA)['parentId']).toBe(fx.ids.chips);
   });
 
+  it('prototype: interactions, flows and export presets written, read back, undone', async () => {
+    await setup();
+    const dry = await h!.callTool('edit', {
+      ops: [{ op: 'add-interaction', ids: fx.ids.button, destination: fx.ids.note }],
+      dryRun: true,
+    });
+    expect(dry.text).toMatch(
+      /dry run \(nothing written\)[\s\S]*~ Recipe card \[flow "Flow 1" starts here\]/,
+    );
+    expect(updates()).toHaveLength(0);
+    const res = await h!.callTool('edit', {
+      ops: [
+        {
+          op: 'add-interaction',
+          ids: fx.ids.button,
+          destination: fx.ids.note,
+          animation: { type: 'slide', direction: 'left' },
+        },
+        {
+          op: 'add-interaction',
+          ids: fx.ids.title,
+          event: 'mouse-enter',
+          action: 'open-overlay',
+          destination: fx.ids.note,
+          closeOnClickOutside: true,
+        },
+        { op: 'add-flow', ids: fx.ids.note, name: 'Onboarding' },
+        { op: 'add-export', ids: fx.ids.card, scale: 2, suffix: '@2x' },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/flow "Flow 1" now starts at "Recipe card"/);
+    expect(res.text).toMatch(/flow "Onboarding" starts here/);
+    expect(shape(fx.ids.button)['interactions']).toEqual([
+      {
+        eventType: 'click',
+        actionType: 'navigate',
+        destination: fx.ids.note,
+        preserveScroll: false,
+        animation: {
+          animationType: 'slide',
+          duration: 300,
+          easing: 'linear',
+          direction: 'left',
+          way: 'in',
+          offsetEffect: false,
+        },
+      },
+    ]);
+    expect(shape(fx.ids.card)['exports']).toEqual([{ type: 'png', scale: 2, suffix: '@2x' }]);
+    const flows = Object.values((server().data.pagesIndex[fx.file.pageId] as any).flows);
+    expect(flows.map((f: any) => f.name).sort()).toEqual(['Flow 1', 'Onboarding']);
+
+    const overview = JSON.parse((await h!.callTool('get_page_overview', {})).text);
+    expect(overview.flows).toEqual(
+      expect.arrayContaining([{ name: 'Onboarding', startId: fx.ids.note, start: 'Note' }]),
+    );
+    const text = (await h!.callTool('get_page_overview', {})).text;
+    expect(text).toMatch(/click → navigate \\"Note\\" · slide left 300ms/);
+    expect(text).toMatch(/flow-start:Onboarding/);
+    expect(text).toMatch(/exports:png@2x \\"@2x\\"/);
+
+    const html = await h!.callTool('get_html', {});
+    expect(html.text).toMatch(/## Prototype/);
+    expect(html.text).toMatch(/Flows: "Flow 1" starts at "Recipe card"/);
+    expect(html.text).toMatch(
+      new RegExp(
+        `\`\\.[\\w-]+\` "Cook button" \\(board\\) ${fx.ids.button}: click → navigate "Note" \\(${fx.ids.note}\\)`,
+      ),
+    );
+    expect(html.text).toMatch(
+      /mouse-enter → open-overlay "Note" .* center, closes on click outside/,
+    );
+    expect(html.text).toMatch(/Export presets:\n- .*"Recipe card" \(board\) .*: png@2x "@2x"/);
+    // a board's own read lists the links into it
+    const note = await h!.callTool('get_html', { shapeId: fx.ids.note });
+    expect(note.text).toMatch(/Links into it from elsewhere:\n- .*"Cook button"/);
+
+    const undo = await h!.callTool('undo', { writeId: writeIdOf(res.text)! });
+    expect(undo.isError, undo.text).toBe(false);
+    expect(shape(fx.ids.button)['interactions'] ?? []).toEqual([]);
+    expect(shape(fx.ids.card)['exports'] ?? []).toEqual([]);
+    expect((server().data.pagesIndex[fx.file.pageId] as any).flows ?? {}).toEqual({});
+  });
+
+  it('prototype refusals name the rule; unknown interaction fields are caught before planning', async () => {
+    await setup();
+    const own = await h!.callTool('edit', {
+      ops: [{ op: 'add-interaction', ids: fx.ids.button, destination: fx.ids.card }],
+    });
+    expect(own.isError).toBe(true);
+    expect(own.text).toMatch(/its own board/);
+    const typo = await h!.callTool('edit', {
+      ops: [{ op: 'add-interaction', ids: fx.ids.button, destiny: fx.ids.note }],
+    });
+    expect(typo.isError).toBe(true);
+    expect(typo.text).toMatch(/op #0 add-interaction: unknown field destiny/);
+    expect(updates()).toHaveLength(0);
+  });
+
   it('rejects an unknown id and writes nothing', async () => {
     await setup();
     const res = await h!.callTool('edit', {

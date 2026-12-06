@@ -11,6 +11,17 @@ import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { finalizePlan, PlanContext, PlanError, runLabelled } from './context.ts';
 import { centerOf, GeometryEdit, translation } from './geometry.ts';
 import { booleanOp, flattenOp, maskOp, unmaskOp } from './bool-mask.ts';
+import {
+  addExport,
+  addFlow,
+  addInteraction,
+  removeExport,
+  removeFlow,
+  removeInteraction,
+  renameFlow,
+  updateInteraction,
+  type InteractionInput,
+} from './prototype.ts';
 import { applySetProps, checkSetProps, renameShapes, setFlag } from './props.ts';
 import {
   deleteShapes,
@@ -44,6 +55,14 @@ const OP_KINDS = new Set([
   'mask',
   'unmask',
   'flatten',
+  'add-interaction',
+  'update-interaction',
+  'remove-interaction',
+  'add-flow',
+  'rename-flow',
+  'remove-flow',
+  'add-export',
+  'remove-export',
   'set',
   'remeasure',
 ]);
@@ -323,6 +342,43 @@ function runOp(
       return [];
     case 'flatten':
       flattenOp(ctx, ids);
+      return [];
+    case 'add-interaction':
+    case 'update-interaction': {
+      const { op: kind, ids: _i, selector: _s, ...rest } = op as unknown as Record<string, unknown>;
+      const resolve = (ref: string) => resolveOne(ctx, ref, results);
+      if (kind === 'add-interaction') addInteraction(ctx, ids, rest as InteractionInput, resolve);
+      else {
+        const { index, ...fields } = rest;
+        if (index === undefined) ctx.fail('index: which interaction (0 = first)');
+        updateInteraction(ctx, ids, index as number, fields as InteractionInput, resolve);
+      }
+      return [];
+    }
+    case 'remove-interaction':
+      removeInteraction(ctx, ids, {
+        ...(op.index !== undefined ? { index: op.index } : {}),
+        ...(op.destination !== undefined
+          ? { destination: resolveOne(ctx, op.destination, results) }
+          : {}),
+      });
+      return [];
+    case 'add-flow':
+      addFlow(ctx, ids, op.name);
+      return [];
+    case 'rename-flow':
+      renameFlow(ctx, ids, op.name);
+      return [];
+    case 'remove-flow':
+      removeFlow(ctx, ids);
+      return [];
+    case 'add-export': {
+      const { op: _o, ids: _i, selector: _s, ...e } = op;
+      addExport(ctx, ids, e);
+      return [];
+    }
+    case 'remove-export':
+      removeExport(ctx, ids, op.index);
       return [];
     case 'set': {
       const props = checkSetProps(ctx, op.props);

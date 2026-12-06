@@ -30,6 +30,7 @@ import {
 import { shotContent, takeShot } from './shots.ts';
 import { registerAssetTools } from './tools/assets.ts';
 import { fileStatus, registerFilesTool } from './tools/files.ts';
+import { prototypeSection } from './prototype.ts';
 import { editableMarkup, registerEngineReadTools, selectOne } from './tools/engine-read.ts';
 import { pageOf, resolveIds, resolveReadTarget } from './tools/target.ts';
 import { librarySummary } from './tools/library-summary.ts';
@@ -370,7 +371,12 @@ function registerReadTools(server: McpServer): void {
           describeShapeCodeBundle(bundle, {
             includeFontsCss: needFontsCss,
             fontsCss,
-            comments,
+            comments:
+              comments +
+              prototypeSection(bundle.page, {
+                scopeId: target.shapeId,
+                classByShapeId: bundle.classByShapeId,
+              }),
           });
       } else {
         const bundle = await convertPageToCode(token, target.fileId, target.pageId, {
@@ -389,7 +395,8 @@ function registerReadTools(server: McpServer): void {
           describePageCodeBundle(bundle, {
             includeFontsCss: needFontsCss,
             fontsCss,
-            comments,
+            comments:
+              comments + prototypeSection(bundle.page, { classByShapeId: bundle.classByShapeId }),
           });
       }
       const ctx = await engine(token);

@@ -83,6 +83,24 @@ describe('planPages', () => {
     expect(roundTrip(post, again).data.pagesIndex[again.pages[0]!]!.name).toBe('Page 1 (copy) 2');
   });
 
+  it('duplicate: flows, guides and default grids come along (Penpot adds the whole page)', () => {
+    const s = scene();
+    const fl = uuid();
+    const g = uuid();
+    Object.assign(s.f.data.pagesIndex[s.p] as any, {
+      flows: { [fl]: { id: fl, name: 'Main', startingFrame: s.board.id } },
+      guides: { [g]: { id: g, axis: 'y', position: 40, frameId: s.board.id } },
+      defaultGrids: { square: { size: 8, color: { color: '#000000', opacity: 0.1 } } },
+    });
+    const plan = planPages(s.f, [{ op: 'duplicate', pageId: s.p }]);
+    const post = roundTrip(s.f, plan);
+    const np = post.data.pagesIndex[plan.pages[0]!] as any;
+    expect(np.flows).toEqual({ [fl]: { id: fl, name: 'Main', startingFrame: s.board.id } });
+    expect(np.guides[g]).toMatchObject({ axis: 'y', position: 40, frameId: s.board.id });
+    expect(np.defaultGrids.square.size).toBe(8);
+    expect(plan.warnings.join('\n')).not.toMatch(/not duplicated/);
+  });
+
   it('duplicate: variant mains get new ids and new components', () => {
     const s = scene();
     const objs = s.f.data.pagesIndex[s.p]!.objects as unknown as Record<

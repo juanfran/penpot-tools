@@ -5,6 +5,7 @@
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import type { Selector } from '../find/selector.ts';
 import type { Uuid } from '../types.ts';
+import type { ExportInput, InteractionInput } from './prototype.ts';
 
 /**
  * Which shapes an op applies to: `ids` (one or many) or a `selector`
@@ -173,6 +174,51 @@ export interface FlattenOp extends Target {
   op: 'flatten';
 }
 
+/** Append an interaction to each target (fields: {@link InteractionInput}). */
+export interface AddInteractionOp extends Target, InteractionInput {
+  op: 'add-interaction';
+}
+
+/** Change fields of the interaction at `index` (0 = first) of each target. */
+export interface UpdateInteractionOp extends Target, InteractionInput {
+  op: 'update-interaction';
+  index: number;
+}
+
+/** Remove the interaction at `index`, the ones leading to `destination`, or (neither) all. */
+export interface RemoveInteractionOp extends Target {
+  op: 'remove-interaction';
+  index?: number;
+  destination?: Uuid | string;
+}
+
+/** A prototype flow starting at each target board (default name `Flow N`). */
+export interface AddFlowOp extends Target {
+  op: 'add-flow';
+  name?: string;
+}
+
+/** Rename / remove the flow that starts at the target board. */
+export interface RenameFlowOp extends Target {
+  op: 'rename-flow';
+  name: string;
+}
+
+export interface RemoveFlowOp extends Target {
+  op: 'remove-flow';
+}
+
+/** Add an export preset first in each target's list (as the editor's "+"). */
+export interface AddExportOp extends Target, ExportInput {
+  op: 'add-export';
+}
+
+/** Remove the export preset at `index`, or (no index) all of them. */
+export interface RemoveExportOp extends Target {
+  op: 'remove-export';
+  index?: number;
+}
+
 /**
  * Typed subset of shape attributes `set` accepts. Values are validated with
  * penpot-model's shape schemas; unknown keys are rejected.
@@ -240,6 +286,10 @@ export interface SetProps {
   layoutItemMargin?: { m1?: number; m2?: number; m3?: number; m4?: number };
   layoutItemMarginType?: string;
   proportionLock?: boolean;
+  /** Export presets, replacing the list (each `{type, scale?, suffix?}`). */
+  exports?: ExportInput[];
+  /** Boards: left out of view mode's board list (Penpot's "Show in view mode" off). */
+  hideInViewer?: boolean;
 }
 
 export interface SetOp extends Target {
@@ -273,6 +323,14 @@ export type EditOp =
   | MaskOp
   | UnmaskOp
   | FlattenOp
+  | AddInteractionOp
+  | UpdateInteractionOp
+  | RemoveInteractionOp
+  | AddFlowOp
+  | RenameFlowOp
+  | RemoveFlowOp
+  | AddExportOp
+  | RemoveExportOp
   | SetOp
   | RemeasureOp;
 

@@ -14,6 +14,7 @@ import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
 import { layersUnder, loadPage as fetchPage, loadPageAt } from './runtime.ts';
 import { commentCountsBySubtree, type DesignCommentThread } from '@penpot-tools/converter/comments';
 import { loadPageThreads, resolveDesignComments } from './comments.ts';
+import { flowsOf, overviewPrototype } from './prototype.ts';
 
 /** Compact list of (family, weight, italic) tuples used by the page. Used to
  *  let the LLM know which fonts are involved without paying the ~35 KB
@@ -290,6 +291,8 @@ export interface OverviewNode {
   text?: string;
   layout?: string;
   flags?: string[];
+  /** Prototype links of the layer, compact (`click → navigate "Checkout"`). */
+  interactions?: string[];
   /** Design-comment threads pinned on this node or any descendant. */
   commentCount?: number;
 }
@@ -305,6 +308,8 @@ export interface PageTreeNode {
   text?: string;
   layout?: string;
   flags?: string[];
+  /** Prototype links of the layer, compact (`click → navigate "Checkout"`). */
+  interactions?: string[];
   /** Design-comment threads pinned on this node or any descendant. */
   commentCount?: number;
   childrenOmitted?: number;
@@ -350,6 +355,8 @@ export interface PageOverview {
   };
   fontsUsed: string[];
   tokenSummary: { name: string; category: string; usageCount: number }[];
+  /** Prototype flows of the page: name and starting board. */
+  flows?: { name: string; startId: string; start: string }[];
   search?: {
     query?: string;
     queryFields?: OverviewQueryField[];
@@ -446,7 +453,7 @@ function descendantCount(objects: Record<string, Shape>, shape: Shape): number {
   return count;
 }
 
-function shapeFlags(shape: Shape): string[] | undefined {
+function shapeFlags(shape: Shape, page?: Page): string[] | undefined {
   const flags: string[] = [];
   if (shape.hidden) flags.push('hidden');
   if (shape.locked) flags.push('locked');
@@ -458,7 +465,14 @@ function shapeFlags(shape: Shape): string[] | undefined {
   // (its first child is the mask)
   if (shape.type === 'bool' && shape.boolType) flags.push(`bool:${shape.boolType}`);
   if (shape.type === 'group' && shape.maskedGroup === true) flags.push('masked');
+  // prototype: flow start, export presets, a top-level board left out of view mode
+  if (page) flags.push(...overviewPrototype(page, shape as never).flags);
   return flags.length > 0 ? flags : undefined;
+}
+
+/** Prototype links of a layer, compact, for the overview. */
+function shapeInteractions(shape: Shape, page?: Page): string[] | undefined {
+  return page ? overviewPrototype(page, shape as never).interactions : undefined;
 }
 
 function shapeLayout(shape: Shape): string | undefined {
@@ -472,6 +486,7 @@ function baseOverviewNode(
   objects: Record<string, Shape>,
   shape: Shape,
   commentCounts?: Map<string, number>,
+  page?: Page,
 ): OverviewNode {
   const children = childIds(shape);
   const node: OverviewNode = {
@@ -489,8 +504,10 @@ function baseOverviewNode(
   if (text) node.text = text;
   const layout = shapeLayout(shape);
   if (layout) node.layout = layout;
-  const flags = shapeFlags(shape);
+  const flags = shapeFlags(shape, page);
   if (flags) node.flags = flags;
+  const links = shapeInteractions(shape, page);
+  if (links) node.interactions = links;
   const comments = commentCounts?.get(shape.id);
   if (comments) node.commentCount = comments;
   return node;
@@ -506,6 +523,7 @@ interface TreeBuildState {
   depthCutTotal: number;
   truncatedByNodeLimit: boolean;
   commentCounts?: Map<string, number>;
+  page?: Page;
 }
 
 function buildTreeNode(
@@ -541,8 +559,10 @@ function buildTreeNode(
   if (text) node.text = text;
   const layout = shapeLayout(shape);
   if (layout) node.layout = layout;
-  const flags = shapeFlags(shape);
+  const flags = shapeFlags(shape, state.page);
   if (flags) node.flags = flags;
+  const links = shapeInteractions(shape, state.page);
+  if (links) node.interactions = links;
   const comments = state.commentCounts?.get(shape.id);
   if (comments) node.commentCount = comments;
 
@@ -641,8 +661,9 @@ function buildMatch(
   shape: Shape,
   rootId?: string,
   commentCounts?: Map<string, number>,
+  page?: Page,
 ): OverviewMatch {
-  const node = baseOverviewNode(objects, shape, commentCounts);
+  const node = baseOverviewNode(objects, shape, commentCounts, page);
   const match: OverviewMatch = {
     ...node,
     parentId: shape.parentId,
@@ -719,6 +740,13 @@ export function buildPageOverview(
     fontsUsed: Array.from(fontSet).filter(Boolean).sort(),
     tokenSummary,
   };
+  const flows = flowsOf(page);
+  if (flows.length)
+    result.flows = flows.map((f) => ({
+      name: f.name,
+      startId: f.startingFrame,
+      start: page.objects[f.startingFrame]?.name ?? '(missing board)',
+    }));
 
   const commentCounts = options.comments ? commentCountsBySubtree(options.comments) : undefined;
   if (options.comments && options.comments.length > 0) {
@@ -751,6 +779,7 @@ export function buildPageOverview(
       depthCutTotal: 0,
       truncatedByNodeLimit: false,
       commentCounts,
+      page,
     };
     let tree: PageTreeNode;
     let totalNodes = result.totalShapes;
@@ -863,7 +892,7 @@ export function buildPageOverview(
   const maxResults = Math.max(1, Math.min(options.maxResults ?? 50, 200));
   const matches = matchedShapes
     .slice(0, maxResults)
-    .map((shape) => buildMatch(page.objects, shape, root?.id, commentCounts));
+    .map((shape) => buildMatch(page.objects, shape, root?.id, commentCounts, page));
   result.search = {
     ...(query ? { query } : {}),
     ...(query ? { queryFields } : {}),

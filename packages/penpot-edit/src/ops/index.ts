@@ -8,9 +8,31 @@ export {
   type FinalizeOptions,
 } from './context.ts';
 export { SET_KEYS, replaceText } from './props.ts';
+export {
+  ACTION_TYPES,
+  ANIMATION_TYPES,
+  DIRECTIONS,
+  EASINGS,
+  EVENT_TYPES,
+  EXPORT_FORMATS,
+  OVERLAY_POSITIONS,
+  interactionToInput,
+  normalizeUrl,
+  type AnimationInput,
+  type ExportInput,
+  type InteractionInput,
+} from './prototype.ts';
 /** Placement shared with `planMarkupImport`: same index/above/below semantics as `edit`. */
 export { assignGridCell, fixFlexSizing, hugAxesToFix, placementIndex } from './tree.ts';
 export type {
+  AddExportOp,
+  AddFlowOp,
+  AddInteractionOp,
+  RemoveExportOp,
+  RemoveFlowOp,
+  RemoveInteractionOp,
+  RenameFlowOp,
+  UpdateInteractionOp,
   Anchor,
   BooleanOp,
   DeleteOp,
