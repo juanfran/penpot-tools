@@ -75,6 +75,20 @@ describe('planMarkupImport data-typography', () => {
     expect(w).toContain('data-typography "Nope" is not a typography of this file');
   });
 
+  it('an unknown typography suggests close names', async () => {
+    const { file } = cardFile();
+    (file.data as unknown as Rec)['typographies'] = { [HEADING.id]: HEADING };
+    const plan = await planMarkupImport({
+      file,
+      pageId: file.pageId,
+      markup: `<p data-name="T" data-typography="brand/headng">Hi</p>`,
+      build: { autoLoadFonts: false },
+    });
+    expect(plan.warnings.join('\n')).toContain(
+      'data-typography "brand/headng" is not a typography of this file; did you mean "Brand / Heading"?',
+    );
+  });
+
   it('a typography on a container reaches its texts; a token on them is replaced', async () => {
     const { file } = cardFile();
     (file.data as unknown as Rec)['typographies'] = { [HEADING.id]: HEADING };

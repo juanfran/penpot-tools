@@ -4,6 +4,7 @@ import {
   anchorThreads,
   attachReplies,
   childrenInPaintOrder,
+  childrenInReadingOrder,
   CommentsTimeoutError,
   fetchPageThreads,
   fetchReplies,
@@ -264,6 +265,49 @@ function pageOf(...shapes: Shape[]): Record<string, Shape> {
     ]),
   );
 }
+
+describe('anchor text in reading order', () => {
+  const txt = (id: string, parent: string, rect: [number, number, number, number]) =>
+    shape(id, id, 'text', parent, rect, {
+      content: { type: 'root', children: [{ type: 'paragraph', children: [{ text: id }] }] },
+    });
+  const textOf = (objs: Record<string, Shape>, x: number, y: number) =>
+    anchorThreads({ id: 'p', name: 'P', objects: objs } as unknown as Page, {
+      threads: [thread(1, x, y)],
+      commentsByThread: new Map(),
+    })[0]!.anchor.text;
+
+  it('a flex column reads top to bottom (Penpot stores it back to front)', () => {
+    const card = shape('card', 'Card', 'frame', ROOT, [0, 0, 300, 300], {
+      layoutType: 'flex',
+      layoutFlexDir: 'column',
+      shapes: ['Create', 'Password', 'Email'],
+    });
+    const objs = pageOf(
+      card,
+      txt('Email', 'card', [10, 10, 100, 20]),
+      txt('Password', 'card', [10, 40, 100, 20]),
+      txt('Create', 'card', [10, 70, 100, 20]),
+    );
+    expect(textOf(objs, 250, 250)).toBe('Email Password Create');
+    expect(
+      childrenInReadingOrder(objs, { ...card, layoutFlexDir: 'column-reverse' } as Shape),
+    ).toEqual(['Create', 'Password', 'Email']);
+  });
+
+  it('a plain board reads by position: lines top to bottom, left to right', () => {
+    const board = shape('b', 'B', 'frame', ROOT, [0, 0, 300, 300], {
+      shapes: ['Right', 'Below', 'Left'],
+    });
+    const objs = pageOf(
+      board,
+      txt('Left', 'b', [10, 10, 50, 20]),
+      txt('Right', 'b', [100, 14, 50, 16]),
+      txt('Below', 'b', [10, 60, 50, 20]),
+    );
+    expect(textOf(objs, 250, 250)).toBe('Left Right Below');
+  });
+});
 
 describe('childrenInPaintOrder', () => {
   const board = (extra: Record<string, unknown>) =>

@@ -10,6 +10,7 @@ import {
   penpotTextMeasurer,
   simulate,
   touchedIds,
+  writeRenderer,
   type DiffEntry,
   type ReplicaFile,
   type TokenWritePlan,
@@ -126,10 +127,12 @@ export async function completeTexts(
     };
   }
   try {
+    // measured for the renderer the user's editor runs, as the layout pass does
+    const renderer = await writeRenderer(ctx.client, file.teamId);
     const measured = await measureTextChanges(
       file,
       { ...plan, textsToMeasure: texts } as unknown as TokenWritePlan,
-      opts,
+      { ...opts, renderer },
     );
     // Keep what the measured plan does not carry (intents, per-op results…).
     const out: WritePlan = {
@@ -265,6 +268,114 @@ export function foldLayoutOnly(diff: readonly DiffEntry[], objects: FoldObjects)
   return out;
 }
 
+type PosObjects = Record<
+  string,
+  {
+    x?: number;
+    y?: number;
+    parentId?: string;
+    layout?: string;
+    layoutItemAbsolute?: boolean;
+  }
+>;
+type Pos = { x: number; y: number };
+
+/** x/y of every layer of a page, before a write changes the replica. */
+export function positionsOf(objects: PosObjects | undefined): Map<string, Pos> {
+  const out = new Map<string, Pos>();
+  for (const [id, o] of Object.entries(objects ?? {}))
+    if (typeof o.x === 'number' && typeof o.y === 'number') out.set(id, { x: o.x, y: o.y });
+  return out;
+}
+
+const GEOMETRY = new Set(['x', 'y', 'selrect', 'points']);
+
+/**
+ * Layers a write put somewhere else on the page (`moved 0,120 → 0,0`): the
+ * ones that moved on their own, not with their parent nor by their flex /
+ * grid board's layout. Folded diff entries of those layers lose their
+ * x/y/selrect/points attributes for the label.
+ */
+export function positionMoves(
+  before: ReadonlyMap<string, Pos>,
+  after: PosObjects | undefined,
+  diff: readonly DiffEntry[],
+): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!after) return out;
+  const delta = (id: string) => {
+    const a = before.get(id);
+    const b = after[id];
+    if (!a || typeof b?.x !== 'number' || typeof b.y !== 'number') return undefined;
+    return { dx: b.x - a.x, dy: b.y - a.y, a, b: { x: b.x, y: b.y } };
+  };
+  const n = (v: number) => String(Math.round(v * 100) / 100);
+  for (const d of diff) {
+    if (d.kind !== 'modified' || !d.attrs?.some((a) => a === 'x' || a === 'y')) continue;
+    const m = delta(d.id);
+    if (!m || (Math.abs(m.dx) < 0.5 && Math.abs(m.dy) < 0.5)) continue;
+    const pid = after[d.id]?.parentId;
+    const parent = pid && pid !== ROOT_ID ? after[pid] : undefined;
+    if (parent) {
+      const laidOut =
+        (parent.layout === 'flex' || parent.layout === 'grid') && !after[d.id]?.layoutItemAbsolute;
+      const p = delta(pid!);
+      if (laidOut || (p && Math.abs(p.dx - m.dx) < 0.5 && Math.abs(p.dy - m.dy) < 0.5)) continue;
+    }
+    out.set(d.id, `moved ${n(m.a.x)},${n(m.a.y)} → ${n(m.b.x)},${n(m.b.y)}`);
+  }
+  return out;
+}
+
+/** What a layer that only moved with its parent changes (a text's glyphs are placed in page coordinates). */
+const CARRIED = new Set([...GEOMETRY, 'positionData']);
+
+/**
+ * The moved layers get their `moved …` label; layers inside one that changed
+ * nothing but their place (carried along) are folded into it
+ * (`moved 0,0 → 40,0 with 2 inside`).
+ */
+export function withMoves(
+  diff: readonly DiffEntry[],
+  moves: ReadonlyMap<string, string>,
+  after?: PosObjects,
+): DiffEntry[] {
+  if (!moves.size) return [...diff];
+  const carried = new Map<string, number>();
+  const movedAncestor = (id: string): string | undefined => {
+    const seen = new Set<string>();
+    for (
+      let p = after?.[id]?.parentId;
+      p && p !== ROOT_ID && !seen.has(p);
+      p = after?.[p]?.parentId
+    ) {
+      if (moves.has(p)) return p;
+      seen.add(p);
+    }
+    return undefined;
+  };
+  const kept = diff.filter((d) => {
+    if (d.kind !== 'modified' || moves.has(d.id) || !d.attrs?.length) return true;
+    if (!d.attrs.every((a) => CARRIED.has(a))) return true;
+    const root = movedAncestor(d.id);
+    if (!root) return true;
+    carried.set(root, (carried.get(root) ?? 0) + 1);
+    return false;
+  });
+  return kept.map((d) => {
+    const label = moves.get(d.id);
+    if (!label || d.kind !== 'modified') return d;
+    const n = carried.get(d.id);
+    return {
+      ...d,
+      attrs: [
+        n ? `${label} with ${n} inside` : label,
+        ...(d.attrs ?? []).filter((a) => !GEOMETRY.has(a)),
+      ],
+    };
+  });
+}
+
 export function formatDiff(diff: readonly DiffEntry[]): string[] {
   const lines: string[] = [];
   const order: DiffEntry['kind'][] = ['created', 'deleted', 'moved', 'modified'];
@@ -383,8 +494,59 @@ const STATUS_TEXT: Record<NonNullable<WriteResult['status']>, string> = {
   rejected: 'REJECTED by Penpot (nothing written)',
 };
 
+/** Margin kept around the touched boards when the shot is cropped (shadows, strokes). */
+const CROP_MARGIN = 16;
+
+/**
+ * What a write's screenshot shows: the top-level boards the write touched,
+ * plus the untouched ones drawn over that area (`ids`), cropped to the
+ * touched boards (`crop`, page coordinates) when a neighbour reaches past them.
+ */
+export function shotTarget(
+  file: ReplicaFile,
+  pageId: string,
+  plan: WritePlan,
+): { ids: string[]; crop?: { x: number; y: number; width: number; height: number } } {
+  const { ids, touched, area } = shotPlan(file, pageId, plan);
+  if (!area || ids.every((id) => touched.has(id))) return { ids };
+  const objects = file.data.pagesIndex[pageId]?.objects as unknown as Record<
+    string,
+    { selrect?: { x: number; y: number; width: number; height: number } }
+  >;
+  // the drawn neighbours' extent: no crop when they stay inside the touched area
+  let outside = false;
+  for (const id of ids) {
+    const b = objects[id]?.selrect;
+    if (!b || touched.has(id)) continue;
+    if (b.x < area.x1 || b.y < area.y1 || b.x + b.width > area.x2 || b.y + b.height > area.y2)
+      outside = true;
+  }
+  if (!outside) return { ids };
+  return {
+    ids,
+    crop: {
+      x: area.x1 - CROP_MARGIN,
+      y: area.y1 - CROP_MARGIN,
+      width: area.x2 - area.x1 + 2 * CROP_MARGIN,
+      height: area.y2 - area.y1 + 2 * CROP_MARGIN,
+    },
+  };
+}
+
 /** Top-level boards that contain the diff's shapes (for the screenshot). */
 export function shotIds(file: ReplicaFile, pageId: string, plan: WritePlan): string[] {
+  return shotPlan(file, pageId, plan).ids;
+}
+
+function shotPlan(
+  file: ReplicaFile,
+  pageId: string,
+  plan: WritePlan,
+): {
+  ids: string[];
+  touched: Set<string>;
+  area: { x1: number; y1: number; x2: number; y2: number } | undefined;
+} {
   const objects = (file.data.pagesIndex[pageId]?.objects ?? {}) as Record<
     string,
     { parentId?: string; id: string }
@@ -449,7 +611,7 @@ export function shotIds(file: ReplicaFile, pageId: string, plan: WritePlan): str
   }
   // Touched shapes missing from the root list (should not happen) still count.
   for (const id of touched) if (!out.includes(id)) out.push(id);
-  return out;
+  return { ids: out, touched, area };
 }
 
 export async function runWrite(call: WriteCall): Promise<ToolResult> {
@@ -458,6 +620,10 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   // One call = one decision: all of it or nothing, unless the tool opted out.
   const plan = call.atomic === false ? measured.plan : { ...measured.plan, atomic: true };
   const basedOn = call.basedOn ?? (call.markup ? undefined : readBase(ctx, fileId));
+  // where the page's layers were, for the diff's `moved a → b` labels
+  const before = positionsOf(
+    (ctx.store.peek(fileId as never) ?? call.base).data.pagesIndex[pageId]?.objects as never,
+  );
   const res = await executeWrite({
     client: ctx.client,
     store: ctx.store,
@@ -497,13 +663,19 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     status === 'refused' || status === 'rejected' ? call.plan.diff : res.plan.diff
   ).filter((d) => !d.pageId || !call.summarisedPages?.has(d.pageId));
   if (diff.length) {
-    lines.push(`${failed ? 'planned (not written)' : 'diff'}: ${kindCounts(diff)}`);
+    const after = failed
+      ? undefined
+      : ((res.preview ?? ctx.store.peek(fileId as never) ?? call.base).data.pagesIndex[pageId]
+          ?.objects as unknown as (FoldObjects & PosObjects) | undefined);
+    const moves = positionMoves(before, after, diff);
+    lines.push(
+      `${failed ? 'planned (not written)' : 'diff'}: ${kindCounts(diff)}` +
+        (moves.size ? ` (${moves.size} repositioned)` : ''),
+    );
     // A markup patch re-lays out what an edit moves: fold those layers per board.
-    const objects = call.tool.startsWith('write_markup')
-      ? ((res.preview ?? ctx.store.peek(fileId as never) ?? call.base).data.pagesIndex[pageId]
-          ?.objects as unknown as FoldObjects | undefined)
-      : undefined;
-    lines.push(...formatDiff(objects ? foldLayoutOnly(diff, objects) : diff));
+    const objects = call.tool.startsWith('write_markup') ? after : undefined;
+    const labelled = withMoves(diff, moves, after);
+    lines.push(...formatDiff(objects ? foldLayoutOnly(labelled, objects) : labelled));
   }
   const sync = res.plan.componentSync;
   if (sync?.copies && !failed) {
@@ -558,13 +730,14 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   if (call.screenshot && (status === 'written' || status === 'dry-run' || status === 'noop')) {
     const file =
       status === 'dry-run' ? res.preview! : (ctx.store.peek(fileId as never) ?? call.base);
-    const ids = shotIds(file, pageId, res.plan.diff.length ? res.plan : call.plan);
+    const { ids, crop } = shotTarget(file, pageId, res.plan.diff.length ? res.plan : call.plan);
     try {
       const shot = await takeShot({
         ctx,
         fileId,
         pageId,
         ids,
+        ...(crop ? { crop } : {}),
         file,
         ...(status === 'dry-run'
           ? { approximateOnly: 'dry run: nothing saved for Penpot to render' }

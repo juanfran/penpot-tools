@@ -19,6 +19,25 @@ function short(v: unknown): string {
   return s.length > 80 ? `${s.slice(0, 77)}…` : s;
 }
 
+/**
+ * Tokens applied on a page, one line per token and value:
+ * `space.m 16px — p2 ×6, p4 ×6` (attribute × layers using it).
+ */
+export function tokenUsageLines(
+  usages: ReadonlyArray<{ name: string; attribute: string; value: string; usageCount: number }>,
+): string[] {
+  const by = new Map<string, { name: string; value: string; uses: string[] }>();
+  for (const u of usages) {
+    const k = `${u.name}\n${u.value}`;
+    const e = by.get(k) ?? { name: u.name, value: u.value, uses: [] };
+    e.uses.push(`${u.attribute} ×${u.usageCount}`);
+    by.set(k, e);
+  }
+  return [...by.values()].map(
+    (e) => `${e.name}${e.value ? ` ${e.value}` : ''} — ${e.uses.join(', ')}`,
+  );
+}
+
 export function librarySummary(file: ReplicaFile): string {
   const lines: string[] = [];
   const lib = file.tokens;

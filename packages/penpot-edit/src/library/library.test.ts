@@ -122,6 +122,9 @@ describe('planLibrary: colours', () => {
     const del = planLibrary(f3, { op: 'delete-color', color: id });
     expect(post(f3, del.changes).data.colors![id]).toBeUndefined();
     expect(del.warnings.join()).toMatch(/still reference/);
+    expect(() => planLibrary(ren, { op: 'delete-color', color: 'Brand/Hot/Acent' })).toThrow(
+      /library colour "Brand\/Hot\/Acent" not found; did you mean "Brand \/ Hot \/ Accent"/,
+    );
   });
 });
 

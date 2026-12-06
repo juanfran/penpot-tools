@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
 import { compareReplicas } from '../conformance/compare.ts';
-import { executeUndo, executeWrite } from '../execute.ts';
+import { executeUndo, executeWrite, stampsServerDates } from '../execute.ts';
 import { invertChanges } from '../inverse.ts';
 import { ReplicaStore } from '../replica.ts';
 import {
@@ -242,6 +242,34 @@ describe('planLibrarySync', () => {
     expect(compareReplicas(back, k.file)).toEqual([]);
   });
 
+  it("a file synced once plans nothing more (the typography's server stamp, missing from the main's nodes)", () => {
+    const k = kit();
+    const lib = edited(k);
+    // the backend's stamp: the main's text nodes (merged before the save) lack it
+    (lib.data as Rec)['typographies'][k.typoId].modifiedAt = '2026-12-06T10:00:00.000Z';
+    const once = step(k.file, planLibrarySync(k.file, [lib]));
+    const label = objectsOf(once, k.pageId)[k.kids(once, k.ids.b1)[1]!]!;
+    expect(leaves(label)[0]!['modifiedAt']).toBe('2026-12-06T10:00:00.000Z');
+    const again = planLibrarySync(once, [lib]);
+    expect(again.changes).toEqual([]);
+    expect(again.librarySync[0]).toMatchObject({ copies: [], colors: 0, typographies: 0 });
+  });
+
+  it('a colour-only change: each copy reports only what is left of its changes', () => {
+    const k = kit();
+    const lib = edited(k);
+    (lib.data as Rec)['typographies'][k.typoId].modifiedAt = '2026-12-06T10:00:00.000Z';
+    const once = step(k.file, planLibrarySync(k.file, [lib]));
+    const fill = objectsOf(lib, k.lp)[k.ids.bg]!['fills'][0];
+    const green = step(lib, {
+      changes: [mod(k.lp, k.ids.bg, { fills: [{ ...fill, fillColor: '#00ff00' }] })],
+    });
+    (green.data as Rec)['colors'][k.colorId].color = '#00ff00';
+    const plan = planLibrarySync(once, [green]);
+    const b1 = plan.librarySync[0]!.copies.find((c) => c.copyId === k.ids.b1);
+    expect(b1?.attrs).toEqual(['fills']);
+  });
+
   it('nothing to sync: no changes', () => {
     const k = kit();
     const plan = planLibrarySync(k.file, [k.lib]);
@@ -427,6 +455,25 @@ describe('touchComponents', () => {
     expect(touchComponents(k.file, [mod(k.pageId, k.ids.loose, { r2: 6 })])).toEqual([]);
   });
 
+  it('a main moved as a whole is not touched (the editor skips translation commits)', () => {
+    const k = kit();
+    const o = objectsOf(k.lib, k.lp);
+    const move = (id: Uuid, dx: number) =>
+      mod(k.lp, id, { x: o[id]!['x'] + dx, y: o[id]!['y'] + 5 });
+    const whole = [k.ids.btn, k.ids.bg, k.ids.lb].map((id) => move(id, 40));
+    expect(touchComponents(k.lib, whole)).toEqual([]);
+    // along one axis: the other is not in the change
+    const alongX = [k.ids.btn, k.ids.bg, k.ids.lb].map((id) =>
+      mod(k.lp, id, { x: o[id]!['x'] + 50 }),
+    );
+    expect(touchComponents(k.lib, alongX)).toEqual([]);
+    // a layer moved inside it is a change of the main
+    expect(touchComponents(k.lib, [move(k.ids.bg, 40)])).toHaveLength(1);
+    // so is a layer moved by another offset, or anything else with the move
+    expect(touchComponents(k.lib, [...whole.slice(0, 2), move(k.ids.lb, 10)])).toHaveLength(1);
+    expect(touchComponents(k.lib, [...whole, mod(k.lp, k.ids.bg, { r2: 6 })])).toHaveLength(1);
+  });
+
   it('executeWrite sends it first, and its inverse does not undo it', async () => {
     const k = kit();
     const client = new FakePenpotClient([k.lib]);
@@ -462,5 +509,45 @@ describe('touchComponents', () => {
       componentSync: false,
     });
     expect(off.plan.changes.some((c) => c.type === 'mod-component')).toBe(false);
+  });
+
+  it("after a write the backend stamps (a typography changed), the store's next read is the server's", async () => {
+    const k = kit();
+    const client = new FakePenpotClient([k.lib]);
+    const store = new ReplicaStore(client);
+    await store.get(k.lib.id);
+    const typo = {
+      letterSpacing: '0',
+      textTransform: 'none',
+      ...(k.lib.data as Rec)['typographies'][k.typoId],
+      fontSize: '20',
+    };
+    const plan: WritePlan = {
+      changes: [{ type: 'mod-typography', typography: typo } as unknown as Change],
+      inverse: [],
+      preconditions: [],
+      diff: [],
+      warnings: [],
+      rootIds: [],
+    };
+    const res = await executeWrite({
+      client,
+      store,
+      fileId: k.lib.id,
+      plan,
+      journal: null,
+      lock: false,
+    });
+    expect(res.status, JSON.stringify(res.warnings)).toBe('written');
+    // the server's clock stamped it (the fake does what Penpot's touch does)
+    (client.server(k.lib.id).data as Rec)['typographies'][k.typoId].modifiedAt =
+      '2026-12-06T10:00:00.000Z';
+    const before = store.fetches;
+    const lib = await store.get(k.lib.id);
+    expect(store.fetches).toBe(before + 1);
+    expect((lib.data as Rec)['typographies'][k.typoId].modifiedAt).toBe('2026-12-06T10:00:00.000Z');
+    // a shape edit stamps nothing: no refetch
+    expect(stampsServerDates([mod(k.lp, k.ids.bg, { r2: 2 })])).toBe(false);
+    expect(stampsServerDates(touchComponents(k.lib, [mod(k.lp, k.ids.bg, { r2: 2 })]))).toBe(false);
   });
 });

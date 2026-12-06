@@ -35,7 +35,7 @@ import { fileStatus, registerFilesTool } from './tools/files.ts';
 import { prototypeSection } from './prototype.ts';
 import { editableMarkup, registerEngineReadTools, selectOne } from './tools/engine-read.ts';
 import { pageOf, resolveIds, resolveReadTarget } from './tools/target.ts';
-import { librarySummary } from './tools/library-summary.ts';
+import { librarySummary, tokenUsageLines } from './tools/library-summary.ts';
 import { guard, isGuarded, ok, type ToolResult } from './tools/result.ts';
 import { READ_ANNOTATIONS } from './tools/write/schemas.ts';
 import { registerCommentsTool } from './tools/write/comments.ts';
@@ -48,6 +48,7 @@ import { registerUndoTool } from './tools/write/undo.ts';
 import { registerUploadMediaTool } from './tools/write/upload-media.ts';
 import { registerWriteMarkupTool } from './tools/write/write-markup.ts';
 import { READ_ONLY_INSTRUCTIONS, READ_WRITE_INSTRUCTIONS } from './instructions.ts';
+import { once } from './session.ts';
 
 export type Mode = 'read-only' | 'read-write';
 
@@ -110,6 +111,8 @@ async function renderComments(
     classByShapeId: opts.classByShapeId,
     scopeLabel: opts.scopeLabel,
     threadIds: opts.threadIds,
+    // the full rule once per session (with the first threads shown), then one line
+    shortPreamble: result.threads.length > 0 && !once('comments-preamble'),
   });
 }
 
@@ -570,7 +573,10 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
         `# Tokens — file "${file.name}" · page "${bundle.pageName}"${firstPage ? ' (first page; pageId for another)' : ''} · revn ${file.revn}`,
         '\n## Library\n' + librarySummary(file),
         bundle.css ? '\n## Applied on the page (CSS)\n```css\n' + bundle.css + '\n```' : '',
-        '\n## Usages\n```json\n' + JSON.stringify(bundle.tokens) + '\n```',
+        bundle.tokens.length
+          ? '\n## Usages (token value — attribute ×layers)\n' +
+            tokenUsageLines(bundle.tokens).join('\n')
+          : '',
       ]
         .filter(Boolean)
         .join('\n');

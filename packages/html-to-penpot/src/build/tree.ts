@@ -1,6 +1,7 @@
 import type { Shape, Uuid } from '@penpot-tools/converter/types';
 import { hintName, layerName, nodeText, textLayerName } from './names';
 import { groupGeometry, type Matrix, type Points } from '@penpot-tools/penpot-geom';
+import { didYouMeanNames } from '@penpot-tools/penpot-model';
 import type { FontCatalog, GrowType, PenpotTextContent } from '@penpot-tools/penpot-text';
 import type { MeasuredNode, MeasuredRect } from '../types';
 import { fillsFromComputed } from '../visual/fills';
@@ -69,7 +70,12 @@ export interface BuildTreeInput {
    * file (`build/typography.ts`), and that file's id. Texts at or below such
    * an element are linked to it; other values are reported.
    */
-  typographies?: { resolved: ReadonlyMap<string, Typography>; fileId?: string | undefined };
+  typographies?: {
+    resolved: ReadonlyMap<string, Typography>;
+    fileId?: string | undefined;
+    /** Every typography of the file (`Path / Name`), for did-you-mean. */
+    names?: readonly string[];
+  };
   /**
    * The top-level elements are children of a board (markup import into a
    * plain board, `cssParent`): it is the containing block of the positioned
@@ -312,7 +318,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     if (ref === undefined || input.typographies?.resolved.has(ref)) continue;
     warnFor(n)(
       input.typographies?.fileId
-        ? `data-typography "${ref}" is not a typography of this file; the text keeps its own styles`
+        ? `data-typography "${ref}" is not a typography of this file${didYouMeanNames(ref, input.typographies.names ?? [])}; the text keeps its own styles`
         : `data-typography="${ref}" is not resolved (no library typographies given); the text keeps its own styles`,
     );
   }

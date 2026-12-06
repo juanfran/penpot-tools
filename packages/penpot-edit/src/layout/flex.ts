@@ -3,14 +3,14 @@
  * and the board's own size when it hugs (sizing `auto`). Pure; boxes are in
  * the board's axes (the board is unrotated, so page axes).
  *
- * Spec: the editor's WASM layout, which is what the Penpot workspace runs
- * for files with the `render-wasm/v1` feature (render-wasm
- * `shapes/modifiers/flex_layout.rs`; read, re-implemented). Where it differs
- * from the older CLJS layout (`geom/shapes/flex_layout/*.cljc`) the WASM one
- * wins, because it is what the editor saves (checked with the oracle):
+ * Spec: the editor's WASM layout, what the workspace runs with the WebGL
+ * renderer (`render-wasm/v1`; render-wasm `shapes/modifiers/flex_layout.rs`;
+ * read, re-implemented). The SVG renderer runs the older CLJS layout,
+ * `flex-cljs.ts`; which one a write follows: `client/editor-renderer.ts`.
+ * The WASM rules (checked with the oracle), where they differ from CLJS:
  *
  * - children are laid out last-of-`shapes` first (reverse directions: first
- *   first);
+ *   first; CLJS too);
  * - `justify-content: center` centres the line in the whole board, ignoring
  *   uneven paddings; `end` keeps the end padding;
  * - `align-self` only overrides `align-items` with `center` / `end`;
@@ -45,6 +45,11 @@ export interface FlexChild {
   maxH?: number;
   margin: { top: number; right: number; bottom: number; left: number };
   alignSelf?: AlignSelf;
+  /**
+   * CLJS solvers only: a fill child that is a flex / grid board, with the
+   * size its own content needs (`min-size-layout`); WASM ignores it.
+   */
+  content?: { kind: 'flex' | 'grid'; width: number; height: number };
 }
 
 export interface FlexInput {

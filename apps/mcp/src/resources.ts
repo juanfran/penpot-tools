@@ -117,10 +117,9 @@ preconditions), validates them, sends them, and journals their inverse.
   someone changed afterwards are kept and listed. A token edit is undone in
   the library and its layers re-resolved, so later layout changes never block it.
 - Refused writes (\`isError\`) wrote nothing: fix what they list and retry.
-  Op fields are checked first (\`op #N <op>: <field> must be …\`); the fields of
-  every op: \`penpot://ops/<tool>\`.
-  Messages name ops \`op #N\`, 0-based like \`$N\` (in every tool); one warning
-  lists the ops of a batch that changed nothing.
+  Messages name ops \`op #N\` (0-based like \`$N\`); op fields are checked
+  first; every op's fields: \`penpot://ops/<tool>\`. One warning lists the
+  ops of a batch that changed nothing.
 - Someone else may edit at the same time (a designer in Penpot, another
   agent). Each write is checked against what changed since your last read of
   what it touches (get_html / get_screenshot of it, of a parent or of the
@@ -134,8 +133,9 @@ preconditions), validates them, sends them, and journals their inverse.
 - A call is one write: all its ops or none (\`edit({atomic:false})\` writes
   the ops on layers nobody else changed). Writes to a file are queued and
   locked across processes.
-- The viewer selection is read once per call and echoed (\`target:\` line).
-  The user must refresh Penpot to see remote changes.
+- \`target:\` says its source (markup header, a fileId the session
+  passed or created, else the viewer selection).
+- Open editors show each write live; their Ctrl+Z skips it (use undo).
 
 ## Topics
 
@@ -417,7 +417,7 @@ Placement: \`penpot://guide/layout\`.
 | --- | --- |
 | create | \`ids\` or \`selector\` (one board becomes the main; several get wrapped), \`name\` |
 | instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\` (default: the \`above\`/\`below\` sibling's), \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (see Placement), \`libraryFileId\`. Many copies: \`data-component\` in \`write_markup\` |
-| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (children follow constraints), \`color\` (hex or colour token name: recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)) |
+| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr or the CSS names edit set reads, \`radius\`, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (children follow constraints), \`color\` (hex or colour token name: recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)) |
 | reset / detach | \`id\` (copy root), \`layer\` (reset: a nested copy inside it) |
 | swap | \`id\` (copy), \`layer\` (nested copy inside it, as override), \`component\`, \`variant\`, \`keepOverrides\` (default true; false = plain swap) |
 | switch-variant | \`id\`, \`layer\`, \`property\` (name), \`value\` (several: \`data-variant\` in write_markup) |
@@ -482,6 +482,12 @@ or a \`selector\` (same as \`find\`, evaluated after the previous ops).
 | set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock exports hideInViewer |
 
 Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fills:[{fillColor:'#111111', fillOpacity:1}]}}\`.
+CSS names that map onto one attribute are read as it (said in a warning):
+padding, margin, gap, border-radius, background(-color) (a colour), display
+(flex|grid|none), flex-direction, flex-wrap, justify-/align-content,
+align-items, justify-items, align-self, z-index, min-/max-width/height,
+mix-blend-mode, font-size/letter-spacing in px. width/height/x/y/color/border…
+are refused with the op or prop to use.
 On a text, \`fills\` and the font props are written into every paragraph and
 run (as Penpot's editor does); a font change re-measures the text and keeps
 its grow type. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizing to
@@ -644,6 +650,16 @@ Other files never follow a library by themselves (Penpot shows them a
   itself is named: sync-consumers on it passes the update on.
 - pull-updates {library?} on a consumer: the same from all its libraries
   (or one, by id or name), one write.
+A file is marked synced only if the library did not change while the op
+ran; undoing a sync leaves it marked (pull-updates re-applies). Read-only:
+list_files({consumersOf}).
+
+Sharing (alone in a call too): publish / unpublish {force?} the call's file
+as a team library (unpublishing one in use makes Penpot copy its assets into
+every file using it and unlink them: force:true, dryRun lists them; it
+cannot be undone, not in the undo journal); link / unlink {library} (a
+shared library's id or name) in the call's file. Unlinking keeps
+the file's copies and colour / typography values.
 `;
 
 const COMMENTS_GUIDE = `# Comment threads

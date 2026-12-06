@@ -15,6 +15,10 @@
  *    with our planners through `executeWrite` (layout pass on, text measurer
  *    from penpot-text), and every shape of the case is compared.
  *
+ * The engine lays out as the oracle's editor does: `PENPOT_ORACLE_RENDERER`
+ * `wasm` (default) → the WASM rules, `svg` → the CLJS ones, `profile` →
+ * whatever the token's profile picks (`PenpotClient.editorRenderer`).
+ *
  * `pnpm test:conformance --only layout`.
  */
 import { randomUUID } from 'node:crypto';
@@ -37,7 +41,7 @@ import type { EditOp } from '../ops/index.ts';
 import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../testing/conformance-env.ts';
 import { frame, rect } from '../testing/fixtures.ts';
-import { knownDiffs } from '../testing/known-diffs.ts';
+import { knownDiffs, suiteLeftTestsOut } from '../testing/known-diffs.ts';
 import {
   multiply,
   rotate,
@@ -46,6 +50,7 @@ import {
   type StoredGeometry,
 } from '@penpot-tools/penpot-geom';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
+import type { EditorRenderer } from '../client/editor-renderer.ts';
 import { reflowBoards } from './engine.ts';
 import type { TextMeasurer } from './reflow.ts';
 
@@ -646,6 +651,7 @@ const CASES: Case[] = [
     },
   },
   ...gridCases(),
+  ...rendererCases(),
   ...plannerCases(),
   ...rotatedCases(),
 ];
@@ -1064,6 +1070,273 @@ function gridCell(row: number, column: number, shape?: Uuid, o: Rec = {}) {
   ] as const;
 }
 
+/**
+ * Cases where the WASM and the CLJS layouts disagree (flex-cljs.ts,
+ * grid-cljs.ts headers): each passes only when the engine follows the
+ * oracle editor's renderer.
+ */
+function rendererCases(): Case[] {
+  const grid = (name: string, x: number, y: number, w: number, h: number, o: Rec, parent?: Uuid) =>
+    board(
+      name,
+      x,
+      y,
+      w,
+      h,
+      { layout: 'grid', layoutGridDir: 'row', layoutJustifyItems: 'start', ...o },
+      parent,
+    );
+  return [
+    {
+      name: 'align-items stretch with cross margins',
+      build: (x, y) => {
+        const r = board('B', x, y, 300, 100, {
+          layoutAlignItems: 'stretch',
+          layoutGap: { rowGap: 0, columnGap: 8 },
+          layoutPadding: { p1: 6, p2: 6, p3: 6, p4: 6 },
+        });
+        return built(r, [
+          kid('a', r, 40, 20, {
+            layoutItemMargin: { m1: 7, m2: 0, m3: 0, m4: 5 },
+            layoutItemMarginType: 'multiple',
+          }),
+          kid('b', r, 40, 20, {
+            layoutItemVSizing: 'fill',
+            layoutItemMargin: { m1: 3, m2: 0, m3: 4, m4: 0 },
+            layoutItemMarginType: 'multiple',
+          }),
+          kid('c', r, 30, 30),
+        ]);
+      },
+      edit: {
+        ours: setProps('B', { layoutPadding: { p1: 12, p2: 6, p3: 2, p4: 6 } }),
+        editor: (b) => [
+          `${SL}.update_layout(P.c.vector(${u(b.ids['B']!)}), ${clj({ 'layout-padding': { p1: 12, p2: 6, p3: 2, p4: 6 } })})`,
+        ],
+      },
+    },
+    {
+      name: 'wrap: next child past the main space by less than 0.5',
+      build: (x, y) => {
+        const r = board('B', x, y, 100, 80, {
+          layoutWrapType: 'wrap',
+          layoutAlignContent: 'start',
+        });
+        // laid out a, then b: 50 + 50.3 overflows 100 by 0.3
+        return built(r, [kid('b', r, 50.3, 20), kid('a', r, 50, 20)]);
+      },
+      edit: { ours: resize('a', 49.8), editor: resizeEd('a', 49.8) },
+    },
+    {
+      name: 'hug row with a fill child that has a min width',
+      build: (x, y) => {
+        const r = board('B', x, y, 50, 50, {
+          layoutGap: { rowGap: 0, columnGap: 5 },
+          layoutPadding: { p1: 4, p2: 4, p3: 4, p4: 4 },
+          layoutItemHSizing: 'auto',
+          layoutItemVSizing: 'auto',
+          layoutAlignItems: 'center',
+        });
+        return built(r, [
+          kid('b', r, 30, 20),
+          kid('f', r, 30, 20, { layoutItemHSizing: 'fill', layoutItemMinW: 50 }),
+          kid('a', r, 40, 30),
+        ]);
+      },
+      edit: { ours: resize('a', 60), editor: resizeEd('a', 60) },
+    },
+    {
+      name: 'hug row with space-evenly',
+      build: (x, y) => {
+        const r = board('B', x, y, 50, 50, {
+          layoutJustifyContent: 'space-evenly',
+          layoutGap: { rowGap: 0, columnGap: 6 },
+          layoutPadding: { p1: 2, p2: 3, p3: 4, p4: 5 },
+          layoutItemHSizing: 'auto',
+          layoutItemVSizing: 'auto',
+        });
+        return built(r, [kid('b', r, 30, 10), kid('a', r, 40, 20)]);
+      },
+      edit: {
+        ours: setProps('B', { layoutGap: { rowGap: 0, columnGap: 10 } }),
+        editor: (b) => [
+          `${SL}.update_layout(P.c.vector(${u(b.ids['B']!)}), ${clj({ 'layout-gap': { 'row-gap': 0, 'column-gap': 10 } })})`,
+        ],
+      },
+    },
+    {
+      name: 'column: align-self start over align-items end, simple padding',
+      build: (x, y) => {
+        const r = board('B', x, y, 160, 300, {
+          layoutFlexDir: 'column',
+          layoutAlignItems: 'end',
+          layoutJustifyContent: 'center',
+          layoutGap: { rowGap: 6, columnGap: 0 },
+          // simple with leftover p3/p4: CLJS reads [p1 p2 p1 p2]
+          layoutPadding: { p1: 10, p2: 20, p3: 40, p4: 2 },
+          layoutPaddingType: 'simple',
+        });
+        return built(r, [
+          kid('s', r, 40, 30, { layoutItemAlignSelf: 'start' }),
+          kid('n', r, 50, 30),
+        ]);
+      },
+      edit: { ours: resize('B', undefined, 260), editor: resizeEd('B', undefined, 260) },
+    },
+    {
+      name: 'fill grid board in a flex row (its content is its min)',
+      build: (x, y) => {
+        const r = board('B', x, y, 260, 100, {
+          layoutGap: { rowGap: 0, columnGap: 10 },
+          layoutAlignItems: 'center',
+        });
+        const g = grid(
+          'G',
+          x,
+          y,
+          50,
+          60,
+          {
+            layoutItemHSizing: 'fill',
+            layoutGap: { rowGap: 0, columnGap: 4 },
+            layoutGridColumns: [
+              { type: 'fixed', value: 60 },
+              { type: 'fixed', value: 60 },
+            ],
+            layoutGridRows: [{ type: 'fixed', value: 40 }],
+          },
+          r.id,
+        );
+        const g1 = kid('g1', g, 20, 20);
+        (g as unknown as Rec)['layoutGridCells'] = Object.fromEntries([
+          gridCell(1, 1, g1.id),
+          gridCell(1, 2),
+        ]);
+        const side = kid('side', r, 80, 40, { layoutItemHSizing: 'fill' });
+        return built(r, [side, g, g1], { nested: true });
+      },
+      edit: { ours: resize('B', 200), editor: resizeEd('B', 200) },
+    },
+    {
+      name: 'grid auto tracks with child margins and a fill flex board',
+      build: (x, y) => {
+        const g = grid('G', x, y, 360, 160, {
+          layoutGap: { rowGap: 6, columnGap: 6 },
+          layoutPadding: { p1: 8, p2: 8, p3: 8, p4: 8 },
+          layoutGridColumns: [
+            { type: 'auto', value: 1 },
+            { type: 'auto', value: 1 },
+            { type: 'flex', value: 1 },
+          ],
+          layoutGridRows: [{ type: 'auto', value: 1 }],
+          layoutJustifyContent: 'start',
+          layoutAlignContent: 'start',
+        });
+        const a = kid('a', g, 40, 30, {
+          layoutItemMargin: { m1: 4, m2: 10, m3: 0, m4: 6 },
+          layoutItemMarginType: 'multiple',
+        });
+        const f = board(
+          'F',
+          x,
+          y,
+          20,
+          40,
+          {
+            layoutItemHSizing: 'fill',
+            layoutGap: { rowGap: 0, columnGap: 4 },
+          },
+          g.id,
+        );
+        const f1 = kid('f1', f, 30, 20);
+        const f2 = kid('f2', f, 30, 20);
+        const c = kid('c', g, 20, 20);
+        (g as unknown as Rec)['layoutGridCells'] = Object.fromEntries([
+          gridCell(1, 1, a.id),
+          gridCell(1, 2, f.id),
+          gridCell(1, 3, c.id),
+        ]);
+        return built(g, [a, c, f, f1, f2], { nested: true });
+      },
+      edit: { ours: resize('G', 300), editor: resizeEd('G', 300) },
+    },
+    {
+      name: 'grid span to the last auto track, 0.5fr tracks, centred items with margins',
+      build: (x, y) => {
+        const g = grid('G', x, y, 360, 200, {
+          layoutGap: { rowGap: 4, columnGap: 4 },
+          layoutGridColumns: [
+            { type: 'auto', value: 1 },
+            { type: 'auto', value: 1 },
+            { type: 'auto', value: 1 },
+          ],
+          layoutGridRows: [
+            { type: 'flex', value: 0.5 },
+            { type: 'flex', value: 1.5 },
+          ],
+          layoutJustifyContent: 'start',
+          layoutAlignContent: 'start',
+          layoutAlignItems: 'center',
+          layoutJustifyItems: 'center',
+        });
+        const a = kid('a', g, 30, 20, {
+          layoutItemMargin: { m1: 10, m2: 0, m3: 2, m4: 8 },
+          layoutItemMarginType: 'multiple',
+        });
+        const b = kid('b', g, 20, 20);
+        const wide = kid('wide', g, 150, 20);
+        (g as unknown as Rec)['layoutGridCells'] = Object.fromEntries([
+          gridCell(1, 1, a.id),
+          gridCell(1, 2, b.id),
+          gridCell(1, 3),
+          gridCell(2, 2, wide.id, { columnSpan: 2 }),
+          gridCell(2, 1),
+        ]);
+        return built(g, [a, b, wide]);
+      },
+      edit: { ours: resize('wide', 190), editor: resizeEd('wide', 190) },
+    },
+    {
+      name: 'fill flex board in a grid cell',
+      build: (x, y) => {
+        const g = grid('G', x, y, 340, 120, {
+          layoutGap: { rowGap: 0, columnGap: 10 },
+          layoutGridColumns: [
+            { type: 'fixed', value: 200 },
+            { type: 'flex', value: 1 },
+          ],
+          layoutGridRows: [{ type: 'fixed', value: 90 }],
+          layoutJustifyContent: 'start',
+          layoutAlignContent: 'start',
+        });
+        const f = board(
+          'F',
+          x,
+          y,
+          60,
+          40,
+          {
+            layoutItemHSizing: 'fill',
+            layoutItemVSizing: 'fill',
+            layoutGap: { rowGap: 0, columnGap: 6 },
+            layoutPadding: { p1: 5, p2: 5, p3: 5, p4: 5 },
+          },
+          g.id,
+        );
+        const f1 = kid('f1', f, 40, 20);
+        const f2 = kid('f2', f, 30, 30);
+        const c = kid('c', g, 30, 30);
+        (g as unknown as Rec)['layoutGridCells'] = Object.fromEntries([
+          gridCell(1, 1, f.id),
+          gridCell(1, 2, c.id),
+        ]);
+        return built(g, [c, f, f1, f2], { nested: true });
+      },
+      edit: { ours: resize('f1', 70), editor: resizeEd('f1', 70) },
+    },
+  ];
+}
+
 function gridCases(): Case[] {
   const grid = (name: string, x: number, y: number, w: number, h: number, o: Rec) =>
     board(name, x, y, w, h, {
@@ -1282,6 +1555,8 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
   const builtCases: Built[] = [];
   const extras: Record<Side, Extra[]> = { O: [], T: [] };
   let measure: TextMeasurer;
+  /** How the engine lays out: the oracle editor's renderer. */
+  let renderer: EditorRenderer = 'wasm';
   const report: string[] = [];
   /** Our one-shot reflow of the stale state (parity test). */
   let oursParity: Objects | null = null;
@@ -1302,12 +1577,20 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
   beforeAll(async () => {
     client = new PenpotClient({ baseUrl: CONF.baseUrl, token: CONF.token() });
     store = new ReplicaStore(client);
-    measure = (inputs) =>
-      measureTexts(inputs as never, { baseUrl: CONF.baseUrl, token: CONF.token() }) as never;
+    const teamId = await resolveTeamId(CONF);
+    const want = oracleRenderer();
+    renderer = want === 'profile' ? (await client.editorRenderer(teamId as Uuid)).renderer : want;
+    report.push(`renderer ${renderer} (oracle ${want})`);
+    measure = (inputs, o) =>
+      measureTexts(inputs as never, {
+        baseUrl: CONF.baseUrl,
+        token: CONF.token(),
+        renderer: o?.renderer ?? renderer,
+      }) as never;
     oracle = new PenpotOracle({
       baseUrl: CONF.baseUrl,
       token: CONF.token(),
-      teamId: await resolveTeamId(CONF),
+      teamId,
       timeoutMs: 60_000,
     });
     // files of killed earlier runs (older than 1 h)
@@ -1371,6 +1654,7 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
             plan,
             journal: null,
             lock: false,
+            layout: { renderer },
           });
           expect(res.status, JSON.stringify(res.warnings)).toBe('written');
           return plan;
@@ -1384,7 +1668,11 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
     await oracle.start();
   }, 180_000);
 
-  afterAll(async () => {
+  // (vitest hands the suite as the 2nd argument; the 1st must be destructured)
+  // oxlint-disable-next-line no-empty-pattern
+  afterAll(async ({}, suite) => {
+    // a known diff whose case/check never ran its comparison (renamed?)
+    const unchecked = suiteLeftTestsOut(suite) ? [] : known.unchecked();
     // throwaway files go whatever else fails
     try {
       await oracle?.stop();
@@ -1396,6 +1684,7 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
       mkdirSync(dir, { recursive: true });
       writeFileSync(new URL('oracle-report.txt', dir), `${report.join('\n')}\n`);
     }
+    expect(unchecked).toEqual([]);
   }, 120_000);
 
   it('solver parity from a stale state (editor :layout/update vs reflowBoards)', async () => {
@@ -1408,6 +1697,7 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
       {
         measureText: measure,
         measureAllTexts: true,
+        renderer,
       },
     );
     const { applyChanges } = await import('../apply/index.ts');
@@ -1438,10 +1728,13 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
     expect(failures).toEqual([]);
   }, 300_000);
 
-  it('edits: our engine vs the editor, case by case', async () => {
-    // same start: the editor lays out both files
-    // (twice: from a stale state the editor lays a parent out once per update,
-    // so a nested hug needs a second one to settle)
+  // The edit comparison runs in phases (one test each, sharing this state) so
+  // each has its own time budget and a slow phase shows in the timings.
+  let editsReady = false;
+
+  it('edits: same start (the editor lays out both files)', async () => {
+    // twice: from a stale state the editor lays a parent out once per update,
+    // so a nested hug needs a second one to settle
     const roots = builtCases.map((b) => b.root);
     await editor(O, pageO, [layoutUpdate(roots), layoutUpdate(roots)]);
     await editor(T, pageT, [layoutUpdate(roots), layoutUpdate(roots)]);
@@ -1466,8 +1759,11 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
       });
       expect(settled).toEqual([]);
     }
+    editsReady = true;
+  }, 300_000);
 
-    // ours
+  it('edits: our engine writes each case', async () => {
+    expect(editsReady, 'the same-start phase failed').toBe(true);
     for (let i = 0; i < CASES.length; i++) {
       const c = CASES[i]!;
       if (!c.edit) continue;
@@ -1480,14 +1776,18 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
         plan,
         journal: null,
         lock: false,
-        layout: { measureText: measure },
+        layout: { measureText: measure, renderer },
       });
       expect(res.status, `${c.name}: ${JSON.stringify(res.warnings)}`).toBe('written');
       report.push(
         `ours    ${c.name}: layout ${JSON.stringify(res.plan.layout ?? null)}${[...res.plan.warnings, ...(res.warnings ?? [])].map((w) => ` | ${w}`).join('')}`,
       );
     }
-    // theirs: planner steps without our layout pass, then the editor
+  }, 600_000);
+
+  it('edits: the editor does each case (planner steps)', async () => {
+    expect(editsReady, 'the same-start phase failed').toBe(true);
+    // planner steps without our layout pass, then the editor
     for (let i = 0; i < CASES.length; i++) {
       const theirs = CASES[i]!.edit?.theirs;
       if (!theirs) continue;
@@ -1508,16 +1808,32 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
         'written',
       );
     }
-    const events = CASES.flatMap((c, i) =>
-      c.edit ? c.edit.editor(builtCases[i]!, pageT, T, extras.T[i]!) : [],
-    );
-    await editor(T, pageT, events);
-    expect(oracle.errors).toEqual([]);
-    // Text edits: the headless editor re-measures a text whose content
-    // changed when the file is opened again (its size heal), then lays it out.
-    await editor(T, pageT, []);
-    await oracle.waitIdle(3000);
+  }, 300_000);
 
+  // The editor's events, half the cases per session (each event waits for the
+  // editor to go idle, so one session for all of them nears a test's budget).
+  const half = Math.ceil(CASES.length / 2);
+  for (const [part, from, to] of [
+    ['first half', 0, half],
+    ['second half', half, CASES.length],
+  ] as const) {
+    it(`edits: the editor does each case (${part})`, async () => {
+      expect(editsReady, 'the same-start phase failed').toBe(true);
+      const events = CASES.slice(from, to).flatMap((c, k) =>
+        c.edit ? c.edit.editor(builtCases[from + k]!, pageT, T, extras.T[from + k]!) : [],
+      );
+      await editor(T, pageT, events);
+      expect(oracle.errors).toEqual([]);
+      if (to < CASES.length) return;
+      // Text edits: the headless editor re-measures a text whose content
+      // changed when the file is opened again (its size heal), then lays it out.
+      await editor(T, pageT, []);
+      await oracle.waitIdle(3000);
+    }, 600_000);
+  }
+
+  it('edits: our engine vs the editor, case by case', async () => {
+    expect(editsReady, 'the same-start phase failed').toBe(true);
     const o = await objs(O, pageO);
     const t = await objs(T, pageT);
     const failures: string[] = [];
@@ -1534,7 +1850,7 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
       if (out.length) failures.push(`${c.name}: ${out.slice(0, 6).join('; ')}`);
     });
     expect(failures).toEqual([]);
-  }, 600_000);
+  }, 120_000);
 
   void LIB;
 });

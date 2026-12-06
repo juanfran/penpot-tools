@@ -52,6 +52,15 @@ describe('knownDiffs', () => {
     ]);
   });
 
+  it('reports an applicable entry whose case was never compared', () => {
+    const k = knownDiffs({ suite: 'layout', version: '2.19.5', renderer: 'wasm', list });
+    expect(k.unchecked()).toEqual([expect.stringMatching(/never checked.*edit c$/)]);
+    k.take('c', [], 'parity');
+    expect(k.unchecked()).toHaveLength(1);
+    k.gone('c', 'edit');
+    expect(k.unchecked()).toEqual([]);
+  });
+
   it('does not apply outside its version range', () => {
     const k = knownDiffs({ suite: 'layout', version: 'develop', renderer: 'wasm', list });
     expect(k.active).toEqual([]);

@@ -211,6 +211,9 @@ describe('TokenLinker with the file tokens', () => {
     expect(r.warnings).toEqual([
       '--x-y is not a token in this file; the value was used without a link',
     ]);
+    expect(linked('background: var(--color-primay)', tokens).warnings).toEqual([
+      '--color-primay is not a token in this file; the value was used without a link; did you mean var(--color-primary)?',
+    ]);
   });
 
   it('refuses a token of the wrong type', () => {

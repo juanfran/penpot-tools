@@ -70,8 +70,11 @@ function kit() {
   return { lib, lp, a, ap, b, bg: bg.id, primary, copyId: copy.copyId, loose: loose.id };
 }
 
-async function serve(k: ReturnType<typeof kit>) {
-  h = await createTestServer({ files: [k.lib, k.a, k.b] });
+async function serve(
+  k: ReturnType<typeof kit>,
+  opts: Omit<Parameters<typeof createTestServer>[0], 'files'> = {},
+) {
+  h = await createTestServer({ files: [k.lib, k.a, k.b], ...opts });
   const past = '2026-11-01T00:00:00.000Z';
   h.penpotClient.link(k.a.id, k.lib.id, past);
   h.penpotClient.link(k.b.id, k.lib.id, past);
@@ -199,5 +202,106 @@ describe('library sync across files', () => {
     });
     expect(unknown.isError).toBe(true);
     expect(unknown.text).toContain('not a library of this file');
+  });
+
+  it('undoing a sync says the file stays marked synced', async () => {
+    const k = kit();
+    await serve(k);
+    await editLibrary(h!, k);
+    const r = await h!.callTool('library', { fileId: k.a.id, ops: [{ op: 'pull-updates' }] });
+    const writeId = /writeId ([0-9a-f-]{36})/.exec(r.text)![1]!;
+    const u = await h!.callTool('undo', { writeId });
+    expect(u.isError, u.text).toBe(false);
+    expect(u.text).toContain('stays marked synced');
+    expect(u.text).toContain("op:'pull-updates'");
+  });
+
+  it('a library changed while syncing: the file is written but not marked synced', async () => {
+    const k = kit();
+    await serve(k);
+    await editLibrary(h!, k);
+    const c = h!.penpotClient;
+    const write = c.updateFile.bind(c);
+    c.updateFile = async (args) => {
+      const res = await write(args);
+      if (args.fileId !== k.lib.id) c.server(k.lib.id).revn++;
+      return res;
+    };
+    const r = await h!.callTool('library', {
+      fileId: k.lib.id,
+      ops: [{ op: 'sync-consumers', files: [k.a.id] }],
+    });
+    expect(r.text).toMatch(/1 written/);
+    expect(r.text).toMatch(
+      /not marked synced with "Lib": it changed while this ran \(revn \d+ → \d+\)/,
+    );
+    expect(r.text).not.toContain('marked synced: its library-update notice is gone');
+    expect(c.syncMarks).toEqual([]);
+  });
+
+  it('a library the token cannot edit: refused once, before any file', async () => {
+    const k = kit();
+    await serve(k, { penpot: { canEdit: false } });
+    const r = await h!.callTool('library', { fileId: k.lib.id, ops: [{ op: 'sync-consumers' }] });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('cannot edit file');
+    expect(r.text).not.toContain('## ');
+  });
+
+  it('read-only mode: list_files consumersOf', async () => {
+    const k = kit();
+    await serve(k, { mode: 'read-only' });
+    expect(await h!.listToolNames()).not.toContain('library');
+    const r = await h!.callTool('list_files', { consumersOf: k.lib.id });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).toContain('2 files link it');
+    expect(r.text).toContain('"App"');
+  });
+
+  it('publish / link / unlink / unpublish', async () => {
+    const k = kit();
+    h = await createTestServer({ files: [k.lib, k.a, k.b] });
+    const c = h.penpotClient;
+    const lib = (ops: unknown[], fileId: string, extra = {}) =>
+      h!.callTool('library', { fileId, ops, ...extra });
+    let r = await lib([{ op: 'link', library: 'Lib' }], k.a.id);
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('no shared library of the team is named "Lib"');
+    // by id too: a file that is not shared is no library
+    r = await lib([{ op: 'link', library: k.lib.id }], k.a.id);
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain(`no shared library of the team has the id "${k.lib.id}"`);
+    expect(c.libraryLinks.get(k.a.id)?.has(k.lib.id) ?? false).toBe(false);
+    r = await lib([{ op: 'unpublish' }], k.lib.id);
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).toContain('is not a shared library: nothing to unpublish');
+    r = await lib([{ op: 'publish' }], k.lib.id);
+    expect(r.text).toContain('is a shared library');
+    r = await lib([{ op: 'link', library: 'Lib' }], k.a.id);
+    expect(r.isError, r.text).toBe(false);
+    expect(c.libraryLinks.get(k.a.id)?.has(k.lib.id)).toBe(true);
+    r = await lib([{ op: 'link', library: k.lib.id }], k.b.id);
+    expect(r.text).toMatch(/library link: "Lib" [0-9a-f-]{36} linked to "Other"/);
+    expect(c.libraryLinks.get(k.b.id)?.has(k.lib.id)).toBe(true);
+    // A uses it (a copy of Button, whose Bg is Primary, and Loose): unlinking keeps them
+    r = await lib([{ op: 'unlink', library: 'Lib' }], k.a.id, { dryRun: true });
+    expect(r.text).toContain(
+      'What uses it stays (1 copy of its components, 1 layer with its colours / typographies)',
+    );
+    r = await lib([{ op: 'unlink', library: 'Lib' }], k.a.id);
+    expect(c.libraryLinks.get(k.a.id)?.has(k.lib.id)).toBe(false);
+    // B still links it: unpublishing needs force, and is not undoable
+    r = await lib([{ op: 'unpublish' }], k.lib.id, { dryRun: true });
+    expect(r.text).toContain('cannot be undone (not in the undo journal)');
+    r = await lib([{ op: 'unpublish' }], k.lib.id);
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('"Other"');
+    expect(r.text).toContain('force:true');
+    expect(r.text).toContain('cannot be undone (not in the undo journal)');
+    r = await lib([{ op: 'unpublish', force: true }], k.lib.id);
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).toContain('1 file absorbed its assets and was unlinked (not undoable)');
+    expect(c.shared.has(k.lib.id)).toBe(false);
+    expect(c.libraryLinks.get(k.b.id)?.has(k.lib.id)).toBe(false);
   });
 });

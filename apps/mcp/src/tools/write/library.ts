@@ -20,7 +20,7 @@ export function registerLibraryTool(server: McpServer): void {
     {
       title: 'Library colours and typographies',
       description:
-        'Library colour / typography ops in order. Asset = id, name or "path / name"; apply-* take ids or selector; updates re-sync users. Other files (alone in a call): consumers, sync-consumers, pull-updates. Fields: penpot://ops/library.',
+        'Library colour / typography ops in order. Asset = id, name or "path / name"; apply-* take ids or selector; updates re-sync users. File ops (consumers…unlink) go alone. Fields: penpot://ops/library.',
       inputSchema: {
         ops: z.array(opSchema(LIBRARY_OPS)).min(1).max(200),
         ...writeCommon,
@@ -33,7 +33,7 @@ export function registerLibraryTool(server: McpServer): void {
       if (all.some((o) => SYNC_OPS.has(o.op))) {
         if (all.length > 1)
           return fail(
-            'library: consumers / sync-consumers / pull-updates must be the only op of the call.',
+            `library: ${all.find((o) => SYNC_OPS.has(o.op))!.op} must be the only op of the call (file ops: ${[...SYNC_OPS].join(', ')}).`,
           );
         return runSyncOp(all[0]!, args);
       }

@@ -221,7 +221,8 @@ export interface RemoveExportOp extends Target {
 
 /**
  * Typed subset of shape attributes `set` accepts. Values are validated with
- * penpot-model's shape schemas; unknown keys are rejected.
+ * penpot-model's shape schemas; the CSS names `set-aliases.ts` maps (padding,
+ * gap, border-radius, background…) are translated, other keys rejected.
  */
 export interface SetProps {
   name?: string;

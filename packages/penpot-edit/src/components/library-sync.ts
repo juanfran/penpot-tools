@@ -41,13 +41,17 @@
  * file's own mains changed → their copies synced, flex boards laid out, the
  * changed mains touched) is `executeWrite`'s, as after any write.
  */
+import type { Change } from '@penpot-tools/penpot-model';
+import { applyChanges } from '../apply/index.ts';
 import { deepEqual } from '../apply/util.ts';
+import { pruneNoopChanges } from '../layout/engine.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { PlanBuilder } from './builder.ts';
 import {
   ComponentError,
   componentsOf,
   findRefShape,
+  getChildrenIds,
   getComponent,
   getParentIds,
   inCopy,
@@ -124,6 +128,7 @@ export function planLibrarySync(
   const ids = opts.libraryIds ?? [...libs.keys()].filter((id) => id !== file.id);
   const kinds = new Set(opts.assets ?? ALL);
   const reports: LibrarySyncReport[] = [];
+  const tracked = new Map<LibrarySyncReport, Tracked>();
   for (const libId of ids) {
     if (libId === file.id)
       throw new ComponentError(
@@ -142,14 +147,16 @@ export function planLibrarySync(
       missing: 0,
       deleted: [],
     };
-    if (kinds.has('components')) syncComponents(b, libs, lib, r);
-    if (kinds.has('colors')) syncColors(b, lib, r);
-    if (kinds.has('typographies')) syncTypographies(b, lib, r);
+    const t: Tracked = { colors: new Set(), typographies: new Set(), copies: new Map() };
+    tracked.set(r, t);
+    if (kinds.has('components')) syncComponents(b, libs, lib, r, t);
+    if (kinds.has('colors')) syncColors(b, lib, r, t);
+    if (kinds.has('typographies')) syncTypographies(b, lib, r, t);
     warnDeletedContainers(b, libId, r);
     reports.push(r);
   }
   if (opts.propagateTokens !== false) propagateSyncedTokens(b, opts.catalog);
-  const plan = b.finish();
+  const plan = withoutNetNoops(file, b, reports, tracked);
   const names = new Map<Uuid, string>();
   for (const r of reports)
     for (const c of r.copies) {
@@ -171,6 +178,82 @@ export function planLibrarySync(
   };
 }
 
+/** What each pass touched, to recount after net no-ops are dropped. */
+interface Tracked {
+  colors: Set<string>;
+  typographies: Set<string>;
+  /** Copy head → its component's name, and whether the library deleted it. */
+  copies: Map<string, { name: string; deleted: boolean }>;
+}
+
+/**
+ * The plan without the attribute sets whose net effect is nothing, and the
+ * reports recounted on what is left. The passes can undo each other: the
+ * component pass gives a copy text its main's nodes, which lack the
+ * server's `modifiedAt` stamp of the typography, and the typography pass
+ * puts it back; a file already in sync must plan nothing.
+ */
+function withoutNetNoops(
+  file: ReplicaFile,
+  b: PlanBuilder,
+  reports: LibrarySyncReport[],
+  tracked: Map<LibrarySyncReport, Tracked>,
+): WritePlan {
+  const pruned = pruneNoopChanges(file, b.changes, new Set(b.changes), applyChanges);
+  const same = (pageId: Uuid, id: Uuid, attr: string) =>
+    deepEqual(
+      (file.data.pagesIndex[pageId]?.objects as unknown as Objects | undefined)?.[id]?.[attr],
+      (pruned.post.data.pagesIndex[pageId]?.objects as unknown as Objects | undefined)?.[id]?.[
+        attr
+      ],
+    );
+  // a text whose content ends as it was keeps its laid-out glyphs
+  const changes: Change[] = [];
+  for (const c of pruned.changes) {
+    const r = c as unknown as Rec;
+    if (r['type'] !== 'mod-obj') {
+      changes.push(c);
+      continue;
+    }
+    const pageId = r['pageId'] as Uuid;
+    const id = r['id'] as Uuid;
+    const ops = (r['operations'] as Rec[]).filter(
+      (op) => !(op['attr'] === 'positionData' && op['val'] === null && same(pageId, id, 'content')),
+    );
+    if (ops.length) changes.push({ ...r, operations: ops } as unknown as Change);
+  }
+  const out = new PlanBuilder(file);
+  out.emit(...changes);
+  for (const w of b.warnings) out.warn(w);
+  const plan = out.finish();
+  const live = new Set<string>();
+  for (const c of changes as unknown as Rec[]) if (c['id']) live.add(String(c['id']));
+  for (const r of reports) {
+    const t = tracked.get(r)!;
+    r.colors = [...t.colors].filter((id) => live.has(id)).length;
+    r.typographies = [...t.typographies].filter((id) => live.has(id)).length;
+    // each copy reports what is left of its changes (the passes' sum overstates it)
+    r.copies = r.copies.flatMap((c) => {
+      const ids = new Set<string>();
+      for (const f of [pruned.post, file]) {
+        const objects = (f.data.pagesIndex[c.pageId]?.objects ?? {}) as unknown as Objects;
+        if (objects[c.copyId])
+          for (const id of [c.copyId, ...getChildrenIds(objects, c.copyId)]) ids.add(id);
+      }
+      const own = changes.filter((x) => {
+        const rec = x as unknown as Rec;
+        const id = rec['type'] === 'mov-objects' ? rec['parentId'] : rec['id'];
+        return typeof id === 'string' && ids.has(id);
+      });
+      return own.length ? [{ ...c, attrs: attrsOf(own) }] : [];
+    });
+    const kept = r.copies.map((c) => t.copies.get(c.copyId)!).filter(Boolean);
+    r.components = [...new Set(kept.map((k) => k.name))];
+    r.deleted = [...new Set(kept.filter((k) => k.deleted).map((k) => k.name))];
+  }
+  return plan;
+}
+
 // ---------------------------------------------------------------------------
 // Components
 // ---------------------------------------------------------------------------
@@ -180,6 +263,7 @@ function syncComponents(
   libs: Map<Uuid, ReplicaFile>,
   lib: ReplicaFile,
   r: LibrarySyncReport,
+  t: Tracked,
 ): void {
   const missing = new Set<Uuid>();
   const deleted = new Set<string>();
@@ -211,6 +295,7 @@ function syncComponents(
       names.add(name);
       if (comp.deleted) deleted.add(name);
       r.copies.push({ pageId, copyId: id, componentId: comp.id, attrs: attrsOf(added) });
+      t.copies.set(id, { name, deleted: !!comp.deleted });
     }
   }
   r.components = [...names];
@@ -317,7 +402,7 @@ function mapAllNodes(content: unknown, f: (node: Rec) => Rec): unknown {
   return walk(content);
 }
 
-function syncColors(b: PlanBuilder, lib: ReplicaFile, r: LibrarySyncReport): void {
+function syncColors(b: PlanBuilder, lib: ReplicaFile, r: LibrarySyncReport, t: Tracked): void {
   const counter = { detached: 0 };
   const s = colorSyncers(lib, counter);
   const textNode = (n: Rec): Rec => {
@@ -360,7 +445,10 @@ function syncColors(b: PlanBuilder, lib: ReplicaFile, r: LibrarySyncReport): voi
         if ('content' in patch && Array.isArray(shape['positionData']))
           patch['positionData'] = mapList(shape['positionData'], textNode);
       }
-      if (b.setAttrs(pageId, shape.id as Uuid, patch)) r.colors++;
+      if (b.setAttrs(pageId, shape.id as Uuid, patch)) {
+        r.colors++;
+        t.colors.add(shape.id as string);
+      }
     }
   }
   r.detached += counter.detached;
@@ -370,7 +458,12 @@ function syncColors(b: PlanBuilder, lib: ReplicaFile, r: LibrarySyncReport): voi
 // Typographies
 // ---------------------------------------------------------------------------
 
-function syncTypographies(b: PlanBuilder, lib: ReplicaFile, r: LibrarySyncReport): void {
+function syncTypographies(
+  b: PlanBuilder,
+  lib: ReplicaFile,
+  r: LibrarySyncReport,
+  t: Tracked,
+): void {
   const typos = ((lib.data as unknown as Rec)['typographies'] ?? {}) as Record<string, Rec>;
   for (const pageId of b.scratch.data.pages) {
     for (const shape of Object.values(b.objects(pageId))) {
@@ -399,6 +492,7 @@ function syncTypographies(b: PlanBuilder, lib: ReplicaFile, r: LibrarySyncReport
         { type: 'set', attr: 'positionData', val: null, ignoreTouched: true },
       ]);
       r.typographies++;
+      t.typographies.add(shape.id as string);
       r.detached += detached;
     }
   }

@@ -23,6 +23,7 @@ import {
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
 import { buildExport, type ExportInput } from './prototype.ts';
+import { expandSetAliases } from './set-aliases.ts';
 import { fixFlexSizing, hasLayout, isFlex, isGrid, layoutItemCleanup } from './tree.ts';
 
 type Rec = Record<string, unknown>;
@@ -162,13 +163,10 @@ const LAYOUT_DEFAULTS: Record<'flex' | 'grid', Rec> = {
 export function checkSetProps(ctx: PlanContext, props: unknown): Rec {
   if (!props || typeof props !== 'object' || Array.isArray(props))
     ctx.fail('props: expected an object');
-  const p = { ...(props as Rec) };
-  const unknown = Object.keys(p).filter((k) => !SET_KEYS.includes(k));
-  if (unknown.length) {
-    ctx.fail(
-      `props: unknown key${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')} (accepted: ${SET_KEYS.join(', ')})`,
-    );
-  }
+  const x = expandSetAliases(props as Rec, SET_KEYS);
+  if (x.errors.length) ctx.fail(x.errors.join('; '));
+  if (x.read.length) ctx.warn(`props read as Penpot attributes: ${x.read.join(', ')}`);
+  const p = x.props;
   if (p['shadows'] !== undefined) {
     if (p['shadow'] !== undefined) ctx.fail('props: give either shadow or shadows, not both');
     p['shadow'] = p['shadows'];

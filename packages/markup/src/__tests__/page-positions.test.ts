@@ -1,0 +1,63 @@
+/**
+ * Page mode: a top-level layer's place on the page is its
+ * `position:absolute` + `transform:translate(x, y)`. Markup that leaves
+ * them out (a board's own markup, read with it as target, sent as the page)
+ * must not move the board to 0,0.
+ */
+import { describe, expect, it } from 'vitest';
+import { simulate } from '@penpot-tools/penpot-edit';
+import { planMarkupPatch } from '../patch.ts';
+import { toEditableMarkup } from '../serialize.ts';
+import { pageObjects } from '../shapes.ts';
+import { cardFile, sameSizeText } from './helpers.ts';
+
+const pagePlan = (file: ReturnType<typeof cardFile>['file'], markup: string) =>
+  planMarkupPatch({
+    file,
+    pageId: file.pageId,
+    target: 'page',
+    markup,
+    measureText: sameSizeText,
+  });
+
+describe('page mode keeps top-level positions the markup does not give', () => {
+  it("a board's own markup sent as the page: text edited, board not moved", async () => {
+    const { file, ids } = cardFile();
+    const own = await toEditableMarkup(file, [ids.card], { pageId: file.pageId });
+    expect(own).not.toMatch(/translate\(100px/);
+    const p = await pagePlan(file, own.replace('Hello card', 'Hello there'));
+    const post = pageObjects(simulate(file, p.changes).post, file.pageId);
+    expect(post[ids.card]).toMatchObject({ x: 100, y: 100 });
+    expect(post[ids.title]).toMatchObject({ x: 120, y: 120 });
+    expect(p.diff.map((d) => d.path)).toEqual(['Card / Title']);
+    expect(p.warnings.join('\n')).toMatch(
+      /"Card" \(frame [0-9a-f]+\): top-level layer without its page position/,
+    );
+  });
+
+  it('a rotation in a position-less top-level element is kept with its place', async () => {
+    const { file, ids } = cardFile();
+    const own = await toEditableMarkup(file, [ids.card], { pageId: file.pageId });
+    const rotated = own.replace(
+      /(data-name="Card"[^>]*style=")position:relative;/,
+      '$1transform:rotate(90deg);',
+    );
+    expect(rotated).toContain('transform:rotate(90deg)');
+    const p = await pagePlan(file, rotated);
+    const post = pageObjects(simulate(file, p.changes).post, file.pageId);
+    // same box (Penpot keeps the unrotated selrect), rotated about its centre
+    expect(post[ids.card]).toMatchObject({ x: 100, y: 100, rotation: 90 });
+  });
+
+  it('page markup still moves a board through its translate()', async () => {
+    const { file, ids } = cardFile();
+    const page = await toEditableMarkup(file, [], { pageId: file.pageId });
+    const p = await pagePlan(
+      file,
+      page.replace('translate(100px, 100px)', 'translate(150px, 80px)'),
+    );
+    const post = pageObjects(simulate(file, p.changes).post, file.pageId);
+    expect(post[ids.card]).toMatchObject({ x: 150, y: 80 });
+    expect(p.warnings.join('\n')).not.toMatch(/without its page position/);
+  });
+});

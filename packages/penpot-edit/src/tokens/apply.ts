@@ -17,6 +17,7 @@
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import { type ShapeRecord } from '../apply/util.ts';
 import { checkSelector, didYouMean, findShapes, SelectorError } from '../find/index.ts';
+import { tokenHint } from '../suggest.ts';
 import type { Selector } from '../find/index.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import {
@@ -199,7 +200,7 @@ export function resolveForApply(b: PlanBuilder, name: string): ResolvedToken {
   let r = active.get(name);
   if (!r) {
     const owner = b.work.tokens?.sets.find((s) => s.tokens.some((t) => t.name === name));
-    if (!owner) b.fail(`token "${name}" does not exist in any set`);
+    if (!owner) b.fail(`token "${name}" does not exist in any set${tokenHint(b.work, name)}`);
     const forced = resolveTokens(b.work, { forceSetId: owner.id });
     r = forced.get(name)!;
     b.warn(

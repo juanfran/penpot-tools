@@ -40,6 +40,7 @@ import { propagateInto } from './apply.ts';
 import { changesTokenLibrary } from './resync.ts';
 import { PlanBuilder, type TokenWritePlan } from './plan.ts';
 import { ALL_NOOP } from '../noop.ts';
+import { didYouMeanNames, tokenHint } from '../suggest.ts';
 import {
   baseFontSizeOf,
   findReferences,
@@ -232,11 +233,17 @@ function findToken(
   if (set) {
     const s = needSet(b, set);
     const token = s.tokens.find((t) => t.name === name);
-    if (!token) b.fail(`token "${name}" not found in set "${s.name}"`);
+    if (!token)
+      b.fail(
+        `token "${name}" not found in set "${s.name}"${didYouMeanNames(
+          name,
+          s.tokens.map((t) => t.name),
+        )}`,
+      );
     return { set: s, token };
   }
   const owners = lib(b).sets.filter((s) => s.tokens.some((t) => t.name === name));
-  if (owners.length === 0) b.fail(`token "${name}" not found`);
+  if (owners.length === 0) b.fail(`token "${name}" not found${tokenHint(b.work, name)}`);
   if (owners.length > 1) {
     b.fail(
       `token "${name}" exists in several sets (${owners.map((s) => s.name).join(', ')}); say which with "set"`,

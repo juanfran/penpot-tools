@@ -97,6 +97,7 @@ export {
 export {
   executeWrite,
   executeUndo,
+  writeRenderer,
   defaultValidator,
   type ExecuteWriteArgs,
   type BaseOf,
@@ -109,6 +110,7 @@ export * from './client/index.ts';
 // Planners.
 export * from './ops/index.ts';
 export * from './find/index.ts';
+export { tokenHint } from './suggest.ts';
 export * from './pages/index.ts';
 export * from './tokens/index.ts';
 export * from './library/index.ts';
