@@ -262,7 +262,7 @@ export function createServer(opts: CreateServerOptions): McpServer {
 
 /** What calls without fileId use when the session has a working file. */
 function sessionLine(w: WorkingFile, sel: McpSelection | undefined): string {
-  const where = `file ${w.fileId}${w.pageId ? ` page ${w.pageId}` : ''} (${sourceText({ from: 'session', why: w.why })})`;
+  const where = `file ${w.fileId}${w.pageId ? ` page ${w.pageId}` : ''} (${sourceText({ from: 'session', why: w.why }).replace(/^session file: /, '')})`;
   return viewerMovedAway(w, sel)
     ? `\nsession file: ${where}; the viewer moved to another file since, so calls without fileId follow the viewer.`
     : `\nsession file: ${where}; calls without fileId use it${sel && sel.fileId !== w.fileId ? ', not the viewer selection' : ''}.`;
