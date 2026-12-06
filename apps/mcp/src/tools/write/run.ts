@@ -265,6 +265,74 @@ export function foldLayoutOnly(diff: readonly DiffEntry[], objects: FoldObjects)
   return out;
 }
 
+type PosObjects = Record<
+  string,
+  {
+    x?: number;
+    y?: number;
+    parentId?: string;
+    layout?: string;
+    layoutItemAbsolute?: boolean;
+  }
+>;
+type Pos = { x: number; y: number };
+
+/** x/y of every layer of a page, before a write changes the replica. */
+export function positionsOf(objects: PosObjects | undefined): Map<string, Pos> {
+  const out = new Map<string, Pos>();
+  for (const [id, o] of Object.entries(objects ?? {}))
+    if (typeof o.x === 'number' && typeof o.y === 'number') out.set(id, { x: o.x, y: o.y });
+  return out;
+}
+
+const GEOMETRY = new Set(['x', 'y', 'selrect', 'points']);
+
+/**
+ * Layers a write put somewhere else on the page (`moved 0,120 → 0,0`): the
+ * ones that moved on their own, not with their parent nor by their flex /
+ * grid board's layout. Folded diff entries of those layers lose their
+ * x/y/selrect/points attributes for the label.
+ */
+export function positionMoves(
+  before: ReadonlyMap<string, Pos>,
+  after: PosObjects | undefined,
+  diff: readonly DiffEntry[],
+): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!after) return out;
+  const delta = (id: string) => {
+    const a = before.get(id);
+    const b = after[id];
+    if (!a || typeof b?.x !== 'number' || typeof b.y !== 'number') return undefined;
+    return { dx: b.x - a.x, dy: b.y - a.y, a, b: { x: b.x, y: b.y } };
+  };
+  const n = (v: number) => String(Math.round(v * 100) / 100);
+  for (const d of diff) {
+    if (d.kind !== 'modified' || !d.attrs?.some((a) => a === 'x' || a === 'y')) continue;
+    const m = delta(d.id);
+    if (!m || (Math.abs(m.dx) < 0.5 && Math.abs(m.dy) < 0.5)) continue;
+    const pid = after[d.id]?.parentId;
+    const parent = pid && pid !== ROOT_ID ? after[pid] : undefined;
+    if (parent) {
+      const laidOut =
+        (parent.layout === 'flex' || parent.layout === 'grid') && !after[d.id]?.layoutItemAbsolute;
+      const p = delta(pid!);
+      if (laidOut || (p && Math.abs(p.dx - m.dx) < 0.5 && Math.abs(p.dy - m.dy) < 0.5)) continue;
+    }
+    out.set(d.id, `moved ${n(m.a.x)},${n(m.a.y)} → ${n(m.b.x)},${n(m.b.y)}`);
+  }
+  return out;
+}
+
+function withMoves(diff: readonly DiffEntry[], moves: ReadonlyMap<string, string>): DiffEntry[] {
+  if (!moves.size) return [...diff];
+  return diff.map((d) => {
+    const label = moves.get(d.id);
+    if (!label || d.kind !== 'modified') return d;
+    return { ...d, attrs: [label, ...(d.attrs ?? []).filter((a) => !GEOMETRY.has(a))] };
+  });
+}
+
 export function formatDiff(diff: readonly DiffEntry[]): string[] {
   const lines: string[] = [];
   const order: DiffEntry['kind'][] = ['created', 'deleted', 'moved', 'modified'];
@@ -458,6 +526,10 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   // One call = one decision: all of it or nothing, unless the tool opted out.
   const plan = call.atomic === false ? measured.plan : { ...measured.plan, atomic: true };
   const basedOn = call.basedOn ?? (call.markup ? undefined : readBase(ctx, fileId));
+  // where the page's layers were, for the diff's `moved a → b` labels
+  const before = positionsOf(
+    (ctx.store.peek(fileId as never) ?? call.base).data.pagesIndex[pageId]?.objects as never,
+  );
   const res = await executeWrite({
     client: ctx.client,
     store: ctx.store,
@@ -497,13 +569,19 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     status === 'refused' || status === 'rejected' ? call.plan.diff : res.plan.diff
   ).filter((d) => !d.pageId || !call.summarisedPages?.has(d.pageId));
   if (diff.length) {
-    lines.push(`${failed ? 'planned (not written)' : 'diff'}: ${kindCounts(diff)}`);
+    const after = failed
+      ? undefined
+      : ((res.preview ?? ctx.store.peek(fileId as never) ?? call.base).data.pagesIndex[pageId]
+          ?.objects as unknown as (FoldObjects & PosObjects) | undefined);
+    const moves = positionMoves(before, after, diff);
+    lines.push(
+      `${failed ? 'planned (not written)' : 'diff'}: ${kindCounts(diff)}` +
+        (moves.size ? ` (${moves.size} repositioned)` : ''),
+    );
     // A markup patch re-lays out what an edit moves: fold those layers per board.
-    const objects = call.tool.startsWith('write_markup')
-      ? ((res.preview ?? ctx.store.peek(fileId as never) ?? call.base).data.pagesIndex[pageId]
-          ?.objects as unknown as FoldObjects | undefined)
-      : undefined;
-    lines.push(...formatDiff(objects ? foldLayoutOnly(diff, objects) : diff));
+    const objects = call.tool.startsWith('write_markup') ? after : undefined;
+    const labelled = withMoves(diff, moves);
+    lines.push(...formatDiff(objects ? foldLayoutOnly(labelled, objects) : labelled));
   }
   const sync = res.plan.componentSync;
   if (sync?.copies && !failed) {

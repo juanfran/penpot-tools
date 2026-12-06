@@ -2,10 +2,11 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { PenpotApiError, planPages, type PageOp, type Uuid } from '@penpot-tools/penpot-edit';
 import { engine } from '../../runtime.ts';
+import { rememberFile } from '../../session.ts';
 import { requireWriteToken } from '../../state.ts';
 import { draftsProject } from '../files.ts';
 import { fail, guard, ok } from '../result.ts';
-import { pageName, resolveIds, targetLine } from '../target.ts';
+import { pageName, resolveIds, StaleSelectionError, targetLine } from '../target.ts';
 import { runWrite } from './run.ts';
 import { assertOps, opNames } from './op-specs.ts';
 import { opSchema, WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
@@ -83,19 +84,28 @@ async function fileOp(
     let projectId = typeof op['projectId'] === 'string' ? op['projectId'] : undefined;
     const ctx = await engine();
     if (!projectId) {
-      const ids = await resolveIds({ fileId: fileIdArg });
+      // The file is gone (a stale viewer selection): never guess a project.
+      const gone = async (fileId: string, teamId: string | undefined) => {
+        const drafts = teamId ? await draftsProject(ctx, teamId) : undefined;
+        return fail(
+          `pages: create-file: file ${fileId} no longer exists, so its project is unknown. Pass projectId` +
+            (drafts ? ` (the selected team's Drafts: "${drafts}")` : '') +
+            '; list_files lists the projects.',
+        );
+      };
+      let ids;
+      try {
+        ids = await resolveIds({ fileId: fileIdArg });
+      } catch (err) {
+        if (err instanceof StaleSelectionError)
+          return gone(err.selection.fileId, err.selection.teamId);
+        throw err;
+      }
       try {
         projectId = (await ctx.store.get(ids.fileId as never)).projectId;
       } catch (err) {
         if (!(err instanceof PenpotApiError && err.status === 404)) throw err;
-        // The file is gone (a stale viewer selection): never guess a project.
-        const teamId = ids.from === 'selection' ? ids.selection?.teamId : undefined;
-        const drafts = teamId ? await draftsProject(ctx, teamId) : undefined;
-        return fail(
-          `pages: create-file: file ${ids.fileId} no longer exists, so its project is unknown. Pass projectId` +
-            (drafts ? ` (the selected team's Drafts: "${drafts}")` : '') +
-            '; list_files lists the projects.',
-        );
+        return gone(ids.fileId, ids.from === 'selection' ? ids.selection?.teamId : undefined);
       }
       if (!projectId)
         return fail('pages: create-file: pass projectId (the current file has none).');
@@ -105,10 +115,12 @@ async function fileOp(
     const f = await ctx.client.createFile(projectId as Uuid, name);
     const created = await ctx.store.get(f.id);
     const first = created.data.pages[0] as string;
+    // the session works on it from now on: calls without fileId go there
+    rememberFile(f.id, first, 'created');
     return ok(
       `pages: created file "${f.name}" ${f.id} in project ${projectId} · revn ${created.revn}\n` +
         `first page "${pageName(created, first)}" ${first}\n` +
-        `next: write tools with fileId: "${f.id}", pageId: "${first}".`,
+        `This session's calls without fileId now use this file (not the viewer selection).`,
     );
   }
   const ids = await resolveIds({ fileId: fileIdArg });

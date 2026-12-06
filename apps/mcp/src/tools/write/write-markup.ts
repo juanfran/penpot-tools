@@ -2,10 +2,12 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
   describeLanded,
+  parseHtml,
   planMarkupImport,
   planMarkupPatch,
   tokenizeHint,
   type InstanceReport,
+  type MElement,
 } from '@penpot-tools/markup';
 import {
   composePlans,
@@ -26,7 +28,8 @@ import {
   parseMarkupHeader,
 } from '../markup-header.ts';
 import { fail, guard } from '../result.ts';
-import { pageOf, resolveIds, targetLine, type Target } from '../target.ts';
+import { rememberFile } from '../../session.ts';
+import { pageForShapes, pageOf, resolveIds, targetLine, type Target } from '../target.ts';
 import { libsOf } from './components.ts';
 import { runWrite } from './run.ts';
 import { WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
@@ -40,6 +43,19 @@ function withUploads(file: ReplicaFile): ReplicaFile {
   const media = ((file.data as { media?: Record<string, unknown> }).media ??= {});
   for (const m of ups.values()) media[m.id] ??= { ...m };
   return file;
+}
+
+/**
+ * The layer a header-less patch describes: the data-id of the markup's one
+ * root element, when it is a layer of the file (any page). Undefined for
+ * several roots, a new root or an unknown id.
+ */
+export function existingRoot(file: ReplicaFile, markup: string): string | undefined {
+  const roots = parseHtml(markup).nodes.filter((n): n is MElement => n.type === 'element');
+  const id = roots.length === 1 ? roots[0]!.attrs.get('data-id') : undefined;
+  if (!id || id === ROOT) return undefined;
+  const on = (p: string) => !!file.data.pagesIndex[p as never]?.objects[id as never];
+  return (file.data.pages as string[]).some(on) ? id : undefined;
 }
 
 /** `copies: "Day row" ×8 (Day row / State=Default) · 16 overrides` */
@@ -97,9 +113,11 @@ export function registerWriteMarkupTool(server: McpServer): void {
       let ids: Target;
       if (mode === 'patch' && !args.fileId && header.fileId) {
         const { selection } = await readState();
+        const pid = args.pageId ?? header.pageId;
+        rememberFile(header.fileId, pid);
         ids = {
           fileId: header.fileId,
-          pageId: args.pageId ?? header.pageId,
+          ...(pid ? { pageId: pid } : {}),
           selection,
           from: 'markup',
         };
@@ -110,7 +128,15 @@ export function registerWriteMarkupTool(server: McpServer): void {
       const ctx = await engine(token);
       if (args.screenshot && !args.dryRun) prewarmRenderer(ctx);
       const current = withUploads(await ctx.store.get(ids.fileId as never));
-      const pageId = pageOf(current, ids.pageId);
+      // A patch without its header line: the target is the one root
+      // element's data-id (never the whole page, whose top-level layers
+      // would be placed where that markup does not say).
+      const headerless = mode === 'patch' && !header.target;
+      const inferred = headerless && !args.target ? existingRoot(current, args.markup) : undefined;
+      const pageId =
+        inferred && !args.pageId
+          ? pageForShapes(current, undefined, [inferred], ids.pageId).pageId
+          : pageOf(current, ids.pageId);
       const catalog = await fontCatalog(ctx, current.teamId);
       const penpot = textOptions(ctx);
       const warnings: string[] = [];
@@ -184,12 +210,27 @@ export function registerWriteMarkupTool(server: McpServer): void {
       }
 
       // patch -----------------------------------------------------------------
-      let target = args.target ?? header.target;
+      let target = args.target ?? header.target ?? inferred;
       if (!target) {
         const sel = ids.selection;
         target = sel && sel.fileId === ids.fileId && sel.shapeId ? sel.shapeId : 'page';
       }
       if (target === ROOT) target = 'page';
+      if (headerless) {
+        const name = (current.data.pagesIndex[pageId as never]?.objects as never)?.[target]?.[
+          'name'
+        ];
+        const dropped = /Editable markup of/.test(args.markup)
+          ? ' (get_html puts it right above "Editable markup of…": send its text back whole)'
+          : '';
+        const how =
+          target === 'page'
+            ? 'target: the page (top-level layers keep their place unless the markup positions them)'
+            : `target: ${target === inferred ? "the root element's data-id" : args.target ? 'as passed' : 'the viewer selection'}, "${name ?? target}"`;
+        warnings.push(
+          `no <!-- penpot … --> header line${dropped}. ${how}. Without it, changes others made since your read are not checked and may be reverted.`,
+        );
+      }
       // The markup is diffed against what it was read from (plus the patches
       // sent from it): edits made since by any other write — edit, tokens,
       // components, another markup, another session — then fail their

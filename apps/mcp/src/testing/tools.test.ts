@@ -1857,8 +1857,9 @@ describe('read tools', () => {
     const first = await overviewOf({ fileId: fx.file.id });
     expect(first.pageId).toBe(blank);
     expect(first.note).toBe(
-      `no pageId: read the first page "Blank" of file "Recipe app" (the viewer shows another file). Other pages: "Page 1" ${p0}.`,
+      `no pageId: read the first page "Blank" of file "Recipe app" (the viewer shows another file). Other pages: "Page 1" ${p0}. Said once per file.`,
     );
+    // told once per session and file: every read tool reads that page, quietly
     for (const [tool, extra] of [
       ['get_html', {}],
       ['get_html', { editable: true }],
@@ -1867,7 +1868,8 @@ describe('read tools', () => {
     ] as const) {
       const res = await h!.callTool(tool, { fileId: fx.file.id, ...extra });
       expect(res.isError, `${tool}: ${res.text}`).toBe(false);
-      expect(res.text, tool).toContain('note: no pageId: read the first page "Blank"');
+      expect(res.text, tool).not.toContain('note: no pageId');
+      if (tool === 'get_html' && 'editable' in extra) expect(res.text).toContain(`page=${blank}`);
     }
 
     // a layer id: the page that holds it (not the first), whatever the viewer shows
@@ -1902,7 +1904,7 @@ describe('read tools', () => {
     await h!.writeState({ baseUrl: h!.penpot.url } as never);
     const none = await overviewOf({ fileId: fx.file.id });
     expect(none.pageId).toBe(blank);
-    expect(none.note).toMatch(/the viewer shows no file/);
+    expect(none.note).toBeUndefined();
 
     // the note names at most 10 other pages
     await h!.callTool('pages', {
@@ -1910,7 +1912,8 @@ describe('read tools', () => {
       ops: Array.from({ length: 11 }, (_, i) => ({ op: 'create', name: `P${i}` })),
     });
     const many = await overviewOf({ fileId: fx.file.id });
-    expect(many.note).toMatch(/"P8" [0-9a-f-]{36} … \+2 more\.$/);
+    // other pages now: told again
+    expect(many.note).toMatch(/viewer shows no file.*"P8" [0-9a-f-]{36} … \+2 more\. Said once/);
   }, 60_000);
 
   it('get_screenshot falls back to an APPROXIMATE preview when Penpot cannot render', async () => {
@@ -1969,7 +1972,12 @@ describe('file discovery', () => {
     expect(sel.text).toMatch(new RegExp(`warning: file ${GONE} no longer exists .*list_files`));
     const html = await h!.callTool('get_html', { editable: true });
     expect(html.isError).toBe(true);
-    expect(html.text).toMatch(/HTTP 404 object-not-found.*list_files lists the files/);
+    expect(html.text).toMatch(
+      new RegExp(`viewer selection points to file ${GONE}, which no longer exists.*list_files`),
+    );
+    // a fileId given wins, and a 404 still points at list_files
+    const gone = await h!.callTool('get_html', { fileId: GONE, editable: true });
+    expect(gone.text).toMatch(/HTTP 404 object-not-found.*list_files lists the files/);
     const created = await h!.callTool('pages', { ops: [{ op: 'create-file', name: 'New' }] });
     expect(created.isError).toBe(true);
     expect(created.text).toBe(
