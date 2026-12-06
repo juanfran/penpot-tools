@@ -4,7 +4,11 @@
  * flows; export presets) and the overview's compact per-layer fields. Printed
  * in the vocabulary the `edit` ops take (`penpot://guide/prototype`).
  */
-import { interactionToInput, type InteractionInput } from '@penpot-tools/penpot-edit';
+import {
+  hasDestination,
+  interactionToInput,
+  type InteractionInput,
+} from '@penpot-tools/penpot-edit';
 
 type Rec = Record<string, unknown>;
 type Objects = Record<string, Rec | undefined>;
@@ -154,16 +158,15 @@ export function prototypeSection(
     const list = interactionsOf(s);
     if (inScope(id)) {
       list.forEach((i, k) =>
-        links.push(
-          `- ${who(id)}${list.length > 1 ? ` #${k}` : ''}: ${describeInteraction(objects, i, id)}`,
-        ),
+        links.push(`- ${who(id)} #${k}: ${describeInteraction(objects, i, id)}`),
       );
       const ex = exportsOf(s);
       if (ex.length) exports.push(`- ${who(id)}: ${ex.map(exportLabel).join(', ')}`);
     } else if (scope) {
       for (const i of list) {
         const d = i['destination'];
-        if (typeof d === 'string' && scope.has(d))
+        // a stale destination (open-url, prev-screen) leads nowhere
+        if (typeof d === 'string' && scope.has(d) && hasDestination(i))
           incoming.push(`- ${who(id)}: ${describeInteraction(objects, i, id, { ids: false })}`);
       }
     }

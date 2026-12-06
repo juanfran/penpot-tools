@@ -611,7 +611,7 @@ describe('edit', () => {
     expect(html.text).toMatch(/Flows: "Flow 1" starts at "Recipe card"/);
     expect(html.text).toMatch(
       new RegExp(
-        `\`\\.[\\w-]+\` "Cook button" \\(board\\) ${fx.ids.button}: click → navigate "Note" \\(${fx.ids.note}\\)`,
+        `\`\\.[\\w-]+\` "Cook button" \\(board\\) ${fx.ids.button} #0: click → navigate "Note" \\(${fx.ids.note}\\)`,
       ),
     );
     expect(html.text).toMatch(

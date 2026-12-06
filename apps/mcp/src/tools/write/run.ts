@@ -270,10 +270,14 @@ export function formatDiff(diff: readonly DiffEntry[]): string[] {
     const of = diff.filter((d) => d.kind === k);
     return k === 'created' || k === 'deleted' ? fold(of) : of;
   });
+  // two layers with the same path (a board and its copy) are told apart by id
+  const pathOf = (d: DiffEntry) => d.path || d.name || d.id;
+  const ids = new Map<string, Set<string>>();
+  for (const d of sorted) ids.set(pathOf(d), (ids.get(pathOf(d)) ?? new Set()).add(d.id));
   for (const d of sorted.slice(0, MAX_DIFF_LINES)) {
-    const path = d.path || d.name || d.id;
+    const path = pathOf(d);
     const attrs = d.attrs?.length ? ` [${d.attrs.join(', ')}]` : '';
-    const id = d.kind === 'created' ? ` ${d.id}` : '';
+    const id = d.kind === 'created' || (ids.get(path)?.size ?? 0) > 1 ? ` ${d.id}` : '';
     const inside = 'inside' in d && d.inside ? ` (+${d.inside} inside)` : '';
     lines.push(`${SIGIL[d.kind]} ${path}${attrs}${id}${inside}`);
   }
