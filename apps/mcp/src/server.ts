@@ -299,7 +299,8 @@ function registerReadTools(server: McpServer): void {
       const w = agentWrite();
       const viewer = await viewerNow();
       const session = w ? sessionLine(w, viewer.selection, viewer.at) : '';
-      if (!w) await requireSelection();
+      // (an unreadable state file: the selection last seen, as every call)
+      if (!w && !viewer.selection) await requireSelection();
       const sel = viewer.selection;
       if (!sel) return ok(`no viewer selection${session}`);
       // No token yet: the selection is still worth returning.

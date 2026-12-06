@@ -35,9 +35,15 @@ export interface AgentWrite {
 
 let lastWrite: AgentWrite | undefined;
 /** The viewer selection as last seen, and when it last changed. */
-let viewerSeen:
-  | { key: string; at: number; selection: { fileId: string; pageId: string } | undefined }
-  | undefined;
+/** The selection as read: its layer and team too (an unreadable state file keeps them). */
+export interface SeenSelection {
+  fileId: string;
+  pageId: string;
+  shapeId?: string;
+  teamId?: string;
+}
+
+let viewerSeen: { key: string; at: number; selection: SeenSelection | undefined } | undefined;
 /** A session file found gone (404), said once by the next call. */
 let goneFile: string | undefined;
 let clock = 0;
@@ -101,19 +107,23 @@ const stampOf = (iso: string | undefined): number | undefined => {
  * stamps (0 without).
  */
 export function observeViewer(
-  sel: { fileId: string; pageId: string } | undefined,
+  sel: SeenSelection | undefined,
   stamps: { selectionChangedAt?: string; updatedAt?: string } = {},
 ): number {
   const key = sel ? `${sel.fileId}|${sel.pageId}` : '';
   const chosen = stampOf(stamps.selectionChangedAt);
   const updated = stampOf(stamps.updatedAt);
-  const selection = sel ? { fileId: sel.fileId, pageId: sel.pageId } : undefined;
+  const selection = sel ? { ...sel } : undefined;
   if (!viewerSeen) {
     viewerSeen = { key, at: chosen ?? updated ?? 0, selection };
-  } else if (chosen !== undefined && viewerSeen.key === key) {
-    // the viewer dates its own choice; same place: only a later choice moves it
-    viewerSeen = { key, at: Math.max(viewerSeen.at, chosen), selection };
-  } else if (viewerSeen.key !== key) {
+  } else if (viewerSeen.key === key) {
+    // same file and page (a layer click, a login): only a later choice of it moves it
+    viewerSeen = {
+      key,
+      at: chosen !== undefined ? Math.max(viewerSeen.at, chosen) : viewerSeen.at,
+      selection,
+    };
+  } else {
     const stamp = chosen ?? updated;
     viewerSeen = {
       key,
@@ -125,9 +135,7 @@ export function observeViewer(
 }
 
 /** The viewer selection as last seen, and when it changed (an unreadable state file keeps it). */
-export function lastSeenViewer():
-  | { selection: { fileId: string; pageId: string } | undefined; at: number }
-  | undefined {
+export function lastSeenViewer(): { selection: SeenSelection | undefined; at: number } | undefined {
   return viewerSeen && { selection: viewerSeen.selection, at: viewerSeen.at };
 }
 
