@@ -45,6 +45,15 @@ describe("topLevel: 'page': artboards", () => {
     expect(built.warnings.join('\n')).not.toMatch(/page width|viewport|one document/);
   });
 
+  it('the row is packed with the width Penpot gives a hugging board (padding as written)', async () => {
+    const built = await page(
+      `<div data-name="Set" data-variants="S" style="display:flex;gap:8px;padding:8px"><div style="display:flex;padding:4px;border:1px solid #000"><div style="width:20px;height:10px;background:#000"></div></div></div><div data-name="Next" style="width:10px;height:10px"></div>`,
+    );
+    // Chromium: 8 + (1 + 4 + 20 + 4 + 1) + 8 = 46; Penpot hugs the bordered child at 28: 44
+    expect(named(built, 'Set')['width']).toBe(46);
+    expect(named(built, 'Next')['x']).toBe(1144);
+  });
+
   it('data-viewport is the width a screen fills; width:100% alone takes the 1440 page width', async () => {
     const screen = await page(
       `<div data-name="Screen" data-viewport="390" style="width:100%;display:flex;flex-direction:column"><div style="height:40px;background:#333"></div></div>${SET}`,

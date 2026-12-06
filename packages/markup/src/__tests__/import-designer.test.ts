@@ -80,8 +80,10 @@ describe('import: a designer’s set + screen', () => {
     expect(set!['layoutItemHSizing']).toBe('auto');
     expect(Number(set!['width'])).toBeLessThan(400);
     expect(login).toMatchObject({ name: 'Login', y: 0, width: 390 });
-    expect(Number(login!['x'])).toBeGreaterThanOrEqual(Number(set!['width']) + 100);
-    expect(plan.warnings.filter((w) => /import viewport/.test(w))).toEqual([]);
+    // packed with the width Penpot's layout gives the set (whole px)
+    expect(Number(login!['x']) - Number(set!['width'])).toBeGreaterThan(99);
+    expect(Number(login!['x']) - Number(set!['width'])).toBeLessThan(101);
+    expect(plan.warnings.filter((w) => /import viewport|page width/.test(w))).toEqual([]);
   });
 
   it('copies keep their main’s size and sizing; the card hugs its height', async () => {

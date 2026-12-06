@@ -110,6 +110,18 @@ function contentSizer(shapes: readonly Rec[], deep = false) {
   return { byId, kidsOf, contentSize };
 }
 
+/**
+ * The size Penpot's layout gives a board on `axis`: its content size where
+ * it hugs a flex layout (children counted by their own content, padding as
+ * written: a bordered child hugs smaller than Chromium drew it), else its
+ * stored size.
+ */
+export function laidOutSize(shapes: readonly Rec[], s: Rec, axis: Axis): number {
+  const stored = (s[dimKey(axis)] as number | null) ?? 0;
+  if (s[sizingKey(axis)] !== 'auto' || s['layout'] !== 'flex') return stored;
+  return contentSizer(shapes, true).contentSize(s, axis);
+}
+
 export function resolveFillInHug(shapes: readonly Rec[]): void {
   const { kidsOf, contentSize } = contentSizer(shapes);
 

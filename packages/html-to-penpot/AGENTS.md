@@ -420,7 +420,9 @@ page width (`data-penpot-page`). Both warn how to get separate boards.
 `packTops` moves each row element (`data-penpot-row`, with its subtree) to
 its slot: side by side in document order, `PLACEMENT_GAP` apart, top-aligned
 at `rootPosition` (else `placeFreeSpot`); `repackRow` (index.ts) re-packs
-the roots with the final tree's sizes (after text fitting). An artboard with
+the roots with the final tree's sizes (after text fitting), a hugging flex
+root at the width Penpot's layout gives it (`laidOutSize`: padding as
+written, so a bordered child hugs smaller than Chromium drew it). An artboard with
 `left` / `top` not both 0 (static, absolute, fixed) is placed at those page
 coordinates (`data-penpot-anchored`, warned over existing content); others
 (`inset:0`, `right` / `bottom` alone) go in the row. A single top-level

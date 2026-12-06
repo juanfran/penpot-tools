@@ -1,11 +1,6 @@
 import type { Uuid } from '@penpot-tools/converter/types';
 import { penpotFontCatalog } from '@penpot-tools/penpot-text';
-import {
-  familyHint,
-  measureHtml,
-  viewportWidth,
-  type MeasureInput,
-} from './measure/headless';
+import { familyHint, measureHtml, viewportWidth, type MeasureInput } from './measure/headless';
 import {
   ANCHORED_ATTR,
   bodyAttrs,
@@ -26,6 +21,7 @@ import { mergeFittedNodes, textFitOverrides } from './build/text-fit';
 import { penpotFontsCss } from './build/fonts';
 import { overlapping, PLACEMENT_GAP, placeFreeSpot } from './build/placement';
 import { isFixedLength } from './layout/layout-item';
+import { laidOutSize } from './layout/fill-in-hug';
 import { regObjectsChange, shapesToAddChanges } from './changes/builder';
 import { resolveTypographies, typographyFamily } from './build/typography';
 import type { BuildContext, BuiltShapes, ChangeBundle, MeasuredNode } from './types';
@@ -238,6 +234,8 @@ function repackRow(
     if (!root || !sr) continue;
     cursor ??= sr.x;
     const dx = cursor - sr.x;
+    // the width Penpot's layout pass will give it (a hugging board)
+    const width = laidOutSize(tree.shapes as never, root as never, 'h');
     if (Math.abs(dx) > 0.01) {
       const stack = [root.id as string];
       while (stack.length) {
@@ -248,7 +246,7 @@ function repackRow(
         stack.push(...(kids.get(sid) ?? []));
       }
     }
-    cursor += slotWidth(sr.width) + gap;
+    cursor += slotWidth(width) + gap;
   }
 }
 
