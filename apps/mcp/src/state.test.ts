@@ -246,3 +246,26 @@ describe('explainPenpotError', () => {
     expect(r.message).toMatch(/error-reports:read/);
   });
 });
+
+describe('readState: an unreadable state file', () => {
+  it('reads as the last state read from it (token, instance, selection); a missing one as empty', async () => {
+    const good = {
+      token: 'tok',
+      baseUrl: 'http://penpot.test',
+      selection: { fileId: 'f', pageId: 'p', shapeId: 's' },
+    };
+    await writeFile(stateFile, JSON.stringify(good));
+    expect(await readState()).toEqual(good);
+    for (const junk of ['{ not json', '', 'null', '[]']) {
+      await writeFile(stateFile, junk);
+      expect(await readState()).toEqual(good);
+      expect(readStateSync()).toEqual(good);
+    }
+    await expect(requireToken()).resolves.toBe('tok');
+    await rm(stateFile);
+    expect(await readState()).toEqual({});
+    // gone, then back as junk: nothing stands for it
+    await writeFile(stateFile, '{ not json');
+    expect(await readState()).toEqual({});
+  });
+});

@@ -9,19 +9,15 @@ import {
 } from '#/components/page-header';
 import { recordFileAccessFn } from '#/lib/server/file-access';
 import { setSelectionFn } from '#/lib/server/penpot-api';
-import {
-  usePageSelection,
-  useRecordSelection,
-  type ViewerSelection,
-} from '#/lib/use-page-selection';
-
-const sendSelection = (data: ViewerSelection) => setSelectionFn({ data });
+import { useWorkspaceSelection, type ViewerSelection } from '#/lib/use-page-selection';
 import { useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, redirect } from '@tanstack/react-router';
 import type { DesignCommentThread } from '@penpot-tools/converter/comments';
 import { Suspense, useEffect, useRef, useState, type Ref } from 'react';
 import { Loader2 } from 'lucide-react';
 import { z } from 'zod';
+
+const sendSelection = (data: ViewerSelection) => setSelectionFn({ data });
 
 export const Route = createFileRoute('/workspace/$fileId/$pageId')({
   validateSearch: z.object({
@@ -189,7 +185,11 @@ function RouteComponent() {
   const { teamId, shapeId } = Route.useSearch();
   const navigate = Route.useNavigate();
   const initialShapeIdRef = useRef(shapeId);
-  const [selectedShapeId, setSelectedShapeId] = usePageSelection(fileId, pageId);
+  // what the UI shows, recorded for the MCP (a reload shows no layer: the stored one is cleared)
+  const [selectedShapeId, setSelectedShapeId] = useWorkspaceSelection(
+    { fileId, pageId, teamId },
+    sendSelection,
+  );
   const [activeThreadId, setActiveThreadId] = useState<string | undefined>();
   // Switching pages closes the open thread card (and it stays closed when
   // coming back). Reset during render rather than in an effect, so the stale
@@ -216,9 +216,6 @@ function RouteComponent() {
   useEffect(() => {
     void recordFileAccessFn({ data: { fileId, teamId } });
   }, [fileId, teamId]);
-
-  // what the UI shows (a reload shows no layer: the stored one is cleared)
-  useRecordSelection({ fileId, pageId, shapeId: selectedShapeId, teamId }, sendSelection);
 
   const handleGoToShape = (id: string) => {
     renderRef.current?.goToShape(id);
