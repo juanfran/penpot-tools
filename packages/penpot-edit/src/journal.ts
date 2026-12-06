@@ -128,11 +128,23 @@ export class Journal {
     }
     for (const f of failures) refused.push(`changed after write ${writeId}: ${f.reason}`);
     const failedKeys = new Set(failures.map((f) => entityKey(f)));
-    const { kept, dropped } = partitionChanges(
-      file,
-      relaxDerived(file, entry.inverse, derived),
-      failedKeys,
+    const parts = partitionChanges(file, relaxDerived(file, entry.inverse, derived), failedKeys);
+    const { dropped } = parts;
+    // The inverse of a move restores the old parent's order too. With every
+    // move and edit refused, that order alone undoes nothing the write did
+    // (unless the write itself reordered that parent): refused, not "undone".
+    const reordered = new Set(
+      (entry.changes as unknown as Array<Record<string, unknown>>)
+        .filter((c) => c['type'] === 'reorder-children')
+        .map((c) => String(c['parentId'])),
     );
+    const onlyOrder =
+      (refused.length > 0 || dropped.length > 0) &&
+      parts.kept.every((c) => {
+        const r = c as unknown as Record<string, unknown>;
+        return r['type'] === 'reorder-children' && !reordered.has(String(r['parentId']));
+      });
+    const kept = onlyOrder ? [] : parts.kept;
     for (const d of dropped) refused.push(`not undoing ${d.change.type} (${d.reason})`);
     warnings.push(...refused);
 

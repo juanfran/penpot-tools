@@ -335,6 +335,8 @@ describe('undo', () => {
     client.externalEdit(f.id, [rename(p, a.id, 'someone else')]);
     const u = await executeUndo({ ...common, writeId: w.writeId });
     expect(u.refused.join('\n')).toMatch(/A1.*someone else|name: "A1" → "someone else"/);
+    expect(u.status).toBe('written');
+    expect(u.partial).toBe(true);
     const server = objectsOf(client.server(f.id), p);
     expect(server[a.id]!['name']).toBe('someone else');
     expect(server[b.id]!['name']).toBe('B');

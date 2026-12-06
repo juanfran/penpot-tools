@@ -1193,6 +1193,35 @@ describe('undo', () => {
     expect(shape(fx.ids.dot)['opacity'] ?? 1).toBe(1);
   });
 
+  it('says "partly undone" when parts were refused, and "not undone" when all were', async () => {
+    await setup();
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'rename', ids: [fx.ids.dot, fx.ids.button], name: 'Renamed' }],
+    });
+    expect(res.isError, res.text).toBe(false);
+    const rename = (id: string, name: string) =>
+      ({
+        type: 'mod-obj',
+        pageId: fx.file.pageId,
+        id,
+        operations: [{ type: 'set', attr: 'name', val: name }],
+      }) as unknown as Change;
+    h!.penpotClient.externalEdit(fx.file.id, [rename(fx.ids.dot, 'Theirs')]);
+    const partly = await h!.callTool('undo', { writeId: writeIdOf(res.text)! });
+    expect(partly.isError, partly.text).toBe(false);
+    expect(partly.text).toMatch(/partly undone \(\d+ part\(s\) not undone, see warnings\)/);
+    expect(shape(fx.ids.dot)['name']).toBe('Theirs');
+
+    const again = await h!.callTool('edit', {
+      ops: [{ op: 'rename', ids: fx.ids.dot, name: 'Mine' }],
+    });
+    h!.penpotClient.externalEdit(fx.file.id, [rename(fx.ids.dot, 'Theirs again')]);
+    const none = await h!.callTool('undo', { writeId: writeIdOf(again.text)! });
+    expect(none.isError).toBe(true);
+    expect(none.text).toMatch(/not undone \(refused, nothing written/);
+    expect(none.text).not.toMatch(/: undone/);
+  });
+
   it('an unknown writeId is an error', async () => {
     await setup();
     const res = await h!.callTool('undo', { writeId: 'nope' });

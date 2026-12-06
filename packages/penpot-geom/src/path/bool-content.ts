@@ -468,9 +468,6 @@ function curveCurveIntersect(c1: Bezier, c2: Bezier): [number[], number[]] {
     ts1.push(cur.t1);
     ts2.push(cur.t2);
   }
-  // Two transversal cubics cross at most 9 times: more means they run along
-  // each other, where the result hangs on the last bits of every float
-  if (ts1.length > 9) inexact = true;
   return [ts1, ts2];
 }
 
@@ -653,15 +650,25 @@ function splitCommand(cmd: Seg, values: number[] | null | undefined): Seg[] {
   return [cmd];
 }
 
-function splitTs(a: Seg, b: Seg): number[] | null {
+/** What a computation met that makes it unreliable (see {@link BoolContentReport}). */
+interface Flags {
+  inexact: boolean;
+}
+
+function splitTs(a: Seg, b: Seg, flags: Flags): number[] | null {
   if (a.command === 'line-to' && b.command === 'line-to')
     return lineLineIntersect(toLine(a), toLine(b))?.[0] ?? null;
   if (a.command === 'line-to' && b.command === 'curve-to')
     return lineCurveIntersect(toLine(a), toBezier(b))[0];
   if (a.command === 'curve-to' && b.command === 'line-to')
     return lineCurveIntersect(toLine(b), toBezier(a))[1];
-  if (a.command === 'curve-to' && b.command === 'curve-to')
-    return curveCurveIntersect(toBezier(a), toBezier(b))[0];
+  if (a.command === 'curve-to' && b.command === 'curve-to') {
+    const ts = curveCurveIntersect(toBezier(a), toBezier(b))[0];
+    // Two transversal cubics cross at most 9 times: more means they run along
+    // each other, where the result hangs on the last bits of every float
+    if (ts.length > 9) flags.inexact = true;
+    return ts;
+  }
   return [];
 }
 
@@ -670,6 +677,7 @@ function contentIntersectSplit(
   b: readonly Seg[],
   srA: Rect,
   srB: Rect,
+  flags: Flags,
 ): [Seg[], Seg[]] {
   const cache = new Map<Seg, Rect | null>();
   const sel = (seg: Seg) => {
@@ -682,7 +690,7 @@ function contentIntersectSplit(
     s1.command !== 'move-to' && s2.command !== 'move-to' && overlapsRects(sel(s1)!, sel(s2)!);
   const split = (s1: Seg, s2: Seg): Seg[] => {
     if (!overlapSegs(s1, s2)) return [s1];
-    return addPrevious(splitCommand(s1, splitTs(s1, s2)), s1.prev);
+    return addPrevious(splitCommand(s1, splitTs(s1, s2, flags)), s1.prev);
   };
   const splitOnContent = (seg: Seg, content: readonly Seg[], sr: Rect): Seg[] => {
     if (!overlapSegSelrect(seg, sr)) return [seg];
@@ -953,7 +961,7 @@ function createIntersection(
   ];
 }
 
-function boolPair(kind: BoolKind, a0: readonly Seg[], b0: readonly Seg[]): Seg[] {
+function boolPair(kind: BoolKind, a0: readonly Seg[], b0: readonly Seg[], flags: Flags): Seg[] {
   const reverse = kind !== 'union' && clockwise(b0) === clockwise(a0);
   const a = addPrevious(closePaths(a0));
   let bc = closePaths(b0);
@@ -961,7 +969,7 @@ function boolPair(kind: BoolKind, a0: readonly Seg[], b0: readonly Seg[]): Seg[]
   const b = addPrevious(bc);
   const srA = contentSelrect(a);
   const srB = contentSelrect(b);
-  const [aSplit0, bSplit0] = contentIntersectSplit(a, b, srA, srB);
+  const [aSplit0, bSplit0] = contentIntersectSplit(a, b, srA, srB, flags);
   const aSplit = addPrevious(aSplit0).filter(isSegment);
   const bSplit = addPrevious(bSplit0).filter(isSegment);
   let content: Seg[];
@@ -1002,9 +1010,6 @@ function fromSeg(s: Seg): PathSegment {
   }
 }
 
-/** Set while a computation meets curves that run along each other (see `boolContent`). */
-let inexact = false;
-
 export interface BoolContentReport {
   /**
    * Operands with curves that run along each other (identical or nearly
@@ -1028,9 +1033,10 @@ export function boolContent(
   report?: BoolContentReport,
 ): PathSegment[] {
   if (contents.length === 0) return [];
-  inexact = false;
+  const flags: Flags = { inexact: false };
   let acc: Seg[] = contents[0]!.map(toSeg);
-  for (let i = 1; i < contents.length; i++) acc = boolPair(kind, acc, contents[i]!.map(toSeg));
-  if (report && inexact) report.inexact = true;
+  for (let i = 1; i < contents.length; i++)
+    acc = boolPair(kind, acc, contents[i]!.map(toSeg), flags);
+  if (report && flags.inexact) report.inexact = true;
   return acc.map(fromSeg);
 }

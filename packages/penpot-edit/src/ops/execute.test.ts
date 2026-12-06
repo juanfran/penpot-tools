@@ -13,6 +13,7 @@ import { FakePenpotClient } from '../testing/fake-client.ts';
 import { planPages } from '../pages/pages.ts';
 import { planEdit } from './plan.ts';
 import {
+  circle,
   frame,
   groupOf,
   makeFile,
@@ -224,5 +225,123 @@ describe('grid layouts', () => {
     const mv = planEdit(post, { pageId: s.p, ops: [{ op: 'move', ids: s.a.id, dx: 10 }] });
     expect(mv.changes).toEqual([]);
     expect(mv.warnings.join('\n')).toMatch(/position comes from its cell/);
+  });
+});
+
+describe('undo of a write whose local result is approximate', () => {
+  /**
+   * Two identical circles: their boolean is computed locally only
+   * approximately, and this fake backend stores a result of its own (as
+   * Penpot may), unlike the local preview.
+   */
+  function approxSetup(opts: { otherWriteAfter?: boolean } = {}) {
+    const s = setup();
+    const c1 = circle({
+      name: 'c1',
+      parentId: s.board.id,
+      frameId: s.board.id,
+      x: 150,
+      y: 150,
+      width: 80,
+      height: 80,
+    });
+    const c2 = circle({
+      name: 'c2',
+      parentId: s.board.id,
+      frameId: s.board.id,
+      x: 150,
+      y: 150,
+      width: 80,
+      height: 80,
+    });
+    seed(s.client.server(s.f.id), s.p, [c1, c2]);
+    s.f.data.pagesIndex[s.p]!.objects = structuredClone(
+      s.client.server(s.f.id).data.pagesIndex[s.p]!.objects,
+    );
+    const update = s.client.updateFile.bind(s.client);
+    s.client.updateFile = async (args) => {
+      const res = await update(args);
+      const objects = s.client.server(s.f.id).data.pagesIndex[s.p]!.objects as Record<string, any>;
+      for (const o of Object.values(objects))
+        if (o.type === 'bool') {
+          o.content = 'M150,150L230,150L230,230L150,230Z';
+          o.x = 150.5;
+        }
+      if (opts.otherWriteAfter)
+        s.client.externalEdit(s.f.id, [
+          {
+            type: 'mod-obj',
+            pageId: s.p,
+            id: s.t.id,
+            operations: [{ type: 'set', attr: 'name', val: 'T2' }],
+          } as never,
+        ]);
+      return res;
+    };
+    return { ...s, c1, c2 };
+  }
+
+  it('takes the undo baseline from the server, so the undo restores the shapes', async () => {
+    const s = approxSetup();
+    const file = await s.common.store.get(s.f.id);
+    const plan = planEdit(file, {
+      pageId: s.p,
+      ops: [{ op: 'boolean', ids: [s.c1.id, s.c2.id], type: 'difference' }],
+    });
+    const res = await executeWrite({ ...s.common, plan });
+    expect(res.status).toBe('written');
+    expect(res.warnings?.join('\n')).toMatch(/run along each other/);
+    const undo = await executeUndo({ ...s.common, writeId: res.writeId });
+    expect(undo.refused).toEqual([]);
+    expect(undo.status).toBe('written');
+    expect(undo.partial).toBeUndefined();
+    expect(normalize({ ...s.client.server(s.f.id), revn: 0 })).toEqual(
+      normalize({ ...s.f, revn: 0 }),
+    );
+  });
+
+  it('with another write in between, leaves the attributes Penpot derives out of the baseline', async () => {
+    const s = approxSetup({ otherWriteAfter: true });
+    const file = await s.common.store.get(s.f.id);
+    const plan = planEdit(file, {
+      pageId: s.p,
+      ops: [{ op: 'boolean', ids: [s.c1.id, s.c2.id], type: 'exclude' }],
+    });
+    const res = await executeWrite({ ...s.common, plan });
+    expect(res.status).toBe('written');
+    expect(res.warnings?.join('\n')).toMatch(/run along each other/);
+    const undo = await executeUndo({ ...s.common, writeId: res.writeId });
+    expect(undo.refused).toEqual([]);
+    expect(undo.status).toBe('written');
+    const objects = s.client.server(s.f.id).data.pagesIndex[s.p]!.objects as Record<string, any>;
+    expect(Object.values(objects).some((o) => o.type === 'bool')).toBe(false);
+    expect(objects[s.c1.id].parentId).toBe(s.board.id);
+    expect(objects[s.t.id].name).toBe('T2');
+  });
+
+  it('an undo whose every part was refused is reported refused, and writes nothing', async () => {
+    const s = approxSetup();
+    const file = await s.common.store.get(s.f.id);
+    const plan = planEdit(file, {
+      pageId: s.p,
+      ops: [{ op: 'boolean', ids: [s.c1.id, s.c2.id], type: 'difference' }],
+    });
+    const res = await executeWrite({ ...s.common, plan });
+    const objects = s.client.server(s.f.id).data.pagesIndex[s.p]!.objects as Record<string, any>;
+    const boolId = Object.values(objects).find((o) => o.type === 'bool')!.id as string;
+    s.client.externalEdit(s.f.id, [
+      {
+        type: 'mod-obj',
+        pageId: s.p,
+        id: boolId,
+        operations: [{ type: 'set', attr: 'name', val: 'Theirs' }],
+      } as never,
+    ]);
+    const revn = s.client.server(s.f.id).revn;
+    const undo = await executeUndo({ ...s.common, writeId: res.writeId });
+    expect(undo.status).toBe('refused');
+    expect(undo.refused.join('\n')).toMatch(/changed since it was read/);
+    expect(s.client.server(s.f.id).revn).toBe(revn);
+    expect(s.client.server(s.f.id).data.pagesIndex[s.p]!.objects[boolId as never]).toBeDefined();
   });
 });
