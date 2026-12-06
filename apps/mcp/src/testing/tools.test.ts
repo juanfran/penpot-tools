@@ -41,6 +41,23 @@ async function readEditable(shapeId?: string): Promise<string> {
   return markupOf(res.text);
 }
 
+/** get_page_overview's header: `# Page "name" <pageId> · file <fileId> · revn N`, then `note: …`. */
+function overviewHead(text: string): {
+  pageId: string;
+  fileId: string;
+  revn?: number;
+  note?: string;
+} {
+  const m = /^# Page ".*" (\S+) · file (\S+)(?: · revn (\d+))?/m.exec(text)!;
+  const note = /^note: (.*)$/m.exec(text)?.[1];
+  return {
+    pageId: m[1]!,
+    fileId: m[2]!,
+    ...(m[3] ? { revn: Number(m[3]) } : {}),
+    ...(note ? { note } : {}),
+  };
+}
+
 describe('server modes', () => {
   it('read-only registers zero write tools; read-write registers all of them', async () => {
     await setup({ mode: 'read-only' });
@@ -597,14 +614,11 @@ describe('edit', () => {
     const flows = Object.values((server().data.pagesIndex[fx.file.pageId] as any).flows);
     expect(flows.map((f: any) => f.name).sort()).toEqual(['Flow 1', 'Onboarding']);
 
-    const overview = JSON.parse((await h!.callTool('get_page_overview', {})).text);
-    expect(overview.flows).toEqual(
-      expect.arrayContaining([{ name: 'Onboarding', startId: fx.ids.note, start: 'Note' }]),
-    );
     const text = (await h!.callTool('get_page_overview', {})).text;
-    expect(text).toMatch(/click → navigate \\"Note\\" · slide left 300ms/);
+    expect(text).toContain(`"Onboarding" starts at "Note" ${fx.ids.note}`);
+    expect(text).toMatch(/click → navigate "Note" · slide left 300ms/);
     expect(text).toMatch(/flow-start:Onboarding/);
-    expect(text).toMatch(/exports:png@2x \\"@2x\\"/);
+    expect(text).toMatch(/exports:png@2x "@2x"/);
 
     const html = await h!.callTool('get_html', {});
     expect(html.text).toMatch(/## Prototype/);
@@ -726,7 +740,7 @@ describe('concurrent edits since the last read (every write tool)', () => {
     expect((await h!.callTool('edit', { ops: [op] })).isError).toBe(true);
     // the overview lists the button but never shows its fill
     const overview = await h!.callTool('get_page_overview');
-    expect(JSON.parse(overview.text).revn).toBe(1);
+    expect(overviewHead(overview.text).revn).toBe(1);
     const still = await h!.callTool('edit', { ops: [op] });
     expect(still.isError).toBe(true);
     expect(still.text).toMatch(/since your read at revn 0: fills: #e4572e → #000000/);
@@ -1829,7 +1843,7 @@ describe('read tools', () => {
     const overviewOf = async (args: Record<string, unknown>) => {
       const res = await h!.callTool('get_page_overview', { includeTree: false, ...args });
       expect(res.isError, res.text).toBe(false);
-      return JSON.parse(res.text) as { pageId: string; fileId: string; note?: string };
+      return overviewHead(res.text);
     };
 
     // one page: that page, no note
