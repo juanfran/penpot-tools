@@ -45,14 +45,18 @@ export const MODULE_READY_SOURCE = `async () => {
  */
 export const STATUS_SOURCE = `({ ids, tag }) => {
   let present = 0;
+  const drawn = [];
   for (const id of ids) {
     const el = document.getElementById('screenshot-' + id);
-    if (el && (!tag || el.tagName.toLowerCase() === tag)) present++;
+    if (el && (!tag || el.tagName.toLowerCase() === tag)) {
+      present++;
+      drawn.push(id);
+    }
   }
   const app = document.getElementById('app');
   const span = app && app.querySelector(':scope > span');
   const text = span ? (span.textContent || '') : '';
-  return { present, error: text.startsWith('Unexpected error') ? text : null };
+  return { present, drawn, error: text.startsWith('Unexpected error') ? text : null };
 }`;
 
 /**

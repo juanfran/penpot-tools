@@ -375,30 +375,38 @@ async function startRender(
   }
 }
 
+/**
+ * Wait until Penpot drew every object; returns the ids drawn. `partial`:
+ * at the deadline, the ones drawn by then (one layer Penpot cannot draw
+ * must not hold the others back) — still a timeout when none is.
+ */
 async function waitForObjects(
   page: Page,
   ids: string[],
   tag: 'svg' | 'canvas',
   tracker: NetTracker,
   deadline: Deadline,
-): Promise<void> {
+  partial = false,
+): Promise<string[]> {
   const poll = (async () => {
     for (;;) {
       const status = (await callInPage(page, STATUS_SOURCE, { ids, tag })) as {
         present: number;
+        drawn: string[];
         error: string | null;
       };
       if (status.error) {
         throw new PenpotRenderError('render-failed', `Penpot render page: ${status.error}`);
       }
-      if (status.present === ids.length) return;
+      if (status.present === ids.length) return status.drawn;
+      if (partial && status.drawn.length && Date.now() >= deadline.at) return status.drawn;
       deadline.check(
         `waiting for Penpot to draw ${ids.length - status.present} of ${ids.length} object(s)`,
       );
       await new Promise((r) => setTimeout(r, 25));
     }
   })();
-  await tracker.race(poll);
+  return tracker.race(poll);
 }
 
 async function settle(
@@ -423,6 +431,8 @@ interface PageRun {
   tracker: NetTracker;
   warm: boolean;
   rc: RenderContext;
+  /** The objects drawn (all of them unless `partial`). */
+  drawn: string[];
 }
 
 /** Open a page in `rc`, start the render, wait until every object is drawn. */
@@ -434,6 +444,7 @@ async function runRender(
   deadline: Deadline,
   warnings: string[],
   abortOn: Promise<unknown>,
+  partial = false,
 ): Promise<PageRun> {
   const { page, warm } = await rc.acquire();
   const tracker = new NetTracker(page, rc.loc);
@@ -448,8 +459,8 @@ async function runRender(
   );
   try {
     await startRender(page, warm, rc.loc, query, deadline, warnings);
-    await waitForObjects(page, ids, tag, tracker, deadline);
-    return { page, tracker, warm, rc };
+    const drawn = await waitForObjects(page, ids, tag, tracker, deadline, partial);
+    return { page, tracker, warm, rc, drawn };
   } catch (err) {
     await page.close().catch(() => undefined);
     throw err;
@@ -720,6 +731,8 @@ export interface RenderEachItem {
   failedImages?: number;
   /** This object failed; the others are still rendered. */
   error?: string;
+  /** Not drawn when its chunk's time was up (the others drawn were kept): worth a try alone. */
+  timedOut?: boolean;
 }
 
 export interface RenderEachResult {
@@ -737,11 +750,17 @@ export interface RenderEachResult {
  * serialises). Throws `PenpotRenderError` when the page cannot render at all;
  * a single object that fails is an item with `error`.
  */
+/** Capturing the objects drawn when their chunk's wait timed out. */
+const CAPTURE_MS = 10_000;
+
 /** Deadline of a layer rendered alone after its chunk failed. */
 const LAYER_TIMEOUT_MS = 15_000;
 
 /** A whole render call, first attempts and retries alike (an MCP call must end). */
 export const RENDER_BUDGET_MS = 60_000;
+
+/** A chunk's try (the page load): well under the budget, the rest is for retries. */
+export const CHUNK_TRY_MS = 20_000;
 
 /** Less time than this left: the rest is not tried. */
 const MIN_TRY_MS = 2_000;
@@ -757,14 +776,16 @@ export interface IsolateOptions {
 }
 
 /**
- * `ids` rendered `size` at a time by `render`; a chunk that fails is
- * rendered again one layer at a time (deadline `layerMs`), so one layer
- * Penpot cannot render (it times the page out) costs only itself: it comes
- * back with `error`. Every try gets at most the time left before `endAt`;
- * what is not tried in time — or after two layers in a row failed alone —
- * comes back with an `error` that starts "not tried". Throws when nothing
- * renders at all (two layers lost alone with none rendered: the page is
- * broken, not a layer) and for invalid input.
+ * `ids` rendered `size` at a time by `render`, each chunk within `chunkMs`
+ * (a short first try: one layer Penpot cannot draw must not eat the
+ * budget). What a chunk did not draw in time (`timedOut`; the ones drawn
+ * are kept), or a chunk that failed outright, is rendered again one layer
+ * at a time (deadline `layerMs`), so a bad layer costs only itself and
+ * good ones render by Penpot whatever their order. Every try gets at most
+ * the time left before `endAt`; what is not tried in time — or after two
+ * layers in a row failed alone — comes back with an `error` starting "not
+ * tried". Throws for invalid input, and when nothing renders at all before
+ * the budget runs out (the page is broken, not a layer).
  */
 export async function renderIsolated(
   ids: string[],
@@ -774,33 +795,46 @@ export async function renderIsolated(
   warnings: string[],
 ): Promise<RenderEachItem[]> {
   const now = o.now ?? Date.now;
+  const start = now();
   const left = () => o.endAt - now();
   const items: RenderEachItem[] = [];
   let rendered = 0;
   let firstErr: unknown;
   let stop = '';
+  let budget = false;
   const skip = (list: string[]) => {
     for (const id of list) items.push({ id, width: 0, height: 0, error: stop });
   };
   const budgetGone = () => {
     if (left() >= MIN_TRY_MS) return false;
-    stop ||= `not tried: the render's time budget (${Math.round((o.endAt - start) / 1000)} s) was used up`;
+    if (!stop) {
+      stop = `not tried: the render's time budget (${Math.round((o.endAt - start) / 1000)} s) was used up`;
+      budget = true;
+    }
     return true;
   };
-  const start = now();
+  const invalid = (err: unknown) =>
+    err instanceof PenpotRenderError && err.code === 'invalid-input';
   for (let i = 0; i < ids.length; i += size) {
     const chunk = ids.slice(i, i + size);
     if (stop || budgetGone()) {
       skip(chunk);
       continue;
     }
+    let alone: string[];
     try {
-      const got = await render(chunk, left() < o.chunkMs ? left() : undefined);
-      rendered += got.filter((x) => !x.error).length;
-      items.push(...got);
-      continue;
+      const got = await render(chunk, Math.min(o.chunkMs, left()));
+      const late = got.filter((x) => x.timedOut);
+      const done = got.filter((x) => !x.timedOut);
+      rendered += done.filter((x) => !x.error).length;
+      items.push(...done);
+      if (!late.length) continue;
+      alone = late.map((x) => x.id);
+      warnings.push(
+        `Penpot did not draw ${alone.length} of ${chunk.length} layer(s) in time; tried them one at a time.`,
+      );
     } catch (err) {
-      if (err instanceof PenpotRenderError && err.code === 'invalid-input') throw err;
+      if (invalid(err)) throw err;
       firstErr ??= err;
       const msg = err instanceof Error ? err.message : String(err);
       if (chunk.length === 1) {
@@ -810,25 +844,27 @@ export async function renderIsolated(
       warnings.push(
         `Penpot's render of ${chunk.length} layers together failed (${msg}); rendered them one at a time.`,
       );
+      alone = chunk;
     }
     let inARow = 0;
-    for (const [k, id] of chunk.entries()) {
+    for (const [k, id] of alone.entries()) {
       if (inARow >= 2) {
         // nothing rendered at all: the page is broken, not two layers
         if (!rendered) throw firstErr;
         stop = 'not tried: 2 layers in a row failed alone before it';
       }
       if (stop || budgetGone()) {
-        skip(chunk.slice(k));
+        skip(alone.slice(k));
         break;
       }
       try {
         const got = await render([id], Math.min(o.layerMs, left()));
         rendered += got.filter((x) => !x.error).length;
-        items.push(...got);
+        items.push(...got.map(({ timedOut: _t, ...x }) => x));
         inARow = 0;
       } catch (err) {
-        if (err instanceof PenpotRenderError && err.code === 'invalid-input') throw err;
+        if (invalid(err)) throw err;
+        firstErr ??= err;
         inARow++;
         items.push({
           id,
@@ -839,12 +875,15 @@ export async function renderIsolated(
       }
     }
   }
-  if (!rendered && firstErr) throw firstErr;
+  // nothing rendered and the budget did not cut it short: the page is broken
+  if (!rendered && firstErr && !budget) throw firstErr;
   if (stop)
     warnings.push(
       `${items.filter((x) => x.error?.startsWith('not tried')).length} layer(s) ${stop.slice('not tried: '.length)}: not rendered by Penpot.`,
     );
-  return items;
+  // keep the caller's order
+  const at = new Map(ids.map((id, k) => [id, k]));
+  return items.sort((a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0));
 }
 
 export async function renderEachWithPenpot(opts: RenderEachOptions): Promise<RenderEachResult> {
@@ -886,7 +925,7 @@ export async function renderEachWithPenpot(opts: RenderEachOptions): Promise<Ren
         render,
         {
           layerMs: opts.layerTimeoutMs ?? LAYER_TIMEOUT_MS,
-          chunkMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          chunkMs: Math.min(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, CHUNK_TRY_MS),
           endAt: opts.endAt ?? Date.now() + RENDER_BUDGET_MS,
         },
         warnings,
@@ -933,6 +972,7 @@ async function renderChunk(
     renderer,
     scale: renderScale,
   });
+  // several objects: at the deadline, keep the ones drawn
   const run = await runRender(
     rc,
     query,
@@ -941,12 +981,31 @@ async function renderChunk(
     deadline,
     warnings,
     Promise.resolve(target),
+    ids.length > 1,
   );
-  const out: RenderEachItem[] = [];
+  const drawn = new Set(run.drawn);
+  const out: RenderEachItem[] = ids
+    .filter((id) => !drawn.has(id))
+    .map((id) => ({
+      id,
+      width: 0,
+      height: 0,
+      error: `Penpot did not draw it within ${Math.round((opts.timeoutMs ?? DEFAULT_TIMEOUT_MS) / 1000)} s`,
+      timedOut: true,
+    }));
+  const ready = ids.filter((id) => drawn.has(id));
+  // the wait used the deadline up: capturing what was drawn gets its own
+  const capture = out.length ? new Deadline(CAPTURE_MS) : deadline;
   try {
-    const { failedFonts } = await settle(run.page, ids, run.tracker, deadline);
-    for (const f of failedFonts) warnings.push(`Font "${f}" failed to load in the Penpot render.`);
-    const measured = (await callInPage(run.page, MEASURE_SOURCE, ids)) as Measured[];
+    try {
+      const { failedFonts } = await settle(run.page, ready, run.tracker, capture);
+      for (const f of failedFonts)
+        warnings.push(`Font "${f}" failed to load in the Penpot render.`);
+    } catch (err) {
+      // an object still loading must not cost the ones drawn
+      if (!out.length) throw err;
+    }
+    const measured = (await callInPage(run.page, MEASURE_SOURCE, ready)) as Measured[];
     for (const m of measured) {
       if (m.kind === 'missing' || !m.width || !m.height) {
         out.push({ id: m.id, width: 0, height: 0, error: 'Penpot drew nothing for it.' });
@@ -980,7 +1039,7 @@ async function renderChunk(
           type: 'png',
           omitBackground: true,
           animations: 'disabled',
-          timeout: deadline.left(),
+          timeout: capture.left(),
         });
         const px = readPngSize(png);
         out.push({ id: m.id, png, width: px.width, height: px.height });

@@ -41,10 +41,16 @@ export function renderBool(shape: BoolShape, ctx: ConverterContext): string {
   // translate (null = data it can't shift, keep the translate).
   const compactD = ctx.compact ? compactPathD(shape.content, box.x, box.y) : null;
   const n = ctx.compact ? svgNum : String;
+  const svgAttrs =
+    ((shape as unknown as Record<string, unknown>).svgAttrs as
+      | Record<string, string>
+      | undefined) ?? {};
   const pathEl = tag('path', {
     d: compactD ?? pathContentToD(shape.content),
     transform: compactD !== null ? undefined : `translate(${-box.x}, ${-box.y})`,
     fill: fillAttr,
+    'fill-rule': svgAttrs['fillRule'],
+    'clip-rule': svgAttrs['clipRule'],
     stroke: strokeAttr,
     'stroke-width': strokeWidthAttr,
   });

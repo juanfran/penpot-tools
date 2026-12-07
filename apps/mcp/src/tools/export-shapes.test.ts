@@ -386,6 +386,58 @@ describe('download_asset layer exports', () => {
     );
   });
 
+  it("a lone path: fill-rule kept; a stroke past its box (centred, round caps) is Penpot's", async () => {
+    const file = makeFile();
+    file.name = 'Lone';
+    const lone = (name: string, x: number, content: string, extra: Record<string, unknown>) => ({
+      ...rect({ name, x, y: 0, width: 40, height: 40 }),
+      // as Penpot stores a path: geometry in selrect / points, content in page coordinates
+      x: null,
+      y: null,
+      width: null,
+      height: null,
+      type: 'path',
+      content,
+      ...extra,
+    });
+    const ring = lone('Ring', 0, 'M0,0L40,0L40,40L0,40ZM10,10L30,10L30,30L10,30Z', {
+      fills: [{ fillColor: '#123456', fillOpacity: 1 }],
+      svgAttrs: { fillRule: 'evenodd' },
+    });
+    const stroked = lone('Stroked', 100, 'M100,0L140,0L140,40L100,40Z', {
+      fills: [],
+      strokes: [{ strokeColor: '#000000', strokeWidth: 8, strokeAlignment: 'center' }],
+    });
+    const line = lone('Line', 200, 'M200,20L240,20', {
+      selrect: { x: 200, y: 20, width: 40, height: 0 },
+      points: [
+        { x: 200, y: 20 },
+        { x: 240, y: 20 },
+        { x: 240, y: 20 },
+        { x: 200, y: 20 },
+      ],
+      fills: [],
+      strokes: [
+        { strokeColor: '#000000', strokeWidth: 4, strokeCapStart: 'round', strokeCapEnd: 'round' },
+      ],
+    });
+    seed(file, file.pageId, [ring, stroked, line] as never[]);
+    h = await createTestServer({ files: [file] });
+    dir = await mkdtemp(join(tmpdir(), 'export-'));
+    const res = await h.callTool('download_asset', {
+      shapeIds: [ring.id, stroked.id, line.id],
+      format: 'svg',
+      dir,
+    });
+    // Penpot's render page is absent here: the stroked two are not written, not cropped
+    expect(res.text).toMatch(/exported 1 of 3 file/);
+    expect(res.text).toMatch(/"Stroked" svg: not exported/);
+    expect(res.text).toMatch(/"Line" svg: not exported/);
+    expect(await readFile(join(dir, 'ring.svg'), 'utf8')).toBe(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40" fill="none"><path d="M0 0L40 0L40 40L0 40ZM10 10L30 10L30 30L10 30Z" fill="#123456" fill-rule="evenodd" /></svg>',
+    );
+  });
+
   it("the cap counts the selector's set (selector.limit) and points at batches that work", async () => {
     const file = makeFile();
     file.name = 'Many';
