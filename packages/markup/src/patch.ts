@@ -1819,7 +1819,11 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
         continue;
       }
       // the next free cell, or the one its grid-row / grid-column / grid-area name
-      gridAdds.push({ gridId: pk, key: t.key, at: gridPlaceOf(t.style) });
+      gridAdds.push({
+        gridId: pk,
+        key: t.key,
+        at: gridPlaceOf(t.style, objects[pk], (m) => warnings.push(`${t.label}: ${m}`)),
+      });
       for (const k of [...t.style.keys()]) if (/^grid-(row|column|area)/.test(k)) t.style.delete(k);
     }
     // A board without layout has no flow in Penpot: a static element is
@@ -1969,11 +1973,18 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   for (const g of gridAdds) {
     if (!newShapes.has(g.key) || newShapes.get(g.key)![0]!['layoutItemAbsolute'] === true) continue;
     const e = edit(g.gridId);
-    const grid = { ...objects[g.gridId]!, ...e.attrs } as never;
-    const r = placeInGrid(grid, g.key, newId, g.at);
-    Object.assign(e.attrs, r.attrs);
-    if (r.note)
-      warnings.push(`${newById.get(g.key)!.label}: ${r.note}; placed in the next free cell`);
+    const grid = { ...objects[g.gridId]!, ...e.attrs } as Rec;
+    const t = newById.get(g.key)!;
+    // without a placement: the free cell its place in the markup gives (after
+    // the cell of the sibling before it), where there is one
+    const prefer = g.at ? undefined : domOrderCell(grid, t);
+    try {
+      const r = placeInGrid(grid as never, g.key, newId, g.at, prefer);
+      Object.assign(e.attrs, r.attrs);
+      if (r.note) warnings.push(`${t.label}: ${r.note}; placed in the next free cell`);
+    } catch (err) {
+      errors.push(`${t.label}: ${(err as Error).message}`);
+    }
   }
   if (errors.length) throw new MarkupError(errors);
 
@@ -2614,16 +2625,70 @@ function planTextEdit(
 export { ELIDED, splitTopLevel, cloneNode };
 
 /** `grid-row` / `grid-column` (line numbers, `span N`) or a `grid-area` name → a cell. */
-function gridPlaceOf(style: DeclMap): GridCellPlace | undefined {
+/**
+ * The cell a new grid child's place in the markup gives it: the first free
+ * auto cell after the cell of the nearest sibling before it that sits in
+ * the grid (in the grid's flow order), else the last free one before the
+ * nearest sibling after it. Undefined: no such cell (the first free one).
+ */
+function domOrderCell(grid: Rec, t: TNode): string | undefined {
+  const sibs = t.parent?.children;
+  if (!sibs) return undefined;
+  type Cell = { id: string; row: number; column: number; position?: string; shapes?: string[] };
+  const cells = Object.values((grid['layoutGridCells'] ?? {}) as Record<string, Cell>);
+  const byRow = (grid['layoutGridDir'] ?? 'row') === 'row';
+  const rank = (c: Cell) => (byRow ? c.row * 1e4 + c.column : c.column * 1e4 + c.row);
+  const cellOf = (key: string) => cells.find((c) => (c.shapes ?? []).includes(key));
+  const free = cells
+    .filter((c) => !(c.shapes ?? []).length && (c.position ?? 'auto') === 'auto')
+    .sort((a, b) => rank(a) - rank(b));
+  const at = sibs.indexOf(t);
+  for (let i = at - 1; i >= 0; i--) {
+    const c = cellOf(sibs[i]!.key);
+    if (c) return free.find((f) => rank(f) > rank(c))?.id;
+  }
+  for (let i = at + 1; i < sibs.length; i++) {
+    const c = cellOf(sibs[i]!.key);
+    if (c) return free.filter((f) => rank(f) < rank(c)).pop()?.id;
+  }
+  return undefined;
+}
+
+/**
+ * The cell a new grid child's `grid-row` / `grid-column` / `grid-area`
+ * names: positive and negative lines (`-1` is the last line, counted on the
+ * grid's tracks), `a / b`, `a / span n`; an area name. A span without a
+ * start line (`grid-column: span 2`) is warned and placed in the next free
+ * cell, one cell.
+ */
+function gridPlaceOf(
+  style: DeclMap,
+  grid: Rec | undefined,
+  warn: (msg: string) => void,
+): GridCellPlace | undefined {
   const area = style.get('grid-area')?.trim();
   if (area && /^[a-z_-][\w-]*$/i.test(area) && area !== 'auto') return { area };
   const parts = area?.split('/').map((p) => p.trim());
-  const axis = (v: string | undefined, end: string | undefined) => {
+  const tracks = {
+    row: ((grid?.['layoutGridRows'] as unknown[] | undefined) ?? []).length,
+    column: ((grid?.['layoutGridColumns'] as unknown[] | undefined) ?? []).length || 1,
+  };
+  const axis = (name: 'row' | 'column', v: string | undefined, end: string | undefined) => {
     if (!v || v === 'auto') return {};
     const [a, b] = v.includes('/') ? v.split('/').map((p) => p.trim()) : [v, end];
-    const start = /^-?\d+$/.test(a ?? '') ? Number(a) : undefined;
-    const span = /^span\s+(\d+)$/.exec(b ?? '')?.[1] ?? /^span\s+(\d+)$/.exec(a ?? '')?.[1];
-    const endN = /^-?\d+$/.test(b ?? '') ? Number(b) : undefined;
+    // line n → the track it starts; -1 is the line after the last track
+    const line = (s: string | undefined) => {
+      if (!/^-?\d+$/.test(s ?? '')) return undefined;
+      const n = Number(s);
+      return n > 0 ? n : n < 0 ? tracks[name] + 2 + n : undefined;
+    };
+    const start = line(a);
+    const span = /^span\s+(\d+)$/.exec(b ?? '')?.[1];
+    const endN = line(b);
+    if (start === undefined && /^span\s+\d+$/.test(a ?? ''))
+      warn(
+        `grid-${name}: ${v} has no start line; placed in the next free cell, one cell (write grid-${name}: <line> / ${a})`,
+      );
     return {
       ...(start !== undefined && start > 0 ? { start } : {}),
       ...(span
@@ -2634,10 +2699,12 @@ function gridPlaceOf(style: DeclMap): GridCellPlace | undefined {
     };
   };
   const row = axis(
+    'row',
     style.get('grid-row') ?? style.get('grid-row-start') ?? parts?.[0],
     style.get('grid-row-end') ?? parts?.[2],
   );
   const col = axis(
+    'column',
     style.get('grid-column') ?? style.get('grid-column-start') ?? parts?.[1],
     style.get('grid-column-end') ?? parts?.[3],
   );

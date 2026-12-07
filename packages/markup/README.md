@@ -473,9 +473,13 @@ moves something, which is then correct).
 
 ## Limits
 
-- Grid: a new child of a grid board takes the next free cell (a new row
+- Grid: a new child of a grid board takes the free cell after the cell of
+  the sibling before it in the markup, else the next free cell (a new row
   when the grid is full), or the one its `grid-row` / `grid-column` /
-  `grid-area` name (spans merge free cells; the cell becomes manual).
+  `grid-area` name (lines, negative ones from the last track, `a / span n`;
+  spans merge free cells; the cell becomes manual; a span without a start
+  line is warned). A cell at most 100 rows past the grid's last (1000 rows
+  in all); further is refused.
   Moving an existing child to another cell is refused here (edit reorder
   `cell`). A track count change adds/removes tracks at the end (Penpot's
   add/remove track via penpot-edit `resizeGridTracks`); children whose cell

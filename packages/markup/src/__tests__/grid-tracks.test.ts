@@ -277,4 +277,52 @@ describe('patch: new children of a grid board', () => {
     });
     expect(objs[g]!['layoutGridRows']).toHaveLength(3);
   });
+
+  it('negative lines count from the last track; a span without a start line is warned', async () => {
+    const { g, objs } = await add(
+      '<div data-name="Last" style="grid-row:-1;grid-column:-2;width:40px;height:40px;background:#000"></div>',
+    );
+    const last = Object.values(objs).find((o) => o['name'] === 'Last')!;
+    // one row: line -1 is line 2 (a new row), column line -2 is line 4
+    expect(cellOf(objs, g, last['id'])).toMatchObject({ row: 2, column: 4 });
+
+    const { file, g: g2, kids } = scene();
+    const markup = await toEditableMarkup(file, [g2], { pageId: file.pageId });
+    const d = new RegExp(`<div data-id="${kids[3]}"[^>]*></div>`).exec(markup)![0];
+    const plan = await planMarkupPatch({
+      file,
+      pageId: file.pageId,
+      target: g2,
+      markup: markup.replace(
+        d,
+        `${d}<div data-name="S" style="grid-column:span 2;width:40px;height:40px;background:#000"></div>`,
+      ),
+      measureText: sameSizeText,
+    });
+    expect(plan.warnings.join('\n')).toMatch(
+      /"S"?.*grid-column: span 2 has no start line; placed in the next free cell, one cell/,
+    );
+  });
+
+  it('a new element without placement takes the free cell after the sibling before it', async () => {
+    const { g, objs } = await add(
+      '<div data-name="N1" style="grid-row:2;grid-column:2;width:40px;height:40px;background:#000"></div><div data-name="N2" style="width:40px;height:40px;background:#000"></div>',
+    );
+    const id = (n: string) => Object.values(objs).find((o) => o['name'] === n)!['id'];
+    expect(cellOf(objs, g, id('N1'))).toMatchObject({ row: 2, column: 2 });
+    // not the first free cell (2, 1): the one after N1's
+    expect(cellOf(objs, g, id('N2'))).toMatchObject({ row: 2, column: 3 });
+  });
+
+  it('a far grid-row is refused at once, with what the grid can grow to', async () => {
+    const t0 = Date.now();
+    await expect(
+      add(
+        '<div data-name="Far" style="grid-row:1000000000;grid-column:1;width:40px;height:40px;background:#000"></div>',
+      ),
+    ).rejects.toThrow(
+      /cell row 1000000000 is past what a grid of 1 row\(s\) can grow to \(row 101/,
+    );
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
 });

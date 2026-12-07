@@ -11,6 +11,7 @@ import {
 } from '@penpot-tools/markup';
 import {
   composePlans,
+  gridCellProblem,
   planLinkMatching,
   type GridCellPlace,
   type LinkReport,
@@ -58,23 +59,10 @@ const ROOT = '00000000-0000-0000-0000-000000000000';
 
 /** `cell` of an import into a grid: 1-based row / column (+ spans), or an area name. */
 function gridCell(c: Record<string, number | string>): GridCellPlace {
-  const out: GridCellPlace = {};
-  for (const [k, v] of Object.entries(c)) {
-    if (k === 'area' && typeof v === 'string') out.area = v;
-    else if (
-      ['row', 'column', 'rowSpan', 'columnSpan'].includes(k) &&
-      Number.isInteger(v) &&
-      Number(v) >= 1
-    )
-      out[k as 'row'] = Number(v);
-    else
-      throw new Error(
-        `cell.${k}: expected row, column, rowSpan, columnSpan (integers ≥ 1) or area (a name)`,
-      );
-  }
-  if (out.area === undefined && out.row === undefined && out.column === undefined)
-    throw new Error('cell: give row and/or column, or area');
-  return out;
+  // the same strict check as edit's cell (penpot-edit)
+  const problem = gridCellProblem(c);
+  if (problem) throw new Error(problem);
+  return c as GridCellPlace;
 }
 
 /** Per file: image bytes (sha-256) already uploaded by write_markup in this process. */
