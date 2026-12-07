@@ -83,6 +83,8 @@ async function markupImages(
   const client = ctx.client;
   return uploadMarkupImages(markup, {
     known: dryRun ? new Map(known) : known,
+    // uploaded only by `commit`, once the write passed every check
+    defer: true,
     ...(dryRun || !client.uploadMedia
       ? {}
       : {
@@ -240,20 +242,40 @@ export function registerWriteMarkupTool(server: McpServer): void {
       if (args.screenshot && !args.dryRun) prewarmRenderer(ctx);
       const markupSrc = args.markup;
       const current = withUploads(await ctx.store.get(ids.fileId as never));
-      // data: / file / http(s) images: uploaded and rewritten to
-      // penpot-media:<id> last, once the call is checked, right before planning
+      // data: / file / http(s) images: read and rewritten to penpot-media:<id>
+      // with made-up ids (sized from their header); the write is planned and
+      // checked with them, and only once every check passed are they
+      // uploaded and the real ids swapped in (runWrite `beforeSend`). A
+      // refused call, an error or a dry run uploads nothing.
+      const injected: Array<[Record<string, unknown>, string]> = [];
       const uploadImages = async (markup: string, into: ReplicaFile[]) => {
         const images = await markupImages(markup, ctx, ids.fileId, args.dryRun);
         for (const file of into) {
           withUploads(file);
-          // a dry run uploads nothing: its made-up ids stand for the images
-          if (args.dryRun)
-            for (const m of Object.values(images.media)) {
-              const media = ((file.data as { media?: Record<string, unknown> }).media ??= {});
-              media[m.id] ??= { ...m };
-            }
+          for (const m of Object.values(images.media)) {
+            const media = ((file.data as { media?: Record<string, unknown> }).media ??= {});
+            if (media[m.id]) continue;
+            media[m.id] = { ...m };
+            injected.push([media, m.id]);
+          }
         }
-        return images;
+        let line = args.dryRun ? images.summary : undefined;
+        return {
+          ...images,
+          /** The summary line: dry run, or once uploaded. */
+          lines: () => (line ? [line] : []),
+          beforeSend: images.commit
+            ? async () => {
+                const done = await images.commit!();
+                line = done.summary;
+                return done.ids;
+              }
+            : undefined,
+        };
+      };
+      // the made-up media entries leave the replica whatever the outcome
+      const dropInjected = () => {
+        for (const [media, id] of injected.splice(0)) delete media[id];
       };
       // A patch without its header line: the target is the one root
       // element's data-id (never the whole page, whose top-level layers
@@ -285,80 +307,84 @@ export function registerWriteMarkupTool(server: McpServer): void {
             `write_markup: target ${parentId} is not on page ${pageId}. Nothing was written.`,
           );
         const images = await uploadImages(markupSrc, [current]);
-        const imageLines = images.summary ? [images.summary] : [];
-        const fileMedia = mediaOfFile(current);
-        const media = mediaForImport(images.markup, fileMedia);
-        const plan = await planMarkupImport({
-          file: current,
-          pageId: pageId as never,
-          ...(parentId ? { parentId: parentId as never } : {}),
-          ...(args.position ? { position: args.position } : {}),
-          ...(args.name ? { name: args.name } : {}),
-          ...(args.index !== undefined ? { index: args.index } : {}),
-          ...(args.above ? { above: args.above as never } : {}),
-          ...(args.below ? { below: args.below as never } : {}),
-          ...(cell ? { cell } : {}),
-          markup: media.markup,
-          ...(penpot ? { penpot } : {}),
-          ...(libraries.length ? { libraries } : {}),
-          build: {
-            fontCatalog: catalog,
-            media: Object.fromEntries(
-              Object.entries(fileMedia).map(([id, m]) => [
-                id,
-                { width: Number(m.width), height: Number(m.height), mtype: String(m.mtype) },
-              ]),
-            ),
-          },
-        });
-        // Where each root landed, read from the written file (after the layout pass).
-        const created = (written: ReplicaFile | undefined) =>
-          (written
-            ? describeLanded(written, pageId as Uuid, plan.rootIds, parentId as Uuid | undefined)
-            : plan.landed
-          )
-            .map((l) => `created ${l}`)
-            .concat((plan.components ?? []).map((l) => `created ${l}`))
-            .concat(plan.instances ? [instancesLine(plan.instances)] : []);
-        let link: LinkReport | undefined;
-        const write: WritePlan = args.tokenize
-          ? composePlans(current, [
-              () => plan,
-              (cur) => {
-                const p = planLinkMatching(
-                  cur,
-                  { pageId: pageId as Uuid, shapeIds: plan.rootIds },
-                  { catalog },
-                );
-                link = p.link;
-                return p;
-              },
-            ])
-          : plan;
-        // Without tokenize: one line on what it would have linked (dry link-matching).
-        const hint = args.tokenize
-          ? undefined
-          : tokenizeHint(current, pageId as Uuid, plan, { catalog });
-        return runWrite({
-          tool: 'write_markup import',
-          ctx,
-          fileId: ids.fileId,
-          pageId,
-          base: current,
-          plan: write,
-          dryRun: args.dryRun,
-          screenshot: args.screenshot,
-          basedOn: args.basedOn,
-          targetLine: targetLine(current, pageId, ids, parentId ? ` · into ${parentId}` : ''),
-          warnings: images.failures,
-          extra: (written) => [
-            ...imageLines,
-            ...created(written),
-            ...(link ? [`tokenize: ${(link as LinkReport).summary}`] : []),
-            ...(hint ? [hint] : []),
-            'next: get_html({shapeId, editable:true}) to read it back for patch edits.',
-          ],
-        });
+        try {
+          const fileMedia = mediaOfFile(current);
+          const media = mediaForImport(images.markup, fileMedia);
+          const plan = await planMarkupImport({
+            file: current,
+            pageId: pageId as never,
+            ...(parentId ? { parentId: parentId as never } : {}),
+            ...(args.position ? { position: args.position } : {}),
+            ...(args.name ? { name: args.name } : {}),
+            ...(args.index !== undefined ? { index: args.index } : {}),
+            ...(args.above ? { above: args.above as never } : {}),
+            ...(args.below ? { below: args.below as never } : {}),
+            ...(cell ? { cell } : {}),
+            markup: media.markup,
+            ...(penpot ? { penpot } : {}),
+            ...(libraries.length ? { libraries } : {}),
+            build: {
+              fontCatalog: catalog,
+              media: Object.fromEntries(
+                Object.entries(fileMedia).map(([id, m]) => [
+                  id,
+                  { width: Number(m.width), height: Number(m.height), mtype: String(m.mtype) },
+                ]),
+              ),
+            },
+          });
+          // Where each root landed, read from the written file (after the layout pass).
+          const created = (written: ReplicaFile | undefined) =>
+            (written
+              ? describeLanded(written, pageId as Uuid, plan.rootIds, parentId as Uuid | undefined)
+              : plan.landed
+            )
+              .map((l) => `created ${l}`)
+              .concat((plan.components ?? []).map((l) => `created ${l}`))
+              .concat(plan.instances ? [instancesLine(plan.instances)] : []);
+          let link: LinkReport | undefined;
+          const write: WritePlan = args.tokenize
+            ? composePlans(current, [
+                () => plan,
+                (cur) => {
+                  const p = planLinkMatching(
+                    cur,
+                    { pageId: pageId as Uuid, shapeIds: plan.rootIds },
+                    { catalog },
+                  );
+                  link = p.link;
+                  return p;
+                },
+              ])
+            : plan;
+          // Without tokenize: one line on what it would have linked (dry link-matching).
+          const hint = args.tokenize
+            ? undefined
+            : tokenizeHint(current, pageId as Uuid, plan, { catalog });
+          return runWrite({
+            tool: 'write_markup import',
+            ctx,
+            fileId: ids.fileId,
+            pageId,
+            base: current,
+            plan: write,
+            dryRun: args.dryRun,
+            screenshot: args.screenshot,
+            basedOn: args.basedOn,
+            targetLine: targetLine(current, pageId, ids, parentId ? ` · into ${parentId}` : ''),
+            warnings: images.failures,
+            ...(images.beforeSend ? { beforeSend: images.beforeSend } : {}),
+            extra: (written) => [
+              ...images.lines(),
+              ...created(written),
+              ...(link ? [`tokenize: ${(link as LinkReport).summary}`] : []),
+              ...(hint ? [hint] : []),
+              'next: get_html({shapeId, editable:true}) to read it back for patch edits.',
+            ],
+          });
+        } finally {
+          dropInjected();
+        }
       }
 
       // patch -----------------------------------------------------------------
@@ -421,88 +447,92 @@ export function registerWriteMarkupTool(server: McpServer): void {
           );
       }
       const images = await uploadImages(markup, base === current ? [base] : [base, current]);
-      const imageLines = images.summary ? [images.summary] : [];
-      const plan = await planMarkupPatch({
-        file: base,
-        pageId: pageId as never,
-        target: target as never,
-        markup: images.markup,
-        prune: args.prune,
-        ...(penpot ? { penpot } : {}),
-        serialize: { ...EDITABLE_OPTIONS, pageId: pageId as never },
-        fontCatalog: catalog,
-        ...(libraries.length ? { libraries } : {}),
-        // `base` may be the (advanced) snapshot of an older read: refusals then say it is stale
-        currentRevn: current.revn,
-      });
-      // bulk safety (bulk-guard.ts): over 50 layers removed needs confirm
-      const removal = removalCheck(
-        removedLayers(plan.diff, base.data.pagesIndex[pageId as never]?.objects as never, pageId),
-        [{ op: 'prune', confirm: args.confirm }],
-        args.dryRun,
-        '(write_markup confirm)',
-      );
-      if (removal.error) throw new BulkGuardError([removal.error]);
-      if (removal.warning) warnings.push(removal.warning);
-      if (plan.changes.length === 0) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: [
-                `write_markup patch: nothing to write (markup equals the file) · revn ${current.revn}`,
-                targetLine(current, pageId, ids, ` · target ${target}`),
-                ...(() => {
-                  const all = [
-                    ...new Set([
-                      ...images.failures,
-                      ...warnings,
-                      ...plan.warnings,
-                      ...takeCallNotices(),
-                    ]),
-                  ];
-                  return all.length
-                    ? [`warnings (${all.length}):`, ...all.map((w) => `- ${w}`)]
-                    : [];
-                })(),
-              ].join('\n'),
-            },
+      try {
+        const plan = await planMarkupPatch({
+          file: base,
+          pageId: pageId as never,
+          target: target as never,
+          markup: images.markup,
+          prune: args.prune,
+          ...(penpot ? { penpot } : {}),
+          serialize: { ...EDITABLE_OPTIONS, pageId: pageId as never },
+          fontCatalog: catalog,
+          ...(libraries.length ? { libraries } : {}),
+          // `base` may be the (advanced) snapshot of an older read: refusals then say it is stale
+          currentRevn: current.revn,
+        });
+        // bulk safety (bulk-guard.ts): over 50 layers removed needs confirm
+        const removal = removalCheck(
+          removedLayers(plan.diff, base.data.pagesIndex[pageId as never]?.objects as never, pageId),
+          [{ op: 'prune', confirm: args.confirm }],
+          args.dryRun,
+          '(write_markup confirm)',
+        );
+        if (removal.error) throw new BulkGuardError([removal.error]);
+        if (removal.warning) warnings.push(removal.warning);
+        if (plan.changes.length === 0) {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: [
+                  `write_markup patch: nothing to write (markup equals the file) · revn ${current.revn}`,
+                  targetLine(current, pageId, ids, ` · target ${target}`),
+                  ...(() => {
+                    const all = [
+                      ...new Set([
+                        ...images.failures,
+                        ...warnings,
+                        ...plan.warnings,
+                        ...takeCallNotices(),
+                      ]),
+                    ];
+                    return all.length
+                      ? [`warnings (${all.length}):`, ...all.map((w) => `- ${w}`)]
+                      : [];
+                  })(),
+                ].join('\n'),
+              },
+            ],
+          };
+        }
+        const result = await runWrite({
+          tool: 'write_markup patch',
+          ctx,
+          fileId: ids.fileId,
+          pageId,
+          base,
+          plan,
+          dryRun: args.dryRun,
+          screenshot: args.screenshot,
+          basedOn: args.basedOn,
+          targetLine: targetLine(current, pageId, ids, ` · target ${target}`),
+          warnings: [...images.failures, ...warnings],
+          ...(header.rev !== undefined && header.read
+            ? { markup: { rev: header.rev, read: header.read } }
+            : {}),
+          ...(images.beforeSend ? { beforeSend: images.beforeSend } : {}),
+          extra: () => [
+            ...images.lines(),
+            ...(plan.instances ? [instancesLine(plan.instances)] : []),
+            ...(plan.diff.some((d) => d.kind === 'created')
+              ? [
+                  'new layers have ids now: re-read with get_html({editable:true}) before patching them.',
+                ]
+              : []),
           ],
-        };
+        });
+        // Layers changed since this markup was read (by any tool, this session
+        // or another) are refused, never reverted: say how to go on.
+        const first = result.content[0];
+        if (result.isError && first?.type === 'text' && /failed preconditions/.test(first.text)) {
+          first.text +=
+            '\nnext: these layers changed since your markup was read (by another write in this session or by someone else). Re-read with get_html({editable:true}) and redo your edits on the fresh markup.';
+        }
+        return result;
+      } finally {
+        dropInjected();
       }
-      const result = await runWrite({
-        tool: 'write_markup patch',
-        ctx,
-        fileId: ids.fileId,
-        pageId,
-        base,
-        plan,
-        dryRun: args.dryRun,
-        screenshot: args.screenshot,
-        basedOn: args.basedOn,
-        targetLine: targetLine(current, pageId, ids, ` · target ${target}`),
-        warnings: [...images.failures, ...warnings],
-        ...(header.rev !== undefined && header.read
-          ? { markup: { rev: header.rev, read: header.read } }
-          : {}),
-        extra: [
-          ...imageLines,
-          ...(plan.instances ? [instancesLine(plan.instances)] : []),
-          ...(plan.diff.some((d) => d.kind === 'created')
-            ? [
-                'new layers have ids now: re-read with get_html({editable:true}) before patching them.',
-              ]
-            : []),
-        ],
-      });
-      // Layers changed since this markup was read (by any tool, this session
-      // or another) are refused, never reverted: say how to go on.
-      const first = result.content[0];
-      if (result.isError && first?.type === 'text' && /failed preconditions/.test(first.text)) {
-        first.text +=
-          '\nnext: these layers changed since your markup was read (by another write in this session or by someone else). Re-read with get_html({editable:true}) and redo your edits on the fresh markup.';
-      }
-      return result;
     }),
   );
 }

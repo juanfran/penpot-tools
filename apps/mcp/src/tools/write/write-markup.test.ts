@@ -154,7 +154,7 @@ describe('write_markup: data-component copies', () => {
 describe('write_markup images', () => {
   const PNG =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
-  it('uploads only once the call is checked: a refused call uploads nothing', async () => {
+  it('uploads only when the write is sent: a refused call uploads nothing', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });
     const img = `<img data-name="Pic" src="${PNG}" style="width:20px;height:20px">`;
@@ -174,5 +174,80 @@ describe('write_markup images', () => {
     const ok = await h.callTool('write_markup', { mode: 'import', target: s.row, markup: img });
     expect(ok.isError, ok.text).toBe(false);
     expect(h.penpotClient.uploads).toHaveLength(1);
+  });
+
+  it('a call refused while planning or by the write checks uploads nothing (verifier R1g)', async () => {
+    const s = scene();
+    // a board of 55 layers for the prune guard
+    const big = frame({ name: 'Big', x: 0, y: 300, width: 600, height: 600 });
+    const dots = Array.from({ length: 55 }, (_, i) =>
+      rect({
+        name: `Dot ${i}`,
+        x: (i % 20) * 30,
+        y: 300 + Math.floor(i / 20) * 30,
+        width: 10,
+        height: 10,
+        parentId: big.id,
+        frameId: big.id,
+      }),
+    );
+    seed(s.file, s.file.pageId, [big, ...dots]);
+    h = await createTestServer({ files: [s.file] });
+    const img = `<img data-name="Pic" src="${PNG}" style="width:20px;height:20px">`;
+    const refusals: Array<[string, Record<string, unknown>]> = [
+      ['index + above', { mode: 'import', target: s.row, index: 0, above: s.r1, markup: img }],
+      ['a rect as target', { mode: 'import', target: s.r1, markup: img }],
+      ['basedOn ahead of the file', { mode: 'import', target: s.row, basedOn: 9999, markup: img }],
+    ];
+    for (const [what, args] of refusals) {
+      const res = await h.callTool('write_markup', args);
+      expect(res.isError, `${what}: ${res.text}`).toBe(true);
+      expect(res.text, what).not.toMatch(/uploaded \d+ image/);
+      expect(h.penpotClient.uploads, what).toEqual([]);
+    }
+    // patch: a prune of 55 layers without confirm
+    const read = await h.callTool('get_html', { shapeId: big.id, editable: true });
+    const lines = read.text.split('\n');
+    const open = lines.findIndex((l) => l.includes(`data-id="${big.id}"`));
+    const pruned = lines
+      .filter((l) => !l.includes('data-name="Dot '))
+      .flatMap((l, i) => (i === open ? [l, img] : [l]))
+      .join('\n');
+    expect(pruned).toContain('data-name="Pic"');
+    const prune = await h.callTool('write_markup', { markup: pruned, prune: true });
+    expect(prune.isError, prune.text).toBe(true);
+    expect(h.penpotClient.uploads, 'prune guard').toEqual([]);
+    // patch: a layer changed since the read
+    const row = await h.callTool('get_html', { shapeId: s.row, editable: true });
+    const moved = await h.callTool('edit', {
+      ops: [{ op: 'set', ids: s.r1, props: { opacity: 0.5 } }],
+    });
+    expect(moved.isError, moved.text).toBe(false);
+    const stale = row.text
+      .replace(/(data-id="[^"]+"[^>]*data-name="R1"[^>]*style=")/, '$1opacity:0.8;')
+      .replace(/(<div[^>]*data-name="R1"[^>]*>)/, `$1`)
+      .replace(/(<\/div>\s*)$/, `${img}$1`);
+    expect(stale).toContain('data-name="Pic"');
+    expect(stale).toContain('opacity:0.8');
+    const changed = await h.callTool('write_markup', { markup: stale });
+    expect(changed.isError, changed.text).toBe(true);
+    expect(changed.text).toMatch(/failed preconditions|changed since/);
+    expect(h.penpotClient.uploads, 'stale patch').toEqual([]);
+
+    // a write that goes: one upload, and the layer holds the uploaded id (not a made-up one)
+    const ids: string[] = [];
+    const upload = h.penpotClient.uploadMedia.bind(h.penpotClient);
+    h.penpotClient.uploadMedia = async (...a: Parameters<typeof upload>) => {
+      const m = await upload(...a);
+      ids.push(m.id);
+      return m;
+    };
+    const ok = await h.callTool('write_markup', { mode: 'import', target: s.row, markup: img });
+    expect(ok.isError, ok.text).toBe(false);
+    expect(ok.text).toMatch(/uploaded 1 image/);
+    expect(ids).toHaveLength(1);
+    const objs = objectsOf(h.penpotClient.server(s.file.id), s.file.pageId);
+    const pic = Object.values(objs).find((o) => o['name'] === 'Pic')!;
+    expect(JSON.stringify(pic)).toContain(ids[0]);
   });
 });

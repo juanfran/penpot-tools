@@ -13,7 +13,8 @@
  * Files: only the paths the markup names, regular files (a symlink is
  * followed only to one), never under /proc, /sys or /dev, read with a bounded
  * loop (never trusting the size the file system reports). The same bytes are
- * uploaded once per call and once per file in this process.
+ * uploaded once per call and once per file in this process, and only when
+ * the write is sent (`defer`: placeholder ids until `commit`).
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
@@ -47,6 +48,12 @@ export interface MarkupImagesOptions {
   upload?: (bytes: Uint8Array, name: string, type: string) => Promise<UploadedImage>;
   /** Hash → media already uploaded to this file (reused, filled with new uploads). */
   known?: Map<string, UploadedImage>;
+  /**
+   * With `upload`: upload nothing now. New images get made-up ids (sized
+   * from their header) and `commit` uploads them later, once the write is
+   * sure to go, returning made-up id → real id.
+   */
+  defer?: boolean;
   /** Test hooks: name resolution, and which addresses are refused. */
   resolveHost?: (host: string) => Promise<string[]>;
   blocked?: (ip: string) => boolean;
@@ -61,6 +68,10 @@ export interface MarkupImagesResult {
   summary?: string;
   /** One per source that could not be used, naming its element. */
   failures: string[];
+  /** `defer`: the images still to upload (none: absent). */
+  commit?: () => Promise<{ ids: Record<string, string>; summary: string }>;
+  /** The source URLs read (each named once by `failures` when not used). */
+  sources: string[];
 }
 
 interface Source {
@@ -201,9 +212,11 @@ export async function uploadMarkupImages(
   const sources = imageSources(markup);
   const failures: string[] = [];
   const media: Record<string, UploadedImage> = {};
-  if (!sources.length) return { markup, media, failures };
+  const urls = sources.map((s) => s.url);
+  if (!sources.length) return { markup, media, failures, sources: urls };
   const byUrl = new Map<string, UploadedImage>();
   const byHash = new Map<string, UploadedImage>();
+  const pending: Array<{ m: UploadedImage; bytes: Uint8Array; hash: string }> = [];
   let total = 0;
   let uploaded = 0;
   let reused = 0;
@@ -220,7 +233,11 @@ export async function uploadMarkupImages(
       const hash = createHash('sha256').update(bytes).digest('hex');
       let m = byHash.get(hash) ?? opts.known?.get(hash);
       if (m) reused++;
-      else if (opts.upload) {
+      else if (opts.upload && opts.defer) {
+        const size = imageSize(bytes, type) ?? { width: 100, height: 100 };
+        m = { id: randomUUID(), name, mtype: type, ...size };
+        pending.push({ m, bytes, hash });
+      } else if (opts.upload) {
         m = await opts.upload(bytes, name, type);
         opts.known?.set(hash, m);
         uploaded++;
@@ -241,11 +258,40 @@ export async function uploadMarkupImages(
     }
   }
   const out = rewrite(markup, byUrl);
-  const n = uploaded + reused;
-  const summary = n
-    ? `${opts.upload ? 'uploaded' : 'dry run: would upload'} ${uploaded} image${uploaded === 1 ? '' : 's'}${reused ? ` (+${reused} already uploaded)` : ''}, ${Math.round(bytesUp / 1024)} KB → src="penpot-media:<id>"`
-    : undefined;
-  return { markup: out, media, failures, ...(summary ? { summary } : {}) };
+  const line = (verb: string, up: number, kb: number) =>
+    `${verb} ${up} image${up === 1 ? '' : 's'}${reused ? ` (+${reused} already uploaded)` : ''}, ${kb} KB → src="penpot-media:<id>"`;
+  if (opts.upload && opts.defer) {
+    const upload = opts.upload;
+    let done: Promise<{ ids: Record<string, string>; summary: string }> | undefined;
+    const commit = () =>
+      (done ??= (async () => {
+        const ids: Record<string, string> = {};
+        let kb = 0;
+        for (const p of pending) {
+          const real = await upload(p.bytes, p.m.name, p.m.mtype);
+          opts.known?.set(p.hash, real);
+          ids[p.m.id] = real.id;
+          kb += p.bytes.length;
+        }
+        return { ids, summary: line('uploaded', pending.length, Math.round(kb / 1024)) };
+      })());
+    return {
+      markup: out,
+      media,
+      failures,
+      sources: urls,
+      ...(pending.length + reused ? { commit } : {}),
+    };
+  }
+  const summary =
+    uploaded + reused
+      ? line(
+          opts.upload ? 'uploaded' : 'dry run: would upload',
+          uploaded,
+          Math.round(bytesUp / 1024),
+        )
+      : undefined;
+  return { markup: out, media, failures, sources: urls, ...(summary ? { summary } : {}) };
 }
 
 /** `<img …>` with quoted attribute values that may hold `>`. */
