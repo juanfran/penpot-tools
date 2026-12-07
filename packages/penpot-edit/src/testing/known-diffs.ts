@@ -44,17 +44,17 @@ export const KNOWN_DIFFS: KnownDiff[] = [
     suite: 'layout',
     case: 'hugging column: a sibling grows, a fill wrap board rewraps',
     check: 'edit',
-    penpot: '>=2.18',
+    penpot: '>=2.19.5',
     renderer: 'svg',
-    match: /^H(\/F(\/k\d)?)?\.(x|y|width|height|points\[\d\])(:|$)/,
+    match: /^H(\/F)?\.(height|points\[\d\])(:|$)/,
     reason:
-      "Penpot's CLJS layout lays a fill board out before its hugging parent grows and not again in that update: the wrap board keeps its old lines until the next edit (we write where that settles)",
+      "Penpot's CLJS layout rewraps the fill wrap board's children once its hugging parent grew but does not hug that board (nor the parent) again in the same update: both keep their old heights until the next edit (we write where that settles)",
   },
   {
     suite: 'layout',
     case: 'hugging column: a sibling grows, a fill wrap board rewraps',
     check: 'edit',
-    penpot: '>=2.18',
+    penpot: '>=2.19.5',
     renderer: 'wasm',
     match: /^H\.(height|points\[\d\])(:|$)/,
     reason:
