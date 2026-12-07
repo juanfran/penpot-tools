@@ -693,6 +693,11 @@ export interface RenderEachOptions {
   chunk?: number;
   /** Deadline per page load. Default 45 s. */
   timeoutMs?: number;
+  /**
+   * Deadline of a layer rendered alone, after its chunk failed (one layer
+   * Penpot cannot render must not take the others down). Default 15 s.
+   */
+  layerTimeoutMs?: number;
 }
 
 export interface RenderEachItem {
@@ -726,6 +731,69 @@ export interface RenderEachResult {
  * serialises). Throws `PenpotRenderError` when the page cannot render at all;
  * a single object that fails is an item with `error`.
  */
+/** Deadline of a layer rendered alone after its chunk failed. */
+const LAYER_TIMEOUT_MS = 15_000;
+
+/**
+ * `ids` rendered `size` at a time by `render`; a chunk that fails is
+ * rendered again one layer at a time (deadline `layerMs`), so one layer
+ * Penpot cannot render (it times the page out) costs only itself: it comes
+ * back with `error`. Throws when nothing renders at all — two layers lost
+ * alone with none rendered means the page is broken, not a layer — and
+ * for invalid input.
+ */
+export async function renderIsolated(
+  ids: string[],
+  size: number,
+  render: (chunk: string[], timeoutMs?: number) => Promise<RenderEachItem[]>,
+  layerMs: number,
+  warnings: string[],
+): Promise<RenderEachItem[]> {
+  const items: RenderEachItem[] = [];
+  let rendered = 0;
+  let firstErr: unknown;
+  for (let i = 0; i < ids.length; i += size) {
+    const chunk = ids.slice(i, i + size);
+    try {
+      const got = await render(chunk);
+      rendered += got.filter((x) => !x.error).length;
+      items.push(...got);
+      continue;
+    } catch (err) {
+      if (err instanceof PenpotRenderError && err.code === 'invalid-input') throw err;
+      firstErr ??= err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (chunk.length === 1) {
+        items.push({ id: chunk[0]!, width: 0, height: 0, error: msg });
+        continue;
+      }
+      warnings.push(
+        `Penpot's render of ${chunk.length} layers together failed (${msg}); rendered them one at a time.`,
+      );
+    }
+    let lost = 0;
+    for (const id of chunk) {
+      if (!rendered && lost >= 2) throw firstErr;
+      try {
+        const got = await render([id], layerMs);
+        rendered += got.filter((x) => !x.error).length;
+        items.push(...got);
+      } catch (err) {
+        if (err instanceof PenpotRenderError && err.code === 'invalid-input') throw err;
+        lost++;
+        items.push({
+          id,
+          width: 0,
+          height: 0,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+  if (!rendered && firstErr) throw firstErr;
+  return items;
+}
+
 export async function renderEachWithPenpot(opts: RenderEachOptions): Promise<RenderEachResult> {
   const t0 = performance.now();
   validate({ ...opts, objectId: undefined });
@@ -743,20 +811,30 @@ export async function renderEachWithPenpot(opts: RenderEachOptions): Promise<Ren
     const items: RenderEachItem[] = [];
     const size = opts.chunk ?? 24;
     const ids = [...new Set(opts.objectIds)];
-    for (let i = 0; i < ids.length; i += size) {
-      const chunk = ids.slice(i, i + size);
+    const render = async (chunk: string[], timeoutMs?: number) => {
+      const o = timeoutMs ? { ...opts, timeoutMs } : opts;
       try {
-        items.push(...(await renderChunk(renderer, loc, opts, chunk, target, warnings)));
+        return await renderChunk(renderer, loc, o, chunk, target, warnings);
       } catch (err) {
         if (renderer === 'wasm' && wasmInitErrors.has(err as Error) && opts.renderer !== 'wasm') {
           warnings.push(
             `Penpot's wasm renderer is not available in headless Chromium here (${(err as Error).message}); used its SVG renderer instead.`,
           );
           renderer = 'svg';
-          items.push(...(await renderChunk(renderer, loc, opts, chunk, target, warnings)));
-        } else throw err;
+          return renderChunk(renderer, loc, o, chunk, target, warnings);
+        }
+        throw err;
       }
-    }
+    };
+    items.push(
+      ...(await renderIsolated(
+        ids,
+        size,
+        render,
+        opts.layerTimeoutMs ?? LAYER_TIMEOUT_MS,
+        warnings,
+      )),
+    );
     return { renderer, items, warnings, totalMs: Math.round(performance.now() - t0) };
   } catch (err) {
     if (err instanceof PenpotRenderError) throw err;

@@ -139,7 +139,9 @@ describe('pages file ops', () => {
     expect(back.isError, back.text).toBe(false);
     expect(back.text).toContain(`restored file "Scratch" ${work.id} into project ${DESIGN}`);
     // no delete job ran within the watch: said, not claimed confirmed
-    expect(back.text).toContain("Penpot's background delete job for it was not seen run");
+    expect(back.text).toContain(
+      "Penpot's background delete job (usually within 5 s of a delete) could not be confirmed",
+    );
     expect(h!.penpot.calls('restore-deleted-team-files')[0]!.headers['x-client']).toMatch(
       /^penpot-tools-mcp\//,
     );

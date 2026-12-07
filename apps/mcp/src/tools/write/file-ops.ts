@@ -376,7 +376,9 @@ async function restoreFile(fileIdArg: string | undefined, dryRun: boolean | unde
     if (await inTrash()) return again();
   }
   return ok(
-    `${done} warning: it was deleted about ${Math.round(age / 1000)} s before restoring and Penpot's background delete job for it was not seen run within ${Math.round(RESTORE_WATCH.watchMs / 1000)} s of the deletion (it usually runs within 5 s); if it runs late it moves the file back to the trash: if list_files no longer shows it, restore-file again.${tail}`,
+    // nothing tells whether the job ran before the restore (most likely,
+    // when the deletion was seconds old) or is late
+    `${done} note: it was deleted about ${Math.round(age / 1000)} s before restoring; Penpot's background delete job (usually within 5 s of a delete) could not be confirmed: most likely it ran before the restore. If it runs late it moves the file back to the trash: if list_files no longer shows the file in a minute, restore-file again.${tail}`,
   );
 }
 

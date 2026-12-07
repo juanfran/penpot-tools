@@ -95,7 +95,7 @@ describe('download_asset layer exports', () => {
     expect(res.text).toContain(`→ ${join(dir, 'icons-star.svg')}`);
     expect(res.text).toContain(`→ ${join(dir, 'icons-star-2.svg')}`);
     expect(res.text).toMatch(
-      /"Card" svg: not exported \(not a vector-only layer \(text, images, a board…\): needs Penpot's render page \(Penpot's render page is unavailable/,
+      /"Card" svg: not exported \(not a vector-only layer the converter draws exactly: needs Penpot's render \(Penpot's render page is unavailable/,
     );
     const svg = await readFile(join(dir, 'icons-star.svg'), 'utf8');
     expect(svg).toMatch(
@@ -312,6 +312,63 @@ describe('download_asset layer exports', () => {
     expect(res.text).toMatch(/"Edge" svg: not exported/);
   });
 
+  it("effects inside a group (a path's shadow, an inner shadow, a dash) are Penpot's", async () => {
+    const file = makeFile();
+    file.name = 'Effects';
+    const path = (name: string, parentId: Uuid, x: number, extra: Record<string, unknown>) => ({
+      ...rect({ name, parentId, x, y: 0, width: 60, height: 60 }),
+      // as Penpot stores a path: geometry in selrect / content only
+      x: null,
+      y: null,
+      width: null,
+      height: null,
+      type: 'path',
+      content: `M${x},0L${x + 60},0L${x + 60},60Z`,
+      fills: [{ fillColor: '#cc00cc', fillOpacity: 1 }],
+      ...extra,
+    });
+    const shadow = (style: string) => [
+      {
+        id: '99999999-9999-4999-8999-999999999999',
+        style,
+        offsetX: 25,
+        offsetY: 25,
+        blur: 0,
+        spread: 0,
+        hidden: false,
+        color: { color: '#000000', opacity: 0.5 },
+      },
+    ];
+    const drop = group({ name: 'Drop', x: 0, y: 0, width: 60, height: 60 });
+    const inner = group({ name: 'Inner', x: 100, y: 0, width: 60, height: 60 });
+    const dashed = group({ name: 'Dashed', x: 200, y: 0, width: 60, height: 60 });
+    const plain = group({ name: 'Plain', x: 300, y: 0, width: 60, height: 60 });
+    const kids = [
+      path('P1', drop.id, 0, { shadow: shadow('drop-shadow') }),
+      path('P2', inner.id, 100, { shadow: shadow('inner-shadow') }),
+      path('P3', dashed.id, 200, {
+        strokes: [{ strokeColor: '#000000', strokeWidth: 2, strokeStyle: 'dashed' }],
+      }),
+      // a hidden shadow is no effect
+      path('P4', plain.id, 300, { shadow: [{ ...shadow('drop-shadow')[0], hidden: true }] }),
+    ];
+    seed(file, file.pageId, [drop, inner, dashed, plain, ...(kids as never[])]);
+    h = await createTestServer({ files: [file] });
+    dir = await mkdtemp(join(tmpdir(), 'export-'));
+    const res = await h.callTool('download_asset', {
+      shapeIds: [drop.id, inner.id, dashed.id, plain.id],
+      format: 'svg',
+      dir,
+    });
+    // Penpot's render page is absent here: only the plain one is written (by the converter)
+    expect(res.text).toMatch(/exported 1 of 4 file/);
+    for (const name of ['Drop', 'Inner', 'Dashed'])
+      expect(res.text).toMatch(new RegExp(`"${name}" svg: not exported`));
+    expect(await readFile(join(dir, 'plain.svg'), 'utf8')).toBe(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60" viewBox="0 0 60 60" fill="none"><path d="M0 0L60 0L60 60Z" fill="#cc00cc" /></svg>',
+    );
+  });
+
   it("the cap counts the selector's set (selector.limit) and points at batches that work", async () => {
     const file = makeFile();
     file.name = 'Many';
@@ -387,6 +444,12 @@ describe('export helpers', () => {
     // other scripts keep their letters
     expect(slug('Иконка / Стрелка')).toBe('иконка-стрелка');
     expect(slug('图标 2')).toBe('图标-2');
+    // marks of other scripts are letters' spelling: kept, recomposed (NFC)
+    expect(slug('ガギグ')).toBe('ガギグ');
+    expect(slug('हिन्दी')).toBe('हिन्दी');
+    expect(slug('한국어 아이콘')).toBe('한국어-아이콘');
+    expect(slug('한국어')).toBe('한국어'.normalize('NFC'));
+    expect(slug('Ελληνικά')).toBe('ελληνικά');
     expect(slug('///')).toBe('');
   });
 
@@ -406,6 +469,7 @@ describe('export helpers', () => {
   it('uniqueNames: suffixes never take a name another layer holds', () => {
     expect(uniqueNames(['icon', 'icon', 'icon-2'])).toEqual(['icon', 'icon-3', 'icon-2']);
     expect(uniqueNames(['a', 'a', 'a'])).toEqual(['a', 'a-2', 'a-3']);
+    expect(uniqueNames(['con-', 'con-'])).toEqual(['con-', 'con-2']);
   });
 
   it('tidySvgNumbers rounds geometry attributes only', () => {
