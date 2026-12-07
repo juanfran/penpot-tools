@@ -225,7 +225,7 @@ page, top-level elements with a width (\`width:390px\`, or \`data-viewport="390"
 for \`%\`/\`vw\`/media queries) or components are boards side by side, right of
 the content (or at \`position\`; \`left\`/\`top\` = page coordinates). Blocks
 without a width (header/main/footer) flow as ONE page board,
-\`<body data-viewport>\` wide (else 1440). Into \`target\` (a board id): one
+the \`<body>\`, \`<body data-viewport>\` wide (else 1440). Into \`target\` (a board id): one
 layer each, its last flex items, next free grid cells, on top elsewhere;
 \`index\`/\`above\`/\`below\` as in Placement (\`penpot://guide/layout\`). \`created\`
 lines end with the bounds (\`at x,y w×h\`). In a flex/grid target \`flex:1\`,
