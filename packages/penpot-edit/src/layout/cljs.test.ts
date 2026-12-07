@@ -135,25 +135,96 @@ describe('solveFlexCljs (the editor with the SVG renderer)', () => {
 });
 
 describe('cljsFlexContentBounds', () => {
+  const pad = { top: 0, right: 0, bottom: 0, left: 0 };
+  type Input = Parameters<typeof cljsFlexContentBounds>[0];
+  const laid = (input: Input) =>
+    new Map(solveFlexCljs({ ...input, storedPadding: pad }).children.map((c) => [c.id, c]));
+  const union = (...bs: Array<{ x: number; y: number; width: number; height: number }>) => {
+    const x = Math.min(...bs.map((q) => q.x));
+    const y = Math.min(...bs.map((q) => q.y));
+    const r = Math.max(...bs.map((q) => q.x + q.width));
+    const btm = Math.max(...bs.map((q) => q.y + q.height));
+    return { x, y, width: r - x, height: btm - y };
+  };
+
   it("a fill child's shift ends with its wrap line when asked (perLine); Penpot carries it over", () => {
-    // row wrap, 100 wide: fill a (90) on line 1, fixed b (85) on line 2
+    // row wrap, 100 wide: fill a (90, min 30) on line 1, fixed b (85) on line 2
     const input = {
       box: { x: 0, y: 0, width: 100, height: 40 },
       props: props({ wrap: true }),
       autoW: false,
       autoH: false,
-      children: [child('a', 90, 20, { hFill: true }), child('b', 85, 20)],
+      children: [child('a', 90, 20, { hFill: true, minW: 30 }), child('b', 85, 20)],
     };
     const boxes = new Map([
       ['a', { x: 0, y: 0, width: 90, height: 20 }],
       ['b', { x: 0, y: 20, width: 85, height: 20 }],
     ]);
-    const pad = { top: 0, right: 0, bottom: 0, left: 0 };
-    // Penpot: b (next line) is shifted back by a's width + min, so the
-    // content follows a's width (90 + 2 × 0.01), not b's 85
-    expect(cljsFlexContentBounds(input, boxes, pad)!.width).toBeCloseTo(90.02, 6);
+    // Penpot: b (next line) is shifted back by a's width + min (−120), so
+    // the content follows a's width: from −120 to a's min (30)
+    expect(cljsFlexContentBounds(input, boxes, pad)!.width).toBeCloseTo(150, 6);
     expect(cljsFlexContentBounds(input, boxes, pad, true)!.width).toBeCloseTo(85, 6);
   });
+
+  // The lines are the layout's own, not read from where the children sit.
+  it('a child that starts before the previous one ends stays on its line', () => {
+    const pad0 = pad;
+    const kids = ['a', 'b', 'c'].map((id) => child(id, 180, 30, { hFill: true, minW: 150 }));
+    const input = {
+      box: { x: 0, y: 0, width: 560, height: 30 },
+      props: props({ wrap: true, columnGap: 10 }),
+      autoW: false,
+      autoH: false,
+      children: kids,
+    };
+    // one line (3 × 150 + 2 × 10 ≤ 560), the children sitting right to left
+    const mirrored = new Map(
+      [380, 190, 0].map((x, i) => [kids[i]!.id, { x, y: 0, width: 180, height: 30 }]),
+    );
+    expect(cljsFlexContentBounds(input, mirrored, pad0, true)).toEqual(
+      cljsFlexContentBounds(input, mirrored, pad0),
+    );
+    // a negative margin pulls b over a: still one line
+    const b = child('b', 30, 30, { margin: { ...m0, left: -50 } });
+    const over = { ...input, children: [child('a', 100, 30, { hFill: true, minW: 60 }), b] };
+    const boxes = laid(over);
+    expect(boxes.get('b')!.x).toBeLessThan(boxes.get('a')!.x + boxes.get('a')!.width);
+    expect(cljsFlexContentBounds(over, boxes, pad0, true)).toEqual(
+      cljsFlexContentBounds(over, boxes, pad0),
+    );
+  });
+
+  // row-reverse / column-reverse: the same lines (only the order changes)
+  for (const dir of ['row-reverse', 'column-reverse'] as const) {
+    it(`${dir} wrap: the shift starts again only on a new line`, () => {
+      const row = dir === 'row-reverse';
+      const fill = row ? { hFill: true, minW: 20 } : { vFill: true, minH: 20 };
+      const make = (children: FlexChild[]) => ({
+        box: { x: 0, y: 0, width: 100, height: 100 },
+        props: props({ dir, wrap: true }),
+        autoW: false,
+        autoH: false,
+        children,
+      });
+      const a = child('a', 40, 40, fill);
+      const b = child('b', 30, 30);
+      // one line (20 + 30 ≤ 100): the same as Penpot's
+      const one = make([a, b]);
+      const oneBoxes = laid(one);
+      expect(cljsFlexContentBounds(one, oneBoxes, pad, true)).toEqual(
+        cljsFlexContentBounds(one, oneBoxes, pad),
+      );
+      // c (60) wraps: line 1 as Penpot's, line 2 starts with no shift
+      const two = make([a, b, child('c', 60, 60)]);
+      const twoBoxes = laid(two);
+      const line1 = cljsFlexContentBounds(make([a, b]), twoBoxes, pad)!;
+      const line2 = cljsFlexContentBounds(make([child('c', 60, 60)]), twoBoxes, pad)!;
+      const got = cljsFlexContentBounds(two, twoBoxes, pad, true)!;
+      const want = union(line1, line2);
+      for (const k of ['x', 'y', 'width', 'height'] as const)
+        expect(got[k]).toBeCloseTo(want[k], 6);
+    });
+  }
 });
 
 describe('solveGridCljs (the editor with the SVG renderer)', () => {

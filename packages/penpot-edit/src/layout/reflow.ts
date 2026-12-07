@@ -106,6 +106,8 @@ const EPS = MIN_SIZE;
 const MAX_CONTENT_MARKS = 8;
 /** The same while each change is clearly smaller than the last (it converges). */
 const MAX_CONTENT_MARKS_CONVERGING = 64;
+/** CLJS: how many times a run lays every board out again after a content floor (`run`). */
+const MAX_FLOOR_PASSES = 6;
 
 /** What a measurement depends on: grow type, box and content. */
 function key(grow: string, box: { width: number; height: number }, s: ShapeRecord): string {
@@ -804,44 +806,77 @@ export class LayoutWork {
 
   // -------------------------------------------------------------------- run
 
-  async run(seeds: Iterable<Uuid>): Promise<void> {
-    for (const s of seeds) this.markDirty(s);
+  /** x / y / width / height of every shape (the floor passes compare them). */
+  private geometry(): Map<Uuid, number[]> {
+    const g = new Map<Uuid, number[]>();
+    for (const [id, o] of Object.entries(this.objects))
+      g.set(id as Uuid, [Number(o['x']), Number(o['y']), Number(o['width']), Number(o['height'])]);
+    return g;
+  }
+
+  private geometryMoved(before: Map<Uuid, number[]>): boolean {
+    for (const [id, now] of this.geometry()) {
+      const was = before.get(id);
+      if (!was || now.some((v, k) => Math.abs(v - was[k]!) > EPS)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Lay out until nothing is dirty and measure the texts that resized, in
+   * phases. Returns true when it gave up (a round limit, with a warning).
+   */
+  private async settle(): Promise<boolean> {
     // CLJS: a fill board's content lays its parent out again (bounded per
     // board above), which takes rounds of its own
     const max = this.opts.maxRounds ?? (this.renderer === 'svg' ? 200 : 24);
     const maxPhases = 12;
-    let rounds = 0;
-    let phases = 0;
-    let stuck = false;
-    // texts the plan edited go first: their size feeds the layout
-    await this.measurePending();
-    for (;;) {
+    for (let phases = 0; ; ) {
       // One phase: lay out until nothing is dirty, then measure the texts it
       // resized. Rounds count per phase (a deep tree needs one per level).
-      rounds = 0;
+      let rounds = 0;
       while (this.dirty.size) {
         if (++rounds > max) {
-          stuck = true;
           this.warn(
             `layout did not settle after ${max} rounds (boards ${[...new Set([...this.dirty].map((d) => this.describe(d)))].join(', ')} kept changing); the result may differ from Penpot's`,
           );
           this.dirty.clear();
-          break;
+          return true;
         }
         const batch = [...this.dirty].sort((a, b) => this.depth(b) - this.depth(a));
         this.trace.push(`round ${rounds}: ${batch.map((b) => this.describe(b)).join(' ')}`);
         this.dirty.clear();
         for (const id of batch) this.layoutOnce(id);
       }
-      if (stuck) break;
       const resized = await this.measurePending();
-      if (!resized && this.dirty.size === 0) break;
+      if (!resized && this.dirty.size === 0) return false;
       if (++phases >= maxPhases) {
         this.warn(
           `layout and text measurement did not settle after ${maxPhases} passes; the result may differ from Penpot's`,
         );
-        break;
+        return false;
       }
+    }
+  }
+
+  async run(seeds: Iterable<Uuid>): Promise<void> {
+    for (const s of seeds) this.markDirty(s);
+    // texts the plan edited go first: their size feeds the layout
+    await this.measurePending();
+    let stuck = await this.settle();
+    // CLJS: a board given a content floor settled on the larger state of its
+    // swing, but that state was picked within this run: a fresh layout of
+    // every board from it can still move a little. Lay them all out again,
+    // the way the next write would, until nothing moves, so the next write
+    // keeps this result.
+    for (let pass = 0; !stuck && this.contentFloor.size && pass < MAX_FLOOR_PASSES; pass++) {
+      const before = this.geometry();
+      this.contentSeen.clear();
+      this.contentFloor.clear();
+      for (const id of this.laidOut) this.dirty.add(id);
+      this.trace.push(`floor pass ${pass + 1}`);
+      stuck = await this.settle();
+      if (!this.geometryMoved(before)) break;
     }
     if (this.skipped.size) {
       this.warn(
