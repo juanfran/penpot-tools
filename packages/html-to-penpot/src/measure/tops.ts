@@ -512,7 +512,9 @@ export const TOPS_SOURCE = String.raw`(opts) => {
       it.el.style.setProperty('position', 'relative', 'important');
       for (const k of ['left', 'top', 'right', 'bottom']) it.el.style.setProperty(k, 'auto', 'important');
     }
-    row.push({ el: it.el, hug: true });
+    // a screen (data-viewport) without a width of its own is that wide
+    const screen = it.el.hasAttribute('data-viewport') && !it.positioned && !authored(it.el, 'width');
+    row.push({ el: it.el, hug: !screen, screen });
   }
   if (board) {
     const order = Array.from(html.children);
@@ -534,7 +536,7 @@ export const TOPS_SOURCE = String.raw`(opts) => {
     r.el.style.setProperty('grid-column', String(i + 1), 'important');
     r.el.style.setProperty('grid-row', '1', 'important');
     r.el.setAttribute('data-penpot-row', '');
-    if (r.el === single) r.el.style.setProperty('justify-self', 'stretch', 'important');
+    if (r.el === single || r.screen) r.el.style.setProperty('justify-self', 'stretch', 'important');
     if (r.hug) r.el.setAttribute('data-penpot-hug', '');
   });
   reflow();

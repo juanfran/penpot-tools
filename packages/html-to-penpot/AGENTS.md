@@ -415,7 +415,8 @@ half `TOPS_SOURCE` is a string like the walker): every root is its own
 `data-viewport`, a component: `data-main` / `data-variants` / a copy,
 inline-level, a picture, a lone text) are laid out each in a grid column of
 its own (`data-viewport`, else the page width; `justify-items: start`):
-no width = fit-content (hugs, `hugOutsideLayout` via `data-penpot-hug`),
+no width = fit-content (hugs, `hugOutsideLayout` via `data-penpot-hug`; a
+`data-viewport` screen without a width fills its column instead),
 wrapping at the column. One that cannot hug (`fr` / `%` / `auto-fill` grid
 columns, `%` flex children: Penpot would collapse it) or measures ~0 wide
 is fixed at its max-content width (at most its column), else the column

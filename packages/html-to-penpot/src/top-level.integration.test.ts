@@ -60,6 +60,11 @@ describe("topLevel: 'page': artboards", () => {
     );
     expect(named(screen, 'Screen')).toMatchObject({ x: 1000, width: 390 });
     expect(named(screen, 'Set')).toMatchObject({ x: 1490 });
+    // without a width of its own the screen is that wide too (it does not hug)
+    const bare = await page(
+      `<div data-name="Phone" data-viewport="390" style="display:flex;flex-direction:column"><p>Short</p></div>`,
+    );
+    expect(named(bare, 'Phone')).toMatchObject({ width: 390 });
     const wide = await page(
       `<div data-name="Wide" style="width:100%;height:10px;display:flex"></div>`,
     );
