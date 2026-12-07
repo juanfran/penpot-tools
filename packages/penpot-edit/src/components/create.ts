@@ -457,6 +457,9 @@ export function layerRename(file: ReplicaFile, pageId: Uuid, id: Uuid, name: str
   const comp = isMainInstance(s) ? getComponent(file, s.componentId as Uuid) : undefined;
   const main = !!comp && comp.mainInstanceId === id;
   if (!set && !main) return { names: [{ id, name }], components: [], notes: [] };
+  // a variant main keeping its name (`{name}`, its set's new name) is no rename
+  if (main && (s['variantId'] || comp!.variantId) && normalizePathName(name) === s.name)
+    return { names: [], components: [], notes: [] };
   if (main && (s['variantId'] || comp!.variantId))
     throw new ComponentError(
       `a variant's name is its set's: rename the set (components {op:"rename-variant-set"}) or change this variant's property values (components {op:"set-variant-property"})`,

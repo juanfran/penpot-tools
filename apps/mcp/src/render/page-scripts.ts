@@ -173,17 +173,39 @@ export const SVG_EXPORT_SOURCE = `async (id) => {
       failedImages++;
     }
   }
-  const raw = new XMLSerializer().serializeToString(svg);
-  const refs = new Set();
-  for (const m of raw.matchAll(/url\\(\\s*['"]?#([^)'"\\s]+)/g)) refs.add(m[1]);
-  for (const m of raw.matchAll(/href="#([^"]+)"/g)) refs.add(m[1]);
+  // Every id something points at, read off the DOM: attribute values
+  // (presentation attributes, inline style — Penpot's text fills and custom
+  // strokes write fill: url("#id") there —, href / xlink:href) and <style>
+  // text. The serialised string would escape those quotes as &quot;.
+  const urlRef = /url\\(\\s*(?:&quot;|['"])?#([^)'"&\\s]+)/g;
+  const collectRefs = () => {
+    const refs = new Set();
+    for (const el of [svg, ...svg.querySelectorAll('*')]) {
+      for (const a of el.attributes) {
+        for (const m of a.value.matchAll(urlRef)) refs.add(m[1]);
+        if (a.localName === 'href' && a.value.startsWith('#')) refs.add(a.value.slice(1));
+      }
+      if (el.tagName.toLowerCase() === 'style')
+        for (const m of (el.textContent || '').matchAll(urlRef)) refs.add(m[1]);
+    }
+    return refs;
+  };
   const inText = (el) => !!el.closest('foreignObject');
-  // paint servers, clips, masks, filters… nothing references (e.g. a text's pattern)
+  // paint servers, clips, masks, filters… nothing references (e.g. a text's
+  // pattern); again until none goes, as a dropped one may hold the last
+  // reference to another
   const unrendered = 'defs > *, pattern, clipPath, mask, filter, linearGradient, radialGradient, symbol, marker';
-  for (const el of [...svg.querySelectorAll(unrendered)]) {
-    if (!svg.contains(el)) continue; // inside one removed already
-    if (inText(el) || el.tagName.toLowerCase() === 'style') continue;
-    if (!el.id || !refs.has(el.id)) el.remove();
+  let refs = collectRefs();
+  for (let dropped = true; dropped; ) {
+    dropped = false;
+    for (const el of [...svg.querySelectorAll(unrendered)]) {
+      if (!svg.contains(el)) continue; // inside one removed already
+      if (inText(el) || el.tagName.toLowerCase() === 'style') continue;
+      if (el.id && refs.has(el.id)) continue;
+      el.remove();
+      dropped = true;
+    }
+    if (dropped) refs = collectRefs();
   }
   for (const el of [svg, ...svg.querySelectorAll('*')]) {
     if (inText(el) && el.tagName.toLowerCase() !== 'foreignobject') continue;

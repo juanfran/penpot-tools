@@ -6,7 +6,7 @@
 import type { Page, Shape } from '@penpot-tools/converter/types';
 import { afterEach, describe, expect, it } from 'vitest';
 import { editableSizes, outline } from '../outline.ts';
-import { recipeFile, type RecipeFixture } from './fixture.ts';
+import { dashboardFile, recipeFile, type RecipeFixture } from './fixture.ts';
 import { createTestServer, type TestServer } from './test-server.ts';
 
 let h: TestServer | undefined;
@@ -138,15 +138,17 @@ describe('outline', () => {
     d3: 9000,
   };
 
-  it('estimates each part with the shared design block, symbols and a margin', async () => {
+  it('lists a part to fetch only when its size bound fits; one in between is flagged', async () => {
+    // small: 1200 + 400 around = 1.6k, ×1.25 = 2k ≤ 3000: fits unmeasured
     const lean = await outline({ ...base, sizeByShapeId: sizes });
-    expect(lean).toMatch(/- small · rect 100×50 · ~1\.8k chars · id small\n/);
+    expect(lean).toMatch(/- small · rect 100×50 · ~1\.6k chars · id small\n/);
     expect(lean).toContain('"shapeId":"small"');
-    expect(lean).toMatch(/a part that still runs over maxChars comes back as its own outline/);
-    // the design block every part repeats pushes it over
-    const heavy = await outline({ ...base, sizeByShapeId: sizes, sharedChars: 2000 });
-    expect(heavy).toMatch(/~3\.8k chars · id small · over budget, one piece/);
+    expect(lean).toMatch(/Every part without a flag fits maxChars 3000/);
+    // with 2000 around it: 3.2k, maybe over; nothing measures it
+    const heavy = await outline({ ...base, sizeByShapeId: sizes, overhead: () => 2000 });
+    expect(heavy).toMatch(/~3\.2k chars · id small · may be over budget \(estimate\), one piece/);
     expect(heavy).not.toContain('"shapeId":"small"');
+    expect(heavy).toMatch(/"may be over budget" sizes are estimates/);
   });
 
   it('tells one-piece parts from parts cut by the depth limit', async () => {
@@ -158,28 +160,29 @@ describe('outline', () => {
     expect(text).not.toMatch(/in one piece[^\n]*"d2"/);
   });
 
-  it('measures the parts near the budget when it can', async () => {
-    // small's estimate (1.8k) fits; measured it does not. text's (10.8k) is
-    // far over: not measured.
+  it('measures the parts the bounds leave open, closest to the budget first', async () => {
+    // small: 2200 + 400 = 2.6k is open (×1.25 > 3000, ×0.75 ≤ 3000); text
+    // (9.4k) is over for sure: never measured
     const asked: string[] = [];
     const measure = async (id: string) => {
       asked.push(id);
-      return id === 'small' ? 3200 : 1000;
+      return 3200;
     };
-    const text = await outline({ ...base, sizeByShapeId: sizes, measure });
-    expect(asked).toContain('small');
-    expect(asked).not.toContain('text');
+    const open = { ...sizes, small: 2200 };
+    const text = await outline({ ...base, sizeByShapeId: open, measure });
+    expect(asked).toEqual(['small']);
     expect(text).toMatch(/~3\.2k chars · id small · over budget, one piece/);
     expect(text).not.toContain('"shapeId":"small"');
-    // and an estimate just over that measures within the budget is fetchable
-    const fits = await outline({
-      ...base,
-      sizeByShapeId: { ...sizes, small: 2500 },
-      measure: async () => 2900,
-    });
+    const fits = await outline({ ...base, sizeByShapeId: open, measure: async () => 2900 });
     expect(fits).toMatch(/~2\.9k chars · id small\n/);
     expect(fits).toContain('"shapeId":"small"');
-    expect(fits).toMatch(/Sizes near maxChars are measured/);
+    // a part that cannot be measured stays flagged
+    const failed = await outline({
+      ...base,
+      sizeByShapeId: open,
+      measure: () => Promise.reject(new Error('x')),
+    });
+    expect(failed).toMatch(/id small · may be over budget/);
   });
 });
 
@@ -203,4 +206,40 @@ describe('editableSizes', () => {
     expect(sizes['b']).toBeLessThan(100);
     expect(sizes['c']).toBeLessThan(60);
   });
+});
+
+describe('get_html outline contract (dashboard page)', () => {
+  const LINE = /^\s*- (.*) · \w+ \d+×\d+ · ~([\d.]+)k chars · id ([0-9a-f-]+)(.*)$/gm;
+  it.each([
+    ['css', {}],
+    ['tailwind', { styling: 'tailwind' }],
+    ['jsx', { format: 'jsx' }],
+    ['editable', { editable: true }],
+  ] as const)(
+    '%s: every part listed to fetch comes back as code at that maxChars; "over budget" is over',
+    async (_, mode) => {
+      const file = dashboardFile();
+      h = await createTestServer({ files: [file] });
+      const page = { fileId: file.id, pageId: file.pageId, ...mode };
+      const whole = await h.callTool('get_html', { ...page, maxChars: 0 });
+      expect(whole.text.length).toBeGreaterThan(40_000);
+      for (const budget of [8000, 15000, 40000]) {
+        const res = await h.callTool('get_html', { ...page, maxChars: budget });
+        expect(res.text, `${budget}`).toMatch(/## Outline/);
+        const lines = [...res.text.matchAll(LINE)].map((m) => ({ id: m[3]!, flag: m[4]! }));
+        const listed = lines.filter((l) => !l.flag);
+        expect(listed.length, `${budget}: parts to fetch`).toBeGreaterThan(0);
+        for (const l of listed) {
+          const part = await h.callTool('get_html', { ...page, shapeId: l.id, maxChars: budget });
+          expect(part.text, `${budget} ${l.id}`).not.toMatch(/## Outline/);
+          expect(part.text.length).toBeLessThanOrEqual(budget);
+        }
+        for (const l of lines.filter((x) => / · over budget/.test(x.flag))) {
+          const part = await h.callTool('get_html', { ...page, shapeId: l.id, maxChars: 0 });
+          expect(part.text.length, `${budget} over ${l.id}`).toBeGreaterThan(budget);
+        }
+      }
+    },
+    60_000,
+  );
 });

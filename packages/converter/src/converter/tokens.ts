@@ -98,6 +98,15 @@ export function cssVarIdent(tokenName: string): string {
 }
 
 /**
+ * A var name as written in some output (`space\_md` in a Tailwind class,
+ * `a\$b` in CSS) back to its {@link cssVarIdent} spelling, the key of the
+ * design block's values.
+ */
+export function cssVarKey(written: string): string {
+  return written.replace(/\\(.)/g, '$1').replace(/[^\w-]/g, (c) => `\\${c}`);
+}
+
+/**
  * The colour of a stroke / text run with a colour token applied: the token's
  * var while the stored paint is still the token's value (the page's token
  * map, at full opacity), else `undefined` (draw the stored colour): Penpot

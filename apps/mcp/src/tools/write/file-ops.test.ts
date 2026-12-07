@@ -22,7 +22,13 @@ const watch = { ...RESTORE_WATCH };
 let h: TestServer | undefined;
 beforeEach(() => {
   // a fake delete job runs in ms: watch at that scale
-  Object.assign(RESTORE_WATCH, { settleMs: 600, pollMs: 40, confirmMs: 120 });
+  Object.assign(RESTORE_WATCH, {
+    expectMs: 300,
+    watchMs: 600,
+    settleMs: 900,
+    pollMs: 40,
+    confirmMs: 120,
+  });
 });
 afterEach(async () => {
   Object.assign(RESTORE_WATCH, watch);
@@ -138,6 +144,17 @@ describe('pages file ops', () => {
       /^penpot-tools-mcp\//,
     );
     expect((await served(work.id)).isError).toBe(false);
+
+    // the session's last write deleted and restored: no "no longer exists" afterwards
+    await h!.callTool('edit', {
+      fileId: work.id,
+      ops: [{ op: 'rename', selector: { name: 'Hero' }, name: 'Hero 2' }],
+    });
+    await pages({ fileId: work.id, ops: [{ op: 'delete-file', confirm: 'Scratch' }] });
+    const restored = await pages({ fileId: work.id, ops: [{ op: 'restore-file' }] });
+    expect(restored.text).not.toContain('no longer exists');
+    const next = await h!.callTool('find', { fileId: viewer.id, selector: { name: 'Hero' } });
+    expect(next.text).not.toContain('no longer exists');
   });
 
   it("restore-file right after delete-file waits out Penpot's delete job and restores again", async () => {
@@ -154,20 +171,31 @@ describe('pages file ops', () => {
     expect(h!.penpotClient.trash.has(work.id)).toBe(false);
     expect((await served(work.id)).isError).toBe(false);
 
-    // long after the deletion (here: as old as the watch window) one restore is enough
+    // past the job's usual delay: one check, which catches a late job
+    h!.penpotClient.deleteJobMs = 400;
     await pages({ fileId: work.id, ops: [{ op: 'delete-file', confirm: 'Scratch' }] });
-    await new Promise((r) => setTimeout(r, 650));
+    await new Promise((r) => setTimeout(r, 350));
+    const late = await pages({ fileId: work.id, ops: [{ op: 'restore-file' }] });
+    expect(late.text).toContain('restored a second time');
+    expect(h!.penpot.calls('restore-deleted-team-files')).toHaveLength(4);
+    await new Promise((r) => setTimeout(r, 300));
+
+    // long after the deletion (here: past the watch) one restore is enough, no wait, no warning
+    await pages({ fileId: work.id, ops: [{ op: 'delete-file', confirm: 'Scratch' }] });
+    await new Promise((r) => setTimeout(r, 950));
+    const t0 = Date.now();
     const later = await pages({ fileId: work.id, ops: [{ op: 'restore-file' }] });
+    expect(Date.now() - t0).toBeLessThan(300);
     expect(later.text).not.toContain('second time');
     expect(later.text).not.toContain('warning');
-    expect(h!.penpot.calls('restore-deleted-team-files')).toHaveLength(3);
+    expect(h!.penpot.calls('restore-deleted-team-files')).toHaveLength(5);
 
     // deleted elsewhere (the editor, another session): its age is read off willBeDeletedAt
     await h!.penpotClient.rpc('delete-file', { id: work.id });
     const elsewhere = await pages({ fileId: work.id, ops: [{ op: 'restore-file' }] });
     expect(elsewhere.isError, elsewhere.text).toBe(false);
     expect(elsewhere.text).toContain('restored a second time');
-    expect(h!.penpot.calls('restore-deleted-team-files')).toHaveLength(5);
+    expect(h!.penpot.calls('restore-deleted-team-files')).toHaveLength(7);
   });
 
   it('a shared library: consumers absorb it, live ones count, restore says it comes back unshared', async () => {
@@ -179,7 +207,7 @@ describe('pages file ops', () => {
     expect(res.isError).toBe(true);
     expect(res.text).toContain('it is a library 1 file(s) use ("Viewer file")');
     expect(res.text).toContain(
-      'Penpot copies the components, colours and typographies each of the 1 file(s) using it ("Viewer file") uses from it into that file as local assets, unlinks them, and unshares it',
+      'Penpot copies the components, colours and typographies each of the 1 file(s) using it ("Viewer file") (and the 1 in the trash) uses from it into that file as local assets, unlinks them, and unshares it',
     );
     expect(res.text).not.toContain('lose their main');
     h!.penpotClient.deleteJobMs = 20;
@@ -215,6 +243,14 @@ describe('pages file ops', () => {
     expect(first.text).toContain('→ "Scratch (copy)"');
     const second = await pages({ fileId: work.id, ops: [{ op: 'duplicate-file' }] });
     expect(second.text).toContain('→ "Scratch (copy 2)"');
+    // the name is cut so the copy's fits Penpot's 250 characters
+    const long = 'L'.repeat(248);
+    await pages({ fileId: work.id, ops: [{ op: 'rename-file', name: long }] });
+    const cut = await pages({ fileId: work.id, ops: [{ op: 'duplicate-file' }] });
+    const copyName = /→ "([^"]+)"/.exec(cut.text)![1]!;
+    expect(copyName).toBe(`${'L'.repeat(243)} (copy)`);
+    expect(copyName.length).toBe(250);
+    await pages({ fileId: work.id, ops: [{ op: 'rename-file', name: 'Scratch' }] });
     const names = (
       await h!.penpotClient.rpc<Array<{ name: string }>>('get-project-files', {
         projectId: DESIGN,
@@ -227,7 +263,7 @@ describe('pages file ops', () => {
   });
 
   it('move-file: same project refused; another team drops links (force for a used library)', async () => {
-    const { work, viewer } = await setup();
+    const { work, viewer, other } = await setup();
     const same = await pages({ fileId: work.id, ops: [{ op: 'move-file', projectId: DESIGN }] });
     expect(same.isError).toBe(true);
     expect(same.text).toContain('already in project');
@@ -237,7 +273,9 @@ describe('pages file ops', () => {
     expect(moved.text).toContain(`move-file with projectId "${DESIGN}" moves it back.`);
     expect(h!.penpotClient.server(work.id).projectId).toBe(DRAFTS);
 
-    library(work.id, viewer.id);
+    // the library now lives in Drafts: a user there loses its link, one in Design keeps it
+    h!.penpotClient.server(other.id).projectId = DRAFTS as Uuid;
+    library(work.id, viewer.id, other.id);
     const away = await pages({
       fileId: work.id,
       ops: [{ op: 'move-file', projectId: OTHER_PROJECT }],
@@ -245,9 +283,12 @@ describe('pages file ops', () => {
     expect(away.isError).toBe(true);
     expect(away.text).toContain('goes to another team');
     expect(away.text).toContain(
-      'the links of the 1 file(s) of the old team using it as a library ("Viewer file")',
+      'the links of the 1 file(s) of its old project using it as a library ("Other")',
     );
-    expect(away.text).toContain('moving it back does not relink them');
+    expect(away.text).toContain(
+      `the 1 file(s) of the old team's other projects using it ("Viewer file") keep their link`,
+    );
+    expect(away.text).toContain('Moving it back does not relink what was dropped');
     expect(away.text).toContain('force: true');
     const dry = await pages({
       fileId: work.id,
