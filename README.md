@@ -136,6 +136,8 @@ The full tool reference is in [`apps/mcp/README.md`](apps/mcp/README.md).
 
 ## Learn more
 
+- [Architecture](docs/architecture.md): how the apps and packages fit
+  together, with the read and write flows.
 - [Connecting to Penpot](docs/connecting-to-penpot.md): instance URL, tokens,
   environment variables and how each tool picks them.
 - [MCP reference](apps/mcp/README.md): tools, permissions, configuration.
