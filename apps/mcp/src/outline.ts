@@ -13,7 +13,9 @@
  * maxChars`. A part in between is measured (`measure`: its own answer
  * built), closest to the budget first, within a time budget; one left
  * unmeasured is listed as possibly over and its parts are outlined.
- * Measured sizes are kept (`cache`), so a repeated call lists the same.
+ * Measured sizes are kept (`cache`): a repeated call measures only what
+ * the time budget left open before, so its listing settles once every open
+ * part was measured.
  *
  * The answer (`head` + outline) stays within `maxChars`: fewer lines
  * (shallowest parts first), a shorter head, and it says so.
@@ -149,9 +151,19 @@ export async function outline(input: OutlineInput): Promise<string> {
     })})`;
   const whole = call(input.targetId, { maxChars: 0 });
 
+  const room = maxChars - (input.reserved ?? 0);
+  // the first that fits, else the shortest (a budget below even that)
+  const fitting = (...answers: string[]) =>
+    answers.find((a) => a.length <= room) ??
+    answers.reduce((a, b) => (b.length < a.length ? b : a));
+  const lastHead = input.head?.at(-1) ?? '';
+
   const top = kidsOf(input.targetId);
-  if (input.targetId && !top.length)
-    return `${input.head?.at(-1) ?? ''}\n## One piece (~${k(input.total)} chars ≈ ${k(Math.round(input.total / 4))} tokens, over maxChars ${maxChars})\nThis layer has no parts to fetch on their own (an icon, a long text…): fetch it whole with \`${whole}\`.`;
+  if (input.targetId && !top.length) {
+    const piece = `\n## One piece (~${k(input.total)} chars ≈ ${k(Math.round(input.total / 4))} tokens, over maxChars ${maxChars})`;
+    const full = `${piece}\nThis layer has no parts to fetch on their own (an icon, a long text…): fetch it whole with \`${whole}\`.`;
+    return fitting(lastHead + full, full, `${piece}: fetch it with maxChars: 0.`);
+  }
 
   // Decide, level by level (the parts of what is over or open), measuring
   // the open ones closest to the budget first. Verdicts are in breadth-first
@@ -271,7 +283,6 @@ export async function outline(input: OutlineInput): Promise<string> {
   // As many lines and calls as fit the budget: fewer lines down to a
   // readable minimum, then the shorter head, then fewer lines still; past
   // that, one line saying so.
-  const room = maxChars - (input.reserved ?? 0);
   const heads = input.head?.length ? input.head : [''];
   let lines = MAX_LINES;
   let calls = MAX_CALLS;
@@ -294,7 +305,12 @@ export async function outline(input: OutlineInput): Promise<string> {
   }
   if (text.length <= room) return text;
   const overview = `get_page_overview(${JSON.stringify({ fileId: input.fileId, pageId: input.pageId })})`;
-  return `${heads[heads.length - 1]!}\nmaxChars ${maxChars} is too small even for an outline of the parts (the code is ~${k(input.total)} chars): \`${overview}\` lists the layers; raise maxChars, or everything at once: \`${whole}\`.`;
+  const small = `\nmaxChars ${maxChars} is too small even for an outline of the parts (the code is ~${k(input.total)} chars): \`${overview}\` lists the layers; raise maxChars, or everything at once: \`${whole}\`.`;
+  return fitting(
+    lastHead + small,
+    small,
+    `\nmaxChars ${maxChars} too small for an outline: get_page_overview lists layers; maxChars: 0 returns all.`,
+  );
 }
 
 /**
