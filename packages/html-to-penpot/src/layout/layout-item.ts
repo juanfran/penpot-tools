@@ -207,6 +207,19 @@ export function layoutItemFromComputed(
     out.layoutItemAlignSelf =
       parentStyle.direction === 'rtl' && !isRow(parentStyle) ? mirrorAlign(self) : self;
   }
+  // An rtl column stretching its items: one that does not stretch (a fixed
+  // width) sits at the cross start, the right edge; Penpot's `stretch`
+  // puts it at the left.
+  if (
+    !opts.grid &&
+    crossStretch &&
+    h !== 'fill' &&
+    parentStyle.direction === 'rtl' &&
+    !isRow(parentStyle) &&
+    childStyle.position !== 'absolute' &&
+    childStyle.position !== 'fixed'
+  )
+    out.layoutItemAlignSelf = 'end';
   if (childStyle.position === 'absolute' || childStyle.position === 'fixed') {
     out.layoutItemAbsolute = true;
   }

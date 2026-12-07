@@ -162,27 +162,124 @@ export function flexLayoutFromComputed(
   if (!isFlex(style)) return null;
   const css = FLEX_DIR[style.flexDirection] ?? 'row';
   const rtl = style.direction === 'rtl';
-  // Penpot has no writing direction: an rtl row runs right to left, as a
-  // row-reverse does (its start is the right edge), and the other way round;
-  // an rtl column's cross start is the right edge.
-  const dir = rtl && css.startsWith('row') ? (css === 'row' ? 'row-reverse' : 'row') : css;
   const wrap = style.flexWrap ?? 'nowrap';
   if (wrap === 'wrap-reverse')
     warnings.push('flex-wrap: wrap-reverse is not supported; using wrap');
+  // Penpot has no writing direction: an rtl row runs right to left, as a
+  // row-reverse does, and the other way round. Wrapping, a reversed flow
+  // stays a plain row / column whose children are ordered line by line as
+  // the browser drew them (`flexOrderedByLines`): Penpot reverses the whole
+  // list, which would put the last items on the first line.
+  const reversed = css.startsWith('row')
+    ? rtl !== (css === 'row-reverse')
+    : css.endsWith('reverse');
+  const axis = css.startsWith('row') ? 'row' : 'column';
+  const dir = flexOrderedByLines(style) ? axis : reversed ? (`${axis}-reverse` as const) : axis;
   const common = commonLayoutFields(style, warnings);
-  if (rtl && dir.startsWith('column'))
+  common.layoutJustifyContent = physicalJustify(style.justifyContent, css, rtl, common);
+  if (rtl && axis === 'column') {
+    // an rtl column's cross start is the right edge, and its lines run right to left
     common.layoutAlignItems = mirrorAlign(common.layoutAlignItems);
-  // Penpot's reverse directions only reverse the order (`layout_data.cljc`):
-  // `start` stays the left / top edge, where CSS's main start is the right
-  // (a row-reverse, an rtl row) / bottom (a column-reverse).
-  if (dir.endsWith('reverse'))
-    common.layoutJustifyContent = mirrorAlign(common.layoutJustifyContent);
+    if (wrap !== 'nowrap') {
+      common.layoutAlignContent = mirrorAlign(common.layoutAlignContent);
+      warnings.push(
+        'a wrapping rtl column: Penpot stacks its columns from the left (the first column is the leftmost)',
+      );
+    }
+  }
   return {
     layout: 'flex',
     layoutFlexDir: dir,
     layoutWrapType: wrap === 'nowrap' ? 'nowrap' : 'wrap',
     ...common,
   };
+}
+
+/**
+ * CSS `justify-content` → Penpot, by the physical edge it packs to. Penpot's
+ * `start` is always the left / top edge (its reverse directions only reverse
+ * the order, `layout_data.cljc`), so the keyword is resolved as CSS does:
+ * `flex-start` / `normal` at the main start (the right of a
+ * row-reverse or rtl row, the bottom of a column-reverse); `start` / `end`
+ * by the writing direction only (the right of an rtl row, never flipped by
+ * a reverse); `left` / `right` physical in a row, `start` in a column.
+ */
+export function physicalJustify(
+  value: string | undefined,
+  css: NonNullable<FrameLayoutFields['layoutFlexDir']>,
+  rtl: boolean,
+  common: { layoutJustifyContent: string },
+): string {
+  const v = (value ?? 'normal').replace(/^(safe|unsafe)\s+/, '');
+  const row = css.startsWith('row');
+  // the physical "far" side: right (row) / bottom (column)
+  const mainStartFar = row ? rtl !== (css === 'row-reverse') : css === 'column-reverse';
+  const inlineStartFar = row && rtl;
+  const side = (far: boolean) => (far ? 'end' : 'start');
+  switch (v) {
+    case 'flex-start':
+    case 'normal':
+      return side(mainStartFar);
+    case 'flex-end':
+      return side(!mainStartFar);
+    case 'start':
+      return side(inlineStartFar);
+    case 'end':
+      return side(!inlineStartFar);
+    case 'left':
+      return 'start';
+    case 'right':
+      return row ? 'end' : 'start';
+    default:
+      return common.layoutJustifyContent;
+  }
+}
+
+/**
+ * A wrapping flex board whose items run right to left (an rtl row, a ltr
+ * row-reverse) or bottom to top (a column-reverse): Penpot would reverse
+ * the whole list (the first line would hold the last items), so it is
+ * stored as a plain row / column with its children ordered as the browser
+ * drew them, line by line (`linesInVisualOrder`). (An rtl column's lines
+ * run right to left: Penpot stacks them from the left, warned.)
+ */
+export function flexOrderedByLines(style: PickedComputedStyle): boolean {
+  if (!isFlex(style) || !style.flexWrap || style.flexWrap === 'nowrap') return false;
+  const css = style.flexDirection ?? 'row';
+  const rtl = style.direction === 'rtl';
+  return css.startsWith('row') ? rtl !== (css === 'row-reverse') : css.endsWith('reverse');
+}
+
+/**
+ * The in-flow items of a `flexOrderedByLines` board in visual order: lines
+ * by their cross position (top / left first), each line's items by their
+ * main position (left / top first). Lines are found in flow order (DOM
+ * order): an item that does not continue the flow's direction starts one.
+ */
+export function linesInVisualOrder<
+  T extends { rect: { x: number; y: number; width: number; height: number } },
+>(style: PickedComputedStyle, items: readonly T[]): T[] {
+  const row = (style.flexDirection ?? 'row').startsWith('row');
+  const css = style.flexDirection ?? 'row';
+  const back = row
+    ? (style.direction === 'rtl') !== (css === 'row-reverse')
+    : css.endsWith('reverse');
+  const lo = (r: T['rect']) => (row ? r.x : r.y);
+  const hi = (r: T['rect']) => (row ? r.x + r.width : r.y + r.height);
+  const lines: T[][] = [];
+  let prev: T | undefined;
+  for (const it of items) {
+    // continuing: the next item sits further along the flow (with ½px slack)
+    const continues =
+      prev && (back ? hi(it.rect) <= lo(prev.rect) + 0.5 : lo(it.rect) >= hi(prev.rect) - 0.5);
+    if (continues) lines[lines.length - 1]!.push(it);
+    else lines.push([it]);
+    prev = it;
+  }
+  const cross = (line: T[]) => Math.min(...line.map((i) => (row ? i.rect.y : i.rect.x)));
+  return lines
+    .sort((a, b) => cross(a) - cross(b))
+    .flatMap((line) => [...line].sort((a, b) => lo(a.rect) - lo(b.rect)));
 }
 
 /**

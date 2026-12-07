@@ -280,11 +280,19 @@ written on N boards with a border: …`), not one per board. The markup
 - **Right to left** (`direction: rtl`, e.g. `<html dir="rtl">`): Penpot has
   no writing direction. An rtl `row` is stored `row-reverse` (its start is
   the right edge) and an rtl `row-reverse` `row`; an rtl column mirrors
-  `align-items` / `align-self` start ↔ end. Penpot's reverse directions only
-  reverse the order (`start` stays left / top), so on a reverse board
-  `justify-content` start ↔ end is mirrored (CSS's main start is the right /
-  bottom there). Texts keep `direction: rtl`. A
-  grid's columns come out mirrored (warned).
+  `align-items` / `align-self` start ↔ end (a fixed-width item of a
+  stretching rtl column gets `align-self: end`). Penpot's `start` is always
+  the left / top edge (reverse directions only reverse the order), so
+  `justify-content` is stored by the physical edge CSS packs to
+  (`physicalJustify`): `flex-start` / `normal` at the main start (right of a
+  row-reverse or rtl row, bottom of a column-reverse), `start` / `end` by the
+  writing direction only, `left` / `right` physical (`start` in a column).
+  A **wrapping** reversed flow (rtl row, row-reverse, column-reverse) is a
+  plain `row` / `column` with its children ordered as Chromium drew them,
+  line by line (`linesInVisualOrder`): Penpot's reverse would put the last
+  items on the first line. A wrapping rtl column's lines stack from the left
+  (warned). Texts keep `direction: rtl`. A grid's columns come out mirrored
+  (warned).
 - **Flex child order:** the DOM order reversed, for every direction. Penpot
   lays out the last of `shapes` first for `row`/`column`
   (`layout_data.cljc`); real files show `row-reverse` children with ascending

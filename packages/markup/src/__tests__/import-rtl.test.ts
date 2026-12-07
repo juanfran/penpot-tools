@@ -79,3 +79,81 @@ describe('import: rtl', () => {
     expect(byName(after, 'Item')[0]!['x']).toBe(200);
   });
 });
+
+/** Every item of `markup` where the browser drew it, after Penpot's layout pass. */
+async function matchesChromium(markup: string, items: string[]) {
+  const { planned, after } = await written(markup);
+  const off: string[] = [];
+  for (const n of items) {
+    const p = byName(planned, n)[0];
+    const a = byName(after, n)[0];
+    if (!p || !a) {
+      off.push(`${n}: missing`);
+      continue;
+    }
+    if (Math.abs(p['x'] - a['x']) > 0.5 || Math.abs(p['y'] - a['y']) > 0.5)
+      off.push(`${n}: Chromium ${p['x']},${p['y']} → ${a['x']},${a['y']}`);
+  }
+  return off;
+}
+
+const item = (n: string) =>
+  `<div data-name="${n}" style="width:60px;height:20px;flex:none;background:#000"></div>`;
+
+describe('import: justify-content on every flex direction, ltr and rtl', () => {
+  it('each keyword packs where Chromium packs it', async () => {
+    const dirs = ['row', 'row-reverse', 'column', 'column-reverse'];
+    const justify = [
+      'normal',
+      'flex-start',
+      'flex-end',
+      'start',
+      'end',
+      'left',
+      'right',
+      'center',
+      'space-between',
+    ];
+    const boards: string[] = [];
+    const names: string[] = [];
+    for (const d of dirs)
+      for (const w of ['ltr', 'rtl'])
+        for (const j of justify) {
+          const id = `${d}-${w}-${j}`;
+          const kids = ['K1', 'K2'].map((k) => `${id}-${k}`);
+          names.push(...kids);
+          boards.push(
+            `<div dir="${w}" data-name="${id}" style="display:flex;flex-direction:${d};justify-content:${j};gap:8px;width:300px;height:120px">${kids.map(item).join('')}</div>`,
+          );
+        }
+    const off = await matchesChromium(
+      `<div data-name="All" style="display:flex;flex-direction:column;gap:4px;width:300px">${boards.join('')}</div>`,
+      names,
+    );
+    expect(off).toEqual([]);
+  });
+
+  it('wrapping reversed flows keep Chromium’s lines', async () => {
+    const cases = [
+      ['row-rtl', 'rtl', 'row', 'normal'],
+      ['rowrev-ltr', 'ltr', 'row-reverse', 'normal'],
+      ['rowrev-rtl', 'rtl', 'row-reverse', 'normal'],
+      ['row-rtl-end', 'rtl', 'row', 'flex-end'],
+      ['row-rtl-between', 'rtl', 'row', 'space-between'],
+      ['colrev', 'ltr', 'column-reverse', 'normal'],
+      ['colrev-end', 'ltr', 'column-reverse', 'flex-end'],
+    ];
+    const names: string[] = [];
+    const boards = cases.map(([id, w, d, j]) => {
+      const kids = ['K1', 'K2', 'K3', 'K4', 'K5'].map((k) => `${id}-${k}`);
+      names.push(...kids);
+      const size = d!.startsWith('row') ? 'width:200px' : 'width:300px;height:80px';
+      return `<div dir="${w}" data-name="${id}" style="display:flex;flex-wrap:wrap;flex-direction:${d};justify-content:${j};align-content:flex-start;gap:8px;${size}">${kids.map(item).join('')}</div>`;
+    });
+    const off = await matchesChromium(
+      `<div data-name="All" style="display:flex;flex-direction:column;gap:4px;width:300px">${boards.join('')}</div>`,
+      names,
+    );
+    expect(off).toEqual([]);
+  });
+});
