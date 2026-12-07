@@ -240,4 +240,37 @@ describe('overlaps a write creates (verifier R2a)', () => {
       expect.stringMatching(/^layout: "Panel \/ New 2" overlaps "New 1"/),
     ]);
   });
+
+  it('one line for the same issue on many boards, the names aside (verifier R2a, clip lines)', () => {
+    const pre = makeFile();
+    const post = structuredClone(pre);
+    const made: Shape[] = [];
+    for (let i = 0; i < 6; i++) {
+      const card = frame({ name: `Card${i}`, x: i * 120, y: 0, width: 100, height: 40 });
+      made.push(
+        card,
+        textShape({
+          name: `Label${i}`,
+          x: i * 120 + 10,
+          y: 30,
+          width: 80,
+          height: 20,
+          growType: 'fixed',
+          parentId: card.id,
+          frameId: card.id,
+        }),
+      );
+    }
+    seed(post, post.pageId, made);
+    const changes = made.map(
+      (x) => ({ type: 'add-obj', pageId: pre.pageId, id: x.id, obj: x }) as unknown as Change,
+    );
+    const lines = layoutFitWarnings(pre, post, changes);
+    expect(lines.filter((l) => /cut by board/.test(l))).toEqual([
+      expect.stringMatching(
+        /^layout: 6 layers "Card\d \/ Label\d", "Card\d \/ Label\d", "Card\d \/ Label\d" … text cut by board "Card\d" \(\+5 more\) \(clips content\)/,
+      ),
+    ]);
+    expect(lines.join('\n')).not.toMatch(/more \(lint lists them\)/);
+  });
 });

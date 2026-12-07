@@ -195,6 +195,9 @@ export const issueKind = (i: LintIssue) =>
     .replace(/-?\d+(?:\.\d+)?/g, '#')
     .trim();
 const keyOf = (i: LintIssue) => `${i.check}|${i.shapeId}|${i.relatedId ?? ''}|${issueKind(i)}`;
+const QUOTED = /"[^"]*"|“[^”]*”/g;
+/** A message without the names it quotes (the same issue on another layer). */
+const unnamed = (m: string) => m.replace(QUOTED, '"…"');
 const shortPath = (p: string) => p.split(' / ').slice(-2).join(' / ');
 const PX = /\d+(?:\.\d+)?(?=px)/g;
 const amount = (m: string) => (m.match(PX) ?? []).reduce((a, n) => a + Number(n), 0);
@@ -234,7 +237,7 @@ export function layoutFitWarnings(
   // `2 layers "A", "B" sticks out of … (up to 64px below) → fix`.
   const groups = new Map<string, LintIssue[]>();
   for (const i of found) {
-    const k = `${i.severity}|${i.message.replace(PX, '#')}|${i.fix ?? ''}`;
+    const k = `${i.severity}|${unnamed(i.message).replace(PX, '#')}|${unnamed(i.fix ?? '')}`;
     groups.set(k, [...(groups.get(k) ?? []), i]);
   }
   const sorted = [...groups.values()].sort(
@@ -249,9 +252,13 @@ export function layoutFitWarnings(
       g.length > 1
         ? `${g.length} layers ${names.slice(0, NAMES).join(', ')}${names.length > NAMES ? ' …' : ''}`
         : names[0]!;
-    const message = g.some((x) => x.message !== worst.message)
+    let message = g.some((x) => unnamed(x.message) !== unnamed(worst.message))
       ? worst.message.replace('(', '(up to ')
       : worst.message;
+    // the same issue on other boards / layers: the worst one named, a count
+    const others = new Set(g.map((x) => (x.message.match(QUOTED) ?? []).join('|'))).size - 1;
+    const first = message.match(QUOTED)?.[0];
+    if (others > 0 && first) message = message.replace(first, `${first} (+${others} more)`);
     return `${worst.check === 'contrast' ? 'contrast' : 'layout'}: ${who} ${message}${worst.fix ? ` → ${worst.fix}` : ''}`;
   });
   if (sorted.length > MAX_LINES)
