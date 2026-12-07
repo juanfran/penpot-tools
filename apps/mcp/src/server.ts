@@ -496,6 +496,34 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
       let readAt: number | undefined;
       let shown: string[] | undefined;
       let inlineChars = 0;
+      // The inline build's part sizes. A part's own answer with references is
+      // about the smaller of its two sizes: a definition holds every layer
+      // any copy draws, and one copy of it in a part comes back inline.
+      let inlineSizes: Record<string, number> | undefined;
+      const partSizesOf = async (
+        bundle: { sizeByShapeId: Record<string, number> },
+        components: 'inline' | 'reference',
+      ): Promise<Record<string, number>> => {
+        if (components === 'inline') return bundle.sizeByShapeId;
+        const inline =
+          inlineSizes ??
+          (target.shapeId
+            ? await convertShapeToCode(token, target.fileId, target.pageId, target.shapeId, {
+                format: args.format,
+                styling: args.styling,
+                includeDataAttrs: args.includeDataAttrs,
+              })
+            : await convertPageToCode(token, target.fileId, target.pageId, {
+                format: args.format,
+                styling: args.styling,
+                includeDataAttrs: args.includeDataAttrs,
+              })
+          ).sizeByShapeId;
+        const out: Record<string, number> = {};
+        for (const [id, n] of Object.entries(bundle.sizeByShapeId))
+          out[id] = Math.min(n, inline[id] ?? n);
+        return out;
+      };
       if (target.shapeId)
         for (const components of modes) {
           const bundle = await convertShapeToCode(
@@ -533,6 +561,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
           text = (inlineChars ? switched(inlineChars) : '') + describe(!notesSent);
           if (over(text.length) && components !== modes.at(-1)) {
             inlineChars = text.length;
+            inlineSizes = bundle.sizeByShapeId;
             continue;
           }
           if (over(text.length)) {
@@ -557,7 +586,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
               fileId: target.fileId,
               pageId: target.pageId,
               targetId: target.shapeId,
-              sizeByShapeId: bundle.sizeByShapeId,
+              sizeByShapeId: await partSizesOf(bundle, components),
               total: text.length,
               maxChars,
               args: partArgs,
@@ -597,6 +626,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
             });
           if (over(text.length) && components !== modes.at(-1)) {
             inlineChars = text.length;
+            inlineSizes = bundle.sizeByShapeId;
             continue;
           }
           if (over(text.length)) {
@@ -616,7 +646,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
               page: bundle.page,
               fileId: target.fileId,
               pageId: target.pageId,
-              sizeByShapeId: bundle.sizeByShapeId,
+              sizeByShapeId: await partSizesOf(bundle, components),
               total: text.length,
               maxChars,
               args: partArgs,
