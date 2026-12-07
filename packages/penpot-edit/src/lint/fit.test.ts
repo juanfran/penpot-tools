@@ -7,7 +7,10 @@ import { planEdit } from '../ops/index.ts';
 import { ReplicaStore } from '../replica.ts';
 import { FakePenpotClient } from '../testing/fake-client.ts';
 import { frame, makeFile, rect, seed } from '../testing/fixtures.ts';
+import { textShape } from '../tokens/testing.ts';
+import type { Change } from '@penpot-tools/penpot-model';
 import type { Shape } from '../types.ts';
+import { layoutFitWarnings } from './fit.ts';
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -151,5 +154,90 @@ describe('layout warnings on writes', () => {
     const { write } = setup(() => [row, btn]);
     const res = await write([{ op: 'set', ids: btn.id, props: { layoutItemHSizing: 'fill' } }]);
     expect(layoutLines(res.warnings)).toEqual([]);
+  });
+});
+
+describe('overlaps a write creates (verifier R2a)', () => {
+  // a plain panel: two cards side by side (each with a text), two loose texts
+  function panel() {
+    const p = frame({ name: 'Panel', x: 0, y: 0, width: 600, height: 300 });
+    const kid = { parentId: p.id, frameId: p.id };
+    const a = frame({ name: 'Card A', x: 0, y: 0, width: 200, height: 100, ...kid });
+    const b = frame({ name: 'Card B', x: 150, y: 0, width: 200, height: 100, ...kid });
+    const t = (name: string, x: number, y: number, w: number, parent: Shape) =>
+      textShape({
+        name,
+        x,
+        y,
+        width: w,
+        height: 20,
+        growType: 'fixed',
+        parentId: parent.id,
+        frameId: parent.id,
+      });
+    const left = t('LeftText', 10, 10, 180, a);
+    const mover = t('Mover', 210, 40, 130, b);
+    const title = t('Title', 10, 200, 150, p);
+    const sub = t('Sub', 10, 250, 150, p);
+    return { shapes: [p, a, b, left, mover, title, sub], left, mover, title, sub };
+  }
+  const overlapLines = (w: readonly string[] | undefined) =>
+    layoutLines(w).filter((l) => / overlaps /.test(l));
+
+  it('a text moved onto a sibling text', async () => {
+    const s = panel();
+    const { write } = setup(() => s.shapes);
+    const res = await write([{ op: 'move', ids: s.sub.id, dy: -45 }]);
+    expect(res.status).toBe('written');
+    expect(overlapLines(res.warnings)).toEqual([
+      expect.stringMatching(/^layout: "Panel \/ Sub" overlaps "Title" by 150×15px/),
+    ]);
+    // already there: a rename does not repeat it
+    const again = await write([{ op: 'rename', ids: s.sub.id, name: 'Subtitle' }]);
+    expect(overlapLines(again.warnings)).toEqual([]);
+  });
+
+  it('a text moved onto a text in a neighbouring card', async () => {
+    const s = panel();
+    const { write } = setup(() => s.shapes);
+    const res = await write([{ op: 'move', ids: s.mover.id, dx: -50, dy: -30 }]);
+    expect(res.status).toBe('written');
+    expect(overlapLines(res.warnings)).toEqual([
+      expect.stringMatching(/^layout: "Card B \/ Mover" text overlaps text "LeftText" by 30×/),
+    ]);
+  });
+
+  it('new overlapping sibling texts (an import)', () => {
+    const s = panel();
+    const pre = makeFile();
+    seed(pre, pre.pageId, s.shapes.slice(0, 3));
+    const post = structuredClone(pre);
+    const n1 = textShape({
+      name: 'New 1',
+      x: 300,
+      y: 150,
+      width: 150,
+      height: 20,
+      growType: 'fixed',
+      parentId: s.shapes[0]!.id,
+      frameId: s.shapes[0]!.id,
+    });
+    const n2 = textShape({
+      name: 'New 2',
+      x: 320,
+      y: 155,
+      width: 150,
+      height: 20,
+      growType: 'fixed',
+      parentId: s.shapes[0]!.id,
+      frameId: s.shapes[0]!.id,
+    });
+    seed(post, post.pageId, [n1, n2]);
+    const changes = [n1, n2].map(
+      (x) => ({ type: 'add-obj', pageId: pre.pageId, id: x.id, obj: x }) as unknown as Change,
+    );
+    expect(layoutFitWarnings(pre, post, changes).filter((l) => / overlaps /.test(l))).toEqual([
+      expect.stringMatching(/^layout: "Panel \/ New 2" overlaps "New 1"/),
+    ]);
   });
 });

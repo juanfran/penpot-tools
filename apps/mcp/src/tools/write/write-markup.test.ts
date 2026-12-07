@@ -91,6 +91,22 @@ describe('write_markup import into a board without layout', () => {
     const badge = Object.values(objs).find((o) => o['name'] === 'Badge')!;
     expect([badge['x'], badge['y']]).toEqual([224, 116]);
   });
+
+  it('says when the texts it imports overlap (verifier R2a)', async () => {
+    const file = makeFile();
+    const plain = frame({ name: 'Plain', x: 0, y: 0, width: 400, height: 200 });
+    seed(file, file.pageId, [plain]);
+    h = await createTestServer({ files: [file] });
+    const t = (name: string, left: number, top: number) =>
+      `<p data-name="${name}" style="position:absolute;margin:0;left:${left}px;top:${top}px;width:150px;font-size:14px">Some words</p>`;
+    const res = await h.callTool('write_markup', {
+      mode: 'import',
+      target: plain.id,
+      markup: t('One', 10, 10) + t('Two', 30, 14),
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/layout: "Plain \/ Two" overlaps "One" by/);
+  });
 });
 
 describe('write_markup: data-component copies', () => {
