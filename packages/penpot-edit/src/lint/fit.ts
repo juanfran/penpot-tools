@@ -159,7 +159,18 @@ function resizeIssues(
   return ctx.issues;
 }
 
-const keyOf = (i: LintIssue) => `${i.check}|${i.shapeId}|${i.relatedId ?? ''}|${i.message}`;
+/**
+ * What makes an issue the same one before and after a write: its rule, its
+ * layers and its kind (the attribute, else the message without names and
+ * amounts), so a rename or a few px more is not a new issue.
+ */
+export const issueKind = (i: LintIssue) =>
+  i.attr ??
+  i.message
+    .replace(/"[^"]*"|“[^”]*”/g, '"…"')
+    .replace(/-?\d+(?:\.\d+)?/g, '#')
+    .trim();
+const keyOf = (i: LintIssue) => `${i.check}|${i.shapeId}|${i.relatedId ?? ''}|${issueKind(i)}`;
 const shortPath = (p: string) => p.split(' / ').slice(-2).join(' / ');
 const PX = /\d+(?:\.\d+)?(?=px)/g;
 const amount = (m: string) => (m.match(PX) ?? []).reduce((a, n) => a + Number(n), 0);
