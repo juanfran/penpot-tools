@@ -3,7 +3,7 @@
  * files in `TestPenpotClient` (the engine's local applier). See
  * `test-server.ts`.
  */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -97,9 +97,12 @@ describe('server modes', () => {
   it('read and write tools carry the right annotations', async () => {
     await setup();
     const tools = (await h!.client.listTools()).tools;
+    // reads that can save a local file (outputPath / dir) are not read-only, nor destructive
+    const saving = ['download_asset', 'get_page_tokens', 'get_screenshot'];
     for (const t of tools) {
       const isWrite = (WRITE_TOOLS as readonly string[]).includes(t.name);
-      expect(t.annotations?.readOnlyHint, t.name).toBe(!isWrite);
+      expect(t.annotations?.readOnlyHint, t.name).toBe(!isWrite && !saving.includes(t.name));
+      if (saving.includes(t.name)) expect(t.annotations?.destructiveHint, t.name).toBe(false);
     }
     const destructive = tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name);
     expect(destructive).toEqual(
@@ -1987,6 +1990,33 @@ describe('read tools', () => {
     expect(res.isError, res.text).toBe(false);
     expect(res.text).toMatch(/APPROXIMATE/);
     expect(res.content.some((c) => c.type === 'image')).toBe(true);
+  }, 60_000);
+
+  it('get_screenshot format jpeg / webp: inline with its type, saved by outputPath extension', async () => {
+    await setup();
+    const jpeg = await h!.callTool('get_screenshot', { shapeId: fx.ids.card, format: 'jpeg' });
+    expect(jpeg.isError, jpeg.text).toBe(false);
+    const img = jpeg.content.find((c) => c.type === 'image') as { data: string; mimeType: string };
+    expect(img.mimeType).toBe('image/jpeg');
+    expect([...Buffer.from(img.data, 'base64').subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
+    const dir = await mkdtemp(join(tmpdir(), 'shot-'));
+    try {
+      const saved = await h!.callTool('get_screenshot', {
+        shapeId: fx.ids.card,
+        outputPath: join(dir, 'card.webp'),
+      });
+      expect(saved.isError, saved.text).toBe(false);
+      expect(saved.text).toContain(' px webp, ');
+      expect((await readFile(join(dir, 'card.webp'))).subarray(8, 12).toString()).toBe('WEBP');
+      const wrong = await h!.callTool('get_screenshot', {
+        shapeId: fx.ids.card,
+        format: 'jpeg',
+        outputPath: join(dir, 'card.png'),
+      });
+      expect(wrong.text).toContain('must end in .jpg or .jpeg');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   }, 60_000);
 });
 

@@ -120,3 +120,50 @@ describe('list_assets', () => {
     );
   });
 });
+
+describe('list_assets kind fonts', () => {
+  it("lists the fonts the file's texts use and the team's custom fonts", async () => {
+    const file = makeFile();
+    (file as { teamId?: string }).teamId = 'team-1';
+    const t = rect({ name: 'Title' }) as unknown as Record<string, unknown>;
+    t['type'] = 'text';
+    t['content'] = {
+      type: 'root',
+      children: [
+        {
+          type: 'paragraph-set',
+          children: [
+            {
+              type: 'paragraph',
+              children: [
+                { text: 'Hi', fontFamily: 'Inter', fontWeight: '700' },
+                { text: 'Yo', fontFamily: 'Inter', fontWeight: '400' },
+                { text: '!', fontFamily: 'Brand Sans', fontWeight: '400', fontStyle: 'italic' },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    seed(file, file.pageId, [t as never]);
+    h = await createTestServer({ files: [file] });
+    const font = (family: string, style: string, teamId = 'team-1') => ({
+      teamId,
+      fontId: family,
+      fontFamily: family,
+      fontWeight: 400,
+      fontStyle: style,
+    });
+    h.penpotClient.fontVariants.push(
+      font('Brand Sans', 'normal'),
+      font('Brand Sans', 'italic'),
+      font('Other', 'normal', 'team-2'),
+    );
+    const res = await h.callTool('list_assets', { kind: 'fonts', fileId: file.id });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toContain('used by its texts (2): Inter (400, 700) · Brand Sans (400 italic)');
+    expect(res.text).toContain('team custom fonts (1): Brand Sans (400, 400 italic)');
+    expect(res.text).not.toContain('Other');
+    expect(res.text).toContain('Any Google Font also works');
+  });
+});

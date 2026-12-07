@@ -8,6 +8,8 @@
 import { PenpotApiError, PenpotNetworkError } from '@penpot-tools/penpot-edit';
 import { callTarget, takeCallNotices, withCallNotices } from '../call-notices.ts';
 import type { McpContentBlock } from '../screenshot.ts';
+import { applyPenpotUrl } from '../penpot-url.ts';
+import { seeLine } from '../resources.ts';
 import { fileNotFound } from '../session.ts';
 import { explainPenpotError, noteTokenAnswer, PenpotAccessError } from '../state.ts';
 
@@ -64,7 +66,7 @@ export function seeAlso(tool: string, err: unknown, text: string): string {
     if (tool !== 'components' && /\b(component|copy|copies|variants?)\b/i.test(text))
       refs.push('penpot://guide/components');
   }
-  return refs.length ? `\nsee: ${refs.join(', ')}` : '';
+  return refs.length ? `\n${seeLine(refs)}` : '';
 }
 
 export function errorText(err: unknown, tool: string): string {
@@ -137,6 +139,8 @@ export function guard<A>(
     withCallNotices(async () => {
       let result: ToolResult;
       try {
+        // a Penpot link passed as fileId: its file, page and boards
+        applyPenpotUrl(tool, args);
         result = await handler(args);
       } catch (err) {
         if (err instanceof PenpotApiError) {

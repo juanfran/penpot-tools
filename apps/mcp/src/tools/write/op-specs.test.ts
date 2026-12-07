@@ -133,5 +133,8 @@ describe('op specs', () => {
     expect(signature('edit', 'rename')).toBe(
       '{ids?: id|[ids], selector?: selector, name: str} (one of ids/selector)',
     );
+    // expect / confirm are said once for edit and components; other tools' own confirm stays
+    expect(opsHelp('edit')).toContain('also takes `expect?: num`');
+    expect(signature('pages', 'delete-file')).toContain('confirm?: str');
   });
 });

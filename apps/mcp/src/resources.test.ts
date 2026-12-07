@@ -56,3 +56,33 @@ describe('write guide vs op specs', () => {
     expect(missing).toEqual([]);
   });
 });
+
+describe('guide tool', () => {
+  it('serves the resources by URI or name; none lists them; read-only serves its two', async () => {
+    const { createTestServer } = await import('./testing/test-server.ts');
+    const h = await createTestServer();
+    try {
+      const byUri = await h.callTool('guide', { topic: 'penpot://guide/layout' });
+      expect(byUri.text).toBe(_guides.layout);
+      expect((await h.callTool('guide', { topic: 'layout' })).text).toBe(_guides.layout);
+      expect((await h.callTool('guide', { topic: 'write' })).text).toBe(_guides.WRITE_GUIDE);
+      expect((await h.callTool('guide', { topic: 'ops/edit' })).text).toContain('- set {');
+      const list = await h.callTool('guide', {});
+      expect(list.text).toContain('guide/selectors, write-guide');
+      const bad = await h.callTool('guide', { topic: 'nope' });
+      expect(bad.isError).toBe(true);
+      expect(bad.text).toContain('Topics: convert-guide');
+      // refusals name the tool form too
+      const refused = await h.callTool('edit', { ops: [{ op: 'move', ids: 'x', bogus: 1 }] });
+      expect(refused.text).toContain('see: penpot://ops/edit (or guide({topic:"ops/edit"}))');
+    } finally {
+      await h.close();
+    }
+    const ro = await createTestServer({ mode: 'read-only' });
+    try {
+      expect((await ro.callTool('guide', {})).text).toBe('Topics: convert-guide, guide/selectors.');
+    } finally {
+      await ro.close();
+    }
+  });
+});
