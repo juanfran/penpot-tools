@@ -270,6 +270,11 @@ written on N boards with a border: …`), not one per board. The markup
   (`markup` `map.ts` `mapPadding`, `serialize.ts`), so it round-trips.
   Geometric helpers (`layoutPadding`, content boxes) still include the
   border: they place children where Chromium did.
+- **Right to left** (`direction: rtl`, e.g. `<html dir="rtl">`): Penpot has
+  no writing direction. An rtl `row` is stored `row-reverse` (its start is
+  the right edge) and an rtl `row-reverse` `row`; an rtl column mirrors
+  `align-items` / `align-self` start ↔ end. Texts keep `direction: rtl`. A
+  grid's columns come out mirrored (warned).
 - **Flex child order:** the DOM order reversed, for every direction. Penpot
   lays out the last of `shapes` first for `row`/`column`
   (`layout_data.cljc`); real files show `row-reverse` children with ascending

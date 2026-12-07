@@ -228,6 +228,10 @@ export function gridLayoutFromComputed(
 ): GridLayoutFields | null {
   if (!isGrid(parentStyle)) return null;
   const warnings = opts.warnings ?? [];
+  if (parentStyle.direction === 'rtl')
+    warnings.push(
+      'direction: rtl: Penpot lays grid columns out left to right, so the columns come out mirrored',
+    );
   const authored = opts.authored ?? {};
   const colPx = resolvedPx(parentStyle.gridTemplateColumns);
   const rowPx = resolvedPx(parentStyle.gridTemplateRows);

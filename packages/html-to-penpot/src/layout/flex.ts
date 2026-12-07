@@ -160,15 +160,23 @@ export function flexLayoutFromComputed(
   warnings: string[] = [],
 ): FrameLayoutFields | null {
   if (!isFlex(style)) return null;
-  const dir = FLEX_DIR[style.flexDirection] ?? 'row';
+  const css = FLEX_DIR[style.flexDirection] ?? 'row';
+  const rtl = style.direction === 'rtl';
+  // Penpot has no writing direction: an rtl row runs right to left, as a
+  // row-reverse does (its start is the right edge), and the other way round;
+  // an rtl column's cross start is the right edge.
+  const dir = rtl && css.startsWith('row') ? (css === 'row' ? 'row-reverse' : 'row') : css;
   const wrap = style.flexWrap ?? 'nowrap';
   if (wrap === 'wrap-reverse')
     warnings.push('flex-wrap: wrap-reverse is not supported; using wrap');
+  const common = commonLayoutFields(style, warnings);
+  if (rtl && dir.startsWith('column'))
+    common.layoutAlignItems = mirrorAlign(common.layoutAlignItems);
   return {
     layout: 'flex',
     layoutFlexDir: dir,
     layoutWrapType: wrap === 'nowrap' ? 'nowrap' : 'wrap',
-    ...commonLayoutFields(style, warnings),
+    ...common,
   };
 }
 
@@ -184,4 +192,9 @@ export function flexLayoutFromComputed(
  */
 export function flexChildrenReversed(_style: PickedComputedStyle): boolean {
   return true;
+}
+
+/** start ↔ end (an rtl column's cross axis runs right to left). */
+export function mirrorAlign<T extends string | undefined>(v: T): T {
+  return (v === 'start' ? 'end' : v === 'end' ? 'start' : v) as T;
 }
