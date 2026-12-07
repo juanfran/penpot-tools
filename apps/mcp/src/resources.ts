@@ -1,6 +1,9 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
 import { supportedCssMarkdown } from '@penpot-tools/markup';
+import { fail, guard, ok } from './tools/result.ts';
 import { OP_SPECS, opsHelp, type OpsTool } from './tools/write/op-specs.ts';
+import { READ_ANNOTATIONS } from './tools/write/schemas.ts';
 
 /**
  * Long-form guides. The server instructions are sent in every session, so
@@ -504,8 +507,9 @@ padding, margin, gap, border-radius (and per corner), background(-color) (a colo
 refused on an image or gradient fill: give fills), display
 (flex|grid|none), flex-direction, flex-wrap, justify-/align-content,
 align-items, justify-items, align-self, z-index, min-/max-width/height,
-mix-blend-mode, font-size/letter-spacing in px. width/height/x/y/color/border…
-are refused with the op or prop to use.
+mix-blend-mode, font-size/letter-spacing in px, grid-template-columns/-rows
+(\`"repeat(2, 1fr) 120px auto 25%"\` → layoutGridColumns/Rows), grid-auto-flow.
+width/height/x/y/color/border/grid-column… are refused with the op or prop to use.
 On a text, \`fills\` and the font props are written into every paragraph and
 run (as Penpot's editor does); a font change re-measures the text and keeps
 its grow type. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizing to
@@ -773,10 +777,59 @@ const GUIDES: Record<GuideTopic, string> = {
   comments: COMMENTS_GUIDE,
 };
 
+/**
+ * The text a `guide({topic})` names: a resource URI (`penpot://guide/layout`)
+ * or its tail (`layout`, `guide/layout`, `ops/edit`, `write-guide`,
+ * `write`, `convert`, `css`). Undefined when it names none of `served`.
+ */
+export function guideUri(topic: string, served: ReadonlySet<string>): string | undefined {
+  const t = topic
+    .trim()
+    .toLowerCase()
+    .replace(/^penpot:\/\//, '');
+  const aliases: Record<string, string> = {
+    write: 'write-guide',
+    convert: 'convert-guide',
+    css: 'supported-css',
+  };
+  for (const c of [t, aliases[t], `guide/${t}`, `ops/${t.replace(/^ops\//, '')}`]) {
+    if (c && served.has(`penpot://${c}`)) return `penpot://${c}`;
+  }
+  return undefined;
+}
+
+/** The line a refusal ends with: the resources, and the tool form for clients without them. */
+export function seeLine(uris: readonly string[]): string {
+  const first = uris[0]!.replace(/^penpot:\/\/(guide\/)?/, '');
+  return `see: ${uris.join(', ')} (or guide({topic:"${first}"}))`;
+}
+
 export function registerGuideResources(server: McpServer, options: { writable: boolean }): void {
-  const text = (uri: string, body: () => string) => async () => ({
-    contents: [{ uri, mimeType: 'text/markdown', text: body() }],
-  });
+  const served = new Map<string, () => string>();
+  const text = (uri: string, body: () => string) => {
+    served.set(uri, body);
+    return async () => ({
+      contents: [{ uri, mimeType: 'text/markdown', text: body() }],
+    });
+  };
+  // the same texts as a tool, for clients that cannot read resources
+  server.registerTool(
+    'guide',
+    {
+      title: 'Guides (resources as a tool)',
+      description:
+        'A penpot:// guide or ops resource as text, for clients without resources. topic: its URI or name (write-guide, layout, ops/edit…); none = the list.',
+      inputSchema: { topic: z.string().optional() },
+      annotations: READ_ANNOTATIONS,
+    },
+    guard('guide', async ({ topic }: { topic?: string }) => {
+      const list = `Topics: ${[...served.keys()].map((u) => u.replace('penpot://', '')).join(', ')}.`;
+      if (!topic) return ok(list);
+      const uri = guideUri(topic, new Set(served.keys()));
+      if (!uri) return fail(`guide: no topic "${topic}". ${list}`);
+      return ok(served.get(uri)!());
+    }),
+  );
   server.registerResource(
     'convert-guide',
     'penpot://convert-guide',

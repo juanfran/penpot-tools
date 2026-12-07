@@ -97,9 +97,12 @@ describe('server modes', () => {
   it('read and write tools carry the right annotations', async () => {
     await setup();
     const tools = (await h!.client.listTools()).tools;
+    // reads that can save a local file (outputPath / dir) are not read-only, nor destructive
+    const saving = ['download_asset', 'get_page_tokens', 'get_screenshot'];
     for (const t of tools) {
       const isWrite = (WRITE_TOOLS as readonly string[]).includes(t.name);
-      expect(t.annotations?.readOnlyHint, t.name).toBe(!isWrite);
+      expect(t.annotations?.readOnlyHint, t.name).toBe(!isWrite && !saving.includes(t.name));
+      if (saving.includes(t.name)) expect(t.annotations?.destructiveHint, t.name).toBe(false);
     }
     const destructive = tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name);
     expect(destructive).toEqual(
