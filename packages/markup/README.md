@@ -234,7 +234,9 @@ the page width, unless body paints or lays it out. `vh` is a screen's
 height (900; `data-viewport="1440x900"`; warned). Both are warned with how to get separate boards. No CSS reset: the page
 is laid out as a browser shows it (content-box sizing, heading / paragraph
 / list margins, bullets, link styles); write `*{box-sizing:border-box}` for
-border-box sizes. A single top-level `data-viewport` is also the
+border-box sizes. A copy of a main declared in the markup takes the main's
+box-sizing (same size); a size given to a copy, or a stand-in for an
+existing main, is a border box. A single top-level `data-viewport` is also the
 measuring viewport (media queries, `vw`). An artboard with `left` / `top`
 (not both 0) is placed at those page coordinates (warned when over existing
 content); `inset:0` or `right` / `bottom` alone go in the row. The row is

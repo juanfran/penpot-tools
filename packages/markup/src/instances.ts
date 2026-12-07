@@ -311,9 +311,14 @@ export function extractInstances(
           defaults.set('min-height', `${size.height}px`);
       }
     }
-    // a copy is a Penpot board: its size is its border box (a page import
-    // lays the author's CSS out content-box, as a browser does)
-    if (opts.mode === 'import' && !style.has('box-sizing'))
+    // A stand-in for a main already in the file, or a copy given its own
+    // size (inline or by its own class): that size is a Penpot size, a
+    // border box (a page import lays the author's CSS out content-box, as a
+    // browser does). A copy that only reuses a main declared here takes the
+    // main's own box-sizing with the rest of its CSS: both are the same size.
+    const sizesItself =
+      n.attrs.has('class') || [...style.keys()].some((k) => /^(min-|max-)?(width|height)$/.test(k));
+    if (opts.mode === 'import' && (!clone || sizesItself) && !style.has('box-sizing'))
       defaults.set('box-sizing', 'border-box');
     if (defaults !== slot && defaults.size)
       standIn.push(`:where([${INSTANCE_ATTR}="${key}"]){${serializeStyle(defaults)}}`);
