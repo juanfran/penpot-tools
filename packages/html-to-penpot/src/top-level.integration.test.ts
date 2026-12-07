@@ -45,6 +45,22 @@ describe("topLevel: 'page': artboards", () => {
     expect(built.warnings.join('\n')).not.toMatch(/page width|viewport|one document/);
   });
 
+  it('content-box widening is warned once per import, with box-sizing:border-box as the fix', async () => {
+    const built = await page(
+      `<div data-name="Desktop" data-viewport="1440" style="width:1440px;padding:0 80px;height:100px"><div data-name="Card" style="width:200px;padding:10px;border:1px solid #000"></div></div>`,
+    );
+    expect(named(built, 'Desktop')['width']).toBe(1600);
+    const lines = built.warnings.filter((w) => w.startsWith('content-box sizing'));
+    expect(lines).toEqual([
+      'content-box sizing: "Desktop" is 1600 wide for width:1440px, "Card" is 222 wide for width:200px: padding and border add to the declared width, as in a browser. Add box-sizing:border-box (or *{box-sizing:border-box}) to keep the widths you wrote',
+    ]);
+    const fixed = await page(
+      `<div data-name="Desktop" data-viewport="1440" style="width:1440px;padding:0 80px;height:100px;box-sizing:border-box"></div>`,
+    );
+    expect(named(fixed, 'Desktop')['width']).toBe(1440);
+    expect(fixed.warnings.join('\n')).not.toMatch(/content-box/);
+  });
+
   it('the row is packed with the width Penpot gives a hugging board (padding as written)', async () => {
     const built = await page(
       `<div data-name="Set" data-variants="S" style="display:flex;gap:8px;padding:8px"><div style="display:flex;padding:4px;border:1px solid #000"><div style="width:20px;height:10px;background:#000"></div></div></div><div data-name="Next" style="width:10px;height:10px"></div>`,

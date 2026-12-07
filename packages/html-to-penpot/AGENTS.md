@@ -79,8 +79,12 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
    an HTML page imports as a browser shows it — `content-box` sizing,
    heading / paragraph / list margins, list bullets and indent, link colour
    and underline (only body's margin goes: body is the page board; the
-   default family is a sans). Copies' stand-ins stay `border-box` (Penpot
-   sizes are border boxes).
+   default family is a sans). Stand-ins for existing mains and copies given
+   their own size stay `border-box` (Penpot sizes are border boxes); a copy
+   of a main in the markup takes the main's box-sizing. Elements that
+   `content-box` makes wider than their declared px width are warned once
+   per import (`contentBoxWarnings`: `width:1440px; padding:0 80px` → 1600,
+   add `box-sizing:border-box`).
 2. `build/tree.ts` → shapes in DOM order (parents first); each parent's
    `shapes` holds the paint order. Geometry (`build/geometry.ts`): ancestor ·
    own matrices applied to the box; rotation/flip via `computeShapeGeometry`

@@ -23,6 +23,7 @@ import { mergeFittedNodes, textFitOverrides } from './build/text-fit';
 import { penpotFontsCss } from './build/fonts';
 import { overlapping, PLACEMENT_GAP, placeFreeSpot } from './build/placement';
 import { isFixedLength } from './layout/layout-item';
+import { parsePx } from './build/css';
 import { laidOutSize } from './layout/fill-in-hug';
 import { regObjectsChange, shapesToAddChanges } from './changes/builder';
 import { resolveTypographies, typographyFamily } from './build/typography';
@@ -147,6 +148,33 @@ function viewportWidthWarnings(
     );
   }
   return out;
+}
+
+/**
+ * One line per import when `content-box` sizing makes elements wider than
+ * the width they declare (`width:1440px; padding:0 80px` → 1600): as a
+ * browser draws it, but rarely what a designer means by a 1440 screen.
+ */
+function contentBoxWarnings(
+  nodes: readonly MeasuredNode[],
+  tree: ReturnType<typeof buildTree>,
+): string[] {
+  const hits: string[] = [];
+  let count = 0;
+  for (const n of nodes) {
+    if (n.computedStyle.boxSizing !== 'content-box') continue;
+    const authored = n.authored?.['width'];
+    if (!isFixedLength(authored)) continue;
+    const declared = parsePx(authored ?? '');
+    if (declared === null || n.rect.width <= declared + 0.5) continue;
+    count++;
+    if (hits.length < 3)
+      hits.push(`${nodeLabel(tree, n)} is ${Math.round(n.rect.width)} wide for width:${authored}`);
+  }
+  if (!count) return [];
+  return [
+    `content-box sizing: ${hits.join(', ')}${count > hits.length ? ` (+${count - hits.length} more)` : ''}: padding and border add to the declared width, as in a browser. Add box-sizing:border-box (or *{box-sizing:border-box}) to keep the widths you wrote`,
+  ];
 }
 
 function shapeOfNode(tree: ReturnType<typeof buildTree>, n: MeasuredNode) {
@@ -527,6 +555,7 @@ export async function buildShapesFromHtml(
       ...tree.warnings,
       ...layoutTops.warnings,
       ...viewportWidthWarnings(nodes, tree, layoutTops.track),
+      ...contentBoxWarnings(nodes, tree),
       ...(ctx.topLevel
         ? pageWarnings(
             nodes,
