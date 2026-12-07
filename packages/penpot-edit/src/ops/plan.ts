@@ -382,6 +382,12 @@ function runOp(
       return [];
     case 'set': {
       const props = checkSetProps(ctx, op.props);
+      // a name: sets first, so their variants already carry it (no rename of their own)
+      if ('name' in props)
+        ids = [
+          ...ids.filter((id) => ctx.shape(id)?.['isVariantContainer'] === true),
+          ...ids.filter((id) => ctx.shape(id)?.['isVariantContainer'] !== true),
+        ];
       for (const id of ids) applySetProps(ctx, id, props, setOpts);
       return [];
     }
