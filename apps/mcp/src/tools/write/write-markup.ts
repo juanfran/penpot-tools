@@ -177,7 +177,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
     {
       title: 'Write HTML markup to Penpot',
       description:
-        'patch = get_html({editable:true}) markup sent back with your edits (data-id = existing layer, none = new). import = plain HTML → new layers (default mode when the markup has no data-id). data-component="Name" (+data-variant) = a copy, data-name children override its layers; data-main / data-variants declare components / variant sets. Rules: penpot://write-guide.',
+        'patch = get_html({editable:true}) markup sent back with your edits (data-id = existing layer, none = new). import = plain HTML → new layers (the default without data-id). data-component="Name" (+data-variant) = a copy, data-name children override its layers; data-main / data-variants declare components / variant sets. Rules: penpot://write-guide.',
       inputSchema: {
         markup: z.string().min(1),
         mode: z.enum(['patch', 'import']).optional(),
@@ -185,7 +185,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           .string()
           .optional()
           .describe(
-            "patch: shape id or 'page' (default: the markup header). import: board to add into (default: the page).",
+            "patch: shape id or 'page' (default: the markup header). import: board to add into (default: page).",
           ),
         prune: z
           .boolean()
@@ -219,7 +219,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           .boolean()
           .optional()
           .describe(
-            'import: also link values equal to exactly one theme-safe token (else library colour / typography), like link-matching.',
+            'import: link values equal to exactly one theme-safe token (else library colour / typography).',
           ),
         ...writeCommon,
       },
