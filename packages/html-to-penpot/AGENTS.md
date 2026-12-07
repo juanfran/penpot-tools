@@ -280,7 +280,10 @@ written on N boards with a border: …`), not one per board. The markup
 - **Right to left** (`direction: rtl`, e.g. `<html dir="rtl">`): Penpot has
   no writing direction. An rtl `row` is stored `row-reverse` (its start is
   the right edge) and an rtl `row-reverse` `row`; an rtl column mirrors
-  `align-items` / `align-self` start ↔ end. Texts keep `direction: rtl`. A
+  `align-items` / `align-self` start ↔ end. Penpot's reverse directions only
+  reverse the order (`start` stays left / top), so on a reverse board
+  `justify-content` start ↔ end is mirrored (CSS's main start is the right /
+  bottom there). Texts keep `direction: rtl`. A
   grid's columns come out mirrored (warned).
 - **Flex child order:** the DOM order reversed, for every direction. Penpot
   lays out the last of `shapes` first for `row`/`column`

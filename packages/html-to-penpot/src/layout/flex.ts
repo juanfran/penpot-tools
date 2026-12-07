@@ -172,6 +172,11 @@ export function flexLayoutFromComputed(
   const common = commonLayoutFields(style, warnings);
   if (rtl && dir.startsWith('column'))
     common.layoutAlignItems = mirrorAlign(common.layoutAlignItems);
+  // Penpot's reverse directions only reverse the order (`layout_data.cljc`):
+  // `start` stays the left / top edge, where CSS's main start is the right
+  // (a row-reverse, an rtl row) / bottom (a column-reverse).
+  if (dir.endsWith('reverse'))
+    common.layoutJustifyContent = mirrorAlign(common.layoutJustifyContent);
   return {
     layout: 'flex',
     layoutFlexDir: dir,
