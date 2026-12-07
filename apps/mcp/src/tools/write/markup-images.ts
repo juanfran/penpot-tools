@@ -9,7 +9,8 @@
  * call. http(s): only public addresses (`blockedAddress`), checked on the
  * address each connection is made to (the DNS answer is validated in the
  * socket's own lookup, so a name cannot resolve one way when checked and
- * another when fetched), on every redirect hop; 15 s, at most 3 redirects.
+ * another when fetched), on every redirect hop; 15 s each (60 s for all the
+ * fetches of a call), at most 3 redirects.
  * Files: only the paths the markup names, regular files (a symlink is
  * followed only to one), never under /proc, /sys or /dev, read with a bounded
  * loop (never trusting the size the file system reports). The same bytes are
@@ -32,6 +33,8 @@ export const IMAGE_LIMITS = {
   total: 60 * 1024 * 1024,
   count: 40,
   timeoutMs: 15_000,
+  /** All the http(s) fetches of one call together. */
+  callTimeoutMs: 60_000,
   redirects: 3,
 };
 
@@ -209,6 +212,7 @@ export async function uploadMarkupImages(
   opts: MarkupImagesOptions,
 ): Promise<MarkupImagesResult> {
   const limits = { ...IMAGE_LIMITS, ...opts.limits };
+  const callSignal = AbortSignal.timeout(limits.callTimeoutMs);
   const sources = imageSources(markup);
   const failures: string[] = [];
   const media: Record<string, UploadedImage> = {};
@@ -224,7 +228,7 @@ export async function uploadMarkupImages(
   for (const [i, s] of sources.entries()) {
     try {
       if (i >= limits.count) throw new Error(`more than ${limits.count} images in one call`);
-      const { bytes, name } = await readSource(s.url, limits, opts);
+      const { bytes, name } = await readSource(s.url, limits, opts, callSignal);
       total += bytes.length;
       if (total > limits.total)
         throw new Error(`the images add up to more than ${sizeText(limits.total)}`);
@@ -328,9 +332,10 @@ async function readSource(
   url: string,
   limits: typeof IMAGE_LIMITS,
   opts: MarkupImagesOptions,
+  callSignal: AbortSignal,
 ): Promise<{ bytes: Uint8Array; name: string }> {
   if (/^data:/i.test(url)) return { bytes: dataUrlBytes(url, limits.perImage), name: 'image' };
-  if (/^https?:/i.test(url)) return fetchImage(url, limits, opts);
+  if (/^https?:/i.test(url)) return fetchImage(url, limits, opts, callSignal);
   const path = /^file:/i.test(url) ? fileURLToPath(url) : url;
   if (!isAbsolute(path)) throw new Error('not an absolute path');
   return { bytes: await readImageFile(path, limits.perImage), name: basename(path) };
@@ -483,6 +488,7 @@ async function fetchImage(
   start: string,
   limits: typeof IMAGE_LIMITS,
   opts: MarkupImagesOptions,
+  callSignal: AbortSignal,
 ): Promise<{ bytes: Uint8Array; name: string }> {
   const blocked = opts.blocked ?? blockedAddress;
   const resolve = opts.resolveHost
@@ -490,7 +496,14 @@ async function fetchImage(
         (await opts.resolveHost!(host)).map((address) => ({ address, family: isIP(address) }))
     : (host: string) => lookup(host, { all: true, verbatim: true });
   const lookupFn = guardedLookup(resolve, blocked);
-  const signal = AbortSignal.timeout(limits.timeoutMs);
+  const own = AbortSignal.timeout(limits.timeoutMs);
+  const signal = AbortSignal.any([own, callSignal]);
+  /** Why a fetch was aborted, in words (`waiting`: for the answer, else the body). */
+  const late = (waiting: boolean) =>
+    callSignal.aborted
+      ? new Error(`the images of this call took more than ${limits.callTimeoutMs / 1000} s`)
+      : new Error(`${waiting ? 'no answer' : 'not received'} within ${limits.timeoutMs / 1000} s`);
+  if (callSignal.aborted) throw late(true);
   let url = start;
   for (let hop = 0; hop <= limits.redirects; hop++) {
     const u = new URL(url);
@@ -503,8 +516,7 @@ async function fetchImage(
       res = await get(u, lookupFn, signal);
     } catch (err) {
       if (err instanceof BlockedError) throw err;
-      if ((err as Error).name === 'AbortError' || (err as Error).name === 'TimeoutError')
-        throw new Error(`no answer within ${limits.timeoutMs / 1000} s`);
+      if (signal.aborted) throw late(true);
       throw new Error(`could not fetch it: ${(err as Error).message}`);
     }
     const status = res.statusCode ?? 0;
@@ -524,13 +536,18 @@ async function fetchImage(
     }
     const chunks: Buffer[] = [];
     let size = 0;
-    for await (const chunk of res as AsyncIterable<Buffer>) {
-      size += chunk.length;
-      if (size > limits.perImage) {
-        res.destroy();
-        throw new Error(`larger than ${sizeText(limits.perImage)}`);
+    try {
+      for await (const chunk of res as AsyncIterable<Buffer>) {
+        size += chunk.length;
+        if (size > limits.perImage) {
+          res.destroy();
+          throw new Error(`larger than ${sizeText(limits.perImage)}`);
+        }
+        chunks.push(chunk);
       }
-      chunks.push(chunk);
+    } catch (err) {
+      if (signal.aborted) throw late(false);
+      throw err;
     }
     const name = decodeURIComponent(u.pathname.split('/').pop() || '') || u.hostname;
     return { bytes: new Uint8Array(Buffer.concat(chunks, size)), name: name.slice(0, 120) };
