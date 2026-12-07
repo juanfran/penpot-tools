@@ -205,6 +205,7 @@ resolved: said in a warning). The link's page fills `pageId`, its boards
 composes all of them); tools whose ids live in their ops say which boards the
 link named. Explicit `pageId` / `shapeId` win. A link counts as an explicit
 `fileId` (that call only) and one from another host is warned about.
+`list_files`' `consumersOf` / `versionsOf` take a link too.
 
 ### Claude Code
 

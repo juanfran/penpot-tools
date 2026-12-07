@@ -118,6 +118,9 @@ const SHAPE_ARGS = ['shapeId', 'shapeIds', 'selector', 'id', 'ids'];
 export function applyPenpotUrl(tool: string, args: unknown): void {
   if (!args || typeof args !== 'object') return;
   const a = args as Record<string | symbol, unknown>;
+  // list_files: a library's or a file's link names it
+  for (const k of ['consumersOf', 'versionsOf'])
+    if (looksLikeUrl(a[k])) a[k] = parsePenpotUrl(a[k]).fileId;
   if (!looksLikeUrl(a['fileId'])) return;
   const keys = toolArgs.get(tool) ?? new Set<string>();
   const ids = parsePenpotUrl(a['fileId']);

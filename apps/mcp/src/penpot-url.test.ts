@@ -132,6 +132,13 @@ describe('a link passed as fileId', () => {
     expect(res.text).toContain(`target: file "Other" ${other.id}`);
   });
 
+  it("list_files consumersOf / versionsOf take a file's link too", async () => {
+    const { other, link } = await setup();
+    const res = await h!.callTool('list_files', { versionsOf: link('') });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toContain(other.id);
+  });
+
   it('a link without a file is refused', async () => {
     await setup();
     const res = await h!.callTool('find', {
