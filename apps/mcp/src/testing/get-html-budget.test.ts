@@ -39,7 +39,8 @@ describe('get_html maxChars', () => {
       new RegExp(`- .* · frame \\d+×\\d+ · ~[\\d.]+k chars · id ${fx.ids.chips}`),
     );
     expect(res.text).toContain(
-      `get_html(${JSON.stringify({ fileId: fx.file.id, pageId: fx.file.pageId, shapeId: fx.ids.chips })})`,
+      // a budget other than the default goes with the part's call
+      `get_html(${JSON.stringify({ fileId: fx.file.id, pageId: fx.file.pageId, shapeId: fx.ids.chips, maxChars: 1500 })})`,
     );
     expect(res.text).toContain('"maxChars":0');
     // every part the outline calls fetchable comes back as code within the budget
@@ -58,9 +59,9 @@ describe('get_html maxChars', () => {
       shapeId: fx.ids.card,
       format: 'jsx',
       styling: 'tailwind',
-      maxChars: 500,
+      maxChars: 1000,
     });
-    expect(jsx.text).toMatch(/## Outline/);
+    expect(jsx.text).not.toMatch(/## JSX/);
     expect(jsx.text).toContain('"format":"jsx","styling":"tailwind","maxChars":0})');
 
     // within the default budget: the code
@@ -78,7 +79,7 @@ describe('get_html maxChars', () => {
     expect(res.isError, res.text).toBe(false);
     expect(res.text).not.toMatch(/^<!-- penpot/);
     expect(res.text).toMatch(/## Outline/);
-    expect(res.text).toMatch(/"shapeId":"[^"]+","editable":true\}\)/);
+    expect(res.text).toMatch(/"shapeId":"[^"]+","editable":true,"maxChars":\d+\}\)/);
   });
 
   it('the cleanup notes come with the first code of the session only', async () => {
@@ -156,7 +157,7 @@ describe('outline', () => {
     expect(text).toMatch(/- text · text .* · over budget, one piece/);
     // deep → d1 → d2 → d3: one part per level, none of them counts
     expect(text).toMatch(/- d3 · rect .* · over budget, one piece/);
-    expect(text).toMatch(/in one piece \(an icon, a long text…\): "text" text, "d3" d3;/);
+    expect(text).toMatch(/\n2 part\(s\) over the budget in one piece \(an icon, a long text…\)/);
     // a tree that splits at every level is cut after 4 of them
     const objects: Record<string, Shape> = { [ROOT]: shape(ROOT, ROOT, 'frame', ['x0']) };
     const big: Record<string, number> = {};
@@ -179,7 +180,7 @@ describe('outline', () => {
     expect(split).toMatch(/- x2 · frame .* · over budget, parts below/);
     expect(split).toMatch(/- x3 · frame .* · over budget, get_html it for its parts/);
     expect(split).not.toMatch(/id x4/);
-    expect(split).toMatch(/with parts not listed here: "x3" x3; call get_html on it/);
+    expect(split).toMatch(/1 part\(s\) over the budget with parts not listed: get_html one/);
   });
 
   it('a 25-deep chain of single parts is outlined to its end in one call', async () => {
@@ -225,7 +226,9 @@ describe('outline', () => {
       });
       expect(text.length + 300, `${maxChars}`).toBeLessThanOrEqual(maxChars);
       expect(text).toMatch(
-        new RegExp(`more part\\(s\\) not listed, to keep this outline within maxChars ${maxChars}`),
+        maxChars === 4000
+          ? /more part\(s\) not listed \(to keep this answer within maxChars 4000\)/
+          : /more part\(s\) not listed \(the outline shows at most 60 lines\)/,
       );
       // top-level parts come before what is inside them
       expect(text).toMatch(/- part-0 · /);
@@ -367,5 +370,51 @@ describe('SizeCache', () => {
     expect(cache.size).toBe(2);
     now = 2000;
     expect(a.get('z')).toBeUndefined();
+  });
+});
+
+describe('outline below the smallest readable size', () => {
+  const shape = (id: string, parentId: string, type: string, shapes: string[] = []) =>
+    ({
+      id,
+      parentId,
+      frameId: parentId,
+      type,
+      name: `Layer ${id}`,
+      shapes,
+      selrect: { x: 0, y: 0, width: 100, height: 50 },
+    }) as unknown as Shape;
+  const ROOT = '00000000-0000-0000-0000-000000000000';
+  const kids = Array.from({ length: 30 }, (_, i) => `p${i}`);
+  const objects: Record<string, Shape> = { [ROOT]: shape(ROOT, ROOT, 'frame', kids) };
+  const sizes: Record<string, number> = {};
+  for (const id of kids) {
+    objects[id] = shape(id, ROOT, 'rect');
+    sizes[id] = 9000;
+  }
+  const base = {
+    page: { id: 'p', name: 'Page', objects } as unknown as Page,
+    fileId: 'f',
+    pageId: 'p',
+    total: 270_000,
+    sizeByShapeId: sizes,
+    args: {},
+  };
+  const long = `# Page "P"\n## Components used\n${'- Card ×3 · main 0000\n'.repeat(40)}`;
+  const short = '# Page "P"\n## Components used: 40 (120 copies); list_assets lists them';
+
+  it('takes the shorter head, then fewer lines, to fit', async () => {
+    const text = await outline({ ...base, maxChars: 1500, head: [long, short] });
+    expect(text.length).toBeLessThanOrEqual(1500);
+    expect(text.startsWith(short)).toBe(true);
+    expect(text).toMatch(/## Outline/);
+    expect(text).toMatch(/more part\(s\) not listed \(to keep this answer within maxChars 1500\)/);
+  });
+
+  it('says so in one line when even that does not fit', async () => {
+    const text = await outline({ ...base, maxChars: 400, head: [long, short] });
+    expect(text.length).toBeLessThanOrEqual(400);
+    expect(text).toMatch(/maxChars 400 is too small even for an outline/);
+    expect(text).toContain('get_page_overview({"fileId":"f","pageId":"p"})');
   });
 });
