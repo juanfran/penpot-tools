@@ -97,6 +97,13 @@ const MAX_COMPONENT_LINES = 30;
  * copies of, so the developer reuses those components instead of
  * restyling their markup.
  */
+/** The components section as one line (an answer short of room). */
+export function componentsCount(components: readonly ComponentUse[]): string {
+  if (components.length === 0) return '';
+  const copies = components.reduce((n, c) => n + c.count, 0);
+  return `\n## Components used: ${components.length} (${copies} copies, \`data-component\` in the code); list_assets lists them`;
+}
+
 export function componentsSection(components: readonly ComponentUse[]): string {
   if (components.length === 0) return '';
   const sorted = [...components].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));

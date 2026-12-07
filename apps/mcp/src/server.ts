@@ -10,6 +10,7 @@ import type { Page } from '@penpot-tools/converter/types';
 import { convertPageToCode, convertShapeToCode, getPageTokens } from './convert.ts';
 import {
   commentsSection,
+  componentsCount,
   componentsSection,
   describePageCodeBundle,
   describeShapeCodeBundle,
@@ -358,11 +359,13 @@ function registerReadTools(server: McpServer): void {
       const maxChars = args.maxChars ?? GET_HTML_MAX_CHARS;
       const over = (n: number) => maxChars > 0 && n > maxChars;
       // what a part's call repeats from this one
-      const partArgs = Object.fromEntries(
+      const partArgs: Record<string, unknown> = Object.fromEntries(
         (['editable', 'fullPaths', 'format', 'styling', 'includeDataAttrs'] as const)
           .filter((k) => args[k] !== undefined)
           .map((k) => [k, args[k]]),
       );
+      // a budget other than the default goes with each part's call
+      if (maxChars !== GET_HTML_MAX_CHARS) partArgs['maxChars'] = maxChars;
       const token = await requireToken();
       if (args.selector) {
         if (args.shapeId) throw new Error('pass shapeId or selector, not both');
@@ -380,39 +383,37 @@ function registerReadTools(server: McpServer): void {
           const objects = read.file.data.pagesIndex[read.pageId as never]!.objects;
           const head = `# Editable markup of ${read.target === 'page' ? 'the page' : `layer ${read.target}`} (not sent: over maxChars)
 Each part's editable markup is a write_markup patch of its own: fetch and patch the parts you change.`;
-          text =
-            head +
-            (await outline({
-              page: { objects } as never,
-              fileId: read.file.id,
-              pageId: read.pageId,
-              targetId: read.target === 'page' ? undefined : read.target,
-              sizeByShapeId: editableSizes(read.text),
-              total: read.text.length,
-              maxChars,
-              args: partArgs,
-              reserved: head.length,
-              cache: measuredSizes.scoped(
-                JSON.stringify([
-                  read.file.id,
-                  read.file.revn,
-                  read.pageId,
-                  'editable',
-                  !!args.fullPaths,
-                ]),
-              ),
-              // slices of this markup: the part's own adds only its header
-              bounds: { lo: 0.8, hi: 1.15 },
-              measure: async (id) =>
-                (
-                  await editableMarkup({
-                    fileId: read.file.id,
-                    pageId: read.pageId,
-                    shapeId: id,
-                    ...(args.fullPaths ? { maxPathLength: Infinity } : {}),
-                  })
-                ).text.length,
-            }));
+          text = await outline({
+            head: [head],
+            page: { objects } as never,
+            fileId: read.file.id,
+            pageId: read.pageId,
+            targetId: read.target === 'page' ? undefined : read.target,
+            sizeByShapeId: editableSizes(read.text),
+            total: read.text.length,
+            maxChars,
+            args: partArgs,
+            cache: measuredSizes.scoped(
+              JSON.stringify([
+                read.file.id,
+                read.file.revn,
+                read.pageId,
+                'editable',
+                !!args.fullPaths,
+              ]),
+            ),
+            // slices of this markup: the part's own adds only its header
+            bounds: { lo: 0.8, hi: 1.15 },
+            measure: async (id) =>
+              (
+                await editableMarkup({
+                  fileId: read.file.id,
+                  pageId: read.pageId,
+                  shapeId: id,
+                  ...(args.fullPaths ? { maxPathLength: Infinity } : {}),
+                })
+              ).text.length,
+          });
         }
         const content: ToolResult['content'] = [{ type: 'text', text }];
         if (args.includeScreenshot) {
@@ -515,22 +516,25 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
             `# Shape "${bundle.shapeName}" (${bundle.shapeType}, id ${bundle.shapeId}) — page "${bundle.pageName}"` +
             commentCount(comments) +
             componentsSection(bundle.components);
-          text =
-            head +
-            (await outline({
-              page: bundle.page,
-              fileId: target.fileId,
-              pageId: target.pageId,
-              targetId: target.shapeId,
-              sizeByShapeId: bundle.sizeByShapeId,
-              total: text.length,
-              maxChars,
-              args: partArgs,
-              reserved: pageNote.length + head.length,
-              cache: measuredSizes.scoped(codeSizesScope(bundle.revn)),
-              overhead: partAnswerOverhead(bundle, around, !notesSent),
-              measure: (id) => partCodeSize(target.pageId, id),
-            }));
+          const short = head.replace(
+            componentsSection(bundle.components),
+            componentsCount(bundle.components),
+          );
+          text = await outline({
+            head: [head, short],
+            page: bundle.page,
+            fileId: target.fileId,
+            pageId: target.pageId,
+            targetId: target.shapeId,
+            sizeByShapeId: bundle.sizeByShapeId,
+            total: text.length,
+            maxChars,
+            args: partArgs,
+            reserved: pageNote.length,
+            cache: measuredSizes.scoped(codeSizesScope(bundle.revn)),
+            overhead: partAnswerOverhead(bundle, around, !notesSent),
+            measure: (id) => partCodeSize(target.pageId, id),
+          });
         } else if (!notesSent) notesSent = true;
         text = pageNote + text;
       } else {
@@ -560,21 +564,24 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
             `# Page "${bundle.pageName}"` +
             commentCount(comments) +
             componentsSection(bundle.components);
-          text =
-            head +
-            (await outline({
-              page: bundle.page,
-              fileId: target.fileId,
-              pageId: target.pageId,
-              sizeByShapeId: bundle.sizeByShapeId,
-              total: text.length,
-              maxChars,
-              args: partArgs,
-              reserved: pageNote.length + head.length,
-              cache: measuredSizes.scoped(codeSizesScope(bundle.revn)),
-              overhead: partAnswerOverhead(bundle, around, !notesSent),
-              measure: (id) => partCodeSize(target.pageId, id),
-            }));
+          const short = head.replace(
+            componentsSection(bundle.components),
+            componentsCount(bundle.components),
+          );
+          text = await outline({
+            head: [head, short],
+            page: bundle.page,
+            fileId: target.fileId,
+            pageId: target.pageId,
+            sizeByShapeId: bundle.sizeByShapeId,
+            total: text.length,
+            maxChars,
+            args: partArgs,
+            reserved: pageNote.length,
+            cache: measuredSizes.scoped(codeSizesScope(bundle.revn)),
+            overhead: partAnswerOverhead(bundle, around, !notesSent),
+            measure: (id) => partCodeSize(target.pageId, id),
+          });
         } else if (!notesSent) notesSent = true;
         text = pageNote + text;
       }

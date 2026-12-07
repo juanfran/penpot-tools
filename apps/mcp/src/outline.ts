@@ -15,8 +15,8 @@
  * unmeasured is listed as possibly over and its parts are outlined.
  * Measured sizes are kept (`cache`), so a repeated call lists the same.
  *
- * The outline itself stays within `maxChars` (with the `reserved` header
- * before it): fewer lines, shallowest parts first, and it says so.
+ * The answer (`head` + outline) stays within `maxChars`: fewer lines
+ * (shallowest parts first), a shorter head, and it says so.
  */
 import type { Page, Shape } from '@penpot-tools/converter/types';
 import { listedChildIds } from './convert.ts';
@@ -101,7 +101,12 @@ export interface OutlineInput {
   measure?: (shapeId: string) => Promise<number>;
   /** Sizes measured before (and where new ones go). */
   cache?: SizeCacheView;
-  /** Characters of the answer before the outline (title, sections): the outline fits the rest. */
+  /**
+   * What the answer says before the outline (title, sections), longest
+   * first: a shorter one is used when the longer does not fit maxChars.
+   */
+  head?: string[];
+  /** Characters the caller adds before the head: the answer fits the rest. */
   reserved?: number;
 }
 
@@ -146,7 +151,7 @@ export async function outline(input: OutlineInput): Promise<string> {
 
   const top = kidsOf(input.targetId);
   if (input.targetId && !top.length)
-    return `\n## One piece (~${k(input.total)} chars ≈ ${k(Math.round(input.total / 4))} tokens, over maxChars ${maxChars})\nThis layer has no parts to fetch on their own (an icon, a long text…): fetch it whole with \`${whole}\`.`;
+    return `${input.head?.at(-1) ?? ''}\n## One piece (~${k(input.total)} chars ≈ ${k(Math.round(input.total / 4))} tokens, over maxChars ${maxChars})\nThis layer has no parts to fetch on their own (an icon, a long text…): fetch it whole with \`${whole}\`.`;
 
   // Decide, level by level (the parts of what is over or open), measuring
   // the open ones closest to the budget first. Verdicts are in breadth-first
@@ -193,6 +198,7 @@ export async function outline(input: OutlineInput): Promise<string> {
   }
 
   const render = (maxLines: number, maxCalls: number): string => {
+    const capped = maxLines >= MAX_LINES;
     const shown = new Set([...verdicts.keys()].slice(0, maxLines));
     const lines: string[] = [];
     const fetchable: Shape[] = [];
@@ -233,19 +239,19 @@ export async function outline(input: OutlineInput): Promise<string> {
     walk(input.targetId, 0);
     if (omitted)
       lines.push(
-        `- … ${omitted} more part(s) not listed, to keep this outline within maxChars ${maxChars}: get_html a part above for its own outline, or raise maxChars`,
+        `- … ${omitted} more part(s) not listed (${capped ? `the outline shows at most ${MAX_LINES} lines` : `to keep this answer within maxChars ${maxChars}`}): get_html a part above for its own outline; get_page_overview lists the layers left out`,
       );
 
     const calls = fetchable.slice(0, maxCalls).map((s) => `${call(s.id)}  // ${s.name}`);
     if (fetchable.length > maxCalls)
       calls.push(`// … ${fetchable.length - maxCalls} more: same call with the part's id`);
-    const list = (xs: Shape[]) => xs.map((s) => `"${s.name}" ${s.id}`).join(', ');
+    // (those parts are flagged in their lines above)
     const big = [
       onePiece.length
-        ? `\nOver the budget in one piece (an icon, a long text…): ${list(onePiece)}; fetch with maxChars: 0.`
+        ? `\n${onePiece.length} part(s) over the budget in one piece (an icon, a long text…): fetch with maxChars: 0.`
         : '',
       deeper.length
-        ? `\nOver the budget, with parts not listed here: ${list(deeper)}; call get_html on it for an outline of its parts.`
+        ? `\n${deeper.length} part(s) over the budget with parts not listed: get_html one for an outline of its parts.`
         : '',
     ].join('');
     const note = `\nEvery part without a flag fits maxChars ${maxChars}${
@@ -262,17 +268,33 @@ export async function outline(input: OutlineInput): Promise<string> {
     ].join('\n');
   };
 
-  // as many lines and calls as fit the budget (down to a readable minimum)
+  // As many lines and calls as fit the budget: fewer lines down to a
+  // readable minimum, then the shorter head, then fewer lines still; past
+  // that, one line saying so.
   const room = maxChars - (input.reserved ?? 0);
+  const heads = input.head?.length ? input.head : [''];
   let lines = MAX_LINES;
   let calls = MAX_CALLS;
-  let text = render(lines, calls);
+  let head = heads[0]!;
+  let text = head + render(lines, calls);
   while (text.length > room && lines > MIN_LINES) {
     lines = Math.max(MIN_LINES, Math.floor(lines * 0.75));
     calls = Math.max(MIN_CALLS, Math.floor(calls * 0.75));
-    text = render(lines, calls);
+    text = head + render(lines, calls);
   }
-  return text;
+  for (const h of heads.slice(1)) {
+    if (text.length <= room) break;
+    head = h;
+    text = head + render(lines, calls);
+  }
+  while (text.length > room && lines > 1) {
+    lines--;
+    calls = Math.min(calls, lines);
+    text = head + render(lines, calls);
+  }
+  if (text.length <= room) return text;
+  const overview = `get_page_overview(${JSON.stringify({ fileId: input.fileId, pageId: input.pageId })})`;
+  return `${heads[heads.length - 1]!}\nmaxChars ${maxChars} is too small even for an outline of the parts (the code is ~${k(input.total)} chars): \`${overview}\` lists the layers; raise maxChars, or everything at once: \`${whole}\`.`;
 }
 
 /**
