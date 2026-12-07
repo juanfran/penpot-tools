@@ -176,8 +176,14 @@ export const SVG_EXPORT_SOURCE = `async (id) => {
   // Every id something points at, read off the DOM: attribute values
   // (presentation attributes, inline style — Penpot's text fills and custom
   // strokes write fill: url("#id") there —, href / xlink:href) and <style>
-  // text. The serialised string would escape those quotes as &quot;.
+  // text (url(#…) and #id selectors: an imported SVG's own stylesheet is
+  // scoped as #shape-<id> { .cls-1 {…} }). The serialised string would
+  // escape the quotes as &quot;.
   const urlRef = /url\\(\\s*(?:&quot;|['"])?#([^)'"&\\s]+)/g;
+  // selectors only: url(…) and quoted strings (font names, data) out
+  const cssSelectors = (text) => text.replace(/url\\([^)]*\\)/g, '').replace(/"[^"]*"|'[^']*'/g, '');
+  const styleText = () =>
+    [...svg.querySelectorAll('style')].map((el) => el.textContent || '').join(' ');
   const collectRefs = () => {
     const refs = new Set();
     for (const el of [svg, ...svg.querySelectorAll('*')]) {
@@ -185,15 +191,28 @@ export const SVG_EXPORT_SOURCE = `async (id) => {
         for (const m of a.value.matchAll(urlRef)) refs.add(m[1]);
         if (a.localName === 'href' && a.value.startsWith('#')) refs.add(a.value.slice(1));
       }
-      if (el.tagName.toLowerCase() === 'style')
-        for (const m of (el.textContent || '').matchAll(urlRef)) refs.add(m[1]);
     }
+    const css = styleText();
+    for (const m of css.matchAll(urlRef)) refs.add(m[1]);
+    for (const m of cssSelectors(css).matchAll(/#(-?[_a-zA-Z][\\w-]*)/g)) refs.add(m[1]);
     return refs;
   };
   const inText = (el) => !!el.closest('foreignObject');
+  let topDefs;
+  const rootDefs = () => {
+    if (!topDefs) {
+      topDefs = [...svg.children].find((c) => c.tagName.toLowerCase() === 'defs');
+      if (!topDefs) {
+        topDefs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+        svg.prepend(topDefs);
+      }
+    }
+    return topDefs;
+  };
   // paint servers, clips, masks, filters… nothing references (e.g. a text's
   // pattern); again until none goes, as a dropped one may hold the last
-  // reference to another
+  // reference to another. What something references inside a dropped one
+  // (a gradient in an unused mask) moves to the top <defs> first.
   const unrendered = 'defs > *, pattern, clipPath, mask, filter, linearGradient, radialGradient, symbol, marker';
   let refs = collectRefs();
   for (let dropped = true; dropped; ) {
@@ -202,15 +221,23 @@ export const SVG_EXPORT_SOURCE = `async (id) => {
       if (!svg.contains(el)) continue; // inside one removed already
       if (inText(el) || el.tagName.toLowerCase() === 'style') continue;
       if (el.id && refs.has(el.id)) continue;
+      const used = [...el.querySelectorAll('[id]')].filter((d) => refs.has(d.id));
+      for (const d of used) if (!used.some((o) => o !== d && o.contains(d))) rootDefs().append(d);
       el.remove();
       dropped = true;
     }
     if (dropped) refs = collectRefs();
   }
+  // class attributes only where a <style> selects them
+  const styled = new Set(
+    [...cssSelectors(styleText()).matchAll(/\\.(-?[_a-zA-Z][\\w-]*)/g)].map((m) => m[1]),
+  );
   for (const el of [svg, ...svg.querySelectorAll('*')]) {
     if (inText(el) && el.tagName.toLowerCase() !== 'foreignobject') continue;
     if (el.id && !refs.has(el.id)) el.removeAttribute('id');
-    el.removeAttribute('class');
+    const keep = (el.getAttribute('class') || '').split(/\\s+/).filter((c) => styled.has(c));
+    if (keep.length) el.setAttribute('class', keep.join(' '));
+    else el.removeAttribute('class');
   }
   svg.removeAttribute('style');
   for (const d of [...svg.querySelectorAll('defs')]) if (!d.children.length && !inText(d)) d.remove();

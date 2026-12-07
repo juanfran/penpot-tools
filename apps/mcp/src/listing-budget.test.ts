@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { recipeFile } from './testing/fixture.ts';
 import { createTestServer, type TestServer } from './testing/test-server.ts';
 
-const TOOLS_BUDGET = 15_700; // 13_500 + the comments tool + the prototype / export edit ops + the library sync and file ops + list_files consumersOf + download_asset batches / saving + get_html / get_page_overview maxChars + list_assets components catalog (kind, query, limit, offset) + download_asset layer export (shapeIds, selector, format, scale) + pages file / version ops (10 op names; fields in penpot://ops/pages) + list_files versionsOf + write_markup import cell (grid placement) (measured 15_637)
+const TOOLS_BUDGET = 15_700; // 13_500 + the comments tool + the prototype / export edit ops + the library sync and file ops + list_files consumersOf + download_asset batches / saving + get_html / get_page_overview maxChars + list_assets components catalog (kind, query, limit, offset) + download_asset layer export (shapeIds, selector, format, scale) + pages file / version ops (10 op names; fields in penpot://ops/pages) + list_files versionsOf + guide tool, lint maxChars, list_assets fonts, get_page_tokens format / outputPath, get_screenshot format (paid by trimming descriptions; measured 15_459) + write_markup import cell (grid placement)
 const INSTRUCTIONS_BUDGET = 2_050;
 
 let h: TestServer | undefined;

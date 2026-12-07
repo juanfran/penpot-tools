@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LintIssue } from '@penpot-tools/penpot-edit';
-import { formatLintIssues, linkFixLine } from './engine-read.ts';
+import { fitLintText, formatLintIssues, linkFixLine } from './engine-read.ts';
 
 const issue = (o: Partial<LintIssue> & Pick<LintIssue, 'severity' | 'message'>): LintIssue => ({
   check: 'untokenized-value',
@@ -108,5 +108,31 @@ describe('linkFixLine', () => {
     expect(linkFixLine(many)).toBe(
       'fix: tokens({"ops":[{"op":"link-matching","kinds":["radius"]}]}) (the whole page) links the 20 value(s) marked "link-matching links"',
     );
+  });
+});
+
+describe('fitLintText', () => {
+  const many = Array.from({ length: 200 }, (_, i) =>
+    issue({ severity: 'warning', message: `gap ${i}px not tokenized`, path: `Row ${i}` }),
+  );
+  const errs = [issue({ check: 'contrast', severity: 'error', message: 'contrast 2:1' })];
+  const all = [...errs, ...many];
+  const lines = formatLintIssues(all, { maxPerCheck: 500 });
+
+  it('returns everything under the cap (and with maxChars 0)', () => {
+    const text = fitLintText(['lint: head'], lines, all, 0, ['fix: x']);
+    expect(text.split('\n')).toHaveLength(lines.length + 2);
+    expect(fitLintText(['h'], lines.slice(0, 2), all, 8000)).not.toContain('summary');
+  });
+
+  it('over the cap: a summary per check, the lines that fit, the rest counted, the fix kept', () => {
+    const text = fitLintText(['lint: head'], lines, all, 2000, ['fix: tokens(…)']);
+    expect(text.length).toBeLessThanOrEqual(2000);
+    expect(text).toMatch(
+      /^summary \(answer over maxChars 2000.*\): error contrast ×1 · warning untokenized-value ×200$/m,
+    );
+    expect(text).toMatch(/^… \d+ more line\(s\) not shown \(maxChars\)$/m);
+    expect(text.split('\n').at(-1)).toBe('fix: tokens(…)');
+    expect(text).toContain('error contrast');
   });
 });

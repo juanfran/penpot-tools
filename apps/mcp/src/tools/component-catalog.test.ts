@@ -96,6 +96,24 @@ describe('list_assets kind components', () => {
     expect(p2.text).not.toContain('next:');
   });
 
+  it('copies of an unlinked library: counted with their library, not "0 entries" alone', async () => {
+    const f = await setup();
+    const inst = await h!.callTool('components', {
+      fileId: f.app.id,
+      ops: [
+        { op: 'instantiate', component: 'Icons / Star', x: 500, y: 0 },
+        { op: 'instantiate', component: 'Icons / Star', x: 600, y: 0 },
+      ],
+    });
+    expect(inst.isError, inst.text).toBe(false);
+    h!.penpotClient.libraryLinks.get(f.app.id)!.delete(f.lib.id);
+    const res = await h!.callTool('list_assets', { kind: 'components', fileId: f.app.id });
+    expect(res.text).toContain(
+      `2 copies of 1 component(s) whose library can't be read (unlinked or deleted): ${f.lib.id}.`,
+    );
+    expect(res.text).toContain('Buttons / Button');
+  });
+
   it('images mode refuses the components arguments; a file without components says how to make them', async () => {
     h = await createTestServer({ files: [makeFile()] });
     const bad = await h.callTool('list_assets', { query: 'x' });

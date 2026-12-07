@@ -69,9 +69,12 @@ const placement = { index: num, above: str, below: str, cell: obj };
 
 // --- edit -----------------------------------------------------------------
 
+/** Bulk safety (`bulk-guard.ts`): the layer count the op must reach; consent to remove many. */
+const bulk = { expect: num, confirm: bool };
+
 const EDIT_TARGET = { keys: ['ids', 'selector'], required: true, exclusive: true } as const;
 const editOp = (fields: Record<string, Field> = {}, extra: Partial<OpSpec> = {}): OpSpec => ({
-  fields: { ids, selector, ...fields },
+  fields: { ids, selector, ...bulk, ...fields },
   target: EDIT_TARGET,
   ...extra,
 });
@@ -147,7 +150,7 @@ const EDIT = {
 // --- components -----------------------------------------------------------
 
 const SHAPES = { keys: ['ids', 'id', 'selector'], required: true, exclusive: true } as const;
-const shapes = { ids, id: str, selector };
+const shapes = { ids, id: str, selector, ...bulk };
 const component = { component: req(str), variant: str, libraryFileId: str };
 const propRef = { property: str, pos: num };
 
@@ -591,6 +594,8 @@ function typeLabel(f: Field): string {
 export function signature(tool: OpsTool, name: string): string {
   const spec = OP_SPECS[tool][name]!;
   const fields = Object.entries(spec.fields)
+    // expect / confirm of edit and components: said once (opsHelp), not on each op
+    .filter(([k]) => !((tool === 'edit' || tool === 'components') && k in bulk))
     .map(([k, f]) => `${k}${f.required ? '' : '?'}: ${typeLabel(f)}`)
     .join(', ');
   const rules = [
@@ -618,6 +623,11 @@ export function opsHelp(tool: OpsTool): string {
     `# ${tool} ops`,
     '',
     `Fields per op (\`?\` = optional). Semantics: penpot://guide/${OPS_TOPIC[tool]}.`,
+    ...(tool === 'edit' || tool === 'components'
+      ? [
+          `Every op that targets layers also takes \`expect?: num\` (the call is refused unless it reaches exactly that many) and \`confirm?: bool\` (needed to remove more than 50 layers).`,
+        ]
+      : []),
     '',
     ...Object.keys(OP_SPECS[tool]).map((n) => `- ${n} ${signature(tool, n)}`),
     '',

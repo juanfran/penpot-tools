@@ -195,6 +195,39 @@ describe('set', () => {
     expect(err({ padding: [1, 2, 3, 4], layoutPaddingType: 'simple' })).toMatch(
       /sides are uneven, which layoutPaddingType simple cannot hold/,
     );
+    // grid CSS names: tracks translated, cell placement pointed elsewhere
+    const grid = roundTrip(
+      s.f,
+      planEdit(s.f, {
+        pageId: s.p,
+        ops: [
+          {
+            op: 'set',
+            ids: s.card.id,
+            props: {
+              display: 'grid',
+              'grid-template-columns': 'repeat(2, 1fr) 120px',
+              gridTemplateRows: 'auto 25%',
+              gridAutoFlow: 'column',
+            } as never,
+          },
+        ],
+      }),
+    );
+    expect(obj(grid, s.p, s.card.id)).toMatchObject({
+      layout: 'grid',
+      layoutGridDir: 'column',
+      layoutGridColumns: [
+        { type: 'flex', value: 1 },
+        { type: 'flex', value: 1 },
+        { type: 'fixed', value: 120 },
+      ],
+      layoutGridRows: [{ type: 'auto' }, { type: 'percent', value: 25 }],
+    });
+    expect(err({ gridTemplateColumns: 'minmax(10px, 1fr)' })).toMatch(
+      /props.gridTemplateColumns: track "minmax\(10px, 1fr\)" has no Penpot equivalent/,
+    );
+    expect(err({ gridColumn: '1 / 3' })).toMatch(/gridColumn is not a set prop: use write_markup/);
     // named colours and per-corner radii
     const named = roundTrip(
       s.f,
