@@ -46,6 +46,7 @@ import {
   type Target,
 } from '../target.ts';
 import { libsOf } from './components.ts';
+import { BulkGuardError, removalCheck, removedLayers } from './bulk-guard.ts';
 import { runWrite } from './run.ts';
 import { WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
 
@@ -128,6 +129,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           .boolean()
           .optional()
           .describe('patch: delete layers of the target missing from the markup.'),
+        confirm: z.boolean().optional(),
         position: z
           .object({ x: z.number(), y: z.number() })
           .optional()
@@ -341,6 +343,15 @@ export function registerWriteMarkupTool(server: McpServer): void {
         // `base` may be the (advanced) snapshot of an older read: refusals then say it is stale
         currentRevn: current.revn,
       });
+      // bulk safety (bulk-guard.ts): over 50 layers removed needs confirm
+      const removal = removalCheck(
+        removedLayers(plan.diff, base.data.pagesIndex[pageId as never]?.objects as never, pageId),
+        [{ op: 'prune', confirm: args.confirm }],
+        args.dryRun,
+        '(write_markup confirm)',
+      );
+      if (removal.error) throw new BulkGuardError([removal.error]);
+      if (removal.warning) warnings.push(removal.warning);
       if (plan.changes.length === 0) {
         return {
           content: [

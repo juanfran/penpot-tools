@@ -167,6 +167,36 @@ export function summarize(command: string, before: ReplicaFile, res: WriteResult
   };
 }
 
+type DiffLine = WriteSummary['layers'][number];
+
+/**
+ * Created / deleted layers inside a created / deleted parent folded under it
+ * (`- layer Board (+56 inside)`), as the MCP prints them; JSON keeps all.
+ */
+export function foldSubtrees(layers: readonly DiffLine[]): Array<DiffLine & { inside?: number }> {
+  const tops: Array<DiffLine & { inside?: number }> = [];
+  const out: Array<DiffLine & { inside?: number }> = [];
+  const byLen = [...layers]
+    .map((d, i) => ({ d, i }))
+    .sort((a, b) => a.d.path.length - b.d.path.length);
+  const kept = new Map<number, DiffLine & { inside?: number }>();
+  for (const { d, i } of byLen) {
+    const life = d.kind === 'created' || d.kind === 'deleted';
+    const parent = life
+      ? tops.find((t) => t.kind === d.kind && t.path && d.path.startsWith(`${t.path} / `))
+      : undefined;
+    if (parent) {
+      parent.inside = (parent.inside ?? 0) + 1;
+      continue;
+    }
+    const e = { ...d };
+    if (life) tops.push(e);
+    kept.set(i, e);
+  }
+  for (let i = 0; i < layers.length; i++) if (kept.has(i)) out.push(kept.get(i)!);
+  return out;
+}
+
 /** Print a write result; returns the exit code (1 for refused / rejected). */
 export function reportWrite(
   ctx: Context,
@@ -191,10 +221,10 @@ export function reportWrite(
     lines.push(
       `  ${SIGN[l.kind]} ${l.what}${l.name ? ` ${l.name}` : ''}${l.detail ? ` (${l.detail})` : ''}`,
     );
-  const layers = summary.layers;
+  const layers = foldSubtrees(summary.layers);
   for (const d of layers.slice(0, 50))
     lines.push(
-      `  ${SIGN[d.kind]} layer ${d.path || d.name}${d.attrs?.length ? ` [${d.attrs.join(', ')}]` : ''}`,
+      `  ${SIGN[d.kind]} layer ${d.path || d.name}${d.inside ? ` (+${d.inside} inside)` : ''}${d.attrs?.length ? ` [${d.attrs.join(', ')}]` : ''}`,
     );
   if (layers.length > 50) lines.push(`  … ${layers.length - 50} more layer(s)`);
   for (const f of summary.failedPreconditions) lines.push(`  ! precondition: ${f.reason}`);
