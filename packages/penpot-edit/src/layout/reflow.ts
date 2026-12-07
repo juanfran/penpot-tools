@@ -104,6 +104,8 @@ export interface BoardReflow {
 const EPS = MIN_SIZE;
 /** CLJS: how many times one fill board's content may lay its parent out again in a run. */
 const MAX_CONTENT_MARKS = 8;
+/** The same while each change is clearly smaller than the last (it converges). */
+const MAX_CONTENT_MARKS_CONVERGING = 64;
 
 /** What a measurement depends on: grow type, box and content. */
 function key(grow: string, box: { width: number; height: number }, s: ShapeRecord): string {
@@ -224,7 +226,12 @@ export class LayoutWork {
    * CLJS: how far each fill layout board's content passed its own size when
    * its parent was last marked for it, and how many times it was marked.
    */
-  private readonly contentSeen = new Map<Uuid, { x: number; y: number; marks: number }>();
+  private readonly contentSeen = new Map<
+    Uuid,
+    { x: number; y: number; step: number; marks: number }
+  >();
+  /** CLJS: boards whose content swung or grew: it only grows from then on (this run). */
+  private readonly contentFloor = new Map<Uuid, { width: number; height: number }>();
   /** Debug trace of rounds and measurement phases (tests). */
   readonly trace: string[] = [];
   private measuredKey = new Map<Uuid, string>();
@@ -506,6 +513,18 @@ export class LayoutWork {
     };
   }
 
+  /** {@link contentOf}, never below the floor a swinging board was given. */
+  private minContent(
+    id: Uuid,
+  ): { kind: 'flex' | 'grid'; width: number; height: number } | undefined {
+    const c = this.contentOf(id);
+    const f = this.contentFloor.get(id);
+    if (!c || !f) return c;
+    f.width = Math.max(f.width, c.width);
+    f.height = Math.max(f.height, c.height);
+    return { ...c, width: f.width, height: f.height };
+  }
+
   /**
    * CLJS (`min-size-layout`): the size a fill flex / grid board's own
    * content needs, in its own frame (its children where they are now).
@@ -524,12 +543,13 @@ export class LayoutWork {
       return { kind, ...size };
     }
     const items = this.flexItems(id, props.dir.endsWith('reverse')).map((k) =>
-      this.flexChild(k, rinv, false),
+      this.flexChild(k, rinv),
     );
     const b = cljsFlexContentBounds(
       { box, props, autoW: false, autoH: false, children: items },
       new Map(items.map((c) => [c.id, c.box])),
       stored,
+      true,
     );
     return { kind, width: b ? b.width : box.width, height: b ? b.height : box.height };
   }
@@ -623,7 +643,7 @@ export class LayoutWork {
       const it = itemProps(s, 'svg');
       const hFill = it.hSizing === 'fill';
       const vFill = it.vSizing === 'fill';
-      const c = hFill || vFill ? this.contentOf(id) : undefined;
+      const c = hFill || vFill ? this.minContent(id) : undefined;
       if (c) {
         const now = this.objects[id]!;
         const excess = {
@@ -631,13 +651,26 @@ export class LayoutWork {
           y: vFill ? c.height - Number(now['height']) : 0,
         };
         const seen = this.contentSeen.get(id);
-        if (
-          !seen ||
-          (seen.marks < MAX_CONTENT_MARKS &&
-            (Math.abs(seen.x - excess.x) > EPS || Math.abs(seen.y - excess.y) > EPS))
-        ) {
-          this.contentSeen.set(id, { ...excess, marks: (seen?.marks ?? 0) + 1 });
-          this.markItemChanged(id);
+        const step = seen
+          ? Math.max(Math.abs(seen.x - excess.x), Math.abs(seen.y - excess.y))
+          : Infinity;
+        if (step > EPS) {
+          const marks = (seen?.marks ?? 0) + 1;
+          // Converging (each change clearly smaller than the last): more
+          // rounds. Not converging (it swings or grows): from then on its
+          // content only grows, so a swing settles on its larger state, the
+          // same on every write.
+          const converging = seen !== undefined && (step < seen.step * 0.9 || step < 5 * EPS);
+          if (!converging && marks > MAX_CONTENT_MARKS && !this.contentFloor.has(id))
+            this.contentFloor.set(id, { width: c.width, height: c.height });
+          if (marks > MAX_CONTENT_MARKS_CONVERGING) {
+            this.warn(
+              `layout did not settle: the content of ${this.describe(id)} kept changing with its size; the result may differ from Penpot's`,
+            );
+          } else {
+            this.contentSeen.set(id, { ...excess, step, marks });
+            this.markItemChanged(id);
+          }
         }
       }
     }
@@ -665,7 +698,7 @@ export class LayoutWork {
       ...(it.alignSelf ? { alignSelf: it.alignSelf } : {}),
     };
     if (withContent && this.renderer === 'svg' && (out.hFill || out.vFill)) {
-      const content = this.contentOf(k);
+      const content = this.minContent(k);
       if (content) return { ...out, content };
     }
     return out;
@@ -773,7 +806,9 @@ export class LayoutWork {
 
   async run(seeds: Iterable<Uuid>): Promise<void> {
     for (const s of seeds) this.markDirty(s);
-    const max = this.opts.maxRounds ?? 24;
+    // CLJS: a fill board's content lays its parent out again (bounded per
+    // board above), which takes rounds of its own
+    const max = this.opts.maxRounds ?? (this.renderer === 'svg' ? 200 : 24);
     const maxPhases = 12;
     let rounds = 0;
     let phases = 0;

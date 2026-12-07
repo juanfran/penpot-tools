@@ -431,12 +431,16 @@ function place(input: FlexInput, box: Box): { placed: Placed[]; axis: Axis } {
  * (its children laid out, in `input.children` order), as offsets from the
  * board's top-left: fill children count at their min size and shift the
  * ones after them back (`child-layout-bound-points`), margins and the stored
- * paddings around. `null` when no child counts.
+ * paddings around. `null` when no child counts. Penpot carries that shift
+ * over to the next wrap lines, which makes the content follow the board's
+ * own size; `perLine` starts it again on each line (the content used as a
+ * min: docs/penpot-deviations.md), the hug keeps Penpot's rule.
  */
 export function cljsFlexContentBounds(
   input: FlexInput,
   boxes: ReadonlyMap<string, Box>,
   stored: { top: number; right: number; bottom: number; left: number },
+  perLine = false,
 ): Box | null {
   const p = input.props;
   const row = p.dir === 'row' || p.dir === 'row-reverse';
@@ -454,10 +458,21 @@ export function cljsFlexContentBounds(
   let cx = 0;
   let cy = 0;
   let any = false;
+  // the main-axis end of the previous child: a child that starts before it
+  // opens a new wrap line
+  let prevEnd = -Infinity;
   for (const c of input.children) {
     const b = boxes.get(c.id);
     if (!b) continue;
     any = true;
+    if (perLine && p.wrap) {
+      const main = row ? b.x : b.y;
+      if (main < prevEnd - MIN_SIZE) {
+        cx = 0;
+        cy = 0;
+      }
+      prevEnd = main + (row ? b.width : b.height);
+    }
     let bx1: number;
     let by1: number;
     let bx2: number;

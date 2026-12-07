@@ -38,6 +38,80 @@ async function run(f: ReturnType<typeof makeFile>, roots: string[]) {
   return res;
 }
 
+/** A random tree of flex / grid boards and rects (the same for one seed). */
+function randomTree(seedValue: number) {
+  let s = seedValue;
+  const rnd = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const pick = <T>(a: T[]) => a[Math.floor(rnd() * a.length)]!;
+  const build = () => {
+    const f = makeFile();
+    const shapes: Shape[] = [];
+    const mk = (parent: Shape | null, depth: number): Shape => {
+      const kind = pick(['flex', 'grid']);
+      const o: Rec = {
+        ...base,
+        name: `B${shapes.length}`,
+        x: 2 * depth,
+        y: 2 * depth,
+        width: 40 + Math.floor(rnd() * 200),
+        height: 30 + Math.floor(rnd() * 150),
+        layout: kind,
+        layoutGap: { rowGap: Math.floor(rnd() * 10), columnGap: Math.floor(rnd() * 10) },
+        layoutItemHSizing: parent ? pick(['fill', 'fix', 'auto']) : 'fix',
+        layoutItemVSizing: parent ? pick(['fill', 'fix', 'auto']) : 'fix',
+        ...(parent ? { parentId: parent.id, frameId: parent.id } : {}),
+      };
+      if (kind === 'flex')
+        Object.assign(o, {
+          layoutFlexDir: pick(['row', 'column']),
+          layoutWrapType: pick(['wrap', 'nowrap']),
+        });
+      else
+        Object.assign(o, {
+          layoutGridDir: 'row',
+          layoutGridColumns: [
+            { type: 'flex', value: 1 },
+            { type: pick(['fixed', 'auto', 'flex']), value: pick([1, 60, 120]) },
+          ],
+          layoutGridRows: [
+            { type: pick(['fixed', 'auto', 'flex']), value: pick([1, 50, 90]) },
+            { type: 'auto', value: 1 },
+          ],
+        });
+      const b = frame(o as never);
+      shapes.push(b);
+      const kids: Shape[] = [];
+      for (let i = 0, n = 1 + Math.floor(rnd() * 3); i < n; i++) {
+        if (depth < 3 && rnd() < 0.5) kids.push(mk(b, depth + 1));
+        else {
+          const k = rect({
+            name: `r${shapes.length}`,
+            x: 3,
+            y: 3,
+            width: 10 + Math.floor(rnd() * 90),
+            height: 10 + Math.floor(rnd() * 50),
+            parentId: b.id,
+            frameId: b.id,
+            layoutItemHSizing: pick(['fix', 'fill']),
+            layoutItemVSizing: pick(['fix', 'fill']),
+          } as never);
+          shapes.push(k);
+          kids.push(k);
+        }
+      }
+      if (kind === 'grid')
+        (b as unknown as Rec)['layoutGridCells'] = Object.fromEntries(
+          kids.map((k, i) => [`c${i}`, cell(1 + Math.floor(i / 2), 1 + (i % 2), k.id)]),
+        );
+      return b;
+    };
+    const root = mk(null, 0);
+    seed(f, f.pageId, shapes);
+    return { f, root, shapes };
+  };
+  return build();
+}
+
 describe('CLJS reflow settles', () => {
   it('a column-wrap fill board whose content grows with it, in a hugging grid row', async () => {
     const f = makeFile();
@@ -120,95 +194,36 @@ describe('CLJS reflow settles', () => {
     const first = await run(f, [b0.id]);
     expect(first.warnings).toEqual([]);
     const h3 = Number(objectsOf(f, f.pageId)[b3.id]!['height']);
-    // The next write settles too. It still grows B3 by 0.02: the CLJS content
-    // bounds add a fill child's min (0.01) below its box (`cljsFlexContentBounds`,
-    // as `layout-content-points` does), with or without the parent re-layout.
+    // The next write moves nothing: the fill shift of the content bounds
+    // starts again on each wrap line (Penpot carries it over and grows B3 by
+    // 0.02 on every update; docs/penpot-deviations.md).
     const second = await run(f, [b0.id]);
     expect(second.warnings).toEqual([]);
-    expect(Number(objectsOf(f, f.pageId)[b3.id]!['height']) - h3).toBeLessThan(0.05);
+    expect(Number(objectsOf(f, f.pageId)[b3.id]!['height'])).toBe(h3);
   });
 
-  it('random flex / grid trees settle (no round limit)', async () => {
-    let s = 1;
-    const rnd = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
-    const pick = <T>(a: T[]) => a[Math.floor(rnd() * a.length)]!;
-    const build = () => {
-      const f = makeFile();
-      const shapes: Shape[] = [];
-      const mk = (parent: Shape | null, depth: number): Shape => {
-        const kind = pick(['flex', 'grid']);
-        const o: Rec = {
-          ...base,
-          name: `B${shapes.length}`,
-          x: 2 * depth,
-          y: 2 * depth,
-          width: 40 + Math.floor(rnd() * 200),
-          height: 30 + Math.floor(rnd() * 150),
-          layout: kind,
-          layoutGap: { rowGap: Math.floor(rnd() * 10), columnGap: Math.floor(rnd() * 10) },
-          layoutItemHSizing: parent ? pick(['fill', 'fix', 'auto']) : 'fix',
-          layoutItemVSizing: parent ? pick(['fill', 'fix', 'auto']) : 'fix',
-          ...(parent ? { parentId: parent.id, frameId: parent.id } : {}),
-        };
-        if (kind === 'flex')
-          Object.assign(o, {
-            layoutFlexDir: pick(['row', 'column']),
-            layoutWrapType: pick(['wrap', 'nowrap']),
-          });
-        else
-          Object.assign(o, {
-            layoutGridDir: 'row',
-            layoutGridColumns: [
-              { type: 'flex', value: 1 },
-              { type: pick(['fixed', 'auto', 'flex']), value: pick([1, 60, 120]) },
-            ],
-            layoutGridRows: [
-              { type: pick(['fixed', 'auto', 'flex']), value: pick([1, 50, 90]) },
-              { type: 'auto', value: 1 },
-            ],
-          });
-        const b = frame(o as never);
-        shapes.push(b);
-        const kids: Shape[] = [];
-        for (let i = 0, n = 1 + Math.floor(rnd() * 3); i < n; i++) {
-          if (depth < 3 && rnd() < 0.5) kids.push(mk(b, depth + 1));
-          else {
-            const k = rect({
-              name: `r${shapes.length}`,
-              x: 3,
-              y: 3,
-              width: 10 + Math.floor(rnd() * 90),
-              height: 10 + Math.floor(rnd() * 50),
-              parentId: b.id,
-              frameId: b.id,
-              layoutItemHSizing: pick(['fix', 'fill']),
-              layoutItemVSizing: pick(['fix', 'fill']),
-            } as never);
-            shapes.push(k);
-            kids.push(k);
-          }
-        }
-        if (kind === 'grid')
-          (b as unknown as Rec)['layoutGridCells'] = Object.fromEntries(
-            kids.map((k, i) => [`c${i}`, cell(1 + Math.floor(i / 2), 1 + (i % 2), k.id)]),
-          );
-        return b;
-      };
-      const root = mk(null, 0);
-      seed(f, f.pageId, shapes);
-      return { f, root, shapes };
+  // Every tree settles in one write (no warning) and a write over every
+  // shape after that moves nothing: no swing, no creep. The seeds past the
+  // range are ones that once swung or ran away.
+  it('random flex / grid trees settle, and the next writes move nothing', async () => {
+    const geo = (f: ReturnType<typeof makeFile>, shapes: Shape[]) => {
+      const o = objectsOf(f, f.pageId);
+      return shapes.flatMap((x) => ['x', 'y', 'width', 'height'].map((k) => Number(o[x.id]![k])));
     };
+    const seeds = [...Array.from({ length: 5000 }, (_, i) => i + 1), 5972, 7307, 11388, 12161];
     const unsettled: number[] = [];
-    for (let i = 1; i <= 400; i++) {
-      s = i * 7919;
-      const { f, root, shapes } = build();
-      const r1 = await run(f, [root.id]);
-      const r2 = await run(
-        f,
-        shapes.map((x) => x.id),
-      );
-      if ([...r1.warnings, ...r2.warnings].some((w) => /settle/.test(w))) unsettled.push(s);
+    const moving: number[] = [];
+    for (const i of seeds) {
+      const { f, root, shapes } = randomTree(i * 7919);
+      const all = shapes.map((x) => x.id);
+      const warnings = [...(await run(f, [root.id])).warnings, ...(await run(f, all)).warnings];
+      const before = geo(f, shapes);
+      warnings.push(...(await run(f, all)).warnings);
+      const after = geo(f, shapes);
+      if (warnings.length) unsettled.push(i);
+      if (before.some((v, k) => Math.abs(v - after[k]!) > 0.01)) moving.push(i);
     }
     expect(unsettled).toEqual([]);
+    expect(moving).toEqual([]);
   }, 120_000);
 });
