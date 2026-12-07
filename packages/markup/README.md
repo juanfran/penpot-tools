@@ -148,7 +148,8 @@ Conventions:
   inheritance-only: a new text without its own value inherits them like CSS,
   and nothing is ever stored on the board (changing them only warns).
 - Geometry is CSS: `position:absolute;left;top` inside plain boards
-  (a new `position:fixed` there is placed as `absolute`, warned: Penpot has no
+  (a new element without it is placed where the CSS flow puts it, as import;
+  a new `position:fixed` there is placed as `absolute`, warned: Penpot has no
   viewport),
   `transform:translate(x, y)` for page-level layers, flex/grid placement inside
   layout boards, `transform:matrix(a, b, c, d, 0, 0)` for rotation and flips
@@ -188,8 +189,7 @@ value (`calc(var(--s) * 2)`) is used for its value and warned, not linked.
 runs the same declarations through both modes.
 
 **Errors** (the whole plan is refused, every issue listed): `margin` outside a
-flex/grid parent; a new element in a plain board without
-`position:absolute` (Penpot has no document flow); `%` sizes outside
+flex/grid parent; `%` sizes outside
 flex/grid; `display` other than flex/grid/none; a background/border-radius on a text (a new element holding
 only text **and** painting a box is instead split into a flex board with a text
 inside, with a warning); padding/gap on a non-layout layer; editing the inside
@@ -471,15 +471,18 @@ moves something, which is then correct).
 
 ## Limits
 
-- Grid: cell placement and adding children to grid boards are refused in
-  patch mode. A track count change adds/removes tracks at the end (Penpot's
+- Grid: a new child of a grid board takes the next free cell (a new row
+  when the grid is full), or the one its `grid-row` / `grid-column` /
+  `grid-area` name (spans merge free cells; the cell becomes manual).
+  Moving an existing child to another cell is refused here (edit reorder
+  `cell`). A track count change adds/removes tracks at the end (Penpot's
   add/remove track via penpot-edit `resizeGridTracks`); children whose cell
   was cut go to the free cells in reading order, with rows (or columns, when
   only rows changed) added for them, warned; a child the same patch deletes
   (`prune`) or moves out of the grid is not re-placed.
 - Components: copies, overrides, swaps and variant switches as above;
   creating components, detaching and resetting go through the components
-  tool. Copies are not added to grid boards in patch mode (as any new layer).
+  tool. Copies are not added to grid boards in patch mode.
 - Paths: every path layer is its own `<svg data-type="path">` (groups of
   paths are never folded into one `<svg>` here): its `d`, first fill and
   first stroke (gradients in `<defs>`, page space) are edited in place by

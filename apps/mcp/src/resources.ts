@@ -122,15 +122,13 @@ preconditions), validates them, sends them, and journals their inverse.
   ALL warnings and any failed precondition. Read the warnings: nothing is
   dropped silently, and anything that could not be written is listed there.
 - \`dryRun: true\` plans and simulates without writing (diff + warnings, and an
-  APPROXIMATE preview with \`screenshot:true\`). Ids of layers it would create
-  are provisional: the real write makes new ones.
+  APPROXIMATE preview with \`screenshot:true\`); its new ids are provisional.
 - \`screenshot: true\` returns Penpot's own render of the boards you touched.
 - \`undo({ writeId })\` undoes a write (journaled on disk). Parts whose layers
   someone changed afterwards are kept and listed. A token edit is undone in
   the library and its layers re-resolved, so later layout changes never block it.
 - Refused writes (\`isError\`) wrote nothing: fix what they list and retry.
-  Messages name ops \`op #N\` (0-based like \`$N\`); op fields are checked
-  first; every op's fields: \`penpot://ops/<tool>\`. One warning lists the
+  Messages name ops \`op #N\` (0-based like \`$N\`); every op's fields: \`penpot://ops/<tool>\`. One warning lists the
   ops of a batch that changed nothing.
 - Someone else may edit at the same time (a designer in Penpot, another
   agent). Each write is checked against what changed since your last read of
@@ -171,7 +169,7 @@ ${topicIndex}
 | Library colours / typographies | \`library\` |
 | Pages; files (new, duplicate, move, delete); saved versions | \`pages\` |
 | Comment threads (ask / answer people) | \`comments\` |
-| Images | \`upload_media\` → \`<img src="penpot-media:<id>">\` |
+| Images | \`<img src>\` / \`url()\` in markup (uploaded); \`upload_media\` |
 | Check the result | \`lint\`, \`get_screenshot\` (\`region\` = a full-scale slice of a long page) |
 
 ## write_markup
@@ -186,8 +184,7 @@ ${topicIndex}
 3. Unchanged markup = "nothing to write". Only what you changed is written;
    ids, components, comments and prototypes are kept.
 4. After a write, re-read before patching again (new layers get ids, layouts
-   move things). Markup read before the file's current revision is stale:
-   its refusals start with "markup is stale" — re-read and redo the edits.
+   move things); a refusal starting "markup is stale" asks the same.
 
 Dialect (it is the converter's own output; the rest: \`penpot://guide/markup\`):
 
@@ -210,10 +207,11 @@ Dialect (it is the converter's own output; the rest: \`penpot://guide/markup\`):
 - Omitted CSS is its default: flex \`row\`, \`align-items:stretch\`,
   \`justify-content:flex-start\`, zero padding/gap, \`text-align:left\`,
   \`font-weight:400\`. Boxes use the CSS shorthand (\`8px 12px\`).
-- Geometry: \`position:absolute;left;top\` inside plain boards (Penpot has no
-  document flow: a new element there needs it; \`fixed\` is placed as
-  \`absolute\`, warned), flex/grid placement inside
-  layout boards, \`transform:translate(x,y)\` for page-level layers.
+- Geometry: \`position:absolute;left;top\` inside plain boards (no flow in
+  Penpot: a new static element stays where CSS flow puts it; \`fixed\` =
+  \`absolute\`, warned), flex/grid placement inside layout boards (a new grid
+  child: next free cell, or its \`grid-row\`/\`grid-column\`),
+  \`transform:translate(x,y)\` for page-level layers.
 - \`prune: true\` deletes layers of the target missing from the markup (without
   it they are kept and warned).
 - Copies print \`data-component\`, mains \`data-main\`: \`penpot://guide/components\`.
@@ -231,14 +229,15 @@ layer each, its last flex items, next free grid cells, on top elsewhere;
 lines end with the bounds (\`at x,y w×h\`). In a flex/grid target \`flex:1\`,
 \`align-self:stretch\`, \`%\` fill. Put \`data-name\` on every element. Use
 flex/grid for structure, \`position:absolute\` for overlaps; later siblings
-paint on top. Inline styles and \`<style>\` blocks work; external
-stylesheets, \`@import\` and scripts don't. Google and Penpot fonts load.
+paint on top. \`<style>\` blocks work, external CSS and scripts don't;
+Google and Penpot fonts load. No CSS reset: as a browser shows it.
 Read it back with \`get_html({shapeId, editable:true})\` before patching.
 
 ## Images
 
-\`upload_media({ paths: ['/abs/hero.png'] })\` → ids. Use
-\`<img src="penpot-media:<id>" style="width:…;height:…">\` in markup (both modes).
+write_markup uploads each \`<img src>\` / CSS \`url()\` that is a data: URL, an
+absolute path or an http(s) URL (→ \`penpot-media:<id>\`). Or
+\`upload_media({ paths })\` → ids for \`<img src="penpot-media:<id>">\`.
 `;
 
 const MARKUP_GUIDE = `# Markup dialect details
@@ -296,7 +295,10 @@ In a flex
 board they follow the visual order: \`index: 0\` = first item of the row/column, \`-1\` =
 last, \`above: X\` = right before X, \`below: X\` = right after X, default = last.
 Elsewhere they are layer order: \`index: 0\` = backmost, \`-1\` = frontmost, \`above\` =
-in front of X. Indexes are 0-based.
+in front of X. Indexes are 0-based. In a grid board, \`cell: {row, column,
+rowSpan?, columnSpan?}\` (1-based; the spanned cells must be free) or
+\`{area}\` picks the cell (edit reparent / reorder, write_markup import);
+default: the next free cell, a new row when the grid is full.
 
 ## Sizing and order in markup (patch)
 
