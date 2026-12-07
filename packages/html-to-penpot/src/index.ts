@@ -9,6 +9,7 @@ import {
   DOC_ATTR,
   FIXED_ATTR,
   PAGE_ATTR,
+  screenHeight,
   screenHeightIn,
   ROW_ATTR,
   slotWidth,
@@ -271,6 +272,16 @@ function moved(shape: ShapeRecord, dx: number): Partial<ShapeRecord> {
 /** A length in viewport-height units (`100vh`, `50dvh`, `vmin`). */
 const VH_RE = /\d(?:\.\d+)?(?:[sld]?vh|vmin|vmax)\b/i;
 
+/** `vh` in the markup: what it resolved against. */
+function vhWarnings(html: string, width: number, height: number, page: boolean): string[] {
+  if (!VH_RE.test(html.replace(/<!--[\s\S]*?-->/g, ''))) return [];
+  return [
+    page
+      ? `vh units resolve against a ${width}×${height} screen (data-viewport="${width}x<height>" on <body> or the screen sets another height); the layers keep the px sizes`
+      : `vh units resolve against a ${width}×${height} screen; the layers keep the px sizes`,
+  ];
+}
+
 /**
  * `BuildContext.topLevel` → what `measureHtml` lays the top level out with:
  * the viewport (a page import: the page width, a single top-level
@@ -304,10 +315,7 @@ function topLevelLayout(
             `data-viewport ${viewports.join(', ')}: each element is laid out at its own width, but media queries and vw resolve against ${viewports[0]}px (the first); import screens of other widths separately when their CSS depends on it`,
           ]
         : [];
-    if (VH_RE.test(html.replace(/<!--[\s\S]*?-->/g, '')))
-      warnings.push(
-        `vh units resolve against a ${viewport}×${height} screen (data-viewport="${viewport}x<height>" on <body> or the screen sets another height); the layers keep the px sizes`,
-      );
+    warnings.push(...vhWarnings(html, viewport, height, true));
     const at =
       ctx.rootPosition ??
       (ctx.existingObjects
@@ -340,11 +348,14 @@ function topLevelLayout(
     // CSS stretches a block without a width across a plain board or a flex
     // column; a flex row or a grid cell sizes it otherwise.
     const stretch = !p?.layout || (p.layout === 'flex' && p.row === false);
+    // vh: a screen of the viewport's width, not the 6000px measuring page
+    const height = ctx.maxHeight ?? screenHeight(viewportWidth(viewport));
     return {
       viewport,
+      height,
       tops: { mode: 'hug', width, stretch },
       track: viewportWidth(viewport),
-      warnings: [],
+      warnings: vhWarnings(html, viewportWidth(viewport), height, false),
     };
   }
   return { viewport, track: viewportWidth(viewport), warnings: [] };

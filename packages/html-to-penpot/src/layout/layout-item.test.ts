@@ -90,6 +90,17 @@ describe('flexLayoutFromComputed', () => {
 });
 
 describe('layoutItemFromComputed', () => {
+  it('a min size that holds a hugging board fixes it (Penpot hugs ignoring the min)', () => {
+    const column = style({ display: 'flex', flexDirection: 'column', alignItems: 'normal' });
+    const at = (height: string) =>
+      layoutItemFromComputed(column, style({ minHeight: '900px', height }), {
+        authored: { 'min-height': '100vh' },
+      });
+    expect(at('900px')).toMatchObject({ layoutItemVSizing: 'fix', layoutItemMinH: 900 });
+    // content taller than the min: it hugs
+    expect(at('1200px')).toMatchObject({ layoutItemVSizing: 'auto', layoutItemMinH: 900 });
+  });
+
   it('main axis: grow → fill, authored length → fix, else hug; cross: stretch → fill', () => {
     expect(layoutItemFromComputed(row, style({ flexGrow: '1' }), { authored: {} })).toMatchObject({
       layoutItemHSizing: 'fill',

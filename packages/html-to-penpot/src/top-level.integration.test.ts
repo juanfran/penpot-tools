@@ -204,6 +204,19 @@ describe("topLevel: 'hug' (into a board)", () => {
     expect(Number(named(built, 'Box')['width'])).toBeLessThan(100);
     expect(named(built, 'Empty')['width']).toBe(600);
   });
+
+  it('vh is a screen height here too: the stored min-height is the height laid out', async () => {
+    const built = await into(
+      `<section data-name="Hero" style="min-height:50vh;display:flex;align-items:center;background:#111"><p>Hi</p></section>`,
+      'flex',
+      false,
+    );
+    expect(named(built, 'Hero')['height']).toBe(450);
+    expect([undefined, 450]).toContain(named(built, 'Hero')['layoutItemMinH']);
+    expect(built.warnings).toContain(
+      'vh units resolve against a 2400×900 screen; the layers keep the px sizes',
+    );
+  });
 });
 
 /** The first leaf of a text: its font size, weight and fill. */
@@ -294,7 +307,7 @@ describe("topLevel: 'page': the page board is the document's <body>", () => {
   it('vh is a screen height (900, data-viewport="WxH"), warned', async () => {
     const hero = `<section data-name="Hero" style="min-height:100vh;background:#111"></section><section data-name="Next" style="height:40px"></section>`;
     const built = await page(hero);
-    expect(named(built, 'Hero')['height']).toBe(900);
+    expect(named(built, 'Hero')).toMatchObject({ height: 900, layoutItemVSizing: 'fix' });
     expect(built.warnings).toContain(
       'vh units resolve against a 1440×900 screen (data-viewport="1440x<height>" on <body> or the screen sets another height); the layers keep the px sizes',
     );
@@ -302,6 +315,39 @@ describe("topLevel: 'page': the page board is the document's <body>", () => {
     expect(named(phone, 'Hero')['height']).toBe(844);
     const set = await page(`<body data-viewport="1280x720">${hero}</body>`);
     expect(named(set, 'Hero')).toMatchObject({ height: 720, width: 1280 });
+  });
+
+  it('a standard landing page: centred containers, an fr grid of cards, a vh hero', async () => {
+    const built = await page(`<html><head><style>
+body{margin:0;font-family:Inter, sans-serif;color:#111}
+.container{max-width:1100px;margin:0 auto;padding:0 24px}
+header{display:flex;justify-content:space-between;align-items:center;padding:20px 0}
+.hero{min-height:60vh;display:flex;flex-direction:column;justify-content:center;gap:16px;background:#eeeeff}
+.hero h1{font-size:56px;line-height:1.1;margin:0}
+.features{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;padding:64px 0}
+.card{border:1px solid #e5e7eb;border-radius:12px;padding:24px}
+</style></head><body>
+<div class="container"><header data-name="Header"><strong>Acme</strong><nav data-name="Nav" style="display:flex;gap:24px"><a>Docs</a><a>Pricing</a><a>Blog</a></nav></header></div>
+<section class="hero" data-name="Hero"><div class="container"><h1>Ship faster with Acme</h1><p>Everything you need.</p></div></section>
+<div class="container"><section class="features" data-name="Features"><div class="card" data-name="C1"><h3>Fast</h3><p>Blazing performance.</p></div><div class="card" data-name="C2"><h3>Secure</h3><p>Built-in protection.</p></div><div class="card" data-name="C3"><h3>Scalable</h3><p>Grows with you.</p></div></section></div>
+</body></html>`);
+    expect(roots(built)).toEqual(['Page']);
+    // the header spans its 1100px container: space-between puts the nav at the end
+    const header = named(built, 'Header');
+    expect(header).toMatchObject({ x: 1194, width: 1052, layoutJustifyContent: 'space-between' });
+    const nav = named(built, 'Nav');
+    expect(Number(nav['x']) + Number(nav['width'])).toBeCloseTo(1194 + 1052, 0);
+    // the fr grid keeps the container's width; the cards share it, side by side
+    expect(named(built, 'Features')['width']).toBe(1052);
+    const cards = ['C1', 'C2', 'C3'].map((n) => named(built, n));
+    for (const c of cards) expect(Number(c['width'])).toBeGreaterThan(330);
+    expect(Number(cards[1]!['x'])).toBeGreaterThan(Number(cards[0]!['x']) + 330);
+    // 60vh of a 900px screen; the stored min-height is the height laid out
+    const hero = named(built, 'Hero');
+    expect(hero['height']).toBe(540);
+    expect(hero['layoutItemMinH']).toBe(540);
+    // Penpot sizes a hugging board from its content, ignoring its min: fixed
+    expect(hero['layoutItemVSizing']).toBe('fix');
   });
 
   it('headings and lists keep the browser defaults (margins reset)', async () => {

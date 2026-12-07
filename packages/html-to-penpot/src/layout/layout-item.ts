@@ -163,9 +163,6 @@ export function layoutItemFromComputed(
     if (h === 'auto') h = 'fix';
     if (v === 'auto') v = 'fix';
   }
-  out.layoutItemHSizing = h;
-  out.layoutItemVSizing = v;
-
   const lim = (prop: string, computed: string | undefined): number | undefined => {
     if (hasAuthored && !isFixedLength(authored[prop])) return undefined;
     const n = parsePx(computed ?? '');
@@ -175,6 +172,17 @@ export function layoutItemFromComputed(
   const maxW = lim('max-width', childStyle.maxWidth);
   const minH = lim('min-height', childStyle.minHeight);
   const maxH = lim('max-height', childStyle.maxHeight);
+  // A hugging board ignores its own min size in Penpot (`calc-auto-modifiers`
+  // sizes it from its content): a min that holds the box (a `min-height:
+  // 100vh` hero) fixes it at that size, or the next layout collapses it.
+  if (kind === 'frame') {
+    const holds = (min: number | undefined, size: string | undefined) =>
+      min !== undefined && Math.abs((parsePx(size ?? '') ?? -1) - min) < 0.5;
+    if (h === 'auto' && holds(minW, childStyle.width)) h = 'fix';
+    if (v === 'auto' && holds(minH, childStyle.height)) v = 'fix';
+  }
+  out.layoutItemHSizing = h;
+  out.layoutItemVSizing = v;
   if (minW !== undefined) out.layoutItemMinW = minW;
   if (maxW !== undefined) out.layoutItemMaxW = maxW;
   if (minH !== undefined) out.layoutItemMinH = minH;
