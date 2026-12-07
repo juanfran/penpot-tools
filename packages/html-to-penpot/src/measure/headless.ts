@@ -52,6 +52,20 @@ img, video { max-width: 100%; height: auto; }
 `.trim();
 
 /**
+ * The reset of a page import (`tops: page`): {@link PREFLIGHT_CSS} without
+ * its heading and list rules. An HTML page is laid out as a browser shows
+ * it: an unstyled `<h3>` keeps its size and weight, a `<ul>` its bullets and
+ * indent (`measure/list-markers.ts` makes them layers); margins stay reset.
+ */
+export const PAGE_PREFLIGHT_CSS = PREFLIGHT_CSS.replace(
+  'h1, h2, h3, h4, h5, h6 { font-size: inherit; font-weight: inherit; }\n',
+  '',
+).replace(
+  'ol, ul, menu { list-style: none; margin: 0; padding: 0; }',
+  'ol, ul, menu { margin: 0; }',
+);
+
+/**
  * Width of the measuring viewport (`MeasureInput.maxWidth` / `BuildContext.maxWidth`
  * override it): what a top-level block without a width of its own takes.
  */
@@ -134,8 +148,9 @@ export interface MeasureInput {
    * - `page`: artboards (authored width, `data-viewport`, components…) are
    *   boards of their own, hugging their content in a column of their
    *   `data-viewport` or `page` px; a flowing document (blocks without a
-   *   width) is one page board `page` px wide named `docName` (`<body
-   *   style>`: `bodyStyle`). The row comes out side by side, `gap` apart,
+   *   width) is one page board: the document's own `<body>` (its class,
+   *   style and data attributes kept), `page` px wide, named `docName`.
+   *   The row comes out side by side, `gap` apart,
    *   from `at`; `left` / `top` artboards at those page coordinates. Node
    *   rects are page coordinates (`origin` 0,0).
    * - `hug`: in-flow ones hug their content within `width` px (the board
@@ -149,7 +164,6 @@ export interface MeasureInput {
         gap: number;
         page: number;
         docName: string;
-        bodyStyle?: string;
       }
     | { mode: 'hug'; width: number; stretch: boolean };
 }
@@ -223,23 +237,75 @@ export interface MeasureOutput {
  * the stylesheets among it.
  */
 export function unwrapDocument(html: string): string {
+  const parts = documentParts(html);
+  return parts.document ? pageContent(parts) : parts.content;
+}
+
+/** The styles outside the body in front of the body's content. */
+function pageContent(parts: DocumentParts): string {
+  return [...parts.styles, parts.content.trim()].filter(Boolean).join('\n');
+}
+
+/** A full HTML document split up ({@link unwrapDocument}). */
+export interface DocumentParts {
+  /** A `<body>` or `<html>` wrapper was found. */
+  document: boolean;
+  /** The body's content (the markup itself when it is a fragment). */
+  content: string;
+  /** The `<style>` blocks outside the body (`<head>`, before `<html>`), in order. */
+  styles: string[];
+  /** The `<html>` attributes a page import keeps (`class`, `style`, `dir`, `lang`, `data-*`), serialized. */
+  htmlAttrs: string;
+  /** The same for `<body>`. */
+  bodyAttrs: string;
+}
+
+export function documentParts(html: string): DocumentParts {
   const s = html.replace(/<!DOCTYPE[^>]*>/i, '').trim();
-  const styles = headStyles(s);
-  const keep = (inner: string) => [...styles, inner.trim()].filter(Boolean).join('\n');
-  // Pull <body>...</body> if present.
-  const body = s.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-  if (body) return keep(body[1]!);
-  // Pull <html>...</html> if no <body>, minus its <head>.
-  const htmlTag = s.match(/<html[^>]*>([\s\S]*?)<\/html>/i);
-  if (htmlTag) return keep(htmlTag[1]!.replace(HEAD_RE, ''));
-  return s;
+  const body = s.match(/<body\b([^>]*)>([\s\S]*?)<\/body>/i);
+  const htmlTag = s.match(/<html\b[^>]*>([\s\S]*?)<\/html>/i);
+  if (!body && !htmlTag)
+    return { document: false, content: s, styles: [], htmlAttrs: '', bodyAttrs: '' };
+  let content: string;
+  let rest: string;
+  if (body) {
+    content = body[2]!;
+    rest = s.slice(0, body.index) + s.slice(body.index! + body[0].length);
+  } else {
+    const inner = htmlTag![1]!;
+    content = inner.replace(HEAD_RE, '');
+    rest =
+      s.slice(0, htmlTag!.index) +
+      (inner.match(HEAD_RE)?.[0] ?? '') +
+      s.slice(htmlTag!.index! + htmlTag![0].length);
+  }
+  // `<head>` styles, and any in front of `<html>` (the markup import's stand-in sizes)
+  const styles = rest.replace(/<!--[\s\S]*?-->/g, '').match(STYLE_RE) ?? [];
+  return {
+    document: true,
+    content,
+    styles,
+    htmlAttrs: keptAttrs(s.match(/<html\b([^>]*)>/i)?.[1] ?? ''),
+    bodyAttrs: keptAttrs(body?.[1] ?? ''),
+  };
 }
 
 const HEAD_RE = /<head\b[^>]*>[\s\S]*?<\/head>/i;
+const STYLE_RE = /<style\b[^>]*>[\s\S]*?<\/style>/gi;
+const KEPT_ATTR = /^(class|style|dir|lang|data-[\w.:-]+)$/i;
 
-function headStyles(doc: string): string[] {
-  const head = doc.match(HEAD_RE)?.[0];
-  return head ? (head.match(/<style\b[^>]*>[\s\S]*?<\/style>/gi) ?? []) : [];
+/** The attributes of an opening tag that style a page (no `id`, handlers, URLs), re-serialized. */
+function keptAttrs(raw: string): string {
+  const out: string[] = [];
+  for (const m of raw.matchAll(
+    /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g,
+  )) {
+    const name = m[1]!;
+    if (!KEPT_ATTR.test(name)) continue;
+    const value = m[2] ?? m[3] ?? m[4] ?? '';
+    out.push(`${name.toLowerCase()}="${value.replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`);
+  }
+  return out.join(' ');
 }
 
 /**
@@ -266,20 +332,37 @@ export function familyHint(family: string): string {
   return `<i style='font-family: "${family.replace(/["'<>]/g, '')}"'></i>`;
 }
 
+/**
+ * The measuring document. A page import (`page`) puts the content in a real
+ * `<body>` with the author's `<html>` / `<body>` attributes, so rules on
+ * `body` (`body > header`, `<body class="dark">`) apply as in a browser;
+ * `measure/tops.ts` then makes that body the page board. Otherwise the
+ * content goes in `#penpot-inner`.
+ */
 function buildDocument(
   { tokensCss, fontsCss, extraCss, background }: MeasureInput,
   inner: string,
+  page?: { htmlAttrs: string; bodyAttrs: string },
 ): string {
   const bg = background ?? '#ffffff';
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
+  const head = `<head>
 <meta http-equiv="Content-Security-Policy" content="${MEASURE_CSP}" />
 <meta charset="utf-8" />
-<style data-penpot-preflight>${PREFLIGHT_CSS}</style>
+<style data-penpot-preflight>${page ? PAGE_PREFLIGHT_CSS : PREFLIGHT_CSS}</style>
 ${tokensCss ? `<style data-penpot-tokens>${tokensCss}</style>` : ''}
 ${fontsCss ? `<style data-penpot-fonts>${fontsCss}</style>` : ''}
-${extraCss ? `<style data-penpot-typography>${extraCss}</style>` : ''}
+${extraCss ? `<style data-penpot-typography>${extraCss}</style>` : ''}`;
+  if (page)
+    return `<!DOCTYPE html>
+<html ${/\blang=/.test(page.htmlAttrs) ? '' : 'lang="en" '}${page.htmlAttrs}>
+${head}
+<style>html { background: ${bg}; }</style>
+</head>
+<body ${page.bodyAttrs}>${inner}</body>
+</html>`;
+  return `<!DOCTYPE html>
+<html lang="en">
+${head}
 <style>
   html, body { background: ${bg}; }
   #penpot-root { position: relative; }
@@ -327,10 +410,15 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
     }
   }
 
-  const sanitized = sanitizeMarkup(unwrapDocument(input.html));
+  const parts = documentParts(input.html);
+  const sanitized = sanitizeMarkup(parts.document ? pageContent(parts) : parts.content);
+  const page =
+    input.tops?.mode === 'page'
+      ? { htmlAttrs: parts.htmlAttrs, bodyAttrs: parts.bodyAttrs }
+      : undefined;
   hookSignals();
   return chromium.use((browser) =>
-    measureIn(browser, input, sanitized, resolvedFontsCss, fontWarnings),
+    measureIn(browser, input, sanitized, resolvedFontsCss, fontWarnings, page),
   );
 }
 
@@ -340,6 +428,7 @@ async function measureIn(
   sanitized: ReturnType<typeof sanitizeMarkup>,
   resolvedFontsCss: string | undefined,
   fontWarnings: string[],
+  pageAttrs?: { htmlAttrs: string; bodyAttrs: string },
 ): Promise<MeasureOutput> {
   const blocked: string[] = [];
   const context = await browser.newContext({
@@ -366,9 +455,12 @@ async function measureIn(
     });
 
     const page = await context.newPage();
-    await page.setContent(buildDocument({ ...input, fontsCss: resolvedFontsCss }, sanitized.html), {
-      waitUntil: 'load',
-    });
+    await page.setContent(
+      buildDocument({ ...input, fontsCss: resolvedFontsCss }, sanitized.html, pageAttrs),
+      {
+        waitUntil: 'load',
+      },
+    );
 
     const sanitizeWarnings = (await page.evaluate(SANITIZE_DOM_SOURCE)) as string[];
 
@@ -475,7 +567,6 @@ async function measureIn(
         mode: 'page',
         page: tops.page,
         docName: tops.docName,
-        ...(tops.bodyStyle ? { bodyStyle: tops.bodyStyle } : {}),
       };
       await page.evaluate(`(${TOPS_SOURCE})(${JSON.stringify(opts)})`);
     }

@@ -7,12 +7,18 @@
  *   a picture, `data-viewport`, a component (`data-main`, `data-variants`, a
  *   copy). A lone text hugs too.
  * - Anything else is one flowing document (a block without a width:
- *   `header`/`main`/`footer`, sections, two texts): its elements are imported
- *   as ONE page board (`data-penpot-doc`, named `rootName`, `<body data-name>`
- *   else `Page`), `page` px wide (`<body data-viewport>`, else 1440), a flex
- *   column when that keeps the CSS flow (block children, no collapsing
- *   margins; else a plain board), holding the document's positioned
- *   elements too. A document of one element is that element, at that width.
+ *   `header`/`main`/`footer`, sections, two texts): the document's own
+ *   `<body>` (its class, style and data attributes kept, so `body > x`
+ *   rules apply) is ONE page board (`data-penpot-doc`, named `rootName`,
+ *   `<body data-name>` else `Page`), `page` px wide (`<body
+ *   data-viewport>`, else 1440), holding the document's positioned elements
+ *   too. A body without a display of its own is a flex column when that
+ *   lays its elements out exactly as the CSS flow does (positions compared;
+ *   a `margin: 0 auto` block keeps its width), else a plain board. The
+ *   artboards move out of it, keeping what they inherited from it. A body
+ *   that paints or lays out something (padding, background, flex / grid,
+ *   a size) is the page board even around one element; else a document of
+ *   one element is that element, at that width.
  * - Artboards hug their content in a grid column of their own (their
  *   `data-viewport`, else `page` px; `justify-items: start`). One that
  *   cannot hug (`fr` / `%` grid columns, `%` flex children: Penpot would
@@ -68,13 +74,39 @@ export function bodyViewport(html: string): number | undefined {
   return body ? viewportOf(attrOf(body, VIEWPORT_ATTR)) : undefined;
 }
 
-/** `<body>`'s `data-name` and `style` (the page board of a flowing document takes them). */
-export function bodyAttrs(html: string): { name?: string; style?: string } {
+/** `<body>`'s `data-name` (the page board's name). */
+export function bodyAttrs(html: string): { name?: string } {
   const body = bodyTag(html);
-  if (!body) return {};
-  const name = attrOf(body, 'data-name');
-  const style = attrOf(body, 'style');
-  return { ...(name ? { name } : {}), ...(style ? { style } : {}) };
+  const name = body ? attrOf(body, 'data-name') : undefined;
+  return name ? { name } : {};
+}
+
+/** `data-viewport="1440x900"`: the screen height, when given. */
+export function viewportHeightOf(v: string | undefined | null): number | undefined {
+  const m = /^\s*\d+(?:\.\d+)?(?:px)?\s*[x×]\s*(\d+(?:\.\d+)?)/i.exec(v ?? '');
+  const n = m ? parseFloat(m[1]!) : NaN;
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
+}
+
+/**
+ * The height of a screen `width` px wide (what `vh` resolves against): a
+ * phone 19.5:9 (390 → 844), a tablet 3:4 (768 → 1024), a desktop 900.
+ */
+export function screenHeight(width: number): number {
+  if (width < 600) return Math.round((width * 844) / 390);
+  if (width < 1024) return Math.round((width * 4) / 3);
+  return 900;
+}
+
+/** The page's screen height: `data-viewport="WxH"` on `<body>` or a top-level element, else {@link screenHeight}. */
+export function screenHeightIn(html: string, width: number): number {
+  const body = bodyTag(html);
+  const tags = [...(body ? [body] : []), ...topLevelTags(html)];
+  for (const t of tags) {
+    const h = viewportHeightOf(attrOf(t, VIEWPORT_ATTR));
+    if (h !== undefined) return h;
+  }
+  return screenHeight(width);
 }
 
 const VOID = new Set([
@@ -169,7 +201,6 @@ export type TopsOptions =
       /** Width of the page board / an artboard's column without `data-viewport`. */
       page: number;
       docName: string;
-      bodyStyle?: string;
     }
   | {
       mode: 'hug';
@@ -187,7 +218,8 @@ export type TopsOptions =
  * not define).
  */
 export const TOPS_SOURCE = String.raw`(opts) => {
-  const inner = document.getElementById('penpot-inner');
+  // a page import's content is in the document's own <body>
+  const inner = opts.mode === 'page' ? document.body : document.getElementById('penpot-inner');
   if (!inner) return null;
   const SKIP = ['style', 'script', 'link', 'meta', 'title', 'template', 'base', 'noscript'];
   const STRONG = ['data-main', 'data-variants', 'data-component', 'data-penpot-decl', 'data-penpot-instance', 'data-viewport'];
@@ -329,53 +361,141 @@ export const TOPS_SOURCE = String.raw`(opts) => {
     return { mode: 'hug' };
   }
 
-  // page
+  // page: <body> is the page board, unless nothing flows in it
+  const html = document.documentElement;
+  const body = inner;
+  const bcs = getComputedStyle(body);
+  const sides = ['Top', 'Right', 'Bottom', 'Left'];
+  const setLength = (v) => !!v && !/^(auto|none|initial|inherit|unset|revert|revert-layer)$/i.test(v);
+  const transparent = (cs) => cs.backgroundColor === 'rgba(0, 0, 0, 0)' && cs.backgroundImage === 'none';
+  // a body that draws or lays something out is the page board even around a single element
+  const bodyStyled =
+    body.hasAttribute('data-name') ||
+    !['block', 'flow-root'].includes(bcs.display) ||
+    !transparent(bcs) ||
+    sides.some((k) => parseFloat(bcs['padding' + k]) > 0 || parseFloat(bcs['border' + k + 'Width']) > 0) ||
+    (bcs.boxShadow && bcs.boxShadow !== 'none') ||
+    ['width', 'max-width', 'height', 'min-height'].some((p) => setLength(authored(body, p)));
   const flows = items.filter((i) => !i.positioned && i.kind === 'flow').length;
   const texts = items.filter((i) => !i.positioned && i.kind === 'text').length;
-  const doc = flows > 0 || texts > 1;
-  const members = doc ? items.filter((i) => i.kind !== 'strong') : [];
+  const others = items.filter((i) => i.kind !== 'strong');
+  const doc = flows > 0 || texts > 1 || (bodyStyled && others.length > 0);
+  const members = doc ? others : [];
   let single = null;
-  let wrap = null;
-  if (members.length === 1 && !members[0].positioned) {
+  let board = null;
+  if (members.length === 1 && !members[0].positioned && !bodyStyled) {
     single = members[0].el;
     single.setAttribute('data-penpot-page', '');
-  } else if (members.length > 1) {
-    wrap = document.createElement('div');
-    wrap.setAttribute('data-penpot-doc', '');
-    wrap.setAttribute('data-name', opts.docName);
-    if (opts.bodyStyle) wrap.style.cssText = opts.bodyStyle;
-    const body = getComputedStyle(document.body);
-    if (!wrap.style.backgroundColor && !wrap.style.backgroundImage && !wrap.style.background) {
-      wrap.style.backgroundColor = body.backgroundColor;
-      if (body.backgroundImage && body.backgroundImage !== 'none') wrap.style.backgroundImage = body.backgroundImage;
+  } else if (members.length) board = body;
+
+  // Inherited values (and custom properties) body gives the elements moved out of it.
+  const INHERITED = ['color', 'font-family', 'font-size', 'font-style', 'font-weight', 'font-stretch', 'font-variant', 'font-feature-settings', 'font-variation-settings', 'line-height', 'letter-spacing', 'word-spacing', 'text-align', 'text-transform', 'text-indent', 'text-shadow', 'white-space', 'direction', 'visibility', 'list-style-type', 'list-style-position', 'list-style-image', 'tab-size', 'hyphens', 'word-break', 'overflow-wrap', '-webkit-text-fill-color', 'text-rendering', 'border-collapse', 'border-spacing', 'quotes'];
+  function inheritedProps() {
+    const out = INHERITED.slice();
+    const add = (style) => { for (let i = 0; i < style.length; i++) if (style[i].indexOf('--') === 0 && !out.includes(style[i])) out.push(style[i]); };
+    for (const rule of rules) {
+      let hit = false;
+      for (const sel of String(rule.selectorText || '').split(',')) {
+        try { if (body.matches(sel.trim())) hit = true; } catch (e) {}
+      }
+      if (hit) add(rule.style);
     }
-    for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
-      if (!wrap.style['padding' + side] && parseFloat(body['padding' + side]) > 0) wrap.style['padding' + side] = body['padding' + side];
+    add(body.style);
+    return out;
+  }
+  // Moves el out of <body> (in front of it or after it), keeping what it inherited from it.
+  function moveOut(el, before, props) {
+    const cs = getComputedStyle(el);
+    const was = props.map((p) => cs.getPropertyValue(p));
+    if (before) html.insertBefore(el, body);
+    else html.appendChild(el);
+    const now = getComputedStyle(el);
+    props.forEach((p, i) => {
+      if (now.getPropertyValue(p) === was[i]) return;
+      let v = was[i];
+      // a unitless line height scales with the element's own font size
+      if (p === 'line-height' && !authored(el, p) && authored(body, p)) v = authored(body, p);
+      el.style.setProperty(p, v);
+    });
+  }
+
+  // A flex column when it lays the members out exactly as the CSS flow does
+  // (no collapsing margins, no auto margins shrinking a block), else plain.
+  function keepsFlow(box, list) {
+    const flowing = list.filter((m) => !m.positioned).map((m) => m.el);
+    if (!flowing.every((el) => BLOCKS.includes(getComputedStyle(el).display))) return false;
+    const rectOf = (el) => el.getBoundingClientRect();
+    box.style.setProperty('display', 'flow-root', 'important');
+    reflow();
+    const before = flowing.map(rectOf);
+    const bs = getComputedStyle(box);
+    const contentWidth = box.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight);
+    box.style.setProperty('display', 'flex', 'important');
+    box.style.setProperty('flex-direction', 'column', 'important');
+    reflow();
+    const near = (a, b) => Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5;
+    const moved = () => flowing.filter((el, i) => !near(rectOf(el), before[i]));
+    const pinned = [];
+    for (const el of moved()) {
+      const i = flowing.indexOf(el);
+      if (!/auto/.test(authored(el, 'margin-left') + ' ' + authored(el, 'margin-right'))) continue;
+      // a flex item with auto margins shrinks to its content: keep the block's width
+      // (one as wide as the box just stretches: no auto margins)
+      const full = before[i].width >= contentWidth - 0.5;
+      const props = full ? ['margin-left', 'margin-right', 'box-sizing'] : ['width', 'box-sizing'];
+      pinned.push({ el, saved: props.map((p) => [p, el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]) });
+      if (full) {
+        el.style.setProperty('margin-left', '0px', 'important');
+        el.style.setProperty('margin-right', '0px', 'important');
+      } else el.style.setProperty('width', before[i].width + 'px', 'important');
+      el.style.setProperty('box-sizing', 'border-box', 'important');
     }
-    document.body.style.padding = '0';
-    const flowing = members.filter((m) => !m.positioned);
-    let flexOk = flowing.every((m) => BLOCKS.includes(getComputedStyle(m.el).display));
-    for (let i = 1; flexOk && i < flowing.length; i++) {
-      const a = parseFloat(getComputedStyle(flowing[i - 1].el).marginBottom) || 0;
-      const b = parseFloat(getComputedStyle(flowing[i].el).marginTop) || 0;
-      if (a !== 0 && b !== 0) flexOk = false;
+    if (pinned.length) reflow();
+    if (moved().length === 0) return true;
+    for (const { el, saved } of pinned) {
+      for (const [p, v, prio] of saved) {
+        if (v) el.style.setProperty(p, v, prio);
+        else el.style.removeProperty(p);
+      }
     }
-    wrap.style.setProperty('position', 'relative');
-    wrap.style.setProperty('box-sizing', 'border-box');
-    wrap.style.setProperty('width', opts.page + 'px');
-    wrap.style.setProperty('display', flexOk ? 'flex' : 'flow-root');
-    if (flexOk) wrap.style.setProperty('flex-direction', 'column');
-    inner.insertBefore(wrap, members[0].el);
-    for (const m of members) {
-      wrap.appendChild(m.el);
-      if (m.fixed) m.el.style.setProperty('position', 'absolute', 'important');
+    box.style.setProperty('display', 'flow-root', 'important');
+    box.style.removeProperty('flex-direction');
+    reflow();
+    return false;
+  }
+
+  if (board) {
+    const props = inheritedProps();
+    const first = members[0].el;
+    for (const it of items) {
+      if (it.kind !== 'strong') continue;
+      moveOut(it.el, !!(it.el.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING), props);
     }
+    html.id = 'penpot-inner';
+    body.setAttribute('data-penpot-doc', '');
+    body.setAttribute('data-name', opts.docName);
+    // a body without a background shows the html's (browsers paint it on the whole page)
+    if (transparent(bcs)) {
+      const hcs = getComputedStyle(html);
+      body.style.setProperty('background-color', hcs.backgroundColor);
+      if (hcs.backgroundImage !== 'none') body.style.setProperty('background-image', hcs.backgroundImage);
+    }
+    if (bcs.position === 'static') body.style.setProperty('position', 'relative');
+    if (!fixedLength(authored(body, 'width'))) body.style.setProperty('width', opts.page + 'px');
+    // height:100% of the measuring page is not the content's height
+    if (/%/.test(authored(body, 'height'))) body.style.setProperty('height', 'auto', 'important');
+    for (const m of members) if (m.fixed) m.el.style.setProperty('position', 'absolute', 'important');
+    if (['block', 'flow-root'].includes(bcs.display)) keepsFlow(body, members);
+  } else {
+    // nothing flows: the elements are the boards, side by side
+    body.id = 'penpot-inner';
+    body.style.setProperty('display', 'contents', 'important');
   }
 
   const row = [];
   for (const it of items) {
     if (it.el === single) { row.push({ el: it.el, hug: false }); continue; }
-    if (wrap && members.includes(it)) continue;
+    if (board && members.includes(it)) continue;
     if (it.anchored) {
       if (getComputedStyle(it.el).position !== 'absolute') it.el.style.setProperty('position', 'absolute', 'important');
       it.el.setAttribute('data-penpot-anchored', '');
@@ -388,21 +508,22 @@ export const TOPS_SOURCE = String.raw`(opts) => {
     }
     row.push({ el: it.el, hug: true });
   }
-  if (wrap) {
-    const at = Array.from(inner.children).indexOf(wrap);
-    const k = row.findIndex((r) => Array.from(inner.children).indexOf(r.el) > at);
-    row.splice(k < 0 ? row.length : k, 0, { el: wrap, hug: false });
+  if (board) {
+    const order = Array.from(html.children);
+    const at = order.indexOf(board);
+    const k = row.findIndex((r) => order.indexOf(r.el) > at);
+    row.splice(k < 0 ? row.length : k, 0, { el: board, hug: false });
   }
   const column = (el) => {
     const v = parseFloat(el.getAttribute('data-viewport') || '');
     return v > 0 ? Math.round(v) : opts.page;
   };
-  inner.style.display = 'grid';
-  inner.style.gridAutoFlow = 'column';
-  inner.style.justifyItems = 'start';
-  inner.style.alignItems = 'start';
-  inner.style.width = 'max-content';
-  inner.style.gridTemplateColumns = row.map((r) => column(r.el) + 'px').join(' ');
+  html.style.setProperty('display', 'grid', 'important');
+  html.style.setProperty('grid-auto-flow', 'column', 'important');
+  html.style.setProperty('justify-items', 'start', 'important');
+  html.style.setProperty('align-items', 'start', 'important');
+  html.style.setProperty('width', 'max-content', 'important');
+  html.style.setProperty('grid-template-columns', row.map((r) => column(r.el) + 'px').join(' '), 'important');
   row.forEach((r, i) => {
     r.el.style.setProperty('grid-column', String(i + 1), 'important');
     r.el.style.setProperty('grid-row', '1', 'important');
@@ -412,5 +533,5 @@ export const TOPS_SOURCE = String.raw`(opts) => {
   });
   reflow();
   fixCollapsed(row.filter((r) => r.hug), column);
-  return { mode: 'page', doc: !!wrap, single: !!single };
+  return { mode: 'page', doc: !!board, single: !!single };
 }`;

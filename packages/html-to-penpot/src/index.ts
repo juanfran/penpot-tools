@@ -9,6 +9,7 @@ import {
   DOC_ATTR,
   FIXED_ATTR,
   PAGE_ATTR,
+  screenHeightIn,
   ROW_ATTR,
   slotWidth,
   viewportsIn,
@@ -182,7 +183,7 @@ function pageWarnings(
       const list =
         kids.slice(0, 6).join(', ') + (kids.length > 6 ? `, +${kids.length - 6} more` : '');
       out.push(
-        `${list}: top-level elements without a width of their own flow as one document: imported as one page board ${name} at ${width}; give each a width (or data-viewport, data-main) to import them as separate boards`,
+        `${list}: top-level elements without a width of their own flow as one document: its <body> is imported as one page board ${name} at ${width}; give each a width (or data-viewport, data-main) to import them as separate boards`,
       );
     } else if (n.dataAttrs[PAGE_ATTR] !== undefined && !pageWidth.chosen) {
       out.push(
@@ -264,6 +265,9 @@ function moved(shape: ShapeRecord, dx: number): Partial<ShapeRecord> {
   return out as Partial<ShapeRecord>;
 }
 
+/** A length in viewport-height units (`100vh`, `50dvh`, `vmin`). */
+const VH_RE = /\d(?:\.\d+)?(?:[sld]?vh|vmin|vmax)\b/i;
+
 /**
  * `BuildContext.topLevel` → what `measureHtml` lays the top level out with:
  * the viewport (a page import: the page width, a single top-level
@@ -277,6 +281,8 @@ function topLevelLayout(
   parentId: Uuid,
 ): {
   viewport: number | undefined;
+  /** The measuring viewport's height (`vh`), when the mode sets one. */
+  height?: number;
   tops?: MeasureInput['tops'];
   track: number | null;
   page?: { width: number; chosen: boolean };
@@ -287,12 +293,18 @@ function topLevelLayout(
     const body = bodyViewport(html);
     const width = ctx.maxWidth ?? body ?? DEFAULT_PAGE_WIDTH;
     const viewport = ctx.maxWidth ?? viewports[0] ?? width;
+    // a screen, not the 6000px measuring page: `100vh` is a screen's height
+    const height = ctx.maxHeight ?? screenHeightIn(html, viewport);
     const warnings =
       viewports.length > 1 && ctx.maxWidth === undefined
         ? [
             `data-viewport ${viewports.join(', ')}: each element is laid out at its own width, but media queries and vw resolve against ${viewports[0]}px (the first); import screens of other widths separately when their CSS depends on it`,
           ]
         : [];
+    if (VH_RE.test(html.replace(/<!--[\s\S]*?-->/g, '')))
+      warnings.push(
+        `vh units resolve against a ${viewport}×${height} screen (data-viewport="${viewport}x<height>" on <body> or the screen sets another height); the layers keep the px sizes`,
+      );
     const at =
       ctx.rootPosition ??
       (ctx.existingObjects
@@ -301,13 +313,13 @@ function topLevelLayout(
     const attrs = bodyAttrs(html);
     return {
       viewport,
+      height,
       tops: {
         mode: 'page',
         at,
         gap: PLACEMENT_GAP,
         page: width,
         docName: ctx.rootName ?? attrs.name ?? 'Page',
-        ...(attrs.style ? { bodyStyle: attrs.style } : {}),
       },
       track: null,
       page: { width, chosen: body !== undefined || ctx.maxWidth !== undefined },
@@ -397,7 +409,7 @@ export async function buildShapesFromHtml(
     background: ctx.background,
     maxWidth: layoutTops.viewport,
     ...(layoutTops.tops ? { tops: layoutTops.tops } : {}),
-    maxHeight: ctx.maxHeight,
+    maxHeight: layoutTops.height ?? ctx.maxHeight,
     ...(baseUrl ? { network: { penpotBaseUrl: baseUrl } } : {}),
     ...(ctx.cssParent
       ? {

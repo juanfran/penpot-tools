@@ -25,7 +25,7 @@
  */
 export const LIST_MARKERS_SOURCE = String.raw`
 (() => {
-  const inner = document.getElementById('penpot-inner');
+  const inner = document.getElementById('penpot-inner') || document.body;
   if (!inner) return { count: 0, samples: [], notes: [] };
   const items = Array.from(inner.querySelectorAll('*')).filter((el) =>
     getComputedStyle(el).display.indexOf('list-item') !== -1,

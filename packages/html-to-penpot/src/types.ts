@@ -428,9 +428,10 @@ export interface BuildContext {
    *   text) are roots of their own, hugging their content, side by side
    *   100px apart, top-aligned, from `rootPosition` (else the free spot right
    *   of `existingObjects`); `left` / `top` (not both 0) place one at those
-   *   page coordinates. The others flow as one document: ONE page board
-   *   (`rootName`, else `<body data-name>`, else `Page`) holding them, as
-   *   wide as the page: `maxWidth`, else `<body data-viewport>`, else 1440.
+   *   page coordinates. The others flow as one document: ONE page board,
+   *   the document's own `<body>` (`rootName`, else `<body data-name>`,
+   *   else `Page`) holding them, as wide as the page: `maxWidth`, else
+   *   `<body data-viewport>`, else 1440; `vh` is a screen's height.
    *   A document of a single element is that element at the page width.
    *   `measure/tops.ts` has the details.
    * - `hug`: in-flow top-level elements are measured in the board imported
