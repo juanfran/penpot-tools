@@ -217,3 +217,64 @@ describe('patch: grid track count', () => {
     );
   });
 });
+
+describe('patch: new children of a grid board', () => {
+  async function run(
+    file: ReplicaFile & { pageId: Uuid },
+    plan: Awaited<ReturnType<typeof planMarkupPatch>>,
+  ) {
+    const client = new FakePenpotClient([file]);
+    const store = new ReplicaStore(client);
+    const res = await executeWrite({
+      client,
+      store,
+      fileId: file.id,
+      plan,
+      journal: null,
+      lock: false,
+      validate: null,
+    });
+    expect(res.status, (res.warnings ?? []).join('\n')).toBe('written');
+    return pageObjects(await store.get(file.id), file.pageId) as Record<string, Rec>;
+  }
+  const cellOf = (objs: Record<string, Rec>, g: Uuid, id: Uuid) =>
+    Object.values(objs[g]!['layoutGridCells'] as Record<string, Rec>).find((c) =>
+      (c['shapes'] as string[]).includes(id),
+    );
+  async function add(el: string) {
+    const { file, g, kids } = scene();
+    const markup = await toEditableMarkup(file, [g], { pageId: file.pageId });
+    const last = new RegExp(`<div data-id="${kids[3]}"[^>]*></div>`).exec(markup)![0];
+    const plan = await planMarkupPatch({
+      file,
+      pageId: file.pageId,
+      target: g,
+      markup: markup.replace(last, `${last}${el}`),
+      measureText: sameSizeText,
+    });
+    return { g, objs: await run(file, plan) };
+  }
+
+  it('a full grid gets a new row for a new child (next free cell)', async () => {
+    const { g, objs } = await add(
+      '<div data-name="E" style="width:40px;height:40px;background:#000"></div>',
+    );
+    const e = Object.values(objs).find((o) => o['name'] === 'E')!;
+    expect(cellOf(objs, g, e['id'])).toMatchObject({ row: 2, column: 1 });
+    expect(objs[g]!['layoutGridRows']).toHaveLength(2);
+  });
+
+  it('grid-row / grid-column on the new element pick its cell (spans merge free cells)', async () => {
+    const { g, objs } = await add(
+      '<div data-name="Wide" style="grid-row:3;grid-column:2 / span 2;width:40px;height:40px;background:#000"></div>',
+    );
+    const wide = Object.values(objs).find((o) => o['name'] === 'Wide')!;
+    expect(cellOf(objs, g, wide['id'])).toMatchObject({
+      row: 3,
+      column: 2,
+      columnSpan: 2,
+      position: 'manual',
+    });
+    expect(objs[g]!['layoutGridRows']).toHaveLength(3);
+  });
+});

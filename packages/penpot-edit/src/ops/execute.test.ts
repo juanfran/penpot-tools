@@ -225,6 +225,43 @@ describe('grid layouts', () => {
     const mv = planEdit(post, { pageId: s.p, ops: [{ op: 'move', ids: s.a.id, dx: 10 }] });
     expect(mv.changes).toEqual([]);
     expect(mv.warnings.join('\n')).toMatch(/position comes from its cell/);
+
+    // cell: reorder a child to another cell; reparent into a full grid adds a row
+    const to2 = roundTrip(
+      after,
+      planEdit(after, {
+        pageId: s.p,
+        ops: [{ op: 'reorder', ids: s.b.id, cell: { row: 1, column: 1 } }],
+      }),
+    );
+    const cells2 = Object.values(obj(to2, s.p, grid.id).layoutGridCells as Record<string, any>);
+    expect(cells2.find((c) => c.shapes.includes(s.b.id))).toMatchObject({
+      row: 1,
+      column: 1,
+      position: 'manual',
+    });
+    const extra = rect({ name: 'X', x: 0, y: 200, width: 10, height: 10 });
+    seed(to2, s.p, [extra]);
+    const full = roundTrip(
+      to2,
+      planEdit(to2, {
+        pageId: s.p,
+        ops: [
+          { op: 'reparent', ids: [s.t.id], parent: grid.id, cell: { row: 1, column: 2 } },
+          { op: 'reparent', ids: [extra.id], parent: grid.id },
+        ],
+      }),
+    );
+    const cells3 = Object.values(obj(full, s.p, grid.id).layoutGridCells as Record<string, any>);
+    expect(cells3.find((c) => c.shapes.includes(s.t.id))).toMatchObject({ row: 1, column: 2 });
+    expect(cells3.find((c) => c.shapes.includes(extra.id))).toMatchObject({ row: 2, column: 1 });
+    expect(obj(full, s.p, grid.id).layoutGridRows).toHaveLength(2);
+    expect(() =>
+      planEdit(full, {
+        pageId: s.p,
+        ops: [{ op: 'reorder', ids: s.t.id, cell: { x: 1 } as never }],
+      }),
+    ).toThrow(/cell: \{row, column/);
   });
 });
 

@@ -27,7 +27,14 @@ export {
   type InteractionInput,
 } from './prototype.ts';
 /** Placement shared with `planMarkupImport`: same index/above/below semantics as `edit`. */
-export { assignGridCell, fixFlexSizing, hugAxesToFix, placementIndex } from './tree.ts';
+export {
+  assignGridCell,
+  fixFlexSizing,
+  hugAxesToFix,
+  placeInGrid,
+  placementIndex,
+  type GridCellPlace,
+} from './tree.ts';
 export type {
   AddExportOp,
   AddFlowOp,

@@ -65,7 +65,7 @@ const strs = (noun: string): Field => ({ kind: 'strings', noun });
 const oneOf = (...values: string[]): Field => ({ kind: 'string', values });
 const ids: Field = { kind: 'ids' };
 const selector: Field = { kind: 'selector' };
-const placement = { index: num, above: str, below: str };
+const placement = { index: num, above: str, below: str, cell: obj };
 
 // --- edit -----------------------------------------------------------------
 

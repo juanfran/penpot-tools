@@ -55,6 +55,8 @@ export interface MapContext {
   label: string;
   tokens: TokenResolver;
   resolveImageUrl: (id: string) => string;
+  /** An image of the file by its URL (`penpot-media:<id>`): its media (id, size, type). */
+  imageMeta?: (url: string) => Rec | undefined;
   errors: string[];
   warnings: string[];
 }
@@ -339,9 +341,10 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
         const v = decls.get('position') ?? 'static';
         if (ctx.parentLayout) {
           res.attrs['layoutItemAbsolute'] = v === 'absolute' || v === 'fixed';
-        } else if (v !== 'absolute' && v !== 'relative' && v !== 'fixed') {
+        } else if (ctx.shape && v !== 'absolute' && v !== 'relative' && v !== 'fixed') {
+          // (a new element is placed where the flow puts it: patch.ts)
           ctx.errors.push(
-            `${ctx.label}: position "${v}" puts the element in the document flow, which Penpot does not have; use position:absolute with left/top, or make the parent display:flex`,
+            `${ctx.label}: position "${v}" in a board without layout: Penpot has no document flow, so the layer would not move; give the parent display:flex (or position the child with position:absolute and left/top)`,
           );
         }
         break;
@@ -547,8 +550,14 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
         (f) => f.fillImage && ctx.resolveImageUrl(String((f.fillImage as Rec)['id'])) === url,
       );
       if (!found) {
+        const meta = ctx.imageMeta?.(url);
+        if (meta) {
+          const cover = /\bcover\b/.test(decls.get('background-size') ?? '');
+          fills.push({ fillImage: { ...meta, keepAspectRatio: cover }, fillOpacity: 1 });
+          continue;
+        }
         ctx.errors.push(
-          `${ctx.label}: background image "${url}" is not an image already in this file; upload it first (upload_media) and use its URL`,
+          `${ctx.label}: background image "${url}" is not an image of this file; use url(penpot-media:<id>) (write_markup uploads data:, file and http(s) images itself; upload_media uploads files)`,
         );
         continue;
       }

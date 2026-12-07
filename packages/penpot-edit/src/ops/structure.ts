@@ -183,7 +183,9 @@ export function reparent(
     ctx.warn(`group ${ctx.describe(g)} was left empty and was deleted (Penpot does the same)`);
     ctx.emit({ type: 'del-obj', pageId: ctx.pageId, id: g } as Change);
   }
-  if (isGrid(parent)) for (const id of ids) assignGridCell(ctx, parentId, id);
+  if (isGrid(parent))
+    for (const [i, id] of ids.entries())
+      assignGridCell(ctx, parentId, id, undefined, i === 0 ? placement.cell : undefined);
   for (const p of new Set([...oldParents, parentId])) if (ctx.shape(p)) fixFlexSizing(ctx, p);
   if (pos && (pos.x !== undefined || pos.y !== undefined)) {
     const origin = parentId === ROOT_ID ? { x: 0, y: 0 } : selrect(ctx.need(parentId));
@@ -226,6 +228,14 @@ export function reorder(
     byParent.set(pid, [...(byParent.get(pid) ?? []), id]);
   }
   for (const [pid, group] of byParent) {
+    if (placement.cell) {
+      // a grid child to another cell (its z-order stays)
+      if (!isGrid(ctx.shape(pid))) ctx.fail(`cell: ${ctx.describe(pid)} is not a grid board`);
+      if (group.length !== 1) ctx.fail('cell: move one layer at a time');
+      freeGridCells(ctx, pid, group);
+      assignGridCell(ctx, pid, group[0]!, undefined, placement.cell);
+      continue;
+    }
     const order = to === 'forward' || to === 'front' ? [...group].reverse() : group;
     for (const id of order) {
       const list = ctx.children(pid);

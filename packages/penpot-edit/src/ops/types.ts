@@ -1,3 +1,4 @@
+import type { GridCellPlace } from './tree.ts';
 /**
  * Input of `planEdit`: a batch of structural and property edits on one page.
  * See README.md next to this file for the semantics of each op.
@@ -80,6 +81,11 @@ export interface Placement {
   above?: Uuid | string;
   /** Right below (behind) this sibling; in a flex parent, right after it. */
   below?: Uuid | string;
+  /**
+   * In a grid parent: the cell, 1-based `{row, column, rowSpan?, columnSpan?}`
+   * (the spanned cells must be free) or `{area}` (default: the next free cell).
+   */
+  cell?: GridCellPlace;
 }
 
 export interface ReparentOp extends Target, Placement {
