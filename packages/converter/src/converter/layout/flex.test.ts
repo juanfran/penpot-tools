@@ -74,6 +74,22 @@ describe('flexContainerStyle', () => {
     expect(result).not.toContain('column-reverse');
   });
 
+  // Penpot lays a reverse board's main axis left to right / top to bottom
+  // (render-wasm flex_layout.rs, common positions.cljc): only the child order
+  // flips, `start` stays at the padded start. Swapping start/end here, as CSS
+  // `row-reverse` would need, breaks parity with Penpot's render.
+  it.each([
+    ['row-reverse', 'start', 'flex-start'],
+    ['row-reverse', 'end', 'flex-end'],
+    ['column-reverse', 'start', 'flex-start'],
+    ['column-reverse', 'end', 'flex-end'],
+  ] as const)('%s keeps justify-content %s as %s', (dir, justify, css) => {
+    const result = flexContainerStyle(
+      makeFrame({ layoutFlexDir: dir, layoutJustifyContent: justify }),
+    );
+    expect(result).toContain(`justify-content: ${css};`);
+  });
+
   it('maps alignItems start to align-items: flex-start', () => {
     expect(flexContainerStyle(makeFrame({ layoutAlignItems: 'start' }))).toContain(
       'align-items: flex-start;',

@@ -28,6 +28,8 @@ const PART_OVERHEAD = 400;
 /** Real answer / size ranges seen for code export sizes (5 pages, every mode: 0.83–1.11). */
 const CODE_BOUNDS = { lo: 0.75, hi: 1.25 } as const;
 const MEASURE_MS = 900;
+/** Measuring time even when the caller's `deadline` has passed. */
+const MIN_MEASURE_MS = 250;
 const MAX_MEASURE = 48;
 const MAX_LINES = 60;
 const MIN_LINES = 6;
@@ -92,6 +94,8 @@ export interface OutlineInput {
   sizeByShapeId: Record<string, number>;
   /** The whole response that was not sent. */
   total: number;
+  /** `total` is a lower bound (the code was left unformatted). */
+  totalAtLeast?: boolean;
   maxChars: number;
   /** Other arguments a part's call repeats (format, styling, editable…). */
   args: Record<string, unknown>;
@@ -110,6 +114,12 @@ export interface OutlineInput {
   head?: string[];
   /** Characters the caller adds before the head: the answer fits the rest. */
   reserved?: number;
+  /**
+   * When the whole answer should be ready (epoch ms): measuring stops then
+   * (at most MEASURE_MS, at least MIN_MEASURE_MS), so the builds before the
+   * outline do not add to its time.
+   */
+  deadline?: number;
 }
 
 type State = 'fits' | 'over' | 'unsure';
@@ -150,6 +160,7 @@ export async function outline(input: OutlineInput): Promise<string> {
       ...extra,
     })})`;
   const whole = call(input.targetId, { maxChars: 0 });
+  const about = input.totalAtLeast ? 'over ' : '~';
 
   const room = maxChars - (input.reserved ?? 0);
   // the first that fits, else the shortest (a budget below even that)
@@ -160,7 +171,7 @@ export async function outline(input: OutlineInput): Promise<string> {
 
   const top = kidsOf(input.targetId);
   if (input.targetId && !top.length) {
-    const piece = `\n## One piece (~${k(input.total)} chars ≈ ${k(Math.round(input.total / 4))} tokens, over maxChars ${maxChars})`;
+    const piece = `\n## One piece (${about}${k(input.total)} chars ≈ ${k(Math.round(input.total / 4))} tokens, over maxChars ${maxChars})`;
     const full = `${piece}\nThis layer has no parts to fetch on their own (an icon, a long text…): fetch it whole with \`${whole}\`.`;
     return fitting(lastHead + full, full, `${piece}: fetch it with maxChars: 0.`);
   }
@@ -169,7 +180,11 @@ export async function outline(input: OutlineInput): Promise<string> {
   // the open ones closest to the budget first. Verdicts are in breadth-first
   // order: the shallowest parts are listed first when lines are cut.
   const verdicts = new Map<string, Verdict>();
-  const deadline = Date.now() + MEASURE_MS;
+  const start = Date.now();
+  const deadline = Math.min(
+    start + MEASURE_MS,
+    Math.max(input.deadline ?? Infinity, start + MIN_MEASURE_MS),
+  );
   let measured = 0;
   let level = top.map((s) => ({ s, depth: 0 }));
   for (let hop = 0; hop < MAX_HOPS && level.length; hop++) {
@@ -272,7 +287,7 @@ export async function outline(input: OutlineInput): Promise<string> {
         : ''
     }.`;
     return [
-      `\n## Outline (the code is ~${k(input.total)} chars ≈ ${k(Math.round(input.total / 4))} tokens, over maxChars ${maxChars}: nothing was cut, fetch the parts you need)`,
+      `\n## Outline (the code is ${about}${k(input.total)} chars ≈ ${k(Math.round(input.total / 4))} tokens, over maxChars ${maxChars}: nothing was cut, fetch the parts you need)`,
       lines.length ? lines.join('\n') : '_No visible parts._',
       calls.length
         ? `\n## Fetch\n\`\`\`\n${calls.join('\n')}\n\`\`\`\nEverything at once: \`${whole}\`.${big}${note}`
@@ -305,7 +320,7 @@ export async function outline(input: OutlineInput): Promise<string> {
   }
   if (text.length <= room) return text;
   const overview = `get_page_overview(${JSON.stringify({ fileId: input.fileId, pageId: input.pageId })})`;
-  const small = `\nmaxChars ${maxChars} is too small even for an outline of the parts (the code is ~${k(input.total)} chars): \`${overview}\` lists the layers; raise maxChars, or everything at once: \`${whole}\`.`;
+  const small = `\nmaxChars ${maxChars} is too small even for an outline of the parts (the code is ${about}${k(input.total)} chars): \`${overview}\` lists the layers; raise maxChars, or everything at once: \`${whole}\`.`;
   return fitting(
     lastHead + small,
     small,

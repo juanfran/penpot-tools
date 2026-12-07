@@ -28,6 +28,23 @@ What it already carries from the design system:
   declarations). Tailwind: add the classes as \`@utility\`.
 - **Components used**: copies carry \`data-component\` (and \`data-variant\`);
   the list gives name, variant, count and the main's id.
+- **Component references** (\`components: "reference"\`; automatic when only
+  it fits \`maxChars\`): a component drawn twice or more is defined once and
+  each copy is a use with props. What copies override becomes a prop: a
+  text's content (\`data-text\`, default the value most copies have), a
+  layer a copy hides (\`data-show\`, false), a layer's own declarations
+  (\`data-style-prop\`, inline style), a layer that differs otherwise (a
+  swapped nested copy: \`data-slot\`, the copy's own markup); the copy's place
+  in its parent is its own class. HTML: \`<template data-define="Card">\` …
+  \`<div data-use="Card" class="card-2" data-p-title="Visits">\` with
+  \`<template data-p="icon">…</template>\` filling a slot. To expand: clone the
+  template's element, set each \`data-text\` element's text from
+  \`data-p-<prop>\`, drop \`data-show\` elements whose prop is "false", append
+  \`data-style-prop\` styles, replace \`data-slot\` elements with the filling,
+  add the use's class to the root. JSX: \`function Card({ className = "",
+  title = "Revenue", showBadge = true, badgeStyle, icon })\` and
+  \`<Card title="Visits" />\`; a variant set is one component dispatching on
+  its properties (\`<Button state="Hover" />\`). Drawn exactly as inline.
 - **Sizing**: in flex boards fill is \`flex: 1\` / \`align-self: stretch\`;
   hug has no length only where CSS adds up to the stored size (non-wrapping
   flex, no border, no fill or rotated child; texts keep px); the rest keeps px.

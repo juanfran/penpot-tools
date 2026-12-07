@@ -20,6 +20,12 @@ import { convertPage, convertShape } from './index';
 import { cssVarIdent, cssVarKey } from './tokens';
 import { partSizes } from './code-sizes';
 import {
+  componentsToJsx,
+  referenceComponents,
+  styleObject,
+  type ComponentDef,
+} from './component-refs';
+import {
   applyExportPasses,
   dedupeIcons,
   type CodeLibrary,
@@ -29,6 +35,8 @@ import {
 import { parseFragment, serializeNodes, splitTopLevel } from './utils/html-tree';
 
 export type { CodeLibrary, ComponentUse } from './code-export';
+export type { ComponentDef } from './component-refs';
+export { expandComponentRefs } from './component-refs';
 
 // Note on what this module deliberately does NOT do: structural cleanup
 // (collapsing `<frame><text>…</text></frame>` into `<frame>…</frame>`,
@@ -98,11 +106,27 @@ export interface ShapeCodeOptions {
    * component copies are named. Without it copies are named after their layer.
    */
   library?: CodeLibrary;
+  /**
+   * `inline` (default): every copy drawn in full. `reference`: a component
+   * drawn twice or more is defined once (HTML `<template data-define>`, JSX
+   * a function component) and each copy is a reference with props
+   * (`component-refs.ts`).
+   */
+  components?: 'inline' | 'reference';
+  /**
+   * Leave the code unformatted when, unformatted, it is already longer than
+   * this (formatting only adds line breaks and indentation: 1.03–1.35× on
+   * real pages): for a caller that answers with something else past a
+   * budget and only needs the sizes. `formatted` says which.
+   */
+  formatWithin?: number;
 }
 
 export interface ShapeCodeResult {
   /** Formatted HTML or JSX with `class` / `className` references (no inline styles). */
   code: string;
+  /** False when `formatWithin` left `code`, `css` and `designCss` unformatted. */
+  formatted: boolean;
   /** Class definitions when `styling === 'css'`. Empty string for tailwind. */
   css: string;
   /** Fonts referenced by the rendered shape — pass to `buildPenpotFontsCss` if you need the CSS. */
@@ -122,6 +146,8 @@ export interface ShapeCodeResult {
   designCss: string;
   /** Component copies in the code, by component (and variant). */
   components: ComponentUse[];
+  /** `components: 'reference'`: the definitions, innermost first. */
+  componentDefs: ComponentDef[];
   /** Repeated icons defined once (`<symbol>`s / JSX components). */
   iconDefs: number;
   /**
@@ -195,13 +221,18 @@ function withTagOverrides(
 export function exportPasses(
   html: string,
   allObjects: Record<string, Shape>,
-  options: Pick<ShapeCodeOptions, 'format' | 'library'>,
+  options: Pick<ShapeCodeOptions, 'format' | 'library' | 'components'> & {
+    styling?: ShapeCodeStyling;
+  },
 ): {
   html: string;
   iconDefs: string;
   iconCount: number;
   typographyClasses: Map<string, string>;
   components: ComponentUse[];
+  componentDefs: ComponentDef[];
+  /** A referenced copy's layer id → the definition layer drawn for it. */
+  aliases: Map<string, string>;
   /** Repeated icon definition name → its characters. */
   iconSizes: Map<string, IconSize>;
   /** CSS var → the value the design block gives it (see `settleVars`). */
@@ -218,6 +249,8 @@ export function exportPasses(
       iconCount: 0,
       typographyClasses: new Map(),
       components: [],
+      componentDefs: [],
+      aliases: new Map(),
       iconSizes: new Map(),
       vars: settled.vars,
       mixed: settled.mixed,
@@ -227,18 +260,27 @@ export function exportPasses(
     library: options.library,
     format: options.format,
   });
-  const icons = dedupeIcons(
-    nodes,
-    options.format,
-    components.flatMap((c) => [c.name, c.name.split('/').pop()!]),
-  );
+  const names = components.flatMap((c) => [c.name, c.name.split('/').pop()!]);
+  // icons first: a copy that swaps an icon then differs by a `<use>` (or an
+  // icon component), not by the icon's whole drawing
+  const icons = dedupeIcons(nodes, options.format, names);
+  const refs =
+    options.components === 'reference'
+      ? referenceComponents(nodes, allObjects, {
+          styling: options.styling,
+          prune: pruneDeclarations,
+          taken: icons.sizes.keys(),
+        })
+      : { defs: [], aliases: new Map<string, string>() };
   const settled = settleVars(serializeNodes(nodes), options.library);
   return {
     html: settled.html,
     iconDefs: icons.defs,
     iconCount: icons.count,
     typographyClasses,
-    components,
+    components: indexDefs(components, refs.defs, allObjects),
+    componentDefs: refs.defs,
+    aliases: refs.aliases,
     iconSizes: icons.sizes,
     vars: settled.vars,
     mixed: settled.mixed,
@@ -255,15 +297,52 @@ export async function codeExportInline(
   allObjects: Record<string, Shape>,
   ctx: ConverterContext,
   library?: CodeLibrary,
+  components: 'inline' | 'reference' = 'inline',
 ): Promise<{ html: string; css: string; fonts: FontInfo[] }> {
   const innerCtx = withTagOverrides(ctx, [], allObjects);
   const { html, fonts } = await convertShape(shape, allObjects, innerCtx);
-  const out = exportPasses(html, allObjects, { format: 'html', library });
+  const out = exportPasses(html, allObjects, { format: 'html', library, components });
   return {
     html: compactStyleAttrs(mergeDesignClasses(out.iconDefs + out.html, 'class')),
     css: typographyCss(out.typographyClasses),
     fonts,
   };
+}
+
+/**
+ * The components summary with the definitions: a copy kind defined once
+ * says so (name in the code, props); one the summary did not list (a
+ * nested copy of a library not loaded) is added under its layer name.
+ */
+function indexDefs(
+  components: ComponentUse[],
+  defs: ComponentDef[],
+  objects: Record<string, Shape>,
+): ComponentUse[] {
+  if (!defs.length) return components;
+  const out = components.map((c) => ({ ...c }));
+  for (const d of defs) {
+    const use = out.find(
+      (c) => c.componentId === d.componentId && (c.variant ?? '') === (d.variant ?? ''),
+    );
+    const defined = {
+      definedAs: d.name,
+      props: d.props,
+      ...(d.fromMain ? { fromMain: true } : {}),
+    };
+    if (use) Object.assign(use, defined);
+    else
+      out.push({
+        name: objects[d.ids[0]!]?.name ?? d.name,
+        ...(d.variant ? { variant: d.variant } : {}),
+        componentId: d.componentId,
+        nameFromLayer: true,
+        count: d.uses,
+        ids: d.ids,
+        ...defined,
+      });
+  }
+  return out;
 }
 
 function typographyCss(classes: Map<string, string>): string {
@@ -423,10 +502,12 @@ async function finishCode(
   options: ShapeCodeOptions,
 ): Promise<{
   code: string;
+  formatted: boolean;
   css: string;
   classByShapeId: Record<string, string>;
   designCss: string;
   components: ComponentUse[];
+  componentDefs: ComponentDef[];
   iconDefs: number;
   sizeByShapeId: Record<string, number>;
 }> {
@@ -444,15 +525,60 @@ async function finishCode(
     ? { html: stylesToTailwind(passed.html, classAttr), css: '', classByShapeId: {} }
     : stylesToCssClasses(passed.html, classAttr, names);
   const merged = mergeDesignClasses(classed, classAttr);
+  // a referenced copy's layers are drawn by the definition's
+  for (const [copy, def] of passed.aliases)
+    if (!classByShapeId[copy] && classByShapeId[def]) classByShapeId[copy] = classByShapeId[def];
+  const withRefs =
+    passed.componentDefs.length && options.format === 'jsx'
+      ? (componentsToJsx(merged, classAttr) ?? merged)
+      : merged;
 
   // Class extraction depends on `data-id`; only strip after.
-  const kept = options.includeDataAttrs ? merged : stripDataAttrs(merged);
+  const kept = options.includeDataAttrs ? withRefs : stripDataAttrs(withRefs);
   const body = passed.iconDefs
     ? options.format === 'jsx'
       ? `${passed.iconDefs}\n\n${kept}`
       : `${passed.iconDefs}\n${kept}`
     : kept;
-  const stripped = options.format === 'jsx' ? jsxSvgAttrs(body) : body;
+  // JSX: an inline style left (an icon definition's path) as an object, as React takes it
+  const stripped =
+    options.format === 'jsx'
+      ? jsxSvgAttrs(body).replace(
+          /\sstyle="([^"]*)"/g,
+          (_m, v: string) => ` style=${styleObject(decodeHtmlEntities(v))}`,
+        )
+      : body;
+  // each layer's own export, read off this build (the unformatted markup)
+  const sizeByShapeId = partSizes({
+    html: merged,
+    format: options.format,
+    css,
+    preamble: css ? CSS_PREAMBLE : '',
+    typographyClasses: passed.typographyClasses,
+    vars: passed.vars,
+    mixed: passed.mixed,
+    iconDefs: passed.iconSizes,
+  });
+  const rest = {
+    classByShapeId,
+    components: passed.components,
+    componentDefs: passed.componentDefs,
+    iconDefs: passed.iconCount,
+    sizeByShapeId,
+  };
+  // over the caller's budget even unformatted: formatting (most of the
+  // build's time on a large page) only makes it longer
+  if (options.formatWithin !== undefined && stripped.length + css.length > options.formatWithin) {
+    const cssOut = css ? `${CSS_PREAMBLE}\n${css}` : '';
+    const typo = typographyCss(passed.typographyClasses);
+    const designCss = [
+      rootVarsCss(`${stripped}\n${cssOut}\n${typo}`, passed.vars, passed.mixed),
+      typo,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    return { code: stripped, formatted: false, css: cssOut, designCss, ...rest };
+  }
   const fileName = options.format === 'jsx' ? 'shape.jsx' : 'shape.html';
   const oxfmt = await import('oxfmt');
   // `htmlWhitespaceSensitivity: 'css'` (oxfmt's default, matching Prettier)
@@ -474,28 +600,7 @@ async function finishCode(
     .filter(Boolean)
     .join('\n');
   const designCss = designRaw ? (await oxfmt.format('design.css', designRaw)).code : '';
-
-  // each layer's own export, read off this build
-  const sizeByShapeId = partSizes({
-    html: merged,
-    format: options.format,
-    css,
-    preamble: css ? CSS_PREAMBLE : '',
-    typographyClasses: passed.typographyClasses,
-    vars: passed.vars,
-    mixed: passed.mixed,
-    iconDefs: passed.iconSizes,
-  });
-
-  return {
-    code,
-    css: cssOut,
-    classByShapeId,
-    designCss,
-    components: passed.components,
-    iconDefs: passed.iconCount,
-    sizeByShapeId,
-  };
+  return { code, formatted: true, css: cssOut, designCss, ...rest };
 }
 
 /**
@@ -1094,5 +1199,9 @@ export function stripDataAttrs(html: string): string {
   return html.replace(DATA_ATTR_RE, (m) => (KEPT_DATA_ATTR_RE.test(m) ? m : ''));
 }
 
-/** What the code keeps for the developer: which component a copy is. */
-const KEPT_DATA_ATTR_RE = /^\s+data-(component|variant|main)=/;
+/**
+ * What the code keeps for the developer: which component a copy is, and
+ * the component references (definitions, their props, the uses).
+ */
+const KEPT_DATA_ATTR_RE =
+  /^\s+data-(component|variant|main|define|use|text|show|slot|style-prop|p|p-[a-z0-9-]+)=/;

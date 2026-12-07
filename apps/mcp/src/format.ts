@@ -104,21 +104,34 @@ export function componentsCount(components: readonly ComponentUse[]): string {
   return `\n## Components used: ${components.length} (${copies} copies, \`data-component\` in the code); list_assets lists them`;
 }
 
-export function componentsSection(components: readonly ComponentUse[]): string {
+export function componentsSection(
+  components: readonly ComponentUse[],
+  format: 'html' | 'jsx' = 'html',
+): string {
   if (components.length === 0) return '';
   const sorted = [...components].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   const lines = sorted.slice(0, MAX_COMPONENT_LINES).map((c) => {
     const variant = c.variant ? ` [${c.variant}]` : '';
     const main = c.mainId ? ` · main ${c.mainId}` : '';
-    return `- ${c.name}${c.nameFromLayer ? '*' : ''}${variant} ×${c.count}${main}`;
+    const defined = c.definedAs
+      ? ` · defined once as \`${c.definedAs}\`${c.fromMain ? '' : ' (from a copy)'}${c.props?.length ? `, props ${c.props.join(', ')}` : ''}`
+      : '';
+    return `- ${c.name}${c.nameFromLayer ? '*' : ''}${variant} ×${c.count}${main}${defined}`;
   });
   const more = sorted.length - MAX_COMPONENT_LINES;
   if (more > 0) lines.push(`- … ${more} more`);
   const guessed = sorted.some((c) => c.nameFromLayer)
     ? "\n_* the copy's layer name: its component's library could not be read._"
     : '';
-  return `\n## Components used (\`data-component\` in the code: use your component there)\n${lines.join('\n')}${guessed}`;
+  const refs = sorted.some((c) => c.definedAs) ? `\n${REFERENCES_NOTE[format]}` : '';
+  return `\n## Components used (\`data-component\` in the code: use your component there)\n${lines.join('\n')}${guessed}${refs}`;
 }
+
+/** How to read `components: "reference"` code (penpot://convert-guide has the details). */
+const REFERENCES_NOTE = {
+  html: '_Defined once: `<template data-define="Name">` (a `data-text` / `data-show` / `data-style-prop` / `data-slot` mark per prop), and `<… data-use="Name" data-p-prop="…">` per copy (its class goes on the root, `<template data-p="slot">` fills a slot); penpot://convert-guide expands it._',
+  jsx: '_Defined once: a function component per component (props: texts, `show…` booleans, `…Style` objects, slots), `<Name … />` per copy; a variant set dispatches on its properties._',
+} as const;
 
 function designSection(css: string, styling: string): string {
   if (!css) return '';
@@ -142,7 +155,7 @@ function codeBody(bundle: ShapeCodeBundle | PageCodeBundle, opts: DescribeOption
     icons +
     section(bundle.format.toUpperCase(), codeLang, bundle.code) +
     (bundle.styling === 'css' ? section('css', 'css', bundle.css) : '') +
-    componentsSection(bundle.components) +
+    componentsSection(bundle.components, bundle.format) +
     (opts.notes ? `\n${CLEANUP_NOTES}` : '')
   );
 }
