@@ -352,7 +352,7 @@ describe('planMarkupImport on the page', () => {
       pageId: f.file.pageId,
       position: { x: 0, y: 1000 },
       markup: `<div data-main="Set" style="display:flex;gap:8px;padding:8px"><div style="width:30px;height:20px;background:#111"></div><div style="width:30px;height:20px;background:#222"></div></div>
-<div data-name="Screen" data-viewport="390" style="width:100%;display:flex;flex-direction:column;padding:16px"><div style="height:40px;background:#333"></div></div>
+<div data-name="Screen" data-viewport="390" style="width:100%;box-sizing:border-box;display:flex;flex-direction:column;padding:16px"><div style="height:40px;background:#333"></div></div>
 <div data-name="Full" style="width:100%;display:flex;height:10px"></div>`,
       build: { autoLoadFonts: false },
     });

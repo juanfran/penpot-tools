@@ -66,9 +66,12 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
    `list-markers.integration.test.ts` diffs it against Chromium's own markers,
    the live conformance test against Penpot's render.
    The preflight sets `list-style: none` on `ul`/`ol`: no marker by default;
-   a page import (`topLevel: 'page'`, `PAGE_PREFLIGHT_CSS`) keeps the
-   browser's list styles and heading sizes / weights (margins stay reset):
-   an HTML page imports as a browser shows it.
+   a page import (`topLevel: 'page'`, `PAGE_PREFLIGHT_CSS`) has no reset:
+   an HTML page imports as a browser shows it — `content-box` sizing,
+   heading / paragraph / list margins, list bullets and indent, link colour
+   and underline (only body's margin goes: body is the page board; the
+   default family is a sans). Copies' stand-ins stay `border-box` (Penpot
+   sizes are border boxes).
 2. `build/tree.ts` → shapes in DOM order (parents first); each parent's
    `shapes` holds the paint order. Geometry (`build/geometry.ts`): ancestor ·
    own matrices applied to the box; rotation/flip via `computeShapeGeometry`

@@ -243,8 +243,9 @@ describe("topLevel: 'page': the page board is the document's <body>", () => {
       layoutFlexDir: 'column',
     });
     expect(named(built, 'Container')).toMatchObject({
-      x: 1120,
-      width: 1200,
+      // content-box, as in a browser: 1200 + 2 × 24 padding
+      x: 1096,
+      width: 1248,
       layoutItemHSizing: 'fix',
     });
     expect(named(built, 'Container')['layoutItemAlignSelf']).toBe('center');
@@ -262,7 +263,9 @@ describe("topLevel: 'page': the page board is the document's <body>", () => {
     expect(named(built, 'Page')['layout']).toBeUndefined();
     expect(named(built, 'Section')).toMatchObject({ y: 140 });
     expect(Number(named(built, 'Section')['height'])).toBeLessThan(30);
-    expect(named(built, 'Footer')['y']).toBe(140 + Number(named(built, 'Section')['height']));
+    // the h2's bottom margin (UA 0.83em) collapses through the section too
+    const bottom = 140 + Number(named(built, 'Section')['height']);
+    expect(Number(named(built, 'Footer')['y']) - bottom).toBeCloseTo(16.6, 0);
   });
 
   it("body's class, style and rules apply: body > header, .dark h2, its background and colour", async () => {
@@ -281,9 +284,10 @@ describe("topLevel: 'page': the page board is the document's <body>", () => {
     const centred = await page(
       `<html><head><style>body{max-width:960px;margin:0 auto;padding:24px}</style></head><body><header data-name="Header" style="height:20px"></header><section data-name="Section" style="height:40px"></section></body></html>`,
     );
-    expect(named(centred, 'Page')['width']).toBe(960);
-    expect(named(centred, 'Header')).toMatchObject({ x: 1024, width: 912 });
-    expect(centred.warnings.join('\n')).toContain('page board "Page" at 960px (its own width)');
+    // content-box, as in a browser: 960 + 2 × 24 padding
+    expect(named(centred, 'Page')['width']).toBe(1008);
+    expect(named(centred, 'Header')).toMatchObject({ x: 1024, width: 960 });
+    expect(centred.warnings.join('\n')).toContain('page board "Page" at 1008px (its own width)');
     const grid = await page(
       `<html><head><style>body{min-height:100vh;display:grid;place-items:center;background:#e5e7eb}</style></head><body><div data-name="Card" style="padding:32px;background:#fff"><p>Welcome back</p></div></body></html>`,
     );
@@ -334,11 +338,11 @@ header{display:flex;justify-content:space-between;align-items:center;padding:20p
     expect(roots(built)).toEqual(['Page']);
     // the header spans its 1100px container: space-between puts the nav at the end
     const header = named(built, 'Header');
-    expect(header).toMatchObject({ x: 1194, width: 1052, layoutJustifyContent: 'space-between' });
+    expect(header).toMatchObject({ x: 1170, width: 1100, layoutJustifyContent: 'space-between' });
     const nav = named(built, 'Nav');
-    expect(Number(nav['x']) + Number(nav['width'])).toBeCloseTo(1194 + 1052, 0);
+    expect(Number(nav['x']) + Number(nav['width'])).toBeCloseTo(1170 + 1100, 0);
     // the fr grid keeps the container's width; the cards share it, side by side
-    expect(named(built, 'Features')['width']).toBe(1052);
+    expect(named(built, 'Features')['width']).toBe(1100);
     const cards = ['C1', 'C2', 'C3'].map((n) => named(built, n));
     for (const c of cards) expect(Number(c['width'])).toBeGreaterThan(330);
     expect(Number(cards[1]!['x'])).toBeGreaterThan(Number(cards[0]!['x']) + 330);
@@ -350,12 +354,12 @@ header{display:flex;justify-content:space-between;align-items:center;padding:20p
     expect(hero['layoutItemVSizing']).toBe('fix');
   });
 
-  it('headings and lists keep the browser defaults (margins reset)', async () => {
+  it('headings, paragraphs and lists keep the browser defaults, margins included', async () => {
     const built = await page(
       `<main data-name="Main"><h3 data-name="H">Fast</h3><ul data-name="List"><li>One</li><li>Two</li></ul></main>`,
     );
     expect(leaf(built, 'H')).toMatchObject({ size: 18.72, weight: '700' });
-    expect(named(built, 'H')['y']).toBe(50);
+    expect(named(built, 'H')['y']).toBeCloseTo(50 + 18.72, 1);
     expect(built.shapes.filter((s) => s.name === 'Marker')).toHaveLength(2);
   });
 });

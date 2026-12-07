@@ -231,9 +231,10 @@ data-name>`, else `Page`, as wide as the page (`<body data-viewport>`, else
 `margin: 0 auto` container keeps its width), else a plain board; a flex /
 grid body keeps its layout. A document of one element is that element at
 the page width, unless body paints or lays it out. `vh` is a screen's
-height (900; `data-viewport="1440x900"`; warned). Headings and lists keep
-the browser's sizes and bullets; margins are reset. Both are warned with how
-to get separate boards. A single top-level `data-viewport` is also the
+height (900; `data-viewport="1440x900"`; warned). Both are warned with how to get separate boards. No CSS reset: the page
+is laid out as a browser shows it (content-box sizing, heading / paragraph
+/ list margins, bullets, link styles); write `*{box-sizing:border-box}` for
+border-box sizes. A single top-level `data-viewport` is also the
 measuring viewport (media queries, `vw`). An artboard with `left` / `top`
 (not both 0) is placed at those page coordinates (warned when over existing
 content); `inset:0` or `right` / `bottom` alone go in the row. The row is

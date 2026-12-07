@@ -442,12 +442,18 @@ export const TOPS_SOURCE = String.raw`(opts) => {
       // a flex item with auto margins shrinks to its content: keep the block's width
       // (one as wide as the box just stretches: no auto margins)
       const full = before[i].width >= contentWidth - 0.5;
-      const props = full ? ['margin-left', 'margin-right', 'box-sizing'] : ['width', 'box-sizing'];
+      const props = full
+        ? ['margin-left', 'margin-right', 'box-sizing']
+        : ['width', 'max-width', 'min-width', 'box-sizing'];
       pinned.push({ el, saved: props.map((p) => [p, el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]) });
       if (full) {
         el.style.setProperty('margin-left', '0px', 'important');
         el.style.setProperty('margin-right', '0px', 'important');
-      } else el.style.setProperty('width', before[i].width + 'px', 'important');
+      } else {
+        el.style.setProperty('width', before[i].width + 'px', 'important');
+        el.style.setProperty('max-width', 'none', 'important');
+        el.style.setProperty('min-width', '0', 'important');
+      }
       el.style.setProperty('box-sizing', 'border-box', 'important');
     }
     if (pinned.length) reflow();

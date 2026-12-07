@@ -61,7 +61,7 @@ describe('authored text width', () => {
 describe('layout-item margins round-trip', () => {
   it('flex: negative and positive margins read back as written; unchanged writes nothing', async () => {
     const s = await imported(
-      `<div data-name="Card" style="display:flex;flex-direction:column;width:400px;padding:16px;background:#eeeeee">
+      `<div data-name="Card" style="display:flex;flex-direction:column;width:400px;padding:16px;box-sizing:border-box;background:#eeeeee">
         <div data-name="Days" style="display:flex;flex-direction:column;margin:0 -16px"><div data-name="Row" style="height:20px;background:#ff0000"></div></div>
         <div data-name="Note" style="display:flex;flex-direction:column;margin:4px 8px 2px"><div data-name="Row2" style="height:20px;background:#ff0000"></div></div>
       </div>`,
