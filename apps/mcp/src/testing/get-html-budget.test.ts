@@ -334,6 +334,14 @@ describe('get_html outline contract (dashboard page)', () => {
       expect(whole.text.length).toBeGreaterThan(40_000);
       for (const budget of [4000, 8000, 15000, 40000]) {
         const res = await h.callTool('get_html', { ...page, maxChars: budget });
+        // components defined once fit where the inline code does not: that code, within budget
+        if (
+          res.text.startsWith('note: components: "reference"') &&
+          !res.text.includes('## Outline')
+        ) {
+          expect(res.text.length, `${budget} reference`).toBeLessThanOrEqual(budget);
+          continue;
+        }
         expect(res.text, `${budget}`).toMatch(/## Outline/);
         // the outline itself stays within the budget
         expect(res.text.length, `${budget} outline`).toBeLessThanOrEqual(budget);

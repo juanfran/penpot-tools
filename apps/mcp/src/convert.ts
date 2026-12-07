@@ -7,6 +7,7 @@ import {
   shapeToCode,
   type CodeLibrary,
   type ComponentUse,
+  type ComponentDef,
   type ShapeCodeFormat,
   type ShapeCodeStyling,
 } from '@penpot-tools/converter/shape-code';
@@ -144,6 +145,8 @@ export interface ShapeCodeBundle {
   designCss: string;
   /** Component copies in the code. */
   components: ComponentUse[];
+  /** `components: 'reference'`: the definitions. */
+  componentDefs: ComponentDef[];
   /** Repeated icons defined once. */
   iconDefs: number;
   /** Layer id → characters of its own export (converter `partSizes`). */
@@ -155,6 +158,8 @@ export interface ShapeCodeOptions {
   styling?: ShapeCodeStyling;
   /** Keep `data-id` / `data-type` / `data-name` / `data-penpot-*` on the output. */
   includeDataAttrs?: boolean;
+  /** Copies inline (default) or as references to one definition per component. */
+  components?: 'inline' | 'reference';
 }
 
 /**
@@ -192,6 +197,7 @@ export async function convertShapeToCode(
     format,
     styling,
     includeDataAttrs: options.includeDataAttrs,
+    components: options.components,
     rules,
     library,
   });
@@ -214,6 +220,7 @@ export async function convertShapeToCode(
     shown,
     designCss: out.designCss,
     components: out.components,
+    componentDefs: out.componentDefs,
     iconDefs: out.iconDefs,
     sizeByShapeId: out.sizeByShapeId,
   };
@@ -238,6 +245,7 @@ export interface PageCodeBundle {
   revn: number;
   designCss: string;
   components: ComponentUse[];
+  componentDefs: ComponentDef[];
   iconDefs: number;
   sizeByShapeId: Record<string, number>;
 }
@@ -271,6 +279,7 @@ export async function convertPageToCode(
     format,
     styling,
     includeDataAttrs: options.includeDataAttrs,
+    components: options.components,
     rules,
     library,
   });
@@ -289,6 +298,7 @@ export async function convertPageToCode(
     revn,
     designCss: out.designCss,
     components: out.components,
+    componentDefs: out.componentDefs,
     iconDefs: out.iconDefs,
     sizeByShapeId: out.sizeByShapeId,
   };
