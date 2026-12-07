@@ -37,4 +37,27 @@ describe('form controls', () => {
     expect(agree['fills'][0].fillColor).toBe('#0075ff');
     expect(kids('Agree').map(textOf)).toEqual(['✓']);
   });
+
+  it('keep the sizing the CSS asks for: width:100% and stretched controls fill', async () => {
+    const built = await buildShapesFromHtml(
+      `<style>.wide{width:100%}</style><div data-name="Form" style="width:300px;display:flex;flex-direction:column;align-items:flex-start;gap:8px;font-size:14px">
+<input data-name="Pct" style="width:100%;padding:8px;border:1px solid #cccccc;box-sizing:border-box">
+<input data-name="Cls" class="wide" style="padding:8px;border:1px solid #cccccc;box-sizing:border-box">
+<input data-name="Self" style="align-self:stretch;padding:8px;border:1px solid #cccccc">
+<input data-name="Fixed" style="width:120px;padding:8px;border:1px solid #cccccc">
+<input data-name="Plain" style="padding:8px;border:1px solid #cccccc">
+</div>`,
+      { pageId: PAGE_ID, autoLoadFonts: false, rootPosition: { x: 0, y: 0 } },
+    );
+    const shapes = built.shapes as unknown as Rec[];
+    const named = (n: string) => shapes.find((s) => s['name'] === n)!;
+    for (const n of ['Pct', 'Cls', 'Self']) {
+      expect(named(n)['layoutItemHSizing'], n).toBe('fill');
+      expect(named(n)['width'], n).toBe(300);
+    }
+    // an authored px width stays fixed (the import preflight is border-box)
+    expect(named('Fixed')['layoutItemHSizing']).toBe('fix');
+    expect(named('Fixed')['width']).toBe(120);
+    expect(named('Plain')['layoutItemHSizing']).toBe('fix');
+  });
 });

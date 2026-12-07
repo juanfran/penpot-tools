@@ -56,7 +56,9 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
    font files (`build/fonts.ts`): unknown families map to Penpot's
    substitute, unstyled text to `sourcesanspro`.
    Before the walk, `measure/form-controls.ts` replaces each form control
-   (content no DOM node holds) by a `div` drawn the same, at Chromium's box:
+   (content no DOM node holds) by a `div` drawn the same, at Chromium's box
+   (a relative authored width / height — `100%`, `stretch` — is kept, and
+   an axis its flex / grid parent stretches is left to it, so they `fill`):
    inputs / textarea hold their value or placeholder (its colour), a select
    its option and a `▾`, a checkbox / radio is a bordered box (accent fill
    and white tick / dot when checked), submit / reset inputs their label;
