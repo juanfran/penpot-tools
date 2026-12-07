@@ -1867,17 +1867,36 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
       if (to < CASES.length) return;
       // Text edits: the headless editor re-measures a text whose content
       // changed when the file is opened again (its size heal), then lays it
-      // out. The heal waits for the fonts, so it can miss one opening: open
-      // it twice, and again while an opening still changes something (at
-      // most four).
+      // out. The heal waits for the fonts, so an opening can miss it: open
+      // the file until no text of the cases is left without position data
+      // and an opening changes nothing more (at least two, at most six), and
+      // report how many it took.
+      const roots = new Set(builtCases.map((b) => b.root as string));
+      const unhealed = (o: Objects) =>
+        Object.values(o).filter((x) => {
+          if (x['type'] !== 'text') return false;
+          let p = x['parentId'] as string | undefined;
+          while (p && !roots.has(p) && o[p] && p !== o[p]!['parentId'])
+            p = o[p]!['parentId'] as string;
+          const pd = x['positionData'] as unknown[] | null | undefined;
+          return !!p && roots.has(p) && !(pd && pd.length);
+        }).length;
       let before = JSON.stringify(await objs(T, pageT));
-      for (let n = 0; n < 4; n++) {
+      let openings = 0;
+      let left = 0;
+      for (; openings < 6; ) {
         await editor(T, pageT, []);
         await oracle.waitIdle(3000);
-        const after = JSON.stringify(await objs(T, pageT));
-        if (n >= 1 && after === before) break;
+        openings++;
+        const o = await objs(T, pageT);
+        const after = JSON.stringify(o);
+        left = unhealed(o);
+        if (openings >= 2 && left === 0 && after === before) break;
         before = after;
       }
+      report.push(
+        `reopen  ${openings} openings for the text heal (texts left without position data: ${left})`,
+      );
     }, 600_000);
   }
 
