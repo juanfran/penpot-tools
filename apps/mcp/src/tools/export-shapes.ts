@@ -300,11 +300,25 @@ function standalone(objects: Record<string, Shape>, id: string): string | undefi
     return undefined;
   const pick = (keys: string[]) =>
     Object.fromEntries(keys.filter((k) => k in s).map((k) => [k, s[k]]));
-  if (s['type'] === 'rect' || s['type'] === 'circle') {
-    if (spills(s)) return undefined;
+  // a lone shape, path or bool goes in a group of its box: the converter
+  // then draws it as an icon's vector (drawShape: fill-rule, caps, exact
+  // rect / circle strokes) in a viewBox of that box
+  const type = s['type'];
+  if (type === 'rect' || type === 'circle' || type === 'path' || type === 'bool') {
+    if ((type === 'rect' || type === 'circle') && spills(s)) return undefined;
+    // a path's points are its rotated box: not the group's
+    if ((type === 'path' || type === 'bool') && !identity(s['transform'])) return undefined;
+    const box = extent(s);
+    if (!box) return undefined;
     const wrap = `${id}-export`;
+    const [x, y, width, height] = [box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1];
     objects[wrap] = {
       ...pick(GEOMETRY),
+      x,
+      y,
+      width,
+      height,
+      selrect: { x, y, width, height, x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 },
       id: wrap,
       type: 'group',
       name: s['name'],
@@ -313,7 +327,9 @@ function standalone(objects: Record<string, Shape>, id: string): string | undefi
       shapes: [id],
     } as unknown as Shape;
     objects[id] = { ...s, parentId: wrap } as unknown as Shape;
-    return wrap;
+    // a stroke reaching past the box (a centred path stroke, round caps)
+    // would be cut by the viewBox: Penpot's render keeps it
+    return fits(objects, wrap) ? wrap : undefined;
   }
   const painted =
     ((s['fills'] as unknown[] | undefined) ?? []).length ||
@@ -520,12 +536,13 @@ export async function exportShapes(args: ExportArgs): Promise<ToolResult> {
         });
         approx.add(t.id);
       } catch (err) {
+        // why Penpot did not render it first: the preview's failure is secondary
         results.set(t.id, {
           id: t.id,
           width: 0,
           height: 0,
           from: 'penpot',
-          error: (err as Error).message,
+          error: `${why.replace(/\.$/, '')}; the converter preview failed too: ${(err as Error).message}`,
         });
       }
     }

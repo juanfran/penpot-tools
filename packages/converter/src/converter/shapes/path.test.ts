@@ -46,6 +46,16 @@ describe('renderPath', () => {
     expect(html).toContain('d="M0,0L100,0Z"');
   });
 
+  it("keeps an imported SVG's fill-rule / clip-rule (evenodd holes stay holes)", () => {
+    const html = renderPath(
+      makePath({ svgAttrs: { fillRule: 'evenodd', clipRule: 'evenodd' } } as Partial<PathShape>),
+      ctx,
+    );
+    expect(html).toContain('fill-rule="evenodd"');
+    expect(html).toContain('clip-rule="evenodd"');
+    expect(renderPath(makePath(), ctx)).not.toContain('fill-rule');
+  });
+
   it('includes data-id attribute', () => {
     const html = renderPath(makePath({ id: 'my-path' as Uuid }), ctx);
     expect(html).toContain('data-id="my-path"');
