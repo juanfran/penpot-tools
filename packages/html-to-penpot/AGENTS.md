@@ -281,7 +281,8 @@ written on N boards with a border: …`), not one per board. The markup
 - Children of flex/grid boards (`layout/layout-item.ts`): fill (grow,
   stretch — also across wrapped lines: Penpot's `fill` takes the line's
   cross size like CSS stretch —, `100%` / `stretch` on either axis) · fix
-  (authored length, any other `%`, leaves, SVGs, absolute) · auto (hug);
+  (authored length, any other `%`, leaves, SVGs, absolute, a board its min size holds — a `min-height: 100vh` hero: Penpot
+  hugs ignoring the min) · auto (hug);
   min/max, margins (negative ones too), `align-self`, `position:absolute` →
   `layoutItemAbsolute`, `z-index` → `layoutItemZIndex`. Absolute / fixed
   elements keep Chromium's box. The walker records their containing block
@@ -446,7 +447,7 @@ written, so a bordered child hugs smaller than Chromium drew it). An artboard wi
 coordinates (`data-penpot-anchored`, warned over existing content); others
 (`inset:0`, `right` / `bottom` alone) go in the row. A single top-level
 `data-viewport` (else the page width) is the viewport (media queries,
-`vw`); several are warned. The viewport is a screen tall (`vh`):
+`vw`); several are warned. The viewport is a screen tall (`vh`; `hug` too):
 `data-viewport="1440x900"` on body or a screen, else `screenHeight`
 (900 desktop, 844 at 390, 4:3 tablets), warned when the markup uses `vh`. Rects are page coordinates (`pageCoordinates`).
 `topLevel: 'hug'` (markup import into a board): in-flow elements are
