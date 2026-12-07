@@ -1,5 +1,5 @@
 import type { Fill } from '@penpot-tools/converter/types';
-import type { PickedComputedStyle } from '../types';
+import type { MediaSize, PickedComputedStyle } from '../types';
 import { parseColor } from '../build/css';
 import { gradientFillFromBackgroundImage, splitTopLevel, type GradientBox } from './gradients';
 
@@ -12,11 +12,14 @@ import { gradientFillFromBackgroundImage, splitTopLevel, type GradientBox } from
  * order followed by the colour.
  *
  * `warnings` (optional) receives every layer that could not be mapped.
+ * `url(penpot-media:<id>)` of an image in `media` is an image fill (it
+ * covers the box with `background-size: cover`, else it is stretched over it).
  */
 export function fillsFromComputed(
   style: PickedComputedStyle,
   box?: GradientBox,
   warnings?: string[],
+  media?: Readonly<Record<string, MediaSize>>,
 ): Fill[] {
   const fills: Fill[] = [];
 
@@ -28,9 +31,33 @@ export function fillsFromComputed(
   layers.forEach((layer, i) => {
     if (layer === 'none') return;
     if (/^url\(/i.test(layer)) {
-      warnings?.push(
-        'background-image url() is not converted (upload it with upload_media and use <img data-penpot-media-id>)',
-      );
+      const src = /^url\(\s*["']?([^"')]*)["']?\s*\)/i.exec(layer)?.[1] ?? '';
+      const id = /^penpot-media:([0-9a-f-]{36})$/i.exec(src)?.[1];
+      const m = id ? media?.[id] : undefined;
+      if (!m) {
+        warnings?.push(
+          `background-image url("${src.startsWith('data:') ? `${src.slice(0, 30)}…` : src}") is not an image of this file: dropped; use url(penpot-media:<id>) (write_markup uploads data:, file and http(s) images itself; upload_media uploads files)`,
+        );
+        return;
+      }
+      const size = (sizes[i] ?? sizes[0] ?? 'auto').trim();
+      if (size !== 'cover' && !/^100% 100%$/.test(size))
+        warnings?.push(
+          `background-size "${size}" is not supported: the image is stretched over the box (cover keeps its proportions)`,
+        );
+      const repeat = (repeats[i] ?? repeats[0] ?? 'repeat').trim();
+      if (size !== 'cover' && !/^100% 100%$/.test(size) && !/no-repeat/.test(repeat))
+        warnings?.push('background-repeat: Penpot draws the image once');
+      fills.push({
+        fillOpacity: 1,
+        fillImage: {
+          id,
+          width: m.width,
+          height: m.height,
+          mtype: m.mtype,
+          keepAspectRatio: size === 'cover',
+        },
+      } as unknown as Fill);
       return;
     }
     if (/^repeating-/i.test(layer)) {

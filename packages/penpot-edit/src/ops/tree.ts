@@ -262,33 +262,153 @@ export function freeGridCells(ctx: PlanContext, gridId: Uuid, ids: Uuid[]): void
   if (changed) ctx.mod(gridId, { layoutGridCells: next });
 }
 
-/** Put `id` in the first free auto cell of grid `gridId` (Penpot `assign-cells`, simplified). */
+/**
+ * Where a shape goes in a grid: a cell by its 1-based `row` / `column`
+ * (spanning `rowSpan` × `columnSpan` cells, which must be free), or a named
+ * `area`. Without it: the first free auto cell.
+ */
+export interface GridCellPlace {
+  row?: number;
+  column?: number;
+  rowSpan?: number;
+  columnSpan?: number;
+  area?: string;
+}
+
+/**
+ * The grid attributes with `id` placed (`layoutGridCells`, plus
+ * `layoutGridRows` when a row had to be added): `at` when given (its cell
+ * becomes `manual`, merged across its span), else the first free auto cell,
+ * else a new `auto` row (Penpot adds a track for a shape with no free cell).
+ * `note` says what could not be honoured.
+ */
+export function placeInGrid(
+  grid: ShapeRecord,
+  id: Uuid,
+  newId: () => Uuid,
+  at?: GridCellPlace,
+  preferCell?: string,
+): { attrs: Rec; note?: string } {
+  const cells: Record<string, Cell> = {};
+  for (const [k, c] of Object.entries((grid['layoutGridCells'] ?? {}) as Record<string, Cell>))
+    cells[k] = { ...c, shapes: [...(c.shapes ?? [])] };
+  let rows = [...((grid['layoutGridRows'] as Rec[] | undefined) ?? [])];
+  const cols = ((grid['layoutGridColumns'] as Rec[] | undefined) ?? []).length || 1;
+  const free = (c: Cell) => (c.shapes ?? []).length === 0;
+  const span = (c: Cell, k: 'rowSpan' | 'columnSpan') => Number(c[k] ?? 1);
+  const covering = (r: number, col: number) =>
+    Object.values(cells).find(
+      (c) =>
+        c.row <= r &&
+        r < c.row + span(c, 'rowSpan') &&
+        c.column <= col &&
+        col < c.column + span(c, 'columnSpan'),
+    );
+  const addRow = () => {
+    rows = [...rows, { type: 'auto', value: 1 }];
+    const r = rows.length;
+    for (let c = 1; c <= cols; c++) {
+      const cid = newId();
+      cells[cid] = {
+        id: cid,
+        row: r,
+        rowSpan: 1,
+        column: c,
+        columnSpan: 1,
+        position: 'auto',
+        alignSelf: 'auto',
+        justifySelf: 'auto',
+        shapes: [],
+      };
+    }
+  };
+  const rowsBefore = rows.length;
+  let note: string | undefined;
+  let target: Cell | undefined;
+  if (at?.area) {
+    target = Object.values(cells).find((c) => c['areaName'] === at.area);
+    if (!target) note = `no grid area "${at.area}"`;
+    else if (!free(target)) {
+      note = `area "${at.area}" is taken`;
+      target = undefined;
+    }
+  } else if (at?.row !== undefined || at?.column !== undefined) {
+    const r = Math.max(1, Math.floor(at.row ?? 1));
+    const c = Math.max(1, Math.floor(at.column ?? 1));
+    const rs = Math.max(1, Math.floor(at.rowSpan ?? 1));
+    const cs = Math.max(1, Math.floor(at.columnSpan ?? 1));
+    if (c + cs - 1 > cols) note = `column ${c + cs - 1} is past the grid's ${cols} column(s)`;
+    else {
+      while (rows.length < r + rs - 1) addRow();
+      const covered: Cell[] = [];
+      for (let i = r; i < r + rs; i++)
+        for (let j = c; j < c + cs; j++) {
+          const cell = covering(i, j);
+          if (cell && !covered.includes(cell)) covered.push(cell);
+        }
+      const head = covering(r, c);
+      const fits =
+        head &&
+        covered.every((x) => free(x)) &&
+        covered.every(
+          (x) =>
+            x.row >= r &&
+            x.row + span(x, 'rowSpan') <= r + rs &&
+            x.column >= c &&
+            x.column + span(x, 'columnSpan') <= c + cs,
+        );
+      if (!fits) note = `cell row ${r} / column ${c} is taken or crosses another cell`;
+      else {
+        for (const x of covered) if (x !== head) delete cells[x.id];
+        target = { ...head!, row: r, column: c, rowSpan: rs, columnSpan: cs, position: 'manual' };
+        cells[target.id] = target;
+      }
+    }
+  }
+  if (!target && preferCell && cells[preferCell] && free(cells[preferCell]!))
+    target = cells[preferCell];
+  if (!target) {
+    const byRow = (grid['layoutGridDir'] ?? 'row') === 'row';
+    const order = (c: Cell) => (byRow ? [c.row, c.column] : [c.column, c.row]);
+    const pick = () =>
+      Object.values(cells)
+        .filter((c) => free(c) && (c.position ?? 'auto') === 'auto')
+        .sort((a, b) => order(a)[0]! - order(b)[0]! || order(a)[1]! - order(b)[1]!)[0];
+    target = pick();
+    if (!target) {
+      addRow();
+      target = pick();
+    }
+  }
+  cells[target!.id] = { ...cells[target!.id]!, shapes: [id] };
+  return {
+    attrs: {
+      layoutGridCells: cells,
+      ...(rows.length !== rowsBefore ? { layoutGridRows: rows } : {}),
+    },
+    ...(note ? { note } : {}),
+  };
+}
+
+/** Put `id` in grid `gridId`: at `at`, else `preferCell`, else the first free auto cell (a new row when none is free). */
 export function assignGridCell(
   ctx: PlanContext,
   gridId: Uuid,
   id: Uuid,
   preferCell?: string,
+  at?: GridCellPlace,
 ): void {
   const g = ctx.shape(gridId);
   if (!isGrid(g)) return;
   const cells = (g!['layoutGridCells'] ?? {}) as Record<string, Cell>;
   if (Object.values(cells).some((c) => (c.shapes ?? []).includes(id))) return;
   if (ctx.shape(id)?.['layoutItemAbsolute'] === true) return;
-  let target: Cell | undefined = preferCell ? cells[preferCell] : undefined;
-  if (!target) {
-    target = Object.values(cells)
-      .filter((c) => (c.shapes ?? []).length === 0 && (c.position ?? 'auto') === 'auto')
-      .sort((a, b) => a.row - b.row || a.column - b.column)[0];
-  }
-  if (!target) {
+  const r = placeInGrid(g!, id, ctx.newId, at, preferCell);
+  if (r.note)
     ctx.warn(
-      `grid ${ctx.describe(gridId)} has no free cell for ${ctx.describe(id)}; Penpot adds a track for it on the next edit in the editor`,
+      `${ctx.describe(id)}: ${r.note} in grid ${ctx.describe(gridId)}; placed in the next free cell`,
     );
-    return;
-  }
-  ctx.mod(gridId, {
-    layoutGridCells: { ...cells, [target.id]: { ...target, shapes: [id] } },
-  });
+  ctx.mod(gridId, r.attrs);
 }
 
 /** The grid cell holding `id`, if any. */

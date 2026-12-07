@@ -60,6 +60,11 @@ describe("topLevel: 'page': artboards", () => {
     );
     expect(named(screen, 'Screen')).toMatchObject({ x: 1000, width: 390 });
     expect(named(screen, 'Set')).toMatchObject({ x: 1490 });
+    // without a width of its own the screen is that wide too (it does not hug)
+    const bare = await page(
+      `<div data-name="Phone" data-viewport="390" style="display:flex;flex-direction:column"><p>Short</p></div>`,
+    );
+    expect(named(bare, 'Phone')).toMatchObject({ width: 390 });
     const wide = await page(
       `<div data-name="Wide" style="width:100%;height:10px;display:flex"></div>`,
     );
@@ -243,8 +248,9 @@ describe("topLevel: 'page': the page board is the document's <body>", () => {
       layoutFlexDir: 'column',
     });
     expect(named(built, 'Container')).toMatchObject({
-      x: 1120,
-      width: 1200,
+      // content-box, as in a browser: 1200 + 2 × 24 padding
+      x: 1096,
+      width: 1248,
       layoutItemHSizing: 'fix',
     });
     expect(named(built, 'Container')['layoutItemAlignSelf']).toBe('center');
@@ -262,7 +268,9 @@ describe("topLevel: 'page': the page board is the document's <body>", () => {
     expect(named(built, 'Page')['layout']).toBeUndefined();
     expect(named(built, 'Section')).toMatchObject({ y: 140 });
     expect(Number(named(built, 'Section')['height'])).toBeLessThan(30);
-    expect(named(built, 'Footer')['y']).toBe(140 + Number(named(built, 'Section')['height']));
+    // the h2's bottom margin (UA 0.83em) collapses through the section too
+    const bottom = 140 + Number(named(built, 'Section')['height']);
+    expect(Number(named(built, 'Footer')['y']) - bottom).toBeCloseTo(16.6, 0);
   });
 
   it("body's class, style and rules apply: body > header, .dark h2, its background and colour", async () => {
@@ -281,9 +289,10 @@ describe("topLevel: 'page': the page board is the document's <body>", () => {
     const centred = await page(
       `<html><head><style>body{max-width:960px;margin:0 auto;padding:24px}</style></head><body><header data-name="Header" style="height:20px"></header><section data-name="Section" style="height:40px"></section></body></html>`,
     );
-    expect(named(centred, 'Page')['width']).toBe(960);
-    expect(named(centred, 'Header')).toMatchObject({ x: 1024, width: 912 });
-    expect(centred.warnings.join('\n')).toContain('page board "Page" at 960px (its own width)');
+    // content-box, as in a browser: 960 + 2 × 24 padding
+    expect(named(centred, 'Page')['width']).toBe(1008);
+    expect(named(centred, 'Header')).toMatchObject({ x: 1024, width: 960 });
+    expect(centred.warnings.join('\n')).toContain('page board "Page" at 1008px (its own width)');
     const grid = await page(
       `<html><head><style>body{min-height:100vh;display:grid;place-items:center;background:#e5e7eb}</style></head><body><div data-name="Card" style="padding:32px;background:#fff"><p>Welcome back</p></div></body></html>`,
     );
@@ -334,11 +343,11 @@ header{display:flex;justify-content:space-between;align-items:center;padding:20p
     expect(roots(built)).toEqual(['Page']);
     // the header spans its 1100px container: space-between puts the nav at the end
     const header = named(built, 'Header');
-    expect(header).toMatchObject({ x: 1194, width: 1052, layoutJustifyContent: 'space-between' });
+    expect(header).toMatchObject({ x: 1170, width: 1100, layoutJustifyContent: 'space-between' });
     const nav = named(built, 'Nav');
-    expect(Number(nav['x']) + Number(nav['width'])).toBeCloseTo(1194 + 1052, 0);
+    expect(Number(nav['x']) + Number(nav['width'])).toBeCloseTo(1170 + 1100, 0);
     // the fr grid keeps the container's width; the cards share it, side by side
-    expect(named(built, 'Features')['width']).toBe(1052);
+    expect(named(built, 'Features')['width']).toBe(1100);
     const cards = ['C1', 'C2', 'C3'].map((n) => named(built, n));
     for (const c of cards) expect(Number(c['width'])).toBeGreaterThan(330);
     expect(Number(cards[1]!['x'])).toBeGreaterThan(Number(cards[0]!['x']) + 330);
@@ -350,12 +359,44 @@ header{display:flex;justify-content:space-between;align-items:center;padding:20p
     expect(hero['layoutItemVSizing']).toBe('fix');
   });
 
-  it('headings and lists keep the browser defaults (margins reset)', async () => {
+  it('headings, paragraphs and lists keep the browser defaults, margins included', async () => {
     const built = await page(
       `<main data-name="Main"><h3 data-name="H">Fast</h3><ul data-name="List"><li>One</li><li>Two</li></ul></main>`,
     );
     expect(leaf(built, 'H')).toMatchObject({ size: 18.72, weight: '700' });
-    expect(named(built, 'H')['y']).toBe(50);
+    expect(named(built, 'H')['y']).toBeCloseTo(50 + 18.72, 1);
     expect(built.shapes.filter((s) => s.name === 'Marker')).toHaveLength(2);
+  });
+});
+
+describe("topLevel: 'page': file images", () => {
+  const ID = '11111111-2222-3333-4444-555555555555';
+  const img = (style = '') =>
+    `<img data-name="Photo" style="${style}" src="penpot-media:${ID}" data-penpot-media-id="${ID}" data-penpot-media-width="800" data-penpot-media-height="600" data-penpot-media-type="image/png">`;
+
+  it('a top-level image is an artboard at its natural size (it never loads in the sandbox)', async () => {
+    const built = await page(img());
+    expect(roots(built)).toEqual(['Photo']);
+    const photo = named(built, 'Photo');
+    expect(photo).toMatchObject({ type: 'rect', width: 800, height: 600 });
+    expect((photo['fills'] as Rec[])[0]!['fillImage']).toMatchObject({ id: ID, width: 800 });
+  });
+
+  it('CSS sizes win; height:auto keeps the aspect ratio', async () => {
+    const built = await page(
+      `<div data-name="Card" style="width:300px">${img('width:100%;height:auto')}</div>`,
+    );
+    expect(named(built, 'Photo')).toMatchObject({ width: 300, height: 225 });
+  });
+
+  it('a url(penpot-media:<id>) background with BuildContext.media is an image fill', async () => {
+    const built = await page(
+      `<div data-name="Hero" style="width:400px;height:200px;background:url(penpot-media:${ID}) center/cover"></div>`,
+      { media: { [ID]: { width: 800, height: 600, mtype: 'image/png' } } },
+    );
+    expect((named(built, 'Hero')['fills'] as Rec[])[0]!['fillImage']).toMatchObject({
+      id: ID,
+      keepAspectRatio: true,
+    });
   });
 });

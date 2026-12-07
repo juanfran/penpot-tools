@@ -3,6 +3,7 @@ import type { MeasuredNode } from '../types';
 import { WALKER_SOURCE } from './walk';
 import { LIST_MARKERS_SOURCE, listMarkerWarning } from './list-markers';
 import { packTops, TOPS_SOURCE, type TopsOptions } from './tops';
+import { FORM_CONTROLS_SOURCE } from './form-controls';
 import { autoFontsCssFor, type FetchOptions } from './font-loader';
 import {
   blockedRequestWarnings,
@@ -52,18 +53,20 @@ img, video { max-width: 100%; height: auto; }
 `.trim();
 
 /**
- * The reset of a page import (`tops: page`): {@link PREFLIGHT_CSS} without
- * its heading and list rules. An HTML page is laid out as a browser shows
- * it: an unstyled `<h3>` keeps its size and weight, a `<ul>` its bullets and
- * indent (`measure/list-markers.ts` makes them layers); margins stay reset.
+ * The base style of a page import (`tops: page`): none of
+ * {@link PREFLIGHT_CSS}'s reset. An HTML page is laid out as a browser shows
+ * it: content-box sizing, heading sizes and margins, paragraph margins, list
+ * bullets and indent (`measure/list-markers.ts` makes them layers), link
+ * colour and underline. Only body's margin goes (the page board is body)
+ * and the default family is a sans-serif (Penpot substitutes unknown
+ * families with a sans).
  */
-export const PAGE_PREFLIGHT_CSS = PREFLIGHT_CSS.replace(
-  'h1, h2, h3, h4, h5, h6 { font-size: inherit; font-weight: inherit; }\n',
-  '',
-).replace(
-  'ol, ul, menu { list-style: none; margin: 0; padding: 0; }',
-  'ol, ul, menu { margin: 0; }',
-);
+export const PAGE_PREFLIGHT_CSS = `
+html {
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+}
+body { margin: 0; }
+`.trim();
 
 /**
  * Width of the measuring viewport (`MeasureInput.maxWidth` / `BuildContext.maxWidth`
@@ -177,6 +180,17 @@ export interface SizeOverride {
   /** `align-self` (a text sized to its content, placed like its text-align). */
   alignSelf?: string;
 }
+
+/** `<img data-penpot-media-width/height>` without `width` / `height` attributes gets them. */
+const MEDIA_SIZE_SOURCE = `(() => {
+  for (const img of Array.from(document.querySelectorAll('img[data-penpot-media-width][data-penpot-media-height]'))) {
+    const w = parseInt(img.getAttribute('data-penpot-media-width') || '', 10);
+    const h = parseInt(img.getAttribute('data-penpot-media-height') || '', 10);
+    if (!(w > 0 && h > 0) || img.hasAttribute('width') || img.hasAttribute('height')) continue;
+    img.setAttribute('width', String(w));
+    img.setAttribute('height', String(h));
+  }
+})()`;
 
 /** `:nth-child` selector of an element under `#penpot-inner`. */
 function pathSelector(path: readonly number[]): string {
@@ -463,6 +477,12 @@ async function measureIn(
     );
 
     const sanitizeWarnings = (await page.evaluate(SANITIZE_DOM_SOURCE)) as string[];
+    // A file image (`penpot-media:`) never loads here: its media size stands
+    // in for the natural size (the width / height attributes, which CSS
+    // overrides and which give `height: auto` its aspect ratio).
+    await page.evaluate(MEDIA_SIZE_SOURCE);
+    // inputs, selects, checkboxes: drawn as boxes holding their text (form-controls.ts)
+    await page.evaluate(FORM_CONTROLS_SOURCE);
 
     await page.evaluate(async () => {
       // See screenshot.ts for the rationale — `@font-face` is lazy, so we have

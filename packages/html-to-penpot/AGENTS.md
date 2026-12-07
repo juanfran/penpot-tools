@@ -55,6 +55,13 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
    strut and every run's font and text). With `penpotBaseUrl` the page uses the instance's own
    font files (`build/fonts.ts`): unknown families map to Penpot's
    substitute, unstyled text to `sourcesanspro`.
+   Before the walk, `measure/form-controls.ts` replaces each form control
+   (content no DOM node holds) by a `div` drawn the same, at Chromium's box:
+   inputs / textarea hold their value or placeholder (its colour), a select
+   its option and a `▾`, a checkbox / radio is a bordered box (accent fill
+   and white tick / dot when checked), submit / reset inputs their label;
+   `<img data-penpot-media-*>` without `width` / `height` attributes get
+   the media size (a file image never loads in the sandbox).
    Before the walk, `measure/list-markers.ts` turns each `::marker` (pseudo
    content no DOM API reports) into elements placed where Chromium draws it:
    `outside` → the item is a flex row of a fixed-width `Marker` text (moved
@@ -66,9 +73,12 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
    `list-markers.integration.test.ts` diffs it against Chromium's own markers,
    the live conformance test against Penpot's render.
    The preflight sets `list-style: none` on `ul`/`ol`: no marker by default;
-   a page import (`topLevel: 'page'`, `PAGE_PREFLIGHT_CSS`) keeps the
-   browser's list styles and heading sizes / weights (margins stay reset):
-   an HTML page imports as a browser shows it.
+   a page import (`topLevel: 'page'`, `PAGE_PREFLIGHT_CSS`) has no reset:
+   an HTML page imports as a browser shows it — `content-box` sizing,
+   heading / paragraph / list margins, list bullets and indent, link colour
+   and underline (only body's margin goes: body is the page board; the
+   default family is a sans). Copies' stand-ins stay `border-box` (Penpot
+   sizes are border boxes).
 2. `build/tree.ts` → shapes in DOM order (parents first); each parent's
    `shapes` holds the paint order. Geometry (`build/geometry.ts`): ancestor ·
    own matrices applied to the box; rotation/flip via `computeShapeGeometry`
@@ -267,6 +277,14 @@ written on N boards with a border: …`), not one per board. The markup
   (`markup` `map.ts` `mapPadding`, `serialize.ts`), so it round-trips.
   Geometric helpers (`layoutPadding`, content boxes) still include the
   border: they place children where Chromium did.
+- **Right to left** (`direction: rtl`, e.g. `<html dir="rtl">`): Penpot has
+  no writing direction. An rtl `row` is stored `row-reverse` (its start is
+  the right edge) and an rtl `row-reverse` `row`; an rtl column mirrors
+  `align-items` / `align-self` start ↔ end. Penpot's reverse directions only
+  reverse the order (`start` stays left / top), so on a reverse board
+  `justify-content` start ↔ end is mirrored (CSS's main start is the right /
+  bottom there). Texts keep `direction: rtl`. A
+  grid's columns come out mirrored (warned).
 - **Flex child order:** the DOM order reversed, for every direction. Penpot
   lays out the last of `shapes` first for `row`/`column`
   (`layout_data.cljc`); real files show `row-reverse` children with ascending
@@ -407,7 +425,8 @@ half `TOPS_SOURCE` is a string like the walker): every root is its own
 `data-viewport`, a component: `data-main` / `data-variants` / a copy,
 inline-level, a picture, a lone text) are laid out each in a grid column of
 its own (`data-viewport`, else the page width; `justify-items: start`):
-no width = fit-content (hugs, `hugOutsideLayout` via `data-penpot-hug`),
+no width = fit-content (hugs, `hugOutsideLayout` via `data-penpot-hug`; a
+`data-viewport` screen without a width fills its column instead),
 wrapping at the column. One that cannot hug (`fr` / `%` / `auto-fill` grid
 columns, `%` flex children: Penpot would collapse it) or measures ~0 wide
 is fixed at its max-content width (at most its column), else the column

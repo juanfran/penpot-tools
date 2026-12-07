@@ -183,7 +183,9 @@ function describe(weight: number, style: FontStyle): string {
  *   the display name (`Source Sans Pro`) or the font id (`gfont-inter`).
  *   Team (custom) fonts win over builtin, builtin over Google.
  * - A family list is tried in order; the first known family wins.
- * - CSS generic families map through {@link GENERIC_FAMILY_MAP}.
+ * - CSS generic families map through {@link GENERIC_FAMILY_MAP}, unless an
+ *   unknown family before them has a substitute (`Arial, sans-serif` →
+ *   Arimo, as `Arial`).
  * - Missing family → a metric-compatible substitute ({@link FAMILY_SUBSTITUTES}),
  *   else a fuzzy name match, else Penpot's default (`sourcesanspro`); always with
  *   a `warning`.
@@ -225,6 +227,16 @@ export function resolveFont(
       return withVariant(direct, note);
     }
     const generic = GENERIC_FAMILY_MAP[name.toLowerCase()];
+    // `Arial, sans-serif` takes Arial's substitute (Arimo), as `Arial` alone
+    // does: the same family never maps two ways in one design
+    const sub = generic && skipped.length ? FAMILY_SUBSTITUTES[familyKey(skipped[0]!)] : undefined;
+    const subFont = sub ? lookup(catalog, sub) : undefined;
+    if (subFont)
+      return withVariant(
+        subFont,
+        `font family ${skipped.map((n) => `"${n}"`).join(', ')} is not available in Penpot; using the closest substitute "${subFont.name}"`,
+        subFont.family,
+      );
     if (generic) {
       const font = lookup(catalog, generic) ?? catalog.byId.get(DEFAULT_FONT_ID);
       if (font) {

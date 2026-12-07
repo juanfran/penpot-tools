@@ -12,6 +12,7 @@ import {
 import {
   composePlans,
   planLinkMatching,
+  type GridCellPlace,
   type LinkReport,
   type ReplicaFile,
   type Uuid,
@@ -22,7 +23,9 @@ import {
   fontCatalog,
   markupTextOptions,
   readSnapshot,
+  rememberUpload,
   uploadedMedia,
+  type EngineContext,
 } from '../../runtime.ts';
 import { prewarmRenderer } from '../../shots.ts';
 import { requireWriteToken } from '../../state.ts';
@@ -47,10 +50,69 @@ import {
 } from '../target.ts';
 import { libsOf } from './components.ts';
 import { BulkGuardError, removalCheck, removedLayers } from './bulk-guard.ts';
+import { uploadMarkupImages, type UploadedImage } from './markup-images.ts';
 import { runWrite } from './run.ts';
 import { WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
 
 const ROOT = '00000000-0000-0000-0000-000000000000';
+
+/** `cell` of an import into a grid: 1-based row / column (+ spans), or an area name. */
+function gridCell(c: Record<string, number | string>): GridCellPlace {
+  const out: GridCellPlace = {};
+  for (const [k, v] of Object.entries(c)) {
+    if (k === 'area' && typeof v === 'string') out.area = v;
+    else if (
+      ['row', 'column', 'rowSpan', 'columnSpan'].includes(k) &&
+      Number.isInteger(v) &&
+      Number(v) >= 1
+    )
+      out[k as 'row'] = Number(v);
+    else
+      throw new Error(
+        `cell.${k}: expected row, column, rowSpan, columnSpan (integers ≥ 1) or area (a name)`,
+      );
+  }
+  if (out.area === undefined && out.row === undefined && out.column === undefined)
+    throw new Error('cell: give row and/or column, or area');
+  return out;
+}
+
+/** Per file: image bytes (sha-256) already uploaded by write_markup in this process. */
+const uploadedByHash = new Map<string, Map<string, UploadedImage>>();
+
+/**
+ * The markup's data: / file / http(s) images uploaded (dry run: only read)
+ * and rewritten to `penpot-media:<id>` (`markup-images.ts`).
+ */
+async function markupImages(
+  markup: string,
+  ctx: EngineContext,
+  fileId: string,
+  dryRun: boolean | undefined,
+): Promise<Awaited<ReturnType<typeof uploadMarkupImages>>> {
+  let known = uploadedByHash.get(fileId);
+  if (!known) uploadedByHash.set(fileId, (known = new Map()));
+  const client = ctx.client;
+  return uploadMarkupImages(markup, {
+    known: dryRun ? new Map(known) : known,
+    ...(dryRun || !client.uploadMedia
+      ? {}
+      : {
+          upload: async (bytes: Uint8Array, name: string, type: string) => {
+            const m = await client.uploadMedia!(fileId as Uuid, bytes, name, type);
+            const info = {
+              id: m.id,
+              name: m.name,
+              width: m.width,
+              height: m.height,
+              mtype: m.mtype,
+            };
+            rememberUpload(fileId, info);
+            return info;
+          },
+        }),
+  });
+}
 
 /** Uploaded media → `file.data.media`, so patch markup can reference it right away. */
 function withUploads(file: ReplicaFile): ReplicaFile {
@@ -149,6 +211,10 @@ export function registerWriteMarkupTool(server: McpServer): void {
           ),
         above: z.string().optional(),
         below: z.string().optional(),
+        cell: z
+          .record(z.string(), z.union([z.number(), z.string()]))
+          .optional()
+          .describe('import into a grid: {row, column, rowSpan?, columnSpan?} | {area}'),
         tokenize: z
           .boolean()
           .optional()
@@ -184,12 +250,22 @@ export function registerWriteMarkupTool(server: McpServer): void {
       const token = await requireWriteToken(ids.fileId);
       const ctx = await engine(token);
       if (args.screenshot && !args.dryRun) prewarmRenderer(ctx);
+      // data: / file / http(s) images: uploaded, rewritten to penpot-media:<id>
+      const images = await markupImages(args.markup, ctx, ids.fileId, args.dryRun);
+      const markupSrc = images.markup;
       const current = withUploads(await ctx.store.get(ids.fileId as never));
+      // a dry run uploads nothing: its made-up ids stand for the images
+      if (args.dryRun)
+        for (const m of Object.values(images.media)) {
+          const media = ((current.data as { media?: Record<string, unknown> }).media ??= {});
+          media[m.id] ??= { ...m };
+        }
+      const imageLines = images.summary ? [images.summary] : [];
       // A patch without its header line: the target is the one root
       // element's data-id (never the whole page, whose top-level layers
       // would be placed where that markup does not say).
       const headerless = mode === 'patch' && !header.target;
-      const inferred = headerless && !args.target ? existingRoot(current, args.markup) : undefined;
+      const inferred = headerless && !args.target ? existingRoot(current, markupSrc) : undefined;
       const pageId =
         inferred && !args.pageId
           ? pageForShapes(current, undefined, [inferred], ids.pageId).pageId
@@ -198,13 +274,14 @@ export function registerWriteMarkupTool(server: McpServer): void {
       const penpot = await markupTextOptions(ctx, current.teamId);
       const warnings: string[] = [];
       // `data-component` may name a library component
-      const libraries = /data-(component|variant)/.test(args.markup)
+      const libraries = /data-(component|variant)/.test(markupSrc)
         ? await libsOf(ctx, current)
         : [];
 
       if (mode === 'import') {
         const parentId = args.target && args.target !== 'page' ? args.target : undefined;
-        const media = mediaForImport(args.markup, mediaOfFile(current));
+        const fileMedia = mediaOfFile(current);
+        const media = mediaForImport(markupSrc, fileMedia);
         if (media.unknown.length)
           return fail(
             `write_markup: penpot-media:${media.unknown.join(', penpot-media:')} is not an image of this file (upload_media returns the ids; list_assets lists the file's). Nothing was written.`,
@@ -218,10 +295,19 @@ export function registerWriteMarkupTool(server: McpServer): void {
           ...(args.index !== undefined ? { index: args.index } : {}),
           ...(args.above ? { above: args.above as never } : {}),
           ...(args.below ? { below: args.below as never } : {}),
+          ...(args.cell ? { cell: gridCell(args.cell) } : {}),
           markup: media.markup,
           ...(penpot ? { penpot } : {}),
           ...(libraries.length ? { libraries } : {}),
-          build: { fontCatalog: catalog },
+          build: {
+            fontCatalog: catalog,
+            media: Object.fromEntries(
+              Object.entries(fileMedia).map(([id, m]) => [
+                id,
+                { width: Number(m.width), height: Number(m.height), mtype: String(m.mtype) },
+              ]),
+            ),
+          },
         });
         // Where each root landed, read from the written file (after the layout pass).
         const created = (written: ReplicaFile | undefined) =>
@@ -262,7 +348,9 @@ export function registerWriteMarkupTool(server: McpServer): void {
           screenshot: args.screenshot,
           basedOn: args.basedOn,
           targetLine: targetLine(current, pageId, ids, parentId ? ` · into ${parentId}` : ''),
+          warnings: images.failures,
           extra: (written) => [
+            ...imageLines,
             ...created(written),
             ...(link ? [`tokenize: ${(link as LinkReport).summary}`] : []),
             ...(hint ? [hint] : []),
@@ -280,7 +368,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
         const name = (current.data.pagesIndex[pageId as never]?.objects as never)?.[target]?.[
           'name'
         ];
-        const dropped = /Editable markup of/.test(args.markup)
+        const dropped = /Editable markup of/.test(markupSrc)
           ? ' (get_html puts it right above "Editable markup of…": send its text back whole)'
           : '';
         const how =
@@ -310,7 +398,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
         );
       }
       // Anything above the header (a title line, notes) is not markup.
-      const cut = fromHeader(args.markup);
+      const cut = fromHeader(markupSrc);
       if (/<[a-z]/i.test(cut.dropped)) {
         warnings.push(
           `ignored ${cut.dropped.length} chars before the <!-- penpot … --> header (elements go after it): "${cut.dropped.slice(0, 60)}"`,
@@ -361,7 +449,14 @@ export function registerWriteMarkupTool(server: McpServer): void {
                 `write_markup patch: nothing to write (markup equals the file) · revn ${current.revn}`,
                 targetLine(current, pageId, ids, ` · target ${target}`),
                 ...(() => {
-                  const all = [...new Set([...warnings, ...plan.warnings, ...takeCallNotices()])];
+                  const all = [
+                    ...new Set([
+                      ...images.failures,
+                      ...warnings,
+                      ...plan.warnings,
+                      ...takeCallNotices(),
+                    ]),
+                  ];
                   return all.length
                     ? [`warnings (${all.length}):`, ...all.map((w) => `- ${w}`)]
                     : [];
@@ -382,11 +477,12 @@ export function registerWriteMarkupTool(server: McpServer): void {
         screenshot: args.screenshot,
         basedOn: args.basedOn,
         targetLine: targetLine(current, pageId, ids, ` · target ${target}`),
-        warnings,
+        warnings: [...images.failures, ...warnings],
         ...(header.rev !== undefined && header.read
           ? { markup: { rev: header.rev, read: header.read } }
           : {}),
         extra: [
+          ...imageLines,
           ...(plan.instances ? [instancesLine(plan.instances)] : []),
           ...(plan.diff.some((d) => d.kind === 'created')
             ? [

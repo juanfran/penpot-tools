@@ -357,7 +357,14 @@ async function inPageMeasure(
             safeguard = false;
           } else if (rects.length > 1 || splitByWords) {
             push(prev, current);
-            brokeInSpan = rects.length > 1;
+            // Two rects on one line are two bidi runs (digits in an rtl
+            // paragraph), not a wrap: a new fragment, the same line.
+            const first = rects[0]!;
+            const lastRect = rects[rects.length - 1]!;
+            brokeInSpan =
+              rects.length > 1 &&
+              Math.abs(lastRect.top + lastRect.height / 2 - (first.top + first.height / 2)) >
+                0.5 * pitch;
             if (splitByWords) to++;
             from = to;
             current = '';

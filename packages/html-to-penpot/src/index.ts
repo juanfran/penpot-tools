@@ -478,6 +478,7 @@ export async function buildShapesFromHtml(
           : {}),
       ...(ctx.fontCatalog ? { fontCatalog: ctx.fontCatalog } : {}),
       ...(ctx.tokens ? { tokens: ctx.tokens } : {}),
+      ...(ctx.media ? { media: ctx.media } : {}),
       typographies: {
         resolved: typographies.resolved,
         fileId: ctx.typographies?.fileId,

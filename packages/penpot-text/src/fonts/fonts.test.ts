@@ -161,6 +161,10 @@ describe('resolveFont', () => {
     const unknown = resolveFont({ family: 'Zzzzqqq' });
     expect(unknown.fontId).toBe('sourcesanspro');
     expect(unknown.warning).toMatch(/default/);
+    // a generic fallback after a family with a substitute: the substitute, as alone
+    expect(resolveFont({ family: 'Arial, sans-serif' }).fontFamily).toBe('Arimo');
+    expect(resolveFont({ family: 'Arial' }).fontFamily).toBe('Arimo');
+    expect(resolveFont({ family: 'Zzzzqqq, sans-serif' }).fontId).toBe('sourcesanspro');
   });
 
   it('picks the nearest variant, style first, ties to the heavier weight', () => {

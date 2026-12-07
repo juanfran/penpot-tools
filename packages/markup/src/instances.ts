@@ -311,6 +311,10 @@ export function extractInstances(
           defaults.set('min-height', `${size.height}px`);
       }
     }
+    // a copy is a Penpot board: its size is its border box (a page import
+    // lays the author's CSS out content-box, as a browser does)
+    if (opts.mode === 'import' && !style.has('box-sizing'))
+      defaults.set('box-sizing', 'border-box');
     if (defaults !== slot && defaults.size)
       standIn.push(`:where([${INSTANCE_ATTR}="${key}"]){${serializeStyle(defaults)}}`);
     if (flex && !grows(style) && !slot.has('flex-shrink')) slot.set('flex-shrink', '0');

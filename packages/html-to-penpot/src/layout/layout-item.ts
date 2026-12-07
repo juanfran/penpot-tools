@@ -1,7 +1,7 @@
 import type { LayoutItemSizing } from '@penpot-tools/converter/types';
 import type { MeasuredNode, PickedComputedStyle } from '../types';
 import { parseNumber, parsePx } from '../build/css';
-import { ALIGN_ITEMS } from './flex';
+import { ALIGN_ITEMS, mirrorAlign } from './flex';
 
 export interface LayoutItemFields {
   layoutItemHSizing?: LayoutItemSizing;
@@ -202,7 +202,10 @@ export function layoutItemFromComputed(
   }
 
   if (alignSelf && ALIGN_ITEMS[alignSelf] && !opts.grid) {
-    out.layoutItemAlignSelf = ALIGN_ITEMS[alignSelf] as LayoutItemFields['layoutItemAlignSelf'];
+    const self = ALIGN_ITEMS[alignSelf] as LayoutItemFields['layoutItemAlignSelf'];
+    // an rtl column's cross start is the right edge (layout/flex.ts)
+    out.layoutItemAlignSelf =
+      parentStyle.direction === 'rtl' && !isRow(parentStyle) ? mirrorAlign(self) : self;
   }
   if (childStyle.position === 'absolute' || childStyle.position === 'fixed') {
     out.layoutItemAbsolute = true;

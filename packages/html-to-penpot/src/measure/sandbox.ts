@@ -106,8 +106,8 @@ export function blockedRequestWarnings(blocked: readonly string[]): string[] {
     .map(
       (url) =>
         `blocked request to ${shortUrl(url)} — the measurement sandbox only loads data:/blob: URLs, ` +
-        `Google Fonts and the Penpot instance's fonts/media. Upload images with \`upload_media\` ` +
-        `(or inline them as data: URLs); the layout was measured without this resource.`,
+        `Google Fonts and the Penpot instance's fonts/media; the layout was measured without this resource. ` +
+        `Images: use src="penpot-media:<id>" (write_markup uploads data:, file and http(s) images itself; upload_media uploads files).`,
     );
   if (unique.length > MAX_BLOCKED_WARNINGS) {
     warnings.push(`blocked ${unique.length - MAX_BLOCKED_WARNINGS} more request(s).`);
