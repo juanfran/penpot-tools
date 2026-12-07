@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { flexOrder, solveFlex, type FlexChild } from './flex.ts';
-import { solveFlexCljs } from './flex-cljs.ts';
+import { cljsFlexContentBounds, solveFlexCljs } from './flex-cljs.ts';
 import { solveGridCljs } from './grid-cljs.ts';
 import { solveGrid, type GridInput } from './grid.ts';
 import { containerProps, itemProps, type ContainerProps } from './props.ts';
@@ -131,6 +131,28 @@ describe('solveFlexCljs (the editor with the SVG renderer)', () => {
     // (a fill flex board's content only counts in a grid)
     expect(res['g']!.width).toBeCloseTo(120 + 14.995, 6);
     expect(res['f']!.width).toBeCloseTo(0.01 + 14.995, 6);
+  });
+});
+
+describe('cljsFlexContentBounds', () => {
+  it("a fill child's shift ends with its wrap line when asked (perLine); Penpot carries it over", () => {
+    // row wrap, 100 wide: fill a (90) on line 1, fixed b (85) on line 2
+    const input = {
+      box: { x: 0, y: 0, width: 100, height: 40 },
+      props: props({ wrap: true }),
+      autoW: false,
+      autoH: false,
+      children: [child('a', 90, 20, { hFill: true }), child('b', 85, 20)],
+    };
+    const boxes = new Map([
+      ['a', { x: 0, y: 0, width: 90, height: 20 }],
+      ['b', { x: 0, y: 20, width: 85, height: 20 }],
+    ]);
+    const pad = { top: 0, right: 0, bottom: 0, left: 0 };
+    // Penpot: b (next line) is shifted back by a's width + min, so the
+    // content follows a's width (90 + 2 × 0.01), not b's 85
+    expect(cljsFlexContentBounds(input, boxes, pad)!.width).toBeCloseTo(90.02, 6);
+    expect(cljsFlexContentBounds(input, boxes, pad, true)!.width).toBeCloseTo(85, 6);
   });
 });
 

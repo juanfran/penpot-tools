@@ -666,7 +666,8 @@ export class PenpotClient implements PenpotWriteClient {
    * renderer setting and, only when they leave it to the team (no renderer
    * switch, no instance-wide `feature-render-wasm`), the team's
    * `render-wasm/v1`. Cached for a minute (the setting can change), per team
-   * only when the team decides. A read that fails counts as Penpot's
+   * only when the team decides; the instance flags are read once per client
+   * (they change only with a redeploy). A read that fails counts as Penpot's
    * default for what it lacks and is cached for {@link RENDERER_RETRY_MS}
    * only, so it is retried soon without one per write.
    */
