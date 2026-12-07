@@ -95,6 +95,11 @@ Each rule here cost an earlier run its machine or its results.
 
    Otherwise the verdict is `blocked` with the output; stop.
 
+   Run doctor again after any failed or surprising drive, before blaming the
+   change: a full disk, a Valkey that stopped accepting writes or a backend
+   out of memory make every call fail the same way a bug does. A failure
+   counts only when doctor still passes right after it.
+
 2. **Checklist.** Build your own requirements list: every statement of the
    spec and every documented contract it touches, each with its source
    (`spec: "…"`, `docs/write-engine.md#rules: "…"`). Then compare it with the
@@ -137,6 +142,11 @@ Each rule here cost an earlier run its machine or its results.
      unchanged `get_html({editable:true})` round trip writes nothing;
      `dryRun` leaves the `revn` alone; `undo({writeId})` restores the
      snapshot.
+   - **What a dry run really skips:** observe it instead of trusting the
+     name. A `dryRun` call must leave the `revn`, the file's media list
+     (`get-file` `:media`), the undo journal directory and the project's file
+     list unchanged, and fetch no image URL it would not fetch for real. Any
+     upload, journal entry or new file it leaves behind is a finding.
    - **Safety contract** ([architecture.md](../../../docs/architecture.md#safety)):
      preconditions refuse a write over a concurrent change, bulk guards hold,
      nothing is deleted unasked, whatever cannot be expressed shows up in
@@ -161,6 +171,15 @@ Each rule here cost an earlier run its machine or its results.
 Done when every checklist item has an outcome with evidence, every applicable
 probe is run or listed in `pending`, every seeded project and file is deleted
 or listed with `deleted: false` and why, and `verdict.json` exists.
+
+## What the instance proves
+
+`ppv` runs a released Penpot (2.19.5) with the SVG renderer. A pass there
+does not prove behavior on the devenv's `develop` build, on the WASM
+renderer, or on design.penpot.app. When the spec touches one of those
+(a new backend feature, `render-wasm` layout, a flag only `develop` has),
+either drive that instance too or list it in `pending` with what stays
+unproven.
 
 ## Verdict
 
