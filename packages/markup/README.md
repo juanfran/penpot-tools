@@ -223,12 +223,16 @@ column: `data-viewport`, else the page width); one that cannot hug (`fr` /
 `%` grid columns, `%` flex children) or measures ~0 wide is fixed at its
 max-content width (at most its column), else its column, warned. Anything
 else is one flowing document (a block without a width: `header` / `main` /
-`footer`, sections, two texts): ONE page board holding those elements (and
-the document's positioned ones), named `name`, `<body data-name>`, else
-`Page`, with the body's background, as wide as the page
-(`<body data-viewport>`, else 1440), a flex column when that keeps the CSS
-flow (block children, no collapsing margins), else a plain board; a document
-of one element is that element at the page width. Both are warned with how
+`footer`, sections, two texts): the page's own `<body>` (its class, style
+and data attributes and `body` rules apply) is ONE page board holding those
+elements (and the document's positioned ones), named `name`, `<body
+data-name>`, else `Page`, as wide as the page (`<body data-viewport>`, else
+1440), a flex column when that lays them out exactly as the CSS flow (a
+`margin: 0 auto` container keeps its width), else a plain board; a flex /
+grid body keeps its layout. A document of one element is that element at
+the page width, unless body paints or lays it out. `vh` is a screen's
+height (900; `data-viewport="1440x900"`; warned). Headings and lists keep
+the browser's sizes and bullets; margins are reset. Both are warned with how
 to get separate boards. A single top-level `data-viewport` is also the
 measuring viewport (media queries, `vw`). An artboard with `left` / `top`
 (not both 0) is placed at those page coordinates (warned when over existing

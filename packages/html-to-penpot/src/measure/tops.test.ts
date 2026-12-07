@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { MeasuredNode } from '../types';
-import { bodyAttrs, bodyViewport, packTops, ROW_ATTR, slotWidth, viewportsIn } from './tops';
+import {
+  bodyAttrs,
+  bodyViewport,
+  packTops,
+  ROW_ATTR,
+  screenHeight,
+  screenHeightIn,
+  slotWidth,
+  viewportHeightOf,
+  viewportsIn,
+} from './tops';
 
 const node = (
   index: number,
@@ -53,11 +63,21 @@ describe('data-viewport', () => {
     ).toEqual([390, 1024]);
   });
 
-  it('reads the body: data-viewport, data-name, style', () => {
+  it('reads the body: data-viewport, data-name', () => {
     const html = `<body data-viewport="1440" data-name="Home" style="background:#fafafa"><div data-viewport="390"></div></body>`;
     expect(bodyViewport(html)).toBe(1440);
-    expect(bodyAttrs(html)).toEqual({ name: 'Home', style: 'background:#fafafa' });
+    expect(bodyAttrs(html)).toEqual({ name: 'Home' });
     expect(bodyViewport('<div data-viewport="390"></div>')).toBeUndefined();
     expect(bodyAttrs('<div></div>')).toEqual({});
+  });
+
+  it('a screen height: data-viewport="WxH", else from the width', () => {
+    expect(viewportHeightOf('1440x900')).toBe(900);
+    expect(viewportHeightOf('390 × 700')).toBe(700);
+    expect(viewportHeightOf('1440')).toBeUndefined();
+    expect([390, 768, 1440].map(screenHeight)).toEqual([844, 1024, 900]);
+    expect(screenHeightIn('<body data-viewport="1280x720"><main></main></body>', 1280)).toBe(720);
+    expect(screenHeightIn('<div data-viewport="390x600"></div>', 390)).toBe(600);
+    expect(screenHeightIn('<main></main>', 390)).toBe(844);
   });
 });

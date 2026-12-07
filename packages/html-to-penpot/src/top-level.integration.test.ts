@@ -134,7 +134,7 @@ describe("topLevel: 'page': a flowing document", () => {
       expect(named(built, n)['layoutItemHSizing'], n).toBe('fill');
     }
     expect(built.warnings).toContain(
-      '"Header", "Main", "Footer": top-level elements without a width of their own flow as one document: imported as one page board "Home" at the 1200px page width; give each a width (or data-viewport, data-main) to import them as separate boards',
+      '"Header", "Main", "Footer": top-level elements without a width of their own flow as one document: its <body> is imported as one page board "Home" at the 1200px page width; give each a width (or data-viewport, data-main) to import them as separate boards',
     );
   });
 
@@ -203,5 +203,159 @@ describe("topLevel: 'hug' (into a board)", () => {
     );
     expect(Number(named(built, 'Box')['width'])).toBeLessThan(100);
     expect(named(built, 'Empty')['width']).toBe(600);
+  });
+
+  it('vh is a screen height here too: the stored min-height is the height laid out', async () => {
+    const built = await into(
+      `<section data-name="Hero" style="min-height:50vh;display:flex;align-items:center;background:#111"><p>Hi</p></section>`,
+      'flex',
+      false,
+    );
+    expect(named(built, 'Hero')['height']).toBe(450);
+    expect([undefined, 450]).toContain(named(built, 'Hero')['layoutItemMinH']);
+    expect(built.warnings).toContain(
+      'vh units resolve against a 2400×900 screen; the layers keep the px sizes',
+    );
+  });
+});
+
+/** The first leaf of a text: its font size, weight and fill. */
+const leaf = (built: Built, n: string) => {
+  const c = named(built, n)['content'] as {
+    children: { children: { children: Rec[] }[] }[];
+  };
+  const l = c.children[0]!.children[0]!.children[0]!;
+  return {
+    size: Number(l['fontSize']),
+    weight: String(l['fontWeight']),
+    fill: (l['fills'] as Rec[])[0]!['fillColor'],
+  };
+};
+
+describe("topLevel: 'page': the page board is the document's <body>", () => {
+  it('a margin:0 auto container keeps its width, centred, in the flex column', async () => {
+    const built = await page(
+      `<style>.container{max-width:1200px;margin:0 auto;padding:0 24px}</style><nav data-name="Nav" style="height:50px;background:#111"></nav><div class="container" data-name="Container"><section data-name="Hero" style="padding:96px 0;text-align:center"><h1>Ship it</h1></section></div>`,
+    );
+    expect(named(built, 'Page')).toMatchObject({
+      width: 1440,
+      layout: 'flex',
+      layoutFlexDir: 'column',
+    });
+    expect(named(built, 'Container')).toMatchObject({
+      x: 1120,
+      width: 1200,
+      layoutItemHSizing: 'fix',
+    });
+    expect(named(built, 'Container')['layoutItemAlignSelf']).toBe('center');
+    // Tailwind's mx-auto max-w-5xl: same
+    const tw = await page(
+      `<style>.max-w-5xl{max-width:1024px}.mx-auto{margin-left:auto;margin-right:auto}</style><header data-name="Top" style="height:20px"></header><main data-name="Main" class="max-w-5xl mx-auto"><p>Body copy</p></main>`,
+    );
+    expect(named(tw, 'Main')).toMatchObject({ x: 1208, width: 1024 });
+  });
+
+  it('a margin that collapses through a section keeps the CSS flow: a plain board', async () => {
+    const built = await page(
+      `<header data-name="Header" style="height:50px;background:#222"></header><section data-name="Section" style="background:#eee"><h2 style="margin-top:40px;font-size:20px">Features</h2></section><footer data-name="Footer" style="height:30px;background:#222"></footer>`,
+    );
+    expect(named(built, 'Page')['layout']).toBeUndefined();
+    expect(named(built, 'Section')).toMatchObject({ y: 140 });
+    expect(Number(named(built, 'Section')['height'])).toBeLessThan(30);
+    expect(named(built, 'Footer')['y']).toBe(140 + Number(named(built, 'Section')['height']));
+  });
+
+  it("body's class, style and rules apply: body > header, .dark h2, its background and colour", async () => {
+    const built = await page(
+      `<html class="theme"><head><style>.bg{background:#0f172a}.text-white{color:#fff}.dark h2{color:#ff00ff}body > header{display:flex;gap:16px}.theme body{padding-top:8px}</style></head><body class="bg text-white dark"><header data-name="Header"><span>Logo</span><span>Menu</span></header><main data-name="Main"><h2 data-name="Title">Title</h2><p data-name="Copy">Body copy</p></main></body></html>`,
+    );
+    expect(roots(built)).toEqual(['Page']);
+    expect(named(built, 'Page')['fills']).toEqual([{ fillColor: '#0f172a', fillOpacity: 1 }]);
+    expect(named(built, 'Header')['layout']).toBe('flex');
+    expect(named(built, 'Header')['y']).toBe(58);
+    expect(leaf(built, 'Title').fill).toBe('#ff00ff');
+    expect(leaf(built, 'Copy').fill).toBe('#ffffff');
+  });
+
+  it('body max-width / padding / grid lay the page out as in a browser', async () => {
+    const centred = await page(
+      `<html><head><style>body{max-width:960px;margin:0 auto;padding:24px}</style></head><body><header data-name="Header" style="height:20px"></header><section data-name="Section" style="height:40px"></section></body></html>`,
+    );
+    expect(named(centred, 'Page')['width']).toBe(960);
+    expect(named(centred, 'Header')).toMatchObject({ x: 1024, width: 912 });
+    expect(centred.warnings.join('\n')).toContain('page board "Page" at 960px (its own width)');
+    const grid = await page(
+      `<html><head><style>body{min-height:100vh;display:grid;place-items:center;background:#e5e7eb}</style></head><body><div data-name="Card" style="padding:32px;background:#fff"><p>Welcome back</p></div></body></html>`,
+    );
+    expect(roots(grid)).toEqual(['Page']);
+    expect(named(grid, 'Page')).toMatchObject({ width: 1440, height: 900, layout: 'grid' });
+    const card = named(grid, 'Card');
+    expect(Number(card['x']) - 1000 + Number(card['width']) / 2).toBeCloseTo(720, 0);
+    expect(Number(card['y']) - 50 + Number(card['height']) / 2).toBeCloseTo(450, 0);
+  });
+
+  it('components move out of <body> keeping what they inherited from it', async () => {
+    const built = await page(
+      `<html><head><style>body{color:#ff0000;--accent:#00ff00}</style></head><body><div data-name="Btn" data-main="Button" style="padding:8px;border:1px solid var(--accent)"><span data-name="Label">Go</span></div><header data-name="Header" style="height:40px"></header><main data-name="Main" style="height:40px"></main></body></html>`,
+    );
+    expect(roots(built)).toEqual(['Btn', 'Page']);
+    expect(childrenOf(built, 'Page').sort()).toEqual(['Header', 'Main']);
+    expect(leaf(built, 'Label').fill).toBe('#ff0000');
+    expect(named(built, 'Btn')['strokes']).toMatchObject([{ strokeColor: '#00ff00' }]);
+  });
+
+  it('vh is a screen height (900, data-viewport="WxH"), warned', async () => {
+    const hero = `<section data-name="Hero" style="min-height:100vh;background:#111"></section><section data-name="Next" style="height:40px"></section>`;
+    const built = await page(hero);
+    expect(named(built, 'Hero')).toMatchObject({ height: 900, layoutItemVSizing: 'fix' });
+    expect(built.warnings).toContain(
+      'vh units resolve against a 1440×900 screen (data-viewport="1440x<height>" on <body> or the screen sets another height); the layers keep the px sizes',
+    );
+    const phone = await page(`<body data-viewport="390">${hero}</body>`);
+    expect(named(phone, 'Hero')['height']).toBe(844);
+    const set = await page(`<body data-viewport="1280x720">${hero}</body>`);
+    expect(named(set, 'Hero')).toMatchObject({ height: 720, width: 1280 });
+  });
+
+  it('a standard landing page: centred containers, an fr grid of cards, a vh hero', async () => {
+    const built = await page(`<html><head><style>
+body{margin:0;font-family:Inter, sans-serif;color:#111}
+.container{max-width:1100px;margin:0 auto;padding:0 24px}
+header{display:flex;justify-content:space-between;align-items:center;padding:20px 0}
+.hero{min-height:60vh;display:flex;flex-direction:column;justify-content:center;gap:16px;background:#eeeeff}
+.hero h1{font-size:56px;line-height:1.1;margin:0}
+.features{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;padding:64px 0}
+.card{border:1px solid #e5e7eb;border-radius:12px;padding:24px}
+</style></head><body>
+<div class="container"><header data-name="Header"><strong>Acme</strong><nav data-name="Nav" style="display:flex;gap:24px"><a>Docs</a><a>Pricing</a><a>Blog</a></nav></header></div>
+<section class="hero" data-name="Hero"><div class="container"><h1>Ship faster with Acme</h1><p>Everything you need.</p></div></section>
+<div class="container"><section class="features" data-name="Features"><div class="card" data-name="C1"><h3>Fast</h3><p>Blazing performance.</p></div><div class="card" data-name="C2"><h3>Secure</h3><p>Built-in protection.</p></div><div class="card" data-name="C3"><h3>Scalable</h3><p>Grows with you.</p></div></section></div>
+</body></html>`);
+    expect(roots(built)).toEqual(['Page']);
+    // the header spans its 1100px container: space-between puts the nav at the end
+    const header = named(built, 'Header');
+    expect(header).toMatchObject({ x: 1194, width: 1052, layoutJustifyContent: 'space-between' });
+    const nav = named(built, 'Nav');
+    expect(Number(nav['x']) + Number(nav['width'])).toBeCloseTo(1194 + 1052, 0);
+    // the fr grid keeps the container's width; the cards share it, side by side
+    expect(named(built, 'Features')['width']).toBe(1052);
+    const cards = ['C1', 'C2', 'C3'].map((n) => named(built, n));
+    for (const c of cards) expect(Number(c['width'])).toBeGreaterThan(330);
+    expect(Number(cards[1]!['x'])).toBeGreaterThan(Number(cards[0]!['x']) + 330);
+    // 60vh of a 900px screen; the stored min-height is the height laid out
+    const hero = named(built, 'Hero');
+    expect(hero['height']).toBe(540);
+    expect(hero['layoutItemMinH']).toBe(540);
+    // Penpot sizes a hugging board from its content, ignoring its min: fixed
+    expect(hero['layoutItemVSizing']).toBe('fix');
+  });
+
+  it('headings and lists keep the browser defaults (margins reset)', async () => {
+    const built = await page(
+      `<main data-name="Main"><h3 data-name="H">Fast</h3><ul data-name="List"><li>One</li><li>Two</li></ul></main>`,
+    );
+    expect(leaf(built, 'H')).toMatchObject({ size: 18.72, weight: '700' });
+    expect(named(built, 'H')['y']).toBe(50);
+    expect(built.shapes.filter((s) => s.name === 'Marker')).toHaveLength(2);
   });
 });
