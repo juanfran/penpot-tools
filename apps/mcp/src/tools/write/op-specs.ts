@@ -594,8 +594,8 @@ function typeLabel(f: Field): string {
 export function signature(tool: OpsTool, name: string): string {
   const spec = OP_SPECS[tool][name]!;
   const fields = Object.entries(spec.fields)
-    // said once for every op (opsHelp), not on each
-    .filter(([k]) => !(k in bulk))
+    // expect / confirm of edit and components: said once (opsHelp), not on each op
+    .filter(([k]) => !((tool === 'edit' || tool === 'components') && k in bulk))
     .map(([k, f]) => `${k}${f.required ? '' : '?'}: ${typeLabel(f)}`)
     .join(', ');
   const rules = [
