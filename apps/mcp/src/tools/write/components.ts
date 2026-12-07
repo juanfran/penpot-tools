@@ -44,7 +44,13 @@ import { prewarmRenderer } from '../../shots.ts';
 import { requireWriteToken } from '../../state.ts';
 import { guard } from '../result.ts';
 import { pageOf, resolveIds, targetLine } from '../target.ts';
-import { BulkGuardError, guardOp, withoutGuardFields } from './bulk-guard.ts';
+import {
+  BulkGuardError,
+  expectError,
+  removalCheck,
+  removedLayers,
+  withoutGuardFields,
+} from './bulk-guard.ts';
 import { runWrite } from './run.ts';
 import { selectorMatches, scopeLines, type SelectorMatch } from './scope.ts';
 import { assertOps, opNames } from './op-specs.ts';
@@ -101,7 +107,6 @@ export function registerComponentsTool(server: McpServer): void {
       const pageId = pageOf(file, ids.pageId) as Uuid;
       const ops = args.ops as Op[];
       const guardErrors: string[] = [];
-      const guardWarnings: string[] = [];
       const libraries = ops.some((o) => LIB_OPS.has(o.op)) ? await libsOf(ctx, file) : [];
       const outs: OpOut[] = [];
       const lines: string[] = [];
@@ -113,19 +118,16 @@ export function registerComponentsTool(server: McpServer): void {
             ? selectorMatches(cur, i, pageId, op['selector'])
             : undefined;
         if (match) scoped.push(match);
+        // expect (bulk safety): checked on the layers the op reaches
+        let expected: string | undefined;
         try {
-          // expect / confirm (bulk safety): checked on the layers the op reaches
-          if (op['expect'] !== undefined || op.op === 'swap') {
-            const g = guardOp(
-              i,
-              op,
-              match ? match.ids : shapeRefs(op, outs),
-              objectsOf(cur, pageId),
-              args.dryRun,
-            );
-            guardErrors.push(...g.errors);
-            guardWarnings.push(...g.warnings);
-          }
+          if (op['expect'] !== undefined)
+            expected = expectError(i, op, match ? match.ids : shapeRefs(op, outs));
+        } catch {
+          // an unresolved $N: the planner says why
+        }
+        if (expected) guardErrors.push(expected);
+        try {
           resolveWarnings.length = 0;
           const { plan, out } = planOne(cur, libraries, pageId, withoutGuardFields(op), outs);
           for (const w of resolveWarnings) if (!plan.warnings.includes(w)) plan.warnings.push(w);
@@ -147,12 +149,22 @@ export function registerComponentsTool(server: McpServer): void {
           // a runtime error (input of the wrong shape) never reaches the caller raw
           if (err instanceof TypeError || err instanceof RangeError) throw labelError(err, label);
           if (err instanceof Error) err.message = `${label}: ${err.message}`;
+          // the expect the op missed too, not only the planner's refusal
+          if (guardErrors.length && err instanceof Error)
+            throw new BulkGuardError([...guardErrors, err.message]);
           throw err;
         }
       });
       const plan = steps.length === 1 ? steps[0]!(file) : composePlans(file, steps);
+      // confirm: what the whole plan removes (a swap's / switch's replaced copy content aside)
+      const removal = removalCheck(
+        removedLayers(plan.diff, objectsOf(file, pageId) as never, pageId),
+        ops,
+        args.dryRun,
+      );
+      if (removal.error) guardErrors.push(removal.error);
       if (guardErrors.length) throw new BulkGuardError(guardErrors);
-      plan.warnings.push(...guardWarnings);
+      if (removal.warning) plan.warnings.push(removal.warning);
       if (noops.length) plan.warnings.push(noopOpsWarning(noops, ops.length));
       return runWrite({
         tool: 'components',

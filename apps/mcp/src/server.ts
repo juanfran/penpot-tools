@@ -856,7 +856,12 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
       }
       const format: RasterFormat =
         args.format ?? (outputPath ? rasterFormatOf(outputPath) : undefined) ?? 'png';
-      const extensions = format === 'jpeg' ? ['jpg', 'jpeg'] : [format];
+      // no format: any raster extension says it (an unknown one lists them)
+      const extensions = !args.format
+        ? ['png', 'jpg', 'jpeg', 'webp']
+        : format === 'jpeg'
+          ? ['jpg', 'jpeg']
+          : [format];
       const savePath =
         outputPath === undefined
           ? undefined

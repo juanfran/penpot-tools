@@ -227,6 +227,9 @@ describe('set', () => {
     expect(err({ gridTemplateColumns: 'minmax(10px, 1fr)' })).toMatch(
       /props.gridTemplateColumns: track "minmax\(10px, 1fr\)" has no Penpot equivalent/,
     );
+    expect(err({ gridTemplateRows: 'repeat(1000000000, repeat(1000, 1px))' })).toMatch(
+      /props.gridTemplateRows: more than 1000 tracks/,
+    );
     expect(err({ gridColumn: '1 / 3' })).toMatch(/gridColumn is not a set prop: use write_markup/);
     // named colours and per-corner radii
     const named = roundTrip(

@@ -295,13 +295,22 @@ export function exportTokens(file: ReplicaFile, format: TokenExportFormat): Toke
   } else {
     const theme: string[] = [];
     const aliases: string[] = [];
-    for (const t of [...tokens, ...colors]) {
-      const ns = TAILWIND_NS[t.type];
+    // The names get_html's code uses come first (tokens already in their
+    // namespace, library colours `color-*`, plain vars); a token that needs
+    // its namespace prefix takes a free name (`-2`…), never another's: a
+    // token `brand.primary` and a library colour "Brand / Primary" both
+    // want `--color-brand-primary`.
+    const all = [...tokens, ...colors];
+    const nsOf = (t: Entry) => TAILWIND_NS[t.type];
+    const own = (t: Entry) => !nsOf(t) || t.ident.startsWith(`${nsOf(t)}-`);
+    const themeNames = new Set(all.filter(own).map((t) => t.ident));
+    for (const t of all) {
+      const ns = nsOf(t);
       if (!ns) {
         aliases.push(decl(t.ident, t.value));
         continue;
       }
-      const name = t.ident.startsWith(`${ns}-`) ? t.ident : `${ns}-${t.ident}`;
+      const name = own(t) ? t.ident : uniq(`${ns}-${t.ident}`, themeNames);
       theme.push(decl(name, t.value));
       // get_html's code names the token's own var: alias it to the theme's
       if (name !== t.ident) aliases.push(decl(t.ident, `var(--${name})`));

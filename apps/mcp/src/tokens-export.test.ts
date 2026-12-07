@@ -134,6 +134,26 @@ describe('get_page_tokens', () => {
     expect(json.$metadata.activeSets).toEqual(['Core']);
   });
 
+  it('tailwind: a token and a library colour that want one theme name never override each other', async () => {
+    await setup();
+    const res = await h!.callTool('tokens', {
+      ops: [
+        { op: 'create-token', set: 'Core', name: 'brand.primary', type: 'color', value: '#ff0000' },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    const lib = await h!.callTool('library', {
+      ops: [{ op: 'add-color', name: 'Primary', path: 'Brand', color: '#0000ff' }],
+    });
+    expect(lib.isError, lib.text).toBe(false);
+    const tw = await h!.callTool('get_page_tokens', { format: 'tailwind' });
+    // the library colour keeps the name get_html's code uses; the token takes a free one
+    expect(tw.text).toContain('  --color-brand-primary: #0000ff;');
+    expect(tw.text).toContain('  --color-brand-primary-2: #ff0000;');
+    expect(tw.text).toContain('  --brand-primary: var(--color-brand-primary-2);');
+    expect(tw.text.match(/--color-brand-primary:/g)).toHaveLength(1);
+  });
+
   it('outputPath saves the export (type from the extension); an existing file needs overwrite', async () => {
     await setup();
     dir = await mkdtemp(join(tmpdir(), 'tokens-export-'));

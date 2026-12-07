@@ -19,7 +19,8 @@ async function setup(dots = 60) {
     rect({ name: `Dot ${i}`, x: (i % 30) * 30, y: Math.floor(i / 30) * 30, width: 10, height: 10 }),
   );
   const other = rect({ name: 'Keep', x: 0, y: 900, width: 10, height: 10 });
-  seed(file, file.pageId, [board]);
+  const bin = frame({ name: 'Bin', x: 2000, y: 0, width: 400, height: 400 });
+  seed(file, file.pageId, [board, bin]);
   seed(
     file,
     file.pageId,
@@ -29,7 +30,7 @@ async function setup(dots = 60) {
   h = await createTestServer({ files: [file] });
   const count = () =>
     Object.values(h!.penpotClient.server(file.id).data.pagesIndex[file.pageId]!.objects).length;
-  return { file, board, kids, count };
+  return { file, board, bin, kids, count };
 }
 
 describe('edit expect', () => {
@@ -63,13 +64,13 @@ describe('removing many layers', () => {
     const refused = await h!.callTool('edit', { ops: [del] });
     expect(refused.isError).toBe(true);
     expect(refused.text).toContain(
-      'op #0 delete removes 60 layers (over 50): refused without confirm:true on the op',
+      'this call removes 60 layers (over 50), by op #0 delete: refused without confirm:true on the op that removes them',
     );
     expect(count()).toBe(before);
     const dry = await h!.callTool('edit', { ops: [del], dryRun: true });
     expect(dry.isError, dry.text).toBe(false);
     expect(dry.text).toContain(
-      'op #0 delete removes 60 layers (over 50): the real write needs confirm:true',
+      'this call removes 60 layers (over 50), by op #0 delete: the real write needs confirm:true',
     );
     const done = await h!.callTool('edit', { ops: [{ ...del, confirm: true, expect: 60 }] });
     expect(done.isError, done.text).toBe(false);
@@ -80,14 +81,66 @@ describe('removing many layers', () => {
     const { board } = await setup(55);
     const res = await h!.callTool('edit', { ops: [{ op: 'delete', ids: board.id }] });
     expect(res.isError).toBe(true);
-    expect(res.text).toContain('op #0 delete removes 57 layers');
+    expect(res.text).toContain('this call removes 57 layers');
+    // the diff counts the content removed with its parent
+    const dry = await h!.callTool('edit', {
+      ops: [{ op: 'delete', ids: board.id }],
+      dryRun: true,
+    });
+    expect(dry.text).toContain('diff: 0 created · 0 modified · 57 deleted · 0 moved');
     const few = await setup(3);
     const ok = await h!.callTool('edit', { ops: [{ op: 'delete', ids: few.board.id }] });
     expect(ok.isError, ok.text).toBe(false);
   });
 });
 
+describe('an earlier op cannot launder a removal', () => {
+  it('group the 60, then delete the group: counted on the whole plan', async () => {
+    const { board, count } = await setup(60);
+    const before = count();
+    const ops = [
+      { op: 'group', selector: { childOf: board.id, name: 'Dot *' } },
+      { op: 'delete', ids: '$0' },
+    ];
+    const res = await h!.callTool('edit', { ops });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain('this call removes 60 layers (over 50), by op #0 group, #1 delete');
+    expect(count()).toBe(before);
+    const dry = await h!.callTool('edit', { ops, dryRun: true });
+    expect(dry.text).toMatch(/diff: 0 created · 0 modified · 60 deleted · 0 moved/);
+    const ok = await h!.callTool('edit', {
+      ops: [ops[0], { ...ops[1], confirm: true }],
+    });
+    expect(ok.isError, ok.text).toBe(false);
+    expect(count()).toBe(before - 60);
+  });
+
+  it('reparent the 60 into another board, then delete that board', async () => {
+    const { bin, count } = await setup(60);
+    const before = count();
+    const res = await h!.callTool('edit', {
+      ops: [
+        { op: 'reparent', selector: { name: 'Dot *' }, parent: bin.id },
+        { op: 'delete', ids: bin.id },
+      ],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain('this call removes 61 layers');
+    expect(count()).toBe(before);
+  });
+});
+
 describe('components expect', () => {
+  it('an expect missed and a planner refusal are both said', async () => {
+    await setup(3);
+    const res = await h!.callTool('components', {
+      ops: [{ op: 'reset', selector: { name: 'Dot *' }, expect: 2 }],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/- op #0 reset: expect 2 layer\(s\), but its selector matched 3/);
+    expect(res.text).toMatch(/- op #0 \(reset\): /);
+  });
+
   it('a selector op of components refuses another count', async () => {
     await setup(3);
     const res = await h!.callTool('components', {

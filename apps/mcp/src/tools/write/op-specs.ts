@@ -625,7 +625,7 @@ export function opsHelp(tool: OpsTool): string {
     `Fields per op (\`?\` = optional). Semantics: penpot://guide/${OPS_TOPIC[tool]}.`,
     ...(tool === 'edit' || tool === 'components'
       ? [
-          `Every op that targets layers also takes \`expect?: num\` (the call is refused unless it reaches exactly that many) and \`confirm?: bool\` (needed to remove more than 50 layers).`,
+          `Every op that targets layers also takes \`expect?: num\` (the call is refused unless it reaches exactly that many) and \`confirm?: bool\` (needed when the call removes more than 50 layers).`,
         ]
       : []),
     '',

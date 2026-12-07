@@ -144,7 +144,18 @@ export function fitLintText(
     ...head,
     `summary (answer over maxChars ${maxChars}; checks / shapeIds / maxPerCheck narrow it, maxChars:0 = all): ${summary}`,
   ];
-  let size = [...top, ...tail].join('\n').length + 60;
+  // the fix line goes first when even the header and summary do not fit
+  let end = [...tail];
+  if ([...top, ...end].join('\n').length > maxChars && end.length)
+    end = ['fix: (left out: over maxChars)'];
+  const fixed = [...top, ...end].join('\n').length;
+  if (fixed > maxChars)
+    return [
+      ...top,
+      `… ${lines.length} line(s) not shown: maxChars ${maxChars} is under the header and summary (${fixed} chars)`,
+      ...end,
+    ].join('\n');
+  let size = fixed + 60;
   const shown: string[] = [];
   for (const l of lines) {
     if (size + l.length + 1 > maxChars) break;
@@ -156,7 +167,7 @@ export function fitLintText(
     ...top,
     ...shown,
     ...(rest ? [`… ${rest} more line(s) not shown (maxChars)`] : []),
-    ...tail,
+    ...end,
   ].join('\n');
 }
 

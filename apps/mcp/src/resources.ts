@@ -483,9 +483,12 @@ or a \`selector\` (same as \`find\`, evaluated after the previous ops).
 Bulk safety, on any op: \`expect: N\` refuses the whole call (whatever
 \`atomic\` says) unless the op reaches exactly N layers (a selector that
 matched more or fewer than you meant never writes; components ops take it
-too). An op that removes more than 50 layers (delete and flatten with their
-content, ungroup, components swap) is refused without \`confirm: true\` on
-it: run it with \`dryRun: true\` (or \`find\`) first, then confirm.
+too). A call that removes more than 50 layers, counted on the whole plan
+however they go (a delete with the content, a group then a delete of it, a
+reparent into a deleted board, flatten, ungroup; a copy's content a swap or
+switch-variant replaces does not count), is refused without \`confirm: true\`
+on the op that removes them: run it with \`dryRun: true\` first (its diff
+lists them), then confirm.
 
 | op | input |
 | --- | --- |

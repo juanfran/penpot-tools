@@ -6,7 +6,13 @@ import { prewarmRenderer } from '../../shots.ts';
 import { requireWriteToken } from '../../state.ts';
 import { guard } from '../result.ts';
 import { pageOf, resolveIds, targetLine } from '../target.ts';
-import { BulkGuardError, guardOp, withoutGuardFields } from './bulk-guard.ts';
+import {
+  BulkGuardError,
+  expectError,
+  removalCheck,
+  removedLayers,
+  withoutGuardFields,
+} from './bulk-guard.ts';
 import { runWrite } from './run.ts';
 import { scopeLines } from './scope.ts';
 import { assertOps, opNames } from './op-specs.ts';
@@ -61,16 +67,17 @@ export function registerEditTool(server: McpServer): void {
         ...(args.atomic !== undefined ? { atomic: args.atomic } : {}),
       });
       // expect / confirm (bulk safety): all or nothing, whatever `atomic` says
-      const objects = (file.data.pagesIndex[pageId as never]?.objects ?? {}) as Record<
+      const objects = (file.data.pagesIndex[pageId as never]?.objects ?? {}) as unknown as Record<
         string,
-        { shapes?: readonly string[] } | undefined
+        Record<string, unknown> | undefined
       >;
-      const guardErrors: string[] = [];
-      ops.forEach((op, i) => {
-        const g = guardOp(i, op, plan.results[i]?.targets ?? [], objects, args.dryRun);
-        guardErrors.push(...g.errors);
-        plan.warnings.push(...g.warnings);
-      });
+      const guardErrors = ops.flatMap(
+        (op, i) => expectError(i, op, plan.results[i]?.targets ?? []) ?? [],
+      );
+      // what the whole plan removes, however (a group then a delete of it…)
+      const removal = removalCheck(removedLayers(plan.diff, objects, pageId), ops, args.dryRun);
+      if (removal.error) guardErrors.push(removal.error);
+      if (removal.warning) plan.warnings.push(removal.warning);
       if (guardErrors.length) throw new BulkGuardError(guardErrors);
       return runWrite({
         tool: 'edit',
