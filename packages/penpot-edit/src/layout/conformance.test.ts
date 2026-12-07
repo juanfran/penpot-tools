@@ -1528,6 +1528,43 @@ function gridCases(): Case[] {
         ],
       },
     },
+    {
+      // A fill wrapping row whose content (fill chips with a min width) is
+      // its min in a 1fr grid column. The CLJS editor carries the fill shift
+      // over to the next wrap line, so that min follows the row's own width
+      // and the row grows on every update, drifting and rewrapping; we stop
+      // the shift at each line (docs/penpot-deviations.md) and write the
+      // state of two updates (known diffs, SVG).
+      name: 'grid 1fr column > fill wrap row of fill chips with a min width',
+      build: (x, y) => {
+        const g = grid('G', x, y, 600, 200, {
+          layoutGap: { rowGap: 8, columnGap: 8 },
+          layoutPadding: { p1: 10, p2: 10, p3: 10, p4: 10 },
+          layoutGridColumns: [{ type: 'flex', value: 1 }],
+          layoutGridRows: [{ type: 'auto', value: 1 }],
+        });
+        const w = board(
+          'W',
+          x + 3,
+          y + 3,
+          580,
+          60,
+          {
+            layoutWrapType: 'wrap',
+            layoutGap: { rowGap: 10, columnGap: 10 },
+            layoutPadding: { p1: 10, p2: 10, p3: 10, p4: 10 },
+            layoutItemHSizing: 'fill',
+            layoutItemVSizing: 'auto',
+          },
+          g.id,
+        );
+        const chips = [0, 1, 2, 3].map((n) =>
+          kid(`chip${n}`, w, 170, 30, { layoutItemHSizing: 'fill', layoutItemMinW: 150 }),
+        );
+        (g as unknown as Rec)['layoutGridCells'] = Object.fromEntries([gridCell(1, 1, w.id)]);
+        return built(g, [w, ...chips], { nested: true });
+      },
+    },
   ];
 }
 
@@ -1790,10 +1827,13 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
       const settled: string[] = [];
       builtCases.forEach((b, i) => {
         if (!b.nested) return;
-        const out: string[] = [];
-        geomDiff(oursParity!, startT, b.root, b.root, out);
+        const raw: string[] = [];
+        geomDiff(oursParity!, startT, b.root, b.root, raw);
+        const name = CASES[i]!.name;
+        const out = [...known.take(name, raw, 'settled'), ...known.gone(name, 'settled')];
+        const label = out.length ? 'FAIL' : raw.length ? 'KNOWN' : 'ok  ';
         report.push(
-          `settled ${out.length ? 'FAIL' : 'ok  '} ${CASES[i]!.name}${out.length ? `: ${out.slice(0, 6).join('; ')}` : ''}`,
+          `settled ${label} ${name}${raw.length || out.length ? `: ${[...out, ...raw].slice(0, 6).join('; ')}` : ''}`,
         );
         settled.push(...out);
       });

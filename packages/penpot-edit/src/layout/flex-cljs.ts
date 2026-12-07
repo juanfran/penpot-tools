@@ -458,20 +458,27 @@ export function cljsFlexContentBounds(
   let cx = 0;
   let cy = 0;
   let any = false;
-  // the main-axis end of the previous child: a child that starts before it
-  // opens a new wrap line
-  let prevEnd = -Infinity;
+  // the wrap line of each child, as the layout breaks them in the board's
+  // box (not read from where the children sit: margins and reversed
+  // directions overlap them)
+  const lineOf = new Map<string, number>();
+  if (perLine && p.wrap) {
+    const axis = axisOf(input, input.box);
+    const items = input.children.map((c) => itemOf(c, axis.row));
+    layoutLines(input, axis, items).forEach((l, i) => {
+      for (const it of l.items) lineOf.set(it.c.id, i);
+    });
+  }
+  let line: number | undefined;
   for (const c of input.children) {
     const b = boxes.get(c.id);
     if (!b) continue;
     any = true;
-    if (perLine && p.wrap) {
-      const main = row ? b.x : b.y;
-      if (main < prevEnd - MIN_SIZE) {
-        cx = 0;
-        cy = 0;
-      }
-      prevEnd = main + (row ? b.width : b.height);
+    const l = lineOf.get(c.id);
+    if (l !== line) {
+      line = l;
+      cx = 0;
+      cy = 0;
     }
     let bx1: number;
     let by1: number;
