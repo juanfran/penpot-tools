@@ -44,6 +44,7 @@ import { prewarmRenderer } from '../../shots.ts';
 import { requireWriteToken } from '../../state.ts';
 import { guard } from '../result.ts';
 import { pageOf, resolveIds, targetLine } from '../target.ts';
+import { BulkGuardError, guardOp, withoutGuardFields } from './bulk-guard.ts';
 import { runWrite } from './run.ts';
 import { selectorMatches, scopeLines, type SelectorMatch } from './scope.ts';
 import { assertOps, opNames } from './op-specs.ts';
@@ -99,17 +100,34 @@ export function registerComponentsTool(server: McpServer): void {
       const file = await ctx.store.get(ids.fileId as never);
       const pageId = pageOf(file, ids.pageId) as Uuid;
       const ops = args.ops as Op[];
+      const guardErrors: string[] = [];
+      const guardWarnings: string[] = [];
       const libraries = ops.some((o) => LIB_OPS.has(o.op)) ? await libsOf(ctx, file) : [];
       const outs: OpOut[] = [];
       const lines: string[] = [];
       const noops: NoopOp[] = [];
       const scoped: SelectorMatch[] = [];
       const steps = ops.map((op, i) => (cur: ReplicaFile): WritePlan => {
-        if (op['selector'] !== undefined)
-          scoped.push(selectorMatches(cur, i, pageId, op['selector']));
+        const match =
+          op['selector'] !== undefined
+            ? selectorMatches(cur, i, pageId, op['selector'])
+            : undefined;
+        if (match) scoped.push(match);
         try {
+          // expect / confirm (bulk safety): checked on the layers the op reaches
+          if (op['expect'] !== undefined || op.op === 'swap') {
+            const g = guardOp(
+              i,
+              op,
+              match ? match.ids : shapeRefs(op, outs),
+              objectsOf(cur, pageId),
+              args.dryRun,
+            );
+            guardErrors.push(...g.errors);
+            guardWarnings.push(...g.warnings);
+          }
           resolveWarnings.length = 0;
-          const { plan, out } = planOne(cur, libraries, pageId, op, outs);
+          const { plan, out } = planOne(cur, libraries, pageId, withoutGuardFields(op), outs);
           for (const w of resolveWarnings) if (!plan.warnings.includes(w)) plan.warnings.push(w);
           outs[i] = out;
           if (ops.length > 1 && plan.changes.length === 0) {
@@ -133,6 +151,8 @@ export function registerComponentsTool(server: McpServer): void {
         }
       });
       const plan = steps.length === 1 ? steps[0]!(file) : composePlans(file, steps);
+      if (guardErrors.length) throw new BulkGuardError(guardErrors);
+      plan.warnings.push(...guardWarnings);
       if (noops.length) plan.warnings.push(noopOpsWarning(noops, ops.length));
       return runWrite({
         tool: 'components',
@@ -150,6 +170,19 @@ export function registerComponentsTool(server: McpServer): void {
     }),
   );
 }
+
+/** The shapes an op names by `ids` / `id` (`$N` resolved): what expect / confirm count. */
+function shapeRefs(op: Op, outs: OpOut[]): string[] {
+  const raw = op['ids'] ?? op['id'];
+  const list = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
+  return list.filter((v): v is string => typeof v === 'string').map((v) => ref(v, outs, 'shape'));
+}
+
+const objectsOf = (file: ReplicaFile, pageId: Uuid) =>
+  (file.data.pagesIndex[pageId]?.objects ?? {}) as unknown as Record<
+    string,
+    { shapes?: readonly string[] } | undefined
+  >;
 
 /** `override "Day row" › Day`: the op, the copy (or component) it acted on, its `layer`. */
 function noopLabel(file: ReplicaFile, pageId: Uuid, op: Op, out: OpOut, outs: OpOut[]): string {

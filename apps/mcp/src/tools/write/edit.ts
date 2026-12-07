@@ -6,6 +6,7 @@ import { prewarmRenderer } from '../../shots.ts';
 import { requireWriteToken } from '../../state.ts';
 import { guard } from '../result.ts';
 import { pageOf, resolveIds, targetLine } from '../target.ts';
+import { BulkGuardError, guardOp, withoutGuardFields } from './bulk-guard.ts';
 import { runWrite } from './run.ts';
 import { scopeLines } from './scope.ts';
 import { assertOps, opNames } from './op-specs.ts';
@@ -55,11 +56,24 @@ export function registerEditTool(server: McpServer): void {
       if (args.screenshot && !args.dryRun) prewarmRenderer(ctx);
       const file = await ctx.store.get(ids.fileId as never);
       const pageId = pageOf(file, ids.pageId);
+      const ops = args.ops as Array<Record<string, unknown> & { op: string }>;
       const plan = planEdit(file, {
         pageId: pageId as never,
-        ops: args.ops as unknown as EditOp[],
+        ops: ops.map(withoutGuardFields) as unknown as EditOp[],
         ...(args.atomic !== undefined ? { atomic: args.atomic } : {}),
       });
+      // expect / confirm (bulk safety): all or nothing, whatever `atomic` says
+      const objects = (file.data.pagesIndex[pageId as never]?.objects ?? {}) as Record<
+        string,
+        { shapes?: readonly string[] } | undefined
+      >;
+      const guardErrors: string[] = [];
+      ops.forEach((op, i) => {
+        const g = guardOp(i, op, plan.results[i]?.targets ?? [], objects, args.dryRun);
+        guardErrors.push(...g.errors);
+        plan.warnings.push(...g.warnings);
+      });
+      if (guardErrors.length) throw new BulkGuardError(guardErrors);
       return runWrite({
         tool: 'edit',
         ctx,

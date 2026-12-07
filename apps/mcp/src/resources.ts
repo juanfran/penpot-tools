@@ -480,6 +480,13 @@ Placement (\`index\`, \`above\`, \`below\`): \`penpot://guide/layout\`. Selector
 a list, or \`"$N"\` = the shapes op N created or targeted, \`"$N.k"\` the k-th)
 or a \`selector\` (same as \`find\`, evaluated after the previous ops).
 
+Bulk safety, on any op: \`expect: N\` refuses the whole call (whatever
+\`atomic\` says) unless the op reaches exactly N layers (a selector that
+matched more or fewer than you meant never writes; components ops take it
+too). An op that removes more than 50 layers (delete and flatten with their
+content, ungroup, components swap) is refused without \`confirm: true\` on
+it: run it with \`dryRun: true\` (or \`find\`) first, then confirm.
+
 | op | input |
 | --- | --- |
 | move | \`dx/dy\` or \`x/y\` (\`relativeTo: 'parent' \\| 'page'\`); inside flex = reorder |
@@ -639,6 +646,8 @@ matches: \`{component:{name:'Row'}, has:{text:'Sun 6'}}\`), \`hidden\`, \`locked
 
 \`op #N scope:\` = a selector matched layers in several top-level boards or
 inside component copies (listed): check it reached only what you meant.
+\`expect: N\` on an edit / components op makes the count a precondition:
+another count refuses the call (\`penpot://guide/edit\`).
 `;
 
 const TOKENS_GUIDE = `# Tokens and library
