@@ -488,7 +488,8 @@ however they go (a delete with the content, a group then a delete of it, a
 reparent into a deleted board, flatten, ungroup; a copy's content a swap or
 switch-variant replaces does not count), is refused without \`confirm: true\`
 on the op that removes them: run it with \`dryRun: true\` first (its diff
-lists them), then confirm.
+lists them), then confirm. A write_markup patch whose \`prune\` removes more
+than 50 takes \`confirm: true\` on the call.
 
 | op | input |
 | --- | --- |

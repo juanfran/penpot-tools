@@ -175,6 +175,14 @@ export function diffOf(
         pageId,
       });
     }
+    // created by the plan and gone again (a duplicate then a delete of it,
+    // a layer inside a created board deleted later): nothing is left
+    for (const [key, e] of out) {
+      if (e.kind !== 'created' || (e.pageId ?? '') !== pageId || after[e.id]) continue;
+      out.delete(key);
+      out.delete(`${slot(e)}|modified`);
+      out.delete(`${slot(e)}|moved`);
+    }
   }
   // Deleted and re-added on the same page with the same id (a swap keeps the
   // copy's id): it was replaced, not deleted; and a layer that existed before
