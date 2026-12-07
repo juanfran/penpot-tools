@@ -1,6 +1,6 @@
 ---
 name: verify-penpot-design
-description: Verify that a design written by an LLM through the penpot-tools MCP (apps/mcp write tools) lands in Penpot exactly as intended, and uses Penpot features (tokens, components, variants, typographies, flex layout) instead of flat shapes. Drives the real MCP over stdio against a disposable Penpot 2.19.5 in Docker, then proves the result from the stored file, Penpot's own renderer and the editor. Use it after changing apps/mcp, packages/html-to-penpot or packages/converter write code, before claiming a write feature works, or to check a new LLM-authored design.
+description: Verify that a design written by an LLM through the penpot-tools MCP (apps/mcp write tools) lands in Penpot exactly as intended, and uses Penpot features (tokens, components, variants, typographies, flex layout) instead of flat shapes. Drives the real MCP over stdio against a disposable Penpot 2.19.5 in Docker, then proves the result from the stored file, Penpot's own renderer and the editor. Use it after changing apps/mcp, packages/html-to-penpot or packages/converter write code, before claiming a write feature works, or to check a new LLM-authored design. Also runs the independent verifier: a fresh subagent that proves any penpot-tools change against its spec before you call it done.
 ---
 
 # Verify a design written through the penpot-tools MCP
@@ -197,6 +197,46 @@ Only stop what `ppv up` started: these commands act on Compose project
 `penpot-verify` and nothing else. If a `ppv` call hangs, kill that process by
 PID, not by name: the user's own penpot-viewer MCP and Chromium processes look
 the same.
+
+## Independent verifier
+
+A change is done when a verifier that did not build it proves it against its
+spec. One verifier proves one head SHA; any new commit makes its evidence
+stale, except a commit that only touches `features/` (below).
+
+1. **Bugs: reproduce first.** Before fixing a reported bug, record at the
+   untouched SHA a test or MCP call that fails for the reported reason, in
+   `tmp/verify/<id>/<base-sha>/repro/` (command and output). When it does not
+   reproduce after a real attempt, ask the user with what you tried; ship no
+   guess.
+2. Commit the change and make [local-ci](../local-ci/SKILL.md) pass on the
+   head. Run `$P up` from the worktree so the verifier does not wait on it.
+3. Launch a **new** subagent (the Agent tool; never a fork, never a message
+   to an earlier verifier or to the implementer). Its prompt: read and follow
+   `.claude/skills/verify-penpot-design/verifier.md`, plus
+   - the spec: the user's request verbatim, the plan's path, or the PR body;
+   - the worktree (absolute path) and the head SHA;
+   - the evidence directory `<worktree>/tmp/verify/<id>/<sha>/` (`<id>`: the
+     branch or PR, stable across heads);
+   - the Penpot instance: `ppv` (default), or the devenv with the reason;
+   - optionally the claimed requirements list, as a list.
+
+   Add nothing about how the change was built, which files changed, or what
+   to look at.
+
+4. Read `<evidence>/verdict.json`. `pass`: done; report it with the path.
+   `fail`: fix the findings (each bug reproduced first), commit, and launch a
+   new verifier on the new head. `blocked`: remove the cause when you can
+   (Docker, the instance, the devenv's Nitrate services), then a new
+   verifier; otherwise ask the user.
+5. Commit the verifier's `features/*.md` edits (`docs(skills): …`). A commit
+   that changes only `features/` keeps the verdict of the SHA before it.
+6. Delete anything `seeded` lists with `deleted: false`. Stop the instance
+   with `$P down` only when no other verifier is running.
+
+`PPV_DIR` moves every `ppv` path (runs and `.instance.json`) under the
+evidence directory; `ppv up` there reuses the running instance and seeds a
+token for that directory.
 
 ## Helpers
 
