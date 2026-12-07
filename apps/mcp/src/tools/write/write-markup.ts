@@ -190,13 +190,13 @@ export function registerWriteMarkupTool(server: McpServer): void {
         prune: z
           .boolean()
           .optional()
-          .describe('patch: delete layers of the target missing from the markup.'),
+          .describe('patch: delete target layers missing from the markup.'),
         confirm: z.boolean().optional(),
         position: z
           .object({ x: z.number(), y: z.number() })
           .optional()
           .describe(
-            'import: top-left on the page of the first new board (default: a free spot right of the content).',
+            'import: page top-left of the first new board (default: free spot right of the content).',
           ),
         name: z
           .string()
@@ -219,7 +219,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           .boolean()
           .optional()
           .describe(
-            'import: also link values equal to exactly one theme-safe token (else library colour / typography), as tokens link-matching.',
+            'import: also link values equal to exactly one theme-safe token (else library colour / typography), like link-matching.',
           ),
         ...writeCommon,
       },
