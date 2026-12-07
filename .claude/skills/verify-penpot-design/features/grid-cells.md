@@ -9,7 +9,7 @@ error, and a huge row number is refused at once instead of adding rows.
 ## Sub-features
 
 - `grid-edit-cell` `reparent` / `reorder` with `{row, column, rowSpan?,
-  columnSpan?}` or `{area}`.
+columnSpan?}` or `{area}`.
 - `grid-import-cell` `write_markup` import `cell` into a grid target.
 - `grid-patch-lines` new elements in a patch: `grid-row: 4; grid-column: -2`,
   `grid-area: 5 / 1 / 6 / 3`, `span` without a start line (warned).
