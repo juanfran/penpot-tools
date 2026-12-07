@@ -56,6 +56,8 @@ export interface WriteCall {
   extra?: string[] | ((written: ReplicaFile | undefined) => string[]);
   /** Extra warnings found before planning. */
   warnings?: string[];
+  /** executeWrite's `beforeSend`: last-moment work once every check passed (image uploads). */
+  beforeSend?: () => Promise<Readonly<Record<string, string>> | undefined>;
   /**
    * A `write_markup` patch: the markup it came from (header revision and
    * target). Only this advances that markup's read snapshot.
@@ -651,6 +653,7 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     journal: getJournal(),
     lock: lockOptions(),
     label: call.tool,
+    ...(call.beforeSend ? { beforeSend: call.beforeSend } : {}),
     // Texts the layout pass resizes are measured like completeTexts does.
     layout: (() => {
       const t = textOptions(ctx);

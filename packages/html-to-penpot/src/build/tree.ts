@@ -942,10 +942,10 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         (cs.overflowX && cs.overflowX !== 'visible') ||
         (cs.overflowY && cs.overflowY !== 'visible');
       const layoutWarnings = nodeWarningsList(node);
-      const flex = flexLayoutFromComputed(cs, layoutWarnings);
       const inFlow = children.filter(
         (c) => c.computedStyle.position !== 'absolute' && c.computedStyle.position !== 'fixed',
       );
+      const flex = flexLayoutFromComputed(cs, layoutWarnings, inFlow);
       const grid = isGrid(cs)
         ? gridLayoutFromComputed(
             cs,

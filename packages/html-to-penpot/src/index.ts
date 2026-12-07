@@ -162,11 +162,18 @@ function contentBoxWarnings(
   const hits: string[] = [];
   let count = 0;
   for (const n of nodes) {
-    if (n.computedStyle.boxSizing !== 'content-box') continue;
+    const cs = n.computedStyle;
+    // a form control's stand-in: its px width is Chromium's box, not the author's
+    if (cs.boxSizing !== 'content-box' || 'data-penpot-control' in n.dataAttrs) continue;
     const authored = n.authored?.['width'];
     if (!isFixedLength(authored)) continue;
     const declared = parsePx(authored ?? '');
     if (declared === null || n.rect.width <= declared + 0.5) continue;
+    // widened by its padding and border, not grown or shrunk by a flex line
+    const edges = [cs.paddingLeft, cs.paddingRight, cs.borderLeftWidth, cs.borderRightWidth]
+      .map((v) => parsePx(v ?? '') ?? 0)
+      .reduce((a, b) => a + b, 0);
+    if (Math.abs(n.rect.width - (declared + edges)) > 1) continue;
     count++;
     if (hits.length < 3)
       hits.push(`${nodeLabel(tree, n)} is ${Math.round(n.rect.width)} wide for width:${authored}`);

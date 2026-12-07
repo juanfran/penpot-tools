@@ -9,11 +9,13 @@
  * call. http(s): only public addresses (`blockedAddress`), checked on the
  * address each connection is made to (the DNS answer is validated in the
  * socket's own lookup, so a name cannot resolve one way when checked and
- * another when fetched), on every redirect hop; 15 s, at most 3 redirects.
+ * another when fetched), on every redirect hop; 15 s each (60 s for all the
+ * fetches of a call), at most 3 redirects.
  * Files: only the paths the markup names, regular files (a symlink is
  * followed only to one), never under /proc, /sys or /dev, read with a bounded
  * loop (never trusting the size the file system reports). The same bytes are
- * uploaded once per call and once per file in this process.
+ * uploaded once per call and once per file in this process, and only when
+ * the write is sent (`defer`: placeholder ids until `commit`).
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
@@ -31,6 +33,8 @@ export const IMAGE_LIMITS = {
   total: 60 * 1024 * 1024,
   count: 40,
   timeoutMs: 15_000,
+  /** All the http(s) fetches of one call together. */
+  callTimeoutMs: 60_000,
   redirects: 3,
 };
 
@@ -47,6 +51,12 @@ export interface MarkupImagesOptions {
   upload?: (bytes: Uint8Array, name: string, type: string) => Promise<UploadedImage>;
   /** Hash → media already uploaded to this file (reused, filled with new uploads). */
   known?: Map<string, UploadedImage>;
+  /**
+   * With `upload`: upload nothing now. New images get made-up ids (sized
+   * from their header) and `commit` uploads them later, once the write is
+   * sure to go, returning made-up id → real id.
+   */
+  defer?: boolean;
   /** Test hooks: name resolution, and which addresses are refused. */
   resolveHost?: (host: string) => Promise<string[]>;
   blocked?: (ip: string) => boolean;
@@ -61,6 +71,10 @@ export interface MarkupImagesResult {
   summary?: string;
   /** One per source that could not be used, naming its element. */
   failures: string[];
+  /** `defer`: the images still to upload (none: absent). */
+  commit?: () => Promise<{ ids: Record<string, string>; summary: string }>;
+  /** The source URLs that could not be used (each named once by `failures`). */
+  failed: string[];
 }
 
 interface Source {
@@ -198,12 +212,15 @@ export async function uploadMarkupImages(
   opts: MarkupImagesOptions,
 ): Promise<MarkupImagesResult> {
   const limits = { ...IMAGE_LIMITS, ...opts.limits };
+  const callSignal = AbortSignal.timeout(limits.callTimeoutMs);
   const sources = imageSources(markup);
   const failures: string[] = [];
   const media: Record<string, UploadedImage> = {};
-  if (!sources.length) return { markup, media, failures };
+  const failed: string[] = [];
+  if (!sources.length) return { markup, media, failures, failed };
   const byUrl = new Map<string, UploadedImage>();
   const byHash = new Map<string, UploadedImage>();
+  const pending: Array<{ m: UploadedImage; bytes: Uint8Array; hash: string }> = [];
   let total = 0;
   let uploaded = 0;
   let reused = 0;
@@ -211,7 +228,7 @@ export async function uploadMarkupImages(
   for (const [i, s] of sources.entries()) {
     try {
       if (i >= limits.count) throw new Error(`more than ${limits.count} images in one call`);
-      const { bytes, name } = await readSource(s.url, limits, opts);
+      const { bytes, name } = await readSource(s.url, limits, opts, callSignal);
       total += bytes.length;
       if (total > limits.total)
         throw new Error(`the images add up to more than ${sizeText(limits.total)}`);
@@ -220,7 +237,11 @@ export async function uploadMarkupImages(
       const hash = createHash('sha256').update(bytes).digest('hex');
       let m = byHash.get(hash) ?? opts.known?.get(hash);
       if (m) reused++;
-      else if (opts.upload) {
+      else if (opts.upload && opts.defer) {
+        const size = imageSize(bytes, type) ?? { width: 100, height: 100 };
+        m = { id: randomUUID(), name, mtype: type, ...size };
+        pending.push({ m, bytes, hash });
+      } else if (opts.upload) {
         m = await opts.upload(bytes, name, type);
         opts.known?.set(hash, m);
         uploaded++;
@@ -235,17 +256,47 @@ export async function uploadMarkupImages(
       byUrl.set(s.url, m);
       media[m.id] = m;
     } catch (err) {
+      failed.push(s.url);
       failures.push(
         `${s.label}: image "${shortUrl(s.url)}" not uploaded (${(err as Error).message}); it stays out of the design (an empty box). Fix the source or upload it with upload_media and use src="penpot-media:<id>"`,
       );
     }
   }
   const out = rewrite(markup, byUrl);
-  const n = uploaded + reused;
-  const summary = n
-    ? `${opts.upload ? 'uploaded' : 'dry run: would upload'} ${uploaded} image${uploaded === 1 ? '' : 's'}${reused ? ` (+${reused} already uploaded)` : ''}, ${Math.round(bytesUp / 1024)} KB → src="penpot-media:<id>"`
-    : undefined;
-  return { markup: out, media, failures, ...(summary ? { summary } : {}) };
+  const line = (verb: string, up: number, kb: number) =>
+    `${verb} ${up} image${up === 1 ? '' : 's'}${reused ? ` (+${reused} already uploaded)` : ''}, ${kb} KB → src="penpot-media:<id>"`;
+  if (opts.upload && opts.defer) {
+    const upload = opts.upload;
+    let done: Promise<{ ids: Record<string, string>; summary: string }> | undefined;
+    const commit = () =>
+      (done ??= (async () => {
+        const ids: Record<string, string> = {};
+        let kb = 0;
+        for (const p of pending) {
+          const real = await upload(p.bytes, p.m.name, p.m.mtype);
+          opts.known?.set(p.hash, real);
+          ids[p.m.id] = real.id;
+          kb += p.bytes.length;
+        }
+        return { ids, summary: line('uploaded', pending.length, Math.round(kb / 1024)) };
+      })());
+    return {
+      markup: out,
+      media,
+      failures,
+      failed,
+      ...(pending.length + reused ? { commit } : {}),
+    };
+  }
+  const summary =
+    uploaded + reused
+      ? line(
+          opts.upload ? 'uploaded' : 'dry run: would upload',
+          uploaded,
+          Math.round(bytesUp / 1024),
+        )
+      : undefined;
+  return { markup: out, media, failures, failed, ...(summary ? { summary } : {}) };
 }
 
 /** `<img …>` with quoted attribute values that may hold `>`. */
@@ -281,9 +332,10 @@ async function readSource(
   url: string,
   limits: typeof IMAGE_LIMITS,
   opts: MarkupImagesOptions,
+  callSignal: AbortSignal,
 ): Promise<{ bytes: Uint8Array; name: string }> {
   if (/^data:/i.test(url)) return { bytes: dataUrlBytes(url, limits.perImage), name: 'image' };
-  if (/^https?:/i.test(url)) return fetchImage(url, limits, opts);
+  if (/^https?:/i.test(url)) return fetchImage(url, limits, opts, callSignal);
   const path = /^file:/i.test(url) ? fileURLToPath(url) : url;
   if (!isAbsolute(path)) throw new Error('not an absolute path');
   return { bytes: await readImageFile(path, limits.perImage), name: basename(path) };
@@ -436,6 +488,7 @@ async function fetchImage(
   start: string,
   limits: typeof IMAGE_LIMITS,
   opts: MarkupImagesOptions,
+  callSignal: AbortSignal,
 ): Promise<{ bytes: Uint8Array; name: string }> {
   const blocked = opts.blocked ?? blockedAddress;
   const resolve = opts.resolveHost
@@ -443,7 +496,14 @@ async function fetchImage(
         (await opts.resolveHost!(host)).map((address) => ({ address, family: isIP(address) }))
     : (host: string) => lookup(host, { all: true, verbatim: true });
   const lookupFn = guardedLookup(resolve, blocked);
-  const signal = AbortSignal.timeout(limits.timeoutMs);
+  const own = AbortSignal.timeout(limits.timeoutMs);
+  const signal = AbortSignal.any([own, callSignal]);
+  /** Why a fetch was aborted, in words (`waiting`: for the answer, else the body). */
+  const late = (waiting: boolean) =>
+    callSignal.aborted
+      ? new Error(`the images of this call took more than ${limits.callTimeoutMs / 1000} s`)
+      : new Error(`${waiting ? 'no answer' : 'not received'} within ${limits.timeoutMs / 1000} s`);
+  if (callSignal.aborted) throw late(true);
   let url = start;
   for (let hop = 0; hop <= limits.redirects; hop++) {
     const u = new URL(url);
@@ -456,8 +516,7 @@ async function fetchImage(
       res = await get(u, lookupFn, signal);
     } catch (err) {
       if (err instanceof BlockedError) throw err;
-      if ((err as Error).name === 'AbortError' || (err as Error).name === 'TimeoutError')
-        throw new Error(`no answer within ${limits.timeoutMs / 1000} s`);
+      if (signal.aborted) throw late(true);
       throw new Error(`could not fetch it: ${(err as Error).message}`);
     }
     const status = res.statusCode ?? 0;
@@ -477,13 +536,18 @@ async function fetchImage(
     }
     const chunks: Buffer[] = [];
     let size = 0;
-    for await (const chunk of res as AsyncIterable<Buffer>) {
-      size += chunk.length;
-      if (size > limits.perImage) {
-        res.destroy();
-        throw new Error(`larger than ${sizeText(limits.perImage)}`);
+    try {
+      for await (const chunk of res as AsyncIterable<Buffer>) {
+        size += chunk.length;
+        if (size > limits.perImage) {
+          res.destroy();
+          throw new Error(`larger than ${sizeText(limits.perImage)}`);
+        }
+        chunks.push(chunk);
       }
-      chunks.push(chunk);
+    } catch (err) {
+      if (signal.aborted) throw late(false);
+      throw err;
     }
     const name = decodeURIComponent(u.pathname.split('/').pop() || '') || u.hostname;
     return { bytes: new Uint8Array(Buffer.concat(chunks, size)), name: name.slice(0, 120) };

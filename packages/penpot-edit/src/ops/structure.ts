@@ -131,6 +131,24 @@ export function reparent(
     refuseMainIntoComponent(ctx, id, parentId);
   }
   const oldParents = [...new Set(ids.map((id) => ctx.need(id).parentId as Uuid))];
+  if (
+    placement.cell &&
+    isGrid(parent) &&
+    oldParents.length === 1 &&
+    oldParents[0] === parentId &&
+    placement.index === undefined &&
+    placement.above === undefined &&
+    placement.below === undefined &&
+    pos?.x === undefined &&
+    pos?.y === undefined
+  ) {
+    // already in this grid: only its cell changes, as reorder {cell} (its
+    // z-order and attributes stay; nothing to move)
+    if (ids.length !== 1) ctx.fail('cell: move one layer at a time');
+    freeGridCells(ctx, parentId, ids);
+    assignGridCell(ctx, parentId, ids[0]!, undefined, placement.cell);
+    return;
+  }
   const index = placementIndex(ctx, parentId, placement, ids);
   const intoLayout = hasLayout(parent);
   const newRoot = parentId === ROOT_ID ? undefined : instanceRoot(ctx, parentId);

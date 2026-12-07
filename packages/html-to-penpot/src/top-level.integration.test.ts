@@ -61,6 +61,13 @@ describe("topLevel: 'page': artboards", () => {
     expect(fixed.warnings.join('\n')).not.toMatch(/content-box/);
   });
 
+  it('a flex-grown item or a form control is not listed as content-box widened (verifier R5a)', async () => {
+    const built = await page(
+      `<div data-name="Row" style="display:flex;width:600px;gap:8px"><input data-name="Grow" style="flex:1;padding:4px"><div data-name="Fl" style="flex:1;width:100px;padding:10px;height:20px"></div><button>Go</button></div>`,
+    );
+    expect(built.warnings.join('\n')).not.toMatch(/content-box sizing/);
+  });
+
   it('the row is packed with the width Penpot gives a hugging board (padding as written)', async () => {
     const built = await page(
       `<div data-name="Set" data-variants="S" style="display:flex;gap:8px;padding:8px"><div style="display:flex;padding:4px;border:1px solid #000"><div style="width:20px;height:10px;background:#000"></div></div></div><div data-name="Next" style="width:10px;height:10px"></div>`,

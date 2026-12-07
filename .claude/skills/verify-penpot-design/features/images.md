@@ -46,7 +46,7 @@ docker exec penpot-verify-penpot-postgres-1 psql -U penpot -d penpot -tAc \
   URL, a second path with the same bytes, an SVG file, a `background-image`
   data URL, a `<style>` rule `background:url(<path>)` and
   `https://httpbin.org/image/png`. Expect `uploaded 5 images (+1 already
-  uploaded)`, one `fillImage` per layer, 5 rows in `file_media_object`;
+uploaded)`, one `fillImage` per layer, 5 rows in `file_media_object`;
   render the board and look at it.
 - **SSRF.** Run a logging HTTP listener on `::` (dual stack) and import
   `<img>`s pointing at it in every spelling (`127.0.0.1`, `localhost`,
@@ -58,7 +58,7 @@ docker exec penpot-verify-penpot-postgres-1 psql -U penpot -d penpot -tAc \
   and redirects (`https://postman-echo.com/redirect-to?url=<private url>`;
   httpbin's `redirect-to` refuses private targets with 403). The listener
   log must stay empty and each source gets a `not uploaded (… local or
-  private address)` warning.
+private address)` warning.
 - **Files.** `/proc/self/environ`, a symlink to it, `/dev/zero`,
   `/dev/urandom`, `/sys/...`, a FIFO (`mkfifo`), a 2 GB sparse file, a 32 MB
   PNG, `/etc/passwd`, a directory: each refused, the call returns in well
@@ -87,7 +87,7 @@ docker exec penpot-verify-penpot-postgres-1 psql -U penpot -d penpot -tAc \
   runs pass; **refused calls upload**: `index`+`above`, rect target,
   `basedOn` ahead, prune guard and a failed precondition each added one
   `file_media_object` row, and the refused answer still says `uploaded 1
-  image`.
+image`.
 - Each `ppv mcp` call is a new MCP process: the per-process "already
   uploaded" cache starts empty, so a later call re-uploads the same bytes.
 - In zsh a bare `> file` runs `cat` and blocks on stdin; truncate with

@@ -72,7 +72,11 @@ internals live in each package's README / AGENTS.md; this file is the map.
    old → new values; unrelated edits are kept), encodes the changes as
    Transit and calls `update-file`. With `basedOn` (the revision the caller
    read; see [Concurrent edits](#concurrent-edits)) the preconditions are
-   also checked against what others changed since then.
+   also checked against what others changed since then. Work that must not
+   happen for a refused write runs in `beforeSend`, after every check: its
+   substitutions (write_markup's placeholder media ids → the ids of the
+   images uploaded only then) reach the changes, journal and result, and the
+   replica is refetched.
 6. **Commit.** Other sessions' `lagged` changes are replayed into the replica,
    ours applied once; the inverse goes to the undo journal under a `writeId`.
    `undo({writeId})` is another `executeWrite` of the inverse, itself undoable.

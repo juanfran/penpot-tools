@@ -158,6 +158,8 @@ export function commonLayoutFields(
 export function flexLayoutFromComputed(
   style: PickedComputedStyle,
   warnings: string[] = [],
+  /** The in-flow items as measured, in DOM order (for a lone item's packing). */
+  items?: readonly FlexItemBox[],
 ): FrameLayoutFields | null {
   if (!isFlex(style)) return null;
   const css = FLEX_DIR[style.flexDirection] ?? 'row';
@@ -177,6 +179,20 @@ export function flexLayoutFromComputed(
   const dir = flexOrderedByLines(style) ? axis : reversed ? (`${axis}-reverse` as const) : axis;
   const common = commonLayoutFields(style, warnings);
   common.layoutJustifyContent = physicalJustify(style.justifyContent, css, rtl, common);
+  // CSS space-between with one item falls back to flex-start: the main
+  // start, the far edge of a reversed flow; Penpot packs it at its start
+  // (left / top) whatever the direction
+  if ((style.justifyContent ?? '').replace(/^(safe|unsafe)\s+/, '') === 'space-between' && items) {
+    if (items.length === 1)
+      common.layoutJustifyContent = physicalJustify('flex-start', css, rtl, common);
+    else if (flexOrderedByLines(style)) {
+      const lines = flexLines(style, items);
+      if (lines.length > 1 && lines.some((l) => l.length === 1))
+        warnings.push(
+          `justify-content: space-between, a line with one item: CSS packs it at the flow start (${axis === 'row' ? 'right' : 'bottom'}), Penpot at the ${axis === 'row' ? 'left' : 'top'} (one justify for every line)`,
+        );
+    }
+  }
   if (rtl && axis === 'column') {
     // an rtl column's cross start is the right edge, and its lines run right to left
     common.layoutAlignItems = mirrorAlign(common.layoutAlignItems);
@@ -256,9 +272,30 @@ export function flexOrderedByLines(style: PickedComputedStyle): boolean {
  * main position (left / top first). Lines are found in flow order (DOM
  * order): an item that does not continue the flow's direction starts one.
  */
-export function linesInVisualOrder<
-  T extends { rect: { x: number; y: number; width: number; height: number } },
->(style: PickedComputedStyle, items: readonly T[]): T[] {
+export function linesInVisualOrder<T extends FlexItemBox>(
+  style: PickedComputedStyle,
+  items: readonly T[],
+): T[] {
+  const row = (style.flexDirection ?? 'row').startsWith('row');
+  const lo = (r: T['rect']) => (row ? r.x : r.y);
+  const cross = (line: T[]) => Math.min(...line.map((i) => (row ? i.rect.y : i.rect.x)));
+  return flexLines(style, items)
+    .sort((a, b) => cross(a) - cross(b))
+    .flatMap((line) => [...line].sort((a, b) => lo(a.rect) - lo(b.rect)));
+}
+
+export interface FlexItemBox {
+  rect: { x: number; y: number; width: number; height: number };
+}
+
+/**
+ * The lines of a wrapping flex board, in flow order, each in flow order:
+ * an item that does not continue the flow's direction starts a line.
+ */
+export function flexLines<T extends FlexItemBox>(
+  style: PickedComputedStyle,
+  items: readonly T[],
+): T[][] {
   const row = (style.flexDirection ?? 'row').startsWith('row');
   const css = style.flexDirection ?? 'row';
   const back = row
@@ -276,10 +313,7 @@ export function linesInVisualOrder<
     else lines.push([it]);
     prev = it;
   }
-  const cross = (line: T[]) => Math.min(...line.map((i) => (row ? i.rect.y : i.rect.x)));
-  return lines
-    .sort((a, b) => cross(a) - cross(b))
-    .flatMap((line) => [...line].sort((a, b) => lo(a.rect) - lo(b.rect)));
+  return lines;
 }
 
 /**

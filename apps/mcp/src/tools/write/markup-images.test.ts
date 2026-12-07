@@ -179,7 +179,7 @@ describe('http(s) sources (a server on 127.0.0.1)', () => {
     server = createServer((req, res) => {
       hits.push(req.url ?? '');
       const to = (loc: string) => res.writeHead(302, { location: loc }).end();
-      switch (req.url) {
+      switch (req.url?.split('?')[0]) {
         case '/ok.png':
           return res.writeHead(200, { 'content-type': 'image/png' }).end(PNG);
         case '/big.png':
@@ -188,6 +188,14 @@ describe('http(s) sources (a server on 127.0.0.1)', () => {
           res.writeHead(200);
           res.write(new Uint8Array(800));
           return res.end(new Uint8Array(800));
+        case '/silent':
+          return; // never answers
+        case '/dribble': {
+          res.writeHead(200, { 'content-type': 'image/png' });
+          const t = setInterval(() => res.write(new Uint8Array(1)), 50);
+          req.on('close', () => clearInterval(t));
+          return;
+        }
         case '/to-mapped':
           return to(`http://[::ffff:127.0.0.1]:${port}/ok.png`);
         case '/to-metadata':
@@ -202,6 +210,32 @@ describe('http(s) sources (a server on 127.0.0.1)', () => {
     port = (server.address() as AddressInfo).port;
   });
   afterAll(() => new Promise<void>((r) => server.close(() => r())));
+
+  it('a slow source: no answer in time, and one time cap for the whole call (verifier R1e)', async () => {
+    const open = { blocked: () => false };
+    const t0 = Date.now();
+    const r = await uploadMarkupImages(
+      ['silent', 'dribble']
+        .map((p) => `<img alt="${p}" src="http://127.0.0.1:${port}/${p}">`)
+        .join(''),
+      { ...open, limits: { timeoutMs: 300 } },
+    );
+    expect(
+      r.failures.map((f) => f.replace(/^<img alt="([^"]+)">.* not uploaded \((.*)\);.*/, '$1: $2')),
+    ).toEqual(['silent: no answer within 0.3 s', 'dribble: not received within 0.3 s']);
+    // five slow sources stop at the call's cap, not five times the per-image one
+    const t1 = Date.now();
+    const many = await uploadMarkupImages(
+      [1, 2, 3, 4, 5]
+        .map((i) => `<img alt="d${i}" src="http://127.0.0.1:${port}/dribble?${i}">`)
+        .join(''),
+      { ...open, limits: { timeoutMs: 400, callTimeoutMs: 600 } },
+    );
+    expect(Date.now() - t1).toBeLessThan(1500);
+    expect(many.failures).toHaveLength(5);
+    expect(many.failures.at(-1)).toMatch(/the images of this call took more than 0\.6 s/);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
 
   it('refuses loopback in every spelling, by default, without connecting', async () => {
     hits.length = 0;

@@ -298,6 +298,23 @@ describe('grid layouts', () => {
       }),
     );
     expect(obj(far, s.p, grid.id).layoutGridRows).toHaveLength(102);
+
+    // reparent with a cell into the grid the layer is already in: moved
+    // there as reorder does, its z-order and constraints untouched (verifier R4b)
+    const before = obj(far, s.p, grid.id);
+    const same = planEdit(far, {
+      pageId: s.p,
+      ops: [{ op: 'reparent', ids: [s.t.id], parent: grid.id, cell: { row: 3, column: 2 } }],
+    });
+    expect(same.changes.map((c) => c.type)).not.toContain('mov-objects');
+    expect(same.changes.filter((c) => c.type === 'mod-obj' && (c as any).id !== grid.id)).toEqual(
+      [],
+    );
+    const moved = roundTrip(far, same);
+    const cells4 = Object.values(obj(moved, s.p, grid.id).layoutGridCells as Record<string, any>);
+    expect(cells4.find((c) => c.shapes.includes(s.t.id))).toMatchObject({ row: 3, column: 2 });
+    expect(cells4.filter((c) => c.shapes.includes(s.t.id))).toHaveLength(1);
+    expect(obj(moved, s.p, grid.id).shapes).toEqual(before.shapes);
   });
 });
 

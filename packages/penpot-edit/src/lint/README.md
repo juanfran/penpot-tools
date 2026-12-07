@@ -28,7 +28,9 @@ Hidden layers are skipped (except by `unnamed-layer`).
 
 `layoutFitWarnings(pre, post, changes)` (`fit.ts`) runs `outside-parent`,
 `text-overflow`'s clip errors, `collapsed-board`, `contrast` errors and the
-text-over-text overlaps on the subtrees a write touched or re-laid out,
+`unintended-overlap` warnings that involve a text (siblings, and texts of
+the whole top-level board when that stays in budget) on the subtrees a
+write touched or re-laid out,
 keeps what the write introduced or changed, and returns a few aggregated
 `layout:` / `contrast:` lines; `executeWrite` adds them to every write and
 dry run (`layoutCheck: false` turns it off). Above `POST_WRITE_BUDGET`

@@ -1822,7 +1822,12 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       gridAdds.push({
         gridId: pk,
         key: t.key,
-        at: gridPlaceOf(t.style, objects[pk], (m) => warnings.push(`${t.label}: ${m}`)),
+        at: gridPlaceOf(
+          t.style,
+          objects[pk],
+          (m) => warnings.push(`${t.label}: ${m}`),
+          (m) => errors.push(`${t.label}: ${m}`),
+        ),
       });
       for (const k of [...t.style.keys()]) if (/^grid-(row|column|area)/.test(k)) t.style.delete(k);
     }
@@ -2665,6 +2670,7 @@ function gridPlaceOf(
   style: DeclMap,
   grid: Rec | undefined,
   warn: (msg: string) => void,
+  refuse: (msg: string) => void,
 ): GridCellPlace | undefined {
   const area = style.get('grid-area')?.trim();
   if (area && /^[a-z_-][\w-]*$/i.test(area) && area !== 'auto') return { area };
@@ -2676,6 +2682,23 @@ function gridPlaceOf(
   const axis = (name: 'row' | 'column', v: string | undefined, end: string | undefined) => {
     if (!v || v === 'auto') return {};
     const [a, b] = v.includes('/') ? v.split('/').map((p) => p.trim()) : [v, end];
+    // what CSS drops as invalid would land in another cell: refused
+    for (const part of [a, b]) {
+      if (part === undefined || part === '' || part === 'auto') continue;
+      const n = /^-?\d+$/.test(part) ? Number(part) : /^span\s+(\d+)$/.exec(part)?.[1];
+      if (n === undefined || Number(n) === 0) {
+        refuse(
+          `grid-${name}: ${v} is not a grid line (an integer line ≠ 0, negative counts from the end: -1 is after the last track; or span N ≥ 1)`,
+        );
+        return {};
+      }
+      if (typeof n === 'number' && n < 0 && tracks[name] + 2 + n < 1) {
+        refuse(
+          `grid-${name}: ${v} is before the first line of a grid of ${tracks[name]} ${name}(s) (line -${tracks[name] + 1} is the first)`,
+        );
+        return {};
+      }
+    }
     // line n → the track it starts; -1 is the line after the last track
     const line = (s: string | undefined) => {
       if (!/^-?\d+$/.test(s ?? '')) return undefined;

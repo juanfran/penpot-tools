@@ -136,6 +136,31 @@ export interface ExecuteWriteArgs {
    * the subtrees it touched or re-laid out (default: on when `layout` is).
    */
   layoutCheck?: boolean;
+  /**
+   * Called once every check has passed, right before the changes are sent
+   * (never on a dry run, a refusal or a rejection). It may return string
+   * substitutions (placeholder → real value, e.g. made-up media ids → the
+   * ids of images uploaded only now): they are applied to every string and
+   * key of the changes, the journal entry and the result's plan, and the
+   * local replica is refetched on the next read. Throwing aborts the write
+   * (nothing sent).
+   */
+  beforeSend?: () => Promise<Readonly<Record<string, string>> | undefined>;
+}
+
+/** Every string (and object key) equal to a key of `map` → its value, deep. */
+export function substituteStrings<T>(value: T, map: Readonly<Record<string, string>>): T {
+  const sub = (v: unknown): unknown => {
+    if (typeof v === 'string') return Object.hasOwn(map, v) ? map[v] : v;
+    if (Array.isArray(v)) return v.map(sub);
+    if (v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
+      const out: Record<string, unknown> = {};
+      for (const [k, x] of Object.entries(v)) out[Object.hasOwn(map, k) ? map[k]! : k] = sub(x);
+      return out;
+    }
+    return v;
+  };
+  return sub(value) as T;
 }
 
 /**
@@ -579,7 +604,16 @@ async function executeLockedBody(
 
     // 5. send ---------------------------------------------------------------
     const sessionId = args.sessionId ?? randomUUID();
-    const postconditions = capturePostconditions(replica, sim.post, changes);
+    let postconditions = capturePostconditions(replica, sim.post, changes);
+    // last-moment values (images uploaded only once the write is sure to go)
+    const swap = await args.beforeSend?.();
+    const swapped = !!swap && Object.keys(swap).length > 0;
+    if (swapped) {
+      changes = substituteStrings(changes, swap);
+      postconditions = substituteStrings(postconditions, swap);
+      sim.inverse = substituteStrings(sim.inverse, swap);
+      Object.assign(plan, { changes, inverse: sim.inverse });
+    }
     const baseRevn = replica.revn;
     let response;
     try {
@@ -618,7 +652,8 @@ async function executeLockedBody(
       // the backend stamps library assets' `modifiedAt` (what the sync of
       // other files merges into their texts, and what Penpot's notice
       // compares): the next read refetches instead of trusting our copy
-      approximate: sim.report.approximate.length > 0 || stampsServerDates(changes),
+      // (and a write whose values were swapped at send time: the local copy holds the placeholders)
+      approximate: sim.report.approximate.length > 0 || stampsServerDates(changes) || swapped,
     });
     let finalConditions: Precondition[] = postconditions;
     if (ingest.foreignTouched.size) {
