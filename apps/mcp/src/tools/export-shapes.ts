@@ -72,6 +72,9 @@ interface Target {
 
 const ROOT = '00000000-0000-0000-0000-000000000000';
 
+/** A name's UTF-8 bytes at most, before a `-N` suffix and `@<scale>x.<ext>`. */
+const SLUG_BYTES = 200;
+
 /** Latin letters NFKD does not split into a base letter and a mark. */
 const FOLD: Record<string, string> = {
   ø: 'o',
@@ -101,7 +104,17 @@ export function slug(text: string): string {
     .replace(/[øæœßđðłþıħŧŋ]/g, (c) => FOLD[c]!)
     .replace(/[^\p{L}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '');
-  return Array.from(s).slice(0, 120).join('').replace(/-+$/, '');
+  // file systems count bytes (255 a name): room left for "-NN@4x.png"
+  let out = '';
+  let bytes = 0;
+  for (const ch of s) {
+    bytes += Buffer.byteLength(ch);
+    if (bytes > SLUG_BYTES) break;
+    out += ch;
+  }
+  out = out.replace(/-+$/, '');
+  // names Windows reserves, whatever the extension
+  return /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(out) ? `${out}-` : out;
 }
 
 /**
@@ -260,6 +273,10 @@ const spills = (s: Record<string, unknown>) =>
  */
 function standalone(objects: Record<string, Shape>, id: string): string | undefined {
   const s = objects[id] as unknown as Record<string, unknown>;
+  // the file's viewBox is the layer's box: what lies past it (a board that
+  // shows its content, a group's stroke) would be cut, Penpot's export keeps it
+  const clips = s['type'] === 'frame' && s['clipContent'] !== false && s['showContent'] !== true;
+  if (!clips && !fits(objects, id)) return undefined;
   const hidden = (list: unknown) =>
     ((list as Array<Record<string, unknown>> | undefined) ?? []).every((x) => x['hidden']);
   if (
@@ -311,6 +328,59 @@ function standalone(objects: Record<string, Shape>, id: string): string | undefi
     } as unknown as Shape;
   }
   return id;
+}
+
+type Obj = Record<string, unknown>;
+
+/** The axis-aligned box of a shape (its corners when rotated). */
+function extent(s: Obj): { x1: number; y1: number; x2: number; y2: number } | undefined {
+  const pts = s['points'] as Array<{ x: number; y: number }> | undefined;
+  if (pts?.length)
+    return {
+      x1: Math.min(...pts.map((p) => p.x)),
+      y1: Math.min(...pts.map((p) => p.y)),
+      x2: Math.max(...pts.map((p) => p.x)),
+      y2: Math.max(...pts.map((p) => p.y)),
+    };
+  const r = (s['selrect'] as Obj | undefined) ?? s;
+  const [x, y, w, h] = ['x', 'y', 'width', 'height'].map((k) => Number(r[k]));
+  if (![x, y, w, h].every(Number.isFinite)) return undefined;
+  return { x1: x!, y1: y!, x2: x! + w!, y2: y! + h! };
+}
+
+/** How far a shape's strokes reach past its outline. */
+function strokeReach(s: Obj): number {
+  let pad = 0;
+  for (const st of (s['strokes'] as Obj[] | undefined) ?? []) {
+    const w = Number(st['strokeWidth'] ?? 1);
+    const a = st['strokeAlignment'] ?? 'center';
+    pad = Math.max(pad, a === 'inner' ? 0 : a === 'outer' ? w : w / 2);
+  }
+  return pad;
+}
+
+/** Every visible descendant of `id`, strokes included, inside `id`'s box. */
+function fits(objects: Record<string, Shape>, id: string): boolean {
+  const box = extent(objects[id] as unknown as Obj);
+  if (!box) return false;
+  const eps = 0.01;
+  const stack = [...(((objects[id] as unknown as Obj)['shapes'] as string[] | undefined) ?? [])];
+  while (stack.length) {
+    const k = objects[stack.pop()!] as unknown as Obj | undefined;
+    if (!k || k['hidden']) continue;
+    const e = extent(k);
+    const pad = strokeReach(k);
+    if (
+      !e ||
+      e.x1 - pad < box.x1 - eps ||
+      e.y1 - pad < box.y1 - eps ||
+      e.x2 + pad > box.x2 + eps ||
+      e.y2 + pad > box.y2 + eps
+    )
+      return false;
+    stack.push(...((k['shapes'] as string[] | undefined) ?? []));
+  }
+  return true;
 }
 
 function size(n: number): string {
