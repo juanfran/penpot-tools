@@ -411,6 +411,18 @@ describe('outline below the smallest readable size', () => {
     expect(text).toMatch(/more part\(s\) not listed \(to keep this answer within maxChars 1500\)/);
   });
 
+  it('the fallback answers fit too: no head, then the shortest line', async () => {
+    for (const maxChars of [100, 250]) {
+      const text = await outline({ ...base, maxChars, head: [long, short] });
+      expect(text.length, `${maxChars}`).toBeLessThanOrEqual(maxChars);
+      expect(text).toMatch(/too small/);
+    }
+    // a one-piece layer
+    const leaf = await outline({ ...base, targetId: 'p0', maxChars: 120, head: [long, short] });
+    expect(leaf.length).toBeLessThanOrEqual(120);
+    expect(leaf).toMatch(/## One piece \(~270k chars.*\): fetch it with maxChars: 0\./);
+  });
+
   it('says so in one line when even that does not fit', async () => {
     const text = await outline({ ...base, maxChars: 400, head: [long, short] });
     expect(text.length).toBeLessThanOrEqual(400);
