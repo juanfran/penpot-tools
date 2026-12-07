@@ -265,8 +265,8 @@ Read it back with \`get_html({shapeId, editable:true})\` before patching.
 
 ## Images
 
-write_markup uploads each \`<img src>\` / CSS \`url()\` that is a data: URL, an
-absolute path or an http(s) URL (→ \`penpot-media:<id>\`). Or
+write_markup uploads each \`<img src>\` / \`background\` url() that is a data: URL, an
+absolute path or a public http(s) URL (→ \`penpot-media:<id>\`). Or
 \`upload_media({ paths })\` → ids for \`<img src="penpot-media:<id>">\`.
 `;
 

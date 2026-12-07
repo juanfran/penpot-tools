@@ -275,6 +275,33 @@ export interface GridCellPlace {
   area?: string;
 }
 
+/** Rows a cell may add past a grid's last row, and the most rows a grid gets that way. */
+export const GRID_ROW_GROWTH = 100;
+export const GRID_MAX_ROWS = 1000;
+
+/**
+ * What is wrong with a `cell` placement, or undefined: `row` / `column` /
+ * `rowSpan` / `columnSpan` integers ≥ 1 (row or column given), or `area`
+ * a name. Nothing is coerced.
+ */
+export function gridCellProblem(cell: unknown): string | undefined {
+  const usage = 'cell: {row, column, rowSpan?, columnSpan?} (integers ≥ 1) or {area: "name"}';
+  if (!cell || typeof cell !== 'object' || Array.isArray(cell)) return usage;
+  const c = cell as Record<string, unknown>;
+  for (const [k, v] of Object.entries(c)) {
+    if (k === 'area') {
+      if (typeof v !== 'string' || !v.trim()) return `cell.area: a grid area name (${usage})`;
+    } else if (['row', 'column', 'rowSpan', 'columnSpan'].includes(k)) {
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < 1)
+        return `cell.${k}: ${JSON.stringify(v)} is not an integer ≥ 1 (${usage})`;
+    } else return `cell.${k}: unknown (${usage})`;
+  }
+  if (c['area'] !== undefined && Object.keys(c).length > 1)
+    return `cell: area or row / column, not both (${usage})`;
+  if (c['area'] === undefined && c['row'] === undefined && c['column'] === undefined) return usage;
+  return undefined;
+}
+
 /**
  * The grid attributes with `id` placed (`layoutGridCells`, plus
  * `layoutGridRows` when a row had to be added): `at` when given (its cell
@@ -292,7 +319,7 @@ export function placeInGrid(
   const cells: Record<string, Cell> = {};
   for (const [k, c] of Object.entries((grid['layoutGridCells'] ?? {}) as Record<string, Cell>))
     cells[k] = { ...c, shapes: [...(c.shapes ?? [])] };
-  let rows = [...((grid['layoutGridRows'] as Rec[] | undefined) ?? [])];
+  const rows = [...((grid['layoutGridRows'] as Rec[] | undefined) ?? [])];
   const cols = ((grid['layoutGridColumns'] as Rec[] | undefined) ?? []).length || 1;
   const free = (c: Cell) => (c.shapes ?? []).length === 0;
   const span = (c: Cell, k: 'rowSpan' | 'columnSpan') => Number(c[k] ?? 1);
@@ -305,7 +332,7 @@ export function placeInGrid(
         col < c.column + span(c, 'columnSpan'),
     );
   const addRow = () => {
-    rows = [...rows, { type: 'auto', value: 1 }];
+    rows.push({ type: 'auto', value: 1 });
     const r = rows.length;
     for (let c = 1; c <= cols; c++) {
       const cid = newId();
@@ -337,9 +364,15 @@ export function placeInGrid(
     const c = Math.max(1, Math.floor(at.column ?? 1));
     const rs = Math.max(1, Math.floor(at.rowSpan ?? 1));
     const cs = Math.max(1, Math.floor(at.columnSpan ?? 1));
+    const last = r + rs - 1;
+    const limit = Math.min(rows.length + GRID_ROW_GROWTH, Math.max(rows.length, GRID_MAX_ROWS));
+    if (last > limit)
+      throw new Error(
+        `cell row ${last} is past what a grid of ${rows.length} row(s) can grow to (row ${limit}: at most ${GRID_ROW_GROWTH} new rows, ${GRID_MAX_ROWS} in all)`,
+      );
     if (c + cs - 1 > cols) note = `column ${c + cs - 1} is past the grid's ${cols} column(s)`;
     else {
-      while (rows.length < r + rs - 1) addRow();
+      while (rows.length < last) addRow();
       const covered: Cell[] = [];
       for (let i = r; i < r + rs; i++)
         for (let j = c; j < c + cs; j++) {

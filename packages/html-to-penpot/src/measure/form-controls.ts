@@ -25,6 +25,45 @@ export const FORM_CONTROLS_SOURCE = String.raw`(() => {
     'text-align', 'vertical-align', 'flex-grow', 'flex-shrink', 'flex-basis', 'align-self', 'justify-self', 'order', 'position', 'top', 'right', 'bottom', 'left', 'z-index', 'visibility',
     'grid-row-start', 'grid-row-end', 'grid-column-start', 'grid-column-end'];
   const SKIP = ['hidden', 'file', 'range', 'color', 'image'];
+  // The width / height the author wrote for a control (inline, else the
+  // most specific matching rule), so a relative size stays relative.
+  const rules = [];
+  const collect = (list) => {
+    for (const rule of Array.from(list || [])) {
+      if (rule.type === 1) rules.push(rule);
+      else if (rule.type === 4) {
+        try { if (window.matchMedia(rule.media.mediaText).matches) collect(rule.cssRules); } catch (e) {}
+      } else if (rule.cssRules) collect(rule.cssRules);
+    }
+  };
+  for (const sheet of Array.from(document.styleSheets)) {
+    const owner = sheet.ownerNode;
+    if (owner && owner.hasAttribute && owner.hasAttribute('data-penpot-preflight')) continue;
+    try { collect(sheet.cssRules); } catch (e) {}
+  }
+  const specificity = (sel) => {
+    const ids = (sel.match(/#[\w-]+/g) || []).length;
+    const cls = (sel.match(/(\.[\w-]+|\[[^\]]*\]|:[\w-]+)/g) || []).length;
+    const tags = (sel.replace(/#[\w-]+|\.[\w-]+|\[[^\]]*\]|:[\w-]+/g, ' ').match(/[a-zA-Z][\w-]*/g) || []).length;
+    return ids * 10000 + cls * 100 + tags;
+  };
+  const authored = (el, prop) => {
+    const inline = el.style.getPropertyValue(prop);
+    let best = null;
+    rules.forEach((rule, order) => {
+      const v = rule.style.getPropertyValue(prop);
+      if (!v) return;
+      let spec = -1;
+      for (const sel of (rule.selectorText || '').split(',')) {
+        try { if (el.matches(sel.trim())) spec = Math.max(spec, specificity(sel)); } catch (e) {}
+      }
+      if (spec < 0) return;
+      const rank = (rule.style.getPropertyPriority(prop) === 'important' ? 1e9 : 0) + spec * 1e4 + order;
+      if (!best || best.rank <= rank) best = { v: v.trim(), rank };
+    });
+    if (inline && (!best || best.rank < 1e9 || el.style.getPropertyPriority(prop) === 'important')) return inline.trim();
+    return best ? best.v : '';
+  };
   let n = 0;
   for (const el of Array.from(document.querySelectorAll('input, textarea, select'))) {
     const tag = el.tagName.toLowerCase();
@@ -35,9 +74,33 @@ export const FORM_CONTROLS_SOURCE = String.raw`(() => {
     const r = el.getBoundingClientRect();
     const box = document.createElement('div');
     for (const p of BOX) box.style.setProperty(p, cs.getPropertyValue(p));
-    box.style.setProperty('box-sizing', 'border-box');
-    box.style.setProperty('width', r.width + 'px');
-    box.style.setProperty('height', r.height + 'px');
+    // The size the CSS asks for: a relative one (width:100%, stretch) is kept,
+    // an axis the parent stretches is left to it; anything else is
+    // Chromium's box (the control's intrinsic or authored size).
+    const pcs = el.parentElement ? getComputedStyle(el.parentElement) : null;
+    const flexP = !!pcs && pcs.display.indexOf('flex') >= 0;
+    const gridP = !!pcs && pcs.display.indexOf('grid') >= 0;
+    const rowP = flexP && pcs.flexDirection.indexOf('row') === 0;
+    const stretchy = (v) => v === 'stretch' || v === 'normal';
+    const crossStretch = (flexP || gridP) && stretchy(cs.alignSelf === 'auto' ? pcs.alignItems : cs.alignSelf);
+    const inFlow = cs.position !== 'absolute' && cs.position !== 'fixed';
+    const stretched = {
+      width: inFlow && (gridP ? stretchy(cs.justifySelf === 'auto' ? pcs.justifyItems : cs.justifySelf) : flexP && !rowP && crossStretch),
+      height: inFlow && ((gridP && crossStretch) || (rowP && crossStretch)),
+    };
+    const sizes = {};
+    for (const prop of ['width', 'height']) {
+      const v = authored(el, prop);
+      sizes[prop] = v && /%|stretch|fill-available|vw|vh/.test(v) ? v : !v && stretched[prop] ? 'auto' : null;
+    }
+    // a relative size resolves with the control's own box-sizing; px sizes then drop padding + border
+    const sizing = sizes.width || sizes.height ? cs.boxSizing : 'border-box';
+    const edges = (a, b) => sizing === 'border-box' ? 0
+      : parseFloat(cs.getPropertyValue('padding-' + a)) + parseFloat(cs.getPropertyValue('padding-' + b))
+        + parseFloat(cs.getPropertyValue('border-' + a + '-width')) + parseFloat(cs.getPropertyValue('border-' + b + '-width'));
+    box.style.setProperty('box-sizing', sizing);
+    box.style.setProperty('width', sizes.width || Math.max(0, r.width - edges('left', 'right')) + 'px');
+    box.style.setProperty('height', sizes.height || Math.max(0, r.height - edges('top', 'bottom')) + 'px');
     box.style.setProperty('flex-shrink', '0');
     box.style.setProperty('overflow', 'hidden');
     box.style.setProperty('display', cs.display.indexOf('inline') === 0 ? 'inline-flex' : 'flex');

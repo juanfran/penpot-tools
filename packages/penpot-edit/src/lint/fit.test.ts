@@ -111,6 +111,31 @@ describe('layout warnings on writes', () => {
     ]);
   });
 
+  it('an issue already there is not new after a rename or a few px more', async () => {
+    const col = frame({
+      name: 'Stack',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 60,
+      layout: 'flex',
+      layoutFlexDir: 'column',
+    });
+    const a = rect({ name: 'A', y: 40, width: 100, height: 40, parentId: col.id, frameId: col.id });
+    const b = rect({ name: 'B', width: 100, height: 40, parentId: col.id, frameId: col.id });
+    const { write } = setup(() => [col, a, b]);
+    const renamed = await write([
+      { op: 'rename', ids: col.id, name: 'Pile' },
+      { op: 'rename', ids: a.id, name: 'First' },
+      { op: 'set', ids: a.id, props: { opacity: 0.9 } },
+    ]);
+    expect(renamed.status).toBe('written');
+    expect(layoutLines(renamed.warnings)).toEqual([]);
+    const taller = await write([{ op: 'resize', ids: col.id, height: 56 }]);
+    expect(taller.status).toBe('written');
+    expect(layoutLines(taller.warnings)).toEqual([]);
+  });
+
   it('edit set fill in a hugging parent fixes the parent (as the editor does): nothing collapses', async () => {
     const row = frame({
       name: 'Toolbar',

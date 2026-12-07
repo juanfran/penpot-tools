@@ -1,11 +1,14 @@
 import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  blockedAddress,
   imageSize,
   imageSources,
-  privateAddress,
+  readImageFile,
   uploadMarkupImages,
   type UploadedImage,
 } from './markup-images.ts';
@@ -41,9 +44,26 @@ describe('imageSources', () => {
       `<style>.hero{background:url('https://x.test/h.jpg')}</style><img alt="Logo" src="${DATA}"><img src="penpot-media:00000000-0000-0000-0000-000000000001"><img src="rel.png"><div data-name="Band" style="background-image:url(&quot;/tmp/a.png&quot;)"></div>`,
     );
     expect(s.map((x) => [x.url.slice(0, 22), x.label])).toEqual([
+      ['https://x.test/h.jpg', '.hero { url() }'],
       [DATA.slice(0, 22), '<img alt="Logo">'],
       ['/tmp/a.png', '<div data-name="Band"> style'],
-      ['https://x.test/h.jpg', '.hero { url() }'],
+    ]);
+  });
+
+  it('reads the parsed markup: only img src and background(-image) url()', () => {
+    const s = imageSources(
+      `<!-- <img src="/etc/hostname"> -->` +
+        `<img alt="x>y" title='<img src="/etc/passwd">' src="/tmp/real.png">` +
+        `<div data-x="background:url(/etc/a.png)" style="mask-image:url(/tmp/mask.png); background-image: url('/tmp/bg.png')"></div>` +
+        `<style>/* .a{background:url(/tmp/c.png)} */ @import url(/tmp/i.css); @font-face{font-family:F;src:url(/tmp/f.woff2)}` +
+        `@media (min-width:1px){.m{background:url(/tmp/m.png) center}} .k{mask:url(/tmp/k.png)}</style>` +
+        `<body style="background:url(/tmp/body.png)"></body>`,
+    );
+    expect(s.map((x) => x.url)).toEqual([
+      '/tmp/real.png',
+      '/tmp/bg.png',
+      '/tmp/m.png',
+      '/tmp/body.png',
     ]);
   });
 });
@@ -83,46 +103,21 @@ describe('uploadMarkupImages', () => {
     expect(r.failures[0]).toMatch(
       /^<img data-name="T">: image ".*notes.txt" not uploaded \(not a PNG, JPEG, GIF, WebP or SVG image \(checked its bytes\)\); .*src="penpot-media:<id>"$/,
     );
-    expect(r.failures[1]).toMatch(/<img data-name="N">: .*not a regular file/);
+    expect(r.failures[1]).toMatch(/<img data-name="N">: .*a system file \(\/dev\)/);
   });
 
-  it('fetches http(s) in Node: public hosts only, redirects re-checked, size capped', async () => {
-    const hosts: Record<string, string[]> = {
-      'cdn.test': ['93.184.216.34'],
-      'intranet.test': ['10.0.0.5'],
-    };
-    const fetched: string[] = [];
-    const fakeFetch = (async (url: string) => {
-      fetched.push(url);
-      if (url === 'https://cdn.test/moved')
-        return new Response(null, {
-          status: 302,
-          headers: { location: 'https://intranet.test/x.png' },
-        });
-      if (url === 'https://cdn.test/big.png') return new Response(new Uint8Array(2000));
-      if (url === 'https://cdn.test/missing.png') return new Response('no', { status: 404 });
-      return new Response(PNG);
-    }) as unknown as typeof fetch;
-    const { calls, upload } = uploader();
-    const r = await uploadMarkupImages(
-      ['ok.png', 'moved', 'big.png', 'missing.png']
-        .map((p) => `<img alt="${p}" src="https://cdn.test/${p}">`)
-        .join('') + '<img alt="local" src="http://127.0.0.1:8080/a.png">',
-      {
-        upload,
-        fetch: fakeFetch,
-        resolveHost: async (h) => hosts[h] ?? [],
-        limits: { perImage: 1000 },
-      },
-    );
-    expect(calls).toEqual(['ok.png:image/png:' + PNG.length]);
-    expect(r.failures.map((f) => f.replace(/ not uploaded.*?\((.*)\);.*/, ': $1'))).toEqual([
-      '<img alt="moved">: image "https://cdn.test/moved": intranet.test is a local or private address',
-      '<img alt="big.png">: image "https://cdn.test/big.png": larger than 1 KB',
-      '<img alt="missing.png">: image "https://cdn.test/missing.png": HTTP 404',
-      '<img alt="local">: image "http://127.0.0.1:8080/a.png": 127.0.0.1 is a local or private address',
-    ]);
-    expect(fetched).not.toContain('https://intranet.test/x.png');
+  it('reads no file under /proc, /sys or /dev, and reads at most the cap', async () => {
+    const t0 = Date.now();
+    await expect(readImageFile('/proc/self/pagemap', 1000)).rejects.toThrow(/system file/);
+    await expect(readImageFile('/proc/self/environ', 1000)).rejects.toThrow(/system file/);
+    const dir = mkdtempSync(join(tmpdir(), 'mimg-'));
+    symlinkSync('/proc/self/pagemap', join(dir, 'p.png'));
+    symlinkSync('/dev/zero', join(dir, 'z.png'));
+    await expect(readImageFile(join(dir, 'p.png'), 1000)).rejects.toThrow(/system file/);
+    await expect(readImageFile(join(dir, 'z.png'), 1000)).rejects.toThrow(/system file/);
+    writeFileSync(join(dir, 'big.png'), new Uint8Array(3000));
+    await expect(readImageFile(join(dir, 'big.png'), 1000)).rejects.toThrow(/larger than 1 KB/);
+    expect(Date.now() - t0).toBeLessThan(2000);
   });
 
   it('a dry run uploads nothing and sizes images from their header', async () => {
@@ -137,21 +132,35 @@ describe('uploadMarkupImages', () => {
 });
 
 describe('helpers', () => {
-  it('privateAddress', () => {
+  it('blockedAddress: anything but a public unicast address, IPv4-mapped and NAT64 included', () => {
     for (const ip of [
       '127.0.0.1',
       '10.1.2.3',
       '172.20.0.1',
       '192.168.1.1',
       '169.254.169.254',
+      '100.64.0.1',
+      '0.1.2.3',
+      '224.0.0.1',
+      '255.255.255.255',
       '::1',
+      '::',
       'fd00::1',
+      'fe80::1',
+      'ff02::1',
       '::ffff:127.0.0.1',
-      '0.0.0.0',
+      '::ffff:7f00:1',
+      '[::ffff:7f00:1]',
+      '::ffff:a9fe:a9fe',
+      '::ffff:8.8.8.8',
+      '::7f00:1',
+      '64:ff9b::7f00:1',
+      'fe80::1%eth0',
+      'not-an-ip',
     ])
-      expect(privateAddress(ip), ip).toBe(true);
-    for (const ip of ['8.8.8.8', '93.184.216.34', '2606:4700::1111'])
-      expect(privateAddress(ip), ip).toBe(false);
+      expect(blockedAddress(ip), ip).toBe(true);
+    for (const ip of ['8.8.8.8', '93.184.216.34', '2606:4700::1111', '2a00:1450:4003::200e'])
+      expect(blockedAddress(ip), ip).toBe(false);
   });
   it('imageSize reads PNG and SVG headers', () => {
     expect(imageSize(new Uint8Array(PNG), 'image/png')).toEqual({ width: 1, height: 1 });
@@ -159,5 +168,97 @@ describe('helpers', () => {
       width: 40,
       height: 20,
     });
+  });
+});
+
+describe('http(s) sources (a server on 127.0.0.1)', () => {
+  let server: Server;
+  let port = 0;
+  const hits: string[] = [];
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      hits.push(req.url ?? '');
+      const to = (loc: string) => res.writeHead(302, { location: loc }).end();
+      switch (req.url) {
+        case '/ok.png':
+          return res.writeHead(200, { 'content-type': 'image/png' }).end(PNG);
+        case '/big.png':
+          return res.writeHead(200).end(new Uint8Array(2000));
+        case '/stream.png':
+          res.writeHead(200);
+          res.write(new Uint8Array(800));
+          return res.end(new Uint8Array(800));
+        case '/to-mapped':
+          return to(`http://[::ffff:127.0.0.1]:${port}/ok.png`);
+        case '/to-metadata':
+          return to('http://[::ffff:a9fe:a9fe]/latest/meta-data/');
+        case '/to-name':
+          return to(`http://intranet.test:${port}/ok.png`);
+        default:
+          return res.writeHead(404).end('no');
+      }
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    port = (server.address() as AddressInfo).port;
+  });
+  afterAll(() => new Promise<void>((r) => server.close(() => r())));
+
+  it('refuses loopback in every spelling, by default, without connecting', async () => {
+    hits.length = 0;
+    const urls = [
+      `http://127.0.0.1:${port}/ok.png`,
+      `http://[::ffff:127.0.0.1]:${port}/ok.png`,
+      `http://[::ffff:7f00:1]:${port}/ok.png`,
+      `http://0x7f.1:${port}/ok.png`,
+      `http://localhost:${port}/ok.png`,
+      'http://[::ffff:a9fe:a9fe]/latest/meta-data/',
+    ];
+    const { calls, upload } = uploader();
+    const r = await uploadMarkupImages(urls.map((u) => `<img src="${u}">`).join(''), { upload });
+    expect(calls).toEqual([]);
+    expect(r.failures).toHaveLength(urls.length);
+    for (const f of r.failures) expect(f).toMatch(/local or private address/);
+    expect(hits).toEqual([]);
+  });
+
+  it('checks the address it connects to on every hop (redirects, names), and caps the size', async () => {
+    hits.length = 0;
+    const resolved: string[] = [];
+    // this server stands for a public host: 127.0.0.1 alone is let through
+    const blocked = (ip: string) => ip !== '127.0.0.1' && blockedAddress(ip);
+    const hosts: Record<string, string[]> = {
+      'cdn.test': ['127.0.0.1'],
+      'intranet.test': ['10.0.0.5'],
+    };
+    const { calls, upload } = uploader();
+    const r = await uploadMarkupImages(
+      ['ok.png', 'to-mapped', 'to-metadata', 'to-name', 'big.png', 'stream.png', 'missing.png']
+        .map((p) => `<img alt="${p}" src="http://cdn.test:${port}/${p}">`)
+        .join(''),
+      {
+        upload,
+        blocked,
+        resolveHost: async (h) => {
+          resolved.push(h);
+          return hosts[h] ?? [];
+        },
+        limits: { perImage: 1000 },
+      },
+    );
+    expect(calls).toEqual(['ok.png:image/png:' + PNG.length]);
+    expect(
+      r.failures.map((f) => f.replace(/^<img alt="([^"]+)">.* not uploaded \((.*)\);.*/, '$1: $2')),
+    ).toEqual([
+      'to-mapped: ::ffff:7f00:1 is a local or private address',
+      'to-metadata: ::ffff:a9fe:a9fe is a local or private address',
+      'intranet.test resolves to 10.0.0.5, a local or private address'.replace(/^/, 'to-name: '),
+      'big.png: larger than 1 KB',
+      'stream.png: larger than 1 KB',
+      'missing.png: HTTP 404',
+    ]);
+    // the redirect targets were never requested; names resolved only through the checked lookup
+    expect(hits.filter((h) => h === '/ok.png')).toHaveLength(1);
+    expect(resolved).toContain('intranet.test');
+    expect(new Set(resolved)).toEqual(new Set(['cdn.test', 'intranet.test']));
   });
 });

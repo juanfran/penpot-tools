@@ -262,6 +262,42 @@ describe('grid layouts', () => {
         ops: [{ op: 'reorder', ids: s.t.id, cell: { x: 1 } as never }],
       }),
     ).toThrow(/cell: \{row, column/);
+    // strict: nothing coerced
+    for (const cell of [
+      { row: 0, column: 1 },
+      { row: -1 },
+      { row: Number.NaN },
+      { row: 1.5 },
+      { row: 1, column: 1, rowSpan: 0 },
+      { row: '2' },
+      { area: '' },
+    ])
+      expect(
+        () =>
+          planEdit(full, {
+            pageId: s.p,
+            ops: [{ op: 'reorder', ids: s.t.id, cell: cell as never }],
+          }),
+        JSON.stringify(cell),
+      ).toThrow(/integer ≥ 1|area name/);
+    // a far row: refused at once, not grown row by row
+    const t0 = Date.now();
+    expect(() =>
+      planEdit(full, {
+        pageId: s.p,
+        ops: [{ op: 'reorder', ids: s.t.id, cell: { row: 1e9, column: 1 } }],
+      }),
+    ).toThrow(/cell row 1000000000 is past what a grid of 2 row\(s\) can grow to \(row 102/);
+    expect(Date.now() - t0).toBeLessThan(1000);
+    // up to 100 new rows is fine
+    const far = roundTrip(
+      full,
+      planEdit(full, {
+        pageId: s.p,
+        ops: [{ op: 'reorder', ids: s.t.id, cell: { row: 102, column: 1 } }],
+      }),
+    );
+    expect(obj(far, s.p, grid.id).layoutGridRows).toHaveLength(102);
   });
 });
 

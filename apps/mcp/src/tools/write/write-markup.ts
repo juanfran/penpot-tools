@@ -11,6 +11,7 @@ import {
 } from '@penpot-tools/markup';
 import {
   composePlans,
+  gridCellProblem,
   planLinkMatching,
   type GridCellPlace,
   type LinkReport,
@@ -58,23 +59,10 @@ const ROOT = '00000000-0000-0000-0000-000000000000';
 
 /** `cell` of an import into a grid: 1-based row / column (+ spans), or an area name. */
 function gridCell(c: Record<string, number | string>): GridCellPlace {
-  const out: GridCellPlace = {};
-  for (const [k, v] of Object.entries(c)) {
-    if (k === 'area' && typeof v === 'string') out.area = v;
-    else if (
-      ['row', 'column', 'rowSpan', 'columnSpan'].includes(k) &&
-      Number.isInteger(v) &&
-      Number(v) >= 1
-    )
-      out[k as 'row'] = Number(v);
-    else
-      throw new Error(
-        `cell.${k}: expected row, column, rowSpan, columnSpan (integers ≥ 1) or area (a name)`,
-      );
-  }
-  if (out.area === undefined && out.row === undefined && out.column === undefined)
-    throw new Error('cell: give row and/or column, or area');
-  return out;
+  // the same strict check as edit's cell (penpot-edit)
+  const problem = gridCellProblem(c);
+  if (problem) throw new Error(problem);
+  return c as GridCellPlace;
 }
 
 /** Per file: image bytes (sha-256) already uploaded by write_markup in this process. */
@@ -250,17 +238,23 @@ export function registerWriteMarkupTool(server: McpServer): void {
       const token = await requireWriteToken(ids.fileId);
       const ctx = await engine(token);
       if (args.screenshot && !args.dryRun) prewarmRenderer(ctx);
-      // data: / file / http(s) images: uploaded, rewritten to penpot-media:<id>
-      const images = await markupImages(args.markup, ctx, ids.fileId, args.dryRun);
-      const markupSrc = images.markup;
+      const markupSrc = args.markup;
       const current = withUploads(await ctx.store.get(ids.fileId as never));
-      // a dry run uploads nothing: its made-up ids stand for the images
-      if (args.dryRun)
-        for (const m of Object.values(images.media)) {
-          const media = ((current.data as { media?: Record<string, unknown> }).media ??= {});
-          media[m.id] ??= { ...m };
+      // data: / file / http(s) images: uploaded and rewritten to
+      // penpot-media:<id> last, once the call is checked, right before planning
+      const uploadImages = async (markup: string, into: ReplicaFile[]) => {
+        const images = await markupImages(markup, ctx, ids.fileId, args.dryRun);
+        for (const file of into) {
+          withUploads(file);
+          // a dry run uploads nothing: its made-up ids stand for the images
+          if (args.dryRun)
+            for (const m of Object.values(images.media)) {
+              const media = ((file.data as { media?: Record<string, unknown> }).media ??= {});
+              media[m.id] ??= { ...m };
+            }
         }
-      const imageLines = images.summary ? [images.summary] : [];
+        return images;
+      };
       // A patch without its header line: the target is the one root
       // element's data-id (never the whole page, whose top-level layers
       // would be placed where that markup does not say).
@@ -280,12 +274,20 @@ export function registerWriteMarkupTool(server: McpServer): void {
 
       if (mode === 'import') {
         const parentId = args.target && args.target !== 'page' ? args.target : undefined;
-        const fileMedia = mediaOfFile(current);
-        const media = mediaForImport(markupSrc, fileMedia);
-        if (media.unknown.length)
+        const unknown = mediaForImport(markupSrc, mediaOfFile(current)).unknown;
+        if (unknown.length)
           return fail(
-            `write_markup: penpot-media:${media.unknown.join(', penpot-media:')} is not an image of this file (upload_media returns the ids; list_assets lists the file's). Nothing was written.`,
+            `write_markup: penpot-media:${unknown.join(', penpot-media:')} is not an image of this file (upload_media returns the ids; list_assets lists the file's). Nothing was written.`,
           );
+        const cell = args.cell ? gridCell(args.cell) : undefined;
+        if (parentId && !current.data.pagesIndex[pageId as never]?.objects[parentId as never])
+          return fail(
+            `write_markup: target ${parentId} is not on page ${pageId}. Nothing was written.`,
+          );
+        const images = await uploadImages(markupSrc, [current]);
+        const imageLines = images.summary ? [images.summary] : [];
+        const fileMedia = mediaOfFile(current);
+        const media = mediaForImport(images.markup, fileMedia);
         const plan = await planMarkupImport({
           file: current,
           pageId: pageId as never,
@@ -295,7 +297,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           ...(args.index !== undefined ? { index: args.index } : {}),
           ...(args.above ? { above: args.above as never } : {}),
           ...(args.below ? { below: args.below as never } : {}),
-          ...(args.cell ? { cell: gridCell(args.cell) } : {}),
+          ...(cell ? { cell } : {}),
           markup: media.markup,
           ...(penpot ? { penpot } : {}),
           ...(libraries.length ? { libraries } : {}),
@@ -418,11 +420,13 @@ export function registerWriteMarkupTool(server: McpServer): void {
             }" stays where it is (move it with edit move).`,
           );
       }
+      const images = await uploadImages(markup, base === current ? [base] : [base, current]);
+      const imageLines = images.summary ? [images.summary] : [];
       const plan = await planMarkupPatch({
         file: base,
         pageId: pageId as never,
         target: target as never,
-        markup,
+        markup: images.markup,
         prune: args.prune,
         ...(penpot ? { penpot } : {}),
         serialize: { ...EDITABLE_OPTIONS, pageId: pageId as never },

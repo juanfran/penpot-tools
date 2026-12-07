@@ -150,3 +150,29 @@ describe('write_markup: data-component copies', () => {
     expect(flow[1]).toBe(s.r1);
   });
 });
+
+describe('write_markup images', () => {
+  const PNG =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  it('uploads only once the call is checked: a refused call uploads nothing', async () => {
+    const s = scene();
+    h = await createTestServer({ files: [s.file] });
+    const img = `<img data-name="Pic" src="${PNG}" style="width:20px;height:20px">`;
+    const calls = [
+      { target: '00000000-0000-0000-0000-00000000dead', markup: img },
+      {
+        target: s.row,
+        markup: img + '<img src="penpot-media:00000000-0000-0000-0000-000000000bad">',
+      },
+      { target: s.row, markup: img, cell: { row: 0 } },
+    ];
+    for (const c of calls) {
+      const res = await h.callTool('write_markup', { mode: 'import', ...c });
+      expect(res.isError, JSON.stringify(c).slice(0, 80)).toBe(true);
+    }
+    expect(h.penpotClient.uploads).toEqual([]);
+    const ok = await h.callTool('write_markup', { mode: 'import', target: s.row, markup: img });
+    expect(ok.isError, ok.text).toBe(false);
+    expect(h.penpotClient.uploads).toHaveLength(1);
+  });
+});

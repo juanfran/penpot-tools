@@ -106,7 +106,7 @@ describe('a token padding next to a border', () => {
     const card = Object.values(pageObjects(file, file.pageId)).find((o) => o.name === 'Card')!;
     expect(card['appliedTokens']).toMatchObject({ p1: 'space.4', p4: 'space.4' });
     expect(card['layoutPadding']).toMatchObject({ p1: 16, p2: 16, p3: 16, p4: 16 });
-    expect(imp.warnings.filter((w) => /padding/.test(w))).toEqual([
+    expect(imp.warnings.filter((w) => /^padding stored/.test(w))).toEqual([
       "padding stored as written on 1 board with a border: Penpot's inner stroke takes no room, so the content sits up to 1px closer to the edge than in the browser (a hugging board is that much smaller per side).",
     ]);
     // re-resolving the tokens (what a later token edit does) keeps the padding
@@ -142,7 +142,7 @@ describe('several bordered boards', () => {
     expect(byName('List')['layoutPadding']).toMatchObject({ p1: 24, p2: 24, p3: 24, p4: 24 });
     expect(byName('A')['layoutPadding']).toMatchObject({ p1: 12, p2: 12, p3: 12, p4: 12 });
     expect(byName('B')['layoutPadding']).toMatchObject({ p1: 12, p2: 8, p3: 12, p4: 8 });
-    expect(imp.warnings.filter((w) => /padding/.test(w))).toEqual([
+    expect(imp.warnings.filter((w) => /^padding stored/.test(w))).toEqual([
       "padding stored as written on 3 boards with a border: Penpot's inner stroke takes no room, so the content sits up to 2px closer to the edge than in the browser (a hugging board is that much smaller per side).",
     ]);
     const markup = await toEditableMarkup(file, [imp.rootIds[0]!], {

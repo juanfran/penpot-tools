@@ -1,22 +1,29 @@
 /**
- * Images in one step (`write_markup`): every `<img src>` and CSS `url()` of
- * the markup that is a `data:` URL, an absolute path / `file://` URL or an
- * `http(s)` URL is read (files and the network in Node, never in the
- * measuring sandbox), checked from its bytes, uploaded to the file like
- * `upload_media` and rewritten to `penpot-media:<id>`.
+ * Images in one step (`write_markup`): every `<img src>` and `background` /
+ * `background-image` url() of the markup that is a `data:` URL, an absolute
+ * path / `file://` URL or an `http(s)` URL is read (files and the network in
+ * Node, never in the measuring sandbox), checked from its bytes, uploaded to
+ * the file like `upload_media` and rewritten to `penpot-media:<id>`.
  *
  * Limits: per image 30 MB (`upload_media`'s), 60 MB in all, 40 images per
- * call; http(s) only to public addresses (no loopback / private / link-local
- * host), 15 s, at most 3 redirects. Files: only the paths the markup names,
- * regular files (a symlink is followed only to a regular file). The same
- * bytes are uploaded once per call and once per file in this process.
+ * call. http(s): only public addresses (`blockedAddress`), checked on the
+ * address each connection is made to (the DNS answer is validated in the
+ * socket's own lookup, so a name cannot resolve one way when checked and
+ * another when fetched), on every redirect hop; 15 s, at most 3 redirects.
+ * Files: only the paths the markup names, regular files (a symlink is
+ * followed only to one), never under /proc, /sys or /dev, read with a bounded
+ * loop (never trusting the size the file system reports). The same bytes are
+ * uploaded once per call and once per file in this process.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
+import { lstat, open, realpath } from 'node:fs/promises';
+import { request as httpRequest, type IncomingMessage } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { basename, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseHtml, parseStyle, type MElement, type MNode } from '@penpot-tools/markup';
 import { sniffImageType } from '@penpot-tools/penpot-edit';
 
 export const IMAGE_LIMITS = {
@@ -40,9 +47,9 @@ export interface MarkupImagesOptions {
   upload?: (bytes: Uint8Array, name: string, type: string) => Promise<UploadedImage>;
   /** Hash → media already uploaded to this file (reused, filled with new uploads). */
   known?: Map<string, UploadedImage>;
-  /** Test hooks. */
-  fetch?: typeof fetch;
+  /** Test hooks: name resolution, and which addresses are refused. */
   resolveHost?: (host: string) => Promise<string[]>;
+  blocked?: (ip: string) => boolean;
   limits?: Partial<typeof IMAGE_LIMITS>;
 }
 
@@ -64,34 +71,103 @@ interface Source {
 
 const SOURCE_RE = /^(data:|file:|https?:|\/)/i;
 
-/** The sources of the markup the importer can upload, by URL, first label kept. */
+/** The properties whose url() is an image the importer draws. */
+const IMAGE_PROPS = new Set(['background', 'background-image']);
+
+/**
+ * The sources of the markup the importer can upload, by URL, first label
+ * kept. Read from the parsed markup: `<img src>` and the url() of
+ * `background` / `background-image` (style attributes and `<style>` rules,
+ * also inside `@media` / `@supports`). Comments, other attributes, other
+ * properties (mask-image, …) and other at-rules (`@font-face`, `@import`)
+ * are never read.
+ */
 export function imageSources(markup: string): Source[] {
   const out = new Map<string, Source>();
   const add = (raw: string, label: string) => {
-    const url = decodeAttr(raw.trim());
+    const url = raw.trim();
     if (!url || /^penpot-media:/i.test(url) || !SOURCE_RE.test(url) || url.startsWith('//')) return;
     if (!out.has(url)) out.set(url, { url, label });
   };
-  for (const m of markup.matchAll(/<img\b[^>]*>/gi)) {
-    const src = attr(m[0], 'src');
-    if (src !== undefined) add(src, elementLabel(m[0]));
-  }
-  // url() in style attributes and <style> blocks
-  for (const m of markup.matchAll(/<([a-z][\w-]*)\b[^>]*\sstyle\s*=\s*("[^"]*"|'[^']*')[^>]*>/gi)) {
-    for (const u of urls(m[2]!.slice(1, -1))) add(u, `${elementLabel(m[0])} style`);
-  }
-  for (const m of markup.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
-    for (const rule of m[1]!.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
-      for (const u of urls(rule[2]!)) add(u, `${rule[1]!.trim().slice(0, 60)} { url() }`);
+  // the parser unwraps <html>/<body>: read them as plain elements
+  const { nodes } = parseHtml(markup.replace(/<(\/?)(html|body)(?=[\s>/])/gi, '<$1div'));
+  const visit = (list: readonly MNode[]) => {
+    for (const n of list) {
+      if (n.type !== 'element') continue;
+      const tag = n.tag.toLowerCase();
+      if (tag === 'style') {
+        const css = n.children.map((c) => (c.type === 'text' ? c.text : '')).join('');
+        for (const { selector, body } of styleRules(css))
+          for (const u of imageUrls(body)) add(u, `${selector.slice(0, 60)} { url() }`);
+        continue;
+      }
+      if (tag === 'template' || tag === 'script') continue;
+      if (tag === 'img') {
+        const src = n.attrs.get('src');
+        if (src !== undefined) add(src, elementLabel(n));
+      }
+      const style = n.attrs.get('style');
+      if (style) for (const u of imageUrls(style)) add(u, `${elementLabel(n)} style`);
+      visit(n.children);
     }
-  }
+  };
+  visit(nodes);
   return [...out.values()];
 }
 
-function urls(css: string): string[] {
-  return [...decodeAttr(css).matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/gi)].map(
-    (m) => m[1] ?? m[2] ?? m[3] ?? '',
-  );
+const URL_RE = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/gi;
+
+/** The url()s of `background` / `background-image` in a declaration list. */
+function imageUrls(decls: string): string[] {
+  const out: string[] = [];
+  for (const [prop, value] of parseStyle(decls))
+    if (IMAGE_PROPS.has(prop))
+      for (const m of value.matchAll(URL_RE)) out.push(m[1] ?? m[2] ?? m[3] ?? '');
+  return out;
+}
+
+/** The style rules of a stylesheet: into `@media` / `@supports` / `@layer` / `@container`, other at-rules skipped. */
+function styleRules(css: string): { selector: string; body: string }[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const out: { selector: string; body: string }[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const brace = text.indexOf('{', i);
+    const semi = text.indexOf(';', i);
+    // `@import url(…);`, `@charset …;`: a statement without a block
+    if (semi !== -1 && (brace === -1 || semi < brace)) {
+      i = semi + 1;
+      continue;
+    }
+    if (brace === -1) break;
+    let depth = 1;
+    let j = brace + 1;
+    let quote = '';
+    for (; j < text.length && depth; j++) {
+      const ch = text[j]!;
+      if (quote) {
+        if (ch === quote && text[j - 1] !== '\\') quote = '';
+      } else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '{') depth++;
+      else if (ch === '}') depth--;
+    }
+    const prelude = text.slice(i, brace).trim();
+    const body = text.slice(brace + 1, depth ? j : j - 1);
+    if (/^@(media|supports|layer|container)\b/i.test(prelude)) out.push(...styleRules(body));
+    else if (!prelude.startsWith('@')) out.push({ selector: prelude, body });
+    i = j;
+  }
+  return out;
+}
+
+/** `<img data-name="Logo">`, `<img alt="Team photo">`, `<div class="hero">`. */
+function elementLabel(el: MElement): string {
+  const name = el.tag.toLowerCase();
+  for (const a of ['data-name', 'alt', 'id', 'class']) {
+    const v = el.attrs.get(a);
+    if (v) return `<${name} ${a}="${v.slice(0, 40)}">`;
+  }
+  return `<${name}>`;
 }
 
 function attr(tag: string, name: string): string | undefined {
@@ -106,16 +182,6 @@ function decodeAttr(v: string): string {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&');
-}
-
-/** `<img data-name="Logo">`, `<img alt="Team photo">`, `<div class="hero">`. */
-function elementLabel(tag: string): string {
-  const name = /^<([a-z][\w-]*)/i.exec(tag)?.[1]?.toLowerCase() ?? 'img';
-  for (const a of ['data-name', 'alt', 'id', 'class']) {
-    const v = attr(tag, a);
-    if (v) return `<${name} ${a}="${v.slice(0, 40)}">`;
-  }
-  return `<${name}>`;
 }
 
 const sizeText = (n: number) =>
@@ -182,14 +248,17 @@ export async function uploadMarkupImages(
   return { markup: out, media, failures, ...(summary ? { summary } : {}) };
 }
 
-/** Every occurrence of a source URL (attribute or url()) → `penpot-media:<id>`. */
+/** `<img …>` with quoted attribute values that may hold `>`. */
+const IMG_TAG_RE = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+
+/** Every occurrence of an uploaded source URL (img src or url()) → `penpot-media:<id>`. */
 function rewrite(markup: string, byUrl: Map<string, UploadedImage>): string {
   if (!byUrl.size) return markup;
   const swap = (raw: string) => {
     const m = byUrl.get(decodeAttr(raw.trim()));
     return m ? `penpot-media:${m.id}` : undefined;
   };
-  let out = markup.replace(/<img\b[^>]*>/gi, (tag) =>
+  let out = markup.replace(IMG_TAG_RE, (tag) =>
     tag.replace(
       /(\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
       (all, pre: string, a?: string, b?: string, c?: string) => {
@@ -234,33 +303,133 @@ function dataUrlBytes(url: string, cap: number): Uint8Array {
   return bytes;
 }
 
-/** A regular file (a symlink only to one), at most `cap` bytes. */
-async function readImageFile(path: string, cap: number): Promise<Uint8Array> {
-  const link = await lstat(path);
-  const real = link.isSymbolicLink() ? await realpath(path) : path;
-  const info = link.isSymbolicLink() ? await stat(real) : link;
-  if (!info.isFile()) throw new Error('not a regular file');
-  if (info.size > cap) throw new Error(`larger than ${sizeText(cap)}`);
-  return new Uint8Array(await readFile(real));
+/** Kernel file systems: their files report size 0 and can be endless or huge. */
+const SYSTEM_DIRS = ['/proc', '/sys', '/dev'];
+
+/**
+ * A regular file (through symlinks only to one), at most `cap` bytes, never
+ * under /proc, /sys or /dev. Read with a loop that stops after `cap + 1`
+ * bytes: the reported size is not trusted (procfs reports 0).
+ */
+export async function readImageFile(path: string, cap: number): Promise<Uint8Array> {
+  const real = await realpath(path);
+  if (SYSTEM_DIRS.some((d) => real === d || real.startsWith(`${d}/`)))
+    throw new Error(`a system file (${real.split('/', 2).join('/')}), not an image`);
+  // lstat on the resolved path: a FIFO or device is refused before open() can block on it
+  if (!(await lstat(real)).isFile()) throw new Error('not a regular file');
+  const fh = await open(real, 'r');
+  try {
+    if (!(await fh.stat()).isFile()) throw new Error('not a regular file');
+    const buf = Buffer.alloc(Math.min(cap + 1, 1024 * 1024));
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for (;;) {
+      const { bytesRead } = await fh.read(buf, 0, buf.length, null);
+      if (!bytesRead) break;
+      size += bytesRead;
+      if (size > cap) throw new Error(`larger than ${sizeText(cap)}`);
+      chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+    }
+    return new Uint8Array(Buffer.concat(chunks, size));
+  } finally {
+    await fh.close();
+  }
 }
 
-/** Loopback, private, link-local, CGNAT, multicast and unspecified addresses. */
-export function privateAddress(ip: string): boolean {
-  const v = ip.toLowerCase().replace(/^::ffff:/, '');
-  if (isIP(v) === 4) {
-    const [a, b] = v.split('.').map(Number) as [number, number];
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      a >= 224
+/**
+ * Addresses an image is never fetched from: unspecified, loopback, private,
+ * CGNAT, link-local, benchmarking, reserved and multicast IPv4; and IPv6
+ * unspecified, loopback, unique-local, link-local / site-local, multicast,
+ * the IPv4-mapped (`::ffff:0:0/96`) and -compatible (`::/96`) ranges and
+ * NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), which all reach IPv4 hosts
+ * (`[::ffff:7f00:1]` is 127.0.0.1).
+ */
+const [BLOCKED_V4, BLOCKED_V6] = (() => {
+  // one list per family: a BlockList also matches IPv4 against IPv6 rules
+  const v4 = new BlockList();
+  const v6 = new BlockList();
+  for (const [net, bits] of [
+    ['0.0.0.0', 8],
+    ['10.0.0.0', 8],
+    ['100.64.0.0', 10],
+    ['127.0.0.0', 8],
+    ['169.254.0.0', 16],
+    ['172.16.0.0', 12],
+    ['192.0.0.0', 24],
+    ['192.168.0.0', 16],
+    ['198.18.0.0', 15],
+    ['224.0.0.0', 4],
+    ['240.0.0.0', 4],
+  ] as const)
+    v4.addSubnet(net, bits, 'ipv4');
+  for (const [net, bits] of [
+    ['::', 96],
+    ['::ffff:0:0', 96],
+    ['64:ff9b::', 96],
+    ['64:ff9b:1::', 48],
+    ['100::', 64],
+    ['fc00::', 7],
+    ['fe80::', 10],
+    ['fec0::', 10],
+    ['ff00::', 8],
+  ] as const)
+    v6.addSubnet(net, bits, 'ipv6');
+  return [v4, v6];
+})();
+
+/** True for an address images are not fetched from (anything but a public unicast address). */
+export function blockedAddress(ip: string): boolean {
+  const v = ip.replace(/^\[|\]$/g, '').replace(/%.*$/, '');
+  const family = isIP(v);
+  if (family === 4) return BLOCKED_V4.check(v, 'ipv4');
+  // the mapped / compatible / NAT64 ranges hold every IPv4 spelling (`::ffff:7f00:1`)
+  if (family === 6) return BLOCKED_V6.check(v, 'ipv6');
+  return true;
+}
+
+class BlockedError extends Error {}
+
+/** The address the socket connects to, resolved and checked in one step. */
+function guardedLookup(
+  resolve: (host: string) => Promise<{ address: string; family: number }[]>,
+  blocked: (ip: string) => boolean,
+): LookupFunction {
+  return (hostname, options, callback) => {
+    resolve(hostname).then(
+      (addrs) => {
+        const bad = addrs.find((a) => blocked(a.address));
+        if (!addrs.length || bad) {
+          callback(
+            new BlockedError(
+              `${hostname}${bad ? ` resolves to ${bad.address},` : ''} a local or private address`,
+            ),
+            '',
+          );
+          return;
+        }
+        if (options.all) (callback as (e: null, a: typeof addrs) => void)(null, addrs);
+        else callback(null, addrs[0]!.address, addrs[0]!.family);
+      },
+      (err: Error) => callback(err as NodeJS.ErrnoException, ''),
     );
-  }
-  return v === '::' || v === '::1' || /^f[cd]/.test(v) || /^fe[89ab]/.test(v) || /^ff/.test(v);
+  };
+}
+
+/** One GET; the connection goes only to addresses `lookup` let through. */
+function get(url: URL, lookupFn: LookupFunction, signal: AbortSignal): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, {
+      method: 'GET',
+      headers: { accept: 'image/*', 'accept-encoding': 'identity', 'user-agent': 'penpot-tools' },
+      lookup: lookupFn,
+      // a fresh socket per request: never one validated for another host
+      agent: false,
+      signal,
+    });
+    req.on('response', resolve);
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 async function fetchImage(
@@ -268,47 +437,56 @@ async function fetchImage(
   limits: typeof IMAGE_LIMITS,
   opts: MarkupImagesOptions,
 ): Promise<{ bytes: Uint8Array; name: string }> {
-  const doFetch = opts.fetch ?? fetch;
-  const resolve =
-    opts.resolveHost ??
-    (async (host: string) => (await lookup(host, { all: true })).map((a) => a.address));
+  const blocked = opts.blocked ?? blockedAddress;
+  const resolve = opts.resolveHost
+    ? async (host: string) =>
+        (await opts.resolveHost!(host)).map((address) => ({ address, family: isIP(address) }))
+    : (host: string) => lookup(host, { all: true, verbatim: true });
+  const lookupFn = guardedLookup(resolve, blocked);
+  const signal = AbortSignal.timeout(limits.timeoutMs);
   let url = start;
   for (let hop = 0; hop <= limits.redirects; hop++) {
     const u = new URL(url);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('not http(s)');
+    // an address literal is connected to without a lookup: checked here
     const host = u.hostname.replace(/^\[|\]$/g, '');
-    const addrs = isIP(host) ? [host] : await resolve(host);
-    if (!addrs.length || addrs.some(privateAddress))
-      throw new Error(`${host} is a local or private address`);
-    const res = await doFetch(url, {
-      redirect: 'manual',
-      signal: AbortSignal.timeout(limits.timeoutMs),
-      headers: { accept: 'image/*' },
-    });
-    if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
-      url = new URL(res.headers.get('location')!, url).toString();
+    if (isIP(host) && blocked(host)) throw new Error(`${host} is a local or private address`);
+    let res: IncomingMessage;
+    try {
+      res = await get(u, lookupFn, signal);
+    } catch (err) {
+      if (err instanceof BlockedError) throw err;
+      if ((err as Error).name === 'AbortError' || (err as Error).name === 'TimeoutError')
+        throw new Error(`no answer within ${limits.timeoutMs / 1000} s`);
+      throw new Error(`could not fetch it: ${(err as Error).message}`);
+    }
+    const status = res.statusCode ?? 0;
+    if (status >= 300 && status < 400 && res.headers.location) {
+      res.resume();
+      url = new URL(res.headers.location, url).toString();
       continue;
     }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const declared = Number(res.headers.get('content-length') ?? '0');
-    if (declared > limits.perImage) throw new Error(`larger than ${sizeText(limits.perImage)}`);
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    if (res.body) {
-      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-        size += chunk.length;
-        if (size > limits.perImage) throw new Error(`larger than ${sizeText(limits.perImage)}`);
-        chunks.push(chunk);
-      }
+    if (status < 200 || status >= 300) {
+      res.resume();
+      throw new Error(`HTTP ${status}`);
     }
-    const bytes = new Uint8Array(size);
-    let at = 0;
-    for (const c of chunks) {
-      bytes.set(c, at);
-      at += c.length;
+    const declared = Number(res.headers['content-length'] ?? '0');
+    if (declared > limits.perImage) {
+      res.destroy();
+      throw new Error(`larger than ${sizeText(limits.perImage)}`);
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of res as AsyncIterable<Buffer>) {
+      size += chunk.length;
+      if (size > limits.perImage) {
+        res.destroy();
+        throw new Error(`larger than ${sizeText(limits.perImage)}`);
+      }
+      chunks.push(chunk);
     }
     const name = decodeURIComponent(u.pathname.split('/').pop() || '') || u.hostname;
-    return { bytes, name: name.slice(0, 120) };
+    return { bytes: new Uint8Array(Buffer.concat(chunks, size)), name: name.slice(0, 120) };
   }
   throw new Error(`more than ${limits.redirects} redirects`);
 }

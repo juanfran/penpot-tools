@@ -56,7 +56,9 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
    font files (`build/fonts.ts`): unknown families map to Penpot's
    substitute, unstyled text to `sourcesanspro`.
    Before the walk, `measure/form-controls.ts` replaces each form control
-   (content no DOM node holds) by a `div` drawn the same, at Chromium's box:
+   (content no DOM node holds) by a `div` drawn the same, at Chromium's box
+   (a relative authored width / height — `100%`, `stretch` — is kept, and
+   an axis its flex / grid parent stretches is left to it, so they `fill`):
    inputs / textarea hold their value or placeholder (its colour), a select
    its option and a `▾`, a checkbox / radio is a bordered box (accent fill
    and white tick / dot when checked), submit / reset inputs their label;
@@ -77,8 +79,12 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
    an HTML page imports as a browser shows it — `content-box` sizing,
    heading / paragraph / list margins, list bullets and indent, link colour
    and underline (only body's margin goes: body is the page board; the
-   default family is a sans). Copies' stand-ins stay `border-box` (Penpot
-   sizes are border boxes).
+   default family is a sans). Stand-ins for existing mains and copies given
+   their own size stay `border-box` (Penpot sizes are border boxes); a copy
+   of a main in the markup takes the main's box-sizing. Elements that
+   `content-box` makes wider than their declared px width are warned once
+   per import (`contentBoxWarnings`: `width:1440px; padding:0 80px` → 1600,
+   add `box-sizing:border-box`).
 2. `build/tree.ts` → shapes in DOM order (parents first); each parent's
    `shapes` holds the paint order. Geometry (`build/geometry.ts`): ancestor ·
    own matrices applied to the box; rotation/flip via `computeShapeGeometry`
@@ -280,11 +286,19 @@ written on N boards with a border: …`), not one per board. The markup
 - **Right to left** (`direction: rtl`, e.g. `<html dir="rtl">`): Penpot has
   no writing direction. An rtl `row` is stored `row-reverse` (its start is
   the right edge) and an rtl `row-reverse` `row`; an rtl column mirrors
-  `align-items` / `align-self` start ↔ end. Penpot's reverse directions only
-  reverse the order (`start` stays left / top), so on a reverse board
-  `justify-content` start ↔ end is mirrored (CSS's main start is the right /
-  bottom there). Texts keep `direction: rtl`. A
-  grid's columns come out mirrored (warned).
+  `align-items` / `align-self` start ↔ end (a fixed-width item of a
+  stretching rtl column gets `align-self: end`). Penpot's `start` is always
+  the left / top edge (reverse directions only reverse the order), so
+  `justify-content` is stored by the physical edge CSS packs to
+  (`physicalJustify`): `flex-start` / `normal` at the main start (right of a
+  row-reverse or rtl row, bottom of a column-reverse), `start` / `end` by the
+  writing direction only, `left` / `right` physical (`start` in a column).
+  A **wrapping** reversed flow (rtl row, row-reverse, column-reverse) is a
+  plain `row` / `column` with its children ordered as Chromium drew them,
+  line by line (`linesInVisualOrder`): Penpot's reverse would put the last
+  items on the first line. A wrapping rtl column's lines stack from the left
+  (warned). Texts keep `direction: rtl`. A grid's columns come out mirrored
+  (warned).
 - **Flex child order:** the DOM order reversed, for every direction. Penpot
   lays out the last of `shapes` first for `row`/`column`
   (`layout_data.cljc`); real files show `row-reverse` children with ascending

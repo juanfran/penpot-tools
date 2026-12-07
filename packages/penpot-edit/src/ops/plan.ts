@@ -33,7 +33,7 @@ import {
   ungroup,
   wrapInBoard,
 } from './structure.ts';
-import { cleanLoops, isFlex, isGrid, moveChange } from './tree.ts';
+import { cleanLoops, gridCellProblem, isFlex, isGrid, moveChange } from './tree.ts';
 import type { EditOp, OpResult, PlanEditInput, PlanEditOptions, Target } from './types.ts';
 
 const OP_KINDS = new Set([
@@ -406,15 +406,9 @@ function placement(
   const n = [op.index, op.above, op.below].filter((x) => x !== undefined).length;
   if (n > 1) ctx.fail('give only one of index, above, below');
   if (op.cell !== undefined) {
-    const c = op.cell as Record<string, unknown>;
-    const bad = Object.keys(c).filter(
-      (k) => !['row', 'column', 'rowSpan', 'columnSpan', 'area'].includes(k),
-    );
-    if (
-      bad.length ||
-      (c['area'] === undefined && c['row'] === undefined && c['column'] === undefined)
-    )
-      ctx.fail('cell: {row, column, rowSpan?, columnSpan?} (1-based) or {area: "name"}');
+    // strict, as write_markup import: 0, negatives, NaN, 1.5, span 0 are refused, not coerced
+    const problem = gridCellProblem(op.cell);
+    if (problem) ctx.fail(problem);
   }
   return {
     ...(op.cell !== undefined ? { cell: op.cell } : {}),
