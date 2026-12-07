@@ -294,7 +294,7 @@ describe('repeated icons', () => {
 
   it('jsx: one component, used per copy', async () => {
     const r = await code(objects, 'row', { format: 'jsx' });
-    expect(r.code).toMatch(/function Star\(props\)/);
+    expect(r.code).toMatch(/function Star\(\{ className = "", \.\.\.props \}\)/);
     expect(r.code.match(/<Star className="[\w-]+" \/>/g)).toHaveLength(3);
   });
 });
@@ -641,8 +641,8 @@ describe('repeated icons named without letters', () => {
       ...icon('d', 60, '→', 4),
     ]);
     const r = await code(objects, 'row', { format: 'jsx' });
-    expect(r.code).toMatch(/function Icon\(props\)/);
-    expect(r.code).toMatch(/function Icon2\(props\)/);
+    expect(r.code).toMatch(/function Icon\(\{ className = "", \.\.\.props \}\)/);
+    expect(r.code).toMatch(/function Icon2\(\{ className = "", \.\.\.props \}\)/);
     expect(r.code.match(/<Icon className/g)).toHaveLength(2);
     expect(r.code.match(/<Icon2 className/g)).toHaveLength(2);
   });
@@ -852,9 +852,9 @@ describe('JSX icon names', () => {
       format: 'jsx',
       library: { components: { comp: { name: 'Sidebar', mainInstanceId: 'main' } } },
     });
-    expect(r.code).toMatch(/function SidebarIcon\(props\)/);
+    expect(r.code).toMatch(/function SidebarIcon\(\{ className = "", \.\.\.props \}\)/);
     expect(r.code).not.toMatch(/function Sidebar\(/);
-    expect(r.code).toMatch(/function ReactIcon\(props\)/);
+    expect(r.code).toMatch(/function ReactIcon\(\{ className = "", \.\.\.props \}\)/);
   });
 });
 

@@ -202,26 +202,37 @@ describe('CLJS reflow settles', () => {
     expect(Number(objectsOf(f, f.pageId)[b3.id]!['height'])).toBe(h3);
   });
 
-  // Every tree settles in one write (no warning) and a write over every
-  // shape after that moves nothing: no swing, no creep. The seeds past the
-  // range are ones that once swung or ran away.
-  it('random flex / grid trees settle, and the next writes move nothing', async () => {
+  // Every tree settles in one write (no warning), and writes over every
+  // shape after that move nothing: the first write already reached the
+  // state the next ones keep (no swing, no creep). The seeds past the range
+  // are ones that once swung, ran away, or moved on the second write.
+  it('random flex / grid trees settle in the first write, and the next writes move nothing', async () => {
     const geo = (f: ReturnType<typeof makeFile>, shapes: Shape[]) => {
       const o = objectsOf(f, f.pageId);
       return shapes.flatMap((x) => ['x', 'y', 'width', 'height'].map((k) => Number(o[x.id]![k])));
     };
-    const seeds = [...Array.from({ length: 5000 }, (_, i) => i + 1), 5972, 7307, 11388, 12161];
+    // Within 0.01 (one min size): the hug of a board around a fill child
+    // takes the child's min plus 0.01 (Penpot's rule), which a few trees
+    // (4774, 14001 of 20000) only reach on the second write, once.
+    const moved = (a: number[], b: number[]) => a.some((v, k) => Math.abs(v - b[k]!) > 0.01 + 1e-6);
+    const extra = [2895, 5972, 7307, 11388, 12161, 12791];
+    const seeds = [
+      ...Array.from({ length: Number(process.env['SETTLE_SEEDS'] ?? 5000) }, (_, i) => i + 1),
+      ...extra,
+    ];
     const unsettled: number[] = [];
     const moving: number[] = [];
     for (const i of seeds) {
       const { f, root, shapes } = randomTree(i * 7919);
       const all = shapes.map((x) => x.id);
-      const warnings = [...(await run(f, [root.id])).warnings, ...(await run(f, all)).warnings];
-      const before = geo(f, shapes);
+      const warnings = [...(await run(f, [root.id])).warnings];
+      const g1 = geo(f, shapes);
       warnings.push(...(await run(f, all)).warnings);
-      const after = geo(f, shapes);
+      const g2 = geo(f, shapes);
+      warnings.push(...(await run(f, all)).warnings);
+      const g3 = geo(f, shapes);
       if (warnings.length) unsettled.push(i);
-      if (before.some((v, k) => Math.abs(v - after[k]!) > 0.01)) moving.push(i);
+      if (moved(g1, g2) || moved(g2, g3)) moving.push(i);
     }
     expect(unsettled).toEqual([]);
     expect(moving).toEqual([]);

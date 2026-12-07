@@ -2,7 +2,11 @@
 
 This directory is the maintained source for verifying that designs written by
 an LLM through the penpot-tools MCP land in Penpot as intended. Read the index
-before driving, then use the matching feature file as the recipe.
+before driving, then use the matching feature file as the recipe. The
+[independent verifier](../verifier.md) updates the file of every surface it
+drove (MCP tool, library API or CLI) and creates one when the surface has
+none; for a library or CLI surface, `Driving it with ppv` holds the probe
+script or command instead.
 
 ## Baseline preconditions
 

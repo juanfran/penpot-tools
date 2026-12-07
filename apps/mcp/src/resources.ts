@@ -37,14 +37,24 @@ What it already carries from the design system:
   swapped nested copy: \`data-slot\`, the copy's own markup); the copy's place
   in its parent is its own class. HTML: \`<template data-define="Card">\` …
   \`<div data-use="Card" class="card-2" data-p-title="Visits">\` with
-  \`<template data-p="icon">…</template>\` filling a slot. To expand: clone the
-  template's element, set each \`data-text\` element's text from
-  \`data-p-<prop>\`, drop \`data-show\` elements whose prop is "false", append
-  \`data-style-prop\` styles, replace \`data-slot\` elements with the filling,
-  add the use's class to the root. JSX: \`function Card({ className = "",
-  title = "Revenue", showBadge = true, badgeStyle, icon })\` and
-  \`<Card title="Visits" />\`; a variant set is one component dispatching on
-  its properties (\`<Button state="Hover" />\`). Drawn exactly as inline.
+  \`<template data-p="icon">…</template>\` filling a slot. Every prop is named
+  in kebab case everywhere: a mark's value (\`data-style-prop="badge-style"\`),
+  the use's attribute (\`data-p-badge-style\`) and a slot filling
+  (\`data-p="search-icon"\`). To expand: clone the template's element, set
+  each \`data-text\` element's text from \`data-p-<prop>\`, drop \`data-show\`
+  elements whose prop is "false", append \`data-style-prop\` styles, replace
+  \`data-slot\` elements with the filling, add the use's class (and style) to
+  the root. A variant set has one \`<template data-define="Tag"
+  data-variant="Tone=…">\` per variant: take the one whose \`data-variant\` is
+  the use's. Expand recursively: a definition or a slot filling holds
+  \`data-use\` elements of its own; apply the outer definition's marks first,
+  then expand the uses inside the result. JSX: \`function Card({ className =
+  "", title = "Revenue", showBadge = true, badgeStyle = {}, icon = <Icon />
+  })\` and \`<Card title="Visits" />\` (every prop has a default; \`icon={null}\`
+  empties a slot); a variant set is one component dispatching on its
+  properties (\`<Button state="Hover" />\`, the most used variant otherwise).
+  A prop never takes a JS reserved word or a variant property's name
+  (\`newText\`, \`defaultValue\`, \`cardState\`). Drawn exactly as inline.
 - **Sizing**: in flex boards fill is \`flex: 1\` / \`align-self: stretch\`;
   hug has no length only where CSS adds up to the stored size (non-wrapping
   flex, no border, no fill or rotated child; texts keep px); the rest keeps px.

@@ -60,6 +60,18 @@ export const KNOWN_DIFFS: KnownDiff[] = [
     reason:
       "Penpot's WASM layout rewraps the fill board once its hugging parent grew but does not hug that parent again in the same update: it keeps the old height until the next edit (we write where that settles)",
   },
+  ...(['parity', 'settled'] as const).map(
+    (check): KnownDiff => ({
+      suite: 'layout',
+      case: 'grid 1fr column > fill wrap row of fill chips with a min width',
+      check,
+      penpot: '>=2.19.5',
+      renderer: 'svg',
+      match: /^G\/W(\/chip\d)?\.(x|y|width|height|points\[\d\])(:|$)/,
+      reason:
+        "Penpot's CLJS layout carries a fill child's shift over to the next wrap line, so a fill wrap board's content (its min in a grid column) follows its own width: the editor grows it on every update and it drifts and rewraps (tens to hundreds of px); we write the state of two updates and keep it (docs/penpot-deviations.md)",
+    }),
+  ),
   {
     suite: 'components',
     case: 'a move inside the main (the editor syncs it on its next sync)',
