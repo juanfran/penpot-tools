@@ -143,5 +143,7 @@ The full tool reference is in [`apps/mcp/README.md`](apps/mcp/README.md).
 - [MCP reference](apps/mcp/README.md): tools, permissions, configuration.
 - [How writes work](docs/write-engine.md) and
   [where we deliberately differ from Penpot](docs/penpot-deviations.md).
+- [Comparison with Penpot's official MCP server](docs/comparison-official-mcp.md):
+  how the two differ and when to use which.
 - [Development](docs/development.md): commands, tests and the live suites
   that check every write against a real Penpot and its editor.
