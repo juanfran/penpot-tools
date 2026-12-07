@@ -1372,3 +1372,137 @@ describe('stale-token-value', () => {
     expect(lint([r], 'stale-token-value')).toEqual([]);
   });
 });
+
+describe('broken geometry', () => {
+  it('collapsed-board: a board under 1px with visible layers is an error', () => {
+    const card = frame({ name: 'Card', x: 0, y: 0, width: 300, height: 0.01 });
+    const t = text({
+      name: 'Title',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 20,
+      parentId: card.id,
+      frameId: card.id,
+    });
+    const empty = frame({ name: 'Spacer', x: 400, y: 0, width: 300, height: 0.01 });
+    const issues = lint([card, t, empty], 'collapsed-board');
+    expect(issues.map((i) => [i.severity, i.name, i.message])).toEqual([
+      ['error', 'Card', 'collapsed to 300×0.01 (height) around 1 visible layer'],
+    ]);
+  });
+
+  it('outside-parent: fill items of an auto grid row nothing else sizes', () => {
+    const cells = (ids: string[]) =>
+      Object.fromEntries(
+        ids.map((id, i) => {
+          const cid = uuid();
+          return [
+            cid,
+            {
+              id: cid,
+              row: 1,
+              column: i + 1,
+              rowSpan: 1,
+              columnSpan: 1,
+              position: 'auto',
+              shapes: [id],
+            },
+          ];
+        }),
+      );
+    const a = frame({ name: 'A', x: 0, y: 0, width: 100, height: 0.01, layoutItemVSizing: 'fill' });
+    const b = frame({
+      name: 'B',
+      x: 100,
+      y: 0,
+      width: 100,
+      height: 0.01,
+      layoutItemVSizing: 'fill',
+    });
+    const g = frame({
+      name: 'Grid',
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 0.01,
+      layout: 'grid',
+      layoutGridRows: [{ type: 'auto', value: 1 }],
+      layoutGridColumns: [
+        { type: 'flex', value: 1 },
+        { type: 'flex', value: 1 },
+      ],
+      layoutGridCells: cells([a.id, b.id]),
+    });
+    for (const s of [a, b]) Object.assign(s, { parentId: g.id, frameId: g.id });
+    const issues = lint([g, a, b], 'outside-parent').filter((i) => /auto row/.test(i.message));
+    expect(issues.map((i) => [i.severity, i.name, i.message])).toEqual([
+      [
+        'warning',
+        'A',
+        'fills height in the auto row 1 of grid "Grid" that nothing else sizes: Penpot collapses it (no min height)',
+      ],
+    ]);
+  });
+
+  it('outside-parent: a text spilling out of a board that does not clip', () => {
+    const b = frame({ name: 'Box', x: 0, y: 0, width: 50, height: 20, showContent: true });
+    const t = text({
+      name: 'Long',
+      x: 0,
+      y: 0,
+      width: 120,
+      height: 20,
+      parentId: b.id,
+      frameId: b.id,
+    });
+    const issues = lint([b, t], 'outside-parent');
+    expect(issues.map((i) => i.message)).toContain('text spills out of board "Box" (70px right)');
+  });
+
+  it('unintended-overlap: texts of neighbouring cards that collide', () => {
+    const page0 = frame({ name: 'Page', x: 0, y: 0, width: 600, height: 200, layout: 'flex' });
+    const c1 = frame({
+      name: 'Card 1',
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 100,
+      parentId: page0.id,
+      frameId: page0.id,
+      layout: 'flex',
+    });
+    const c2 = frame({
+      name: 'Card 2',
+      x: 150,
+      y: 0,
+      width: 200,
+      height: 100,
+      parentId: page0.id,
+      frameId: page0.id,
+      layout: 'flex',
+    });
+    const t1 = text({
+      name: 'One',
+      x: 0,
+      y: 0,
+      width: 190,
+      height: 20,
+      parentId: c1.id,
+      frameId: c1.id,
+    });
+    const t2 = text({
+      name: 'Two',
+      x: 150,
+      y: 0,
+      width: 190,
+      height: 20,
+      parentId: c2.id,
+      frameId: c2.id,
+    });
+    const issues = lint([page0, c1, c2, t1, t2], 'unintended-overlap');
+    expect(issues.map((i) => [i.name, i.message])).toEqual([
+      ['Two', 'text overlaps text "One" by 40×16.8px'],
+    ]);
+  });
+});
