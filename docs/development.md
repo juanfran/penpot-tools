@@ -2,6 +2,8 @@
 
 Working on penpot-tools itself: setup, commands, and the suites that prove writes land in Penpot as intended. Architecture: [`write-engine.md`](write-engine.md); deliberate differences from Penpot: [`penpot-deviations.md`](penpot-deviations.md).
 
+Agents: [`local-ci`](../.claude/skills/local-ci/SKILL.md) picks the checks for a change and classifies failures; the [independent verifier](../.claude/skills/verify-penpot-design/SKILL.md#independent-verifier) proves a change against its spec before it is called done.
+
 ## Setup
 
 ```bash
