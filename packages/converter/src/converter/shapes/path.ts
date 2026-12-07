@@ -237,10 +237,18 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
   if (markerEndAttr) pathStyleParts.push(`marker-end:${markerEndAttr}`);
   const pathStyle = pathStyleParts.length ? pathStyleParts.join(';') : undefined;
 
+  // an imported SVG's fill-rule (evenodd: the holes of an icon) and clip-rule
+  const svgAttrs =
+    ((shape as unknown as Record<string, unknown>).svgAttrs as
+      | Record<string, string>
+      | undefined) ?? {};
+
   const pathEl = tag('path', {
     d: compactD ?? pathContentToD(shape.content),
     fill: fillAttr,
     'fill-opacity': fillOpacityAttr,
+    'fill-rule': svgAttrs['fillRule'],
+    'clip-rule': svgAttrs['clipRule'],
     stroke: strokeColor,
     'stroke-opacity': strokeOpacityAttr,
     'stroke-width': strokeWidthAttr,

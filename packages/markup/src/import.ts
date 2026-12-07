@@ -25,6 +25,7 @@ import { cssVarIdent } from '@penpot-tools/converter/tokens';
 import {
   appliableAttrs,
   assignGridCell,
+  type GridCellPlace,
   capturePreconditions,
   PlanContext,
   placementIndex,
@@ -95,6 +96,11 @@ export interface MarkupImportInput {
   above?: Uuid;
   /** Right after this sibling in a flex board, right behind it elsewhere. */
   below?: Uuid;
+  /**
+   * Into a grid board: the first root's cell (1-based `{row, column,
+   * rowSpan?, columnSpan?}` or `{area}`); the others take the next free cells.
+   */
+  cell?: GridCellPlace;
   /**
    * Penpot instance: measure with its fonts, size texts with penpot-text, for
    * the renderer the user's editor runs (`writeRenderer`; default `wasm`).
@@ -434,9 +440,12 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   if (grid) {
     // Next free auto cell per root, in document order (as `edit` reparents).
     ctx.emit(...changes);
+    let first = true;
     for (const c of changes as unknown as Array<Record<string, unknown>>)
-      if (c['type'] === 'add-obj' && rootSet.has(c['id'] as string))
-        assignGridCell(ctx, parentId, c['id'] as Uuid);
+      if (c['type'] === 'add-obj' && rootSet.has(c['id'] as string)) {
+        assignGridCell(ctx, parentId, c['id'] as Uuid, undefined, first ? input.cell : undefined);
+        first = false;
+      }
     warnings.push(...ctx.warnings);
     all = ctx.changes;
   } else if (flex) {

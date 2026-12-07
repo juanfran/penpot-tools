@@ -112,6 +112,65 @@ export function formatLintIssues(
   return lines;
 }
 
+/** lint's default `maxChars`. */
+export const LINT_MAX_CHARS = 8000;
+
+/**
+ * The lint answer within `maxChars` (0 = no cap): the head lines, then the
+ * issue lines. Over the cap, a summary per check (issues by severity) comes
+ * first and as many issue lines as fit follow, the rest counted; `tail`
+ * lines (the fix) are always kept.
+ */
+export function fitLintText(
+  head: readonly string[],
+  lines: readonly string[],
+  issues: readonly LintIssue[],
+  maxChars: number,
+  tail: readonly string[] = [],
+): string {
+  const full = [...head, ...lines, ...tail].join('\n');
+  if (maxChars <= 0 || full.length <= maxChars) return full;
+  const by = new Map<string, number>();
+  for (const i of issues) {
+    const k = `${i.severity} ${i.check}`;
+    by.set(k, (by.get(k) ?? 0) + 1);
+  }
+  const rank = (k: string) => ['error', 'warning', 'info'].indexOf(k.split(' ')[0]!);
+  const summary = [...by]
+    .sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1])
+    .map(([k, n]) => `${k} ×${n}`)
+    .join(' · ');
+  const top = [
+    ...head,
+    `summary (answer over maxChars ${maxChars}; checks / shapeIds / maxPerCheck narrow it, maxChars:0 = all): ${summary}`,
+  ];
+  // the fix line goes first when even the header and summary do not fit
+  let end = [...tail];
+  if ([...top, ...end].join('\n').length > maxChars && end.length)
+    end = ['fix: (left out: over maxChars)'];
+  const fixed = [...top, ...end].join('\n').length;
+  if (fixed > maxChars)
+    return [
+      ...top,
+      `… ${lines.length} line(s) not shown: maxChars ${maxChars} is under the header and summary (${fixed} chars)`,
+      ...end,
+    ].join('\n');
+  let size = fixed + 60;
+  const shown: string[] = [];
+  for (const l of lines) {
+    if (size + l.length + 1 > maxChars) break;
+    shown.push(l);
+    size += l.length + 1;
+  }
+  const rest = lines.length - shown.length;
+  return [
+    ...top,
+    ...shown,
+    ...(rest ? [`… ${rest} more line(s) not shown (maxChars)`] : []),
+    ...end,
+  ].join('\n');
+}
+
 /** Shape ids prefilled in a `link-matching` fix at most; more → the lint scope. */
 const LINK_IDS = 12;
 
@@ -243,7 +302,7 @@ export function registerEngineReadTools(server: McpServer): void {
     {
       title: 'Find layers by selector',
       description:
-        'Layers matching a selector (keys ANDed): id, ids, name (whole name exact, glob, /regex/ or a list), path ("Card / * / Title", ** = any depth), type, text, token, tokenAttr, fill, stroke, color ({color, tolerance}), component (false = plain layers), within, childOf, has (descendant matches), hidden, locked, any (list, ORed), limit. Returns id, type, layer path. Same selector in edit/tokens/library ops; details: penpot://guide/selectors.',
+        'Layers matching a selector (keys ANDed): id(s), name (exact, glob, /regex/, list), path ("Card / * / Title", ** any depth), type, text, token, tokenAttr, fill, stroke, color, component, within, childOf, has, hidden, locked, any (ORed), limit. Returns id, type, path. Same selector in edit/tokens/library ops: penpot://guide/selectors.',
       inputSchema: {
         selector: z.record(z.string(), z.unknown()),
         allPages: z.boolean().optional(),
@@ -253,9 +312,7 @@ export function registerEngineReadTools(server: McpServer): void {
           .min(1)
           .max(500)
           .optional()
-          .describe(
-            'Page size (default 50, or selector.limit). selector.limit keeps only the first N matches; limit/offset page through them.',
-          ),
+          .describe('Page size (default 50); selector.limit caps the matches.'),
         offset: z.number().int().min(0).optional(),
         fileId: z.string().optional(),
         pageId: z.string().optional(),
@@ -320,6 +377,12 @@ export function registerEngineReadTools(server: McpServer): void {
           .max(500)
           .optional()
           .describe('Warning/info lines per check (default 12); errors: all.'),
+        maxChars: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe(`Default ${LINT_MAX_CHARS}; past it a summary per check. 0 = all.`),
         fileId: z.string().optional(),
         pageId: z.string().optional(),
       },
@@ -354,22 +417,23 @@ export function registerEngineReadTools(server: McpServer): void {
       });
       // issues name layers, they do not show them: not a read of any layer
       noteRead(ctx, file.id, file.revn, { file: true });
-      const lines = [
+      const head = [
         `lint: ${res.issues.length} issue(s) in ${res.checked} layer(s) · page "${pageName(file, pageId)}"${rootIds ? ` · ${rootIds.length} subtree(s)` : ''} · revn ${file.revn}`,
         ...(note ? [`note: ${note}`] : []),
-        ...formatLintIssues(res.issues, {
-          includeInfo: args.includeInfo,
-          ...(args.maxPerCheck ? { maxPerCheck: args.maxPerCheck } : {}),
-        }),
       ];
+      const lines = formatLintIssues(res.issues, {
+        includeInfo: args.includeInfo,
+        ...(args.maxPerCheck ? { maxPerCheck: args.maxPerCheck } : {}),
+      });
       // the page lint looked at (and its file when not the default), so the
       // call lands there whatever the viewer shows
       const fix = linkFixLine(res.issues, rootIds, {
         ...(args.fileId ? { fileId: file.id } : {}),
         pageId,
       });
-      if (fix) lines.push(fix);
-      return ok(lines.join('\n'));
+      return ok(
+        fitLintText(head, lines, res.issues, args.maxChars ?? LINT_MAX_CHARS, fix ? [fix] : []),
+      );
     }),
   );
 }

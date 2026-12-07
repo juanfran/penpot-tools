@@ -16,14 +16,14 @@ const row = (day: string) =>
   `<div data-name="${day} row" style="display:flex;justify-content:space-between;width:100%;"><div data-name="${day}" style="white-space:nowrap">${day}</div><div data-name="${day} wind" style="white-space:nowrap">14 NE</div></div>`;
 
 // The trial's forecast panel, plain layers.
-const FORECAST = `<div data-name="Forecast" style="display:flex;flex-direction:column;gap:16px;width:440px;padding:24px;align-items:flex-start;font-family:Inter">
+const FORECAST = `<div data-name="Forecast" style="display:flex;flex-direction:column;gap:16px;width:440px;padding:24px;box-sizing:border-box;align-items:flex-start;font-family:Inter">
   <div data-name="Forecast heading" style="display:flex;width:100%;justify-content:space-between;align-items:center"><div data-name="Title" style="white-space:nowrap">7-day forecast</div><div data-name="Legend" style="white-space:nowrap">knots</div></div>
   <div data-name="Forecast rows" style="display:flex;flex-direction:column;gap:4px;width:100%">${row('Wed')}${row('Thu')}</div>
 </div>`;
 
 // The same with the rows as copies of a "Day row" component at width:100%.
 const COPIES = `<div data-main="Day row" style="display:flex;justify-content:space-between;width:300px;font-family:Inter"><div data-name="Day" style="white-space:nowrap">Mon</div><div data-name="Wind" style="white-space:nowrap">10 E</div></div>
-<div data-name="Forecast" style="display:flex;flex-direction:column;gap:16px;width:440px;padding:24px;align-items:flex-start;font-family:Inter">
+<div data-name="Forecast" style="display:flex;flex-direction:column;gap:16px;width:440px;padding:24px;box-sizing:border-box;align-items:flex-start;font-family:Inter">
   <div data-name="Forecast rows" style="display:flex;flex-direction:column;gap:4px;width:100%">
     <div data-name="Wed row" data-component="Day row" style="width:100%"><div data-name="Day">Wed</div></div>
     <div data-name="Thu row" data-component="Day row" style="width:100%"><div data-name="Day">Thu</div></div>

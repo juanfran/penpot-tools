@@ -22,8 +22,10 @@ import {
   deleteCleanupOf,
   deleteCleanupPageChanges,
   diffOf,
+  placeInGrid,
   resizeGridTracks,
   resolveTokens,
+  type GridCellPlace,
   simulate,
   type Change,
   type ResolvedToken,
@@ -762,6 +764,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       label: t.label,
       tokens,
       resolveImageUrl,
+      imageMeta: (url: string) => findImageMeta(objects, file, url, resolveImageUrl),
       errors,
       warnings,
     };
@@ -1780,6 +1783,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   const newShapes = new Map<Uuid, Rec[]>(); // key → [root shape, ...extra (svg children)]
   const pageBoxOf = (key: Uuid): Box | undefined => pageBoxNew.get(key);
   const orderNew = [...newById.values()].filter((t) => !t.existing);
+  /** New children of existing grid boards, in document order, and their cell. */
+  const gridAdds: Array<{ gridId: Uuid; key: Uuid; at: GridCellPlace | undefined }> = [];
   for (const t of orderNew) {
     const pk = parentKeyOf(t);
     const parentBox =
@@ -1807,17 +1812,24 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     const parentT = t.parent ?? undefined;
     const pLayout = finalLayout(parentT, pk);
     if (pLayout === 'grid') {
-      errors.push(`${t.label}: adding layers to a grid board is not supported in patch mode yet`);
-      continue;
-    }
-    if (!pLayout && t.type !== 'svg') {
-      const pos = t.style.get('position');
-      if (pos !== 'absolute' && pos !== 'fixed' && !(pageMode && !t.parent)) {
+      if (!objects[pk] || objects[pk]!['layout'] !== 'grid') {
         errors.push(
-          `${t.label}: inside a board without display:flex/grid an element needs position:absolute with left/top (Penpot has no document flow)`,
+          `${t.label}: adding layers to a grid board the same patch creates or turns into a grid is not supported; create the grid with write_markup import`,
         );
         continue;
       }
+      // the next free cell, or the one its grid-row / grid-column / grid-area name
+      gridAdds.push({ gridId: pk, key: t.key, at: gridPlaceOf(t.style) });
+      for (const k of [...t.style.keys()]) if (/^grid-(row|column|area)/.test(k)) t.style.delete(k);
+    }
+    // A board without layout has no flow in Penpot: a static element is
+    // placed where the CSS flow put it (measured in the new document, as
+    // import does), and stays there.
+    if (!pLayout) {
+      const pos = t.style.get('position');
+      // its margins are in that place already
+      if (pos !== 'absolute' && pos !== 'fixed')
+        for (const k of [...t.style.keys()]) if (/^margin/.test(k)) t.style.delete(k);
     }
     const frameId = frameIdOf(pk, objects, newById);
     const own = cssLinearTransform(t.style.get('transform'));
@@ -1886,6 +1898,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       label: t.label,
       tokens,
       resolveImageUrl,
+      imageMeta: (url: string) => findImageMeta(objects, file, url, resolveImageUrl),
       errors,
       warnings,
     };
@@ -1952,6 +1965,15 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     }
     if (Object.keys(applied).length) shape['appliedTokens'] = applied;
     newShapes.set(t.key, [shape]);
+  }
+  for (const g of gridAdds) {
+    if (!newShapes.has(g.key) || newShapes.get(g.key)![0]!['layoutItemAbsolute'] === true) continue;
+    const e = edit(g.gridId);
+    const grid = { ...objects[g.gridId]!, ...e.attrs } as never;
+    const r = placeInGrid(grid, g.key, newId, g.at);
+    Object.assign(e.attrs, r.attrs);
+    if (r.note)
+      warnings.push(`${newById.get(g.key)!.label}: ${r.note}; placed in the next free cell`);
   }
   if (errors.length) throw new MarkupError(errors);
 
@@ -2590,3 +2612,40 @@ function planTextEdit(
 }
 
 export { ELIDED, splitTopLevel, cloneNode };
+
+/** `grid-row` / `grid-column` (line numbers, `span N`) or a `grid-area` name → a cell. */
+function gridPlaceOf(style: DeclMap): GridCellPlace | undefined {
+  const area = style.get('grid-area')?.trim();
+  if (area && /^[a-z_-][\w-]*$/i.test(area) && area !== 'auto') return { area };
+  const parts = area?.split('/').map((p) => p.trim());
+  const axis = (v: string | undefined, end: string | undefined) => {
+    if (!v || v === 'auto') return {};
+    const [a, b] = v.includes('/') ? v.split('/').map((p) => p.trim()) : [v, end];
+    const start = /^-?\d+$/.test(a ?? '') ? Number(a) : undefined;
+    const span = /^span\s+(\d+)$/.exec(b ?? '')?.[1] ?? /^span\s+(\d+)$/.exec(a ?? '')?.[1];
+    const endN = /^-?\d+$/.test(b ?? '') ? Number(b) : undefined;
+    return {
+      ...(start !== undefined && start > 0 ? { start } : {}),
+      ...(span
+        ? { span: Number(span) }
+        : start && endN && endN > start
+          ? { span: endN - start }
+          : {}),
+    };
+  };
+  const row = axis(
+    style.get('grid-row') ?? style.get('grid-row-start') ?? parts?.[0],
+    style.get('grid-row-end') ?? parts?.[2],
+  );
+  const col = axis(
+    style.get('grid-column') ?? style.get('grid-column-start') ?? parts?.[1],
+    style.get('grid-column-end') ?? parts?.[3],
+  );
+  if (row.start === undefined && col.start === undefined) return undefined;
+  return {
+    ...(row.start !== undefined ? { row: row.start } : {}),
+    ...(col.start !== undefined ? { column: col.start } : {}),
+    ...(row.span ? { rowSpan: row.span } : {}),
+    ...(col.span ? { columnSpan: col.span } : {}),
+  };
+}

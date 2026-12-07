@@ -85,8 +85,69 @@ function fillsAcrossHug(ctx: LintContext, s: Rec, axis: Axis): string | undefine
   return axis !== main ? String(p['name'] ?? '') : undefined;
 }
 
+/** Grid tracks sized `auto`, by 1-based index, per axis. */
+function autoTracks(g: Rec, axis: Axis): Set<number> {
+  const tracks =
+    (g[axis === 'v' ? 'layoutGridRows' : 'layoutGridColumns'] as Rec[] | undefined) ?? [];
+  const out = new Set<number>();
+  tracks.forEach((t, i) => {
+    if (t['type'] === 'auto') out.add(i + 1);
+  });
+  return out;
+}
+
+/**
+ * A fill item of a grid's `auto` track that nothing else holds (every item of
+ * the track fills that axis): Penpot sizes the track without fill items, so
+ * they collapse to their min (html-to-penpot `autoTracksHeld`).
+ */
+function checkGridFill(ctx: LintContext, s: Rec): void {
+  const g = ctx.parent(s);
+  if (!g || !isBoard(g) || g['layout'] !== 'grid' || s['layoutItemAbsolute'] || ctx.hidden(g))
+    return;
+  const cells = Object.values((g['layoutGridCells'] as Record<string, Rec> | undefined) ?? {});
+  const cellOf = (id: unknown) =>
+    cells.find((c) => ((c['shapes'] as unknown[]) ?? []).includes(id));
+  const mine = cellOf(s['id']);
+  if (!mine) return;
+  for (const axis of ['h', 'v'] as const) {
+    if (s[SIZING[axis]] !== 'fill') continue;
+    const [k, spanK] = axis === 'v' ? ['row', 'rowSpan'] : ['column', 'columnSpan'];
+    const track = Number(mine[k]);
+    if (Number(mine[spanK] ?? 1) !== 1 || !autoTracks(g, axis).has(track)) continue;
+    const peers = cells
+      .filter((c) => Number(c[k]) === track && Number(c[spanK] ?? 1) === 1)
+      .flatMap((c) => (c['shapes'] as string[]) ?? [])
+      .map((id) => ctx.shape(id))
+      .filter((c): c is Rec => !!c && !c['hidden'] && !c['layoutItemAbsolute']);
+    if (!peers.every((c) => c[SIZING[axis]] === 'fill')) continue;
+    // report once per track: on its first item
+    if (peers[0] !== s) continue;
+    const minOf = (c: Rec) =>
+      Number(c[axis === 'h' ? 'layoutItemMinW' : 'layoutItemMinH'] ?? 0) || 0;
+    const min = Math.max(0, ...peers.map(minOf));
+    const w = WORD[axis];
+    ctx.report(
+      'outside-parent',
+      min > 0 ? 'info' : 'warning',
+      s,
+      `fills ${w} in the auto ${k} ${track} of grid "${g['name']}" that nothing else sizes: ${
+        min > 0
+          ? `Penpot sizes it by min ${w}s (${fmt(min)}px)`
+          : `Penpot collapses it (no min ${w})`
+      }`,
+      {
+        relatedId: String(g['id']) as never,
+        attr: SIZING[axis],
+        fix: `let one item of the ${k} hug its content (auto), or give the track a fixed size`,
+      },
+    );
+  }
+}
+
 /** Fill children Penpot can only give their min size (see the header). */
 function checkFillInHug(ctx: LintContext, s: Rec): void {
+  checkGridFill(ctx, s);
   const p = ctx.parent(s);
   if (!isFlex(p) || s['layoutItemAbsolute'] || ctx.hidden(p)) return;
   const main: Axis = rowDir(p) ? 'h' : 'v';
@@ -154,7 +215,26 @@ export function checkOutsideParent(ctx: LintContext): void {
       continue;
     }
 
-    if (s['type'] === 'text') continue; // text-overflow compares the glyphs
+    if (s['type'] === 'text') {
+      // text-overflow compares the glyphs with clipping boards; one that does
+      // not clip shows them over whatever is next to it
+      const board = containingBoard(ctx, s);
+      const glyphs = glyphBox(s) ?? box;
+      if (!board || clips(board) || isRotated(board) || ctx.isArtwork(board)) continue;
+      const bb = boxOf(board);
+      if (!bb || contains(bb, glyphs, TOL)) continue;
+      ctx.report(
+        'outside-parent',
+        'warning',
+        s,
+        `text spills out of board "${board['name']}" (${overhang(bb, glyphs)})`,
+        {
+          relatedId: String(board['id']) as never,
+          fix: 'make the board larger (or hug), or let the text wrap (auto-height)',
+        },
+      );
+      continue;
+    }
     const board = containingBoard(ctx, s);
     if (!board || !clips(board) || isRotated(board)) continue;
     const bb = boxOf(board);

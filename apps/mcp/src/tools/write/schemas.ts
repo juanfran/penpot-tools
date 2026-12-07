@@ -35,6 +35,19 @@ export const READ_ANNOTATIONS = {
 } as const;
 
 /**
+ * A read of the design that can also save a local file (`outputPath`,
+ * `dir`): not read-only for the client's environment. Never destructive: an
+ * existing file is replaced only with an explicit `overwrite: true`, and
+ * the Penpot design is never changed.
+ */
+export const SAVES_FILES = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: true,
+} as const;
+
+/**
  * One op of a batch. Only `op` is typed here (token-cheap); its fields are
  * checked against `op-specs.ts` before planning, every problem listed.
  */

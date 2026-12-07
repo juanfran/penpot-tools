@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   flagOn,
   parsePenpotFlags,
@@ -82,19 +82,31 @@ describe('PenpotClient.editorRenderer', () => {
     expect(off.calls).toContain('/api/rpc/command/get-team');
   });
 
-  it('an unreadable config or profile counts as the defaults (svg), and is read again next time', async () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('an unreadable config or profile counts as the defaults (svg), cached briefly, then read again', async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
     const { c, calls } = client({}, null);
     expect((await c.editorRenderer()).renderer).toBe('svg');
+    await c.editorRenderer();
+    // not one read per write
+    expect(calls.filter((u) => u === '/js/config.js')).toHaveLength(1);
+    now += 11_000;
     await c.editorRenderer();
     expect(calls.filter((u) => u === '/js/config.js')).toHaveLength(2);
 
     let fail = true;
+    let profileReads = 0;
     const flaky = new PenpotClient({
       baseUrl: 'http://p.test',
       token: 't',
       fetch: (async (url: string | URL) => {
         if (String(url).endsWith('/js/config.js')) return new Response('var penpotFlags = "";');
-        if (fail) return new Response('{}', { status: 502 });
+        profileReads++;
+        if (fail) return new Response('{}', { status: 403 });
         return new Response(JSON.stringify({ props: { renderer: 'wasm' } }), {
           headers: { 'content-type': 'application/json' },
         });
@@ -102,7 +114,16 @@ describe('PenpotClient.editorRenderer', () => {
     });
     expect((await flaky.editorRenderer()).renderer).toBe('svg');
     fail = false;
+    expect((await flaky.editorRenderer()).renderer).toBe('svg');
+    expect(profileReads).toBe(1);
+    now += 11_000;
     expect((await flaky.editorRenderer()).renderer).toBe('wasm');
+  });
+
+  it('without the switch but with the instance flag: neither the profile nor the team is read', async () => {
+    const { c, calls } = client({}, 'disable-render-switch enable-feature-render-wasm');
+    expect((await c.editorRenderer('team' as never)).renderer).toBe('wasm');
+    expect(calls).toEqual(['/js/config.js']);
   });
 
   it('with the renderer switch the team does not decide: one cached answer for every team', async () => {

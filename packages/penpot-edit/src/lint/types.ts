@@ -7,7 +7,8 @@ export type LintCheck =
   | 'contrast'
   | 'unnamed-layer'
   | 'outside-parent'
-  | 'stale-token-value';
+  | 'stale-token-value'
+  | 'collapsed-board';
 
 export const LINT_CHECKS: readonly LintCheck[] = [
   'untokenized-value',
@@ -17,6 +18,7 @@ export const LINT_CHECKS: readonly LintCheck[] = [
   'unnamed-layer',
   'outside-parent',
   'stale-token-value',
+  'collapsed-board',
 ];
 
 export interface LintIssue {

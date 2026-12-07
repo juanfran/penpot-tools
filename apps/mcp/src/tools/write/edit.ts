@@ -6,6 +6,13 @@ import { prewarmRenderer } from '../../shots.ts';
 import { requireWriteToken } from '../../state.ts';
 import { guard } from '../result.ts';
 import { pageOf, resolveIds, targetLine } from '../target.ts';
+import {
+  BulkGuardError,
+  expectError,
+  removalCheck,
+  removedLayers,
+  withoutGuardFields,
+} from './bulk-guard.ts';
 import { runWrite } from './run.ts';
 import { scopeLines } from './scope.ts';
 import { assertOps, opNames } from './op-specs.ts';
@@ -40,9 +47,7 @@ export function registerEditTool(server: McpServer): void {
         atomic: z
           .boolean()
           .optional()
-          .describe(
-            'false: write the ops on layers nobody else changed meanwhile, skip the rest (default: all or nothing).',
-          ),
+          .describe('false: write the ops on layers nobody changed meanwhile, skip the rest.'),
         ...writeCommon,
       },
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Edit layers' },
@@ -55,11 +60,25 @@ export function registerEditTool(server: McpServer): void {
       if (args.screenshot && !args.dryRun) prewarmRenderer(ctx);
       const file = await ctx.store.get(ids.fileId as never);
       const pageId = pageOf(file, ids.pageId);
+      const ops = args.ops as Array<Record<string, unknown> & { op: string }>;
       const plan = planEdit(file, {
         pageId: pageId as never,
-        ops: args.ops as unknown as EditOp[],
+        ops: ops.map(withoutGuardFields) as unknown as EditOp[],
         ...(args.atomic !== undefined ? { atomic: args.atomic } : {}),
       });
+      // expect / confirm (bulk safety): all or nothing, whatever `atomic` says
+      const objects = (file.data.pagesIndex[pageId as never]?.objects ?? {}) as unknown as Record<
+        string,
+        Record<string, unknown> | undefined
+      >;
+      const guardErrors = ops.flatMap(
+        (op, i) => expectError(i, op, plan.results[i]?.targets ?? []) ?? [],
+      );
+      // what the whole plan removes, however (a group then a delete of it…)
+      const removal = removalCheck(removedLayers(plan.diff, objects, pageId), ops, args.dryRun);
+      if (removal.error) guardErrors.push(removal.error);
+      if (removal.warning) plan.warnings.push(removal.warning);
+      if (guardErrors.length) throw new BulkGuardError(guardErrors);
       return runWrite({
         tool: 'edit',
         ctx,

@@ -1,6 +1,9 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
 import { supportedCssMarkdown } from '@penpot-tools/markup';
+import { fail, guard, ok } from './tools/result.ts';
 import { OP_SPECS, opsHelp, type OpsTool } from './tools/write/op-specs.ts';
+import { READ_ANNOTATIONS } from './tools/write/schemas.ts';
 
 /**
  * Long-form guides. The server instructions are sent in every session, so
@@ -139,15 +142,13 @@ preconditions), validates them, sends them, and journals their inverse.
   ALL warnings and any failed precondition. Read the warnings: nothing is
   dropped silently, and anything that could not be written is listed there.
 - \`dryRun: true\` plans and simulates without writing (diff + warnings, and an
-  APPROXIMATE preview with \`screenshot:true\`). Ids of layers it would create
-  are provisional: the real write makes new ones.
+  APPROXIMATE preview with \`screenshot:true\`); its new ids are provisional.
 - \`screenshot: true\` returns Penpot's own render of the boards you touched.
 - \`undo({ writeId })\` undoes a write (journaled on disk). Parts whose layers
   someone changed afterwards are kept and listed. A token edit is undone in
   the library and its layers re-resolved, so later layout changes never block it.
 - Refused writes (\`isError\`) wrote nothing: fix what they list and retry.
-  Messages name ops \`op #N\` (0-based like \`$N\`); op fields are checked
-  first; every op's fields: \`penpot://ops/<tool>\`. One warning lists the
+  Messages name ops \`op #N\` (0-based like \`$N\`); every op's fields: \`penpot://ops/<tool>\`. One warning lists the
   ops of a batch that changed nothing.
 - Someone else may edit at the same time (a designer in Penpot, another
   agent). Each write is checked against what changed since your last read of
@@ -188,7 +189,7 @@ ${topicIndex}
 | Library colours / typographies | \`library\` |
 | Pages; files (new, duplicate, move, delete); saved versions | \`pages\` |
 | Comment threads (ask / answer people) | \`comments\` |
-| Images | \`upload_media\` → \`<img src="penpot-media:<id>">\` |
+| Images | \`<img src>\` / \`url()\` in markup (uploaded); \`upload_media\` |
 | Check the result | \`lint\`, \`get_screenshot\` (\`region\` = a full-scale slice of a long page) |
 
 ## write_markup
@@ -203,8 +204,7 @@ ${topicIndex}
 3. Unchanged markup = "nothing to write". Only what you changed is written;
    ids, components, comments and prototypes are kept.
 4. After a write, re-read before patching again (new layers get ids, layouts
-   move things). Markup read before the file's current revision is stale:
-   its refusals start with "markup is stale" — re-read and redo the edits.
+   move things); a refusal starting "markup is stale" asks the same.
 
 Dialect (it is the converter's own output; the rest: \`penpot://guide/markup\`):
 
@@ -227,10 +227,11 @@ Dialect (it is the converter's own output; the rest: \`penpot://guide/markup\`):
 - Omitted CSS is its default: flex \`row\`, \`align-items:stretch\`,
   \`justify-content:flex-start\`, zero padding/gap, \`text-align:left\`,
   \`font-weight:400\`. Boxes use the CSS shorthand (\`8px 12px\`).
-- Geometry: \`position:absolute;left;top\` inside plain boards (Penpot has no
-  document flow: a new element there needs it; \`fixed\` is placed as
-  \`absolute\`, warned), flex/grid placement inside
-  layout boards, \`transform:translate(x,y)\` for page-level layers.
+- Geometry: \`position:absolute;left;top\` inside plain boards (no flow in
+  Penpot: a new static element stays where CSS flow puts it; \`fixed\` =
+  \`absolute\`, warned), flex/grid placement inside layout boards (a new grid
+  child: next free cell, or its \`grid-row\`/\`grid-column\`),
+  \`transform:translate(x,y)\` for page-level layers.
 - \`prune: true\` deletes layers of the target missing from the markup (without
   it they are kept and warned).
 - Copies print \`data-component\`, mains \`data-main\`: \`penpot://guide/components\`.
@@ -242,20 +243,21 @@ page, top-level elements with a width (\`width:390px\`, or \`data-viewport="390"
 for \`%\`/\`vw\`/media queries) or components are boards side by side, right of
 the content (or at \`position\`; \`left\`/\`top\` = page coordinates). Blocks
 without a width (header/main/footer) flow as ONE page board,
-\`<body data-viewport>\` wide (else 1440). Into \`target\` (a board id): one
+the \`<body>\`, \`<body data-viewport>\` wide (else 1440). Into \`target\` (a board id): one
 layer each, its last flex items, next free grid cells, on top elsewhere;
 \`index\`/\`above\`/\`below\` as in Placement (\`penpot://guide/layout\`). \`created\`
 lines end with the bounds (\`at x,y w×h\`). In a flex/grid target \`flex:1\`,
 \`align-self:stretch\`, \`%\` fill. Put \`data-name\` on every element. Use
 flex/grid for structure, \`position:absolute\` for overlaps; later siblings
-paint on top. Inline styles and \`<style>\` blocks work; external
-stylesheets, \`@import\` and scripts don't. Google and Penpot fonts load.
+paint on top. \`<style>\` blocks work, external CSS and scripts don't;
+Google and Penpot fonts load. No CSS reset: as a browser shows it.
 Read it back with \`get_html({shapeId, editable:true})\` before patching.
 
 ## Images
 
-\`upload_media({ paths: ['/abs/hero.png'] })\` → ids. Use
-\`<img src="penpot-media:<id>" style="width:…;height:…">\` in markup (both modes).
+write_markup uploads each \`<img src>\` / CSS \`url()\` that is a data: URL, an
+absolute path or an http(s) URL (→ \`penpot-media:<id>\`). Or
+\`upload_media({ paths })\` → ids for \`<img src="penpot-media:<id>">\`.
 `;
 
 const MARKUP_GUIDE = `# Markup dialect details
@@ -313,7 +315,10 @@ In a flex
 board they follow the visual order: \`index: 0\` = first item of the row/column, \`-1\` =
 last, \`above: X\` = right before X, \`below: X\` = right after X, default = last.
 Elsewhere they are layer order: \`index: 0\` = backmost, \`-1\` = frontmost, \`above\` =
-in front of X. Indexes are 0-based.
+in front of X. Indexes are 0-based. In a grid board, \`cell: {row, column,
+rowSpan?, columnSpan?}\` (1-based; the spanned cells must be free) or
+\`{area}\` picks the cell (edit reparent / reorder, write_markup import);
+default: the next free cell, a new row when the grid is full.
 
 ## Sizing and order in markup (patch)
 
@@ -494,6 +499,17 @@ Placement (\`index\`, \`above\`, \`below\`): \`penpot://guide/layout\`. Selector
 a list, or \`"$N"\` = the shapes op N created or targeted, \`"$N.k"\` the k-th)
 or a \`selector\` (same as \`find\`, evaluated after the previous ops).
 
+Bulk safety, on any op: \`expect: N\` refuses the whole call (whatever
+\`atomic\` says) unless the op reaches exactly N layers (a selector that
+matched more or fewer than you meant never writes; components ops take it
+too). A call that removes more than 50 layers, counted on the whole plan
+however they go (a delete with the content, a group then a delete of it, a
+reparent into a deleted board, flatten, ungroup; a copy's content a swap or
+switch-variant replaces does not count), is refused without \`confirm: true\`
+on the op that removes them: run it with \`dryRun: true\` first (its diff
+lists them), then confirm. A write_markup patch whose \`prune\` removes more
+than 50 takes \`confirm: true\` on the call.
+
 | op | input |
 | --- | --- |
 | move | \`dx/dy\` or \`x/y\` (\`relativeTo: 'parent' \\| 'page'\`); inside flex = reorder |
@@ -521,8 +537,9 @@ padding, margin, gap, border-radius (and per corner), background(-color) (a colo
 refused on an image or gradient fill: give fills), display
 (flex|grid|none), flex-direction, flex-wrap, justify-/align-content,
 align-items, justify-items, align-self, z-index, min-/max-width/height,
-mix-blend-mode, font-size/letter-spacing in px. width/height/x/y/color/border…
-are refused with the op or prop to use.
+mix-blend-mode, font-size/letter-spacing in px, grid-template-columns/-rows
+(\`"repeat(2, 1fr) 120px auto 25%"\` → layoutGridColumns/Rows), grid-auto-flow.
+width/height/x/y/color/border/grid-column… are refused with the op or prop to use.
 On a text, \`fills\` and the font props are written into every paragraph and
 run (as Penpot's editor does); a font change re-measures the text and keeps
 its grow type. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizing to
@@ -652,6 +669,8 @@ matches: \`{component:{name:'Row'}, has:{text:'Sun 6'}}\`), \`hidden\`, \`locked
 
 \`op #N scope:\` = a selector matched layers in several top-level boards or
 inside component copies (listed): check it reached only what you meant.
+\`expect: N\` on an edit / components op makes the count a precondition:
+another count refuses the call (\`penpot://guide/edit\`).
 `;
 
 const TOKENS_GUIDE = `# Tokens and library
@@ -790,10 +809,59 @@ const GUIDES: Record<GuideTopic, string> = {
   comments: COMMENTS_GUIDE,
 };
 
+/**
+ * The text a `guide({topic})` names: a resource URI (`penpot://guide/layout`)
+ * or its tail (`layout`, `guide/layout`, `ops/edit`, `write-guide`,
+ * `write`, `convert`, `css`). Undefined when it names none of `served`.
+ */
+export function guideUri(topic: string, served: ReadonlySet<string>): string | undefined {
+  const t = topic
+    .trim()
+    .toLowerCase()
+    .replace(/^penpot:\/\//, '');
+  const aliases: Record<string, string> = {
+    write: 'write-guide',
+    convert: 'convert-guide',
+    css: 'supported-css',
+  };
+  for (const c of [t, aliases[t], `guide/${t}`, `ops/${t.replace(/^ops\//, '')}`]) {
+    if (c && served.has(`penpot://${c}`)) return `penpot://${c}`;
+  }
+  return undefined;
+}
+
+/** The line a refusal ends with: the resources, and the tool form for clients without them. */
+export function seeLine(uris: readonly string[]): string {
+  const first = uris[0]!.replace(/^penpot:\/\/(guide\/)?/, '');
+  return `see: ${uris.join(', ')} (or guide({topic:"${first}"}))`;
+}
+
 export function registerGuideResources(server: McpServer, options: { writable: boolean }): void {
-  const text = (uri: string, body: () => string) => async () => ({
-    contents: [{ uri, mimeType: 'text/markdown', text: body() }],
-  });
+  const served = new Map<string, () => string>();
+  const text = (uri: string, body: () => string) => {
+    served.set(uri, body);
+    return async () => ({
+      contents: [{ uri, mimeType: 'text/markdown', text: body() }],
+    });
+  };
+  // the same texts as a tool, for clients that cannot read resources
+  server.registerTool(
+    'guide',
+    {
+      title: 'Guides (resources as a tool)',
+      description:
+        'A penpot:// guide or ops resource as text, for clients without resources. topic: its URI or name (write-guide, layout, ops/edit…); none = the list.',
+      inputSchema: { topic: z.string().optional() },
+      annotations: READ_ANNOTATIONS,
+    },
+    guard('guide', async ({ topic }: { topic?: string }) => {
+      const list = `Topics: ${[...served.keys()].map((u) => u.replace('penpot://', '')).join(', ')}.`;
+      if (!topic) return ok(list);
+      const uri = guideUri(topic, new Set(served.keys()));
+      if (!uri) return fail(`guide: no topic "${topic}". ${list}`);
+      return ok(served.get(uri)!());
+    }),
+  );
   server.registerResource(
     'convert-guide',
     'penpot://convert-guide',

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { headWarnings, unwrapDocument } from './headless';
+import { documentParts, headWarnings, unwrapDocument } from './headless';
 
 describe('unwrapDocument', () => {
   it('returns a fragment unchanged', () => {
@@ -45,6 +45,23 @@ describe('unwrapDocument', () => {
   it('keeps <head> styles and drops the rest of <head> when there is no <body>', () => {
     const html = '<html><head><title>t</title><style>.a{}</style></head><div>x</div></html>';
     expect(unwrapDocument(html)).toBe('<style>.a{}</style>\n<div>x</div>');
+  });
+
+  it('keeps styles in front of <html> (the markup import puts its stand-in sizes there)', () => {
+    const html = '<style data-x>.s{}</style><html><body><div>x</div></body></html>';
+    expect(unwrapDocument(html)).toBe('<style data-x>.s{}</style>\n<div>x</div>');
+  });
+});
+
+describe('documentParts', () => {
+  it('keeps <html> / <body> class, style, dir, lang and data-*, nothing else', () => {
+    const parts = documentParts(
+      `<html class="dark" id="x" lang='es'><body class="bg text" style='color:"red"' onload="x()" data-name="Home" background="a.png"><p>x</p></body></html>`,
+    );
+    expect(parts.htmlAttrs).toBe('class="dark" lang="es"');
+    expect(parts.bodyAttrs).toBe('class="bg text" style="color:&quot;red&quot;" data-name="Home"');
+    expect(parts.content).toBe('<p>x</p>');
+    expect(documentParts('<p>x</p>')).toMatchObject({ document: false, bodyAttrs: '' });
   });
 });
 

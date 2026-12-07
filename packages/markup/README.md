@@ -148,7 +148,8 @@ Conventions:
   inheritance-only: a new text without its own value inherits them like CSS,
   and nothing is ever stored on the board (changing them only warns).
 - Geometry is CSS: `position:absolute;left;top` inside plain boards
-  (a new `position:fixed` there is placed as `absolute`, warned: Penpot has no
+  (a new element without it is placed where the CSS flow puts it, as import;
+  a new `position:fixed` there is placed as `absolute`, warned: Penpot has no
   viewport),
   `transform:translate(x, y)` for page-level layers, flex/grid placement inside
   layout boards, `transform:matrix(a, b, c, d, 0, 0)` for rotation and flips
@@ -188,8 +189,7 @@ value (`calc(var(--s) * 2)`) is used for its value and warned, not linked.
 runs the same declarations through both modes.
 
 **Errors** (the whole plan is refused, every issue listed): `margin` outside a
-flex/grid parent; a new element in a plain board without
-`position:absolute` (Penpot has no document flow); `%` sizes outside
+flex/grid parent; `%` sizes outside
 flex/grid; `display` other than flex/grid/none; a background/border-radius on a text (a new element holding
 only text **and** painting a box is instead split into a flex board with a text
 inside, with a warning); padding/gap on a non-layout layer; editing the inside
@@ -223,13 +223,18 @@ column: `data-viewport`, else the page width); one that cannot hug (`fr` /
 `%` grid columns, `%` flex children) or measures ~0 wide is fixed at its
 max-content width (at most its column), else its column, warned. Anything
 else is one flowing document (a block without a width: `header` / `main` /
-`footer`, sections, two texts): ONE page board holding those elements (and
-the document's positioned ones), named `name`, `<body data-name>`, else
-`Page`, with the body's background, as wide as the page
-(`<body data-viewport>`, else 1440), a flex column when that keeps the CSS
-flow (block children, no collapsing margins), else a plain board; a document
-of one element is that element at the page width. Both are warned with how
-to get separate boards. A single top-level `data-viewport` is also the
+`footer`, sections, two texts): the page's own `<body>` (its class, style
+and data attributes and `body` rules apply) is ONE page board holding those
+elements (and the document's positioned ones), named `name`, `<body
+data-name>`, else `Page`, as wide as the page (`<body data-viewport>`, else
+1440), a flex column when that lays them out exactly as the CSS flow (a
+`margin: 0 auto` container keeps its width), else a plain board; a flex /
+grid body keeps its layout. A document of one element is that element at
+the page width, unless body paints or lays it out. `vh` is a screen's
+height (900; `data-viewport="1440x900"`; warned). Both are warned with how to get separate boards. No CSS reset: the page
+is laid out as a browser shows it (content-box sizing, heading / paragraph
+/ list margins, bullets, link styles); write `*{box-sizing:border-box}` for
+border-box sizes. A single top-level `data-viewport` is also the
 measuring viewport (media queries, `vw`). An artboard with `left` / `top`
 (not both 0) is placed at those page coordinates (warned when over existing
 content); `inset:0` or `right` / `bottom` alone go in the row. The row is
@@ -466,15 +471,18 @@ moves something, which is then correct).
 
 ## Limits
 
-- Grid: cell placement and adding children to grid boards are refused in
-  patch mode. A track count change adds/removes tracks at the end (Penpot's
+- Grid: a new child of a grid board takes the next free cell (a new row
+  when the grid is full), or the one its `grid-row` / `grid-column` /
+  `grid-area` name (spans merge free cells; the cell becomes manual).
+  Moving an existing child to another cell is refused here (edit reorder
+  `cell`). A track count change adds/removes tracks at the end (Penpot's
   add/remove track via penpot-edit `resizeGridTracks`); children whose cell
   was cut go to the free cells in reading order, with rows (or columns, when
   only rows changed) added for them, warned; a child the same patch deletes
   (`prune`) or moves out of the grid is not re-placed.
 - Components: copies, overrides, swaps and variant switches as above;
   creating components, detaching and resetting go through the components
-  tool. Copies are not added to grid boards in patch mode (as any new layer).
+  tool. Copies are not added to grid boards in patch mode.
 - Paths: every path layer is its own `<svg data-type="path">` (groups of
   paths are never folded into one `<svg>` here): its `d`, first fill and
   first stroke (gradients in `<defs>`, page space) are edited in place by

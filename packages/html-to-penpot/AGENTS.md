@@ -55,6 +55,13 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
    strut and every run's font and text). With `penpotBaseUrl` the page uses the instance's own
    font files (`build/fonts.ts`): unknown families map to Penpot's
    substitute, unstyled text to `sourcesanspro`.
+   Before the walk, `measure/form-controls.ts` replaces each form control
+   (content no DOM node holds) by a `div` drawn the same, at Chromium's box:
+   inputs / textarea hold their value or placeholder (its colour), a select
+   its option and a `▾`, a checkbox / radio is a bordered box (accent fill
+   and white tick / dot when checked), submit / reset inputs their label;
+   `<img data-penpot-media-*>` without `width` / `height` attributes get
+   the media size (a file image never loads in the sandbox).
    Before the walk, `measure/list-markers.ts` turns each `::marker` (pseudo
    content no DOM API reports) into elements placed where Chromium draws it:
    `outside` → the item is a flex row of a fixed-width `Marker` text (moved
@@ -65,7 +72,13 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
    the text where it was). One warning per import;
    `list-markers.integration.test.ts` diffs it against Chromium's own markers,
    the live conformance test against Penpot's render.
-   The preflight sets `list-style: none` on `ul`/`ol`: no marker by default.
+   The preflight sets `list-style: none` on `ul`/`ol`: no marker by default;
+   a page import (`topLevel: 'page'`, `PAGE_PREFLIGHT_CSS`) has no reset:
+   an HTML page imports as a browser shows it — `content-box` sizing,
+   heading / paragraph / list margins, list bullets and indent, link colour
+   and underline (only body's margin goes: body is the page board; the
+   default family is a sans). Copies' stand-ins stay `border-box` (Penpot
+   sizes are border boxes).
 2. `build/tree.ts` → shapes in DOM order (parents first); each parent's
    `shapes` holds the paint order. Geometry (`build/geometry.ts`): ancestor ·
    own matrices applied to the box; rotation/flip via `computeShapeGeometry`
@@ -264,6 +277,14 @@ written on N boards with a border: …`), not one per board. The markup
   (`markup` `map.ts` `mapPadding`, `serialize.ts`), so it round-trips.
   Geometric helpers (`layoutPadding`, content boxes) still include the
   border: they place children where Chromium did.
+- **Right to left** (`direction: rtl`, e.g. `<html dir="rtl">`): Penpot has
+  no writing direction. An rtl `row` is stored `row-reverse` (its start is
+  the right edge) and an rtl `row-reverse` `row`; an rtl column mirrors
+  `align-items` / `align-self` start ↔ end. Penpot's reverse directions only
+  reverse the order (`start` stays left / top), so on a reverse board
+  `justify-content` start ↔ end is mirrored (CSS's main start is the right /
+  bottom there). Texts keep `direction: rtl`. A
+  grid's columns come out mirrored (warned).
 - **Flex child order:** the DOM order reversed, for every direction. Penpot
   lays out the last of `shapes` first for `row`/`column`
   (`layout_data.cljc`); real files show `row-reverse` children with ascending
@@ -278,7 +299,8 @@ written on N boards with a border: …`), not one per board. The markup
 - Children of flex/grid boards (`layout/layout-item.ts`): fill (grow,
   stretch — also across wrapped lines: Penpot's `fill` takes the line's
   cross size like CSS stretch —, `100%` / `stretch` on either axis) · fix
-  (authored length, any other `%`, leaves, SVGs, absolute) · auto (hug);
+  (authored length, any other `%`, leaves, SVGs, absolute, a board its min size holds — a `min-height: 100vh` hero: Penpot
+  hugs ignoring the min) · auto (hug);
   min/max, margins (negative ones too), `align-self`, `position:absolute` →
   `layoutItemAbsolute`, `z-index` → `layoutItemZIndex`. Absolute / fixed
   elements keep Chromium's box. The walker records their containing block
@@ -403,19 +425,36 @@ half `TOPS_SOURCE` is a string like the walker): every root is its own
 `data-viewport`, a component: `data-main` / `data-variants` / a copy,
 inline-level, a picture, a lone text) are laid out each in a grid column of
 its own (`data-viewport`, else the page width; `justify-items: start`):
-no width = fit-content (hugs, `hugOutsideLayout` via `data-penpot-hug`),
+no width = fit-content (hugs, `hugOutsideLayout` via `data-penpot-hug`; a
+`data-viewport` screen without a width fills its column instead),
 wrapping at the column. One that cannot hug (`fr` / `%` / `auto-fill` grid
 columns, `%` flex children: Penpot would collapse it) or measures ~0 wide
 is fixed at its max-content width (at most its column), else the column
 (`data-penpot-fixed`, warned). Everything else is one flowing document
-(blocks without a width: header / main / footer, sections, two texts): a
-`data-penpot-doc` page board is inserted holding them and the document's
-positioned elements (fixed → absolute, against it), `page` wide (`maxWidth`,
-else `<body data-viewport>`, else `DEFAULT_PAGE_WIDTH` 1440), named
-`rootName` / `<body data-name>` / `Page`, with `<body style>` and the
-body's background and padding; a flex column when that keeps the CSS flow
-(block children, no adjacent margins that collapse), else `flow-root` (a
-plain board). A document of one element is that element stretched to the
+(blocks without a width: header / main / footer, sections, two texts): the
+document's own `<body>` is the page board. In page mode the measuring
+document is the author's: `<html>` / `<body>` keep their `class`, `style`,
+`dir`, `lang` and `data-*` (`documentParts`; `<head>` styles and any in
+front of `<html>` kept), so `body > header`, `<body class="dark">` and
+`body { max-width; margin: 0 auto }` apply; the walker root is `<html>`
+(`#penpot-inner`) and body is a node (`data-penpot-doc`), `page` wide
+(`maxWidth`, else `<body data-viewport>`, else `DEFAULT_PAGE_WIDTH` 1440;
+an authored width / max-width wins), named `rootName` / `<body data-name>`
+/ `Page`, holding the document's positioned elements (fixed → absolute,
+against it). A transparent body takes the `<html>` background (the canvas).
+A body with `display: block` is laid out in `flow-root`, the members'
+boxes recorded, then as a flex column: kept only if no member moved (a
+member with auto margins that shrank is pinned at its measured width, or
+loses the margins when it spans the box), else back to `flow-root` (a
+plain board: collapsing margins, floats). A flex / grid body keeps its own
+layout. The artboards move out of body to `<html>` (before or after it, in
+order), keeping what they inherited from it (`INHERITED` + body's custom
+properties set inline when moving changed them); rules that select them
+through `body` no longer match. With no flowing member body is
+`display: contents` and the walker root (artboards only). A body that
+paints or lays out something (padding, background, border, shadow, flex /
+grid, a size, `data-name`) is the page board even around one element;
+otherwise a document of one element is that element stretched to the
 page width (`data-penpot-page`). Both warn how to get separate boards.
 `packTops` moves each row element (`data-penpot-row`, with its subtree) to
 its slot: side by side in document order, `PLACEMENT_GAP` apart, top-aligned
@@ -427,7 +466,9 @@ written, so a bordered child hugs smaller than Chromium drew it). An artboard wi
 coordinates (`data-penpot-anchored`, warned over existing content); others
 (`inset:0`, `right` / `bottom` alone) go in the row. A single top-level
 `data-viewport` (else the page width) is the viewport (media queries,
-`vw`); several are warned. Rects are page coordinates (`pageCoordinates`).
+`vw`); several are warned. The viewport is a screen tall (`vh`; `hug` too):
+`data-viewport="1440x900"` on body or a screen, else `screenHeight`
+(900 desktop, 844 at 390, 4:3 tablets), warned when the markup uses `vh`. Rects are page coordinates (`pageCoordinates`).
 `topLevel: 'hug'` (markup import into a board): in-flow elements are
 measured in a `flex-start` column of the board's content width: artboard-like
 ones hug, flowing ones stretch to the width (`align-self: stretch`) in a

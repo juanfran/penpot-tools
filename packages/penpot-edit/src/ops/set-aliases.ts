@@ -53,6 +53,63 @@ const FLEX_JUSTIFY: Record<string, string> = {
 
 type Alias = (v: unknown) => Rec | string;
 
+/** Top-level tokens of a track list (`repeat(2, 1fr 80px)` stays one). */
+function trackTokens(v: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of v.trim()) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth--;
+    if (/\s/.test(ch) && depth === 0) {
+      if (cur) out.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/**
+ * CSS `grid-template-columns` / `-rows` (`"1fr 200px auto 25%"`,
+ * `repeat(3, 1fr)`) → Penpot grid tracks; a list of tracks passes as given.
+ */
+/** Tracks a `repeat()` (nested or not) may expand to. */
+const MAX_TRACKS = 1000;
+
+function tracks(target: string): Alias {
+  return (v) => {
+    if (Array.isArray(v) && v.every((t) => t && typeof t === 'object')) return { [target]: v };
+    if (typeof v !== 'string' && typeof v !== 'number')
+      return 'expected CSS tracks ("1fr 200px auto 25%", repeat(3, 1fr)) or [{type, value}]';
+    const out: Rec[] = [];
+    const read = (src: string): string | undefined => {
+      for (const tk of trackTokens(src)) {
+        const rep = /^repeat\(\s*(\d+)\s*,\s*(.+)\)$/.exec(tk);
+        if (rep) {
+          for (let i = 0; i < Number(rep[1]); i++) {
+            const err = read(rep[2]!);
+            if (err) return err;
+            if (out.length > MAX_TRACKS) return `more than ${MAX_TRACKS} tracks`;
+          }
+          continue;
+        }
+        const n = Number.parseFloat(tk);
+        if (tk === 'auto') out.push({ type: 'auto' });
+        else if (/^\d+(\.\d+)?fr$/.test(tk)) out.push({ type: 'flex', value: n });
+        else if (/^\d+(\.\d+)?%$/.test(tk)) out.push({ type: 'percent', value: n });
+        else if (/^\d+(\.\d+)?(px)?$/.test(tk)) out.push({ type: 'fixed', value: n });
+        else
+          return `track "${tk}" has no Penpot equivalent (px, %, fr, auto, repeat(n, …); no minmax / named lines)`;
+      }
+      return undefined;
+    };
+    const err = read(String(v));
+    if (err) return err;
+    return out.length ? { [target]: out } : 'expected at least one track';
+  };
+}
+
 function keyword(target: string, map: Record<string, string>): Alias {
   return (v) => {
     const w = typeof v === 'string' ? v.trim().toLowerCase() : '';
@@ -148,6 +205,12 @@ const ALIASES: Record<string, Alias> = {
   minHeight: length('layoutItemMinH'),
   maxHeight: length('layoutItemMaxH'),
   mixBlendMode: (v) => ({ blendMode: v }),
+  gridTemplateColumns: tracks('layoutGridColumns'),
+  gridTemplateRows: tracks('layoutGridRows'),
+  gridColumns: tracks('layoutGridColumns'),
+  gridRows: tracks('layoutGridRows'),
+  gridAutoFlow: keyword('layoutGridDir', { row: 'row', column: 'column' }),
+  gridGap: (v) => ALIASES['gap']!(v),
   fontSize: (v) => {
     const n = px(v);
     return n === undefined ? 'expected a size in px' : { fontSize: n };
@@ -185,6 +248,13 @@ const ELSEWHERE: Record<string, string> = {
   flex: 'layoutItemHSizing / layoutItemVSizing: fill',
   flexGrow: 'layoutItemHSizing / layoutItemVSizing: fill',
   position: 'layoutItemAbsolute: true (in a flex/grid board)',
+  gridColumn: "write_markup patch (a grid child's grid-column / grid-row place it in a cell)",
+  gridRow: "write_markup patch (a grid child's grid-column / grid-row place it in a cell)",
+  gridArea: "write_markup patch (a grid child's grid-column / grid-row place it in a cell)",
+  gridColumnStart: "write_markup patch (a grid child's grid-column / grid-row place it in a cell)",
+  gridRowStart: "write_markup patch (a grid child's grid-column / grid-row place it in a cell)",
+  gridTemplateAreas: 'write_markup patch (grid-area on the children)',
+  gridTemplate: 'gridTemplateColumns and gridTemplateRows (each a track list)',
   textAlign: "write_markup (text-align), or the text's content",
 };
 

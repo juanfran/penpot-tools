@@ -471,6 +471,8 @@ function changesOf(
     const old = work.before.get(id)!;
     const now = objects[id];
     if (!now) continue;
+    // float drift of the reflow (a board 0.005px off): nothing to write
+    if (onlyDrift(old, now)) continue;
     const ops: ObjOperation[] = [];
     for (const attr of OUT_ATTRS) {
       if (sameValue(old[attr], now[attr])) continue;
@@ -535,16 +537,24 @@ export function layoutDiff(post: ReplicaFile, boards: readonly ReflowedBoard[]):
   return out;
 }
 
-function closeValue(a: unknown, b: unknown): boolean {
+/** px a reflowed layer may move or resize by without being written (float drift). */
+const DRIFT = 0.01;
+
+/** The reflow moved / resized a layer by float drift only (< 0.01px). */
+export function onlyDrift(before: Rec, after: Rec): boolean {
+  return OUT_ATTRS.every((a) => closeValue(before[a], after[a], DRIFT));
+}
+
+function closeValue(a: unknown, b: unknown, tol = 1e-3): boolean {
   if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
-  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-3;
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < tol;
   if (Array.isArray(a) && Array.isArray(b))
-    return a.length === b.length && a.every((x, i) => closeValue(x, b[i]));
+    return a.length === b.length && a.every((x, i) => closeValue(x, b[i], tol));
   if (a && b && typeof a === 'object' && typeof b === 'object') {
     const ka = Object.keys(a as Rec);
     const kb = Object.keys(b as Rec);
     const keys = new Set([...ka, ...kb]);
-    for (const k of keys) if (!closeValue((a as Rec)[k], (b as Rec)[k])) return false;
+    for (const k of keys) if (!closeValue((a as Rec)[k], (b as Rec)[k], tol)) return false;
     return true;
   }
   return a === b;

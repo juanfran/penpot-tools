@@ -3,7 +3,7 @@ import { hintName, layerName, nodeText, textLayerName } from './names';
 import { groupGeometry, type Matrix, type Points } from '@penpot-tools/penpot-geom';
 import { didYouMeanNames } from '@penpot-tools/penpot-model';
 import type { FontCatalog, GrowType, PenpotTextContent } from '@penpot-tools/penpot-text';
-import type { MeasuredNode, MeasuredRect } from '../types';
+import type { MediaSize, MeasuredNode, MeasuredRect } from '../types';
 import { fillsFromComputed } from '../visual/fills';
 import { splitBoxShadowList, strokesFromComputed } from '../visual/strokes';
 import { shadowsFromBoxShadowList } from '../visual/shadows';
@@ -67,6 +67,8 @@ export interface BuildTreeInput {
   fontCatalog?: FontCatalog;
   /** The target file's tokens (`var(--x)` links only to these; see `tokens/link.ts`). */
   tokens?: TokenCatalog;
+  /** The file's images (`BuildContext.media`): `url(penpot-media:<id>)` backgrounds. */
+  media?: Readonly<Record<string, MediaSize>>;
   /**
    * `data-typography` values that name a library typography of the target
    * file (`build/typography.ts`), and that file's id. Texts at or below such
@@ -208,7 +210,7 @@ function kindOf(node: MeasuredNode, warn: (w: string) => void): Kind {
   if (forced === 'text' && !isText)
     warn('data-type="text" on an element without text content; created a frame/rect');
   if (forced === 'image')
-    warn('data-type="image" needs <img data-penpot-media-id>; created a rect');
+    warn('data-type="image" needs <img src="penpot-media:<id>">; created a rect');
   if (forced === 'path' || forced === 'svg-raw')
     warn(`data-type="${forced}" needs an <svg> element`);
   if (isText) return 'text';
@@ -804,7 +806,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     const fills: Record<string, unknown>[] =
       kind === 'group'
         ? []
-        : (fillsFromComputed(cs, radiusBase, visualWarnings) as unknown as Record<
+        : (fillsFromComputed(cs, radiusBase, visualWarnings, input.media) as unknown as Record<
             string,
             unknown
           >[]);
@@ -900,7 +902,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     if (kind === 'rect' || kind === 'circle') {
       if (node.imageSrc && !node.imageMediaId) {
         warn(
-          '<img src="…"> needs data-penpot-media-id (call upload_media first); created a plain rect',
+          `src "${shortSrc(node.imageSrc)}" is not an image of this file: created an empty rect; use src="penpot-media:<id>" (write_markup uploads data:, file and http(s) images itself; upload_media uploads files)`,
         );
       }
       if (kind === 'circle') {
@@ -1173,4 +1175,13 @@ function grid_cellsDropMissing(frame: Record<string, unknown>, placed: Uuid[]): 
     }
   }
   return changed;
+}
+
+/** A src for a message: data: URLs cut short. */
+function shortSrc(src: string): string {
+  return src.startsWith('data:')
+    ? `${src.slice(0, 30)}…`
+    : src.length > 80
+      ? `${src.slice(0, 77)}…`
+      : src;
 }

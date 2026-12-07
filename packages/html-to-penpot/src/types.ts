@@ -428,9 +428,10 @@ export interface BuildContext {
    *   text) are roots of their own, hugging their content, side by side
    *   100px apart, top-aligned, from `rootPosition` (else the free spot right
    *   of `existingObjects`); `left` / `top` (not both 0) place one at those
-   *   page coordinates. The others flow as one document: ONE page board
-   *   (`rootName`, else `<body data-name>`, else `Page`) holding them, as
-   *   wide as the page: `maxWidth`, else `<body data-viewport>`, else 1440.
+   *   page coordinates. The others flow as one document: ONE page board,
+   *   the document's own `<body>` (`rootName`, else `<body data-name>`,
+   *   else `Page`) holding them, as wide as the page: `maxWidth`, else
+   *   `<body data-viewport>`, else 1440; `vh` is a screen's height.
    *   A document of a single element is that element at the page width.
    *   `measure/tops.ts` has the details.
    * - `hug`: in-flow top-level elements are measured in the board imported
@@ -439,6 +440,12 @@ export interface BuildContext {
    *   column.
    */
   topLevel?: 'page' | 'hug';
+  /**
+   * The file's images by media id (size and type): a CSS
+   * `background-image: url(penpot-media:<id>)` of one of them becomes an
+   * image fill.
+   */
+  media?: Readonly<Record<string, MediaSize>>;
   /**
    * Use `data-id="<uuid>"` (or legacy `data-penpot-id`) as the shape id.
    * Malformed or duplicated ids get a fresh id and a warning.
@@ -536,3 +543,10 @@ export interface ChangeBundle {
 }
 
 export type CreatedShape = Shape;
+
+/** An uploaded image's size and type (`BuildContext.media`). */
+export interface MediaSize {
+  width: number;
+  height: number;
+  mtype: string;
+}

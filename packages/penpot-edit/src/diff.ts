@@ -155,6 +155,35 @@ export function diffOf(
         break;
     }
   }
+  // Every layer the plan leaves missing is deleted, whatever removed it: the
+  // content of a deleted parent (Penpot's del-obj takes the subtree), layers
+  // moved into a parent a later change deletes (reported "moved" above).
+  const pagesTouched = new Set(
+    changes.map((c) => (c as { pageId?: Uuid }).pageId).filter((p): p is Uuid => !!p),
+  );
+  for (const pageId of pagesTouched) {
+    const before = objectsOf(pre, pageId);
+    const after = objectsOf(post, pageId);
+    if (!post.data.pagesIndex[pageId]) continue; // a deleted page: its own entry
+    for (const id of Object.keys(before) as Uuid[]) {
+      if (id === ROOT_ID || after[id]) continue;
+      put({
+        kind: 'deleted',
+        id,
+        name: String(before[id]?.name ?? id),
+        path: layerPath(before, id),
+        pageId,
+      });
+    }
+    // created by the plan and gone again (a duplicate then a delete of it,
+    // a layer inside a created board deleted later): nothing is left
+    for (const [key, e] of out) {
+      if (e.kind !== 'created' || (e.pageId ?? '') !== pageId || after[e.id]) continue;
+      out.delete(key);
+      out.delete(`${slot(e)}|modified`);
+      out.delete(`${slot(e)}|moved`);
+    }
+  }
   // Deleted and re-added on the same page with the same id (a swap keeps the
   // copy's id): it was replaced, not deleted; and a layer that existed before
   // on that page is not "created".

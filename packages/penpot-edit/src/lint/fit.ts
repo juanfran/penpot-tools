@@ -1,9 +1,10 @@
 /**
  * Layout sanity after a write: lint's `outside-parent` (flow children that
  * stick out of their layout board, layers cut by a clipping board, fill
- * children Penpot can only give their min size) and `text-overflow`'s clip
- * errors, on the subtrees the write touched or re-laid out, as a few
- * aggregated warning lines. Only what the write introduced or changed is
+ * children Penpot can only give their min size, texts spilling out of a
+ * board), `text-overflow`'s clip errors, `collapsed-board`, `contrast`
+ * errors and texts drawn over other texts, on the subtrees the write
+ * touched or re-laid out, as a few aggregated warning lines. Only what the write introduced or changed is
  * reported (an overflow already there, unchanged, is not repeated).
  */
 import type { Change } from '@penpot-tools/penpot-model';
@@ -22,7 +23,18 @@ import {
   LintContext,
 } from './context.ts';
 import { checkTextOverflow } from './overflow.ts';
+import { checkCollapsed } from './collapsed.ts';
+import { checkContrast } from './contrast.ts';
+import { checkTextCollisions } from './overlap.ts';
 import type { LintIssue } from './types.ts';
+
+/**
+ * Layers in the touched subtrees above which the post-write check runs only
+ * its cheap checks (layout, collapsed boards): contrast and text collisions
+ * walk ancestors / pairs. Measured: 4000 touched layers (cards of texts)
+ * check in ~130 ms, before and after the write together (`fit-cost.test.ts`).
+ */
+export const POST_WRITE_BUDGET = 4000;
 
 /** Lines at most (the last one says how many more). */
 const MAX_LINES = 4;
@@ -46,11 +58,18 @@ function issuesOn(file: ReplicaFile, pageId: Uuid, touched: ReadonlySet<string>)
   const ctx = new LintContext(file, pageId, [...roots]);
   checkOutsideParent(ctx);
   checkTextOverflow(ctx, new Map());
+  checkCollapsed(ctx);
+  if (ctx.scope.length <= POST_WRITE_BUDGET) {
+    checkContrast(ctx);
+    checkTextCollisions(ctx);
+  }
   return ctx.issues.filter(
     (i) =>
       (i.check === 'outside-parent'
         ? i.severity !== 'info' || isArtworkCrop(i)
-        : i.severity === 'error') &&
+        : i.check === 'unintended-overlap'
+          ? i.message.startsWith('text overlaps text')
+          : i.severity === 'error') &&
       (touched.has(i.shapeId) || (!!i.relatedId && touched.has(i.relatedId))),
   );
 }
@@ -198,11 +217,9 @@ export function layoutFitWarnings(
     const message = g.some((x) => x.message !== worst.message)
       ? worst.message.replace('(', '(up to ')
       : worst.message;
-    return `layout: ${who} ${message}${worst.fix ? ` → ${worst.fix}` : ''}`;
+    return `${worst.check === 'contrast' ? 'contrast' : 'layout'}: ${who} ${message}${worst.fix ? ` → ${worst.fix}` : ''}`;
   });
   if (sorted.length > MAX_LINES)
-    lines.push(
-      `layout: +${sorted.length - MAX_LINES} more (lint checks:["outside-parent","text-overflow"] lists them)`,
-    );
+    lines.push(`layout: +${sorted.length - MAX_LINES} more (lint lists them)`);
   return lines;
 }

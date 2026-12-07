@@ -640,15 +640,20 @@ describe('errors for CSS without a Penpot equivalent', () => {
     );
   });
 
-  it('document flow in a plain board', async () => {
-    const { ids, markup, plan } = await setup();
+  it('document flow in a plain board: placed where the CSS flow puts it, as import', async () => {
+    const { file, ids, markup, plan } = await setup();
     const dot = block(markup, ids.dot);
-    await expectIssue(
-      plan(
-        markup.replace(dot, `${dot}\n<div style="width:10px;height:10px;background:#000"></div>`),
+    const p = await plan(
+      markup.replace(
+        dot,
+        `${dot}\n<div data-name="New" style="width:10px;height:10px;background:#000"></div><p data-name="Note" style="margin:0;font-size:12px">Hi</p>`,
       ),
-      /needs position:absolute with left\/top/,
     );
+    const post = pageObjects(simulate(file, p.changes).post, file.pageId);
+    const named = (n: string) => Object.values(post).find((o) => o['name'] === n)!;
+    // Dot is absolute (out of the flow): New starts the board, Note follows it
+    expect(named('New')).toMatchObject({ parentId: ids.free, x: 500, y: 100, width: 10 });
+    expect(named('Note')).toMatchObject({ parentId: ids.free, x: 500, y: 110 });
   });
 
   it('% sizes outside flex/grid', async () => {

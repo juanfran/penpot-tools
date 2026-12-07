@@ -7,6 +7,7 @@ import { checkSelector } from '../find/selector.ts';
 import { didYouMean, PageQuery, suggestShapes } from '../find/find.ts';
 import { ROOT_ID } from '../apply/util.ts';
 import { ALL_NOOP, noopOpsWarning, targetsLabel, type NoopOp } from '../noop.ts';
+import type { GridCellPlace } from './tree.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { finalizePlan, PlanContext, PlanError, runLabelled } from './context.ts';
 import { centerOf, GeometryEdit, translation } from './geometry.ts';
@@ -291,9 +292,10 @@ function runOp(
         op.to === undefined &&
         op.index === undefined &&
         op.above === undefined &&
-        op.below === undefined
+        op.below === undefined &&
+        op.cell === undefined
       ) {
-        ctx.fail('give to (front/back/forward/backward), index, above or below');
+        ctx.fail('give to (front/back/forward/backward), index, above, below or cell (grid)');
       }
       reorder(ctx, ids, op.to, placement(ctx, op, results));
       return [];
@@ -398,12 +400,24 @@ function runOp(
 
 function placement(
   ctx: PlanContext,
-  op: { index?: number; above?: string; below?: string },
+  op: { index?: number; above?: string; below?: string; cell?: GridCellPlace },
   results: OpResult[],
 ) {
   const n = [op.index, op.above, op.below].filter((x) => x !== undefined).length;
   if (n > 1) ctx.fail('give only one of index, above, below');
+  if (op.cell !== undefined) {
+    const c = op.cell as Record<string, unknown>;
+    const bad = Object.keys(c).filter(
+      (k) => !['row', 'column', 'rowSpan', 'columnSpan', 'area'].includes(k),
+    );
+    if (
+      bad.length ||
+      (c['area'] === undefined && c['row'] === undefined && c['column'] === undefined)
+    )
+      ctx.fail('cell: {row, column, rowSpan?, columnSpan?} (1-based) or {area: "name"}');
+  }
   return {
+    ...(op.cell !== undefined ? { cell: op.cell } : {}),
     ...(op.index !== undefined ? { index: num(ctx, op.index, 'index') } : {}),
     ...(op.above !== undefined ? { above: resolveOne(ctx, op.above, results) } : {}),
     ...(op.below !== undefined ? { below: resolveOne(ctx, op.below, results) } : {}),

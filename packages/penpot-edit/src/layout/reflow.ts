@@ -8,10 +8,10 @@
  * rules (`flex-cljs.ts`, `grid-cljs.ts`, mins from `min-size-layout`) on the
  * same propagation: the CLJS one (`geom/modifiers.cljc`
  * `set-objects-modifiers`) lays the tree out top-down once, then re-lays out
- * each hugging board's tree bottom-up. That is not always a fixed point: a
- * fill board laid out before its hugging parent grew stays as it was until
- * the next update (WASM rewraps it but leaves that parent's height:
- * conformance 'hugging column: a sibling grows, a fill wrap board
+ * each hugging board's tree bottom-up. Neither is always a fixed point: when
+ * a hugging column grows and a fill wrap board in it rewraps, CLJS leaves
+ * the wrap board and the column at their old heights, WASM the column
+ * (conformance 'hugging column: a sibling grows, a fill wrap board
  * rewraps'); we write the settled result. From a stale nested
  * state the editor may also need a second update:
  *
@@ -102,6 +102,8 @@ export interface BoardReflow {
 }
 
 const EPS = MIN_SIZE;
+/** CLJS: how many times one fill board's content may lay its parent out again in a run. */
+const MAX_CONTENT_MARKS = 8;
 
 /** What a measurement depends on: grow type, box and content. */
 function key(grow: string, box: { width: number; height: number }, s: ShapeRecord): string {
@@ -218,8 +220,11 @@ export class LayoutWork {
   /** Dirty boards left alone (skewed transform). */
   private skipped = new Set<Uuid>();
   private dirty = new Set<Uuid>();
-  /** CLJS: the content size each fill layout board was last laid out with. */
-  private readonly contentSeen = new Map<Uuid, string>();
+  /**
+   * CLJS: how far each fill layout board's content passed its own size when
+   * its parent was last marked for it, and how many times it was marked.
+   */
+  private readonly contentSeen = new Map<Uuid, { x: number; y: number; marks: number }>();
   /** Debug trace of rounds and measurement phases (tests). */
   readonly trace: string[] = [];
   private measuredKey = new Map<Uuid, string>();
@@ -607,15 +612,31 @@ export class LayoutWork {
       this.markItemChanged(id);
       changed = true;
     }
-    // CLJS: a fill board's content is its min in its layout parent
-    // (`min-size-layout`), so new content lays the parent out again.
-    if (cljs && this.layoutParentOf(id)) {
+    // CLJS: a fill flex / grid board's content is its min in a grid parent,
+    // and a fill grid board's in a flex one too (`min-size-layout`,
+    // `cljsLayoutMin`), so new content lays the parent out again. What is
+    // compared is how far the content passes the board along its fill axes:
+    // content that follows the board's own size (fill children) does not
+    // move that, so the parent is not laid out again for it (no ping-pong).
+    const parent = cljs ? this.layoutParentOf(id) : undefined;
+    if (parent && (kind === 'grid' || layoutKind(this.objects[parent]) === 'grid')) {
       const it = itemProps(s, 'svg');
-      if (it.hSizing === 'fill' || it.vSizing === 'fill') {
-        const c = this.contentOf(id);
-        const key = c ? `${c.width.toFixed(3)},${c.height.toFixed(3)}` : '';
-        if (this.contentSeen.get(id) !== key) {
-          this.contentSeen.set(id, key);
+      const hFill = it.hSizing === 'fill';
+      const vFill = it.vSizing === 'fill';
+      const c = hFill || vFill ? this.contentOf(id) : undefined;
+      if (c) {
+        const now = this.objects[id]!;
+        const excess = {
+          x: hFill ? c.width - Number(now['width']) : 0,
+          y: vFill ? c.height - Number(now['height']) : 0,
+        };
+        const seen = this.contentSeen.get(id);
+        if (
+          !seen ||
+          (seen.marks < MAX_CONTENT_MARKS &&
+            (Math.abs(seen.x - excess.x) > EPS || Math.abs(seen.y - excess.y) > EPS))
+        ) {
+          this.contentSeen.set(id, { ...excess, marks: (seen?.marks ?? 0) + 1 });
           this.markItemChanged(id);
         }
       }

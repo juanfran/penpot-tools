@@ -76,4 +76,47 @@ describe('SVG_EXPORT_SOURCE', () => {
       await browser.close();
     }
   }, 30_000);
+
+  it("keeps an imported SVG's <style> classes and #shape ids, and a used gradient inside an unused mask", async () => {
+    const id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const html = `
+<svg id="screenshot-${id}" xmlns="http://www.w3.org/2000/svg" width="90" height="40" viewBox="0 0 90 40" style="display:block">
+  <style>@font-face { font-family: 'Inter'; src: url(http://example.test/inter.v20.woff2) format('woff2'); }</style>
+  <defs>
+    <mask id="unused-mask"><linearGradient id="kept-grad"><stop offset="0" stop-color="#0066ff"/><stop offset="1" stop-color="#0044cc"/></linearGradient><rect width="9" height="9" fill="#fff"/></mask>
+  </defs>
+  <g id="shape-${id}" class="frame-container junk">
+    <style>#shape-${id} .cls-1 { fill: #00aa00 }</style>
+    <rect class="cls-1 other" x="0" y="0" width="40" height="40"/>
+  </g>
+  <rect x="50" y="0" width="40" height="40" fill="url(#kept-grad)"/>
+</svg>`;
+    const browser = await chromium.launch({ headless: true, args: CHROMIUM_ARGS });
+    try {
+      const page = await browser.newPage({ viewport: { width: 200, height: 100 } });
+      const before = await shot(page, html);
+      const out = (await callInPage(page, SVG_EXPORT_SOURCE, id)) as SvgExport;
+      expect(out.svg).toContain(`id="shape-${id}"`);
+      expect(out.svg).toContain('class="cls-1"');
+      expect(out.svg).not.toMatch(/junk|other|frame-container/);
+      expect(out.svg).not.toContain('unused-mask');
+      expect(out.svg).toContain('id="kept-grad"');
+      const src = `data:image/svg+xml;base64,${Buffer.from(out.svg).toString('base64')}`;
+      const after = await shot(
+        page,
+        `<img src="${src}" width="90" height="40" style="display:block">`,
+      );
+      for (const [x, y] of [
+        [20, 20], // colour from the <style> class rule
+        [70, 20], // the gradient that sat in the mask
+      ] as const) {
+        const want = pixelAt(before, x, y);
+        expect(want.slice(0, 3), `page pixel at ${x},${y}`).not.toEqual([255, 255, 255]);
+        const got = pixelAt(after, x, y);
+        for (let c = 0; c < 3; c++) expect(Math.abs(got[c]! - want[c]!)).toBeLessThanOrEqual(8);
+      }
+    } finally {
+      await browser.close();
+    }
+  }, 30_000);
 });
