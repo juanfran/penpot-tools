@@ -178,6 +178,17 @@ export interface SizeOverride {
   alignSelf?: string;
 }
 
+/** `<img data-penpot-media-width/height>` without `width` / `height` attributes gets them. */
+const MEDIA_SIZE_SOURCE = `(() => {
+  for (const img of Array.from(document.querySelectorAll('img[data-penpot-media-width][data-penpot-media-height]'))) {
+    const w = parseInt(img.getAttribute('data-penpot-media-width') || '', 10);
+    const h = parseInt(img.getAttribute('data-penpot-media-height') || '', 10);
+    if (!(w > 0 && h > 0) || img.hasAttribute('width') || img.hasAttribute('height')) continue;
+    img.setAttribute('width', String(w));
+    img.setAttribute('height', String(h));
+  }
+})()`;
+
 /** `:nth-child` selector of an element under `#penpot-inner`. */
 function pathSelector(path: readonly number[]): string {
   return ['#penpot-inner', ...path.map((i) => `:nth-child(${Math.floor(i) + 1})`)].join(' > ');
@@ -463,6 +474,10 @@ async function measureIn(
     );
 
     const sanitizeWarnings = (await page.evaluate(SANITIZE_DOM_SOURCE)) as string[];
+    // A file image (`penpot-media:`) never loads here: its media size stands
+    // in for the natural size (the width / height attributes, which CSS
+    // overrides and which give `height: auto` its aspect ratio).
+    await page.evaluate(MEDIA_SIZE_SOURCE);
 
     await page.evaluate(async () => {
       // See screenshot.ts for the rationale — `@font-face` is lazy, so we have

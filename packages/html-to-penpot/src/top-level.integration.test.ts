@@ -359,3 +359,35 @@ header{display:flex;justify-content:space-between;align-items:center;padding:20p
     expect(built.shapes.filter((s) => s.name === 'Marker')).toHaveLength(2);
   });
 });
+
+describe("topLevel: 'page': file images", () => {
+  const ID = '11111111-2222-3333-4444-555555555555';
+  const img = (style = '') =>
+    `<img data-name="Photo" style="${style}" src="penpot-media:${ID}" data-penpot-media-id="${ID}" data-penpot-media-width="800" data-penpot-media-height="600" data-penpot-media-type="image/png">`;
+
+  it('a top-level image is an artboard at its natural size (it never loads in the sandbox)', async () => {
+    const built = await page(img());
+    expect(roots(built)).toEqual(['Photo']);
+    const photo = named(built, 'Photo');
+    expect(photo).toMatchObject({ type: 'rect', width: 800, height: 600 });
+    expect((photo['fills'] as Rec[])[0]!['fillImage']).toMatchObject({ id: ID, width: 800 });
+  });
+
+  it('CSS sizes win; height:auto keeps the aspect ratio', async () => {
+    const built = await page(
+      `<div data-name="Card" style="width:300px">${img('width:100%;height:auto')}</div>`,
+    );
+    expect(named(built, 'Photo')).toMatchObject({ width: 300, height: 225 });
+  });
+
+  it('a url(penpot-media:<id>) background with BuildContext.media is an image fill', async () => {
+    const built = await page(
+      `<div data-name="Hero" style="width:400px;height:200px;background:url(penpot-media:${ID}) center/cover"></div>`,
+      { media: { [ID]: { width: 800, height: 600, mtype: 'image/png' } } },
+    );
+    expect((named(built, 'Hero')['fills'] as Rec[])[0]!['fillImage']).toMatchObject({
+      id: ID,
+      keepAspectRatio: true,
+    });
+  });
+});

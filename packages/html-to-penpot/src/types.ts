@@ -441,6 +441,12 @@ export interface BuildContext {
    */
   topLevel?: 'page' | 'hug';
   /**
+   * The file's images by media id (size and type): a CSS
+   * `background-image: url(penpot-media:<id>)` of one of them becomes an
+   * image fill.
+   */
+  media?: Readonly<Record<string, MediaSize>>;
+  /**
    * Use `data-id="<uuid>"` (or legacy `data-penpot-id`) as the shape id.
    * Malformed or duplicated ids get a fresh id and a warning.
    */
@@ -537,3 +543,10 @@ export interface ChangeBundle {
 }
 
 export type CreatedShape = Shape;
+
+/** An uploaded image's size and type (`BuildContext.media`). */
+export interface MediaSize {
+  width: number;
+  height: number;
+  mtype: string;
+}
