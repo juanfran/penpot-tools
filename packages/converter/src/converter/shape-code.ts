@@ -19,7 +19,13 @@ import type { ConverterContext, FontInfo } from './types';
 import { convertPage, convertShape } from './index';
 import { cssVarIdent, cssVarKey } from './tokens';
 import { partSizes } from './code-sizes';
-import { applyExportPasses, dedupeIcons, type CodeLibrary, type ComponentUse } from './code-export';
+import {
+  applyExportPasses,
+  dedupeIcons,
+  type CodeLibrary,
+  type ComponentUse,
+  type IconSize,
+} from './code-export';
 import { parseFragment, serializeNodes, splitTopLevel } from './utils/html-tree';
 
 export type { CodeLibrary, ComponentUse } from './code-export';
@@ -197,7 +203,7 @@ export function exportPasses(
   typographyClasses: Map<string, string>;
   components: ComponentUse[];
   /** Repeated icon definition name → its characters. */
-  iconSizes: Map<string, number>;
+  iconSizes: Map<string, IconSize>;
   /** CSS var → the value the design block gives it (see `settleVars`). */
   vars: Map<string, string>;
   /** Vars whose layers store different values and no resolved value said which is right. */
