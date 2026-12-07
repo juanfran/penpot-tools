@@ -340,6 +340,13 @@ export const WALKER_SOURCE = `
     }
     return cs.boxShadow && cs.boxShadow !== 'none';
   }
+  function sideSpacedInline(el) {
+    return Array.from(el.children).some((c) => {
+      const cs = getComputedStyle(c);
+      if (cs.display !== 'inline') return false;
+      return ['Left', 'Right'].some((k) => Math.abs(parseFloat(cs['margin' + k]) || 0) > 0.5 || (parseFloat(cs['padding' + k]) || 0) > 0.5);
+    });
+  }
   function hasMargins(cs) {
     return ['Top', 'Right', 'Bottom', 'Left'].some((s) => parseFloat(cs['margin' + s]) !== 0);
   }
@@ -506,6 +513,9 @@ export const WALKER_SOURCE = `
     // Inline children the author named are layers of their own, unless they
     // sit in running text (loose text around them) or the type is forced.
     if (!forcedText && !hasLooseText(el) && namedDescendant(el)) return null;
+    // Inline items spaced by their own side margins / padding (\`nav a { margin-left: 24px }\`):
+    // one text would lose that spacing, so each is a text of its own, where the browser put it.
+    if (!forcedText && !hasLooseText(el) && sideSpacedInline(el)) return null;
     let paragraphs = null;
     if (!inlineOnly(el, false) && !((hasLooseText(el) || forcedText) && inlineOnly(el, true))) {
       paragraphs = paragraphChildren(el, forcedText);
