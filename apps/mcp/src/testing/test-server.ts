@@ -69,6 +69,14 @@ export class TestPenpotClient extends FakePenpotClient {
   /** The runtime's warning hook (`PenpotClient`'s `onWarning`): call it to raise one. */
   onWarning: ClientHooks['onWarning'] | undefined;
 
+  /** Team custom fonts (`get-font-variants`). */
+  fontVariants: Array<{
+    teamId: string;
+    fontId: string;
+    fontFamily: string;
+    fontWeight: number | string;
+    fontStyle: string;
+  }> = [];
   /** Consumer file id → library id → its sync date (`link`, `update-file-library-sync-status`). */
   readonly libraryLinks = new Map<string, Map<string, string>>();
   /** Shared libraries (`set-file-shared`; `link` shares the library too). */
@@ -213,6 +221,8 @@ export class TestPenpotClient extends FakePenpotClient {
     const projectFiles = (projectId: unknown) => files().filter((f) => f.projectId === projectId);
     const answer = (): unknown => {
       switch (method) {
+        case 'get-font-variants':
+          return this.fontVariants.filter((v) => v.teamId === body['teamId']);
         case 'get-file-info':
           if (!this.has(String(body['id']))) throw notFound(method, String(body['id']));
           return { id: body['id'], deletedAt: null };

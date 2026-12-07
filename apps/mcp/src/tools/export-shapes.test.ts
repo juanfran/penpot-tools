@@ -132,6 +132,21 @@ describe('download_asset layer exports', () => {
     expect(png.subarray(1, 4).toString()).toBe('PNG');
   }, 60_000);
 
+  it('jpeg / webp: rendered, then encoded (.jpg / .webp)', async () => {
+    const s = scene();
+    h = await createTestServer({ files: [s.file] });
+    dir = await mkdtemp(join(tmpdir(), 'export-'));
+    for (const format of ['jpeg', 'webp'] as const) {
+      const res = await h.callTool('download_asset', { selector: { name: 'Card' }, format, dir });
+      expect(res.isError, res.text).toBe(false);
+      expect(res.text).toContain(`source ${format}: APPROXIMATE`);
+    }
+    const jpg = await readFile(join(dir, 'card.jpg'));
+    expect([...jpg.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
+    const webp = await readFile(join(dir, 'card.webp'));
+    expect(webp.subarray(8, 12).toString()).toBe('WEBP');
+  }, 60_000);
+
   it('names stay distinct within a call: "icon", "icon", "icon 2" → three files, overwrite or not', async () => {
     const file = makeFile();
     file.name = 'Names';

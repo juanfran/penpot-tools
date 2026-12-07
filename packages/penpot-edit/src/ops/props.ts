@@ -292,8 +292,11 @@ export function applySetProps(
             if (s[k] === undefined) attrs[k] = structuredClone(v);
           }
           if (layout === 'grid' && ctx.children(id).length) {
+            const tracks = props['layoutGridRows'] || props['layoutGridColumns'];
             ctx.warn(
-              `${ctx.describe(id)} became a grid with no tracks: Penpot creates rows/columns for its children on the next edit (or set layoutGridRows/layoutGridColumns)`,
+              tracks
+                ? `${ctx.describe(id)} became a grid: Penpot places its children in cells on the next edit`
+                : `${ctx.describe(id)} became a grid with no tracks: Penpot creates rows/columns for its children on the next edit (or set layoutGridRows/layoutGridColumns)`,
             );
           }
         }

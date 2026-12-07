@@ -24,6 +24,8 @@ export interface CatalogSource {
 }
 
 export interface CatalogOptions {
+  /** Copies (in the file) of components of libraries not in the sources ({@link unreadableCopies}). */
+  unreadable?: UnreadableCopies;
   query?: string;
   /** Entries (a component, or a variant set with its variants) per page. Default 50. */
   limit?: number;
@@ -121,6 +123,44 @@ function entriesOf(file: ReplicaFile, source: number): Entry[] {
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+export interface UnreadableCopies {
+  copies: number;
+  components: number;
+  libraries: string[];
+}
+
+/**
+ * Component copies on `file`'s pages whose component lives in a file not in
+ * `readable` (a library that is unlinked, deleted or could not be read):
+ * they show on the canvas but no catalog lists their component.
+ */
+export function unreadableCopies(
+  file: ReplicaFile,
+  readable: ReadonlySet<string>,
+): UnreadableCopies | undefined {
+  let copies = 0;
+  const components = new Set<string>();
+  const libraries = new Set<string>();
+  for (const pageId of file.data.pages) {
+    const objects = (file.data.pagesIndex[pageId]?.objects ?? {}) as unknown as Record<
+      string,
+      Record<string, unknown>
+    >;
+    for (const s of Object.values(objects)) {
+      const lib = s['componentFile'] as string | undefined;
+      if (!s['componentId'] || !s['componentRoot'] || s['mainInstance'] || !lib) continue;
+      if (lib === file.id || readable.has(lib)) continue;
+      copies++;
+      components.add(`${lib}/${String(s['componentId'])}`);
+      libraries.add(lib);
+    }
+  }
+  return copies ? { copies, components: components.size, libraries: [...libraries] } : undefined;
+}
+
+const unreadableLine = (u: UnreadableCopies) =>
+  `${u.copies} cop${u.copies === 1 ? 'y' : 'ies'} of ${u.components} component(s) whose library can't be read (unlinked or deleted): ${u.libraries.join(', ')}. They stay on the canvas; their components are not listed here (library link relinks one; list_files finds it).`;
+
 const matches = (search: string, terms: readonly string[]) =>
   terms.every((t) => search.includes(t));
 
@@ -156,10 +196,12 @@ export function componentCatalog(
     `# Components — ${counts.join(' · ')}`,
     `${kept.length} ${terms.length ? `match(es) for "${opts.query}"` : 'entries'} (a component or a variant set)${shown}`,
   ];
+  if (opts.unreadable) lines.push(unreadableLine(opts.unreadable));
   if (!all.length) {
-    lines.push(
-      'No components. Make them with components create, or write_markup import data-main / data-variants.',
-    );
+    if (!opts.unreadable)
+      lines.push(
+        'No components. Make them with components create, or write_markup import data-main / data-variants.',
+      );
     return lines.join('\n');
   }
   let source = -1;

@@ -12,13 +12,13 @@ import { noteCallWarning } from '../call-notices.ts';
 import { CLIENT_NAME } from '../client-name.ts';
 import { getPenpotBase } from '../penpot-api.ts';
 import { engine, loadPage as fetchPage, noteRead, type EngineContext } from '../runtime.ts';
-import { requireToken } from '../state.ts';
+import { getFileEditPermission, requireToken } from '../state.ts';
 import { saveBytes, type McpContentBlock, type McpImageBlock } from '../screenshot.ts';
-import { componentCatalog } from './component-catalog.ts';
+import { componentCatalog, unreadableCopies } from './component-catalog.ts';
 import { exportShapes, MAX_EXPORT } from './export-shapes.ts';
 import { fail, guard, ok, type ToolResult } from './result.ts';
 import { resolveIds, resolveReadTarget } from './target.ts';
-import { READ_ANNOTATIONS } from './write/schemas.ts';
+import { READ_ANNOTATIONS, SAVES_FILES } from './write/schemas.ts';
 
 interface AssetReference {
   shapeId: string;
@@ -157,6 +157,73 @@ async function linkedLibraries(ctx: EngineContext, fileId: string): Promise<Repl
   return files.filter((f): f is ReplicaFile => !!f);
 }
 
+/** Font families (with their weights) the texts of `file` use, on every page. */
+export function fontsUsed(file: ReplicaFile): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const walk = (n: unknown): void => {
+    if (!n || typeof n !== 'object') return;
+    const r = n as Record<string, unknown>;
+    if (typeof r['fontFamily'] === 'string' && r['fontFamily']) {
+      const set = out.get(r['fontFamily']) ?? new Set<string>();
+      const w = r['fontWeight'];
+      if (w !== undefined && w !== null && w !== '')
+        set.add(`${String(w)}${r['fontStyle'] === 'italic' ? ' italic' : ''}`);
+      out.set(r['fontFamily'], set);
+    }
+    for (const c of (r['children'] as unknown[] | undefined) ?? []) walk(c);
+  };
+  for (const pageId of file.data.pages) {
+    const objects = (file.data.pagesIndex[pageId]?.objects ?? {}) as unknown as Record<
+      string,
+      Record<string, unknown>
+    >;
+    for (const s of Object.values(objects)) if (s['type'] === 'text') walk(s['content']);
+  }
+  return out;
+}
+
+const weights = (list: Iterable<string>) =>
+  [...list].sort((a, b) => parseFloat(a) - parseFloat(b) || a.localeCompare(b)).join(', ');
+
+/** `list_assets({kind:"fonts"})`: the fonts the file uses and the team's own. */
+async function fontsText(ctx: EngineContext, file: ReplicaFile, token: string): Promise<string> {
+  const teamId =
+    file.teamId ?? (await getFileEditPermission(token, file.id).catch(() => null))?.teamId;
+  const used = fontsUsed(file);
+  let custom: Array<{
+    fontId: string;
+    fontFamily: string;
+    fontWeight: unknown;
+    fontStyle: unknown;
+  }> = [];
+  let error = '';
+  if (teamId && ctx.client.rpc)
+    custom = await ctx.client
+      .rpc<typeof custom>('get-font-variants', { teamId })
+      .catch((err: unknown) => {
+        error = (err as Error).message;
+        return [];
+      });
+  const families = new Map<string, Set<string>>();
+  for (const v of custom) {
+    const set = families.get(v.fontFamily) ?? new Set<string>();
+    set.add(`${String(v.fontWeight)}${v.fontStyle === 'italic' ? ' italic' : ''}`);
+    families.set(v.fontFamily, set);
+  }
+  return [
+    `# Fonts — file "${file.name}" ${file.id}${teamId ? ` · team ${teamId}` : ''}`,
+    used.size
+      ? `used by its texts (${used.size}): ${[...used].map(([f, w]) => `${f}${w.size ? ` (${weights(w)})` : ''}`).join(' · ')}`
+      : 'no text uses a font yet',
+    families.size
+      ? `team custom fonts (${families.size}): ${[...families].map(([f, w]) => `${f} (${weights(w)})`).join(' · ')}`
+      : error
+        ? `team custom fonts: could not be read (${error})`
+        : 'team custom fonts: none uploaded',
+    "Any Google Font also works by its family name (font-family in markup, fontFamily in edit set / library typographies); Penpot's default is Source Sans Pro. Another name falls back.",
+  ].join('\n');
+}
+
 /** `Shape A` 1a2b3c4d, `Shape B` …: who uses an asset, capped. */
 function usedBy(refs: readonly AssetReference[]): string {
   const shown = refs.slice(0, 3).map((r) => `"${r.shapeName}" ${r.shapeId}`);
@@ -169,11 +236,11 @@ export function registerAssetTools(server: McpServer): void {
     {
       title: 'Images and components',
       description:
-        'Images the page uses, once each: id (download_asset), type, size, name, layers using it. kind "components": the components and variants of the file and its libraries; query = words all present.',
+        'Images the page uses, once each: id (download_asset), type, size, name, layers using it. kind "components": the components and variants of the file and its libraries; query = words all present. "fonts": fonts used and the team\'s own.',
       inputSchema: {
         fileId: z.string().optional(),
         pageId: z.string().optional(),
-        kind: z.enum(['images', 'components']).optional(),
+        kind: z.enum(['images', 'components', 'fonts']).optional(),
         query: z.string().optional(),
         limit: z.number().int().min(1).max(200).optional(),
         offset: z.number().int().min(0).optional(),
@@ -189,16 +256,19 @@ export function registerAssetTools(server: McpServer): void {
         const libraries = await linkedLibraries(ctx, file.id);
         // components are library assets: read with tokens and colours
         noteRead(ctx, file.id, file.revn, { library: true });
+        const unreadable = unreadableCopies(file, new Set(libraries.map((l) => l.id)));
         return ok(
           componentCatalog(
             [{ file, local: true }, ...libraries.map((l) => ({ file: l, local: false }))],
-            {
-              query,
-              limit,
-              offset,
-            },
+            { query, limit, offset, ...(unreadable ? { unreadable } : {}) },
           ),
         );
+      }
+      if (kind === 'fonts') {
+        const ids = await resolveIds({ fileId });
+        const ctx = await engine(token);
+        const file = await ctx.store.get(ids.fileId as Uuid);
+        return ok(await fontsText(ctx, file, token));
       }
       if (query !== undefined || limit !== undefined || offset !== undefined)
         return fail('list_assets: query / limit / offset go with kind "components".');
@@ -223,7 +293,7 @@ export function registerAssetTools(server: McpServer): void {
     {
       title: 'Download image assets',
       description:
-        'Images by id (list_assets): inline (≤8, svg as text) or saved: dir (absolute) as <id>.<ext>, outputPath one. Layers (icons…): shapeIds or selector + dir → a file each; format (default png), scale (png).',
+        'Images by id (list_assets): inline (≤8, svg as text) or saved: dir (absolute) as <id>.<ext>, outputPath one. Layers (icons…): shapeIds or selector + dir → a file each; format (default png), scale (raster).',
       inputSchema: {
         id: z.string().optional(),
         ids: z.array(z.string()).optional(),
@@ -234,10 +304,10 @@ export function registerAssetTools(server: McpServer): void {
         pageId: z.string().optional(),
         shapeIds: z.array(z.string()).min(1).max(MAX_EXPORT).optional(),
         selector: z.record(z.string(), z.unknown()).optional(),
-        format: z.enum(['png', 'svg', 'both']).optional(),
+        format: z.enum(['png', 'svg', 'both', 'jpeg', 'webp']).optional(),
         scale: z.number().min(0.25).max(4).optional(),
       },
-      annotations: READ_ANNOTATIONS,
+      annotations: SAVES_FILES,
     },
     guard('download_asset', async (args): Promise<ToolResult> => {
       if (args.shapeIds || args.selector) {
