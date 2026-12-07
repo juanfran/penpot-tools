@@ -325,4 +325,20 @@ describe('patch: new children of a grid board', () => {
     );
     expect(Date.now() - t0).toBeLessThan(5000);
   });
+
+  it('an invalid grid line is refused, not dropped (verifier R3c)', async () => {
+    const cases: Array<[string, RegExp]> = [
+      ['grid-row:0', /"Bad".*grid-row: 0 is not a grid line/],
+      ['grid-row:2.5', /"Bad".*grid-row: 2\.5 is not a grid line/],
+      ['grid-column:abc', /"Bad".*grid-column: abc is not a grid line/],
+      ['grid-row:-20', /"Bad".*grid-row: -20 is before the first line of a grid of 1 row/],
+      ['grid-row:1 / span 0', /"Bad".*grid-row: 1 \/ span 0 is not a grid line/],
+      ['grid-area:1 / 0', /"Bad".*grid-column: 0 is not a grid line/],
+    ];
+    for (const [decl, msg] of cases)
+      await expect(
+        add(`<div data-name="Bad" style="${decl};width:40px;height:40px;background:#000"></div>`),
+        decl,
+      ).rejects.toThrow(msg);
+  });
 });

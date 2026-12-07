@@ -480,7 +480,8 @@ moves something, which is then correct).
   `grid-area` name (lines, negative ones from the last track, `a / span n`;
   spans merge free cells; the cell becomes manual; a span without a start
   line is warned). A cell at most 100 rows past the grid's last (1000 rows
-  in all); further is refused.
+  in all); further is refused, as is a line CSS would drop (0, 2.5, a
+  name, `span 0`, a negative line before the first).
   Moving an existing child to another cell is refused here (edit reorder
   `cell`). A track count change adds/removes tracks at the end (Penpot's
   add/remove track via penpot-edit `resizeGridTracks`); children whose cell
