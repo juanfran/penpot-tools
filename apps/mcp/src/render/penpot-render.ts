@@ -698,6 +698,12 @@ export interface RenderEachOptions {
    * Penpot cannot render must not take the others down). Default 15 s.
    */
   layerTimeoutMs?: number;
+  /**
+   * When the whole call must be done (epoch ms; default 60 s from its
+   * start): layers not tried by then come back with an `error` starting
+   * "not tried". A caller rendering several pages passes one shared value.
+   */
+  endAt?: number;
 }
 
 export interface RenderEachItem {
@@ -734,28 +740,62 @@ export interface RenderEachResult {
 /** Deadline of a layer rendered alone after its chunk failed. */
 const LAYER_TIMEOUT_MS = 15_000;
 
+/** A whole render call, first attempts and retries alike (an MCP call must end). */
+export const RENDER_BUDGET_MS = 60_000;
+
+/** Less time than this left: the rest is not tried. */
+const MIN_TRY_MS = 2_000;
+
+export interface IsolateOptions {
+  /** Deadline of a layer rendered alone. */
+  layerMs: number;
+  /** Deadline of a chunk (the page load) when the budget allows it. */
+  chunkMs: number;
+  /** When everything must be done (epoch ms, `now`'s clock). */
+  endAt: number;
+  now?: () => number;
+}
+
 /**
  * `ids` rendered `size` at a time by `render`; a chunk that fails is
  * rendered again one layer at a time (deadline `layerMs`), so one layer
  * Penpot cannot render (it times the page out) costs only itself: it comes
- * back with `error`. Throws when nothing renders at all — two layers lost
- * alone with none rendered means the page is broken, not a layer — and
- * for invalid input.
+ * back with `error`. Every try gets at most the time left before `endAt`;
+ * what is not tried in time — or after two layers in a row failed alone —
+ * comes back with an `error` that starts "not tried". Throws when nothing
+ * renders at all (two layers lost alone with none rendered: the page is
+ * broken, not a layer) and for invalid input.
  */
 export async function renderIsolated(
   ids: string[],
   size: number,
   render: (chunk: string[], timeoutMs?: number) => Promise<RenderEachItem[]>,
-  layerMs: number,
+  o: IsolateOptions,
   warnings: string[],
 ): Promise<RenderEachItem[]> {
+  const now = o.now ?? Date.now;
+  const left = () => o.endAt - now();
   const items: RenderEachItem[] = [];
   let rendered = 0;
   let firstErr: unknown;
+  let stop = '';
+  const skip = (list: string[]) => {
+    for (const id of list) items.push({ id, width: 0, height: 0, error: stop });
+  };
+  const budgetGone = () => {
+    if (left() >= MIN_TRY_MS) return false;
+    stop ||= `not tried: the render's time budget (${Math.round((o.endAt - start) / 1000)} s) was used up`;
+    return true;
+  };
+  const start = now();
   for (let i = 0; i < ids.length; i += size) {
     const chunk = ids.slice(i, i + size);
+    if (stop || budgetGone()) {
+      skip(chunk);
+      continue;
+    }
     try {
-      const got = await render(chunk);
+      const got = await render(chunk, left() < o.chunkMs ? left() : undefined);
       rendered += got.filter((x) => !x.error).length;
       items.push(...got);
       continue;
@@ -771,16 +811,25 @@ export async function renderIsolated(
         `Penpot's render of ${chunk.length} layers together failed (${msg}); rendered them one at a time.`,
       );
     }
-    let lost = 0;
-    for (const id of chunk) {
-      if (!rendered && lost >= 2) throw firstErr;
+    let inARow = 0;
+    for (const [k, id] of chunk.entries()) {
+      if (inARow >= 2) {
+        // nothing rendered at all: the page is broken, not two layers
+        if (!rendered) throw firstErr;
+        stop = 'not tried: 2 layers in a row failed alone before it';
+      }
+      if (stop || budgetGone()) {
+        skip(chunk.slice(k));
+        break;
+      }
       try {
-        const got = await render([id], layerMs);
+        const got = await render([id], Math.min(o.layerMs, left()));
         rendered += got.filter((x) => !x.error).length;
         items.push(...got);
+        inARow = 0;
       } catch (err) {
         if (err instanceof PenpotRenderError && err.code === 'invalid-input') throw err;
-        lost++;
+        inARow++;
         items.push({
           id,
           width: 0,
@@ -791,6 +840,10 @@ export async function renderIsolated(
     }
   }
   if (!rendered && firstErr) throw firstErr;
+  if (stop)
+    warnings.push(
+      `${items.filter((x) => x.error?.startsWith('not tried')).length} layer(s) ${stop.slice('not tried: '.length)}: not rendered by Penpot.`,
+    );
   return items;
 }
 
@@ -831,7 +884,11 @@ export async function renderEachWithPenpot(opts: RenderEachOptions): Promise<Ren
         ids,
         size,
         render,
-        opts.layerTimeoutMs ?? LAYER_TIMEOUT_MS,
+        {
+          layerMs: opts.layerTimeoutMs ?? LAYER_TIMEOUT_MS,
+          chunkMs: opts.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          endAt: opts.endAt ?? Date.now() + RENDER_BUDGET_MS,
+        },
         warnings,
       )),
     );

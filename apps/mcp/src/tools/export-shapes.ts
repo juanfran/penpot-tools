@@ -15,7 +15,8 @@
  *   editor), SVG from its SVG renderer — the `<svg>` the exporter serialises,
  *   cleaned (images inlined, unreferenced defs / ids and classes no
  *   <style> selects dropped, numbers to 3 decimals; texts stay text). A
- *   batch that fails is rendered again a layer at a time, so a layer
+ *   batch that fails is rendered again a layer at a time (within 60 s per
+ *   format, stopping after 2 layers in a row fail), so a layer
  *   Penpot cannot render costs only itself. Penpot's exporter service
  *   itself is not used: it authenticates browser sessions only, never
  *   access tokens.
@@ -43,6 +44,7 @@ import { imageUrlFor } from '../penpot-api.ts';
 import { canRenderWithPenpot } from '../render/capabilities.ts';
 import {
   isPenpotRenderError,
+  RENDER_BUDGET_MS,
   renderEachWithPenpot,
   type RenderEachItem,
 } from '../render/penpot-render.ts';
@@ -449,6 +451,8 @@ export async function exportShapes(args: ExportArgs): Promise<ToolResult> {
     if (rest.length && !down) {
       const byPage = new Map<string, Target[]>();
       for (const t of rest) byPage.set(t.pageId, [...(byPage.get(t.pageId) ?? []), t]);
+      // one time budget for this format's renders, every page together
+      const endAt = Date.now() + RENDER_BUDGET_MS;
       for (const [pageId, list] of byPage) {
         try {
           const r = await renderEachWithPenpot({
@@ -459,6 +463,7 @@ export async function exportShapes(args: ExportArgs): Promise<ToolResult> {
             objectIds: list.map((t) => t.id),
             format: fmt,
             scale,
+            endAt,
           });
           for (const it of r.items)
             if (it.error) failed.set(it.id, `Penpot render failed: ${it.error}`);
@@ -553,7 +558,13 @@ export async function exportShapes(args: ExportArgs): Promise<ToolResult> {
           dims,
           size(out.bytes),
           ...(both && !approx.has(t.id) ? [it.from === 'converter' ? 'converter' : 'Penpot'] : []),
-          ...(approx.has(t.id) ? ['APPROXIMATE'] : []),
+          ...(approx.has(t.id)
+            ? [
+                failed.get(t.id)?.includes('not tried')
+                  ? 'APPROXIMATE: not tried by Penpot in the time budget'
+                  : 'APPROXIMATE',
+              ]
+            : []),
         ];
         lines.push(`${t.id} "${t.label}" → ${out.path} (${notes.filter(Boolean).join(', ')})`);
         if (it.texts || it.foreign) {
