@@ -42,6 +42,7 @@ import {
   type RenderEachItem,
 } from '../render/penpot-render.ts';
 import { engine } from '../runtime.ts';
+import { encodeRaster, RASTER_EXT } from '../render/encode.ts';
 import { saveBytes } from '../screenshot.ts';
 import { takeShot } from '../shots.ts';
 import { requireToken } from '../state.ts';
@@ -56,7 +57,7 @@ export interface ExportArgs {
   pageId?: string;
   shapeIds?: string[];
   selector?: Record<string, unknown>;
-  format?: 'png' | 'svg' | 'both';
+  format?: 'png' | 'svg' | 'both' | 'jpeg' | 'webp';
   scale?: number;
   dir?: string;
   overwrite?: boolean;
@@ -395,7 +396,7 @@ export async function exportShapes(args: ExportArgs): Promise<ToolResult> {
   if (args.shapeIds?.length && args.selector)
     return fail('download_asset: pass shapeIds or selector, not both.');
   if (args.scale !== undefined && format === 'svg')
-    return fail('download_asset: scale applies to png (an SVG has no pixels).');
+    return fail('download_asset: scale applies to png / jpeg / webp (an SVG has no pixels).');
   const scale = args.scale ?? 1;
   const ids = await resolveIds({ fileId: args.fileId, pageId: args.pageId });
   const token = await requireToken();
@@ -409,9 +410,13 @@ export async function exportShapes(args: ExportArgs): Promise<ToolResult> {
   const sources: string[] = [];
   let saved = 0;
   const t0 = performance.now();
-  const formats: Array<'png' | 'svg'> = format === 'both' ? ['svg', 'png'] : [format];
+  const formats: Array<'png' | 'svg' | 'jpeg' | 'webp'> =
+    format === 'both' ? ['svg', 'png'] : [format];
 
   for (const fmt of formats) {
+    // jpeg / webp: rendered as png, encoded when saved
+    const raster = fmt !== 'svg';
+    const renderFmt = raster ? 'png' : 'svg';
     const results = new Map<string, RenderEachItem & { from: 'penpot' | 'converter' }>();
     const used = { penpot: '', converter: '' };
     // svg: the converter writes vector-only layers (icons) exactly and compactly
@@ -445,7 +450,7 @@ export async function exportShapes(args: ExportArgs): Promise<ToolResult> {
             fileId: file.id,
             pageId,
             objectIds: list.map((t) => t.id),
-            format: fmt,
+            format: renderFmt,
             scale,
           });
           for (const it of r.items) results.set(it.id, { ...it, from: 'penpot' });
@@ -462,7 +467,7 @@ export async function exportShapes(args: ExportArgs): Promise<ToolResult> {
       }
     }
     if (rest.length && unavailable) {
-      if (fmt === 'png')
+      if (raster)
         used.penpot = `APPROXIMATE: penpot-tools converter preview, not Penpot's renderer (${unavailable})`;
       for (const t of rest) {
         if (fmt === 'svg') {
@@ -504,25 +509,27 @@ export async function exportShapes(args: ExportArgs): Promise<ToolResult> {
         }
       }
     }
-    const approximate = fmt === 'png' && !!unavailable;
+    const approximate = raster && !!unavailable;
     const both = !!(used.converter && used.penpot);
     for (const s of [used.converter, used.penpot].filter(Boolean))
-      sources.push(`${fmt}: ${s}${fmt === 'png' && scale !== 1 ? ` @${scale}x` : ''}`);
+      sources.push(`${fmt}: ${s}${raster && scale !== 1 ? ` @${scale}x` : ''}`);
     const fonts = new Set<string>();
     let withText = 0;
     let linkedFonts = false;
     for (const t of targets) {
       const it = results.get(t.id);
-      const name = `${t.base}${fmt === 'png' && scale !== 1 ? `@${scale}x` : ''}.${fmt}`;
+      const name = `${t.base}${raster && scale !== 1 ? `@${scale}x` : ''}.${raster ? RASTER_EXT[fmt] : 'svg'}`;
       if (!it || it.error || (!it.png && !it.svg)) {
         lines.push(`${t.id} "${t.label}" ${fmt}: not exported (${it?.error ?? 'not rendered'})`);
         continue;
       }
       try {
-        const bytes = it.png ?? Buffer.from(it.svg!, 'utf8');
+        const bytes = it.png
+          ? await encodeRaster(it.png, fmt === 'svg' ? 'png' : fmt)
+          : Buffer.from(it.svg!, 'utf8');
         const out = await saveBytes(bytes, join(args.dir, name), {
           overwrite: args.overwrite,
-          extensions: ['png', 'svg'],
+          extensions: ['png', 'svg', 'jpg', 'webp'],
         });
         saved++;
         const dims = it.png

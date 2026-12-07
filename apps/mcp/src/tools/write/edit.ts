@@ -41,9 +41,7 @@ export function registerEditTool(server: McpServer): void {
         atomic: z
           .boolean()
           .optional()
-          .describe(
-            'false: write the ops on layers nobody else changed meanwhile, skip the rest (default: all or nothing).',
-          ),
+          .describe('false: write the ops on layers nobody changed meanwhile, skip the rest.'),
         ...writeCommon,
       },
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Edit layers' },

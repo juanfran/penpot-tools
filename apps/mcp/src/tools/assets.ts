@@ -293,7 +293,7 @@ export function registerAssetTools(server: McpServer): void {
     {
       title: 'Download image assets',
       description:
-        'Images by id (list_assets): inline (≤8, svg as text) or saved: dir (absolute) as <id>.<ext>, outputPath one. Layers (icons…): shapeIds or selector + dir → a file each; format (default png), scale (png).',
+        'Images by id (list_assets): inline (≤8, svg as text) or saved: dir (absolute) as <id>.<ext>, outputPath one. Layers (icons…): shapeIds or selector + dir → a file each; format (default png), scale (raster).',
       inputSchema: {
         id: z.string().optional(),
         ids: z.array(z.string()).optional(),
@@ -304,7 +304,7 @@ export function registerAssetTools(server: McpServer): void {
         pageId: z.string().optional(),
         shapeIds: z.array(z.string()).min(1).max(MAX_EXPORT).optional(),
         selector: z.record(z.string(), z.unknown()).optional(),
-        format: z.enum(['png', 'svg', 'both']).optional(),
+        format: z.enum(['png', 'svg', 'both', 'jpeg', 'webp']).optional(),
         scale: z.number().min(0.25).max(4).optional(),
       },
       annotations: SAVES_FILES,

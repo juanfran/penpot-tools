@@ -20,6 +20,7 @@ import { getPageOverviewText, OVERVIEW_MAX_CHARS } from './overview-text.ts';
 import { loadPageThreads, resolveDesignComments, type ThreadsResult } from './comments.ts';
 import { prepareOutputPath, saveBytes, saveScreenshot } from './screenshot.ts';
 import { exportTokens, pageTokensCss } from './tokens-export.ts';
+import { encodeRaster, RASTER_MIME, rasterFormatOf, type RasterFormat } from './render/encode.ts';
 import { requireSelection, requireToken, type McpSelection } from './state.ts';
 import { registerGuideResources } from './resources.ts';
 import { withRenderPrewarm } from './render/session-prewarm.ts';
@@ -782,7 +783,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
   server.registerTool(
     'get_screenshot',
     {
-      title: 'PNG of a shape or page',
+      title: 'Image of a shape or page',
       description:
         "Penpot's own render (a fallback is marked APPROXIMATE) of the selected shape, else the page. Inline ≤1600×2000, scaled down; outputPath (absolute) + scale: a full-size file. region: one slice at full scale (the caption gives the next).",
       inputSchema: {
@@ -805,6 +806,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
         scale: z.number().min(0.25).max(4).optional(),
         outputPath: z.string().optional(),
         overwrite: z.boolean().optional(),
+        format: z.enum(['png', 'jpeg', 'webp']).optional(),
       },
       annotations: SAVES_FILES,
     },
@@ -813,8 +815,13 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
       if (scale !== undefined && outputPath === undefined) {
         throw new Error('`scale` needs `outputPath`; inline images are always 1x.');
       }
+      const format: RasterFormat =
+        args.format ?? (outputPath ? rasterFormatOf(outputPath) : undefined) ?? 'png';
+      const extensions = format === 'jpeg' ? ['jpg', 'jpeg'] : [format];
       const savePath =
-        outputPath === undefined ? undefined : await prepareOutputPath(outputPath, { overwrite });
+        outputPath === undefined
+          ? undefined
+          : await prepareOutputPath(outputPath, { overwrite, extensions });
       const token = await requireToken();
       const resolved = await resolveReadTarget(token, {
         fileId: args.fileId,
@@ -862,13 +869,23 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
           : shapeId
             ? `shape ${shapeId}`
             : `page ${resolved.pageId}`;
+      const bytes =
+        format === 'png'
+          ? undefined
+          : await encodeRaster(Buffer.from(shot.output.base64, 'base64'), format);
       if (savePath !== undefined) {
-        const saved = await saveScreenshot(shot.output, savePath, { overwrite });
+        const saved = bytes
+          ? await saveBytes(bytes, savePath, { overwrite, extensions })
+          : await saveScreenshot(shot.output, savePath, { overwrite });
         return ok(
-          `${resolved.note ? `note: ${resolved.note}\n` : ''}${what} saved to ${saved.path}: ${shot.output.pixelWidth}×${shot.output.pixelHeight} px, ${saved.bytes} bytes. ${shot.caption}`,
+          `${resolved.note ? `note: ${resolved.note}\n` : ''}${what} saved to ${saved.path}: ${shot.output.pixelWidth}×${shot.output.pixelHeight} px ${format}, ${saved.bytes} bytes. ${shot.caption}`,
         );
       }
-      const content = shotContent(shot, what);
+      const content = shotContent(
+        shot,
+        what,
+        bytes ? { base64: bytes.toString('base64'), mimeType: RASTER_MIME[format] } : undefined,
+      );
       if (resolved.note) content.unshift({ type: 'text', text: `note: ${resolved.note}` });
       return { content };
     }),
