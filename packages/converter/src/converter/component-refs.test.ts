@@ -1,7 +1,8 @@
+import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 import type { Shape, Uuid } from '../penpot.types';
-import { applyExportPasses, type CodeLibrary } from './code-export';
-import { expandComponentRefs, referenceComponents } from './component-refs';
+import { applyExportPasses, pascal, type CodeLibrary } from './code-export';
+import { camel, expandComponentRefs, referenceComponents } from './component-refs';
 import { convertShape } from './index';
 import { shapeToCode } from './shape-code';
 import type { ConverterContext } from './types';
@@ -106,10 +107,12 @@ function cards(specs: CardSpec[]) {
     const t = add(text(`title-${i}`, c, sp.title));
     const v = add(text(`value-${i}`, c, sp.value, { name: 'value' }));
     kids.push(t.id, v.id);
-    if (!sp.hideBadge) {
+    // Penpot keeps a layer a copy hides, `hidden` (drawn `display: none`)
+    {
       add(
         shape(`badge-${i}`, {
           name: 'Badge',
+          ...(sp.hideBadge ? { hidden: true } : {}),
           ...box(0, 0, 40, 12),
           parentId: c,
           frameId: c,
@@ -223,10 +226,15 @@ async function trees(specs = SPECS) {
   return { objects, list, inline: serializeNodes(a), reference: serializeNodes(b), refs };
 }
 
-/** Element by element: tag, attributes, declarations (as a map), text. */
+/** Element by element: tag, attributes, declarations (as a map), text; hidden ones draw nothing. */
 function drawing(html: string): string[] {
   const out: string[] = [];
+  const hidden = (e: { attrs: Map<string, string> }) =>
+    /display:\s*none/.test(e.attrs.get('style') ?? '');
   for (const e of elements(parseFragment(html)!)) {
+    let skip = false;
+    for (let p: typeof e | null = e; p; p = p.parent) if (hidden(p)) skip = true;
+    if (skip) continue;
     const attrs = [...e.attrs].filter(
       ([k]) => k !== 'style' && !/^data-(id|name|type|component|variant|main)$/.test(k),
     );
@@ -306,7 +314,9 @@ describe('component references', () => {
     expect(jsx.code).toMatch(
       /\{showBadge && <div className="[^"]+" style=\{badgeStyle\}><\/div>\}/,
     );
-    expect(jsx.code).toMatch(/\{icon \?\? <Icon \/>\}/);
+    // every prop has a default; a slot's is its drawing (a use passing null empties it)
+    expect(jsx.code).toMatch(/badgeStyle = \{\},\s*icon = <Icon \/>,?\s*\}\)/);
+    expect(jsx.code).toMatch(/\n\s*\{icon\}\n/);
     expect(jsx.code).toMatch(/<Card title="Visits" value="3,671" \/>/);
     expect(jsx.code).toMatch(/showBadge=\{false\}/);
     expect(jsx.code).toMatch(/badgeStyle=\{\{ backgroundColor: "#ef4444" \}\}/);
@@ -354,8 +364,10 @@ describe('component references', () => {
     });
     expect(jsx.code).toMatch(/function CardDefault\(\{/);
     expect(jsx.code).toMatch(/function CardHover\(\{/);
-    expect(jsx.code).toMatch(/function Card\(\{ state, \.\.\.props \}\) \{/);
-    expect(jsx.code).toMatch(/if \(state === "Default"\) return <CardDefault \{\.\.\.props\} \/>;/);
+    // the default variant (the one used most; the first on a tie) is explicit
+    expect(jsx.code).toMatch(/function Card\(\{ state = "Default", \.\.\.props \}\) \{/);
+    expect(jsx.code).toMatch(/if \(state === "Hover"\) return <CardHover \{\.\.\.props\} \/>;/);
+    expect(jsx.code).toMatch(/return <CardDefault \{\.\.\.props\} \/>;\n\}/);
     expect(jsx.code).toMatch(/<Card state="Hover"/);
     const html = await shapeToCode(list, objects, ctx, {
       format: 'html',
@@ -366,5 +378,211 @@ describe('component references', () => {
     expect(html.code).toMatch(/<template data-define="Card" data-variant="State=Default">/);
     expect(html.code).toMatch(/<template data-define="Card" data-variant="State=Hover">/);
     expect(html.code).toMatch(/data-use="Card" data-variant="State=Hover"/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// JSX that compiles and draws what each copy draws
+// ---------------------------------------------------------------------------
+
+// esbuild as tsx (a dev dependency) ships it: no dependency of its own
+const esbuild = createRequire(createRequire(import.meta.url).resolve('tsx'))('esbuild') as {
+  transformSync(code: string, options: Record<string, string>): { code: string };
+};
+
+interface VNode {
+  tag: string;
+  props: Record<string, unknown>;
+  children: (VNode | string)[];
+}
+
+/**
+ * The reference JSX compiled with esbuild (a syntax error throws) and run
+ * with a tiny JSX runtime: the drawn tree, function components called.
+ */
+function renderJsx(code: string): (VNode | string)[] {
+  const cut = code.lastIndexOf('\n}\n');
+  const fns = cut < 0 ? '' : code.slice(0, cut + 2);
+  const body = cut < 0 ? code : code.slice(cut + 2);
+  const src = `${fns}\nreturn (<>${body}</>);`;
+  const js = esbuild.transformSync(`function __page() {\n${src}\n}`, {
+    loader: 'jsx',
+    jsx: 'transform',
+    jsxFactory: 'h',
+    jsxFragment: 'F',
+  }).code;
+  const F = 'fragment';
+  const flat = (xs: unknown[]): (VNode | string)[] =>
+    xs.flatMap((x) =>
+      Array.isArray(x)
+        ? flat(x)
+        : x === null || x === undefined || x === false || x === true
+          ? []
+          : x && typeof x === 'object' && (x as VNode).tag === F
+            ? (x as VNode).children
+            : [typeof x === 'object' ? (x as VNode) : String(x)],
+    );
+  const h = (type: unknown, props: Record<string, unknown> | null, ...kids: unknown[]): unknown => {
+    if (typeof type === 'function')
+      return (type as (p: unknown) => unknown)({ ...props, children: kids });
+    return { tag: type as string, props: props ?? {}, children: flat(kids) };
+  };
+  const page = new Function('h', 'F', `${js}\nreturn __page();`)(h, F) as VNode;
+  return page.children;
+}
+
+const textOf = (n: VNode | string): string =>
+  typeof n === 'string' ? n : n.children.map(textOf).join('');
+
+describe('component references: JSX names', () => {
+  const library = (props: Record<string, { name: string; value: string }[]>): CodeLibrary => ({
+    components: Object.fromEntries(
+      Object.entries(props).map(([id, variantProperties]) => [
+        id,
+        { name: 'Card', variantProperties },
+      ]),
+    ),
+  });
+
+  it('a text named like a variant property is another prop: the variant and the text both reach the copy', async () => {
+    const { objects, list } = cards([...SPECS, ...SPECS]);
+    for (let i = 0; i < 12; i++) {
+      (objects[`title-${i}`] as { name: string }).name = 'State';
+      if (i >= 6) (objects[`card${i}`] as { componentId: string }).componentId = 'c-card-idle';
+    }
+    const lib = library({
+      'c-card': [{ name: 'State', value: 'Active' }],
+      'c-card-idle': [{ name: 'State', value: 'Idle' }],
+    });
+    const jsx = await shapeToCode(list, objects, ctx, {
+      format: 'jsx',
+      styling: 'css',
+      library: lib,
+      components: 'reference',
+    });
+    expect(jsx.code).toMatch(/function Card\(\{ state = "Active", \.\.\.props \}\)/);
+    // the text is qualified by its parent layer, never `state`
+    expect(jsx.code).toMatch(/function CardIdle\(\{[^)]*\bcardState = "Revenue"/);
+    expect(jsx.code).not.toMatch(/\bstate = "Revenue"/);
+    expect(jsx.code).toMatch(/<Card state="Idle" cardState="Visits"/);
+    // drawn: the Idle copies keep their own texts
+    const drawn = renderJsx(jsx.code);
+    const listEl = drawn.find((n): n is VNode => typeof n !== 'string')!;
+    const cardsDrawn = listEl.children.filter((n): n is VNode => typeof n !== 'string');
+    expect(cardsDrawn).toHaveLength(12);
+    expect(cardsDrawn.map((c) => textOf(c).split(/Details/)[0])).toEqual(
+      [...SPECS, ...SPECS].map((sp) => `${sp.title}${sp.value}`),
+    );
+  });
+
+  it('JS reserved words never become a binding: layer and variant property names take a suffix', async () => {
+    const { objects, list } = cards([...SPECS, ...SPECS]);
+    const words = ['New', 'Default', 'Delete', 'Class', 'Switch', 'Case', 'Return', 'This'];
+    for (let i = 0; i < 12; i++) {
+      (objects[`title-${i}`] as { name: string }).name = 'New';
+      (objects[`value-${i}`] as { name: string }).name = 'Default';
+      if (i >= 6) (objects[`card${i}`] as { componentId: string }).componentId = 'c-card-b';
+    }
+    const lib = library({
+      'c-card': [
+        { name: 'Class', value: 'A' },
+        { name: 'Switch', value: 'On' },
+      ],
+      'c-card-b': [
+        { name: 'Class', value: 'B' },
+        { name: 'Switch', value: 'Off' },
+      ],
+    });
+    const jsx = await shapeToCode(list, objects, ctx, {
+      format: 'jsx',
+      styling: 'css',
+      library: lib,
+      components: 'reference',
+    });
+    expect(jsx.code).toMatch(/newText = "Revenue"/);
+    expect(jsx.code).toMatch(/defaultText = "\$12,400"/);
+    expect(jsx.code).toMatch(
+      /function Card\(\{ classValue = "A", switchValue = "On", \.\.\.props \}\)/,
+    );
+    expect(jsx.code).toMatch(/<Card classValue="B" switchValue="Off"/);
+    // no parameter is a reserved word
+    const params = [...jsx.code.matchAll(/function \w+\(\{([^)]*)\}\)/g)].flatMap((m) =>
+      m[1]!.split(',').map((p) => p.trim().split(/\s*=|\s/)[0]!),
+    );
+    expect(params.length).toBeGreaterThan(5);
+    for (const w of words) expect(params).not.toContain(w.toLowerCase());
+    // compiles, and each copy draws its texts
+    const listEl = renderJsx(jsx.code).find((n): n is VNode => typeof n !== 'string')!;
+    expect(listEl.children.filter((n) => typeof n !== 'string')).toHaveLength(12);
+    expect(textOf(listEl)).toContain('Visits3,671');
+  });
+
+  it('a layer a copy hides (Penpot `hidden`) is a boolean, also for a nested copy', async () => {
+    const specs: CardSpec[] = SPECS.map((sp, i) => (i === 1 ? { ...sp, hideBadge: true } : sp));
+    const { objects, list } = cards(specs);
+    // a hidden nested copy: the icon of the fourth card
+    (objects['icon-3'] as { hidden?: boolean }).hidden = true;
+    const out = await shapeToCode(list, objects, ctx, {
+      format: 'jsx',
+      styling: 'css',
+      components: 'reference',
+    });
+    expect(out.componentDefs.find((d) => d.name === 'Card')!.props).toEqual(
+      expect.arrayContaining(['showBadge', 'showIcon']),
+    );
+    expect(out.code).toMatch(/showBadge=\{false\}/);
+    expect(out.code).toMatch(/\{showIcon && icon\}/);
+    expect(out.code).not.toMatch(/display: ?"?none/);
+    const html = await shapeToCode(list, objects, ctx, {
+      format: 'html',
+      styling: 'css',
+      components: 'reference',
+    });
+    expect(html.code).toMatch(/data-p-show-icon="false"/);
+    expect(html.code.match(/data-p-show-badge="false"/g)).toHaveLength(2);
+  });
+
+  it('marks name their prop as the use does (kebab case), slot fillings too', async () => {
+    const { reference } = await trees();
+    expect(reference).toContain('data-style-prop="badge-style"');
+    expect(reference).toContain('data-show="show-badge"');
+    expect(reference).toContain('data-p-badge-style=');
+    expect(reference).toMatch(/<template data-p="icon">/);
+  });
+
+  it('a repeated layer name is qualified by the layers above it before it is numbered', async () => {
+    const { objects, list } = cards(SPECS);
+    // the value text also named "title", in another parent ("Stats")
+    for (let i = 0; i < SPECS.length; i++) {
+      (objects[`value-${i}`] as { name: string }).name = 'title';
+    }
+    const out = await shapeToCode(list, objects, ctx, {
+      format: 'jsx',
+      styling: 'css',
+      components: 'reference',
+    });
+    const props = out.componentDefs.find((d) => d.name === 'Card')!.props;
+    expect(props.slice(0, 2)).toEqual(['title', 'cardTitle']);
+    expect(props.join(',')).not.toMatch(/\d/);
+  });
+
+  it('names keep accented letters as their base letter', () => {
+    expect(pascal('Botón')).toBe('Boton');
+    expect(pascal('Título')).toBe('Titulo');
+    expect(pascal('Ñandú')).toBe('Nandu');
+    expect(camel('Título principal')).toBe('tituloPrincipal');
+    expect(pascal('✕')).toBe('Icon');
+  });
+
+  it('the JSX of every reference fixture compiles (esbuild)', async () => {
+    const { objects, list } = cards(SPECS);
+    for (const styling of ['css', 'tailwind'] as const) {
+      const out = await shapeToCode(list, objects, ctx, {
+        format: 'jsx',
+        styling,
+        components: 'reference',
+      });
+      expect(() => renderJsx(out.code)).not.toThrow();
+    }
   });
 });

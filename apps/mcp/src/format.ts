@@ -114,7 +114,7 @@ export function componentsSection(
     const variant = c.variant ? ` [${c.variant}]` : '';
     const main = c.mainId ? ` · main ${c.mainId}` : '';
     const defined = c.definedAs
-      ? ` · defined once as \`${c.definedAs}\`${c.fromMain ? '' : ' (from a copy)'}${c.props?.length ? `, props ${c.props.join(', ')}` : ''}`
+      ? ` · defined once as \`${c.definedAs}\`${c.fromMain ? '' : ' (from a copy)'}${c.props?.length ? `, props ${c.props.map((p) => (format === 'jsx' ? p : kebabProp(p))).join(', ')}` : ''}`
       : '';
     return `- ${c.name}${c.nameFromLayer ? '*' : ''}${variant} ×${c.count}${main}${defined}`;
   });
@@ -127,9 +127,12 @@ export function componentsSection(
   return `\n## Components used (\`data-component\` in the code: use your component there)\n${lines.join('\n')}${guessed}${refs}`;
 }
 
+/** A prop as the HTML marks and `data-p-*` attributes name it (`badgeStyle` → `badge-style`). */
+const kebabProp = (p: string) => p.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+
 /** How to read `components: "reference"` code (penpot://convert-guide has the details). */
 const REFERENCES_NOTE = {
-  html: '_Defined once: `<template data-define="Name">` (a `data-text` / `data-show` / `data-style-prop` / `data-slot` mark per prop), and `<… data-use="Name" data-p-prop="…">` per copy (its class goes on the root, `<template data-p="slot">` fills a slot); penpot://convert-guide expands it._',
+  html: '_Defined once: `<template data-define="Name">` (a `data-text` / `data-show` / `data-style-prop` / `data-slot` mark per prop), and `<… data-use="Name" data-p-<prop>="…">` per copy (props in kebab case, as the marks) (its class goes on the root, `<template data-p="slot">` fills a slot); penpot://convert-guide expands it._',
   jsx: '_Defined once: a function component per component (props: texts, `show…` booleans, `…Style` objects, slots), `<Name … />` per copy; a variant set dispatches on its properties._',
 } as const;
 

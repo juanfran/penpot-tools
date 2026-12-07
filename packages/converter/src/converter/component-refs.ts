@@ -165,6 +165,12 @@ function unifyChildren(t: HElement, c: HElement): Rec[] | null {
       else if (tn.raw !== cn.raw) return null;
       continue;
     }
+    // Penpot keeps a layer a copy hides (`hidden`: drawn `display: none`):
+    // the copy does not draw it, whatever else it changed
+    if (tn.attrs.has('data-id') && hiddenEl(cn) && !hiddenEl(tn)) {
+      recs.push({ kind: 'hidden', site: tn });
+      continue;
+    }
     const sub = unify(tn, cn);
     if (sub) recs.push(...sub);
     else if (tn.attrs.has('data-id')) recs.push({ kind: 'slot', site: tn, el: cn });
@@ -230,9 +236,34 @@ export const camel = (name: string) => {
   return p[0]!.toLowerCase() + p.slice(1);
 };
 export const kebab = (prop: string) => prop.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+/** `eyebrow-style` (an HTML mark) → `eyebrowStyle` (the JSX prop): `kebab` undone. */
+export const unkebab = (mark: string) =>
+  mark.replace(/-([a-z0-9])/g, (_m, c: string) => c.toUpperCase());
 
 /** Props a definition never takes: React's own and what references pass. */
 const RESERVED_PROPS = new Set(['className', 'children', 'key', 'ref', 'style', 'props']);
+/** Words a JS binding cannot be (ES reserved, strict mode, `arguments` / `eval`). */
+const JS_RESERVED = new Set(
+  (
+    'break case catch class const continue debugger default delete do else enum export extends ' +
+    'false finally for function if import in instanceof new null return super switch this throw ' +
+    'true try typeof var void while with yield let static implements interface package private ' +
+    'protected public await arguments eval undefined'
+  ).split(' '),
+);
+/** A prop name JS and React accept: a reserved one takes the kind's suffix (`newText`, `defaultValue`). */
+export const safeProp = (name: string, suffix: string) =>
+  JS_RESERVED.has(name) || RESERVED_PROPS.has(name) ? `${name}${suffix}` : name;
+/** A variant property as a prop of its set's component (`State` → `state`, `Default` → `defaultValue`). */
+export const variantProp = (property: string) => safeProp(camel(property.trim()), 'Value');
+/** `State=Active, Size=Big` → [[`state`, `Active`], [`size`, `Big`]]. */
+export const variantProps = (variant: string): [string, string][] =>
+  variant
+    .split(',')
+    .map((p) => p.split('='))
+    .map(([k, v]) => [variantProp(k ?? ''), (v ?? '').trim()]);
+const hiddenEl = (e: HElement) =>
+  parseStyle(e.attrs.get('style')).some(([p, v]) => p === 'display' && v === 'none');
 
 function countElements(el: HElement): number {
   let n = 0;
@@ -263,12 +294,26 @@ function replace(nodes: HNode[], old: HElement, neu: HElement): void {
 
 /** The nearest layer name at or above `e`. */
 function layerName(e: HElement): string {
+  return layerPath(e, e)[0] ?? 'part';
+}
+
+/** The layer names from `e` up to `root` (included), nearest first. */
+function layerPath(e: HElement, root: HElement): string[] {
+  const out: string[] = [];
   for (let p: HElement | null = e; p; p = p.parent) {
     const n = p.attrs.get('data-name');
-    if (n) return n;
+    if (n) out.push(n);
+    if (p === root) break;
   }
-  return 'part';
+  return out;
 }
+
+/** The component name of a copy / main (its layer's when the library is not loaded). */
+const labelOf = (e: HElement, objects: Objects) =>
+  e.attrs.get('data-component') ??
+  e.attrs.get('data-main') ??
+  objects[e.attrs.get('data-id') ?? '']?.name ??
+  'Component';
 
 /**
  * Define each component drawn twice or more once and turn its copies into
@@ -311,6 +356,16 @@ export function referenceComponents(
   }
   const done = new Set<HElement>();
   const usedNames = new Set<string>([...RESERVED_COMPONENT_NAMES, ...(opts.taken ?? [])]);
+  // a variant set's properties are props of its component: no other prop takes their names
+  const setProps = new Map<string, Set<string>>();
+  for (const e of instances) {
+    const variant = e.attrs.get('data-variant');
+    if (!variant) continue;
+    const label = labelOf(e, objects);
+    const set = setProps.get(label) ?? new Set<string>();
+    for (const [k] of variantProps(variant)) set.add(k);
+    setProps.set(label, set);
+  }
   const nameOf = new Map<string, string>(); // component name (+ variant set) → code name
   const defs: HElement[] = [];
   const pending = new Set(groups.keys());
@@ -338,12 +393,18 @@ export function referenceComponents(
     // the main, else the most common shape among the copies (the one most
     // copies match with the fewest props), the larger on a tie
     const shapeKey = (e: HElement) => [...elements([e])].map(nodeKey).join(',');
+    // (of those, the one hiding the fewest layers: a hidden layer of the
+    // definition cannot be shown by a prop)
+    const hiddenCount = (e: HElement) => [...elements([e])].filter(hiddenEl).length;
     const freq = new Map<string, { n: number; first: HElement }>();
     for (const e of insts) {
       const k = shapeKey(e);
       const f = freq.get(k);
-      if (f) f.n++;
-      else freq.set(k, { n: 1, first: e });
+      if (!f) freq.set(k, { n: 1, first: e });
+      else {
+        f.n++;
+        if (hiddenCount(e) < hiddenCount(f.first)) f.first = e;
+      }
     }
     const tpl =
       main ??
@@ -424,12 +485,23 @@ export function referenceComponents(
         if (!IDENTITY(k) && !COMPONENT_MARKS.has(k) && tpl.attrs.get(k) !== inst.attrs.get(k))
           rootAttrs.add(k);
 
-    // props, named after their layer
-    const props = new Map<string, true>();
-    const propName = (base: string) => {
-      let n = base;
-      for (let i = 2; props.has(n) || RESERVED_PROPS.has(n); i++) n = `${base}${i}`;
-      props.set(n, true);
+    // props, named after their layer; a name taken is qualified by the
+    // layers above it (`cardTitle`), then numbered
+    const props = new Set<string>(setProps.get(labelOf(tpl, objects)) ?? []);
+    const propName = (site: HElement, kind: 'text' | 'show' | 'style' | 'slot') => {
+      const path = layerPath(site, tpl);
+      if (!path.length) path.push('part');
+      const named = (words: string[]) => {
+        const w = words.join(' ');
+        if (kind === 'show') return `show${pascal(w)}`;
+        if (kind === 'style') return `${camel(w)}Style`;
+        return safeProp(camel(w), kind === 'text' ? 'Text' : 'Slot');
+      };
+      let n = named(path.slice(0, 1));
+      for (let k = 2; props.has(n) && k <= path.length; k++) n = named(path.slice(0, k).reverse());
+      const base = n;
+      for (let i = 2; props.has(n); i++) n = `${base}${i}`;
+      props.add(n);
       return n;
     };
     interface Site {
@@ -441,7 +513,6 @@ export function referenceComponents(
     }
     const sites: Site[] = [];
     for (const site of order) {
-      const name = layerName(site);
       const tv = texts.get(site);
       if (tv) {
         const counts = new Map<string, number>();
@@ -450,14 +521,14 @@ export function referenceComponents(
           const fallback = [...counts].sort((a, b) => b[1] - a[1])[0]![0];
           const value = new Map<HElement, string>();
           for (const [inst, v] of tv) if (v !== fallback) value.set(inst, decodeText(v));
-          sites.push({ site, kind: 'text', prop: propName(camel(name)), value, fallback });
+          sites.push({ site, kind: 'text', prop: propName(site, 'text'), value, fallback });
         }
       }
       const hv = hidden.get(site);
       if (hv) {
         const value = new Map<HElement, string>();
         for (const inst of hv) value.set(inst, 'false');
-        sites.push({ site, kind: 'show', prop: propName(`show${pascal(name)}`), value });
+        sites.push({ site, kind: 'show', prop: propName(site, 'show'), value });
       }
       const ex = extras.get(site);
       if (ex && site !== tpl) {
@@ -479,11 +550,10 @@ export function referenceComponents(
           const st = formatStyle(d);
           if (d.length && st !== fallback) value.set(inst, st);
         }
-        if (value.size)
-          sites.push({ site, kind: 'style', prop: propName(`${camel(name)}Style`), value });
+        if (value.size) sites.push({ site, kind: 'style', prop: propName(site, 'style'), value });
       }
       const sv = slots.get(site);
-      if (sv) sites.push({ site, kind: 'slot', prop: propName(camel(name)), value: sv });
+      if (sv) sites.push({ site, kind: 'slot', prop: propName(site, 'slot'), value: sv });
     }
 
     const name0 = layerName(tpl);
@@ -526,10 +596,8 @@ export function referenceComponents(
     if (defCost + refs >= 0.9 * inline) return null;
 
     // the name: the component's (its layer's when the library is not loaded)
-    const shape = shapeOf(tpl);
     const variant = tpl.attrs.get('data-variant');
-    const label =
-      tpl.attrs.get('data-component') ?? tpl.attrs.get('data-main') ?? shape.name ?? 'Component';
+    const label = labelOf(tpl, objects);
     const nameKey = `${label}|${variant ? 'variants' : componentId}`;
     let name = nameOf.get(nameKey);
     if (!name) {
@@ -564,7 +632,7 @@ export function referenceComponents(
         const v = s.value.get(inst);
         if (v === undefined) continue;
         if (typeof v === 'string') attrs.push([`data-p-${kebab(s.prop)}`, v]);
-        else kids.push(el('template', [['data-p', s.prop]], [v]));
+        else kids.push(el('template', [['data-p', kebab(s.prop)]], [v]));
       }
       const ref = el(inst.name, attrs, kids);
       replace(nodes, inst, ref);
@@ -599,13 +667,15 @@ export function referenceComponents(
       if (decls.length) site.attrs.set('style', formatStyle(decls));
       else site.attrs.delete('style');
     }
+    // marks name their prop as the use's `data-p-*` attribute does (kebab case)
     for (const s of sites) {
+      const mark = kebab(s.prop);
       if (s.kind === 'text') {
-        s.site.attrs.set('data-text', s.prop);
+        s.site.attrs.set('data-text', mark);
         s.site.children = [{ type: 'text', raw: s.fallback! }];
-      } else if (s.kind === 'show') s.site.attrs.set('data-show', s.prop);
-      else if (s.kind === 'style') s.site.attrs.set('data-style-prop', s.prop);
-      else s.site.attrs.set('data-slot', s.prop);
+      } else if (s.kind === 'show') s.site.attrs.set('data-show', mark);
+      else if (s.kind === 'style') s.site.attrs.set('data-style-prop', mark);
+      else s.site.attrs.set('data-slot', mark);
     }
     for (const k of [...rootAttrs, ...COMPONENT_MARKS]) tpl.attrs.delete(k);
     const defAttrs: [string, string][] = [['data-define', name]];
@@ -744,6 +814,11 @@ function attrText(attrs: Map<string, string>, skip: (k: string) => boolean = () 
  * templates, `data-use` references) as JSX: a function component per
  * definition (variants of a set behind one component), then the code with
  * `<Name … />` per copy. `null` when the markup cannot be read.
+ *
+ * Every prop has a default (a text its most common value, a layer shown, no
+ * extra style, a slot its own drawing), so a use passes only what differs
+ * and a type checker infers none as required. A slot is a plain value: a use
+ * passing `null` empties it.
  */
 export function componentsToJsx(markup: string, classAttr: 'class' | 'className'): string | null {
   const nodes = parseFragment(markup);
@@ -753,13 +828,31 @@ export function componentsToJsx(markup: string, classAttr: 'class' | 'className'
   for (const n of nodes)
     if (n.type === 'element' && n.name === 'template' && n.attrs.has('data-define')) defs.push(n);
     else body.push(n);
+  const variantOf = (e: HElement) => e.attrs.get('data-variant') ?? '';
   // variant sets: name → variants
   const sets = new Map<string, HElement[]>();
+  // each definition's props, by the mark that declares them (how a use writes its value)
+  const kinds = new Map<string, Map<string, string>>();
   for (const d of defs) {
     const name = d.attrs.get('data-define')!;
     const list = sets.get(name);
     if (list) list.push(d);
     else sets.set(name, [d]);
+    const kind = kinds.get(name) ?? new Map<string, string>();
+    for (const e of elements(d.children))
+      for (const m of MARKS) {
+        const p = e.attrs.get(m);
+        if (p) kind.set(unkebab(p), m);
+      }
+    kinds.set(name, kind);
+  }
+  // uses per variant: the set's default is the variant used most
+  const usesOf = new Map<string, number>();
+  for (const e of elements(nodes)) {
+    const u = e.attrs.get('data-use');
+    if (!u) continue;
+    const key = `${u}|${variantOf(e)}`;
+    usesOf.set(key, (usesOf.get(key) ?? 0) + 1);
   }
   const variantFn = (name: string, variant: string) =>
     `${name}${pascal(
@@ -768,35 +861,32 @@ export function componentsToJsx(markup: string, classAttr: 'class' | 'className'
         .map((p) => p.split('=')[1] ?? p)
         .join(' '),
     )}`;
-  const variantProps = (variant: string): [string, string][] =>
-    variant
-      .split(',')
-      .map((p) => p.split('='))
-      .map(([k, v]) => [camel((k ?? '').trim()), (v ?? '').trim()]);
 
   const out: string[] = [];
   for (const [name, list] of sets) {
     const multi = list.length > 1;
-    for (const d of list) {
-      const fn = multi ? variantFn(name, d.attrs.get('data-variant') ?? '') : name;
-      out.push(definition(fn, d));
-    }
+    for (const d of list) out.push(definition(multi ? variantFn(name, variantOf(d)) : name, d));
     if (multi) {
-      const branches = list.map((d) => {
-        const v = variantProps(d.attrs.get('data-variant') ?? '');
-        const cond = v.map(([k, val]) => `${k} === ${JSON.stringify(val)}`).join(' && ');
-        return { cond, fn: variantFn(name, d.attrs.get('data-variant') ?? '') };
-      });
-      const keys = [
-        ...new Set(
-          list.flatMap((d) => variantProps(d.attrs.get('data-variant') ?? '').map(([k]) => k)),
-        ),
-      ];
-      const last = branches.pop()!;
+      const uses = (d: HElement) => usesOf.get(`${name}|${variantOf(d)}`) ?? 0;
+      // a value no variant has draws the default variant, explicitly
+      const fallback = [...list].sort((a, b) => uses(b) - uses(a))[0]!;
+      const defaults = new Map(variantProps(variantOf(fallback)));
+      const keys = [...new Set(list.flatMap((d) => variantProps(variantOf(d)).map(([k]) => k)))];
+      const params = keys.map((k) =>
+        defaults.has(k) ? `${k} = ${JSON.stringify(defaults.get(k))}` : k,
+      );
+      const branches = list
+        .filter((d) => d !== fallback)
+        .map((d) => {
+          const cond = variantProps(variantOf(d))
+            .map(([k, val]) => `${k} === ${JSON.stringify(val)}`)
+            .join(' && ');
+          return `  if (${cond}) return <${variantFn(name, variantOf(d))} {...props} />;\n`;
+        });
       out.push(
-        `function ${name}({ ${keys.join(', ')}, ...props }) {\n` +
-          branches.map((b) => `  if (${b.cond}) return <${b.fn} {...props} />;\n`).join('') +
-          `  return <${last.fn} {...props} />;\n}`,
+        `function ${name}({ ${params.join(', ')}, ...props }) {\n` +
+          branches.join('') +
+          `  return <${variantFn(name, variantOf(fallback))} {...props} />;\n}`,
       );
     }
   }
@@ -805,36 +895,52 @@ export function componentsToJsx(markup: string, classAttr: 'class' | 'className'
 
   function definition(fn: string, d: HElement): string {
     const root = d.children.find((c): c is HElement => c.type === 'element')!;
-    const props: string[] = [];
-    const defaults = new Map<string, string>();
+    const props: { name: string; value: string; slotDepth: number }[] = [];
     for (const e of elements([root])) {
       for (const m of MARKS) {
-        const p = e.attrs.get(m);
-        if (!p || props.includes(p)) continue;
-        props.push(p);
-        if (m === 'data-show') defaults.set(p, 'true');
+        const p = mark(e, m);
+        if (!p || props.some((x) => x.name === p)) continue;
+        let value: string;
+        let slotDepth = -1;
+        if (m === 'data-show') value = 'true';
         // a text's default: the definition's own (the value most copies have)
-        if (m === 'data-text') {
-          const raw = e.children.map((c) => (c.type === 'text' ? c.raw : '')).join('');
-          defaults.set(p, JSON.stringify(decodeText(raw)));
+        else if (m === 'data-text')
+          value = JSON.stringify(
+            decodeText(e.children.map((c) => (c.type === 'text' ? c.raw : '')).join('')),
+          );
+        else if (m === 'data-style-prop') value = '{}';
+        else {
+          // a slot's default: its own drawing (which may use the other props)
+          value = jsx(e, false, true);
+          slotDepth = 0;
+          for (let up = e.parent; up && up !== root; up = up.parent) slotDepth++;
         }
+        props.push({ name: p, value, slotDepth });
       }
     }
-    const params = [
-      'className = ""',
-      ...props.map((p) => (defaults.has(p) ? `${p} = ${defaults.get(p)}` : p)),
+    // a default may use another prop: slots after the rest, inner ones first
+    const ordered = [
+      ...props.filter((p) => p.slotDepth < 0),
+      ...props.filter((p) => p.slotDepth >= 0).sort((a, b) => b.slotDepth - a.slotDepth),
     ];
+    const params = ['className = ""', ...ordered.map((p) => `${p.name} = ${p.value}`)];
     return `function ${fn}({ ${params.join(', ')} }) {\n  return (\n    ${jsx(root, true)}\n  );\n}`;
   }
 
-  function jsx(n: HNode, isRoot = false): string {
+  function mark(n: HElement, m: string): string | undefined {
+    const v = n.attrs.get(m);
+    return v ? unkebab(v) : undefined;
+  }
+
+  /** `bare`: the element itself, without its slot / show wrapping (a slot's default). */
+  function jsx(n: HNode, isRoot = false, bare = false): string {
     if (n.type === 'text') return n.raw;
-    const show = n.attrs.get('data-show');
-    const slot = n.attrs.get('data-slot');
+    const show = bare ? undefined : mark(n, 'data-show');
+    const slot = bare ? undefined : mark(n, 'data-slot');
     // a nested use can be a slot / optional layer of its definition
     if (n.attrs.has('data-use')) return marked(use(n), slot, show);
-    const text = n.attrs.get('data-text');
-    const sp = n.attrs.get('data-style-prop');
+    const text = mark(n, 'data-text');
+    const sp = mark(n, 'data-style-prop');
     let attrs = attrText(n.attrs, (k) => MARKS.includes(k) || (isRoot && k === classAttr));
     if (isRoot) {
       const cls = n.attrs.get(classAttr);
@@ -847,16 +953,17 @@ export function componentsToJsx(markup: string, classAttr: 'class' | 'className'
     return marked(tag, slot, show);
   }
 
+  /** A slot is its prop (the drawing is its default); an optional layer is behind its boolean. */
   function marked(tag: string, slot?: string, show?: string): string {
-    if (slot) tag = `{${slot} ?? (${tag})}`;
-    if (show) tag = slot ? `{${show} && (${tag.slice(1, -1)})}` : `{${show} && (${tag})}`;
-    return tag;
+    if (show) return `{${show} && ${slot ?? `(${tag})`}}`;
+    return slot ? `{${slot}}` : tag;
   }
 
   function use(ref: HElement): string {
     const name = ref.attrs.get('data-use')!;
     const variant = ref.attrs.get('data-variant');
     const multi = (sets.get(name)?.length ?? 0) > 1;
+    const kind = kinds.get(name);
     let attrs = '';
     if (variant && multi)
       for (const [k, v] of variantProps(variant)) attrs += ` ${k}=${jsxString(v)}`;
@@ -864,12 +971,13 @@ export function componentsToJsx(markup: string, classAttr: 'class' | 'className'
       if (k === 'data-use' || k === 'data-variant' || MARKS.includes(k)) continue;
       if (k === classAttr) attrs += ` className=${jsxString(v)}`;
       else if (k.startsWith('data-p-')) {
-        const p = k.slice(7).replace(/-([a-z0-9])/g, (_m, c: string) => c.toUpperCase());
+        const p = unkebab(k.slice(7));
+        const m = kind?.get(p);
         attrs +=
-          /Style\d*$/.test(p) && v.includes(':')
+          m === 'data-style-prop'
             ? ` ${p}=${styleObject(v)}`
-            : v === 'false'
-              ? ` ${p}={false}`
+            : m === 'data-show'
+              ? ` ${p}={${v === 'false' ? 'false' : 'true'}}`
               : ` ${p}=${jsxString(v)}`;
       } else attrs += ` ${k}="${escapeHtml(v)}"`;
     }
@@ -877,7 +985,7 @@ export function componentsToJsx(markup: string, classAttr: 'class' | 'className'
       if (c.type !== 'element' || c.name !== 'template') continue;
       const kids = c.children.filter((x) => x.type === 'element' || x.raw.trim());
       const value = kids.map((x) => jsx(x)).join('');
-      attrs += ` ${c.attrs.get('data-p')}={${kids.length === 1 ? value : `<>${value}</>`}}`;
+      attrs += ` ${unkebab(c.attrs.get('data-p')!)}={${kids.length === 1 ? value : `<>${value}</>`}}`;
     }
     return `<${name}${attrs} />`;
   }

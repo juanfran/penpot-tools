@@ -885,6 +885,9 @@ const ICON_MIN_CHARS = 80;
 /** A JSX component name from a layer name (`✕`, `→`, emoji: `Icon`). */
 export function pascal(name: string): string {
   const p = name
+    // accented letters keep their base letter (Botón → Boton, Ñandú → Nandu)
+    .normalize('NFD')
+    .replace(/\p{M}+/gu, '')
     .replace(/[^A-Za-z0-9]+/g, ' ')
     .split(' ')
     .filter(Boolean)
@@ -935,7 +938,8 @@ export function dedupeIcons(
       for (let i = 2; used.has(name) || clash.has(name); i++) name = `${base}${i}`;
       used.add(name);
       const attrs = `${viewBox ? ` viewBox="${viewBox}"` : ''}${fill ? ` fill="${fill}"` : ''}`;
-      const def = `function ${name}(props) {\n  return <svg${attrs} {...props}>${inner}</svg>;\n}`;
+      // destructured with a default: a type checker infers the props (strict TSX)
+      const def = `function ${name}({ className = "", ...props }) {\n  return <svg${attrs} className={className} {...props}>${inner}</svg>;\n}`;
       defs.push(def);
       // in place: `<svg viewBox fill …>inner</svg>` instead of `<Name … />`
       sizes.set(name, {
