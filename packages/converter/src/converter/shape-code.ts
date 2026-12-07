@@ -113,11 +113,20 @@ export interface ShapeCodeOptions {
    * (`component-refs.ts`).
    */
   components?: 'inline' | 'reference';
+  /**
+   * Leave the code unformatted when, unformatted, it is already longer than
+   * this (formatting only adds line breaks and indentation: 1.03–1.35× on
+   * real pages): for a caller that answers with something else past a
+   * budget and only needs the sizes. `formatted` says which.
+   */
+  formatWithin?: number;
 }
 
 export interface ShapeCodeResult {
   /** Formatted HTML or JSX with `class` / `className` references (no inline styles). */
   code: string;
+  /** False when `formatWithin` left `code`, `css` and `designCss` unformatted. */
+  formatted: boolean;
   /** Class definitions when `styling === 'css'`. Empty string for tailwind. */
   css: string;
   /** Fonts referenced by the rendered shape — pass to `buildPenpotFontsCss` if you need the CSS. */
@@ -493,6 +502,7 @@ async function finishCode(
   options: ShapeCodeOptions,
 ): Promise<{
   code: string;
+  formatted: boolean;
   css: string;
   classByShapeId: Record<string, string>;
   designCss: string;
@@ -538,6 +548,37 @@ async function finishCode(
           (_m, v: string) => ` style=${styleObject(decodeHtmlEntities(v))}`,
         )
       : body;
+  // each layer's own export, read off this build (the unformatted markup)
+  const sizeByShapeId = partSizes({
+    html: merged,
+    format: options.format,
+    css,
+    preamble: css ? CSS_PREAMBLE : '',
+    typographyClasses: passed.typographyClasses,
+    vars: passed.vars,
+    mixed: passed.mixed,
+    iconDefs: passed.iconSizes,
+  });
+  const rest = {
+    classByShapeId,
+    components: passed.components,
+    componentDefs: passed.componentDefs,
+    iconDefs: passed.iconCount,
+    sizeByShapeId,
+  };
+  // over the caller's budget even unformatted: formatting (most of the
+  // build's time on a large page) only makes it longer
+  if (options.formatWithin !== undefined && stripped.length + css.length > options.formatWithin) {
+    const cssOut = css ? `${CSS_PREAMBLE}\n${css}` : '';
+    const typo = typographyCss(passed.typographyClasses);
+    const designCss = [
+      rootVarsCss(`${stripped}\n${cssOut}\n${typo}`, passed.vars, passed.mixed),
+      typo,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    return { code: stripped, formatted: false, css: cssOut, designCss, ...rest };
+  }
   const fileName = options.format === 'jsx' ? 'shape.jsx' : 'shape.html';
   const oxfmt = await import('oxfmt');
   // `htmlWhitespaceSensitivity: 'css'` (oxfmt's default, matching Prettier)
@@ -559,29 +600,7 @@ async function finishCode(
     .filter(Boolean)
     .join('\n');
   const designCss = designRaw ? (await oxfmt.format('design.css', designRaw)).code : '';
-
-  // each layer's own export, read off this build
-  const sizeByShapeId = partSizes({
-    html: merged,
-    format: options.format,
-    css,
-    preamble: css ? CSS_PREAMBLE : '',
-    typographyClasses: passed.typographyClasses,
-    vars: passed.vars,
-    mixed: passed.mixed,
-    iconDefs: passed.iconSizes,
-  });
-
-  return {
-    code,
-    css: cssOut,
-    classByShapeId,
-    designCss,
-    components: passed.components,
-    componentDefs: passed.componentDefs,
-    iconDefs: passed.iconCount,
-    sizeByShapeId,
-  };
+  return { code, formatted: true, css: cssOut, designCss, ...rest };
 }
 
 /**

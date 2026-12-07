@@ -4,7 +4,7 @@
  * session.
  */
 import type { Page, Shape } from '@penpot-tools/converter/types';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { editableSizes, outline, SizeCache } from '../outline.ts';
 import { dashboardFile, recipeFile, type RecipeFixture } from './fixture.ts';
 import { createTestServer, type TestServer } from './test-server.ts';
@@ -297,6 +297,47 @@ describe('outline', () => {
       measure: () => Promise.reject(new Error('x')),
     });
     expect(failed).toMatch(/id small · may be over budget/);
+  });
+
+  it("measuring stops at the caller's deadline, after a short minimum", async () => {
+    // twelve open parts (2.6k each at maxChars 3000), each measure 100 ms
+    const ids = Array.from({ length: 12 }, (_, i) => `p${i}`);
+    const wide = {
+      ...page,
+      objects: {
+        [ROOT]: shape(ROOT, ROOT, 'frame', ['board']),
+        board: shape('board', ROOT, 'frame', ids),
+        ...Object.fromEntries(ids.map((id) => [id, shape(id, 'board', 'rect')])),
+      },
+    } as unknown as Page;
+    const sizeByShapeId = { board: 40_000, ...Object.fromEntries(ids.map((id) => [id, 2200])) };
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const measuredWith = async (deadline?: number) => {
+        let n = 0;
+        await outline({
+          ...base,
+          page: wide,
+          sizeByShapeId,
+          deadline,
+          measure: async () => {
+            n++;
+            now += 100;
+            return 2000;
+          },
+        });
+        return n;
+      };
+      // no deadline: the outline's own 900 ms
+      expect(await measuredWith()).toBe(10);
+      // the builds before it took the time: 250 ms still
+      expect(await measuredWith(now - 1)).toBe(3);
+      // in between: up to the deadline
+      expect(await measuredWith(now + 500)).toBe(6);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 

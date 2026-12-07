@@ -301,6 +301,11 @@ function commentCount(comments: string): string {
 
 /** get_html's default `maxChars`: past it, an outline instead of the code. */
 export const GET_HTML_MAX_CHARS = 40_000;
+/**
+ * An outline answer is ready about this long after the call (builds +
+ * measuring parts); measuring stops early when the builds took most of it.
+ */
+const GET_HTML_OUTLINE_MS = 1700;
 
 /** What calls without fileId use when the session has written: the more recent intent. */
 function sessionLine(w: AgentWrite, sel: McpSelection | undefined, viewerAt: number): string {
@@ -370,8 +375,8 @@ function registerReadTools(server: McpServer): void {
         components: z
           .enum(['inline', 'reference'])
           .optional()
-          .describe('reference: each repeated component defined once (default past maxChars).'),
-        includeScreenshot: z.boolean().optional().describe("Penpot's PNG render too."),
+          .describe('reference: repeated components defined once (default past maxChars).'),
+        includeScreenshot: z.boolean().optional().describe("Penpot's render too."),
         includeFontsCss: z.boolean().optional().describe('@font-face CSS (~35 KB).'),
         maxWidth: z.number().int().positive().max(4000).optional(),
         maxHeight: z.number().int().positive().max(10000).optional(),
@@ -380,11 +385,13 @@ function registerReadTools(server: McpServer): void {
           .int()
           .min(0)
           .optional()
-          .describe(`Default ${GET_HTML_MAX_CHARS}; past it an outline of parts. 0 = all.`),
+          .describe(`Default ${GET_HTML_MAX_CHARS}; past it an outline. 0 = all.`),
       },
       annotations: READ_ANNOTATIONS,
     },
     guard('get_html', async (args): Promise<ToolResult> => {
+      // an outline measures parts until then (see `outline`)
+      const deadline = Date.now() + GET_HTML_OUTLINE_MS;
       const maxChars = args.maxChars ?? GET_HTML_MAX_CHARS;
       const over = (n: number) => maxChars > 0 && n > maxChars;
       // what a part's call repeats from this one
@@ -433,6 +440,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
             ),
             // slices of this markup: the part's own adds only its header
             bounds: { lo: 0.8, hi: 1.15 },
+            deadline,
             measure: async (id) =>
               (
                 await editableMarkup({
@@ -473,15 +481,20 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
       const modes: ('inline' | 'reference')[] = args.components
         ? [args.components]
         : ['inline', 'reference'];
+      // code over maxChars even unformatted is not formatted (an outline is
+      // sent instead): its length is then a lower bound
+      const formatWithin = maxChars > 0 ? maxChars : undefined;
       const partCodeSize = async (pageId: string, id: string): Promise<number> => {
         let size = 0;
         let inline = 0;
+        let atLeast = false;
         for (const components of modes) {
           const b = await convertShapeToCode(token, target.fileId, pageId, id, {
             format: args.format,
             styling: args.styling,
             includeDataAttrs: args.includeDataAttrs,
             components,
+            formatWithin,
           });
           const c = await renderComments(token, b.page, await commentThreads, {
             scopeId: id,
@@ -489,7 +502,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
             classByShapeId: b.classByShapeId,
           });
           size =
-            (inline ? switched(inline).length : 0) +
+            (inline ? switched(inline, atLeast).length : 0) +
             describeShapeCodeBundle(b, {
               notes: !notesSent,
               comments:
@@ -497,12 +510,13 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
             }).length;
           if (!over(size)) break;
           inline = size;
+          atLeast = !b.formatted;
         }
         return size;
       };
       // the answer switched to references (the inline code was over maxChars)
-      const switched = (inline: number) =>
-        `note: components: "reference" (each repeated component defined once): the inline code is ~${Math.round(inline / 1000)}k chars, over maxChars ${maxChars}; components: "inline" for it.\n`;
+      const switched = (inline: number, atLeast = false) =>
+        `note: components: "reference" (each repeated component defined once): the inline code is ${atLeast ? 'over ' : '~'}${Math.round(inline / 1000)}k chars, over maxChars ${maxChars}; components: "inline" for it.\n`;
       // what a measured part answer depends on, besides the layer
       const codeSizesScope = (revn: number) =>
         JSON.stringify([
@@ -521,6 +535,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
       let readAt: number | undefined;
       let shown: string[] | undefined;
       let inlineChars = 0;
+      let inlineAtLeast = false;
       // The inline build's part sizes. A part's own answer with references is
       // about the smaller of its two sizes: a definition holds every layer
       // any copy draws, and one copy of it in a part comes back inline.
@@ -537,11 +552,13 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
                 format: args.format,
                 styling: args.styling,
                 includeDataAttrs: args.includeDataAttrs,
+                formatWithin: 0,
               })
             : await convertPageToCode(token, target.fileId, target.pageId, {
                 format: args.format,
                 styling: args.styling,
                 includeDataAttrs: args.includeDataAttrs,
+                formatWithin: 0,
               })
           ).sizeByShapeId;
         const out: Record<string, number> = {};
@@ -561,6 +578,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
               styling: args.styling,
               includeDataAttrs: args.includeDataAttrs,
               components,
+              formatWithin,
             },
           );
           readAt = bundle.revn;
@@ -583,9 +601,10 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
                   classByShapeId: bundle.classByShapeId,
                 }),
             });
-          text = (inlineChars ? switched(inlineChars) : '') + describe(!notesSent);
+          text = (inlineChars ? switched(inlineChars, inlineAtLeast) : '') + describe(!notesSent);
           if (over(text.length) && components !== modes.at(-1)) {
             inlineChars = text.length;
+            inlineAtLeast = !bundle.formatted;
             inlineSizes = bundle.sizeByShapeId;
             continue;
           }
@@ -613,10 +632,12 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
               targetId: target.shapeId,
               sizeByShapeId: await partSizesOf(bundle, components),
               total: text.length,
+              totalAtLeast: !bundle.formatted,
               maxChars,
               args: partArgs,
               reserved: pageNote.length,
               cache: measuredSizes.scoped(codeSizesScope(bundle.revn)),
+              deadline,
               overhead: partAnswerOverhead(bundle, around, !notesSent),
               measure: (id) => partCodeSize(target.pageId, id),
             });
@@ -633,6 +654,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
             styling: args.styling,
             includeDataAttrs: args.includeDataAttrs,
             components,
+            formatWithin,
           });
           readAt = bundle.revn;
           const fontsCss = needFontsCss ? await bundle.buildFontsCss() : '';
@@ -641,7 +663,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
             classByShapeId: bundle.classByShapeId,
           });
           text =
-            (inlineChars ? switched(inlineChars) : '') +
+            (inlineChars ? switched(inlineChars, inlineAtLeast) : '') +
             describePageCodeBundle(bundle, {
               includeFontsCss: needFontsCss,
               fontsCss,
@@ -651,6 +673,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
             });
           if (over(text.length) && components !== modes.at(-1)) {
             inlineChars = text.length;
+            inlineAtLeast = !bundle.formatted;
             inlineSizes = bundle.sizeByShapeId;
             continue;
           }
@@ -673,10 +696,12 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
               pageId: target.pageId,
               sizeByShapeId: await partSizesOf(bundle, components),
               total: text.length,
+              totalAtLeast: !bundle.formatted,
               maxChars,
               args: partArgs,
               reserved: pageNote.length,
               cache: measuredSizes.scoped(codeSizesScope(bundle.revn)),
+              deadline,
               overhead: partAnswerOverhead(bundle, around, !notesSent),
               measure: (id) => partCodeSize(target.pageId, id),
             });

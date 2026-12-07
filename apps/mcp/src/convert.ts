@@ -125,6 +125,8 @@ export interface ShapeCodeBundle {
   shapeType: string;
   /** Formatted HTML or JSX with `class` / `className` references — no inline styles. */
   code: string;
+  /** False when `formatWithin` left the code unformatted (it is over that budget). */
+  formatted: boolean;
   /** CSS class definitions when `styling === 'css'`. Empty for tailwind. */
   css: string;
   fontsUsed: FontUsage[];
@@ -160,6 +162,11 @@ export interface ShapeCodeOptions {
   includeDataAttrs?: boolean;
   /** Copies inline (default) or as references to one definition per component. */
   components?: 'inline' | 'reference';
+  /**
+   * Past this many characters unformatted, the code is left unformatted
+   * (`formatted: false`): for an answer that is an outline past maxChars.
+   */
+  formatWithin?: number;
 }
 
 /**
@@ -198,6 +205,7 @@ export async function convertShapeToCode(
     styling,
     includeDataAttrs: options.includeDataAttrs,
     components: options.components,
+    formatWithin: options.formatWithin,
     rules,
     library,
   });
@@ -208,6 +216,7 @@ export async function convertShapeToCode(
     shapeName: shape.name,
     shapeType: shape.type,
     code,
+    formatted: out.formatted,
     css,
     fontsUsed: summariseFonts(fonts),
     buildFontsCss: () => buildPenpotFontsCss(fonts, { baseUrl: getPenpotBase() }),
@@ -230,6 +239,8 @@ export interface PageCodeBundle {
   pageName: string;
   /** Formatted HTML or JSX with `class` / `className` references — no inline styles. */
   code: string;
+  /** False when `formatWithin` left the code unformatted (it is over that budget). */
+  formatted: boolean;
   /** Class definitions when `styling === 'css'`. Empty for tailwind. */
   css: string;
   fontsUsed: FontUsage[];
@@ -280,6 +291,7 @@ export async function convertPageToCode(
     styling,
     includeDataAttrs: options.includeDataAttrs,
     components: options.components,
+    formatWithin: options.formatWithin,
     rules,
     library,
   });
@@ -287,6 +299,7 @@ export async function convertPageToCode(
   return {
     pageName: page.name,
     code,
+    formatted: out.formatted,
     css,
     fontsUsed: summariseFonts(fonts),
     buildFontsCss: () => buildPenpotFontsCss(fonts, { baseUrl: getPenpotBase() }),
