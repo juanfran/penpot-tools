@@ -182,8 +182,11 @@ function pageWarnings(
       const kids = n.childIndices.map((i) => nodeLabel(tree, nodes[i]!));
       const list =
         kids.slice(0, 6).join(', ') + (kids.length > 6 ? `, +${kids.length - 6} more` : '');
+      // the body's own width / max-width wins over the page width
+      const own = Math.round(n.rect.width);
+      const at = Math.abs(own - pageWidth.width) > 1 ? `${own}px (its own width)` : width;
       out.push(
-        `${list}: top-level elements without a width of their own flow as one document: its <body> is imported as one page board ${name} at ${width}; give each a width (or data-viewport, data-main) to import them as separate boards`,
+        `${list}: top-level elements without a width of their own flow as one document: its <body> is imported as one page board ${name} at ${at}; give each a width (or data-viewport, data-main) to import them as separate boards`,
       );
     } else if (n.dataAttrs[PAGE_ATTR] !== undefined && !pageWidth.chosen) {
       out.push(

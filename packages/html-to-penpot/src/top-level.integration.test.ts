@@ -270,6 +270,7 @@ describe("topLevel: 'page': the page board is the document's <body>", () => {
     );
     expect(named(centred, 'Page')['width']).toBe(960);
     expect(named(centred, 'Header')).toMatchObject({ x: 1024, width: 912 });
+    expect(centred.warnings.join('\n')).toContain('page board "Page" at 960px (its own width)');
     const grid = await page(
       `<html><head><style>body{min-height:100vh;display:grid;place-items:center;background:#e5e7eb}</style></head><body><div data-name="Card" style="padding:32px;background:#fff"><p>Welcome back</p></div></body></html>`,
     );
