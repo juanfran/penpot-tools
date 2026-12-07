@@ -15,7 +15,7 @@ import {
   describeShapeCodeBundle,
   partAnswerOverhead,
 } from './format.ts';
-import { editableSizes, outline } from './outline.ts';
+import { editableSizes, outline, SizeCache } from './outline.ts';
 import { getPageOverviewText, OVERVIEW_MAX_CHARS } from './overview-text.ts';
 import { loadPageThreads, resolveDesignComments, type ThreadsResult } from './comments.ts';
 import { prepareOutputPath, saveScreenshot } from './screenshot.ts';
@@ -287,6 +287,8 @@ function sessionLine(w: AgentWrite, sel: McpSelection | undefined, viewerAt: num
 function registerReadTools(server: McpServer): void {
   // the cleanup notes go with the first code response of the session only
   let notesSent = false;
+  // parts' answer sizes the outlines measured (repeat calls list the same, faster)
+  const measuredSizes = new SizeCache();
   server.registerTool(
     'get_current_selection',
     {
@@ -376,9 +378,10 @@ function registerReadTools(server: McpServer): void {
         let text = read.text;
         if (over(text.length)) {
           const objects = read.file.data.pagesIndex[read.pageId as never]!.objects;
+          const head = `# Editable markup of ${read.target === 'page' ? 'the page' : `layer ${read.target}`} (not sent: over maxChars)
+Each part's editable markup is a write_markup patch of its own: fetch and patch the parts you change.`;
           text =
-            `# Editable markup of ${read.target === 'page' ? 'the page' : `layer ${read.target}`} (not sent: over maxChars)
-Each part's editable markup is a write_markup patch of its own: fetch and patch the parts you change.` +
+            head +
             (await outline({
               page: { objects } as never,
               fileId: read.file.id,
@@ -388,6 +391,16 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
               total: read.text.length,
               maxChars,
               args: partArgs,
+              reserved: head.length,
+              cache: measuredSizes.scoped(
+                JSON.stringify([
+                  read.file.id,
+                  read.file.revn,
+                  read.pageId,
+                  'editable',
+                  !!args.fullPaths,
+                ]),
+              ),
               // slices of this markup: the part's own adds only its header
               bounds: { lo: 0.8, hi: 1.15 },
               measure: async (id) =>
@@ -441,6 +454,17 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
           comments: c + prototypeSection(b.page, { scopeId: id, classByShapeId: b.classByShapeId }),
         }).length;
       };
+      // what a measured part answer depends on, besides the layer
+      const codeSizesScope = (revn: number) =>
+        JSON.stringify([
+          target.fileId,
+          revn,
+          target.pageId,
+          args.format ?? 'html',
+          args.styling ?? 'css',
+          !!args.includeDataAttrs,
+          !notesSent,
+        ]);
       const needFontsCss = !!args.includeFontsCss;
       let text: string;
       // the revision the converted page was read at, and the layers it showed
@@ -487,10 +511,12 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
               scopeId: target.shapeId,
               classByShapeId: bundle.classByShapeId,
             });
-          text =
+          const head =
             `# Shape "${bundle.shapeName}" (${bundle.shapeType}, id ${bundle.shapeId}) — page "${bundle.pageName}"` +
             commentCount(comments) +
-            componentsSection(bundle.components) +
+            componentsSection(bundle.components);
+          text =
+            head +
             (await outline({
               page: bundle.page,
               fileId: target.fileId,
@@ -500,6 +526,8 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
               total: text.length,
               maxChars,
               args: partArgs,
+              reserved: pageNote.length + head.length,
+              cache: measuredSizes.scoped(codeSizesScope(bundle.revn)),
               overhead: partAnswerOverhead(bundle, around, !notesSent),
               measure: (id) => partCodeSize(target.pageId, id),
             }));
@@ -528,10 +556,12 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
           readAt = undefined;
           const around =
             comments + prototypeSection(bundle.page, { classByShapeId: bundle.classByShapeId });
-          text =
+          const head =
             `# Page "${bundle.pageName}"` +
             commentCount(comments) +
-            componentsSection(bundle.components) +
+            componentsSection(bundle.components);
+          text =
+            head +
             (await outline({
               page: bundle.page,
               fileId: target.fileId,
@@ -540,6 +570,8 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
               total: text.length,
               maxChars,
               args: partArgs,
+              reserved: pageNote.length + head.length,
+              cache: measuredSizes.scoped(codeSizesScope(bundle.revn)),
               overhead: partAnswerOverhead(bundle, around, !notesSent),
               measure: (id) => partCodeSize(target.pageId, id),
             }));

@@ -5,7 +5,7 @@
  */
 import type { Page, Shape } from '@penpot-tools/converter/types';
 import { afterEach, describe, expect, it } from 'vitest';
-import { editableSizes, outline } from '../outline.ts';
+import { editableSizes, outline, SizeCache } from '../outline.ts';
 import { dashboardFile, recipeFile, type RecipeFixture } from './fixture.ts';
 import { createTestServer, type TestServer } from './test-server.ts';
 
@@ -151,13 +151,119 @@ describe('outline', () => {
     expect(heavy).toMatch(/"may be over budget" sizes are estimates/);
   });
 
-  it('tells one-piece parts from parts cut by the depth limit', async () => {
+  it('follows a chain of single parts; the depth limit counts only levels that split', async () => {
     const text = await outline({ ...base, sizeByShapeId: sizes });
     expect(text).toMatch(/- text · text .* · over budget, one piece/);
-    expect(text).toMatch(/- d2 · frame .* · over budget, get_html it for its parts/);
-    expect(text).toMatch(/in one piece \(an icon, a long text…\): "text" text;/);
-    expect(text).toMatch(/deeper than this outline goes: "d2" d2; call get_html on it/);
-    expect(text).not.toMatch(/in one piece[^\n]*"d2"/);
+    // deep → d1 → d2 → d3: one part per level, none of them counts
+    expect(text).toMatch(/- d3 · rect .* · over budget, one piece/);
+    expect(text).toMatch(/in one piece \(an icon, a long text…\): "text" text, "d3" d3;/);
+    // a tree that splits at every level is cut after 4 of them
+    const objects: Record<string, Shape> = { [ROOT]: shape(ROOT, ROOT, 'frame', ['x0']) };
+    const big: Record<string, number> = {};
+    let parent = 'x0';
+    objects['x0'] = shape('x0', ROOT, 'frame', []);
+    big['x0'] = 50_000;
+    for (let i = 1; i <= 6; i++) {
+      const [x, y] = [`x${i}`, `y${i}`];
+      (objects[parent] as { shapes: string[] }).shapes = [x, y];
+      objects[x] = shape(x, parent, 'frame', []);
+      objects[y] = shape(y, parent, 'rect');
+      big[x] = big[y] = 9000;
+      parent = x;
+    }
+    const split = await outline({
+      ...base,
+      page: { ...page, objects } as unknown as Page,
+      sizeByShapeId: big,
+    });
+    expect(split).toMatch(/- x2 · frame .* · over budget, parts below/);
+    expect(split).toMatch(/- x3 · frame .* · over budget, get_html it for its parts/);
+    expect(split).not.toMatch(/id x4/);
+    expect(split).toMatch(/with parts not listed here: "x3" x3; call get_html on it/);
+  });
+
+  it('a 25-deep chain of single parts is outlined to its end in one call', async () => {
+    const objects: Record<string, Shape> = { [ROOT]: shape(ROOT, ROOT, 'frame', ['c0']) };
+    const chain: Record<string, number> = {};
+    for (let i = 0; i <= 25; i++) {
+      objects[`c${i}`] = shape(
+        `c${i}`,
+        i ? `c${i - 1}` : ROOT,
+        i < 25 ? 'frame' : 'text',
+        i < 25 ? [`c${i + 1}`] : [],
+      );
+      chain[`c${i}`] = 9000;
+    }
+    const text = await outline({
+      ...base,
+      page: { ...page, objects } as unknown as Page,
+      sizeByShapeId: chain,
+      maxChars: 6000,
+    });
+    expect(text).toMatch(/- c25 · text .* · over budget, one piece/);
+  });
+
+  it('the outline itself fits maxChars: fewer lines, the shallowest first, and it says so', async () => {
+    const objects: Record<string, Shape> = {};
+    const many: Record<string, number> = {};
+    const kids = Array.from({ length: 200 }, (_, i) => `part-${i}`);
+    objects[ROOT] = shape(ROOT, ROOT, 'frame', kids);
+    for (const id of kids) {
+      objects[id] = shape(id, ROOT, 'frame', [`${id}-in`]);
+      objects[`${id}-in`] = shape(`${id}-in`, id, 'rect');
+      many[id] = 5000;
+      many[`${id}-in`] = 4000;
+    }
+    for (const maxChars of [4000, 8000]) {
+      const text = await outline({
+        ...base,
+        page: { ...page, objects } as unknown as Page,
+        sizeByShapeId: many,
+        maxChars,
+        total: 1_000_000,
+        reserved: 300,
+      });
+      expect(text.length + 300, `${maxChars}`).toBeLessThanOrEqual(maxChars);
+      expect(text).toMatch(
+        new RegExp(`more part\\(s\\) not listed, to keep this outline within maxChars ${maxChars}`),
+      );
+      // top-level parts come before what is inside them
+      expect(text).toMatch(/- part-0 · /);
+    }
+  });
+
+  it('a layer with no parts, over the budget, is one piece', async () => {
+    const text = await outline({ ...base, targetId: 'd3', sizeByShapeId: sizes, total: 54_000 });
+    expect(text).toMatch(/## One piece \(~54k chars/);
+    expect(text).toContain('"shapeId":"d3","maxChars":0');
+    expect(text).not.toMatch(/No visible parts|No part fits/);
+  });
+
+  it('measured sizes are kept: a repeat call measures nothing and lists the same', async () => {
+    const cache = new SizeCache();
+    const asked: string[] = [];
+    const measure = async (id: string) => {
+      asked.push(id);
+      return 2900;
+    };
+    const open = { ...sizes, small: 2200 };
+    const first = await outline({
+      ...base,
+      sizeByShapeId: open,
+      measure,
+      cache: cache.scoped('a'),
+    });
+    const again = await outline({
+      ...base,
+      sizeByShapeId: open,
+      measure,
+      cache: cache.scoped('a'),
+    });
+    expect(asked).toEqual(['small']);
+    expect(again).toBe(first);
+    // another scope (revn, options) measures again
+    await outline({ ...base, sizeByShapeId: open, measure, cache: cache.scoped('b') });
+    expect(asked).toEqual(['small', 'small']);
   });
 
   it('measures the parts the bounds leave open, closest to the budget first', async () => {
@@ -223,9 +329,11 @@ describe('get_html outline contract (dashboard page)', () => {
       const page = { fileId: file.id, pageId: file.pageId, ...mode };
       const whole = await h.callTool('get_html', { ...page, maxChars: 0 });
       expect(whole.text.length).toBeGreaterThan(40_000);
-      for (const budget of [8000, 15000, 40000]) {
+      for (const budget of [4000, 8000, 15000, 40000]) {
         const res = await h.callTool('get_html', { ...page, maxChars: budget });
         expect(res.text, `${budget}`).toMatch(/## Outline/);
+        // the outline itself stays within the budget
+        expect(res.text.length, `${budget} outline`).toBeLessThanOrEqual(budget);
         const lines = [...res.text.matchAll(LINE)].map((m) => ({ id: m[3]!, flag: m[4]! }));
         const listed = lines.filter((l) => !l.flag);
         expect(listed.length, `${budget}: parts to fetch`).toBeGreaterThan(0);
@@ -242,4 +350,22 @@ describe('get_html outline contract (dashboard page)', () => {
     },
     60_000,
   );
+});
+
+describe('SizeCache', () => {
+  it('keeps the most recently used entries and forgets old ones', () => {
+    let now = 0;
+    const cache = new SizeCache(2, 1000, () => now);
+    const a = cache.scoped('a');
+    a.set('x', 1);
+    a.set('y', 2);
+    expect(a.get('x')).toBe(1); // x is now the most recent
+    a.set('z', 3); // y goes
+    expect(a.get('y')).toBeUndefined();
+    expect(a.get('x')).toBe(1);
+    expect(cache.scoped('b').get('x')).toBeUndefined();
+    expect(cache.size).toBe(2);
+    now = 2000;
+    expect(a.get('z')).toBeUndefined();
+  });
 });
