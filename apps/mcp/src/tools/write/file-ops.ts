@@ -30,7 +30,7 @@ import {
 import { callTarget } from '../../call-notices.ts';
 import { rpcEventStream } from '../../penpot-api.ts';
 import { engine, type EngineContext } from '../../runtime.ts';
-import { forgetFile, noteAgentWrite } from '../../session.ts';
+import { fileRestored, forgetFile, noteAgentWrite } from '../../session.ts';
 import { requireWriteToken } from '../../state.ts';
 import { draftsProject } from '../files.ts';
 import { fail, ok, type ToolResult } from '../result.ts';
@@ -58,14 +58,22 @@ const NOT_UNDOABLE = 'Not in the undo journal (undo cannot revert it)';
 
 /**
  * restore-file's watch for Penpot's delete job (live: it runs 3–5 s after
- * delete-file). A deletion younger than `settleMs` may still have it
- * pending: the restore is watched until the deletion is that old, polling
- * the trash every `pollMs`; a restore made again is confirmed `confirmMs`
- * later. Mutable for tests.
+ * delete-file). A deletion younger than `expectMs` most likely still has
+ * it pending: the restore is watched (polling the trash every `pollMs`)
+ * until the deletion is `watchMs` old; one younger than `settleMs` gets a
+ * single check `confirmMs` after the restore. A restore made again is
+ * confirmed `confirmMs` later. Mutable for tests.
  */
-export const RESTORE_WATCH = { settleMs: 15_000, pollMs: 500, confirmMs: 1_500 };
+export const RESTORE_WATCH = {
+  expectMs: 5_000,
+  watchMs: 10_000,
+  settleMs: 15_000,
+  pollMs: 500,
+  confirmMs: 1_500,
+};
 
-const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const SKEW_MS = 60_000;
 
 /** What this process knows of the files it deleted (restore-file reads it). */
 const deletions = new Map<string, { at: number; shared: boolean; consumers: string[] }>();
@@ -186,18 +194,19 @@ const trashOf = (call: Call, teamId: string) =>
  * The live files using `libraryId` (Penpot's references count the ones in
  * the trash too: those are left out).
  */
-async function liveConsumers(
+async function consumersOf(
   call: Call,
   libraryId: string,
   teamId: string | undefined,
-): Promise<Array<{ id: string; name: string }>> {
+): Promise<{ live: Array<{ id: string; name: string }>; trashed: number }> {
   const refs = await libraryFileReferences(
     { rpc: (m, b) => call(m, b) } as Parameters<typeof libraryFileReferences>[0],
     libraryId as Uuid,
   ).catch(() => []);
-  if (!refs.length || !teamId) return refs;
-  const trashed = new Set((await trashOf(call, teamId)).map((r) => r.id));
-  return refs.filter((r) => !trashed.has(r.id));
+  if (!refs.length || !teamId) return { live: refs, trashed: 0 };
+  const inTrash = new Set((await trashOf(call, teamId)).map((r) => r.id));
+  const live = refs.filter((r) => !inTrash.has(r.id));
+  return { live, trashed: refs.length - live.length };
 }
 
 async function isShared(call: Call, fileId: string, teamId: string | undefined) {
@@ -215,10 +224,13 @@ const names = (list: ReadonlyArray<{ name: string }>) =>
     .join(', ')}${list.length > 5 ? ', …' : ''}`;
 
 /** What deleting a shared library does to the files using it (Penpot's delete job). */
-function absorbNote(consumers: ReadonlyArray<{ name: string }>): string {
+function absorbNote(consumers: ReadonlyArray<{ name: string }>, trashed = 0): string {
+  const inTrash = trashed ? ` (and the ${trashed} in the trash)` : '';
   return consumers.length
-    ? `Penpot copies the components, colours and typographies each of the ${consumers.length} file(s) using it (${names(consumers)}) uses from it into that file as local assets, unlinks them, and unshares it`
-    : 'Penpot unshares it';
+    ? `Penpot copies the components, colours and typographies each of the ${consumers.length} file(s) using it (${names(consumers)})${inTrash} uses from it into that file as local assets, unlinks them, and unshares it`
+    : trashed
+      ? `Penpot copies the assets the ${trashed} file(s) in the trash using it use into them, unlinks them, and unshares it`
+      : 'Penpot unshares it';
 }
 
 async function deleteFile(op: Op, fileIdArg: string | undefined, dryRun: boolean | undefined) {
@@ -230,7 +242,8 @@ async function deleteFile(op: Op, fileIdArg: string | undefined, dryRun: boolean
   const what = `file "${file.name}" ${file.id}`;
   const viewer = (await viewerNow()).selection;
   const shared = await isShared(call, file.id, file.teamId);
-  const consumers = shared ? await liveConsumers(call, file.id, file.teamId) : [];
+  const users = shared ? await consumersOf(call, file.id, file.teamId) : { live: [], trashed: 0 };
+  const consumers = users.live;
   const reasons = [
     ...(viewer?.fileId === file.id ? ['it is the file open in the viewer'] : []),
     ...(consumers.length
@@ -240,7 +253,7 @@ async function deleteFile(op: Op, fileIdArg: string | undefined, dryRun: boolean
   const effect =
     `it moves ${what} (${file.data.pages.length} page(s)) to the team's trash, where Penpot purges it after the team's retention period (restore-file brings it back until then)` +
     (shared
-      ? `. As a shared library: ${absorbNote(consumers)}; a restore brings it back unshared and unlinked`
+      ? `. As a shared library: ${absorbNote(consumers, users.trashed)}; a restore brings it back unshared and unlinked`
       : '');
   const confirmed = op['confirm'] === file.name;
   if (dryRun)
@@ -253,7 +266,7 @@ async function deleteFile(op: Op, fileIdArg: string | undefined, dryRun: boolean
     );
   if (reasons.length && op['force'] !== true)
     return fail(
-      `pages: delete-file refused: ${reasons.join('; ')}${consumers.length ? ` (${absorbNote(consumers)})` : ''}. Add force: true to delete ${what} anyway.`,
+      `pages: delete-file refused: ${reasons.join('; ')}${consumers.length ? ` (${absorbNote(consumers, users.trashed)})` : ''}. Add force: true to delete ${what} anyway.`,
     );
   await defaultWriteQueue.run(file.id, () => call('delete-file', { id: file.id }));
   deletions.set(file.id, { at: Date.now(), shared, consumers: consumers.map((c) => c.name) });
@@ -267,7 +280,7 @@ async function deleteFile(op: Op, fileIdArg: string | undefined, dryRun: boolean
   return ok(
     `pages: deleted ${what}: in the team's trash${row?.willBeDeletedAt ? ` until ${when(row.willBeDeletedAt)}, when Penpot purges it` : ' until Penpot purges it'}.` +
       (shared
-        ? ` It was a shared library: ${absorbNote(consumers)} (in a few seconds, in the background); a restore brings it back unshared and unlinked.`
+        ? ` It was a shared library: ${absorbNote(consumers, users.trashed)} (in a few seconds, in the background); a restore brings it back unshared and unlinked.`
         : '') +
       ` ${NOT_UNDOABLE}: pages({fileId:"${file.id}", ops:[{op:"restore-file"}]}) restores it until then.` +
       (viewer?.fileId === file.id
@@ -277,17 +290,21 @@ async function deleteFile(op: Op, fileIdArg: string | undefined, dryRun: boolean
 }
 
 /**
- * How long ago the file was deleted: this process's own record, else read
- * off `willBeDeletedAt` (the deletion time plus the team's retention, a
- * whole number of days), allowing a minute of clock skew.
+ * How long ago the file was deleted: this process's own record, else an
+ * estimate read off `willBeDeletedAt` — the deletion time plus the team's
+ * retention, which Penpot sets in whole days (7, 30, 90) or the instance's
+ * deletion delay, so taken as whole hours: the age is the remainder past
+ * an hour, and one under a minute short of the hour counts as just now
+ * (our clock behind Penpot's). A deletion hours old reads as minutes at
+ * most, so a false "recent" costs one short watch, never a missed job.
  */
 function deletionAge(row: DeletedRow): number | undefined {
   const mine = deletions.get(row.id);
   if (mine) return Date.now() - mine.at;
   const purge = Date.parse(row.willBeDeletedAt ?? '');
   if (!Number.isFinite(purge)) return undefined;
-  const r = (((Date.now() - purge) % DAY_MS) + DAY_MS) % DAY_MS;
-  return r > DAY_MS - 60_000 ? 0 : r;
+  const r = (((Date.now() - purge) % HOUR_MS) + HOUR_MS) % HOUR_MS;
+  return r > HOUR_MS - SKEW_MS ? 0 : r;
 }
 
 async function restoreFile(fileIdArg: string | undefined, dryRun: boolean | undefined) {
@@ -326,18 +343,17 @@ async function restoreFile(fileIdArg: string | undefined, dryRun: boolean | unde
   const inTrash = async () => (await trashOf(call, team.id)).some((r) => r.id === fileIdArg);
   await restore();
   ctx.store.invalidate(fileIdArg as Uuid);
+  fileRestored(fileIdArg);
   deletions.delete(fileIdArg);
   const done = `pages: restored ${what} into project ${row.projectId ?? '?'} (team "${team.name}").`;
   const tail = `${library} ${NOT_UNDOABLE}: delete-file moves it back to the trash.`;
 
   // Penpot's delete job of a recent deletion marks the file deleted again
-  // when it runs: watch for it, then restore again (that one sticks).
+  // when it runs (live: 3-5 s after it): watch for it while it is due,
+  // check once while it may be late, then restore again (that one sticks).
   const age = deletionAge(row);
   if (age === undefined || age >= RESTORE_WATCH.settleMs) return ok(done + tail);
-  const until = Date.now() + RESTORE_WATCH.settleMs - age;
-  while (Date.now() < until) {
-    await sleep(RESTORE_WATCH.pollMs);
-    if (!(await inTrash())) continue;
+  const again = async (): Promise<ToolResult> => {
     await restore();
     await sleep(RESTORE_WATCH.confirmMs);
     ctx.store.invalidate(fileIdArg as Uuid);
@@ -346,17 +362,33 @@ async function restoreFile(fileIdArg: string | undefined, dryRun: boolean | unde
         `pages: restore-file: ${what} was restored twice and Penpot moved it back to the trash both times (its background delete job). Try restore-file again in a minute.`,
       );
     return ok(
-      `${done} It was deleted ${Math.round(age / 1000)} s before: Penpot's background delete job then moved it back to the trash, so it was restored a second time, after that job; still restored ${Math.round(RESTORE_WATCH.confirmMs / 100) / 10} s later.${tail}`,
+      `${done} It was deleted about ${Math.round(age / 1000)} s before: Penpot's background delete job then moved it back to the trash, so it was restored a second time, after that job; still restored ${Math.round(RESTORE_WATCH.confirmMs / 100) / 10} s later.${tail}`,
     );
+  };
+  if (age >= RESTORE_WATCH.expectMs) {
+    // the job has most likely run already: one check
+    await sleep(RESTORE_WATCH.confirmMs);
+    return (await inTrash()) ? again() : ok(done + tail);
+  }
+  const until = Date.now() + RESTORE_WATCH.watchMs - age;
+  while (Date.now() < until) {
+    await sleep(RESTORE_WATCH.pollMs);
+    if (await inTrash()) return again();
   }
   return ok(
-    `${done} warning: it was deleted ${Math.round(age / 1000)} s before restoring and Penpot's background delete job for it was not seen run (it usually does within 5 s); if it runs late it moves the file back to the trash: if list_files no longer shows it, restore-file again.${tail}`,
+    `${done} warning: it was deleted about ${Math.round(age / 1000)} s before restoring and Penpot's background delete job for it was not seen run within ${Math.round(RESTORE_WATCH.watchMs / 1000)} s of the deletion (it usually runs within 5 s); if it runs late it moves the file back to the trash: if list_files no longer shows it, restore-file again.${tail}`,
   );
 }
 
 // --- duplicate / move -------------------------------------------------------
 
-/** Penpot's dashboard name for a copy: "<name> (copy)", then "(copy 2)", … unused in the project. */
+/** Penpot's longest file name. */
+const MAX_FILE_NAME = 250;
+
+/**
+ * Penpot's dashboard name for a copy: "<name> (copy)", then "(copy 2)", …
+ * unused in the project; the name is cut so the whole fits Penpot's 250.
+ */
 async function copyName(call: Call, file: { name: string; projectId?: string }) {
   const used = new Set(
     file.projectId
@@ -368,7 +400,9 @@ async function copyName(call: Call, file: { name: string; projectId?: string }) 
       : [],
   );
   for (let n = 1; ; n++) {
-    const candidate = `${file.name} (copy${n > 1 ? ` ${n}` : ''})`;
+    const suffix = ` (copy${n > 1 ? ` ${n}` : ''})`;
+    const base = file.name.slice(0, MAX_FILE_NAME - suffix.length).replace(/[\uD800-\uDBFF]$/, '');
+    const candidate = `${base}${suffix}`;
     if (!used.has(candidate)) return candidate;
   }
 }
@@ -408,13 +442,34 @@ async function moveFile(op: Op, fileIdArg: string | undefined, dryRun: boolean |
   });
   const what = `file "${file.name}" ${file.id} from project ${file.projectId ?? '?'} to project "${project.name}" ${projectId}`;
   const crossTeam = !!(project.teamId && file.teamId && project.teamId !== file.teamId);
-  // Penpot drops every library link that would cross teams (move-files)
+  // Penpot drops the library links that would cross teams, of the files in
+  // the source and destination projects only (move-files,
+  // sql:delete-broken-relations): the moved file's own links to the old
+  // team's libraries and, for a library, its users in its old project.
   const consumers =
     crossTeam && (await isShared(call, file.id, file.teamId))
-      ? await liveConsumers(call, file.id, file.teamId)
+      ? (await consumersOf(call, file.id, file.teamId)).live
       : [];
+  const sameProject = new Set(
+    consumers.length && file.projectId
+      ? (
+          await call<Array<{ id: string }>>('get-project-files', {
+            projectId: file.projectId,
+          }).catch(() => [])
+        ).map((f) => f.id)
+      : [],
+  );
+  const unlinked = consumers.filter((c) => sameProject.has(c.id));
+  const kept = consumers.filter((c) => !sameProject.has(c.id));
   const dropped = crossTeam
-    ? ` Another team: Penpot drops its links to the old team's libraries${consumers.length ? `, and the links of the ${consumers.length} file(s) of the old team using it as a library (${names(consumers)}): they keep their copies of its components, no longer linked to it` : ''}; moving it back does not relink them (library link does).`
+    ? ` Another team: Penpot drops its links to the old team's libraries` +
+      (unlinked.length
+        ? `, and the links of the ${unlinked.length} file(s) of its old project using it as a library (${names(unlinked)}): they keep their copies of its components, no longer linked to it`
+        : '') +
+      (kept.length
+        ? `; the ${kept.length} file(s) of the old team's other projects using it (${names(kept)}) keep their link, to a library now in another team`
+        : '') +
+      '. Moving it back does not relink what was dropped (library link does).'
     : '';
   if (dryRun) return ok(`pages: dry run: would move ${what}.${dropped}`);
   if (consumers.length && op['force'] !== true)

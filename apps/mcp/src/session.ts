@@ -157,6 +157,11 @@ export function fileNotFound(fileId: string | undefined): void {
   if (fileId) forgetFile(fileId);
 }
 
+/** `fileId` is back (restore-file): no "no longer exists" warning for it. */
+export function fileRestored(fileId: string): void {
+  if (goneFile === fileId) goneFile = undefined;
+}
+
 /** The session file found gone since the last call (once). */
 export function takeGoneFile(): string | undefined {
   const g = goneFile;
