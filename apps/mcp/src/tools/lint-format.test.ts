@@ -135,4 +135,13 @@ describe('fitLintText', () => {
     expect(text.split('\n').at(-1)).toBe('fix: tokens(…)');
     expect(text).toContain('error contrast');
   });
+
+  it('a cap under the header and summary drops the fix line first, then says so', () => {
+    const fix = `fix: ${'x'.repeat(300)}`;
+    const text = fitLintText(['lint: head'], lines, all, 300, [fix]);
+    expect(text.length).toBeLessThanOrEqual(300);
+    expect(text).toContain('fix: (left out: over maxChars)');
+    const tiny = fitLintText(['lint: head'], lines, all, 50, [fix]);
+    expect(tiny).toMatch(/maxChars 50 is under the header and summary \(\d+ chars\)/);
+  });
 });

@@ -74,6 +74,9 @@ function trackTokens(v: string): string[] {
  * CSS `grid-template-columns` / `-rows` (`"1fr 200px auto 25%"`,
  * `repeat(3, 1fr)`) → Penpot grid tracks; a list of tracks passes as given.
  */
+/** Tracks a `repeat()` (nested or not) may expand to. */
+const MAX_TRACKS = 1000;
+
 function tracks(target: string): Alias {
   return (v) => {
     if (Array.isArray(v) && v.every((t) => t && typeof t === 'object')) return { [target]: v };
@@ -87,6 +90,7 @@ function tracks(target: string): Alias {
           for (let i = 0; i < Number(rep[1]); i++) {
             const err = read(rep[2]!);
             if (err) return err;
+            if (out.length > MAX_TRACKS) return `more than ${MAX_TRACKS} tracks`;
           }
           continue;
         }

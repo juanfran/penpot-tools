@@ -2014,6 +2014,11 @@ describe('read tools', () => {
         outputPath: join(dir, 'card.png'),
       });
       expect(wrong.text).toContain('must end in .jpg or .jpeg');
+      const unknown = await h!.callTool('get_screenshot', {
+        shapeId: fx.ids.card,
+        outputPath: join(dir, 'card.gif'),
+      });
+      expect(unknown.text).toContain('must end in .png or .jpg or .jpeg or .webp');
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

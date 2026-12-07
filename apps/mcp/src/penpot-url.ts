@@ -32,7 +32,8 @@ export interface PenpotUrlIds {
 
 /** A value passed as `fileId` that is a link, not an id. */
 export function looksLikeUrl(v: unknown): v is string {
-  return typeof v === 'string' && (/^\s*https?:\/\//i.test(v) || /[?&#]file-id=/.test(v));
+  // any scheme (refused below unless http/https) or a bare `?…` / `#…` fragment
+  return typeof v === 'string' && (/^\s*[a-z][a-z0-9+.-]*:/i.test(v) || /^\s*[?#]/.test(v));
 }
 
 /** Every value of every query parameter of `raw`: its search and its hash route's. */
@@ -69,6 +70,11 @@ function paramsOf(raw: string): { params: Map<string, string[]>; path: string; o
 
 /** The ids a Penpot link names. Throws when it names no file. */
 export function parsePenpotUrl(raw: string): PenpotUrlIds {
+  const scheme = /^\s*([a-z][a-z0-9+.-]*):/i.exec(raw)?.[1]?.toLowerCase();
+  if (scheme && scheme !== 'http' && scheme !== 'https')
+    throw new Error(
+      `fileId: a ${scheme}: link is not a Penpot link; pass an http(s) Penpot URL (address bar or "Copy link"), a "?file-id=…" fragment or the file id.`,
+    );
   const { params, path, origin } = paramsOf(raw);
   const one = (k: string) => params.get(k)?.find((v) => UUID.test(v));
   let fileId = one('file-id');
@@ -127,7 +133,14 @@ export function applyPenpotUrl(tool: string, args: unknown): void {
   a['fileId'] = ids.fileId;
   const notes: string[] = [];
   const base = getPenpotBase();
-  if (ids.origin && !base.startsWith(ids.origin))
+  const baseOrigin = (() => {
+    try {
+      return new URL(base).origin;
+    } catch {
+      return base;
+    }
+  })();
+  if (ids.origin && ids.origin !== baseOrigin)
     notes.push(`the link is on ${ids.origin}; this server reads ${base}: its ids were used there.`);
   if (ids.pageId && keys.has('pageId')) {
     if (a['pageId'] === undefined) a['pageId'] = ids.pageId;

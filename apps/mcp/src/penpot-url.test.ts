@@ -61,6 +61,16 @@ describe('parsePenpotUrl', () => {
       /this link names no file/,
     );
     expect(looksLikeUrl(F)).toBe(false);
+    // only http(s) links (or a bare ?… / #… fragment)
+    for (const bad of [
+      `javascript:alert(1)//?file-id=${F}`,
+      `file:///etc/passwd?file-id=${F}`,
+      `data:text/html,?file-id=${F}`,
+    ]) {
+      expect(looksLikeUrl(bad), bad).toBe(true);
+      expect(() => parsePenpotUrl(bad), bad).toThrow(/is not a Penpot link/);
+    }
+    expect(parsePenpotUrl(`#/workspace?file-id=${F}`)).toMatchObject({ fileId: F });
     expect(looksLikeUrl(`https://design.penpot.app/#/view?file-id=${F}`)).toBe(true);
   });
 });
@@ -129,6 +139,19 @@ describe('a link passed as fileId', () => {
       `the link names board(s) ${a.id}: edit does not take them from a link; use them as ids in its ops.`,
     );
     expect(res.text).toContain('the link is on https://design.penpot.app; this server reads');
+    // same host, another port (`:3450` vs `:34500`): another instance, not a prefix match
+    const u = new URL(h!.penpot.url);
+    const elsewhere = `${u.protocol}//${u.hostname}:${u.port.slice(0, 4)}`;
+    const port = await h!.callTool('find', {
+      fileId: `${elsewhere}/#/workspace?file-id=${other.id}`,
+      selector: { type: 'frame' },
+    });
+    expect(port.text).toContain(`the link is on ${elsewhere};`);
+    const same = await h!.callTool('find', {
+      fileId: `${h!.penpot.url}/#/workspace?file-id=${other.id}`,
+      selector: { type: 'frame' },
+    });
+    expect(same.text).not.toContain('the link is on');
     expect(res.text).toContain(`target: file "Other" ${other.id}`);
   });
 
