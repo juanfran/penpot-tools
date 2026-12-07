@@ -819,8 +819,14 @@ export interface IconDefs {
   count: number;
   /** Each copy (the `<svg>` / component element) → its definition's name. */
   uses: Map<HElement, string>;
-  /** Definition name → characters of its definition. */
-  sizes: Map<string, number>;
+  /** Definition name → its size (see {@link IconSize}). */
+  sizes: Map<string, IconSize>;
+}
+
+/** The characters of an icon's definition, and of its drawing in place (a code that draws it once). */
+export interface IconSize {
+  def: number;
+  inline: number;
 }
 
 /**
@@ -908,7 +914,7 @@ export function dedupeIcons(
   const clash = new Set([...RESERVED_COMPONENT_NAMES, ...[...taken].map(pascal)]);
   const defs: string[] = [];
   const uses = new Map<HElement, string>();
-  const sizes = new Map<string, number>();
+  const sizes = new Map<string, IconSize>();
   for (const [key, list] of groups) {
     if (list.length < 2) continue;
     const first = list[0]!;
@@ -925,7 +931,11 @@ export function dedupeIcons(
       const attrs = `${viewBox ? ` viewBox="${viewBox}"` : ''}${fill ? ` fill="${fill}"` : ''}`;
       const def = `function ${name}(props) {\n  return <svg${attrs} {...props}>${inner}</svg>;\n}`;
       defs.push(def);
-      sizes.set(name, def.length);
+      // in place: `<svg viewBox fill …>inner</svg>` instead of `<Name … />`
+      sizes.set(name, {
+        def: def.length,
+        inline: inner.length + attrs.length + 2 * 'svg'.length - name.length + 3,
+      });
       for (const el of list) {
         uses.set(el, name);
         el.name = name;
@@ -941,7 +951,8 @@ export function dedupeIcons(
       used.add(id);
       const def = `<symbol id="${id}"${viewBox ? ` viewBox="${viewBox}"` : ''} overflow="visible">${inner}</symbol>`;
       defs.push(def);
-      sizes.set(id, def.length);
+      // in place: the svg's children instead of its `<use>`
+      sizes.set(id, { def: def.length, inline: inner.length - `<use href="#${id}" />`.length });
       for (const el of list) {
         uses.set(el, id);
         el.children = [

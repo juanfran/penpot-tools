@@ -781,7 +781,8 @@ describe('outline sizes', () => {
     expect(r.sizeByShapeId['icons']!).toBeGreaterThan(symbol);
     // each size is close to that layer's own export (its own build)
     const objects = page(w, [icons, plain, ...icon('i1', 0), ...icon('i2', 20)]);
-    for (const id of ['icons', 'plain']) {
+    // i1 draws the icon once: its own export has it in place, not as a symbol
+    for (const id of ['icons', 'plain', 'i1']) {
       const own = await code(objects, id);
       const real = own.code.length + own.css.length + own.designCss.length;
       const est = r.sizeByShapeId[id]!;

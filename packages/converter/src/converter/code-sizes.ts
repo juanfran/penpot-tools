@@ -2,18 +2,21 @@
  * The size of each layer's own code export, read off ONE build of the whole
  * page (MCP `get_html` outline past `maxChars`). A layer's own export is its
  * markup at the top level (re-indented), the CSS rules its subtree uses, the
- * design-block vars and typography classes those use, and the definitions
- * of the repeated icons it draws: each is summed per subtree, counted once.
+ * design-block vars and typography classes those use, and the repeated
+ * icons it draws: each is summed per subtree, counted once (an icon drawn
+ * twice or more is defined once; drawn once, its own export has it in place).
  *
  * The formatter's output is modelled, not run (formatting is most of the
- * cost of a build): one line per element (two with element children),
- * indented two spaces per level from the layer, and an opening tag past 80
- * columns written one attribute per line. Within a few percent of the
- * layer's own build; callers that promise a size measure the ones that
- * matter (see apps/mcp outline.ts).
+ * cost of a build): one line per element (two with element children; a
+ * text leaf past the print width three), indented two spaces per level from
+ * the layer, an opening tag past oxfmt's 100 columns written one attribute
+ * per line, a CSS comma list past them one item per line. Real / estimate
+ * is 0.83–1.11 on five real pages in every mode; callers that promise a
+ * size measure the ones that matter (see apps/mcp outline.ts).
  */
 import { type HElement, type HNode, parseFragment, splitTopLevel } from './utils/html-tree';
 import { cssVarKey } from './tokens';
+import type { IconSize } from './code-export';
 
 export interface PartSizeInput {
   /** The classed markup with `data-id`s, before they are stripped. */
@@ -28,15 +31,18 @@ export interface PartSizeInput {
   /** Design-block vars → value; `mixed` ones carry a comment. */
   vars: Map<string, string>;
   mixed: Set<string>;
-  /** Repeated icons: definition name (symbol id / component) → its characters. */
-  iconDefs: Map<string, number>;
+  /** Repeated icons: definition name (symbol id / component) → its sizes. */
+  iconDefs: Map<string, IconSize>;
 }
 
 const VAR_NAME_RE = /var\(--((?:[\w-]|\\.)+)/g;
 const MIXED_NOTE =
   " /* the value most layers store; the others keep theirs (get_page_tokens has the token's) */";
 const UNKNOWN_NOTE = ': a design token the page holds no value for (get_page_tokens) */';
-const WRAP_COLUMNS = 80;
+/** oxfmt's print width (its default; the export passes no options). */
+const WRAP_COLUMNS = 100;
+/** The data-* attributes the export keeps (`stripDataAttrs`). */
+const KEPT_DATA_ATTRS = new Set(['data-component', 'data-variant', 'data-main']);
 
 interface Agg {
   /** Characters of the markup, data-* attributes left out, no layout. */
@@ -50,7 +56,8 @@ interface Agg {
   classes: Set<string>;
   typos: Set<string>;
   vars: Set<string>;
-  icons: Set<string>;
+  /** Icon definition → how many times the subtree draws it. */
+  icons: Map<string, number>;
 }
 
 function ruleSize(selector: string, decls: string): { len: number; vars: string[] } {
@@ -58,13 +65,24 @@ function ruleSize(selector: string, decls: string): { len: number; vars: string[
     .map((d) => d.trim())
     .filter(Boolean);
   let len = `${selector} {\n}\n`.length;
-  for (const d of parts) len += `  ${d};\n`.length;
+  for (const d of parts) {
+    len += `  ${d};\n`.length;
+    // too long: a comma list (gradient stops, shadows) is one item per line
+    const commas = d.split(',').length - 1;
+    if (commas && `  ${d};`.length > WRAP_COLUMNS) len += (commas + 1) * 5 + 3 - commas;
+  }
   return { len, vars: [...decls.matchAll(VAR_NAME_RE)].map((m) => cssVarKey(m[1]!)) };
 }
 
 function union<T>(into: Set<T>, from: Set<T>): Set<T> {
   if (from.size > into.size) [into, from] = [from, into];
   for (const x of from) into.add(x);
+  return into;
+}
+
+function addCounts(into: Map<string, number>, from: Map<string, number>): Map<string, number> {
+  if (from.size > into.size) [into, from] = [from, into];
+  for (const [k, n] of from) into.set(k, (into.get(k) ?? 0) + n);
   return into;
 }
 
@@ -100,10 +118,10 @@ export function partSizes(input: PartSizeInput): Record<string, number> {
       classes: new Set(),
       typos: new Set(),
       vars: new Set(),
-      icons: new Set(),
+      icons: new Map(),
     };
     for (const [k, v] of el.attrs) {
-      if (k.startsWith('data-') && k !== 'data-component' && k !== 'data-variant') continue;
+      if (k.startsWith('data-') && !KEPT_DATA_ATTRS.has(k)) continue;
       attrCount++;
       open += ` ${k}`.length + (v === '' ? 0 : `="${v}"`.length);
       for (const m of v.matchAll(VAR_NAME_RE)) own.vars.add(cssVarKey(m[1]!));
@@ -120,14 +138,17 @@ export function partSizes(input: PartSizeInput): Record<string, number> {
           }
         }
       if (k === 'href' && el.name === 'use' && input.iconDefs.has(v.replace(/^#/, '')))
-        own.icons.add(v.replace(/^#/, ''));
+        own.icons.set(v.replace(/^#/, ''), 1);
     }
-    if (input.iconDefs.has(el.name)) own.icons.add(el.name);
+    if (input.iconDefs.has(el.name)) own.icons.set(el.name, 1);
     let agg = own;
     let elementKids = false;
-    agg.raw = open + (el.selfClosing ? 0 : `</${el.name}>`.length);
+    let text = 0;
+    const close = el.selfClosing ? 0 : `</${el.name}>`.length;
+    agg.raw = open + close;
     for (const c of el.children) {
       if (c.type === 'text') {
+        text += c.raw.trim().length;
         agg.raw += c.raw.trim().length;
         continue;
       }
@@ -141,12 +162,14 @@ export function partSizes(input: PartSizeInput): Record<string, number> {
       agg.classes = union(agg.classes, k.classes);
       agg.typos = union(agg.typos, k.typos);
       agg.vars = union(agg.vars, k.vars);
-      agg.icons = union(agg.icons, k.icons);
+      agg.icons = addCounts(agg.icons, k.icons);
     }
-    const lines = elementKids ? 2 : 1;
+    // a text leaf too long for one line: open tag, text (one level in), close tag
+    const textApart = !elementKids && text > 0 && 2 * depth + open + text + close > WRAP_COLUMNS;
+    const lines = elementKids ? 2 : textApart ? 3 : 1;
     agg.lines += lines;
-    agg.lineDepths += lines * depth;
-    if (attrCount > 1 && 2 * depth + open > WRAP_COLUMNS) {
+    agg.lineDepths += lines * depth + (textApart ? 1 : 0);
+    if (attrCount > 0 && 2 * depth + open > WRAP_COLUMNS) {
       agg.wraps += attrCount + 1;
       agg.wrapDepths += (attrCount + 1) * (depth + 1);
     }
@@ -175,7 +198,12 @@ export function partSizes(input: PartSizeInput): Record<string, number> {
     }
     for (const t of a.typos) design += typos.get(t)!.len;
     let icons = 0;
-    for (const i of a.icons) icons += input.iconDefs.get(i)!;
+    // drawn twice or more: defined once; drawn once: in place (its own
+    // export does not repeat it)
+    for (const [i, n] of a.icons) {
+      const s = input.iconDefs.get(i)!;
+      icons += n > 1 ? s.def : s.inline;
+    }
     return code + css + design + icons;
   };
 
