@@ -1337,9 +1337,9 @@ function rendererCases(): Case[] {
       edit: { ours: resize('f1', 70), editor: resizeEd('f1', 70) },
     },
     {
-      // The CLJS editor lays F out (top-down) before H has grown, so after
-      // one update F keeps its four lines; the WASM one rewraps F but leaves
-      // H at its old height. We write where a second update settles (known
+      // After one update the CLJS editor has rewrapped F's children but left
+      // F and H at their old heights; the WASM one hugs F again but leaves H
+      // at its old height. We write where a second update settles (known
       // diffs, both renderers).
       name: 'hugging column: a sibling grows, a fill wrap board rewraps',
       build: (x, y) => {
@@ -1357,7 +1357,9 @@ function rendererCases(): Case[] {
           { layoutItemHSizing: 'auto', layoutItemVSizing: 'auto' },
           h.id,
         );
-        const xs = kid('X', g, 100, 20);
+        // laid out already: Penpot <2.20 (WASM) does not lay a hug board
+        // nested in the updated root out again (the NESTED_HUG diffs)
+        const xs = kid('X', g, 100, 20, { x, y });
         const f = board(
           'F',
           x,
@@ -1864,9 +1866,18 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
       expect(oracle.errors).toEqual([]);
       if (to < CASES.length) return;
       // Text edits: the headless editor re-measures a text whose content
-      // changed when the file is opened again (its size heal), then lays it out.
-      await editor(T, pageT, []);
-      await oracle.waitIdle(3000);
+      // changed when the file is opened again (its size heal), then lays it
+      // out. The heal waits for the fonts, so it can miss one opening: open
+      // it twice, and again while an opening still changes something (at
+      // most four).
+      let before = JSON.stringify(await objs(T, pageT));
+      for (let n = 0; n < 4; n++) {
+        await editor(T, pageT, []);
+        await oracle.waitIdle(3000);
+        const after = JSON.stringify(await objs(T, pageT));
+        if (n >= 1 && after === before) break;
+        before = after;
+      }
     }, 600_000);
   }
 
