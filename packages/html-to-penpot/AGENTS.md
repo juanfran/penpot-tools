@@ -55,6 +55,13 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
    strut and every run's font and text). With `penpotBaseUrl` the page uses the instance's own
    font files (`build/fonts.ts`): unknown families map to Penpot's
    substitute, unstyled text to `sourcesanspro`.
+   Before the walk, `measure/form-controls.ts` replaces each form control
+   (content no DOM node holds) by a `div` drawn the same, at Chromium's box:
+   inputs / textarea hold their value or placeholder (its colour), a select
+   its option and a `▾`, a checkbox / radio is a bordered box (accent fill
+   and white tick / dot when checked), submit / reset inputs their label;
+   `<img data-penpot-media-*>` without `width` / `height` attributes get
+   the media size (a file image never loads in the sandbox).
    Before the walk, `measure/list-markers.ts` turns each `::marker` (pseudo
    content no DOM API reports) into elements placed where Chromium draws it:
    `outside` → the item is a flex row of a fixed-width `Marker` text (moved

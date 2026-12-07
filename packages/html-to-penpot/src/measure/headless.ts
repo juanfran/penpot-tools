@@ -3,6 +3,7 @@ import type { MeasuredNode } from '../types';
 import { WALKER_SOURCE } from './walk';
 import { LIST_MARKERS_SOURCE, listMarkerWarning } from './list-markers';
 import { packTops, TOPS_SOURCE, type TopsOptions } from './tops';
+import { FORM_CONTROLS_SOURCE } from './form-controls';
 import { autoFontsCssFor, type FetchOptions } from './font-loader';
 import {
   blockedRequestWarnings,
@@ -480,6 +481,8 @@ async function measureIn(
     // in for the natural size (the width / height attributes, which CSS
     // overrides and which give `height: auto` its aspect ratio).
     await page.evaluate(MEDIA_SIZE_SOURCE);
+    // inputs, selects, checkboxes: drawn as boxes holding their text (form-controls.ts)
+    await page.evaluate(FORM_CONTROLS_SOURCE);
 
     await page.evaluate(async () => {
       // See screenshot.ts for the rationale — `@font-face` is lazy, so we have
