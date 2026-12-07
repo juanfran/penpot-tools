@@ -333,6 +333,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
               ),
             },
           });
+          dropImageEchoes(plan.warnings, images.failed);
           // Where each root landed, read from the written file (after the layout pass).
           const created = (written: ReplicaFile | undefined) =>
             (written
@@ -461,6 +462,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           // `base` may be the (advanced) snapshot of an older read: refusals then say it is stale
           currentRevn: current.revn,
         });
+        dropImageEchoes(plan.warnings, images.failed);
         // bulk safety (bulk-guard.ts): over 50 layers removed needs confirm
         const removal = removalCheck(
           removedLayers(plan.diff, base.data.pagesIndex[pageId as never]?.objects as never, pageId),
@@ -535,4 +537,24 @@ export function registerWriteMarkupTool(server: McpServer): void {
       }
     }),
   );
+}
+
+/**
+ * A source the image step could not use is already one warning naming its
+ * element: the measuring sandbox's `blocked request` line and the builder's
+ * `not an image of this file` line about the same URL say it again.
+ */
+function dropImageEchoes(warnings: string[], failed: readonly string[]): void {
+  if (!failed.length) return;
+  const keep = warnings.filter(
+    (w) =>
+      !failed.some((u) => {
+        const short = u.slice(0, 157);
+        return (
+          w.startsWith(`blocked request to ${short}`) ||
+          (w.includes(short) && w.includes('is not an image of this file'))
+        );
+      }),
+  );
+  warnings.splice(0, warnings.length, ...keep);
 }

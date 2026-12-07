@@ -70,8 +70,8 @@ export interface MarkupImagesResult {
   failures: string[];
   /** `defer`: the images still to upload (none: absent). */
   commit?: () => Promise<{ ids: Record<string, string>; summary: string }>;
-  /** The source URLs read (each named once by `failures` when not used). */
-  sources: string[];
+  /** The source URLs that could not be used (each named once by `failures`). */
+  failed: string[];
 }
 
 interface Source {
@@ -212,8 +212,8 @@ export async function uploadMarkupImages(
   const sources = imageSources(markup);
   const failures: string[] = [];
   const media: Record<string, UploadedImage> = {};
-  const urls = sources.map((s) => s.url);
-  if (!sources.length) return { markup, media, failures, sources: urls };
+  const failed: string[] = [];
+  if (!sources.length) return { markup, media, failures, failed };
   const byUrl = new Map<string, UploadedImage>();
   const byHash = new Map<string, UploadedImage>();
   const pending: Array<{ m: UploadedImage; bytes: Uint8Array; hash: string }> = [];
@@ -252,6 +252,7 @@ export async function uploadMarkupImages(
       byUrl.set(s.url, m);
       media[m.id] = m;
     } catch (err) {
+      failed.push(s.url);
       failures.push(
         `${s.label}: image "${shortUrl(s.url)}" not uploaded (${(err as Error).message}); it stays out of the design (an empty box). Fix the source or upload it with upload_media and use src="penpot-media:<id>"`,
       );
@@ -279,7 +280,7 @@ export async function uploadMarkupImages(
       markup: out,
       media,
       failures,
-      sources: urls,
+      failed,
       ...(pending.length + reused ? { commit } : {}),
     };
   }
@@ -291,7 +292,7 @@ export async function uploadMarkupImages(
           Math.round(bytesUp / 1024),
         )
       : undefined;
-  return { markup: out, media, failures, sources: urls, ...(summary ? { summary } : {}) };
+  return { markup: out, media, failures, failed, ...(summary ? { summary } : {}) };
 }
 
 /** `<img …>` with quoted attribute values that may hold `>`. */

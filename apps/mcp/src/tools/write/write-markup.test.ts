@@ -192,6 +192,22 @@ describe('write_markup images', () => {
     expect(h.penpotClient.uploads).toHaveLength(1);
   });
 
+  it('a blocked image source is one warning, not three (verifier R1c)', async () => {
+    const s = scene();
+    h = await createTestServer({ files: [s.file] });
+    const res = await h.callTool('write_markup', {
+      mode: 'import',
+      target: s.row,
+      markup:
+        '<img data-name="Pic" src="http://127.0.0.1:9/x.png" style="width:20px;height:20px">' +
+        '<div data-name="Bg" style="width:20px;height:20px;background:url(http://127.0.0.1:9/y.png)"></div>',
+    });
+    expect(res.isError, res.text).toBe(false);
+    const about = (u: string) => res.text.split('\n').filter((l) => l.includes(u));
+    expect(about('127.0.0.1:9/x.png'), res.text).toHaveLength(1);
+    expect(about('127.0.0.1:9/y.png'), res.text).toHaveLength(1);
+  });
+
   it('a call refused while planning or by the write checks uploads nothing (verifier R1g)', async () => {
     const s = scene();
     // a board of 55 layers for the prune guard
