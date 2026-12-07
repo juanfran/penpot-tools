@@ -130,6 +130,30 @@ describe('an earlier op cannot launder a removal', () => {
   });
 });
 
+describe('write_markup patch prune', () => {
+  it('pruning more than 50 layers needs confirm; a dry run warns', async () => {
+    const { board, count } = await setup(60);
+    const before = count();
+    const read = await h!.callTool('get_html', { shapeId: board.id, editable: true });
+    const markup = read.text
+      .split('\n')
+      .filter((l) => !l.includes('data-name="Dot '))
+      .join('\n');
+    const refused = await h!.callTool('write_markup', { markup, prune: true });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain(
+      'this call removes 60 layers (over 50): refused without confirm:true (write_markup confirm)',
+    );
+    expect(count()).toBe(before);
+    const dry = await h!.callTool('write_markup', { markup, prune: true, dryRun: true });
+    expect(dry.isError, dry.text).toBe(false);
+    expect(dry.text).toContain('the real write needs confirm:true (write_markup confirm)');
+    const ok = await h!.callTool('write_markup', { markup, prune: true, confirm: true });
+    expect(ok.isError, ok.text).toBe(false);
+    expect(count()).toBe(before - 60);
+  });
+});
+
 describe('components expect', () => {
   it('an expect missed and a planner refusal are both said', async () => {
     await setup(3);

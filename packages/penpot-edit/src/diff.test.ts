@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from './apply/index.ts';
 import { diffOf } from './diff.ts';
+import { planEdit } from './ops/plan.ts';
 import { frame, makeFile, rect, seed } from './testing/fixtures.ts';
 
 const ch = (c: unknown) => c as Change;
@@ -71,6 +72,23 @@ describe('diffOf', () => {
       { kind: 'created', name: 'N', path: 'B / N' },
       { kind: 'deleted', name: 'R', path: 'A / R' },
     ]);
+  });
+});
+
+describe('diffOf: created and removed by the same plan', () => {
+  it('a duplicate deleted again reports nothing; a layer deleted with its parent is counted', () => {
+    const s = scene();
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [
+        { op: 'duplicate', ids: s.a.id },
+        { op: 'delete', ids: '$0' },
+      ],
+    });
+    expect(plan.diff.filter((d) => d.kind === 'created')).toEqual([]);
+    expect(plan.diff.filter((d) => d.kind === 'deleted')).toEqual([]);
+    const del = planEdit(s.f, { pageId: s.p, ops: [{ op: 'delete', ids: s.a.id }] });
+    expect(del.diff.map((d) => `${d.kind} ${d.name}`).sort()).toEqual(['deleted A', 'deleted R']);
   });
 });
 

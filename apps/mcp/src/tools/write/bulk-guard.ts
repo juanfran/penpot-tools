@@ -87,6 +87,8 @@ export function removalCheck(
   removed: readonly string[],
   ops: readonly GuardOp[],
   dryRun: boolean | undefined,
+  /** Where the consent goes (write_markup: the call's own `confirm`). */
+  where = 'on the op that removes them',
 ): { error?: string; warning?: string } {
   if (removed.length <= CONFIRM_OVER || ops.some((o) => o.confirm === true)) return {};
   const removers = ops
@@ -105,9 +107,8 @@ export function removalCheck(
     )
     .map(({ o, i }) => `#${i} ${o.op}`);
   const what = `this call removes ${removed.length} layers (over ${CONFIRM_OVER})${removers.length ? `, by op ${removers.join(', ')}` : ''}`;
-  if (dryRun)
-    return { warning: `${what}: the real write needs confirm:true on the op that removes them` };
+  if (dryRun) return { warning: `${what}: the real write needs confirm:true ${where}` };
   return {
-    error: `${what}: refused without confirm:true on the op that removes them. Check what it removes first (dryRun:true lists it), then resend with confirm:true`,
+    error: `${what}: refused without confirm:true ${where}. Check what it removes first (dryRun:true lists it), then resend with confirm:true`,
   };
 }
