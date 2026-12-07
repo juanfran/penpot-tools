@@ -221,6 +221,97 @@ describe('download_asset layer exports', () => {
     expect(res.text).toMatch(/"Outlined" svg: not exported/);
   });
 
+  it('long non-Latin names are written (bytes, not characters, are cut)', async () => {
+    const file = makeFile();
+    file.name = 'Long';
+    const g = group({ name: 'Иконка стрелки '.repeat(20), x: 0, y: 0, width: 24, height: 24 });
+    const d = rect({
+      name: 'Dot',
+      parentId: g.id,
+      x: 4,
+      y: 4,
+      width: 16,
+      height: 16,
+      fills: [{ fillColor: '#123456', fillOpacity: 1 }],
+    });
+    seed(file, file.pageId, [g, d]);
+    h = await createTestServer({ files: [file] });
+    dir = await mkdtemp(join(tmpdir(), 'export-'));
+    const res = await h.callTool('download_asset', {
+      shapeIds: [g.id],
+      format: 'both',
+      scale: 2,
+      dir,
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/exported 2 of 2 file/);
+  }, 60_000);
+
+  it("content past the box (a board that shows it, a stroke past a group) is not the converter's", async () => {
+    const file = makeFile();
+    file.name = 'Overflow';
+    const board = frame({
+      name: 'Shows content',
+      x: 0,
+      y: 0,
+      width: 40,
+      height: 40,
+      fills: [{ fillColor: '#eeeeee', fillOpacity: 1 }],
+      clipContent: false,
+    });
+    const child = rect({
+      name: 'Past',
+      parentId: board.id,
+      frameId: board.id,
+      x: 20,
+      y: 20,
+      width: 40,
+      height: 40,
+      fills: [{ fillColor: '#ff0000', fillOpacity: 1 }],
+    });
+    const clipping = frame({
+      name: 'Clips',
+      x: 100,
+      y: 0,
+      width: 40,
+      height: 40,
+      fills: [{ fillColor: '#eeeeee', fillOpacity: 1 }],
+    });
+    const cut = rect({
+      name: 'Cut',
+      parentId: clipping.id,
+      frameId: clipping.id,
+      x: 120,
+      y: 20,
+      width: 40,
+      height: 40,
+      fills: [{ fillColor: '#ff0000', fillOpacity: 1 }],
+    });
+    const g = group({ name: 'Edge', x: 200, y: 0, width: 24, height: 24 });
+    const edge = rect({
+      name: 'Stroked',
+      parentId: g.id,
+      x: 200,
+      y: 0,
+      width: 24,
+      height: 24,
+      strokes: [{ strokeColor: '#000000', strokeWidth: 2, strokeAlignment: 'center' }],
+    });
+    seed(file, file.pageId, [board, child, clipping, cut, g, edge]);
+    h = await createTestServer({ files: [file] });
+    dir = await mkdtemp(join(tmpdir(), 'export-'));
+    const res = await h.callTool('download_asset', {
+      shapeIds: [board.id, clipping.id, g.id],
+      format: 'svg',
+      dir,
+    });
+    // only the clipping board is exact in the converter (its svg clips as Penpot does)
+    expect(res.text).toMatch(/exported 1 of 3 file/);
+    expect(res.text).toContain(`→ ${join(dir, 'clips.svg')}`);
+    expect(res.text).toMatch(/"Shows content" svg: not exported/);
+    expect(res.text).toMatch(/"Edge" svg: not exported/);
+  });
+
   it("the cap counts the selector's set (selector.limit) and points at batches that work", async () => {
     const file = makeFile();
     file.name = 'Many';
@@ -297,6 +388,19 @@ describe('export helpers', () => {
     expect(slug('Иконка / Стрелка')).toBe('иконка-стрелка');
     expect(slug('图标 2')).toBe('图标-2');
     expect(slug('///')).toBe('');
+  });
+
+  it('slug: at most 200 UTF-8 bytes, cut between characters; Windows-reserved names get a "-"', () => {
+    const long = slug('Иконка '.repeat(60));
+    expect(Buffer.byteLength(long)).toBeLessThanOrEqual(200);
+    expect(Buffer.byteLength(long)).toBeGreaterThan(190);
+    expect(long).toMatch(/^(иконка-)+[иконка]+$/u);
+    expect(slug('😀'.repeat(80))).toBe('');
+    const cjk = slug('图'.repeat(100));
+    expect(Buffer.byteLength(cjk)).toBe(198);
+    expect(slug('CON')).toBe('con-');
+    expect(slug('Lpt1')).toBe('lpt1-');
+    expect(slug('Console')).toBe('console');
   });
 
   it('uniqueNames: suffixes never take a name another layer holds', () => {
