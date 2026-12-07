@@ -6,6 +6,7 @@ import { extractTokens } from '../converter/tokens';
 import { getPage } from './utils';
 import { mount } from './mount';
 import { codeExportInline, type CodeLibrary } from '../converter/shape-code';
+import { expandComponentRefs } from '../converter/component-refs';
 import type { Shape } from '../penpot.types';
 
 // Deterministic placeholder for image fills so screenshots don't depend on network.
@@ -414,6 +415,31 @@ describe('code-export output matches the read-mode baselines', () => {
       libraryFromRefs(page.objects),
     );
     const el = await mount({ html, css, fonts, tokens });
+    await expect(el).toMatchScreenshot(baseline);
+  });
+});
+
+// `components: 'reference'`: each repeated component defined once, every copy
+// a reference with its props. Expanded, it must draw the inline code exactly:
+// the SAME baselines.
+describe('component references expand to the same drawing', () => {
+  const cases: [fixture: string, shapeId: string, baseline: string, withTokens?: boolean][] = [
+    // NavItem ×4: a text prop, a style prop, a slot (the icon)
+    ['nav-sidebar', 'sidebar', 'nav-sidebar'],
+  ];
+
+  it.each(cases)('%s (%s)', async (fixture, shapeId, baseline, withTokens) => {
+    const page = getPage(fixture);
+    const tokens = withTokens ? extractTokens(page.objects) : undefined;
+    const { html, css, fonts } = await codeExportInline(
+      page.objects[shapeId],
+      page.objects,
+      { ...ctx, tokens, compact: true },
+      libraryFromRefs(page.objects),
+      'reference',
+    );
+    expect(html).toMatch(/data-use="/);
+    const el = await mount({ html: expandComponentRefs(html), css, fonts, tokens });
     await expect(el).toMatchScreenshot(baseline);
   });
 });

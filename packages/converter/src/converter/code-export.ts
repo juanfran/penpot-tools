@@ -86,6 +86,12 @@ export interface ComponentUse {
   count: number;
   /** Ids of the copies, in document order. */
   ids: string[];
+  /** `components: 'reference'`: defined once under this name (`data-define` / function). */
+  definedAs?: string;
+  /** Its props. */
+  props?: string[];
+  /** The definition is the main (else a copy). */
+  fromMain?: boolean;
 }
 
 export interface ExportPassResult {
@@ -833,7 +839,7 @@ export interface IconSize {
  * Names a JSX icon component must not take: React's own and common globals
  * (`function Image` would shadow the DOM constructor, `React` the import).
  */
-const RESERVED_COMPONENT_NAMES = new Set([
+export const RESERVED_COMPONENT_NAMES = new Set([
   'React',
   'Fragment',
   'Component',
