@@ -73,6 +73,7 @@ export const FORM_CONTROLS_SOURCE = String.raw`(() => {
     if (cs.display === 'none') continue;
     const r = el.getBoundingClientRect();
     const box = document.createElement('div');
+    box.setAttribute('data-penpot-control', '');
     for (const p of BOX) box.style.setProperty(p, cs.getPropertyValue(p));
     // The size the CSS asks for: a relative one (width:100%, stretch) is kept,
     // an axis the parent stretches is left to it; anything else is
