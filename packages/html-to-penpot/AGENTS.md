@@ -293,6 +293,9 @@ written on N boards with a border: …`), not one per board. The markup
   (`physicalJustify`): `flex-start` / `normal` at the main start (right of a
   row-reverse or rtl row, bottom of a column-reverse), `start` / `end` by the
   writing direction only, `left` / `right` physical (`start` in a column).
+  `space-between` with one in-flow item is `flex-start` (CSS's fallback;
+  Penpot packs a lone item at its start); a wrapping reversed flow with a
+  one-item line is warned (one justify for every line).
   A **wrapping** reversed flow (rtl row, row-reverse, column-reverse) is a
   plain `row` / `column` with its children ordered as Chromium drew them,
   line by line (`linesInVisualOrder`): Penpot's reverse would put the last

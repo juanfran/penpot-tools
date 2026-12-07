@@ -156,4 +156,39 @@ describe('import: justify-content on every flex direction, ltr and rtl', () => {
     );
     expect(off).toEqual([]);
   });
+
+  it('one item with space-between packs at the flow start, as flex-start (verifier R6a)', async () => {
+    const names: string[] = [];
+    const boards: string[] = [];
+    for (const d of ['row', 'row-reverse', 'column', 'column-reverse'])
+      for (const w of ['ltr', 'rtl'])
+        for (const j of ['space-between', 'space-around', 'space-evenly'])
+          for (const wrap of ['nowrap', 'wrap']) {
+            const id = `${d}-${w}-${j}-${wrap}`;
+            names.push(`${id}-K1`);
+            boards.push(
+              `<div dir="${w}" data-name="${id}" style="display:flex;flex-wrap:${wrap};flex-direction:${d};justify-content:${j};width:300px;height:120px">${item(`${id}-K1`)}</div>`,
+            );
+          }
+    const off = await matchesChromium(
+      `<div data-name="All" style="display:flex;flex-direction:column;gap:4px;width:300px">${boards.join('')}</div>`,
+      names,
+    );
+    expect(off).toEqual([]);
+  });
+
+  it('a wrapping reversed flow whose last line holds one item (space-between) is warned', async () => {
+    const file = makeFile();
+    const kids = ['K1', 'K2', 'K3', 'K4'].map((k) => item(`W-${k}`)).join('');
+    const plan = await planMarkupImport({
+      file,
+      pageId: file.pageId,
+      markup: `<div dir="rtl" data-name="W" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;width:200px">${kids}</div>`,
+      position: { x: 0, y: 0 },
+      build: { autoLoadFonts: false },
+    });
+    expect(plan.warnings.join('\n')).toMatch(
+      /"W".*a line with one item: CSS packs it at the flow start \(right\), Penpot at the left/,
+    );
+  });
 });
