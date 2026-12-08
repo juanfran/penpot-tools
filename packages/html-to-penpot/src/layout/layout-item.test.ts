@@ -49,6 +49,28 @@ describe('textGrowForSizing', () => {
 const row = style({ display: 'flex', flexDirection: 'row', alignItems: 'normal' });
 
 describe('flexLayoutFromComputed', () => {
+  it('space-around / space-evenly with a main-axis gap is warned: Penpot takes the gap as a minimum (verifier R6a)', () => {
+    const box = { rect: { x: 0, y: 0, width: 26, height: 20 } };
+    const items = [box, box, box];
+    const run = (o: Record<string, string>, n = items) => {
+      const warnings: string[] = [];
+      flexLayoutFromComputed(style({ display: 'flex', ...o }), warnings, n);
+      return warnings.filter((w) => /gap/.test(w));
+    };
+    for (const j of ['space-evenly', 'space-around'])
+      expect(run({ justifyContent: j, columnGap: '4px' }), j).toEqual([
+        `justify-content: ${j} with a 4px gap: Penpot spaces the items evenly and takes the gap as a minimum only, so they sit up to 4px off the browser's places (a 0 gap matches)`,
+      ]);
+    // the gap of the other axis, no gap, one item, other keywords: nothing to say
+    expect(run({ justifyContent: 'space-evenly', rowGap: '4px' })).toEqual([]);
+    expect(run({ justifyContent: 'space-evenly' })).toEqual([]);
+    expect(run({ justifyContent: 'space-evenly', columnGap: '4px' }, [box])).toEqual([]);
+    expect(run({ justifyContent: 'space-between', columnGap: '4px' })).toEqual([]);
+    expect(
+      run({ flexDirection: 'column', justifyContent: 'space-around', rowGap: '6px' }),
+    ).toHaveLength(1);
+  });
+
   it('writes Penpot attribute names, wrap, align-content, gaps and padding + border', () => {
     const f = flexLayoutFromComputed(
       style({
