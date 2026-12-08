@@ -831,6 +831,108 @@ const THEME_UTILITIES: Record<string, Record<string, string>> = {
   radius: { 'border-radius': 'rounded' },
 };
 
+const SIZES = [
+  'xs',
+  'sm',
+  'base',
+  'md',
+  'lg',
+  'xl',
+  ...[2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${n}xl`),
+];
+const STYLES = ['solid', 'dashed', 'dotted', 'double', 'hidden', 'none'];
+/**
+ * Names Tailwind already reads as another utility after the prefix
+ * (`rounded-s` is the start corners, `text-lg` a font size, `border-t` a
+ * side's width): a theme var of that name keeps the `var()` form.
+ */
+const TAKEN: Record<string, ReadonlySet<string>> = {
+  rounded: new Set([
+    's',
+    'e',
+    't',
+    'r',
+    'b',
+    'l',
+    'ss',
+    'se',
+    'ee',
+    'es',
+    'tl',
+    'tr',
+    'br',
+    'bl',
+    'full',
+    'none',
+  ]),
+  text: new Set([
+    ...SIZES,
+    'left',
+    'center',
+    'right',
+    'justify',
+    'start',
+    'end',
+    'wrap',
+    'nowrap',
+    'balance',
+    'pretty',
+    'clip',
+    'ellipsis',
+    'shadow',
+  ]),
+  bg: new Set([
+    'fixed',
+    'local',
+    'scroll',
+    'cover',
+    'contain',
+    'auto',
+    'none',
+    'repeat',
+    'no-repeat',
+    'repeat-x',
+    'repeat-y',
+    'repeat-round',
+    'repeat-space',
+    'top',
+    'bottom',
+    'left',
+    'right',
+    'center',
+    'left-top',
+    'left-bottom',
+    'right-top',
+    'right-bottom',
+    'clip',
+    'origin',
+    'blend',
+    'linear',
+    'radial',
+    'conic',
+    'size',
+    'position',
+    'image',
+  ]),
+  border: new Set([
+    ...STYLES,
+    'x',
+    'y',
+    't',
+    'r',
+    'b',
+    'l',
+    's',
+    'e',
+    'collapse',
+    'separate',
+    'spacing',
+  ]),
+  outline: new Set([...STYLES, 'offset']),
+  fill: new Set(['none']),
+  stroke: new Set(['none']),
+};
+
 /**
  * `background-color: var(--color-accent, #4f46e5)` → `bg-accent`: a whole
  * value that is a design var of a Tailwind theme namespace (`--color-*`,
@@ -838,10 +940,10 @@ const THEME_UTILITIES: Record<string, Record<string, string>> = {
  * get_page_tokens({format:'tailwind'}) exports the same names. Else null.
  */
 function themeUtility(prop: string, value: string, theme: TailwindTheme): string | null {
-  const m = /^var\(--((color|radius)-([A-Za-z0-9-]+))(?:\s*,.*)?\)$/.exec(value.trim());
+  const m = /^var\(--((color|radius)-([A-Za-z][A-Za-z0-9-]*))(?:\s*,.*)?\)$/.exec(value.trim());
   if (!m) return null;
   const prefix = THEME_UTILITIES[m[2]!]![prop];
-  if (!prefix || !theme.has(m[1]!)) return null;
+  if (!prefix || !theme.has(m[1]!) || TAKEN[prefix]?.has(m[3]!)) return null;
   theme.used.add(m[1]!);
   return `${prefix}-${m[3]}`;
 }

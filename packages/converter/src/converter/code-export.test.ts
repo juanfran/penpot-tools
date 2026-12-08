@@ -916,6 +916,20 @@ describe('token names with characters a CSS name cannot hold', () => {
     expect(r.code).toContain('var(--space-md');
     expect(r.designCss).toMatch(/@theme \{[^}]*--color-accent: #4f46e5;[^}]*--radius-card: 12px;/);
     expect(r.designCss).toMatch(/:root \{[^}]*--space-md: 16px;/);
+    // a name Tailwind reads as another utility (`rounded-s`: the start
+    // corners) keeps the var
+    const small = {
+      ...card,
+      appliedTokens: { r1: 'radius.s', r2: 'radius.s', r3: 'radius.s', r4: 'radius.s' },
+    } as Shape;
+    const s = await shapeToCode(small, page(small), withMap, {
+      format: 'html',
+      styling: 'tailwind',
+      library: { tokens: { 'radius.s': { type: 'border-radius', resolved: 12 } } },
+    });
+    expect(s.code).not.toMatch(/\brounded-s\b/);
+    expect(s.code).toContain('var(--radius-s');
+    expect(s.designCss).not.toContain('@theme');
     // without the design system loaded (the viewer's export) the vars stay
     const plain = await shapeToCode(card, objects, withMap, {
       format: 'html',
