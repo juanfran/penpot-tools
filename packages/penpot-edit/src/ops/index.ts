@@ -8,16 +8,49 @@ export {
   type FinalizeOptions,
 } from './context.ts';
 export { SET_KEYS, replaceText } from './props.ts';
+export {
+  ACTION_TYPES,
+  EVENT_TYPES,
+  EXPORT_FORMATS,
+  OVERLAY_POSITIONS,
+  deleteCleanupOf,
+  deleteCleanupPageChanges,
+  hasDestination,
+  interactionToInput,
+  type AnimationInput,
+  type DeleteCleanup,
+  type ExportInput,
+  type InteractionInput,
+} from './prototype.ts';
 /** Placement shared with `planMarkupImport`: same index/above/below semantics as `edit`. */
-export { assignGridCell, fixFlexSizing, hugAxesToFix, placementIndex } from './tree.ts';
+export {
+  assignGridCell,
+  fixFlexSizing,
+  gridCellProblem,
+  hugAxesToFix,
+  placeInGrid,
+  placementIndex,
+  type GridCellPlace,
+} from './tree.ts';
 export type {
+  AddExportOp,
+  AddFlowOp,
+  AddInteractionOp,
+  RemoveExportOp,
+  RemoveFlowOp,
+  RemoveInteractionOp,
+  RenameFlowOp,
+  UpdateInteractionOp,
   Anchor,
+  BooleanOp,
   DeleteOp,
   DuplicateOp,
   EditOp,
   EditOpKind,
   FlagOp,
+  FlattenOp,
   GroupOp,
+  MaskOp,
   MoveOp,
   OpResult,
   Placement,
@@ -32,5 +65,6 @@ export type {
   SetProps,
   Target,
   UngroupOp,
+  UnmaskOp,
   WrapInBoardOp,
 } from './types.ts';

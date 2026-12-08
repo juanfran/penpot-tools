@@ -1,9 +1,11 @@
 /**
  * Layout sanity after a write: lint's `outside-parent` (flow children that
  * stick out of their layout board, layers cut by a clipping board, fill
- * children Penpot can only give their min size) and `text-overflow`'s clip
- * errors, on the subtrees the write touched or re-laid out, as a few
- * aggregated warning lines. Only what the write introduced or changed is
+ * children Penpot can only give their min size, texts spilling out of a
+ * board), `text-overflow`'s clip errors, `collapsed-board`, `contrast`
+ * errors, texts drawn over other texts (of their top-level board) and
+ * sibling overlaps that involve a text, on the subtrees the write touched or
+ * re-laid out, as a few aggregated warning lines. Only what the write introduced or changed is
  * reported (an overflow already there, unchanged, is not repeated).
  */
 import type { Change } from '@penpot-tools/penpot-model';
@@ -22,7 +24,18 @@ import {
   LintContext,
 } from './context.ts';
 import { checkTextOverflow } from './overflow.ts';
+import { checkCollapsed } from './collapsed.ts';
+import { checkContrast } from './contrast.ts';
+import { checkOverlap, checkTextCollisions } from './overlap.ts';
 import type { LintIssue } from './types.ts';
+
+/**
+ * Layers in the touched subtrees above which the post-write check runs only
+ * its cheap checks (layout, collapsed boards): contrast and text collisions
+ * walk ancestors / pairs. Measured: 4000 touched layers (cards of texts)
+ * check in ~130 ms, before and after the write together (`fit-cost.test.ts`).
+ */
+export const POST_WRITE_BUDGET = 4000;
 
 /** Lines at most (the last one says how many more). */
 const MAX_LINES = 4;
@@ -46,13 +59,43 @@ function issuesOn(file: ReplicaFile, pageId: Uuid, touched: ReadonlySet<string>)
   const ctx = new LintContext(file, pageId, [...roots]);
   checkOutsideParent(ctx);
   checkTextOverflow(ctx, new Map());
+  checkCollapsed(ctx);
+  if (ctx.scope.length <= POST_WRITE_BUDGET) {
+    checkContrast(ctx);
+    checkOverlap(ctx);
+    // texts collide across cards: compare with every text of their top-level
+    // board (a text moved onto the neighbouring card's), when that is cheap
+    const tops = new Set<Uuid>();
+    for (const r of roots) tops.add(topLevel(objects, r));
+    const wide = tops.size ? new LintContext(file, pageId, [...tops]) : ctx;
+    if (wide !== ctx && wide.scope.length <= POST_WRITE_BUDGET) {
+      checkTextCollisions(wide);
+      ctx.issues.push(...wide.issues);
+    } else checkTextCollisions(ctx);
+  }
+  const isText = (id: string | undefined) => !!id && objects[id]?.['type'] === 'text';
   return ctx.issues.filter(
     (i) =>
       (i.check === 'outside-parent'
         ? i.severity !== 'info' || isArtworkCrop(i)
-        : i.severity === 'error') &&
+        : i.check === 'unintended-overlap'
+          ? i.message.startsWith('text overlaps text') ||
+            // a sibling overlap or cover that involves a text
+            (i.severity === 'warning' && (isText(i.shapeId) || isText(i.relatedId)))
+          : i.severity === 'error') &&
       (touched.has(i.shapeId) || (!!i.relatedId && touched.has(i.relatedId))),
   );
+}
+
+/** The layer right under the page root holding `id` (itself at the top). */
+function topLevel(objects: Record<string, Record<string, unknown>>, id: Uuid): Uuid {
+  let cur = id;
+  for (let n = 0; n < 1000; n++) {
+    const pid = objects[cur]?.['parentId'] as Uuid | undefined;
+    if (!pid || pid === ROOT_ID || pid === cur || !objects[pid]) return cur;
+    cur = pid;
+  }
+  return cur;
 }
 
 /** lint's `info` for a layer an artwork board (an svg's viewport) crops. */
@@ -140,7 +183,21 @@ function resizeIssues(
   return ctx.issues;
 }
 
-const keyOf = (i: LintIssue) => `${i.check}|${i.shapeId}|${i.relatedId ?? ''}|${i.message}`;
+const QUOTED = /"[^"]*"|“[^”]*”/g;
+/** A message without the names it quotes (the same issue on another layer). */
+const unnamed = (m: string) => m.replace(QUOTED, '"…"');
+
+/**
+ * What makes an issue the same one before and after a write: its rule, its
+ * layers and its kind (the attribute, else the message without names and
+ * amounts), so a rename or a few px more is not a new issue.
+ */
+const issueKind = (i: LintIssue) =>
+  i.attr ??
+  unnamed(i.message)
+    .replace(/-?\d+(?:\.\d+)?/g, '#')
+    .trim();
+const keyOf = (i: LintIssue) => `${i.check}|${i.shapeId}|${i.relatedId ?? ''}|${issueKind(i)}`;
 const shortPath = (p: string) => p.split(' / ').slice(-2).join(' / ');
 const PX = /\d+(?:\.\d+)?(?=px)/g;
 const amount = (m: string) => (m.match(PX) ?? []).reduce((a, n) => a + Number(n), 0);
@@ -180,7 +237,7 @@ export function layoutFitWarnings(
   // `2 layers "A", "B" sticks out of … (up to 64px below) → fix`.
   const groups = new Map<string, LintIssue[]>();
   for (const i of found) {
-    const k = `${i.severity}|${i.message.replace(PX, '#')}|${i.fix ?? ''}`;
+    const k = `${i.severity}|${unnamed(i.message).replace(PX, '#')}|${unnamed(i.fix ?? '')}`;
     groups.set(k, [...(groups.get(k) ?? []), i]);
   }
   const sorted = [...groups.values()].sort(
@@ -195,14 +252,16 @@ export function layoutFitWarnings(
       g.length > 1
         ? `${g.length} layers ${names.slice(0, NAMES).join(', ')}${names.length > NAMES ? ' …' : ''}`
         : names[0]!;
-    const message = g.some((x) => x.message !== worst.message)
+    let message = g.some((x) => unnamed(x.message) !== unnamed(worst.message))
       ? worst.message.replace('(', '(up to ')
       : worst.message;
-    return `layout: ${who} ${message}${worst.fix ? ` → ${worst.fix}` : ''}`;
+    // the same issue on other boards / layers: the worst one named, a count
+    const others = new Set(g.map((x) => (x.message.match(QUOTED) ?? []).join('|'))).size - 1;
+    const first = message.match(QUOTED)?.[0];
+    if (others > 0 && first) message = message.replace(first, `${first} (+${others} more)`);
+    return `${worst.check === 'contrast' ? 'contrast' : 'layout'}: ${who} ${message}${worst.fix ? ` → ${worst.fix}` : ''}`;
   });
   if (sorted.length > MAX_LINES)
-    lines.push(
-      `layout: +${sorted.length - MAX_LINES} more (lint checks:["outside-parent","text-overflow"] lists them)`,
-    );
+    lines.push(`layout: +${sorted.length - MAX_LINES} more (lint lists them)`);
   return lines;
 }

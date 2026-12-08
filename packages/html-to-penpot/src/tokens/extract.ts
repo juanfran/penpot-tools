@@ -504,6 +504,36 @@ function declarations(style: string): Array<[string, string]> {
   return out;
 }
 
+const IMPORTANT = /\s*!\s*important\s*$/i;
+
+/**
+ * Token claims of an element's cascade: the declarations of its matched
+ * `<style>` rules (`rules`, lowest priority first: specificity, then source
+ * order) and its inline style, read in the order CSS lets them win — rule
+ * declarations, then inline ones, then `!important` rule declarations, then
+ * `!important` inline ones. A later literal clears an earlier token per
+ * attribute, so inline wins per property, as in CSS.
+ */
+export function tokenClaimsOfCascade(
+  rules: readonly string[] | undefined,
+  inlineStyle: string,
+): StyleClaims {
+  if (!rules?.length) return tokenClaimsInInlineStyle(inlineStyle);
+  const normal: Array<[string, string]> = [];
+  const important: Array<[string, string]> = [];
+  for (const src of [...rules, inlineStyle])
+    for (const [prop, value] of declarations(src))
+      (IMPORTANT.test(value) ? important : normal).push([prop, value.replace(IMPORTANT, '')]);
+  const box: TokenClaim[] = [];
+  const text: TokenClaim[] = [];
+  for (const [prop, value] of [...normal, ...important]) {
+    const c = declarationClaims(prop, value);
+    box.push(...c.box);
+    text.push(...c.text);
+  }
+  return { box, text };
+}
+
 /** Token claims of an inline style, in declaration order. */
 export function tokenClaimsInInlineStyle(inlineStyle: string): StyleClaims {
   const box: TokenClaim[] = [];

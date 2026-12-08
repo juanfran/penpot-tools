@@ -15,8 +15,9 @@ import {
   type ReplicaFile,
   type Selector,
   type Uuid,
+  ROOT_ID,
 } from '@penpot-tools/penpot-edit';
-import { engine, rememberRead } from '../runtime.ts';
+import { engine, layersUnder, noteRead, rememberRead } from '../runtime.ts';
 import { requireToken } from '../state.ts';
 import { EDITABLE_OPTIONS, markupHeader } from './markup-header.ts';
 import { guard, ok } from './result.ts';
@@ -30,12 +31,11 @@ import {
 } from './target.ts';
 import { READ_ANNOTATIONS } from './write/schemas.ts';
 
-const ROOT = '00000000-0000-0000-0000-000000000000';
-
 const LAYERS_PER_GROUP = 3;
 
 /**
- * Lint issues as text, compact: errors one line each, in full. Warnings and
+ * Lint issues as text, compact: errors all listed, identical ones on one
+ * line (first layers by path, the rest by id). Warnings and
  * infos with the same check, message and fix are grouped ("N layers: …",
  * the first few layers named), and each check lists at most `maxPerCheck`
  * such lines per severity, the rest counted. Infos are only counted unless
@@ -49,8 +49,26 @@ export function formatLintIssues(
   const layer = (i: LintIssue) => `${i.path || i.name} (${i.shapeId})`;
   const tail = (i: LintIssue) => `${i.message}${i.fix ? ` → ${i.fix}` : ''}`;
   const lines: string[] = [];
-  for (const i of issues)
-    if (i.severity === 'error') lines.push(`error ${i.check} ${layer(i)}: ${tail(i)}`);
+  // errors: every layer, but one line per identical problem (the first
+  // layers named with their paths, the rest by id)
+  const errors = new Map<string, LintIssue[]>();
+  for (const i of issues) {
+    if (i.severity !== 'error') continue;
+    const k = `${i.check}\n${tail(i)}`;
+    errors.set(k, [...(errors.get(k) ?? []), i]);
+  }
+  for (const g of errors.values()) {
+    const first = g[0]!;
+    if (g.length === 1) {
+      lines.push(`error ${first.check} ${layer(first)}: ${tail(first)}`);
+      continue;
+    }
+    const named = g.slice(0, LAYERS_PER_GROUP).map(layer).join('; ');
+    const rest = g.slice(LAYERS_PER_GROUP).map((i) => i.shapeId);
+    lines.push(
+      `error ${first.check} ${g.length} layers: ${tail(first)} — ${named}${rest.length ? `; +${rest.length} more: ${rest.join(', ')}` : ''}`,
+    );
+  }
 
   for (const severity of ['warning', 'info'] as const) {
     const of = issues.filter((i) => i.severity === severity);
@@ -91,6 +109,65 @@ export function formatLintIssues(
     }
   }
   return lines;
+}
+
+/** lint's default `maxChars`. */
+export const LINT_MAX_CHARS = 8000;
+
+/**
+ * The lint answer within `maxChars` (0 = no cap): the head lines, then the
+ * issue lines. Over the cap, a summary per check (issues by severity) comes
+ * first and as many issue lines as fit follow, the rest counted; `tail`
+ * lines (the fix) are always kept.
+ */
+export function fitLintText(
+  head: readonly string[],
+  lines: readonly string[],
+  issues: readonly LintIssue[],
+  maxChars: number,
+  tail: readonly string[] = [],
+): string {
+  const full = [...head, ...lines, ...tail].join('\n');
+  if (maxChars <= 0 || full.length <= maxChars) return full;
+  const by = new Map<string, number>();
+  for (const i of issues) {
+    const k = `${i.severity} ${i.check}`;
+    by.set(k, (by.get(k) ?? 0) + 1);
+  }
+  const rank = (k: string) => ['error', 'warning', 'info'].indexOf(k.split(' ')[0]!);
+  const summary = [...by]
+    .sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1])
+    .map(([k, n]) => `${k} ×${n}`)
+    .join(' · ');
+  const top = [
+    ...head,
+    `summary (answer over maxChars ${maxChars}; checks / shapeIds / maxPerCheck narrow it, maxChars:0 = all): ${summary}`,
+  ];
+  // the fix line goes first when even the header and summary do not fit
+  let end = [...tail];
+  if ([...top, ...end].join('\n').length > maxChars && end.length)
+    end = ['fix: (left out: over maxChars)'];
+  const fixed = [...top, ...end].join('\n').length;
+  if (fixed > maxChars)
+    return [
+      ...top,
+      `… ${lines.length} line(s) not shown: maxChars ${maxChars} is under the header and summary (${fixed} chars)`,
+      ...end,
+    ].join('\n');
+  let size = fixed + 60;
+  const shown: string[] = [];
+  for (const l of lines) {
+    if (size + l.length + 1 > maxChars) break;
+    shown.push(l);
+    size += l.length + 1;
+  }
+  const rest = lines.length - shown.length;
+  return [
+    ...top,
+    ...shown,
+    ...(rest ? [`… ${rest} more line(s) not shown (maxChars)`] : []),
+    ...end,
+  ].join('\n');
 }
 
 /** Shape ids prefilled in a `link-matching` fix at most; more → the lint scope. */
@@ -134,21 +211,30 @@ export async function editableMarkup(args: {
   const ids = await resolveIds(args);
   const ctx = await engine(await requireToken());
   const file = await ctx.store.get(ids.fileId as Uuid);
-  const viewer = viewerPageOf(ids, file.id);
+  // the page the session or the viewer is on for this file
+  const viewer = ids.pageId ?? viewerPageOf(ids, file.id);
   const picked = pageForShapes(file, args.pageId, args.shapeId ? [args.shapeId] : [], viewer);
   const { pageId } = picked;
   const note =
     picked.note ??
-    (!args.pageId && !args.shapeId && !viewer ? firstPageNote(file, ids.selection) : undefined);
+    (!args.pageId && !args.shapeId && !viewer ? firstPageNote(file, ids) : undefined);
   const objects = file.data.pagesIndex[pageId as Uuid]!.objects as Record<
     string,
     { name?: string; type?: string }
   >;
-  const target = ids.shapeId && ids.shapeId !== ROOT ? ids.shapeId : 'page';
+  const target = ids.shapeId && ids.shapeId !== ROOT_ID ? ids.shapeId : 'page';
   if (target !== 'page' && !objects[target]) {
     throw new Error(`Shape ${target} not found on page "${pageName(file, pageId)}" ${pageId}`);
   }
   const read = rememberRead(file);
+  noteRead(
+    ctx,
+    file.id,
+    file.revn,
+    target === 'page'
+      ? { page: pageId }
+      : { pageId, layers: layersUnder(objects as never, [target]) },
+  );
   const markup = await toEditableMarkup(file, target === 'page' ? [] : [target], {
     ...EDITABLE_OPTIONS,
     ...(args.maxPathLength ? { maxPathLength: args.maxPathLength } : {}),
@@ -215,7 +301,7 @@ export function registerEngineReadTools(server: McpServer): void {
     {
       title: 'Find layers by selector',
       description:
-        'Layers matching a selector (keys ANDed): id, ids, name (whole name exact, glob, /regex/ or a list), path ("Card / * / Title", ** = any depth), type, text, token, tokenAttr, fill, stroke, color ({color, tolerance}), component (false = plain layers), within, childOf, has (descendant matches), hidden, locked, any (list, ORed), limit. Returns id, type, layer path. Same selector in edit/tokens/library ops; details: penpot://guide/selectors.',
+        'Layers matching a selector (keys ANDed): id(s), name (exact, glob, /regex/, list), path ("Card / * / Title", ** any depth), type, text, token, tokenAttr, fill, stroke, color, component, within, childOf, has, hidden, locked, any (ORed), limit. Returns id, type, path. Same selector in edit/tokens/library ops: penpot://guide/selectors.',
       inputSchema: {
         selector: z.record(z.string(), z.unknown()),
         allPages: z.boolean().optional(),
@@ -225,7 +311,7 @@ export function registerEngineReadTools(server: McpServer): void {
           .min(1)
           .max(500)
           .optional()
-          .describe('Default 50 (selector.limit too: the smaller wins).'),
+          .describe('Page size (default 50); selector.limit caps the matches.'),
         offset: z.number().int().min(0).optional(),
         fileId: z.string().optional(),
         pageId: z.string().optional(),
@@ -240,17 +326,21 @@ export function registerEngineReadTools(server: McpServer): void {
       const res = findShapes(file, {
         ...(pageId ? { pageId: pageId as Uuid } : {}),
         selector: args.selector as Selector,
-        // selector.limit caps too (the smaller wins); the default only without either
-        limit: args.limit ?? (args.selector['limit'] === undefined ? 50 : undefined),
+        // selector.limit is the set (its first N matches); limit / offset page through it
+        limit: args.limit ?? (args.selector['limit'] as number | undefined) ?? 50,
         ...(args.offset ? { offset: args.offset } : {}),
       });
+      // finding a layer does not show its state: not a read of any layer
+      noteRead(ctx, file.id, file.revn, { file: true });
       const from = args.offset ?? 0;
-      const partial = res.truncated || from > 0;
+      const capped =
+        args.selector['limit'] !== undefined && res.total > Number(args.selector['limit']);
+      const partial = res.truncated || from > 0 || capped;
       const shown = from
         ? `${res.matches.length ? `${from + 1}–${from + res.matches.length}` : 'none'}`
         : String(res.matches.length);
       const lines = [
-        `find: ${res.total} match(es)${partial ? `, showing ${shown}` : ''} · ${pageId ? `page "${pageName(file, pageId)}"` : 'all pages'} · revn ${file.revn}`,
+        `find: ${res.total} match(es)${partial ? `, showing ${shown}` : ''}${capped ? ` (selector.limit ${String(args.selector['limit'])})` : ''} · ${pageId ? `page "${pageName(file, pageId)}"` : 'all pages'} · revn ${file.revn}`,
       ];
       for (const m of res.matches) {
         lines.push(
@@ -286,6 +376,12 @@ export function registerEngineReadTools(server: McpServer): void {
           .max(500)
           .optional()
           .describe('Warning/info lines per check (default 12); errors: all.'),
+        maxChars: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe(`Default ${LINT_MAX_CHARS}; past it a summary per check. 0 = all.`),
         fileId: z.string().optional(),
         pageId: z.string().optional(),
       },
@@ -306,11 +402,11 @@ export function registerEngineReadTools(server: McpServer): void {
         file,
         args.pageId,
         explicit.length ? explicit : ids.shapeId ? [ids.shapeId] : [],
-        viewerPageOf(ids, file.id),
+        ids.pageId ?? viewerPageOf(ids, file.id),
       );
       const rootIds = explicit.length
         ? explicit
-        : ids.shapeId && ids.shapeId !== ROOT
+        : ids.shapeId && ids.shapeId !== ROOT_ID
           ? [ids.shapeId]
           : undefined;
       const res = lintDesign(file, {
@@ -318,22 +414,25 @@ export function registerEngineReadTools(server: McpServer): void {
         ...(rootIds ? { rootIds: rootIds as Uuid[] } : {}),
         ...(args.checks ? { checks: args.checks as LintCheck[] } : {}),
       });
-      const lines = [
-        `lint: ${res.issues.length} issue(s) in ${res.checked} layer(s) · page "${pageName(file, pageId)}"${rootIds ? ` · ${rootIds.length} subtree(s)` : ''}`,
+      // issues name layers, they do not show them: not a read of any layer
+      noteRead(ctx, file.id, file.revn, { file: true });
+      const head = [
+        `lint: ${res.issues.length} issue(s) in ${res.checked} layer(s) · page "${pageName(file, pageId)}"${rootIds ? ` · ${rootIds.length} subtree(s)` : ''} · revn ${file.revn}`,
         ...(note ? [`note: ${note}`] : []),
-        ...formatLintIssues(res.issues, {
-          includeInfo: args.includeInfo,
-          ...(args.maxPerCheck ? { maxPerCheck: args.maxPerCheck } : {}),
-        }),
       ];
+      const lines = formatLintIssues(res.issues, {
+        includeInfo: args.includeInfo,
+        ...(args.maxPerCheck ? { maxPerCheck: args.maxPerCheck } : {}),
+      });
       // the page lint looked at (and its file when not the default), so the
       // call lands there whatever the viewer shows
       const fix = linkFixLine(res.issues, rootIds, {
         ...(args.fileId ? { fileId: file.id } : {}),
         pageId,
       });
-      if (fix) lines.push(fix);
-      return ok(lines.join('\n'));
+      return ok(
+        fitLintText(head, lines, res.issues, args.maxChars ?? LINT_MAX_CHARS, fix ? [fix] : []),
+      );
     }),
   );
 }

@@ -152,7 +152,7 @@ describe('svgToShapeSpecs', () => {
   });
 
   it('maps an offset viewBox origin and describes how it fits a box of another aspect', () => {
-    // Opus round 4: a wave cropped with viewBox="0 132 560 164" in a 358×164 box.
+    // A wave cropped with viewBox="0 132 560 164" in a 358×164 box.
     const svg = '<svg viewBox="0 132 560 164"><rect y="132" width="560" height="164"/></svg>';
     const box = { x: 0, y: 0, width: 358, height: 164 };
     const r = svgToShapeSpecs(svg, box);

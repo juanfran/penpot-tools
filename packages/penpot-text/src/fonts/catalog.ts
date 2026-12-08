@@ -203,6 +203,8 @@ export interface FetchTeamFontsOptions {
   token: string;
   teamId: string;
   fetch?: typeof globalThis.fetch;
+  /** `x-client` header. Default `penpot-tools/penpot-text`. */
+  clientName?: string;
 }
 
 /** Call `get-font-variants` for a team and map the rows (see {@link teamFontsFromVariants}). */
@@ -215,7 +217,7 @@ export async function fetchTeamFonts(opts: FetchTeamFontsOptions): Promise<FontE
       authorization: `Token ${opts.token}`,
       'content-type': 'application/json',
       accept: 'application/json',
-      'x-client': 'penpot-tools/penpot-text',
+      'x-client': opts.clientName ?? 'penpot-tools/penpot-text',
     },
     body: JSON.stringify({ teamId: opts.teamId }),
   });

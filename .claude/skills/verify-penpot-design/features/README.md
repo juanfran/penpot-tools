@@ -2,7 +2,11 @@
 
 This directory is the maintained source for verifying that designs written by
 an LLM through the penpot-tools MCP land in Penpot as intended. Read the index
-before driving, then use the matching feature file as the recipe.
+before driving, then use the matching feature file as the recipe. The
+[independent verifier](../verifier.md) updates the file of every surface it
+drove (MCP tool, library API or CLI) and creates one when the surface has
+none; for a library or CLI surface, `Driving it with ppv` holds the probe
+script or command instead.
 
 ## Baseline preconditions
 
@@ -60,3 +64,13 @@ order: `Sub-features`, `How to get to it (user POV)`, `Driving it with ppv`,
 - [Editing an existing design](./edits.md): edits (by `edit` or by
   `write_markup` patch) keep layer ids and earlier applied tokens, and
   buttons follow their new labels.
+- [Images in one step](./images.md): `data:`, file and http(s) images in
+  `write_markup` uploaded once, SSRF and file-read guards, nothing uploaded
+  by a dry run or a refused call.
+- [Checks after every write](./post-write-lint.md): new spills, overlaps
+  and contrast reported, old ones not repeated.
+- [Grid cells](./grid-cells.md): `cell` in `edit` and import, grid lines in
+  a patch, invalid cells refused.
+- [Browser-faithful page imports and RTL](./page-import.md): content-box,
+  links, component copies, form controls, fonts, viewport, rtl / reverse
+  flex against Chromium.

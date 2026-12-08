@@ -46,6 +46,16 @@ describe('renderPath', () => {
     expect(html).toContain('d="M0,0L100,0Z"');
   });
 
+  it("keeps an imported SVG's fill-rule / clip-rule (evenodd holes stay holes)", () => {
+    const html = renderPath(
+      makePath({ svgAttrs: { fillRule: 'evenodd', clipRule: 'evenodd' } } as Partial<PathShape>),
+      ctx,
+    );
+    expect(html).toContain('fill-rule="evenodd"');
+    expect(html).toContain('clip-rule="evenodd"');
+    expect(renderPath(makePath(), ctx)).not.toContain('fill-rule');
+  });
+
   it('includes data-id attribute', () => {
     const html = renderPath(makePath({ id: 'my-path' as Uuid }), ctx);
     expect(html).toContain('data-id="my-path"');
@@ -482,5 +492,64 @@ describe('renderPath', () => {
       expect(html).toContain('<linearGradient id="stroke-grad-path-1"');
       expect(html).toMatch(/<marker[^>]*>.*fill="rgba\(0, 0, 255, 0\.5\)"/);
     });
+  });
+});
+
+describe('renderPath — compact (code export)', () => {
+  const compact: ConverterContext = { ...ctx, compact: true };
+  const page = makePath({
+    content: 'M2575.0,-8164.0L2579.0,-8160.0L2575.0,-8156.0',
+    selrect: { x: 2575, y: -8164, width: 4.000000000001, height: 8 },
+    x: undefined,
+    y: undefined,
+    width: undefined,
+    height: undefined,
+    strokes: [{ strokeColor: '#151a30' as HexColor, strokeWidth: 1, strokeOpacity: 1 }],
+  });
+
+  it('draws in its own box: viewBox 0 0 w h, shifted and rounded data', () => {
+    const html = renderPath(page, compact);
+    expect(html).toContain('viewBox="0 0 4 8"');
+    // the inline style fixes the size in px: the attributes would size nothing
+    expect(html).not.toContain('width="4"');
+    expect(html).toContain('d="M0 0L4 4L0 8"');
+  });
+
+  it('drops attributes the inline style or HTML already cover', () => {
+    const html = renderPath(page, compact);
+    expect(html).not.toContain('xmlns=');
+    expect(html).not.toContain(' overflow="visible"');
+    expect(html).toContain('overflow: visible;');
+    // stroke-width 1 is the SVG default
+    expect(html).not.toContain('stroke-width');
+  });
+
+  it('keeps width / height attributes on a flex item that may shrink', () => {
+    const inFlex: ConverterContext = {
+      ...compact,
+      _parentIsLayout: true,
+      _parentIsLayoutAutoW: true,
+      _parentIsLayoutAutoH: true,
+    };
+    expect(renderPath(page, inFlex)).toContain('width="4" height="8"');
+    expect(
+      renderPath(page, { ...inFlex, _parentLayoutItemStyles: 'flex-shrink: 0;' }),
+    ).not.toContain('width="4"');
+  });
+
+  it('drops a fully transparent stroke', () => {
+    const html = renderPath(
+      makePath({
+        strokes: [{ strokeColor: '#000000' as HexColor, strokeOpacity: 0, strokeWidth: 0 }],
+      }),
+      compact,
+    );
+    expect(html).not.toContain('stroke=');
+  });
+
+  it('keeps the page-coordinate viewBox for data it cannot shift', () => {
+    const html = renderPath(makePath({ content: 'M10 20A5 5 0 0 1 20 30' }), compact);
+    expect(html).toContain('viewBox="10 20 100 50"');
+    expect(html).toContain('d="M10 20A5 5 0 0 1 20 30"');
   });
 });

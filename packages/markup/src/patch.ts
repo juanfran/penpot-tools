@@ -14,10 +14,18 @@
  * 6. Preconditions on everything touched; inverse + diff via simulate.
  */
 import {
+  captureEntityPrecondition,
   capturePreconditions,
+  ComponentError,
+  layerRename,
+  normalizePathName,
+  deleteCleanupOf,
+  deleteCleanupPageChanges,
   diffOf,
+  placeInGrid,
   resizeGridTracks,
   resolveTokens,
+  type GridCellPlace,
   simulate,
   type Change,
   type ResolvedToken,
@@ -39,6 +47,7 @@ import {
   textGrowForSizing,
 } from '@penpot-tools/html-to-penpot';
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
+import { didYouMeanNames } from '@penpot-tools/penpot-model';
 import { parseStyle, parsePx, splitTopLevel, valuesEqual, fmtPx, type DeclMap } from './css.ts';
 import {
   ATTR,
@@ -127,7 +136,7 @@ import {
   translationMap,
   type Delta,
 } from './geometry.ts';
-import { multiply, rotationFlipMatrix, type Matrix } from '@penpot-tools/penpot-geom';
+import { BOOL_TYPES, multiply, rotationFlipMatrix, type Matrix } from '@penpot-tools/penpot-geom';
 import { mergeKept, orderOps, type StructOp } from './structure.ts';
 import { baseShape, newId, svgShapes } from './build.ts';
 import { checkPathSvg, planPathEdit, viewBoxOf } from './path-edit.ts';
@@ -153,8 +162,11 @@ export interface MarkupPatchInput {
   prune?: boolean;
   /** Token values by CSS name (`--x` without dashes) or token name; beats the file's tokens. */
   tokens?: Record<string, string> | Map<string, string>;
-  /** Penpot instance used by the default text measurer (penpot-text). */
-  penpot?: { baseUrl: string; token?: string };
+  /**
+   * Penpot instance used by the default text measurer (penpot-text), for the
+   * renderer the user's editor runs (`writeRenderer`; default `wasm`).
+   */
+  penpot?: { baseUrl: string; token?: string; renderer?: 'wasm' | 'svg' };
   /** Text measurer override (tests). Without it nor `penpot`, texts are not re-measured. */
   measureText?: TextMeasurer;
   /**
@@ -420,6 +432,42 @@ function index(
   return into;
 }
 
+const PAGE_POSITION = ['position', 'top', 'left', 'right', 'bottom', 'inset'] as const;
+const LEADING_TRANSLATE = /^\s*translate\([^)]*\)\s*/;
+
+/**
+ * Page mode: a top-level layer is placed on the page by `position:absolute`
+ * + `transform:translate(x, y)` (as the page's editable markup writes it).
+ * An existing one sent without that (e.g. a board's own markup, read with
+ * it as target, pasted as the page) would land at 0,0: it keeps its place
+ * instead, its rotation / flip (the rest of `transform`) as the markup says.
+ */
+function keepPagePositions(
+  tops: readonly TNode[],
+  baseById: ReadonlyMap<Uuid, TNode>,
+  warnings: string[],
+): void {
+  for (const t of tops) {
+    const b = t.existing ? baseById.get(t.key) : undefined;
+    if (!b) continue;
+    const pos = t.style.get('position');
+    if (pos === 'absolute' || pos === 'fixed') continue;
+    for (const k of PAGE_POSITION) {
+      const v = b.style.get(k);
+      if (v === undefined) t.style.delete(k);
+      else t.style.set(k, v);
+    }
+    const move = LEADING_TRANSLATE.exec(b.style.get('transform') ?? '')?.[0].trim();
+    const own = (t.style.get('transform') ?? '').replace(LEADING_TRANSLATE, '').trim();
+    const transform = [move, own && own !== 'none' ? own : ''].filter(Boolean).join(' ');
+    if (transform) t.style.set('transform', transform);
+    else t.style.delete('transform');
+    warnings.push(
+      `${t.label}: top-level layer without its page position (position:absolute + transform:translate, as page markup has it): kept where it is`,
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Tokens
 // ---------------------------------------------------------------------------
@@ -605,6 +653,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       `data-id="${d}" appears twice; to duplicate a layer, remove data-id (and its children's) from the copy`,
     );
 
+  if (pageMode) keepPagePositions(newTree, baseById, warnings);
   if (!pageMode) {
     const tops = newTree.filter((t) => t);
     if (tops.length !== 1 || tops[0]!.key !== targetId) {
@@ -692,6 +741,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
 
   /** Path layers whose own <svg> changed: written after the geometry pass. */
   const pathEdits: Array<{ t: TNode; b: TNode }> = [];
+  /** Existing children of grid boards whose grid-row / grid-column / grid-area changed. */
+  const gridMoves: TNode[] = [];
   for (const t of newById.values()) {
     if (!t.existing) continue;
     const dirtyBefore: boolean = layoutDirty;
@@ -715,6 +766,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       label: t.label,
       tokens,
       resolveImageUrl,
+      imageMeta: (url: string) => findImageMeta(objects, file, url, resolveImageUrl),
       errors,
       warnings,
     };
@@ -731,6 +783,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     );
     if (mapped.size) {
       const r = mapDecls(mapped, t.style, ctx);
+      if (r.gridCell) gridMoves.push(t);
       Object.assign(edit(t.key).attrs, r.attrs);
       Object.assign(edit(t.key).tokens, r.tokens);
       // A skipped declaration stays out of the measurement: as before the edit.
@@ -764,6 +817,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       () => (layoutDirty = true),
       changed,
       alignItemsOf(t),
+      (id) => objects[id],
     );
     // a copy whose component / variant changed: switched after the edits
     if (isCopyHead(shape)) {
@@ -970,6 +1024,16 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   }
   for (const t of newById.values())
     if (!t.existing) touchAxes(t.parent ? t.parent.key : parentKeyOf(t));
+  const componentChanges = renameComponents(
+    file,
+    pageId,
+    objects,
+    edits,
+    deleted,
+    errors,
+    warnings,
+    (id) => newById.get(id)?.label ?? id,
+  );
   if (errors.length) throw new MarkupError(errors);
 
   // `position:fixed` would resolve against the measuring viewport: Penpot has
@@ -1084,6 +1148,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
           measureTexts(inputs, {
             baseUrl: input.penpot!.baseUrl,
             token: input.penpot!.token,
+            ...(input.penpot!.renderer ? { renderer: input.penpot!.renderer } : {}),
             ...(input.fontCatalog ? { catalog: input.fontCatalog } : {}),
           })
       : null);
@@ -1721,6 +1786,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   const newShapes = new Map<Uuid, Rec[]>(); // key → [root shape, ...extra (svg children)]
   const pageBoxOf = (key: Uuid): Box | undefined => pageBoxNew.get(key);
   const orderNew = [...newById.values()].filter((t) => !t.existing);
+  /** New children of existing grid boards, in document order, and their cell. */
+  const gridAdds: Array<{ gridId: Uuid; key: Uuid; at: GridCellPlace | undefined }> = [];
   for (const t of orderNew) {
     const pk = parentKeyOf(t);
     const parentBox =
@@ -1748,17 +1815,33 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     const parentT = t.parent ?? undefined;
     const pLayout = finalLayout(parentT, pk);
     if (pLayout === 'grid') {
-      errors.push(`${t.label}: adding layers to a grid board is not supported in patch mode yet`);
-      continue;
-    }
-    if (!pLayout && t.type !== 'svg') {
-      const pos = t.style.get('position');
-      if (pos !== 'absolute' && pos !== 'fixed' && !(pageMode && !t.parent)) {
+      if (!objects[pk] || objects[pk]!['layout'] !== 'grid') {
         errors.push(
-          `${t.label}: inside a board without display:flex/grid an element needs position:absolute with left/top (Penpot has no document flow)`,
+          `${t.label}: adding layers to a grid board the same patch creates or turns into a grid is not supported; create the grid with write_markup import`,
         );
         continue;
       }
+      // the next free cell, or the one its grid-row / grid-column / grid-area name
+      gridAdds.push({
+        gridId: pk,
+        key: t.key,
+        at: gridPlaceOf(
+          t.style,
+          objects[pk],
+          (m) => warnings.push(`${t.label}: ${m}`),
+          t.el.attrs.get('style'),
+        ),
+      });
+      for (const k of [...t.style.keys()]) if (/^grid-(row|column|area)/.test(k)) t.style.delete(k);
+    }
+    // A board without layout has no flow in Penpot: a static element is
+    // placed where the CSS flow put it (measured in the new document, as
+    // import does), and stays there.
+    if (!pLayout) {
+      const pos = t.style.get('position');
+      // its margins are in that place already
+      if (pos !== 'absolute' && pos !== 'fixed')
+        for (const k of [...t.style.keys()]) if (/^margin/.test(k)) t.style.delete(k);
     }
     const frameId = frameIdOf(pk, objects, newById);
     const own = cssLinearTransform(t.style.get('transform'));
@@ -1827,6 +1910,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       label: t.label,
       tokens,
       resolveImageUrl,
+      imageMeta: (url: string) => findImageMeta(objects, file, url, resolveImageUrl),
       errors,
       warnings,
     };
@@ -1876,7 +1960,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       const typo = t.el.attrs.get(ATTR.typography);
       if (typo) {
         const found = findTypography(file, typo);
-        if (!found) errors.push(`${t.label}: typography "${typo}" not found in this file`);
+        if (!found) errors.push(`${t.label}: ${typographyNotFound(file, typo)}`);
         else shape['content'] = applyTypography(shape['content'] as Rec, found, file.id);
       }
     }
@@ -1893,6 +1977,45 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     }
     if (Object.keys(applied).length) shape['appliedTokens'] = applied;
     newShapes.set(t.key, [shape]);
+  }
+  // an existing child to the cell it now names, as edit reorder {cell}: its
+  // cell freed, then placed (a cell it cannot take: the next free one, warned)
+  for (const t of gridMoves) {
+    const gridId = parentKeyOf(t);
+    if (objects[gridId]?.['layout'] !== 'grid') continue;
+    if (objects[t.key]?.['layoutItemAbsolute'] === true) continue;
+    const e = edit(gridId);
+    const grid = { ...objects[gridId]!, ...e.attrs } as Rec;
+    const at = gridPlaceOf(
+      t.style,
+      grid,
+      (m) => warnings.push(`${t.label}: ${m}`),
+      t.el.attrs.get('style'),
+    );
+    try {
+      // its own cell freed first (placeInGrid takes it out of the one it holds)
+      const r = placeInGrid(grid as never, t.key, newId, at);
+      Object.assign(e.attrs, r.attrs);
+      if (r.note) warnings.push(`${t.label}: ${r.note}`);
+    } catch (err) {
+      errors.push(`${t.label}: ${(err as Error).message}`);
+    }
+  }
+  for (const g of gridAdds) {
+    if (!newShapes.has(g.key) || newShapes.get(g.key)![0]!['layoutItemAbsolute'] === true) continue;
+    const e = edit(g.gridId);
+    const grid = { ...objects[g.gridId]!, ...e.attrs } as Rec;
+    const t = newById.get(g.key)!;
+    // without a placement: the free cell its place in the markup gives (after
+    // the cell of the sibling before it), where there is one
+    const prefer = g.at ? undefined : domOrderCell(grid, t);
+    try {
+      const r = placeInGrid(grid as never, g.key, newId, g.at, prefer);
+      Object.assign(e.attrs, r.attrs);
+      if (r.note) warnings.push(`${t.label}: ${r.note}`);
+    } catch (err) {
+      errors.push(`${t.label}: ${(err as Error).message}`);
+    }
   }
   if (errors.length) throw new MarkupError(errors);
 
@@ -1986,7 +2109,32 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     }
     if (ops.length) changes.push({ type: 'mod-obj', pageId, id, operations: ops } as Change);
   }
+  changes.push(...componentChanges);
 
+  // what a delete takes with it, as `edit delete` (Penpot `generate-delete-shapes`):
+  // interactions leading to a deleted board, flows starting at one, its guides
+  const pagePreconditionAttrs: string[] = [];
+  if (deletedSet.size) {
+    const cleanup = deleteCleanupOf(file.data.pagesIndex[pageId], deletedSet);
+    for (const x of cleanup.interactions) {
+      changes.push({
+        type: 'mod-obj',
+        pageId,
+        id: x.id,
+        operations: [{ type: 'set', attr: 'interactions', val: x.interactions }],
+      } as Change);
+      touch(x.id, 'interactions');
+    }
+    const page = deleteCleanupPageChanges(
+      pageId,
+      cleanup,
+      (id) => `"${String(objects[id]?.name ?? id)}" ${shortId(id)}`,
+    );
+    changes.push(...page.changes);
+    warnings.push(...page.warnings);
+    if (cleanup.flows.length) pagePreconditionAttrs.push('flows');
+    if (cleanup.guides.length) pagePreconditionAttrs.push('guides');
+  }
   for (const id of deleted) {
     changes.push({ type: 'del-obj', pageId, id } as Change);
     touch(id, '*');
@@ -2012,6 +2160,13 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
         ),
       );
       if (geom) markUp(cc['id'] as Uuid);
+      // a bool's operation, a group's mask: their own geometry follows
+      if (
+        (cc['operations'] as Array<{ attr?: string }>).some((o) =>
+          ['boolType', 'maskedGroup'].includes(String(o.attr)),
+        )
+      )
+        markUp(cc['id'] as Uuid);
     }
     if (c.type === 'add-obj' || c.type === 'mov-objects') markUp(cc['parentId'] as Uuid);
     if (c.type === 'mov-objects')
@@ -2029,6 +2184,14 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     if (!objects[id]) continue;
     preconditions.push(...capturePreconditions(file, pageId, [id], [...attrs]));
   }
+  if (pagePreconditionAttrs.length)
+    preconditions.push(
+      captureEntityPrecondition(file, 'page', pageId, pageId, pagePreconditionAttrs),
+    );
+  for (const c of componentChanges)
+    preconditions.push(
+      captureEntityPrecondition(file, 'component', '' as Uuid, (c as unknown as Rec)['id'] as Uuid),
+    );
   const sim = simulate(file, changes);
   for (const h of sim.hazards) warnings.push(`hazard: ${h}`);
   for (const s of sim.structure) warnings.push(`structure: ${s}`);
@@ -2125,6 +2288,15 @@ function findTypography(file: ReplicaFile, name: string): Rec | undefined {
   return findTypographyIn(all, name) as unknown as Rec | undefined;
 }
 
+/** `typography "X" not found in this file; did you mean "Heading / H1"?` */
+function typographyNotFound(file: ReplicaFile, name: string): string {
+  const names = Object.values(file.data.typographies ?? {}).map((t) => {
+    const r = t as unknown as { name: string; path?: string | null };
+    return [r.path, r.name].filter(Boolean).join(' / ');
+  });
+  return `typography "${name}" not found in this file${didYouMeanNames(name, names)}`;
+}
+
 function findImageMeta(
   objects: Objects,
   file: ReplicaFile,
@@ -2192,6 +2364,70 @@ function copySwitch(t: TNode, b: TNode, shape: ShapeRec, errors: string[]): Copy
   };
 }
 
+function hasTextInside(shape: ShapeRec, lookup: (id: Uuid) => ShapeRec | undefined): boolean {
+  return ((shape['shapes'] as Uuid[] | undefined) ?? []).some((k) => {
+    const kid = lookup(k);
+    return !!kid && (kid.type === 'text' || hasTextInside(kid, lookup));
+  });
+}
+
+/**
+ * A changed `data-name` renames as the editor does (`layerRename`): a main's
+ * component follows (Penpot refuses a main named otherwise), a variant
+ * set's name goes to its mains and components, a variant main alone is
+ * refused. Sets first: a variant main given the set's new name is that
+ * rename, not its own. Returns the `mod-component` changes; layer names
+ * land in `edits`.
+ */
+function renameComponents(
+  file: ReplicaFile,
+  pageId: Uuid,
+  objects: Record<string, ShapeRec>,
+  edits: Map<Uuid, ShapeEdit>,
+  deleted: readonly Uuid[],
+  errors: string[],
+  warnings: string[],
+  label: (id: Uuid) => string,
+): Change[] {
+  const renamed = [...edits]
+    .filter(
+      ([id, e]) => typeof e.attrs['name'] === 'string' && objects[id] && !deleted.includes(id),
+    )
+    .map(([id, e]) => ({ id, name: e.attrs['name'] as string }))
+    .sort(
+      (a, b) =>
+        Number(!!objects[b.id]!['isVariantContainer']) -
+        Number(!!objects[a.id]!['isVariantContainer']),
+    );
+  const bySet = new Map<Uuid, string>();
+  const out: Change[] = [];
+  for (const { id, name } of renamed) {
+    const set = bySet.get(id);
+    if (set !== undefined) {
+      if (normalizePathName(name) !== set)
+        errors.push(`${label(id)}: a variant takes its set's name "${set}"`);
+      continue;
+    }
+    try {
+      const r = layerRename(file, pageId, id, name);
+      // a variant keeping its name (another spelling of it): nothing to write
+      if (!r.names.length) delete edits.get(id)!.attrs['name'];
+      for (const n of r.names) {
+        if (n.id !== id) bySet.set(n.id, n.name);
+        const e = edits.get(n.id) ?? { attrs: {}, tokens: {} };
+        e.attrs['name'] = n.name;
+        edits.set(n.id, e);
+      }
+      out.push(...(r.components as unknown as Change[]));
+      for (const note of r.notes) warnings.push(`${label(id)}: ${note}`);
+    } catch (err) {
+      if (!(err instanceof ComponentError)) throw err;
+      errors.push(`${label(id)}: ${err.message}`);
+    }
+  }
+  return out;
+}
+
 function diffDataAttrs(
   t: TNode,
   b: TNode,
@@ -2205,6 +2441,7 @@ function diffDataAttrs(
   dirty: () => void,
   changedProps: Set<string>,
   parentAlign: string,
+  lookup: (id: Uuid) => ShapeRec | undefined,
 ): void {
   const get = (n: TNode, a: string) => n.el.attrs.get(a);
   const name = get(t, ATTR.name);
@@ -2219,6 +2456,48 @@ function diffDataAttrs(
   }
   if (t.el.attrs.has(ATTR.locked) !== b.el.attrs.has(ATTR.locked)) {
     edit(t.key).attrs['blocked'] = t.el.attrs.has(ATTR.locked);
+  }
+  // a boolean's operation (its content follows through reg-objects)
+  const boolType = get(t, ATTR.bool);
+  if (boolType !== get(b, ATTR.bool)) {
+    if (shape.type !== 'bool')
+      errors.push(
+        `${t.label}: data-bool is a boolean's operation; make a boolean with edit {op:"boolean"}`,
+      );
+    else if (!BOOL_TYPES.includes(boolType as never))
+      errors.push(`${t.label}: data-bool must be one of ${BOOL_TYPES.join(', ')}`);
+    else {
+      edit(t.key).attrs['boolType'] = boolType;
+      if (hasTextInside(shape, lookup))
+        warnings.push(
+          `${t.label}: holds a text: the stored path is computed from the text's box (the WASM editor still draws its letters)`,
+        );
+    }
+  }
+  // mask / unmask a group (its box: the mask's, or all its children again)
+  if (t.el.attrs.has(ATTR.mask) !== b.el.attrs.has(ATTR.mask)) {
+    const kids = (shape['shapes'] as Uuid[] | undefined) ?? [];
+    const mask = kids[0] ? lookup(kids[0]) : undefined;
+    if (shape.type !== 'group')
+      errors.push(`${t.label}: data-mask is for groups (edit {op:"mask"} groups shapes first)`);
+    else if (!t.el.attrs.has(ATTR.mask)) edit(t.key).attrs['maskedGroup'] = null;
+    else if (!mask) errors.push(`${t.label}: an empty group has no mask`);
+    else {
+      // as the editor's mask-group: the mask's geometry, children scale
+      Object.assign(edit(t.key).attrs, {
+        maskedGroup: true,
+        selrect: structuredClone(mask['selrect']),
+        points: structuredClone(mask['points']),
+        transform: structuredClone(mask['transform']),
+        transformInverse: structuredClone(mask['transformInverse']),
+      });
+      for (const k of kids) {
+        const kid = lookup(k);
+        if (kid && kid['constraintsH'] !== 'scale') edit(k).attrs['constraintsH'] = 'scale';
+        if (kid && kid['constraintsV'] !== 'scale') edit(k).attrs['constraintsV'] = 'scale';
+      }
+    }
+    dirty();
   }
   const copyHead = isCopyHead(shape);
   for (const a of READ_ONLY_ATTRS) {
@@ -2315,7 +2594,7 @@ function planTextEdit(
     if (nt === undefined) content = removeTypography(content);
     else {
       const typo = findTypography(file, nt);
-      if (!typo) ctx.errors.push(`${t.label}: typography "${nt}" not found in this file`);
+      if (!typo) ctx.errors.push(`${t.label}: ${typographyNotFound(file, nt)}`);
       else content = applyTypography(content, typo, file.id);
     }
     contentChanged = true;
@@ -2375,3 +2654,222 @@ function planTextEdit(
 }
 
 export { ELIDED, splitTopLevel, cloneNode };
+
+/**
+ * The cell a new grid child's place in the markup gives it: the first free
+ * auto cell after the cell of the nearest sibling before it that sits in
+ * the grid (in the grid's flow order), else the last free one before the
+ * nearest sibling after it. Undefined: no such cell (the first free one).
+ */
+function domOrderCell(grid: Rec, t: TNode): string | undefined {
+  const sibs = t.parent?.children;
+  if (!sibs) return undefined;
+  type Cell = { id: string; row: number; column: number; position?: string; shapes?: string[] };
+  const cells = Object.values((grid['layoutGridCells'] ?? {}) as Record<string, Cell>);
+  const byRow = (grid['layoutGridDir'] ?? 'row') === 'row';
+  const rank = (c: Cell) => (byRow ? c.row * 1e4 + c.column : c.column * 1e4 + c.row);
+  const cellOf = (key: string) => cells.find((c) => (c.shapes ?? []).includes(key));
+  const free = cells
+    .filter((c) => !(c.shapes ?? []).length && (c.position ?? 'auto') === 'auto')
+    .sort((a, b) => rank(a) - rank(b));
+  const at = sibs.indexOf(t);
+  for (let i = at - 1; i >= 0; i--) {
+    const c = cellOf(sibs[i]!.key);
+    if (c) return free.find((f) => rank(f) > rank(c))?.id;
+  }
+  for (let i = at + 1; i < sibs.length; i++) {
+    const c = cellOf(sibs[i]!.key);
+    if (c) return free.filter((f) => rank(f) < rank(c)).pop()?.id;
+  }
+  return undefined;
+}
+
+/**
+ * The cell a grid child's `grid-row` / `grid-column` / `grid-area` names:
+ * positive and negative lines (`-1` is the last line, counted on the grid's
+ * tracks), `a / b` (a pair given end first swapped, as CSS does), `a / span
+ * n`, a span alone (auto placed where it fits); an area name, and a line
+ * named after an area (`hero`, `hero-start`, `hero-end`: what a rule's
+ * `grid-area: hero` computes to). A declaration that is not a valid
+ * placement is dropped with a warning, as CSS drops it, and the others
+ * apply. `raw` (the style attribute) wins per property over `style`, which
+ * fills the rest (an element's computed placement: its rules).
+ */
+export function gridPlaceOf(
+  style: DeclMap,
+  grid: Rec | undefined,
+  warn: (msg: string) => void,
+  /** The element's style attribute: every grid declaration in it, repeats too. */
+  raw?: string,
+): GridCellPlace | undefined {
+  const tracks = {
+    row: ((grid?.['layoutGridRows'] as unknown[] | undefined) ?? []).length,
+    column: ((grid?.['layoutGridColumns'] as unknown[] | undefined) ?? []).length || 1,
+  };
+  const given = (x: string | undefined) => !!x && x !== 'auto';
+  // the grid's named areas, by name: their lines (`hero` / `hero-start` /
+  // `hero-end`, as CSS names them)
+  type AreaLines = Record<'row' | 'column', [number, number]>;
+  const areas = new Map<string, AreaLines>();
+  for (const c of Object.values((grid?.['layoutGridCells'] ?? {}) as Record<string, Rec>)) {
+    const name = c['areaName'];
+    if (typeof name !== 'string' || !name) continue;
+    const row = Number(c['row'] ?? 1);
+    const column = Number(c['column'] ?? 1);
+    areas.set(name, {
+      row: [row, row + Number(c['rowSpan'] ?? 1)],
+      column: [column, column + Number(c['columnSpan'] ?? 1)],
+    });
+  }
+  // a CSS identifier (not a number: `-2` is a line)
+  const IDENT = /^(?!-?\d)[a-z_-][\w-]*$/i;
+  /** A named line → its number: `hero` is the area's start line as a start, its end as an end. */
+  const namedLine = (axis: 'row' | 'column', s: string, end: boolean): number | undefined => {
+    const m = /^(.*?)(?:-(start|end))?$/.exec(s)!;
+    const area = areas.get(s) ?? areas.get(m[1]!);
+    if (!area) return undefined;
+    const which = areas.has(s) ? (end ? 1 : 0) : m[2] === 'end' ? 1 : 0;
+    return area[axis][which];
+  };
+  /** Why a line of `axis` is not one, or undefined. */
+  const badLine = (axis: 'row' | 'column', part: string): string | undefined => {
+    if (!given(part)) return undefined;
+    if (IDENT.test(part) && !/^span$/i.test(part) && namedLine(axis, part, false) !== undefined)
+      return undefined;
+    const n = /^-?\d+$/.test(part) ? Number(part) : /^span\s+(\d+)$/.exec(part)?.[1];
+    if (n === undefined || Number(n) === 0)
+      return `is not a grid line (an integer line ≠ 0, negative counts from the end: -1 is after the last track; span N ≥ 1; or a grid area's name${areas.size ? `: ${[...areas.keys()].join(', ')}` : ', and this grid has none'})`;
+    if (typeof n === 'number' && n < 0 && tracks[axis] + 2 + n < 1)
+      return `is before the first line of a grid of ${tracks[axis]} ${axis}(s) (line -${tracks[axis] + 1} is the first)`;
+    return undefined;
+  };
+  /** The declaration when valid (its parts on `axes`), else undefined, warned. */
+  const valid = (name: string, v: string, axes: Array<'row' | 'column'>): string | undefined => {
+    const parts = v.split('/').map((p) => p.trim());
+    const why =
+      parts.length > axes.length
+        ? 'has too many lines'
+        : parts.map((p, i) => badLine(axes[i]!, p)).find(Boolean);
+    if (!why) return v;
+    warn(`${name}: ${v} ${why}; dropped, as CSS drops it`);
+    return undefined;
+  };
+  // every grid declaration in order: a repeated one too, so an invalid later
+  // value is dropped alone and the earlier valid one stays, as in CSS
+  const GRID_DECL = /^grid-(area|row|column)(-start|-end)?$/;
+  const fromRaw: Array<[string, string]> = [];
+  for (const part of raw ? splitTopLevel(raw, ';') : []) {
+    const colon = part.indexOf(':');
+    const name = part.slice(0, colon).trim().toLowerCase();
+    const value = part
+      .slice(colon + 1)
+      .trim()
+      .replace(/\s*!important\s*$/i, '');
+    if (colon > 0 && value && GRID_DECL.test(name)) fromRaw.push([name, value]);
+  }
+  // the style attribute wins per property; `style` fills the rest (a
+  // longhand there is covered by its shorthand in the attribute)
+  const inRaw = new Set(fromRaw.map(([name]) => name));
+  const covered = (name: string) => {
+    const m = GRID_DECL.exec(name)!;
+    return inRaw.has(name) || inRaw.has('grid-area') || (!!m[2] && inRaw.has(`grid-${m[1]}`));
+  };
+  const decls = [
+    ...[...style].filter(([name]) => GRID_DECL.test(name) && !covered(name)),
+    ...fromRaw,
+  ];
+  // `grid-area: hero` as computed from a rule: its four lines named alike
+  const one = decls[0]?.[1].trim() ?? '';
+  if (
+    decls.length === 4 &&
+    IDENT.test(one) &&
+    one !== 'auto' &&
+    ['row-start', 'row-end', 'column-start', 'column-end'].every((k) =>
+      decls.some(([n, v]) => n === `grid-${k}` && v.trim() === one),
+    )
+  )
+    return { area: one };
+  // each axis' start / end line, the declarations applied in their order (the
+  // later wins, as in CSS); an invalid one is skipped
+  const lines: Record<'row' | 'column', Array<string | undefined>> = { row: [], column: [] };
+  let areaName: string | undefined;
+  for (const [name, value] of decls) {
+    const m = GRID_DECL.exec(name)!;
+    const v = value.trim();
+    if (m[1] === 'area' && IDENT.test(v) && v !== 'auto') {
+      // the area, or its lines once a later declaration changes one
+      areaName = v;
+      lines.row = [v, v];
+      lines.column = [v, v];
+      continue;
+    }
+    areaName = undefined;
+    if (m[1] === 'area') {
+      const ok = valid(name, v, ['row', 'column', 'row', 'column']);
+      if (ok === undefined) continue;
+      const p = ok.split('/').map((x) => x.trim());
+      lines.row = [p[0], p[2]];
+      lines.column = [p[1], p[3]];
+      continue;
+    }
+    const ax = m[1] as 'row' | 'column';
+    const ok = valid(name, v, m[2] ? [ax] : [ax, ax]);
+    if (ok === undefined) continue;
+    const p = ok.split('/').map((x) => x.trim());
+    if (m[2] === '-start') lines[ax][0] = p[0];
+    else if (m[2] === '-end') lines[ax][1] = p[0];
+    else lines[ax] = [p[0], p[1]];
+  }
+  // `grid-area: hero` (or its four lines, as computed from a rule): the area
+  const same = [...lines.row, ...lines.column];
+  if (!areaName && same.every((x) => x === same[0]) && areas.has(same[0] ?? '')) areaName = same[0];
+  if (areaName) return { area: areaName };
+  const axis = (name: 'row' | 'column', [a, b]: Array<string | undefined>) => {
+    if (!given(a) && !given(b)) return {};
+    // the pair as written (a longhand alone is shown whole)
+    const label = b !== undefined ? `${a || 'auto'} / ${b}` : a!;
+    // line n → the track it starts; -1 is the line after the last track
+    const line = (s: string | undefined, end = false) => {
+      if (s && IDENT.test(s)) return namedLine(name, s, end);
+      if (!/^-?\d+$/.test(s ?? '')) return undefined;
+      const n = Number(s);
+      return n > 0 ? n : n < 0 ? tracks[name] + 2 + n : undefined;
+    };
+    const spanOf = (s: string | undefined) => {
+      const m = /^span\s+(\d+)$/.exec(s ?? '')?.[1];
+      return m ? Number(m) : undefined;
+    };
+    let start = line(a);
+    let endN = line(b, true);
+    let span = spanOf(b) ?? (start === undefined ? spanOf(a) : undefined);
+    if (start === undefined && endN !== undefined) {
+      // only the end line: the span (default 1) ends there
+      start = endN - (spanOf(a) ?? 1);
+      if (start < 1) {
+        warn(`grid-${name}: ${label} starts before the first line of the grid; dropped`);
+        return {};
+      }
+      span = endN - start;
+      endN = undefined;
+    }
+    if (start !== undefined && endN !== undefined) {
+      // CSS swaps a pair given end first; equal lines span one track
+      if (endN < start) [start, endN] = [endN, start];
+      span = endN > start ? endN - start : undefined;
+    }
+    return {
+      ...(start !== undefined && start > 0 ? { start } : {}),
+      ...(span && span > 1 ? { span } : {}),
+    };
+  };
+  const row = axis('row', lines.row);
+  const col = axis('column', lines.column);
+  if (row.start === undefined && col.start === undefined && !row.span && !col.span)
+    return undefined;
+  return {
+    ...(row.start !== undefined ? { row: row.start } : {}),
+    ...(col.start !== undefined ? { column: col.start } : {}),
+    ...(row.span ? { rowSpan: row.span } : {}),
+    ...(col.span ? { columnSpan: col.span } : {}),
+  };
+}

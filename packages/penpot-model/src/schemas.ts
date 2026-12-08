@@ -445,6 +445,11 @@ const textStyleAttrs = {
   textTransform: text.optional(),
   typographyRefId: uuid.nullable().optional(),
   typographyRefFile: uuid.nullable().optional(),
+  /**
+   * Penpot's library sync merges the typography record (but its id and
+   * name) into the node, `modified-at` included: an instant, kept as one.
+   */
+  modifiedAt: instant.optional(),
   key: z.string().optional(),
 };
 
@@ -1309,6 +1314,18 @@ function describe(
 }
 
 /**
+ * Shape type changes `mod-obj` may make: the editor's own conversions
+ * (group ↔ bool, bool / rect / circle → path) and their undo.
+ */
+const TYPE_CHANGES: Partial<Record<string, readonly string[]>> = {
+  group: ['bool'],
+  bool: ['group', 'path'],
+  rect: ['path'],
+  circle: ['path'],
+  path: ['bool', 'rect', 'circle'],
+};
+
+/**
  * Validate a batch of changes before sending it. Messages are prefixed with
  * the change index (0-based) and a short description, e.g.
  * `change #3 (mod-obj 'Card'): attr layoutFlexDir: expected one of row|row-reverse|column|column-reverse, got "rows"`.
@@ -1364,9 +1381,25 @@ export function validateChanges(
 
     if (type === 'mod-obj' && Array.isArray(change['operations'])) {
       const id = String(change['id']);
-      const shapeType = addedTypes.get(id) ?? opts.shapeType?.(id);
+      let shapeType = addedTypes.get(id) ?? opts.shapeType?.(id);
       const checkAttr = (where: string, attr: string, val: unknown) => {
-        if (attr === 'id' || attr === 'type') {
+        if (attr === 'type') {
+          // the editor's own type changes: group ↔ bool, bool / rect /
+          // circle → path (`group->bool`, `bool->group`, `convert-to-path`)
+          const to = String(val);
+          // an unknown source type could be anything: refused
+          const ok = !!shapeType && TYPE_CHANGES[shapeType]?.includes(to);
+          if (!ok) {
+            errors.push(
+              `${label}: ${where}: attr type cannot be changed${shapeType ? ` from ${shapeType}` : ''} to ${show(val)}`,
+            );
+            return;
+          }
+          shapeType = to as ShapeType;
+          addedTypes.set(id, shapeType);
+          return;
+        }
+        if (attr === 'id') {
           errors.push(`${label}: ${where}: attr ${attr} cannot be changed`);
           return;
         }

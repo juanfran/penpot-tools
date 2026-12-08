@@ -1,0 +1,325 @@
+/**
+ * CSS names in `set` props (`padding`, `gap`, `border-radius`,
+ * `background`, `justify-content`…): an LLM reaches for them first. The ones
+ * that map onto one Penpot attribute without guessing are translated (and
+ * said so); the ones that are another op or need a choice are refused with
+ * the way to do it; anything else gets a did-you-mean.
+ */
+import { suggestNames } from '@penpot-tools/penpot-model';
+import { parseCssColor } from '@penpot-tools/penpot-geom';
+
+type Rec = Record<string, unknown>;
+
+/** `border-radius` → `borderRadius`. */
+const camel = (k: string) => k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+
+/** `8`, `"8px"`, `"8"` → 8; anything else undefined. */
+function px(v: unknown): number | undefined {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v !== 'string') return undefined;
+  const m = /^\s*(-?\d+(?:\.\d+)?)(px)?\s*$/.exec(v);
+  return m ? Number(m[1]) : undefined;
+}
+
+/** CSS 1–4 value list (`"8px 16px"`, `[8, 16]`, `8`) → [top, right, bottom, left]. */
+function fourSides(v: unknown): [number, number, number, number] | undefined {
+  const list = Array.isArray(v) ? v : typeof v === 'string' ? v.trim().split(/\s+/) : [v];
+  const n = list.map(px);
+  if (!n.length || n.length > 4 || n.some((x) => x === undefined)) return undefined;
+  const [a, b = a, c = a, d = b] = n as number[];
+  return [a!, b!, c!, d!];
+}
+
+/** CSS `border-radius` 1–4 values → [top-left, top-right, bottom-right, bottom-left]. */
+function fourCorners(v: unknown): number[] | undefined {
+  const s = fourSides(v);
+  return s?.some((x) => x < 0) ? undefined : s;
+}
+
+const FLEX_ALIGN: Record<string, string> = {
+  start: 'start',
+  'flex-start': 'start',
+  end: 'end',
+  'flex-end': 'end',
+  center: 'center',
+  stretch: 'stretch',
+};
+const FLEX_JUSTIFY: Record<string, string> = {
+  ...FLEX_ALIGN,
+  'space-between': 'space-between',
+  'space-around': 'space-around',
+  'space-evenly': 'space-evenly',
+};
+
+type Alias = (v: unknown) => Rec | string;
+
+/** Top-level tokens of a track list (`repeat(2, 1fr 80px)` stays one). */
+function trackTokens(v: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of v.trim()) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth--;
+    if (/\s/.test(ch) && depth === 0) {
+      if (cur) out.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+/** Tracks a `repeat()` (nested or not) may expand to. */
+const MAX_TRACKS = 1000;
+
+/**
+ * CSS `grid-template-columns` / `-rows` (`"1fr 200px auto 25%"`,
+ * `repeat(3, 1fr)`) → Penpot grid tracks; a list of tracks passes as given.
+ */
+function tracks(target: string): Alias {
+  return (v) => {
+    if (Array.isArray(v) && v.every((t) => t && typeof t === 'object')) return { [target]: v };
+    if (typeof v !== 'string' && typeof v !== 'number')
+      return 'expected CSS tracks ("1fr 200px auto 25%", repeat(3, 1fr)) or [{type, value}]';
+    const out: Rec[] = [];
+    const read = (src: string): string | undefined => {
+      for (const tk of trackTokens(src)) {
+        const rep = /^repeat\(\s*(\d+)\s*,\s*(.+)\)$/.exec(tk);
+        if (rep) {
+          for (let i = 0; i < Number(rep[1]); i++) {
+            const err = read(rep[2]!);
+            if (err) return err;
+            if (out.length > MAX_TRACKS) return `more than ${MAX_TRACKS} tracks`;
+          }
+          continue;
+        }
+        const n = Number.parseFloat(tk);
+        if (tk === 'auto') out.push({ type: 'auto' });
+        else if (/^\d+(\.\d+)?fr$/.test(tk)) out.push({ type: 'flex', value: n });
+        else if (/^\d+(\.\d+)?%$/.test(tk)) out.push({ type: 'percent', value: n });
+        else if (/^\d+(\.\d+)?(px)?$/.test(tk)) out.push({ type: 'fixed', value: n });
+        else
+          return `track "${tk}" has no Penpot equivalent (px, %, fr, auto, repeat(n, …); no minmax / named lines)`;
+      }
+      return undefined;
+    };
+    const err = read(String(v));
+    if (err) return err;
+    return out.length ? { [target]: out } : 'expected at least one track';
+  };
+}
+
+function keyword(target: string, map: Record<string, string>): Alias {
+  return (v) => {
+    const w = typeof v === 'string' ? v.trim().toLowerCase() : '';
+    const k = map[w];
+    if (k) return { [target]: k };
+    if (w === 'left' || w === 'right')
+      return 'give start or end (in a *-reverse board start is the right / bottom edge, so left / right depend on the direction)';
+    return `expected ${[...new Set(Object.keys(map))].join(' | ')}`;
+  };
+}
+
+function length(target: string): Alias {
+  return (v) => {
+    const n = px(v);
+    return n === undefined || n < 0 ? 'expected a length in px' : { [target]: n };
+  };
+}
+
+function fill(v: unknown): Rec | string {
+  if (v === null || v === 'none' || v === 'transparent') return { fills: [] };
+  const c = typeof v === 'string' ? parseCssColor(v) : null;
+  if (!c)
+    return 'expected a colour (#hex, rgb(), hsl(), a name); a gradient or image goes in fills';
+  return { fills: [{ fillColor: c.hex, fillOpacity: Math.round(c.alpha * 1000) / 1000 }] };
+}
+
+/** CSS name (camel-cased) → the Penpot props it sets, or why the value does not fit. */
+const ALIASES: Record<string, Alias> = {
+  padding: (v) => {
+    const s = fourSides(v);
+    if (!s || s.some((x) => x < 0)) return 'expected 1–4 lengths in px (CSS order)';
+    return {
+      layoutPadding: { p1: s[0], p2: s[1], p3: s[2], p4: s[3] },
+      layoutPaddingType: s[0] === s[2] && s[1] === s[3] ? 'simple' : 'multiple',
+    };
+  },
+  margin: (v) => {
+    const s = fourSides(v);
+    if (!s) return 'expected 1–4 lengths in px (CSS order)';
+    return {
+      layoutItemMargin: { m1: s[0], m2: s[1], m3: s[2], m4: s[3] },
+      layoutItemMarginType: s[0] === s[2] && s[1] === s[3] ? 'simple' : 'multiple',
+    };
+  },
+  gap: (v) => {
+    const list = Array.isArray(v) ? v : typeof v === 'string' ? v.trim().split(/\s+/) : [v];
+    const n = list.map(px);
+    if (!n.length || n.length > 2 || n.some((x) => x === undefined || x < 0))
+      return 'expected one or two lengths in px (row column)';
+    return { layoutGap: { rowGap: n[0], columnGap: n[1] ?? n[0] } };
+  },
+  borderRadius: (v) => {
+    const r = fourCorners(v);
+    return r ? { radius: r } : 'expected 1–4 lengths in px';
+  },
+  borderTopLeftRadius: length('r1'),
+  borderTopRightRadius: length('r2'),
+  borderBottomRightRadius: length('r3'),
+  borderBottomLeftRadius: length('r4'),
+  background: fill,
+  backgroundColor: fill,
+  display: (v) =>
+    v === 'flex' || v === 'grid'
+      ? { layout: v }
+      : v === 'none'
+        ? { hidden: true }
+        : 'expected flex | grid | none (layout: null removes a layout)',
+  visibility: (v) =>
+    v === 'hidden' || v === 'visible' ? { hidden: v === 'hidden' } : 'expected hidden | visible',
+  flexDirection: keyword('layoutFlexDir', {
+    row: 'row',
+    'row-reverse': 'row-reverse',
+    column: 'column',
+    'column-reverse': 'column-reverse',
+  }),
+  flexWrap: keyword('layoutWrapType', { wrap: 'wrap', nowrap: 'nowrap' }),
+  justifyContent: keyword('layoutJustifyContent', FLEX_JUSTIFY),
+  alignContent: keyword('layoutAlignContent', FLEX_JUSTIFY),
+  alignItems: keyword('layoutAlignItems', FLEX_ALIGN),
+  justifyItems: keyword('layoutJustifyItems', FLEX_ALIGN),
+  alignSelf: keyword('layoutItemAlignSelf', FLEX_ALIGN),
+  zIndex: (v) =>
+    typeof v === 'number' && Number.isInteger(v) ? { layoutItemZIndex: v } : 'expected an integer',
+  minWidth: length('layoutItemMinW'),
+  maxWidth: length('layoutItemMaxW'),
+  minHeight: length('layoutItemMinH'),
+  maxHeight: length('layoutItemMaxH'),
+  mixBlendMode: (v) => ({ blendMode: v }),
+  gridTemplateColumns: tracks('layoutGridColumns'),
+  gridTemplateRows: tracks('layoutGridRows'),
+  gridColumns: tracks('layoutGridColumns'),
+  gridRows: tracks('layoutGridRows'),
+  gridAutoFlow: keyword('layoutGridDir', { row: 'row', column: 'column' }),
+  gridGap: (v) => ALIASES['gap']!(v),
+  fontSize: (v) => {
+    const n = px(v);
+    return n === undefined ? 'expected a size in px' : { fontSize: n };
+  },
+  letterSpacing: (v) => {
+    const n = px(v);
+    return n === undefined ? 'expected px' : { letterSpacing: n };
+  },
+  lineHeight: (v) =>
+    typeof v === 'string' && /px\s*$/.test(v)
+      ? 'a ratio of the font size (24px at 16px = 1.5)'
+      : { lineHeight: v },
+};
+
+/** CSS names that are not a `set` prop: what to use instead. */
+const ELSEWHERE: Record<string, string> = {
+  width: "the resize op ({op:'resize', width, height})",
+  height: "the resize op ({op:'resize', width, height})",
+  x: "the move op ({op:'move', x, y})",
+  y: "the move op ({op:'move', x, y})",
+  left: "the move op ({op:'move', x, y})",
+  top: "the move op ({op:'move', x, y})",
+  rotation: "the rotate op ({op:'rotate', to})",
+  rotate: "the rotate op ({op:'rotate', to})",
+  transform: 'the move / rotate / resize ops',
+  color: 'fills (a text is painted by its fills)',
+  border: "strokes ([{strokeColor, strokeWidth, strokeAlignment:'inner'}])",
+  borderColor: 'strokes',
+  borderWidth: 'strokes',
+  outline: "strokes (strokeAlignment:'outer')",
+  boxShadow: 'shadow',
+  filter: 'blur / shadow',
+  rowGap: 'gap: [row, column] or layoutGap {rowGap, columnGap}',
+  columnGap: 'gap: [row, column] or layoutGap {rowGap, columnGap}',
+  flex: 'layoutItemHSizing / layoutItemVSizing: fill',
+  flexGrow: 'layoutItemHSizing / layoutItemVSizing: fill',
+  position: 'layoutItemAbsolute: true (in a flex/grid board)',
+  gridColumn: "write_markup patch (a grid child's grid-column / grid-row place it in a cell)",
+  gridRow: "write_markup patch (a grid child's grid-column / grid-row place it in a cell)",
+  gridArea: "write_markup patch (a grid child's grid-column / grid-row place it in a cell)",
+  gridColumnStart: "write_markup patch (a grid child's grid-column / grid-row place it in a cell)",
+  gridRowStart: "write_markup patch (a grid child's grid-column / grid-row place it in a cell)",
+  gridTemplateAreas: 'write_markup patch (grid-area on the children)',
+  gridTemplate: 'gridTemplateColumns and gridTemplateRows (each a track list)',
+  textAlign: "write_markup (text-align), or the text's content",
+};
+
+export interface ExpandedProps {
+  props: Rec;
+  /** `padding → layoutPadding`, one per alias used. */
+  read: string[];
+  errors: string[];
+  /** Penpot key → the CSS name it came from (`fills` → `background`). */
+  aliased: Map<string, string>;
+}
+
+/** Set by an alias only when the props do not give them (`padding` picks a padding type). */
+const SOFT = new Set(['layoutPaddingType', 'layoutItemMarginType']);
+
+/**
+ * Translate CSS names in `props` to `set` keys (`accepted`); refuse the
+ * rest. A key in `accepted` passes as given (`fontSize: "16px"` → 16).
+ */
+export function expandSetAliases(props: Rec, accepted: readonly string[]): ExpandedProps {
+  const out: Rec = {};
+  const read: string[] = [];
+  const errors: string[] = [];
+  const from = new Map<string, string>();
+  const put = (k: string, v: unknown, src: string) => {
+    if (k in out) {
+      errors.push(`props: ${src} and ${from.get(k) ?? k} both set ${k}; give one`);
+      return;
+    }
+    out[k] = v;
+    from.set(k, src);
+  };
+  const entries = Object.entries(props);
+  // exact keys first, so an alias's soft defaults never clash with them
+  for (const [key, value] of entries)
+    if (accepted.includes(key) && !ALIASES[key]) put(key, value, key);
+  for (const [key, value] of entries) {
+    if (accepted.includes(key) && !ALIASES[key]) continue;
+    const c = camel(key);
+    const alias = ALIASES[c];
+    if (alias) {
+      const r = alias(value);
+      if (typeof r === 'string') {
+        errors.push(`props.${key}: ${r}`);
+        continue;
+      }
+      for (const [k, v] of Object.entries(r))
+        if (SOFT.has(k) && k in props && v === 'multiple' && props[k] === 'simple')
+          errors.push(
+            `props.${key}: its sides are uneven, which ${k} simple cannot hold (simple = top and bottom alike, left and right alike); drop ${k} or give multiple`,
+          );
+      const set = Object.entries(r).filter(([k]) => !(SOFT.has(k) && k in props));
+      for (const [k, v] of set) put(k, v, key);
+      if (set.some(([k]) => k !== key)) read.push(`${key} → ${set.map(([k]) => k).join(' + ')}`);
+      continue;
+    }
+    if (accepted.includes(c)) {
+      put(c, value, key);
+      read.push(`${key} → ${c}`);
+      continue;
+    }
+    if (ELSEWHERE[c]) {
+      errors.push(`props.${key} is not a set prop: use ${ELSEWHERE[c]}`);
+      continue;
+    }
+    const near = suggestNames(key, [...accepted, ...Object.keys(ALIASES)]);
+    errors.push(
+      near.length
+        ? `props: unknown key ${key}; did you mean ${near.join(', ')}?`
+        : `props: unknown key ${key} (accepted: ${accepted.join(', ')}; CSS names: ${Object.keys(ALIASES).join(', ')})`,
+    );
+  }
+  const aliased = new Map([...from].filter(([k, src]) => k !== src));
+  return { props: out, read, errors, aliased };
+}

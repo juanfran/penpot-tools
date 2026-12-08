@@ -32,8 +32,9 @@ export interface FindMatch {
 
 export interface FindResult {
   matches: FindMatch[];
-  /** Matches before `limit`. */
+  /** Every match of the selector (before `selector.limit`, `offset` and `limit`). */
   total: number;
+  /** More of the selector's set (its first `selector.limit` matches) after this page. */
   truncated: boolean;
   /** No match: up to 3 layers whose name is close to the selector's name/path. */
   suggestions?: FindMatch[];
@@ -43,9 +44,12 @@ export interface FindArgs {
   /** Restrict to one page. Default: every page. */
   pageId?: Uuid;
   selector: Selector;
-  /** At most this many matches; with `selector.limit` too, the smaller wins. */
+  /**
+   * Page size: at most this many matches after `offset`. `selector.limit`
+   * first keeps the selector's first N matches; the page is cut from those.
+   */
   limit?: number;
-  /** Skip this many matches first (paging; `limit` counts after it). */
+  /** Skip this many matches of the set first (paging; `limit` counts after it). */
   offset?: number;
 }
 
@@ -74,14 +78,13 @@ export function findShapes(file: ReplicaFile, args: FindArgs): FindResult {
     const q = new PageQuery(file, pageId);
     for (const id of q.select(args.selector, { ignoreLimit: true })) all.push(q.describe(id));
   }
-  const caps = [args.limit, args.selector.limit].filter((n): n is number => n !== undefined);
-  const limit = caps.length ? Math.min(...caps) : undefined;
+  const set = args.selector.limit !== undefined ? all.slice(0, args.selector.limit) : all;
   const offset = Math.max(0, args.offset ?? 0);
-  const matches = all.slice(offset, limit !== undefined ? offset + limit : undefined);
+  const matches = set.slice(offset, args.limit !== undefined ? offset + args.limit : undefined);
   const res: FindResult = {
     matches,
     total: all.length,
-    truncated: offset + matches.length < all.length,
+    truncated: offset + matches.length < set.length,
   };
   if (all.length === 0) {
     const sug = suggestShapes(file, args.selector, args.pageId);

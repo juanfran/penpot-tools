@@ -8,7 +8,8 @@ import { baseStylesNoTransform } from '../visual/base';
 import { decl } from '../decl';
 import { hexOpacityToCss } from '../utils/color';
 import { shapeBox } from '../utils/geometry';
-import { pathContentToD } from '../utils/path-content';
+import { svgSizeAttrs } from './vector-svg';
+import { compactPathD, pathContentToD, svgNum } from '../utils/path-content';
 
 export function renderBool(shape: BoolShape, ctx: ConverterContext): string {
   // Bool content is stored in page coordinates with rotation already applied,
@@ -36,10 +37,20 @@ export function renderBool(shape: BoolShape, ctx: ConverterContext): string {
   const strokeWidthAttr = firstStroke?.strokeWidth ? String(firstStroke.strokeWidth) : undefined;
 
   const box = shapeBox(shape);
+  // Code export: path data shifted into the svg's box and rounded, no
+  // translate (null = data it can't shift, keep the translate).
+  const compactD = ctx.compact ? compactPathD(shape.content, box.x, box.y) : null;
+  const n = ctx.compact ? svgNum : String;
+  const svgAttrs =
+    ((shape as unknown as Record<string, unknown>).svgAttrs as
+      | Record<string, string>
+      | undefined) ?? {};
   const pathEl = tag('path', {
-    d: pathContentToD(shape.content),
-    transform: `translate(${-box.x}, ${-box.y})`,
+    d: compactD ?? pathContentToD(shape.content),
+    transform: compactD !== null ? undefined : `translate(${-box.x}, ${-box.y})`,
     fill: fillAttr,
+    'fill-rule': svgAttrs['fillRule'],
+    'clip-rule': svgAttrs['clipRule'],
     stroke: strokeAttr,
     'stroke-width': strokeWidthAttr,
   });
@@ -52,9 +63,9 @@ export function renderBool(shape: BoolShape, ctx: ConverterContext): string {
     {
       'data-id': shape.id,
       'data-type': shape.type,
-      width: String(box.width),
-      height: String(box.height),
-      xmlns: 'http://www.w3.org/2000/svg',
+      ...svgSizeAttrs(ctx, style, n(box.width), n(box.height)),
+      viewBox: ctx.compact ? `0 0 ${n(box.width)} ${n(box.height)}` : undefined,
+      xmlns: ctx.compact ? undefined : 'http://www.w3.org/2000/svg',
       style: style || undefined,
     },
     pathEl,

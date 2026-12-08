@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   InvalidChangesError,
@@ -7,8 +8,9 @@ import {
   type Change,
 } from '@penpot-tools/penpot-model';
 import type { Uuid } from '@penpot-tools/converter/types';
+import { group, rect } from '../testing/fixtures.ts';
 import { PenpotClient, REPAIR_SESSION_ID } from './client.ts';
-import { PenpotApiError } from './errors.ts';
+import { PenpotApiError, PenpotUndecodedDataError } from './errors.ts';
 import { featuresFromError, KNOWN_FEATURES } from './features.ts';
 import { sniffImageType } from './media.ts';
 
@@ -223,6 +225,52 @@ describe('PenpotClient: requests', () => {
   });
 });
 
+describe('PenpotClient.getFile: storage encodings (fdata/objects-map, pointer-map)', () => {
+  const fixture = (name: string) =>
+    readFileSync(
+      new URL(`../../../penpot-model/src/__fixtures__/${name}`, import.meta.url),
+      'utf8',
+    );
+
+  it('reads a file stored with fdata/objects-map as plain objects (Penpot ≥ 2.20 sends it)', async () => {
+    const raw = fixture('get-file.objects-map.transit.json');
+    const json = JSON.parse(fixture('get-file.objects-map.json')) as { data: unknown };
+    const { c } = client({ 'get-file': [{ transit: raw }] });
+    const f = await c.getFile('bbbbbbbb-0000-4000-8000-000000000002' as Uuid);
+    expect(f.data).toEqual(json.data);
+    const page = Object.values(f.data.pagesIndex)[0]!;
+    expect(Object.keys(page.objects)).toHaveLength(5);
+  });
+
+  it('refuses a page left as an unresolved pointer instead of reading it as empty', async () => {
+    const raw = JSON.parse(transitFile()) as Record<string, any>;
+    raw['~:data']['~:pages-index'][`~u${PAGE}`] = {
+      '~#penpot/pointer': [`~u${SHAPE}`, { '~:created-at': '~m1' }],
+    };
+    const { c } = client({ 'get-file': [{ transit: JSON.stringify(raw) }] });
+    const err = await c.getFile(FILE).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PenpotUndecodedDataError);
+    expect(err).toMatchObject({ path: `pagesIndex.${PAGE}`, tag: 'penpot/pointer' });
+  });
+
+  it('refuses objects or shapes left in an unknown encoding', async () => {
+    const raw = JSON.parse(transitFile()) as Record<string, any>;
+    const page = raw['~:data']['~:pages-index'][`~u${PAGE}`];
+    page['~:objects'] = { '~#penpot/objects-map/v9': { [`~u${SHAPE}`]: 'x' } };
+    const { c } = client({ 'get-file': [{ transit: JSON.stringify(raw) }] });
+    await expect(c.getFile(FILE)).rejects.toThrow(
+      /objects arrived as Transit tag 'penpot\/objects-map\/v9'/,
+    );
+
+    page['~:objects'] = { [`~u${SHAPE}`]: { '~#shape/v2': {} } };
+    const { c: c2 } = client({ 'get-file': [{ transit: JSON.stringify(raw) }] });
+    await expect(c2.getFile(FILE)).rejects.toMatchObject({
+      path: `pagesIndex.${PAGE}.objects.${SHAPE}`,
+      tag: 'shape/v2',
+    });
+  });
+});
+
 describe('PenpotClient.getFile', () => {
   it('reads Transit once and returns JSON-shaped data + tokens with ids', async () => {
     const { c, calls } = client({
@@ -343,6 +391,53 @@ describe('PenpotClient.getFile', () => {
     expect((calls[2]!.body as { features: string[] }).features).toEqual(second);
   });
 
+  it('lists the unknown features of a file and of its team', async () => {
+    const OTHER = '08e7d139-0000-4000-8000-000000000009' as Uuid;
+    /** transitFile with another id and stored features. */
+    const variant = (id: Uuid, features: string[]) => {
+      const raw = JSON.parse(transitFile()) as Record<string, unknown>;
+      raw['~:id'] = `~u${id}`;
+      raw['~:features'] = { '~#set': features };
+      return JSON.stringify(raw);
+    };
+    const warnings: string[] = [];
+    const kinds: unknown[] = [];
+    const f = fakeFetch({
+      'get-file': (call) => {
+        const { id, features } = call.body as { id: string; features: string[] };
+        if (id === FILE && !features.includes('shapes/v9'))
+          return {
+            status: 400,
+            body: { type: 'restriction', code: 'feature-not-supported', feature: 'shapes/v9' },
+          };
+        return {
+          transit:
+            id === FILE
+              ? variant(FILE, ['components/v2', 'text-editor/v2'])
+              : variant(OTHER, ['components/v2', 'fdata/pointer-map', 'grids/v3']),
+        };
+      },
+    });
+    const c = new PenpotClient({
+      baseUrl: 'http://penpot.test/',
+      token: 'secret',
+      fetch: f.impl,
+      onWarning: (m, w) => {
+        warnings.push(m);
+        kinds.push(w);
+      },
+    });
+    expect(c.unknownFeatures(FILE)).toEqual([]);
+    await c.getFile(FILE);
+    // demanded by the backend; text-editor/v2 is frontend-only (data-neutral)
+    expect(c.unknownFeatures(FILE)).toEqual(['shapes/v9']);
+    expect(kinds).toEqual([{ kind: 'unknown-feature', fileId: FILE, feature: 'shapes/v9' }]);
+    // Same team: declared from the start (no warning), still reported for it.
+    await c.getFile(OTHER);
+    expect(warnings).toHaveLength(1);
+    expect(c.unknownFeatures(OTHER)).toEqual(['grids/v3', 'shapes/v9']);
+  });
+
   it('gives up when the error names nothing new', async () => {
     const err = {
       status: 400,
@@ -385,6 +480,91 @@ describe('PenpotClient.getRevision', () => {
 });
 
 describe('PenpotClient.updateFile', () => {
+  it('tracks type changes and deletes it saved: later writes validate against the new types', async () => {
+    const { c } = client({
+      'get-file': [{ transit: transitFile(3) }],
+      'update-file': [{ body: { revn: 3, lagged: [] } }],
+    });
+    await c.getFile(FILE);
+    const g = group({ id: SHAPE, name: 'G' });
+    const r = rect({ name: 'R', parentId: SHAPE });
+    const send = (changes: unknown[]) =>
+      c.updateFile({ fileId: FILE, revn: 3, vern: 0, features: [], changes: changes as Change[] });
+    const mod = (id: string, ops: Array<[string, unknown]>) => ({
+      type: 'mod-obj',
+      id,
+      pageId: PAGE,
+      operations: ops.map(([attr, val]) => ({ type: 'set', attr, val })),
+    });
+    const add = (o: Record<string, unknown>) => ({
+      type: 'add-obj',
+      id: o['id'],
+      pageId: PAGE,
+      parentId: o['parentId'],
+      frameId: o['frameId'],
+      obj: o,
+    });
+    const d = 'M0,0L10,0L10,10Z';
+    await send([add({ ...g, shapes: [] }), add(r as unknown as Record<string, unknown>)]);
+    // group → bool (boolean), then flatten, then the undo of both: one session, no re-read
+    await send([
+      mod(SHAPE, [
+        ['type', 'bool'],
+        ['boolType', 'union'],
+        ['content', d],
+      ]),
+    ]);
+    await send([
+      mod(SHAPE, [
+        ['type', 'path'],
+        ['boolType', null],
+        ['content', d],
+      ]),
+    ]);
+    await send([
+      mod(SHAPE, [
+        ['type', 'bool'],
+        ['boolType', 'union'],
+        ['content', d],
+      ]),
+    ]);
+    await send([
+      mod(SHAPE, [
+        ['type', 'group'],
+        ['boolType', null],
+        ['content', null],
+      ]),
+    ]);
+    await expect(send([mod(SHAPE, [['content', d]])])).rejects.toThrow(/content/);
+    await send([
+      mod(r.id, [
+        ['type', 'path'],
+        ['content', d],
+        ['x', null],
+      ]),
+    ]);
+    await send([
+      mod(r.id, [
+        ['type', 'rect'],
+        ['content', null],
+        ['x', 0],
+      ]),
+    ]);
+    // deleted: its type is forgotten (an unknown shape's type cannot change)
+    await send([{ type: 'del-obj', id: r.id, pageId: PAGE }]);
+    await expect(send([mod(r.id, [['type', 'path']])])).rejects.toThrow(/type cannot be changed/);
+    // a deleted page takes its shapes' types with it
+    await send([
+      mod(SHAPE, [
+        ['type', 'bool'],
+        ['boolType', 'union'],
+        ['content', d],
+      ]),
+    ]);
+    await send([{ type: 'del-page', id: PAGE }]);
+    await expect(send([mod(SHAPE, [['type', 'group']])])).rejects.toThrow(/type cannot be changed/);
+  });
+
   it('validates before sending', async () => {
     const { c, calls } = client({});
     const bad = {

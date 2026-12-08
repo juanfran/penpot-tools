@@ -4,6 +4,7 @@
  * every warning. Refused and rejected writes exit with 1.
  */
 import {
+  foldSubtrees,
   isHiddenTheme,
   type Change,
   type ReplicaFile,
@@ -191,10 +192,10 @@ export function reportWrite(
     lines.push(
       `  ${SIGN[l.kind]} ${l.what}${l.name ? ` ${l.name}` : ''}${l.detail ? ` (${l.detail})` : ''}`,
     );
-  const layers = summary.layers;
+  const layers = foldSubtrees(summary.layers);
   for (const d of layers.slice(0, 50))
     lines.push(
-      `  ${SIGN[d.kind]} layer ${d.path || d.name}${d.attrs?.length ? ` [${d.attrs.join(', ')}]` : ''}`,
+      `  ${SIGN[d.kind]} layer ${d.path || d.name}${d.inside ? ` (+${d.inside} inside)` : ''}${d.attrs?.length ? ` [${d.attrs.join(', ')}]` : ''}`,
     );
   if (layers.length > 50) lines.push(`  … ${layers.length - 50} more layer(s)`);
   for (const f of summary.failedPreconditions) lines.push(`  ! precondition: ${f.reason}`);

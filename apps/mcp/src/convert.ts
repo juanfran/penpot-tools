@@ -5,15 +5,25 @@ import type { TokenInfo } from '@penpot-tools/converter/tokens';
 import {
   pageToCode,
   shapeToCode,
+  type CodeLibrary,
+  type ComponentUse,
+  type ComponentDef,
   type ShapeCodeFormat,
   type ShapeCodeStyling,
 } from '@penpot-tools/converter/shape-code';
+import { componentsOf, resolveTokens, type ReplicaFile } from '@penpot-tools/penpot-edit';
 import { readSemanticsFromDisk } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
 import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
-import { loadPage as fetchPage } from './runtime.ts';
-import { commentCountsBySubtree, type DesignCommentThread } from '@penpot-tools/converter/comments';
-import { loadPageThreads, resolveDesignComments } from './comments.ts';
+import {
+  engine,
+  layersUnder,
+  linkedLibraries,
+  loadPage as fetchPage,
+  loadPageAt,
+} from './runtime.ts';
+import type { DesignCommentThread } from '@penpot-tools/converter/comments';
+import { flowsOf, overviewPrototype, type Flow } from './prototype.ts';
 
 /** Compact list of (family, weight, italic) tuples used by the page. Used to
  *  let the LLM know which fonts are involved without paying the ~35 KB
@@ -116,11 +126,12 @@ export interface ShapeCodeBundle {
   shapeType: string;
   /** Formatted HTML or JSX with `class` / `className` references — no inline styles. */
   code: string;
+  /** False when `formatWithin` left the code unformatted (it is over that budget). */
+  formatted: boolean;
   /** CSS class definitions when `styling === 'css'`. Empty for tailwind. */
   css: string;
   fontsUsed: FontUsage[];
   buildFontsCss: () => Promise<string>;
-  tokensCss: string;
   /** Echo of the format/styling used so callers can label their output. */
   format: ShapeCodeFormat;
   styling: ShapeCodeStyling;
@@ -128,6 +139,20 @@ export interface ShapeCodeBundle {
   classByShapeId: Record<string, string>;
   /** The fetched page, so callers can derive more context without refetching. */
   page: Page;
+  /** The file revision `page` was read at. */
+  revn: number;
+  /** The shape and every layer under it when `page` was read. */
+  shown: string[];
+  /** `:root` vars the code uses + typography classes (see `ShapeCodeResult.designCss`). */
+  designCss: string;
+  /** Component copies in the code. */
+  components: ComponentUse[];
+  /** `components: 'reference'`: the definitions. */
+  componentDefs: ComponentDef[];
+  /** Repeated icons defined once. */
+  iconDefs: number;
+  /** Layer id → characters of its own export (converter `partSizes`). */
+  sizeByShapeId: Record<string, number>;
 }
 
 export interface ShapeCodeOptions {
@@ -135,6 +160,13 @@ export interface ShapeCodeOptions {
   styling?: ShapeCodeStyling;
   /** Keep `data-id` / `data-type` / `data-name` / `data-penpot-*` on the output. */
   includeDataAttrs?: boolean;
+  /** Copies inline (default) or as references to one definition per component. */
+  components?: 'inline' | 'reference';
+  /**
+   * Past this many characters unformatted, the code is left unformatted
+   * (`formatted: false`): for an answer that is an outline past maxChars.
+   */
+  formatWithin?: number;
 }
 
 /**
@@ -151,7 +183,8 @@ export async function convertShapeToCode(
   shapeId: string,
   options: ShapeCodeOptions = {},
 ): Promise<ShapeCodeBundle> {
-  const page = await fetchPage(token, fileId, pageId);
+  const { page, revn } = await loadPageAt(token, fileId, pageId);
+  const shown = layersUnder(page.objects as never, [shapeId]);
   const shape = page.objects[shapeId];
   if (!shape) {
     throw new Error(`Shape ${shapeId} not found in page ${pageId}`);
@@ -161,29 +194,43 @@ export async function convertShapeToCode(
     resolveImageUrl: imageUrlFor,
     tokens,
   };
-  const rules = await readSemanticsFromDisk(fileId);
+  const [rules, library] = await Promise.all([
+    readSemanticsFromDisk(fileId),
+    codeLibrary(token, fileId, page),
+  ]);
   const format = options.format ?? 'html';
   const styling = options.styling ?? 'css';
-  const { code, css, fonts, classByShapeId } = await shapeToCode(shape, page.objects, ctx, {
+  const out = await shapeToCode(shape, page.objects, ctx, {
     format,
     styling,
     includeDataAttrs: options.includeDataAttrs,
+    components: options.components,
+    formatWithin: options.formatWithin,
     rules,
+    library,
   });
+  const { code, css, fonts, classByShapeId } = out;
   return {
     pageName: page.name,
     shapeId,
     shapeName: shape.name,
     shapeType: shape.type,
     code,
+    formatted: out.formatted,
     css,
     fontsUsed: summariseFonts(fonts),
     buildFontsCss: () => buildPenpotFontsCss(fonts, { baseUrl: getPenpotBase() }),
-    tokensCss: tokensToCss(tokens),
     format,
     styling,
     classByShapeId,
     page,
+    revn,
+    shown,
+    designCss: out.designCss,
+    components: out.components,
+    componentDefs: out.componentDefs,
+    iconDefs: out.iconDefs,
+    sizeByShapeId: out.sizeByShapeId,
   };
 }
 
@@ -191,17 +238,25 @@ export interface PageCodeBundle {
   pageName: string;
   /** Formatted HTML or JSX with `class` / `className` references — no inline styles. */
   code: string;
+  /** False when `formatWithin` left the code unformatted (it is over that budget). */
+  formatted: boolean;
   /** Class definitions when `styling === 'css'`. Empty for tailwind. */
   css: string;
   fontsUsed: FontUsage[];
   buildFontsCss: () => Promise<string>;
-  tokensCss: string;
   format: ShapeCodeFormat;
   styling: ShapeCodeStyling;
   /** Shape id → class in `code` (css styling only). */
   classByShapeId: Record<string, string>;
   /** The fetched page, so callers can derive more context without refetching. */
   page: Page;
+  /** The file revision `page` was read at. */
+  revn: number;
+  designCss: string;
+  components: ComponentUse[];
+  componentDefs: ComponentDef[];
+  iconDefs: number;
+  sizeByShapeId: Record<string, number>;
 }
 
 /**
@@ -217,39 +272,112 @@ export async function convertPageToCode(
   pageId: string,
   options: ShapeCodeOptions = {},
 ): Promise<PageCodeBundle> {
-  const page = await fetchPage(token, fileId, pageId);
+  const { page, revn } = await loadPageAt(token, fileId, pageId);
   const tokens = extractTokens(page.objects);
   const ctx: ConverterContext = {
     resolveImageUrl: imageUrlFor,
     tokens,
   };
-  const rules = await readSemanticsFromDisk(fileId);
+  const [rules, library] = await Promise.all([
+    readSemanticsFromDisk(fileId),
+    codeLibrary(token, fileId, page),
+  ]);
   const format = options.format ?? 'html';
   const styling = options.styling ?? 'css';
-  const { code, css, fonts, classByShapeId } = await pageToCode(page, ctx, {
+  const out = await pageToCode(page, ctx, {
     format,
     styling,
     includeDataAttrs: options.includeDataAttrs,
+    components: options.components,
+    formatWithin: options.formatWithin,
     rules,
+    library,
   });
+  const { code, css, fonts, classByShapeId } = out;
   return {
     pageName: page.name,
     code,
+    formatted: out.formatted,
     css,
     fontsUsed: summariseFonts(fonts),
     buildFontsCss: () => buildPenpotFontsCss(fonts, { baseUrl: getPenpotBase() }),
-    tokensCss: tokensToCss(tokens),
     format,
     styling,
     classByShapeId,
     page,
+    revn,
+    designCss: out.designCss,
+    components: out.components,
+    componentDefs: out.componentDefs,
+    iconDefs: out.iconDefs,
+    sizeByShapeId: out.sizeByShapeId,
   };
+}
+
+/**
+ * Linked libraries per file, briefly: one get_html after another reuses
+ * them. The most recently used files only (each entry holds whole replicas).
+ */
+const libraryCache = new Map<string, { at: number; libs: Promise<ReplicaFile[]> }>();
+const LIBRARY_TTL_MS = 60_000;
+const LIBRARY_CACHE_FILES = 8;
+
+/** Files other than `fileId` the page's layers take components, colours or typographies from. */
+function externalRefs(page: Page, fileId: string): boolean {
+  const keys = ['componentFile', 'fillColorRefFile', 'strokeColorRefFile', 'typographyRefFile'];
+  const visit = (n: unknown): boolean => {
+    if (!n || typeof n !== 'object') return false;
+    if (Array.isArray(n)) return n.some(visit);
+    const r = n as Record<string, unknown>;
+    for (const k of keys) if (typeof r[k] === 'string' && r[k] !== fileId) return true;
+    return ['fills', 'strokes', 'content', 'children'].some((k) => visit(r[k]));
+  };
+  return Object.values(page.objects).some(visit);
+}
+
+/**
+ * Library colours, typographies and components the code names things
+ * after: the file's own, plus its linked libraries' when the page uses them
+ * (best effort: a library that cannot be read is skipped).
+ */
+async function codeLibrary(token: string, fileId: string, page: Page): Promise<CodeLibrary> {
+  const ctx = await engine(token);
+  const file = await ctx.store.get(fileId as never);
+  let libs: ReplicaFile[] = [];
+  if (externalRefs(page, fileId)) {
+    let hit = libraryCache.get(fileId);
+    if (!hit || Date.now() - hit.at > LIBRARY_TTL_MS)
+      hit = { at: Date.now(), libs: linkedLibraries(ctx, fileId).catch(() => []) };
+    // most recent last; the least recently used file goes past the cap
+    libraryCache.delete(fileId);
+    libraryCache.set(fileId, hit);
+    for (const k of libraryCache.keys()) {
+      if (libraryCache.size <= LIBRARY_CACHE_FILES) break;
+      libraryCache.delete(k);
+    }
+    libs = await hit.libs;
+  }
+  const out: Required<CodeLibrary> = { colors: {}, typographies: {}, components: {}, tokens: {} };
+  for (const f of [...libs, file]) {
+    const data = f.data as unknown as CodeLibrary;
+    Object.assign(out.colors, data.colors ?? {});
+    Object.assign(out.typographies, data.typographies ?? {});
+    Object.assign(out.components, componentsOf(f) as CodeLibrary['components']);
+  }
+  // what each token applies as now: the design block's values (a layer
+  // storing another value keeps its literal)
+  try {
+    for (const [name, t] of resolveTokens(file))
+      if (t.resolved !== undefined) out.tokens[name] = { type: t.type, resolved: t.resolved };
+  } catch {
+    // unresolvable tokens: the values the layers store stand in
+  }
+  return out;
 }
 
 export interface PageTokensBundle {
   pageName: string;
   tokens: TokenInfo[];
-  css: string;
 }
 
 export async function getPageTokens(
@@ -258,13 +386,7 @@ export async function getPageTokens(
   pageId: string,
 ): Promise<PageTokensBundle> {
   const page = await fetchPage(token, fileId, pageId);
-  const all = extractAllTokens(page.objects);
-  const fillTokens = extractTokens(page.objects);
-  return {
-    pageName: page.name,
-    tokens: all,
-    css: tokensToCss(fillTokens),
-  };
+  return { pageName: page.name, tokens: extractAllTokens(page.objects) };
 }
 
 export interface OverviewNode {
@@ -275,30 +397,11 @@ export interface OverviewNode {
   y: number;
   width: number;
   height: number;
-  childCount: number;
-  descendantCount: number;
   text?: string;
   layout?: string;
   flags?: string[];
-  /** Design-comment threads pinned on this node or any descendant. */
-  commentCount?: number;
-}
-
-/** Compact recursive node used by the page tree. Bounds are [x, y, width, height]. */
-export interface PageTreeNode {
-  id: string;
-  name: string;
-  type: ShapeType | 'page';
-  bounds?: [number, number, number, number];
-  childCount: number;
-  descendantCount: number;
-  text?: string;
-  layout?: string;
-  flags?: string[];
-  /** Design-comment threads pinned on this node or any descendant. */
-  commentCount?: number;
-  childrenOmitted?: number;
-  children?: PageTreeNode[];
+  /** Prototype links of the layer, compact (`click → navigate "Checkout"`). */
+  interactions?: string[];
 }
 
 export interface OverviewMatch extends OverviewNode {
@@ -314,30 +417,15 @@ export interface PageOverview {
   pageName: string;
   pageId: string;
   fileId: string;
+  /** The file revision the overview was built from. */
+  revn?: number;
   totalShapes: number;
   typeCounts: Partial<Record<ShapeType, number>>;
   commonNames: { name: string; count: number }[];
-  tree?: PageTreeNode;
-  treeMeta?: {
-    maxDepth: number;
-    maxNodes: number;
-    returnedNodes: number;
-    totalNodes: number;
-    truncated: boolean;
-    truncatedByDepth: boolean;
-    truncatedByNodeLimit: boolean;
-    /** Layers whose children maxDepth cut (first DEPTH_CUT_IDS), and how many there are. */
-    depthCutIds?: string[];
-    depthCutTotal?: number;
-    /** What to call to see below the cut. */
-    next?: string;
-    /** The tree is rooted at this layer (`scopeId`): its parent and layer path. */
-    scope?: { id: string; parentId: string; path: string };
-    /** How `children` are ordered. */
-    childOrder: string;
-  };
   fontsUsed: string[];
   tokenSummary: { name: string; category: string; usageCount: number }[];
+  /** Prototype flows of the page: name and starting board. */
+  flows?: { name: string; startId: string; start: string }[];
   search?: {
     query?: string;
     queryFields?: OverviewQueryField[];
@@ -374,7 +462,7 @@ function truncate(text: string, max: number): string {
   return text.length > max ? text.slice(0, max) + '…' : text;
 }
 
-function collectText(shape: Shape, max: number): string | undefined {
+export function collectText(shape: Shape, max: number): string | undefined {
   if (shape.type !== 'text') return undefined;
   const content = (shape as Shape & { content?: { children?: unknown[] } }).content;
   if (!content?.children) return undefined;
@@ -390,15 +478,10 @@ function collectText(shape: Shape, max: number): string | undefined {
   return joined ? truncate(joined, max) : undefined;
 }
 
-const DEFAULT_TREE_DEPTH = 4;
-const DEFAULT_TREE_MAX_NODES = 500;
 const TEXT_PREVIEW_CHARS = 80;
 const COMMENT_PREVIEW_CHARS = 140;
 
-const CHILD_ORDER =
-  'flex boards: visual (layout) order, first item first, as in the layers panel; other containers: back to front (paint order)';
-
-function childIds(shape: Shape): string[] {
+export function childIds(shape: Shape): string[] {
   return 'shapes' in shape && Array.isArray(shape.shapes) ? shape.shapes : [];
 }
 
@@ -415,14 +498,14 @@ function layoutOf(shape: Shape): 'flex' | 'grid' | undefined {
  * also how its layers panel shows them; `*-reverse` already in visual order —
  * any other container's back to front (paint order, as stored).
  */
-function listedChildIds(shape: Shape): string[] {
+export function listedChildIds(shape: Shape): string[] {
   const ids = childIds(shape);
   if (layoutOf(shape) !== 'flex') return ids;
   const dir = (shape as { layoutFlexDir?: string }).layoutFlexDir ?? 'row';
   return dir.endsWith('-reverse') ? ids : [...ids].reverse();
 }
 
-function descendantCount(objects: Record<string, Shape>, shape: Shape): number {
+export function descendantCount(objects: Record<string, Shape>, shape: Shape): number {
   let count = 0;
   const visit = (id: string): void => {
     const child = objects[id];
@@ -434,7 +517,11 @@ function descendantCount(objects: Record<string, Shape>, shape: Shape): number {
   return count;
 }
 
-function shapeFlags(shape: Shape): string[] | undefined {
+/** Overview flags; `proto` = the layer's {@link overviewPrototype} (computed once per node). */
+export function shapeFlags(
+  shape: Shape,
+  proto?: { flags: string[]; interactions?: string[] },
+): string[] | undefined {
   const flags: string[] = [];
   if (shape.hidden) flags.push('hidden');
   if (shape.locked) flags.push('locked');
@@ -442,22 +529,28 @@ function shapeFlags(shape: Shape): string[] | undefined {
   if (shape.componentRoot) flags.push('component-root');
   if (shape.mainInstance) flags.push('main-instance');
   if (shape.remoteSynced) flags.push('remote-synced');
+  // what the type alone does not say: a bool's operation, a masked group
+  // (its first child is the mask)
+  if (shape.type === 'bool' && shape.boolType) flags.push(`bool:${shape.boolType}`);
+  if (shape.type === 'group' && shape.maskedGroup === true) flags.push('masked');
+  // prototype: flow start, export presets, a top-level board left out of view mode
+  if (proto) flags.push(...proto.flags);
   return flags.length > 0 ? flags : undefined;
 }
 
-function shapeLayout(shape: Shape): string | undefined {
+/** Prototype fields of a layer (flags + compact links), once per overview node. */
+export function shapePrototype(shape: Shape, page: Page, flows?: readonly Flow[]) {
+  return overviewPrototype(page, shape as never, flows);
+}
+
+export function shapeLayout(shape: Shape): string | undefined {
   const layout = layoutOf(shape);
   if (!layout) return undefined;
   const dir = (shape as { layoutFlexDir?: string }).layoutFlexDir ?? 'row';
   return layout === 'flex' ? `flex:${dir}` : 'grid';
 }
 
-function baseOverviewNode(
-  objects: Record<string, Shape>,
-  shape: Shape,
-  commentCounts?: Map<string, number>,
-): OverviewNode {
-  const children = childIds(shape);
+function baseOverviewNode(shape: Shape, page: Page, flows: readonly Flow[]): OverviewNode {
   const node: OverviewNode = {
     id: shape.id,
     name: shape.name,
@@ -466,100 +559,19 @@ function baseOverviewNode(
     y: Math.round(shape.selrect.y),
     width: Math.round(shape.selrect.width),
     height: Math.round(shape.selrect.height),
-    childCount: children.length,
-    descendantCount: descendantCount(objects, shape),
   };
   const text = collectText(shape, TEXT_PREVIEW_CHARS);
   if (text) node.text = text;
   const layout = shapeLayout(shape);
   if (layout) node.layout = layout;
-  const flags = shapeFlags(shape);
+  const proto = shapePrototype(shape, page, flows);
+  const flags = shapeFlags(shape, proto);
   if (flags) node.flags = flags;
-  const comments = commentCounts?.get(shape.id);
-  if (comments) node.commentCount = comments;
-  return node;
-}
-
-/** How many depth-cut layer ids the overview lists. */
-const DEPTH_CUT_IDS = 20;
-
-interface TreeBuildState {
-  returnedNodes: number;
-  truncatedByDepth: boolean;
-  depthCut: string[];
-  depthCutTotal: number;
-  truncatedByNodeLimit: boolean;
-  commentCounts?: Map<string, number>;
-}
-
-function buildTreeNode(
-  objects: Record<string, Shape>,
-  id: string,
-  depth: number,
-  maxDepth: number,
-  maxNodes: number,
-  state: TreeBuildState,
-): PageTreeNode | null {
-  if (state.returnedNodes >= maxNodes) {
-    state.truncatedByNodeLimit = true;
-    return null;
-  }
-  const shape = objects[id];
-  if (!shape) return null;
-  state.returnedNodes += 1;
-  const childrenIds = listedChildIds(shape);
-  const node: PageTreeNode = {
-    id: shape.id,
-    name: shape.name,
-    type: shape.type,
-    bounds: [
-      Math.round(shape.selrect.x),
-      Math.round(shape.selrect.y),
-      Math.round(shape.selrect.width),
-      Math.round(shape.selrect.height),
-    ],
-    childCount: childrenIds.length,
-    descendantCount: descendantCount(objects, shape),
-  };
-  const text = collectText(shape, TEXT_PREVIEW_CHARS);
-  if (text) node.text = text;
-  const layout = shapeLayout(shape);
-  if (layout) node.layout = layout;
-  const flags = shapeFlags(shape);
-  if (flags) node.flags = flags;
-  const comments = state.commentCounts?.get(shape.id);
-  if (comments) node.commentCount = comments;
-
-  if (childrenIds.length === 0) return node;
-  if (depth >= maxDepth) {
-    node.childrenOmitted = childrenIds.length;
-    state.truncatedByDepth = true;
-    state.depthCutTotal += 1;
-    if (state.depthCut.length < DEPTH_CUT_IDS) state.depthCut.push(shape.id);
-    return node;
-  }
-
-  const children: PageTreeNode[] = [];
-  for (const childId of childrenIds) {
-    const child = buildTreeNode(objects, childId, depth + 1, maxDepth, maxNodes, state);
-    if (child) children.push(child);
-    else if (state.returnedNodes >= maxNodes) break;
-  }
-  if (children.length > 0) node.children = children;
-  if (children.length < childrenIds.length) {
-    node.childrenOmitted = childrenIds.length - children.length;
-    state.truncatedByNodeLimit = true;
-  }
+  if (proto?.interactions) node.interactions = proto.interactions;
   return node;
 }
 
 export interface OverviewOptions {
-  /** Maximum tree depth. Page root is depth 0; top-level canvas nodes are depth 1. */
-  maxDepth?: number;
-  /** Hard cap on shape nodes in the tree, independent of depth. */
-  maxNodes?: number;
-  /** Set false for a search-only follow-up call. Defaults to true. */
-  includeTree?: boolean;
   /** Case-insensitive AND search across the selected query fields. */
   query?: string;
   /** Fields searched by `query`. Defaults to layer name and text. */
@@ -570,7 +582,7 @@ export interface OverviewOptions {
   scopeId?: string;
   /** Maximum number of flat search matches returned. Defaults to 50. */
   maxResults?: number;
-  /** Anchored design-comment threads; adds `commentCount` per node + a `comments` list. */
+  /** Anchored design-comment threads; adds a `comments` list. */
   comments?: DesignCommentThread[];
 }
 
@@ -596,7 +608,11 @@ function collectDocumentOrder(objects: Record<string, Shape>, root: Shape | unde
   return ordered;
 }
 
-function ancestorNames(objects: Record<string, Shape>, shape: Shape, rootId?: string): string[] {
+export function ancestorNames(
+  objects: Record<string, Shape>,
+  shape: Shape,
+  rootId?: string,
+): string[] {
   const names: string[] = [];
   const seen = new Set<string>([shape.id]);
   let parentId: string | undefined = shape.parentId;
@@ -623,10 +639,11 @@ function tokenNames(shape: Shape): string[] | undefined {
 function buildMatch(
   objects: Record<string, Shape>,
   shape: Shape,
-  rootId?: string,
-  commentCounts?: Map<string, number>,
+  rootId: string | undefined,
+  page: Page,
+  flows: readonly Flow[],
 ): OverviewMatch {
-  const node = baseOverviewNode(objects, shape, commentCounts);
+  const node = baseOverviewNode(shape, page, flows);
   const match: OverviewMatch = {
     ...node,
     parentId: shape.parentId,
@@ -647,7 +664,6 @@ export function buildPageOverview(
   options: OverviewOptions = {},
 ): PageOverview {
   const root = Object.values(page.objects).find((s) => s.parentId === s.id);
-  const rootChildIds = root ? childIds(root) : [];
 
   const typeCounts: Partial<Record<ShapeType, number>> = {};
   const nameCounts = new Map<string, number>();
@@ -703,8 +719,14 @@ export function buildPageOverview(
     fontsUsed: Array.from(fontSet).filter(Boolean).sort(),
     tokenSummary,
   };
+  const flows = flowsOf(page);
+  if (flows.length)
+    result.flows = flows.map((f) => ({
+      name: f.name,
+      startId: f.startingFrame,
+      start: page.objects[f.startingFrame]?.name ?? '(missing board)',
+    }));
 
-  const commentCounts = options.comments ? commentCountsBySubtree(options.comments) : undefined;
   if (options.comments && options.comments.length > 0) {
     result.comments = options.comments.map((t) => ({
       seqn: t.seqn,
@@ -718,99 +740,12 @@ export function buildPageOverview(
     }));
   }
 
-  if (options.scopeId && !page.objects[options.scopeId]) {
-    throw new Error(
-      `Overview scope ${options.scopeId} not found on page ${pageId}. Call get_page_overview without scopeId to discover valid node ids.`,
-    );
-  }
-  const scope = options.scopeId && options.scopeId !== root?.id ? options.scopeId : undefined;
-
-  if (options.includeTree !== false) {
-    const maxDepth = Math.max(0, Math.min(options.maxDepth ?? DEFAULT_TREE_DEPTH, 8));
-    const maxNodes = Math.max(1, Math.min(options.maxNodes ?? DEFAULT_TREE_MAX_NODES, 2000));
-    const state: TreeBuildState = {
-      returnedNodes: 0,
-      truncatedByDepth: false,
-      depthCut: [],
-      depthCutTotal: 0,
-      truncatedByNodeLimit: false,
-      commentCounts,
-    };
-    let tree: PageTreeNode;
-    let totalNodes = result.totalShapes;
-    if (scope) {
-      // Rooted at the scope layer: maxDepth counts from it.
-      const shape = page.objects[scope]!;
-      tree = buildTreeNode(page.objects, scope, 0, maxDepth, maxNodes, state)!;
-      totalNodes = 1 + descendantCount(page.objects, shape);
-    } else {
-      tree = {
-        id: pageId,
-        name: page.name,
-        type: 'page',
-        childCount: rootChildIds.length,
-        descendantCount: result.totalShapes,
-      };
-      if (options.comments && options.comments.length > 0) {
-        tree.commentCount = options.comments.length;
-      }
-    }
-    if (!scope && rootChildIds.length > 0) {
-      if (maxDepth === 0) {
-        tree.childrenOmitted = rootChildIds.length;
-        state.truncatedByDepth = true;
-      } else {
-        const children: PageTreeNode[] = [];
-        for (const childId of rootChildIds) {
-          const child = buildTreeNode(page.objects, childId, 1, maxDepth, maxNodes, state);
-          if (child) children.push(child);
-          else if (state.returnedNodes >= maxNodes) break;
-        }
-        if (children.length > 0) tree.children = children;
-        if (children.length < rootChildIds.length) {
-          tree.childrenOmitted = rootChildIds.length - children.length;
-          state.truncatedByNodeLimit = true;
-        }
-      }
-    }
-    result.tree = tree;
-    const shape = scope ? page.objects[scope]! : undefined;
-    result.treeMeta = {
-      maxDepth,
-      maxNodes,
-      returnedNodes: state.returnedNodes,
-      totalNodes,
-      truncated: state.returnedNodes < totalNodes,
-      truncatedByDepth: state.truncatedByDepth,
-      truncatedByNodeLimit: state.truncatedByNodeLimit,
-      ...(state.depthCutTotal > 0
-        ? {
-            depthCutIds: state.depthCut,
-            depthCutTotal: state.depthCutTotal,
-            next: 'scopeId: one of depthCutIds shows its subtree',
-          }
-        : {}),
-      ...(shape
-        ? {
-            scope: {
-              id: shape.id,
-              parentId: shape.parentId,
-              path: [...ancestorNames(page.objects, shape, root?.id), shape.name].join(' > '),
-            },
-          }
-        : {}),
-      childOrder: CHILD_ORDER,
-    };
-  }
-
   const query = options.query?.trim();
   const queryFields: OverviewQueryField[] = options.queryFields?.length
     ? [...new Set(options.queryFields)]
     : ['name', 'text'];
   const types = options.types?.length ? [...new Set(options.types)] : undefined;
-  // scopeId alone re-roots the tree; it lists flat matches only without one.
-  const searchRequested =
-    !!query || !!types || (!!options.scopeId && options.includeTree === false);
+  const searchRequested = !!query || !!types || !!options.scopeId;
   if (!searchRequested) return result;
 
   const documentOrder = collectDocumentOrder(page.objects, root);
@@ -847,7 +782,7 @@ export function buildPageOverview(
   const maxResults = Math.max(1, Math.min(options.maxResults ?? 50, 200));
   const matches = matchedShapes
     .slice(0, maxResults)
-    .map((shape) => buildMatch(page.objects, shape, root?.id, commentCounts));
+    .map((shape) => buildMatch(page.objects, shape, root?.id, page, flows));
   result.search = {
     ...(query ? { query } : {}),
     ...(query ? { queryFields } : {}),
@@ -859,26 +794,4 @@ export function buildPageOverview(
   };
   result.matches = matches;
   return result;
-}
-
-export async function getPageOverview(
-  token: string,
-  fileId: string,
-  pageId: string,
-  options: OverviewOptions = {},
-): Promise<PageOverview> {
-  // Replies aren't fetched: the overview only previews each thread's first
-  // comment, which already travels on the thread itself.
-  const [page, loaded] = await Promise.all([
-    fetchPage(token, fileId, pageId),
-    loadPageThreads(token, fileId, pageId),
-  ]);
-  const comments = await resolveDesignComments(token, page, loaded, { withReplies: false });
-  if ('error' in comments) {
-    return {
-      ...buildPageOverview(page, fileId, pageId, options),
-      commentsError: comments.error,
-    };
-  }
-  return buildPageOverview(page, fileId, pageId, { ...options, comments: comments.threads });
 }

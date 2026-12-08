@@ -4,11 +4,21 @@
  *
  * Spec: the editor's WASM modifier propagation (render-wasm
  * `shapes/modifiers.rs` `propagate_modifiers`, `constraints.rs`; read,
- * re-implemented):
+ * re-implemented). With `renderer: 'svg'` each board is solved with the CLJS
+ * rules (`flex-cljs.ts`, `grid-cljs.ts`, mins from `min-size-layout`) on the
+ * same propagation: the CLJS one (`geom/modifiers.cljc`
+ * `set-objects-modifiers`) lays the tree out top-down once, then re-lays out
+ * each hugging board's tree bottom-up. Neither is always a fixed point: when
+ * a hugging column grows and a fill wrap board in it rewraps, CLJS leaves
+ * the wrap board and the column at their old heights, WASM the column
+ * (conformance 'hugging column: a sibling grows, a fill wrap board
+ * rewraps'); we write the settled result. From a stale nested
+ * state the editor may also need a second update:
  *
  * - dirty boards are laid out in rounds, deepest first; a board whose
  *   layout resized a child board marks that child dirty, and a hugging
  *   board that changes size marks its layout parent dirty (through groups);
+ *   CLJS: so does a fill board whose content size changed (its min there);
  * - a child is moved / resized only when it is off by more than 0.01;
  * - moving a shape moves its whole subtree; resizing propagates to the
  *   children: flow children of a layout board keep their offset from its
@@ -39,9 +49,12 @@ import {
 } from '@penpot-tools/penpot-geom';
 import { getParentIds, ROOT_ID, type Objects, type ShapeRecord } from '../apply/util.ts';
 import type { Uuid } from '../types.ts';
+import type { EditorRenderer } from '../client/editor-renderer.ts';
 import { flexOrder, MIN_SIZE, solveFlex, type Box, type LayoutResult } from './flex.ts';
-import { solveGrid, type GridCell, type GridTrack } from './grid.ts';
-import { containerProps, itemProps, layoutKind } from './props.ts';
+import { cljsFlexContentBounds, solveFlexCljs } from './flex-cljs.ts';
+import { solveGrid, type GridCell, type GridInput, type GridTrack } from './grid.ts';
+import { cljsGridContentSize, solveGridCljs } from './grid-cljs.ts';
+import { containerProps, itemProps, layoutKind, storedPadding } from './props.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -61,11 +74,23 @@ export interface MeasureOutput {
   warnings: string[];
 }
 
-/** penpot-text's `measureTexts` shape (injected so the engine stays I/O free in tests). */
-export type TextMeasurer = (inputs: MeasureInput[]) => Promise<MeasureOutput[]>;
+/**
+ * penpot-text's `measureTexts` shape (injected so the engine stays I/O free
+ * in tests). `renderer`: which Penpot text renderer to agree with.
+ */
+export type TextMeasurer = (
+  inputs: MeasureInput[],
+  opts?: { renderer?: EditorRenderer },
+) => Promise<MeasureOutput[]>;
 
 export interface ReflowOptions {
   measureText?: TextMeasurer | null;
+  /**
+   * Which editor to lay out as (`client/editor-renderer.ts`): `wasm`
+   * (default) the WASM layout, `svg` the CLJS one; texts are measured for
+   * the same renderer.
+   */
+  renderer?: EditorRenderer;
   /** Rounds of layout + text measurement before giving up. Default 24. */
   maxRounds?: number;
 }
@@ -77,6 +102,12 @@ export interface BoardReflow {
 }
 
 const EPS = MIN_SIZE;
+/** CLJS: how many times one fill board's content may lay its parent out again in a run. */
+const MAX_CONTENT_MARKS = 8;
+/** The same while each change is clearly smaller than the last (it converges). */
+const MAX_CONTENT_MARKS_CONVERGING = 64;
+/** CLJS: how many times a run lays every board out again after a content floor (`run`). */
+const MAX_FLOOR_PASSES = 6;
 
 /** What a measurement depends on: grow type, box and content. */
 function key(grow: string, box: { width: number; height: number }, s: ShapeRecord): string {
@@ -193,6 +224,16 @@ export class LayoutWork {
   /** Dirty boards left alone (skewed transform). */
   private skipped = new Set<Uuid>();
   private dirty = new Set<Uuid>();
+  /**
+   * CLJS: how far each fill layout board's content passed its own size when
+   * its parent was last marked for it, and how many times it was marked.
+   */
+  private readonly contentSeen = new Map<
+    Uuid,
+    { x: number; y: number; step: number; marks: number }
+  >();
+  /** CLJS: boards whose content swung or grew: it only grows from then on (this run). */
+  private readonly contentFloor = new Map<Uuid, { width: number; height: number }>();
   /** Debug trace of rounds and measurement phases (tests). */
   readonly trace: string[] = [];
   private measuredKey = new Map<Uuid, string>();
@@ -409,14 +450,110 @@ export class LayoutWork {
 
   // ------------------------------------------------------------------ layout
 
+  private get renderer(): EditorRenderer {
+    return this.opts.renderer ?? 'wasm';
+  }
+
   private layoutInput(id: Uuid) {
     const s = this.objects[id]!;
-    const props = containerProps(s);
-    const it = itemProps(s);
+    const props = containerProps(s, this.renderer);
+    const it = itemProps(s, this.renderer);
     const kids = this.children(id);
     const visible = kids.filter((k) => this.objects[k]!['hidden'] !== true);
     const box = selrectOf(s);
     return { s, props, it, kids, visible, box };
+  }
+
+  /** In-flow children of a flex board, in layout order. */
+  private flexItems(id: Uuid, reverse: boolean): Uuid[] {
+    return flexOrder(this.children(id), reverse).filter((k) => {
+      const c = this.objects[k]!;
+      return c['layoutItemAbsolute'] !== true && c['hidden'] !== true;
+    });
+  }
+
+  private gridInput(id: Uuid, rinv: Matrix): GridInput {
+    const { s, props, it, kids, box } = this.layoutInput(id);
+    const cljs = this.renderer === 'svg';
+    const cells = Object.values(
+      (s['layoutGridCells'] as Record<string, Rec> | undefined) ?? {},
+    ).map((c): GridCell => {
+      const shapes = (c['shapes'] as Uuid[] | undefined) ?? [];
+      const cell: GridCell = {
+        row: Number(c['row'] ?? 1),
+        column: Number(c['column'] ?? 1),
+        rowSpan: Number(c['rowSpan'] ?? 1),
+        columnSpan: Number(c['columnSpan'] ?? 1),
+      };
+      if (typeof c['alignSelf'] === 'string') cell.alignSelf = c['alignSelf'];
+      if (typeof c['justifySelf'] === 'string') cell.justifySelf = c['justifySelf'];
+      if (shapes[0] && kids.includes(shapes[0])) cell.shape = shapes[0];
+      if (cljs) cell.shapes = shapes.filter((x) => kids.includes(x));
+      return cell;
+    });
+    const tracks = (v: unknown): GridTrack[] =>
+      ((v as Rec[] | undefined) ?? []).map((t) => ({
+        type: (t['type'] as GridTrack['type']) ?? 'flex',
+        value: Number(t['value'] ?? 1),
+      }));
+    // CLJS: the grid sees its visible, in-flow children only
+    const children = cljs
+      ? kids.filter((k) => {
+          const c = this.objects[k]!;
+          return c['layoutItemAbsolute'] !== true && c['hidden'] !== true;
+        })
+      : kids;
+    return {
+      box,
+      props,
+      autoW: it.hSizing === 'auto',
+      autoH: it.vSizing === 'auto',
+      columns: tracks(s['layoutGridColumns']),
+      rows: tracks(s['layoutGridRows']),
+      cells,
+      children: children.map((k) => this.flexChild(k, rinv)),
+    };
+  }
+
+  /** {@link contentOf}, never below the floor a swinging board was given. */
+  private minContent(
+    id: Uuid,
+  ): { kind: 'flex' | 'grid'; width: number; height: number } | undefined {
+    const c = this.contentOf(id);
+    const f = this.contentFloor.get(id);
+    if (!c || !f) return c;
+    f.width = Math.max(f.width, c.width);
+    f.height = Math.max(f.height, c.height);
+    return { ...c, width: f.width, height: f.height };
+  }
+
+  /**
+   * CLJS (`min-size-layout`): the size a fill flex / grid board's own
+   * content needs, in its own frame (its children where they are now).
+   */
+  private contentOf(
+    id: Uuid,
+  ): { kind: 'flex' | 'grid'; width: number; height: number } | undefined {
+    const s = this.objects[id];
+    const kind = layoutKind(s);
+    if (!s || !kind || !isRigid(s.transform)) return undefined;
+    const rinv = invOrId(renderOf(s));
+    const { props, box } = this.layoutInput(id);
+    const stored = storedPadding(s);
+    if (kind === 'grid') {
+      const size = cljsGridContentSize({ ...this.gridInput(id, rinv), storedPadding: stored });
+      return { kind, ...size };
+    }
+    const items = this.flexItems(id, props.dir.endsWith('reverse')).map((k) =>
+      this.flexChild(k, rinv),
+    );
+    const b = cljsFlexContentBounds(
+      { box, props, autoW: false, autoH: false, children: items },
+      new Map(items.map((c) => [c.id, c.box])),
+      stored,
+      true,
+    );
+    return { kind, width: b ? b.width : box.width, height: b ? b.height : box.height };
   }
 
   /** Lay out board `id` once. Returns true when anything moved or resized. */
@@ -429,7 +566,8 @@ export class LayoutWork {
       return false;
     }
     this.laidOut.add(id);
-    const { props, it, kids, visible, box } = this.layoutInput(id);
+    const { props, it, visible, box } = this.layoutInput(id);
+    const cljs = this.renderer === 'svg';
     // Lay out in the board's own frame (rotated / flipped boards included),
     // then map every move and resize back through it.
     const r = renderOf(s);
@@ -437,52 +575,24 @@ export class LayoutWork {
     const toPage = (local: Matrix) => multiply(r, local, rinv);
     let res: LayoutResult;
     if (kind === 'flex') {
-      const inFlow = flexOrder(kids, props.dir.endsWith('reverse')).filter((k) => {
-        const c = this.objects[k]!;
-        return c['layoutItemAbsolute'] !== true && c['hidden'] !== true;
-      });
-      res = solveFlex({
+      const inFlow = this.flexItems(id, props.dir.endsWith('reverse'));
+      const input = {
         box,
         props,
         autoW: visible.length > 0 && it.hSizing === 'auto',
         autoH: visible.length > 0 && it.vSizing === 'auto',
         children: inFlow.map((k) => this.flexChild(k, rinv)),
-      });
+      };
+      res = cljs ? solveFlexCljs({ ...input, storedPadding: storedPadding(s) }) : solveFlex(input);
       if (inFlow.length === 0) {
         res = { ...res, width: box.width, height: box.height };
       }
     } else {
-      const placed = kids.filter((k) => this.objects[k]!['layoutItemAbsolute'] !== true);
-      const cells = Object.values(
-        (s['layoutGridCells'] as Record<string, Rec> | undefined) ?? {},
-      ).map((c): GridCell => {
-        const shapes = (c['shapes'] as Uuid[] | undefined) ?? [];
-        const cell: GridCell = {
-          row: Number(c['row'] ?? 1),
-          column: Number(c['column'] ?? 1),
-          rowSpan: Number(c['rowSpan'] ?? 1),
-          columnSpan: Number(c['columnSpan'] ?? 1),
-        };
-        if (typeof c['alignSelf'] === 'string') cell.alignSelf = c['alignSelf'];
-        if (typeof c['justifySelf'] === 'string') cell.justifySelf = c['justifySelf'];
-        if (shapes[0] && kids.includes(shapes[0])) cell.shape = shapes[0];
-        return cell;
-      });
-      const tracks = (v: unknown): GridTrack[] =>
-        ((v as Rec[] | undefined) ?? []).map((t) => ({
-          type: (t['type'] as GridTrack['type']) ?? 'flex',
-          value: Number(t['value'] ?? 1),
-        }));
-      res = solveGrid({
-        box,
-        props,
-        autoW: it.hSizing === 'auto',
-        autoH: it.vSizing === 'auto',
-        columns: tracks(s['layoutGridColumns']),
-        rows: tracks(s['layoutGridRows']),
-        cells,
-        children: kids.map((k) => this.flexChild(k, rinv)),
-      });
+      const input = this.gridInput(id, rinv);
+      res = cljs ? solveGridCljs({ ...input, storedPadding: storedPadding(s) }) : solveGrid(input);
+      const placed = this.children(id).filter(
+        (k) => this.objects[k]!['layoutItemAbsolute'] !== true,
+      );
       if (placed.length === 0) res = { ...res, width: box.width, height: box.height };
     }
 
@@ -524,12 +634,54 @@ export class LayoutWork {
       this.markItemChanged(id);
       changed = true;
     }
+    // CLJS: a fill flex / grid board's content is its min in a grid parent,
+    // and a fill grid board's in a flex one too (`min-size-layout`,
+    // `cljsLayoutMin`), so new content lays the parent out again. What is
+    // compared is how far the content passes the board along its fill axes:
+    // content that follows the board's own size (fill children) does not
+    // move that, so the parent is not laid out again for it (no ping-pong).
+    const parent = cljs ? this.layoutParentOf(id) : undefined;
+    if (parent && (kind === 'grid' || layoutKind(this.objects[parent]) === 'grid')) {
+      const it = itemProps(s, 'svg');
+      const hFill = it.hSizing === 'fill';
+      const vFill = it.vSizing === 'fill';
+      const c = hFill || vFill ? this.minContent(id) : undefined;
+      if (c) {
+        const now = this.objects[id]!;
+        const excess = {
+          x: hFill ? c.width - Number(now['width']) : 0,
+          y: vFill ? c.height - Number(now['height']) : 0,
+        };
+        const seen = this.contentSeen.get(id);
+        const step = seen
+          ? Math.max(Math.abs(seen.x - excess.x), Math.abs(seen.y - excess.y))
+          : Infinity;
+        if (step > EPS) {
+          const marks = (seen?.marks ?? 0) + 1;
+          // Converging (each change clearly smaller than the last): more
+          // rounds. Not converging (it swings or grows): from then on its
+          // content only grows, so a swing settles on its larger state, the
+          // same on every write.
+          const converging = seen !== undefined && (step < seen.step * 0.9 || step < 5 * EPS);
+          if (!converging && marks > MAX_CONTENT_MARKS && !this.contentFloor.has(id))
+            this.contentFloor.set(id, { width: c.width, height: c.height });
+          if (marks > MAX_CONTENT_MARKS_CONVERGING) {
+            this.warn(
+              `layout did not settle: the content of ${this.describe(id)} kept changing with its size; the result may differ from Penpot's`,
+            );
+          } else {
+            this.contentSeen.set(id, { ...excess, step, marks });
+            this.markItemChanged(id);
+          }
+        }
+      }
+    }
     return changed;
   }
 
   private flexChild(k: Uuid, inv: Matrix) {
     const c = this.objects[k]!;
-    const it = itemProps(c);
+    const it = itemProps(c, this.renderer);
     // An auto-sized text keeps its content size along its grow axes: the
     // editor's layout snaps it back right after a fill resize and does not
     // lay it out again (render-wasm `propagate_transform`), so `fill` has no
@@ -547,6 +699,10 @@ export class LayoutWork {
       ...(it.maxH !== undefined ? { maxH: it.maxH } : {}),
       ...(it.alignSelf ? { alignSelf: it.alignSelf } : {}),
     };
+    if (this.renderer === 'svg' && (out.hFill || out.vFill)) {
+      const content = this.minContent(k);
+      if (content) return { ...out, content };
+    }
     return out;
   }
 
@@ -585,7 +741,10 @@ export class LayoutWork {
     if (!jobs.length) return false;
     let res: MeasureOutput[];
     try {
-      res = await measure(jobs.map((j) => j.input));
+      res = await measure(
+        jobs.map((j) => j.input),
+        { renderer: this.renderer },
+      );
     } catch (err) {
       this.warn(`texts resized by the layout could not be measured (${(err as Error).message})`);
       for (const j of jobs) this.textsUnmeasured.add(j.id);
@@ -647,42 +806,77 @@ export class LayoutWork {
 
   // -------------------------------------------------------------------- run
 
-  async run(seeds: Iterable<Uuid>): Promise<void> {
-    for (const s of seeds) this.markDirty(s);
-    const max = this.opts.maxRounds ?? 24;
+  /** x / y / width / height of every shape (the floor passes compare them). */
+  private geometry(): Map<Uuid, number[]> {
+    const g = new Map<Uuid, number[]>();
+    for (const [id, o] of Object.entries(this.objects))
+      g.set(id as Uuid, [Number(o['x']), Number(o['y']), Number(o['width']), Number(o['height'])]);
+    return g;
+  }
+
+  private geometryMoved(before: Map<Uuid, number[]>): boolean {
+    for (const [id, now] of this.geometry()) {
+      const was = before.get(id);
+      if (!was || now.some((v, k) => Math.abs(v - was[k]!) > EPS)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Lay out until nothing is dirty and measure the texts that resized, in
+   * phases. Returns true when it gave up (a round limit, with a warning).
+   */
+  private async settle(): Promise<boolean> {
+    // CLJS: a fill board's content lays its parent out again (bounded per
+    // board above), which takes rounds of its own
+    const max = this.opts.maxRounds ?? (this.renderer === 'svg' ? 200 : 24);
     const maxPhases = 12;
-    let rounds = 0;
-    let phases = 0;
-    let stuck = false;
-    // texts the plan edited go first: their size feeds the layout
-    await this.measurePending();
-    for (;;) {
+    for (let phases = 0; ; ) {
       // One phase: lay out until nothing is dirty, then measure the texts it
       // resized. Rounds count per phase (a deep tree needs one per level).
-      rounds = 0;
+      let rounds = 0;
       while (this.dirty.size) {
         if (++rounds > max) {
-          stuck = true;
           this.warn(
             `layout did not settle after ${max} rounds (boards ${[...new Set([...this.dirty].map((d) => this.describe(d)))].join(', ')} kept changing); the result may differ from Penpot's`,
           );
           this.dirty.clear();
-          break;
+          return true;
         }
         const batch = [...this.dirty].sort((a, b) => this.depth(b) - this.depth(a));
         this.trace.push(`round ${rounds}: ${batch.map((b) => this.describe(b)).join(' ')}`);
         this.dirty.clear();
         for (const id of batch) this.layoutOnce(id);
       }
-      if (stuck) break;
       const resized = await this.measurePending();
-      if (!resized && this.dirty.size === 0) break;
+      if (!resized && this.dirty.size === 0) return false;
       if (++phases >= maxPhases) {
         this.warn(
           `layout and text measurement did not settle after ${maxPhases} passes; the result may differ from Penpot's`,
         );
-        break;
+        return false;
       }
+    }
+  }
+
+  async run(seeds: Iterable<Uuid>): Promise<void> {
+    for (const s of seeds) this.markDirty(s);
+    // texts the plan edited go first: their size feeds the layout
+    await this.measurePending();
+    let stuck = await this.settle();
+    // CLJS: a board given a content floor settled on the larger state of its
+    // swing, but that state was picked within this run: a fresh layout of
+    // every board from it can still move a little. Lay them all out again,
+    // the way the next write would, until nothing moves, so the next write
+    // keeps this result.
+    for (let pass = 0; !stuck && this.contentFloor.size && pass < MAX_FLOOR_PASSES; pass++) {
+      const before = this.geometry();
+      this.contentSeen.clear();
+      this.contentFloor.clear();
+      for (const id of this.laidOut) this.dirty.add(id);
+      this.trace.push(`floor pass ${pass + 1}`);
+      stuck = await this.settle();
+      if (!this.geometryMoved(before)) break;
     }
     if (this.skipped.size) {
       this.warn(

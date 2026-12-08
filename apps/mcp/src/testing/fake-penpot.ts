@@ -65,8 +65,8 @@ export interface RecordedRequest {
 export interface FakeReply {
   status: number;
   body?: unknown;
-  /** Defaults to application/json. */
-  contentType?: string;
+  /** Defaults to application/json. A list sends the header once per value. */
+  contentType?: string | string[];
 }
 
 export type FakeHandler = (req: RecordedRequest) => FakeReply | undefined;
@@ -83,12 +83,66 @@ export interface FakePenpotOptions {
   shapes?: FakeShape[];
 }
 
+/** A comment thread as the fake stores it (Penpot's `comment_thread` row). */
+export interface FakeThread {
+  id: string;
+  fileId: string;
+  pageId: string;
+  seqn: number;
+  position: { x: number; y: number };
+  frameId: string;
+  ownerId: string;
+  isResolved: boolean;
+  createdAt: string;
+  mentions: string[];
+}
+
+export interface FakeComment {
+  id: string;
+  threadId: string;
+  ownerId: string;
+  content: string;
+  createdAt: string;
+  mentions: string[];
+}
+
+export interface FakeProfile {
+  id: string;
+  email: string;
+  fullname: string;
+  /** `get-team-members` row flag (false: deactivated account). */
+  isActive?: boolean;
+}
+
+/**
+ * Comments as Penpot's comment RPCs keep them (comments.clj): threads
+ * numbered per file, only the author edits or deletes (`validation`
+ * `not-allowed`), anyone who can read the file comments.
+ */
+export interface FakeComments {
+  threads: FakeThread[];
+  comments: FakeComment[];
+  /** The token's profile (`get-profile`). */
+  profile: FakeProfile;
+  /** `get-team-members` (the profile first). */
+  members: FakeProfile[];
+  /** A thread by someone (default: another member), with its first comment. */
+  addThread(args: {
+    content: string;
+    position?: { x: number; y: number };
+    ownerId?: string;
+    pageId?: string;
+    resolved?: boolean;
+  }): FakeThread;
+}
+
 export interface FakePenpot {
   url: string;
   token: string;
   fileId: string;
   pageId: string;
   file: FakeFile;
+  comments: FakeComments;
   /** Every request received, in order. */
   requests: RecordedRequest[];
   /** Every change sent through JSON `update-file`, in order. */
@@ -220,10 +274,12 @@ function send(res: ServerResponse, reply: FakeReply): void {
   const payload =
     reply.body === undefined
       ? ''
-      : typeof reply.body === 'string'
+      : typeof reply.body === 'string' || Buffer.isBuffer(reply.body)
         ? reply.body
         : JSON.stringify(reply.body);
-  res.writeHead(reply.status, { 'content-type': contentType });
+  // a list sends the header once per value (as some proxies do)
+  res.setHeader('content-type', contentType);
+  res.writeHead(reply.status);
   res.end(payload);
 }
 
@@ -236,6 +292,77 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
   const changes: Array<Record<string, unknown>> = [];
   const overrides = new Map<string, FakeHandler[]>();
   const profile = { id: randomUUID(), email: 'designer@example.test', fullname: 'Fake Designer' };
+  let clock = Date.parse('2026-11-01T10:00:00Z');
+  const now = () => new Date((clock += 1000)).toISOString();
+  const comments: FakeComments = {
+    threads: [],
+    comments: [],
+    profile,
+    members: [
+      profile,
+      { id: randomUUID(), email: 'ana@example.test', fullname: 'Ana García' },
+      { id: randomUUID(), email: 'bo@example.test', fullname: 'Bo Chen' },
+    ],
+    addThread: (a) =>
+      newThread(a.ownerId ?? comments.members[1]!.id, {
+        pageId: a.pageId ?? file.pages[0]!,
+        position: a.position ?? { x: 10, y: 10 },
+        frameId: ROOT_FRAME_ID,
+        content: a.content,
+        resolved: a.resolved,
+      }),
+  };
+  function newThread(
+    ownerId: string,
+    a: {
+      pageId: string;
+      position: { x: number; y: number };
+      frameId: string;
+      content: string;
+      mentions?: string[];
+      resolved?: boolean;
+    },
+  ): FakeThread & { commentId: string } {
+    const createdAt = now();
+    const thread: FakeThread = {
+      id: randomUUID(),
+      fileId: file.id,
+      pageId: a.pageId,
+      seqn: comments.threads.reduce((n, t) => Math.max(n, t.seqn), 0) + 1,
+      position: a.position,
+      frameId: a.frameId,
+      ownerId,
+      isResolved: !!a.resolved,
+      createdAt,
+      mentions: a.mentions ?? [],
+    };
+    comments.threads.push(thread);
+    const comment: FakeComment = {
+      id: randomUUID(),
+      threadId: thread.id,
+      ownerId,
+      content: a.content,
+      createdAt,
+      mentions: a.mentions ?? [],
+    };
+    comments.comments.push(comment);
+    return { ...thread, commentId: comment.id };
+  }
+  const fullname = (id: string) => comments.members.find((m) => m.id === id)?.fullname;
+  const threadRow = (t: FakeThread) => {
+    const cs = comments.comments.filter((c) => c.threadId === t.id);
+    return {
+      ...t,
+      ownerFullname: fullname(t.ownerId),
+      content: cs[0]?.content ?? '',
+      countComments: cs.length,
+      modifiedAt: t.createdAt,
+    };
+  };
+  const notAllowed: FakeReply = {
+    status: 400,
+    body: { type: 'validation', code: 'not-allowed' },
+  };
 
   const answer = (rec: RecordedRequest, authHeader: string | undefined): FakeReply => {
     for (const handler of overrides.get(rec.command) ?? []) {
@@ -338,8 +465,74 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
         return { status: 200, body: { revn: file.revn, lagged: [] } };
       }
       case 'get-comment-threads':
-      case 'get-comments':
-        return { status: 200, body: [] };
+        if (fileParam !== file.id) return notFound;
+        return { status: 200, body: comments.threads.map(threadRow) };
+      case 'get-comments': {
+        const t = comments.threads.find((x) => x.id === params['threadId']);
+        if (!t) return notFound;
+        const rows = comments.comments
+          .filter((c) => c.threadId === t.id)
+          .map((c) => ({ ...c, fileId: file.id, ownerFullname: fullname(c.ownerId) }));
+        return { status: 200, body: rows };
+      }
+      case 'create-comment-thread': {
+        if (fileParam !== file.id) return notFound;
+        const content = String(params['content'] ?? '');
+        if (content.length > 750) return { status: 400, body: { type: 'validation' } };
+        const t = newThread(profile.id, {
+          pageId: String(params['pageId']),
+          position: params['position'] as { x: number; y: number },
+          frameId: String(params['frameId']),
+          content,
+          mentions: params['mentions'] as string[],
+        });
+        return { status: 200, body: { ...t, ownerFullname: profile.fullname } };
+      }
+      case 'create-comment': {
+        const t = comments.threads.find((x) => x.id === params['threadId']);
+        if (!t) return notFound;
+        const c: FakeComment = {
+          id: randomUUID(),
+          threadId: t.id,
+          ownerId: profile.id,
+          content: String(params['content'] ?? ''),
+          createdAt: now(),
+          mentions: (params['mentions'] as string[]) ?? [],
+        };
+        comments.comments.push(c);
+        return { status: 200, body: { ...c, fileId: file.id } };
+      }
+      case 'update-comment-thread': {
+        const t = comments.threads.find((x) => x.id === params['id']);
+        if (!t) return notFound;
+        t.isResolved = params['isResolved'] === true;
+        return { status: 200, body: null };
+      }
+      case 'update-comment': {
+        const c = comments.comments.find((x) => x.id === params['id']);
+        if (!c) return notFound;
+        if (c.ownerId !== profile.id) return notAllowed;
+        c.content = String(params['content'] ?? '');
+        c.mentions = (params['mentions'] as string[]) ?? [];
+        return { status: 200, body: null };
+      }
+      case 'delete-comment': {
+        const c = comments.comments.find((x) => x.id === params['id']);
+        if (!c) return notFound;
+        if (c.ownerId !== profile.id) return notAllowed;
+        comments.comments = comments.comments.filter((x) => x !== c);
+        return { status: 200, body: null };
+      }
+      case 'delete-comment-thread': {
+        const t = comments.threads.find((x) => x.id === params['id']);
+        if (!t) return notFound;
+        if (t.ownerId !== profile.id) return notAllowed;
+        comments.threads = comments.threads.filter((x) => x !== t);
+        comments.comments = comments.comments.filter((x) => x.threadId !== t.id);
+        return { status: 200, body: null };
+      }
+      case 'get-team-members':
+        return { status: 200, body: comments.members.map((m) => ({ ...m, name: m.fullname })) };
       case 'upload-file-media-object': {
         if (fileParam !== file.id) return notFound;
         return {
@@ -382,7 +575,15 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
         body: await parseBody(raw, contentType),
         status: 0,
       };
-      const reply = match ? answer(rec, req.headers.authorization) : { status: 404, body: '' };
+      // other paths (assets…): only what a test registered with on('', …)
+      const other = () => {
+        for (const handler of overrides.get('') ?? []) {
+          const r = handler(rec);
+          if (r) return r;
+        }
+        return { status: 404, body: '' };
+      };
+      const reply = match ? answer(rec, req.headers.authorization) : other();
       rec.status = reply.status;
       requests.push(rec);
       send(res, reply);
@@ -400,6 +601,7 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
     fileId: file.id,
     pageId: file.pages[0]!,
     file,
+    comments,
     requests,
     changes,
     calls: (command) => requests.filter((r) => r.command === command),

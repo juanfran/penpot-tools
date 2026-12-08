@@ -161,10 +161,21 @@ export interface WritePlan {
    */
   componentSync?: { copies: number; components: string[] };
   /**
+   * Copy heads the plan itself syncs from their mains (a library sync:
+   * `planLibrarySync`). `executeWrite` reports each one as one diff entry
+   * (`synced from "<component>"` + attrs) instead of one per layer, and
+   * counts them in `componentSync`.
+   */
+  copySync?: {
+    copies: Array<{ pageId: Uuid; copyId: Uuid; componentId: Uuid; attrs: string[] }>;
+    components: Array<{ id: Uuid; name: string }>;
+  };
+  /**
    * Set when the engine re-laid out flex / grid boards after the plan (what
    * the editor does after an edit): how many boards and layers it moved.
    */
-  layout?: { boards: number; layers: number };
+  /** `renderer`: set when the layout followed the editor's CLJS (SVG renderer) layout. */
+  layout?: { boards: number; layers: number; renderer?: 'svg' };
   /** Data removals the plan intends (see {@link PlanIntent}); honoured by the hazard check. */
   intents?: PlanIntent[];
   /** Labels for diff entries (see {@link DiffNote}); appended to their `attrs`. */
@@ -183,8 +194,12 @@ export interface WriteResult {
   revn: number;
   plan: WritePlan;
   dryRun: boolean;
-  /** Preconditions that failed; their shapes were not written. */
-  failedPreconditions: Array<Precondition & { reason: string }>;
+  /**
+   * Preconditions that failed; their shapes were not written. `since`: the
+   * change was made after the caller's read (`basedOn`), not only after
+   * planning.
+   */
+  failedPreconditions: Array<Precondition & { reason: string; since?: number }>;
   /** Changes the backend refused (Penpot answers with `rejected`). */
   rejected?: unknown;
   /**
@@ -195,6 +210,18 @@ export interface WriteResult {
   status?: 'written' | 'dry-run' | 'noop' | 'refused' | 'rejected';
   /** Everything worth telling the caller beyond `plan.warnings`. */
   warnings?: string[];
+  /**
+   * With `basedOn`: the revision checked from, and the revisions other
+   * sessions saved since (`others`, first–last; absent when none), or why
+   * it could not be checked (`unknown`, the write was refused).
+   */
+  since?: {
+    revn: number;
+    others?: [number, number];
+    unknown?: string;
+    /** With `unknown`: the entities whose read could not be checked. */
+    unchecked?: Array<{ kind: PreconditionKind; pageId: Uuid; id: Uuid; what: string }>;
+  };
   /** dryRun only: the replica with the plan applied, for previews. */
   preview?: ReplicaFile;
 }
@@ -225,6 +252,12 @@ export interface PenpotWriteClient {
     changes: Change[];
     sessionId?: string;
   }): Promise<UpdateFileResponse>;
+  /**
+   * Which renderer (and so which layout) the editor runs for this user in
+   * the team (`client/editor-renderer.ts`). Optional: without it writes lay
+   * out with the WASM rules.
+   */
+  editorRenderer?(teamId?: Uuid): Promise<{ renderer: 'wasm' | 'svg'; reason: string }>;
 }
 
 export type { Change, FileData, Page, Shape, Uuid };

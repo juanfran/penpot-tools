@@ -19,18 +19,21 @@ import { PenpotApiError, type ReplicaFile, type Uuid } from '@penpot-tools/penpo
 import { FakePenpotClient, makeFile } from '@penpot-tools/penpot-edit/testing';
 import { startFakePenpot, type FakePenpot, type FakePenpotOptions } from './fake-penpot.ts';
 import { createServer, type Mode } from '../server.ts';
-import { configureRuntime } from '../runtime.ts';
+import { configureRuntime, type ClientHooks } from '../runtime.ts';
 import type { McpSelection, McpState } from '../state.ts';
 
 /** Ids of the files each client serves (FakePenpotClient keeps its map private). */
 const served = new WeakMap<object, Set<string>>();
 
-const notFound = (method: string) =>
-  new PenpotApiError(method, 404, {
+const notFound = (method: string, fileId?: string) => {
+  const err = new PenpotApiError(method, 404, {
     type: 'not-found',
     code: 'object-not-found',
     hint: 'database object not found',
   });
+  err.fileId = fileId;
+  return err;
+};
 
 export interface FakeTeam {
   id: string;
@@ -61,6 +64,108 @@ export class TestPenpotClient extends FakePenpotClient {
   /** In-flight updateFile calls, and the maximum seen. */
   inflight = 0;
   maxInflight = 0;
+  /** File id → what `unknownFeatures` answers (features penpot-tools does not know). */
+  readonly unknownFeatureMap = new Map<string, string[]>();
+  /** The runtime's warning hook (`PenpotClient`'s `onWarning`): call it to raise one. */
+  onWarning: ClientHooks['onWarning'] | undefined;
+
+  /** Team custom fonts (`get-font-variants`). */
+  fontVariants: Array<{
+    teamId: string;
+    fontId: string;
+    fontFamily: string;
+    fontWeight: number | string;
+    fontStyle: string;
+  }> = [];
+  /** Consumer file id → library id → its sync date (`link`, `update-file-library-sync-status`). */
+  readonly libraryLinks = new Map<string, Map<string, string>>();
+  /** Shared libraries (`set-file-shared`; `link` shares the library too). */
+  readonly shared = new Set<string>();
+  /** `update-file-library-sync-status` calls, in order. */
+  readonly syncMarks: Array<{ fileId: string; libraryId: string }> = [];
+  /** Deleted files (`delete-file`): the file as it was, until `restoreFromTrash`. */
+  readonly trash = new Map<string, ReplicaFile>();
+  /** When each trashed file was deleted (ms): Penpot's `willBeDeletedAt` is it + 7 days. */
+  readonly trashedAt = new Map<string, number>();
+  /**
+   * Penpot's `delete-object` job: when set, it runs this many ms after
+   * `delete-file`: a shared library is absorbed (its consumers unlinked) and
+   * unshared, and the file is marked deleted again even if it was restored
+   * meanwhile. Undefined: no job (the file just stays in the trash).
+   */
+  deleteJobMs: number | undefined;
+  /** File id → saved versions, newest last, each with the file as it was. */
+  readonly versions = new Map<
+    string,
+    Array<{
+      id: string;
+      label: string;
+      createdBy: string;
+      revn: number;
+      createdAt: string;
+      lockedBy?: string | null;
+      file: ReplicaFile;
+    }>
+  >();
+
+  /** `restore-deleted-team-files`: the trashed file is served again. */
+  restoreFromTrash(fileId: string): void {
+    const f = this.trash.get(fileId);
+    if (!f) throw notFound('restore-deleted-team-files', fileId);
+    this.trash.delete(fileId);
+    this.trashedAt.delete(fileId);
+    this.addFile(f);
+  }
+
+  private trashFile(id: string): void {
+    this.trash.set(id, structuredClone(this.server(id as Uuid)));
+    this.trashedAt.set(id, Date.now());
+    this.removeFile(id);
+  }
+
+  private snapshot(fileId: string, label: string, createdBy: string) {
+    const file = structuredClone(this.server(fileId as Uuid));
+    const list = this.versions.get(fileId) ?? [];
+    const v = {
+      id: randomUUID(),
+      label,
+      createdBy,
+      revn: file.revn,
+      createdAt: new Date(Date.now() + list.length).toISOString(),
+      file,
+    };
+    list.push(v);
+    this.versions.set(fileId, list);
+    return v;
+  }
+
+  /** Link `libraryId` to `fileId` (Penpot `link-file-to-library`: synced now). */
+  link(fileId: string, libraryId: string, syncedAt = new Date().toISOString()): void {
+    this.shared.add(libraryId);
+    let m = this.libraryLinks.get(fileId);
+    if (!m) this.libraryLinks.set(fileId, (m = new Map()));
+    m.set(libraryId, syncedAt);
+  }
+
+  async getFileLibraries(fileId: Uuid): Promise<Array<Record<string, unknown>>> {
+    if (!this.has(fileId)) throw notFound('get-file-libraries', fileId);
+    return [...(this.libraryLinks.get(fileId) ?? [])].map(([id, syncedAt]) => {
+      const f = this.server(id as Uuid);
+      return {
+        id,
+        name: f.name,
+        revn: f.revn,
+        isShared: true,
+        isIndirect: false,
+        modifiedAt: '2026-11-20T10:30:00.000Z',
+        syncedAt,
+      };
+    });
+  }
+
+  unknownFeatures(fileId: Uuid): string[] {
+    return this.unknownFeatureMap.get(fileId) ?? [];
+  }
 
   override async updateFile(args: Parameters<FakePenpotClient['updateFile']>[0]) {
     this.inflight++;
@@ -80,17 +185,22 @@ export class TestPenpotClient extends FakePenpotClient {
     ids.add(file.id);
   }
 
+  /** The file is deleted: every call on it answers 404 from now on. */
+  removeFile(fileId: string): void {
+    served.get(this)?.delete(fileId);
+  }
+
   private has(fileId: string): boolean {
     return served.get(this)?.has(fileId) ?? false;
   }
 
   override async getFile(fileId: Uuid) {
-    if (!this.has(fileId)) throw notFound('get-file');
+    if (!this.has(fileId)) throw notFound('get-file', fileId);
     return super.getFile(fileId);
   }
 
   override async getRevision(fileId: Uuid) {
-    if (!this.has(fileId)) throw notFound('get-file');
+    if (!this.has(fileId)) throw notFound('get-file', fileId);
     return super.getRevision(fileId);
   }
 
@@ -111,8 +221,10 @@ export class TestPenpotClient extends FakePenpotClient {
     const projectFiles = (projectId: unknown) => files().filter((f) => f.projectId === projectId);
     const answer = (): unknown => {
       switch (method) {
+        case 'get-font-variants':
+          return this.fontVariants.filter((v) => v.teamId === body['teamId']);
         case 'get-file-info':
-          if (!this.has(String(body['id']))) throw notFound(method);
+          if (!this.has(String(body['id']))) throw notFound(method, String(body['id']));
           return { id: body['id'], deletedAt: null };
         case 'get-teams':
           return this.teams.map(({ canEdit, ...t }) => ({
@@ -130,6 +242,136 @@ export class TestPenpotClient extends FakePenpotClient {
         }
         case 'get-project-files':
           return projectFiles(body['projectId']);
+        case 'get-library-file-references':
+          return [...this.libraryLinks]
+            .filter(([, libs]) => libs.has(String(body['fileId'])))
+            .map(([id]) => ({ id, name: this.server(id as Uuid).name }));
+        case 'set-file-shared':
+          if (body['isShared']) this.shared.add(String(body['id']));
+          else {
+            this.shared.delete(String(body['id']));
+            for (const libs of this.libraryLinks.values()) libs.delete(String(body['id']));
+          }
+          return null;
+        case 'get-team-shared-files':
+          return [...this.shared].map((id) => ({ id, name: this.server(id as Uuid).name }));
+        case 'link-file-to-library':
+          if (!this.shared.has(String(body['libraryId']))) throw notFound(method);
+          this.link(String(body['fileId']), String(body['libraryId']));
+          return [];
+        case 'unlink-file-from-library':
+          this.libraryLinks.get(String(body['fileId']))?.delete(String(body['libraryId']));
+          return null;
+        case 'update-file-library-sync-status': {
+          const fileId = String(body['fileId']);
+          const libraryId = String(body['libraryId']);
+          if (!this.libraryLinks.get(fileId)?.has(libraryId)) throw notFound(method);
+          this.syncMarks.push({ fileId, libraryId });
+          this.link(fileId, libraryId);
+          return null;
+        }
+        case 'delete-file': {
+          const id = String(body['id']);
+          if (!this.has(id)) throw notFound(method, id);
+          this.trashFile(id);
+          if (this.deleteJobMs !== undefined)
+            setTimeout(() => {
+              if (this.shared.delete(id))
+                for (const libs of this.libraryLinks.values()) libs.delete(id);
+              if (this.has(id)) this.trashFile(id);
+            }, this.deleteJobMs).unref();
+          return null;
+        }
+        case 'get-team-deleted-files':
+          return [...this.trash.values()]
+            .filter((f) => f.teamId === body['teamId'])
+            .map((f) => ({
+              id: f.id,
+              name: f.name,
+              projectId: f.projectId,
+              teamId: f.teamId,
+              willBeDeletedAt: new Date(
+                (this.trashedAt.get(f.id) ?? Date.now()) + 7 * 86_400_000,
+              ).toISOString(),
+            }));
+        case 'duplicate-file': {
+          const id = String(body['fileId']);
+          if (!this.has(id)) throw notFound(method, id);
+          const copy = structuredClone(this.server(id as Uuid));
+          copy.id = randomUUID() as Uuid;
+          // Penpot keeps the name when none is sent (the dashboard sends "… (copy)")
+          copy.name = String(body['name'] ?? copy.name);
+          copy.revn = 0;
+          this.addFile(copy);
+          return { id: copy.id, name: copy.name, projectId: copy.projectId };
+        }
+        case 'move-files': {
+          const pid = String(body['projectId']);
+          if (!this.projects.some((p) => p.id === pid)) throw notFound(method);
+          for (const id of body['ids'] as string[]) {
+            if (this.server(id as Uuid).projectId === pid)
+              throw new PenpotApiError(method, 400, {
+                type: 'validation',
+                code: 'cant-move-to-same-project',
+              });
+            this.server(id as Uuid).projectId = pid as Uuid;
+          }
+          return null;
+        }
+        case 'get-file-snapshots':
+          if (!this.has(String(body['fileId']))) throw notFound(method);
+          return (this.versions.get(String(body['fileId'])) ?? []).map(({ file: _f, ...v }) => ({
+            ...v,
+            ...(v.createdBy === 'user' ? {} : { deletedAt: '2026-12-13T10:00:00.000Z' }),
+          }));
+        case 'create-file-snapshot': {
+          const { file: _f, ...v } = this.snapshot(
+            String(body['fileId']),
+            String(body['label'] ?? 'Version'),
+            'user',
+          );
+          return v;
+        }
+        case 'restore-file-snapshot': {
+          const fileId = String(body['fileId']);
+          const v = this.versions.get(fileId)?.find((x) => x.id === body['id']);
+          if (!v)
+            throw new PenpotApiError(method, 404, {
+              type: 'not-found',
+              code: 'snapshot-not-found',
+            });
+          this.snapshot(fileId, 'Automatic backup', 'system');
+          const live = this.server(fileId as Uuid);
+          live.data = structuredClone(v.file.data);
+          live.revn += 1;
+          return null;
+        }
+        case 'lock-file-snapshot':
+        case 'unlock-file-snapshot': {
+          const v = this.versions.get(String(body['fileId']))?.find((x) => x.id === body['id']);
+          if (!v) throw notFound(method);
+          const lock = method === 'lock-file-snapshot';
+          if (lock === !!v.lockedBy)
+            throw new PenpotApiError(method, 400, {
+              type: 'validation',
+              code: lock ? 'snapshot-already-locked' : 'snapshot-not-locked',
+            });
+          v.lockedBy = lock ? 'profile-1' : null;
+          return null;
+        }
+        case 'update-file-snapshot': {
+          const v = this.versions.get(String(body['fileId']))?.find((x) => x.id === body['id']);
+          if (!v) throw notFound(method);
+          v.label = String(body['label']);
+          return null;
+        }
+        case 'delete-file-snapshot': {
+          const list = this.versions.get(String(body['fileId'])) ?? [];
+          const i = list.findIndex((x) => x.id === body['id']);
+          if (i < 0) throw notFound(method);
+          list.splice(i, 1);
+          return null;
+        }
         case 'get-team-recent-files': {
           const mine = new Set(
             this.projects.filter((p) => p.teamId === body['teamId']).map((p) => p.id),
@@ -276,7 +518,10 @@ export async function createTestServer(opts: TestServerOptions = {}): Promise<Te
   const server = createServer({
     mode: opts.mode ?? 'read-write',
     runtime: {
-      createClient: () => penpotClient,
+      createClient: (_baseUrl, _token, hooks) => {
+        penpotClient.onWarning = hooks.onWarning;
+        return penpotClient;
+      },
       journalDir,
       lockDir: join(dir, 'locks'),
       textMeasurement: false,

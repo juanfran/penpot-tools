@@ -10,8 +10,10 @@ import { blurToStyle } from '../visual/blur';
 import { shadowsToStyle } from '../visual/shadows';
 import { radiusToStyle } from '../visual/radius';
 import { hexOpacityToCss } from '../utils/color';
+import { num } from '../utils/css';
 import { shapeBox } from '../utils/geometry';
-import { pathContentToD } from '../utils/path-content';
+import { svgSizeAttrs } from './vector-svg';
+import { compactPathD, pathContentToD, svgNum } from '../utils/path-content';
 import { svgGradient } from '../utils/svg-gradient';
 
 function buildMarkerDef(capType: StrokeCap, color: string, id: string): string | null {
@@ -119,6 +121,21 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
   const svgWidth = width + 2 * inflateX;
   const svgHeight = height + 2 * inflateY;
 
+  // Code export: draw in the svg's own box (viewBox `0 0 w h`, path data
+  // shifted and rounded) instead of page coordinates. Data it can't shift
+  // keeps the page-coordinate viewBox.
+  const compactD = ctx.compact ? compactPathD(shape.content, svgX, svgY) : null;
+  const ox = compactD !== null ? svgX : 0;
+  const oy = compactD !== null ? svgY : 0;
+  const n = compactD !== null ? svgNum : String;
+  const gradFrame =
+    compactD !== null
+      ? {
+          selrect: { ...shapeBox(shape), x: x - ox, y: y - oy },
+          transform: shape.transform,
+        }
+      : shape;
+
   let fillAttr: string;
   let defsInner = '';
   if (firstFill?.fillImage) {
@@ -128,8 +145,8 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
       href: url,
       x: '0',
       y: '0',
-      width: String(width),
-      height: String(height),
+      width: n(width),
+      height: n(height),
       preserveAspectRatio: 'xMidYMid slice',
     });
     const patternEl = tag(
@@ -137,10 +154,10 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
       {
         id: patternId,
         patternUnits: 'userSpaceOnUse',
-        x: String(x),
-        y: String(y),
-        width: String(width),
-        height: String(height),
+        x: n(x - ox),
+        y: n(y - oy),
+        width: n(width),
+        height: n(height),
       },
       imageEl,
     );
@@ -148,7 +165,7 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
     fillAttr = `url(#${patternId})`;
   } else if (firstFill?.fillColorGradient) {
     const gradId = `fill-grad-${shape.id}`;
-    defsInner += svgGradient(firstFill.fillColorGradient, shape, gradId);
+    defsInner += svgGradient(firstFill.fillColorGradient, gradFrame, gradId);
     fillAttr = `url(#${gradId})`;
   } else if (firstFill?.fillColor) {
     fillAttr = hexOpacityToCss(firstFill.fillColor, firstFill.fillOpacity);
@@ -157,21 +174,25 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
   }
   const fillOpacityAttr =
     firstFill?.fillColorGradient && (firstFill.fillOpacity ?? 1) < 1
-      ? String(firstFill.fillOpacity)
+      ? num(firstFill.fillOpacity ?? 1)
       : undefined;
 
   let strokeColor: string | undefined;
   let strokeOpacityAttr: string | undefined;
   if (firstStroke?.strokeColorGradient) {
     const gradId = `stroke-grad-${shape.id}`;
-    defsInner += svgGradient(firstStroke.strokeColorGradient, shape, gradId);
+    defsInner += svgGradient(firstStroke.strokeColorGradient, gradFrame, gradId);
     strokeColor = `url(#${gradId})`;
-    if ((firstStroke.strokeOpacity ?? 1) < 1) strokeOpacityAttr = String(firstStroke.strokeOpacity);
-  } else if (firstStroke?.strokeColor) {
+    if ((firstStroke.strokeOpacity ?? 1) < 1)
+      strokeOpacityAttr = num(firstStroke.strokeOpacity ?? 1);
+  } else if (firstStroke?.strokeColor && !(ctx.compact && firstStroke.strokeOpacity === 0)) {
     strokeColor = hexOpacityToCss(firstStroke.strokeColor, firstStroke.strokeOpacity);
   }
 
-  const strokeWidthAttr = firstStroke?.strokeWidth ? String(firstStroke.strokeWidth) : undefined;
+  const strokeWidthAttr =
+    firstStroke?.strokeWidth && !(ctx.compact && (!strokeColor || firstStroke.strokeWidth === 1))
+      ? n(firstStroke.strokeWidth)
+      : undefined;
 
   let markerStartAttr: string | undefined;
   let markerEndAttr: string | undefined;
@@ -216,10 +237,18 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
   if (markerEndAttr) pathStyleParts.push(`marker-end:${markerEndAttr}`);
   const pathStyle = pathStyleParts.length ? pathStyleParts.join(';') : undefined;
 
+  // an imported SVG's fill-rule (evenodd: the holes of an icon) and clip-rule
+  const svgAttrs =
+    ((shape as unknown as Record<string, unknown>).svgAttrs as
+      | Record<string, string>
+      | undefined) ?? {};
+
   const pathEl = tag('path', {
-    d: pathContentToD(shape.content),
+    d: compactD ?? pathContentToD(shape.content),
     fill: fillAttr,
     'fill-opacity': fillOpacityAttr,
+    'fill-rule': svgAttrs['fillRule'],
+    'clip-rule': svgAttrs['clipRule'],
     stroke: strokeColor,
     'stroke-opacity': strokeOpacityAttr,
     'stroke-width': strokeWidthAttr,
@@ -278,11 +307,12 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
     {
       'data-id': shape.id,
       'data-type': shape.type,
-      width: String(svgWidth),
-      height: String(svgHeight),
-      viewBox: `${svgX} ${svgY} ${svgWidth} ${svgHeight}`,
-      overflow: 'visible',
-      xmlns: 'http://www.w3.org/2000/svg',
+      ...svgSizeAttrs(ctx, style, n(svgWidth), n(svgHeight)),
+      viewBox: `${n(svgX - ox)} ${n(svgY - oy)} ${n(svgWidth)} ${n(svgHeight)}`,
+      // inline `overflow: visible` (below) is what applies; inline svg in
+      // HTML needs no xmlns
+      overflow: ctx.compact ? undefined : 'visible',
+      xmlns: ctx.compact ? undefined : 'http://www.w3.org/2000/svg',
       style: style || undefined,
     },
     defs + pathEl,

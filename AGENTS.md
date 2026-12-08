@@ -10,12 +10,13 @@ Monorepo for converting between Penpot design files and HTML, in both directions
 - `packages/chromium` — `@penpot-tools/chromium`: the one headless Chromium per set of launch flags that html-to-penpot, penpot-text and the MCP share (own contexts each, idle close). [`packages/chromium/README.md`](packages/chromium/README.md).
 - `apps/cli` — `penpot-tools` CLI on the engine (tokens/icons sync, markup, lint, undo, render). [`apps/cli/README.md`](apps/cli/README.md).
 - `apps/viewer` — React app that consumes the converter. Writes the active selection (file/page/shape) and Penpot token to `~/.config/penpot-tools/state.json` so the MCP can read them.
-- `apps/mcp` — `@penpot-tools/mcp`: stdio MCP server. Read tools (`get_html` incl. `editable` markup, `get_page_overview`, `find`, `lint`, `get_page_tokens`, `get_comments`, Penpot-rendered `get_screenshot`, assets, `list_files`) and write tools on the `penpot-edit` engine (`write_markup` patch/import, `edit`, `components`, `tokens`, `library`, `pages`, `upload_media`, `undo`). `createServer({mode})` in `src/server.ts`; `read-only` registers no write tool. Setup and tool reference in [`apps/mcp/README.md`](apps/mcp/README.md).
+- `apps/mcp` — `@penpot-tools/mcp`: stdio MCP server. Read tools (`get_html` incl. `editable` markup, `get_page_overview`, `find`, `lint`, `get_page_tokens`, `get_comments`, Penpot-rendered `get_screenshot`, assets, `list_files`, `guide`; `fileId` also takes a Penpot link) and write tools on the `penpot-edit` engine (`write_markup` patch/import, `edit`, `components`, `tokens`, `library`, `pages`, `upload_media`, `undo`; `comments` writes comment threads, outside the undo journal). `createServer({mode})` in `src/server.ts`; `read-only` registers no write tool. Setup and tool reference in [`apps/mcp/README.md`](apps/mcp/README.md).
 
 ## Where to look
 
 Don't duplicate these here — link instead.
 
+- **How the modules fit together (module map, read and write flows, where state lives)** → [`docs/architecture.md`](docs/architecture.md).
 - **Setup, commands, CLI auth/flags, preview, tests, regenerating screenshots** → [`docs/development.md`](docs/development.md), [`docs/connecting-to-penpot.md`](docs/connecting-to-penpot.md) and [`packages/converter/README.md`](packages/converter/README.md).
 - **Converter internals (Penpot → HTML)** → [`packages/converter/CLAUDE.md`](packages/converter/CLAUDE.md).
 - **html-to-penpot internals (HTML → Penpot, wire schema gotchas, supported CSS subset)** → [`packages/html-to-penpot/CLAUDE.md`](packages/html-to-penpot/CLAUDE.md).

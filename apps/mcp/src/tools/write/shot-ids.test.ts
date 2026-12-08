@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ReplicaFile, WritePlan } from '@penpot-tools/penpot-edit';
-import { shotIds } from './run.ts';
+import { shotIds, shotTarget } from './run.ts';
 
 const ROOT = '00000000-0000-0000-0000-000000000000';
 const box = (id: string, x: number, y: number, width: number, height: number, parentId = ROOT) => ({
@@ -63,5 +63,34 @@ describe('shotIds', () => {
     } as unknown as WritePlan;
     expect(shotIds(fileWith(o), 'p', p)).toContain('far');
     expect(shotIds(fileWith(o), 'p', p)).toContain('board');
+  });
+});
+
+describe('shotTarget', () => {
+  it('crops to the touched board when a neighbour drawn over it reaches past it', () => {
+    // a 390px phone board on a 2400px-wide background board
+    const objects = {
+      [ROOT]: { id: ROOT, shapes: ['bg', 'phone'] },
+      bg: box('bg', 0, 0, 2400, 844),
+      phone: box('phone', 100, 0, 390, 844),
+      child: box('child', 110, 10, 50, 50, 'phone'),
+    };
+    expect(shotTarget(fileWith(objects), 'p', plan(['child']))).toEqual({
+      ids: ['bg', 'phone'],
+      crop: { x: 84, y: -16, width: 422, height: 876 },
+    });
+  });
+
+  it('no crop when only the touched boards (or neighbours inside them) are drawn', () => {
+    const objects = {
+      [ROOT]: { id: ROOT, shapes: ['phone', 'badge', 'far'] },
+      phone: box('phone', 0, 0, 390, 844),
+      badge: box('badge', 10, 10, 40, 40),
+      far: box('far', 5000, 0, 10, 10),
+    };
+    expect(shotTarget(fileWith(objects), 'p', plan(['phone']))).toEqual({
+      ids: ['phone', 'badge'],
+    });
+    expect(shotTarget(fileWith(objects), 'p', plan(['far']))).toEqual({ ids: ['far'] });
   });
 });

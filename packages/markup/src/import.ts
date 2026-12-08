@@ -2,9 +2,10 @@
  * `planMarkupImport`: plain web HTML → new layers (no ids, no diff). Wraps
  * html-to-penpot's builder (Chromium lays the page out, boxes are copied).
  *
- * - On the page: one root (the top element, or a synthetic board holding
- *   several), on top, in a free spot right of the existing content unless
- *   `position`.
+ * - On the page (html-to-penpot `topLevel: 'page'`): artboards (an authored
+ *   width, `data-viewport`, components) are boards of their own, side by
+ *   side; a flowing document (blocks without a width) is one page board. On
+ *   top, from a free spot right of the existing content unless `position`.
  * - Into a board (`parentId`): every top-level element is its own child of
  *   the board, in document order. A flex board takes them as its last items
  *   (CSS append), a grid board in its next free cells (reading order), any
@@ -14,15 +15,18 @@
  */
 import {
   buildShapesFromHtml,
+  measuringViewportWidth,
   regObjectsChange,
   shapesToAddChanges,
   type BuildContext,
+  type MeasuredNode,
   type TokenCatalog,
 } from '@penpot-tools/html-to-penpot';
-import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
+import { cssVarIdent } from '@penpot-tools/converter/tokens';
 import {
   appliableAttrs,
   assignGridCell,
+  type GridCellPlace,
   capturePreconditions,
   PlanContext,
   placementIndex,
@@ -53,8 +57,10 @@ import {
   type Rec,
 } from './shapes.ts';
 import { parseStyle } from './css.ts';
-import { isMetadataElement, parseHtml, serializeNodes, type MElement } from './html.ts';
+import { ATTR, parseSizing } from './dialect.ts';
+import { parseHtml, serializeNodes } from './html.ts';
 import {
+  authoredCopySize,
   extractInstances,
   fillAxes,
   INSTANCE_ATTR,
@@ -62,7 +68,7 @@ import {
   type InstanceReport,
   type InstanceSpec,
 } from './instances.ts';
-import { MarkupError, tokenResolver } from './patch.ts';
+import { gridPlaceOf, MarkupError, tokenResolver } from './patch.ts';
 import {
   DECL_ATTR,
   declarationSteps,
@@ -91,8 +97,16 @@ export interface MarkupImportInput {
   above?: Uuid;
   /** Right after this sibling in a flex board, right behind it elsewhere. */
   below?: Uuid;
-  /** Penpot instance: measure with its fonts, size texts with penpot-text. */
-  penpot?: { baseUrl: string; token?: string };
+  /**
+   * Into a grid board: the first root's cell (1-based `{row, column,
+   * rowSpan?, columnSpan?}` or `{area}`); the others take the next free cells.
+   */
+  cell?: GridCellPlace;
+  /**
+   * Penpot instance: measure with its fonts, size texts with penpot-text, for
+   * the renderer the user's editor runs (`writeRenderer`; default `wasm`).
+   */
+  penpot?: { baseUrl: string; token?: string; renderer?: 'wasm' | 'svg' };
   /** Linked libraries, for `data-component` of library components. */
   libraries?: readonly ReplicaFile[];
   /** Extra builder options (tokens CSS, fonts CSS, …). */
@@ -139,11 +153,13 @@ export function tokenCatalogOf(file: ReplicaFile): TokenCatalog {
     seen.add(t.name);
     const r = resolved.get(t.name);
     const value = r ? tokenCssValue(r) : null;
+    const css = r && t.type === 'typography' ? typographyCss(r.resolved) : null;
     tokens.push({
       name: t.name,
       type: t.type,
       attrs: isTokenType(t.type) ? TOKEN_TYPE_INFO[t.type].all : [],
       ...(value !== null ? { value } : {}),
+      ...(css ? { css } : {}),
       ...(active.has(t.name) ? {} : { inactive: true }),
     });
   }
@@ -163,6 +179,34 @@ const PX_TYPES = new Set([
   'font-size',
   'letter-spacing',
 ]);
+
+/**
+ * A resolved typography token as the CSS declarations it stands for (what
+ * `data-tokens="typography:…"` lays an import out with), or null.
+ */
+function typographyCss(v: unknown): Record<string, string> | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const t = v as Record<string, unknown>;
+  const out: Record<string, string> = {};
+  const fams = Array.isArray(t['fontFamily']) ? (t['fontFamily'] as string[]) : [];
+  if (fams.length)
+    out['font-family'] = fams.map((f) => (/[\s,]/.test(f) ? JSON.stringify(f) : f)).join(', ');
+  if (typeof t['fontSize'] === 'number') out['font-size'] = `${t['fontSize']}px`;
+  if (typeof t['fontWeight'] === 'string') {
+    const parts = t['fontWeight'].trim().split(/\s+/);
+    const w = parts.find((p) => /^\d+$/.test(p));
+    if (w) out['font-weight'] = w;
+    out['font-style'] = parts.includes('italic') ? 'italic' : 'normal';
+  }
+  if (typeof t['lineHeight'] === 'number') out['line-height'] = String(t['lineHeight']);
+  if (typeof t['letterSpacing'] === 'number') out['letter-spacing'] = `${t['letterSpacing']}px`;
+  if (typeof t['textCase'] === 'string') out['text-transform'] = t['textCase'];
+  if (typeof t['textDecoration'] === 'string')
+    out['text-decoration-line'] =
+      t['textDecoration'] === 'strike-through' ? 'line-through' : t['textDecoration'];
+  for (const k of Object.keys(out)) if (/[;{}]/.test(out[k]!)) delete out[k];
+  return Object.keys(out).length ? out : null;
+}
 
 /** A resolved token as a CSS value (px for dimension types), or null when it has none. */
 export function tokenCssValue(t: { type: string; resolved: unknown }): string | null {
@@ -189,7 +233,7 @@ export function tokensCssOf(file: ReplicaFile): string {
   const decls: string[] = [];
   for (const t of resolvedTokens(file).values()) {
     const css = tokenCssValue(t);
-    if (css !== null) decls.push(`  --${tokenToCssVarName(t.name)}: ${css};`);
+    if (css !== null) decls.push(`  --${cssVarIdent(t.name)}: ${css};`);
   }
   return decls.length ? `:root {\n${decls.join('\n')}\n}` : '';
 }
@@ -222,6 +266,30 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<Markup
   return plan;
 }
 
+/** An element's computed grid placement (what its CSS, rules included, gives it), `auto` left out. */
+function computedGridDecls(style: Record<string, string | undefined>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [prop, key] of [
+    ['grid-row-start', 'gridRowStart'],
+    ['grid-row-end', 'gridRowEnd'],
+    ['grid-column-start', 'gridColumnStart'],
+    ['grid-column-end', 'gridColumnEnd'],
+  ] as const) {
+    const v = style[key]?.trim();
+    if (v && v !== 'auto') out.set(prop, v);
+  }
+  return out;
+}
+
+/**
+ * The viewport width `planMarkupImport` lays `markup` out in (media queries,
+ * `vw`): on the page its `data-viewport`, else 1440; into a board the
+ * measuring default.
+ */
+export function importViewportWidth(markup: string, intoBoard: boolean): number {
+  return measuringViewportWidth(markup, { topLevel: intoBoard ? 'hug' : 'page' });
+}
+
 async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const { file, pageId } = input;
   const objects = pageObjects(file, pageId);
@@ -239,6 +307,11 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const grid = parent['layout'] === 'grid';
   const given = [input.index, input.above, input.below].filter((x) => x !== undefined).length;
   if (given > 1) throw new Error('give only one of index, above, below');
+  // a cell outside a grid: the import still happens, without it
+  const ignoredCell =
+    input.cell && !grid
+      ? `cell: ${intoBoard ? `"${String(parent['name'])}" ${parentId}` : 'the page'} is not a grid board; the cell is ignored`
+      : undefined;
   // Final slot in the parent's `shapes`, with `edit`'s semantics (it refuses a
   // non-integer index or a sibling that is not a child of the parent).
   const ctx = new PlanContext(file, pageId);
@@ -257,11 +330,9 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const position = input.position ?? (intoBoard ? freeSpot(objects as never, parentId) : undefined);
   const tokensCss = tokensCssOf(file);
   // `data-component` elements → empty slots the size of the copy (instances.ts)
-  const warnings: string[] = [];
+  const warnings: string[] = ignoredCell ? [ignoredCell] : [];
   let markup = input.markup;
   let specs: InstanceSpec[] = [];
-  /** Only instances at the top level: each is a root (a lone copy is not wrapped). */
-  let onlySlots = false;
   let decls: Declarations | null = null;
   const intoSet = intoBoard && parent['isVariantContainer'] === true;
   if (/data-(component|variant|main)/i.test(markup) || intoSet) {
@@ -294,10 +365,6 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     );
     const after = serializeNodes(parsed.nodes);
     if (after !== before) markup = after;
-    const tops = parsed.nodes.filter(
-      (n): n is MElement => n.type === 'element' && !isMetadataElement(n),
-    );
-    onlySlots = tops.length > 0 && tops.every((n) => n.attrs.has(INSTANCE_ATTR));
   }
   const buildCtx: BuildContext = {
     autoLoadFonts: !input.penpot,
@@ -309,12 +376,16 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     parentId,
     frameId: frameIdFor(objects, parentId),
     existingObjects: objects as never,
-    // Into a board every top-level element is its own child of it.
-    ...(intoBoard || onlySlots ? { wrap: 'never' as const } : {}),
+    // Every top-level element is its own layer, hugging its content where its
+    // CSS gives it no width: on the page a board of its own, side by side
+    // (left/top = page coordinates); into a board one child of it each.
+    topLevel: intoBoard ? ('hug' as const) : ('page' as const),
+    ...(intoBoard ? { wrap: 'never' as const } : {}),
     ...(input.penpot
       ? {
           penpotBaseUrl: input.penpot.baseUrl,
           ...(input.penpot.token ? { penpotToken: input.penpot.token } : {}),
+          ...(input.penpot.renderer ? { textRenderer: input.penpot.renderer } : {}),
         }
       : {}),
     ...(input.name ? { rootName: input.name } : {}),
@@ -328,7 +399,11 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
           cssParent: {
             ...boxOf(parent as never),
             ...(flex || grid
-              ? { layout: flex ? ('flex' as const) : ('grid' as const), padding: paddingOf(parent) }
+              ? {
+                  layout: flex ? ('flex' as const) : ('grid' as const),
+                  padding: paddingOf(parent),
+                  ...(flex ? { row: isRowFlex(parent as never) } : {}),
+                }
               : {}),
           },
         }
@@ -342,6 +417,14 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const rootIds = (built.rootIds ?? [built.rootShapeId]) as Uuid[];
   const rootSet = new Set<string>(rootIds);
   const nodeOf = (id: string) => built.measured[built.shapeToNode.get(id as Uuid) ?? -1];
+  if (decls)
+    mainsKeepTheirSize(
+      changes,
+      nodeOf,
+      built.measured,
+      objects as Record<string, Rec>,
+      new Set(decls.sets.map((s) => s.key as string)),
+    );
   /** Absolute / fixed roots of a flex / grid target: out of its flow. */
   const positioned = new Set<string>();
   // Measured at the top of the page, the roots knew no flex/grid parent: what
@@ -405,17 +488,44 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     }
   }
   warnings.push(...built.warnings);
-  if (input.name && rootIds.length > 1)
+  // (a flowing document's page board takes the name)
+  const tookName = built.shapes.some(
+    (sh) => rootSet.has(sh.id as string) && sh.name === input.name,
+  );
+  if (input.name && rootIds.length > 1 && !tookName)
     warnings.push(
       `name "${input.name}" was not used: ${rootIds.length} top-level elements were imported, each named by its data-name`,
     );
   let all = changes;
   if (grid) {
-    // Next free auto cell per root, in document order (as `edit` reparents).
+    // Per root, in document order (as `edit` reparents): the `cell` argument
+    // (first root), else the cell its own grid-row / grid-column / grid-area
+    // name (as a patch reads them: an invalid declaration is dropped, a
+    // taken cell gives the nearest free one, both warned), else the next
+    // free auto cell.
     ctx.emit(...changes);
+    let first = true;
     for (const c of changes as unknown as Array<Record<string, unknown>>)
-      if (c['type'] === 'add-obj' && rootSet.has(c['id'] as string))
-        assignGridCell(ctx, parentId, c['id'] as Uuid);
+      if (c['type'] === 'add-obj' && rootSet.has(c['id'] as string)) {
+        const id = c['id'] as Uuid;
+        const node = built.measured[built.shapeToNode.get(id) ?? -1];
+        const label = `"${String((c['obj'] as Rec | undefined)?.['name'] ?? id)}"`;
+        const at =
+          first && input.cell
+            ? input.cell
+            : node
+              ? gridPlaceOf(
+                  computedGridDecls(
+                    node.computedStyle as unknown as Record<string, string | undefined>,
+                  ),
+                  ctx.shape(parentId) as Rec | undefined,
+                  (m) => warnings.push(`${label}: ${m}`),
+                  node.inlineStyle,
+                )
+              : undefined;
+        assignGridCell(ctx, parentId, id, undefined, at);
+        first = false;
+      }
     warnings.push(...ctx.warnings);
     all = ctx.changes;
   } else if (flex) {
@@ -466,7 +576,12 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     {
       changes: all,
       inverse: sim.inverse,
-      preconditions: capturePreconditions(file, pageId, [parentId], preconditionAttrs(flex, grid)),
+      preconditions: capturePreconditions(
+        file,
+        pageId,
+        [parentId],
+        preconditionAttrs(flex, grid, given > 0),
+      ),
       diff: diffOf(file, sim.post, all),
       warnings,
       rootIds,
@@ -476,11 +591,90 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   );
 }
 
-/** What the plan read of the target: its children, a grid's cells, a flex board's sizing. */
-function preconditionAttrs(flex: boolean, grid: boolean): string[] {
-  if (grid) return ['shapes', 'layoutGridCells'];
-  if (flex) return ['shapes', 'layoutItemHSizing', 'layoutItemVSizing'];
-  return ['shapes'];
+/** The new layers go to a given slot of their parent (index / above / below). */
+const slotted = (input: MarkupImportInput) =>
+  input.index !== undefined || input.above !== undefined || input.below !== undefined;
+
+/**
+ * What the import relies on in its parent. Its children list only when the
+ * new layers go to a given slot (index / above / below): appended ones
+ * (`add-obj` without index) merge with layers someone else added meanwhile,
+ * so a shape the user draws while the import is measured never refuses it.
+ */
+function preconditionAttrs(flex: boolean, grid: boolean, inSlot: boolean): string[] {
+  const shapes = inSlot ? ['shapes'] : [];
+  if (grid) return [...shapes, 'layoutGridCells'];
+  if (flex) return [...shapes, 'layoutItemHSizing', 'layoutItemVSizing'];
+  return shapes;
+}
+
+/**
+ * The variants of a set never take `fill` from how the browser laid them
+ * out (stretched to the tallest one, `align-items`' default): Penpot drops
+ * `fill` / `fix` from a copy root, so a stretched variant left its copies
+ * fixed at the size Chromium measured while the main itself hugged. It hugs
+ * (`auto`, a board with a layout) or keeps its size; a `fill` its own CSS
+ * asks for (`flex:1`, `align-self:stretch`, `%` — from a class too —,
+ * `data-sizing`) stays. Other mains keep what the browser drew (a card main
+ * in a column is as wide as the column).
+ */
+function mainsKeepTheirSize(
+  changes: readonly Change[],
+  nodeOf: (id: string) => MeasuredNode | undefined,
+  measured: readonly MeasuredNode[],
+  objects: Record<string, Rec>,
+  sets: ReadonlySet<string>,
+): void {
+  for (const c of changes as unknown as Array<Record<string, unknown>>) {
+    if (c['type'] !== 'add-obj') continue;
+    const node = nodeOf(c['id'] as string);
+    if (!node || node.dataAttrs[DECL_ATTR] === undefined) continue;
+    const obj = c['obj'] as Rec;
+    if (sets.has(node.dataAttrs[DECL_ATTR]!)) continue;
+    const parentNode = node.parentIndex !== null ? measured[node.parentIndex] : undefined;
+    const inSet = parentNode
+      ? sets.has(parentNode.dataAttrs[DECL_ATTR] ?? '')
+      : objects[obj['parentId'] as string]?.['isVariantContainer'] === true;
+    if (!inSet) continue;
+    const explicit = explicitFill(node, parentNode);
+    const hug = obj['layout'] === 'flex' || obj['layout'] === 'grid' ? 'auto' : 'fix';
+    if (obj['layoutItemHSizing'] === 'fill' && !explicit.w) obj['layoutItemHSizing'] = hug;
+    if (obj['layoutItemVSizing'] === 'fill' && !explicit.h) obj['layoutItemVSizing'] = hug;
+  }
+}
+
+/**
+ * Axes the element's CSS fills in its parent (computed values: a class
+ * counts): `data-sizing` fill, a `%` size, growing on the main axis,
+ * `align-self` / `justify-self: stretch` written on the cross axis.
+ */
+function explicitFill(
+  node: MeasuredNode,
+  parent: MeasuredNode | undefined,
+): { w: boolean; h: boolean } {
+  const asked = parseSizing(node.dataAttrs[ATTR.sizing]);
+  const pct = (v: string | undefined) => !!v && v.trim().endsWith('%');
+  const cs = node.computedStyle;
+  const ps = parent?.computedStyle;
+  const flex = !!ps && /flex/.test(ps.display);
+  const grid = !!ps && /grid/.test(ps.display);
+  const row = flex && !(ps!.flexDirection ?? 'row').startsWith('column');
+  const grows = flex && parseFloat(cs.flexGrow ?? '0') > 0;
+  const stretch = cs.alignSelf === 'stretch';
+  return {
+    w:
+      asked?.[0] === 'fill' ||
+      pct(node.authored?.['width']) ||
+      (row && grows) ||
+      (flex && !row && stretch) ||
+      (grid && cs.justifySelf === 'stretch'),
+    h:
+      asked?.[1] === 'fill' ||
+      pct(node.authored?.['height']) ||
+      (flex && !row && grows) ||
+      (row && stretch) ||
+      (grid && stretch),
+  };
 }
 
 /** A board's layout padding as CSS sides. */
@@ -647,7 +841,9 @@ async function importWithInstances(
     if (built.nodeToShape.get(node) !== shapeId) continue;
     const key = built.measured[node]?.dataAttrs[INSTANCE_ATTR];
     const spec = key ? byKey.get(key) : undefined;
-    if (spec) slots.set(shapeId as Uuid, spec);
+    if (!spec) continue;
+    slots.set(shapeId as Uuid, spec);
+    authoredCopySize(spec, built.measured[node]?.authored);
   }
   // A copy of a component declared here was measured as a clone of its main:
   // only its root (the slot) is kept, the copy replaces it.
@@ -714,7 +910,7 @@ async function importWithInstances(
         file,
         pageId,
         [parentId],
-        grid ? ['shapes', 'layoutGridCells'] : ['shapes'],
+        preconditionAttrs(false, grid, slotted(input)),
       ),
       diff: [],
       warnings,

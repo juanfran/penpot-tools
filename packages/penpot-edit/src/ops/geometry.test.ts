@@ -123,7 +123,7 @@ describe('move', () => {
     // group selrect recomputed
     expect(obj(post, s.p, s.g.id).selrect).toMatchObject({ x: 410, y: 115 });
     expect(plan.diff.filter((d) => d.kind === 'modified').length).toBeGreaterThan(8);
-    expect(plan.atomic).toBeUndefined();
+    expect(plan.atomic).toBe(true); // a batch is all or nothing by default
     expect(plan.preconditions.find((c) => c.shapeId === s.board.id)?.attrs).toContain('selrect');
   });
 

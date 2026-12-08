@@ -169,14 +169,14 @@ describe('planMarkupImport into a board', () => {
     const sized = (n: string) =>
       Object.values(post)
         .filter((o) => o['name'] === n && o['parentId'] === f.ids.col)
-        .map((o) => [o['width'], o['layoutItemHSizing']]);
+        .map((o) => [Math.round(Number(o['width']) * 1000) / 1000, o['layoutItemHSizing']]);
     expect(sized('Wide')).toEqual([[400, 'fill']]);
     expect(sized('Copy')).toEqual([[400, 'fill']]);
-    // the main itself has no width: it did take the viewport (warned)
-    expect(sized('Chip')).toEqual([[2400, 'fix']]);
-    expect(r.plan.warnings.filter((w) => /import viewport/.test(w))).toEqual([
-      '"Chip": no width set: it took the 2400px import viewport; set a width (or width:fit-content)',
-    ]);
+    // the main itself has no width: it hugs its content, as it would in the board
+    const [[chipW, chipSizing]] = sized('Chip') as [[number, string]];
+    expect(chipSizing).toBe('auto');
+    expect(chipW).toBeLessThan(40);
+    expect(r.plan.warnings.filter((w) => /import viewport/.test(w))).toEqual([]);
   });
 
   it('index 0 is the first item; -1 the last', async () => {
@@ -238,6 +238,86 @@ describe('planMarkupImport into a board', () => {
     expect(cells['2-1']!.shapes).toEqual([r.byName('N2')]);
     expect(r.plan.landed[0]).toMatch(/grid "Grid", row 1 column 2 · at /);
     expect(r.plan.preconditions[0]!.attrs).toContain('layoutGridCells');
+  });
+
+  it('a grid board honours the grid-row / grid-column the imported elements write; cell wins', async () => {
+    const f = fixture();
+    const el = (name: string, css: string) =>
+      `<div data-name="${name}" style="${css};width:40px;height:40px;background:#ff0000"></div>`;
+    const r = await importInto(
+      f,
+      f.ids.grid,
+      el('Wide', 'grid-row:2;grid-column:1 / span 2') +
+        el('Far', 'grid-row:7;grid-column:2') +
+        // row 1 column 1 is A's: the span is kept in the next free cells
+        el('Taken', 'grid-row:1;grid-column:1 / span 2') +
+        el('Bad', 'grid-row:0'),
+    );
+    const cellOf = (id: Uuid) =>
+      Object.values(
+        r.objects[f.ids.grid]!['layoutGridCells'] as Record<string, Record<string, unknown>>,
+      ).find((c) => (c['shapes'] as Uuid[]).includes(id));
+    expect(cellOf(r.byName('Wide'))).toMatchObject({ row: 2, column: 1, columnSpan: 2 });
+    expect(cellOf(r.byName('Far'))).toMatchObject({ row: 7, column: 2 });
+    expect(cellOf(r.byName('Taken'))).toMatchObject({ row: 3, column: 1, columnSpan: 2 });
+    expect(cellOf(r.byName('Bad'))).toBeDefined();
+    const warned = r.plan.warnings.join('\n');
+    expect(warned).toMatch(
+      /"Taken".*cell row 1 \/ column 1 is taken or crosses another cell; placed with its 1 × 2 span in the next free cells \(row 3, column 1\)/,
+    );
+    expect(warned).toMatch(/"Bad".*grid-row: 0 is not a grid line/);
+
+    // an explicit cell wins over the element's styles
+    const g = fixture();
+    const c = await importInto(g, g.ids.grid, el('Cell', 'grid-row:1;grid-column:2'), {
+      cell: { row: 2, column: 2 },
+    });
+    const cells = Object.values(
+      c.objects[g.ids.grid]!['layoutGridCells'] as Record<string, Record<string, unknown>>,
+    );
+    expect(cells.find((x) => (x['shapes'] as Uuid[]).includes(c.byName('Cell')))).toMatchObject({
+      row: 2,
+      column: 2,
+    });
+  });
+
+  it('grid placement from a <style> rule: a named area, and rules filling what the inline style leaves', async () => {
+    const f = fixture();
+    // the grid's area "hero" is row 2 / column 1 (neither import's first free cell)
+    const gridCells = (
+      f.file.data.pagesIndex[f.file.pageId]!.objects[f.ids.grid] as unknown as Record<
+        string,
+        unknown
+      >
+    )['layoutGridCells'] as Record<string, Record<string, unknown>>;
+    gridCells['2-1']!['areaName'] = 'hero';
+    const r = await importInto(
+      f,
+      f.ids.grid,
+      `<style>.hero{grid-area:hero} .side{grid-column:2}</style>` +
+        // inline sets the row only: the rule's column still applies
+        `<div class="side" data-name="Side" style="grid-row:2;width:40px;height:40px"></div>` +
+        `<div class="hero" data-name="Hero" style="width:40px;height:40px"></div>`,
+    );
+    const cellOf = (id: Uuid) =>
+      Object.values(
+        r.objects[f.ids.grid]!['layoutGridCells'] as Record<string, Record<string, unknown>>,
+      ).find((c) => (c['shapes'] as Uuid[]).includes(id));
+    expect(cellOf(r.byName('Hero'))).toMatchObject({ row: 2, column: 1, areaName: 'hero' });
+    expect(cellOf(r.byName('Side'))).toMatchObject({ row: 2, column: 2 });
+    expect(r.plan.warnings.join('\n')).not.toMatch(/not a grid line|dropped|placed in the next/);
+
+    // an area the grid lacks: said once, and the next free cell
+    const g = fixture();
+    const miss = await importInto(
+      g,
+      g.ids.grid,
+      `<style>.x{grid-area:footer}</style><div class="x" data-name="X" style="width:40px;height:40px"></div>`,
+    );
+    const said = miss.plan.warnings.filter((w) => w.includes('footer'));
+    expect(said).toEqual([
+      expect.stringMatching(/no grid area "footer".*placed in the next free cell/),
+    ]);
   });
 
   it('a plain board takes the imports on top, in document order', async () => {
@@ -323,7 +403,7 @@ describe('describeLanded', () => {
 });
 
 describe('planMarkupImport on the page', () => {
-  it('several top-level elements still become one board, on top', async () => {
+  it('each top-level element is a board of its own, side by side right of the content, on top', async () => {
     const f = fixture();
     const plan = await planMarkupImport({
       file: f.file,
@@ -331,16 +411,56 @@ describe('planMarkupImport on the page', () => {
       markup: box('N1') + box('N2'),
       build: { autoLoadFonts: false },
     });
-    expect(plan.rootIds).toHaveLength(1);
     expect(plan.changes.some((c) => 'index' in c)).toBe(false);
     const objects = pageObjects(simulate(f.file, plan.changes).post, f.file.pageId);
     const root = objects[rootIdOf(objects)]!;
-    const board = objects[plan.rootIds[0]!]!;
-    expect((root['shapes'] as Uuid[]).at(-1)).toBe(board.id);
-    expect(board).toMatchObject({ type: 'frame', name: 'New design' });
-    expect((board['shapes'] as Uuid[]).map((id) => objects[id]!['name'])).toEqual(['N1', 'N2']);
+    const [n1, n2] = plan.rootIds.map((id) => objects[id]!);
+    expect([n1!['name'], n2!['name']]).toEqual(['N1', 'N2']);
+    expect((root['shapes'] as Uuid[]).slice(-2)).toEqual([n1!.id, n2!.id]);
+    // right of everything on the page (the boards end at x 1800), top-aligned, 100px apart
+    expect([n1!['x'], n1!['y'], n2!['x'], n2!['y']]).toEqual([1900, 0, 2040, 0]);
     expect(plan.landed).toEqual([
-      `"New design" ${board.id}: on top in the page · at ${board['x']},${board['y']} ${board['width']}×${board['height']}`,
+      `"N1" ${n1!.id}: layer 5 of 6 from the back in the page · at 1900,0 40×40`,
+      `"N2" ${n2!.id}: on top in the page · at 2040,0 40×40`,
     ]);
+  });
+
+  it('a component hugs its content; width:100% takes its data-viewport, else the 1440 page width', async () => {
+    const f = fixture();
+    const plan = await planMarkupImport({
+      file: f.file,
+      pageId: f.file.pageId,
+      position: { x: 0, y: 1000 },
+      markup: `<div data-main="Set" style="display:flex;gap:8px;padding:8px"><div style="width:30px;height:20px;background:#111"></div><div style="width:30px;height:20px;background:#222"></div></div>
+<div data-name="Screen" data-viewport="390" style="width:100%;box-sizing:border-box;display:flex;flex-direction:column;padding:16px"><div style="height:40px;background:#333"></div></div>
+<div data-name="Full" style="width:100%;display:flex;height:10px"></div>`,
+      build: { autoLoadFonts: false },
+    });
+    const objects = pageObjects(simulate(f.file, plan.changes).post, f.file.pageId);
+    const [set, screen, full] = plan.rootIds.map((id) => objects[id]!);
+    expect(set).toMatchObject({ x: 0, y: 1000, width: 84, layoutItemHSizing: 'auto' });
+    expect(screen).toMatchObject({ x: 184, y: 1000, width: 390, layoutItemHSizing: 'fix' });
+    expect(full).toMatchObject({ x: 674, width: 1440 });
+    expect(plan.warnings.filter((w) => /page width/.test(w))).toEqual([
+      '"Full": no width of its own: laid out at the default 1440px page width (<body data-viewport="<px>"> sets another); set a width or data-viewport="<px>"',
+    ]);
+  });
+
+  it('left/top on a top-level element are page coordinates; the others go to the free spot', async () => {
+    const f = fixture();
+    const plan = await planMarkupImport({
+      file: f.file,
+      pageId: f.file.pageId,
+      markup: `<div data-name="Pinned" style="position:absolute;left:40px;top:2000px;width:50px;height:50px;background:#111"></div>${box('Free')}<div data-name="Static" style="left:10px;top:3000px;width:20px;height:20px;background:#222"></div>`,
+      build: { autoLoadFonts: false },
+    });
+    const objects = pageObjects(simulate(f.file, plan.changes).post, f.file.pageId);
+    const at = (n: string) => {
+      const s = Object.values(objects).find((o) => o['name'] === n)!;
+      return [s['x'], s['y']];
+    };
+    expect(at('Pinned')).toEqual([40, 2000]);
+    expect(at('Static')).toEqual([10, 3000]);
+    expect(at('Free')).toEqual([1900, 0]);
   });
 });

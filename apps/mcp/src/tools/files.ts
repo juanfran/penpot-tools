@@ -10,6 +10,8 @@ import { PenpotApiError } from '@penpot-tools/penpot-edit';
 import { engine, type EngineContext } from '../runtime.ts';
 import { readState } from '../state.ts';
 import { fail, guard, ok } from './result.ts';
+import { versionsReport } from './write/file-ops.ts';
+import { consumersReport } from './write/library-sync.ts';
 import { READ_ANNOTATIONS } from './write/schemas.ts';
 
 interface TeamRow {
@@ -38,7 +40,7 @@ interface FileRow {
 
 type Rpc = <T>(method: string, body: unknown) => Promise<T>;
 
-function rpcOf(ctx: EngineContext): Rpc | undefined {
+export function rpcOf(ctx: EngineContext): Rpc | undefined {
   const rpc = ctx.client.rpc;
   if (!rpc) return undefined;
   return <T>(method: string, body: unknown) => rpc.call(ctx.client, method, body) as Promise<T>;
@@ -166,16 +168,23 @@ export function registerFilesTool(server: McpServer): void {
     {
       title: 'Teams, projects and files',
       description:
-        "Teams → projects → files the token can open (id, name, last modified), newest first; marks Drafts, libraries and the viewer selection. teamId: one team; projectId: all of one project's files.",
+        "Teams → projects → files the token can open (id, name, modified), newest first; marks Drafts, libraries, the viewer's file. teamId / projectId narrow it; consumersOf: a library's users; versionsOf: a file's versions.",
       inputSchema: {
         teamId: z.string().optional(),
         projectId: z.string().optional(),
+        consumersOf: z.string().optional(),
+        versionsOf: z.string().optional(),
       },
       annotations: READ_ANNOTATIONS,
     },
     guard('list_files', async (args) => {
-      if (args.teamId && args.projectId)
-        return fail('list_files: pass teamId or projectId, not both.');
+      if (
+        [args.teamId, args.projectId, args.consumersOf, args.versionsOf].filter(Boolean).length > 1
+      )
+        return fail('list_files: pass one of teamId, projectId, consumersOf, versionsOf.');
+      if (args.versionsOf) return ok(await versionsReport(await engine(), args.versionsOf));
+      if (args.consumersOf)
+        return ok(await consumersReport(await engine(), args.consumersOf, false));
       return ok(await listFiles(await engine(), args));
     }),
   );

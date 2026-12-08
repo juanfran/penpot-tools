@@ -33,7 +33,8 @@ instance), `tokens` (the file's tokens: see Tokens), `typographies`
 (the file's library typographies, `{ fileId, typographies }`), `tokensCss`,
 `fontsCss`, `autoLoadFonts`, `background`, `maxWidth/Height` (the measuring
 viewport), `cssParent` (page box of the plain board the top-level elements
-go into: positioned ones keep their CSS coordinates in it, see Root).
+go into: positioned ones keep their CSS coordinates in it, see Root),
+`topLevel` (`page` | `hug`: how the top-level elements are laid out, see Root).
 
 ## Pipeline
 
@@ -46,7 +47,9 @@ go into: positioned ones keep their CSS coordinates in it, see Root).
    transform off and reads `getBoundingClientRect()`: `rect` is the
    **untransformed layout box**. It also collects computed styles, the
    _authored_ width/height/min/max/flex-basis/line-height/grid templates
-   (CSSOM rules by specificity + inline), and for text elements the styled
+   (CSSOM rules by specificity + inline; `var()` substituted from the
+   element's custom properties as Chromium does, so a property's name never
+   decides: `var(--w-2)` holding `100%` stretches), and for text elements the styled
    runs, line count and natural width. The preflight leaves `line-height`
    at the browser's `normal`; for a text whose computed line height is
    `normal` the walker records the line box Chromium used per paragraph
@@ -54,6 +57,15 @@ go into: positioned ones keep their CSS coordinates in it, see Root).
    strut and every run's font and text). With `penpotBaseUrl` the page uses the instance's own
    font files (`build/fonts.ts`): unknown families map to Penpot's
    substitute, unstyled text to `sourcesanspro`.
+   Before the walk, `measure/form-controls.ts` replaces each form control
+   (content no DOM node holds) by a `div` drawn the same, at Chromium's box
+   (a relative authored width / height — `100%`, `stretch` — is kept, and
+   an axis its flex / grid parent stretches is left to it, so they `fill`):
+   inputs / textarea hold their value or placeholder (its colour), a select
+   its option and a `▾`, a checkbox / radio is a bordered box (accent fill
+   and white tick / dot when checked), submit / reset inputs their label;
+   `<img data-penpot-media-*>` without `width` / `height` attributes get
+   the media size (a file image never loads in the sandbox).
    Before the walk, `measure/list-markers.ts` turns each `::marker` (pseudo
    content no DOM API reports) into elements placed where Chromium draws it:
    `outside` → the item is a flex row of a fixed-width `Marker` text (moved
@@ -64,7 +76,17 @@ go into: positioned ones keep their CSS coordinates in it, see Root).
    the text where it was). One warning per import;
    `list-markers.integration.test.ts` diffs it against Chromium's own markers,
    the live conformance test against Penpot's render.
-   The preflight sets `list-style: none` on `ul`/`ol`: no marker by default.
+   The preflight sets `list-style: none` on `ul`/`ol`: no marker by default;
+   a page import (`topLevel: 'page'`, `PAGE_PREFLIGHT_CSS`) has no reset:
+   an HTML page imports as a browser shows it — `content-box` sizing,
+   heading / paragraph / list margins, list bullets and indent, link colour
+   and underline (only body's margin goes: body is the page board; the
+   default family is a sans). Stand-ins for existing mains and copies given
+   their own size stay `border-box` (Penpot sizes are border boxes); a copy
+   of a main in the markup takes the main's box-sizing. Elements that
+   `content-box` makes wider than their declared px width are warned once
+   per import (`contentBoxWarnings`: `width:1440px; padding:0 80px` → 1600,
+   add `box-sizing:border-box`).
 2. `build/tree.ts` → shapes in DOM order (parents first); each parent's
    `shapes` holds the paint order. Geometry (`build/geometry.ts`): ancestor ·
    own matrices applied to the box; rotation/flip via `computeShapeGeometry`
@@ -209,9 +231,18 @@ does`; as a `data-type="group"` / single path nothing clips, warned). A
 are rewritten to the dashed CSS name first (`normalizeVarNames`), which the
 file's `tokensCss` defines and the linker maps back to the dotted token.
 
-`var(--x)` in inline styles → `appliedTokens` (`tokens/extract.ts` claims,
-`tokens/link.ts` linker, `tokens/apply.ts` on the tree). Declarations are
-read in order (a later literal clears an earlier token); shorthands expand
+`var(--x)` in inline styles and in matched `<style>` rules →
+`appliedTokens` (`tokens/extract.ts` claims, `tokens/link.ts` linker,
+`tokens/apply.ts` on the tree). When a rule of the page uses `var()`, the
+walker gives each node (and each text run's elements) the `cssText` of its
+matched rules in cascade order (`ruleStyles`, `TextRun.tokenSources`;
+`@media` as the viewport matches, our own forced-typography / tokens sheets
+excluded); `tokenClaimsOfCascade` reads rule declarations, then inline, then
+`!important` ones, so inline wins per property as in CSS. A `var()` rule
+that styles no layer (`:root`, `:hover` / `:focus` states, `::before`, a
+`display:none` element) is one walker warning (`N var(--…) in <style> rules
+not linked: …`); a rule matching nothing in the markup is not reported.
+Declarations are read in order (a later literal clears an earlier token); shorthands expand
 like CSS: `padding`/`margin` → `p1..p4`/`m1..m4`, `border-radius` →
 `r1..r4` (TL TR BR BL), `gap` → `rowGap`/`columnGap`, `border[-side]` /
 `outline` → `strokeColor` + `strokeWidthTop/Right/Bottom/Left` (a component
@@ -226,6 +257,20 @@ Runs keep the inline styles between the text root and them
 (`TextRun.inlineStyles`: merged `<p>`s, inline `<span>`s); a text token is
 linked when every run ends up with it, else reported (`--x (color) on part
 of the text is not linked…`).
+
+`data-tokens="slot:token, …"` (what `get_html({editable:true})` prints;
+`tokens/data-tokens.ts`) applies each token as Penpot's apply-token does,
+after the element's CSS claims (it wins): layout and text values are forced
+while measuring (`dataTokensCss`, `!important` on the element, text
+properties inherited by everything inside, appended to `extraCss`; a
+`typography` slot uses the catalog token's `css` declarations, which markup's
+`tokenCatalogOf` derives from the resolved composite), `fill` /
+`strokeColor` are written on the built shape (a text's fill is its colour;
+no stroke → not linked, warned). Text slots on a box go to its texts; a
+text's own ones apply to every run. A `typography` link drops the atomic
+text keys. Unknown slots, unknown tokens, a type that does not fit and the
+slots whose value import does not write (`shadow`, `rotation`, `x`, `y`) are
+warned (`data-tokens: …`).
 
 With `ctx.tokens` (markup `import` passes the file's tokens and Penpot's
 applicability rules from penpot-edit), a name links only to a token whose
@@ -263,6 +308,29 @@ written on N boards with a border: …`), not one per board. The markup
   (`markup` `map.ts` `mapPadding`, `serialize.ts`), so it round-trips.
   Geometric helpers (`layoutPadding`, content boxes) still include the
   border: they place children where Chromium did.
+- **Right to left** (`direction: rtl`, e.g. `<html dir="rtl">`): Penpot has
+  no writing direction. An rtl `row` is stored `row-reverse` (its start is
+  the right edge) and an rtl `row-reverse` `row`; an rtl column mirrors
+  `align-items` / `align-self` start ↔ end (a fixed-width item of a
+  stretching rtl column gets `align-self: end`). Penpot's `start` is always
+  the left / top edge (reverse directions only reverse the order), so
+  `justify-content` is stored by the physical edge CSS packs to
+  (`physicalJustify`): `flex-start` / `normal` at the main start (right of a
+  row-reverse or rtl row, bottom of a column-reverse), `start` / `end` by the
+  writing direction only, `left` / `right` physical (`start` in a column).
+  `space-between` with one in-flow item is `flex-start` (CSS's fallback;
+  Penpot packs a lone item at its start); a wrapping reversed flow with a
+  one-item line is warned (one justify for every line). `space-around` /
+  `space-evenly` with a main-axis gap are warned: Penpot spaces the items
+  from the free space alone and takes the gap as a minimum
+  (`add-line-spacing`), CSS adds it between them (each item is off by less
+  than the gap).
+  A **wrapping** reversed flow (rtl row, row-reverse, column-reverse) is a
+  plain `row` / `column` with its children ordered as Chromium drew them,
+  line by line (`linesInVisualOrder`): Penpot's reverse would put the last
+  items on the first line. A wrapping rtl column's lines stack from the left
+  (warned). Texts keep `direction: rtl`. A grid's columns come out mirrored
+  (warned).
 - **Flex child order:** the DOM order reversed, for every direction. Penpot
   lays out the last of `shapes` first for `row`/`column`
   (`layout_data.cljc`); real files show `row-reverse` children with ascending
@@ -271,11 +339,14 @@ written on N boards with a border: …`), not one per board. The markup
   `minmax` → its max, warned); CSS placement re-run (explicit lines, spans,
   `grid-template-areas` → `position: 'area'` cells, sparse auto flow); cells
   tile the whole grid (free slots get empty `auto` cells); implicit tracks
-  from `grid-auto-rows/columns`; `justify-items`; per-cell align/justify-self.
+  from `grid-auto-rows/columns` (no authored rows: every row is implicit,
+  `auto` by default, so a card that gets a line grows its row; not the px
+  Chromium resolved); `justify-items`; per-cell align/justify-self.
 - Children of flex/grid boards (`layout/layout-item.ts`): fill (grow,
   stretch — also across wrapped lines: Penpot's `fill` takes the line's
   cross size like CSS stretch —, `100%` / `stretch` on either axis) · fix
-  (authored length, any other `%`, leaves, SVGs, absolute) · auto (hug);
+  (authored length, any other `%`, leaves, SVGs, absolute, a board its min size holds — a `min-height: 100vh` hero: Penpot
+  hugs ignoring the min) · auto (hug);
   min/max, margins (negative ones too), `align-self`, `position:absolute` →
   `layoutItemAbsolute`, `z-index` → `layoutItemZIndex`. Absolute / fixed
   elements keep Chromium's box. The walker records their containing block
@@ -309,7 +380,8 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
   absolute) hug where CSS
   sized them from their content: the height unless one (or a min-height) is
   authored, the width when CSS shrink-wraps them (inline-block/-flex,
-  absolute) without an authored width; else they keep their size.
+  absolute, `fit-content`, a top-level element measured hugging: `topLevel`)
+  without an authored width; else they keep their size.
 - **`fill` in a hugging board** (`layout/fill-in-hug.ts`): Penpot sizes an
   `auto` board without its `fill` children (they count with their min,
   0.01), so a sibling's edit would squeeze them. CSS sizes the line from
@@ -330,13 +402,23 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
     others keep `fill` and stretch to it. No `layoutItemMinW/H` is derived:
     a min frozen at the measured stretch made a card overflow as soon as a
     row was added to it. An authored min stays.
+  - a grid's `auto` track (implicit rows) is sized the same way: per track
+    no non-fill item holds, the item with the largest content hugs (or keeps
+    its size) and the others stretch to it, so a row of stretched cards
+    keeps its height instead of collapsing to 0.01.
 - **Stretched boards never hug** (`resolveStretchedHug`, after
   `fill-in-hug`, parents first): a flex board left `auto` on an axis where
   Chromium drew it larger than its content (hugging children counted by
   their own content) was stretched by the browser (a block in its
   containing block, a `space-between` row spread across it): it becomes
   `fill` where it spans the content box of a flex parent that does not hug
-  that axis, else `fix` at the measured size. Wrapping boards are skipped.
+  that axis, else `fix` at the measured size. Wrapping boards are skipped,
+  and so is an axis CSS cannot stretch (`cssCanStretch`: not a block's width,
+  a growing or cross-stretched flex/grid item, a `%` size; e.g. a column's
+  height): there a larger box is Chromium measuring texts or a copy's
+  stand-in differently from Penpot, and the board keeps hugging, so a child
+  added later grows it. `width/height: fit-content` (or min/max-content) is
+  never stretched across a flex line (CSS stretches only `auto`): `auto`.
   The markup import adds the editor's own rule on top (`hugAxesToFix`):
   a created board that ends up hugging around `fill` children (copies sized
   after the build) is fixed at its measured size, one note.
@@ -364,7 +446,7 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
 ## Root
 
 A single top-level container or text is the root itself (name: `rootName` >
-`data-name` > `New design`); several get a synthetic white board.
+`data-name` > `New design`); several get a synthetic white board (not with `topLevel`, below).
 `wrap: 'never'` makes every top-level element a root under `parentId`.
 
 With `cssParent` (markup import into a board) the measure
@@ -383,8 +465,64 @@ viewport), instead of `rootPosition`. Into a flex / grid board
 board's padding box (in-flow ones in its content box, `cssParent.padding`)
 and the markup import makes them `layoutItemAbsolute` items.
 
-The measuring viewport is `maxWidth` wide (`DEFAULT_VIEWPORT_WIDTH`, 2400;
-markup import: `build.maxWidth`; `write_markup` does not expose it). A
+`topLevel: 'page'` (markup import on a page; `measure/tops.ts`, its in-page
+half `TOPS_SOURCE` is a string like the walker): every root is its own
+(`wrap: 'never'`). Artboards (an authored width — px or `fit-content` —,
+`data-viewport`, a component: `data-main` / `data-variants` / a copy,
+inline-level, a picture, a lone text) are laid out each in a grid column of
+its own (`data-viewport`, else the page width; `justify-items: start`):
+no width = fit-content (hugs, `hugOutsideLayout` via `data-penpot-hug`; a
+`data-viewport` screen without a width fills its column instead),
+wrapping at the column. One that cannot hug (`fr` / `%` / `auto-fill` grid
+columns, `%` flex children: Penpot would collapse it) or measures ~0 wide
+is fixed at its max-content width (at most its column), else the column
+(`data-penpot-fixed`, warned). Everything else is one flowing document
+(blocks without a width: header / main / footer, sections, two texts): the
+document's own `<body>` is the page board. In page mode the measuring
+document is the author's: `<html>` / `<body>` keep their `class`, `style`,
+`dir`, `lang` and `data-*` (`documentParts`; `<head>` styles and any in
+front of `<html>` kept), so `body > header`, `<body class="dark">` and
+`body { max-width; margin: 0 auto }` apply; the walker root is `<html>`
+(`#penpot-inner`) and body is a node (`data-penpot-doc`), `page` wide
+(`maxWidth`, else `<body data-viewport>`, else `DEFAULT_PAGE_WIDTH` 1440;
+an authored width / max-width wins), named `rootName` / `<body data-name>`
+/ `Page`, holding the document's positioned elements (fixed → absolute,
+against it). A transparent body takes the `<html>` background (the canvas).
+A body with `display: block` is laid out in `flow-root`, the members'
+boxes recorded, then as a flex column: kept only if no member moved (a
+member with auto margins that shrank is pinned at its measured width, or
+loses the margins when it spans the box), else back to `flow-root` (a
+plain board: collapsing margins, floats). A flex / grid body keeps its own
+layout. The artboards move out of body to `<html>` (before or after it, in
+order), keeping what they inherited from it (`INHERITED` + body's custom
+properties set inline when moving changed them); rules that select them
+through `body` no longer match. With no flowing member body is
+`display: contents` and the walker root (artboards only). A body that
+paints or lays out something (padding, background, border, shadow, flex /
+grid, a size, `data-name`) is the page board even around one element;
+otherwise a document of one element is that element stretched to the
+page width (`data-penpot-page`). Both warn how to get separate boards.
+`packTops` moves each row element (`data-penpot-row`, with its subtree) to
+its slot: side by side in document order, `PLACEMENT_GAP` apart, top-aligned
+at `rootPosition` (else `placeFreeSpot`); `repackRow` (index.ts) re-packs
+the roots with the final tree's sizes (after text fitting), a hugging flex
+root at the width Penpot's layout gives it (`laidOutSize`: padding as
+written, so a bordered child hugs smaller than Chromium drew it). An artboard with
+`left` / `top` not both 0 (static, absolute, fixed) is placed at those page
+coordinates (`data-penpot-anchored`, warned over existing content); others
+(`inset:0`, `right` / `bottom` alone) go in the row. A single top-level
+`data-viewport` (else the page width) is the viewport (media queries,
+`vw`); several are warned. The viewport is a screen tall (`vh`; `hug` too):
+`data-viewport="1440x900"` on body or a screen, else `screenHeight`
+(900 desktop, 844 at 390, 4:3 tablets), warned when the markup uses `vh`. Rects are page coordinates (`pageCoordinates`).
+`topLevel: 'hug'` (markup import into a board): in-flow elements are
+measured in a `flex-start` column of the board's content width: artboard-like
+ones hug, flowing ones stretch to the width (`align-self: stretch`) in a
+plain board or flex column (`cssParent.row` false), the collapsing ones are
+fixed as above.
+
+Without `topLevel`, the measuring viewport is `maxWidth` wide (`DEFAULT_VIEWPORT_WIDTH`, 2400;
+`write_markup` does not expose it). A
 top-level block without an authored width fills it, as CSS says, and is
 kept that wide, with a warning (`"X": no width set: it took the 2400px
 import viewport; set a width (or width:fit-content)`; auto-width texts size

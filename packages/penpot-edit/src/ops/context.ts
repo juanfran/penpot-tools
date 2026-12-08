@@ -278,6 +278,23 @@ export function finalizePlan(
     const attrs = t.attrs.has(ALL_ATTRS) ? [ALL_ATTRS] : [...t.attrs];
     preconditions.push(captureEntityPrecondition(original, 'shape', t.pageId, t.id, attrs));
   }
+  // flows / guides: the page's map as read (another session's flow edit is a conflict)
+  const pageAttrs = new Map<Uuid, Set<string>>();
+  for (const c of changes as unknown as Array<Record<string, unknown>>) {
+    const attr = c['type'] === 'set-flow' ? 'flows' : c['type'] === 'set-guide' ? 'guides' : '';
+    const pid = c['pageId'] as Uuid | undefined;
+    if (!attr || !pid || !original.data.pagesIndex[pid]) continue;
+    pageAttrs.set(pid, (pageAttrs.get(pid) ?? new Set()).add(attr));
+  }
+  for (const [pid, attrs] of pageAttrs)
+    preconditions.push(captureEntityPrecondition(original, 'page', pid, pid, [...attrs]));
+  // components a rename / delete rewrites: still the record the plan read
+  const components = new Set<Uuid>();
+  for (const c of changes as unknown as Array<Record<string, unknown>>)
+    if (c['type'] === 'mod-component' || c['type'] === 'del-component')
+      components.add(c['id'] as Uuid);
+  for (const id of components)
+    preconditions.push(captureEntityPrecondition(original, 'component', '' as Uuid, id));
   preconditions.push(...(opts.extraPreconditions ?? []));
   const plan: WritePlan = {
     changes,

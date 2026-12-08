@@ -6,6 +6,7 @@ import {
   cachePolicyFor,
   chooseRenderer,
   clampRegion,
+  pageRegionIn,
   classifyRequest,
   errorCodeForStatus,
   fitToMaxSize,
@@ -217,6 +218,22 @@ describe('clampRegion', () => {
   });
 });
 
+describe('pageRegionIn', () => {
+  const bounds = { x: -10, y: 0, width: 2410, height: 844 };
+  it('a page box as a window of the content, clipped to it', () => {
+    expect(pageRegionIn({ x: 84, y: -16, width: 422, height: 876 }, bounds)).toEqual({
+      x: 94,
+      y: 0,
+      width: 422,
+      height: 844,
+    });
+  });
+  it('nothing to cut (covers it) or nothing left (misses it): undefined', () => {
+    expect(pageRegionIn({ x: -20, y: -20, width: 3000, height: 900 }, bounds)).toBeUndefined();
+    expect(pageRegionIn({ x: 5000, y: 0, width: 10, height: 10 }, bounds)).toBeUndefined();
+  });
+});
+
 describe('fitToMaxSize', () => {
   it('keeps the size when it fits', () => {
     expect(fitToMaxSize(400, 300, 2)).toEqual({
@@ -232,6 +249,15 @@ describe('fitToMaxSize', () => {
     expect(r.pixelWidth).toBe(200);
     expect(r.pixelHeight).toBe(150);
     expect(r.effectiveScale).toBeCloseTo(0.5);
+  });
+
+  it('fits each axis on its own: a width cap is not lost to a larger height cap', () => {
+    // get_screenshot({maxWidth: 800}) of a 1280×989 board (default maxHeight 2000)
+    const r = fitToMaxSize(1280, 989, 1, { width: 800, height: 2000 });
+    expect([r.pixelWidth, r.pixelHeight]).toEqual([800, 618]);
+    expect(r.effectiveScale).toBeCloseTo(0.625);
+    const tall = fitToMaxSize(400, 3000, 1, { width: 1600, height: 2000 });
+    expect([tall.pixelWidth, tall.pixelHeight]).toEqual([267, 2000]);
   });
 
   it('throws too-large past the PNG limits', () => {

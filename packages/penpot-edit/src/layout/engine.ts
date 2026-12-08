@@ -35,6 +35,7 @@ import type { DiffEntry, ReplicaFile, Uuid } from '../types.ts';
 import { CONTAINER_ATTRS, GEOMETRY_ATTRS, ITEM_ATTRS, layoutKind } from './props.ts';
 import { assignCellPositions, reorderGridChildren } from './grid-cells.ts';
 import { LayoutWork, type ReflowOptions, type TextMeasurer } from './reflow.ts';
+import type { EditorRenderer } from '../client/editor-renderer.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -61,6 +62,14 @@ export interface LayoutPassOptions {
   /** Text measurer (penpot-text `measureTexts` bound to the instance). Without it texts resized by the layout lose their position-data (warned). */
   measureText?: TextMeasurer | null;
   maxRounds?: number;
+  /**
+   * Which editor to lay out as: `wasm` (render-wasm's layout) or `svg` (the
+   * CLJS layout of the SVG renderer); texts are measured for it too.
+   * `executeWrite` resolves it per write from the client
+   * (`PenpotWriteClient.editorRenderer`) when unset; elsewhere the default
+   * is `wasm`.
+   */
+  renderer?: EditorRenderer;
   /**
    * `reflowBoards` only: also measure every auto-width / auto-height text in
    * the boards first, as the editor does when it opens a file (its texts
@@ -347,10 +356,7 @@ export async function withLayout(
   const added: Change[] = [];
   const boards: ReflowedBoard[] = [];
   const warnings: string[] = [];
-  const reflowOpts: ReflowOptions = {
-    ...(opts.measureText !== undefined ? { measureText: opts.measureText } : {}),
-    ...(opts.maxRounds !== undefined ? { maxRounds: opts.maxRounds } : {}),
-  };
+  const reflowOpts = reflowOptions(opts);
   for (const [pageId, seeds] of seedsOf(pre, post, seedChanges)) {
     const objects = objectsOf(post, pageId);
     const work = new LayoutWork(objects, reflowOpts);
@@ -375,6 +381,15 @@ export async function withLayout(
   return { changes: [...changes, ...added], added, boards, warnings };
 }
 
+/** The solver's options out of a pass's. */
+function reflowOptions(opts: LayoutPassOptions): ReflowOptions {
+  return {
+    ...(opts.measureText !== undefined ? { measureText: opts.measureText } : {}),
+    ...(opts.maxRounds !== undefined ? { maxRounds: opts.maxRounds } : {}),
+    ...(opts.renderer ? { renderer: opts.renderer } : {}),
+  };
+}
+
 /**
  * Lay out the given boards and every layout board inside them, whatever
  * changed (the editor's `:layout/update` on those ids). Returns the changes,
@@ -388,10 +403,7 @@ export async function reflowBoards(
 ): Promise<LayoutPassResult> {
   const post = structuredClone(file);
   const objects = objectsOf(post, pageId);
-  const work = new LayoutWork(objects, {
-    ...(opts.measureText !== undefined ? { measureText: opts.measureText } : {}),
-    ...(opts.maxRounds !== undefined ? { maxRounds: opts.maxRounds } : {}),
-  });
+  const work = new LayoutWork(objects, reflowOptions(opts));
   const seeds: Uuid[] = [];
   const visit = (id: Uuid) => {
     if (layoutKind(objects[id])) seeds.push(id);
@@ -422,6 +434,25 @@ export async function reflowBoards(
 }
 
 /**
+ * A copy of `v` without float noise: every number within 1e-9 of a value
+ * with 6 decimals is that value (a hugging board 125.99999999999999 wide, the
+ * sum of its children and padding, is written 126); other numbers are kept.
+ */
+export function denoise<T>(v: T): T {
+  if (typeof v === 'number') {
+    const r = Math.round(v * 1e6) / 1e6 + 0; // (no -0)
+    return (Number.isFinite(v) && Math.abs(v - r) < 1e-9 ? r : v) as T;
+  }
+  if (Array.isArray(v)) return v.map((x) => denoise(x)) as T;
+  if (v && typeof v === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) out[k] = denoise(x);
+    return out as T;
+  }
+  return v;
+}
+
+/**
  * The reflow as changes: one `mod-obj` per moved shape (parents first, the
  * transform attrs that differ, `ignoreTouched`), `reg-objects` for groups,
  * and for the grid boards the editor would re-assign (`grids`) their cell
@@ -441,6 +472,8 @@ function changesOf(
     const old = work.before.get(id)!;
     const now = objects[id];
     if (!now) continue;
+    // float drift of the reflow (a board 0.005px off): nothing to write
+    if (onlyDrift(old, now)) continue;
     const ops: ObjOperation[] = [];
     for (const attr of OUT_ATTRS) {
       if (sameValue(old[attr], now[attr])) continue;
@@ -448,7 +481,7 @@ function changesOf(
       ops.push({
         type: 'set',
         attr,
-        val: v === undefined ? null : structuredClone(v),
+        val: v === undefined ? null : denoise(v),
         ignoreTouched: true,
       } as ObjOperation);
     }
@@ -505,16 +538,24 @@ export function layoutDiff(post: ReplicaFile, boards: readonly ReflowedBoard[]):
   return out;
 }
 
-function closeValue(a: unknown, b: unknown): boolean {
+/** px a reflowed layer may move or resize by without being written (float drift). */
+const DRIFT = 0.01;
+
+/** The reflow moved / resized a layer by float drift only (< 0.01px). */
+export function onlyDrift(before: Rec, after: Rec): boolean {
+  return OUT_ATTRS.every((a) => closeValue(before[a], after[a], DRIFT));
+}
+
+function closeValue(a: unknown, b: unknown, tol = 1e-3): boolean {
   if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
-  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-3;
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < tol;
   if (Array.isArray(a) && Array.isArray(b))
-    return a.length === b.length && a.every((x, i) => closeValue(x, b[i]));
+    return a.length === b.length && a.every((x, i) => closeValue(x, b[i], tol));
   if (a && b && typeof a === 'object' && typeof b === 'object') {
     const ka = Object.keys(a as Rec);
     const kb = Object.keys(b as Rec);
     const keys = new Set([...ka, ...kb]);
-    for (const k of keys) if (!closeValue((a as Rec)[k], (b as Rec)[k])) return false;
+    for (const k of keys) if (!closeValue((a as Rec)[k], (b as Rec)[k], tol)) return false;
     return true;
   }
   return a === b;

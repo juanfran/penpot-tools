@@ -316,6 +316,26 @@ export function clampRegion(region: RenderRegion, width: number, height: number)
   return { x, y, width: w, height: h };
 }
 
+/**
+ * A page box (canvas design px) as a window of content laid out at
+ * `bounds`, clipped to it; undefined when it does not cut anything off
+ * (covers the content) or misses it.
+ */
+export function pageRegionIn(page: Box, bounds: Box): Box | undefined {
+  const x1 = Math.max(page.x, bounds.x);
+  const y1 = Math.max(page.y, bounds.y);
+  const x2 = Math.min(page.x + page.width, bounds.x + bounds.width);
+  const y2 = Math.min(page.y + page.height, bounds.y + bounds.height);
+  if (!(x2 > x1 && y2 > y1)) return undefined;
+  const r = { x: x1 - bounds.x, y: y1 - bounds.y, width: x2 - x1, height: y2 - y1 };
+  const whole =
+    r.x < 0.5 &&
+    r.y < 0.5 &&
+    Math.abs(r.width - bounds.width) < 0.5 &&
+    Math.abs(r.height - bounds.height) < 0.5;
+  return whole ? undefined : r;
+}
+
 export interface FitResult {
   /** Factor applied on top of `scale` so the PNG fits `maxSize` (≤ 1). */
   fit: number;
@@ -325,22 +345,28 @@ export interface FitResult {
   pixelHeight: number;
 }
 
+/** Caps on the PNG, in device px: one for both sides, or one per axis. */
+export type RenderLimit = number | { width?: number; height?: number };
+
 /**
  * Output size for a `width`×`height` design-px box at `scale`, shrunk to fit
- * `maxSize` (largest side, device px). Throws `too-large` past the PNG limits.
+ * `limit` (a number: the largest side; `{width, height}`: each axis on its
+ * own; device px). Throws `too-large` past the PNG limits.
  */
 export function fitToMaxSize(
   width: number,
   height: number,
   scale: number,
-  maxSize?: number,
+  limit?: RenderLimit,
 ): FitResult {
   if (!(width > 0) || !(height > 0)) {
     throw new PenpotRenderError('render-failed', `Rendered box is empty (${width}×${height}).`);
   }
   const fullW = width * scale;
   const fullH = height * scale;
-  const fit = maxSize && maxSize > 0 ? Math.min(1, maxSize / fullW, maxSize / fullH) : 1;
+  const capW = typeof limit === 'number' ? limit : limit?.width;
+  const capH = typeof limit === 'number' ? limit : limit?.height;
+  const fit = Math.min(1, capW && capW > 0 ? capW / fullW : 1, capH && capH > 0 ? capH / fullH : 1);
   const pixelWidth = Math.max(1, Math.round(fullW * fit));
   const pixelHeight = Math.max(1, Math.round(fullH * fit));
   if (
@@ -350,7 +376,7 @@ export function fitToMaxSize(
     throw new PenpotRenderError(
       'too-large',
       `Render would be ${pixelWidth}×${pixelHeight} px (limits: ${MAX_RENDER_SIDE_PX} px per side, ` +
-        `${MAX_RENDER_PIXELS / 1e6} MP). Use a lower scale, a maxSize, or a smaller object.`,
+        `${MAX_RENDER_PIXELS / 1e6} MP). Use a lower scale, a size cap, or a smaller object.`,
     );
   }
   return { fit, effectiveScale: scale * fit, pixelWidth, pixelHeight };

@@ -7,9 +7,22 @@ import { checkSelector } from '../find/selector.ts';
 import { didYouMean, PageQuery, suggestShapes } from '../find/find.ts';
 import { ROOT_ID } from '../apply/util.ts';
 import { ALL_NOOP, noopOpsWarning, targetsLabel, type NoopOp } from '../noop.ts';
+import type { GridCellPlace } from './tree.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { finalizePlan, PlanContext, PlanError, runLabelled } from './context.ts';
 import { centerOf, GeometryEdit, translation } from './geometry.ts';
+import { booleanOp, flattenOp, maskOp, unmaskOp } from './bool-mask.ts';
+import {
+  addExport,
+  addFlow,
+  addInteraction,
+  removeExport,
+  removeFlow,
+  removeInteraction,
+  renameFlow,
+  updateInteraction,
+  type InteractionInput,
+} from './prototype.ts';
 import { applySetProps, checkSetProps, renameShapes, setFlag } from './props.ts';
 import {
   deleteShapes,
@@ -20,18 +33,8 @@ import {
   ungroup,
   wrapInBoard,
 } from './structure.ts';
-import { cleanLoops, isFlex, isGrid, moveChange } from './tree.ts';
+import { cleanLoops, gridCellProblem, isFlex, isGrid, moveChange } from './tree.ts';
 import type { EditOp, OpResult, PlanEditInput, PlanEditOptions, Target } from './types.ts';
-
-const TREE_OPS = new Set([
-  'reparent',
-  'reorder',
-  'delete',
-  'duplicate',
-  'group',
-  'ungroup',
-  'wrap-in-board',
-]);
 
 const OP_KINDS = new Set([
   'move',
@@ -49,6 +52,18 @@ const OP_KINDS = new Set([
   'group',
   'ungroup',
   'wrap-in-board',
+  'boolean',
+  'mask',
+  'unmask',
+  'flatten',
+  'add-interaction',
+  'update-interaction',
+  'remove-interaction',
+  'add-flow',
+  'rename-flow',
+  'remove-flow',
+  'add-export',
+  'remove-export',
   'set',
   'remeasure',
 ]);
@@ -111,7 +126,8 @@ export function planEdit(
     };
   }
   if (noops.length) ctx.warnings.push(noopOpsWarning(noops, input.ops.length));
-  const atomic = input.atomic ?? input.ops.some((o) => TREE_OPS.has(o.op));
+  // A batch is one decision: all of it or nothing (`atomic: false` opts out).
+  const atomic = input.atomic ?? true;
   const plan = finalizePlan(file, ctx.changes, ctx.warnings, ctx.rootIds, { atomic });
   return { ...plan, results, ...extra };
 }
@@ -276,9 +292,10 @@ function runOp(
         op.to === undefined &&
         op.index === undefined &&
         op.above === undefined &&
-        op.below === undefined
+        op.below === undefined &&
+        op.cell === undefined
       ) {
-        ctx.fail('give to (front/back/forward/backward), index, above or below');
+        ctx.fail('give to (front/back/forward/backward), index, above, below or cell (grid)');
       }
       reorder(ctx, ids, op.to, placement(ctx, op, results));
       return [];
@@ -318,8 +335,61 @@ function runOp(
         ),
       ];
     }
+    case 'boolean':
+      return [booleanOp(ctx, ids, op.type, op.name)];
+    case 'mask':
+      return [maskOp(ctx, ids, op.name)];
+    case 'unmask':
+      unmaskOp(ctx, ids);
+      return [];
+    case 'flatten':
+      flattenOp(ctx, ids);
+      return [];
+    case 'add-interaction':
+    case 'update-interaction': {
+      const { op: kind, ids: _i, selector: _s, ...rest } = op as unknown as Record<string, unknown>;
+      const resolve = (ref: string) => resolveOne(ctx, ref, results);
+      if (kind === 'add-interaction') addInteraction(ctx, ids, rest as InteractionInput, resolve);
+      else {
+        const { index, ...fields } = rest;
+        if (index === undefined) ctx.fail('index: which interaction (0 = first)');
+        updateInteraction(ctx, ids, index as number, fields as InteractionInput, resolve);
+      }
+      return [];
+    }
+    case 'remove-interaction':
+      removeInteraction(ctx, ids, {
+        ...(op.index !== undefined ? { index: op.index } : {}),
+        ...(op.destination !== undefined
+          ? { destination: resolveOne(ctx, op.destination, results) }
+          : {}),
+      });
+      return [];
+    case 'add-flow':
+      addFlow(ctx, ids, op.name);
+      return [];
+    case 'rename-flow':
+      renameFlow(ctx, ids, op.name);
+      return [];
+    case 'remove-flow':
+      removeFlow(ctx, ids);
+      return [];
+    case 'add-export': {
+      const { op: _o, ids: _i, selector: _s, ...e } = op;
+      addExport(ctx, ids, e);
+      return [];
+    }
+    case 'remove-export':
+      removeExport(ctx, ids, op.index);
+      return [];
     case 'set': {
       const props = checkSetProps(ctx, op.props);
+      // a name: sets first, so their variants already carry it (no rename of their own)
+      if ('name' in props)
+        ids = [
+          ...ids.filter((id) => ctx.shape(id)?.['isVariantContainer'] === true),
+          ...ids.filter((id) => ctx.shape(id)?.['isVariantContainer'] !== true),
+        ];
       for (const id of ids) applySetProps(ctx, id, props, setOpts);
       return [];
     }
@@ -330,12 +400,18 @@ function runOp(
 
 function placement(
   ctx: PlanContext,
-  op: { index?: number; above?: string; below?: string },
+  op: { index?: number; above?: string; below?: string; cell?: GridCellPlace },
   results: OpResult[],
 ) {
   const n = [op.index, op.above, op.below].filter((x) => x !== undefined).length;
   if (n > 1) ctx.fail('give only one of index, above, below');
+  if (op.cell !== undefined) {
+    // strict, as write_markup import: 0, negatives, NaN, 1.5, span 0 are refused, not coerced
+    const problem = gridCellProblem(op.cell);
+    if (problem) ctx.fail(problem);
+  }
   return {
+    ...(op.cell !== undefined ? { cell: op.cell } : {}),
     ...(op.index !== undefined ? { index: num(ctx, op.index, 'index') } : {}),
     ...(op.above !== undefined ? { above: resolveOne(ctx, op.above, results) } : {}),
     ...(op.below !== undefined ? { below: resolveOne(ctx, op.below, results) } : {}),

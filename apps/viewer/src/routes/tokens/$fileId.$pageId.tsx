@@ -12,7 +12,7 @@ import { useInspectorPrefs } from '#/components/inspector-sidebar/prefs-store';
 import { StyleDecl } from '#/components/inspector-sidebar/style-decl';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '#/components/ui/tabs';
 import type { TokenCategory, TokenInfo } from '@penpot-tools/converter/tokens';
-import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
+import { cssVarIdent } from '@penpot-tools/converter/tokens';
 import { queryOptions, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, redirect } from '@tanstack/react-router';
 import { Check, Copy, Loader2, Search } from 'lucide-react';
@@ -239,7 +239,7 @@ function CssView({ groups }: { groups: TokenGroup[] }) {
       if (i > 0) lines.push('');
       lines.push(`  /* ${CATEGORY_LABEL[g.category]} */`);
       for (const t of g.items) {
-        lines.push(`  --${tokenToCssVarName(t.name)}: ${t.displayValue};`);
+        lines.push(`  --${cssVarIdent(t.name)}: ${t.displayValue};`);
       }
     });
     lines.push('}');
@@ -276,11 +276,7 @@ function CssView({ groups }: { groups: TokenGroup[] }) {
             <div className="pl-3 text-gray-400">/* {CATEGORY_LABEL[g.category]} */</div>
             <div className="pl-3">
               {g.items.map((t) => (
-                <StyleDecl
-                  key={t.name}
-                  prop={`--${tokenToCssVarName(t.name)}`}
-                  value={t.displayValue}
-                />
+                <StyleDecl key={t.name} prop={`--${cssVarIdent(t.name)}`} value={t.displayValue} />
               ))}
             </div>
           </div>
@@ -389,7 +385,7 @@ function CategorySection({ category, items }: { category: TokenCategory; items: 
 }
 
 function TokenCard({ token }: { token: DisplayToken }) {
-  const cssVar = `var(--${tokenToCssVarName(token.name)})`;
+  const cssVar = `var(--${cssVarIdent(token.name)})`;
   return (
     <div className="group relative flex gap-3 rounded-lg border border-gray-200 bg-white p-3 transition-colors hover:border-gray-300">
       <TokenPreview token={token} />

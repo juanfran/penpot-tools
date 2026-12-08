@@ -3,7 +3,7 @@
  * only the attributes that change. Values are checked with penpot-model's
  * shape attribute schemas before anything is emitted.
  */
-import { formatIssues, shapeAttrSchemas } from '@penpot-tools/penpot-model';
+import { formatIssues, shapeAttrSchemas, type Change } from '@penpot-tools/penpot-model';
 import {
   parseFontStyle,
   parseFontWeight,
@@ -11,6 +11,8 @@ import {
   type FontCatalog,
 } from '@penpot-tools/penpot-text';
 import type { ShapeRecord } from '../apply/util.ts';
+import { layerRename } from '../components/create.ts';
+import { ComponentError } from '../components/model.ts';
 import { resizeGridTracks } from '../layout/grid-cells.ts';
 import { PageQuery, shapeText } from '../find/find.ts';
 import {
@@ -22,6 +24,8 @@ import {
 } from '../tokens/text.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
+import { buildExport, type ExportInput } from './prototype.ts';
+import { expandSetAliases } from './set-aliases.ts';
 import { fixFlexSizing, hasLayout, isFlex, isGrid, layoutItemCleanup } from './tree.ts';
 
 type Rec = Record<string, unknown>;
@@ -96,6 +100,8 @@ export const SET_KEYS: readonly string[] = [
   'appliedTokens',
   ...CONTAINER_KEYS,
   ...ITEM_KEYS,
+  'exports',
+  'hideInViewer',
 ];
 
 const RADIUS_TYPES = new Set(['rect', 'frame', 'image']);
@@ -155,17 +161,18 @@ const LAYOUT_DEFAULTS: Record<'flex' | 'grid', Rec> = {
   },
 };
 
+/** Checked props → the CSS names some of their keys came from (`fills` ← `background`). */
+const ALIASED = new WeakMap<Rec, Map<string, string>>();
+
 /** Normalize and validate `props` once (shape-independent). Throws through `ctx.fail`. */
 export function checkSetProps(ctx: PlanContext, props: unknown): Rec {
   if (!props || typeof props !== 'object' || Array.isArray(props))
     ctx.fail('props: expected an object');
-  const p = { ...(props as Rec) };
-  const unknown = Object.keys(p).filter((k) => !SET_KEYS.includes(k));
-  if (unknown.length) {
-    ctx.fail(
-      `props: unknown key${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')} (accepted: ${SET_KEYS.join(', ')})`,
-    );
-  }
+  const x = expandSetAliases(props as Rec, SET_KEYS);
+  if (x.errors.length) ctx.fail(x.errors.join('; '));
+  if (x.read.length) ctx.warn(`props read as Penpot attributes: ${x.read.join(', ')}`);
+  const p = x.props;
+  if (x.aliased.size) ALIASED.set(p, x.aliased);
   if (p['shadows'] !== undefined) {
     if (p['shadow'] !== undefined) ctx.fail('props: give either shadow or shadows, not both');
     p['shadow'] = p['shadows'];
@@ -184,6 +191,15 @@ export function checkSetProps(ctx: PlanContext, props: unknown): Rec {
     (four as number[]).forEach((x, i) => (p[`r${i + 1}`] ??= x));
     delete p['radius'];
   }
+  if (p['exports'] !== undefined && p['exports'] !== null) {
+    if (!Array.isArray(p['exports']))
+      ctx.fail('props.exports: expected a list of {type, scale?, suffix?} ([] = none)');
+    p['exports'] = (p['exports'] as ExportInput[]).map((e, i) =>
+      buildExport(ctx, e, `props.exports[${i}]`),
+    );
+  }
+  if (p['hideInViewer'] !== undefined && typeof p['hideInViewer'] !== 'boolean')
+    ctx.fail('props.hideInViewer: expected a boolean');
   if (p['text'] !== undefined && typeof p['text'] !== 'string')
     ctx.fail('props.text: expected a string');
   checkFontProps(ctx, p);
@@ -220,6 +236,16 @@ export function applySetProps(
   opts: { catalog?: FontCatalog } = {},
 ): void {
   const s = ctx.need(id);
+  // A CSS `background` colour stands for a solid fill: on a layer painted by
+  // an image or a gradient it would silently drop that paint.
+  const bg = ALIASED.get(props)?.get('fills');
+  if (bg && s.type !== 'text') {
+    const fills = (s['fills'] as Rec[] | undefined) ?? [];
+    if (fills.some((f) => f['fillImage'] || f['fillColorGradient']))
+      ctx.fail(
+        `props.${bg}: ${ctx.describe(id)} is painted by an image or gradient fill, which ${bg} would replace; give fills (the whole list) to replace it`,
+      );
+  }
   const attrs: Rec = {};
   /** Props set by value (they unapply the tokens on those attributes). */
   const byValue = new Set<string>();
@@ -235,6 +261,12 @@ export function applySetProps(
     if (k === 'fills' && s.type === 'text') continue;
     attrs[k] = props[k];
     byValue.add(k);
+  }
+  if ('exports' in props) attrs['exports'] = props['exports'] ?? [];
+  if ('hideInViewer' in props) {
+    if (s.type !== 'frame') skip('hideInViewer', 'only boards are listed in view mode');
+    // Penpot's `change-show-in-viewer` stores the flag either way
+    else attrs['hideInViewer'] = props['hideInViewer'];
   }
   // layout container
   const containerKeys = CONTAINER_KEYS.filter((k) => k in props);
@@ -260,8 +292,11 @@ export function applySetProps(
             if (s[k] === undefined) attrs[k] = structuredClone(v);
           }
           if (layout === 'grid' && ctx.children(id).length) {
+            const tracks = props['layoutGridRows'] || props['layoutGridColumns'];
             ctx.warn(
-              `${ctx.describe(id)} became a grid with no tracks: Penpot creates rows/columns for its children on the next edit (or set layoutGridRows/layoutGridColumns)`,
+              tracks
+                ? `${ctx.describe(id)} became a grid: Penpot places its children in cells on the next edit`
+                : `${ctx.describe(id)} became a grid with no tracks: Penpot creates rows/columns for its children on the next edit (or set layoutGridRows/layoutGridColumns)`,
             );
           }
         }
@@ -339,7 +374,10 @@ export function applySetProps(
     );
   }
   if (tokensChanged) attrs['appliedTokens'] = Object.keys(tokens).length ? tokens : null;
+  const name = attrs['name'];
+  delete attrs['name'];
   ctx.mod(id, attrs);
+  if (typeof name === 'string') renameLayer(ctx, id, name);
   if (itemKeys.length) fixLayoutSizing(ctx, id);
 }
 
@@ -666,6 +704,8 @@ export function renameShapes(
   if (typeof template !== 'string' || !template.trim())
     ctx.fail('name: expected a non-empty string');
   const q = new PageQuery(ctx.work, ctx.pageId);
+  // a set renamed here names its variants (they carry its name): not their own rename
+  ids = ids.filter((id) => !variantOfSetIn(ctx, id, ids));
   const ordered = byReadingOrder && template.includes('{index}') ? readingOrder(ctx, ids) : ids;
   ordered.forEach((id, i) => {
     const s = ctx.need(id);
@@ -689,8 +729,35 @@ export function renameShapes(
       .replaceAll('{name}', String(s.name))
       .replaceAll('{index}', String(i + 1))
       .replaceAll('{type}', String(s.type));
-    ctx.mod(id, { name });
+    renameLayer(ctx, id, name);
   });
+}
+
+/** `id` is a variant main whose set (its parent board) is one of `ids`. */
+function variantOfSetIn(ctx: PlanContext, id: Uuid, ids: readonly Uuid[]): boolean {
+  const s = ctx.shape(id);
+  if (!s?.mainInstance || !s['variantId']) return false;
+  const p = ctx.parentOf(id);
+  return !!p && p['isVariantContainer'] === true && ids.includes(p.id as Uuid);
+}
+
+/**
+ * Name layer `id` as the editor's rename does (`layerRename`): a main's
+ * component and a variant set's mains and components follow, a variant
+ * main is refused.
+ */
+function renameLayer(ctx: PlanContext, id: Uuid, name: string): void {
+  const label = ctx.describe(id);
+  let r;
+  try {
+    r = layerRename(ctx.work, ctx.pageId, id, name);
+  } catch (err) {
+    if (err instanceof ComponentError) ctx.fail(`${label}: ${err.message}`);
+    throw err;
+  }
+  for (const n of r.names) ctx.mod(n.id, { name: n.name });
+  ctx.emit(...(r.components as unknown as Change[]));
+  for (const note of r.notes) ctx.warn(`${label}: ${note}`);
 }
 
 type Box = { x: number; y: number; width: number; height: number };

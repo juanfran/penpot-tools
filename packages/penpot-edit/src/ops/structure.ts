@@ -18,6 +18,7 @@ import { inComponentCopy, ROOT_ID, type ShapeRecord } from '../apply/util.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
 import { GeometryEdit, translation } from './geometry.ts';
+import { applyDeleteCleanup, duplicatePageEntries } from './prototype.ts';
 import {
   assignGridCell,
   cellOf,
@@ -33,6 +34,7 @@ import {
   inCopyNotHead,
   instanceRoot,
   isGrid,
+  replaceInGrid,
   isGroupLike,
   layoutItemCleanup,
   moveChange,
@@ -45,7 +47,7 @@ import { calculateFlexParams, type ParamShape } from '../layout/params.ts';
 
 type Rec = Record<string, unknown>;
 
-function refuseCopyStructure(ctx: PlanContext, id: Uuid, what: string): void {
+export function refuseCopyStructure(ctx: PlanContext, id: Uuid, what: string): void {
   const s = ctx.need(id);
   if (inCopyNotHead(s) || hasCopyAncestor(ctx, id)) {
     ctx.fail(
@@ -59,7 +61,7 @@ function refuseCopyStructure(ctx: PlanContext, id: Uuid, what: string): void {
  * container itself is a plain board for moving/reordering (the editor allows
  * it), so callers pass `allowContainer` where that holds.
  */
-function refuseVariant(
+export function refuseVariant(
   ctx: PlanContext,
   id: Uuid,
   what: string,
@@ -130,6 +132,26 @@ export function reparent(
     refuseMainIntoComponent(ctx, id, parentId);
   }
   const oldParents = [...new Set(ids.map((id) => ctx.need(id).parentId as Uuid))];
+  if (placement.cell && !isGrid(parent)) {
+    ctx.warn(`cell: ${ctx.describe(parentId)} is not a grid board; the cell is ignored`);
+    const { cell: _ignored, ...rest } = placement;
+    placement = rest;
+  }
+  if (
+    placement.cell &&
+    oldParents.length === 1 &&
+    oldParents[0] === parentId &&
+    placement.index === undefined &&
+    placement.above === undefined &&
+    placement.below === undefined &&
+    pos?.x === undefined &&
+    pos?.y === undefined
+  ) {
+    // already in this grid: only its cell changes, as reorder {cell} (its
+    // z-order and attributes stay; nothing to move)
+    moveToCell(ctx, parentId, ids, placement.cell);
+    return;
+  }
   const index = placementIndex(ctx, parentId, placement, ids);
   const intoLayout = hasLayout(parent);
   const newRoot = parentId === ROOT_ID ? undefined : instanceRoot(ctx, parentId);
@@ -182,7 +204,9 @@ export function reparent(
     ctx.warn(`group ${ctx.describe(g)} was left empty and was deleted (Penpot does the same)`);
     ctx.emit({ type: 'del-obj', pageId: ctx.pageId, id: g } as Change);
   }
-  if (isGrid(parent)) for (const id of ids) assignGridCell(ctx, parentId, id);
+  if (isGrid(parent))
+    for (const [i, id] of ids.entries())
+      assignGridCell(ctx, parentId, id, undefined, i === 0 ? placement.cell : undefined);
   for (const p of new Set([...oldParents, parentId])) if (ctx.shape(p)) fixFlexSizing(ctx, p);
   if (pos && (pos.x !== undefined || pos.y !== undefined)) {
     const origin = parentId === ROOT_ID ? { x: 0, y: 0 } : selrect(ctx.need(parentId));
@@ -211,6 +235,17 @@ function joinSelrects(shapes: ShapeRecord[]): { x: number; y: number } {
 // reorder
 // ---------------------------------------------------------------------------
 
+/** A grid child to another cell of its grid (its z-order stays). */
+function moveToCell(
+  ctx: PlanContext,
+  gridId: Uuid,
+  ids: Uuid[],
+  cell: NonNullable<Placement['cell']>,
+): void {
+  if (ids.length !== 1) ctx.fail('cell: move one layer at a time');
+  replaceInGrid(ctx, gridId, ids, ids[0]!, undefined, cell);
+}
+
 export function reorder(
   ctx: PlanContext,
   ids: Uuid[],
@@ -225,6 +260,15 @@ export function reorder(
     byParent.set(pid, [...(byParent.get(pid) ?? []), id]);
   }
   for (const [pid, group] of byParent) {
+    if (placement.cell) {
+      // a grid child to another cell (its z-order stays)
+      if (!isGrid(ctx.shape(pid))) {
+        ctx.warn(`cell: ${ctx.describe(pid)} is not a grid board; the cell is ignored`);
+        continue;
+      }
+      moveToCell(ctx, pid, group, placement.cell);
+      continue;
+    }
     const order = to === 'forward' || to === 'front' ? [...group].reverse() : group;
     for (const id of order) {
       const list = ctx.children(pid);
@@ -310,37 +354,8 @@ export function deleteShapes(ctx: PlanContext, ids: Uuid[], force: boolean): voi
       ctx.mod(p.id as Uuid, { maskedGroup: false });
     }
   }
-  // interactions pointing at deleted boards
-  for (const [oid, o] of Object.entries(ctx.objects())) {
-    if (all.has(oid as Uuid)) continue;
-    const inter = o['interactions'] as Rec[] | undefined;
-    if (!Array.isArray(inter)) continue;
-    const keep = inter.filter(
-      (i) => !(typeof i['destination'] === 'string' && all.has(i['destination'] as Uuid)),
-    );
-    if (keep.length !== inter.length) {
-      ctx.mod(oid as Uuid, { interactions: keep });
-      ctx.warn(
-        `removed ${inter.length - keep.length} interaction(s) of ${ctx.describe(oid as Uuid)} that led to a deleted board`,
-      );
-    }
-  }
-  const page = ctx.work.data.pagesIndex[ctx.pageId] as unknown as Rec;
-  const flows = Object.values((page['flows'] ?? {}) as Record<string, Rec>).filter((f) =>
-    all.has(f['startingFrame'] as Uuid),
-  );
-  if (flows.length) {
-    ctx.warn(
-      `flow(s) ${flows.map((f) => `"${String(f['name'])}"`).join(', ')} start at a deleted board and were NOT removed (no undoable change for flows yet); remove them in Penpot`,
-    );
-  }
-  const guides = Object.values((page['guides'] ?? {}) as Record<string, Rec>).filter((g) =>
-    all.has(g['frameId'] as Uuid),
-  );
-  if (guides.length)
-    ctx.warn(
-      `${guides.length} guide(s) attached to a deleted board were NOT removed (no undoable change for guides yet)`,
-    );
+  // interactions leading to deleted boards, flows starting at them, their guides
+  applyDeleteCleanup(ctx, all);
   for (const p of parents) freeGridCells(ctx, p, toDelete);
 
   for (const m of mains) {
@@ -405,6 +420,8 @@ export function duplicate(ctx: PlanContext, ids: Uuid[], args: DuplicateArgs): U
         ? args.name.replaceAll('{name}', String(s.name)).replaceAll('{index}', String(k))
         : String(s.name);
       const made = cloneTree(ctx, id, dx * k, dy * k, name, last.get(id) ?? id);
+      // a flow starting at a duplicated board starts again at the copy; its guides are copied
+      duplicatePageEntries(ctx, id, made, dx * k, dy * k);
       last.set(id, made);
       created.push(made);
     }
@@ -433,17 +450,6 @@ function cloneTree(
     if (s.mainInstance === true && s.componentId)
       for (const d of [x, ...ctx.descendants(x)]) if (!mainTree.has(d)) mainTree.set(d, x);
   }
-  const page = ctx.work.data.pagesIndex[ctx.pageId] as unknown as Rec;
-  const flowsHere = Object.values((page['flows'] ?? {}) as Record<string, Rec>).filter((f) =>
-    all.includes(f['startingFrame'] as Uuid),
-  );
-  if (flowsHere.length)
-    ctx.warn(`prototype flows starting at ${ctx.describe(id)} were not duplicated`);
-  const guidesHere = Object.values((page['guides'] ?? {}) as Record<string, Rec>).filter((g) =>
-    all.includes(g['frameId'] as Uuid),
-  );
-  if (guidesHere.length) ctx.warn(`guides of ${ctx.describe(id)} were not duplicated`);
-
   const index = ctx.children(parentId).indexOf(above) + 1;
   const newRoot = idsMap.get(id)!;
   // the clone's parent chain, to decide componentRoot
@@ -529,7 +535,7 @@ function cloneTree(
 // group / ungroup / wrap-in-board
 // ---------------------------------------------------------------------------
 
-function siblingsFor(
+export function siblingsFor(
   ctx: PlanContext,
   ids: Uuid[],
   what: string,
@@ -610,8 +616,7 @@ export function groupShapes(ctx: PlanContext, ids: Uuid[], name?: string): Uuid 
   const empty = emptyGroupsAfter(ctx, ordered, parentId);
   ctx.emit({ type: 'mov-objects', pageId: ctx.pageId, parentId: id, shapes: ordered } as Change);
   if (isGrid(parent)) {
-    freeGridCells(ctx, parentId, ordered);
-    assignGridCell(ctx, parentId, id, topCell);
+    replaceInGrid(ctx, parentId, ordered, id, topCell);
   }
   for (const e of empty)
     if (ctx.shape(e)) ctx.emit({ type: 'del-obj', pageId: ctx.pageId, id: e } as Change);
@@ -736,8 +741,7 @@ export function wrapInBoard(
     index: 0,
   } as Change);
   if (isGrid(parent)) {
-    freeGridCells(ctx, parentId, ordered);
-    assignGridCell(ctx, parentId, id, topCell);
+    replaceInGrid(ctx, parentId, ordered, id, topCell);
   }
   for (const e of empty)
     if (ctx.shape(e)) ctx.emit({ type: 'del-obj', pageId: ctx.pageId, id: e } as Change);

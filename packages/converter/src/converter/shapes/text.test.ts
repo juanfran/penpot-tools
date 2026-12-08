@@ -574,3 +574,23 @@ describe('renderFrame with flex row and fill-width text child', () => {
     expect(styleSnippet).toContain('height: 58px');
   });
 });
+
+describe('renderParagraph — compact spans', () => {
+  it('keeps on a span only what differs from its paragraph', () => {
+    const html = renderParagraph(
+      makeParagraph({
+        textAlign: 'center',
+        children: [
+          makeLeaf({ text: 'A', fontSize: '12', textAlign: 'left' }),
+          makeLeaf({ text: 'B', fontSize: '12', fontWeight: '700' }),
+        ],
+      }),
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    // A only differs by text-align, inert on an inline span
+    expect(html).toMatch(/>A<span style="font-weight: 700;">B<\/span><\/p>$/);
+  });
+});

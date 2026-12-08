@@ -17,7 +17,8 @@ import { LintContext } from './context.ts';
 import { checkOutsideParent } from './bounds.ts';
 import { checkStaleTokens } from './stale.ts';
 import { checkContrast } from './contrast.ts';
-import { checkOverlap } from './overlap.ts';
+import { checkOverlap, checkTextCollisions } from './overlap.ts';
+import { checkCollapsed } from './collapsed.ts';
 import { checkTextOverflow, type MeasuredSize } from './overflow.ts';
 import { glyphBox } from './text.ts';
 import { checkUnnamed } from './unnamed.ts';
@@ -54,7 +55,11 @@ function run(
       throw new Error(`lint: unknown check "${c}" (checks: ${LINT_CHECKS.join(', ')})`);
   if (checks.has('untokenized-value')) checkUntokenized(ctx);
   if (checks.has('text-overflow')) checkTextOverflow(ctx, measured);
-  if (checks.has('unintended-overlap')) checkOverlap(ctx);
+  if (checks.has('unintended-overlap')) {
+    checkOverlap(ctx);
+    checkTextCollisions(ctx);
+  }
+  if (checks.has('collapsed-board')) checkCollapsed(ctx);
   if (checks.has('contrast')) checkContrast(ctx);
   if (checks.has('unnamed-layer')) checkUnnamed(ctx);
   if (checks.has('outside-parent')) checkOutsideParent(ctx);

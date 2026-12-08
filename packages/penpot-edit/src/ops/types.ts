@@ -1,3 +1,4 @@
+import type { GridCellPlace } from './tree.ts';
 /**
  * Input of `planEdit`: a batch of structural and property edits on one page.
  * See README.md next to this file for the semantics of each op.
@@ -5,6 +6,7 @@
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import type { Selector } from '../find/selector.ts';
 import type { Uuid } from '../types.ts';
+import type { ExportInput, InteractionInput } from './prototype.ts';
 
 /**
  * Which shapes an op applies to: `ids` (one or many) or a `selector`
@@ -79,6 +81,11 @@ export interface Placement {
   above?: Uuid | string;
   /** Right below (behind) this sibling; in a flex parent, right after it. */
   below?: Uuid | string;
+  /**
+   * In a grid parent: the cell, 1-based `{row, column, rowSpan?, columnSpan?}`
+   * (the spanned cells must be free) or `{area}` (default: the next free cell).
+   */
+  cell?: GridCellPlace;
 }
 
 export interface ReparentOp extends Target, Placement {
@@ -146,8 +153,82 @@ export interface WrapInBoardOp extends Target {
 }
 
 /**
+ * Boolean of the targets: several siblings → a new bool around them (back
+ * to front = bottom first); one group → it becomes a bool; one bool → its
+ * type changes.
+ */
+export interface BooleanOp extends Target {
+  op: 'boolean';
+  type: 'union' | 'difference' | 'intersection' | 'exclude';
+  /** Name of a new bool (default the type: `Union`, `Difference`…). */
+  name?: string;
+}
+
+/** Mask: one group → masked (its bottom layer is the mask); several siblings → grouped and masked by the bottom one. */
+export interface MaskOp extends Target {
+  op: 'mask';
+  /** Name of the new group (default `Mask`). */
+  name?: string;
+}
+
+export interface UnmaskOp extends Target {
+  op: 'unmask';
+}
+
+/** Booleans, rectangles and ellipses → paths with the same outline; rotated paths get the rotation baked in. */
+export interface FlattenOp extends Target {
+  op: 'flatten';
+}
+
+/** Append an interaction to each target (fields: {@link InteractionInput}). */
+export interface AddInteractionOp extends Target, InteractionInput {
+  op: 'add-interaction';
+}
+
+/** Change fields of the interaction at `index` (0 = first) of each target. */
+export interface UpdateInteractionOp extends Target, InteractionInput {
+  op: 'update-interaction';
+  index: number;
+}
+
+/** Remove the interaction at `index`, the ones leading to `destination`, or (neither) all. */
+export interface RemoveInteractionOp extends Target {
+  op: 'remove-interaction';
+  index?: number;
+  destination?: Uuid | string;
+}
+
+/** A prototype flow starting at each target board (default name `Flow N`). */
+export interface AddFlowOp extends Target {
+  op: 'add-flow';
+  name?: string;
+}
+
+/** Rename / remove the flow that starts at the target board. */
+export interface RenameFlowOp extends Target {
+  op: 'rename-flow';
+  name: string;
+}
+
+export interface RemoveFlowOp extends Target {
+  op: 'remove-flow';
+}
+
+/** Add an export preset first in each target's list (as the editor's "+"). */
+export interface AddExportOp extends Target, ExportInput {
+  op: 'add-export';
+}
+
+/** Remove the export preset at `index`, or (no index) all of them. */
+export interface RemoveExportOp extends Target {
+  op: 'remove-export';
+  index?: number;
+}
+
+/**
  * Typed subset of shape attributes `set` accepts. Values are validated with
- * penpot-model's shape schemas; unknown keys are rejected.
+ * penpot-model's shape schemas; the CSS names `set-aliases.ts` maps (padding,
+ * gap, border-radius, background…) are translated, other keys rejected.
  */
 export interface SetProps {
   name?: string;
@@ -212,6 +293,10 @@ export interface SetProps {
   layoutItemMargin?: { m1?: number; m2?: number; m3?: number; m4?: number };
   layoutItemMarginType?: string;
   proportionLock?: boolean;
+  /** Export presets, replacing the list (each `{type, scale?, suffix?}`). */
+  exports?: ExportInput[];
+  /** Boards: left out of view mode's board list (Penpot's "Show in view mode" off). */
+  hideInViewer?: boolean;
 }
 
 export interface SetOp extends Target {
@@ -241,6 +326,18 @@ export type EditOp =
   | GroupOp
   | UngroupOp
   | WrapInBoardOp
+  | BooleanOp
+  | MaskOp
+  | UnmaskOp
+  | FlattenOp
+  | AddInteractionOp
+  | UpdateInteractionOp
+  | RemoveInteractionOp
+  | AddFlowOp
+  | RenameFlowOp
+  | RemoveFlowOp
+  | AddExportOp
+  | RemoveExportOp
   | SetOp
   | RemeasureOp;
 
@@ -250,9 +347,9 @@ export interface PlanEditInput {
   pageId: Uuid;
   ops: EditOp[];
   /**
-   * All-or-nothing when a precondition fails at send time. Default: true
-   * when the batch changes the layer tree (anything but move/resize/rotate/
-   * rename/flags/set), false otherwise.
+   * All-or-nothing when a precondition fails at send time (default true).
+   * `false`: write the ops on the layers nobody else changed and skip the
+   * rest (refused anyway when that would break the layer tree).
    */
   atomic?: boolean;
 }

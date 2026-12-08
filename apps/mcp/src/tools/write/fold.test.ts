@@ -79,3 +79,23 @@ describe('foldLayoutOnly (write_markup patch diff)', () => {
     expect(out.find((d) => d.id === 'card')!.attrs).toEqual(['reflowed 2 layers']);
   });
 });
+
+describe('formatDiff', () => {
+  it('tells apart layers with the same path (a board and its copy) by id', () => {
+    const e = (kind: DiffEntry['kind'], id: string, path: string, attrs?: string[]): DiffEntry =>
+      ({ kind, id, name: path.split(' / ').pop(), path, ...(attrs ? { attrs } : {}) }) as never;
+    expect(
+      formatDiff([
+        e('deleted', 'b1', 'Checkout', ['flow "Buy" removed']),
+        e('modified', 'a1', 'Home / Buy', ['interactions']),
+        e('modified', 'a2', 'Home / Buy', ['interactions']),
+        e('modified', 'h1', 'Home', ['exports']),
+      ]),
+    ).toEqual([
+      '- Checkout [flow "Buy" removed]',
+      '~ Home / Buy [interactions] a1',
+      '~ Home / Buy [interactions] a2',
+      '~ Home [exports]',
+    ]);
+  });
+});

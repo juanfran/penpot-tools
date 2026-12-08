@@ -48,16 +48,29 @@ export function diffOf(
   // deleted shapes report only that.
   const out = new Map<string, DiffEntry>();
   const slot = (e: DiffEntry) => `${e.pageId ?? ''}|${e.id}`;
+  // a flow that goes with its deleted board is still worth a line: its label
+  // stays on the board's `deleted` entry
+  const flowLabels = (attrs: readonly string[] | undefined) =>
+    (attrs ?? []).filter((a) => a.startsWith('flow "'));
   const put = (e: DiffEntry) => {
     const lived = out.get(`${slot(e)}|life`);
     if (e.kind === 'created' || e.kind === 'deleted') {
+      const flows = e.kind === 'deleted' ? flowLabels(out.get(`${slot(e)}|modified`)?.attrs) : [];
       out.delete(`${slot(e)}|modified`);
       out.delete(`${slot(e)}|moved`);
-      if (!lived || e.kind === 'deleted')
-        out.set(`${slot(e)}|life`, lived ? { ...lived, ...e } : e);
+      if (!lived || e.kind === 'deleted') {
+        const next = lived ? { ...lived, ...e } : { ...e };
+        if (flows.length) next.attrs = [...new Set([...(next.attrs ?? []), ...flows])];
+        out.set(`${slot(e)}|life`, next);
+      }
       return;
     }
-    if (lived) return;
+    if (lived) {
+      const flows = flowLabels(e.attrs);
+      if (lived.kind === 'deleted' && flows.length)
+        lived.attrs = [...new Set([...(lived.attrs ?? []), ...flows])];
+      return;
+    }
     const key = `${slot(e)}|${e.kind}`;
     const prev = out.get(key);
     if (!prev) return void out.set(key, e);
@@ -112,8 +125,63 @@ export function diffOf(
       case 'reorder-children':
         put(entry('modified', c.parentId, ['shapes']));
         break;
+      case 'set-flow': {
+        // a flow is reported on the board it starts at
+        const was = (pre.data.pagesIndex[c.pageId] as unknown as Record<string, any> | undefined)?.[
+          'flows'
+        ]?.[c.id] as { name?: string; startingFrame?: Uuid } | undefined;
+        const board = c.params?.startingFrame ?? was?.startingFrame;
+        if (!board || (!after[board] && !before[board])) break;
+        const label = !c.params
+          ? `flow "${was?.name ?? ''}" removed`
+          : !was
+            ? `flow "${c.params.name}" starts here`
+            : was.name !== c.params.name
+              ? `flow "${was.name}" renamed "${c.params.name}"`
+              : `flow "${c.params.name}"`;
+        put(entry('modified', board, [label]));
+        break;
+      }
+      case 'set-guide': {
+        const was = (pre.data.pagesIndex[c.pageId] as unknown as Record<string, any> | undefined)?.[
+          'guides'
+        ]?.[c.id] as { frameId?: Uuid } | undefined;
+        const board = c.params?.frameId ?? was?.frameId;
+        if (board && (after[board] || before[board]))
+          put(entry('modified', board, [c.params ? 'guide' : 'guide removed']));
+        break;
+      }
       default:
         break;
+    }
+  }
+  // Every layer the plan leaves missing is deleted, whatever removed it: the
+  // content of a deleted parent (Penpot's del-obj takes the subtree), layers
+  // moved into a parent a later change deletes (reported "moved" above).
+  const pagesTouched = new Set(
+    changes.map((c) => (c as { pageId?: Uuid }).pageId).filter((p): p is Uuid => !!p),
+  );
+  for (const pageId of pagesTouched) {
+    const before = objectsOf(pre, pageId);
+    const after = objectsOf(post, pageId);
+    if (!post.data.pagesIndex[pageId]) continue; // a deleted page: its own entry
+    for (const id of Object.keys(before) as Uuid[]) {
+      if (id === ROOT_ID || after[id]) continue;
+      put({
+        kind: 'deleted',
+        id,
+        name: String(before[id]?.name ?? id),
+        path: layerPath(before, id),
+        pageId,
+      });
+    }
+    // created by the plan and gone again (a duplicate then a delete of it,
+    // a layer inside a created board deleted later): nothing is left
+    for (const [key, e] of out) {
+      if (e.kind !== 'created' || (e.pageId ?? '') !== pageId || after[e.id]) continue;
+      out.delete(key);
+      out.delete(`${slot(e)}|modified`);
+      out.delete(`${slot(e)}|moved`);
     }
   }
   // Deleted and re-added on the same page with the same id (a swap keeps the
@@ -203,4 +271,33 @@ export function mergeDiff(entries: readonly DiffEntry[]): DiffEntry[] {
     if (e.attrs) prev.attrs = [...new Set([...(prev.attrs ?? []), ...e.attrs])];
   }
   return [...out.values()];
+}
+
+/**
+ * Created / deleted layers inside a created / deleted parent folded under it
+ * (`inside`: how many), in order: a duplicated board is one line, not one per
+ * layer. Other entries pass through.
+ */
+export function foldSubtrees<T extends Pick<DiffEntry, 'kind' | 'path'>>(
+  entries: readonly T[],
+): Array<T & { inside?: number }> {
+  const tops: Array<T & { inside?: number }> = [];
+  const kept = new Map<number, T & { inside?: number }>();
+  const byLen = [...entries]
+    .map((d, i) => ({ d, i }))
+    .sort((a, b) => a.d.path.length - b.d.path.length);
+  for (const { d, i } of byLen) {
+    const life = d.kind === 'created' || d.kind === 'deleted';
+    const parent = life
+      ? tops.find((t) => t.kind === d.kind && t.path && d.path.startsWith(`${t.path} / `))
+      : undefined;
+    if (parent) {
+      parent.inside = (parent.inside ?? 0) + 1;
+      continue;
+    }
+    const e = { ...d };
+    if (life) tops.push(e);
+    kept.set(i, e);
+  }
+  return entries.flatMap((_, i) => kept.get(i) ?? []);
 }

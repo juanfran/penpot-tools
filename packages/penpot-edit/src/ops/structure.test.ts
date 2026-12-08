@@ -232,7 +232,8 @@ describe('delete', () => {
         .filter((d) => d.kind === 'deleted')
         .map((d) => d.name)
         .sort(),
-    ).toEqual(['G', 'Inner', 'gx']);
+      // the content of a deleted layer counts too (folded under it in the MCP's diff)
+    ).toEqual(['G', 'Inner', 'deep', 'gx']);
     expect(plan.preconditions.find((c) => c.shapeId === s.inner.id)?.attrs).toEqual(['*']);
   });
 

@@ -83,14 +83,33 @@ describe('planPages', () => {
     expect(roundTrip(post, again).data.pagesIndex[again.pages[0]!]!.name).toBe('Page 1 (copy) 2');
   });
 
+  it('duplicate: flows, guides and default grids come along (Penpot adds the whole page)', () => {
+    const s = scene();
+    const fl = uuid();
+    const g = uuid();
+    Object.assign(s.f.data.pagesIndex[s.p] as any, {
+      flows: { [fl]: { id: fl, name: 'Main', startingFrame: s.board.id } },
+      guides: { [g]: { id: g, axis: 'y', position: 40, frameId: s.board.id } },
+      defaultGrids: { square: { size: 8, color: { color: '#000000', opacity: 0.1 } } },
+    });
+    const plan = planPages(s.f, [{ op: 'duplicate', pageId: s.p }]);
+    const post = roundTrip(s.f, plan);
+    const np = post.data.pagesIndex[plan.pages[0]!] as any;
+    expect(np.flows).toEqual({ [fl]: { id: fl, name: 'Main', startingFrame: s.board.id } });
+    expect(np.guides[g]).toMatchObject({ axis: 'y', position: 40, frameId: s.board.id });
+    expect(np.defaultGrids.square.size).toBe(8);
+    expect(plan.warnings.join('\n')).not.toMatch(/not duplicated/);
+  });
+
   it('duplicate: variant mains get new ids and new components', () => {
     const s = scene();
     const objs = s.f.data.pagesIndex[s.p]!.objects as unknown as Record<
       string,
       Record<string, unknown>
     >;
+    // valid as Penpot checks it: the set, its main and its component share one name
     const set = frame({
-      name: 'Set',
+      name: 'Btn / Primary',
       x: 500,
       y: 0,
       width: 200,
@@ -98,7 +117,7 @@ describe('planPages', () => {
       isVariantContainer: true,
     });
     const v = frame({
-      name: 'Primary',
+      name: 'Btn / Primary',
       parentId: set.id,
       frameId: set.id,
       x: 510,
@@ -131,7 +150,7 @@ describe('planPages', () => {
     const np = plan.pages[0]!;
     const newObjs = post.data.pagesIndex[np]!.objects as Record<string, any>;
     expect(newObjs[v.id]).toBeUndefined();
-    const nv = Object.values(newObjs).find((o) => o.name === 'Primary')!;
+    const nv = Object.values(newObjs).find((o) => o.mainInstance && o.variantId)!;
     expect(nv.mainInstance).toBe(true);
     expect(nv.componentId).not.toBe(vc);
     expect(newObjs[nv.variantId].isVariantContainer).toBe(true);

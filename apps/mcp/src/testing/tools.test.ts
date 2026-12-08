@@ -3,11 +3,11 @@
  * files in `TestPenpotClient` (the engine's local applier). See
  * `test-server.ts`.
  */
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Change, ReplicaFile } from '@penpot-tools/penpot-edit';
+import { MAX_FOREIGN_ENTRIES, type Change, type ReplicaFile } from '@penpot-tools/penpot-edit';
 import { makeFile, objectsOf } from '@penpot-tools/penpot-edit/testing';
 import { READ_TOOLS, WRITE_TOOLS } from '../server.ts';
 import { recipeFile, type RecipeFixture } from './fixture.ts';
@@ -39,6 +39,23 @@ async function readEditable(shapeId?: string): Promise<string> {
   const res = await h!.callTool('get_html', { editable: true, ...(shapeId ? { shapeId } : {}) });
   expect(res.isError, res.text).toBe(false);
   return markupOf(res.text);
+}
+
+/** get_page_overview's header: `# Page "name" <pageId> · file <fileId> · revn N`, then `note: …`. */
+function overviewHead(text: string): {
+  pageId: string;
+  fileId: string;
+  revn?: number;
+  note?: string;
+} {
+  const m = /^# Page ".*" (\S+) · file (\S+)(?: · revn (\d+))?/m.exec(text)!;
+  const note = /^note: (.*)$/m.exec(text)?.[1];
+  return {
+    pageId: m[1]!,
+    fileId: m[2]!,
+    ...(m[3] ? { revn: Number(m[3]) } : {}),
+    ...(note ? { note } : {}),
+  };
 }
 
 describe('server modes', () => {
@@ -80,9 +97,12 @@ describe('server modes', () => {
   it('read and write tools carry the right annotations', async () => {
     await setup();
     const tools = (await h!.client.listTools()).tools;
+    // reads that can save a local file (outputPath / dir) are not read-only, nor destructive
+    const saving = ['download_asset', 'get_page_tokens', 'get_screenshot'];
     for (const t of tools) {
       const isWrite = (WRITE_TOOLS as readonly string[]).includes(t.name);
-      expect(t.annotations?.readOnlyHint, t.name).toBe(!isWrite);
+      expect(t.annotations?.readOnlyHint, t.name).toBe(!isWrite && !saving.includes(t.name));
+      if (saving.includes(t.name)) expect(t.annotations?.destructiveHint, t.name).toBe(false);
     }
     const destructive = tools.filter((t) => t.annotations?.destructiveHint).map((t) => t.name);
     expect(destructive).toEqual(
@@ -515,6 +535,132 @@ describe('edit', () => {
     expect(notes).toHaveLength(2);
   });
 
+  it('boolean / mask: created in one call, shown by the reads, undone exactly', async () => {
+    await setup();
+    const res = await h!.callTool('edit', {
+      ops: [
+        { op: 'boolean', ids: [fx.ids.chipA, fx.ids.chipB], type: 'union' },
+        { op: 'duplicate', ids: fx.ids.dot, dx: 8 },
+        { op: 'mask', ids: [fx.ids.dot, '$1'] },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).not.toMatch(/approximate/);
+    const objs = Object.values(objectsOf(server(), fx.file.pageId));
+    const bool = objs.find((s) => s['type'] === 'bool')!;
+    expect(bool).toMatchObject({ boolType: 'union', shapes: [fx.ids.chipB, fx.ids.chipA] });
+    const mask = objs.find((s) => s['maskedGroup'] === true)!;
+    expect(mask).toMatchObject({ name: 'Mask', shapes: [fx.ids.dot, expect.any(String)] });
+    const overview = await h!.callTool('get_page_overview', {});
+    expect(overview.text).toMatch(/bool:union/);
+    expect(overview.text).toMatch(/masked/);
+    const m = await readEditable();
+    expect(m).toMatch(/data-bool="union"/);
+    expect(m).toMatch(/data-mask/);
+    const undo = await h!.callTool('undo', { writeId: writeIdOf(res.text)! });
+    expect(undo.isError, undo.text).toBe(false);
+    const after = Object.values(objectsOf(server(), fx.file.pageId));
+    expect(after.some((s) => s['type'] === 'bool' || s['maskedGroup'])).toBe(false);
+    expect(shape(fx.ids.chipA)['parentId']).toBe(fx.ids.chips);
+  });
+
+  it('prototype: interactions, flows and export presets written, read back, undone', async () => {
+    await setup();
+    const dry = await h!.callTool('edit', {
+      ops: [{ op: 'add-interaction', ids: fx.ids.button, destination: fx.ids.note }],
+      dryRun: true,
+    });
+    expect(dry.text).toMatch(
+      /dry run \(nothing written\)[\s\S]*~ Recipe card \[flow "Flow 1" starts here\]/,
+    );
+    expect(updates()).toHaveLength(0);
+    const res = await h!.callTool('edit', {
+      ops: [
+        {
+          op: 'add-interaction',
+          ids: fx.ids.button,
+          destination: fx.ids.note,
+          animation: { type: 'slide', direction: 'left' },
+        },
+        {
+          op: 'add-interaction',
+          ids: fx.ids.title,
+          event: 'mouse-enter',
+          action: 'open-overlay',
+          destination: fx.ids.note,
+          closeOnClickOutside: true,
+        },
+        { op: 'add-flow', ids: fx.ids.note, name: 'Onboarding' },
+        { op: 'add-export', ids: fx.ids.card, scale: 2, suffix: '@2x' },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/flow "Flow 1" now starts at "Recipe card"/);
+    expect(res.text).toMatch(/flow "Onboarding" starts here/);
+    expect(shape(fx.ids.button)['interactions']).toEqual([
+      {
+        eventType: 'click',
+        actionType: 'navigate',
+        destination: fx.ids.note,
+        preserveScroll: false,
+        animation: {
+          animationType: 'slide',
+          duration: 300,
+          easing: 'linear',
+          direction: 'left',
+          way: 'in',
+          offsetEffect: false,
+        },
+      },
+    ]);
+    expect(shape(fx.ids.card)['exports']).toEqual([{ type: 'png', scale: 2, suffix: '@2x' }]);
+    const flows = Object.values((server().data.pagesIndex[fx.file.pageId] as any).flows);
+    expect(flows.map((f: any) => f.name).sort()).toEqual(['Flow 1', 'Onboarding']);
+
+    const text = (await h!.callTool('get_page_overview', {})).text;
+    expect(text).toContain(`"Onboarding" starts at "Note" ${fx.ids.note}`);
+    expect(text).toMatch(/click → navigate "Note" · slide left 300ms/);
+    expect(text).toMatch(/flow-start:Onboarding/);
+    expect(text).toMatch(/exports:png@2x "@2x"/);
+
+    const html = await h!.callTool('get_html', {});
+    expect(html.text).toMatch(/## Prototype/);
+    expect(html.text).toMatch(/Flows: "Flow 1" starts at "Recipe card"/);
+    expect(html.text).toMatch(
+      new RegExp(
+        `\`\\.[\\w-]+\` "Cook button" \\(board\\) ${fx.ids.button} #0: click → navigate "Note" \\(${fx.ids.note}\\)`,
+      ),
+    );
+    expect(html.text).toMatch(
+      /mouse-enter → open-overlay "Note" .* center, closes on click outside/,
+    );
+    expect(html.text).toMatch(/Export presets:\n- .*"Recipe card" \(board\) .*: png@2x "@2x"/);
+    // a board's own read lists the links into it
+    const note = await h!.callTool('get_html', { shapeId: fx.ids.note });
+    expect(note.text).toMatch(/Links into it from elsewhere:\n- .*"Cook button"/);
+
+    const undo = await h!.callTool('undo', { writeId: writeIdOf(res.text)! });
+    expect(undo.isError, undo.text).toBe(false);
+    expect(shape(fx.ids.button)['interactions'] ?? []).toEqual([]);
+    expect(shape(fx.ids.card)['exports'] ?? []).toEqual([]);
+    expect((server().data.pagesIndex[fx.file.pageId] as any).flows ?? {}).toEqual({});
+  });
+
+  it('prototype refusals name the rule; unknown interaction fields are caught before planning', async () => {
+    await setup();
+    const own = await h!.callTool('edit', {
+      ops: [{ op: 'add-interaction', ids: fx.ids.button, destination: fx.ids.card }],
+    });
+    expect(own.isError).toBe(true);
+    expect(own.text).toMatch(/its own board/);
+    const typo = await h!.callTool('edit', {
+      ops: [{ op: 'add-interaction', ids: fx.ids.button, destiny: fx.ids.note }],
+    });
+    expect(typo.isError).toBe(true);
+    expect(typo.text).toMatch(/op #0 add-interaction: unknown field destiny/);
+    expect(updates()).toHaveLength(0);
+  });
+
   it('rejects an unknown id and writes nothing', async () => {
     await setup();
     const res = await h!.callTool('edit', {
@@ -540,6 +686,515 @@ describe('edit', () => {
   });
 });
 
+/** Another session (a designer in Penpot) recolours the Cook button. */
+function designerRecolours(color = '#000000') {
+  h!.penpotClient.externalEdit(fx.file.id, [
+    {
+      type: 'mod-obj',
+      pageId: fx.file.pageId,
+      id: fx.ids.button,
+      operations: [{ type: 'set', attr: 'fills', val: [{ fillColor: color, fillOpacity: 1 }] }],
+    } as unknown as Change,
+  ]);
+}
+const fillOf = (id: string) => (shape(id)['fills'] as Array<{ fillColor: string }>)[0]!.fillColor;
+
+describe('concurrent edits since the last read (every write tool)', () => {
+  it('edit: an attribute someone changed since the read is refused; other attributes go on top', async () => {
+    await setup();
+    const read = await h!.callTool('find', { selector: { name: 'Cook button' } });
+    expect(read.text).toMatch(/revn 0/);
+    designerRecolours();
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } }],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/REFUSED/);
+    expect(res.text).toMatch(
+      /Cook button\) was changed by someone else since your read at revn 0: fills: #e4572e → #000000/,
+    );
+    expect(res.text).toMatch(/next: someone else changed .* resend with basedOn: 1/);
+    expect(updates()).toHaveLength(0);
+    expect(fillOf(fx.ids.button)).toBe('#000000');
+    // another attribute of the same layer: written over their change, said so
+    const ok = await h!.callTool('edit', {
+      ops: [{ op: 'rename', ids: fx.ids.button, name: 'Cook now' }],
+    });
+    expect(ok.isError, ok.text).toBe(false);
+    expect(ok.text).toMatch(
+      /others saved revn 1 since your last read of those layers \(revn 0\); none of it touches/,
+    );
+    expect(shape(fx.ids.button)['name']).toBe('Cook now');
+    expect(fillOf(fx.ids.button)).toBe('#000000');
+    // to write over their change knowingly: basedOn the revision the refusal gave
+    const over = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } }],
+      basedOn: 1,
+    });
+    expect(over.isError, over.text).toBe(false);
+    expect(fillOf(fx.ids.button)).toBe('#2e86e4');
+  });
+
+  it('a fresh read that shows the layer moves its base; an overview (no fills) does not', async () => {
+    await setup();
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.card });
+    designerRecolours();
+    const op = { op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } };
+    expect((await h!.callTool('edit', { ops: [op] })).isError).toBe(true);
+    // the overview lists the button but never shows its fill
+    const overview = await h!.callTool('get_page_overview');
+    expect(overviewHead(overview.text).revn).toBe(1);
+    const still = await h!.callTool('edit', { ops: [op] });
+    expect(still.isError).toBe(true);
+    expect(still.text).toMatch(/since your read at revn 0: fills: #e4572e → #000000/);
+    expect(fillOf(fx.ids.button)).toBe('#000000');
+    await h!.callTool('get_screenshot', { shapeId: fx.ids.button });
+    const res = await h!.callTool('edit', { ops: [op] });
+    expect(res.isError, res.text).toBe(false);
+    expect(fillOf(fx.ids.button)).toBe('#2e86e4');
+  });
+
+  it('without any read in the session, only changes after planning are checked', async () => {
+    await setup();
+    designerRecolours();
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } }],
+    });
+    expect(res.isError, res.text).toBe(false);
+  });
+
+  it('edit with several ops is all or nothing; atomic:false writes what nobody touched', async () => {
+    await setup();
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.card });
+    designerRecolours();
+    const ops = [
+      { op: 'rename', ids: fx.ids.note, name: 'Note!' },
+      { op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } },
+      { op: 'hide', ids: fx.ids.dot },
+    ];
+    const res = await h!.callTool('edit', { ops });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/plan is atomic: nothing was written/);
+    expect(updates()).toHaveLength(0);
+    expect(shape(fx.ids.note)['name']).toBe('Note');
+    const part = await h!.callTool('edit', { ops, atomic: false });
+    expect(part.isError, part.text).toBe(false);
+    expect(part.text).toMatch(/failed preconditions \(1\)/);
+    expect(shape(fx.ids.note)['name']).toBe('Note!');
+    expect(shape(fx.ids.dot)['hidden']).toBe(true);
+    expect(fillOf(fx.ids.button)).toBe('#000000');
+  });
+
+  it('tokens, library and components are checked the same way', async () => {
+    await setup();
+    await h!.callTool('tokens', {
+      ops: [
+        {
+          op: 'create-set',
+          name: 'Kitchen',
+          tokens: [{ name: 'brand', type: 'color', value: '#1d6f42' }],
+        },
+      ],
+    });
+    await h!.callTool('get_page_tokens');
+    designerRecolours();
+    const tok = await h!.callTool('tokens', {
+      ops: [{ op: 'apply', ids: [fx.ids.button], token: 'brand' }],
+    });
+    expect(tok.isError).toBe(true);
+    expect(tok.text).toMatch(/changed by someone else since your read at revn 1: fills/);
+    const lib = await h!.callTool('library', {
+      ops: [
+        { op: 'add-color', name: 'Sky', color: '#2e86e4' },
+        { op: 'apply-color', color: 'Sky', ids: [fx.ids.button] },
+      ],
+    });
+    expect(lib.isError).toBe(true);
+    expect(lib.text).toMatch(/changed by someone else since your read/);
+    expect(server().data.colors ?? {}).toEqual({});
+    const comp = await h!.callTool('components', {
+      ops: [{ op: 'create', ids: [fx.ids.button], name: 'Button' }],
+    });
+    // creating a component from a layer does not rewrite its fills: no conflict
+    expect(comp.isError, comp.text).toBe(false);
+    expect(fillOf(fx.ids.button)).toBe('#000000');
+  });
+
+  it('a basedOn this server cannot account for is refused with how to go on', async () => {
+    await setup();
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'rename', ids: fx.ids.note, name: 'x' }],
+      basedOn: 9,
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/cannot check what others changed since revn 9 \(shape .* \(Note\)\)/);
+    // names what to read again, and how
+    expect(res.text).toMatch(
+      /next: .*cannot be checked .*Read it again \(get_html \(or get_screenshot\) of shape .* \(Note\)/,
+    );
+    expect(updates()).toHaveLength(0);
+  });
+
+  it('a layer never read whose base the server cannot check is named, and one read of it fixes it', async () => {
+    await setup();
+    await h!.callTool('find', { selector: { name: 'Note' } }); // first read: revn 0
+    // a long session: the change log since revn 0 overflows (one entry per refetch)
+    for (let i = 0; i < MAX_FOREIGN_ENTRIES + 3; i++) {
+      h!.penpotClient.externalEdit(fx.file.id, [
+        {
+          type: 'mod-obj',
+          pageId: fx.file.pageId,
+          id: fx.ids.dot,
+          operations: [{ type: 'set', attr: 'name', val: `Dot ${i}` }],
+        } as unknown as Change,
+      ]);
+      await h!.callTool('find', { selector: { name: `Dot ${i}` } });
+    }
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.button });
+    // duplicating the button relies on the button; its parent only on its
+    // children list, which merges: no read of the parent needed
+    const dup = await h!.callTool('edit', { ops: [{ op: 'duplicate', ids: fx.ids.button }] });
+    expect(dup.isError, dup.text).toBe(false);
+    const imp = await h!.callTool('write_markup', {
+      mode: 'import',
+      markup: '<div style="width:10px;height:10px;background:#f00"></div>',
+    });
+    expect(imp.isError, imp.text).toBe(false);
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.note, props: { opacity: 0.5 } }],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/next: .*get_html \(or get_screenshot\) of shape .* \(Note\)/);
+    await h!.callTool('get_html', { shapeId: fx.ids.note });
+    const ok = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.note, props: { opacity: 0.5 } }],
+    });
+    expect(ok.isError, ok.text).toBe(false);
+  });
+
+  it('deleting a layer others moved or added layers into since the read is refused', async () => {
+    await setup();
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.note });
+    h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mov-objects',
+        pageId: fx.file.pageId,
+        parentId: fx.ids.note,
+        shapes: [fx.ids.chipA],
+      } as unknown as Change,
+    ]);
+    const res = await h!.callTool('edit', { ops: [{ op: 'delete', ids: fx.ids.note }] });
+    expect(res.isError, res.text).toBe(true);
+    expect(res.text).toMatch(
+      /\(Note\) was changed by someone else since your read at revn 0: 1 layer added by someone else, deleted with it: "Rice"/,
+    );
+    expect(shape(fx.ids.chipA)).toBeDefined();
+    // after a read that shows what is in it now, the delete is the agent's decision
+    await h!.callTool('get_html', { shapeId: fx.ids.note });
+    const again = await h!.callTool('edit', { ops: [{ op: 'delete', ids: fx.ids.note }] });
+    expect(again.isError, again.text).toBe(false);
+  });
+
+  it('deleting a layer others only removed or reordered children of is not refused', async () => {
+    await setup();
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.chips });
+    h!.penpotClient.externalEdit(fx.file.id, [
+      { type: 'del-obj', pageId: fx.file.pageId, id: fx.ids.chipB } as unknown as Change,
+      {
+        type: 'mov-objects',
+        pageId: fx.file.pageId,
+        parentId: fx.ids.chips,
+        shapes: [fx.ids.chipC],
+        index: 0,
+      } as unknown as Change,
+    ]);
+    const res = await h!.callTool('edit', { ops: [{ op: 'delete', ids: fx.ids.chips }] });
+    expect(res.isError, res.text).toBe(false);
+  });
+
+  it('own moves within what the agent read keep that read: reorder, group, reparent inside, undo', async () => {
+    const moves: Array<[string, (ids: RecipeFixture['ids']) => unknown[]]> = [
+      ['reorder', (ids) => [{ op: 'reorder', ids: ids.chipA, to: 'back' }]],
+      ['group', (ids) => [{ op: 'group', ids: [ids.chipA, ids.chipB] }]],
+      ['reparent inside', (ids) => [{ op: 'reparent', ids: ids.chipA, parent: ids.card }]],
+    ];
+    for (const [what, ops] of moves) {
+      await setup();
+      await h!.callTool('find', { selector: { name: 'Rice' } }); // first read: revn 0
+      h!.penpotClient.externalEdit(fx.file.id, [
+        {
+          type: 'mod-obj',
+          pageId: fx.file.pageId,
+          id: fx.ids.chipA,
+          operations: [
+            { type: 'set', attr: 'fills', val: [{ fillColor: '#000000', fillOpacity: 1 }] },
+          ],
+        } as unknown as Change,
+      ]);
+      await h!.callTool('get_html', { shapeId: fx.ids.card }); // sees chip A black
+      const m = await h!.callTool('edit', { ops: ops(fx.ids) });
+      expect(m.isError, `${what}: ${m.text}`).toBe(false);
+      if (what === 'reparent inside') {
+        const u = await h!.callTool('undo', { writeId: writeIdOf(m.text) });
+        expect(u.isError, u.text).toBe(false);
+      }
+      const res = await h!.callTool('edit', {
+        ops: [{ op: 'set', ids: fx.ids.chipA, props: { fills: [{ fillColor: '#2e86e4' }] } }],
+      });
+      expect(res.isError, `${what}: ${res.text}`).toBe(false);
+      await h!.close();
+      h = undefined;
+    }
+  });
+
+  it('a read vouches only for the layers it showed: moved in later by anyone, no credit', async () => {
+    await setup();
+    await h!.callTool('find', { selector: { name: 'Dot' } }); // first read: revn 0
+    h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mod-obj',
+        pageId: fx.file.pageId,
+        id: fx.ids.dot,
+        operations: [
+          { type: 'set', attr: 'fills', val: [{ fillColor: '#000000', fillOpacity: 1 }] },
+        ],
+      } as unknown as Change,
+    ]);
+    await h!.callTool('get_html', { shapeId: fx.ids.card }); // the dot is not in the card
+    // the designer drags the note (holding the dot) into the card…
+    h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mov-objects',
+        pageId: fx.file.pageId,
+        parentId: fx.ids.card,
+        shapes: [fx.ids.note],
+      } as unknown as Change,
+    ]);
+    // …and the agent moves the dot out of the note, still inside the card
+    const moved = await h!.callTool('edit', {
+      ops: [{ op: 'reparent', ids: fx.ids.dot, parent: fx.ids.card }],
+    });
+    expect(moved.isError, moved.text).toBe(false);
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.dot, props: { fills: [{ fillColor: '#2e86e4' }] } }],
+    });
+    expect(res.isError, res.text).toBe(true);
+    expect(res.text).toMatch(
+      /\(Dot\) was changed by someone else since your read at revn 0: fills/,
+    );
+  });
+
+  it('a delete names only the layers others added from outside: not ours, not moves within', async () => {
+    await setup();
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.card });
+    // ours: a duplicate of the button, inside the card
+    const dup = await h!.callTool('edit', { ops: [{ op: 'duplicate', ids: fx.ids.button }] });
+    expect(dup.isError, dup.text).toBe(false);
+    // theirs: chip A moved from the chips row up to the card's top level
+    h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mov-objects',
+        pageId: fx.file.pageId,
+        parentId: fx.ids.card,
+        shapes: [fx.ids.chipA],
+      } as unknown as Change,
+    ]);
+    const within = await h!.callTool('edit', { ops: [{ op: 'delete', ids: fx.ids.card }] });
+    expect(within.isError, within.text).toBe(false);
+  });
+
+  it('our own reorder of a layer others moved in does not make it ours: the delete is refused', async () => {
+    await setup();
+    await h!.callTool('get_html', { shapeId: fx.ids.card });
+    const revn = h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mov-objects',
+        pageId: fx.file.pageId,
+        parentId: fx.ids.card,
+        shapes: [fx.ids.note],
+      } as unknown as Change,
+    ]);
+    const reorder = await h!.callTool('edit', {
+      basedOn: revn,
+      ops: [{ op: 'reorder', ids: fx.ids.note, to: 'back' }],
+    });
+    expect(reorder.isError, reorder.text).toBe(false);
+    const res = await h!.callTool('edit', { ops: [{ op: 'delete', ids: fx.ids.card }] });
+    expect(res.isError, res.text).toBe(true);
+    expect(res.text).toMatch(/1 layer added by someone else, deleted with it: "Note"/);
+    expect(shape(fx.ids.note)).toBeDefined();
+  });
+
+  it('a delete refused for a layer someone else added does not list ours', async () => {
+    await setup();
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.card });
+    const dup = await h!.callTool('edit', { ops: [{ op: 'duplicate', ids: fx.ids.button }] });
+    expect(dup.isError, dup.text).toBe(false);
+    h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mov-objects',
+        pageId: fx.file.pageId,
+        parentId: fx.ids.card,
+        shapes: [fx.ids.note],
+      } as unknown as Change,
+    ]);
+    const res = await h!.callTool('edit', { ops: [{ op: 'delete', ids: fx.ids.card }] });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/: 1 layer added by someone else, deleted with it: "Note"/);
+    expect(shape(fx.ids.note)).toBeDefined();
+  });
+
+  it('a layer the agent itself moved into a subtree read earlier keeps its own base', async () => {
+    await setup();
+    await h!.callTool('find', { selector: { name: 'Rice' } }); // first read: revn 0
+    h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mod-obj',
+        pageId: fx.file.pageId,
+        id: fx.ids.chipA,
+        operations: [
+          { type: 'set', attr: 'fills', val: [{ fillColor: '#000000', fillOpacity: 1 }] },
+        ],
+      } as unknown as Change,
+    ]);
+    await h!.callTool('get_html', { shapeId: fx.ids.note }); // chip A is not in it
+    const moved = await h!.callTool('edit', {
+      ops: [{ op: 'reparent', ids: fx.ids.chipA, parent: fx.ids.note }],
+    });
+    expect(moved.isError, moved.text).toBe(false);
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.chipA, props: { fills: [{ fillColor: '#2e86e4' }] } }],
+    });
+    expect(res.isError, res.text).toBe(true);
+    expect(res.text).toMatch(/→ #000000/);
+    expect(fillOf(fx.ids.chipA)).toBe('#000000');
+  });
+
+  it('a layer someone else moved into a subtree read earlier keeps its own (older) base', async () => {
+    await setup();
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.card }); // revn 0
+    designerRecolours(); // revn 1: the button's fill
+    // the chips row, read after that (the button is not in it)
+    await h!.callTool('get_html', { shapeId: fx.ids.chips });
+    // revn 2: the designer moves the button into the chips row
+    h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mov-objects',
+        pageId: fx.file.pageId,
+        parentId: fx.ids.chips,
+        shapes: [fx.ids.button],
+        index: 0,
+      } as unknown as Change,
+    ]);
+    // the chips read did not show the button: it keeps the card's read (0)
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } }],
+    });
+    expect(res.isError, res.text).toBe(true);
+    expect(res.text).toMatch(/fills: #e4572e → #000000/);
+  });
+
+  it('reading other layers (or tokens, lint, find) does not move the base of the one written', async () => {
+    await setup();
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.card });
+    designerRecolours();
+    await h!.callTool('get_html', { editable: true, shapeId: fx.ids.note });
+    await h!.callTool('get_html', { shapeId: fx.ids.chips });
+    await h!.callTool('find', { selector: { name: 'Note' } });
+    await h!.callTool('find', { selector: { name: 'Cook button' }, allPages: true });
+    await h!.callTool('get_page_tokens');
+    await h!.callTool('lint');
+    await h!.callTool('get_screenshot', { shapeId: fx.ids.note });
+    const op = { op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } };
+    const res = await h!.callTool('edit', { ops: [op] });
+    expect(res.isError, res.text).toBe(true);
+    expect(res.text).toMatch(/since your read at revn 0: fills: #e4572e → #000000/);
+    expect(fillOf(fx.ids.button)).toBe('#000000');
+    // a read that shows the button (its subtree, here the card's) moves its base
+    await h!.callTool('get_html', { shapeId: fx.ids.card });
+    const again = await h!.callTool('edit', { ops: [op] });
+    expect(again.isError, again.text).toBe(false);
+    expect(fillOf(fx.ids.button)).toBe('#2e86e4');
+  });
+
+  it('after writing over a change knowingly (basedOn), later writes of it are not refused', async () => {
+    await setup();
+    await h!.callTool('find', { selector: { name: 'Cook button' } });
+    designerRecolours();
+    const set = (c: string) => [
+      { op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: c }] } },
+    ];
+    expect((await h!.callTool('edit', { ops: set('#2e86e4') })).isError).toBe(true);
+    const over = await h!.callTool('edit', { ops: set('#2e86e4'), basedOn: 1 });
+    expect(over.isError, over.text).toBe(false);
+    const next = await h!.callTool('edit', { ops: set('#ff0000') });
+    expect(next.isError, next.text).toBe(false);
+    expect(fillOf(fx.ids.button)).toBe('#ff0000');
+    // a new change of theirs is caught again
+    designerRecolours('#111111');
+    const caught = await h!.callTool('edit', { ops: set('#00ff00') });
+    expect(caught.isError).toBe(true);
+    expect(caught.text).toMatch(/→ #111111/);
+  });
+
+  it('a flow child the layout moved (a sibling changed) can still be resized', async () => {
+    await setup();
+    await h!.callTool('get_page_overview');
+    // the designer widens chip A: the flex row moves chip B along
+    const a = shape(fx.ids.chipA) as { width: number; selrect: Record<string, number> };
+    const b = shape(fx.ids.chipB) as {
+      x: number;
+      selrect: Record<string, number>;
+      points: Array<{ x: number; y: number }>;
+    };
+    const dx = 30;
+    h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mod-obj',
+        pageId: fx.file.pageId,
+        id: fx.ids.chipA,
+        operations: [
+          { type: 'set', attr: 'width', val: a.width + dx },
+          {
+            type: 'set',
+            attr: 'selrect',
+            val: { ...a.selrect, width: a.width + dx, x2: a.selrect['x2']! + dx },
+          },
+        ],
+      },
+      {
+        type: 'mod-obj',
+        pageId: fx.file.pageId,
+        id: fx.ids.chipB,
+        operations: [
+          { type: 'set', attr: 'x', val: b.x + dx },
+          {
+            type: 'set',
+            attr: 'selrect',
+            val: {
+              ...b.selrect,
+              x: b.selrect['x']! + dx,
+              x1: b.selrect['x1']! + dx,
+              x2: b.selrect['x2']! + dx,
+            },
+          },
+          { type: 'set', attr: 'points', val: b.points.map((p) => ({ ...p, x: p.x + dx })) },
+        ],
+      },
+    ] as unknown as Change[]);
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'resize', ids: fx.ids.chipB, height: 40 }],
+    });
+    expect(res.isError, res.text).toBe(false);
+    // chip A's own size is the designer's: resizing it is a conflict
+    const onA = await h!.callTool('edit', {
+      ops: [{ op: 'resize', ids: fx.ids.chipA, width: 50 }],
+    });
+    expect(onA.isError).toBe(true);
+    expect(onA.text).toMatch(/changed by someone else since your read at revn 0: .*width/);
+  });
+});
+
 describe('undo', () => {
   it('restores what a write changed', async () => {
     await setup();
@@ -553,6 +1208,49 @@ describe('undo', () => {
     expect(undo.text).toMatch(/undone/);
     expect(shape(fx.ids.dot)['name']).toBe('Dot');
     expect(shape(fx.ids.dot)['opacity'] ?? 1).toBe(1);
+  });
+
+  it('says "partly undone" when parts were refused, and "not undone" when all were', async () => {
+    await setup();
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'rename', ids: [fx.ids.dot, fx.ids.button], name: 'Renamed' }],
+    });
+    expect(res.isError, res.text).toBe(false);
+    const rename = (id: string, name: string) =>
+      ({
+        type: 'mod-obj',
+        pageId: fx.file.pageId,
+        id,
+        operations: [{ type: 'set', attr: 'name', val: name }],
+      }) as unknown as Change;
+    h!.penpotClient.externalEdit(fx.file.id, [rename(fx.ids.dot, 'Theirs')]);
+    const partly = await h!.callTool('undo', { writeId: writeIdOf(res.text)! });
+    expect(partly.isError, partly.text).toBe(false);
+    expect(partly.text).toMatch(/partly undone \(\d+ part\(s\) not undone, see warnings\)/);
+    expect(shape(fx.ids.dot)['name']).toBe('Theirs');
+
+    const again = await h!.callTool('edit', {
+      ops: [{ op: 'rename', ids: fx.ids.dot, name: 'Mine' }],
+    });
+    h!.penpotClient.externalEdit(fx.file.id, [rename(fx.ids.dot, 'Theirs again')]);
+    const none = await h!.callTool('undo', { writeId: writeIdOf(again.text)! });
+    expect(none.isError).toBe(true);
+    expect(none.text).toMatch(/not undone \(refused, nothing written/);
+    expect(none.text).not.toMatch(/: undone/);
+  });
+
+  it('undo of a move: the layer is labelled `moved a → b`, what it carried is folded', async () => {
+    await setup();
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'move', ids: fx.ids.note, x: 600, y: 40 }],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/moved 420,0 → 600,40/);
+    const undo = await h!.callTool('undo', { writeId: writeIdOf(res.text)! });
+    expect(undo.isError, undo.text).toBe(false);
+    expect(undo.text).toMatch(/^diff: .*\(1 repositioned\)$/m);
+    expect(undo.text).toMatch(/moved 600,40 → 420,0 with \d+ inside/);
+    expect(undo.text).not.toMatch(/selrect|points/);
   });
 
   it('an unknown writeId is an error', async () => {
@@ -1005,9 +1703,46 @@ describe('upload_media', () => {
       expect(res.text).toMatch(/fake\.png: ERROR not a PNG/);
       expect(res.text).toMatch(/relative\.png: ERROR not an absolute path/);
       expect(h!.penpotClient.uploads).toHaveLength(1);
+      // an id the file has no media for (here: the file's own id) draws nothing: refused
+      const bad = await h!.callTool('write_markup', {
+        mode: 'import',
+        markup: `<img src="penpot-media:${fx.file.id}" style="width:48px;height:48px">`,
+        dryRun: true,
+      });
+      expect(bad.isError, bad.text).toBe(true);
+      expect(bad.text).toContain(`penpot-media:${fx.file.id} is not an image of this file`);
+      const id = /penpot-media:([0-9a-f-]{36})/.exec(res.text)![1]!;
+      const ok = await h!.callTool('write_markup', {
+        mode: 'import',
+        markup: `<img data-name="Leaf" src="penpot-media:${id}" style="width:48px;height:48px">`,
+        dryRun: true,
+      });
+      expect(ok.isError, ok.text).toBe(false);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it('import takes an image a layer of the file already uses (not in its media library)', async () => {
+    fx = recipeFile();
+    const MEDIA = '6106c63f-e2a3-8118-8009-0e0010b59ca2';
+    const objects = fx.file.data.pagesIndex[fx.file.pageId]!.objects as unknown as Record<
+      string,
+      Record<string, unknown>
+    >;
+    objects[fx.ids.button]!['fills'] = [
+      {
+        fillOpacity: 1,
+        fillImage: { id: MEDIA, width: 64, height: 48, mtype: 'image/jpeg', keepAspectRatio: true },
+      },
+    ];
+    h = await createTestServer({ files: [fx.file] });
+    const res = await h.callTool('write_markup', {
+      mode: 'import',
+      markup: `<img data-name="Again" src="penpot-media:${MEDIA}" style="width:64px;height:48px">`,
+      dryRun: true,
+    });
+    expect(res.isError, res.text).toBe(false);
   });
 });
 
@@ -1162,7 +1897,7 @@ describe('read tools', () => {
     const overviewOf = async (args: Record<string, unknown>) => {
       const res = await h!.callTool('get_page_overview', { includeTree: false, ...args });
       expect(res.isError, res.text).toBe(false);
-      return JSON.parse(res.text) as { pageId: string; fileId: string; note?: string };
+      return overviewHead(res.text);
     };
 
     // one page: that page, no note
@@ -1190,8 +1925,9 @@ describe('read tools', () => {
     const first = await overviewOf({ fileId: fx.file.id });
     expect(first.pageId).toBe(blank);
     expect(first.note).toBe(
-      `no pageId: read the first page "Blank" of file "Recipe app" (the viewer shows another file). Other pages: "Page 1" ${p0}.`,
+      `no pageId: read the first page "Blank" of file "Recipe app" (the viewer shows another file). Other pages: "Page 1" ${p0}. Said once per file.`,
     );
+    // told once per session and file: every read tool reads that page, quietly
     for (const [tool, extra] of [
       ['get_html', {}],
       ['get_html', { editable: true }],
@@ -1200,7 +1936,8 @@ describe('read tools', () => {
     ] as const) {
       const res = await h!.callTool(tool, { fileId: fx.file.id, ...extra });
       expect(res.isError, `${tool}: ${res.text}`).toBe(false);
-      expect(res.text, tool).toContain('note: no pageId: read the first page "Blank"');
+      expect(res.text, tool).not.toContain('note: no pageId');
+      if (tool === 'get_html' && 'editable' in extra) expect(res.text).toContain(`page=${blank}`);
     }
 
     // a layer id: the page that holds it (not the first), whatever the viewer shows
@@ -1235,7 +1972,7 @@ describe('read tools', () => {
     await h!.writeState({ baseUrl: h!.penpot.url } as never);
     const none = await overviewOf({ fileId: fx.file.id });
     expect(none.pageId).toBe(blank);
-    expect(none.note).toMatch(/the viewer shows no file/);
+    expect(none.note).toBeUndefined();
 
     // the note names at most 10 other pages
     await h!.callTool('pages', {
@@ -1243,7 +1980,8 @@ describe('read tools', () => {
       ops: Array.from({ length: 11 }, (_, i) => ({ op: 'create', name: `P${i}` })),
     });
     const many = await overviewOf({ fileId: fx.file.id });
-    expect(many.note).toMatch(/"P8" [0-9a-f-]{36} … \+2 more\.$/);
+    // other pages now: told again
+    expect(many.note).toMatch(/viewer shows no file.*"P8" [0-9a-f-]{36} … \+2 more\. Said once/);
   }, 60_000);
 
   it('get_screenshot falls back to an APPROXIMATE preview when Penpot cannot render', async () => {
@@ -1252,6 +1990,38 @@ describe('read tools', () => {
     expect(res.isError, res.text).toBe(false);
     expect(res.text).toMatch(/APPROXIMATE/);
     expect(res.content.some((c) => c.type === 'image')).toBe(true);
+  }, 60_000);
+
+  it('get_screenshot format jpeg / webp: inline with its type, saved by outputPath extension', async () => {
+    await setup();
+    const jpeg = await h!.callTool('get_screenshot', { shapeId: fx.ids.card, format: 'jpeg' });
+    expect(jpeg.isError, jpeg.text).toBe(false);
+    const img = jpeg.content.find((c) => c.type === 'image') as { data: string; mimeType: string };
+    expect(img.mimeType).toBe('image/jpeg');
+    expect([...Buffer.from(img.data, 'base64').subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
+    const dir = await mkdtemp(join(tmpdir(), 'shot-'));
+    try {
+      const saved = await h!.callTool('get_screenshot', {
+        shapeId: fx.ids.card,
+        outputPath: join(dir, 'card.webp'),
+      });
+      expect(saved.isError, saved.text).toBe(false);
+      expect(saved.text).toContain(' px webp, ');
+      expect((await readFile(join(dir, 'card.webp'))).subarray(8, 12).toString()).toBe('WEBP');
+      const wrong = await h!.callTool('get_screenshot', {
+        shapeId: fx.ids.card,
+        format: 'jpeg',
+        outputPath: join(dir, 'card.png'),
+      });
+      expect(wrong.text).toContain('must end in .jpg or .jpeg');
+      const unknown = await h!.callTool('get_screenshot', {
+        shapeId: fx.ids.card,
+        outputPath: join(dir, 'card.gif'),
+      });
+      expect(unknown.text).toContain('must end in .png or .jpg or .jpeg or .webp');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   }, 60_000);
 });
 
@@ -1302,7 +2072,12 @@ describe('file discovery', () => {
     expect(sel.text).toMatch(new RegExp(`warning: file ${GONE} no longer exists .*list_files`));
     const html = await h!.callTool('get_html', { editable: true });
     expect(html.isError).toBe(true);
-    expect(html.text).toMatch(/HTTP 404 object-not-found.*list_files lists the files/);
+    expect(html.text).toMatch(
+      new RegExp(`viewer selection points to file ${GONE}, which no longer exists.*list_files`),
+    );
+    // a fileId given wins, and a 404 still points at list_files
+    const gone = await h!.callTool('get_html', { fileId: GONE, editable: true });
+    expect(gone.text).toMatch(/HTTP 404 object-not-found.*list_files lists the files/);
     const created = await h!.callTool('pages', { ops: [{ op: 'create-file', name: 'New' }] });
     expect(created.isError).toBe(true);
     expect(created.text).toBe(

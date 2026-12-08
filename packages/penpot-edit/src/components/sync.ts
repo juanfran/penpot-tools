@@ -34,6 +34,7 @@ import {
   childIds,
   ComponentError,
   componentContainer,
+  componentFullName,
   componentShape,
   componentShapeById,
   findRefShape,
@@ -51,6 +52,7 @@ import {
   ROOT_ID,
   touchedOf,
   type ComponentContainer,
+  type ComponentRecord,
   type Libraries,
   type Objects,
   type Rec,
@@ -626,11 +628,13 @@ export function syncShapeDirect(
   pageId: Uuid,
   headId: Uuid,
   reset: boolean,
+  /** Sync against a deleted component's stored shapes too (Penpot's library sync does). */
+  includeDeleted = false,
 ): boolean {
   const objects = b.objects(pageId);
   const inst = objects[headId];
   if (!inst || !inCopy(inst) || !isInstanceHead(inst)) return false;
-  const ref = findRefShape(libs, objects, inst, false);
+  const ref = findRefShape(libs, objects, inst, includeDeleted);
   if (!ref) return false;
   const ctx: SyncCtx = {
     b,
@@ -803,7 +807,7 @@ export interface ComponentSyncResult {
   warnings: string[];
 }
 
-function attrsOf(changes: readonly Change[]): string[] {
+export function attrsOf(changes: readonly Change[]): string[] {
   const out = new Set<string>();
   for (const c of changes as unknown as Rec[]) {
     if (c['type'] === 'mod-obj') {
@@ -904,7 +908,7 @@ export function withComponentSync(
       }
     }
     if (synced && !components.some((c) => c.id === compId)) {
-      components.push({ id: compId, name: comp.path ? `${comp.path} / ${comp.name}` : comp.name });
+      components.push({ id: compId, name: componentFullName(comp) });
     }
   }
   return {
@@ -938,8 +942,46 @@ export function syncPlan(file: ReplicaFile, plan: WritePlan, libraries: Librarie
   };
 }
 
+/**
+ * The diff of a plan that syncs copies itself (`WritePlan.copySync`): the
+ * entries of layers inside those copies become one entry per copy head,
+ * their attrs folded into it.
+ */
+export function ownSyncDiff(
+  pre: ReplicaFile,
+  post: ReplicaFile,
+  own: WritePlan['copySync'],
+  diff: DiffEntry[],
+): DiffEntry[] {
+  if (!own?.copies.length) return diff;
+  const owner = new Map<string, number>();
+  own.copies.forEach((c, i) => {
+    for (const f of [post, pre]) {
+      const objects = (f.data.pagesIndex[c.pageId]?.objects ?? {}) as unknown as Objects;
+      if (!objects[c.copyId]) continue;
+      for (const id of [c.copyId, ...getChildrenIds(objects, c.copyId)])
+        if (!owner.has(id)) owner.set(id, i);
+    }
+  });
+  const extra = own.copies.map(() => new Set<string>());
+  const kept: DiffEntry[] = [];
+  for (const d of diff) {
+    const i = owner.get(d.id);
+    if (i === undefined) kept.push(d);
+    else for (const a of d.attrs ?? []) if (a !== 'positionData') extra[i]!.add(a);
+  }
+  const copies = own.copies.map((c, i) => ({
+    ...c,
+    attrs: [...new Set([...c.attrs, ...extra[i]!])],
+  }));
+  return [...kept, ...syncDiff(post, { copies, components: own.components })];
+}
+
 /** One diff entry per synced copy. */
-export function syncDiff(post: ReplicaFile, res: ComponentSyncResult): DiffEntry[] {
+export function syncDiff(
+  post: ReplicaFile,
+  res: Pick<ComponentSyncResult, 'copies' | 'components'>,
+): DiffEntry[] {
   const names = new Map(res.components.map((c) => [c.id, c.name]));
   return res.copies.map((c) => {
     const objects = (post.data.pagesIndex[c.pageId]?.objects ?? {}) as unknown as Objects;
@@ -954,3 +996,112 @@ export function syncDiff(post: ReplicaFile, res: ComponentSyncResult): DiffEntry
 }
 
 export { componentContainer };
+
+// ---------------------------------------------------------------------------
+// touch-component: the main's `modifiedAt`
+// ---------------------------------------------------------------------------
+
+/** Attributes a translation of a whole main changes (and nothing else). */
+const MOVE_ATTRS = new Set([
+  'x',
+  'y',
+  'selrect',
+  'points',
+  'positionData',
+  'transform',
+  'transformInverse',
+]);
+
+/**
+ * The changes only translate a main as a whole (its root moved, its layers
+ * along by the same offset): the editor's commit is `translation?` and
+ * sends no `touch-component`; copies have nothing to take. The backend
+ * still stamps the component (`process-touched-change`: a geometry set on a
+ * main's shape without `ignore-geometry`), as it does for the editor.
+ */
+function movesMainRigidly(
+  file: ReplicaFile,
+  comp: ComponentRecord,
+  by: readonly Change[],
+): boolean {
+  const pageId = comp.mainInstancePage as Uuid | undefined;
+  const rootId = comp.mainInstanceId as Uuid | undefined;
+  if (!pageId || !rootId) return false;
+  const objects = (file.data.pagesIndex[pageId]?.objects ?? {}) as unknown as Objects;
+  let delta: [number, number] | undefined;
+  let root = false;
+  for (const c of by as unknown as Rec[]) {
+    if (c['type'] !== 'mod-obj' || c['pageId'] !== pageId) return false;
+    const ops = (c['operations'] as Rec[]) ?? [];
+    if (!ops.every((op) => op['type'] === 'set' && MOVE_ATTRS.has(toCamel(String(op['attr'])))))
+      return false;
+    const before = objects[c['id'] as Uuid];
+    const val = (k: string) => ops.find((op) => toCamel(String(op['attr'])) === k)?.['val'];
+    if (!before) return false;
+    // an axis the move left alone is not in the change
+    const nx = val('x') ?? before['x'];
+    const ny = val('y') ?? before['y'];
+    if (typeof nx !== 'number' || typeof ny !== 'number') return false;
+    const d: [number, number] = [nx - Number(before['x']), ny - Number(before['y'])];
+    if (delta && (Math.abs(d[0] - delta[0]) > 1e-6 || Math.abs(d[1] - delta[1]) > 1e-6))
+      return false;
+    delta = d;
+    if (c['id'] === rootId) root = true;
+  }
+  return root;
+}
+
+/**
+ * Penpot `touch-component`: after any commit that changes a main (Penpot
+ * `components-changed`), the editor sends `mod-component` with a new
+ * `modifiedAt`. Only the library-update notice reads it: a consumer file
+ * offers "update" when one of the library's components it uses was
+ * modified after its last sync (`used-components-changed-since`). Without
+ * it, a main edited here never shows that notice to the people using the
+ * library.
+ *
+ * One `mod-component` per component whose main `changes` modify (read on
+ * `file`, the state before them), to be sent before them: it carries the
+ * fields Penpot's `mod-component` drops when absent (`annotation`,
+ * `variantId`, `variantProperties`) as they are before the write, so a
+ * later change of the same plan still sets its own. Components the plan
+ * creates, deletes or restores are left out.
+ */
+export function touchComponents(
+  file: ReplicaFile,
+  changes: readonly Change[],
+  now: Date = new Date(),
+): Change[] {
+  const ids = new Map<Uuid, Change[]>();
+  const skip = new Set<Uuid>();
+  for (const c of changes) {
+    const r = c as unknown as Rec;
+    if (
+      r['type'] === 'add-component' ||
+      r['type'] === 'del-component' ||
+      r['type'] === 'restore-component' ||
+      r['type'] === 'purge-component'
+    )
+      skip.add(r['id'] as Uuid);
+    for (const id of componentsChanged(file, c)) {
+      const list = ids.get(id) ?? [];
+      list.push(c);
+      ids.set(id, list);
+    }
+  }
+  const out: Change[] = [];
+  for (const [id, by] of ids) {
+    if (skip.has(id)) continue;
+    const comp = getComponent(file, id);
+    if (!comp) continue;
+    if (movesMainRigidly(file, comp, by)) continue;
+    const touch: Rec = { type: 'mod-component', id, modifiedAt: now.toISOString() };
+    if (comp.annotation !== undefined && comp.annotation !== null)
+      touch['annotation'] = comp.annotation;
+    if (comp.variantId) touch['variantId'] = comp.variantId;
+    if (comp.variantProperties !== undefined && comp.variantProperties !== null)
+      touch['variantProperties'] = structuredClone(comp.variantProperties);
+    out.push(touch as unknown as Change);
+  }
+  return out;
+}

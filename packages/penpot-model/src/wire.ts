@@ -493,12 +493,18 @@ export function changeToTransit(
 
   let out: Record<string, unknown>;
   if (change.type === 'mod-obj') {
-    const shapeType = types.get(change.id) ?? opts.shapeType?.(change.id);
+    let shapeType = types.get(change.id) ?? opts.shapeType?.(change.id);
     const { operations, ...rest } = change;
     out = object(rest, defOf(schema), RAW, path) as Record<string, unknown>;
-    out['operations'] = operations.map((op, i) =>
-      operation(op, shapeType, `${path}.operations[${i}]`),
-    );
+    out['operations'] = operations.map((op, i) => {
+      const encoded = operation(op, shapeType, `${path}.operations[${i}]`);
+      // a type change (group → bool, bool → path…): later values are of the new type
+      if (op.type === 'set' && toCamel(op.attr) === 'type' && typeof op.val === 'string') {
+        shapeType = op.val as ShapeType;
+        types.set(change.id, shapeType);
+      }
+      return encoded;
+    });
   } else {
     out = object(c, defOf(schema), change.type === 'add-obj' ? DECODED : RAW, path) as Record<
       string,

@@ -62,7 +62,7 @@ describe('op specs', () => {
 
   it('an op that is not an object or not known lists the valid ops', () => {
     expect(checkOps('pages', [{ op: 'rename-page', pageId: 'p' }, 3])).toEqual([
-      'op #0: unknown op string "rename-page"; pages ops: create rename duplicate delete move set-background create-file rename-file',
+      'op #0: unknown op string "rename-page"; pages ops: create rename duplicate delete move set-background create-file rename-file duplicate-file move-file delete-file restore-file save-version restore-version rename-version delete-version lock-version unlock-version',
       'op #1: must be an object {op, …}, got number 3',
     ]);
   });
@@ -133,5 +133,8 @@ describe('op specs', () => {
     expect(signature('edit', 'rename')).toBe(
       '{ids?: id|[ids], selector?: selector, name: str} (one of ids/selector)',
     );
+    // expect / confirm are said once for edit and components; other tools' own confirm stays
+    expect(opsHelp('edit')).toContain('also takes `expect?: num`');
+    expect(signature('pages', 'delete-file')).toContain('confirm?: str');
   });
 });

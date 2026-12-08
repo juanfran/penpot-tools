@@ -24,6 +24,7 @@ import {
   stringify as stringifyTransit,
   type Change,
   encodeUpdateFileBody,
+  toCamel,
   toKebab,
   type DecodeOptions,
   type ShapeType,
@@ -32,15 +33,29 @@ import {
 import type { FileData, Page, Uuid } from '@penpot-tools/converter/types';
 import type { PenpotWriteClient, ReplicaFile, UpdateFileResponse } from '../types.ts';
 import { PenpotApiError, PenpotNetworkError, type PenpotErrorBody } from './errors.ts';
-import { featuresFromError, KNOWN_FEATURES, NEVER_DECLARE } from './features.ts';
+import { assertDecodedFileData } from './file-data.ts';
+import { featuresFromError, isKnownFeature, KNOWN_FEATURES, NEVER_DECLARE } from './features.ts';
 import { sniffImageType, type ImageType } from './media.ts';
 import { dtcgFromFile, tokensLibFromTransit } from './tokens.ts';
+import {
+  parsePenpotFlags,
+  resolveEditorRenderer,
+  flagOn,
+  type ResolvedRenderer,
+} from './editor-renderer.ts';
 
 export const CLIENT_VERSION = '0.1.0';
 export const DEFAULT_CLIENT_NAME = `penpot-tools/${CLIENT_VERSION}`;
 
 /** Session id Penpot uses for its own auto-repair commits (files_update.clj). */
 export const REPAIR_SESSION_ID = 'a11c0de5-0000-4000-8000-000000000001';
+/** How long a failed read behind `editorRenderer` (config.js, profile, team) is trusted before it is retried. */
+const RENDERER_RETRY_MS = 10_000;
+
+/** What a {@link PenpotClientOptions.onWarning} notice is about. */
+export type ClientWarning =
+  | { kind: 'unknown-feature'; fileId: Uuid; feature: string }
+  | { kind: 'no-partial-saves' };
 
 export interface PenpotClientOptions {
   /** Instance root, e.g. `http://localhost:3450` or `https://design.penpot.app`. */
@@ -57,8 +72,13 @@ export interface PenpotClientOptions {
   maxFeatureRetries?: number;
   /** Per-request timeout in ms (default: none). */
   timeoutMs?: number;
-  /** Non-fatal notices (e.g. the team uses a feature we do not know). */
-  onWarning?: (message: string) => void;
+  /**
+   * Non-fatal notices (e.g. the team uses a feature we do not know), with
+   * a typed {@link ClientWarning} so a caller can group or deduplicate them.
+   * Each fires once per client: for an unknown feature on later reads, ask
+   * {@link PenpotClient.unknownFeatures}.
+   */
+  onWarning?: (message: string, warning: ClientWarning) => void;
   /** Encoding of `update-file` bodies (default `transit`; see {@link UpdateFileArgs.wire}). */
   wire?: 'transit' | 'json';
   /**
@@ -235,6 +255,10 @@ interface FileInfo {
   etag?: string;
   /** Shape id → type, from the last read plus what we added since. */
   shapeTypes?: Map<string, ShapeType>;
+  /** Page id → the shape ids `shapeTypes` holds for it (a deleted page drops them). */
+  shapePages?: Map<string, Set<string>>;
+  /** Unknown features the backend demanded for this file (`feature-not-supported`). */
+  demanded?: Set<string>;
 }
 
 export class PenpotClient implements PenpotWriteClient {
@@ -245,15 +269,30 @@ export class PenpotClient implements PenpotWriteClient {
   private readonly initialFeatures: readonly string[];
   private readonly maxFeatureRetries: number;
   private readonly timeoutMs: number | undefined;
-  private readonly warn: (m: string) => void;
+  private readonly warn: (m: string, w: ClientWarning) => void;
   private readonly wire: 'transit' | 'json';
   private readonly files = new Map<Uuid, FileInfo>();
   /** Features learned from any negotiation, used as the start for files never seen. */
   private readonly learned = new Set<string>();
+  /** Team id → unknown features its files made us declare. */
+  private readonly teamUnknown = new Map<Uuid, Set<string>>();
   /** Partial-save support: forced by the options, else probed once on demand. */
   private partialSavesProbe: Promise<boolean> | undefined;
   /** `get-file-tokens` exists (Penpot ≥ 2.20); learned from its first 404. */
   private fileTokensRpc = true;
+  /** The instance's `penpotFlags` (kept once read). */
+  private flagsProbe:
+    | {
+        at: number;
+        ok: boolean | undefined;
+        p: Promise<{ ok: boolean; value: string | undefined }>;
+      }
+    | undefined;
+  /** Team id ('' = none, or the team does not decide) → the editor renderer, with when it was resolved. */
+  private readonly rendererCache = new Map<
+    string,
+    { at: number; ttl: number; p: Promise<ResolvedRenderer> }
+  >();
 
   constructor(opts: PenpotClientOptions) {
     if (!opts.baseUrl) throw new Error('PenpotClient: baseUrl is required');
@@ -328,7 +367,14 @@ export class PenpotClient implements PenpotWriteClient {
     }
     const text = await res.text();
     const isTransit = (res.headers.get('content-type') ?? '').includes('transit');
-    if (!res.ok) throw new PenpotApiError(method, res.status, decodeErrorBody(text, isTransit));
+    if (!res.ok) {
+      const err = new PenpotApiError(method, res.status, decodeErrorBody(text, isTransit));
+      const b = (body ?? {}) as { fileId?: unknown; id?: unknown };
+      const fid =
+        typeof b.fileId === 'string' ? b.fileId : method.includes('file') ? b.id : undefined;
+      if (typeof fid === 'string') err.fileId = fid;
+      throw err;
+    }
     let data: unknown;
     if (text.length === 0) data = null;
     else if (isTransit) data = parseTransit(text, opts.decode ?? JSON_COMPAT);
@@ -355,6 +401,23 @@ export class PenpotClient implements PenpotWriteClient {
   /** Features stored on the file itself, as of the last read (not what we declare). */
   fileFeatures(fileId: Uuid): string[] | undefined {
     return this.files.get(fileId)?.fileFeatures;
+  }
+
+  /**
+   * Features of `fileId` or of its team that penpot-tools does not know
+   * ({@link isKnownFeature}): stored on the file, or demanded by the backend
+   * for it or for another file of its team. Such a feature (a newer Penpot)
+   * may store data the engine neither reads nor preserves. Empty until the
+   * file was read; sorted.
+   */
+  unknownFeatures(fileId: Uuid): string[] {
+    const info = this.files.get(fileId);
+    if (!info) return [];
+    const out = new Set<string>();
+    for (const f of info.fileFeatures ?? []) if (!isKnownFeature(f)) out.add(f);
+    for (const f of info.demanded ?? []) out.add(f);
+    for (const f of (info.teamId && this.teamUnknown.get(info.teamId)) || []) out.add(f);
+    return [...out].sort();
   }
 
   /**
@@ -387,10 +450,12 @@ export class PenpotClient implements PenpotWriteClient {
         if (named.length === 0) throw e;
         for (const f of named) {
           this.learned.add(f);
-          if (!KNOWN_FEATURES.includes(f)) {
+          if (!isKnownFeature(f)) {
+            (this.info(fileId).demanded ??= new Set()).add(f);
             this.warn(
               `Penpot team of file ${fileId} uses feature "${f}", unknown to penpot-tools ${CLIENT_VERSION}; ` +
                 'declared it to keep working, but data that depends on it may not be handled.',
+              { kind: 'unknown-feature', fileId, feature: f },
             );
           }
         }
@@ -447,6 +512,7 @@ export class PenpotClient implements PenpotWriteClient {
     if (res.status === 304) return null;
     const raw = res.data;
     const data = (raw['data'] ?? {}) as Record<string, unknown>;
+    assertDecodedFileData(fileId, data);
     const tokens = tokensLibFromTransit(data['tokensLib']);
     delete data['tokensLib'];
     const file: ReplicaFile = {
@@ -463,10 +529,16 @@ export class PenpotClient implements PenpotWriteClient {
     info.fileFeatures = Array.isArray(raw['features']) ? (raw['features'] as string[]) : undefined;
     info.projectId = file.projectId ?? info.projectId;
     info.teamId = file.teamId ?? info.teamId;
+    if (info.teamId && info.demanded?.size) {
+      let team = this.teamUnknown.get(info.teamId);
+      if (!team) this.teamUnknown.set(info.teamId, (team = new Set()));
+      for (const f of info.demanded) team.add(f);
+    }
     info.revn = file.revn;
     info.vern = file.vern;
     info.etag = res.headers.get('etag') ?? undefined;
-    info.shapeTypes = collectShapeTypes(file.data);
+    info.shapePages = new Map();
+    info.shapeTypes = collectShapeTypes(file.data, info.shapePages);
     return file;
   }
 
@@ -565,14 +637,11 @@ export class PenpotClient implements PenpotWriteClient {
       const savedChanges = commits
         ? commits.filter((c) => !rejectedSet.has(c.commitId)).flatMap((c) => c.changes)
         : args.changes;
-      for (const c of savedChanges) {
-        if (c.type === 'add-obj') info.shapeTypes.set(c.id, c.obj.type as ShapeType);
-        if (c.type === 'add-page' && c.page) {
-          for (const [id, o] of Object.entries(c.page.objects ?? {})) {
-            info.shapeTypes.set(id, (o as { type: ShapeType }).type);
-          }
-        }
-      }
+      // what others saved meanwhile, then ours
+      for (const l of allLagged)
+        if (l.sessionId !== sessionId)
+          trackShapeTypes(info.shapeTypes, l.changes ?? [], info.shapePages);
+      trackShapeTypes(info.shapeTypes, savedChanges, info.shapePages);
     }
 
     const result: PenpotUpdateResult = {
@@ -589,6 +658,75 @@ export class PenpotClient implements PenpotWriteClient {
     if (rejected) result.rejected = rejected;
     if (emulated) result.emulatedCommits = true;
     return result;
+  }
+
+  /**
+   * Which renderer (and layout) the editor runs for this token's user in
+   * `teamId` (`editor-renderer.ts`): the instance flags, the profile's
+   * renderer setting and, only when they leave it to the team (no renderer
+   * switch, no instance-wide `feature-render-wasm`), the team's
+   * `render-wasm/v1`. Cached for a minute (the setting can change), per team
+   * only when the team decides; the instance flags are read once per client
+   * (they change only with a redeploy). A read that fails counts as Penpot's
+   * default for what it lacks and is cached for {@link RENDERER_RETRY_MS}
+   * only, so it is retried soon without one per write.
+   */
+  async editorRenderer(teamId?: Uuid): Promise<ResolvedRenderer> {
+    const flags = await this.instanceFlags();
+    const switchOn = flagOn(flags.value, 'render-switch');
+    const teamDecides = !switchOn && !flagOn(flags.value, 'feature-render-wasm');
+    const key = teamDecides ? (teamId ?? '') : '';
+    const hit = this.rendererCache.get(key);
+    if (hit && Date.now() - hit.at < hit.ttl) return hit.p;
+    let failed = !flags.ok;
+    const entry = { at: Date.now(), ttl: 60_000, p: Promise.resolve(resolveEditorRenderer({})) };
+    entry.p = (async () => {
+      const profile = switchOn
+        ? await this.rpc<{ props?: Record<string, unknown> }>('get-profile').catch(() => {
+            failed = true;
+            return undefined;
+          })
+        : undefined;
+      let teamFeatures: string[] | undefined;
+      if (teamId && teamDecides) {
+        const team = await this.rpc<{ features?: string[] }>('get-team', { id: teamId }).catch(
+          () => {
+            failed = true;
+            return undefined;
+          },
+        );
+        teamFeatures = team?.features;
+      }
+      if (failed) entry.ttl = RENDERER_RETRY_MS;
+      return resolveEditorRenderer({
+        flags: flags.value,
+        profileRenderer: profile?.props?.['renderer'],
+        teamFeatures,
+      });
+    })();
+    this.rendererCache.set(key, entry);
+    return entry.p;
+  }
+
+  /** The instance's `penpotFlags` from `/js/config.js`, kept once read (a failed read is retried after {@link RENDERER_RETRY_MS}). */
+  private async instanceFlags(): Promise<{ ok: boolean; value: string | undefined }> {
+    const cur = this.flagsProbe;
+    if (cur && (cur.ok !== false || Date.now() - cur.at < RENDERER_RETRY_MS)) return cur.p;
+    const probe = {
+      at: Date.now(),
+      ok: undefined as boolean | undefined,
+      p: this.fetchImpl(`${this.baseUrl}/js/config.js`)
+        .then(async (r) =>
+          r.ok
+            ? { ok: true, value: parsePenpotFlags(await r.text()) }
+            : { ok: false, value: undefined },
+        )
+        .catch(() => ({ ok: false, value: undefined })),
+    };
+    this.flagsProbe = probe;
+    const res = await probe.p;
+    probe.ok = res.ok;
+    return res;
   }
 
   /**
@@ -614,6 +752,7 @@ export class PenpotClient implements PenpotWriteClient {
         if (e.status === 404) {
           this.warn(
             'Penpot backend has no partial saves (< 2.20): multi-commit writes are sent one commit per request when one fails.',
+            { kind: 'no-partial-saves' },
           );
           return false;
         }
@@ -846,15 +985,82 @@ function toJsonWire(c: Change): Change {
   };
 }
 
+/**
+ * Keep the per-file shape types the validator and the wire read in step with
+ * saved changes: shapes added (`add-obj`, `add-page`), retyped (`mod-obj` set
+ * `type`: group ↔ bool, flatten to path, and their undo) or deleted. A later
+ * write in the same session validates against the types Penpot now stores.
+ */
+function trackShapeTypes(
+  types: Map<string, ShapeType>,
+  changes: readonly Change[],
+  pages?: Map<string, Set<string>>,
+): void {
+  const onPage = (pageId: unknown, id: string) => {
+    if (!pages || typeof pageId !== 'string') return;
+    const set = pages.get(pageId) ?? new Set<string>();
+    set.add(id);
+    pages.set(pageId, set);
+  };
+  for (const c of changes as unknown as Array<Record<string, unknown>>) {
+    switch (c['type']) {
+      case 'add-obj': {
+        const obj = c['obj'] as { type?: unknown } | undefined;
+        if (typeof obj?.type === 'string') {
+          types.set(c['id'] as string, obj.type as ShapeType);
+          onPage(c['pageId'], c['id'] as string);
+        }
+        break;
+      }
+      case 'add-page': {
+        const page = c['page'] as
+          | { id?: unknown; objects?: Record<string, { type?: unknown }> }
+          | undefined;
+        const pageId = page?.id ?? c['id'];
+        for (const [id, o] of Object.entries(page?.objects ?? {}))
+          if (typeof o?.type === 'string') {
+            types.set(id, o.type as ShapeType);
+            onPage(pageId, id);
+          }
+        break;
+      }
+      case 'del-page':
+        for (const id of pages?.get(c['id'] as string) ?? []) types.delete(id);
+        pages?.delete(c['id'] as string);
+        break;
+      case 'mod-obj':
+        for (const op of (c['operations'] as Array<Record<string, unknown>> | undefined) ?? []) {
+          if (op['type'] !== 'set' || typeof op['attr'] !== 'string') continue;
+          if (toCamel(op['attr']) === 'type' && typeof op['val'] === 'string')
+            types.set(c['id'] as string, op['val'].replace(/^:/, '') as ShapeType);
+        }
+        break;
+      case 'del-obj':
+        types.delete(c['id'] as string);
+        break;
+    }
+  }
+}
+
 /** Shape id → type for every page and component of a file. */
-function collectShapeTypes(data: FileData): Map<string, ShapeType> {
+function collectShapeTypes(
+  data: FileData,
+  pages?: Map<string, Set<string>>,
+): Map<string, ShapeType> {
   const out = new Map<string, ShapeType>();
-  const add = (objects: Record<string, { type?: unknown }> | undefined) => {
+  const add = (objects: Record<string, { type?: unknown }> | undefined, ids?: Set<string>) => {
     for (const [id, o] of Object.entries(objects ?? {})) {
-      if (typeof o?.type === 'string') out.set(id, o.type as ShapeType);
+      if (typeof o?.type === 'string') {
+        out.set(id, o.type as ShapeType);
+        ids?.add(id);
+      }
     }
   };
-  for (const page of Object.values(data.pagesIndex ?? {})) add(page.objects as never);
+  for (const [pageId, page] of Object.entries(data.pagesIndex ?? {})) {
+    const ids = new Set<string>();
+    add(page.objects as never, ids);
+    pages?.set(pageId, ids);
+  }
   for (const comp of Object.values(
     (data as { components?: Record<string, { objects?: unknown }> }).components ?? {},
   )) {

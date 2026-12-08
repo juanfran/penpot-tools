@@ -1,7 +1,8 @@
-import { readFileSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFileSync, statSync, type Stats } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { CLIENT_NAME } from './client-name.ts';
 
 export interface McpSelection {
   fileId: string;
@@ -17,7 +18,10 @@ export interface McpState {
   /** Optional declaration of what `token` may do (see `TokenKind`). */
   tokenKind?: string;
   selection?: McpSelection;
+  /** Any change of the file (login, token, selection, shape click). */
   updatedAt?: string;
+  /** When the user last opened another file or page (the viewer writes it; older viewers do not). */
+  selectionChangedAt?: string;
 }
 
 export function getStateFilePath(): string {
@@ -39,20 +43,16 @@ let warnedLoosePath: string | null = null;
  * users. The MCP only reads, so it warns once on stderr (stdout is the MCP
  * protocol channel) instead of changing someone else's file.
  */
-function warnIfShared(path: string): void {
+function warnIfShared(path: string, st: Stats): void {
   if (process.platform === 'win32' || warnedLoosePath === path) return;
-  try {
-    const mode = statSync(path).mode & 0o777;
-    if ((mode & 0o077) === 0) return;
-    warnedLoosePath = path;
-    process.stderr.write(
-      `[penpot-tools-mcp] Warning: ${path} has mode ${mode.toString(8).padStart(4, '0')}, so ` +
-        `other users on this machine can read the Penpot access token in it. Run ` +
-        `\`chmod 600 ${path}\` (the viewer also fixes it the next time it saves).\n`,
-    );
-  } catch {
-    /* missing file: nothing to warn about */
-  }
+  const mode = st.mode & 0o777;
+  if ((mode & 0o077) === 0) return;
+  warnedLoosePath = path;
+  process.stderr.write(
+    `[penpot-tools-mcp] Warning: ${path} has mode ${mode.toString(8).padStart(4, '0')}, so ` +
+      `other users on this machine can read the Penpot access token in it. Run ` +
+      `\`chmod 600 ${path}\` (the viewer also fixes it the next time it saves).\n`,
+  );
 }
 
 /** Test hook: let `warnIfShared` warn again. */
@@ -60,14 +60,81 @@ export function _resetStateWarnings(): void {
   warnedLoosePath = null;
 }
 
+/**
+ * The last state read whole from each path. A file that exists but cannot be
+ * read or is not JSON (the viewer rewriting it, corrupt) reads as that: its
+ * token, instance and selection stand until the file reads again.
+ */
+const lastReadable = new Map<string, McpState>();
+
+/**
+ * The state parsed from each path, by the file's stat then: a call reads the
+ * state many times, and an unchanged file is not read again. Only a file
+ * that had not changed for {@link SETTLED_MS} when it was read is kept: a
+ * file system whose timestamps are coarse can change it again within the
+ * same mtime, so a recent one is read every time.
+ */
+const parsedByStat = new Map<string, { key: string; state: McpState }>();
+const SETTLED_MS = 2_000;
+const statKey = (st: Stats) => `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+
+function unchanged(path: string, st: Stats): McpState | undefined {
+  const hit = parsedByStat.get(path);
+  return hit?.key === statKey(st) ? hit.state : undefined;
+}
+
+/** Parse what was read (`st`: the stat taken before reading it). */
+function readFrom(path: string, st: Stats, raw: string): { state: McpState; unreadable: boolean } {
+  warnIfShared(path, st);
+  const state = parsed(path, raw);
+  if (!state) {
+    parsedByStat.delete(path);
+    return failed(path, undefined);
+  }
+  if (Date.now() - st.mtimeMs > SETTLED_MS) parsedByStat.set(path, { key: statKey(st), state });
+  else parsedByStat.delete(path);
+  return { state, unreadable: false };
+}
+
+function parsed(path: string, raw: string): McpState | undefined {
+  try {
+    const state = JSON.parse(raw) as unknown;
+    if (!state || typeof state !== 'object' || Array.isArray(state)) return undefined;
+    lastReadable.set(path, state as McpState);
+    return state as McpState;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A read failed: missing (empty state) or unreadable (the last state read stands). */
+function failed(path: string, err: unknown): { state: McpState; unreadable: boolean } {
+  parsedByStat.delete(path);
+  if ((err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+    lastReadable.delete(path);
+    return { state: {}, unreadable: false };
+  }
+  return { state: lastReadable.get(path) ?? {}, unreadable: true };
+}
+
 export async function readState(): Promise<McpState> {
+  return (await readStateChecked()).state;
+}
+
+/**
+ * The state, and whether it could not be read: a file that exists but is
+ * unreadable or not JSON (being rewritten, corrupt) gives the last state read
+ * from it. A missing file is readable (empty state).
+ */
+export async function readStateChecked(): Promise<{ state: McpState; unreadable: boolean }> {
   const path = getStateFilePath();
   try {
-    const raw = await readFile(path, 'utf8');
-    warnIfShared(path);
-    return JSON.parse(raw) as McpState;
-  } catch {
-    return {};
+    const st = await stat(path);
+    const known = unchanged(path, st);
+    if (known) return { state: known, unreadable: false };
+    return readFrom(path, st, await readFile(path, 'utf8'));
+  } catch (err) {
+    return failed(path, err);
   }
 }
 
@@ -75,11 +142,10 @@ export async function readState(): Promise<McpState> {
 export function readStateSync(): McpState {
   const path = getStateFilePath();
   try {
-    const raw = readFileSync(path, 'utf8');
-    warnIfShared(path);
-    return JSON.parse(raw) as McpState;
-  } catch {
-    return {};
+    const st = statSync(path);
+    return unchanged(path, st) ?? readFrom(path, st, readFileSync(path, 'utf8')).state;
+  } catch (err) {
+    return failed(path, err).state;
   }
 }
 
@@ -219,7 +285,6 @@ export function getStateBaseUrl(): string {
   return base.replace(/\/+$/, '');
 }
 
-const CLIENT_HEADER = 'penpot-tools-mcp/0.1.0';
 const PROBE_TIMEOUT_MS = 10_000;
 const ANONYMOUS_PROFILE_ID = '00000000-0000-0000-0000-000000000000';
 
@@ -240,7 +305,7 @@ async function getJson(
       headers: {
         Authorization: `Token ${token}`,
         Accept: 'application/json',
-        'x-client': CLIENT_HEADER,
+        'x-client': CLIENT_NAME,
       },
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });

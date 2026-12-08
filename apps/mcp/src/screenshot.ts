@@ -3,7 +3,7 @@ import { lstat, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { sharedChromium, type Browser } from '@penpot-tools/chromium';
 import { CHROMIUM_ARGS } from './render/browser.ts';
-import { clampRegion, type Box, type RenderRegion } from './render/plan.ts';
+import { clampRegion, pageRegionIn, type Box, type RenderRegion } from './render/plan.ts';
 
 /**
  * Tailwind v3 preflight reset, copied from the converter's `intengration/mount.ts`.
@@ -85,7 +85,7 @@ export interface ScreenshotInput {
   fontsCss: string;
   tokensCss: string;
   background?: string;
-  /** Hard cap on viewport width / height in CSS px to keep payloads bounded. */
+  /** Caps on the image (CSS px): the content is scaled down to fit both, never cropped. */
   maxWidth?: number;
   maxHeight?: number;
   /** Device pixels per CSS px. Default 1, so the PNG has the design's size. */
@@ -94,6 +94,8 @@ export interface ScreenshotInput {
   fullSize?: boolean;
   /** Only this window of the content (CSS px from its top-left); the caps still apply. */
   region?: RenderRegion;
+  /** Only this box of the page (canvas px; ignored with `region`): a write's touched boards. */
+  pageRegion?: Box;
 }
 
 export interface ScreenshotOutput {
@@ -116,6 +118,8 @@ export interface ScreenshotOutput {
 export interface OutputPathOptions {
   /** Replace an existing regular file. Symbolic links are always refused. */
   overwrite?: boolean;
+  /** Extensions the path may end in (default: `png`). Empty: any. */
+  extensions?: readonly string[];
 }
 
 /**
@@ -125,13 +129,16 @@ export interface OutputPathOptions {
  */
 export async function prepareOutputPath(
   outputPath: string,
-  { overwrite = false }: OutputPathOptions = {},
+  { overwrite = false, extensions = ['png'] }: OutputPathOptions = {},
 ): Promise<string> {
   if (!isAbsolute(outputPath)) {
     throw new Error(`outputPath must be an absolute path, got "${outputPath}".`);
   }
-  if (!/\.png$/i.test(outputPath)) {
-    throw new Error(`outputPath must end in .png, got "${outputPath}".`);
+  const ext = /\.([a-z0-9]+)$/i.exec(outputPath)?.[1]?.toLowerCase() ?? '';
+  if (extensions.length && !extensions.includes(ext)) {
+    throw new Error(
+      `outputPath must end in ${extensions.map((e) => `.${e}`).join(' or ')}, got "${outputPath}".`,
+    );
   }
   const target = resolve(outputPath);
   const stat = await lstat(target).catch((err: NodeJS.ErrnoException) => {
@@ -159,8 +166,16 @@ export async function saveScreenshot(
   outputPath: string,
   options: OutputPathOptions = {},
 ): Promise<{ path: string; bytes: number }> {
+  return saveBytes(Buffer.from(shot.base64, 'base64'), outputPath, options);
+}
+
+/** `saveScreenshot` for any bytes (`extensions` decides what the path may end in). */
+export async function saveBytes(
+  data: Buffer,
+  outputPath: string,
+  options: OutputPathOptions = {},
+): Promise<{ path: string; bytes: number }> {
   const target = await prepareOutputPath(outputPath, options);
-  const data = Buffer.from(shot.base64, 'base64');
   await mkdir(dirname(target), { recursive: true });
   // O_NOFOLLOW / O_EXCL close the gap between the check above and the write.
   const flags =
@@ -190,7 +205,8 @@ export interface McpTextBlock {
 export interface McpImageBlock {
   type: 'image';
   data: string;
-  mimeType: 'image/png';
+  /** PNG for renders; `download_asset` also returns jpeg, gif and webp. */
+  mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
 }
 export type McpContentBlock = McpTextBlock | McpImageBlock;
 
@@ -382,7 +398,7 @@ const MEASURE_SOURCE = `(() => {
     root.style.width = width + 'px';
     root.style.height = height + 'px';
   }
-  return { width, height };
+  return { width, height, x: total.l - cRect.left, y: total.t - cRect.top };
 })()`;
 
 /**
@@ -467,13 +483,29 @@ async function renderIn(
       );
     });
 
-    const box = (await page.evaluate(MEASURE_SOURCE)) as { width: number; height: number } | null;
+    const box = (await page.evaluate(MEASURE_SOURCE)) as {
+      width: number;
+      height: number;
+      x: number;
+      y: number;
+    } | null;
 
     if (!box) {
       throw new Error('Could not measure rendered content (empty bounding box).');
     }
 
-    const region = input.region ? clampRegion(input.region, box.width, box.height) : undefined;
+    // the content's top-left is (box.x, box.y) on the page: a page box is a window of it
+    const wanted =
+      input.region ??
+      (input.pageRegion
+        ? pageRegionIn(input.pageRegion, {
+            x: box.x,
+            y: box.y,
+            width: box.width,
+            height: box.height,
+          })
+        : undefined);
+    const region = wanted ? clampRegion(wanted, box.width, box.height) : undefined;
     const view = region ?? { x: 0, y: 0, width: box.width, height: box.height };
     if (input.fullSize) {
       const devW = Math.ceil(view.width * scale);
@@ -497,17 +529,20 @@ async function renderIn(
     const maxH = input.fullSize
       ? view.height
       : Math.max(1, input.maxHeight ?? DEFAULT_SCREENSHOT_MAX_HEIGHT);
-    const width = Math.ceil(Math.min(view.width, maxW));
-    const height = Math.ceil(Math.min(view.height, maxH));
-    const trimmed = width < view.width || height < view.height;
+    // Scaled down to fit both caps (each axis on its own), never cropped.
+    const fit = Math.min(1, maxW / view.width, maxH / view.height);
+    const width = Math.max(1, Math.round(view.width * fit));
+    const height = Math.max(1, Math.round(view.height * fit));
 
-    if (region) {
+    if (region || fit < 1) {
       await page.evaluate(
-        ([x, y]) => {
+        ([x, y, k]) => {
           const root = document.getElementById('penpot-root');
-          if (root) root.style.transform = `translate(${-x}px, ${-y}px)`;
+          if (!root) return;
+          root.style.transformOrigin = '0 0';
+          root.style.transform = `scale(${k}) translate(${-x}px, ${-y}px)`;
         },
-        [region.x, region.y] as const,
+        [region?.x ?? 0, region?.y ?? 0, fit] as const,
       );
     }
     await page.setViewportSize({ width, height });
@@ -522,13 +557,13 @@ async function renderIn(
       base64: buffer.toString('base64'),
       pixelWidth: buffer.readUInt32BE(16),
       pixelHeight: buffer.readUInt32BE(20),
-      width,
-      height,
+      width: Math.round(view.width),
+      height: Math.round(view.height),
       fullWidth: box.width,
       fullHeight: box.height,
-      trimmed,
+      trimmed: false,
       ...(region ? { region } : {}),
-      scale,
+      scale: scale * fit,
     };
   } finally {
     await context.close();

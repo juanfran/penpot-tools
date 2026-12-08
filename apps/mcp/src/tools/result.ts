@@ -2,10 +2,16 @@
  * Tool results and error mapping. Every handler is wrapped in `guard`: a
  * thrown error becomes an `isError` result whose text the agent can act on
  * (Penpot answers through `explainPenpotError`, planner refusals listing
- * every issue).
+ * every issue), and the engine notices of the call (`call-notices.ts`) are
+ * attached to its result as `warning:` lines.
  */
 import { PenpotApiError, PenpotNetworkError } from '@penpot-tools/penpot-edit';
+import { callTarget, sourceText, takeCallNotices, withCallNotices } from '../call-notices.ts';
 import type { McpContentBlock } from '../screenshot.ts';
+import { applyPenpotUrl } from '../penpot-url.ts';
+import { OPS_TOPIC } from './write/op-specs.ts';
+import { seeLine } from '../resources.ts';
+import { fileNotFound } from '../session.ts';
 import { explainPenpotError, noteTokenAnswer, PenpotAccessError } from '../state.ts';
 
 export interface ToolResult {
@@ -31,18 +37,19 @@ function issuesOf(err: unknown): string[] | undefined {
 }
 
 /** Appended to every Penpot 404 (a deleted file, a stale viewer selection, a wrong id). */
+/** `a, b, c +N more`: the first `max` items. */
+export const firstOf = (items: readonly string[], max: number) =>
+  items.slice(0, max).join(', ') + (items.length > max ? ` +${items.length - max} more` : '');
+
+/** `a, b, c, …`: the first `max` items. */
+export const firstOfElided = (items: readonly string[], max: number) =>
+  items.slice(0, max).join(', ') + (items.length > max ? ', …' : '');
+
 export const LIST_FILES_HINT =
   'If the file was deleted or the viewer selection is stale, list_files lists the files this token can open (pass fileId/pageId).';
 
 /** The guide topic of each write tool's refusals (`penpot://guide/<topic>`). */
-const TOOL_TOPIC: Record<string, string> = {
-  write_markup: 'markup',
-  edit: 'edit',
-  pages: 'edit',
-  components: 'components',
-  tokens: 'tokens',
-  library: 'tokens',
-};
+const TOOL_TOPIC: Record<string, string> = { ...OPS_TOPIC, write_markup: 'markup' };
 
 /**
  * `see: …` after a refusal: the resource that explains it, so the agent
@@ -60,7 +67,7 @@ export function seeAlso(tool: string, err: unknown, text: string): string {
     if (tool !== 'components' && /\b(component|copy|copies|variants?)\b/i.test(text))
       refs.push('penpot://guide/components');
   }
-  return refs.length ? `\nsee: ${refs.join(', ')}` : '';
+  return refs.length ? `\n${seeLine(refs)}` : '';
 }
 
 export function errorText(err: unknown, tool: string): string {
@@ -94,20 +101,65 @@ export function errorText(err: unknown, tool: string): string {
   return `${tool}: ${err instanceof Error ? err.message : String(err)}`;
 }
 
+/**
+ * A "not found" error names the file the call acted on and where it came
+ * from (a layer or page missing from the file the agent did not mean).
+ */
+function withTarget(text: string): string {
+  const t = callTarget();
+  if (!t || !/not found|not on page|no longer exists/i.test(text) || text.includes(t.fileId))
+    return text;
+  return `${text}\n(looked in file ${t.fileId}: ${sourceText(t)}; pass fileId for another)`;
+}
+
+const GUARDED = new WeakSet<object>();
+
+/** Whether `fn` is a {@link guard}ed tool handler (`createServer` refuses any other). */
+export function isGuarded(fn: unknown): boolean {
+  return typeof fn === 'function' && GUARDED.has(fn);
+}
+
 export function guard<A>(
   tool: string,
   handler: (args: A) => Promise<ToolResult>,
   opts: { token?: () => string | undefined } = {},
 ): (args: A) => Promise<ToolResult> {
-  return async (args: A) => {
-    try {
-      return await handler(args);
-    } catch (err) {
-      if (err instanceof PenpotApiError) {
-        const token = opts.token?.();
-        if (token) noteTokenAnswer(token, err.status, err.body);
+  const guarded = (args: A) =>
+    withCallNotices(async () => {
+      let result: ToolResult;
+      try {
+        // a Penpot link passed as fileId: its file, page and boards
+        applyPenpotUrl(tool, args);
+        result = await handler(args);
+      } catch (err) {
+        if (err instanceof PenpotApiError) {
+          const token = opts.token?.();
+          if (token) noteTokenAnswer(token, err.status, err.body);
+          // the session's file, when Penpot says that file is not there
+          if (err.status === 404) fileNotFound(err.fileId);
+        }
+        result = fail(withTarget(errorText(err, tool)));
       }
-      return fail(errorText(err, tool));
-    }
-  };
+      return withNotices(result, takeCallNotices());
+    });
+  GUARDED.add(guarded);
+  return guarded;
+}
+
+/**
+ * `notices` as `warning:` lines: after the error of a refusal (they may
+ * explain it), else in a text block before the result, so they are read
+ * first and JSON or markup results stay intact.
+ */
+export function withNotices(result: ToolResult, notices: readonly string[]): ToolResult {
+  if (!notices.length) return result;
+  const text = notices.map((n) => `warning: ${n}`).join('\n');
+  const first = result.content[0];
+  if (result.isError && first?.type === 'text') {
+    return {
+      ...result,
+      content: [{ ...first, text: `${first.text}\n${text}` }, ...result.content.slice(1)],
+    };
+  }
+  return { ...result, content: [{ type: 'text', text }, ...result.content] };
 }

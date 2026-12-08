@@ -28,6 +28,7 @@ import {
   type LintContext,
   type Rec,
 } from './context.ts';
+import { glyphBox } from './text.ts';
 
 const OPAQUE = 0.95;
 
@@ -100,6 +101,76 @@ export function checkOverlap(ctx: LintContext): void {
           { relatedId: String(lo.s['id']) as never },
         );
       }
+    }
+  }
+}
+
+/** Texts compared per top-level board at most (cost bound). */
+const MAX_TEXTS = 3000;
+const CELL = 128;
+
+/**
+ * Texts drawn over texts of other layers in the same top-level board (cards
+ * side by side whose texts collide, a card spilling into its neighbour):
+ * `warning`. Siblings are left to the rule above (a plain board) and to the
+ * layout. Glyph boxes, a spatial grid per top-level board, at most 3000
+ * texts per board.
+ */
+export function checkTextCollisions(ctx: LintContext): void {
+  const groups = new Map<string, Array<{ s: Rec; b: Box }>>();
+  for (const s of ctx.scope) {
+    if (s['type'] !== 'text' || ctx.hidden(s) || isRotated(s)) continue;
+    const anc = ctx.ancestors(s);
+    if (anc.some((a) => isRotated(a) || ctx.isArtwork(a))) continue;
+    const b = glyphBox(s) ?? boxOf(s);
+    if (!b || b.width <= 2 || b.height <= 2) continue;
+    // the top-level board (the ancestor right under the page root)
+    const top = anc.length >= 2 ? anc[anc.length - 2]! : s;
+    const k = String(top['id']);
+    const list = groups.get(k) ?? [];
+    if (list.length < MAX_TEXTS) list.push({ s, b });
+    groups.set(k, list);
+  }
+  for (const list of groups.values()) {
+    const grid = new Map<string, number[]>();
+    list.forEach((t, i) => {
+      for (let gx = Math.floor(t.b.x / CELL); gx <= Math.floor((t.b.x + t.b.width) / CELL); gx++)
+        for (
+          let gy = Math.floor(t.b.y / CELL);
+          gy <= Math.floor((t.b.y + t.b.height) / CELL);
+          gy++
+        ) {
+          const key = `${gx},${gy}`;
+          grid.set(key, [...(grid.get(key) ?? []), i]);
+        }
+    });
+    const seen = new Set<string>();
+    for (const idx of grid.values()) {
+      for (let a = 0; a < idx.length; a++)
+        for (let c = a + 1; c < idx.length; c++) {
+          const i = idx[a]!;
+          const j = idx[c]!;
+          const pair = `${i}|${j}`;
+          if (seen.has(pair)) continue;
+          seen.add(pair);
+          const lo = list[i]!;
+          const hi = list[j]!;
+          // siblings: checkOverlap (a plain board), the layout (a layout board)
+          if (ctx.parent(lo.s) === ctx.parent(hi.s)) continue;
+          const inter = intersection(lo.b, hi.b);
+          if (!inter || inter.width <= 2 || inter.height <= 2) continue;
+          if (area(inter) < Math.min(area(lo.b), area(hi.b)) * 0.1) continue;
+          ctx.report(
+            'unintended-overlap',
+            'warning',
+            hi.s,
+            `text overlaps text "${lo.s['name']}" by ${fmt(inter.width)}×${fmt(inter.height)}px`,
+            {
+              relatedId: String(lo.s['id']) as never,
+              fix: 'give the boxes holding them room (sizes, gaps), or let the texts wrap',
+            },
+          );
+        }
     }
   }
 }

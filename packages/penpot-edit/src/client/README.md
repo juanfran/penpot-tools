@@ -36,9 +36,13 @@ c.featuresFor(fileId) / c.fileFeatures(fileId) / c.lastEtag(fileId)
 - **Features** (`common/features.cljc`). The check is
   `team-enabled − declared − frontend-only − backend-only`; anything left →
   `feature-not-supported` (400) with `feature` and a hint listing all of
-  them. No `features` key = no check. Declaring `fdata/pointer-map` or
-  `fdata/objects-map` changes `get-file` to pointer/objects-map payloads, so
-  we never declare them. `create-file` _persists_ declared no-migration
+  them. No `features` key = no check. Declaring `fdata/pointer-map` makes
+  `get-file` send unresolved `penpot/pointer` fragments, so we never declare
+  it. `fdata/objects-map` is no longer negotiated since Penpot 2.20
+  (backend commit a474de4abf): a file stored with it always comes as
+  `penpot/objects-map/v2`, which penpot-model decodes to plain objects.
+  `getFile` refuses (`PenpotUndecodedDataError`) a file whose pages, page
+  objects or shapes are still encoded, rather than read them as empty. `create-file` _persists_ declared no-migration
   features on the file and the team, so we declare none there. In
   `update-file` they are only checked. We start from Penpot's defaults,
   learn from errors, cache per file and reuse for writes.

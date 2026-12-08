@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  compactStyleAttrs,
   declToTailwind,
+  pruneDeclarations,
   resolveTagOverrides,
   type SemanticRule,
   slugifyName,
@@ -224,7 +226,7 @@ describe('stylesToTailwind', () => {
     const html = `<div style="font-family: &quot;Inter&quot;, sans-serif"></div>`;
     // Quotes are stripped (Tailwind would otherwise reject the attribute);
     // spaces become `_` per Tailwind v4 arbitrary-value convention.
-    expect(stylesToTailwind(html, 'class')).toBe(`<div class="font-[Inter,_sans-serif]"></div>`);
+    expect(stylesToTailwind(html, 'class')).toBe(`<div class="font-[Inter,sans-serif]"></div>`);
   });
 
   it('drops style attributes with no parsable declarations', () => {
@@ -258,6 +260,10 @@ describe('declToTailwind — known mappings', () => {
     ['align-self', 'flex-start', 'self-start'],
     ['width', '100%', 'w-full'],
     ['height', '100%', 'h-full'],
+    ['width', 'fit-content', 'w-fit'],
+    ['height', 'fit-content', 'h-fit'],
+    ['min-width', '0', 'min-w-0'],
+    ['min-height', '0', 'min-h-0'],
     ['width', 'auto', 'w-auto'],
     ['border-radius', '50%', 'rounded-full'],
     ['font-weight', '400', 'font-normal'],
@@ -293,9 +299,9 @@ describe('declToTailwind — arbitrary values', () => {
 
   it('emits arbitrary colors and gradients without quoting', () => {
     expect(declToTailwind('background-color', '#ff0033')).toBe('bg-[#ff0033]');
-    expect(declToTailwind('color', 'rgb(0, 0, 0)')).toBe('text-[rgb(0,_0,_0)]');
+    expect(declToTailwind('color', 'rgb(0, 0, 0)')).toBe('text-[rgb(0,0,0)]');
     expect(declToTailwind('background-image', 'linear-gradient(to right, red, blue)')).toBe(
-      'bg-[image:linear-gradient(to_right,_red,_blue)]',
+      'bg-[image:linear-gradient(to_right,red,blue)]',
     );
   });
 
@@ -304,7 +310,7 @@ describe('declToTailwind — arbitrary values', () => {
       'shadow-[0_2px_8px_rgba(0,0,0,0.1)]',
     );
     expect(declToTailwind('transform', 'translate(10px, 20px) rotate(7deg)')).toBe(
-      '[transform:translate(10px,_20px)_rotate(7deg)]',
+      '[transform:translate(10px,20px)_rotate(7deg)]',
     );
   });
 
@@ -312,6 +318,39 @@ describe('declToTailwind — arbitrary values', () => {
     expect(declToTailwind('caret-color', '#fff')).toBe('[caret-color:#fff]');
     expect(declToTailwind('grid-template-columns', '1fr 2fr')).toBe(
       '[grid-template-columns:1fr_2fr]',
+    );
+  });
+
+  it('a var() on a utility Tailwind types by its look takes the arbitrary-property form', () => {
+    // text-[var(…)] would be read as a colour, dropping the font size
+    expect(declToTailwind('font-size', 'var(--font-size-body, 14px)')).toBe(
+      '[font-size:var(--font-size-body,14px)]',
+    );
+    expect(declToTailwind('color', 'var(--color-text, #111111)')).toBe(
+      '[color:var(--color-text,#111111)]',
+    );
+    expect(declToTailwind('background-color', 'var(--color-bg)')).toBe(
+      '[background-color:var(--color-bg)]',
+    );
+    expect(declToTailwind('font-weight', 'var(--font-weight-bold, 600)')).toBe(
+      '[font-weight:var(--font-weight-bold,600)]',
+    );
+    expect(declToTailwind('border', '1px solid var(--color-line, #ddd)')).toBe(
+      '[border:1px_solid_var(--color-line,#ddd)]',
+    );
+    // unambiguous utilities keep their short form
+    expect(declToTailwind('border-radius', 'var(--radius-md, 8px)')).toBe(
+      'rounded-[var(--radius-md,8px)]',
+    );
+    expect(declToTailwind('padding', 'var(--space-md, 16px)')).toBe('p-[var(--space-md,16px)]');
+  });
+
+  it('escapes a real underscore (Tailwind reads `_` as a space)', () => {
+    expect(declToTailwind('font-size', 'var(--font_size-base, 14px)')).toBe(
+      '[font-size:var(--font\\_size-base,14px)]',
+    );
+    expect(declToTailwind('border-radius', 'var(--radius_md, 8px)')).toBe(
+      'rounded-[var(--radius\\_md,8px)]',
     );
   });
 
@@ -404,5 +443,132 @@ describe('resolveTagOverrides', () => {
     const objects = { a: shape('a', 'Card') } as never;
     const rules = [rule({ type: 'name-contains', value: 'card', tag: 'article', enabled: false })];
     expect(resolveTagOverrides(rules, objects).size).toBe(0);
+  });
+});
+
+describe('pruneDeclarations — no-op values out, lengths short', () => {
+  const prune = (decls: [string, string][], tag = 'div') => pruneDeclarations(decls, tag);
+
+  it('drops initial / no-op values', () => {
+    expect(
+      prune([
+        ['display', 'flex'],
+        ['flex-direction', 'row'],
+        ['flex-wrap', 'nowrap'],
+        ['justify-content', 'flex-start'],
+        ['gap', '0px'],
+        ['row-gap', '0px'],
+        ['padding', '0px 0px 0px 0px'],
+        ['border-radius', '0px'],
+        ['opacity', '1'],
+      ]),
+    ).toEqual([['display', 'flex']]);
+  });
+
+  it('keeps what is not a no-op where it stands', () => {
+    // justify-content: flex-start is only the flex default
+    expect(prune([['justify-content', 'flex-start']])).toEqual([['justify-content', 'flex-start']]);
+    // align-items' default is stretch, not flex-start
+    expect(prune([['align-items', 'flex-start']])).toEqual([['align-items', 'flex-start']]);
+    // UA padding / margin on lists, buttons, paragraphs
+    expect(prune([['padding', '0px']], 'ul')).toEqual([['padding', '0']]);
+    expect(prune([['margin', '0px']], 'p')).toEqual([['margin', '0']]);
+    // text-transform: none only drops on the text <p> (a span may undo a p's uppercase)
+    expect(prune([['text-transform', 'none']], 'span')).toEqual([['text-transform', 'none']]);
+    expect(prune([['text-transform', 'none']], 'p')).toEqual([]);
+  });
+
+  it('drops text-transform: unset (inherited anyway) on any tag', () => {
+    expect(prune([['text-transform', 'unset']], 'span')).toEqual([]);
+    expect(prune([['text-transform', 'unset']], 'p')).toEqual([]);
+  });
+
+  it('drops the gap across a single-line flex box', () => {
+    const col: [string, string][] = [
+      ['display', 'flex'],
+      ['flex-direction', 'column'],
+      ['row-gap', '8px'],
+      ['column-gap', '16px'],
+    ];
+    expect(prune(col)).toEqual([
+      ['display', 'flex'],
+      ['flex-direction', 'column'],
+      ['row-gap', '8px'],
+    ]);
+    const row: [string, string][] = [
+      ['display', 'flex'],
+      ['row-gap', '8px'],
+      ['column-gap', '16px'],
+    ];
+    expect(prune(row)).toEqual([
+      ['display', 'flex'],
+      ['column-gap', '16px'],
+    ]);
+    // wrapping: both gaps space something
+    expect(prune([...row, ['flex-wrap', 'wrap']])).toEqual([
+      ['display', 'flex'],
+      ['row-gap', '8px'],
+      ['column-gap', '16px'],
+      ['flex-wrap', 'wrap'],
+    ]);
+    // grid keeps both
+    expect(
+      prune([
+        ['display', 'grid'],
+        ['row-gap', '8px'],
+      ]),
+    ).toEqual([
+      ['display', 'grid'],
+      ['row-gap', '8px'],
+    ]);
+  });
+
+  it('rounds exponent-notation float noise away', () => {
+    expect(prune([['padding', '0px 3.1937543099047616e-7px 0px 3.1937543099047616e-7px']])).toEqual(
+      [],
+    );
+  });
+
+  it('shortens lengths and boxes', () => {
+    expect(
+      prune([
+        ['padding', '8px 16px 8px 16px'],
+        ['margin', '0px 12px 0px 12px'],
+        ['box-shadow', '0px 1px 0px 0px rgba(0, 0, 0, 0.1)'],
+        ['width', '28.999471969196748px'],
+        ['flex', '1 1 0px'],
+      ]),
+    ).toEqual([
+      ['padding', '8px 16px'],
+      ['margin', '0 12px'],
+      ['box-shadow', '0 1px 0 0 rgba(0, 0, 0, 0.1)'],
+      ['width', '29px'],
+      ['flex', '1 1 0px'],
+    ]);
+  });
+});
+
+describe('stylesToTailwind — lean utilities', () => {
+  it('uses built-in zero utilities and drops no-op declarations', () => {
+    const html = `<div style="position: absolute; left: 0px; top: 0px; display: flex; flex-direction: row; gap: 0px; padding: 0px; border-radius: 0px; background-color: rgba(71, 97, 142, 0.05)"></div>`;
+    expect(stylesToTailwind(html, 'class')).toBe(
+      `<div class="absolute left-0 top-0 flex bg-[rgba(71,97,142,0.05)]"></div>`,
+    );
+  });
+
+  it('keeps padding: 0 on a list (UA padding)', () => {
+    expect(stylesToTailwind(`<ul style="padding: 0px"></ul>`, 'class')).toBe(
+      `<ul class="p-0"></ul>`,
+    );
+  });
+});
+
+describe('compactStyleAttrs', () => {
+  it('prunes inline styles in place', () => {
+    expect(
+      compactStyleAttrs(
+        `<div style="width: 10px; border-radius: 0px;"></div><p style="opacity: 1"></p>`,
+      ),
+    ).toBe(`<div style="width: 10px"></div><p></p>`);
   });
 });

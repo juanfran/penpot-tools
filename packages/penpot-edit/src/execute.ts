@@ -2,7 +2,8 @@
  * `executeWrite`: the one path every write takes.
  *
  *   queue (per file, in process) → lockfile (per file, across processes)
- *   → refresh replica → check preconditions → drop the failing parts
+ *   → refresh replica → check preconditions (and, with `basedOn`, what
+ *   others changed since the caller's read) → drop the failing parts
  *   → simulate (inverse, hazards, structure) → validate → send
  *   → handle `rejected` → install the result locally → journal.
  *
@@ -12,7 +13,13 @@
 import { randomUUID } from 'node:crypto';
 import * as model from '@penpot-tools/penpot-model';
 import type { Change } from '@penpot-tools/penpot-model';
-import { syncDiff, withComponentSync, type ComponentSyncResult } from './components/sync.ts';
+import {
+  ownSyncDiff,
+  syncDiff,
+  touchComponents,
+  withComponentSync,
+  type ComponentSyncResult,
+} from './components/sync.ts';
 import { preconditionsFor } from './components/builder.ts';
 import { applyChanges } from './apply/index.ts';
 import { deepEqual } from './apply/util.ts';
@@ -27,21 +34,31 @@ import {
   type ReflowedBoard,
 } from './layout/index.ts';
 import { Journal } from './journal.ts';
+import { parseRendererOverride, type EditorRenderer } from './client/editor-renderer.ts';
 import { layoutFitWarnings } from './lint/fit.ts';
 import { acquireFileLock, type FileLock, type LockOptions } from './lock.ts';
 import { entityKey, partitionChanges } from './partition.ts';
 import {
+  ALL_ATTRS,
+  baseConflicts,
   captureEntityPrecondition,
   capturePostconditions,
   checkPreconditions,
+  checkedSinceRead,
+  describeTarget,
+  removedBy,
+  indexFor,
+  lookupEntity,
   type PreconditionFailure,
 } from './preconditions.ts';
 import { defaultWriteQueue, type KeyedQueue } from './queue.ts';
-import { touchedIds, type ReplicaStore } from './replica.ts';
+import { stampsServerDates, touchedIds, type ReplicaStore } from './replica.ts';
+
 import { simulate } from './simulate.ts';
 import type {
   PenpotWriteClient,
   Precondition,
+  PreconditionKind,
   ReplicaFile,
   Uuid,
   WritePlan,
@@ -53,12 +70,33 @@ export type ChangeValidator = (
   file: ReplicaFile,
 ) => string[] | Promise<string[]>;
 
+/** The revision the caller read an entity at (`undefined`: not checked). */
+export type BaseOf = (target: {
+  kind: PreconditionKind;
+  pageId: Uuid;
+  shapeId: Uuid;
+}) => number | undefined;
+
 export interface ExecuteWriteArgs {
   client: PenpotWriteClient;
   store: ReplicaStore;
   fileId: Uuid;
   plan: WritePlan;
   dryRun?: boolean;
+  /**
+   * The revision the caller read before deciding this write. What other
+   * sessions changed since then (the replica's foreign change log) is checked
+   * against the plan's preconditions, attribute by attribute: a part that
+   * relies on an attribute someone else changed since is a failed
+   * precondition (old → new), like a change made after planning. Without
+   * it, only changes made after planning are caught. A revision this store
+   * cannot account for (never read here, older than its log, a restored
+   * version, a write of ours whose outcome was lost) refuses the write.
+   *
+   * A function gives each entity its own base (what the caller last read of
+   * that layer, page or asset); `undefined` leaves the entity unchecked.
+   */
+  basedOn?: number | BaseOf;
   /** Where to record the write for undo. `null` = do not journal. Default: a `Journal` in the default dir. */
   journal?: Journal | null;
   /** In-process queue. Default: the process-wide one. */
@@ -97,6 +135,50 @@ export interface ExecuteWriteArgs {
    * the subtrees it touched or re-laid out (default: on when `layout` is).
    */
   layoutCheck?: boolean;
+  /**
+   * Called once every check has passed, right before the changes are sent
+   * (never on a dry run, a refusal or a rejection). It may return string
+   * substitutions (placeholder → real value, e.g. made-up media ids → the
+   * ids of images uploaded only now): they are applied to every string and
+   * key of the changes, the journal entry and the result's plan, and the
+   * local replica is refetched on the next read. Throwing aborts the write
+   * (nothing sent).
+   */
+  beforeSend?: () => Promise<Readonly<Record<string, string>> | undefined>;
+}
+
+/** Every string (and object key) equal to a key of `map` → its value, deep. */
+export function substituteStrings<T>(value: T, map: Readonly<Record<string, string>>): T {
+  const sub = (v: unknown): unknown => {
+    if (typeof v === 'string') return Object.hasOwn(map, v) ? map[v] : v;
+    if (Array.isArray(v)) return v.map(sub);
+    if (v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
+      const out: Record<string, unknown> = {};
+      for (const [k, x] of Object.entries(v)) out[Object.hasOwn(map, k) ? map[k]! : k] = sub(x);
+      return out;
+    }
+    return v;
+  };
+  return sub(value) as T;
+}
+
+/**
+ * The editor whose layout a write follows: `PENPOT_EDITOR_RENDERER`
+ * (`wasm` / `svg`) when set, else what the client says the editor runs for
+ * this user in the file's team (`client/editor-renderer.ts`), else `wasm`.
+ */
+export async function writeRenderer(
+  client: PenpotWriteClient,
+  teamId: Uuid | undefined,
+): Promise<EditorRenderer> {
+  const forced = parseRendererOverride(process.env['PENPOT_EDITOR_RENDERER']);
+  if (forced) return forced;
+  if (!client.editorRenderer) return 'wasm';
+  try {
+    return (await client.editorRenderer(teamId)).renderer;
+  } catch {
+    return 'wasm';
+  }
 }
 
 /** Default validator: penpot-model's `validateChanges`, if present (guarded so this compiles without it). */
@@ -150,6 +232,15 @@ function result(
 }
 
 async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
+  const meta: { since?: WriteResult['since'] } = {};
+  const res = await executeLockedBody(args, meta);
+  return meta.since && !res.since ? { ...res, since: meta.since } : res;
+}
+
+async function executeLockedBody(
+  args: ExecuteWriteArgs,
+  meta: { since?: WriteResult['since'] },
+): Promise<WriteResult> {
   const { client, store, fileId, dryRun } = args;
   const writeId = randomUUID();
   let lock: FileLock | null = null;
@@ -159,7 +250,64 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
     const warnings: string[] = [];
 
     // 1. preconditions ----------------------------------------------------
-    const failed: PreconditionFailure[] = checkPreconditions(replica, args.plan.preconditions);
+    let failed: PreconditionFailure[] = checkPreconditions(replica, args.plan.preconditions);
+    if (args.basedOn !== undefined) {
+      // what the plan deletes: its children lists count (others' layers in it go too)
+      const removed = removedBy(replica, args.plan.changes);
+      // Preconditions grouped by the revision their entity was read at.
+      const groups = new Map<number, Precondition[]>();
+      const fixed = typeof args.basedOn === 'number' ? args.basedOn : undefined;
+      if (fixed !== undefined) groups.set(fixed, []);
+      for (const p of args.plan.preconditions) {
+        if (!checkedSinceRead(p, removed)) continue;
+        const b =
+          fixed ??
+          (args.basedOn as BaseOf)({
+            kind: p.kind ?? 'shape',
+            pageId: p.pageId,
+            shapeId: p.shapeId,
+          });
+        if (b === undefined) continue;
+        const g = groups.get(b);
+        if (g) g.push(p);
+        else groups.set(b, [p]);
+      }
+      const base: PreconditionFailure[] = [];
+      let others: [number, number] | undefined;
+      for (const [revn, ps] of [...groups].sort((a, b) => a[0] - b[0])) {
+        const log = store.changesSince(fileId, revn);
+        if (!log.ok) {
+          const index = indexFor(replica, ps);
+          const unchecked = ps.map((p) => {
+            const kind = p.kind ?? 'shape';
+            const e = lookupEntity(replica, kind, p.pageId, p.shapeId, index);
+            return { kind, pageId: p.pageId, id: p.shapeId, what: describeTarget(p, replica, e) };
+          });
+          const names = [...new Set(unchecked.map((u) => u.what))];
+          const listed = `${names.slice(0, 5).join(', ')}${names.length > 5 ? `, +${names.length - 5} more` : ''}`;
+          warnings.push(
+            `cannot check what others changed since revn ${revn}${names.length ? ` (${listed})` : ''}: ${log.reason}. Nothing was written: read ${names.length ? (names.length === 1 ? 'it' : 'them') : 'the file'} again and plan from that.`,
+          );
+          return result(args, writeId, replica.revn, args.plan, {
+            status: 'refused',
+            warnings,
+            since: { revn, unknown: log.reason, ...(unchecked.length ? { unchecked } : {}) },
+          });
+        }
+        base.push(
+          ...baseConflicts(replica, ps, log.touches, revn, removed, store.placedByUs(fileId)),
+        );
+        if (log.revns)
+          others = others
+            ? [Math.min(others[0], log.revns[0]), Math.max(others[1], log.revns[1])]
+            : log.revns;
+      }
+      // A change since the read explains a change since planning: one line per entity.
+      const keys = new Set(base.map(entityKey));
+      failed = [...base, ...failed.filter((f) => !keys.has(entityKey(f)))];
+      const oldest = Math.min(...groups.keys());
+      if (groups.size) meta.since = { revn: oldest, ...(others ? { others } : {}) };
+    }
     let changes = args.plan.changes;
     if (failed.length) {
       for (const f of failed) warnings.push(`precondition failed: ${f.reason}`);
@@ -208,7 +356,9 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
     let sync: ComponentSyncResult | null = null;
     const layoutOn = args.layout !== false;
     const layoutOpts: LayoutPassOptions =
-      args.layout && typeof args.layout === 'object' ? args.layout : {};
+      args.layout && typeof args.layout === 'object' ? { ...args.layout } : {};
+    if (layoutOn && !layoutOpts.renderer)
+      layoutOpts.renderer = await writeRenderer(args.client, replica.teamId);
     const reflowed: ReflowedBoard[] = [];
     const engineAdded: Change[] = [];
     const engineWarnings: string[] = [];
@@ -321,6 +471,16 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       }
     }
 
+    // The editor's `touch-component` after a main changes: the new
+    // `modifiedAt` the library-update notice of consumer files reads.
+    if (args.componentSync !== false && changes.length) {
+      const touches = touchComponents(replica, changes);
+      if (touches.length) {
+        changes = [...touches, ...changes];
+        engineAdded.push(...touches);
+      }
+    }
+
     if (changes.length === 0) {
       // only a `remeasure` whose texts and layout were already up to date
       return result(
@@ -382,18 +542,23 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       // Synced copies are reported once per copy, reflowed boards once per
       // board, not shape by shape.
       diff: withDiffNotes(
-        engineAdded.length
-          ? mergeDiff([
-              ...diffOf(replica, sim.post, [
-                ...planned,
-                ...changes.filter(
-                  (c) => c.type === 'mod-obj' && remeasured.has((c as { id: string }).id),
-                ),
-              ]),
-              ...(sync ? syncDiff(sim.post, sync) : []),
-              ...layoutDiff(sim.post, reflowedFinal),
-            ])
-          : diffOf(replica, sim.post, changes),
+        ownSyncDiff(
+          replica,
+          sim.post,
+          args.plan.copySync,
+          engineAdded.length
+            ? mergeDiff([
+                ...diffOf(replica, sim.post, [
+                  ...planned,
+                  ...changes.filter(
+                    (c) => c.type === 'mod-obj' && remeasured.has((c as { id: string }).id),
+                  ),
+                ]),
+                ...(sync ? syncDiff(sim.post, sync) : []),
+                ...layoutDiff(sim.post, reflowedFinal),
+              ])
+            : diffOf(replica, sim.post, changes),
+        ),
         args.plan.diffNotes,
       ),
       warnings: [
@@ -403,11 +568,16 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       ...(engineAdded.length
         ? { preconditions: [...args.plan.preconditions, ...preconditionsFor(replica, engineAdded)] }
         : {}),
-      ...(sync
+      ...(sync || args.plan.copySync?.copies.length
         ? {
             componentSync: {
-              copies: sync.copies.length,
-              components: sync.components.map((c) => c.name),
+              copies: (args.plan.copySync?.copies.length ?? 0) + (sync?.copies.length ?? 0),
+              components: [
+                ...new Set([
+                  ...(args.plan.copySync?.components ?? []).map((c) => c.name),
+                  ...(sync?.components ?? []).map((c) => c.name),
+                ]),
+              ],
             },
           }
         : {}),
@@ -416,6 +586,7 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
             layout: {
               boards: new Set(reflowedFinal.map((r) => r.boardId)).size,
               layers: new Set(reflowedFinal.flatMap((r) => r.items)).size,
+              ...(layoutOpts.renderer === 'svg' ? { renderer: 'svg' as const } : {}),
             },
           }
         : {}),
@@ -432,7 +603,16 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
 
     // 5. send ---------------------------------------------------------------
     const sessionId = args.sessionId ?? randomUUID();
-    const postconditions = capturePostconditions(replica, sim.post, changes);
+    let postconditions = capturePostconditions(replica, sim.post, changes);
+    // last-moment values (images uploaded only once the write is sure to go)
+    const swap = await args.beforeSend?.();
+    const swapped = !!swap && Object.keys(swap).length > 0;
+    if (swapped) {
+      changes = substituteStrings(changes, swap);
+      postconditions = substituteStrings(postconditions, swap);
+      sim.inverse = substituteStrings(sim.inverse, swap);
+      Object.assign(plan, { changes, inverse: sim.inverse });
+    }
     const baseRevn = replica.revn;
     let response;
     try {
@@ -446,7 +626,7 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       });
     } catch (err) {
       // We cannot know whether it landed: never trust the replica again.
-      store.invalidate(fileId);
+      store.invalidate(fileId, { ownOutcomeUnknown: true });
       throw err;
     }
     if (response.rejected) {
@@ -468,7 +648,11 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       changes,
       post: sim.post,
       response,
-      approximate: sim.report.approximate.length > 0,
+      // the backend stamps library assets' `modifiedAt` (what the sync of
+      // other files merges into their texts, and what Penpot's notice
+      // compares): the next read refetches instead of trusting our copy
+      // (and a write whose values were swapped at send time: the local copy holds the placeholders)
+      approximate: sim.report.approximate.length > 0 || stampsServerDates(changes) || swapped,
     });
     let finalConditions: Precondition[] = postconditions;
     if (ingest.foreignTouched.size) {
@@ -481,14 +665,27 @@ async function executeLocked(args: ExecuteWriteArgs): Promise<WriteResult> {
       }
       const now = ingest.needsRefetch ? undefined : store.peek(fileId);
       if (now) {
+        const index = indexFor(now, postconditions);
         finalConditions = postconditions.map((p) =>
-          captureEntityPrecondition(now, p.kind ?? 'shape', p.pageId, p.shapeId, p.attrs),
+          captureEntityPrecondition(now, p.kind ?? 'shape', p.pageId, p.shapeId, p.attrs, index),
         );
       }
     }
 
     // 7. journal --------------------------------------------------------------
     const journal = args.journal === undefined ? new Journal() : args.journal;
+    // An approximate local result (a boolean whose operands' curves run
+    // along each other, path content only Penpot parses): Penpot stored its
+    // own values, so the undo baseline is the file re-read from the server.
+    if (journal && sim.report.approximate.length) {
+      finalConditions = await serverPostconditions(
+        store,
+        fileId,
+        ingest.revn,
+        finalConditions,
+        sim.post,
+      );
+    }
     if (journal) {
       try {
         await journal.append({
@@ -581,10 +778,54 @@ async function remeasureSubtrees(
   return { ...out, texts };
 }
 
+/** Attributes Penpot computes itself for bools, paths and the groups around them. */
+const SERVER_DERIVED = new Set(['content', 'selrect', 'points', 'x', 'y', 'width', 'height']);
+const SERVER_DERIVED_TYPES = new Set(['bool', 'path', 'group']);
+
+/**
+ * Postconditions of an approximate write as the server stored it: captured
+ * from a re-read of the file at the write's revision. When someone else
+ * wrote in between (or the re-read fails), the local ones without the
+ * attributes Penpot derives on bools, paths and groups.
+ */
+async function serverPostconditions(
+  store: ReplicaStore,
+  fileId: Uuid,
+  revn: number,
+  conds: Precondition[],
+  post: ReplicaFile,
+): Promise<Precondition[]> {
+  let fresh: ReplicaFile | undefined;
+  try {
+    fresh = await store.get(fileId);
+  } catch {
+    fresh = undefined;
+  }
+  if (fresh?.revn === revn) {
+    const file = fresh;
+    const index = indexFor(file, conds);
+    return conds.map((p) =>
+      captureEntityPrecondition(file, p.kind ?? 'shape', p.pageId, p.shapeId, p.attrs, index),
+    );
+  }
+  return conds.map((p) => {
+    if ((p.kind ?? 'shape') !== 'shape' || p.hash === null) return p;
+    const shape = (
+      post.data.pagesIndex[p.pageId]?.objects as unknown as
+        | Record<string, Record<string, unknown>>
+        | undefined
+    )?.[p.shapeId];
+    if (!shape || !SERVER_DERIVED_TYPES.has(String(shape['type']))) return p;
+    const keys = p.attrs.includes(ALL_ATTRS) ? Object.keys(shape) : p.attrs;
+    const attrs = keys.filter((k) => !SERVER_DERIVED.has(k));
+    return captureEntityPrecondition(post, 'shape', p.pageId, p.shapeId, attrs);
+  });
+}
+
 /** Plan + execute the undo of `writeId` in one call. */
 export async function executeUndo(
   args: Omit<ExecuteWriteArgs, 'plan' | 'undoOf'> & { writeId: string; journal?: Journal },
-): Promise<WriteResult & { refused: string[]; tokenLevel?: string }> {
+): Promise<WriteResult & { refused: string[]; tokenLevel?: string; partial?: boolean }> {
   const journal = args.journal ?? new Journal();
   const file = await args.store.get(args.fileId);
   const plan = await journal.planUndo(file, args.writeId);
@@ -606,6 +847,8 @@ export async function executeUndo(
     status,
     warnings: [...plan.refused, ...(res.warnings ?? [])],
     refused: plan.refused,
+    // written, but parts were refused (listed in `refused`)
+    ...(status === 'written' && plan.refused.length ? { partial: true } : {}),
     ...(plan.tokenLevel ? { tokenLevel: plan.tokenLevel } : {}),
   };
 }

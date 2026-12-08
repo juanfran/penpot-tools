@@ -9,7 +9,6 @@ import {
   getComponent,
   isNoopWarning,
   labelError,
-  loadLinkedLibraries,
   noopOpsWarning,
   resolveLayer,
   planAddVariant,
@@ -39,11 +38,18 @@ import {
   type Uuid,
   type WritePlan,
 } from '@penpot-tools/penpot-edit';
-import { engine, type EngineContext } from '../../runtime.ts';
+import { engine, linkedLibraries, type EngineContext } from '../../runtime.ts';
 import { prewarmRenderer } from '../../shots.ts';
 import { requireWriteToken } from '../../state.ts';
 import { guard } from '../result.ts';
 import { pageOf, resolveIds, targetLine } from '../target.ts';
+import {
+  BulkGuardError,
+  expectError,
+  removalCheck,
+  removedLayers,
+  withoutGuardFields,
+} from './bulk-guard.ts';
 import { runWrite } from './run.ts';
 import { selectorMatches, scopeLines, type SelectorMatch } from './scope.ts';
 import { assertOps, opNames } from './op-specs.ts';
@@ -83,7 +89,7 @@ export function registerComponentsTool(server: McpServer): void {
     {
       title: 'Components and variants',
       description:
-        'Ops in order. component = name ("Path / Name"), id or "$N" (made by op N). override/reset/swap/switch-variant take `layer` (name or "A / B" path inside the copy `id`) for a nested copy. swap and switch-variant keep compatible overrides: the diff says what was kept, warnings what was not. Fields: penpot://ops/components; rules: penpot://guide/components.',
+        'Ops in order. component = name ("Path / Name"), id or "$N" (made by op N). override/reset/swap/switch-variant take `layer` (name or "A / B" path inside the copy `id`) for a nested copy. Fields: penpot://ops/components; rules: penpot://guide/components.',
       inputSchema: {
         ops: z.array(opSchema(COMPONENT_OPS)).min(1).max(MAX_OPS),
         ...writeCommon,
@@ -99,17 +105,30 @@ export function registerComponentsTool(server: McpServer): void {
       const file = await ctx.store.get(ids.fileId as never);
       const pageId = pageOf(file, ids.pageId) as Uuid;
       const ops = args.ops as Op[];
+      const guardErrors: string[] = [];
       const libraries = ops.some((o) => LIB_OPS.has(o.op)) ? await libsOf(ctx, file) : [];
       const outs: OpOut[] = [];
       const lines: string[] = [];
       const noops: NoopOp[] = [];
       const scoped: SelectorMatch[] = [];
       const steps = ops.map((op, i) => (cur: ReplicaFile): WritePlan => {
-        if (op['selector'] !== undefined)
-          scoped.push(selectorMatches(cur, i, pageId, op['selector']));
+        const match =
+          op['selector'] !== undefined
+            ? selectorMatches(cur, i, pageId, op['selector'])
+            : undefined;
+        if (match) scoped.push(match);
+        // expect (bulk safety): checked on the layers the op reaches
+        let expected: string | undefined;
+        try {
+          if (op['expect'] !== undefined)
+            expected = expectError(i, op, match ? match.ids : shapeRefs(op, outs));
+        } catch {
+          // an unresolved $N: the planner says why
+        }
+        if (expected) guardErrors.push(expected);
         try {
           resolveWarnings.length = 0;
-          const { plan, out } = planOne(cur, libraries, pageId, op, outs);
+          const { plan, out } = planOne(cur, libraries, pageId, withoutGuardFields(op), outs);
           for (const w of resolveWarnings) if (!plan.warnings.includes(w)) plan.warnings.push(w);
           outs[i] = out;
           if (ops.length > 1 && plan.changes.length === 0) {
@@ -129,10 +148,22 @@ export function registerComponentsTool(server: McpServer): void {
           // a runtime error (input of the wrong shape) never reaches the caller raw
           if (err instanceof TypeError || err instanceof RangeError) throw labelError(err, label);
           if (err instanceof Error) err.message = `${label}: ${err.message}`;
+          // the expect the op missed too, not only the planner's refusal
+          if (guardErrors.length && err instanceof Error)
+            throw new BulkGuardError([...guardErrors, err.message]);
           throw err;
         }
       });
       const plan = steps.length === 1 ? steps[0]!(file) : composePlans(file, steps);
+      // confirm: what the whole plan removes (a swap's / switch's replaced copy content aside)
+      const removal = removalCheck(
+        removedLayers(plan.diff, objectsOf(file, pageId) as never, pageId),
+        ops,
+        args.dryRun,
+      );
+      if (removal.error) guardErrors.push(removal.error);
+      if (guardErrors.length) throw new BulkGuardError(guardErrors);
+      if (removal.warning) plan.warnings.push(removal.warning);
       if (noops.length) plan.warnings.push(noopOpsWarning(noops, ops.length));
       return runWrite({
         tool: 'components',
@@ -143,12 +174,26 @@ export function registerComponentsTool(server: McpServer): void {
         plan,
         dryRun: args.dryRun,
         screenshot: args.screenshot,
+        basedOn: args.basedOn,
         targetLine: targetLine(file, pageId, ids),
         extra: () => [...lines, ...scopeLines(file, scoped)],
       });
     }),
   );
 }
+
+/** The shapes an op names by `ids` / `id` (`$N` resolved): what expect / confirm count. */
+function shapeRefs(op: Op, outs: OpOut[]): string[] {
+  const raw = op['ids'] ?? op['id'];
+  const list = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
+  return list.filter((v): v is string => typeof v === 'string').map((v) => ref(v, outs, 'shape'));
+}
+
+const objectsOf = (file: ReplicaFile, pageId: Uuid) =>
+  (file.data.pagesIndex[pageId]?.objects ?? {}) as unknown as Record<
+    string,
+    { shapes?: readonly string[] } | undefined
+  >;
 
 /** `override "Day row" › Day`: the op, the copy (or component) it acted on, its `layer`. */
 function noopLabel(file: ReplicaFile, pageId: Uuid, op: Op, out: OpOut, outs: OpOut[]): string {
@@ -164,18 +209,9 @@ function noopLabel(file: ReplicaFile, pageId: Uuid, op: Op, out: OpOut, outs: Op
   return `${op.op}${what ? ` ${what}` : ''}${layer}`;
 }
 
-/** The libraries `file` links (replicas), or none when the client cannot list them. */
-export async function libsOf(ctx: EngineContext, file: ReplicaFile): Promise<ReplicaFile[]> {
-  const c = ctx.client;
-  if (!c.getFileLibraries || !c.rpc) return [];
-  try {
-    return await loadLinkedLibraries(
-      c as unknown as Parameters<typeof loadLinkedLibraries>[0],
-      file.id,
-    );
-  } catch {
-    return [];
-  }
+/** The libraries `file` uses (replicas), or none when they cannot be listed. */
+export function libsOf(ctx: EngineContext, file: ReplicaFile): Promise<ReplicaFile[]> {
+  return linkedLibraries(ctx, file.id).catch(() => []);
 }
 
 function ref(v: string, outs: OpOut[], what: 'component' | 'shape'): string {

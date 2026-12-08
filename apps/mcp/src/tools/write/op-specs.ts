@@ -1,12 +1,19 @@
 /**
  * The fields every op of every ops tool (edit, components, tokens, library,
- * pages) takes, as one declarative table per tool. It validates a call
+ * pages, comments) takes, as one declarative table per tool. It validates a call
  * before anything is planned (unknown fields, missing required ones, wrong
  * types: `op #2 create-theme: sets must be an array of set names, got
  * object`), lists the valid ops of a tool and renders `penpot://ops/<tool>`.
  * The tool schemas stay untyped per op (token-cheap); this is the contract.
  */
-import { checkSelector } from '@penpot-tools/penpot-edit';
+import {
+  ACTION_TYPES,
+  checkSelector,
+  EVENT_TYPES,
+  EXPORT_FORMATS,
+  OVERLAY_POSITIONS,
+} from '@penpot-tools/penpot-edit';
+import { CONFIRM_OVER } from './bulk-guard.ts';
 
 /** A field's type: one kind, or several (`['string', 'null']`). */
 type Kind =
@@ -45,7 +52,7 @@ interface OpSpec {
   oneOf?: readonly string[][];
 }
 
-export type OpsTool = 'edit' | 'components' | 'tokens' | 'library' | 'pages';
+export type OpsTool = 'edit' | 'components' | 'tokens' | 'library' | 'pages' | 'comments';
 
 // --- field helpers --------------------------------------------------------
 
@@ -59,16 +66,36 @@ const strs = (noun: string): Field => ({ kind: 'strings', noun });
 const oneOf = (...values: string[]): Field => ({ kind: 'string', values });
 const ids: Field = { kind: 'ids' };
 const selector: Field = { kind: 'selector' };
-const placement = { index: num, above: str, below: str };
+const placement = { index: num, above: str, below: str, cell: obj };
 
 // --- edit -----------------------------------------------------------------
 
+/** Bulk safety (`bulk-guard.ts`): the layer count the op must reach; consent to remove many. */
+const bulk = { expect: num, confirm: bool };
+
 const EDIT_TARGET = { keys: ['ids', 'selector'], required: true, exclusive: true } as const;
 const editOp = (fields: Record<string, Field> = {}, extra: Partial<OpSpec> = {}): OpSpec => ({
-  fields: { ids, selector, ...fields },
+  fields: { ids, selector, ...bulk, ...fields },
   target: EDIT_TARGET,
   ...extra,
 });
+
+/** add-interaction / update-interaction fields (engine: `InteractionInput`). */
+const INTERACTION: Record<string, Field> = {
+  event: oneOf(...EVENT_TYPES),
+  delay: num,
+  action: oneOf(...ACTION_TYPES),
+  destination: { kind: ['string', 'null'] },
+  url: str,
+  preserveScroll: bool,
+  position: oneOf(...OVERLAY_POSITIONS),
+  x: num,
+  y: num,
+  relativeTo: { kind: ['string', 'null'] },
+  closeOnClickOutside: bool,
+  backgroundOverlay: bool,
+  animation: { kind: ['object', 'null'] },
+};
 
 const EDIT = {
   move: editOp({ dx: num, dy: num, x: num, y: num, relativeTo: oneOf('parent', 'page') }),
@@ -102,6 +129,21 @@ const EDIT = {
   group: editOp({ name: str }),
   ungroup: editOp(),
   'wrap-in-board': editOp({ name: str, layout: oneOf('flex', 'grid'), props: obj }),
+  boolean: editOp({
+    type: req(oneOf('union', 'difference', 'intersection', 'exclude')),
+    name: str,
+  }),
+  mask: editOp({ name: str }),
+  unmask: editOp(),
+  flatten: editOp(),
+  'add-interaction': editOp(INTERACTION),
+  'update-interaction': editOp({ index: req(num), ...INTERACTION }),
+  'remove-interaction': editOp({ index: num, destination: str }),
+  'add-flow': editOp({ name: str }),
+  'rename-flow': editOp({ name: req(str) }),
+  'remove-flow': editOp(),
+  'add-export': editOp({ type: oneOf(...EXPORT_FORMATS), scale: num, suffix: str }),
+  'remove-export': editOp({ index: num }),
   set: editOp({ props: req(obj) }),
   remeasure: editOp(),
 } satisfies Record<string, OpSpec>;
@@ -109,7 +151,7 @@ const EDIT = {
 // --- components -----------------------------------------------------------
 
 const SHAPES = { keys: ['ids', 'id', 'selector'], required: true, exclusive: true } as const;
-const shapes = { ids, id: str, selector };
+const shapes = { ids, id: str, selector, ...bulk };
 const component = { component: req(str), variant: str, libraryFileId: str };
 const propRef = { property: str, pos: num };
 
@@ -274,6 +316,13 @@ const LIBRARY = {
   'rename-typography': { fields: { typography, name: req(str), path: str } },
   'delete-typography': { fields: { typography } },
   'apply-typography': { fields: { typography, ...layers }, target: LAYERS },
+  consumers: { fields: { check: bool } },
+  'sync-consumers': { fields: { files: strs('file ids') } },
+  'pull-updates': { fields: { library: { ...str, noun: 'a library file id or name' } } },
+  publish: { fields: {} },
+  unpublish: { fields: { force: bool } },
+  link: { fields: { library: req({ ...str, noun: 'a shared library file id or name' }) } },
+  unlink: { fields: { library: req({ ...str, noun: 'a library file id or name' }) } },
 } satisfies Record<string, OpSpec>;
 
 // --- pages ----------------------------------------------------------------
@@ -291,6 +340,48 @@ const PAGES = {
   },
   'create-file': { fields: { name: req(str), projectId: str } },
   'rename-file': { fields: { name: req(str) } },
+  'duplicate-file': { fields: { name: str } },
+  'move-file': { fields: { projectId: req(str), force: bool } },
+  'delete-file': {
+    fields: { confirm: { kind: 'string', noun: "the file's exact name" }, force: bool },
+  },
+  'restore-file': { fields: {} },
+  'save-version': { fields: { label: req(str) } },
+  'restore-version': {
+    fields: { id: req({ ...str, noun: 'a version id or its exact label' }), confirm: bool },
+  },
+  'rename-version': { fields: { id: req(str), label: req(str) } },
+  'delete-version': { fields: { id: req(str) } },
+  'lock-version': { fields: { id: req(str) } },
+  'unlock-version': { fields: { id: req(str) } },
+} satisfies Record<string, OpSpec>;
+
+// --- comments -------------------------------------------------------------
+
+const thread = req({ kind: ['string', 'number'], noun: 'a thread: 7, "#7", its id or "$N"' });
+const commentRef = req({ ...str, noun: 'a comment: "#7.2" (2nd of thread 7) or its id' });
+const text = req(str);
+const mentions = strs('team member names, emails or ids');
+
+const COMMENTS = {
+  create: {
+    fields: {
+      text,
+      shapeId: str,
+      selector,
+      at: oneOf('top-right', 'top-left', 'center', 'bottom-right', 'bottom-left'),
+      x: num,
+      y: num,
+      mentions,
+    },
+    target: { keys: ['shapeId', 'selector'], required: false, exclusive: true },
+  },
+  reply: { fields: { thread, text, mentions } },
+  resolve: { fields: { thread } },
+  reopen: { fields: { thread } },
+  edit: { fields: { comment: commentRef, text, mentions } },
+  delete: { fields: { comment: commentRef } },
+  'delete-thread': { fields: { thread } },
 } satisfies Record<string, OpSpec>;
 
 const TABLES = {
@@ -299,6 +390,7 @@ const TABLES = {
   tokens: TOKENS,
   library: LIBRARY,
   pages: PAGES,
+  comments: COMMENTS,
 };
 
 export const OP_SPECS: Record<OpsTool, Record<string, OpSpec>> = TABLES;
@@ -503,6 +595,8 @@ function typeLabel(f: Field): string {
 export function signature(tool: OpsTool, name: string): string {
   const spec = OP_SPECS[tool][name]!;
   const fields = Object.entries(spec.fields)
+    // expect / confirm of edit and components: said once (opsHelp), not on each op
+    .filter(([k]) => !((tool === 'edit' || tool === 'components') && k in bulk))
     .map(([k, f]) => `${k}${f.required ? '' : '?'}: ${typeLabel(f)}`)
     .join(', ');
   const rules = [
@@ -515,12 +609,13 @@ export function signature(tool: OpsTool, name: string): string {
 }
 
 /** The `penpot://guide/<topic>` that explains each tool's ops. */
-const OPS_TOPIC: Record<OpsTool, string> = {
+export const OPS_TOPIC: Record<OpsTool, string> = {
   edit: 'edit',
   pages: 'edit',
   components: 'components',
   tokens: 'tokens',
   library: 'tokens',
+  comments: 'comments',
 };
 
 /** `penpot://ops/<tool>`: one line per op with its fields. */
@@ -529,6 +624,11 @@ export function opsHelp(tool: OpsTool): string {
     `# ${tool} ops`,
     '',
     `Fields per op (\`?\` = optional). Semantics: penpot://guide/${OPS_TOPIC[tool]}.`,
+    ...(tool === 'edit' || tool === 'components'
+      ? [
+          `Every op that targets layers also takes \`expect?: num\` (the call is refused unless it reaches exactly that many) and \`confirm?: bool\` (needed when the call removes more than ${CONFIRM_OVER} layers).`,
+        ]
+      : []),
     '',
     ...Object.keys(OP_SPECS[tool]).map((n) => `- ${n} ${signature(tool, n)}`),
     '',

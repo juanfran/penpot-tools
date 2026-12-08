@@ -42,8 +42,16 @@ export interface Box {
 
 export type MeasureFn = (html: string) => Promise<{ nodes: MeasuredNode[]; warnings: string[] }>;
 
+/** The viewport width a markup patch is laid out in (media queries, `vw`). */
+export const PATCH_VIEWPORT_WIDTH = 4000;
+
 export const defaultMeasure: MeasureFn = (html) =>
-  measureHtml({ html, autoLoadFonts: false, maxWidth: 4000, maxHeight: 4000 });
+  measureHtml({
+    html,
+    autoLoadFonts: false,
+    maxWidth: PATCH_VIEWPORT_WIDTH,
+    maxHeight: PATCH_VIEWPORT_WIDTH,
+  });
 
 const SENTINEL = '__mk_origin__';
 

@@ -55,6 +55,8 @@ export interface MapContext {
   label: string;
   tokens: TokenResolver;
   resolveImageUrl: (id: string) => string;
+  /** An image of the file by its URL (`penpot-media:<id>`): its media (id, size, type). */
+  imageMeta?: (url: string) => Rec | undefined;
   errors: string[];
   warnings: string[];
 }
@@ -68,6 +70,8 @@ export interface MapResult {
    * keeps them out of the measurement too.
    */
   skipped?: string[];
+  /** Its grid-row / grid-column / grid-area changed in a grid parent: the caller moves it to that cell. */
+  gridCell?: boolean;
 }
 
 export type CssGroup =
@@ -339,18 +343,21 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
         const v = decls.get('position') ?? 'static';
         if (ctx.parentLayout) {
           res.attrs['layoutItemAbsolute'] = v === 'absolute' || v === 'fixed';
-        } else if (v !== 'absolute' && v !== 'relative' && v !== 'fixed') {
+        } else if (ctx.shape && v !== 'absolute' && v !== 'relative' && v !== 'fixed') {
+          // (a new element is placed where the flow puts it: patch.ts)
           ctx.errors.push(
-            `${ctx.label}: position "${v}" puts the element in the document flow, which Penpot does not have; use position:absolute with left/top, or make the parent display:flex`,
+            `${ctx.label}: position "${v}" in a board without layout: Penpot has no document flow, so the layer would not move; give the parent display:flex (or position the child with position:absolute and left/top)`,
           );
         }
         break;
       }
       case 'grid-cell':
         if (ctx.parentLayout === 'grid') {
-          ctx.errors.push(
-            `${ctx.label}: moving an element between grid cells is not supported in patch mode yet (${[...changed].filter((p) => PROP_GROUP[p] === 'grid-cell').join(', ')})`,
-          );
+          if ([...changed].some((p) => /^grid-(row|column|area)/.test(p))) res.gridCell = true;
+          if (changed.has('justify-self'))
+            ctx.errors.push(
+              `${ctx.label}: justify-self inside a grid cell is not supported in patch mode yet`,
+            );
         } else ctx.errors.push(`${ctx.label}: grid placement needs a display:grid parent`);
         break;
       case 'geometry':
@@ -547,8 +554,14 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
         (f) => f.fillImage && ctx.resolveImageUrl(String((f.fillImage as Rec)['id'])) === url,
       );
       if (!found) {
+        const meta = ctx.imageMeta?.(url);
+        if (meta) {
+          const cover = /\bcover\b/.test(decls.get('background-size') ?? '');
+          fills.push({ fillImage: { ...meta, keepAspectRatio: cover }, fillOpacity: 1 });
+          continue;
+        }
         ctx.errors.push(
-          `${ctx.label}: background image "${url}" is not an image already in this file; upload it first (upload_media) and use its URL`,
+          `${ctx.label}: background image "${url}" is not an image of this file; use url(penpot-media:<id>) (write_markup uploads data:, file and http(s) images itself; upload_media uploads files)`,
         );
         continue;
       }

@@ -10,7 +10,9 @@
  * `generate-advance-nesting-level` (same file). Confirmed in the editor
  * (README "Oracle").
  */
+import { LEGACY_SHAPE_ATTRS, shapeAttrSchemas } from '@penpot-tools/penpot-model';
 import { deepEqual } from '../apply/util.ts';
+import { expandSetAliases } from '../ops/set-aliases.ts';
 import { parseTokenColor } from '../tokens/color.ts';
 import { resolveTokens } from '../tokens/resolve.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
@@ -211,7 +213,7 @@ export function planOverride(
     );
   }
   const b = new PlanBuilder(file);
-  const rest: Rec = { ...attrs };
+  const rest = overrideAttrs(b, attrs);
   if ('text' in rest) {
     if (shape.type !== 'text') throw new ComponentError(`"${String(shape.name)}" is not a text`);
     rest['content'] = replaceTextKeepingStyle(shape['content'], String(rest['text']));
@@ -272,6 +274,39 @@ export function planOverride(
   if (b.changes.length === 0) b.warn('nothing to change: the copy already has those values');
   b.rootIds.push(copyShapeId);
   return b.finish();
+}
+
+/** The conveniences of `planOverride` besides the shape attributes. */
+const OVERRIDE_EXTRAS = ['text', 'color', 'colorToken', 'x', 'y', 'width', 'height', 'radius'];
+
+/**
+ * `attrs` with the CSS names `edit set` reads translated (`borderRadius`,
+ * `background`, `padding`…, `set-aliases.ts`) and `radius` (a number or
+ * [r1, r2, r3, r4]) spread to the corners; an unknown key is refused with a
+ * did-you-mean.
+ */
+function overrideAttrs(b: PlanBuilder, attrs: Rec): Rec {
+  const x = expandSetAliases(attrs, [
+    ...OVERRIDE_EXTRAS,
+    ...Object.keys(shapeAttrSchemas),
+    ...LEGACY_SHAPE_ATTRS,
+  ]);
+  if (x.errors.length) throw new ComponentError(x.errors.join('; '));
+  if (x.read.length) b.warn(`props read as Penpot attributes: ${x.read.join(', ')}`);
+  const out = x.props;
+  if (out['radius'] !== undefined) {
+    const r = out['radius'];
+    const four = typeof r === 'number' ? [r, r, r, r] : r;
+    if (
+      !Array.isArray(four) ||
+      four.length !== 4 ||
+      four.some((v) => typeof v !== 'number' || v < 0)
+    )
+      throw new ComponentError('props.radius: expected a number >= 0 or [r1, r2, r3, r4]');
+    (four as number[]).forEach((v, i) => (out[`r${i + 1}`] ??= v));
+    delete out['radius'];
+  }
+  return out;
 }
 
 /** `color` (+ `colorToken`) of an override: a CSS colour, or the name of a colour token. */

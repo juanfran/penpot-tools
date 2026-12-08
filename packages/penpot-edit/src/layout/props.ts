@@ -11,8 +11,16 @@
  *   `align-items` / `justify-items` are `start`, nil sizing is `fix`,
  *   nil wrap is `nowrap`;
  * - min/max only exist when stored (`layoutItemMinW`… may be absent).
+ *
+ * With the `svg` renderer (the CLJS layout, `client/editor-renderer.ts`) they are read as
+ * `common/types/shape/layout.cljc` does: a `simple` padding is
+ * `[p1 p2 p1 p2]` and a margin that is not `multiple` `[m1 m2 m1 m2]`
+ * (`paddings`, `child-margins`); a nil `justify-content` is `start`, a nil
+ * `align-items` aligns nothing (as `stretch`); `align-content` nil is
+ * `stretch` as in WASM.
  */
 import type { ShapeRecord } from '../apply/util.ts';
+import type { EditorRenderer } from '../client/editor-renderer.ts';
 
 export type Sizing = 'fix' | 'fill' | 'auto';
 export type FlexDir = 'row' | 'row-reverse' | 'column' | 'column-reverse';
@@ -75,39 +83,57 @@ export function layoutKind(s: ShapeRecord | undefined): 'flex' | 'grid' | undefi
   return l === 'flex' || l === 'grid' ? l : undefined;
 }
 
-export function containerProps(s: ShapeRecord): ContainerProps {
-  const gap = (s['layoutGap'] as Rec | undefined) ?? {};
+/** The paddings p1..p4 as stored (what the CLJS hug reads, whatever the padding type). */
+export function storedPadding(s: ShapeRecord): Sides {
   const pad = (s['layoutPadding'] as Rec | undefined) ?? {};
+  return {
+    top: num(pad['p1']),
+    right: num(pad['p2']),
+    bottom: num(pad['p3']),
+    left: num(pad['p4']),
+  };
+}
+
+export function containerProps(s: ShapeRecord, renderer: EditorRenderer = 'wasm'): ContainerProps {
+  const gap = (s['layoutGap'] as Rec | undefined) ?? {};
   const kind = layoutKind(s) ?? 'flex';
+  const cljs = renderer === 'svg';
+  const padding = storedPadding(s);
+  if (cljs && s['layoutPaddingType'] === 'simple') {
+    padding.bottom = padding.top;
+    padding.left = padding.right;
+  }
   return {
     kind,
     dir: (str(s['layoutFlexDir']) as FlexDir | undefined) ?? 'row',
     rowGap: num(gap['rowGap']),
     columnGap: num(gap['columnGap']),
-    padding: {
-      top: num(pad['p1']),
-      right: num(pad['p2']),
-      bottom: num(pad['p3']),
-      left: num(pad['p4']),
-    },
-    justifyContent: (str(s['layoutJustifyContent']) as Justify | undefined) ?? 'stretch',
-    alignItems: (str(s['layoutAlignItems']) as AlignItems | undefined) ?? 'start',
+    padding,
+    justifyContent:
+      (str(s['layoutJustifyContent']) as Justify | undefined) ?? (cljs ? 'start' : 'stretch'),
+    alignItems:
+      (str(s['layoutAlignItems']) as AlignItems | undefined) ?? (cljs ? 'stretch' : 'start'),
     alignContent: (str(s['layoutAlignContent']) as AlignContent | undefined) ?? 'stretch',
     justifyItems: (str(s['layoutJustifyItems']) as AlignItems | undefined) ?? 'start',
     wrap: s['layoutWrapType'] === 'wrap',
   };
 }
 
-export function itemProps(s: ShapeRecord): ItemProps {
+export function itemProps(s: ShapeRecord, renderer: EditorRenderer = 'wasm'): ItemProps {
   const m = (s['layoutItemMargin'] as Rec | undefined) ?? {};
   const sizing = (v: unknown): Sizing => (v === 'fill' || v === 'auto' ? v : 'fix');
+  // WASM (`set-layout-data`): m1..m4 as stored, `simple` or not; CLJS
+  // (`child-margins`): anything but `multiple` is [m1 m2 m1 m2]
+  const halves = renderer === 'svg' && s['layoutItemMarginType'] !== 'multiple';
   const p: ItemProps = {
     hSizing: sizing(s['layoutItemHSizing']),
     vSizing: sizing(s['layoutItemVSizing']),
-    // m1..m4 as stored, `simple` or not (WASM `set-layout-data`; the CLJS
-    // `child-margins` reads a simple one as [m1 m2 m1 m2]: the editor we
-    // check against lays out as WASM, see docs/penpot-deviations.md)
-    margin: { top: num(m['m1']), right: num(m['m2']), bottom: num(m['m3']), left: num(m['m4']) },
+    margin: {
+      top: num(m['m1']),
+      right: num(m['m2']),
+      bottom: num(halves ? m['m1'] : m['m3']),
+      left: num(halves ? m['m2'] : m['m4']),
+    },
     absolute: s['layoutItemAbsolute'] === true,
     hidden: s['hidden'] === true,
     zIndex: num(s['layoutItemZIndex']),

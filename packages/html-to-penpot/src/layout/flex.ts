@@ -158,30 +158,180 @@ export function commonLayoutFields(
 export function flexLayoutFromComputed(
   style: PickedComputedStyle,
   warnings: string[] = [],
+  /** The in-flow items as measured, in DOM order (for a lone item's packing). */
+  items?: readonly FlexItemBox[],
 ): FrameLayoutFields | null {
   if (!isFlex(style)) return null;
-  const dir = FLEX_DIR[style.flexDirection] ?? 'row';
+  const css = FLEX_DIR[style.flexDirection] ?? 'row';
+  const rtl = style.direction === 'rtl';
   const wrap = style.flexWrap ?? 'nowrap';
   if (wrap === 'wrap-reverse')
     warnings.push('flex-wrap: wrap-reverse is not supported; using wrap');
+  // Penpot has no writing direction: an rtl row runs right to left, as a
+  // row-reverse does, and the other way round. Wrapping, a reversed flow
+  // stays a plain row / column whose children are ordered line by line as
+  // the browser drew them (`flexOrderedByLines`): Penpot reverses the whole
+  // list, which would put the last items on the first line.
+  const axis = css.startsWith('row') ? 'row' : 'column';
+  const byLines = flexOrderedByLines(style);
+  const dir = byLines ? axis : runsBackward(css, rtl) ? (`${axis}-reverse` as const) : axis;
+  const common = commonLayoutFields(style, warnings);
+  common.layoutJustifyContent = physicalJustify(style.justifyContent, css, rtl, common);
+  const justifyKw = (style.justifyContent ?? '').replace(/^(safe|unsafe)\s+/, '');
+  // CSS space-between with one item falls back to flex-start: the main
+  // start, the far edge of a reversed flow; Penpot packs it at its start
+  // (left / top) whatever the direction
+  if (justifyKw === 'space-between' && items) {
+    if (items.length === 1)
+      common.layoutJustifyContent = physicalJustify('flex-start', css, rtl, common);
+    else if (byLines) {
+      const lines = flexLines(style, items);
+      if (lines.length > 1 && lines.some((l) => l.length === 1))
+        warnings.push(
+          `justify-content: space-between, a line with one item: CSS packs it at the flow start (${axis === 'row' ? 'right' : 'bottom'}), Penpot at the ${axis === 'row' ? 'left' : 'top'} (one justify for every line)`,
+        );
+    }
+  }
+  // Penpot spaces space-around / -evenly items from the free space alone and
+  // takes the gap as a minimum (`add-line-spacing`); CSS adds the gap between
+  // them: no mapping matches while the gap is > 0 (each item is off by less
+  // than the gap)
+  const mainGap = parsePx(axis === 'row' ? style.columnGap : style.rowGap) ?? 0;
+  if (
+    (justifyKw === 'space-around' || justifyKw === 'space-evenly') &&
+    mainGap > 0 &&
+    (items?.length ?? 2) > 1
+  )
+    warnings.push(
+      `justify-content: ${justifyKw} with a ${mainGap}px gap: Penpot spaces the items evenly and takes the gap as a minimum only, so they sit up to ${mainGap}px off the browser's places (a 0 gap matches)`,
+    );
+  if (rtl && axis === 'column') {
+    // an rtl column's cross start is the right edge, and its lines run right to left
+    common.layoutAlignItems = mirrorAlign(common.layoutAlignItems);
+    if (wrap !== 'nowrap') {
+      common.layoutAlignContent = mirrorAlign(common.layoutAlignContent);
+      warnings.push(
+        'a wrapping rtl column: Penpot stacks its columns from the left (the first column is the leftmost)',
+      );
+    }
+  }
   return {
     layout: 'flex',
     layoutFlexDir: dir,
     layoutWrapType: wrap === 'nowrap' ? 'nowrap' : 'wrap',
-    ...commonLayoutFields(style, warnings),
+    ...common,
   };
 }
 
 /**
- * Penpot stores flex children so that, for `row`/`column`, the LAST of
- * `shapes` is the first item on the main axis (`layout_data.cljc`:
- * `(cond->> children (not reverse?) reverse)`), and for the `-reverse`
- * directions `shapes[0]` is the item nearest the left/top edge. Checked on
- * real files (converter fixtures: `row` children have descending x,
- * `row-reverse` ascending). CSS visual order is DOM order for `row` and
- * reversed DOM order for `row-reverse`, so both cases come out as the DOM
- * order reversed.
+ * The main axis runs right to left (an rtl row, a ltr row-reverse) or
+ * bottom to top (a column-reverse).
  */
-export function flexChildrenReversed(_style: PickedComputedStyle): boolean {
-  return true;
+function runsBackward(flexDirection: string, rtl: boolean): boolean {
+  return flexDirection.startsWith('row')
+    ? rtl !== (flexDirection === 'row-reverse')
+    : flexDirection.endsWith('reverse');
+}
+
+/**
+ * CSS `justify-content` → Penpot, by the physical edge it packs to. Penpot's
+ * `start` is always the left / top edge (its reverse directions only reverse
+ * the order, `layout_data.cljc`), so the keyword is resolved as CSS does:
+ * `flex-start` / `normal` at the main start (the right of a
+ * row-reverse or rtl row, the bottom of a column-reverse); `start` / `end`
+ * by the writing direction only (the right of an rtl row, never flipped by
+ * a reverse); `left` / `right` physical in a row, `start` in a column.
+ */
+function physicalJustify(
+  value: string | undefined,
+  css: NonNullable<FrameLayoutFields['layoutFlexDir']>,
+  rtl: boolean,
+  common: { layoutJustifyContent: string },
+): string {
+  const v = (value ?? 'normal').replace(/^(safe|unsafe)\s+/, '');
+  const row = css.startsWith('row');
+  // the physical "far" side: right (row) / bottom (column)
+  const mainStartFar = runsBackward(css, rtl);
+  const inlineStartFar = row && rtl;
+  const side = (far: boolean) => (far ? 'end' : 'start');
+  switch (v) {
+    case 'flex-start':
+    case 'normal':
+      return side(mainStartFar);
+    case 'flex-end':
+      return side(!mainStartFar);
+    case 'start':
+      return side(inlineStartFar);
+    case 'end':
+      return side(!inlineStartFar);
+    case 'left':
+      return 'start';
+    case 'right':
+      return row ? 'end' : 'start';
+    default:
+      return common.layoutJustifyContent;
+  }
+}
+
+/**
+ * A wrapping flex board whose items run right to left (an rtl row, a ltr
+ * row-reverse) or bottom to top (a column-reverse): Penpot would reverse
+ * the whole list (the first line would hold the last items), so it is
+ * stored as a plain row / column with its children ordered as the browser
+ * drew them, line by line (`linesInVisualOrder`). (An rtl column's lines
+ * run right to left: Penpot stacks them from the left, warned.)
+ */
+export function flexOrderedByLines(style: PickedComputedStyle): boolean {
+  if (!isFlex(style) || !style.flexWrap || style.flexWrap === 'nowrap') return false;
+  return runsBackward(style.flexDirection ?? 'row', style.direction === 'rtl');
+}
+
+/**
+ * The in-flow items of a `flexOrderedByLines` board in visual order: lines
+ * by their cross position (top / left first), each line's items by their
+ * main position (left / top first). Lines are found in flow order (DOM
+ * order): an item that does not continue the flow's direction starts one.
+ */
+export function linesInVisualOrder<T extends FlexItemBox>(
+  style: PickedComputedStyle,
+  items: readonly T[],
+): T[] {
+  const row = (style.flexDirection ?? 'row').startsWith('row');
+  const lo = (r: T['rect']) => (row ? r.x : r.y);
+  const cross = (line: T[]) => Math.min(...line.map((i) => (row ? i.rect.y : i.rect.x)));
+  return flexLines(style, items)
+    .sort((a, b) => cross(a) - cross(b))
+    .flatMap((line) => [...line].sort((a, b) => lo(a.rect) - lo(b.rect)));
+}
+
+export interface FlexItemBox {
+  rect: { x: number; y: number; width: number; height: number };
+}
+
+/**
+ * The lines of a wrapping flex board, in flow order, each in flow order:
+ * an item that does not continue the flow's direction starts a line.
+ */
+function flexLines<T extends FlexItemBox>(style: PickedComputedStyle, items: readonly T[]): T[][] {
+  const css = style.flexDirection ?? 'row';
+  const row = css.startsWith('row');
+  const back = runsBackward(css, style.direction === 'rtl');
+  const lo = (r: T['rect']) => (row ? r.x : r.y);
+  const hi = (r: T['rect']) => (row ? r.x + r.width : r.y + r.height);
+  const lines: T[][] = [];
+  let prev: T | undefined;
+  for (const it of items) {
+    // continuing: the next item sits further along the flow (with ½px slack)
+    const continues =
+      prev && (back ? hi(it.rect) <= lo(prev.rect) + 0.5 : lo(it.rect) >= hi(prev.rect) - 0.5);
+    if (continues) lines[lines.length - 1]!.push(it);
+    else lines.push([it]);
+    prev = it;
+  }
+  return lines;
+}
+
+/** start ↔ end (an rtl column's cross axis runs right to left). */
+export function mirrorAlign<T extends string | undefined>(v: T): T {
+  return (v === 'start' ? 'end' : v === 'end' ? 'start' : v) as T;
 }

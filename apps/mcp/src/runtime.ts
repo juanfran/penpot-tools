@@ -8,7 +8,12 @@
  * - read snapshots: the file as `get_html({editable:true})` served it, so a
  *   later `write_markup` patch is planned against what the agent read and
  *   the per-shape preconditions catch edits made by others in between;
- * - media uploaded in this process (so markup can reference it right away).
+ * - read bases: the revision of the agent's last read of each page, the
+ *   default `basedOn` of the other write tools (what others changed since
+ *   is checked against what the write touches);
+ * - media uploaded in this process (so markup can reference it right away);
+ * - engine notices: every file read through the store and every client
+ *   warning is noted on the current tool call (`call-notices.ts`).
  *
  * Tests replace the client factory and the directories with
  * `configureRuntime`.
@@ -16,13 +21,17 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
   applyChanges,
+  fileLibraries,
   Journal,
   PenpotClient,
   ReplicaStore,
+  type BaseOf,
   type Change,
+  type ClientWarning,
   type PenpotWriteClient,
   type ReplicaFile,
   type Uuid,
+  writeRenderer,
 } from '@penpot-tools/penpot-edit';
 import {
   catalogWithTeamFonts,
@@ -31,6 +40,14 @@ import {
   type FontCatalog,
 } from '@penpot-tools/penpot-text';
 import type { Page } from '@penpot-tools/converter/types';
+import {
+  noteClientUsed,
+  noteClientWarning,
+  noteFileRead,
+  type FileNoticeSource,
+} from './call-notices.ts';
+import { CLIENT_NAME } from './client-name.ts';
+import { resetSession } from './session.ts';
 import { getStateBaseUrl, requireToken } from './state.ts';
 
 /** What the tools need from a Penpot client. `PenpotClient` implements all of it. */
@@ -38,7 +55,13 @@ export type EngineClient = PenpotWriteClient &
   Partial<
     Pick<
       PenpotClient,
-      'uploadMedia' | 'createFile' | 'renameFile' | 'getFileLibraries' | 'rpc' | 'getProjectFiles'
+      | 'uploadMedia'
+      | 'createFile'
+      | 'renameFile'
+      | 'getFileLibraries'
+      | 'rpc'
+      | 'getProjectFiles'
+      | 'unknownFeatures'
     >
   >;
 
@@ -47,11 +70,38 @@ export interface EngineContext {
   token: string;
   client: EngineClient;
   store: ReplicaStore;
+  /** File id → what the agent read of it, and at which revision (`noteRead`). */
+  reads: Map<string, FileReads>;
+}
+
+/**
+ * What the agent read of one file in this session: the revision each write
+ * is checked against, per layer (`readBase`).
+ */
+export interface FileReads {
+  /** The first read of the file: the base of what it never read itself. */
+  first: number;
+  /** Page id → a read of the whole page. */
+  pages: Map<string, number>;
+  /**
+   * `${pageId}|${shapeId}` → the last read that showed this layer (it was in
+   * what that read returned, at the time of the read), or the write of ours
+   * that created it.
+   */
+  shown: Map<string, number>;
+  /** Tokens, library colours / typographies, components. */
+  library?: number;
+}
+
+/** What the runtime hands a client it builds. */
+export interface ClientHooks {
+  /** Pass as the client's `onWarning`: the warning reaches the current tool call. */
+  onWarning: (message: string, warning: ClientWarning) => void;
 }
 
 export interface RuntimeConfig {
   /** Build the client for an instance + token. Default: a real `PenpotClient`. */
-  createClient?: (baseUrl: string, token: string) => EngineClient;
+  createClient?: (baseUrl: string, token: string, hooks: ClientHooks) => EngineClient;
   /** Undo journal directory. Default `~/.config/penpot-tools/journal` (or `PENPOT_JOURNAL_DIR`). */
   journalDir?: string;
   /** Lock directory. Default `~/.config/penpot-tools/locks` (or `PENPOT_LOCK_DIR`). */
@@ -72,6 +122,8 @@ export interface RuntimeConfig {
 
 let config: RuntimeConfig = {};
 const contexts = new Map<string, EngineContext>();
+/** Per context: its client's warnings raised outside any tool call, for the next call using it. */
+const warningQueues = new WeakMap<EngineContext, Set<string>>();
 let journal: Journal | null = null;
 
 export function configureRuntime(next: RuntimeConfig): void {
@@ -79,13 +131,12 @@ export function configureRuntime(next: RuntimeConfig): void {
   contexts.clear();
   journal = null;
   snapshots.clear();
+  resetSession();
   patched.clear();
   uploads.clear();
   writeFiles.clear();
   catalogs.clear();
 }
-
-export const CLIENT_NAME = 'penpot-tools-mcp/0.2.0';
 
 function keyOf(baseUrl: string, token: string): string {
   return `${baseUrl}|${createHash('sha256').update(token).digest('hex').slice(0, 16)}`;
@@ -102,13 +153,47 @@ export async function engine(token?: string): Promise<EngineContext> {
   const key = keyOf(baseUrl, tk);
   let ctx = contexts.get(key);
   if (!ctx) {
+    let source: (fileId: string) => FileNoticeSource = () => ({
+      unknownFeatures: () => undefined,
+      name: () => undefined,
+    });
+    const queue = new Set<string>();
+    const hooks: ClientHooks = {
+      onWarning: (message, warning) => noteClientWarning(message, warning, source, queue),
+    };
     const client =
-      config.createClient?.(baseUrl, tk) ??
-      new PenpotClient({ baseUrl, token: tk, clientName: CLIENT_NAME, timeoutMs: 60_000 });
-    ctx = { baseUrl, token: tk, client, store: new ReplicaStore(client) };
+      config.createClient?.(baseUrl, tk, hooks) ??
+      new PenpotClient({
+        baseUrl,
+        token: tk,
+        clientName: CLIENT_NAME,
+        timeoutMs: 60_000,
+        onWarning: hooks.onWarning,
+      });
+    const store = new NoticingStore(client);
+    const listUnknown = client.unknownFeatures?.bind(client);
+    source = (fileId) => ({
+      unknownFeatures: () => listUnknown?.(fileId as Uuid),
+      name: () => store.peek(fileId as Uuid)?.name,
+    });
+    store.source = source;
+    ctx = { baseUrl, token: tk, client, store, reads: new Map() };
     contexts.set(key, ctx);
+    warningQueues.set(ctx, queue);
   }
+  const queue = warningQueues.get(ctx);
+  if (queue) noteClientUsed(queue);
   return ctx;
+}
+
+/** A replica store that notes every file read on the current tool call. */
+class NoticingStore extends ReplicaStore {
+  source: ((fileId: string) => FileNoticeSource) | undefined;
+
+  override get(fileId: Uuid, opts?: Parameters<ReplicaStore['get']>[1]): Promise<ReplicaFile> {
+    if (this.source) noteFileRead(fileId, this.source(fileId));
+    return super.get(fileId, opts);
+  }
 }
 
 /** Whether tool calls may warm the render browser ({@link RuntimeConfig.prewarmRender}). */
@@ -132,6 +217,18 @@ export function textOptions(ctx: EngineContext): { baseUrl: string; token: strin
   return { baseUrl: ctx.baseUrl, token: ctx.token };
 }
 
+/**
+ * `textOptions` plus the renderer the user's editor runs (`writeRenderer`),
+ * for the markup paths that measure texts themselves (import, patch).
+ */
+export async function markupTextOptions(
+  ctx: EngineContext,
+  teamId: string | undefined,
+): Promise<{ baseUrl: string; token: string; renderer: 'wasm' | 'svg' } | undefined> {
+  const t = textOptions(ctx);
+  return t && { ...t, renderer: await writeRenderer(ctx.client, teamId as Uuid | undefined) };
+}
+
 const catalogs = new Map<string, Promise<FontCatalog>>();
 
 /** Builtin + Google fonts, plus the team's own fonts when they can be read (cached per team). */
@@ -140,7 +237,7 @@ export function fontCatalog(ctx: EngineContext, teamId: string | undefined): Pro
   const key = `${keyOf(ctx.baseUrl, ctx.token)}|${teamId}`;
   let p = catalogs.get(key);
   if (!p) {
-    p = fetchTeamFonts({ baseUrl: ctx.baseUrl, token: ctx.token, teamId })
+    p = fetchTeamFonts({ baseUrl: ctx.baseUrl, token: ctx.token, teamId, clientName: CLIENT_NAME })
       .then((fonts) => (fonts.length ? catalogWithTeamFonts(fonts) : penpotFontCatalog()))
       .catch(() => penpotFontCatalog());
     catalogs.set(key, p);
@@ -158,9 +255,177 @@ export async function readFile(fileId: string, token?: string): Promise<ReplicaF
   return ctx.store.get(fileId as Uuid);
 }
 
-/** One page as the converter expects it, read through the replica. */
+/**
+ * Replicas of the libraries `fileId` uses, through the replica cache: none
+ * when the client cannot list them; a library that cannot be read is left
+ * out (`skipped` hears which and why).
+ * `direct`: only the ones linked directly, not those used through another.
+ */
+export async function linkedLibraries(
+  ctx: EngineContext,
+  fileId: string,
+  opts: {
+    direct?: boolean;
+    skipped?: (lib: { id: string; name: string }, err: Error) => void;
+  } = {},
+): Promise<ReplicaFile[]> {
+  const c = ctx.client;
+  if (!c.getFileLibraries) return [];
+  const linked = await fileLibraries(c as Parameters<typeof fileLibraries>[0], fileId as Uuid);
+  const files = await Promise.all(
+    linked
+      .filter((l) => !opts.direct || !l.indirect)
+      .map((l) =>
+        ctx.store.get(l.id).catch((err: unknown) => {
+          opts.skipped?.(l, err as Error);
+          return undefined;
+        }),
+      ),
+  );
+  return files.filter((f): f is ReplicaFile => !!f);
+}
+
+/** What a read showed the agent (see {@link noteRead}). */
+export type ReadScope =
+  /** a whole page (get_html / get_screenshot of the page) */
+  | { page: string }
+  /**
+   * these layers (get_html / get_screenshot of a layer: it and everything
+   * under it, listed when the read is made: {@link layersUnder})
+   */
+  | { pageId: string; layers: readonly string[] }
+  /** tokens and library assets (get_page_tokens) */
+  | { library: true }
+  /**
+   * no layer's fills, strokes, opacity… (find, lint, get_page_overview): only
+   * starts the session's reads of the file
+   */
+  | { file: true };
+
+/** Layers whose last read is kept per file (past it the least recently read go). */
+const MAX_SHOWN = 50_000;
+
+/** `key` read at `revn` (reads only move forward), made the most recent entry. */
+function bump(map: Map<string, number>, key: string, revn: number): void {
+  const prev = map.get(key);
+  map.delete(key);
+  map.set(key, prev !== undefined && prev > revn ? prev : revn);
+}
+
+/**
+ * Past `max`, keep the `max` most recent entries: one rebuild, linear (not
+ * one eviction per entry, which is quadratic on a Map with many deletes).
+ */
+function cap(map: Map<string, number>, max: number): void {
+  if (map.size <= max) return;
+  const keep = [...map].slice(map.size - max);
+  map.clear();
+  for (const [k, v] of keep) map.set(k, v);
+}
+
+/**
+ * `roots` and every layer under them in `objects`, as they are now: what a
+ * read of those layers shows. Call it when the read is made (the replica is
+ * updated in place by later writes).
+ */
+export function layersUnder(
+  objects: Record<string, { shapes?: readonly string[] } | undefined> | undefined,
+  roots: readonly string[],
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const stack = [...roots];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    for (const c of objects?.[id]?.shapes ?? []) stack.push(c);
+  }
+  return out;
+}
+
+function readsOf(ctx: EngineContext, fileId: string, revn: number): FileReads {
+  let r = ctx.reads.get(fileId);
+  if (!r) {
+    r = { first: revn, pages: new Map(), shown: new Map() };
+    ctx.reads.set(fileId, r);
+  }
+  return r;
+}
+
+/**
+ * The agent read `scope` of the file at `revn`: what it decides about those
+ * layers from now on is based on that. A read vouches only for the layers it
+ * showed, never for the page. Reads only move forward.
+ */
+export function noteRead(ctx: EngineContext, fileId: string, revn: number, scope: ReadScope): void {
+  const r = readsOf(ctx, fileId, revn);
+  if ('page' in scope) bump(r.pages, scope.page, revn);
+  else if ('layers' in scope) {
+    // one read past the cap keeps its root and the first layers under it;
+    // they go in last, so the cap keeps them
+    const layers = scope.layers.slice(0, MAX_SHOWN);
+    for (let i = layers.length - 1; i >= 0; i--)
+      bump(r.shown, `${scope.pageId}|${layers[i]!}`, revn);
+    cap(r.shown, MAX_SHOWN);
+  } else if ('library' in scope) r.library = Math.max(r.library ?? -1, revn);
+}
+
+/**
+ * The default `basedOn` of a write: for each layer it relies on, the last
+ * read that showed that layer (a read of it, of a layer it was under at the
+ * time, or of its page) or the write of ours that created it; for tokens and
+ * library assets the last `get_page_tokens`; else the first read of the file
+ * in this session. Undefined when the agent read nothing of the file (no
+ * check). Where a layer is now does not matter: only what each
+ * read showed.
+ */
+export function readBase(ctx: EngineContext, fileId: string): BaseOf | undefined {
+  const r = ctx.reads.get(fileId);
+  if (!r) return undefined;
+  return ({ kind, pageId, shapeId }) => {
+    if (kind === 'page') return r.pages.get(shapeId) ?? r.first;
+    if (kind !== 'shape') return r.library ?? r.first;
+    const b = Math.max(r.pages.get(pageId) ?? -1, r.shown.get(`${pageId}|${shapeId}`) ?? -1);
+    return b >= 0 ? b : r.first;
+  };
+}
+
+/**
+ * Our write `changes` landed at `revn`: the layers it created are known as
+ * of that revision (what others change on them later is still checked).
+ */
+export function noteOwnWrite(
+  ctx: EngineContext,
+  fileId: string,
+  revn: number,
+  changes: readonly Change[],
+): void {
+  const r = ctx.reads.get(fileId);
+  if (!r) return;
+  for (const c of changes as unknown as Array<Record<string, unknown>>)
+    if (c['type'] === 'add-obj' && typeof c['id'] === 'string')
+      bump(r.shown, `${c['pageId'] as string}|${c['id']}`, revn);
+  cap(r.shown, MAX_SHOWN);
+}
+
+/** One page as the converter expects it, read through the replica (callers note what they show). */
 export async function loadPage(token: string, fileId: string, pageId: string): Promise<Page> {
-  const file = await readFile(fileId, token);
+  return (await loadPageAt(token, fileId, pageId)).page;
+}
+
+/**
+ * {@link loadPage} and the revision it was read at, taken together: the
+ * replica's page is updated in place by later writes, so ask now, not after.
+ */
+export async function loadPageAt(
+  token: string,
+  fileId: string,
+  pageId: string,
+): Promise<{ page: Page; revn: number }> {
+  const ctx = await engine(token);
+  const file = await ctx.store.get(fileId as Uuid);
   const page = file.data.pagesIndex[pageId as Uuid] as unknown as Page | undefined;
   if (!page) {
     throw new Error(
@@ -169,7 +434,7 @@ export async function loadPage(token: string, fileId: string, pageId: string): P
         .join(', ')}).`,
     );
   }
-  return page;
+  return { page, revn: file.revn };
 }
 
 // ---------------------------------------------------------------------------

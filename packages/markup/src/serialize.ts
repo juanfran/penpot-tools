@@ -13,7 +13,7 @@
  * diffs declarations, so the output must be deterministic for a given file.
  */
 import { convertShape, type ConverterContext } from '@penpot-tools/converter';
-import { extractTokens, tokenToCssVarName } from '@penpot-tools/converter/tokens';
+import { cssVarIdent, extractTokens } from '@penpot-tools/converter/tokens';
 import type { Shape } from '@penpot-tools/converter/types';
 import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
 import { parseStyle, serializeStyle, splitTopLevel, type DeclMap } from './css.ts';
@@ -164,6 +164,8 @@ class Decorator {
     if (name !== undefined) attrs.set(ATTR.name, name);
     if (shape['hidden']) attrs.set(ATTR.hidden, '');
     if (shape['blocked']) attrs.set(ATTR.locked, '');
+    if (shape.type === 'bool' && shape['boolType']) attrs.set(ATTR.bool, String(shape['boolType']));
+    if (shape.type === 'group' && shape['maskedGroup'] === true) attrs.set(ATTR.mask, '');
 
     const parentLayout = layoutOf(parent ?? undefined);
     const ownLayout = layoutOf(shape);
@@ -451,7 +453,7 @@ function tidyStyle(style: DeclMap): void {
 // Tokens shown as var()
 // ---------------------------------------------------------------------------
 
-const cssVar = (name: string, fallback: string) => `var(--${tokenToCssVarName(name)}, ${fallback})`;
+const cssVar = (name: string, fallback: string) => `var(--${cssVarIdent(name)}, ${fallback})`;
 
 /**
  * Rewrite declarations to `var(--token, value)` for the applied tokens the
@@ -481,7 +483,7 @@ function applyTokenVars(shape: ShapeRec, style: DeclMap, extraStyles = ''): Reco
   const styleText = `${[...style.values()].join(';')};${extraStyles}`;
   for (const slot of ['fill', 'strokeColor']) {
     const t = applied[slot];
-    if (t && styleText.includes(`var(--${tokenToCssVarName(t)}`)) take(slot);
+    if (t && styleText.includes(`var(--${cssVarIdent(t)}`)) take(slot);
   }
   const r = same('r1', 'r2', 'r3', 'r4');
   if (r && has('border-radius') && splitTopLevel(style.get('border-radius')!, ' ').length === 1) {

@@ -247,7 +247,8 @@ describe('findShapes', () => {
       names(findShapes(f, { selector: { any: [{ name: 'Header' }, { name: 'Other' }] } })),
     ).toEqual(['Other', 'Header']);
     const lim = findShapes(f, { selector: { type: 'text', limit: 1 } });
-    expect(lim).toMatchObject({ total: 3, truncated: true });
+    // total counts every match; nothing left to page in the selector's first 1
+    expect(lim).toMatchObject({ total: 3, truncated: false });
     expect(lim.matches).toHaveLength(1);
     expect(findShapes(f, { selector: { within: ids.other } }).matches.map((m) => m.id)).toEqual([
       ids.otherTitle,
@@ -271,12 +272,18 @@ describe('findShapes', () => {
     expect(p2.matches.map((m) => m.id)).toEqual(all.slice(1, 3));
     expect(p2).toMatchObject({ total: 3, truncated: false });
     expect(findShapes(f, { selector: { type: 'text' }, limit: 1, offset: 1 }).truncated).toBe(true);
-    // selector.limit and the call's limit are both caps: the smaller wins
+    // selector.limit keeps the first N matches; limit / offset page through them
     expect(findShapes(f, { selector: { type: 'text', limit: 1 }, limit: 50 }).matches).toHaveLength(
       1,
     );
     expect(findShapes(f, { selector: { type: 'text', limit: 3 }, limit: 2 }).matches).toHaveLength(
       2,
+    );
+    const firstTwo = findShapes(f, { selector: { type: 'text', limit: 2 }, offset: 1, limit: 5 });
+    expect(firstTwo.matches.map((m) => m.id)).toEqual(all.slice(1, 2));
+    expect(firstTwo).toMatchObject({ total: 3, truncated: false });
+    expect(findShapes(f, { selector: { type: 'text', limit: 2 }, offset: 2 }).matches).toHaveLength(
+      0,
     );
     // offset is the call's, never the selector's
     expect(() => findShapes(f, { selector: { type: 'text', offset: 1 } as never })).toThrow(
@@ -368,5 +375,35 @@ describe('findShapes', () => {
       /unknown shape type/,
     );
     expect(() => findShapes(f, { pageId: uuid() as Uuid, selector: {} })).toThrow(/not found/);
+  });
+
+  it('limit: top level only, a positive whole number, capping every page together', () => {
+    const { f, p } = fixture();
+    // across all pages (no pageId) it caps the whole result
+    expect(findShapes(f, { selector: { type: 'text', limit: 2 } }).matches).toHaveLength(2);
+    expect(findShapes(f, { pageId: p, selector: { type: 'text', limit: 2 } }).matches).toHaveLength(
+      2,
+    );
+    for (const bad of [0, 1.5, '2']) {
+      expect(() => findShapes(f, { selector: { type: 'text', limit: bad as number } })).toThrow(
+        /selector\.limit: expected a positive whole number/,
+      );
+    }
+    // capped like find's own limit
+    expect(findShapes(f, { selector: { type: 'text', limit: 500 } }).matches).toHaveLength(3);
+    expect(() => findShapes(f, { selector: { type: 'text', limit: 501 } })).toThrow(
+      /selector\.limit: at most 500/,
+    );
+    // in a sub-selector it would cap nothing: refused, saying where it goes
+    for (const sel of [
+      { any: [{ type: 'text', limit: 1 }] },
+      { within: { name: 'Card', limit: 1 } },
+      { childOf: { name: 'Card', limit: 1 } },
+      { has: { type: 'text', limit: 1 } },
+    ]) {
+      expect(() => findShapes(f, { selector: sel as never })).toThrow(
+        /limit: limit caps the whole selector's matches; put it at the top level/,
+      );
+    }
   });
 });

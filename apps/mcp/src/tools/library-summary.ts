@@ -2,7 +2,8 @@
  * Compact view of a file's token library, colours and typographies: what
  * the write tools can reference by name, and each token's CSS variable.
  */
-import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
+import { trimFloatNoise } from '@penpot-tools/converter';
+import { cssVarIdent } from '@penpot-tools/converter/tokens';
 import { effectiveStatus, resolveTokens, type ReplicaFile } from '@penpot-tools/penpot-edit';
 
 const MAX_TOKENS = 300;
@@ -14,8 +15,27 @@ type Resolved = Map<
 >;
 
 function short(v: unknown): string {
-  const s = typeof v === 'string' ? v : JSON.stringify(v);
+  const s = trimFloatNoise(typeof v === 'string' ? v : JSON.stringify(v));
   return s.length > 80 ? `${s.slice(0, 77)}…` : s;
+}
+
+/**
+ * Tokens applied on a page, one line per token and value:
+ * `space.m 16px — p2 ×6, p4 ×6` (attribute × layers using it).
+ */
+export function tokenUsageLines(
+  usages: ReadonlyArray<{ name: string; attribute: string; value: string; usageCount: number }>,
+): string[] {
+  const by = new Map<string, { name: string; value: string; uses: string[] }>();
+  for (const u of usages) {
+    const k = `${u.name}\n${u.value}`;
+    const e = by.get(k) ?? { name: u.name, value: u.value, uses: [] };
+    e.uses.push(`${u.attribute} ×${u.usageCount}`);
+    by.set(k, e);
+  }
+  return [...by.values()].map(
+    (e) => `${e.name}${e.value ? ` ${e.value}` : ''} — ${e.uses.join(', ')}`,
+  );
 }
 
 export function librarySummary(file: ReplicaFile): string {
@@ -74,7 +94,7 @@ export function librarySummary(file: ReplicaFile): string {
             ? ` (overridden by set "${win.setName}"${win.resolved !== undefined ? ` → ${short(win.resolved)}` : ''})`
             : '';
         // the CSS variable markup uses for it (color.black → var(--color-black))
-        const css = `var(--${tokenToCssVarName(t.name)})`;
+        const css = `var(--${cssVarIdent(t.name)})`;
         lines.push(`  ${t.name} ${css} ${t.type} ${value}${res}${err}${note}`);
       }
     }
@@ -91,7 +111,7 @@ export function librarySummary(file: ReplicaFile): string {
         .slice(0, 100)
         .map(
           (c) =>
-            `${c['path'] ? `${c['path']} / ` : ''}${c['name']} ${c['color'] ?? (c['gradient'] ? 'gradient' : '')}${c['opacity'] !== undefined && c['opacity'] !== 1 ? `@${c['opacity']}` : ''}`,
+            `${c['path'] ? `${c['path']} / ` : ''}${c['name']} ${c['color'] ?? (c['gradient'] ? 'gradient' : '')}${c['opacity'] !== undefined && c['opacity'] !== 1 ? `@${Math.round(Number(c['opacity']) * 1e4) / 1e4}` : ''}`,
         )
         .join('; ')}`,
     );

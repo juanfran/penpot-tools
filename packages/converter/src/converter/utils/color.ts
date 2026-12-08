@@ -1,4 +1,5 @@
 import type { HexColor } from '../../penpot.types';
+import { num } from './css';
 
 /**
  * Converts a hex color string and an optional opacity value to a CSS color
@@ -28,5 +29,5 @@ export function hexOpacityToCss(hex: HexColor, opacity?: number): string {
     b = parseInt(normalized.slice(4, 6), 16);
   }
 
-  return `rgba(${r}, ${g}, ${b}, ${opacity})`;
+  return `rgba(${r}, ${g}, ${b}, ${num(opacity)})`;
 }

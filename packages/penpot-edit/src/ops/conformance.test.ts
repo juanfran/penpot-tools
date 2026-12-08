@@ -594,3 +594,7 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
 
 // `set` on texts compared with the editor (same suite: `--only ops`).
 import './text.conformance.ts';
+// booleans, masks and flatten vs the backend and the editor (same suite).
+import './bool.conformance.ts';
+// interactions, flows and export presets vs the editor (same suite).
+import './prototype.conformance.ts';

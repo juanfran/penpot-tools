@@ -585,6 +585,71 @@ describe('executeWrite runs the layout pass', () => {
     expect(o2[a.id]!['width']).toBe(40);
   });
 
+  it('lays out as the editor the client reports (svg: CLJS rules), PENPOT_EDITOR_RENDERER overrides', async () => {
+    const run = async (renderer: 'wasm' | 'svg' | undefined, env?: string) => {
+      const f = makeFile();
+      const board = rowBoard({
+        layoutJustifyContent: 'center',
+        layoutPadding: { p1: 10, p2: 10, p3: 10, p4: 40 },
+        layoutPaddingType: 'multiple',
+      });
+      const a = rect({
+        name: 'A',
+        x: 0,
+        y: 10,
+        width: 40,
+        height: 40,
+        parentId: board.id,
+        frameId: board.id,
+      });
+      const b = rect({
+        name: 'B',
+        x: 0,
+        y: 10,
+        width: 40,
+        height: 40,
+        parentId: board.id,
+        frameId: board.id,
+      });
+      seed(f, f.pageId, [board, b, a]);
+      const client = new FakePenpotClient([f]);
+      if (renderer)
+        (client as unknown as Record<string, unknown>)['editorRenderer'] = async () => ({
+          renderer,
+          reason: 'test',
+        });
+      const saved = process.env['PENPOT_EDITOR_RENDERER'];
+      if (env) process.env['PENPOT_EDITOR_RENDERER'] = env;
+      try {
+        const res = await executeWrite({
+          client,
+          store: new ReplicaStore(client),
+          fileId: f.id,
+          journal: null,
+          lock: false,
+          plan: {
+            changes: [mod(f.pageId, a.id, resizeRect(a, 80, 40))],
+            inverse: [],
+            preconditions: [],
+            diff: [],
+            warnings: [],
+            rootIds: [],
+          },
+        });
+        return { x: objectsOf(client.server(f.id), f.pageId)[a.id]!['x'], layout: res.plan.layout };
+      } finally {
+        if (saved === undefined) delete process.env['PENPOT_EDITOR_RENDERER'];
+        else process.env['PENPOT_EDITOR_RENDERER'] = saved;
+      }
+    };
+    // line 80 + 10 + 40 = 130: WASM centres it in the board (300), CLJS in
+    // the padded box (40..290)
+    expect(await run(undefined)).toEqual({ x: 85, layout: { boards: 1, layers: 2 } });
+    expect(await run('svg')).toEqual({ x: 100, layout: { boards: 1, layers: 2, renderer: 'svg' } });
+    expect((await run('svg', 'wasm')).x).toBe(85);
+    expect((await run(undefined, 'svg')).x).toBe(100);
+  });
+
   it('layout: false keeps the plan as it is', async () => {
     const { f, p, a } = laidOut();
     const client = new FakePenpotClient([f]);

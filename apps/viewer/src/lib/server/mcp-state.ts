@@ -16,7 +16,14 @@ export interface McpState {
   /** Penpot instance the token belongs to, e.g. `https://design.penpot.app`. */
   baseUrl?: string;
   selection?: McpSelection;
+  /** Any change of this file (login, token, selection, shape click). */
   updatedAt?: string;
+  /**
+   * When the user last opened another file or page: the MCP follows the
+   * viewer when this is newer than the agent's last write. A login, a token
+   * or a shape click leaves it as it was.
+   */
+  selectionChangedAt?: string;
 }
 
 /** The viewer session the selection was made in: its token and instance. */
@@ -59,6 +66,22 @@ export async function writeState(next: McpState): Promise<void> {
   cache = next;
 }
 
+let pending: Promise<unknown> = Promise.resolve();
+
+/**
+ * Read-modify-write of the state, one at a time in call order: two
+ * selections sent a few ms apart (a layer chosen, then cleared) both land,
+ * the later one last. `change` returns null when nothing changes.
+ */
+export function updateState(change: (state: McpState) => McpState | null): Promise<void> {
+  const run = pending.then(async () => {
+    const next = change(await readState());
+    if (next) await writeState(next);
+  });
+  pending = run.catch(() => {});
+  return run;
+}
+
 /** Test hook: forget the in-memory copy so the next read hits the disk. */
 export function _resetStateCache(): void {
   cache = null;
@@ -87,30 +110,46 @@ export function withLogin(state: McpState, token: string, baseUrl: string, now: 
  * changes. The session's instance and token are recorded with it: the
  * selection's ids only exist on that instance, so the MCP must not pair them
  * with a token or base URL left over from another login.
+ *
+ * The layer is what the UI shows (none after a reload). A team left out
+ * (a route without it) keeps the stored one of the same file.
+ * `selectionChangedAt` moves only when the file or page changes; on the same
+ * page a state without it (an older viewer) stays without it, so an old
+ * layer click is never taken for a choice of page.
  */
 export function withSelection(
   state: McpState,
-  selection: McpSelection,
+  requested: McpSelection,
   session: McpSession | undefined,
   now: Date,
 ): McpState | null {
   const token = session?.token ?? state.token;
   const baseUrl = session?.baseUrl ?? state.baseUrl;
   const sessionChanged = token !== state.token || baseUrl !== state.baseUrl;
-  if (!sessionChanged && sameSelection(state.selection, selection)) return null;
-  const next: McpState = { ...state, selection, updatedAt: now.toISOString() };
-  if (token !== undefined) next.token = token;
-  if (baseUrl !== undefined) next.baseUrl = baseUrl;
-  return next;
+  const prev = state.selection;
+  const samePlace = !!prev && prev.fileId === requested.fileId && prev.pageId === requested.pageId;
+  const keepTeam =
+    requested.teamId === undefined && prev?.teamId && prev.fileId === requested.fileId;
+  const selection: McpSelection = keepTeam ? { ...requested, teamId: prev.teamId } : requested;
+  if (!sessionChanged && sameSelection(prev, selection)) return null;
+  const changedAt = samePlace ? state.selectionChangedAt : now.toISOString();
+  const { selectionChangedAt: _, ...rest } = state;
+  return {
+    ...rest,
+    selection,
+    updatedAt: now.toISOString(),
+    ...(changedAt ? { selectionChangedAt: changedAt } : {}),
+    ...(token !== undefined ? { token } : {}),
+    ...(baseUrl !== undefined ? { baseUrl } : {}),
+  };
 }
 
 export const updateMcpLogin = createServerOnlyFn(async (token: string, baseUrl: string) => {
-  await writeState(withLogin(await readState(), token, baseUrl, new Date()));
+  await updateState((state) => withLogin(state, token, baseUrl, new Date()));
 });
 
 export const updateMcpSelection = createServerOnlyFn(
   async (selection: McpSelection, session?: McpSession) => {
-    const next = withSelection(await readState(), selection, session, new Date());
-    if (next) await writeState(next);
+    await updateState((state) => withSelection(state, selection, session, new Date()));
   },
 );

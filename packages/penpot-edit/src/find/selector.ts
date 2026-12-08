@@ -40,6 +40,9 @@ export interface ComponentQuery {
   name?: string;
 }
 
+/** Largest `selector.limit` (as find's own `limit`). */
+export const MAX_SELECTOR_LIMIT = 500;
+
 export interface Selector {
   /** This layer (exact id). Mostly useful inside `any`. */
   id?: Uuid;
@@ -90,7 +93,13 @@ export interface Selector {
   locked?: boolean;
   /** Any of these sub-selectors (OR). */
   any?: Selector[];
-  /** Keep at most this many matches (layer-panel order); in `find`, with its own `limit` the smaller wins. */
+  /**
+   * Only the first N matches (layer-panel order), at most
+   * {@link MAX_SELECTOR_LIMIT}: what an op targets, the set `find` pages
+   * through with its own `limit` / `offset`. Top level only: refused in a
+   * sub-selector (`any`, `within`, `childOf`, `has`), where it would cap
+   * nothing.
+   */
   limit?: number;
 }
 
@@ -145,8 +154,11 @@ const KINDS = new Set([
   'svg',
 ]);
 
-/** Readable problems with a selector (unknown keys, bad regex, bad colors). Empty = ok. */
-export function checkSelector(sel: unknown, where = 'selector'): string[] {
+/**
+ * Readable problems with a selector (unknown keys, bad regex, bad colors).
+ * Empty = ok. `nested`: a sub-selector (no `limit`).
+ */
+export function checkSelector(sel: unknown, where = 'selector', nested = false): string[] {
   const errors: string[] = [];
   if (!sel || typeof sel !== 'object' || Array.isArray(sel)) {
     return [`${where}: expected an object`];
@@ -211,23 +223,33 @@ export function checkSelector(sel: unknown, where = 'selector'): string[] {
       errors.push(`${where}.${k}: expected true or false`);
     }
   }
-  if (s['limit'] !== undefined && (typeof s['limit'] !== 'number' || s['limit'] < 1)) {
-    errors.push(`${where}.limit: expected a positive number`);
+  if (s['limit'] !== undefined) {
+    if (nested)
+      errors.push(
+        `${where}.limit: limit caps the whole selector's matches; put it at the top level, not in a sub-selector`,
+      );
+    else if (typeof s['limit'] !== 'number' || !Number.isInteger(s['limit']) || s['limit'] < 1)
+      errors.push(`${where}.limit: expected a positive whole number`);
+    else if (s['limit'] > MAX_SELECTOR_LIMIT)
+      errors.push(
+        `${where}.limit: at most ${MAX_SELECTOR_LIMIT} (omit it to match every layer; find pages with limit/offset)`,
+      );
   }
   for (const k of ['within', 'childOf'] as const) {
     const v = s[k];
-    if (v !== undefined && typeof v !== 'string') errors.push(...checkSelector(v, `${where}.${k}`));
+    if (v !== undefined && typeof v !== 'string')
+      errors.push(...checkSelector(v, `${where}.${k}`, true));
   }
   if (s['has'] !== undefined) {
     if (typeof s['has'] === 'string')
       errors.push(`${where}.has: expected a selector (use within/childOf for ids)`);
-    else errors.push(...checkSelector(s['has'], `${where}.has`));
+    else errors.push(...checkSelector(s['has'], `${where}.has`, true));
   }
   if (s['any'] !== undefined) {
     if (!Array.isArray(s['any'])) errors.push(`${where}.any: expected an array of selectors`);
     else
       (s['any'] as unknown[]).forEach((x, i) =>
-        errors.push(...checkSelector(x, `${where}.any[${i}]`)),
+        errors.push(...checkSelector(x, `${where}.any[${i}]`, true)),
       );
   }
   const c = s['component'];

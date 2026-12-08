@@ -7,6 +7,7 @@
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges, type ApplyReport } from './apply/index.ts';
 import { containerObjects } from './apply/shapes.ts';
+import { cleanPath, componentFullName, componentsOf } from './components/model.ts';
 import { setsInGroup } from './apply/tokens.ts';
 import { ROOT_ID, type Objects } from './apply/util.ts';
 import { InverseBuilder } from './inverse.ts';
@@ -61,7 +62,14 @@ export function simulate(
     finish(post);
   });
   const pages = new Set<Uuid>();
-  for (const c of changes as unknown as Rec[]) if (c['pageId']) pages.add(c['pageId'] as Uuid);
+  for (const c of changes as unknown as Rec[]) {
+    if (c['pageId']) pages.add(c['pageId'] as Uuid);
+    // a component's name is checked against its main's
+    if (c['type'] === 'mod-component') {
+      const comp = componentsOf(post)[c['id'] as string];
+      if (comp?.['mainInstancePage']) pages.add(comp['mainInstancePage'] as Uuid);
+    }
+  }
   // Only problems this write introduces: a file already damaged elsewhere
   // must not block unrelated edits.
   const structure = [...pages].flatMap((p) => {
@@ -187,6 +195,42 @@ export function validateTree(file: ReplicaFile, pageId: Uuid): string[] {
         errors.push(`shape ${k} is listed by two parents (${other}, ${id})`);
       listedBy.set(k, id);
     }
+  }
+  errors.push(...mainNameErrors(file, objects));
+  return errors;
+}
+
+/**
+ * A main's name is its component's `path / name` (Penpot
+ * `invalid-main-instance-name`); a variant set stores clean names and its
+ * mains and components carry the set's (`variant-container-bad-name`,
+ * `variant-main-bad-name`, `variant-component-bad-name`).
+ */
+function mainNameErrors(file: ReplicaFile, objects: Objects): string[] {
+  const comps = componentsOf(file);
+  const errors: string[] = [];
+  for (const [id, s] of Object.entries(objects)) {
+    if (s['isVariantContainer'] === true && String(s.name) !== cleanPath(String(s.name)))
+      errors.push(`variant set ${id}: its name "${String(s.name)}" is not in path form`);
+    if (s['mainInstance'] !== true || !s['componentId']) continue;
+    const c = comps[s['componentId'] as string];
+    if (!c || c.deleted || c.mainInstanceId !== id) continue;
+    const full = componentFullName(c);
+    if (!c.variantId) {
+      if (s.name !== full)
+        errors.push(
+          `main ${id}: its name "${String(s.name)}" is not its component's "${full}" (rename the component with it)`,
+        );
+      continue;
+    }
+    const parent = objects[s.parentId as string];
+    const onBoard =
+      !!parent && (parent['isVariantContainer'] === true || s['variantId'] === parent.id);
+    if (!onBoard || String(parent!.name) !== cleanPath(String(parent!.name))) continue;
+    if (s.name !== parent!.name || full !== parent!.name)
+      errors.push(
+        `variant main ${id}: it and its component must carry the set's name "${String(parent!.name)}"`,
+      );
   }
   return errors;
 }

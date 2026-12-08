@@ -70,6 +70,31 @@ describe('ReplicaStore', () => {
     expect(res.foreignTouched.has(b.id)).toBe(true);
   });
 
+  it("refetches after another session's asset edit (its modifiedAt is the server's)", async () => {
+    const { store, f, p, a, client } = setup();
+    await store.get(f.id);
+    const shape = [rename(p, a.id, 'A1')];
+    client.externalEdit(f.id, shape);
+    store.ingestLagged(f.id, [{ revn: 1, changes: shape, sessionId: 'other' }]);
+    await store.get(f.id);
+    expect(store.fetches).toBe(1);
+    const color = [
+      ch({
+        type: 'add-color',
+        color: {
+          id: '00000000-0000-0000-0000-0000000000c1',
+          name: 'Red',
+          color: '#ff0000',
+          opacity: 1,
+        },
+      }),
+    ];
+    client.externalEdit(f.id, color);
+    store.ingestLagged(f.id, [{ revn: 2, changes: color, sessionId: 'other' }]);
+    await store.get(f.id);
+    expect(store.fetches).toBe(2);
+  });
+
   it('marks the replica stale when a lagged change cannot be reproduced', async () => {
     const { store, f, client } = setup();
     await store.get(f.id);
@@ -335,6 +360,8 @@ describe('undo', () => {
     client.externalEdit(f.id, [rename(p, a.id, 'someone else')]);
     const u = await executeUndo({ ...common, writeId: w.writeId });
     expect(u.refused.join('\n')).toMatch(/A1.*someone else|name: "A1" → "someone else"/);
+    expect(u.status).toBe('written');
+    expect(u.partial).toBe(true);
     const server = objectsOf(client.server(f.id), p);
     expect(server[a.id]!['name']).toBe('someone else');
     expect(server[b.id]!['name']).toBe('B');

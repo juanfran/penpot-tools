@@ -152,6 +152,18 @@ export interface TextRun {
    * `var()` tokens are read (`tokens/apply.ts`).
    */
   inlineStyles?: string[];
+  /**
+   * The same elements with their matched `<style>` rules too (only when a
+   * rule of the page uses `var()`): `rules` are the rules' declarations in
+   * cascade order (lowest first), `inline` the `style` attribute.
+   */
+  tokenSources?: TokenStyleSource[];
+}
+
+/** An element's declarations that can carry tokens: matched rules (cascade order) + inline style. */
+export interface TokenStyleSource {
+  inline: string;
+  rules?: string[];
 }
 
 /** Affine matrix, CSS order: x' = a·x + c·y + e, y' = b·x + d·y + f. */
@@ -282,6 +294,14 @@ export interface MeasuredNode {
    */
   inlineStyle?: string;
 
+  /**
+   * Declarations (`cssText`) of the `<style>` rules matching the element, in
+   * cascade order (specificity, then source order; lowest first). Present
+   * only when some rule of the page uses `var()`: their tokens are linked
+   * like inline ones (`tokens/apply.ts`; inline wins per property).
+   */
+  ruleStyles?: string[];
+
   /** Legacy: the `data-penpot-id` attribute (only honoured with `preserveIds`). */
   preserveId?: string;
 
@@ -405,6 +425,8 @@ export interface BuildContext {
     width: number;
     height: number;
     layout?: 'flex' | 'grid';
+    /** A flex board's direction is a row (its items are not stretched across its width). */
+    row?: boolean;
     padding?: { top: number; right: number; bottom: number; left: number };
   };
   /**
@@ -418,6 +440,32 @@ export interface BuildContext {
    * element is a root of its own (what the markup `patch` engine wants).
    */
   wrap?: 'auto' | 'never';
+  /**
+   * How the top-level elements are laid out (the markup import sets it; default
+   * the CSS block flow of the measuring viewport):
+   * - `page` (implies `wrap: 'never'`): top-level artboards (an authored
+   *   width, `data-viewport`, a component, inline-level, a picture, a lone
+   *   text) are roots of their own, hugging their content, side by side
+   *   100px apart, top-aligned, from `rootPosition` (else the free spot right
+   *   of `existingObjects`); `left` / `top` (not both 0) place one at those
+   *   page coordinates. The others flow as one document: ONE page board,
+   *   the document's own `<body>` (`rootName`, else `<body data-name>`,
+   *   else `Page`) holding them, as wide as the page: `maxWidth`, else
+   *   `<body data-viewport>`, else 1440; `vh` is a screen's height.
+   *   A document of a single element is that element at the page width.
+   *   `measure/tops.ts` has the details.
+   * - `hug`: in-flow top-level elements are measured in the board imported
+   *   into (`cssParent`'s content width; else the viewport): artboards hug
+   *   their content, flowing blocks take the width in a plain board or flex
+   *   column.
+   */
+  topLevel?: 'page' | 'hug';
+  /**
+   * The file's images by media id (size and type): a CSS
+   * `background-image: url(penpot-media:<id>)` of one of them becomes an
+   * image fill.
+   */
+  media?: Readonly<Record<string, MediaSize>>;
   /**
    * Use `data-id="<uuid>"` (or legacy `data-penpot-id`) as the shape id.
    * Malformed or duplicated ids get a fresh id and a warning.
@@ -515,3 +563,10 @@ export interface ChangeBundle {
 }
 
 export type CreatedShape = Shape;
+
+/** An uploaded image's size and type (`BuildContext.media`). */
+export interface MediaSize {
+  width: number;
+  height: number;
+  mtype: string;
+}

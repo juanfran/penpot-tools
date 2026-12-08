@@ -131,6 +131,149 @@ describe('set', () => {
     ).toThrow(/radius/);
   });
 
+  it('CSS names: translated when they map onto one attribute, else refused with the way to do it', () => {
+    const s = scene();
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [
+        {
+          op: 'set',
+          ids: s.card.id,
+          props: {
+            display: 'flex',
+            'flex-direction': 'column',
+            padding: '8px 16px',
+            gap: 12,
+            justifyContent: 'space-between',
+            'align-items': 'flex-end',
+            background: '#ff000080',
+            'border-radius': '4px 8px',
+          } as never,
+        },
+        { op: 'set', ids: s.body.id, props: { 'font-size': '18px', fontWeight: 'bold' } as never },
+      ],
+    });
+    const post = roundTrip(s.f, plan);
+    expect(obj(post, s.p, s.card.id)).toMatchObject({
+      layout: 'flex',
+      layoutFlexDir: 'column',
+      layoutPadding: { p1: 8, p2: 16, p3: 8, p4: 16 },
+      layoutPaddingType: 'simple',
+      layoutGap: { rowGap: 12, columnGap: 12 },
+      layoutJustifyContent: 'space-between',
+      layoutAlignItems: 'end',
+      fills: [{ fillColor: '#ff0000', fillOpacity: 0.502 }],
+      r1: 4,
+      r2: 8,
+      r3: 4,
+      r4: 8,
+    });
+    expect(plan.warnings.join('\n')).toContain(
+      'props read as Penpot attributes: display → layout, flex-direction → layoutFlexDir, padding → layoutPadding + layoutPaddingType',
+    );
+    const err = (props: Record<string, unknown>) => {
+      try {
+        planEdit(s.f, { pageId: s.p, ops: [{ op: 'set', ids: s.card.id, props: props as never }] });
+      } catch (e) {
+        return (e as Error).message;
+      }
+      return '';
+    };
+    expect(err({ width: 200 })).toMatch(/props.width is not a set prop: use the resize op/);
+    expect(err({ color: '#fff' })).toMatch(/use fills/);
+    expect(err({ layoutPading: { p1: 1 } })).toMatch(
+      /unknown key layoutPading; did you mean layoutPadding/,
+    );
+    expect(err({ padding: 4, layoutPadding: { p1: 1, p2: 1, p3: 1, p4: 1 } })).toMatch(
+      /padding and layoutPadding both set layoutPadding/,
+    );
+    expect(err({ background: 'linear-gradient(red, blue)' })).toMatch(
+      /props.background: expected a colour/,
+    );
+    expect(err({ lineHeight: '24px' })).toMatch(/ratio of the font size/);
+    expect(err({ justifyContent: 'left' })).toMatch(/give start or end/);
+    expect(err({ padding: [1, 2, 3, 4], layoutPaddingType: 'simple' })).toMatch(
+      /sides are uneven, which layoutPaddingType simple cannot hold/,
+    );
+    // grid CSS names: tracks translated, cell placement pointed elsewhere
+    const grid = roundTrip(
+      s.f,
+      planEdit(s.f, {
+        pageId: s.p,
+        ops: [
+          {
+            op: 'set',
+            ids: s.card.id,
+            props: {
+              display: 'grid',
+              'grid-template-columns': 'repeat(2, 1fr) 120px',
+              gridTemplateRows: 'auto 25%',
+              gridAutoFlow: 'column',
+            } as never,
+          },
+        ],
+      }),
+    );
+    expect(obj(grid, s.p, s.card.id)).toMatchObject({
+      layout: 'grid',
+      layoutGridDir: 'column',
+      layoutGridColumns: [
+        { type: 'flex', value: 1 },
+        { type: 'flex', value: 1 },
+        { type: 'fixed', value: 120 },
+      ],
+      layoutGridRows: [{ type: 'auto' }, { type: 'percent', value: 25 }],
+    });
+    expect(err({ gridTemplateColumns: 'minmax(10px, 1fr)' })).toMatch(
+      /props.gridTemplateColumns: track "minmax\(10px, 1fr\)" has no Penpot equivalent/,
+    );
+    expect(err({ gridTemplateRows: 'repeat(1000000000, repeat(1000, 1px))' })).toMatch(
+      /props.gridTemplateRows: more than 1000 tracks/,
+    );
+    expect(err({ gridColumn: '1 / 3' })).toMatch(/gridColumn is not a set prop: use write_markup/);
+    // named colours and per-corner radii
+    const named = roundTrip(
+      s.f,
+      planEdit(s.f, {
+        pageId: s.p,
+        ops: [
+          {
+            op: 'set',
+            ids: s.box.id,
+            props: { background: 'rebeccapurple', 'border-top-left-radius': '6px' } as never,
+          },
+        ],
+      }),
+    );
+    expect(obj(named, s.p, s.box.id)).toMatchObject({
+      fills: [{ fillColor: '#663399', fillOpacity: 1 }],
+      r1: 6,
+    });
+    // background on a layer painted by an image: refused, not silently replaced
+    const img = structuredClone(s.f);
+    (obj(img, s.p, s.box.id) as Record<string, unknown>)['fills'] = [
+      { fillOpacity: 1, fillImage: { id: uuid(), width: 10, height: 10, mtype: 'image/png' } },
+    ];
+    expect(() =>
+      planEdit(img, {
+        pageId: s.p,
+        ops: [{ op: 'set', ids: s.box.id, props: { background: '#ff0000' } as never }],
+      }),
+    ).toThrow(/props.background: .* is painted by an image or gradient fill/);
+    // an explicit padding type wins over the one padding implies
+    const typed = planEdit(s.f, {
+      pageId: s.p,
+      ops: [
+        {
+          op: 'set',
+          ids: s.card.id,
+          props: { layout: 'flex', padding: 8, layoutPaddingType: 'multiple' } as never,
+        },
+      ],
+    });
+    expect(obj(roundTrip(s.f, typed), s.p, s.card.id).layoutPaddingType).toBe('multiple');
+  });
+
   it('layout: flex with Penpot defaults, layout item props, layout removal', () => {
     const s = scene();
     const plan = planEdit(s.f, {
@@ -280,7 +423,7 @@ describe('bulk edits by selector (P2.21)', () => {
     expect(obj(post, s.p, s.note.id).appliedTokens).toEqual({ fill: 'content.primary' });
     expect(obj(post, s.p, s.other.id).appliedTokens).toBeUndefined();
     expect(plan.results[0]!.targets).toHaveLength(2);
-    expect(plan.atomic).toBeUndefined();
+    expect(plan.atomic).toBe(true); // a batch is all or nothing by default
   });
 
   it('a later op sees what an earlier one did', () => {

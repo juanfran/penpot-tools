@@ -248,6 +248,54 @@ describe('CSS-space diff → minimal changes', () => {
     ]);
   });
 
+  it('prune cleans up like edit delete: links into the board, its flow and guides', async () => {
+    const { file, ids } = cardFile();
+    const page = file.data.pagesIndex[file.pageId] as unknown as Record<string, any>;
+    const objects = page['objects'] as Record<string, Record<string, unknown>>;
+    const navigate = { eventType: 'click', actionType: 'navigate', destination: ids.list };
+    // an open-url keeps a stale destination (Penpot keeps it on an action change): not a link
+    const url = {
+      eventType: 'mouse-enter',
+      actionType: 'open-url',
+      url: 'http://example.com',
+      destination: ids.list,
+    };
+    objects[ids.button]!['interactions'] = [navigate, url];
+    const flowId = '0b0b0b0b-0000-4000-8000-000000000001' as Uuid;
+    const guideId = '0b0b0b0b-0000-4000-8000-000000000002' as Uuid;
+    page['flows'] = { [flowId]: { id: flowId, name: 'Flow 1', startingFrame: ids.list } };
+    page['guides'] = { [guideId]: { id: guideId, axis: 'x', position: 130, frameId: ids.list } };
+    const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
+    const p = await planMarkupPatch({
+      file,
+      pageId: file.pageId,
+      target: 'page',
+      markup: markup.replace(`${block(markup, ids.list)}\n`, ''),
+      measureText: sameSizeText,
+      prune: true,
+    });
+    const post = simulate(file, p.changes).post;
+    const after = post.data.pagesIndex[file.pageId] as unknown as Record<string, any>;
+    expect(after['objects'][ids.button]['interactions']).toEqual([url]);
+    expect(Object.keys(after['flows'] ?? {})).toEqual([]);
+    expect(Object.keys(after['guides'] ?? {})).toEqual([]);
+    expect(p.warnings.join('\n')).toMatch(/flow "Flow 1" started at a deleted board: removed/);
+    expect(p.warnings.join('\n')).toMatch(/removed 1 interaction\(s\) of "Button"/);
+    expect(p.preconditions.find((c) => c.kind === 'page')?.attrs.sort()).toEqual([
+      'flows',
+      'guides',
+    ]);
+    expect(p.preconditions.find((c) => c.shapeId === ids.button)?.attrs).toContain('interactions');
+    // the diff keeps the flow on the deleted board's line
+    expect(p.diff.find((d) => d.id === ids.list)).toMatchObject({
+      kind: 'deleted',
+      attrs: ['flow "Flow 1" removed'],
+    });
+    // undone exactly
+    const back = simulate(post, p.inverse).post;
+    expect(back.data.pagesIndex[file.pageId]).toEqual(file.data.pagesIndex[file.pageId]);
+  });
+
   it('moving a layer to another parent is a mov-objects', async () => {
     const { file, ids, markup, plan } = await setup();
     const dot = block(markup, ids.dot);
@@ -592,15 +640,20 @@ describe('errors for CSS without a Penpot equivalent', () => {
     );
   });
 
-  it('document flow in a plain board', async () => {
-    const { ids, markup, plan } = await setup();
+  it('document flow in a plain board: placed where the CSS flow puts it, as import', async () => {
+    const { file, ids, markup, plan } = await setup();
     const dot = block(markup, ids.dot);
-    await expectIssue(
-      plan(
-        markup.replace(dot, `${dot}\n<div style="width:10px;height:10px;background:#000"></div>`),
+    const p = await plan(
+      markup.replace(
+        dot,
+        `${dot}\n<div data-name="New" style="width:10px;height:10px;background:#000"></div><p data-name="Note" style="margin:0;font-size:12px">Hi</p>`,
       ),
-      /needs position:absolute with left\/top/,
     );
+    const post = pageObjects(simulate(file, p.changes).post, file.pageId);
+    const named = (n: string) => Object.values(post).find((o) => o['name'] === n)!;
+    // Dot is absolute (out of the flow): New starts the board, Note follows it
+    expect(named('New')).toMatchObject({ parentId: ids.free, x: 500, y: 100, width: 10 });
+    expect(named('Note')).toMatchObject({ parentId: ids.free, x: 500, y: 110 });
   });
 
   it('% sizes outside flex/grid', async () => {

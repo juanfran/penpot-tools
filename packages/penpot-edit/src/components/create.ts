@@ -18,6 +18,7 @@ import {
   childIds,
   ComponentError,
   componentFullName,
+  componentsOf,
   getChildrenIds,
   getComponent,
   hasCopyParent,
@@ -396,22 +397,101 @@ export function renameVariantSetInto(
   clean: string,
   pageId: Uuid,
 ): void {
+  const r = variantSetRename(b.scratch, pageId, variantId, clean);
+  for (const n of r.names) b.setAttrs(pageId, n.id, { name: n.name });
+  b.emit(...r.components);
+  for (const n of r.names.slice(1)) propagateToCopies(b, n.id, { name: 'name-group' });
+  b.rootIds.push(variantId);
+}
+
+/**
+ * Penpot `generate-rename-variant`: the container and every variant main
+ * take the stored name (`clean`, or `(empty)`), every component of the set
+ * its path / name.
+ */
+function variantSetRename(
+  file: ReplicaFile,
+  pageId: Uuid,
+  variantId: Uuid,
+  clean: string,
+): LayerRename {
   const stored = clean === '' ? '(empty)' : clean;
   const [path, name] = splitGroupName(stored);
-  const objects = b.objects(pageId);
-  const container = objects[variantId];
+  const container = pageObjects(file, pageId)[variantId];
   if (!container) throw new ComponentError(`variant container ${variantId} not found`);
-  const shapeIds = [variantId, ...childIds(container)];
-  for (const id of shapeIds) b.setAttrs(pageId, id, { name: stored });
-  const comps = Object.values(
-    ((b.scratch.data as unknown as Rec)['components'] ?? {}) as Record<string, ComponentRecord>,
-  );
+  const names = [variantId, ...childIds(container)].map((id) => ({ id, name: stored }));
+  const comps = Object.values(componentsOf(file));
+  const components: Rec[] = [];
   for (const mainId of [...childIds(container)].reverse()) {
     const comp = comps.find((x) => x.mainInstanceId === mainId && !x.deleted);
-    if (comp) b.emit(modComponent(comp, { name, path }));
+    if (comp) components.push(modComponent(comp, { name, path }));
   }
-  for (const id of childIds(container)) propagateToCopies(b, id, { name: 'name-group' });
-  b.rootIds.push(variantId);
+  return { names, components, notes: [] };
+}
+
+/** A layer rename as the editor writes it: see {@link layerRename}. */
+export interface LayerRename {
+  /** Layers and their new names; the renamed layer first. */
+  names: Array<{ id: Uuid; name: string }>;
+  /** `mod-component` changes: the components whose main takes the new name. */
+  components: Rec[];
+  /** What the rename did besides the layer's own name (for warnings). */
+  notes: string[];
+}
+
+/**
+ * Rename layer `id` the way the Penpot editor does (`end-rename-shape`):
+ * - a plain layer or a copy: only its name;
+ * - the main of a component: the name in path form (`Icons/Star` →
+ *   `Icons / Star`) and the component's path / name with it
+ *   (`rename-component`). Penpot refuses a main whose name is not its
+ *   component's `path / name` (`invalid-main-instance-name`);
+ * - a variant container: the whole set (`rename-variant`);
+ * - a variant main: refused, its name is its set's.
+ * Throws {@link ComponentError} for what the editor refuses.
+ */
+export function layerRename(file: ReplicaFile, pageId: Uuid, id: Uuid, name: string): LayerRename {
+  const s = pageObjects(file, pageId)[id];
+  if (!s) throw new ComponentError(`shape ${id} not found`);
+  const set = isVariantContainer(s);
+  const comp = isMainInstance(s) ? getComponent(file, s.componentId as Uuid) : undefined;
+  const main = !!comp && comp.mainInstanceId === id;
+  if (!set && !main) return { names: [{ id, name }], components: [], notes: [] };
+  // a variant main keeping its name (`{name}`, its set's new name) is no rename
+  if (main && (s['variantId'] || comp!.variantId) && normalizePathName(name) === s.name)
+    return { names: [], components: [], notes: [] };
+  if (main && (s['variantId'] || comp!.variantId))
+    throw new ComponentError(
+      `a variant's name is its set's: rename the set (components {op:"rename-variant-set"}) or change this variant's property values (components {op:"set-variant-property"})`,
+    );
+  const clean = normalizePathName(name);
+  if (!clean)
+    throw new ComponentError(
+      `"${name}" is not a usable ${set ? 'variant set' : 'component'} name (empty, or ending in "/")`,
+    );
+  const kind = set ? 'variant set' : 'component';
+  const notes = clean === name ? [] : [`${kind} names are stored in path form: "${clean}"`];
+  if (set) {
+    const r = variantSetRename(file, pageId, id, clean);
+    const comps = componentsOf(file);
+    const changed = r.components.filter((c) => {
+      const was = comps[c['id'] as string];
+      return was?.name !== c['name'] || String(was?.path ?? '') !== c['path'];
+    });
+    const n = r.names.length - 1;
+    if (changed.length)
+      notes.push(
+        `renames the whole set: ${n} variant main${n === 1 ? '' : 's'} and their components`,
+      );
+    return { ...r, components: changed, notes };
+  }
+  const [path, cname] = splitGroupName(clean);
+  const same = comp!.name === cname && String(comp!.path ?? '') === path;
+  return {
+    names: [{ id, name: clean }],
+    components: same ? [] : [modComponent(comp!, { name: cname, path })],
+    notes: same ? notes : [...notes, `its component is renamed with it`],
+  };
 }
 
 // --- delete / restore -------------------------------------------------------------

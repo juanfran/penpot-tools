@@ -1,4 +1,5 @@
 import transit from 'transit-js';
+import { cssVarIdent } from '@penpot-tools/converter/tokens';
 
 export interface FileTokenSet {
   id: string;
@@ -7,10 +8,6 @@ export interface FileTokenSet {
   tokenCount: number;
   kind?: 'theme' | 'set';
   active?: boolean;
-}
-
-function tokenToCssVarName(tokenName: string): string {
-  return tokenName.replace(/\./g, '-');
 }
 
 function transitValue(value: unknown): unknown {
@@ -91,7 +88,7 @@ function tokenValue(token: unknown): string | undefined {
   if (typeof raw === 'number') return String(raw);
   if (typeof raw === 'string') {
     const ref = raw.match(/^\{([^}]+)\}$/);
-    return ref ? `var(--${tokenToCssVarName(ref[1])})` : raw;
+    return ref ? `var(--${cssVarIdent(ref[1])})` : raw;
   }
   return undefined;
 }
@@ -116,9 +113,7 @@ function entriesToCss(
   entries: [string, string][],
 ): { css: string; tokenCount: number } | undefined {
   if (entries.length === 0) return undefined;
-  const lines = entries
-    .map(([name, value]) => `    --${tokenToCssVarName(name)}: ${value};`)
-    .sort();
+  const lines = entries.map(([name, value]) => `    --${cssVarIdent(name)}: ${value};`).sort();
   return { css: `:root {\n${lines.join('\n')}\n  }`, tokenCount: lines.length };
 }
 

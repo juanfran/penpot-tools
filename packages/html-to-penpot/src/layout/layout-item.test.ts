@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { style } from '../__fixtures__/style';
 import { flexLayoutFromComputed } from './flex';
-import { layoutItemFromComputed, textGrowForSizing } from './layout-item';
+import { cssCanStretch, layoutItemFromComputed, textGrowForSizing } from './layout-item';
 
 describe('textGrowForSizing', () => {
   const run = (grow: 'auto-width' | 'auto-height' | 'fixed', h: string, v: string, facts = {}) => {
@@ -49,6 +49,28 @@ describe('textGrowForSizing', () => {
 const row = style({ display: 'flex', flexDirection: 'row', alignItems: 'normal' });
 
 describe('flexLayoutFromComputed', () => {
+  it('space-around / space-evenly with a main-axis gap is warned: Penpot takes the gap as a minimum', () => {
+    const box = { rect: { x: 0, y: 0, width: 26, height: 20 } };
+    const items = [box, box, box];
+    const run = (o: Record<string, string>, n = items) => {
+      const warnings: string[] = [];
+      flexLayoutFromComputed(style({ display: 'flex', ...o }), warnings, n);
+      return warnings.filter((w) => /gap/.test(w));
+    };
+    for (const j of ['space-evenly', 'space-around'])
+      expect(run({ justifyContent: j, columnGap: '4px' }), j).toEqual([
+        `justify-content: ${j} with a 4px gap: Penpot spaces the items evenly and takes the gap as a minimum only, so they sit up to 4px off the browser's places (a 0 gap matches)`,
+      ]);
+    // the gap of the other axis, no gap, one item, other keywords: nothing to say
+    expect(run({ justifyContent: 'space-evenly', rowGap: '4px' })).toEqual([]);
+    expect(run({ justifyContent: 'space-evenly' })).toEqual([]);
+    expect(run({ justifyContent: 'space-evenly', columnGap: '4px' }, [box])).toEqual([]);
+    expect(run({ justifyContent: 'space-between', columnGap: '4px' })).toEqual([]);
+    expect(
+      run({ flexDirection: 'column', justifyContent: 'space-around', rowGap: '6px' }),
+    ).toHaveLength(1);
+  });
+
   it('writes Penpot attribute names, wrap, align-content, gaps and padding + border', () => {
     const f = flexLayoutFromComputed(
       style({
@@ -90,6 +112,17 @@ describe('flexLayoutFromComputed', () => {
 });
 
 describe('layoutItemFromComputed', () => {
+  it('a min size that holds a hugging board fixes it (Penpot hugs ignoring the min)', () => {
+    const column = style({ display: 'flex', flexDirection: 'column', alignItems: 'normal' });
+    const at = (height: string) =>
+      layoutItemFromComputed(column, style({ minHeight: '900px', height }), {
+        authored: { 'min-height': '100vh' },
+      });
+    expect(at('900px')).toMatchObject({ layoutItemVSizing: 'fix', layoutItemMinH: 900 });
+    // content taller than the min: it hugs
+    expect(at('1200px')).toMatchObject({ layoutItemVSizing: 'auto', layoutItemMinH: 900 });
+  });
+
   it('main axis: grow → fill, authored length → fix, else hug; cross: stretch → fill', () => {
     expect(layoutItemFromComputed(row, style({ flexGrow: '1' }), { authored: {} })).toMatchObject({
       layoutItemHSizing: 'fill',
@@ -194,5 +227,44 @@ describe('layoutItemFromComputed: relative lengths', () => {
     expect(
       layoutItemFromComputed(grid, style(), { authored: { width: '100%' } }, { grid: true }),
     ).toMatchObject({ layoutItemHSizing: 'fill', layoutItemVSizing: 'auto' });
+  });
+});
+
+describe('content-sized lengths and cssCanStretch', () => {
+  const stretchCol = style({ display: 'flex', flexDirection: 'column', alignItems: 'normal' });
+  it('width:fit-content is not stretched across a column (CSS stretches only auto)', () => {
+    expect(
+      layoutItemFromComputed(stretchCol, style(), { authored: { width: 'fit-content' } }),
+    ).toMatchObject({ layoutItemHSizing: 'auto' });
+    expect(layoutItemFromComputed(stretchCol, style(), { authored: {} })).toMatchObject({
+      layoutItemHSizing: 'fill',
+    });
+  });
+
+  it('only a CSS reason makes a box larger than its content', () => {
+    const node = (cs = {}, authored: Record<string, string> = {}) => ({
+      computedStyle: style(cs),
+      authored,
+    });
+    const col = { computedStyle: stretchCol };
+    const centred = {
+      computedStyle: style({ display: 'flex', flexDirection: 'column', alignItems: 'center' }),
+    };
+    // a column's child: stretched across (width), never down (height) unless it grows
+    expect(cssCanStretch(node(), col, 'h')).toBe(true);
+    expect(cssCanStretch(node(), col, 'v')).toBe(false);
+    expect(cssCanStretch(node({ flexGrow: '1' }), col, 'v')).toBe(true);
+    expect(cssCanStretch(node(), centred, 'h')).toBe(false);
+    expect(cssCanStretch(node({}, { width: 'fit-content' }), col, 'h')).toBe(false);
+    expect(cssCanStretch(node({}, { height: '100%' }), centred, 'v')).toBe(true);
+    // block flow: a block's width, not its height
+    expect(cssCanStretch(node(), { computedStyle: style() }, 'h')).toBe(true);
+    expect(cssCanStretch(node(), { computedStyle: style() }, 'v')).toBe(false);
+    expect(cssCanStretch(node({ display: 'inline-flex' }), { computedStyle: style() }, 'h')).toBe(
+      false,
+    );
+    // top level: a block takes the viewport; one measured hugging (`tops`) does not
+    expect(cssCanStretch(node({ display: 'flex' }), undefined, 'h')).toBe(true);
+    expect(cssCanStretch(node({ display: 'flex' }), undefined, 'h', true)).toBe(false);
   });
 });

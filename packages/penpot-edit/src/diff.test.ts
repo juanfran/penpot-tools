@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from './apply/index.ts';
-import { diffOf } from './diff.ts';
+import { diffOf, foldSubtrees } from './diff.ts';
+import { planEdit } from './ops/plan.ts';
 import { frame, makeFile, rect, seed } from './testing/fixtures.ts';
+import type { DiffEntry, Uuid } from './types.ts';
 
 const ch = (c: unknown) => c as Change;
 
@@ -74,6 +76,23 @@ describe('diffOf', () => {
   });
 });
 
+describe('diffOf: created and removed by the same plan', () => {
+  it('a duplicate deleted again reports nothing; a layer deleted with its parent is counted', () => {
+    const s = scene();
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [
+        { op: 'duplicate', ids: s.a.id },
+        { op: 'delete', ids: '$0' },
+      ],
+    });
+    expect(plan.diff.filter((d) => d.kind === 'created')).toEqual([]);
+    expect(plan.diff.filter((d) => d.kind === 'deleted')).toEqual([]);
+    const del = planEdit(s.f, { pageId: s.p, ops: [{ op: 'delete', ids: s.a.id }] });
+    expect(del.diff.map((d) => `${d.kind} ${d.name}`).sort()).toEqual(['deleted A', 'deleted R']);
+  });
+});
+
 describe('diffOf across pages (a duplicated page keeps the shape ids)', () => {
   it('a layer deleted on one page is "deleted", though its id lives on in another page', () => {
     const { f, p, r } = scene();
@@ -87,6 +106,33 @@ describe('diffOf across pages (a duplicated page keeps the shape ids)', () => {
     applyChanges(post, changes);
     expect(diffOf(pre, post, changes)).toEqual([
       { kind: 'deleted', id: r.id, name: 'R', path: 'A / R', pageId: p },
+    ]);
+  });
+});
+
+const entry = (kind: DiffEntry['kind'], path: string): DiffEntry => ({
+  kind,
+  id: path as Uuid,
+  name: path.split(' / ').at(-1)!,
+  path,
+});
+
+describe('foldSubtrees', () => {
+  it('folds created / deleted layers under a created / deleted parent, in order', () => {
+    const out = foldSubtrees([
+      entry('deleted', 'Board'),
+      entry('deleted', 'Board / A'),
+      entry('deleted', 'Board / A / B'),
+      entry('modified', 'Other'),
+      entry('modified', 'Board / Kept'),
+      entry('created', 'New'),
+      entry('created', 'New / Child'),
+    ]);
+    expect(out.map((x) => `${x.kind} ${x.path}${x.inside ? ` +${x.inside}` : ''}`)).toEqual([
+      'deleted Board +2',
+      'modified Other',
+      'modified Board / Kept',
+      'created New +1',
     ]);
   });
 });

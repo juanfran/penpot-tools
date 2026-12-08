@@ -11,7 +11,8 @@
  * Nothing of Penpot is imported: we only load its page and call the
  * functions its development build exposes on `globalThis` (shadow-cljs
  * dev builds publish every namespace there). A release build does not, and
- * `OracleUnavailable` is thrown then.
+ * `OracleUnavailable` is thrown then; `pnpm penpot:docker dev-frontend` lays
+ * a development build of the same release over a Docker instance.
  *
  * Playwright is not a dependency of this package: it is resolved from the
  * monorepo (`apps/mcp`) or from `PENPOT_ORACLE_PLAYWRIGHT` (a path to any
@@ -21,6 +22,7 @@ import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Renderer } from '../../testing/known-diffs.ts';
 
 export class OracleUnavailable extends Error {
   constructor(msg: string) {
@@ -73,10 +75,24 @@ function loadPlaywright(): { chromium: { launch(o?: Rec): Promise<PwBrowser> } }
   );
 }
 
+/**
+ * How the oracle's editor lays out and renders: `wasm` (render-wasm, the
+ * default), `svg` (the CLJS modifiers) or `profile` (whatever the team
+ * features and the profile's renderer say). Env: PENPOT_ORACLE_RENDERER.
+ */
+export function oracleRenderer(env: Record<string, string | undefined> = process.env): Renderer {
+  const r = env['PENPOT_ORACLE_RENDERER'] ?? 'wasm';
+  if (r !== 'wasm' && r !== 'svg' && r !== 'profile')
+    throw new Error(`PENPOT_ORACLE_RENDERER must be wasm, svg or profile (got ${r})`);
+  return r;
+}
+
 export interface OracleOptions {
   baseUrl: string;
   token: string;
   teamId: string;
+  /** Default: oracleRenderer() (PENPOT_ORACLE_RENDERER, else `wasm`). */
+  renderer?: Renderer;
   /** Per-step deadline (ms). Default 30 s. */
   timeoutMs?: number;
 }
@@ -108,7 +124,18 @@ const PAGE_HELPERS = String.raw`
   const ready = () => {
     try { return !!c.get(state(), kw('workspace-ready')); } catch (e) { return false; }
   };
-  const persistence = () => globalThis.debug.persistenceState();
+  // debug.persistenceState is newer than some releases (2.19 has none): read
+  // the same signals from the store then (status nil/:saved, empty queue, no crash).
+  const persistence = () => {
+    if (typeof globalThis.debug.persistenceState === 'function') return globalThis.debug.persistenceState();
+    const st = state();
+    const p = c.get(st, kw('persistence'));
+    const status = p == null ? null : c.get(p, kw('status'));
+    const queued = p == null ? 0 : c.count(c.get(p, kw('queue')));
+    const crashed = c.get(st, kw('exception')) != null;
+    const settled = status == null || c.name(status) === 'saved';
+    return { status: status == null ? null : c.name(status), queued, crashed, clean: settled && queued === 0 && !crashed };
+  };
   const validate = () => globalThis.debug.validate();
   globalThis.__pt = { c, kw, uuid, set, oset, map, pt, ns, state, emit, toJs, objects, shape, ready, persistence, validate };
 })();
@@ -132,7 +159,12 @@ export class PenpotOracle {
   async start(): Promise<void> {
     const pw = loadPlaywright();
     this.browser = await pw.chromium.launch();
-    this.context = await this.browser.newContext({ viewport: { width: 1600, height: 1000 } });
+    this.context = await this.browser.newContext({
+      viewport: { width: 1600, height: 1000 },
+      // Release images send a CSP without 'unsafe-eval'; a development build
+      // laid over one (scripts/penpot-dev-frontend.mjs) evaluates code.
+      bypassCSP: true,
+    });
     const origin = new URL(this.base).origin;
     await this.context.route('**/*', async (route) => {
       const req = route.request();
@@ -170,14 +202,33 @@ export class PenpotOracle {
         if (body) this.saves.push(body);
       }
     });
-    page.on('console', (m: { type(): string; text(): string }) => {
+    const origin = new URL(this.base).origin;
+    page.on('console', (m: { type(): string; text(): string; location(): { url: string } }) => {
       if (m.type() !== 'error') return;
       const t = m.text();
-      if (/WebSocket|shadow-cljs|remote-error|ERR_CERT|favicon|net::ERR_ABORTED/i.test(t)) return;
+      // Any origin: the notifications WebSocket we close ourselves, and
+      // shadow-cljs / remote-error noise of a development build.
+      if (/WebSocket|shadow-cljs|remote-error/i.test(t)) return;
+      // Cross-origin only: requests we abort ourselves (fonts CDN, …), which
+      // Chromium reports at the failed resource's URL; same-origin ones are
+      // the instance's and stay errors.
+      const crossOrigin = !sameOrigin(m.location().url, origin);
+      if (
+        crossOrigin &&
+        (t.startsWith('Failed to load resource:') || /ERR_CERT|favicon|net::ERR_ABORTED/i.test(t))
+      )
+        return;
       this.errors.push(`console: ${t.slice(0, 300)}`);
     });
+    // `wasm=true|false` overrides the team features and the profile's
+    // renderer. Releases with the `render-switch` flag (on by default) default
+    // a profile to the SVG renderer, which lays out with the CLJS modifiers;
+    // the engine lays out like the renderer a write resolves
+    // (docs/write-engine.md#which-layout-the-editor-runs).
+    const renderer = this.opts.renderer ?? oracleRenderer();
+    const wasm = renderer === 'profile' ? '' : `&wasm=${renderer === 'wasm'}`;
     await page.goto(
-      `${this.base}/#/workspace?team-id=${this.opts.teamId}&file-id=${fileId}&page-id=${pageId}`,
+      `${this.base}/#/workspace?team-id=${this.opts.teamId}&file-id=${fileId}&page-id=${pageId}${wasm}`,
     );
     const deadline = Date.now() + this.timeout * 2;
     for (;;) {
@@ -230,6 +281,14 @@ export class PenpotOracle {
   /** Penpot's own validator over the open file, grouped by error code ({} = valid). */
   async validate(): Promise<Record<string, unknown[]>> {
     return (await this.eval<Record<string, unknown[]> | null>('return P.validate() ?? {};')) ?? {};
+  }
+}
+
+function sameOrigin(url: string, origin: string): boolean {
+  try {
+    return new URL(url).origin === origin;
+  } catch {
+    return true; // no location: keep the error
   }
 }
 

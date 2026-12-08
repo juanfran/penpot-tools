@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyChanges } from '../apply/index.ts';
-import { frame, makeFile, objectsOf, rect, seed, uuid } from '../testing/index.ts';
+import { frame, group, makeFile, objectsOf, rect, seed, uuid } from '../testing/index.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import { planApplyToken, planPropagateTokens, planUnapplyToken } from './apply.ts';
 import { PlanError } from './plan.ts';
@@ -397,6 +397,33 @@ describe('planApplyToken: token type → shape attributes', () => {
     const o = objs(post(file, plan.changes), p);
     expect(o[box.id]!['appliedTokens'].fill).toBe('color.primary');
     expect(o[text.id]!['appliedTokens'].fill).toBe('color.primary');
+  });
+
+  it('selector.limit caps the shapes targeted after groups expand', () => {
+    const file = makeFile();
+    const p = file.pageId;
+    const g = group({ name: 'Icons', x: 0, y: 0, width: 300, height: 20 });
+    const leaves = [0, 1, 2].map((i) =>
+      rect({ name: `leaf${i}`, x: i * 100, y: 0, width: 20, height: 20, parentId: g.id }),
+    );
+    const solo = rect({ name: 'solo', x: 0, y: 100, width: 20, height: 20 });
+    seed(file, p, [g, ...leaves, solo]);
+    withTokens(file, { core: { 'color.primary': ['color', '#3366FF'] } });
+    const tokened = (limit: number) => {
+      const plan = planApplyToken(file, {
+        pageId: p,
+        selector: { name: ['Icons', 'solo'], limit },
+        token: 'color.primary',
+      });
+      const o = objs(post(file, plan.changes), p);
+      return [...leaves, solo].filter((s) => o[s.id]!['appliedTokens']?.fill).map((s) => s.name);
+    };
+    // layer-panel order: solo, then the group's leaves top first (leaf2, leaf1, leaf0);
+    // limit counts leaves, not the group: limit 2 = solo + one leaf, never 4 shapes
+    expect(tokened(2)).toEqual(['leaf2', 'solo']);
+    expect(tokened(3)).toEqual(['leaf1', 'leaf2', 'solo']);
+    expect(tokened(4)).toEqual(['leaf0', 'leaf1', 'leaf2', 'solo']);
+    expect(() => tokened(501)).toThrow(/selector\.limit: at most 500/);
   });
 
   it('refuses broken tokens, wrong attributes and unknown tokens with clear errors', () => {

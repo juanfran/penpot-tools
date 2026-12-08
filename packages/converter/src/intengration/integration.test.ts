@@ -5,6 +5,9 @@ import type { ConverterContext } from '../converter/index';
 import { extractTokens } from '../converter/tokens';
 import { getPage } from './utils';
 import { mount } from './mount';
+import { codeExportInline, type CodeLibrary } from '../converter/shape-code';
+import { expandComponentRefs } from '../converter/component-refs';
+import type { Shape } from '../penpot.types';
 
 // Deterministic placeholder for image fills so screenshots don't depend on network.
 // 1x1 PNG with a neutral gray pixel.
@@ -283,5 +286,160 @@ describe('integration', () => {
     const { html, fonts } = await convertShape(rootShape, page.objects, { ...ctx, tokens });
     const el = await mount({ html, fonts, tokens });
     await expect(el).toMatchScreenshot('transparent-fill-token');
+  });
+
+  it('icon header with vector boards and groups (page-coordinate paths, hit-area rect)', async () => {
+    // A flex header whose icons are a 16px board (transparent hit-area rect +
+    // round-capped stroked chevron), a 24px board of three curve dots and a
+    // nested group (evenodd path + circle). Its code-export twin below draws
+    // each icon as one box-relative <svg>.
+    const page = getPage('icon-header');
+    const { html, fonts } = await convertShape(page.objects['header'], page.objects, ctx);
+    const el = await mount({ html, fonts });
+    await expect(el).toMatchScreenshot('icon-header');
+  });
+});
+
+// A component-built sidebar (synthetic, nav-sidebar.json): nested flex
+// boards with fill / hug sizing, component copies, library colours and
+// typographies, a repeated icon.
+describe('design-system sidebar', () => {
+  it('nav sidebar', async () => {
+    const page = getPage('nav-sidebar');
+    const { html, fonts } = await convertShape(page.objects['sidebar'], page.objects, ctx);
+    const el = await mount({ html, fonts });
+    await expect(el).toMatchScreenshot('nav-sidebar');
+  });
+});
+
+/**
+ * A library for the colour / typography refs the fixture's layers carry,
+ * built from the values they hold: the code-export passes then turn them
+ * into CSS variables and typography classes, which must draw the same.
+ */
+function libraryFromRefs(objects: Record<string, Shape>): CodeLibrary {
+  const colors: NonNullable<CodeLibrary['colors']> = {};
+  const typographies: NonNullable<CodeLibrary['typographies']> = {};
+  const visit = (n: unknown): void => {
+    if (!n || typeof n !== 'object') return;
+    const r = n as Record<string, unknown>;
+    for (const key of ['fills', 'strokes']) {
+      for (const f of (r[key] as Record<string, unknown>[] | undefined) ?? []) {
+        const ref = (f['fillColorRefId'] ?? f['strokeColorRefId']) as string | undefined;
+        const color = (f['fillColor'] ?? f['strokeColor']) as string | undefined;
+        if (ref && color && !colors[ref])
+          colors[ref] = {
+            name: `ref ${ref.slice(0, 4)}`,
+            color,
+            opacity: (f['fillOpacity'] ?? f['strokeOpacity'] ?? 1) as number,
+          };
+      }
+    }
+    const typo = r['typographyRefId'] as string | undefined;
+    if (typo && !typographies[typo] && r['fontSize'])
+      typographies[typo] = {
+        name: `typo ${typo.slice(0, 4)}`,
+        fontFamily: r['fontFamily'] as string,
+        fontSize: r['fontSize'] as string,
+        fontWeight: (r['fontWeight'] as string) ?? '400',
+        lineHeight: r['lineHeight'] as string,
+        letterSpacing: (r['letterSpacing'] as string) ?? '0',
+        textTransform: (r['textTransform'] as string) ?? 'none',
+      };
+    for (const v of Object.values(r)) if (v && typeof v === 'object') visit(v);
+  };
+  for (const s of Object.values(objects)) visit(s);
+  return { colors, typographies };
+}
+
+// The code-export output (`shapeToCode` / MCP `get_html`) is the same tree
+// with `compact: true` (box-relative rounded SVG, one <svg> per icon, lean
+// spans) and no-op declarations pruned. It must draw
+// exactly what read-mode HTML draws, so it is checked against the SAME
+// baselines.
+describe('code-export output matches the read-mode baselines', () => {
+  const cases: [fixture: string, shapeId: string, baseline: string, withTokens?: boolean][] = [
+    ['example1', '00000000-0000-0000-0000-000000000000', 'example1'],
+    ['svg-group', '183a99e5-79eb-8075-8007-d6f23cf397ee', 'svg-group'],
+    ['card', '5526cb94-722e-8010-8007-d712339272fd', 'card'],
+    [
+      'grid-stroke-shadow-overflow',
+      '4300202f-9c79-80a5-8007-d842dc435658',
+      'grid-stroke-shadow-overflow',
+    ],
+    ['tokens', '4300202f-9c79-80a5-8007-d85d33499c1b', 'tokens', true],
+    ['image-fill-cover', 'a1b2c3d4-0000-0000-0000-000000000001', 'image-fill-cover'],
+    ['image-fill', '0d3e2d55-6b68-8009-8007-d9885486fad8', 'image-fill'],
+    ['icon-menu', 'eaa1384c-05db-801a-8007-d98e7c8afad3', 'icon-menu'],
+    ['button-stroke', 'eaa1384c-05db-801a-8007-d98c8c7c6455', 'button-stroke'],
+    ['flex-auto-sizing', 'col-container', 'flex-auto-sizing'],
+    ['flex-absolute-item', 'flex-container', 'flex-absolute-item'],
+    ['flex-column-order', 'col-container', 'flex-column-order'],
+    ['text-grow-type', 'frame-a', 'text-grow-type'],
+    [
+      'text-stale-paragraph-font',
+      '0bd8b953-af75-808e-8008-ad4bc037b969',
+      'text-stale-paragraph-font',
+    ],
+    ['flex-reverse-direction', 'row-rev-panel', 'flex-reverse-direction-row'],
+    ['flex-reverse-direction', 'col-rev-panel', 'flex-reverse-direction-col'],
+    ['flex-fill-cross-overflow', 'outer-row', 'flex-fill-cross-overflow'],
+    ['path-image-fill', 'eaa1384c-05db-801a-8007-d9937f4003e2', 'path-image-fill'],
+    ['group-text-arrow', '00000000-0000-0000-0000-000000000000', 'group-text-arrow'],
+    ['group-vertical-arrow', '00000000-0000-0000-0000-000000000000', 'group-vertical-arrow'],
+    ['flex-column-path-line', '00000000-0000-0000-0000-000000000000', 'flex-column-path-line'],
+    ['fab-shadow-and-icon', 'fab-root', 'fab-shadow-and-icon'],
+    ['flex-item-stale-min-size', 'toolbar', 'flex-item-stale-min-size'],
+    ['flex-group-absolute-children', 'col-card', 'flex-group-absolute-children'],
+    ['flex-wrap-from-positions', 'chip-bar', 'flex-wrap-from-positions'],
+    ['text-html-escape', 'snippet-card', 'text-html-escape'],
+    ['rotation-flip', '7a1e0000-0000-4000-8000-000000000001', 'rotation-flip'],
+    ['transparent-fill-token', 'root-frame', 'transparent-fill-token', true],
+    // Own baseline: read mode gives every path its own <svg> at a fractional
+    // offset (`left: 10.5px`), which Chrome snaps to a whole pixel; the
+    // code export draws the path at 10.5 inside the icon's one svg, as
+    // Penpot's single-svg render does. A ≤ 1px anti-aliasing difference.
+    ['icon-header', 'header', 'icon-header-code'],
+    // Every design-system pass fires here: vars for library colours,
+    // typography classes, data-component copies, fill / hug, <symbol>/<use>.
+    ['nav-sidebar', 'sidebar', 'nav-sidebar'],
+  ];
+
+  it.each(cases)('%s (%s)', async (fixture, shapeId, baseline, withTokens) => {
+    const page = getPage(fixture);
+    const tokens = withTokens ? extractTokens(page.objects) : undefined;
+    const { html, css, fonts } = await codeExportInline(
+      page.objects[shapeId],
+      page.objects,
+      { ...ctx, tokens, compact: true },
+      libraryFromRefs(page.objects),
+    );
+    const el = await mount({ html, css, fonts, tokens });
+    await expect(el).toMatchScreenshot(baseline);
+  });
+});
+
+// `components: 'reference'`: each repeated component defined once, every copy
+// a reference with its props. Expanded, it must draw the inline code exactly:
+// the SAME baselines.
+describe('component references expand to the same drawing', () => {
+  const cases: [fixture: string, shapeId: string, baseline: string, withTokens?: boolean][] = [
+    // NavItem ×4: a text prop, a style prop, a slot (the icon)
+    ['nav-sidebar', 'sidebar', 'nav-sidebar'],
+  ];
+
+  it.each(cases)('%s (%s)', async (fixture, shapeId, baseline, withTokens) => {
+    const page = getPage(fixture);
+    const tokens = withTokens ? extractTokens(page.objects) : undefined;
+    const { html, css, fonts } = await codeExportInline(
+      page.objects[shapeId],
+      page.objects,
+      { ...ctx, tokens, compact: true },
+      libraryFromRefs(page.objects),
+      'reference',
+    );
+    expect(html).toMatch(/data-use="/);
+    const el = await mount({ html: expandComponentRefs(html), css, fonts, tokens });
+    await expect(el).toMatchScreenshot(baseline);
   });
 });

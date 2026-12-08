@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { Page, Shape, Uuid } from '../penpot.types';
 import type { ConverterContext } from './types';
-import { shapeToCode, type SemanticRule } from './shape-code';
+import { shapeToCode, type SemanticRule, type ShapeCodeOptions } from './shape-code';
 
 const FIXTURES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'intengration');
 
@@ -56,6 +56,34 @@ describe('shapeToCode — end-to-end against a real fixture', () => {
     expect(result.code).toMatch(/\sclass="[^"]+"/);
     // Standalone CSS block exists and is non-trivial.
     expect(result.css).toMatch(/^\.[a-z_][\w-]*\s*\{/m);
+  });
+
+  it('formatWithin: code over it even unformatted is left unformatted, sizes unchanged', async () => {
+    const page = await loadPage('card');
+    const shape = topLevelShape(page);
+    const variants: ShapeCodeOptions[] = [
+      { format: 'html', styling: 'css' },
+      { format: 'html', styling: 'tailwind' },
+      { format: 'jsx', styling: 'css' },
+    ];
+    for (const opts of variants) {
+      const full = await shapeToCode(shape, page.objects, makeCtx(), opts);
+      expect(full.formatted).toBe(true);
+      const raw = await shapeToCode(shape, page.objects, makeCtx(), { ...opts, formatWithin: 100 });
+      expect(raw.formatted).toBe(false);
+      expect(raw.sizeByShapeId).toEqual(full.sizeByShapeId);
+      expect(raw.components).toEqual(full.components);
+      expect(raw.classByShapeId).toEqual(full.classByShapeId);
+      // formatting only adds: the unformatted length is a lower bound
+      expect(raw.code.length + raw.css.length).toBeGreaterThan(100);
+      expect(raw.code.length + raw.css.length).toBeLessThan(full.code.length + full.css.length);
+      // within the budget: formatted as without it
+      const within = await shapeToCode(shape, page.objects, makeCtx(), {
+        ...opts,
+        formatWithin: 1_000_000,
+      });
+      expect(within).toEqual(full);
+    }
   });
 
   it('keeps data-* attrs when explicitly opted in', async () => {
@@ -124,6 +152,41 @@ describe('shapeToCode — end-to-end against a real fixture', () => {
     });
 
     expect(result.code).toMatch(/<button[\s>]/);
+  });
+
+  it('draws icons as compact box-relative svg (one per vector-only board / group)', async () => {
+    const page = await loadPage('icon-header');
+    const shape = page.objects['header']!;
+
+    const tailwind = await shapeToCode(shape, page.objects, makeCtx(), {
+      format: 'html',
+      styling: 'tailwind',
+    });
+    // no page coordinates, no float noise, no per-path wrapper
+    expect(tailwind.code).not.toMatch(/viewBox="(?!0 0 )/);
+    expect(tailwind.code).not.toMatch(/\d\.\d{3,}/);
+    expect(tailwind.code).not.toContain('xmlns');
+    expect(tailwind.code).toContain('<path d="M4 6L8 10L12 6"');
+    // three icons, three svgs: the hit-area rect and the nested group are gone
+    expect(tailwind.code.match(/<svg/g)).toHaveLength(3);
+    expect(tailwind.code).not.toMatch(/rounded-\[0px\]|gap-\[0px\]|flex-row\b|justify-start/);
+
+    const css = await shapeToCode(shape, page.objects, makeCtx(), {
+      format: 'html',
+      styling: 'css',
+    });
+    expect(css.code.match(/<svg/g)).toHaveLength(3);
+    expect(css.classByShapeId['chevron']).toBe('icons-chevron-down');
+
+    // JSX spells svg presentation attributes the React way
+    const jsx = await shapeToCode(shape, page.objects, makeCtx(), {
+      format: 'jsx',
+      styling: 'tailwind',
+    });
+    expect(jsx.code).toContain('strokeWidth="1.5"');
+    expect(jsx.code).toContain('strokeLinecap="round"');
+    expect(jsx.code).toContain('fillRule="evenodd"');
+    expect(jsx.code).not.toMatch(/stroke-width|fill-rule|clip-rule/);
   });
 
   it('returns the fonts referenced by the shape so callers can build @font-face', async () => {

@@ -217,3 +217,224 @@ describe('patch: grid track count', () => {
     );
   });
 });
+
+describe('patch: new children of a grid board', () => {
+  async function run(
+    file: ReplicaFile & { pageId: Uuid },
+    plan: Awaited<ReturnType<typeof planMarkupPatch>>,
+  ) {
+    const client = new FakePenpotClient([file]);
+    const store = new ReplicaStore(client);
+    const res = await executeWrite({
+      client,
+      store,
+      fileId: file.id,
+      plan,
+      journal: null,
+      lock: false,
+      validate: null,
+    });
+    expect(res.status, (res.warnings ?? []).join('\n')).toBe('written');
+    return pageObjects(await store.get(file.id), file.pageId) as Record<string, Rec>;
+  }
+  const cellOf = (objs: Record<string, Rec>, g: Uuid, id: Uuid) =>
+    Object.values(objs[g]!['layoutGridCells'] as Record<string, Rec>).find((c) =>
+      (c['shapes'] as string[]).includes(id),
+    );
+  async function add(el: string) {
+    const { file, g, kids } = scene();
+    const markup = await toEditableMarkup(file, [g], { pageId: file.pageId });
+    const last = new RegExp(`<div data-id="${kids[3]}"[^>]*></div>`).exec(markup)![0];
+    const plan = await planMarkupPatch({
+      file,
+      pageId: file.pageId,
+      target: g,
+      markup: markup.replace(last, `${last}${el}`),
+      measureText: sameSizeText,
+    });
+    return { g, kids, warnings: plan.warnings, objs: await run(file, plan) };
+  }
+
+  it('a full grid gets a new row for a new child (next free cell)', async () => {
+    const { g, objs } = await add(
+      '<div data-name="E" style="width:40px;height:40px;background:#000"></div>',
+    );
+    const e = Object.values(objs).find((o) => o['name'] === 'E')!;
+    expect(cellOf(objs, g, e['id'])).toMatchObject({ row: 2, column: 1 });
+    expect(objs[g]!['layoutGridRows']).toHaveLength(2);
+  });
+
+  it('grid-row / grid-column on the new element pick its cell (spans merge free cells)', async () => {
+    const { g, objs } = await add(
+      '<div data-name="Wide" style="grid-row:3;grid-column:2 / span 2;width:40px;height:40px;background:#000"></div>',
+    );
+    const wide = Object.values(objs).find((o) => o['name'] === 'Wide')!;
+    expect(cellOf(objs, g, wide['id'])).toMatchObject({
+      row: 3,
+      column: 2,
+      columnSpan: 2,
+      position: 'manual',
+    });
+    expect(objs[g]!['layoutGridRows']).toHaveLength(3);
+  });
+
+  it('negative lines count from the last track; a span without a start line keeps its span', async () => {
+    const { g, objs } = await add(
+      '<div data-name="Last" style="grid-row:-1;grid-column:-2;width:40px;height:40px;background:#000"></div>',
+    );
+    const last = Object.values(objs).find((o) => o['name'] === 'Last')!;
+    // one row: line -1 is line 2 (a new row), column line -2 is line 4
+    expect(cellOf(objs, g, last['id'])).toMatchObject({ row: 2, column: 4 });
+
+    const { file, g: g2, kids } = scene();
+    const markup = await toEditableMarkup(file, [g2], { pageId: file.pageId });
+    const d = new RegExp(`<div data-id="${kids[3]}"[^>]*></div>`).exec(markup)![0];
+    const plan = await planMarkupPatch({
+      file,
+      pageId: file.pageId,
+      target: g2,
+      markup: markup.replace(
+        d,
+        `${d}<div data-name="S" style="grid-column:span 2;width:40px;height:40px;background:#000"></div>`,
+      ),
+      measureText: sameSizeText,
+    });
+    // auto placed where two free cells side by side are, as CSS
+    const objs2 = await run(file, plan);
+    const sId = Object.values(objs2).find((o) => o['name'] === 'S')!['id'];
+    expect(cellOf(objs2, g2, sId)).toMatchObject({ row: 2, column: 1, columnSpan: 2 });
+    expect(plan.warnings.join('\n')).not.toMatch(/span 2/);
+  });
+
+  it('a new element without placement takes the free cell after the sibling before it', async () => {
+    const { g, objs } = await add(
+      '<div data-name="N1" style="grid-row:2;grid-column:2;width:40px;height:40px;background:#000"></div><div data-name="N2" style="width:40px;height:40px;background:#000"></div>',
+    );
+    const id = (n: string) => Object.values(objs).find((o) => o['name'] === n)!['id'];
+    expect(cellOf(objs, g, id('N1'))).toMatchObject({ row: 2, column: 2 });
+    // not the first free cell (2, 1): the one after N1's
+    expect(cellOf(objs, g, id('N2'))).toMatchObject({ row: 2, column: 3 });
+  });
+
+  it('a far grid-row is refused at once, past the safety bound; any row within it is written', async () => {
+    const t0 = Date.now();
+    await expect(
+      add(
+        '<div data-name="Far" style="grid-row:1000000000;grid-column:1;width:40px;height:40px;background:#000"></div>',
+      ),
+    ).rejects.toThrow(
+      /cell row 1000000000 is past row 1000, the most a grid of 4 columns can have \(at most 1000 rows and 20000 cells: a safety bound\)/,
+    );
+    expect(Date.now() - t0).toBeLessThan(5000);
+    const { g, objs } = await add(
+      '<div data-name="Low" style="grid-row:104;grid-column:1;width:40px;height:40px;background:#000"></div>',
+    );
+    expect(objs[g]!['layoutGridRows']).toHaveLength(104);
+  });
+
+  it('an invalid grid line is dropped with a warning, as CSS drops it; the rest applies', async () => {
+    // [declarations, the cell it lands in, the warning]
+    const cases: Array<[string, [number, number], RegExp]> = [
+      ['grid-row:0;grid-column:2', [2, 2], /"Bad".*grid-row: 0 is not a grid line .*; dropped/],
+      ['grid-row:2.5', [2, 1], /"Bad".*grid-row: 2\.5 is not a grid line/],
+      ['grid-column:abc;grid-row:3', [3, 1], /"Bad".*grid-column: abc is not a grid line/],
+      ['grid-row:-20', [2, 1], /"Bad".*grid-row: -20 is before the first line of a grid of 1 row/],
+      ['grid-row:1 / span 0', [2, 1], /"Bad".*grid-row: 1 \/ span 0 is not a grid line/],
+      ['grid-area:1 / 0', [2, 1], /"Bad".*grid-area: 1 \/ 0 is not a grid line/],
+      // the -end longhands alone
+      ['grid-row-end:0', [2, 1], /"Bad".*grid-row-end: 0 is not a grid line/],
+      ['grid-column-end:span 0', [2, 1], /"Bad".*grid-column-end: span 0 is not a grid line/],
+      // only the bad longhand goes: row 2 stays
+      ['grid-row-start:2;grid-row-end:abc;grid-column:3', [2, 3], /"Bad".*grid-row-end: abc/],
+      ['grid-area:2 / 1 / span 0 / 2', [2, 1], /"Bad".*grid-area: 2 \/ 1 \/ span 0 \/ 2 is not/],
+      ['grid-row:span 3 / 2', [2, 1], /"Bad".*grid-row: span 3 \/ 2 starts before the first line/],
+    ];
+    for (const [decl, [row, column], msg] of cases) {
+      const { g, objs, warnings } = await add(
+        `<div data-name="Bad" style="${decl};width:40px;height:40px;background:#000"></div>`,
+      );
+      const bad = Object.values(objs).find((o) => o['name'] === 'Bad')!;
+      expect(cellOf(objs, g, bad['id']), decl).toMatchObject({ row, column });
+      expect(warnings.join('\n'), decl).toMatch(msg);
+    }
+  });
+
+  it('a span on a taken spot keeps its span; a huge span is refused at once; an invalid repeat keeps the valid one', async () => {
+    const { g, objs, warnings } = await add(
+      '<div data-name="Tile" style="grid-row:1 / span 2;grid-column:2 / span 2;width:40px;height:40px;background:#000"></div>' +
+        '<div data-name="Rep" style="grid-row:14;grid-row:abc;grid-column:2;width:40px;height:40px;background:#000"></div>',
+    );
+    const id = (n: string) => Object.values(objs).find((o) => o['name'] === n)!['id'];
+    expect(cellOf(objs, g, id('Tile'))).toMatchObject({
+      row: 2,
+      column: 1,
+      rowSpan: 2,
+      columnSpan: 2,
+    });
+    expect(warnings.join('\n')).toMatch(
+      /"Tile".*cell row 1 \/ column 2 is taken or crosses another cell; placed with its 2 × 2 span in the next free cells \(row 2, column 1\)/,
+    );
+    // CSS keeps grid-row: 14 (the invalid later one is dropped alone)
+    expect(cellOf(objs, g, id('Rep'))).toMatchObject({ row: 14, column: 2 });
+    expect(warnings.join('\n')).toMatch(/"Rep".*grid-row: abc is not a grid line/);
+
+    const t0 = Date.now();
+    await expect(
+      add(
+        '<div data-name="Huge" style="grid-row:span 100000000;width:40px;height:40px;background:#000"></div>',
+      ),
+    ).rejects.toThrow(/cell row 100000000 is past row 1000/);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+
+  it('moving an existing element to another cell: as edit reorder {cell}', async () => {
+    const { file, g, kids } = scene();
+    const markup = await toEditableMarkup(file, [g], { pageId: file.pageId });
+    const tagOf = (k: Uuid) => new RegExp(`<div data-id="${k}"[^>]*>`).exec(markup)![0];
+    const place = (tag: string, row: number, column: number) => {
+      const to = tag
+        .replace(/grid-row-start: *\d+/, `grid-row-start: ${row}`)
+        .replace(/grid-column-start: *\d+/, `grid-column-start: ${column}`);
+      expect(to).not.toBe(tag);
+      return to;
+    };
+    const a = tagOf(kids[0]!);
+    const b = tagOf(kids[1]!);
+    const plan = await planMarkupPatch({
+      file,
+      pageId: file.pageId,
+      target: g,
+      // A to row 2 / column 3; B to D's cell (taken): the next free cell, warned
+      markup: markup.replace(a, place(a, 2, 3)).replace(b, place(b, 1, 4)),
+      measureText: sameSizeText,
+    });
+    const objs = await run(file, plan);
+    const holding = (id: Uuid) =>
+      Object.values(objs[g]!['layoutGridCells'] as Record<string, Rec>).filter((c) =>
+        (c['shapes'] as string[]).includes(id),
+      );
+    expect(cellOf(objs, g, kids[0]!)).toMatchObject({ row: 2, column: 3, position: 'manual' });
+    expect(holding(kids[0]!)).toHaveLength(1);
+    expect(objs[g]!['layoutGridRows']).toHaveLength(2);
+    expect(cellOf(objs, g, kids[1]!)).toMatchObject({ row: 2, column: 1 });
+    expect(holding(kids[1]!)).toHaveLength(1);
+    expect(plan.warnings.join('\n')).toMatch(
+      /"B".*cell row 1 \/ column 4 is taken or crosses another cell; placed in the next free cell \(row 2, column 1\)/,
+    );
+    expect(plan.warnings.join('\n')).not.toMatch(/"A"/);
+  });
+
+  it('lines given end first are swapped as CSS does; an end line alone places the track before it', async () => {
+    const { g, objs } = await add(
+      '<div data-name="Rev" style="grid-column:-1 / -3;grid-row:9;width:40px;height:40px;background:#000"></div>' +
+        '<div data-name="Up" style="grid-row:4 / 2;grid-column:1;width:40px;height:40px;background:#000"></div>' +
+        '<div data-name="End" style="grid-row-end:5;grid-column-end:3;width:40px;height:40px;background:#000"></div>',
+    );
+    const id = (n: string) => Object.values(objs).find((o) => o['name'] === n)!['id'];
+    // 4 columns: line -1 is 5, -3 is 3 → columns 3-4; row 9 grows the grid
+    expect(cellOf(objs, g, id('Rev'))).toMatchObject({ row: 9, column: 3, columnSpan: 2 });
+    expect(objs[g]!['layoutGridRows']).toHaveLength(9);
+    expect(cellOf(objs, g, id('Up'))).toMatchObject({ row: 2, column: 1, rowSpan: 2 });
+    expect(cellOf(objs, g, id('End'))).toMatchObject({ row: 4, column: 2 });
+  });
+});

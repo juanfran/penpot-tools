@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -244,5 +244,47 @@ describe('explainPenpotError', () => {
       body: { type: 'authorization', code: 'missing-perms', required: ['error-reports:read'] },
     });
     expect(r.message).toMatch(/error-reports:read/);
+  });
+});
+
+describe('readState: an unreadable state file', () => {
+  it('reads as the last state read from it (token, instance, selection); a missing one as empty', async () => {
+    const good = {
+      token: 'tok',
+      baseUrl: 'http://penpot.test',
+      selection: { fileId: 'f', pageId: 'p', shapeId: 's' },
+    };
+    await writeFile(stateFile, JSON.stringify(good));
+    expect(await readState()).toEqual(good);
+    for (const junk of ['{ not json', '', 'null', '[]']) {
+      await writeFile(stateFile, junk);
+      expect(await readState()).toEqual(good);
+      expect(readStateSync()).toEqual(good);
+    }
+    await expect(requireToken()).resolves.toBe('tok');
+    await rm(stateFile);
+    expect(await readState()).toEqual({});
+    // gone, then back as junk: nothing stands for it
+    await writeFile(stateFile, '{ not json');
+    expect(await readState()).toEqual({});
+  });
+});
+
+describe('readState: an unchanged state file is not read again', () => {
+  it('still sees every change the viewer writes, even one that keeps the old mtime', async () => {
+    const at = (fileId: string) => ({ token: 't', selection: { fileId, pageId: 'p' } });
+    const old = new Date(Date.now() - 60_000);
+    await writeFile(stateFile, JSON.stringify(at('a')));
+    await utimes(stateFile, old, old);
+    expect(await readState()).toEqual(at('a'));
+    expect(readStateSync()).toEqual(at('a'));
+    // the viewer selects another file
+    await writeFile(stateFile, JSON.stringify(at('b')));
+    expect(await readState()).toEqual(at('b'));
+    // same size, mtime set back: the inode change time still moved
+    await writeFile(stateFile, JSON.stringify(at('c')));
+    await utimes(stateFile, old, old);
+    expect(readStateSync()).toEqual(at('c'));
+    expect(await readState()).toEqual(at('c'));
   });
 });

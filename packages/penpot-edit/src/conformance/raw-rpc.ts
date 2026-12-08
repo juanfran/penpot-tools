@@ -48,9 +48,9 @@ export async function rpc<T = Record<string, unknown>>(
 }
 
 /**
- * Features we declare. Not declaring the storage features
- * (`fdata/objects-map`, `fdata/pointer-map`) makes the backend send plain
- * objects instead of lazily-encoded blobs, as the JSON API does.
+ * Features we declare. Not declaring `fdata/pointer-map` makes the backend
+ * resolve pointers; `fdata/objects-map` pages still arrive encoded on
+ * Penpot ≥ 2.20 (decoded in `penpot-model/src/transit.ts`).
  */
 function clientFeatures(fileFeatures: string[]): string[] {
   return fileFeatures.filter((f) => f !== 'fdata/objects-map' && f !== 'fdata/pointer-map');

@@ -18,6 +18,14 @@ internals live in each package's README / AGENTS.md; this file is the map.
 4. **Writing is editing what was read.** The editable markup
    (`get_html({editable:true})`) is the format `write_markup` patches, and an
    unchanged round trip writes nothing.
+5. **Help, don't gatekeep.** Whatever Penpot's API accepts, the tools allow:
+   checks exist to prevent mistakes, not to narrow what can be done. A write is
+   refused only when Penpot would reject it or store invalid data, when it
+   would delete more than was asked (with an explicit override such as
+   `confirm`), or to protect the machine (private-network fetches, unbounded
+   file reads, sizes that would hang or exhaust memory). Anything else that
+   looks like a mistake is written in its closest valid form and explained in
+   `warnings`, the way a browser drops an invalid CSS declaration.
 
 ## Packages
 
@@ -38,14 +46,19 @@ internals live in each package's README / AGENTS.md; this file is the map.
 1. **Read.** `PenpotClient.getFile` (one Transit request; keeps token ids the
    JSON API drops) fills the `ReplicaStore`. Later reads cost a 304
    (`getFileIfChanged`) or a `getRevision` while the revision is unchanged.
+   What other sessions changed goes to the store's foreign change log
+   (`changelog.ts`): entity, attributes and the value before, from the
+   refetch (old vs new replica, ~0.1 s for 10k shapes) or from the `lagged`
+   rows replayed after our own write. Our own writes are not logged.
 2. **Plan.** A planner turns intent into a `WritePlan`: `changes`, their
    `inverse`, `preconditions` (hashes of the attributes it read), a `diff` for
    the caller, `warnings`, `rootIds`. Planners are pure: no I/O.
 3. **Layout + component sync.** What the editor does client side after an
    edit, and the backend never does: `withLayout` (`penpot-edit/src/layout`)
    re-lays out every flex/grid board the changes affect and its hugging
-   ancestors (the editor's WASM layout, re-implemented; texts it resizes are
-   measured with penpot-text), then `withComponentSync` makes copies follow
+   ancestors (the editor's layout, re-implemented in both its versions, the
+   one the user's editor runs: [Which layout the editor runs](#which-layout-the-editor-runs);
+   texts it resizes are measured with penpot-text for the same renderer), then `withComponentSync` makes copies follow
    the mains, then layout again on what the sync changed, until stable. Both
    append ordinary `mod-obj`s (`ignoreTouched`, as the editor) that the
    inverse, preconditions and diff cover; the diff folds them per board
@@ -65,7 +78,13 @@ internals live in each package's README / AGENTS.md; this file is the map.
    lock across processes), re-checks preconditions against the latest
    revision (a shape changed by someone else since the read is refused with
    old → new values; unrelated edits are kept), encodes the changes as
-   Transit and calls `update-file`.
+   Transit and calls `update-file`. With `basedOn` (the revision the caller
+   read; see [Concurrent edits](#concurrent-edits)) the preconditions are
+   also checked against what others changed since then. Work that must not
+   happen for a refused write runs in `beforeSend`, after every check: its
+   substitutions (write_markup's placeholder media ids → the ids of the
+   images uploaded only then) reach the changes, journal and result, and the
+   replica is refetched.
 6. **Commit.** Other sessions' `lagged` changes are replayed into the replica,
    ours applied once; the inverse goes to the undo journal under a `writeId`.
    `undo({writeId})` is another `executeWrite` of the inverse, itself undoable.
@@ -78,6 +97,79 @@ internals live in each package's README / AGENTS.md; this file is the map.
    A token-library write whose layers changed since is undone at the token
    level instead (library inverse + re-resolve the layers from the current
    file; `packages/penpot-edit/src/tokens/README.md`).
+   The journal keeps what each touched entity looked like after the write;
+   when the local result was approximate (a boolean over coincident curves)
+   that baseline is the file re-read from the server, else Penpot's own
+   content would read as someone's later edit. An undo whose parts were all
+   refused writes nothing and says so (`status: 'refused'`); one with some
+   parts refused is `partial`.
+
+Comment threads are not file data and never go through this path: the MCP's
+`comments` tool calls Penpot's comment RPCs directly (`apps/mcp/src/tools/write/comments.ts`),
+so they have no plan, preconditions, journal or `undo`; its result lists the
+ops that take a call back. Pin placement (`pinOnShape`, `commentFrameIdAt`)
+lives with the pin anchoring in `packages/converter/src/converter/comments.ts`.
+
+## Concurrent edits
+
+A designer in the editor, another agent or a CI job may save while a caller
+decides. Two windows, one answer (failed preconditions, old → new):
+
+- **Planning → send.** The plan's preconditions (hashes of the attributes it
+  writes, of the entities it relies on) against the latest replica. Always on.
+- **Read → planning.** Planners plan on the current file, so a change made
+  after the caller read is invisible to those hashes. `executeWrite` with
+  `basedOn` asks the store's foreign log what others changed since that
+  revision (no request: the log is local) and fails a precondition only when
+  an attribute it covers was changed by someone else and differs from its
+  value at the read (`baseConflicts`): other attributes and other layers are
+  written over ("rebased"), changed-and-back is no conflict, our own writes
+  in between never conflict, and attributes the layout or the content
+  recomputes (a flow child's position, fill / hug / auto sizes, a text's
+  position-data: `undo-derived.ts`) are not someone's edit of that layer; a
+  layer inside a grouped flow item counts as moved by the layout only when it
+  moved exactly with its group. Existence-only preconditions and a parent's
+  children list (`shapes`: others' inserts and moves merge with ours) are not
+  checked since the read (`checkedSinceRead`), except on the layers the plan
+  deletes (`removedBy`): deleting a board takes whatever others put in it, so
+  layers they created there or moved in from outside the deleted subtree
+  since are a conflict (ones they removed, reordered or moved within it, and
+  ones our own writes created or moved there, recorded as such by the store:
+  `placedByUs`, are not). A
+  write of ours supersedes what others had set on the attributes it wrote
+  (`ForeignLog.supersede`): after writing over a change knowingly, the next
+  write is not refused over our own value. A base the log cannot vouch for
+  is refused: never read here, ahead of the file, older than the log (200
+  entries / 20 000 entities), a restored version, or a revision crossed by a
+  write of ours whose outcome is unknown (a lost response, a lagged replay
+  that stopped: its changes would otherwise look like someone else's); the
+  refusal names those entities (`since.unchecked`). A `write_markup` patch
+  has its own base: it is planned against the snapshot its header names, so
+  its hashes already span both windows.
+
+`basedOn` is one revision or a function giving each entity its own (`BaseOf`).
+The MCP passes the agent's explicit `basedOn`, else, per entity, its last read
+that showed it (`runtime.ts` `noteRead` / `readBase`): each `get_html` /
+`get_screenshot` of a layer records every layer it showed, listed when the
+read is made, at the revision it was served from; a layer's base is the last
+read that showed it (or of its page), or the write of ours that created it
+(`noteOwnWrite`). Where the layer is now plays no part, so moves (ours or
+others') never earn a layer a read that did not show it. Tokens and library
+assets take the last
+`get_page_tokens`; anything else the first read of the file in the session.
+`find`, `lint` and `get_page_overview` never show a layer's fills, strokes or
+opacity and move no base. No read in the session: only the first window, as
+before.
+
+**Atomicity.** A tool call is one plan and one `update-file` request; Penpot
+applies a request's `changes` in one transaction (a change it fails on saves
+none of the others: `concurrency` live suite). So a write is never cut by
+the transport. The only partial write left is the precondition split
+(`partitionChanges`) of a non-atomic plan: every MCP tool sends atomic plans
+(`edit({atomic:false})` opts out), and `planEdit` / component / page / patch
+plans are atomic by default, as are token and library plans that re-sync
+layers. The client's commit-by-commit emulation (`commits`, Penpot < 2.20)
+is not used by `executeWrite`.
 
 ## Deliberate deviations
 
@@ -92,31 +184,113 @@ These are not visible in any config; each is pinned by a conformance test.
 - `update-file` accepts a stale `revn` (rejects one ahead of the server with
   `revn-conflict`, a different `vern` with `vern-conflict`). The response
   `revn` is the pre-save revision, and `lagged` includes our own row.
+- One `update-file` with plain `changes` is all or nothing: a change the
+  backend fails on saves none of the request (`concurrency` suite).
 - The JSON body breaks several change types (uuids in `mov-objects` left as
   strings, kebab-cased `mod-obj` values, typed set ops, whole-page
   `add-page`). Writes therefore go as Transit (`penpot-model/src/wire.ts`).
 - Never declare `fdata/pointer-map` or `fdata/objects-map`; `create-file`
-  declares no features. Unsupported features come back as
-  `feature-not-supported` and are negotiated per file.
+  declares no features. Penpot ≥ 2.20 sends `fdata/objects-map` pages as
+  `penpot/objects-map/v2` anyway (decoded in `penpot-model/src/transit.ts`);
+  `getFile` throws on any page or shape still encoded. Writes to such files
+  are the same `update-file` changes. Unsupported features come back as
+  `feature-not-supported` and are negotiated per file. One penpot-tools does
+  not know fires `onWarning` once; `PenpotClient.unknownFeatures(fileId)`
+  lists them for the file and its team (stored or demanded) on every read.
 - The backend computes `touched` sync groups for copies (when
   `ignoreTouched` is unset) but does not propagate main → copy edits, does
-  not recompute a path's selrect, and needs `reg-objects` for bool content.
+  not recompute a path's selrect, and recomputes a bool's content only on
+  `reg-objects` (Penpot's CLJS algorithm, which penpot-geom re-implements to
+  float32 precision, coincident curves flagged approximate:
+  `ops/bool.conformance.ts`). `mod-obj` may change a shape's `type` (the
+  editor's group ↔ bool and bool / rect / circle → path conversions).
 - The backend never lays out flex/grid boards; the editor does after each
-  edit, and from a stale state it lays a parent out once per update (a
-  nested hug may need a second update). Its WASM layout differs from the
-  older CLJS one: `center` ignores uneven paddings, `align-self: start`
-  falls back to `align-items`, children go last-of-`shapes` first, and grid
-  boards get their `shapes` re-sorted in reverse cell order
-  (`reorder-children`); paddings and item margins are read side by side
-  (`p1..p4`, `m1..m4`) whatever their `simple` / `multiple` type, where the
-  CLJS layout reads a simple one as `[top right top right]` (oracle case
-  `simple margin with uneven stored m1..m4`). Penpot 2.19.5 runs the WASM
-  layout only with `render-wasm/v1` on; the engine always follows it
-  ([`penpot-deviations.md`](penpot-deviations.md)).
+  edit and saves what it computed (opening a file re-lays nothing out,
+  except around auto-size texts the WASM renderer heals), and from a stale state it lays a parent out once per update (a
+  nested hug may need a second update). Grid boards get their `shapes`
+  re-sorted in reverse cell order (`reorder-children`). Which of its two
+  layouts runs, and how they differ: below.
+
 - `mov-objects` indexes count the parent's list before the move, the moved
   shape included.
+- Copies in other files never follow a library by themselves: the editor
+  syncs a consumer only when its user accepts the "library updated" notice
+  (`sync-file`: components, then colours, then typographies, one save), then
+  sends `update-file-library-sync-status {fileId, libraryId}` to move the
+  file's sync date. The notice compares that date with the library's and
+  with each used asset's `modifiedAt`: components get theirs only from the
+  editor's `touch-component` (`mod-component` with `modifiedAt`, which
+  `executeWrite` sends for every main a write changes); colours and
+  typographies get theirs from the backend (its clock: our replica cannot
+  know it, so `executeWrite` leaves the store's copy stale after a write
+  that adds or changes one, or a component record: `stampsServerDates`,
+  and the next read refetches). The typography sync merges that stamp into
+  every text node; a stale one makes the editor's own sync rewrite each copy
+  text without `ignoreTouched`, as an override. Undoing a sync does not move
+  the sync date back. `planLibrarySync` +
+  `markLibrarySynced` reproduce it (`components/README.md`, Library sync;
+  `library-sync.conformance.ts`).
 - Penpot ≤ 2.19 has no partial saves (`rejected`) and no `get-file-tokens`;
   the client emulates both (see `packages/penpot-edit/src/client/README.md`).
+- Every `update-file` is pushed to the editors that have the file open
+  (`files_update.clj` `send-notifications!` → websocket, skipping only the
+  sender's `session-id`; ours is random per write): the editor's
+  `handle-file-change` commits it as a remote change (not on its undo stack)
+  and its own later saves go on the new `revn`. Checked with a headless
+  editor on a throwaway demo profile; not pinned by a test (the websocket
+  needs a session cookie, a token does not open it).
+
+## Which layout the editor runs
+
+The editor has two layouts and two text renderers, and saves whatever the
+active pair computes: the WASM ones (`render-wasm/v1`) and the CLJS layout
+with the SVG/DOM text renderer. Writing positions the other one computes
+makes the board jump the next time the designer touches it. Which one runs
+is decided per user, in the browser (`app/main/features.cljs`
+`setup-wasm-features`; Penpot 2.18 – 2.20 at least):
+
+1. `?wasm=true|false` in the URL (per tab; nothing outside the browser can
+   see it);
+2. with the instance flag `render-switch` (on by default), the profile's
+   renderer setting (Settings › WebGL renderer, `props.renderer`): **SVG
+   unless the user chose WebGL**, whatever the team's features;
+3. otherwise `render-wasm/v1`: on for everyone with the instance flag
+   `feature-render-wasm` (on by default), else when the team has it (a
+   frontend-only feature: never stored on files, so a file's features say
+   nothing).
+
+`executeWrite` picks the layout per write (`writeRenderer`):
+`PENPOT_EDITOR_RENDERER=wasm|svg` when set (manual override), else
+`PenpotWriteClient.editorRenderer(teamId)`: `PenpotClient` reads the
+instance flags (`/js/config.js`), the token owner's profile and, without the
+switch, the team (cached a minute; anything unreadable counts as Penpot's
+defaults, i.e. SVG under the switch, and is read again next time); a client
+without `editorRenderer` gets `wasm`. `LayoutPassOptions.renderer` forces it for one
+write; the text measurer gets the same renderer (penpot-text `renderer`),
+and the MCP measures the texts a write leaves unmeasured, and those of
+markup import / patch (`penpot.renderer`), with it too, as does the CLI's
+`markup apply`.
+`plan.layout.renderer` is `svg` when the CLJS rules were used.
+
+The two layouts (re-implemented side by side in `penpot-edit/src/layout`:
+`flex.ts` / `grid.ts` WASM, `flex-cljs.ts` / `grid-cljs.ts` CLJS; same input,
+same propagation in `reflow.ts`) differ in: paddings and margins (WASM reads
+`p1..p4` / `m1..m4` as stored; CLJS a `simple` one as `[top right top right]`
+and the hug the stored ones), `justify-content: center` (WASM centres in the
+whole board, CLJS in the padded box), `align-self: start` (WASM falls back
+to `align-items`), `align-items: stretch` (CLJS drops the cross start
+margin), fill shares (from the min size, capped), when a line wraps (CLJS
+tolerates 0.5 px), how a board hugs (WASM sums, CLJS takes the bounding box
+of its laid-out children, with its own way of counting fill children), grid
+track sizing (CLJS counts margins and a fill board's content, two-pass spans
+clamped before the last track, `fr` below 1 counted as 1) and grid
+alignment (CLJS `center` uses the whole vertical margins). Each file header
+lists its rules; every difference has an oracle case
+(`layout/conformance.test.ts` `rendererCases`), run against both editors in
+CI. Text: WASM breaks words that do not fit and adds 1 px to auto-width
+texts; the SVG renderer does neither. Propagation is the engine's for both
+(until nothing moves); either editor can stop one update short of that
+when a fill board's hugging parent grows ([deviations](penpot-deviations.md#layout)).
 
 ## Tests
 

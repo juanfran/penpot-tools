@@ -66,6 +66,27 @@ describe('validateChanges', () => {
     ).toEqual({ ok: true });
   });
 
+  it("allows the editor's type conversions only (group ↔ bool, bool / rect / circle → path)", () => {
+    const mod = (val: string) => ({
+      type: 'mod-obj',
+      id: ID,
+      pageId: PAGE,
+      operations: [
+        { type: 'set', attr: 'type', val },
+        { type: 'set', attr: 'content', val: 'M0,0L1,1' },
+      ],
+    });
+    expect(errorsOf([addRect(), mod('path')])).toEqual([]);
+    expect(errorsOf([addRect(), mod('text')]).join('\n')).toMatch(
+      /attr type cannot be changed from rect to "text"/,
+    );
+    // after the type change, `content` is the bool's
+    expect(errorsOf([mod('bool')], { shapeType: () => 'group' })).toEqual([]);
+    expect(errorsOf([mod('bool')], { shapeType: () => 'text' }).join('\n')).toMatch(/from text/);
+    // a shape of unknown type: refused
+    expect(errorsOf([mod('bool')]).join('\n')).toMatch(/attr type cannot be changed to "bool"/);
+  });
+
   it('names the change, the shape and the allowed values', () => {
     const frame = rect({ type: 'frame', shapes: [] });
     expect(

@@ -16,6 +16,7 @@
  * the tokens afterwards).
  */
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
+import { suggestNames } from '@penpot-tools/penpot-model';
 import type { TokenClaim, TokenRef } from './extract';
 
 /** One token of the target file. */
@@ -26,6 +27,11 @@ export interface CatalogToken {
   attrs?: readonly string[];
   /** CSS value in the active theme: what `var()` in an inline SVG resolves to. */
   value?: string;
+  /**
+   * CSS declarations a composite token stands for (a typography: font-family,
+   * font-size, font-weight, line-height…): what `data-tokens` forces on import.
+   */
+  css?: Record<string, string>;
   /** In no active set or theme: `value` is the one its own set gives (warned when an SVG paint links it). */
   inactive?: boolean;
 }
@@ -96,11 +102,22 @@ export class TokenLinker {
   }
 
   /** The token a reference names, or null (with a warning). */
-  private token(ref: TokenRef, warn: (w: string) => void): CatalogToken | null {
+  private token(ref: TokenRef, warn: (w: string) => void, named = false): CatalogToken | null {
     const plain = ref.css.replace(/\\(.)/g, '$1');
     const list = this.byKey.get(key(ref.css));
+    if (!list?.length && named) {
+      const names = (this.catalog?.tokens ?? []).map((t) => t.name);
+      const near = suggestNames(plain, names).map((n) => `"${n}"`);
+      warn(
+        `data-tokens: "${plain}" is not a token in this file; not linked${near.length ? `; did you mean ${near.join(', ')}?` : ''}`,
+      );
+      return null;
+    }
     if (!list?.length) {
-      warn(`--${ref.css} is not a token in this file; the value was used without a link`);
+      const near = suggestNames(key(ref.css), this.byKey.keys()).map((k) => `var(--${k})`);
+      warn(
+        `--${ref.css} is not a token in this file; the value was used without a link${near.length ? `; did you mean ${near.join(', ')}?` : ''}`,
+      );
       return null;
     }
     if (list.length === 1) return list[0]!;
@@ -140,7 +157,8 @@ export class TokenLinker {
       let attrs = c.attrs;
       let name: string;
       if (this.catalog) {
-        const t = this.token(c.ref, warn);
+        const named = c.prop === 'data-tokens';
+        const t = this.token(c.ref, warn, named);
         if (!t) {
           for (const a of attrs) out.set(a, null);
           continue;
@@ -151,7 +169,9 @@ export class TokenLinker {
             if (c.alt && fits(c.alt)) attrs = c.alt;
             else {
               warn(
-                `--${c.ref.css} is a ${t.type} token and cannot go on ${attrs.join('/')} (${c.prop}); the value was used without a link`,
+                named
+                  ? `data-tokens: "${t.name}" is a ${t.type} token and cannot go on ${attrs.join('/')}; not linked`
+                  : `--${c.ref.css} is a ${t.type} token and cannot go on ${attrs.join('/')} (${c.prop}); the value was used without a link`,
               );
               for (const a of attrs) out.set(a, null);
               continue;

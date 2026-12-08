@@ -22,7 +22,9 @@ export {
   planRenameComponent,
   planDeleteComponent,
   planRestoreComponent,
+  layerRename,
   type CreateComponentOptions,
+  type LayerRename,
 } from './create.ts';
 export { planInstantiate, SWAP_KEEP_ATTRS, type InstantiateOptions } from './instantiate.ts';
 export {
@@ -79,5 +81,17 @@ export {
   setFileShared,
   linkLibrary,
   unlinkLibrary,
+  fileLibraries,
+  libraryFileReferences,
+  markLibrarySynced,
+  mapLimit,
   type LibraryClient,
+  type LinkedLibrary,
 } from './libraries.ts';
+export {
+  planLibrarySync,
+  type LibraryAssetKind,
+  type LibrarySyncOptions,
+  type LibrarySyncPlan,
+  type LibrarySyncReport,
+} from './library-sync.ts';

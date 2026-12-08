@@ -45,6 +45,8 @@ export interface ShotRequest {
   fullSize?: boolean;
   /** Only this window, in design px from the content's top-left. */
   region?: RenderRegion;
+  /** Only this box of the page (page design px): a write's touched boards. */
+  crop?: { x: number; y: number; width: number; height: number };
 }
 
 export interface Shot {
@@ -87,10 +89,83 @@ export function shotBackground(
   return typeof bg === 'string' && /^#[0-9a-f]{3,8}$/i.test(bg) ? bg : PENPOT_CANVAS;
 }
 
+/**
+ * Penpot's renders by what they show: the same file revision, page, layers,
+ * window and size render the same picture, so a repeat is served from here
+ * (per process, LRU, bounded by count and bytes, entries expire: a team font
+ * or an image uploaded later changes no revision).
+ */
+const SHOT_CACHE_MAX = 24;
+const SHOT_CACHE_BYTES = 48 * 1024 * 1024;
+const SHOT_CACHE_TTL_MS = 10 * 60_000;
+const shotCache = new Map<string, { shot: Shot; at: number; bytes: number }>();
+let shotCacheBytes = 0;
+
+function cacheGet(key: string): Shot | undefined {
+  const hit = shotCache.get(key);
+  if (!hit) return undefined;
+  shotCache.delete(key);
+  if (Date.now() - hit.at > SHOT_CACHE_TTL_MS) {
+    shotCacheBytes -= hit.bytes;
+    return undefined;
+  }
+  shotCache.set(key, hit); // most recent last
+  return hit.shot;
+}
+
+function cachePut(key: string, shot: Shot): void {
+  const bytes = shot.output.base64.length;
+  if (bytes > SHOT_CACHE_BYTES / 4) return;
+  const old = shotCache.get(key);
+  if (old) {
+    shotCache.delete(key);
+    shotCacheBytes -= old.bytes;
+  }
+  shotCache.set(key, { shot, at: Date.now(), bytes });
+  shotCacheBytes += bytes;
+  for (const [k, v] of shotCache) {
+    if (shotCache.size <= SHOT_CACHE_MAX && shotCacheBytes <= SHOT_CACHE_BYTES) break;
+    shotCache.delete(k);
+    shotCacheBytes -= v.bytes;
+  }
+}
+
+/** Empty the render cache (tests). */
+export function clearShotCache(): void {
+  shotCache.clear();
+  shotCacheBytes = 0;
+}
+
+/** What a Penpot render of `req` depends on, at the file's revision `revn`. */
+function shotKey(req: ShotRequest, revn: number, maxW: number, maxH: number): string {
+  return JSON.stringify([
+    req.ctx.baseUrl,
+    req.ctx.token,
+    req.fileId,
+    req.pageId,
+    revn,
+    req.ids,
+    req.region ?? null,
+    req.crop ?? null,
+    req.scale ?? 1,
+    !!req.fullSize,
+    req.fullSize ? 0 : maxW,
+    req.fullSize ? 0 : maxH,
+  ]);
+}
+
 export async function takeShot(req: ShotRequest): Promise<Shot> {
   const maxW = req.maxWidth ?? DEFAULT_SCREENSHOT_MAX_WIDTH;
   const maxH = req.maxHeight ?? DEFAULT_SCREENSHOT_MAX_HEIGHT;
   let reason = req.approximateOnly;
+  // the revision Penpot will render (the store checks it is current)
+  const revn = reason
+    ? undefined
+    : (req.file ?? (await req.ctx.store.get(req.fileId as never).catch(() => undefined)))?.revn;
+  const key = revn === undefined ? undefined : shotKey(req, revn, maxW, maxH);
+  const cached = key ? cacheGet(key) : undefined;
+  if (cached)
+    return { ...cached, caption: `${cached.caption}; same render as before (revn ${revn})` };
   if (!reason) {
     const cap = await canRenderWithPenpot(req.ctx.baseUrl, req.ctx.token);
     if (!cap.ok) reason = `Penpot renderer unavailable: ${cap.reason}`;
@@ -116,8 +191,9 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
               ? { objectIds: req.ids }
               : {}),
           scale: req.scale ?? 1,
-          ...(req.fullSize ? {} : { maxSize: Math.max(maxW, maxH) }),
+          ...(req.fullSize ? {} : { maxWidth: maxW, maxHeight: maxH }),
           ...(req.region ? { region: req.region } : {}),
+          ...(req.crop && !req.region ? { pageRegion: req.crop } : {}),
         });
         const { width, height } = pngSize(r.png);
         const shrunk = r.scale < (req.scale ?? 1) - 1e-6;
@@ -133,18 +209,24 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
           pixelWidth: width,
           pixelHeight: height,
         };
-        const hint = sliceHint(output, { shrunk, maxWidth: maxW, maxHeight: maxH });
-        return {
+        // a crop is the changed boards: no slices of the neighbours to page through
+        const cropped = !!req.crop && !req.region && !!r.region;
+        const hint = cropped ? '' : sliceHint(output, { shrunk, maxWidth: maxW, maxHeight: maxH });
+        const shot: Shot = {
           approximate: false,
           output,
           caption:
             `Rendered by Penpot (${r.renderer} renderer, ${r.timings.totalMs} ms)` +
+            (cropped ? ', cropped to the changed boards' : '') +
             (shrunk ? `, scaled to ${r.scale.toFixed(2)}x to fit` : '') +
             (hint ? `; ${hint}` : '') +
             (r.warnings.length
               ? ` — ${r.warnings.map((w) => (w.length > 160 ? `${w.slice(0, 157)}…` : w)).join('; ')}`
               : ''),
         };
+        // a render with warnings (blocked requests, missing fonts…) may differ next time
+        if (key && !r.warnings.length) cachePut(key, shot);
+        return shot;
       } catch (err) {
         // A region past the content's edge fails the same way in the fallback.
         if (isPenpotRenderError(err) && err.code === 'invalid-input') throw err;
@@ -153,12 +235,16 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
     }
   }
   const output = await converterShot(req, maxW, maxH);
-  const hint = sliceHint(output, { shrunk: false, maxWidth: maxW, maxHeight: maxH });
+  const cropped = !!req.crop && !req.region && !!output.region;
+  const shrunk = output.scale < (req.scale ?? 1) - 1e-6;
+  const hint = cropped ? '' : sliceHint(output, { shrunk, maxWidth: maxW, maxHeight: maxH });
   return {
     approximate: true,
     output,
     caption:
       `APPROXIMATE preview (penpot-tools converter, not Penpot's renderer; ${reason}) — do not treat it as proof` +
+      (cropped ? '; cropped to the changed boards' : '') +
+      (shrunk ? `; scaled to ${output.scale.toFixed(2)}x to fit` : '') +
       (hint ? `; ${hint}` : ''),
   };
 }
@@ -192,17 +278,22 @@ async function converterShot(
     scale: req.scale,
     fullSize: req.fullSize,
     region: req.region,
+    ...(req.crop && !req.region ? { pageRegion: req.crop } : {}),
   });
 }
 
-/** Caption + image blocks. */
-export function shotContent(shot: Shot, what: string): McpContentBlock[] {
+/** Caption + image blocks (`image`: the picture in another format, e.g. JPEG). */
+export function shotContent(
+  shot: Shot,
+  what: string,
+  image?: { base64: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' },
+): McpContentBlock[] {
   const o = shot.output;
   const size = o.trimmed
     ? `${o.width}×${o.height} px, trimmed from ${o.fullWidth}×${o.fullHeight}`
     : `${o.pixelWidth}×${o.pixelHeight} px`;
   return [
     { type: 'text', text: `${what}: ${shot.caption} (${size})` },
-    { type: 'image', data: o.base64, mimeType: 'image/png' },
+    { type: 'image', data: image?.base64 ?? o.base64, mimeType: image?.mimeType ?? 'image/png' },
   ];
 }

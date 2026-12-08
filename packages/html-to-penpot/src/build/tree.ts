@@ -1,22 +1,25 @@
 import type { Shape, Uuid } from '@penpot-tools/converter/types';
 import { hintName, layerName, nodeText, textLayerName } from './names';
 import { groupGeometry, type Matrix, type Points } from '@penpot-tools/penpot-geom';
+import { didYouMeanNames } from '@penpot-tools/penpot-model';
 import type { FontCatalog, GrowType, PenpotTextContent } from '@penpot-tools/penpot-text';
-import type { MeasuredNode, MeasuredRect } from '../types';
+import type { MediaSize, MeasuredNode, MeasuredRect } from '../types';
 import { fillsFromComputed } from '../visual/fills';
 import { splitBoxShadowList, strokesFromComputed } from '../visual/strokes';
 import { shadowsFromBoxShadowList } from '../visual/shadows';
 import { radiusFromComputed } from '../visual/radius';
 import { effectsFromComputed, textShadows } from '../visual/effects';
 import {
-  flexChildrenReversed,
+  flexOrderedByLines,
   flexLayoutFromComputed,
   isFlex,
   isGrid,
+  linesInVisualOrder,
   paddingAsWritten,
 } from '../layout/flex';
 import { gridLayoutFromComputed } from '../layout/grid';
 import {
+  cssCanStretch,
   isFixedLength,
   layoutItemFromComputed,
   textGrowForSizing,
@@ -39,6 +42,7 @@ import { extractInlinePx, parseNumber } from './css';
 import { detectOcclusions } from './occlusion';
 import { detectTightFlexRows } from './tight-flex';
 import { constraintsFromInsets } from './constraints';
+import { HUG_ATTR } from '../measure/tops';
 
 export const ROOT_ID = '00000000-0000-0000-0000-000000000000' as Uuid;
 
@@ -64,18 +68,27 @@ export interface BuildTreeInput {
   fontCatalog?: FontCatalog;
   /** The target file's tokens (`var(--x)` links only to these; see `tokens/link.ts`). */
   tokens?: TokenCatalog;
+  /** The file's images (`BuildContext.media`): `url(penpot-media:<id>)` backgrounds. */
+  media?: Readonly<Record<string, MediaSize>>;
   /**
    * `data-typography` values that name a library typography of the target
    * file (`build/typography.ts`), and that file's id. Texts at or below such
    * an element are linked to it; other values are reported.
    */
-  typographies?: { resolved: ReadonlyMap<string, Typography>; fileId?: string | undefined };
+  typographies?: {
+    resolved: ReadonlyMap<string, Typography>;
+    fileId?: string | undefined;
+    /** Every typography of the file (`Path / Name`), for did-you-mean. */
+    names?: readonly string[];
+  };
   /**
    * The top-level elements are children of a board (markup import into a
    * plain board, `cssParent`): it is the containing block of the positioned
    * ones, so their insets become constraints too.
    */
   rootsInBoard?: boolean;
+  /** Node rects are already page coordinates (`topLevel: 'page'`): `rootOffset` is ignored. */
+  pageCoordinates?: boolean;
 }
 
 /** A text shape whose size/position-data the async pass measures. */
@@ -198,7 +211,7 @@ function kindOf(node: MeasuredNode, warn: (w: string) => void): Kind {
   if (forced === 'text' && !isText)
     warn('data-type="text" on an element without text content; created a frame/rect');
   if (forced === 'image')
-    warn('data-type="image" needs <img data-penpot-media-id>; created a rect');
+    warn('data-type="image" needs <img src="penpot-media:<id>">; created a rect');
   if (forced === 'path' || forced === 'svg-raw')
     warn(`data-type="${forced}" needs an <svg> element`);
   if (isText) return 'text';
@@ -266,7 +279,9 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     maxX = 1;
     maxY = 1;
   }
-  const offset = { x: rootOffset.x - minX, y: rootOffset.y - minY };
+  const offset = input.pageCoordinates
+    ? { x: 0, y: 0 }
+    : { x: rootOffset.x - minX, y: rootOffset.y - minY };
   const matrices = nodeMatrices(nodes, offset);
 
   const nodeWarnings = new Map<number, string[]>();
@@ -312,7 +327,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     if (ref === undefined || input.typographies?.resolved.has(ref)) continue;
     warnFor(n)(
       input.typographies?.fileId
-        ? `data-typography "${ref}" is not a typography of this file; the text keeps its own styles`
+        ? `data-typography "${ref}" is not a typography of this file${didYouMeanNames(ref, input.typographies.names ?? [])}; the text keeps its own styles`
         : `data-typography="${ref}" is not resolved (no library typographies given); the text keeps its own styles`,
     );
   }
@@ -472,7 +487,19 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
   /** Paint order of a container's children: Penpot paints the last of `shapes` on top. */
   function stackOrder(children: MeasuredNode[], parent?: MeasuredNode): MeasuredNode[] {
     if (parent && isFlex(parent.computedStyle) && kinds[parent.index] === 'frame') {
-      return flexChildrenReversed(parent.computedStyle) ? [...children].reverse() : [...children];
+      // Penpot lays out a flex board's `shapes` last first (`layout_data.cljc`:
+      // `(cond->> children (not reverse?) reverse)`; a `-reverse` direction
+      // keeps them, and the browser draws its DOM order reversed): DOM
+      // order reversed either way
+      const order = [...children].reverse();
+      if (!flexOrderedByLines(parent.computedStyle)) return order;
+      // a wrapping reversed flow: the in-flow items as drawn, line by line
+      // (Penpot lays out the last of `shapes` first), out-of-flow ones kept in their slots
+      const inFlow = (n: MeasuredNode) =>
+        n.computedStyle.position !== 'absolute' && n.computedStyle.position !== 'fixed';
+      const visual = linesInVisualOrder(parent.computedStyle, children.filter(inFlow)).reverse();
+      let k = 0;
+      return order.map((n) => (inFlow(n) ? visual[k++]! : n));
     }
     // CSS: positioned children with a z-index paint by z-index, ties in DOM order.
     const z = (n: MeasuredNode) => {
@@ -792,7 +819,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     const fills: Record<string, unknown>[] =
       kind === 'group'
         ? []
-        : (fillsFromComputed(cs, radiusBase, visualWarnings) as unknown as Record<
+        : (fillsFromComputed(cs, radiusBase, visualWarnings, input.media) as unknown as Record<
             string,
             unknown
           >[]);
@@ -888,7 +915,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     if (kind === 'rect' || kind === 'circle') {
       if (node.imageSrc && !node.imageMediaId) {
         warn(
-          '<img src="…"> needs data-penpot-media-id (call upload_media first); created a plain rect',
+          `src "${shortSrc(node.imageSrc)}" is not an image of this file: created an empty rect; use src="penpot-media:<id>" (write_markup uploads data:, file and http(s) images itself; upload_media uploads files)`,
         );
       }
       if (kind === 'circle') {
@@ -916,15 +943,15 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         (cs.overflowX && cs.overflowX !== 'visible') ||
         (cs.overflowY && cs.overflowY !== 'visible');
       const layoutWarnings = nodeWarningsList(node);
-      const flex = flexLayoutFromComputed(cs, layoutWarnings);
       const inFlow = children.filter(
         (c) => c.computedStyle.position !== 'absolute' && c.computedStyle.position !== 'fixed',
       );
+      const flex = flexLayoutFromComputed(cs, layoutWarnings, inFlow);
       const grid = isGrid(cs)
         ? gridLayoutFromComputed(
             cs,
             inFlow.map((c) => ({ node: c, shapeId: wrapperIds.get(c.index) ?? ids[c.index]! })),
-            { authored: node.authored ?? {}, warnings: layoutWarnings },
+            { ...(node.authored ? { authored: node.authored } : {}), warnings: layoutWarnings },
           )
         : null;
       Object.assign(base, {
@@ -1017,7 +1044,15 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
   // Penpot sizes a hugging board without its `fill` children (see the module).
   resolveFillInHug(shapes);
   // A board the browser drew larger than its content never hugs.
-  resolveStretchedHug(shapes);
+  // Only where CSS could stretch it: elsewhere a larger box is Chromium
+  // measuring differently (texts, copies' stand-ins), and it keeps hugging.
+  resolveStretchedHug(shapes, (s, axis) => {
+    const index = shapeToNode.get(s['id'] as Uuid);
+    const node = index !== undefined ? nodes[index] : undefined;
+    if (!node) return true;
+    const parent = node.parentIndex !== null ? nodes[node.parentIndex] : undefined;
+    return cssCanStretch(node, parent, axis, node.dataAttrs[HUG_ATTR] !== undefined);
+  });
   // A negative cross-axis margin widens a stretched item in CSS (a list that
   // bleeds to the card's edges). Penpot sizes a `fill` item to the board's
   // content box at most when the board's size is fixed (WASM flex layout:
@@ -1153,4 +1188,13 @@ function grid_cellsDropMissing(frame: Record<string, unknown>, placed: Uuid[]): 
     }
   }
   return changed;
+}
+
+/** A src for a message: data: URLs cut short. */
+function shortSrc(src: string): string {
+  return src.startsWith('data:')
+    ? `${src.slice(0, 30)}…`
+    : src.length > 80
+      ? `${src.slice(0, 77)}…`
+      : src;
 }

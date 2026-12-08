@@ -3,7 +3,7 @@ import type { ConverterContext, FontInfo } from '../types';
 import { tag, escapeHtml } from '../utils/html';
 import { mergeStyles } from '../utils/style';
 import { hexOpacityToCss } from '../utils/color';
-import { tokenToCssVar } from '../tokens';
+import { colorTokenVar } from '../tokens';
 import { resolvePositionOutput } from '../visual/position';
 import { baseStyles } from '../visual/base';
 import { decl } from '../decl';
@@ -52,8 +52,15 @@ export function textLeafColorStyle(
   tokens?: Map<string, string>,
   fallbackColor?: string,
 ): string {
-  if (fillTokenName) return decl.color(tokenToCssVar(fillTokenName, tokens));
   const fills = leaf.fills;
+  if (fillTokenName) {
+    const paint = fills?.[0];
+    const v =
+      paint?.fillColorGradient || paint?.fillImage
+        ? undefined
+        : colorTokenVar(fillTokenName, tokens, paint?.fillColor, paint?.fillOpacity);
+    if (v) return decl.color(v);
+  }
   if (!fills || fills.length === 0) {
     return fallbackColor ? decl.color(fallbackColor) : '';
   }
@@ -103,6 +110,7 @@ export function renderParagraph(
   fillTokenName?: string,
   tokens?: Map<string, string>,
   fallbackColor?: string,
+  compact = false,
 ): string {
   const paraLeaf: TextLeaf = { text: '', ...para };
   const strut = strutLeaf(para);
@@ -126,13 +134,35 @@ export function renderParagraph(
           const escapedText = escapeHtml(leaf.text);
 
           if (leafStyle === paraStyle) return escapedText;
+          const spanStyle = compact ? styleDiff(leafStyle, paraStyle) : leafStyle;
+          if (compact && !spanStyle) return escapedText;
 
-          return tag('span', { style: leafStyle || undefined }, escapedText);
+          return tag('span', { style: spanStyle || undefined }, escapedText);
         })
         .join('')
     : '<br />';
 
   return tag('p', { style: paraStyle || undefined }, inner);
+}
+
+/**
+ * The declarations of a span's style its paragraph doesn't already give it:
+ * every leaf property is inherited (or, for `text-decoration`, painted
+ * through) from the `<p>`, and `text-align` does nothing on an inline span.
+ */
+function styleDiff(leafStyle: string, paraStyle: string): string {
+  const para = new Set(
+    paraStyle
+      .split(';')
+      .map((d) => d.trim())
+      .filter(Boolean),
+  );
+  return leafStyle
+    .split(';')
+    .map((d) => d.trim())
+    .filter((d) => d && !para.has(d) && !d.startsWith('text-align:'))
+    .map((d) => `${d};`)
+    .join(' ');
 }
 
 function collectLeafFont(
@@ -218,7 +248,9 @@ export function renderText(shape: TextShape, ctx: ConverterContext): string {
   if (shape.content) {
     inner = shape.content.children
       .flatMap((set) => set.children)
-      .map((para) => renderParagraph(para, fillTokenName, ctx.tokens, strokeFallbackColor))
+      .map((para) =>
+        renderParagraph(para, fillTokenName, ctx.tokens, strokeFallbackColor, ctx.compact),
+      )
       .join('');
   }
 

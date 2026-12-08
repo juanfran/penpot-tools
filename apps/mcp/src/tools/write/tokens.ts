@@ -47,7 +47,7 @@ export function registerTokensTool(server: McpServer): void {
     {
       title: 'Design tokens',
       description:
-        'Ops in order; never replaces the whole library. apply/unapply: ids or selector + token (+ attributes); applying writes the resolved value too. link-matching links every hand-set value equal to exactly one theme-safe token (else a library colour / typography) and lists ambiguous ones. Fields: penpot://ops/tokens; rules: penpot://guide/tokens.',
+        'Ops in order; never replaces the whole library. apply/unapply: ids or selector + token (+ attributes); applying writes the resolved value too. link-matching links hand-set values equal to exactly one theme-safe token (else a library asset). Fields: penpot://ops/tokens; rules: penpot://guide/tokens.',
       inputSchema: {
         ops: z.array(opSchema(TOKEN_OPS)).min(1).max(200),
         ...writeCommon,
@@ -130,6 +130,7 @@ export function registerTokensTool(server: McpServer): void {
         plan,
         dryRun: args.dryRun,
         screenshot: args.screenshot,
+        basedOn: args.basedOn,
         targetLine: targetLine(file, pageId, ids),
         extra: () => [...reports, ...scopeLines(file, scoped)],
       });

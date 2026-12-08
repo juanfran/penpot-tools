@@ -29,7 +29,7 @@
  * texts), else `fix` (the stored size).
  */
 type Rec = Record<string, unknown>;
-type Axis = 'h' | 'v';
+export type Axis = 'h' | 'v';
 type Pad = { p1: number; p2: number; p3: number; p4: number };
 
 function contentSizing(s: Rec, axis: Axis): 'auto' | 'fix' {
@@ -110,6 +110,18 @@ function contentSizer(shapes: readonly Rec[], deep = false) {
   return { byId, kidsOf, contentSize };
 }
 
+/**
+ * The size Penpot's layout gives a board on `axis`: its content size where
+ * it hugs a flex layout (children counted by their own content, padding as
+ * written: a bordered child hugs smaller than Chromium drew it), else its
+ * stored size.
+ */
+export function laidOutSize(shapes: readonly Rec[], s: Rec, axis: Axis): number {
+  const stored = (s[dimKey(axis)] as number | null) ?? 0;
+  if (s[sizingKey(axis)] !== 'auto' || s['layout'] !== 'flex') return stored;
+  return contentSizer(shapes, true).contentSize(s, axis);
+}
+
 export function resolveFillInHug(shapes: readonly Rec[]): void {
   const { kidsOf, contentSize } = contentSizer(shapes);
 
@@ -124,6 +136,10 @@ export function resolveFillInHug(shapes: readonly Rec[]): void {
   };
 
   for (const p of shapes) {
+    if (p['layout'] === 'grid') {
+      autoTracksHeld(p, kidsOf(p), contentSize);
+      continue;
+    }
     if (p['layout'] !== 'flex') continue;
     const row = String(p['layoutFlexDir'] ?? 'row').startsWith('row');
     const kids = kidsOf(p);
@@ -181,6 +197,43 @@ export function resolveFillInHug(shapes: readonly Rec[]): void {
   }
 }
 
+/**
+ * A grid's `auto` track is sized by its items like a hugging flex line: a
+ * `fill` item counts only with its minimum, so a row of stretched cards
+ * (CSS `align-items: normal`) collapses to 0.01. Per auto track (items
+ * spanning only it) that no non-fill item holds, the item whose content is
+ * the largest hugs (or keeps its size) and the others stretch to it.
+ */
+function autoTracksHeld(
+  grid: Rec,
+  kids: readonly Rec[],
+  contentSize: (s: Rec, axis: Axis) => number,
+): void {
+  const cells = Object.values((grid['layoutGridCells'] ?? {}) as Record<string, Rec>);
+  for (const axis of ['v', 'h'] as const) {
+    const tracks = (grid[axis === 'v' ? 'layoutGridRows' : 'layoutGridColumns'] ?? []) as Rec[];
+    const key = sizingKey(axis);
+    tracks.forEach((t, i) => {
+      if (t['type'] !== 'auto') return;
+      const ids = new Set<unknown>();
+      for (const c of cells) {
+        const at = Number(c[axis === 'v' ? 'row' : 'column']);
+        const span = Number(c[axis === 'v' ? 'rowSpan' : 'columnSpan'] ?? 1);
+        if (at === i + 1 && span === 1)
+          for (const id of (c['shapes'] as unknown[]) ?? []) ids.add(id);
+      }
+      const line = kids.filter((k) => ids.has(k['id']));
+      const fills = line.filter((k) => k[key] === 'fill');
+      if (!fills.length || line.some((k) => k[key] !== 'fill')) return;
+      const sizeOf = (k: Rec) =>
+        Math.max((k[minKey(axis)] as number | undefined) ?? 0, contentSize(k, axis)) +
+        margins(k, axis);
+      const largest = fills.reduce((a, b) => (sizeOf(b) > sizeOf(a) ? b : a));
+      largest[key] = contentSizing(largest, axis);
+    });
+  }
+}
+
 /** px a hugging board may exceed its content by and still hug (text measurement noise). */
 const STRETCH_SLACK = 4;
 
@@ -210,8 +263,18 @@ const strokeRoom = (s: Rec, axis: Axis): number => {
  * not hug that axis (cross axis), else `fix` at the measured size. Wrapping
  * boards (their lines add up) and absolute ones are left alone. Run after
  * {@link resolveFillInHug}; parents first (`shapes` is in DOM order).
+ *
+ * `stretchable(s, axis)`: whether CSS can make the box larger than its
+ * content on that axis at all (a block's width, a stretched or growing flex
+ * item, a `%` size). Where it cannot (a column's height, an item centred
+ * across), a larger measured box is only Chromium measuring differently
+ * from Penpot (texts, component copies measured from their stand-in): the
+ * board keeps hugging, so a child added later grows it.
  */
-export function resolveStretchedHug(shapes: readonly Rec[]): void {
+export function resolveStretchedHug(
+  shapes: readonly Rec[],
+  stretchable: (s: Rec, axis: Axis) => boolean = () => true,
+): void {
   const { byId, contentSize } = contentSizer(shapes, true);
   for (const s of shapes) {
     if (s['type'] !== 'frame' || s['layout'] !== 'flex' || s['layoutWrapType'] === 'wrap') continue;
@@ -219,6 +282,7 @@ export function resolveStretchedHug(shapes: readonly Rec[]): void {
     for (const axis of ['h', 'v'] as const) {
       const key = sizingKey(axis);
       if (s[key] !== 'auto') continue;
+      if (!stretchable(s, axis)) continue;
       const measured = (s[dimKey(axis)] as number | null) ?? 0;
       const content = Math.max((s[minKey(axis)] as number | undefined) ?? 0, contentSize(s, axis));
       // The padding is stored as written (a border, an inner stroke, takes no

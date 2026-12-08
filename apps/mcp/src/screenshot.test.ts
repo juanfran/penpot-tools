@@ -50,10 +50,21 @@ const render = (html: string, extra: Partial<Parameters<typeof renderScreenshot>
   renderScreenshot({ html, fontsCss: '', tokensCss: '', ...extra });
 
 describe('renderScreenshot', () => {
-  it('trims to the default cap and flags it', async () => {
+  it('scales down to fit the default caps (never crops)', async () => {
     const shot = await render('<div style="width: 2400px; height: 300px; background: red"></div>');
-    expect(shot).toMatchObject({ width: 1600, height: 300, fullWidth: 2400, trimmed: true });
-    expect(pngSize(shot.base64)).toEqual({ width: 1600, height: 300 });
+    expect(shot).toMatchObject({ width: 2400, height: 300, fullWidth: 2400, trimmed: false });
+    expect(shot.scale).toBeCloseTo(2 / 3);
+    expect(pngSize(shot.base64)).toEqual({ width: 1600, height: 200 });
+  }, 30_000);
+
+  it('fits maxWidth and maxHeight independently', async () => {
+    const board = '<div style="width: 1280px; height: 989px; background: red"></div>';
+    const shot = await render(board, { maxWidth: 800, maxHeight: 2000 });
+    expect(pngSize(shot.base64)).toEqual({ width: 800, height: 618 });
+    expect(shot).toMatchObject({ pixelWidth: 800, pixelHeight: 618, trimmed: false });
+    const img = decodePng(Buffer.from(shot.base64, 'base64'));
+    // the whole board, scaled: its last column and row are still red
+    expect(pixelAt(img, 799, 617).slice(0, 3)).toEqual([255, 0, 0]);
   }, 30_000);
 
   it('renders the whole content at 1x when fullSize is set', async () => {
@@ -186,6 +197,24 @@ describe('renderScreenshot region', () => {
     const shot = await render(tall, { region: { y: 2800, height: 2000 } });
     expect(shot).toMatchObject({ height: 200, region: { y: 2800, height: 200 } });
     await expect(render(tall, { region: { y: 3000 } })).rejects.toThrow(/outside the content/);
+  }, 30_000);
+
+  it('a page box (a dry run cropped to the touched boards) is a window of content placed on the page', async () => {
+    // two boards at page coordinates, as the converter emits them: red at 500,300, blue at 900,300
+    const board = (x: number, colour: string) =>
+      `<div style="position:absolute;top:0;left:0;width:200px;height:100px;background:${colour};transform:translate(${x}px, 300px)"></div>`;
+    const shot = await render(board(500, 'red') + board(900, 'blue'), {
+      pageRegion: { x: 484, y: 284, width: 232, height: 132 },
+    });
+    // content starts at 500,300: the box's window of it is clipped to the content's edge
+    expect(shot).toMatchObject({
+      fullWidth: 600,
+      fullHeight: 100,
+      region: { x: 0, y: 0, width: 216, height: 100 },
+    });
+    const img = decodePng(Buffer.from(shot.base64, 'base64'));
+    expect(pixelAt(img, 100, 50).slice(0, 3)).toEqual([255, 0, 0]);
+    expect(pixelAt(img, 210, 50).slice(0, 3)).not.toEqual([0, 0, 255]);
   }, 30_000);
 });
 

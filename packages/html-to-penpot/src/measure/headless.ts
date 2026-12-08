@@ -2,6 +2,8 @@ import { sharedChromium, type Browser } from '@penpot-tools/chromium';
 import type { MeasuredNode } from '../types';
 import { WALKER_SOURCE } from './walk';
 import { LIST_MARKERS_SOURCE, listMarkerWarning } from './list-markers';
+import { packTops, TOPS_SOURCE, type TopsOptions } from './tops';
+import { FORM_CONTROLS_SOURCE } from './form-controls';
 import { autoFontsCssFor, type FetchOptions } from './font-loader';
 import {
   blockedRequestWarnings,
@@ -48,6 +50,22 @@ ol, ul, menu { list-style: none; margin: 0; padding: 0; }
 img, svg, video, canvas, audio, iframe, embed, object { display: block; vertical-align: middle; }
 img, video { max-width: 100%; height: auto; }
 [hidden] { display: none; }
+`.trim();
+
+/**
+ * The base style of a page import (`tops: page`): none of
+ * {@link PREFLIGHT_CSS}'s reset. An HTML page is laid out as a browser shows
+ * it: content-box sizing, heading sizes and margins, paragraph margins, list
+ * bullets and indent (`measure/list-markers.ts` makes them layers), link
+ * colour and underline. Only body's margin goes (the page board is body)
+ * and the default family is a sans-serif (Penpot substitutes unknown
+ * families with a sans).
+ */
+export const PAGE_PREFLIGHT_CSS = `
+html {
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+}
+body { margin: 0; }
 `.trim();
 
 /**
@@ -128,6 +146,29 @@ export interface MeasureInput {
     /** The board's padding (CSS px): in-flow elements are measured in its content box. */
     padding?: { top: number; right: number; bottom: number; left: number };
   };
+  /**
+   * How the top-level elements are laid out (markup import, `measure/tops.ts`):
+   * - `page`: artboards (authored width, `data-viewport`, components…) are
+   *   boards of their own, hugging their content in a column of their
+   *   `data-viewport` or `page` px; a flowing document (blocks without a
+   *   width) is one page board: the document's own `<body>` (its class,
+   *   style and data attributes kept), `page` px wide, named `docName`.
+   *   The row comes out side by side, `gap` apart,
+   *   from `at`; `left` / `top` artboards at those page coordinates. Node
+   *   rects are page coordinates (`origin` 0,0).
+   * - `hug`: in-flow ones hug their content within `width` px (the board
+   *   imported into), stacked; flowing ones take that width when `stretch`.
+   * See `measure/tops.ts` for the attributes the elements are marked with.
+   */
+  tops?:
+    | {
+        mode: 'page';
+        at: { x: number; y: number };
+        gap: number;
+        page: number;
+        docName: string;
+      }
+    | { mode: 'hug'; width: number; stretch: boolean };
 }
 
 export interface SizeOverride {
@@ -139,6 +180,17 @@ export interface SizeOverride {
   /** `align-self` (a text sized to its content, placed like its text-align). */
   alignSelf?: string;
 }
+
+/** `<img data-penpot-media-width/height>` without `width` / `height` attributes gets them. */
+const MEDIA_SIZE_SOURCE = `(() => {
+  for (const img of Array.from(document.querySelectorAll('img[data-penpot-media-width][data-penpot-media-height]'))) {
+    const w = parseInt(img.getAttribute('data-penpot-media-width') || '', 10);
+    const h = parseInt(img.getAttribute('data-penpot-media-height') || '', 10);
+    if (!(w > 0 && h > 0) || img.hasAttribute('width') || img.hasAttribute('height')) continue;
+    img.setAttribute('width', String(w));
+    img.setAttribute('height', String(h));
+  }
+})()`;
 
 /** `:nth-child` selector of an element under `#penpot-inner`. */
 function pathSelector(path: readonly number[]): string {
@@ -199,23 +251,75 @@ export interface MeasureOutput {
  * the stylesheets among it.
  */
 export function unwrapDocument(html: string): string {
+  const parts = documentParts(html);
+  return parts.document ? pageContent(parts) : parts.content;
+}
+
+/** The styles outside the body in front of the body's content. */
+function pageContent(parts: DocumentParts): string {
+  return [...parts.styles, parts.content.trim()].filter(Boolean).join('\n');
+}
+
+/** A full HTML document split up ({@link unwrapDocument}). */
+export interface DocumentParts {
+  /** A `<body>` or `<html>` wrapper was found. */
+  document: boolean;
+  /** The body's content (the markup itself when it is a fragment). */
+  content: string;
+  /** The `<style>` blocks outside the body (`<head>`, before `<html>`), in order. */
+  styles: string[];
+  /** The `<html>` attributes a page import keeps (`class`, `style`, `dir`, `lang`, `data-*`), serialized. */
+  htmlAttrs: string;
+  /** The same for `<body>`. */
+  bodyAttrs: string;
+}
+
+export function documentParts(html: string): DocumentParts {
   const s = html.replace(/<!DOCTYPE[^>]*>/i, '').trim();
-  const styles = headStyles(s);
-  const keep = (inner: string) => [...styles, inner.trim()].filter(Boolean).join('\n');
-  // Pull <body>...</body> if present.
-  const body = s.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-  if (body) return keep(body[1]!);
-  // Pull <html>...</html> if no <body>, minus its <head>.
-  const htmlTag = s.match(/<html[^>]*>([\s\S]*?)<\/html>/i);
-  if (htmlTag) return keep(htmlTag[1]!.replace(HEAD_RE, ''));
-  return s;
+  const body = s.match(/<body\b([^>]*)>([\s\S]*?)<\/body>/i);
+  const htmlTag = s.match(/<html\b[^>]*>([\s\S]*?)<\/html>/i);
+  if (!body && !htmlTag)
+    return { document: false, content: s, styles: [], htmlAttrs: '', bodyAttrs: '' };
+  let content: string;
+  let rest: string;
+  if (body) {
+    content = body[2]!;
+    rest = s.slice(0, body.index) + s.slice(body.index! + body[0].length);
+  } else {
+    const inner = htmlTag![1]!;
+    content = inner.replace(HEAD_RE, '');
+    rest =
+      s.slice(0, htmlTag!.index) +
+      (inner.match(HEAD_RE)?.[0] ?? '') +
+      s.slice(htmlTag!.index! + htmlTag![0].length);
+  }
+  // `<head>` styles, and any in front of `<html>` (the markup import's stand-in sizes)
+  const styles = rest.replace(/<!--[\s\S]*?-->/g, '').match(STYLE_RE) ?? [];
+  return {
+    document: true,
+    content,
+    styles,
+    htmlAttrs: keptAttrs(s.match(/<html\b([^>]*)>/i)?.[1] ?? ''),
+    bodyAttrs: keptAttrs(body?.[1] ?? ''),
+  };
 }
 
 const HEAD_RE = /<head\b[^>]*>[\s\S]*?<\/head>/i;
+const STYLE_RE = /<style\b[^>]*>[\s\S]*?<\/style>/gi;
+const KEPT_ATTR = /^(class|style|dir|lang|data-[\w.:-]+)$/i;
 
-function headStyles(doc: string): string[] {
-  const head = doc.match(HEAD_RE)?.[0];
-  return head ? (head.match(/<style\b[^>]*>[\s\S]*?<\/style>/gi) ?? []) : [];
+/** The attributes of an opening tag that style a page (no `id`, handlers, URLs), re-serialized. */
+function keptAttrs(raw: string): string {
+  const out: string[] = [];
+  for (const m of raw.matchAll(
+    /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g,
+  )) {
+    const name = m[1]!;
+    if (!KEPT_ATTR.test(name)) continue;
+    const value = m[2] ?? m[3] ?? m[4] ?? '';
+    out.push(`${name.toLowerCase()}="${value.replace(/"/g, '&quot;').replace(/</g, '&lt;')}"`);
+  }
+  return out.join(' ');
 }
 
 /**
@@ -242,20 +346,37 @@ export function familyHint(family: string): string {
   return `<i style='font-family: "${family.replace(/["'<>]/g, '')}"'></i>`;
 }
 
+/**
+ * The measuring document. A page import (`page`) puts the content in a real
+ * `<body>` with the author's `<html>` / `<body>` attributes, so rules on
+ * `body` (`body > header`, `<body class="dark">`) apply as in a browser;
+ * `measure/tops.ts` then makes that body the page board. Otherwise the
+ * content goes in `#penpot-inner`.
+ */
 function buildDocument(
   { tokensCss, fontsCss, extraCss, background }: MeasureInput,
   inner: string,
+  page?: { htmlAttrs: string; bodyAttrs: string },
 ): string {
   const bg = background ?? '#ffffff';
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
+  const head = `<head>
 <meta http-equiv="Content-Security-Policy" content="${MEASURE_CSP}" />
 <meta charset="utf-8" />
-<style data-penpot-preflight>${PREFLIGHT_CSS}</style>
+<style data-penpot-preflight>${page ? PAGE_PREFLIGHT_CSS : PREFLIGHT_CSS}</style>
 ${tokensCss ? `<style data-penpot-tokens>${tokensCss}</style>` : ''}
 ${fontsCss ? `<style data-penpot-fonts>${fontsCss}</style>` : ''}
-${extraCss ? `<style data-penpot-typography>${extraCss}</style>` : ''}
+${extraCss ? `<style data-penpot-typography>${extraCss}</style>` : ''}`;
+  if (page)
+    return `<!DOCTYPE html>
+<html ${/\blang=/.test(page.htmlAttrs) ? '' : 'lang="en" '}${page.htmlAttrs}>
+${head}
+<style>html { background: ${bg}; }</style>
+</head>
+<body ${page.bodyAttrs}>${inner}</body>
+</html>`;
+  return `<!DOCTYPE html>
+<html lang="en">
+${head}
 <style>
   html, body { background: ${bg}; }
   #penpot-root { position: relative; }
@@ -303,10 +424,15 @@ export async function measureHtml(input: MeasureInput): Promise<MeasureOutput> {
     }
   }
 
-  const sanitized = sanitizeMarkup(unwrapDocument(input.html));
+  const parts = documentParts(input.html);
+  const sanitized = sanitizeMarkup(parts.document ? pageContent(parts) : parts.content);
+  const page =
+    input.tops?.mode === 'page'
+      ? { htmlAttrs: parts.htmlAttrs, bodyAttrs: parts.bodyAttrs }
+      : undefined;
   hookSignals();
   return chromium.use((browser) =>
-    measureIn(browser, input, sanitized, resolvedFontsCss, fontWarnings),
+    measureIn(browser, input, sanitized, resolvedFontsCss, fontWarnings, page),
   );
 }
 
@@ -316,6 +442,7 @@ async function measureIn(
   sanitized: ReturnType<typeof sanitizeMarkup>,
   resolvedFontsCss: string | undefined,
   fontWarnings: string[],
+  pageAttrs?: { htmlAttrs: string; bodyAttrs: string },
 ): Promise<MeasureOutput> {
   const blocked: string[] = [];
   const context = await browser.newContext({
@@ -342,11 +469,20 @@ async function measureIn(
     });
 
     const page = await context.newPage();
-    await page.setContent(buildDocument({ ...input, fontsCss: resolvedFontsCss }, sanitized.html), {
-      waitUntil: 'load',
-    });
+    await page.setContent(
+      buildDocument({ ...input, fontsCss: resolvedFontsCss }, sanitized.html, pageAttrs),
+      {
+        waitUntil: 'load',
+      },
+    );
 
     const sanitizeWarnings = (await page.evaluate(SANITIZE_DOM_SOURCE)) as string[];
+    // A file image (`penpot-media:`) never loads here: its media size stands
+    // in for the natural size (the width / height attributes, which CSS
+    // overrides and which give `height: auto` its aspect ratio).
+    await page.evaluate(MEDIA_SIZE_SOURCE);
+    // inputs, selects, checkboxes: drawn as boxes holding their text (form-controls.ts)
+    await page.evaluate(FORM_CONTROLS_SOURCE);
 
     await page.evaluate(async () => {
       // See screenshot.ts for the rationale — `@font-face` is lazy, so we have
@@ -433,6 +569,28 @@ async function measureIn(
         }, input.container)
       : false;
 
+    const tops = input.tops;
+    if (tops?.mode === 'hug' && !(placed && !input.container?.layout)) {
+      // In-flow top-level elements hug their content within the board's width
+      // (a plain board with positioned elements keeps the CSS flow instead).
+      const opts: TopsOptions = {
+        mode: 'hug',
+        width: tops.width,
+        sized: placed,
+        stretch: tops.stretch,
+      };
+      await page.evaluate(`(${TOPS_SOURCE})(${JSON.stringify(opts)})`);
+    } else if (tops?.mode === 'page') {
+      // Artboards side by side, a flowing document as one page board
+      // (`measure/tops.ts`); `packTops` moves the row into place below.
+      const opts: TopsOptions = {
+        mode: 'page',
+        page: tops.page,
+        docName: tops.docName,
+      };
+      await page.evaluate(`(${TOPS_SOURCE})(${JSON.stringify(opts)})`);
+    }
+
     if (input.sizeOverrides?.length) {
       // `data-penpot-walker`: the walker does not read it as authored CSS.
       await page.evaluate((css) => {
@@ -454,8 +612,10 @@ async function measureIn(
       throw new Error('measureHtml: walker returned no nodes — empty or invalid HTML?');
     }
 
+    const origin = result.origin ?? { x: 0, y: 0 };
+    const pageTops = tops?.mode === 'page' ? tops : null;
     return {
-      nodes: result.nodes,
+      nodes: pageTops ? packTops(result.nodes, origin, pageTops.at, pageTops.gap) : result.nodes,
       warnings: [
         ...fontWarnings,
         ...headWarnings(input.html),
@@ -466,7 +626,7 @@ async function measureIn(
         ...(result.warnings ?? []),
       ],
       blockedRequests: [...blocked],
-      origin: result.origin ?? { x: 0, y: 0 },
+      origin: pageTops ? { x: 0, y: 0 } : origin,
       placed,
     };
   } finally {
