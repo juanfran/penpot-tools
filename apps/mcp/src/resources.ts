@@ -259,8 +259,7 @@ layer each, its last flex items, next free grid cells, on top elsewhere;
 lines end with the bounds (\`at x,y w×h\`). In a flex/grid target \`flex:1\`,
 \`align-self:stretch\`, \`%\` fill. Put \`data-name\` on every element. Use
 flex/grid for structure, \`position:absolute\` for overlaps; later siblings
-paint on top. \`<style>\` blocks work (a rule's \`var(--token)\` links like an
-inline one; inline wins per property), external CSS and scripts don't;
+paint on top. \`<style>\` blocks work, external CSS and scripts don't;
 Google and Penpot fonts load. No CSS reset: as a browser shows it.
 Read it back with \`get_html({shapeId, editable:true})\` before patching.
 
@@ -697,7 +696,8 @@ const TOKENS_GUIDE = `# Tokens and library
   \`data-tokens="slot:name"\` lists
   applied tokens CSS cannot show. Edited key by key. The value written is the
   token's in the ACTIVE sets/themes; a token not active there takes your
-  fallback (warned).
+  fallback (warned). Import: \`var()\` in a \`<style>\` rule links like inline
+  (inline wins per property); one that styles no layer (\`:hover\`, \`:root\`) is warned.
 - A typography TOKEN is not CSS: \`<h1 data-tokens="typography:type.heading">\`
   (on a text, or a box: its texts). Import lays it out and stores it with the
   token's font, size, weight and line height (data-tokens values win over the
