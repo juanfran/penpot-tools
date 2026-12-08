@@ -742,14 +742,6 @@ export interface RenderEachResult {
   totalMs: number;
 }
 
-/**
- * Render each object on its own — the files an export writes — loading the
- * render page once per `chunk` objects instead of once per object. PNG with
- * the team's renderer (wasm falls back to SVG as in `renderWithPenpot`);
- * SVG: the cleaned `<svg>` Penpot's SVG renderer drew (what its exporter
- * serialises). Throws `PenpotRenderError` when the page cannot render at all;
- * a single object that fails is an item with `error`.
- */
 /** Capturing the objects drawn when their chunk's wait timed out. */
 const CAPTURE_MS = 10_000;
 
@@ -886,6 +878,14 @@ export async function renderIsolated(
   return items.sort((a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0));
 }
 
+/**
+ * Render each object on its own — the files an export writes — loading the
+ * render page once per `chunk` objects instead of once per object. PNG with
+ * the team's renderer (wasm falls back to SVG as in `renderWithPenpot`);
+ * SVG: the cleaned `<svg>` Penpot's SVG renderer drew (what its exporter
+ * serialises). Throws `PenpotRenderError` when the page cannot render at all;
+ * a single object that fails is an item with `error`.
+ */
 export async function renderEachWithPenpot(opts: RenderEachOptions): Promise<RenderEachResult> {
   const t0 = performance.now();
   validate({ ...opts, objectId: undefined });

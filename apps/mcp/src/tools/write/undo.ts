@@ -17,7 +17,8 @@ import {
 } from '../../runtime.ts';
 import { requireWriteToken } from '../../state.ts';
 import { fail, guard } from '../result.ts';
-import { pageName, resolveIds, sourceText } from '../target.ts';
+import { sourceText } from '../../call-notices.ts';
+import { pageName, resolveIds } from '../target.ts';
 import { noteAgentWrite } from '../../session.ts';
 import type { McpContentBlock } from '../../screenshot.ts';
 import { shotContent, takeShot } from '../../shots.ts';
@@ -102,15 +103,15 @@ export function registerUndoTool(server: McpServer): void {
         ...(res.tokenLevel ? [res.tokenLevel] : []),
       ];
       // a library sync undone: the file keeps the sync date it was marked with
-      const label = (
-        await getJournal()
-          .get(target as Uuid, writeId)
-          .catch(() => undefined)
-      )?.label;
-      if (
-        status === 'written' &&
-        (label === 'library sync-consumers' || label === 'library pull-updates')
-      )
+      const label =
+        status === 'written'
+          ? (
+              await getJournal()
+                .get(target as Uuid, writeId)
+                .catch(() => undefined)
+            )?.label
+          : undefined;
+      if (label === 'library sync-consumers' || label === 'library pull-updates')
         lines.push(
           "note: the file stays marked synced with its libraries (Penpot's update notice will not offer these changes again); library({ops:[{op:'pull-updates'}]}) on it re-applies them.",
         );

@@ -131,7 +131,6 @@ export interface ShapeCodeBundle {
   css: string;
   fontsUsed: FontUsage[];
   buildFontsCss: () => Promise<string>;
-  tokensCss: string;
   /** Echo of the format/styling used so callers can label their output. */
   format: ShapeCodeFormat;
   styling: ShapeCodeStyling;
@@ -220,7 +219,6 @@ export async function convertShapeToCode(
     css,
     fontsUsed: summariseFonts(fonts),
     buildFontsCss: () => buildPenpotFontsCss(fonts, { baseUrl: getPenpotBase() }),
-    tokensCss: tokensToCss(tokens),
     format,
     styling,
     classByShapeId,
@@ -245,7 +243,6 @@ export interface PageCodeBundle {
   css: string;
   fontsUsed: FontUsage[];
   buildFontsCss: () => Promise<string>;
-  tokensCss: string;
   format: ShapeCodeFormat;
   styling: ShapeCodeStyling;
   /** Shape id → class in `code` (css styling only). */
@@ -303,7 +300,6 @@ export async function convertPageToCode(
     css,
     fontsUsed: summariseFonts(fonts),
     buildFontsCss: () => buildPenpotFontsCss(fonts, { baseUrl: getPenpotBase() }),
-    tokensCss: tokensToCss(tokens),
     format,
     styling,
     classByShapeId,
@@ -379,7 +375,6 @@ async function codeLibrary(token: string, fileId: string, page: Page): Promise<C
 export interface PageTokensBundle {
   pageName: string;
   tokens: TokenInfo[];
-  css: string;
 }
 
 export async function getPageTokens(
@@ -388,13 +383,7 @@ export async function getPageTokens(
   pageId: string,
 ): Promise<PageTokensBundle> {
   const page = await fetchPage(token, fileId, pageId);
-  const all = extractAllTokens(page.objects);
-  const fillTokens = extractTokens(page.objects);
-  return {
-    pageName: page.name,
-    tokens: all,
-    css: tokensToCss(fillTokens),
-  };
+  return { pageName: page.name, tokens: extractAllTokens(page.objects) };
 }
 
 export interface OverviewNode {

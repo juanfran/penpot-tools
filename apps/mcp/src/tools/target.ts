@@ -14,8 +14,8 @@
  *   none (the caller picks the first page). A `pageId` without `fileId` that
  *   the implicit file does not have is looked up in the other side's file.
  */
-import type { ReplicaFile } from '@penpot-tools/penpot-edit';
-import { noteCallTarget, noteCallWarning } from '../call-notices.ts';
+import { ROOT_ID, type ReplicaFile } from '@penpot-tools/penpot-edit';
+import { noteCallTarget, noteCallWarning, sourceText } from '../call-notices.ts';
 import { engine, readFile } from '../runtime.ts';
 import {
   agentWrite,
@@ -116,14 +116,6 @@ async function implicitPage(
     ...(viewer ? { pageId: viewer } : {}),
     note: `page ${written} of this session's last write no longer exists: ${viewer ? `used the viewer's page ${viewer}` : 'read the first page'} (pass pageId for another).`,
   };
-}
-
-/** `(fileId given)`, `(session file: …)`, `(viewer selection)`, `(markup header)`. */
-export function sourceText(t: Pick<Target, 'from' | 'why'>): string {
-  if (t.from === 'args') return 'fileId given';
-  if (t.from === 'markup') return 'markup header';
-  if (t.from === 'selection') return 'viewer selection';
-  return `session file: ${t.why === 'created' ? 'created by create-file' : 'the file this session last wrote to'}`;
 }
 
 /** The call's target; its note goes with the call's warnings. */
@@ -359,7 +351,7 @@ export function pageForShapes(
   if (explicitPageId) return { pageId: pageOf(file, explicitPageId) };
   const viewer =
     viewerPageId && file.data.pagesIndex[viewerPageId as never] ? viewerPageId : undefined;
-  const ids = shapeIds.filter((id) => id && id !== ROOT_SHAPE);
+  const ids = shapeIds.filter((id) => id && id !== ROOT_ID);
   if (!ids.length) return { pageId: viewer ?? (file.data.pages[0] as string) };
   const has = (p: string) =>
     ids.every(
@@ -378,8 +370,6 @@ export function pageForShapes(
     `Layer ${ids[0]} is on ${pages.length} pages of file "${file.name}" (a duplicated page keeps the layer ids): ${list}. Pass pageId.`,
   );
 }
-
-const ROOT_SHAPE = '00000000-0000-0000-0000-000000000000';
 
 export function pageName(file: ReplicaFile, pageId: string): string {
   return String(

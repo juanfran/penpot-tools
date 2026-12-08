@@ -92,11 +92,6 @@ and \`p { margin: 0 }\` (Tailwind's preflight; the css output starts with them).
 
 const MAX_COMPONENT_LINES = 30;
 
-/**
- * `## Components used`: one line per component (and variant) the code has
- * copies of, so the developer reuses those components instead of
- * restyling their markup.
- */
 /** The components section as one line (an answer short of room). */
 export function componentsCount(components: readonly ComponentUse[]): string {
   if (components.length === 0) return '';
@@ -104,6 +99,11 @@ export function componentsCount(components: readonly ComponentUse[]): string {
   return `\n## Components used: ${components.length} (${copies} copies, \`data-component\` in the code); list_assets lists them`;
 }
 
+/**
+ * `## Components used`: one line per component (and variant) the code has
+ * copies of, so the developer reuses those components instead of
+ * restyling their markup.
+ */
 export function componentsSection(
   components: readonly ComponentUse[],
   format: 'html' | 'jsx' = 'html',

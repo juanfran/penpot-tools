@@ -32,7 +32,7 @@ import { rpcEventStream } from '../../penpot-api.ts';
 import { engine, type EngineContext } from '../../runtime.ts';
 import { fileRestored, forgetFile, noteAgentWrite } from '../../session.ts';
 import { requireWriteToken } from '../../state.ts';
-import { draftsProject } from '../files.ts';
+import { draftsProject, rpcOf } from '../files.ts';
 import { fail, ok, type ToolResult } from '../result.ts';
 import { pageName, resolveIds, StaleSelectionError, viewerNow } from '../target.ts';
 
@@ -81,9 +81,16 @@ const deletions = new Map<string, { at: number; shared: boolean; consumers: stri
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function rpc(ctx: EngineContext) {
-  const r = ctx.client.rpc;
+  const r = rpcOf(ctx);
   if (!r) throw new Error('this Penpot client cannot call file commands.');
-  return <T>(method: string, body: unknown) => r.call(ctx.client, method, body) as Promise<T>;
+  return r;
+}
+
+/** The call's file, the engine with a token that may write it, and its RPC. */
+async function writeTarget(fileIdArg: string | undefined) {
+  const ids = await resolveIds({ fileId: fileIdArg });
+  const ctx = await engine(await requireWriteToken(ids.fileId));
+  return { ids, ctx, call: rpc(ctx) };
 }
 
 const when = (iso: unknown) =>
@@ -234,10 +241,7 @@ function absorbNote(consumers: ReadonlyArray<{ name: string }>, trashed = 0): st
 }
 
 async function deleteFile(op: Op, fileIdArg: string | undefined, dryRun: boolean | undefined) {
-  const ids = await resolveIds({ fileId: fileIdArg });
-  const token = await requireWriteToken(ids.fileId);
-  const ctx = await engine(token);
-  const call = rpc(ctx);
+  const { ids, ctx, call } = await writeTarget(fileIdArg);
   const file = await ctx.store.get(ids.fileId as Uuid);
   const what = `file "${file.name}" ${file.id}`;
   const viewer = (await viewerNow()).selection;
@@ -410,10 +414,7 @@ async function copyName(call: Call, file: { name: string; projectId?: string }) 
 }
 
 async function duplicateFile(op: Op, fileIdArg: string | undefined, dryRun: boolean | undefined) {
-  const ids = await resolveIds({ fileId: fileIdArg });
-  const token = await requireWriteToken(ids.fileId);
-  const ctx = await engine(token);
-  const call = rpc(ctx);
+  const { ids, ctx, call } = await writeTarget(fileIdArg);
   const file = await ctx.store.get(ids.fileId as Uuid);
   const name = text(op['name']) || (await copyName(call, file));
   if (dryRun)
@@ -432,10 +433,7 @@ async function duplicateFile(op: Op, fileIdArg: string | undefined, dryRun: bool
 async function moveFile(op: Op, fileIdArg: string | undefined, dryRun: boolean | undefined) {
   const projectId = text(op['projectId']);
   if (!projectId) return fail('pages: move-file needs projectId (list_files lists the projects).');
-  const ids = await resolveIds({ fileId: fileIdArg });
-  const token = await requireWriteToken(ids.fileId);
-  const ctx = await engine(token);
-  const call = rpc(ctx);
+  const { ids, ctx, call } = await writeTarget(fileIdArg);
   const file = await ctx.store.get(ids.fileId as Uuid);
   if (file.projectId === projectId)
     return fail(`pages: move-file: file "${file.name}" is already in project ${projectId}.`);
@@ -541,10 +539,7 @@ function pickVersion(list: readonly VersionRow[], ref: string): VersionRow {
 }
 
 async function versionOp(op: Op, fileIdArg: string | undefined, dryRun: boolean | undefined) {
-  const ids = await resolveIds({ fileId: fileIdArg });
-  const token = await requireWriteToken(ids.fileId);
-  const ctx = await engine(token);
-  const call = rpc(ctx);
+  const { ids, ctx, call } = await writeTarget(fileIdArg);
   const fileId = ids.fileId;
   if (op.op === 'save-version') {
     const label = text(op['label']);

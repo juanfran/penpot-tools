@@ -49,6 +49,18 @@ export interface CallTarget {
   at?: number;
 }
 
+/** Why calls without fileId use the session's file. */
+export const sessionWhy = (why: CallTarget['why']) =>
+  why === 'created' ? 'created by create-file' : 'the file this session last wrote to';
+
+/** `(fileId given)`, `(session file: …)`, `(viewer selection)`, `(markup header)`. */
+export function sourceText(t: Pick<CallTarget, 'from' | 'why'>): string {
+  if (t.from === 'args') return 'fileId given';
+  if (t.from === 'markup') return 'markup header';
+  if (t.from === 'selection') return 'viewer selection';
+  return `session file: ${sessionWhy(t.why)}`;
+}
+
 const scope = new AsyncLocalStorage<CallNotes>();
 /** Client warnings raised outside any call by a client without its own queue: told on the next call. */
 const pending = new Set<string>();

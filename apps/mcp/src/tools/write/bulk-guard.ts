@@ -10,7 +10,7 @@
  *   swap / switch-variant replaces is not counted (the copy stays). A dry
  *   run says what it would need instead.
  */
-import type { DiffEntry } from '@penpot-tools/penpot-edit';
+import { ROOT_ID, type DiffEntry } from '@penpot-tools/penpot-edit';
 
 /** Layers a call may remove without `confirm: true`. */
 export const CONFIRM_OVER = 50;
@@ -49,8 +49,6 @@ export function expectError(
 
 type Objects = Record<string, Record<string, unknown> | undefined>;
 
-const ROOT = '00000000-0000-0000-0000-000000000000';
-
 /**
  * Layers of `pageId` the plan removes (its diff's `deleted` entries, which
  * hold every layer missing afterwards), less a copy's content replaced while
@@ -65,7 +63,7 @@ export function removedLayers(diff: readonly DiffEntry[], pre: Objects, pageId: 
   const keptCopy = (id: string): boolean => {
     for (
       let at = pre[id]?.['parentId'] as string | undefined, n = 0;
-      at && at !== ROOT && n < 500;
+      at && at !== ROOT_ID && n < 500;
       n++
     ) {
       const s = pre[at];

@@ -5,9 +5,8 @@
  * "Desktop") · 1 in 1 component copy ("Nav / Forecast")`), so a selector
  * that reached further than meant shows without a screenshot.
  */
-import { findShapes, type ReplicaFile, type Selector } from '@penpot-tools/penpot-edit';
+import { findShapes, type ReplicaFile, type Selector, ROOT_ID } from '@penpot-tools/penpot-edit';
 
-const ROOT_ID = '00000000-0000-0000-0000-000000000000';
 /** Names listed per kind; scope lines per call. */
 const MAX_NAMES = 3;
 const MAX_LINES = 5;

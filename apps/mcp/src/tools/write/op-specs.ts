@@ -13,6 +13,7 @@ import {
   EXPORT_FORMATS,
   OVERLAY_POSITIONS,
 } from '@penpot-tools/penpot-edit';
+import { CONFIRM_OVER } from './bulk-guard.ts';
 
 /** A field's type: one kind, or several (`['string', 'null']`). */
 type Kind =
@@ -608,7 +609,7 @@ export function signature(tool: OpsTool, name: string): string {
 }
 
 /** The `penpot://guide/<topic>` that explains each tool's ops. */
-const OPS_TOPIC: Record<OpsTool, string> = {
+export const OPS_TOPIC: Record<OpsTool, string> = {
   edit: 'edit',
   pages: 'edit',
   components: 'components',
@@ -625,7 +626,7 @@ export function opsHelp(tool: OpsTool): string {
     `Fields per op (\`?\` = optional). Semantics: penpot://guide/${OPS_TOPIC[tool]}.`,
     ...(tool === 'edit' || tool === 'components'
       ? [
-          `Every op that targets layers also takes \`expect?: num\` (the call is refused unless it reaches exactly that many) and \`confirm?: bool\` (needed when the call removes more than 50 layers).`,
+          `Every op that targets layers also takes \`expect?: num\` (the call is refused unless it reaches exactly that many) and \`confirm?: bool\` (needed when the call removes more than ${CONFIRM_OVER} layers).`,
         ]
       : []),
     '',
