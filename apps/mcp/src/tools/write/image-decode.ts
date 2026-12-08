@@ -37,31 +37,45 @@ const DECODE_SOURCE = `async ([b64, type]) => {
   }
 }`;
 
-// An inert document (DOMParser: no scripts, nothing loaded); what the walker
-// never draws is removed first. A selector with a pseudo-element styles no
-// layer; one Chromium cannot parse matches nothing (as in the measurer).
-const MATCH_SOURCE = `([markup, selectors]) => {
-  const doc = new DOMParser().parseFromString(markup, 'text/html');
-  for (const n of doc.querySelectorAll('noscript, template, script, style')) n.remove();
-  return selectors.map((sel) => {
-    if (/::|:(before|after|first-line|first-letter|marker|placeholder)\\b/i.test(sel)) return false;
-    try {
-      return !!doc.querySelector(sel);
-    } catch {
-      return false;
-    }
-  });
+/**
+ * The markers (`https://penpot-tools.invalid/img/<n>`) a rendered element
+ * draws, read from what Chromium computes: an `<img>`'s current source and
+ * an element's own computed `background-image`, for elements with a box
+ * (`display:none`, `hidden` and their content have none; `<noscript>` is
+ * never drawn), so overridden declarations, `@media` / `@supports` that do
+ * not apply and `<style media=print>` count for nothing. JavaScript off,
+ * every request refused.
+ */
+const DRAWN_SOURCE = `() => {
+  const out = [];
+  const add = (s) => {
+    for (const m of String(s || '').matchAll(/penpot-tools\\.invalid\\/img\\/(\\d+)/g)) out.push(Number(m[1]));
+  };
+  for (const el of document.querySelectorAll('*')) {
+    if (el.closest('noscript') || !el.getClientRects().length) continue;
+    if (el.localName === 'img') add(el.currentSrc || el.getAttribute('src'));
+    add(getComputedStyle(el).backgroundImage);
+  }
+  return out;
 }`;
 
-/** For each selector, whether it matches an element of the markup. */
-export async function matchSelectors(markup: string, selectors: string[]): Promise<boolean[]> {
-  if (!selectors.length) return [];
+/** Marker numbers drawn at any of `widths` (the markup laid out at each). */
+export async function drawnMarkers(
+  markup: string,
+  widths: readonly number[],
+): Promise<Set<number>> {
   return chromium.use(async (browser) => {
-    const context = await browser.newContext({ javaScriptEnabled: true });
+    const context = await browser.newContext({ javaScriptEnabled: false });
     try {
+      await context.route('**/*', (route) => route.abort());
       const page = await context.newPage();
-      await page.setContent('<!doctype html><title>match</title>');
-      return await callInPage<boolean[]>(page, MATCH_SOURCE, [markup, selectors]);
+      await page.setContent(markup, { waitUntil: 'domcontentloaded' });
+      const out = new Set<number>();
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const n of await callInPage<number[]>(page, DRAWN_SOURCE)) out.add(n);
+      }
+      return out;
     } finally {
       await context.close();
     }

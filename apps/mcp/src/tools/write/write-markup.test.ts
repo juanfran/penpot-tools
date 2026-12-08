@@ -286,6 +286,29 @@ describe('write_markup images', () => {
     expect(h.penpotClient.uploads).toHaveLength(1);
   });
 
+  it('a responsive background: only the one the layout takes is uploaded and counted (verifier 485066a)', async () => {
+    const s = scene();
+    h = await createTestServer({ files: [s.file] });
+    const svg = (w: number) =>
+      `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="20"></svg>`).toString('base64')}`;
+    const markup =
+      `<style>.hero{background-image:url(${svg(41)})}` +
+      ` @media (max-width:768px){.hero{background-image:url(${svg(42)})}}</style>` +
+      `<div class="hero" data-name="Hero" style="width:40px;height:40px"></div>`;
+    const dry = await h.callTool('write_markup', {
+      mode: 'import',
+      target: s.row,
+      markup,
+      dryRun: true,
+    });
+    expect(dry.isError, dry.text).toBe(false);
+    expect(dry.text).toMatch(/dry run: would upload 1 image\b/);
+    const ok = await h.callTool('write_markup', { mode: 'import', target: s.row, markup });
+    expect(ok.isError, ok.text).toBe(false);
+    expect(ok.text).toMatch(/uploaded 1 image\b/);
+    expect(h.penpotClient.uploads).toHaveLength(1);
+  });
+
   it('a corrupt image is a warning and an empty box; the good one beside it is uploaded once (verifier R1g, R1e)', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });

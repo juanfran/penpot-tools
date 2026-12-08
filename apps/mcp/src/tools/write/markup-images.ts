@@ -3,7 +3,9 @@
  * `background-image` url() of the markup that is a `data:` URL, an absolute
  * path / `file://` URL or an `http(s)` URL is read (files and the network in
  * Node, never in the measuring sandbox), checked from its bytes, uploaded to
- * the file like `upload_media` and rewritten to `penpot-media:<id>`.
+ * the file like `upload_media` and rewritten to `penpot-media:<id>`. Only
+ * what a rendered element draws in Chromium (at the widths a design may be
+ * laid out at) is read, and only what the write's layers use is uploaded.
  *
  * Limits: per image 30 MB (`upload_media`'s), 60 MB in all, 40 images per
  * call. http(s): only public addresses (`blockedAddress`), checked on the
@@ -30,7 +32,7 @@ import { basename, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseHtml, parseStyle, type MElement, type MNode } from '@penpot-tools/markup';
 import { sniffImageType } from '@penpot-tools/penpot-edit';
-import { decodeImages, matchSelectors, type DecodeResult } from './image-decode.ts';
+import { decodeImages, drawnMarkers, type DecodeResult } from './image-decode.ts';
 
 export const IMAGE_LIMITS = {
   perImage: 30 * 1024 * 1024,
@@ -63,8 +65,8 @@ export interface MarkupImagesOptions {
    * sure to go, returning made-up id → real id.
    */
   defer?: boolean;
-  /** Which selectors match an element of the markup (default: Chromium, `image-decode.ts`). */
-  matchSelectors?: (markup: string, selectors: string[]) => Promise<boolean[]>;
+  /** The markers a rendered element draws at any of `widths` (default: Chromium, `image-decode.ts`). */
+  drawn?: (markup: string, widths: readonly number[]) => Promise<Set<number>>;
   /** Decodes the images before any upload (default: Chromium, `image-decode.ts`). */
   decode?: (images: ReadonlyArray<{ bytes: Uint8Array; type: string }>) => Promise<DecodeResult[]>;
   /** Test hooks: name resolution, and which addresses are refused. */
@@ -83,6 +85,12 @@ export interface MarkupImagesResult {
   failures: string[];
   /** `defer`: the images still to upload (none: absent). */
   commit?: () => Promise<{ ids: Record<string, string>; summary: string }>;
+  /**
+   * The media ids the write's layers use, once planned: `commit` uploads
+   * only those and `summary` counts only those (a responsive background the
+   * layout did not take is read, never uploaded).
+   */
+  only: (ids: ReadonlySet<string>) => void;
   /** The source URLs that could not be used (each named once by `failures`). */
   failed: string[];
 }
@@ -91,16 +99,8 @@ interface Source {
   url: string;
   /** Where it appears: `<img alt="Logo">`, `.hero background-image`. */
   label: string;
-  /** Named by an element itself (img src, style attribute): always used. */
+  /** Named by an element itself (img src, style attribute): its label wins. */
   direct: boolean;
-  /** The style rules naming it: used only when one styles a laid-out element. */
-  rules: StyleRule[];
-}
-
-interface StyleRule {
-  selector: string;
-  /** The `@media` queries around it, outermost first. */
-  media: string[];
 }
 
 /**
@@ -140,13 +140,12 @@ const IMAGE_PROPS = new Set(['background', 'background-image']);
  */
 export function imageSources(markup: string): Source[] {
   const out = new Map<string, Source>();
-  const add = (raw: string, label: string, rule?: StyleRule) => {
+  const add = (raw: string, label: string, rule?: boolean) => {
     const url = raw.trim();
     if (!url || /^penpot-media:/i.test(url) || !SOURCE_RE.test(url) || url.startsWith('//')) return;
     let s = out.get(url);
-    if (!s) out.set(url, (s = { url, label, direct: false, rules: [] }));
-    if (rule) s.rules.push(rule);
-    else if (!s.direct) {
+    if (!s) out.set(url, (s = { url, label, direct: false }));
+    if (!rule && !s.direct) {
       // an element's own use names it better than a rule
       s.direct = true;
       s.label = label;
@@ -160,9 +159,8 @@ export function imageSources(markup: string): Source[] {
       const tag = n.tag.toLowerCase();
       if (tag === 'style') {
         const css = n.children.map((c) => (c.type === 'text' ? c.text : '')).join('');
-        for (const { selector, body, media } of styleRules(css))
-          for (const u of imageUrls(body))
-            add(u, `${selector.slice(0, 60)} { url() }`, { selector, media });
+        for (const { selector, body } of styleRules(css))
+          for (const u of imageUrls(body)) add(u, `${selector.slice(0, 60)} { url() }`, true);
         continue;
       }
       if (NOT_DRAWN.has(tag)) continue;
@@ -191,12 +189,9 @@ function imageUrls(decls: string): string[] {
 }
 
 /** The style rules of a stylesheet: into `@media` / `@supports` / `@layer` / `@container`, other at-rules skipped. */
-function styleRules(
-  css: string,
-  media: string[] = [],
-): { selector: string; body: string; media: string[] }[] {
+function styleRules(css: string): { selector: string; body: string }[] {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  const out: { selector: string; body: string; media: string[] }[] = [];
+  const out: { selector: string; body: string }[] = [];
   let i = 0;
   while (i < text.length) {
     const brace = text.indexOf('{', i);
@@ -220,10 +215,8 @@ function styleRules(
     }
     const prelude = text.slice(i, brace).trim();
     const body = text.slice(brace + 1, depth ? j : j - 1);
-    const at = /^@media\b\s*([\s\S]*)$/i.exec(prelude);
-    if (at) out.push(...styleRules(body, [...media, at[1]!.trim()]));
-    else if (/^@(supports|layer|container)\b/i.test(prelude)) out.push(...styleRules(body, media));
-    else if (!prelude.startsWith('@')) out.push({ selector: prelude, body, media });
+    if (/^@(media|supports|layer|container)\b/i.test(prelude)) out.push(...styleRules(body));
+    else if (!prelude.startsWith('@')) out.push({ selector: prelude, body });
     i = j;
   }
   return out;
@@ -261,48 +254,33 @@ const sizeText = (n: number) =>
 const shortUrl = (u: string) =>
   u.startsWith('data:') ? `${u.slice(0, 30)}…` : u.length > 100 ? `${u.slice(0, 97)}…` : u;
 
-/**
- * A media query list that can match the screen the measurer lays out on:
- * false only for one whose every query names another media type
- * (`print`, `speech`) or negates the screen. Features (widths) are not
- * judged: the viewport is chosen later.
- */
-export function screenMedia(list: string): boolean {
-  return list.split(',').some((q) => {
-    const m = /^\s*(not\s+|only\s+)?([a-z-]+)\b/i.exec(q.trim());
-    if (!m || q.trim().startsWith('(')) return true;
-    const type = m[2]!.toLowerCase();
-    const screen = type === 'screen' || type === 'all';
-    return /^not/i.test(m[1] ?? '') ? !screen : screen || !['print', 'speech'].includes(type);
-  });
-}
+/** Widths a design is commonly laid out at (phone, tablet, laptop, the measurer's default). */
+const PROBE_WIDTHS = [360, 768, 1280, 2400];
 
 /**
- * The sources a layer can use: those named by an element, and those of a
- * style rule that styles a laid-out element (no pseudo-element, no state
- * like `:hover`, on screen; matched in the parsed markup by Chromium).
+ * The sources a layer can use: those a rendered element draws in Chromium
+ * (`image-decode.ts` `drawnMarkers`: computed styles, so `display:none`,
+ * overridden declarations and media that do not apply count for nothing),
+ * at any width the import may lay the markup out at (`PROBE_WIDTHS` and its
+ * `data-viewport`s). The write then uploads only what its layers use (`only`).
  */
 async function usedSources(
   markup: string,
   sources: Source[],
   opts: MarkupImagesOptions,
 ): Promise<Source[]> {
-  const pending = sources.filter((s) => !s.direct);
-  if (!pending.length) return sources;
-  const selectors = [
-    ...new Set(
-      pending.flatMap((s) =>
-        s.rules.filter((r) => r.media.every(screenMedia)).map((r) => r.selector),
-      ),
-    ),
-  ];
-  const hits = selectors.length
-    ? await (opts.matchSelectors ?? matchSelectors)(markup, selectors)
-    : [];
-  const matched = new Set(selectors.filter((_, i) => hits[i]));
-  return sources.filter(
-    (s) => s.direct || s.rules.some((r) => r.media.every(screenMedia) && matched.has(r.selector)),
-  );
+  if (!sources.length) return sources;
+  const index = new Map(sources.map((s, i) => [s.url, i]));
+  const marked = rewrite(markup, (url) => {
+    const i = index.get(url);
+    return i === undefined ? undefined : `https://penpot-tools.invalid/img/${i}`;
+  });
+  const viewports = [...markup.matchAll(/\sdata-viewport\s*=\s*["']?(\d+)/gi)]
+    .map((m) => Number(m[1]))
+    .filter((w) => w >= 1 && w <= 10_000);
+  const widths = [...new Set([...PROBE_WIDTHS, ...viewports])];
+  const drawn = await (opts.drawn ?? drawnMarkers)(marked, widths);
+  return sources.filter((_, i) => drawn.has(i));
 }
 
 /** Reads every source, uploads it (or not, in a dry run) and rewrites the markup. */
@@ -316,7 +294,7 @@ export async function uploadMarkupImages(
   const failures: string[] = [];
   const media: Record<string, UploadedImage> = {};
   const failed: string[] = [];
-  if (!sources.length) return { markup, media, failures, failed };
+  if (!sources.length) return { markup, media, failures, failed, only: () => {} };
   const byUrl = new Map<string, UploadedImage>();
   const byHash = new Map<string, UploadedImage>();
   const pending: Array<{ m: UploadedImage; bytes: Uint8Array; hash: string; label: string }> = [];
@@ -355,6 +333,8 @@ export async function uploadMarkupImages(
   let uploaded = 0;
   let reused = 0;
   let bytesUp = 0;
+  /** Each media once: whether it was already in the file, its size (for `only`). */
+  const counted = new Map<string, { reused: boolean; bytes: number }>();
   for (const [k, { s, bytes, name, type }] of read.entries()) {
     const d = decoded[k];
     if (!d || 'error' in d) {
@@ -368,8 +348,10 @@ export async function uploadMarkupImages(
         d.width > 0 && d.height > 0
           ? { width: d.width, height: d.height }
           : (imageSize(bytes, type) ?? { width: 100, height: 100 });
-      if (m) reused++;
-      else if (opts.upload && opts.defer) {
+      if (m) {
+        reused++;
+        if (!counted.has(m.id)) counted.set(m.id, { reused: true, bytes: 0 });
+      } else if (opts.upload && opts.defer) {
         m = { id: randomUUID(), name, mtype: type, ...size };
         pending.push({ m, bytes, hash, label: s.label });
       } else if (opts.upload) {
@@ -382,6 +364,7 @@ export async function uploadMarkupImages(
         uploaded++;
         bytesUp += bytes.length;
       }
+      if (!counted.has(m.id)) counted.set(m.id, { reused: false, bytes: bytes.length });
       byHash.set(hash, m);
       byUrl.set(s.url, m);
       media[m.id] = m;
@@ -389,9 +372,36 @@ export async function uploadMarkupImages(
       fail(s, (err as Error).message);
     }
   }
-  const out = rewrite(markup, byUrl, new Set(failed));
-  const line = (verb: string, up: number, kb: number) =>
-    `${verb} ${up} image${up === 1 ? '' : 's'}${reused ? ` (+${reused} already uploaded)` : ''}, ${kb} KB → src="penpot-media:<id>"`;
+  const dropped = new Set(failed);
+  const out = rewrite(markup, (url) => {
+    const m = byUrl.get(url);
+    return m ? `penpot-media:${m.id}` : dropped.has(url) ? null : undefined;
+  });
+  let keep: ReadonlySet<string> | undefined;
+  let result: MarkupImagesResult | undefined;
+  const only = (ids: ReadonlySet<string>) => {
+    keep = ids;
+    if (!opts.upload && result) {
+      const summary = dryRunLine();
+      if (summary) result.summary = summary;
+      else delete result.summary;
+    }
+  };
+  const kept = (id: string) => !keep || keep.has(id);
+  const line = (verb: string, up: number, kb: number, again: number) =>
+    `${verb} ${up} image${up === 1 ? '' : 's'}${again ? ` (+${again} already uploaded)` : ''}, ${kb} KB → src="penpot-media:<id>"`;
+  const dryRunLine = () => {
+    const use = [...counted].filter(([id]) => kept(id)).map(([, c]) => c);
+    const up = use.filter((c) => !c.reused);
+    return up.length || use.length > up.length
+      ? line(
+          'dry run: would upload',
+          up.length,
+          Math.round(up.reduce((n, c) => n + c.bytes, 0) / 1024),
+          use.length - up.length,
+        )
+      : undefined;
+  };
   if (opts.upload && opts.defer) {
     const upload = opts.upload;
     let done: Promise<{ ids: Record<string, string>; summary: string }> | undefined;
@@ -400,7 +410,9 @@ export async function uploadMarkupImages(
         const ids: Record<string, string> = {};
         const done: string[] = [];
         let kb = 0;
-        for (const p of pending) {
+        const again = [...counted].filter(([id, c]) => c.reused && kept(id)).length;
+        const sent = pending.filter((p) => kept(p.m.id));
+        for (const p of sent) {
           let real: UploadedImage;
           try {
             real = await upload(p.bytes, p.m.name, p.m.mtype);
@@ -422,53 +434,49 @@ export async function uploadMarkupImages(
           done.push(`${p.label}, media ${real.id}`);
           kb += p.bytes.length;
         }
-        return { ids, summary: line('uploaded', pending.length, Math.round(kb / 1024)) };
+        return { ids, summary: line('uploaded', sent.length, Math.round(kb / 1024), again) };
       })());
-    return {
+    result = {
       markup: out,
       media,
       failures,
       failed,
+      only,
       ...(pending.length + reused ? { commit } : {}),
     };
+    return result;
   }
-  const summary =
-    uploaded + reused
-      ? line(
-          opts.upload ? 'uploaded' : 'dry run: would upload',
-          uploaded,
-          Math.round(bytesUp / 1024),
-        )
+  const summary = !opts.upload
+    ? dryRunLine()
+    : uploaded + reused
+      ? line('uploaded', uploaded, Math.round(bytesUp / 1024), reused)
       : undefined;
-  return { markup: out, media, failures, failed, ...(summary ? { summary } : {}) };
+  result = { markup: out, media, failures, failed, only, ...(summary ? { summary } : {}) };
+  return result;
 }
 
 /** `<img …>` with quoted attribute values that may hold `>`. */
 const IMG_TAG_RE = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
 
 /**
- * Every occurrence of an uploaded source URL (img src or url()) →
- * `penpot-media:<id>`; a source that could not be used leaves the markup
- * (`<img>` without src, url() → none), so its one warning is not said again
- * by the measuring sandbox and the builder.
+ * Every occurrence of a source URL (img src or url()) → what `swap` gives:
+ * a new URL (`penpot-media:<id>`), `null` to take it out of the markup
+ * (`<img>` without src, url() → none: a source that could not be used, so
+ * its one warning is not said again by the sandbox and the builder), or
+ * undefined to leave it.
  */
-function rewrite(
-  markup: string,
-  byUrl: Map<string, UploadedImage>,
-  dropped: ReadonlySet<string>,
-): string {
-  if (!byUrl.size && !dropped.size) return markup;
+function rewrite(markup: string, swap: (url: string) => string | null | undefined): string {
   // text content (a textarea's value, a title, a comment) is never rewritten:
   // only the opening tag of such an element is
   let out = '';
   let last = 0;
   for (const m of markup.matchAll(TEXT_REGION_RE)) {
-    out += rewriteMarkup(markup.slice(last, m.index), byUrl, dropped);
+    out += rewriteMarkup(markup.slice(last, m.index), swap);
     const open = m[1] ?? '';
-    out += rewriteMarkup(open, byUrl, dropped) + m[0].slice(open.length);
+    out += rewriteMarkup(open, swap) + m[0].slice(open.length);
     last = m.index + m[0].length;
   }
-  return out + rewriteMarkup(markup.slice(last), byUrl, dropped);
+  return out + rewriteMarkup(markup.slice(last), swap);
 }
 
 /** An element whose content is text (group 1: its opening tag), `<plaintext>` to the end, a comment. */
@@ -478,16 +486,8 @@ const TEXT_REGION_RE = new RegExp(
   'gi',
 );
 
-function rewriteMarkup(
-  markup: string,
-  byUrl: Map<string, UploadedImage>,
-  dropped: ReadonlySet<string>,
-): string {
-  const swap = (raw: string) => {
-    const url = decodeAttr(raw.trim());
-    const m = byUrl.get(url);
-    return m ? `penpot-media:${m.id}` : dropped.has(url) ? null : undefined;
-  };
+function rewriteMarkup(markup: string, to: (url: string) => string | null | undefined): string {
+  const swap = (raw: string) => to(decodeAttr(raw.trim()));
   let out = markup.replace(IMG_TAG_RE, (tag) =>
     tag.replace(
       /(\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
