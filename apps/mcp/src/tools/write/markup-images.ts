@@ -448,7 +448,8 @@ export async function readImageFile(path: string, cap: number): Promise<Uint8Arr
  * CGNAT, link-local, benchmarking, reserved and multicast IPv4; and IPv6
  * unspecified, loopback, unique-local, link-local / site-local, multicast,
  * the IPv4-mapped (`::ffff:0:0/96`) and -compatible (`::/96`) ranges and
- * NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), which all reach IPv4 hosts
+ * NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4 (`2002::/16`) and Teredo
+ * (`2001::/32`), which all reach IPv4 hosts
  * (`[::ffff:7f00:1]` is 127.0.0.1).
  */
 const [BLOCKED_V4, BLOCKED_V6] = (() => {
@@ -474,6 +475,9 @@ const [BLOCKED_V4, BLOCKED_V6] = (() => {
     ['::ffff:0:0', 96],
     ['64:ff9b::', 96],
     ['64:ff9b:1::', 48],
+    // 6to4 and Teredo embed an IPv4 address (2002:7f00:1:: is 127.0.0.1): blocked outright
+    ['2002::', 16],
+    ['2001::', 32],
     ['100::', 64],
     ['fc00::', 7],
     ['fe80::', 10],
