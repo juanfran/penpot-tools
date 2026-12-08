@@ -39,6 +39,7 @@ import {
   type WritePlan,
 } from '@penpot-tools/penpot-edit';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
+import { lengthSizing } from '@penpot-tools/html-to-penpot';
 import {
   parseColor,
   parseStyle,
@@ -105,13 +106,12 @@ export interface InstanceSpec {
   inLayout?: boolean;
 }
 
-/** A length that fixes a size (px, em…), not auto / % / a content keyword. */
-const FIXED_LENGTH = /^(-?[\d.]+[a-z]*|calc\(.*\))$/i;
-
 /**
- * The copy's own size, from the measured stand-in: a width / height its CSS
- * fixes (a class too, not only inline) is the copy's size, `fix` in a
- * layout. The stand-in's default sizes are not authored CSS (`STAND_IN_ATTR`).
+ * The copy's own size, from the measured stand-in's CSS (a class too, not
+ * only inline; `var()` resolved), sized as html-to-penpot sizes any layer
+ * (`lengthSizing`): a length or a partial `%` is the measured size, `fix` in
+ * a layout; `100%` / `stretch` fills a layout parent, else is the measured
+ * size. The stand-in's default sizes are not authored CSS (`STAND_IN_ATTR`).
  */
 export function authoredCopySize(spec: InstanceSpec, authored: Record<string, string> = {}): void {
   for (const [axis, prop] of [
@@ -119,7 +119,12 @@ export function authoredCopySize(spec: InstanceSpec, authored: Record<string, st
     ['h', 'height'],
   ] as const) {
     if (spec.authored[axis] || spec.sizing[axis] !== undefined) continue;
-    if (!FIXED_LENGTH.test((authored[prop] ?? '').trim())) continue;
+    const sizing = lengthSizing(authored[prop]);
+    if (sizing === null) continue;
+    if (sizing === 'fill' && spec.inLayout) {
+      spec.sizing[axis] = 'fill';
+      continue;
+    }
     spec.authored[axis] = true;
     if (spec.inLayout) spec.sizing[axis] = 'fix';
   }
