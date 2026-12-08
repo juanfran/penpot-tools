@@ -4,6 +4,7 @@
  * every warning. Refused and rejected writes exit with 1.
  */
 import {
+  foldSubtrees,
   isHiddenTheme,
   type Change,
   type ReplicaFile,
@@ -165,36 +166,6 @@ export function summarize(command: string, before: ReplicaFile, res: WriteResult
     })),
     ...(res.rejected !== undefined ? { rejected: res.rejected } : {}),
   };
-}
-
-type DiffLine = WriteSummary['layers'][number];
-
-/**
- * Created / deleted layers inside a created / deleted parent folded under it
- * (`- layer Board (+56 inside)`), as the MCP prints them; JSON keeps all.
- */
-export function foldSubtrees(layers: readonly DiffLine[]): Array<DiffLine & { inside?: number }> {
-  const tops: Array<DiffLine & { inside?: number }> = [];
-  const out: Array<DiffLine & { inside?: number }> = [];
-  const byLen = [...layers]
-    .map((d, i) => ({ d, i }))
-    .sort((a, b) => a.d.path.length - b.d.path.length);
-  const kept = new Map<number, DiffLine & { inside?: number }>();
-  for (const { d, i } of byLen) {
-    const life = d.kind === 'created' || d.kind === 'deleted';
-    const parent = life
-      ? tops.find((t) => t.kind === d.kind && t.path && d.path.startsWith(`${t.path} / `))
-      : undefined;
-    if (parent) {
-      parent.inside = (parent.inside ?? 0) + 1;
-      continue;
-    }
-    const e = { ...d };
-    if (life) tops.push(e);
-    kept.set(i, e);
-  }
-  for (let i = 0; i < layers.length; i++) if (kept.has(i)) out.push(kept.get(i)!);
-  return out;
 }
 
 /** Print a write result; returns the exit code (1 for refused / rejected). */

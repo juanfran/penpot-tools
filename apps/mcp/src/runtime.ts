@@ -21,6 +21,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
   applyChanges,
+  fileLibraries,
   Journal,
   PenpotClient,
   ReplicaStore,
@@ -252,6 +253,36 @@ export function fontCatalog(ctx: EngineContext, teamId: string | undefined): Pro
 export async function readFile(fileId: string, token?: string): Promise<ReplicaFile> {
   const ctx = await engine(token);
   return ctx.store.get(fileId as Uuid);
+}
+
+/**
+ * Replicas of the libraries `fileId` uses, through the replica cache: none
+ * when the client cannot list them; a library that cannot be read is left
+ * out (`skipped` hears which and why).
+ * `direct`: only the ones linked directly, not those used through another.
+ */
+export async function linkedLibraries(
+  ctx: EngineContext,
+  fileId: string,
+  opts: {
+    direct?: boolean;
+    skipped?: (lib: { id: string; name: string }, err: Error) => void;
+  } = {},
+): Promise<ReplicaFile[]> {
+  const c = ctx.client;
+  if (!c.getFileLibraries) return [];
+  const linked = await fileLibraries(c as Parameters<typeof fileLibraries>[0], fileId as Uuid);
+  const files = await Promise.all(
+    linked
+      .filter((l) => !opts.direct || !l.indirect)
+      .map((l) =>
+        ctx.store.get(l.id).catch((err: unknown) => {
+          opts.skipped?.(l, err as Error);
+          return undefined;
+        }),
+      ),
+  );
+  return files.filter((f): f is ReplicaFile => !!f);
 }
 
 /** What a read showed the agent (see {@link noteRead}). */

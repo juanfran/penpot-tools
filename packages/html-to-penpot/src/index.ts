@@ -73,7 +73,6 @@ export { shapesToAddChanges, regObjectsChange } from './changes/builder';
 
 type ShapeRecord = ReturnType<typeof buildTree>['shapes'][number];
 
-/** Content bounds of the measured nodes (what the root board will cover). */
 /** Top-left of the nodes' boxes (what `buildTree` places at `rootOffset`). */
 function contentOrigin(nodes: readonly MeasuredNode[]): { x: number; y: number } {
   let x = Infinity;
@@ -328,11 +327,12 @@ export function measuringViewportWidth(
   html: string,
   ctx: Pick<BuildContext, 'topLevel' | 'maxWidth'>,
 ): number {
-  return viewportWidth(
-    ctx.topLevel === 'page'
-      ? (ctx.maxWidth ?? viewportsIn(html)[0] ?? bodyViewport(html) ?? DEFAULT_PAGE_WIDTH)
-      : ctx.maxWidth,
-  );
+  return viewportWidth(ctx.topLevel === 'page' ? pageViewport(html, ctx.maxWidth) : ctx.maxWidth);
+}
+
+/** A page import's viewport: `maxWidth`, the first top-level `data-viewport`, `<body data-viewport>`, else 1440. */
+function pageViewport(html: string, maxWidth: number | undefined): number {
+  return maxWidth ?? viewportsIn(html)[0] ?? bodyViewport(html) ?? DEFAULT_PAGE_WIDTH;
 }
 
 /**
@@ -359,8 +359,7 @@ function topLevelLayout(
     const viewports = viewportsIn(html);
     const body = bodyViewport(html);
     const width = ctx.maxWidth ?? body ?? DEFAULT_PAGE_WIDTH;
-    // (measuringViewportWidth says the same)
-    const viewport = ctx.maxWidth ?? viewports[0] ?? width;
+    const viewport = pageViewport(html, ctx.maxWidth);
     // a screen, not the 6000px measuring page: `100vh` is a screen's height
     const height = ctx.maxHeight ?? screenHeightIn(html, viewport);
     const warnings =

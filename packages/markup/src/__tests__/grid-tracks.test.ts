@@ -332,7 +332,7 @@ describe('patch: new children of a grid board', () => {
     expect(objs[g]!['layoutGridRows']).toHaveLength(104);
   });
 
-  it('an invalid grid line is dropped with a warning, as CSS drops it; the rest applies (rule 5)', async () => {
+  it('an invalid grid line is dropped with a warning, as CSS drops it; the rest applies', async () => {
     // [declarations, the cell it lands in, the warning]
     const cases: Array<[string, [number, number], RegExp]> = [
       ['grid-row:0;grid-column:2', [2, 2], /"Bad".*grid-row: 0 is not a grid line .*; dropped/],

@@ -356,11 +356,7 @@ export async function withLayout(
   const added: Change[] = [];
   const boards: ReflowedBoard[] = [];
   const warnings: string[] = [];
-  const reflowOpts: ReflowOptions = {
-    ...(opts.measureText !== undefined ? { measureText: opts.measureText } : {}),
-    ...(opts.maxRounds !== undefined ? { maxRounds: opts.maxRounds } : {}),
-    ...(opts.renderer ? { renderer: opts.renderer } : {}),
-  };
+  const reflowOpts = reflowOptions(opts);
   for (const [pageId, seeds] of seedsOf(pre, post, seedChanges)) {
     const objects = objectsOf(post, pageId);
     const work = new LayoutWork(objects, reflowOpts);
@@ -385,6 +381,15 @@ export async function withLayout(
   return { changes: [...changes, ...added], added, boards, warnings };
 }
 
+/** The solver's options out of a pass's. */
+function reflowOptions(opts: LayoutPassOptions): ReflowOptions {
+  return {
+    ...(opts.measureText !== undefined ? { measureText: opts.measureText } : {}),
+    ...(opts.maxRounds !== undefined ? { maxRounds: opts.maxRounds } : {}),
+    ...(opts.renderer ? { renderer: opts.renderer } : {}),
+  };
+}
+
 /**
  * Lay out the given boards and every layout board inside them, whatever
  * changed (the editor's `:layout/update` on those ids). Returns the changes,
@@ -398,11 +403,7 @@ export async function reflowBoards(
 ): Promise<LayoutPassResult> {
   const post = structuredClone(file);
   const objects = objectsOf(post, pageId);
-  const work = new LayoutWork(objects, {
-    ...(opts.measureText !== undefined ? { measureText: opts.measureText } : {}),
-    ...(opts.maxRounds !== undefined ? { maxRounds: opts.maxRounds } : {}),
-    ...(opts.renderer ? { renderer: opts.renderer } : {}),
-  });
+  const work = new LayoutWork(objects, reflowOptions(opts));
   const seeds: Uuid[] = [];
   const visit = (id: Uuid) => {
     if (layoutKind(objects[id])) seeds.push(id);

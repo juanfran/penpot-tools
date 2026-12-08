@@ -679,7 +679,7 @@ export class LayoutWork {
     return changed;
   }
 
-  private flexChild(k: Uuid, inv: Matrix, withContent = true) {
+  private flexChild(k: Uuid, inv: Matrix) {
     const c = this.objects[k]!;
     const it = itemProps(c, this.renderer);
     // An auto-sized text keeps its content size along its grow axes: the
@@ -699,7 +699,7 @@ export class LayoutWork {
       ...(it.maxH !== undefined ? { maxH: it.maxH } : {}),
       ...(it.alignSelf ? { alignSelf: it.alignSelf } : {}),
     };
-    if (withContent && this.renderer === 'svg' && (out.hFill || out.vFill)) {
+    if (this.renderer === 'svg' && (out.hFill || out.vFill)) {
       const content = this.minContent(k);
       if (content) return { ...out, content };
     }

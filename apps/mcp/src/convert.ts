@@ -11,18 +11,19 @@ import {
   type ShapeCodeFormat,
   type ShapeCodeStyling,
 } from '@penpot-tools/converter/shape-code';
-import {
-  componentsOf,
-  loadLinkedLibraries,
-  resolveTokens,
-  type ReplicaFile,
-} from '@penpot-tools/penpot-edit';
+import { componentsOf, resolveTokens, type ReplicaFile } from '@penpot-tools/penpot-edit';
 import { readSemanticsFromDisk } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
 import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
-import { engine, layersUnder, loadPage as fetchPage, loadPageAt } from './runtime.ts';
-import { commentCountsBySubtree, type DesignCommentThread } from '@penpot-tools/converter/comments';
-import { flowsOf, overviewPrototype } from './prototype.ts';
+import {
+  engine,
+  layersUnder,
+  linkedLibraries,
+  loadPage as fetchPage,
+  loadPageAt,
+} from './runtime.ts';
+import type { DesignCommentThread } from '@penpot-tools/converter/comments';
+import { flowsOf, overviewPrototype, type Flow } from './prototype.ts';
 
 /** Compact list of (family, weight, italic) tuples used by the page. Used to
  *  let the LLM know which fonts are involved without paying the ~35 KB
@@ -313,9 +314,13 @@ export async function convertPageToCode(
   };
 }
 
-/** Linked libraries per file, briefly: one get_html after another reuses them. */
+/**
+ * Linked libraries per file, briefly: one get_html after another reuses
+ * them. The most recently used files only (each entry holds whole replicas).
+ */
 const libraryCache = new Map<string, { at: number; libs: Promise<ReplicaFile[]> }>();
 const LIBRARY_TTL_MS = 60_000;
+const LIBRARY_CACHE_FILES = 8;
 
 /** Files other than `fileId` the page's layers take components, colours or typographies from. */
 function externalRefs(page: Page, fileId: string): boolean {
@@ -339,18 +344,16 @@ async function codeLibrary(token: string, fileId: string, page: Page): Promise<C
   const ctx = await engine(token);
   const file = await ctx.store.get(fileId as never);
   let libs: ReplicaFile[] = [];
-  const c = ctx.client as { getFileLibraries?: unknown; rpc?: unknown };
-  if (c.getFileLibraries && c.rpc && externalRefs(page, fileId)) {
+  if (externalRefs(page, fileId)) {
     let hit = libraryCache.get(fileId);
-    if (!hit || Date.now() - hit.at > LIBRARY_TTL_MS) {
-      hit = {
-        at: Date.now(),
-        libs: loadLinkedLibraries(
-          ctx.client as unknown as Parameters<typeof loadLinkedLibraries>[0],
-          fileId as never,
-        ).catch(() => []),
-      };
-      libraryCache.set(fileId, hit);
+    if (!hit || Date.now() - hit.at > LIBRARY_TTL_MS)
+      hit = { at: Date.now(), libs: linkedLibraries(ctx, fileId).catch(() => []) };
+    // most recent last; the least recently used file goes past the cap
+    libraryCache.delete(fileId);
+    libraryCache.set(fileId, hit);
+    for (const k of libraryCache.keys()) {
+      if (libraryCache.size <= LIBRARY_CACHE_FILES) break;
+      libraryCache.delete(k);
     }
     libs = await hit.libs;
   }
@@ -394,15 +397,11 @@ export interface OverviewNode {
   y: number;
   width: number;
   height: number;
-  childCount: number;
-  descendantCount: number;
   text?: string;
   layout?: string;
   flags?: string[];
   /** Prototype links of the layer, compact (`click → navigate "Checkout"`). */
   interactions?: string[];
-  /** Design-comment threads pinned on this node or any descendant. */
-  commentCount?: number;
 }
 
 export interface OverviewMatch extends OverviewNode {
@@ -540,8 +539,8 @@ export function shapeFlags(
 }
 
 /** Prototype fields of a layer (flags + compact links), once per overview node. */
-export function shapePrototype(shape: Shape, page?: Page) {
-  return page ? overviewPrototype(page, shape as never) : undefined;
+export function shapePrototype(shape: Shape, page: Page, flows?: readonly Flow[]) {
+  return overviewPrototype(page, shape as never, flows);
 }
 
 export function shapeLayout(shape: Shape): string | undefined {
@@ -551,13 +550,7 @@ export function shapeLayout(shape: Shape): string | undefined {
   return layout === 'flex' ? `flex:${dir}` : 'grid';
 }
 
-function baseOverviewNode(
-  objects: Record<string, Shape>,
-  shape: Shape,
-  commentCounts?: Map<string, number>,
-  page?: Page,
-): OverviewNode {
-  const children = childIds(shape);
+function baseOverviewNode(shape: Shape, page: Page, flows: readonly Flow[]): OverviewNode {
   const node: OverviewNode = {
     id: shape.id,
     name: shape.name,
@@ -566,19 +559,15 @@ function baseOverviewNode(
     y: Math.round(shape.selrect.y),
     width: Math.round(shape.selrect.width),
     height: Math.round(shape.selrect.height),
-    childCount: children.length,
-    descendantCount: descendantCount(objects, shape),
   };
   const text = collectText(shape, TEXT_PREVIEW_CHARS);
   if (text) node.text = text;
   const layout = shapeLayout(shape);
   if (layout) node.layout = layout;
-  const proto = shapePrototype(shape, page);
+  const proto = shapePrototype(shape, page, flows);
   const flags = shapeFlags(shape, proto);
   if (flags) node.flags = flags;
   if (proto?.interactions) node.interactions = proto.interactions;
-  const comments = commentCounts?.get(shape.id);
-  if (comments) node.commentCount = comments;
   return node;
 }
 
@@ -593,7 +582,7 @@ export interface OverviewOptions {
   scopeId?: string;
   /** Maximum number of flat search matches returned. Defaults to 50. */
   maxResults?: number;
-  /** Anchored design-comment threads; adds `commentCount` per node + a `comments` list. */
+  /** Anchored design-comment threads; adds a `comments` list. */
   comments?: DesignCommentThread[];
 }
 
@@ -650,11 +639,11 @@ function tokenNames(shape: Shape): string[] | undefined {
 function buildMatch(
   objects: Record<string, Shape>,
   shape: Shape,
-  rootId?: string,
-  commentCounts?: Map<string, number>,
-  page?: Page,
+  rootId: string | undefined,
+  page: Page,
+  flows: readonly Flow[],
 ): OverviewMatch {
-  const node = baseOverviewNode(objects, shape, commentCounts, page);
+  const node = baseOverviewNode(shape, page, flows);
   const match: OverviewMatch = {
     ...node,
     parentId: shape.parentId,
@@ -738,7 +727,6 @@ export function buildPageOverview(
       start: page.objects[f.startingFrame]?.name ?? '(missing board)',
     }));
 
-  const commentCounts = options.comments ? commentCountsBySubtree(options.comments) : undefined;
   if (options.comments && options.comments.length > 0) {
     result.comments = options.comments.map((t) => ({
       seqn: t.seqn,
@@ -794,7 +782,7 @@ export function buildPageOverview(
   const maxResults = Math.max(1, Math.min(options.maxResults ?? 50, 200));
   const matches = matchedShapes
     .slice(0, maxResults)
-    .map((shape) => buildMatch(page.objects, shape, root?.id, commentCounts, page));
+    .map((shape) => buildMatch(page.objects, shape, root?.id, page, flows));
   result.search = {
     ...(query ? { query } : {}),
     ...(query ? { queryFields } : {}),

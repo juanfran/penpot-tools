@@ -26,6 +26,7 @@ packages/converter/src/
 
     utils/
       html.ts               # tag(), escapeHtml()
+      case.ts               # pascal() / camel() / kebab() / unkebab(): names in exported code
       css.ts                # px(), num()/trimFloatNoise() — float32 noise rounded to 4 decimals
       html-tree.ts          # tiny parser/serializer for the converter's own HTML (code-export passes)
       style.ts              # mergeStyles() — joins CSS strings, merges box-shadow/transform

@@ -272,3 +272,32 @@ export function mergeDiff(entries: readonly DiffEntry[]): DiffEntry[] {
   }
   return [...out.values()];
 }
+
+/**
+ * Created / deleted layers inside a created / deleted parent folded under it
+ * (`inside`: how many), in order: a duplicated board is one line, not one per
+ * layer. Other entries pass through.
+ */
+export function foldSubtrees<T extends Pick<DiffEntry, 'kind' | 'path'>>(
+  entries: readonly T[],
+): Array<T & { inside?: number }> {
+  const tops: Array<T & { inside?: number }> = [];
+  const kept = new Map<number, T & { inside?: number }>();
+  const byLen = [...entries]
+    .map((d, i) => ({ d, i }))
+    .sort((a, b) => a.d.path.length - b.d.path.length);
+  for (const { d, i } of byLen) {
+    const life = d.kind === 'created' || d.kind === 'deleted';
+    const parent = life
+      ? tops.find((t) => t.kind === d.kind && t.path && d.path.startsWith(`${t.path} / `))
+      : undefined;
+    if (parent) {
+      parent.inside = (parent.inside ?? 0) + 1;
+      continue;
+    }
+    const e = { ...d };
+    if (life) tops.push(e);
+    kept.set(i, e);
+  }
+  return entries.flatMap((_, i) => kept.get(i) ?? []);
+}

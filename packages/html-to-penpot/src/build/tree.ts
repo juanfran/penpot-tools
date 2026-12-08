@@ -10,7 +10,6 @@ import { shadowsFromBoxShadowList } from '../visual/shadows';
 import { radiusFromComputed } from '../visual/radius';
 import { effectsFromComputed, textShadows } from '../visual/effects';
 import {
-  flexChildrenReversed,
   flexOrderedByLines,
   flexLayoutFromComputed,
   isFlex,
@@ -488,9 +487,11 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
   /** Paint order of a container's children: Penpot paints the last of `shapes` on top. */
   function stackOrder(children: MeasuredNode[], parent?: MeasuredNode): MeasuredNode[] {
     if (parent && isFlex(parent.computedStyle) && kinds[parent.index] === 'frame') {
-      const order = flexChildrenReversed(parent.computedStyle)
-        ? [...children].reverse()
-        : [...children];
+      // Penpot lays out a flex board's `shapes` last first (`layout_data.cljc`:
+      // `(cond->> children (not reverse?) reverse)`; a `-reverse` direction
+      // keeps them, and the browser draws its DOM order reversed): DOM
+      // order reversed either way
+      const order = [...children].reverse();
       if (!flexOrderedByLines(parent.computedStyle)) return order;
       // a wrapping reversed flow: the in-flow items as drawn, line by line
       // (Penpot lays out the last of `shapes` first), out-of-flow ones kept in their slots

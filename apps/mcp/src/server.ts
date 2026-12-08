@@ -19,7 +19,8 @@ import {
 } from './format.ts';
 import { editableSizes, outline, SizeCache } from './outline.ts';
 import { getPageOverviewText, OVERVIEW_MAX_CHARS } from './overview-text.ts';
-import { loadPageThreads, resolveDesignComments, type ThreadsResult } from './comments.ts';
+import { loadPageThreads, resolveDesignComments, type DesignCommentsResult } from './comments.ts';
+import { threadsInScope } from '@penpot-tools/converter/comments';
 import { prepareOutputPath, saveBytes, saveScreenshot } from './screenshot.ts';
 import { exportTokens, pageTokensCss } from './tokens-export.ts';
 import { encodeRaster, RASTER_MIME, rasterFormatOf, type RasterFormat } from './render/encode.ts';
@@ -54,7 +55,7 @@ import { registerUndoTool } from './tools/write/undo.ts';
 import { registerUploadMediaTool } from './tools/write/upload-media.ts';
 import { registerWriteMarkupTool } from './tools/write/write-markup.ts';
 import { READ_ONLY_INSTRUCTIONS, READ_WRITE_INSTRUCTIONS } from './instructions.ts';
-import { agentWrite, once, type AgentWrite } from './session.ts';
+import { agentWrite, once, wasTold, type AgentWrite } from './session.ts';
 import { recordToolArgs, URL_BOARDS } from './penpot-url.ts';
 
 export type Mode = 'read-only' | 'read-write';
@@ -102,26 +103,45 @@ export interface CreateServerOptions {
 const fileId = z.string().optional();
 const pageId = z.string().optional();
 
-async function renderComments(
-  token: string,
-  page: Page,
-  loaded: ThreadsResult,
+interface CommentsBlock {
+  text: string;
+  /** Threads shown: an answer sent with any has told the comments rule. */
+  threads: number;
+}
+
+/**
+ * The comments section of `resolved` (the threads of a scope that holds
+ * `scopeId`, replies attached). The full third-party rule until an answer
+ * carrying threads was sent (`commentsSent`), then one line.
+ */
+function commentsBlock(
+  resolved: DesignCommentsResult,
   opts: {
     scopeId?: string;
     scopeLabel: string;
     classByShapeId?: Record<string, string>;
     threadIds?: boolean;
   },
-): Promise<string> {
-  const result = await resolveDesignComments(token, page, loaded, { scopeId: opts.scopeId });
-  if ('error' in result) return commentsSection([], { error: result.error });
-  return commentsSection(result.threads, {
-    classByShapeId: opts.classByShapeId,
-    scopeLabel: opts.scopeLabel,
-    threadIds: opts.threadIds,
-    // the full rule once per session (with the first threads shown), then one line
-    shortPreamble: result.threads.length > 0 && !once('comments-preamble'),
-  });
+): CommentsBlock {
+  if ('error' in resolved)
+    return { text: commentsSection([], { error: resolved.error }), threads: 0 };
+  const threads = opts.scopeId ? threadsInScope(resolved.threads, opts.scopeId) : resolved.threads;
+  return {
+    text: commentsSection(threads, {
+      classByShapeId: opts.classByShapeId,
+      scopeLabel: opts.scopeLabel,
+      threadIds: opts.threadIds,
+      shortPreamble: threads.length > 0 && wasTold(COMMENTS_TOLD),
+    }),
+    threads: threads.length,
+  };
+}
+
+const COMMENTS_TOLD = 'comments-preamble';
+
+/** The answer carrying `block` is sent: later comment blocks use the short rule. */
+function commentsSent(block: CommentsBlock): void {
+  if (block.threads) once(COMMENTS_TOLD);
 }
 
 /**
@@ -470,6 +490,13 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
       });
       const pageNote = target.note ? `note: ${target.note}\n` : '';
       const commentThreads = loadPageThreads(token, target.fileId, target.pageId);
+      // the target's threads with their replies, resolved once for every
+      // build and measured part (a part's threads are among them)
+      let resolvedComments: Promise<DesignCommentsResult> | undefined;
+      const targetComments = (page: Page) =>
+        (resolvedComments ??= commentThreads.then((loaded) =>
+          resolveDesignComments(token, page, loaded, { scopeId: target.shapeId }),
+        ));
       // Components inline, or each repeated one defined once: as asked, else
       // inline when it fits maxChars and references when only they do.
       const modes: ('inline' | 'reference')[] = args.components
@@ -498,11 +525,11 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
             id,
             codeOptions(components),
           );
-          const c = await renderComments(token, b.page, await commentThreads, {
+          const c = commentsBlock(await targetComments(b.page), {
             scopeId: id,
             scopeLabel: `shape "${b.shapeName}"`,
             classByShapeId: b.classByShapeId,
-          });
+          }).text;
           size =
             (inline ? switched(inline, atLeast).length : 0) +
             describeShapeCodeBundle(b, {
@@ -585,11 +612,11 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
         readAt = bundle.revn;
         shown = code.shown;
         const fontsCss = needFontsCss ? await bundle.buildFontsCss() : '';
-        const comments = await renderComments(token, bundle.page, await commentThreads, {
-          ...(target.shapeId ? { scopeId: target.shapeId } : {}),
+        const block = commentsBlock(await targetComments(bundle.page), {
           scopeLabel: code.label,
           classByShapeId: bundle.classByShapeId,
         });
+        const comments = block.text;
         const around =
           comments +
           prototypeSection(bundle.page, {
@@ -633,7 +660,10 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
             overhead: partAnswerOverhead(bundle, around, !notesSent),
             measure: (id) => partCodeSize(target.pageId, id),
           });
-        } else notesSent = true;
+        } else {
+          notesSent = true;
+          commentsSent(block);
+        }
         text = pageNote + text;
         break;
       }
@@ -690,12 +720,12 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
         scopeLabel = `shape "${shape.name}"`;
         title = `# Shape "${shape.name}" (${shape.type}, id ${shape.id}) — page "${page.name}"`;
       }
-      const comments = await renderComments(token, page, loaded, {
-        scopeId: target.shapeId,
-        scopeLabel,
-        threadIds: true,
-      });
-      return ok((target.note ? `note: ${target.note}\n` : '') + title + comments);
+      const comments = commentsBlock(
+        await resolveDesignComments(token, page, loaded, { scopeId: target.shapeId }),
+        { scopeLabel, threadIds: true },
+      );
+      commentsSent(comments);
+      return ok((target.note ? `note: ${target.note}\n` : '') + title + comments.text);
     }),
   );
 

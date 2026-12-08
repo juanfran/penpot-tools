@@ -9,7 +9,6 @@ import {
   getComponent,
   isNoopWarning,
   labelError,
-  loadLinkedLibraries,
   noopOpsWarning,
   resolveLayer,
   planAddVariant,
@@ -39,7 +38,7 @@ import {
   type Uuid,
   type WritePlan,
 } from '@penpot-tools/penpot-edit';
-import { engine, type EngineContext } from '../../runtime.ts';
+import { engine, linkedLibraries, type EngineContext } from '../../runtime.ts';
 import { prewarmRenderer } from '../../shots.ts';
 import { requireWriteToken } from '../../state.ts';
 import { guard } from '../result.ts';
@@ -210,18 +209,9 @@ function noopLabel(file: ReplicaFile, pageId: Uuid, op: Op, out: OpOut, outs: Op
   return `${op.op}${what ? ` ${what}` : ''}${layer}`;
 }
 
-/** The libraries `file` links (replicas), or none when the client cannot list them. */
-export async function libsOf(ctx: EngineContext, file: ReplicaFile): Promise<ReplicaFile[]> {
-  const c = ctx.client;
-  if (!c.getFileLibraries || !c.rpc) return [];
-  try {
-    return await loadLinkedLibraries(
-      c as unknown as Parameters<typeof loadLinkedLibraries>[0],
-      file.id,
-    );
-  } catch {
-    return [];
-  }
+/** The libraries `file` uses (replicas), or none when they cannot be listed. */
+export function libsOf(ctx: EngineContext, file: ReplicaFile): Promise<ReplicaFile[]> {
+  return linkedLibraries(ctx, file.id).catch(() => []);
 }
 
 function ref(v: string, outs: OpOut[], what: 'component' | 'shape'): string {

@@ -8,9 +8,7 @@
  * - query routes: `/?screen=workspace&team-id=…&file-id=…&page-id=…&board-id=…`
  *   (`board-id` repeated, one per selected board), `/?screen=viewer&file-id=…&page-id=…&frame-id=…&index=0`;
  * - hash routes (Penpot 2.x): `/#/workspace?team-id=…&file-id=…&page-id=…&board-id=…`,
- *   `/#/view?file-id=…&page-id=…&section=interactions&index=0`;
- * - legacy hash paths: `/#/workspace/<project-id>/<file-id>?page-id=…`,
- *   `/#/view/<file-id>?page-id=…`.
+ *   `/#/view?file-id=…&page-id=…&section=interactions&index=0`.
  *
  * An explicit URL counts as an explicit `fileId` (`session.ts`): for that
  * call only. Explicit `pageId` / `shapeId` arguments win over the URL's.
@@ -36,20 +34,10 @@ export function looksLikeUrl(v: unknown): v is string {
 }
 
 /** Every value of every query parameter of `raw`: its search and its hash route's. */
-function paramsOf(raw: string): { params: Map<string, string[]>; path: string; origin?: string } {
+function paramsOf(raw: string): { params: Map<string, string[]>; origin?: string } {
   const params = new Map<string, string[]>();
   const add = (q: string) => {
-    for (const [k, v] of new URLSearchParams(q)) {
-      const list = params.get(k) ?? [];
-      // `board-id=a,b` and `board-id=a&board-id=b` alike
-      list.push(
-        ...v
-          .split(',')
-          .map((x) => x.trim())
-          .filter(Boolean),
-      );
-      params.set(k, list);
-    }
+    for (const [k, v] of new URLSearchParams(q)) params.set(k, [...(params.get(k) ?? []), v]);
   };
   let url: URL | undefined;
   try {
@@ -60,11 +48,9 @@ function paramsOf(raw: string): { params: Map<string, string[]>; path: string; o
   const search = url ? url.search : (/\?[^#]*/.exec(raw)?.[0] ?? '');
   const hash = url ? url.hash : (/#.*/.exec(raw)?.[0] ?? '');
   add(search.replace(/^\?/, ''));
-  const route = hash.replace(/^#/, '');
-  const q = route.indexOf('?');
-  if (q >= 0) add(route.slice(q + 1));
-  const path = (q >= 0 ? route.slice(0, q) : route) || (url?.pathname ?? '');
-  return { params, path, ...(url ? { origin: url.origin } : {}) };
+  const q = hash.indexOf('?');
+  if (q >= 0) add(hash.slice(q + 1));
+  return { params, ...(url ? { origin: url.origin } : {}) };
 }
 
 /** The ids a Penpot link names. Throws when it names no file. */
@@ -74,16 +60,9 @@ export function parsePenpotUrl(raw: string): PenpotUrlIds {
     throw new Error(
       `fileId: a ${scheme}: link is not a Penpot link; pass an http(s) Penpot URL (address bar or "Copy link"), a "?file-id=…" fragment or the file id.`,
     );
-  const { params, path, origin } = paramsOf(raw);
+  const { params, origin } = paramsOf(raw);
   const one = (k: string) => params.get(k)?.find((v) => UUID_RE.test(v));
-  let fileId = one('file-id');
-  if (!fileId) {
-    // legacy `/workspace/<project-id>/<file-id>`, `/view/<file-id>`
-    const seg = path.split('/').filter(Boolean);
-    const at = seg.findIndex((s) => s === 'workspace' || s === 'view');
-    const ids = at >= 0 ? seg.slice(at + 1).filter((s) => UUID_RE.test(s)) : [];
-    fileId = seg[at] === 'workspace' ? ids[1] : ids[0];
-  }
+  const fileId = one('file-id');
   if (!fileId)
     throw new Error(
       `fileId: this link names no file (no file-id in it): ${raw.slice(0, 200)}. Open the file in Penpot and copy the address bar or "Copy link", or pass the file id (list_files lists them).`,

@@ -37,6 +37,14 @@ function issuesOf(err: unknown): string[] | undefined {
 }
 
 /** Appended to every Penpot 404 (a deleted file, a stale viewer selection, a wrong id). */
+/** `a, b, c +N more`: the first `max` items. */
+export const firstOf = (items: readonly string[], max: number) =>
+  items.slice(0, max).join(', ') + (items.length > max ? ` +${items.length - max} more` : '');
+
+/** `a, b, c, …`: the first `max` items. */
+export const firstOfElided = (items: readonly string[], max: number) =>
+  items.slice(0, max).join(', ') + (items.length > max ? ', …' : '');
+
 export const LIST_FILES_HINT =
   'If the file was deleted or the viewer selection is stale, list_files lists the files this token can open (pass fileId/pageId).';
 

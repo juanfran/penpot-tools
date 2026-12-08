@@ -114,11 +114,14 @@ describe('list_assets kind components', () => {
     expect(res.text).toContain('Buttons / Button');
   });
 
-  it('images mode refuses the components arguments; a file without components says how to make them', async () => {
+  it('a query without kind searches every kind; a file without components says how to make them', async () => {
     h = await createTestServer({ files: [makeFile()] });
-    const bad = await h.callTool('list_assets', { query: 'x' });
-    expect(bad.isError).toBe(true);
-    expect(bad.text).toContain('go with kind "components"');
+    const all = await h.callTool('list_assets', { query: 'x' });
+    expect(all.isError, all.text).toBe(false);
+    expect(all.text).toMatch(/^note: no kind: searched images, components and fonts/);
+    expect(all.text).toMatch(/# Assets — page ".*" \(0 match\(es\) for "x"\)/);
+    expect(all.text).toContain('No components.');
+    expect(all.text).toContain('# Fonts — file');
     const empty = await h.callTool('list_assets', { kind: 'components' });
     expect(empty.text).toContain('No components.');
   });

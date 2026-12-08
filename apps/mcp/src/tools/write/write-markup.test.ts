@@ -74,7 +74,7 @@ describe('write_markup import into a flex board', () => {
   });
 });
 
-describe('write_markup import: a cell that cannot be honoured lands nearest, warned (rule 5, verifier c60d8ee)', () => {
+describe('write_markup import: a cell that cannot be honoured lands nearest, warned', () => {
   it('a row without a column, an unknown area, a cell outside a grid', async () => {
     const s = scene();
     const grid = frame({
@@ -136,7 +136,7 @@ describe('write_markup import: a cell that cannot be honoured lands nearest, war
   });
 });
 
-describe('write_markup patch: "new layers have ids now" only once they do (verifier c60d8ee)', () => {
+describe('write_markup patch: "new layers have ids now" only once they do', () => {
   it('a dry run and a refused patch do not say it; a written one does', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });
@@ -186,7 +186,7 @@ describe('write_markup import into a board without layout', () => {
     expect([badge['x'], badge['y']]).toEqual([224, 116]);
   });
 
-  it('says when the texts it imports overlap (verifier R2a)', async () => {
+  it('says when the texts it imports overlap', async () => {
     const file = makeFile();
     const plain = frame({ name: 'Plain', x: 0, y: 0, width: 400, height: 200 });
     seed(file, file.pageId, [plain]);
@@ -286,7 +286,7 @@ describe('write_markup images', () => {
     expect(h.penpotClient.uploads).toHaveLength(1);
   });
 
-  it('a responsive background: only the one the layout takes is uploaded and counted (verifier 485066a)', async () => {
+  it('a responsive background: only the one the layout takes is uploaded and counted', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });
     const svg = (w: number) =>
@@ -309,7 +309,7 @@ describe('write_markup images', () => {
     expect(h.penpotClient.uploads).toHaveLength(1);
   });
 
-  it('a page without a width takes the background of its 1440 layout, not a probe width (verifier 958cdf2)', async () => {
+  it('a page without a width takes the background of its 1440 px layout', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });
     const svg = (w: number) =>
@@ -330,7 +330,7 @@ describe('write_markup images', () => {
     expect(fills.some((f) => f['fillImage']?.['width'] === 34)).toBe(true);
   });
 
-  it('a corrupt image is a warning and an empty box; the good one beside it is uploaded once (verifier R1g, R1e)', async () => {
+  it('a corrupt image is a warning and an empty box; the good one beside it is uploaded once', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });
     const png = Buffer.from(PNG.slice(PNG.indexOf(',') + 1), 'base64');
@@ -352,7 +352,7 @@ describe('write_markup images', () => {
     expect(res.text.split('\n').filter((l) => /"Bad"/.test(l))).toHaveLength(2); // created + one warning
   });
 
-  it('a write that fails after its images went up says which media are left (verifier R1g)', async () => {
+  it('a write that fails after its images went up says which media are left', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });
     h.penpotClient.updateFile = async () => {
@@ -369,7 +369,7 @@ describe('write_markup images', () => {
     );
   });
 
-  it('a blocked image source is one warning, not three (verifier R1c)', async () => {
+  it('a blocked image source is one warning, not three', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });
     const res = await h.callTool('write_markup', {
@@ -385,7 +385,7 @@ describe('write_markup images', () => {
     expect(about('127.0.0.1:9/y.png'), res.text).toHaveLength(1);
   });
 
-  it('a call refused while planning or by the write checks uploads nothing (verifier R1g)', async () => {
+  it('a call refused while planning or by the write checks uploads nothing', async () => {
     const s = scene();
     // a board of 55 layers for the prune guard
     const big = frame({ name: 'Big', x: 0, y: 300, width: 600, height: 600 });

@@ -49,7 +49,7 @@ describe('textGrowForSizing', () => {
 const row = style({ display: 'flex', flexDirection: 'row', alignItems: 'normal' });
 
 describe('flexLayoutFromComputed', () => {
-  it('space-around / space-evenly with a main-axis gap is warned: Penpot takes the gap as a minimum (verifier R6a)', () => {
+  it('space-around / space-evenly with a main-axis gap is warned: Penpot takes the gap as a minimum', () => {
     const box = { rect: { x: 0, y: 0, width: 26, height: 20 } };
     const items = [box, box, box];
     const run = (o: Record<string, string>, n = items) => {

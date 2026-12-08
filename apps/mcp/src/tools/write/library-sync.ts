@@ -29,7 +29,7 @@ import {
 } from '@penpot-tools/penpot-edit';
 import { engine, fontCatalog, type EngineContext } from '../../runtime.ts';
 import { requireWriteToken } from '../../state.ts';
-import { fail, ok, type ToolResult } from '../result.ts';
+import { fail, firstOf, ok, type ToolResult } from '../result.ts';
 import { resolveIds, targetLine } from '../target.ts';
 import { runWrite } from './run.ts';
 import { callTarget } from '../../call-notices.ts';
@@ -96,10 +96,10 @@ const time = (v: unknown): number | undefined => {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const quoted = (names: readonly string[], max = 6) =>
-  names
-    .slice(0, max)
-    .map((n) => `"${n}"`)
-    .join(', ') + (names.length > max ? ` +${names.length - max} more` : '');
+  firstOf(
+    names.map((n) => `"${n}"`),
+    max,
+  );
 
 type Assets = Record<string, Record<string, unknown>>;
 

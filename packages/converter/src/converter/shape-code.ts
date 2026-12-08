@@ -40,6 +40,7 @@ import {
   serializeNodes,
   splitTopLevel,
 } from './utils/html-tree';
+import { unkebab } from './utils/case';
 
 export type { CodeLibrary, ComponentUse } from './code-export';
 export { joinPath, slug } from './code-export';
@@ -1159,10 +1160,7 @@ const SVG_HYPHEN_ATTR_RE =
 function jsxSvgAttrs(html: string): string {
   // inside tags only: text content is left alone
   return html.replace(/<[a-zA-Z][^>]*>/g, (t) =>
-    t.replace(
-      SVG_HYPHEN_ATTR_RE,
-      (_m, name: string) => ` ${name.replace(/-([a-z])/g, (_x, c: string) => c.toUpperCase())}=`,
-    ),
+    t.replace(SVG_HYPHEN_ATTR_RE, (_m, name: string) => ` ${unkebab(name)}=`),
   );
 }
 

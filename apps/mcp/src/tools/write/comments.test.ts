@@ -55,6 +55,21 @@ describe('comments tool', () => {
     expect(read.text).toContain('  - #1.1 Fake Designer');
   });
 
+  it('`at` with x/y, or without a layer: the point given wins, warned', async () => {
+    await setup();
+    const res = await h!.callTool('comments', {
+      ops: [
+        { op: 'create', shapeId: fx.ids.card, at: 'center', x: 4, y: 6, text: 'offset' },
+        { op: 'create', at: 'center', x: 30, y: 40, text: 'page point' },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/warning: op #0: at ignored: x\/y \(px from the layer's top-left\)/);
+    expect(res.text).toMatch(/warning: op #1: at ignored: without a layer x\/y are the page point/);
+    const [, page] = sent('create-comment-thread');
+    expect(page!.body).toMatchObject({ position: { x: 30, y: 40 } });
+  });
+
   it('pins by selector, at a page point, or at an offset from the layer', async () => {
     await setup();
     const res = await h!.callTool('comments', {
@@ -137,10 +152,6 @@ describe('comments tool', () => {
       [[{ op: 'create', shapeId: fx.ids.card, text: 'x'.repeat(751) }], /at most 750/],
       [[{ op: 'create', text: 'x' }], /needs shapeId or selector .* or x and y/],
       [[{ op: 'create', x: 1, text: 'x' }], /give both x and y/],
-      [
-        [{ op: 'create', shapeId: fx.ids.card, at: 'center', x: 1, y: 2, text: 'x' }],
-        /give at or x\/y .* not both/,
-      ],
       [[{ op: 'create', shapeId: fx.ids.card, text: '@[Ana](1)' }], /mentions/],
       [[{ op: 'reply', thread: 1, text: 'x', mentions: ['Zed'] }], /not a member.*Ana García/],
       [[{ op: 'reply', thread: 1 }], /missing text/],

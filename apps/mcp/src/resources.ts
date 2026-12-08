@@ -786,7 +786,7 @@ comments, authorship, mentions, the pin): a refusal sends nothing.
 - create {text, shapeId | selector | x+y, at?, mentions?}: a new thread.
   On a layer the pin goes at its top-right corner, inset 8 px (\`at\`:
   top-left, center, bottom-right, bottom-left; or x/y = px from the layer's
-  top-left, not both); if another layer covers that point, the next point where
+  top-left, which win over at); if another layer covers that point, the next point where
   the layer shows. Without a layer, x/y are page coordinates. The thread is
   filed under the top-level board under the pin (as when someone clicks in
   Penpot: view mode shows it on that board, moving the board moves it), so

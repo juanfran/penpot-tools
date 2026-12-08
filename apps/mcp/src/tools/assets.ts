@@ -2,21 +2,27 @@ import { isAbsolute, join } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Page, Shape } from '@penpot-tools/converter/types';
-import {
-  fileLibraries,
-  sniffImageType,
-  type ReplicaFile,
-  type Uuid,
-} from '@penpot-tools/penpot-edit';
+import { sniffImageType, type ReplicaFile, type Uuid } from '@penpot-tools/penpot-edit';
 import { noteCallWarning } from '../call-notices.ts';
 import { CLIENT_NAME } from '../client-name.ts';
 import { getPenpotBase } from '../penpot-api.ts';
-import { engine, loadPage as fetchPage, noteRead, type EngineContext } from '../runtime.ts';
+import {
+  engine,
+  linkedLibraries,
+  loadPage as fetchPage,
+  noteRead,
+  type EngineContext,
+} from '../runtime.ts';
 import { getFileEditPermission, requireToken } from '../state.ts';
 import { saveBytes, type McpContentBlock, type McpImageBlock } from '../screenshot.ts';
-import { componentCatalog, unreadableCopies } from './component-catalog.ts';
+import {
+  componentCatalog,
+  matchesQuery,
+  queryTerms,
+  unreadableCopies,
+} from './component-catalog.ts';
 import { exportShapes, MAX_EXPORT } from './export-shapes.ts';
-import { fail, guard, ok, type ToolResult } from './result.ts';
+import { fail, firstOf, guard, ok, type ToolResult } from './result.ts';
 import { resolveIds, resolveReadTarget } from './target.ts';
 import { READ_ANNOTATIONS, SAVES_FILES } from './write/schemas.ts';
 
@@ -133,30 +139,6 @@ async function fetchAssetBytes(
   return { buffer, mimeType: assetMime(buffer, res.headers.get('content-type')) };
 }
 
-/**
- * The libraries `fileId` links directly (the ones its assets panel lists),
- * through the replica store: a later call refetches only what changed. A
- * library that cannot be read is a warning, not a failure.
- */
-async function linkedLibraries(ctx: EngineContext, fileId: string): Promise<ReplicaFile[]> {
-  const c = ctx.client;
-  if (!c.getFileLibraries) return [];
-  const linked = (
-    await fileLibraries(c as Parameters<typeof fileLibraries>[0], fileId as Uuid)
-  ).filter((l) => !l.indirect);
-  const files = await Promise.all(
-    linked.map((l) =>
-      ctx.store.get(l.id).catch((err: unknown) => {
-        noteCallWarning(
-          `library "${l.name}" ${l.id} could not be read (${(err as Error).message}); its components are not listed.`,
-        );
-        return undefined;
-      }),
-    ),
-  );
-  return files.filter((f): f is ReplicaFile => !!f);
-}
-
 /** Font families (with their weights) the texts of `file` use, on every page. */
 export function fontsUsed(file: ReplicaFile): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
@@ -185,11 +167,19 @@ export function fontsUsed(file: ReplicaFile): Map<string, Set<string>> {
 const weights = (list: Iterable<string>) =>
   [...list].sort((a, b) => parseFloat(a) - parseFloat(b) || a.localeCompare(b)).join(', ');
 
-/** `list_assets({kind:"fonts"})`: the fonts the file uses and the team's own. */
-async function fontsText(ctx: EngineContext, file: ReplicaFile, token: string): Promise<string> {
+/**
+ * `list_assets({kind:"fonts"})`: the fonts the file uses and the team's own
+ * (`terms`: only the families that hold them).
+ */
+async function fontsText(
+  ctx: EngineContext,
+  file: ReplicaFile,
+  token: string,
+  terms: readonly string[] = [],
+): Promise<string> {
   const teamId =
     file.teamId ?? (await getFileEditPermission(token, file.id).catch(() => null))?.teamId;
-  const used = fontsUsed(file);
+  const used = new Map([...fontsUsed(file)].filter(([f]) => matchesQuery(f, terms)));
   let custom: Array<{
     fontId: string;
     fontFamily: string;
@@ -206,6 +196,7 @@ async function fontsText(ctx: EngineContext, file: ReplicaFile, token: string): 
       });
   const families = new Map<string, Set<string>>();
   for (const v of custom) {
+    if (!matchesQuery(v.fontFamily, terms)) continue;
     const set = families.get(v.fontFamily) ?? new Set<string>();
     set.add(`${String(v.fontWeight)}${v.fontStyle === 'italic' ? ' italic' : ''}`);
     families.set(v.fontFamily, set);
@@ -214,7 +205,9 @@ async function fontsText(ctx: EngineContext, file: ReplicaFile, token: string): 
     `# Fonts — file "${file.name}" ${file.id}${teamId ? ` · team ${teamId}` : ''}`,
     used.size
       ? `used by its texts (${used.size}): ${[...used].map(([f, w]) => `${f}${w.size ? ` (${weights(w)})` : ''}`).join(' · ')}`
-      : 'no text uses a font yet',
+      : terms.length
+        ? 'no font its texts use matches'
+        : 'no text uses a font yet',
     families.size
       ? `team custom fonts (${families.size}): ${[...families].map(([f, w]) => `${f} (${weights(w)})`).join(' · ')}`
       : error
@@ -226,8 +219,10 @@ async function fontsText(ctx: EngineContext, file: ReplicaFile, token: string): 
 
 /** `Shape A` 1a2b3c4d, `Shape B` …: who uses an asset, capped. */
 function usedBy(refs: readonly AssetReference[]): string {
-  const shown = refs.slice(0, 3).map((r) => `"${r.shapeName}" ${r.shapeId}`);
-  return shown.join(', ') + (refs.length > 3 ? ` +${refs.length - 3} more` : '');
+  return firstOf(
+    refs.map((r) => `"${r.shapeName}" ${r.shapeId}`),
+    3,
+  );
 }
 
 export function registerAssetTools(server: McpServer): void {
@@ -249,42 +244,63 @@ export function registerAssetTools(server: McpServer): void {
     },
     guard('list_assets', async ({ fileId, pageId, kind, query, limit, offset }) => {
       const token = await requireToken();
-      if (kind === 'components') {
+      const fileOf = async () => {
         const ids = await resolveIds({ fileId });
         const ctx = await engine(token);
-        const file = await ctx.store.get(ids.fileId as Uuid);
-        const libraries = await linkedLibraries(ctx, file.id);
+        return { ctx, file: await ctx.store.get(ids.fileId as Uuid) };
+      };
+      const components = async () => {
+        const { ctx, file } = await fileOf();
+        // the ones its assets panel lists; one that cannot be read is a warning
+        const libraries = await linkedLibraries(ctx, file.id, {
+          direct: true,
+          skipped: (l, err) =>
+            noteCallWarning(
+              `library "${l.name}" ${l.id} could not be read (${err.message}); its components are not listed.`,
+            ),
+        });
         // components are library assets: read with tokens and colours
         noteRead(ctx, file.id, file.revn, { library: true });
         const unreadable = unreadableCopies(file, new Set(libraries.map((l) => l.id)));
-        return ok(
-          componentCatalog(
-            [{ file, local: true }, ...libraries.map((l) => ({ file: l, local: false }))],
-            { query, limit, offset, ...(unreadable ? { unreadable } : {}) },
-          ),
+        return componentCatalog(
+          [{ file, local: true }, ...libraries.map((l) => ({ file: l, local: false }))],
+          { query, limit, offset, ...(unreadable ? { unreadable } : {}) },
         );
-      }
+      };
+      const images = async (terms: readonly string[] = []) => {
+        const ids = await resolveReadTarget(token, { fileId, pageId });
+        const page = await fetchPage(token, ids.fileId, ids.pageId);
+        const assets = collectPageAssets(page).filter((a) =>
+          matchesQuery(`${a.name ?? ''} ${a.mediaType}`, terms),
+        );
+        return [
+          ...(ids.note ? [`note: ${ids.note}`] : []),
+          `# Assets — page "${page.name}" (${assets.length} ${terms.length ? `match(es) for "${query}"` : 'unique'})`,
+          ...assets.map(
+            (a) =>
+              `${a.id} ${a.mediaType} ${a.width}×${a.height}${a.name ? ` "${a.name}"` : ''} · used by ${usedBy(a.references)}`,
+          ),
+          ...(assets.length ? ['download_asset({ids, dir}) saves them to a folder.'] : []),
+        ].join('\n');
+      };
+      if (kind === 'components') return ok(await components());
       if (kind === 'fonts') {
-        const ids = await resolveIds({ fileId });
-        const ctx = await engine(token);
-        const file = await ctx.store.get(ids.fileId as Uuid);
-        return ok(await fontsText(ctx, file, token));
+        const { ctx, file } = await fileOf();
+        return ok(await fontsText(ctx, file, token, queryTerms(query)));
       }
-      if (query !== undefined || limit !== undefined || offset !== undefined)
-        return fail('list_assets: query / limit / offset go with kind "components".');
-      const ids = await resolveReadTarget(token, { fileId, pageId });
-      const page = await fetchPage(token, ids.fileId, ids.pageId);
-      const assets = collectPageAssets(page);
-      const text = [
-        ...(ids.note ? [`note: ${ids.note}`] : []),
-        `# Assets — page "${page.name}" (${assets.length} unique)`,
-        ...assets.map(
-          (a) =>
-            `${a.id} ${a.mediaType} ${a.width}×${a.height}${a.name ? ` "${a.name}"` : ''} · used by ${usedBy(a.references)}`,
-        ),
-        ...(assets.length ? ['download_asset({ids, dir}) saves them to a folder.'] : []),
-      ].join('\n');
-      return ok(text);
+      if (kind === 'images' || (query === undefined && limit === undefined && offset === undefined))
+        return ok(await images(queryTerms(query)));
+      // a search without kind: every kind (limit / offset page the components)
+      const terms = queryTerms(query);
+      const { ctx, file } = await fileOf();
+      return ok(
+        [
+          'note: no kind: searched images, components and fonts (kind narrows it; limit / offset page the components).',
+          await images(terms),
+          await components(),
+          await fontsText(ctx, file, token, terms),
+        ].join('\n\n'),
+      );
     }),
   );
 

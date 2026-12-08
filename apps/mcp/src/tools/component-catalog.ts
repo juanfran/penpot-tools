@@ -164,6 +164,14 @@ const unreadableLine = (u: UnreadableCopies) =>
 const matches = (search: string, terms: readonly string[]) =>
   terms.every((t) => search.includes(t));
 
+/** A `query` as lowercase terms (every one must be present). */
+export const queryTerms = (query: string | undefined) =>
+  (query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+
+/** `text` holds every term (case-insensitive). */
+export const matchesQuery = (text: string, terms: readonly string[]) =>
+  matches(text.toLowerCase(), terms);
+
 /**
  * One entry kept by the query: a set whose own name / properties match keeps
  * every variant, else only the variants that match (none: dropped).
@@ -179,7 +187,7 @@ export function componentCatalog(
   sources: readonly CatalogSource[],
   opts: CatalogOptions = {},
 ): string {
-  const terms = (opts.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = queryTerms(opts.query);
   const limit = opts.limit ?? 50;
   const offset = opts.offset ?? 0;
   const all = sources.flatMap((s, i) => entriesOf(s.file, i));

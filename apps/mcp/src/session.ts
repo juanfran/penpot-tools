@@ -169,6 +169,11 @@ export function takeGoneFile(): string | undefined {
   return g;
 }
 
+/** Whether `once(key)` was already asked (without asking it). */
+export function wasTold(key: string): boolean {
+  return told.has(key);
+}
+
 /** True the first time `key` is asked in this session. */
 export function once(key: string): boolean {
   if (told.has(key)) return false;

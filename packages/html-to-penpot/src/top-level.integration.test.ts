@@ -61,7 +61,7 @@ describe("topLevel: 'page': artboards", () => {
     expect(fixed.warnings.join('\n')).not.toMatch(/content-box/);
   });
 
-  it('a flex-grown item or a form control is not listed as content-box widened (verifier R5a)', async () => {
+  it('a flex-grown item or a form control is not listed as content-box widened', async () => {
     const built = await page(
       `<div data-name="Row" style="display:flex;width:600px;gap:8px"><input data-name="Grow" style="flex:1;padding:4px"><div data-name="Fl" style="flex:1;width:100px;padding:10px;height:20px"></div><button>Go</button></div>`,
     );

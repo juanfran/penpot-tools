@@ -6,6 +6,7 @@
  */
 import {
   executeWrite,
+  foldSubtrees,
   measureTextChanges,
   penpotTextMeasurer,
   simulate,
@@ -32,7 +33,7 @@ import { callTarget, takeCallNotices } from '../../call-notices.ts';
 import { noteAgentWrite } from '../../session.ts';
 import { shotContent, takeShot } from '../../shots.ts';
 import type { McpContentBlock } from '../../screenshot.ts';
-import type { ToolResult } from '../result.ts';
+import { firstOf, type ToolResult } from '../result.ts';
 
 export interface WriteCall {
   /** Tool label, e.g. `edit` or `write_markup patch`. */
@@ -174,21 +175,6 @@ const SIGIL: Record<DiffEntry['kind'], string> = {
   deleted: '-',
   moved: '↕',
 };
-
-/**
- * Created/deleted layers inside a created/deleted parent are folded into it
- * (`(+N inside)`): a duplicated board is one line, not one per layer.
- */
-function fold(entries: readonly DiffEntry[]): Array<DiffEntry & { inside?: number }> {
-  const byLen = [...entries].sort((a, b) => a.path.length - b.path.length);
-  const tops: Array<DiffEntry & { inside?: number }> = [];
-  for (const d of byLen) {
-    const parent = tops.find((t) => t.path && d.path.startsWith(`${t.path} / `));
-    if (parent) parent.inside = (parent.inside ?? 0) + 1;
-    else tops.push({ ...d });
-  }
-  return entries.flatMap((d) => tops.filter((t) => t.id === d.id));
-}
 
 /** Attributes a re-layout changes (a path's `content` moves with it). */
 const LAYOUT_ATTRS = new Set([
@@ -386,10 +372,8 @@ export function withMoves(
 export function formatDiff(diff: readonly DiffEntry[]): string[] {
   const lines: string[] = [];
   const order: DiffEntry['kind'][] = ['created', 'deleted', 'moved', 'modified'];
-  const sorted = order.flatMap((k) => {
-    const of = diff.filter((d) => d.kind === k);
-    return k === 'created' || k === 'deleted' ? fold(of) : of;
-  });
+  // created / deleted subtrees: one line each (`+N inside`)
+  const sorted = foldSubtrees(order.flatMap((k) => diff.filter((d) => d.kind === k)));
   // two layers with the same path (a board and its copy) are told apart by id
   const pathOf = (d: DiffEntry) => d.path || d.name || d.id;
   const ids = new Map<string, Set<string>>();
@@ -475,10 +459,10 @@ export function sinceLines(res: WriteResult, explicit: boolean): string[] {
         `next: re-read what this write changes (get_html or get_screenshot of those layers or of the page; get_page_tokens for tokens) and send it again; ${read} cannot be checked.`,
       ];
     const list = (xs: typeof u) =>
-      `${xs
-        .slice(0, 5)
-        .map((x) => x.what)
-        .join(', ')}${xs.length > 5 ? ` +${xs.length - 5} more` : ''}`;
+      firstOf(
+        xs.map((x) => x.what),
+        5,
+      );
     const shapes = u.filter((x) => x.kind === 'shape');
     const pages = u.filter((x) => x.kind === 'page');
     const assets = u.filter((x) => x.kind !== 'shape' && x.kind !== 'page');

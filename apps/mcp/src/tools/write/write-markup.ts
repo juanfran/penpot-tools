@@ -28,7 +28,6 @@ import {
   readSnapshot,
   rememberUpload,
   uploadedMedia,
-  type EngineContext,
 } from '../../runtime.ts';
 import { prewarmRenderer } from '../../shots.ts';
 import { requireWriteToken } from '../../state.ts';
@@ -53,7 +52,12 @@ import {
 } from '../target.ts';
 import { libsOf } from './components.ts';
 import { BulkGuardError, removalCheck, removedLayers } from './bulk-guard.ts';
-import { uploadMarkupImages, type UploadedImage } from './markup-images.ts';
+import {
+  unusedUploads,
+  unusedUploadsTail,
+  uploadMarkupImages,
+  type UploadedImage,
+} from './markup-images.ts';
 import { runWrite } from './run.ts';
 import { WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
 
@@ -69,45 +73,6 @@ function gridCell(c: Record<string, number | string>): GridCellPlace {
 
 /** Per file: image bytes (sha-256) already uploaded by write_markup in this process. */
 const uploadedByHash = new Map<string, Map<string, UploadedImage>>();
-
-/**
- * The markup's data: / file / http(s) images uploaded (dry run: only read)
- * and rewritten to `penpot-media:<id>` (`markup-images.ts`).
- */
-async function markupImages(
-  markup: string,
-  ctx: EngineContext,
-  fileId: string,
-  dryRun: boolean | undefined,
-  /** The viewport width the write lays the markup out in. */
-  viewport: number,
-): Promise<Awaited<ReturnType<typeof uploadMarkupImages>>> {
-  let known = uploadedByHash.get(fileId);
-  if (!known) uploadedByHash.set(fileId, (known = new Map()));
-  const client = ctx.client;
-  return uploadMarkupImages(markup, {
-    known: dryRun ? new Map(known) : known,
-    // uploaded only by `commit`, once the write passed every check
-    defer: true,
-    viewport,
-    ...(dryRun || !client.uploadMedia
-      ? {}
-      : {
-          upload: async (bytes: Uint8Array, name: string, type: string) => {
-            const m = await client.uploadMedia!(fileId as Uuid, bytes, name, type);
-            const info = {
-              id: m.id,
-              name: m.name,
-              width: m.width,
-              height: m.height,
-              mtype: m.mtype,
-            };
-            rememberUpload(fileId, info);
-            return info;
-          },
-        }),
-  });
-}
 
 /** Uploaded media → `file.data.media`, so patch markup can reference it right away. */
 function withUploads(file: ReplicaFile): ReplicaFile {
@@ -254,9 +219,31 @@ export function registerWriteMarkupTool(server: McpServer): void {
       // refused call, an error or a dry run uploads nothing.
       const injected: Array<[Record<string, unknown>, string]> = [];
       const uploadImages = async (markup: string, into: ReplicaFile[], viewport: number) => {
-        const images = await markupImages(markup, ctx, ids.fileId, args.dryRun, viewport);
+        let known = uploadedByHash.get(ids.fileId);
+        if (!known) uploadedByHash.set(ids.fileId, (known = new Map()));
+        const upload = ctx.client.uploadMedia;
+        const images = await uploadMarkupImages(markup, {
+          known,
+          viewport,
+          // uploaded only by `commit`, once the write passed every check
+          ...(args.dryRun || !upload
+            ? {}
+            : {
+                upload: async (bytes: Uint8Array, name: string, type: string) => {
+                  const m = await upload.call(ctx.client, ids.fileId as Uuid, bytes, name, type);
+                  const info = {
+                    id: m.id,
+                    name: m.name,
+                    width: m.width,
+                    height: m.height,
+                    mtype: m.mtype,
+                  };
+                  rememberUpload(ids.fileId, info);
+                  return info;
+                },
+              }),
+        });
         for (const file of into) {
-          withUploads(file);
           for (const m of Object.values(images.media)) {
             const media = ((file.data as { media?: Record<string, unknown> }).media ??= {});
             if (media[m.id]) continue;
@@ -275,7 +262,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           },
           /** The summary line: dry run, or once uploaded. */
           lines: () => {
-            const l = args.dryRun ? images.summary : line;
+            const l = args.dryRun ? images.dryRunSummary() : line;
             return l ? [l] : [];
           },
           beforeSend: images.commit
@@ -286,7 +273,6 @@ export function registerWriteMarkupTool(server: McpServer): void {
                 return done.ids;
               }
             : undefined,
-          /** A write refused after its images went up: say they are unused. */
           /** A write refused or failed after its images went up: say they are unused. */
           leftover: async <
             R extends { isError?: boolean; content: Array<{ type: string; text?: string }> },
@@ -294,7 +280,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
             call: Promise<R>,
           ): Promise<R> => {
             const note = () =>
-              `the ${sent.length} image${sent.length === 1 ? '' : 's'} uploaded for this write (media ${sent.join(', ')}) ${sent.length === 1 ? 'is' : 'are'} unused: Penpot's file cleanup removes unused media; a retry reuses ${sent.length === 1 ? 'it' : 'them'}.`;
+              `the ${unusedUploads(sent.length, 'uploaded for this write', `(media ${sent.join(', ')})`)}: ${unusedUploadsTail(sent.length)}.`;
             let result: R;
             try {
               result = await call;

@@ -160,7 +160,7 @@ describe('commentsSection', () => {
 });
 
 describe('buildPageOverview with comments', () => {
-  it('adds commentCount per node and a preview list', () => {
+  it('adds a preview list; the text tree counts threads per node', () => {
     const out = buildPageOverview(page, 'file-1', 'page-1', { comments: threads });
     expect(out.comments).toEqual([
       {

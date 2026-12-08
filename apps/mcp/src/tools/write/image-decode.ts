@@ -4,7 +4,8 @@
  * Penpot refuses it (`invalid-image`) half way through a write. Raster
  * images go through `createImageBitmap` (a full decode), SVG through an
  * `<img>` (no scripts, no network). One page per call, in the render
- * browser (`@penpot-tools/chromium`, no image dependency).
+ * browser (`@penpot-tools/chromium`, no image dependency). Also lays markup
+ * out to list the image markers its rendered elements draw (`drawnMarkers`).
  */
 import { sharedChromium } from '@penpot-tools/chromium';
 import { CHROMIUM_ARGS } from '../../render/browser.ts';

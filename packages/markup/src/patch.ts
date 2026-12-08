@@ -1986,12 +1986,6 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     if (objects[t.key]?.['layoutItemAbsolute'] === true) continue;
     const e = edit(gridId);
     const grid = { ...objects[gridId]!, ...e.attrs } as Rec;
-    const freed = Object.fromEntries(
-      Object.entries((grid['layoutGridCells'] ?? {}) as Record<string, Rec>).map(([k, c]) => [
-        k,
-        { ...c, shapes: ((c['shapes'] as string[] | undefined) ?? []).filter((s) => s !== t.key) },
-      ]),
-    );
     const at = gridPlaceOf(
       t.style,
       grid,
@@ -1999,7 +1993,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       t.el.attrs.get('style'),
     );
     try {
-      const r = placeInGrid({ ...grid, layoutGridCells: freed } as never, t.key, newId, at);
+      // its own cell freed first (placeInGrid takes it out of the one it holds)
+      const r = placeInGrid(grid as never, t.key, newId, at);
       Object.assign(e.attrs, r.attrs);
       if (r.note) warnings.push(`${t.label}: ${r.note}`);
     } catch (err) {
@@ -2660,7 +2655,6 @@ function planTextEdit(
 
 export { ELIDED, splitTopLevel, cloneNode };
 
-/** `grid-row` / `grid-column` (line numbers, `span N`) or a `grid-area` name → a cell. */
 /**
  * The cell a new grid child's place in the markup gives it: the first free
  * auto cell after the cell of the nearest sibling before it that sits in

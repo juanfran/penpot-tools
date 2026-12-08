@@ -112,6 +112,17 @@ describe('download_asset layer exports', () => {
     });
     expect(again.isError).toBe(true);
     expect(again.text).toContain('already exists; pass overwrite:true');
+    // a scale on an svg export is ignored, warned
+    const scaled = await h.callTool('download_asset', {
+      shapeIds: [s.ids.icon],
+      format: 'svg',
+      scale: 2,
+      dir,
+      overwrite: true,
+    });
+    expect(scaled.isError, scaled.text).toBe(false);
+    expect(scaled.text).toContain('warning: scale 2 ignored: it applies to png / jpeg / webp');
+    expect(scaled.text).toContain(`→ ${join(dir, 'icons-star.svg')}`);
   });
 
   it('png by selector: approximate preview at @2x, named after the layers', async () => {
@@ -467,7 +478,7 @@ describe('download_asset layer exports', () => {
     expect(some.text).toMatch(/exported 3 of 3 file\(s\) for 3 layer/);
   });
 
-  it('refusals: no dir, both targets, scale on svg, image args mixed in, nothing matched', async () => {
+  it('refusals: no dir, both targets, image args mixed in, nothing matched', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });
     const noDir = await h.callTool('download_asset', { shapeIds: [s.ids.icon] });
@@ -478,13 +489,6 @@ describe('download_asset layer exports', () => {
       dir: '/tmp/x',
     });
     expect(both.text).toContain('shapeIds or selector, not both');
-    const svgScale = await h.callTool('download_asset', {
-      shapeIds: [s.ids.icon],
-      format: 'svg',
-      scale: 2,
-      dir: '/tmp/x',
-    });
-    expect(svgScale.text).toContain('scale applies to png');
     const mixed = await h.callTool('download_asset', {
       ids: ['x'],
       shapeIds: [s.ids.icon],
