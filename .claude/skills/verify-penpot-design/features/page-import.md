@@ -44,16 +44,39 @@ Preconditions: `ppv doctor` prints `DOCTOR OK`; `R=$($P new-run page)` and
   wrapping ones (5 × 80 px items in 260 px); then single-item containers with
   `space-between`. Render with `$P render` and look.
 - `$P editor $R` after the snapshots; a re-snapshot showed no item moved.
+- **On the devenv** (when the brief forbids a second Penpot): the stdio
+  driver `tmp/verify/improvementes-december-05/9369d72/drv.mts` (copy it into
+  your evidence directory) creates files in the test team's Drafts and runs
+  the MCP with a copied state file and its own journal:
+  `npx tsx drv.mts new <label>`, `mcp <run> <tool> <json|file>`,
+  `play <run> <steps.json>`, `snapshot <run> <label>`, `media <run>`
+  (`file_media_object` rows from `penpotdev-infra-postgres-1`), `del <run>`.
+  Render with `get_screenshot` (Penpot's render page, wasm renderer there);
+  the editor cannot be opened (no session cookie for the token).
+- **Gap with space-\*.** Add LTR rows / columns with `gap` and
+  `space-evenly` / `space-around`, with and without the gap, as a baseline
+  before blaming RTL.
 
 ## Gotchas
 
+- Proof run 2026-12-08, head `9369d72`, devenv (wasm renderer), runs
+  `20261208-091951-page`, `20261208-092102-rtl`: content-box, links, nav,
+  component copies (variants too), form sizing, Arimo, viewport, every
+  reversed / rtl keyword incl. single items with space-\* and wrapping lines
+  match Chromium; the wasm render matched all 320 stored item positions.
+  Fails: `space-evenly` / `space-around` with a `gap` are up to 2 px off
+  Chromium in every direction (LTR too, both renderer modes), unwarned:
+  Penpot spaces the items as if the gap were not part of the free space.
+- Borders are not added to the box (warned "padding stored as written"):
+  a 4 px border makes each hugging board 8 px shorter than Chromium and
+  everything below moves up.
 - Proof run 2026-12-07, head `175180d`, runs `20261207-182041-page`,
   `20261207-182219-rtl`: content-box, links, components (variants too),
   form sizing, Arimo, viewport and all 55 non-wrapping RTL / reverse
   containers match Chromium. Fails: `justify-content: space-between` with a
   single item (whole board, or one wrap line) in a row-reverse, rtl row or
   column-reverse is drawn at the left / top; Chromium puts it at the right /
-  bottom; no warning.
+  bottom; no warning (fixed at `9369d72`).
 - A page import lays each artboard out as its own formatting context: a last
   child's bottom margin stays inside the board (a plain document collapses
   it through), so compare against an artboard, not a bare `<body>`.

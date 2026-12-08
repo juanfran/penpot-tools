@@ -78,19 +78,43 @@ private address)` warning.
   ahead of the file, a patch whose `prune` removes > 50 layers without
   `confirm`, a patch over a layer changed since the read (each must leave
   the media count unchanged).
+- **On the devenv** (when the brief forbids a second Penpot): the stdio
+  driver `tmp/verify/improvementes-december-05/9369d72/drv.mts` (copy it into
+  your evidence directory) creates files in the test team's Drafts and runs
+  the MCP with a copied state file and its own journal:
+  `npx tsx drv.mts new <label>`, `mcp <run> <tool> <json|file>`,
+  `play <run> <steps.json>`, `snapshot <run> <label>`, `media <run>`
+  (`file_media_object` rows from `penpotdev-infra-postgres-1`), `del <run>`.
+  Render with `get_screenshot` (Penpot's render page, wasm renderer there);
+  the editor cannot be opened (no session cookie for the token).
+- **Refused at send time.** One call with a new valid PNG _before_ a PNG
+  signature followed by junk (`corrupt.png`): the whole call is refused by
+  Penpot's `invalid-image`, then count `file_media_object` rows.
 
 ## Gotchas
 
+- Proof run 2026-12-08, head `9369d72`, devenv (develop, wasm renderer), run
+  `20261208-090859-images` (evidence
+  `tmp/verify/improvementes-december-05/9369d72/`): sources, dedupe, SSRF
+  (35 spellings, redirects, rbndr.us rebinding), files, not-sources, limits
+  (40 images, 60 MB, 30 MB, 60 s per call with 8 × `httpbin.org/delay/10`)
+  and the earlier refusals (cell, unknown media, target, index+above, rect,
+  basedOn, prune guard, stale patch) pass: nothing uploaded. Fails: a valid
+  image before a corrupt PNG is uploaded although the call is refused
+  (orphan `file_media_object` row); the dry run says "would upload" for the
+  corrupt PNG. A source whose text is truncated in the message (long path,
+  `data:`, long URL) still gets a second "not an image of this file" line.
+  6to4 `[2002:7f00:1::]` is not blocked (connect attempted, ENETUNREACH).
 - Proof run 2026-12-07, head `175180d`, run `20261207-180622-images`
   (evidence `tmp/verify/improvementes-december-05/175180d/`): sources,
   dedupe, SSRF (31 spellings, 7 redirects, rebinding), files, limits and dry
   runs pass; **refused calls upload**: `index`+`above`, rect target,
   `basedOn` ahead, prune guard and a failed precondition each added one
-  `file_media_object` row, and the refused answer still says `uploaded 1
-image`.
+  `file_media_object` row (fixed at `9369d72`).
 - Each `ppv mcp` call is a new MCP process: the per-process "already
   uploaded" cache starts empty, so a later call re-uploads the same bytes.
 - In zsh a bare `> file` runs `cat` and blocks on stdin; truncate with
   `: > file`.
-- A blocked source yields three warnings (the failure, the sandbox's blocked
-  request, "not an image of this file").
+- A blocked source whose src is short yields one warning; Chromium-normalised
+  spellings (`[::ffff:127.0.0.1]`, `2130706433`) still add a sandbox
+  "blocked request" line.

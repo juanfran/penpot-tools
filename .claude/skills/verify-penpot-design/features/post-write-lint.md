@@ -39,13 +39,27 @@ Preconditions: `ppv doctor` prints `DOCTOR OK`; `R=$($P new-run lint)`.
   `move` are relative to the parent). Compare each answer with `lint`.
 - **Large.** Import 700 clipping cards with faint texts: answer in ~3 s,
   `contrast: 700 layers …` on one line.
+- **On the devenv** (when the brief forbids a second Penpot): the stdio
+  driver `tmp/verify/improvementes-december-05/9369d72/drv.mts` (copy it into
+  your evidence directory) creates files in the test team's Drafts and runs
+  the MCP with a copied state file and its own journal:
+  `npx tsx drv.mts new <label>`, `mcp <run> <tool> <json|file>`,
+  `play <run> <steps.json>`, `snapshot <run> <label>`, `media <run>`
+  (`file_media_object` rows from `penpotdev-infra-postgres-1`), `del <run>`.
+  Render with `get_screenshot` (Penpot's render page, wasm renderer there);
+  the editor cannot be opened (no session cookie for the token).
 
 ## Gotchas
 
+- Proof run 2026-12-08, head `9369d72`, devenv, run `20261208-091525-lint`:
+  new, old (rename, resize, move, unrelated move), overlaps (sibling moved
+  onto a sibling, text moved onto a neighbouring child board's text) and
+  large (700 cards: 2 folded lines, 4.7 s) all pass.
 - Proof run 2026-12-07, head `175180d`, run `20261207-181551-lint`:
   new / old pass; overlaps fail: a sibling text overlap made by `edit move`
   and a text moved onto a neighbouring board's text are not reported after
   the write (`lint` reports both as `unintended-overlap`); a cross-board
-  collision is reported only when the import creates both boards.
-- Per-board clip messages name their board, so 700 identical clips are not
-  folded into one line (3 lines + `+N more`).
+  collision is reported only when the import creates both boards (fixed at
+  `9369d72`).
+- 700 identical clips fold into one line naming the first board
+  (`text cut by board "BC699" (+699 more)`).

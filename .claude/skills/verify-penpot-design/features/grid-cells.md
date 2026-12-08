@@ -38,15 +38,31 @@ cells with their shapes.
   (`["/<\\/div>\\s*$/", "<div …></div></div>"]`).
 - **Round trip and undo.** An unchanged editable read sent back writes
   nothing; `undo` of a patch removes its rows.
+- **On the devenv** (when the brief forbids a second Penpot): the stdio
+  driver `tmp/verify/improvementes-december-05/9369d72/drv.mts` (copy it into
+  your evidence directory) creates files in the test team's Drafts and runs
+  the MCP with a copied state file and its own journal:
+  `npx tsx drv.mts new <label>`, `mcp <run> <tool> <json|file>`,
+  `play <run> <steps.json>`, `snapshot <run> <label>`, `media <run>`
+  (`file_media_object` rows from `penpotdev-infra-postgres-1`), `del <run>`.
+  Render with `get_screenshot` (Penpot's render page, wasm renderer there);
+  the editor cannot be opened (no session cookie for the token).
+- **Longhands.** Patch `grid-row-start`, `grid-row-end`, `grid-column-end`
+  one by one (`0`, `span 0`, `abc`, `-20`), not only the shorthands, and a
+  `cell` on a flex parent (`reparent` / import into a non-grid board).
 
 ## Gotchas
 
-- Proof run 2026-12-07, head `175180d`, run `20261207-181744-grid`:
-  validation (edit, import), placement, row cap, negative lines, area,
-  span warning, round trip and undo pass. Fails: `reparent` with `cell` on a
-  layer already in that grid ignores the cell silently (and still writes a
-  `mov-objects`); a patch silently drops `grid-row: 0`, `2.5`, `abc`, `-20`
-  and `span 0` and then warns "cell row 1 / column N is taken".
+- Proof run 2026-12-08, head `9369d72`, devenv, run `20261208-091656-grid`:
+  edit / import / reorder validation, row cap, placement with spans, reparent
+  into the own grid, shorthand patch lines (`grid-row: 0`, `span 0`, `-20`,
+  `abc`, `NaN`, `1e3`, `1 / 0`), negative lines, area, span warning, round
+  trip and undo pass. Fails: `grid-row-end: 0` and `grid-column-end: span 0`
+  are dropped silently (auto-placed); `cell {row:1}` without a column and
+  `cell {area:"nope"}` write with a "placed in the next free cell" warning
+  instead of a refusal; `cell` on a non-grid parent is ignored without a
+  warning; `grid-column: -1 / -3` is not swapped ("column 4 is past the
+  grid", placed elsewhere, its `grid-row` lost).
 - Moving an existing element between cells in a patch is refused ("not
   supported in patch mode yet"); use `edit reorder` with `cell`.
 - Reversed line pairs (`grid-row: -1 / -3`) are not swapped as CSS does.
