@@ -370,8 +370,10 @@ variants, each `data-main` (empty: it takes the set's name) +
    default sizes (that `fit-content`, an existing main's size) go in one
    `<style data-penpot-walker>` rule per slot under `:where()`: any author
    CSS (a class) beats them, and the walker does not read them as authored.
-   A width / height a copy's CSS fixes (a class too) is its size (`fix` in a
-   layout; `authoredCopySize`).
+   A width / height a copy's CSS sets (a class too, `var()` resolved) sizes
+   it as html-to-penpot sizes any layer (`lengthSizing`): a length or a
+   partial `%` / `calc()` is its measured size (`fix` in a layout), `100%` /
+   `stretch` fills a layout parent (`authoredCopySize`).
 2. The builder lays everything out as HTML; only the root of a clone is kept
    (the slot). A variant takes no `fill` from the layout around it
    (`mainsKeepTheirSize`: the variants of a set stretched to the tallest by

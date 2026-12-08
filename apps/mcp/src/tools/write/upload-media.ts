@@ -9,7 +9,7 @@ import { fail, guard } from '../result.ts';
 import { agentWrite, noteAgentWrite } from '../../session.ts';
 import { callTarget } from '../../call-notices.ts';
 import { resolveIds } from '../target.ts';
-import { IMAGE_LIMITS, NOT_AN_IMAGE } from './markup-images.ts';
+import { CANNOT_UPLOAD, IMAGE_LIMITS, NOT_AN_IMAGE } from './markup-images.ts';
 import { WRITE_ANNOTATIONS } from './schemas.ts';
 
 const MAX_BYTES = IMAGE_LIMITS.perImage;
@@ -31,7 +31,7 @@ export function registerUploadMediaTool(server: McpServer): void {
       const ids = await resolveIds({ fileId });
       const token = await requireWriteToken(ids.fileId);
       const ctx = await engine(token);
-      if (!ctx.client.uploadMedia) return fail('upload_media: this client cannot upload media.');
+      if (!ctx.client.uploadMedia) return fail(`upload_media: ${CANNOT_UPLOAD}`);
       const lines: string[] = [];
       let okCount = 0;
       for (const path of paths) {

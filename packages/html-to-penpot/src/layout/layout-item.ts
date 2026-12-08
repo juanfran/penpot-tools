@@ -50,6 +50,19 @@ export function relativeLength(v: string | undefined): 'full' | 'part' | null {
   return t.includes('%') ? 'part' : null;
 }
 
+/**
+ * What an authored `width` / `height` makes of a layout item's size, as
+ * Chromium lays it out: `'fill'` for `100%` / `stretch`, `'fix'` for a
+ * length (`120px`, `10rem`, `calc(…)`) or any other `%` (the measured size),
+ * null for `auto` and the content keywords. The walker has substituted
+ * `var()` already, so a custom property's name never decides.
+ */
+export function lengthSizing(v: string | undefined): 'fix' | 'fill' | null {
+  const r = relativeLength(v);
+  if (r !== null) return r === 'full' ? 'fill' : 'fix';
+  return isFixedLength(v) ? 'fix' : null;
+}
+
 export interface LayoutItemOptions {
   /** What kind of shape the child becomes: hugging only makes sense for content boxes. */
   childKind?: 'frame' | 'text-auto-width' | 'text-auto-height' | 'text-fixed' | 'leaf';
@@ -140,11 +153,8 @@ export function layoutItemFromComputed(
   }
   // `%` / `stretch` lengths (computed to px, so `fixedW`/`fixedH` miss them).
   if (hasAuthored) {
-    const rel = (k: string, cur: LayoutItemSizing): LayoutItemSizing => {
-      const r = relativeLength(authored[k]);
-      if (r === null || cur === 'fill') return cur;
-      return r === 'full' ? 'fill' : 'fix';
-    };
+    const rel = (k: string, cur: LayoutItemSizing): LayoutItemSizing =>
+      relativeLength(authored[k]) === null || cur === 'fill' ? cur : lengthSizing(authored[k])!;
     h = rel('width', h);
     v = rel('height', v);
   }

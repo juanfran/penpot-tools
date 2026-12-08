@@ -2688,9 +2688,12 @@ function domOrderCell(grid: Rec, t: TNode): string | undefined {
  * The cell a grid child's `grid-row` / `grid-column` / `grid-area` names:
  * positive and negative lines (`-1` is the last line, counted on the grid's
  * tracks), `a / b` (a pair given end first swapped, as CSS does), `a / span
- * n`, a span alone (auto placed where it fits); an area name. A declaration
- * that is not a valid placement is dropped with a warning, as CSS drops it,
- * and the others apply.
+ * n`, a span alone (auto placed where it fits); an area name, and a line
+ * named after an area (`hero`, `hero-start`, `hero-end`: what a rule's
+ * `grid-area: hero` computes to). A declaration that is not a valid
+ * placement is dropped with a warning, as CSS drops it, and the others
+ * apply. `raw` (the style attribute) wins per property over `style`, which
+ * fills the rest (an element's computed placement: its rules).
  */
 export function gridPlaceOf(
   style: DeclMap,
@@ -2704,12 +2707,38 @@ export function gridPlaceOf(
     column: ((grid?.['layoutGridColumns'] as unknown[] | undefined) ?? []).length || 1,
   };
   const given = (x: string | undefined) => !!x && x !== 'auto';
+  // the grid's named areas, by name: their lines (`hero` / `hero-start` /
+  // `hero-end`, as CSS names them)
+  type AreaLines = Record<'row' | 'column', [number, number]>;
+  const areas = new Map<string, AreaLines>();
+  for (const c of Object.values((grid?.['layoutGridCells'] ?? {}) as Record<string, Rec>)) {
+    const name = c['areaName'];
+    if (typeof name !== 'string' || !name) continue;
+    const row = Number(c['row'] ?? 1);
+    const column = Number(c['column'] ?? 1);
+    areas.set(name, {
+      row: [row, row + Number(c['rowSpan'] ?? 1)],
+      column: [column, column + Number(c['columnSpan'] ?? 1)],
+    });
+  }
+  // a CSS identifier (not a number: `-2` is a line)
+  const IDENT = /^(?!-?\d)[a-z_-][\w-]*$/i;
+  /** A named line → its number: `hero` is the area's start line as a start, its end as an end. */
+  const namedLine = (axis: 'row' | 'column', s: string, end: boolean): number | undefined => {
+    const m = /^(.*?)(?:-(start|end))?$/.exec(s)!;
+    const area = areas.get(s) ?? areas.get(m[1]!);
+    if (!area) return undefined;
+    const which = areas.has(s) ? (end ? 1 : 0) : m[2] === 'end' ? 1 : 0;
+    return area[axis][which];
+  };
   /** Why a line of `axis` is not one, or undefined. */
   const badLine = (axis: 'row' | 'column', part: string): string | undefined => {
     if (!given(part)) return undefined;
+    if (IDENT.test(part) && !/^span$/i.test(part) && namedLine(axis, part, false) !== undefined)
+      return undefined;
     const n = /^-?\d+$/.test(part) ? Number(part) : /^span\s+(\d+)$/.exec(part)?.[1];
     if (n === undefined || Number(n) === 0)
-      return 'is not a grid line (an integer line ≠ 0, negative counts from the end: -1 is after the last track; or span N ≥ 1)';
+      return `is not a grid line (an integer line ≠ 0, negative counts from the end: -1 is after the last track; span N ≥ 1; or a grid area's name${areas.size ? `: ${[...areas.keys()].join(', ')}` : ', and this grid has none'})`;
     if (typeof n === 'number' && n < 0 && tracks[axis] + 2 + n < 1)
       return `is before the first line of a grid of ${tracks[axis]} ${axis}(s) (line -${tracks[axis] + 1} is the first)`;
     return undefined;
@@ -2738,7 +2767,28 @@ export function gridPlaceOf(
       .replace(/\s*!important\s*$/i, '');
     if (colon > 0 && value && GRID_DECL.test(name)) fromRaw.push([name, value]);
   }
-  const decls = fromRaw.length ? fromRaw : [...style].filter(([name]) => GRID_DECL.test(name));
+  // the style attribute wins per property; `style` fills the rest (a
+  // longhand there is covered by its shorthand in the attribute)
+  const inRaw = new Set(fromRaw.map(([name]) => name));
+  const covered = (name: string) => {
+    const m = GRID_DECL.exec(name)!;
+    return inRaw.has(name) || inRaw.has('grid-area') || (!!m[2] && inRaw.has(`grid-${m[1]}`));
+  };
+  const decls = [
+    ...[...style].filter(([name]) => GRID_DECL.test(name) && !covered(name)),
+    ...fromRaw,
+  ];
+  // `grid-area: hero` as computed from a rule: its four lines named alike
+  const one = decls[0]?.[1].trim() ?? '';
+  if (
+    decls.length === 4 &&
+    IDENT.test(one) &&
+    one !== 'auto' &&
+    ['row-start', 'row-end', 'column-start', 'column-end'].every((k) =>
+      decls.some(([n, v]) => n === `grid-${k}` && v.trim() === one),
+    )
+  )
+    return { area: one };
   // each axis' start / end line, the declarations applied in their order (the
   // later wins, as in CSS); an invalid one is skipped
   const lines: Record<'row' | 'column', Array<string | undefined>> = { row: [], column: [] };
@@ -2746,14 +2796,17 @@ export function gridPlaceOf(
   for (const [name, value] of decls) {
     const m = GRID_DECL.exec(name)!;
     const v = value.trim();
-    if (m[1] === 'area' && /^[a-z_-][\w-]*$/i.test(v) && v !== 'auto') {
+    if (m[1] === 'area' && IDENT.test(v) && v !== 'auto') {
+      // the area, or its lines once a later declaration changes one
       areaName = v;
+      lines.row = [v, v];
+      lines.column = [v, v];
       continue;
     }
+    areaName = undefined;
     if (m[1] === 'area') {
       const ok = valid(name, v, ['row', 'column', 'row', 'column']);
       if (ok === undefined) continue;
-      areaName = undefined;
       const p = ok.split('/').map((x) => x.trim());
       lines.row = [p[0], p[2]];
       lines.column = [p[1], p[3]];
@@ -2767,13 +2820,17 @@ export function gridPlaceOf(
     else if (m[2] === '-end') lines[ax][1] = p[0];
     else lines[ax] = [p[0], p[1]];
   }
+  // `grid-area: hero` (or its four lines, as computed from a rule): the area
+  const same = [...lines.row, ...lines.column];
+  if (!areaName && same.every((x) => x === same[0]) && areas.has(same[0] ?? '')) areaName = same[0];
   if (areaName) return { area: areaName };
   const axis = (name: 'row' | 'column', [a, b]: Array<string | undefined>) => {
     if (!given(a) && !given(b)) return {};
     // the pair as written (a longhand alone is shown whole)
     const label = b !== undefined ? `${a || 'auto'} / ${b}` : a!;
     // line n → the track it starts; -1 is the line after the last track
-    const line = (s: string | undefined) => {
+    const line = (s: string | undefined, end = false) => {
+      if (s && IDENT.test(s)) return namedLine(name, s, end);
       if (!/^-?\d+$/.test(s ?? '')) return undefined;
       const n = Number(s);
       return n > 0 ? n : n < 0 ? tracks[name] + 2 + n : undefined;
@@ -2783,7 +2840,7 @@ export function gridPlaceOf(
       return m ? Number(m) : undefined;
     };
     let start = line(a);
-    let endN = line(b);
+    let endN = line(b, true);
     let span = spanOf(b) ?? (start === undefined ? spanOf(a) : undefined);
     if (start === undefined && endN !== undefined) {
       // only the end line: the span (default 1) ends there

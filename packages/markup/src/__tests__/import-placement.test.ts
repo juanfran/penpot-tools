@@ -281,6 +281,45 @@ describe('planMarkupImport into a board', () => {
     });
   });
 
+  it('grid placement from a <style> rule: a named area, and rules filling what the inline style leaves', async () => {
+    const f = fixture();
+    // the grid's area "hero" is row 2 / column 1 (neither import's first free cell)
+    const gridCells = (
+      f.file.data.pagesIndex[f.file.pageId]!.objects[f.ids.grid] as unknown as Record<
+        string,
+        unknown
+      >
+    )['layoutGridCells'] as Record<string, Record<string, unknown>>;
+    gridCells['2-1']!['areaName'] = 'hero';
+    const r = await importInto(
+      f,
+      f.ids.grid,
+      `<style>.hero{grid-area:hero} .side{grid-column:2}</style>` +
+        // inline sets the row only: the rule's column still applies
+        `<div class="side" data-name="Side" style="grid-row:2;width:40px;height:40px"></div>` +
+        `<div class="hero" data-name="Hero" style="width:40px;height:40px"></div>`,
+    );
+    const cellOf = (id: Uuid) =>
+      Object.values(
+        r.objects[f.ids.grid]!['layoutGridCells'] as Record<string, Record<string, unknown>>,
+      ).find((c) => (c['shapes'] as Uuid[]).includes(id));
+    expect(cellOf(r.byName('Hero'))).toMatchObject({ row: 2, column: 1, areaName: 'hero' });
+    expect(cellOf(r.byName('Side'))).toMatchObject({ row: 2, column: 2 });
+    expect(r.plan.warnings.join('\n')).not.toMatch(/not a grid line|dropped|placed in the next/);
+
+    // an area the grid lacks: said once, and the next free cell
+    const g = fixture();
+    const miss = await importInto(
+      g,
+      g.ids.grid,
+      `<style>.x{grid-area:footer}</style><div class="x" data-name="X" style="width:40px;height:40px"></div>`,
+    );
+    const said = miss.plan.warnings.filter((w) => w.includes('footer'));
+    expect(said).toEqual([
+      expect.stringMatching(/no grid area "footer".*placed in the next free cell/),
+    ]);
+  });
+
   it('a plain board takes the imports on top, in document order', async () => {
     const f = fixture();
     const r = await importInto(f, f.ids.plain, box('N1') + box('N2'));

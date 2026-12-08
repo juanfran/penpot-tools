@@ -288,10 +288,40 @@ export const WALKER_SOURCE = `
     for (const k of AUTHORED_KEYS) {
       const inline = el.style.getPropertyValue(k);
       const inlineImp = el.style.getPropertyPriority(k) === 'important';
-      if (inline && (!best[k] || best[k].rank < 1e9 || inlineImp)) out[k] = inline.trim();
-      else if (best[k]) out[k] = best[k].v;
+      let v;
+      if (inline && (!best[k] || best[k].rank < 1e9 || inlineImp)) v = inline.trim();
+      else if (best[k]) v = best[k].v;
+      if (v === undefined) continue;
+      // what the layout used: var() substituted, whatever the name
+      if (v.indexOf('var(') >= 0) v = resolveVars(el, v);
+      if (v !== null) out[k] = v;
     }
     return out;
+  }
+  // var() as Chromium substitutes it: the element's custom property, else
+  // the fallback, innermost first. null when nothing resolves: the
+  // declaration is invalid at computed-value time and the property is unset.
+  function resolveVars(el, v) {
+    let cs = null;
+    for (let guard = 0; guard < 32; guard++) {
+      const at = v.lastIndexOf('var(');
+      if (at < 0) return v;
+      let depth = 0, comma = -1, end = -1;
+      for (let i = at + 4; i < v.length; i++) {
+        const ch = v[i];
+        if (ch === '(') depth++;
+        else if (ch === ')') { if (depth === 0) { end = i; break; } depth--; }
+        else if (ch === ',' && depth === 0 && comma < 0) comma = i;
+      }
+      if (end < 0) return null;
+      const name = v.slice(at + 4, comma < 0 ? end : comma).trim();
+      cs = cs || getComputedStyle(el);
+      let sub = name.startsWith('--') ? cs.getPropertyValue(name).trim() : '';
+      if (!sub && comma >= 0) sub = v.slice(comma + 1, end).trim();
+      if (!sub) return null;
+      v = v.slice(0, at) + sub + v.slice(end + 1);
+    }
+    return null;
   }
 
   // ── 3. Origin: top-left of every visible layout box. ──────────────────
