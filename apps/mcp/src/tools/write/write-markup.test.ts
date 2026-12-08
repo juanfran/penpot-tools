@@ -136,6 +136,38 @@ describe('write_markup import: a cell that cannot be honoured lands nearest, war
   });
 });
 
+describe('write_markup patch: "new layers have ids now" only once they do (verifier c60d8ee)', () => {
+  it('a dry run and a refused patch do not say it; a written one does', async () => {
+    const s = scene();
+    h = await createTestServer({ files: [s.file] });
+    const read = await h.callTool('get_html', { shapeId: s.row, editable: true });
+    const body = read.text.slice(read.text.indexOf('<!-- penpot')).split('\n```')[0]!;
+    const added = body.replace(/(<\/div>\s*)$/, `${box('New')}$1`);
+    expect(added).toContain('data-name="New"');
+    const said = /new layers have ids now/;
+    const dry = await h.callTool('write_markup', { markup: added, dryRun: true });
+    expect(dry.isError, dry.text).toBe(false);
+    expect(dry.text, dry.text).toMatch(/\+ Row \/ New/);
+    expect(dry.text).not.toMatch(said);
+    const moved = await h.callTool('edit', {
+      ops: [{ op: 'set', ids: s.r1, props: { opacity: 0.5 } }],
+    });
+    expect(moved.isError, moved.text).toBe(false);
+    const stale = added.replace(/(data-name="R1"[^>]*style=")/, '$1opacity:0.8;');
+    const refused = await h.callTool('write_markup', { markup: stale });
+    expect(refused.isError, refused.text).toBe(true);
+    expect(refused.text).not.toMatch(said);
+    const again = await h.callTool('get_html', { shapeId: s.row, editable: true });
+    const fresh = again.text
+      .slice(again.text.indexOf('<!-- penpot'))
+      .split('\n```')[0]!
+      .replace(/(<\/div>\s*)$/, `${box('New')}$1`);
+    const ok = await h.callTool('write_markup', { markup: fresh });
+    expect(ok.isError, ok.text).toBe(false);
+    expect(ok.text).toMatch(said);
+  });
+});
+
 describe('write_markup import into a board without layout', () => {
   it('places position:absolute elements at their left/top in the board', async () => {
     const file = makeFile();
