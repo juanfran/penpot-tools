@@ -9,6 +9,7 @@
  * `publish` / `unpublish` (Penpot `set-file-shared`) and `link` / `unlink`
  * (a library in this file).
  */
+import { UUID_RE } from '@penpot-tools/penpot-model';
 import {
   ComponentError,
   fileLibraries,
@@ -136,16 +137,20 @@ export function reportLine(r: LibrarySyncReport): string {
 
 const libLabel = (l: { id: string; name: string }) => `"${l.name}" ${l.id}`;
 
-/** Plan one file's sync from `libraryIds` with every library it links loaded. */
+/**
+ * Plan one file's sync from `libraryIds` with every library it links loaded
+ * (`known`: its `fileLibraries`, when the caller has them).
+ */
 async function planFor(
   ctx: EngineContext,
   load: (id: string) => Promise<ReplicaFile>,
   fileId: string,
   libraryIds: readonly string[],
+  known?: Awaited<ReturnType<typeof fileLibraries>>,
 ) {
   const [file, linked] = await Promise.all([
     ctx.store.get(fileId as Uuid),
-    fileLibraries(clientOf(ctx), fileId as Uuid),
+    known ?? fileLibraries(clientOf(ctx), fileId as Uuid),
   ]);
   const libs = await Promise.all(linked.map((l) => load(l.id)));
   const plan = planLibrarySync(file, libs, {
@@ -246,7 +251,8 @@ export async function consumersReport(
     return `${head}.\nA file uses a library once it is published (library publish) and linked from that file (library link).`;
   let stale = 0;
   const rows = await mapLimit(refs, PARALLEL, async (ref) => {
-    const own = (await fileLibraries(client, ref.id)).find((l) => l.id === lib.id);
+    const linked = await fileLibraries(client, ref.id);
+    const own = linked.find((l) => l.id === lib.id);
     const synced = time(own?.syncedAt);
     const changed = changedSince(lib, synced);
     let line = `- "${ref.name}" ${ref.id} · synced ${own?.syncedAt ?? 'never'} · `;
@@ -255,7 +261,7 @@ export async function consumersReport(
       : 'no library asset changed since';
     if (check) {
       try {
-        const { plan } = await planFor(ctx, load, ref.id, [lib.id]);
+        const { plan } = await planFor(ctx, load, ref.id, [lib.id], linked);
         const r = plan.librarySync[0]!;
         line += `\n  ${plan.changes.length ? 'to sync' : 'nothing to sync'} ${reportLine(r)}`;
         if (plan.changes.length) stale++;
@@ -540,8 +546,6 @@ function libraryUses(file: ReplicaFile, libId: string): { copies: number; layers
   return { copies, layers };
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** `link` / `unlink` a library in the call's file. */
 async function linkOp(op: Op, args: SyncArgs): Promise<ToolResult> {
   const ids = await resolveIds({ fileId: args.fileId });
@@ -574,7 +578,7 @@ async function linkOp(op: Op, args: SyncArgs): Promise<ToolResult> {
   }
   if (linked.some((l) => l.id === want || l.name === want))
     return ok(`${label}: "${want}" is already a library of ${libLabel(file)}.`);
-  const byId = UUID.test(want);
+  const byId = UUID_RE.test(want);
   const shared = await sharedFiles(client, file.teamId);
   const hit = shared.filter((f) => (byId ? f.id === want.toLowerCase() : f.name === want));
   if (hit.length !== 1)

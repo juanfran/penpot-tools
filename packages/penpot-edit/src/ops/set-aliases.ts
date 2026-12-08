@@ -70,13 +70,13 @@ function trackTokens(v: string): string[] {
   return out;
 }
 
+/** Tracks a `repeat()` (nested or not) may expand to. */
+const MAX_TRACKS = 1000;
+
 /**
  * CSS `grid-template-columns` / `-rows` (`"1fr 200px auto 25%"`,
  * `repeat(3, 1fr)`) → Penpot grid tracks; a list of tracks passes as given.
  */
-/** Tracks a `repeat()` (nested or not) may expand to. */
-const MAX_TRACKS = 1000;
-
 function tracks(target: string): Alias {
   return (v) => {
     if (Array.isArray(v) && v.every((t) => t && typeof t === 'object')) return { [target]: v };
@@ -128,13 +128,6 @@ function length(target: string): Alias {
   };
 }
 
-function corner(target: string): Alias {
-  return (v) => {
-    const n = px(v);
-    return n === undefined || n < 0 ? 'expected a length in px' : { [target]: n };
-  };
-}
-
 function fill(v: unknown): Rec | string {
   if (v === null || v === 'none' || v === 'transparent') return { fills: [] };
   const c = typeof v === 'string' ? parseCssColor(v) : null;
@@ -172,10 +165,10 @@ const ALIASES: Record<string, Alias> = {
     const r = fourCorners(v);
     return r ? { radius: r } : 'expected 1–4 lengths in px';
   },
-  borderTopLeftRadius: corner('r1'),
-  borderTopRightRadius: corner('r2'),
-  borderBottomRightRadius: corner('r3'),
-  borderBottomLeftRadius: corner('r4'),
+  borderTopLeftRadius: length('r1'),
+  borderTopRightRadius: length('r2'),
+  borderBottomRightRadius: length('r3'),
+  borderBottomLeftRadius: length('r4'),
   background: fill,
   backgroundColor: fill,
   display: (v) =>

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
 import { compareReplicas } from '../conformance/compare.ts';
-import { executeUndo, executeWrite, stampsServerDates } from '../execute.ts';
+import { executeUndo, executeWrite } from '../execute.ts';
+import { stampsServerDates } from '../replica.ts';
 import { invertChanges } from '../inverse.ts';
 import { ReplicaStore } from '../replica.ts';
 import {

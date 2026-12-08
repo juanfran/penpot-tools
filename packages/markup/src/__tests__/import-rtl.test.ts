@@ -157,7 +157,7 @@ describe('import: justify-content on every flex direction, ltr and rtl', () => {
     expect(off).toEqual([]);
   });
 
-  it('one item with space-between packs at the flow start, as flex-start (verifier R6a)', async () => {
+  it('one item with space-between packs at the flow start, as flex-start', async () => {
     const names: string[] = [];
     const boards: string[] = [];
     for (const d of ['row', 'row-reverse', 'column', 'column-reverse'])

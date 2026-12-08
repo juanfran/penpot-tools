@@ -291,7 +291,7 @@ describe('grid layouts', () => {
       /cell row 1000000000 is past row 1000, the most a grid of 2 columns can have \(at most 1000 rows and 20000 cells: a safety bound\)/,
     );
     expect(Date.now() - t0).toBeLessThan(1000);
-    // any row within the bound, however far past the last (verifier c60d8ee: row 104 of 2)
+    // any row within the bound, however far past the last (row 104 of 2)
     const far = roundTrip(
       full,
       planEdit(full, {
@@ -302,7 +302,7 @@ describe('grid layouts', () => {
     expect(obj(far, s.p, grid.id).layoutGridRows).toHaveLength(104);
 
     // reparent with a cell into the grid the layer is already in: moved
-    // there as reorder does, its z-order and constraints untouched (verifier R4b)
+    // there as reorder does, its z-order and constraints untouched
     const before = obj(far, s.p, grid.id);
     const same = planEdit(far, {
       pageId: s.p,
@@ -320,7 +320,7 @@ describe('grid layouts', () => {
   });
 });
 
-describe('grid cell: what cannot be honoured lands nearest, warned (rule 5, verifier c60d8ee)', () => {
+describe('grid cell: what cannot be honoured lands nearest, warned (rule 5)', () => {
   /** A rows × cols grid board with every cell, `areas` naming some by `row,col`. */
   function gridBoard(rows: number, cols: number, areas: Record<string, string> = {}) {
     const cells: Record<string, Record<string, unknown>> = {};

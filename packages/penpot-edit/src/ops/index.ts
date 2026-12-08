@@ -10,9 +10,6 @@ export {
 export { SET_KEYS, replaceText } from './props.ts';
 export {
   ACTION_TYPES,
-  ANIMATION_TYPES,
-  DIRECTIONS,
-  EASINGS,
   EVENT_TYPES,
   EXPORT_FORMATS,
   OVERLAY_POSITIONS,
@@ -20,7 +17,6 @@ export {
   deleteCleanupPageChanges,
   hasDestination,
   interactionToInput,
-  normalizeUrl,
   type AnimationInput,
   type DeleteCleanup,
   type ExportInput,
@@ -30,8 +26,6 @@ export {
 export {
   assignGridCell,
   fixFlexSizing,
-  GRID_MAX_CELLS,
-  GRID_MAX_ROWS,
   gridCellProblem,
   hugAxesToFix,
   placeInGrid,

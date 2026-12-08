@@ -40,7 +40,7 @@ interface FileRow {
 
 type Rpc = <T>(method: string, body: unknown) => Promise<T>;
 
-function rpcOf(ctx: EngineContext): Rpc | undefined {
+export function rpcOf(ctx: EngineContext): Rpc | undefined {
   const rpc = ctx.client.rpc;
   if (!rpc) return undefined;
   return <T>(method: string, body: unknown) => rpc.call(ctx.client, method, body) as Promise<T>;

@@ -42,21 +42,10 @@ export {
   captureEntityPrecondition,
   capturePostconditions,
   checkPreconditions,
-  baseConflicts,
   lookupEntity,
   type PreconditionFailure,
 } from './preconditions.ts';
-export {
-  diffReplicas,
-  applyForeignRow,
-  ForeignLog,
-  MAX_FOREIGN_ENTRIES,
-  MAX_FOREIGN_TOUCHES,
-  ownWrites,
-  type EntityTouch,
-  type ForeignEntry,
-  type ChangesSince,
-} from './changelog.ts';
+export { MAX_FOREIGN_ENTRIES } from './changelog.ts';
 export { simulate, hazardsOf, validateTree, type Simulation } from './simulate.ts';
 export { partitionChanges, changeDeps, entityKey, type PartitionResult } from './partition.ts';
 export { diffOf, layerPath, withDiffNotes } from './diff.ts';
@@ -110,7 +99,6 @@ export * from './client/index.ts';
 // Planners.
 export * from './ops/index.ts';
 export * from './find/index.ts';
-export { tokenHint } from './suggest.ts';
 export * from './pages/index.ts';
 export * from './tokens/index.ts';
 export * from './library/index.ts';

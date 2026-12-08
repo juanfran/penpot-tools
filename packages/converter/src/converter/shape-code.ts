@@ -18,7 +18,7 @@ import type { Page, Shape } from '../penpot.types';
 import type { ConverterContext, FontInfo } from './types';
 import { convertPage, convertShape } from './index';
 import { cssVarIdent, cssVarKey } from './tokens';
-import { partSizes } from './code-sizes';
+import { isKeptDataAttr, partSizes, rootVarLine } from './code-sizes';
 import {
   componentsToJsx,
   referenceComponents,
@@ -28,13 +28,21 @@ import {
 import {
   applyExportPasses,
   dedupeIcons,
+  slug,
   type CodeLibrary,
   type ComponentUse,
   type IconSize,
 } from './code-export';
-import { parseFragment, serializeNodes, splitTopLevel } from './utils/html-tree';
+import {
+  compact4,
+  decodeEntities,
+  parseFragment,
+  serializeNodes,
+  splitTopLevel,
+} from './utils/html-tree';
 
 export type { CodeLibrary, ComponentUse } from './code-export';
+export { joinPath, slug } from './code-export';
 export type { ComponentDef } from './component-refs';
 export { expandComponentRefs } from './component-refs';
 
@@ -472,14 +480,7 @@ export function rootVarsCss(
   // Tailwind writes `space_md` as `space\_md`: one key per var however written
   for (const m of text.matchAll(/var\(--((?:[\w-]|\\.)+)/g)) used.add(cssVarKey(m[1]!));
   for (const name of [...used].sort()) {
-    const v = vars.get(name);
-    lines.push(
-      v === undefined
-        ? `  /* --${name}: a design token the page holds no value for (get_page_tokens) */`
-        : mixed.has(name)
-          ? `  --${name}: ${v}; /* the value most layers store; the others keep theirs (get_page_tokens has the token's) */`
-          : `  --${name}: ${v};`,
-    );
+    lines.push(rootVarLine(name, vars.get(name), mixed.has(name)));
   }
   return lines.length ? `:root {\n${lines.join('\n')}\n}` : '';
 }
@@ -545,7 +546,7 @@ async function finishCode(
     options.format === 'jsx'
       ? jsxSvgAttrs(body).replace(
           /\sstyle="([^"]*)"/g,
-          (_m, v: string) => ` style=${styleObject(decodeHtmlEntities(v))}`,
+          (_m, v: string) => ` style=${styleObject(decodeEntities(v))}`,
         )
       : body;
   // each layer's own export, read off this build (the unformatted markup)
@@ -568,15 +569,16 @@ async function finishCode(
   };
   // over the caller's budget even unformatted: formatting (most of the
   // build's time on a large page) only makes it longer
-  if (options.formatWithin !== undefined && stripped.length + css.length > options.formatWithin) {
-    const cssOut = css ? `${CSS_PREAMBLE}\n${css}` : '';
+  // the `:root` vars the code and its CSS use, then the typography classes
+  const designBlock = (code: string, cssOut: string) => {
     const typo = typographyCss(passed.typographyClasses);
-    const designCss = [
-      rootVarsCss(`${stripped}\n${cssOut}\n${typo}`, passed.vars, passed.mixed),
-      typo,
-    ]
+    return [rootVarsCss(`${code}\n${cssOut}\n${typo}`, passed.vars, passed.mixed), typo]
       .filter(Boolean)
       .join('\n');
+  };
+  if (options.formatWithin !== undefined && stripped.length + css.length > options.formatWithin) {
+    const cssOut = css ? `${CSS_PREAMBLE}\n${css}` : '';
+    const designCss = designBlock(stripped, cssOut);
     return { code: stripped, formatted: false, css: cssOut, designCss, ...rest };
   }
   const fileName = options.format === 'jsx' ? 'shape.jsx' : 'shape.html';
@@ -595,10 +597,7 @@ async function finishCode(
   const code = options.format === 'jsx' ? formatted.replace(/;\s*$/, '\n') : formatted;
   // the reset the code relies on (Tailwind's preflight already sets it)
   const cssOut = css ? `${CSS_PREAMBLE}\n${(await oxfmt.format('shape.css', css)).code}` : '';
-  const typo = typographyCss(passed.typographyClasses);
-  const designRaw = [rootVarsCss(`${code}\n${cssOut}\n${typo}`, passed.vars, passed.mixed), typo]
-    .filter(Boolean)
-    .join('\n');
+  const designRaw = designBlock(code, cssOut);
   const designCss = designRaw ? (await oxfmt.format('design.css', designRaw)).code : '';
   return { code, formatted: true, css: cssOut, designCss, ...rest };
 }
@@ -700,7 +699,7 @@ export function stylesToCssClasses(
   let next = html.replace(
     STYLE_WITH_ID_RE,
     (_match, prefix: string, shapeId: string, declarations: string, offset: number) => {
-      const decoded = compactDeclarations(decodeHtmlEntities(declarations), tagAt(html, offset));
+      const decoded = compactDeclarations(decodeEntities(declarations), tagAt(html, offset));
       if (!decoded) return prefix;
       const cls = take(decoded, slugifyName(names.get(shapeId)));
       classByShapeId[shapeId] = cls;
@@ -715,7 +714,7 @@ export function stylesToCssClasses(
   // `<div class="cancel">` becomes `class="cancel-text"`. Falls through to
   // `s-N` only when there's no parent class to anchor on.
   next = next.replace(STYLE_ATTR_RE, (_match, declarations: string, offset: number) => {
-    const decoded = compactDeclarations(decodeHtmlEntities(declarations), tagAt(next, offset));
+    const decoded = compactDeclarations(decodeEntities(declarations), tagAt(next, offset));
     if (!decoded) return '';
     const parent = findPrecedingClass(next, offset);
     const cls = take(decoded, parent ? `${parent}-text` : null);
@@ -758,16 +757,8 @@ function findPrecedingClass(html: string, offset: number): string | null {
  * layer if you want a different class name.
  */
 export function slugifyName(name: string | undefined): string | null {
-  if (!name) return null;
-  let slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  if (!slug) return null;
-  // CSS class identifiers can't start with a digit; prefix with `_` so the
-  // selector parses without quoting.
-  if (/^\d/.test(slug)) slug = `_${slug}`;
-  return slug;
+  // a leading digit gets `_`: CSS class identifiers can't start with one
+  return slug(name) || null;
 }
 
 const STYLE_ATTR_RE = /\sstyle="([^"]*)"/g;
@@ -780,7 +771,7 @@ const STYLE_ATTR_RE = /\sstyle="([^"]*)"/g;
  */
 export function stylesToTailwind(html: string, classAttr: 'class' | 'className'): string {
   return html.replace(STYLE_ATTR_RE, (_match, declarations: string, offset: number) => {
-    const decls = parseDeclarations(decodeHtmlEntities(declarations));
+    const decls = parseDeclarations(decodeEntities(declarations));
     const utilities: string[] = [];
     for (const [prop, value] of pruneDeclarations(decls, tagAt(html, offset))) {
       const util = declToTailwind(prop, value);
@@ -1090,11 +1081,7 @@ const PX_RE = /(^|[\s(,])(-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)px\b/gi;
 /** A 4-value box shorthand (`padding`, `margin`, `border-radius`) at its shortest. */
 function shortBox(v: string): string {
   const p = splitTopLevel(v, ' ');
-  if (p.length !== 4) return v;
-  const [t, r, b, l] = p;
-  if (r !== l) return v;
-  if (t !== b) return `${t} ${r} ${b}`;
-  return t === r ? t! : `${t} ${r}`;
+  return p.length === 4 ? compact4(p) : v;
 }
 
 /**
@@ -1153,7 +1140,7 @@ export function pruneDeclarations(decls: [string, string][], tagName: string): [
  */
 export function compactStyleAttrs(html: string): string {
   return html.replace(STYLE_ATTR_RE, (_match, declarations: string, offset: number) => {
-    const decoded = compactDeclarations(decodeHtmlEntities(declarations), tagAt(html, offset));
+    const decoded = compactDeclarations(decodeEntities(declarations), tagAt(html, offset));
     return decoded ? ` style="${decoded.replace(/"/g, '&quot;')}"` : '';
   });
 }
@@ -1163,14 +1150,6 @@ function compactDeclarations(style: string, tagName: string): string {
   return pruneDeclarations(parseDeclarations(style), tagName)
     .map(([p, v]) => `${p}: ${v}`)
     .join('; ');
-}
-
-function decodeHtmlEntities(s: string): string {
-  return s
-    .replace(/&quot;/g, '"')
-    .replace(/&gt;/g, '>')
-    .replace(/&lt;/g, '<')
-    .replace(/&amp;/g, '&');
 }
 
 const SVG_HYPHEN_ATTR_RE =
@@ -1196,12 +1175,5 @@ const DATA_ATTR_RE = /\s+data-[a-z][a-z0-9-]*="[^"]*"/gi;
  * they say which component a copy is.
  */
 export function stripDataAttrs(html: string): string {
-  return html.replace(DATA_ATTR_RE, (m) => (KEPT_DATA_ATTR_RE.test(m) ? m : ''));
+  return html.replace(DATA_ATTR_RE, (m) => (isKeptDataAttr(m.trim().split('=')[0]!) ? m : ''));
 }
-
-/**
- * What the code keeps for the developer: which component a copy is, and
- * the component references (definitions, their props, the uses).
- */
-const KEPT_DATA_ATTR_RE =
-  /^\s+data-(component|variant|main|define|use|text|show|slot|style-prop|p|p-[a-z0-9-]+)=/;

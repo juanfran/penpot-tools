@@ -252,11 +252,6 @@ function changeDetail(attr: string, then: string, now: string): string {
 // Entity lookup
 // ---------------------------------------------------------------------------
 
-/**
- * The thing a precondition names, as a plain record, or undefined when it
- * does not exist. Server timestamps (`modifiedAt`) are left out: they move
- * on every save and say nothing about the content.
- */
 /** Token sets, tokens and themes by id, for many lookups on one file. */
 export interface TokenIndex {
   sets: Map<Uuid, TokenSetModel>;
@@ -275,7 +270,12 @@ export function tokenIndex(file: ReplicaFile): TokenIndex {
   return idx;
 }
 
-/** `index`: a {@link tokenIndex} of `file`, for token lookups in a loop. */
+/**
+ * The thing a precondition names, as a plain record, or undefined when it
+ * does not exist. Server timestamps (`modifiedAt`) are left out: they move
+ * on every save and say nothing about the content. `index`: a
+ * {@link tokenIndex} of `file`, for token lookups in a loop.
+ */
 export function lookupEntity(
   file: ReplicaFile,
   kind: PreconditionKind,
@@ -475,9 +475,8 @@ export function checkedSinceRead(p: Precondition, removed?: ReadonlySet<string>)
   return removed?.has(entityKey(p)) || p.attrs.some((a) => !MERGED_ATTRS.has(a));
 }
 
-/** Children of `cur` that `before` did not have (added or moved in). */
 /**
- * Children of `cur` that `before` did not have and that someone else put
+ * Children of `cur` that `before` did not have (added or moved in) and that someone else put
  * there from outside what the plan deletes. Ours only when our own writes
  * created or moved them there (`ours`: `ReplicaStore.placedByUs`), never
  * because nothing says otherwise; a move by others from inside the deleted

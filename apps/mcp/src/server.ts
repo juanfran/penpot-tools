@@ -15,6 +15,7 @@ import {
   describePageCodeBundle,
   describeShapeCodeBundle,
   partAnswerOverhead,
+  type DescribeOptions,
 } from './format.ts';
 import { editableSizes, outline, SizeCache } from './outline.ts';
 import { getPageOverviewText, OVERVIEW_MAX_CHARS } from './overview-text.ts';
@@ -23,6 +24,7 @@ import { prepareOutputPath, saveBytes, saveScreenshot } from './screenshot.ts';
 import { exportTokens, pageTokensCss } from './tokens-export.ts';
 import { encodeRaster, RASTER_MIME, rasterFormatOf, type RasterFormat } from './render/encode.ts';
 import { requireSelection, requireToken, type McpSelection } from './state.ts';
+import { sessionWhy } from './call-notices.ts';
 import { registerGuideResources } from './resources.ts';
 import { withRenderPrewarm } from './render/session-prewarm.ts';
 import {
@@ -38,14 +40,7 @@ import { registerAssetTools } from './tools/assets.ts';
 import { fileStatus, registerFilesTool } from './tools/files.ts';
 import { prototypeSection } from './prototype.ts';
 import { editableMarkup, registerEngineReadTools, selectOne } from './tools/engine-read.ts';
-import {
-  pageOf,
-  resolveIds,
-  resolveReadTarget,
-  sourceText,
-  viewerNow,
-  writeWins,
-} from './tools/target.ts';
+import { pageOf, resolveIds, resolveReadTarget, viewerNow, writeWins } from './tools/target.ts';
 import { librarySummary, tokenUsageLines } from './tools/library-summary.ts';
 import { guard, isGuarded, ok, type ToolResult } from './tools/result.ts';
 import { READ_ANNOTATIONS, SAVES_FILES } from './tools/write/schemas.ts';
@@ -309,7 +304,7 @@ const GET_HTML_OUTLINE_MS = 1700;
 
 /** What calls without fileId use when the session has written: the more recent intent. */
 function sessionLine(w: AgentWrite, sel: McpSelection | undefined, viewerAt: number): string {
-  const where = `file ${w.fileId}${w.pageId ? ` page ${w.pageId}` : ''} (${sourceText({ from: 'session', why: w.why }).replace(/^session file: /, '')})`;
+  const where = `file ${w.fileId}${w.pageId ? ` page ${w.pageId}` : ''} (${sessionWhy(w.why)})`;
   return writeWins(w, sel, viewerAt)
     ? `\nsession file: ${where}; calls without fileId use it${sel && sel.fileId !== w.fileId ? ', not the viewer selection (the last write came after its last change)' : ''}.`
     : `\nsession file: ${where}; the viewer selection changed since, so calls without fileId follow the viewer.`;
@@ -475,7 +470,6 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
       });
       const pageNote = target.note ? `note: ${target.note}\n` : '';
       const commentThreads = loadPageThreads(token, target.fileId, target.pageId);
-      // the length of a part's own get_html answer (the outline's fetch calls)
       // Components inline, or each repeated one defined once: as asked, else
       // inline when it fits maxChars and references when only they do.
       const modes: ('inline' | 'reference')[] = args.components
@@ -484,18 +478,26 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
       // code over maxChars even unformatted is not formatted (an outline is
       // sent instead): its length is then a lower bound
       const formatWithin = maxChars > 0 ? maxChars : undefined;
+      const codeOptions = (components?: 'inline' | 'reference', within = formatWithin) => ({
+        format: args.format,
+        styling: args.styling,
+        includeDataAttrs: args.includeDataAttrs,
+        ...(components ? { components } : {}),
+        formatWithin: within,
+      });
+      // the length of a part's own get_html answer (the outline's fetch calls)
       const partCodeSize = async (pageId: string, id: string): Promise<number> => {
         let size = 0;
         let inline = 0;
         let atLeast = false;
         for (const components of modes) {
-          const b = await convertShapeToCode(token, target.fileId, pageId, id, {
-            format: args.format,
-            styling: args.styling,
-            includeDataAttrs: args.includeDataAttrs,
-            components,
-            formatWithin,
-          });
+          const b = await convertShapeToCode(
+            token,
+            target.fileId,
+            pageId,
+            id,
+            codeOptions(components),
+          );
           const c = await renderComments(token, b.page, await commentThreads, {
             scopeId: id,
             scopeLabel: `shape "${b.shapeName}"`,
@@ -540,177 +542,101 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
       // about the smaller of its two sizes: a definition holds every layer
       // any copy draws, and one copy of it in a part comes back inline.
       let inlineSizes: Record<string, number> | undefined;
+      const build = async (components?: 'inline' | 'reference', within = formatWithin) => {
+        const opts = codeOptions(components, within);
+        if (target.shapeId) {
+          const b = await convertShapeToCode(
+            token,
+            target.fileId,
+            target.pageId,
+            target.shapeId,
+            opts,
+          );
+          return {
+            bundle: b,
+            shown: b.shown as string[] | undefined,
+            label: `shape "${b.shapeName}"`,
+            title: `# Shape "${b.shapeName}" (${b.shapeType}, id ${b.shapeId}) — page "${b.pageName}"`,
+            describe: (o: DescribeOptions) => describeShapeCodeBundle(b, o),
+          };
+        }
+        const b = await convertPageToCode(token, target.fileId, target.pageId, opts);
+        return {
+          bundle: b,
+          shown: undefined,
+          label: `page "${b.pageName}"`,
+          title: `# Page "${b.pageName}"`,
+          describe: (o: DescribeOptions) => describePageCodeBundle(b, o),
+        };
+      };
       const partSizesOf = async (
         bundle: { sizeByShapeId: Record<string, number> },
         components: 'inline' | 'reference',
       ): Promise<Record<string, number>> => {
         if (components === 'inline') return bundle.sizeByShapeId;
-        const inline =
-          inlineSizes ??
-          (target.shapeId
-            ? await convertShapeToCode(token, target.fileId, target.pageId, target.shapeId, {
-                format: args.format,
-                styling: args.styling,
-                includeDataAttrs: args.includeDataAttrs,
-                formatWithin: 0,
-              })
-            : await convertPageToCode(token, target.fileId, target.pageId, {
-                format: args.format,
-                styling: args.styling,
-                includeDataAttrs: args.includeDataAttrs,
-                formatWithin: 0,
-              })
-          ).sizeByShapeId;
+        const inline = inlineSizes ?? (await build(undefined, 0)).bundle.sizeByShapeId;
         const out: Record<string, number> = {};
         for (const [id, n] of Object.entries(bundle.sizeByShapeId))
           out[id] = Math.min(n, inline[id] ?? n);
         return out;
       };
-      if (target.shapeId)
-        for (const components of modes) {
-          const bundle = await convertShapeToCode(
-            token,
-            target.fileId,
-            target.pageId,
-            target.shapeId,
-            {
-              format: args.format,
-              styling: args.styling,
-              includeDataAttrs: args.includeDataAttrs,
-              components,
-              formatWithin,
-            },
-          );
-          readAt = bundle.revn;
-          shown = bundle.shown;
-          const fontsCss = needFontsCss ? await bundle.buildFontsCss() : '';
-          const comments = await renderComments(token, bundle.page, await commentThreads, {
-            scopeId: target.shapeId,
-            scopeLabel: `shape "${bundle.shapeName}"`,
+      for (const components of modes) {
+        const { bundle, ...code } = await build(components);
+        readAt = bundle.revn;
+        shown = code.shown;
+        const fontsCss = needFontsCss ? await bundle.buildFontsCss() : '';
+        const comments = await renderComments(token, bundle.page, await commentThreads, {
+          ...(target.shapeId ? { scopeId: target.shapeId } : {}),
+          scopeLabel: code.label,
+          classByShapeId: bundle.classByShapeId,
+        });
+        const around =
+          comments +
+          prototypeSection(bundle.page, {
+            ...(target.shapeId ? { scopeId: target.shapeId } : {}),
             classByShapeId: bundle.classByShapeId,
           });
-          const describe = (notes: boolean) =>
-            describeShapeCodeBundle(bundle, {
-              includeFontsCss: needFontsCss,
-              fontsCss,
-              notes,
-              comments:
-                comments +
-                prototypeSection(bundle.page, {
-                  scopeId: target.shapeId,
-                  classByShapeId: bundle.classByShapeId,
-                }),
-            });
-          text = (inlineChars ? switched(inlineChars, inlineAtLeast) : '') + describe(!notesSent);
-          if (over(text.length) && components !== modes.at(-1)) {
-            inlineChars = text.length;
-            inlineAtLeast = !bundle.formatted;
-            inlineSizes = bundle.sizeByShapeId;
-            continue;
-          }
-          if (over(text.length)) {
-            readAt = undefined;
-            const around =
-              comments +
-              prototypeSection(bundle.page, {
-                scopeId: target.shapeId,
-                classByShapeId: bundle.classByShapeId,
-              });
-            const head =
-              `# Shape "${bundle.shapeName}" (${bundle.shapeType}, id ${bundle.shapeId}) — page "${bundle.pageName}"` +
-              commentCount(comments) +
-              componentsSection(bundle.components, bundle.format);
-            const short = head.replace(
-              componentsSection(bundle.components, bundle.format),
-              componentsCount(bundle.components),
-            );
-            text = await outline({
-              head: [head, short],
-              page: bundle.page,
-              fileId: target.fileId,
-              pageId: target.pageId,
-              targetId: target.shapeId,
-              sizeByShapeId: await partSizesOf(bundle, components),
-              total: text.length,
-              totalAtLeast: !bundle.formatted,
-              maxChars,
-              args: partArgs,
-              reserved: pageNote.length,
-              cache: measuredSizes.scoped(codeSizesScope(bundle.revn)),
-              deadline,
-              overhead: partAnswerOverhead(bundle, around, !notesSent),
-              measure: (id) => partCodeSize(target.pageId, id),
-            });
-          } else {
-            if (!notesSent) notesSent = true;
-          }
-          text = pageNote + text;
-          break;
-        }
-      else
-        for (const components of modes) {
-          const bundle = await convertPageToCode(token, target.fileId, target.pageId, {
-            format: args.format,
-            styling: args.styling,
-            includeDataAttrs: args.includeDataAttrs,
-            components,
-            formatWithin,
+        text =
+          (inlineChars ? switched(inlineChars, inlineAtLeast) : '') +
+          code.describe({
+            includeFontsCss: needFontsCss,
+            fontsCss,
+            notes: !notesSent,
+            comments: around,
           });
-          readAt = bundle.revn;
-          const fontsCss = needFontsCss ? await bundle.buildFontsCss() : '';
-          const comments = await renderComments(token, bundle.page, await commentThreads, {
-            scopeLabel: `page "${bundle.pageName}"`,
-            classByShapeId: bundle.classByShapeId,
-          });
-          text =
-            (inlineChars ? switched(inlineChars, inlineAtLeast) : '') +
-            describePageCodeBundle(bundle, {
-              includeFontsCss: needFontsCss,
-              fontsCss,
-              notes: !notesSent,
-              comments:
-                comments + prototypeSection(bundle.page, { classByShapeId: bundle.classByShapeId }),
-            });
-          if (over(text.length) && components !== modes.at(-1)) {
-            inlineChars = text.length;
-            inlineAtLeast = !bundle.formatted;
-            inlineSizes = bundle.sizeByShapeId;
-            continue;
-          }
-          if (over(text.length)) {
-            readAt = undefined;
-            const around =
-              comments + prototypeSection(bundle.page, { classByShapeId: bundle.classByShapeId });
-            const head =
-              `# Page "${bundle.pageName}"` +
-              commentCount(comments) +
-              componentsSection(bundle.components, bundle.format);
-            const short = head.replace(
-              componentsSection(bundle.components, bundle.format),
-              componentsCount(bundle.components),
-            );
-            text = await outline({
-              head: [head, short],
-              page: bundle.page,
-              fileId: target.fileId,
-              pageId: target.pageId,
-              sizeByShapeId: await partSizesOf(bundle, components),
-              total: text.length,
-              totalAtLeast: !bundle.formatted,
-              maxChars,
-              args: partArgs,
-              reserved: pageNote.length,
-              cache: measuredSizes.scoped(codeSizesScope(bundle.revn)),
-              deadline,
-              overhead: partAnswerOverhead(bundle, around, !notesSent),
-              measure: (id) => partCodeSize(target.pageId, id),
-            });
-          } else {
-            if (!notesSent) notesSent = true;
-          }
-          text = pageNote + text;
-          break;
+        if (over(text.length) && components !== modes.at(-1)) {
+          inlineChars = text.length;
+          inlineAtLeast = !bundle.formatted;
+          inlineSizes = bundle.sizeByShapeId;
+          continue;
         }
+        if (over(text.length)) {
+          readAt = undefined;
+          const head = code.title + commentCount(comments);
+          text = await outline({
+            head: [
+              head + componentsSection(bundle.components, bundle.format),
+              head + componentsCount(bundle.components),
+            ],
+            page: bundle.page,
+            fileId: target.fileId,
+            pageId: target.pageId,
+            ...(target.shapeId ? { targetId: target.shapeId } : {}),
+            sizeByShapeId: await partSizesOf(bundle, components),
+            total: text.length,
+            totalAtLeast: !bundle.formatted,
+            maxChars,
+            args: partArgs,
+            reserved: pageNote.length,
+            cache: measuredSizes.scoped(codeSizesScope(bundle.revn)),
+            deadline,
+            overhead: partAnswerOverhead(bundle, around, !notesSent),
+            measure: (id) => partCodeSize(target.pageId, id),
+          });
+        } else notesSent = true;
+        text = pageNote + text;
+        break;
+      }
       const ctx = await engine(token);
       if (readAt !== undefined)
         noteRead(

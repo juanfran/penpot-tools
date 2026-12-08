@@ -15,10 +15,9 @@
  * An explicit URL counts as an explicit `fileId` (`session.ts`): for that
  * call only. Explicit `pageId` / `shapeId` arguments win over the URL's.
  */
+import { UUID_RE } from '@penpot-tools/penpot-model';
 import { noteCallWarning } from './call-notices.ts';
 import { getPenpotBase } from './penpot-api.ts';
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface PenpotUrlIds {
   fileId: string;
@@ -76,13 +75,13 @@ export function parsePenpotUrl(raw: string): PenpotUrlIds {
       `fileId: a ${scheme}: link is not a Penpot link; pass an http(s) Penpot URL (address bar or "Copy link"), a "?file-id=…" fragment or the file id.`,
     );
   const { params, path, origin } = paramsOf(raw);
-  const one = (k: string) => params.get(k)?.find((v) => UUID.test(v));
+  const one = (k: string) => params.get(k)?.find((v) => UUID_RE.test(v));
   let fileId = one('file-id');
   if (!fileId) {
     // legacy `/workspace/<project-id>/<file-id>`, `/view/<file-id>`
     const seg = path.split('/').filter(Boolean);
     const at = seg.findIndex((s) => s === 'workspace' || s === 'view');
-    const ids = at >= 0 ? seg.slice(at + 1).filter((s) => UUID.test(s)) : [];
+    const ids = at >= 0 ? seg.slice(at + 1).filter((s) => UUID_RE.test(s)) : [];
     fileId = seg[at] === 'workspace' ? ids[1] : ids[0];
   }
   if (!fileId)
@@ -90,7 +89,7 @@ export function parsePenpotUrl(raw: string): PenpotUrlIds {
       `fileId: this link names no file (no file-id in it): ${raw.slice(0, 200)}. Open the file in Penpot and copy the address bar or "Copy link", or pass the file id (list_files lists them).`,
     );
   const boards = [...(params.get('board-id') ?? []), ...(params.get('frame-id') ?? [])].filter(
-    (v) => UUID.test(v),
+    (v) => UUID_RE.test(v),
   );
   const pageId = one('page-id');
   const index = params.get('index')?.[0];

@@ -39,6 +39,7 @@ import {
   type ReplicaFile,
   type Selector,
   type Uuid,
+  ROOT_ID,
 } from '@penpot-tools/penpot-edit';
 import { imageUrlFor } from '../penpot-api.ts';
 import { canRenderWithPenpot } from '../render/capabilities.ts';
@@ -77,8 +78,6 @@ interface Target {
   base: string;
   label: string;
 }
-
-const ROOT = '00000000-0000-0000-0000-000000000000';
 
 /** A name's UTF-8 bytes at most, before a `-N` suffix and `@<scale>x.<ext>`. */
 const SLUG_BYTES = 200;
@@ -171,7 +170,7 @@ function targetsOf(file: ReplicaFile, args: ExportArgs): Target[] {
       const pageId = args.pageId
         ? objectsOf(file, args.pageId)[id] && args.pageId
         : file.data.pages.find((p) => objectsOf(file, p)[id]);
-      if (!pageId || id === ROOT) missing.push(id);
+      if (!pageId || id === ROOT_ID) missing.push(id);
       else found.push({ id, pageId });
     }
     if (missing.length)

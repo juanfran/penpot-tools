@@ -36,10 +36,12 @@ import type { Shape } from '../penpot.types';
 import { pascal, RESERVED_COMPONENT_NAMES } from './code-export';
 import { escapeHtml } from './utils/html';
 import {
+  decodeEntities,
   elements,
   formatStyle,
   type HElement,
   type HNode,
+  insideSvg,
   parseFragment,
   parseStyle,
   serializeNode,
@@ -95,11 +97,6 @@ type Rec =
   | { kind: 'hidden'; site: HElement }
   | { kind: 'slot'; site: HElement; el: HElement }
   | { kind: 'alias'; from: string; to: string };
-
-function insideSvg(el: HElement): boolean {
-  for (let p = el.parent; p; p = p.parent) if (p.name === 'svg') return true;
-  return false;
-}
 
 const nodeKey = (n: HNode): string =>
   n.type === 'text'
@@ -195,13 +192,7 @@ function unify(t: HElement, c: HElement): Rec[] | null {
     return tid && cid && tid !== cid ? [{ kind: 'alias', from: cid, to: tid }] : [];
   }
   if (t.name !== c.name || !sameAttrs(t, c, IDENTITY)) return null;
-  const kids = unifyChildren(t, c);
-  if (!kids) return null;
-  const recs: Rec[] = [{ kind: 'style', site: t, decls: declsOf(c) }];
-  const tid = t.attrs.get('data-id');
-  const cid = c.attrs.get('data-id');
-  if (tid && cid && tid !== cid) recs.push({ kind: 'alias', from: cid, to: tid });
-  return recs.concat(kids);
+  return unifyRoot(t, c);
 }
 
 /** The root: its own attributes may differ (they go on each reference). */
@@ -222,14 +213,6 @@ function overlaps(a: string, b: string): boolean {
   if ((a === 'inset' && box.has(b)) || (b === 'inset' && box.has(a))) return true;
   return a.startsWith(`${b}-`) || b.startsWith(`${a}-`);
 }
-
-const decodeText = (raw: string) =>
-  raw
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&');
 
 export const camel = (name: string) => {
   const p = pascal(name);
@@ -520,7 +503,7 @@ export function referenceComponents(
         if (counts.size > 1) {
           const fallback = [...counts].sort((a, b) => b[1] - a[1])[0]![0];
           const value = new Map<HElement, string>();
-          for (const [inst, v] of tv) if (v !== fallback) value.set(inst, decodeText(v));
+          for (const [inst, v] of tv) if (v !== fallback) value.set(inst, decodeEntities(v));
           sites.push({ site, kind: 'text', prop: propName(site, 'text'), value, fallback });
         }
       }
@@ -906,7 +889,7 @@ export function componentsToJsx(markup: string, classAttr: 'class' | 'className'
         // a text's default: the definition's own (the value most copies have)
         else if (m === 'data-text')
           value = JSON.stringify(
-            decodeText(e.children.map((c) => (c.type === 'text' ? c.raw : '')).join('')),
+            decodeEntities(e.children.map((c) => (c.type === 'text' ? c.raw : '')).join('')),
           );
         else if (m === 'data-style-prop') value = '{}';
         else {

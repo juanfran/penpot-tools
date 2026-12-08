@@ -734,7 +734,7 @@ export function renameShapes(
 }
 
 /** `id` is a variant main whose set (its parent board) is one of `ids`. */
-export function variantOfSetIn(ctx: PlanContext, id: Uuid, ids: readonly Uuid[]): boolean {
+function variantOfSetIn(ctx: PlanContext, id: Uuid, ids: readonly Uuid[]): boolean {
   const s = ctx.shape(id);
   if (!s?.mainInstance || !s['variantId']) return false;
   const p = ctx.parentOf(id);
@@ -746,7 +746,7 @@ export function variantOfSetIn(ctx: PlanContext, id: Uuid, ids: readonly Uuid[])
  * component and a variant set's mains and components follow, a variant
  * main is refused.
  */
-export function renameLayer(ctx: PlanContext, id: Uuid, name: string): void {
+function renameLayer(ctx: PlanContext, id: Uuid, name: string): void {
   const label = ctx.describe(id);
   let r;
   try {

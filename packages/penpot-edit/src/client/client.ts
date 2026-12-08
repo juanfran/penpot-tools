@@ -985,14 +985,13 @@ function toJsonWire(c: Change): Change {
   };
 }
 
-/** Shape id → type for every page and component of a file. */
 /**
  * Keep the per-file shape types the validator and the wire read in step with
  * saved changes: shapes added (`add-obj`, `add-page`), retyped (`mod-obj` set
  * `type`: group ↔ bool, flatten to path, and their undo) or deleted. A later
  * write in the same session validates against the types Penpot now stores.
  */
-export function trackShapeTypes(
+function trackShapeTypes(
   types: Map<string, ShapeType>,
   changes: readonly Change[],
   pages?: Map<string, Set<string>>,
@@ -1043,6 +1042,7 @@ export function trackShapeTypes(
   }
 }
 
+/** Shape id → type for every page and component of a file. */
 function collectShapeTypes(
   data: FileData,
   pages?: Map<string, Set<string>>,

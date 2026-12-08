@@ -34,6 +34,7 @@ import {
   childIds,
   ComponentError,
   componentContainer,
+  componentFullName,
   componentShape,
   componentShapeById,
   findRefShape,
@@ -907,7 +908,7 @@ export function withComponentSync(
       }
     }
     if (synced && !components.some((c) => c.id === compId)) {
-      components.push({ id: compId, name: comp.path ? `${comp.path} / ${comp.name}` : comp.name });
+      components.push({ id: compId, name: componentFullName(comp) });
     }
   }
   return {

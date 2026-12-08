@@ -54,7 +54,6 @@ import {
 import { defaultWriteQueue, type KeyedQueue } from './queue.ts';
 import { stampsServerDates, touchedIds, type ReplicaStore } from './replica.ts';
 
-export { stampsServerDates } from './replica.ts';
 import { simulate } from './simulate.ts';
 import type {
   PenpotWriteClient,

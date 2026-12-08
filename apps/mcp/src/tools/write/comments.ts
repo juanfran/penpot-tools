@@ -21,7 +21,8 @@ import {
   type PinPlacement,
 } from '@penpot-tools/converter/comments';
 import type { Comment, CommentThread, Page } from '@penpot-tools/converter/types';
-import type { ReplicaFile } from '@penpot-tools/penpot-edit';
+import { ROOT_ID, type ReplicaFile } from '@penpot-tools/penpot-edit';
+import { UUID_RE } from '@penpot-tools/penpot-model';
 import {
   createComment,
   createCommentThread,
@@ -53,10 +54,8 @@ import { assertOps, opNames, OpsInputError } from './op-specs.ts';
 import { opSchema, WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
 
 const COMMENT_OPS = opNames('comments');
-const ROOT_ID = '00000000-0000-0000-0000-000000000000';
 /** Penpot's limit on a comment's content (`comment-max-length`). */
 export const COMMENT_MAX_LENGTH = 750;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Penpot's inline mention markup. */
 const MENTION_MARKUP_RE = /@\[[^\]]*\]\([^)]*\)/;
 /** Threads whose comments are fetched at once when looking a comment up by id. */

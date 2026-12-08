@@ -6,8 +6,8 @@
  * :reg-objects`, `update-bool-shape`). Contents are rounded to float32 where
  * Penpot packs them (`PathData`), so the results agree with the stored file.
  */
-import { identity, invert, multiply, translate, applyToPoint } from '../matrix.ts';
-import { makeSelrect, pointsCenter, pointsToSelrect, rectToPoints } from '../rect.ts';
+import { around, identity, invert, multiply, applyToPoint } from '../matrix.ts';
+import { makeSelrect, pointsCenter, pointsToSelrect, rectCenter, rectToPoints } from '../rect.ts';
 import type { Matrix, Point, Points, Selrect } from '../types.ts';
 import type { BoolType as BoolKind } from '../bool.ts';
 import { boolContent, type BoolContentReport } from './bool-content.ts';
@@ -186,21 +186,20 @@ function rectPath(s: PathSourceShape): PathSegment[] {
   return roundedRectPath(x, y, w, h, rs[0]!, rs[1]!, rs[2]!, rs[3]!);
 }
 
-function shapeTransform(s: PathSourceShape): Matrix {
-  let m = s.transform ?? identity();
-  if (s.flipX) m = multiply(m, { a: -1, b: 0, c: 0, d: 1, e: 0, f: 0 });
-  if (s.flipY) m = multiply(m, { a: 1, b: 0, c: 0, d: -1, e: 0, f: 0 });
-  return m;
+/** `m` with the shape's flips applied. */
+function flipped(s: PathSourceShape, m: Matrix): Matrix {
+  let out = m;
+  if (s.flipX) out = multiply(out, { a: -1, b: 0, c: 0, d: 1, e: 0, f: 0 });
+  if (s.flipY) out = multiply(out, { a: 1, b: 0, c: 0, d: -1, e: 0, f: 0 });
+  return out;
 }
+
+const shapeTransform = (s: PathSourceShape): Matrix => flipped(s, s.transform ?? identity());
 
 function center(s: PathSourceShape): Point {
-  const r = s.selrect ?? { x: s.x ?? 0, y: s.y ?? 0, width: s.width ?? 0, height: s.height ?? 0 };
-  return P(r.x + r.width / 2, r.y + r.height / 2);
-}
-
-/** `gmt/transform-in`: `m` with `c` as the origin. */
-function transformIn(c: Point, m: Matrix): Matrix {
-  return multiply(translate(c.x, c.y), m, translate(-c.x, -c.y));
+  return rectCenter(
+    s.selrect ?? { x: s.x ?? 0, y: s.y ?? 0, width: s.width ?? 0, height: s.height ?? 0 },
+  );
 }
 
 /**
@@ -245,9 +244,7 @@ export function shapePathContent(
           ? circlePath(s.x ?? 0, s.y ?? 0, s.width ?? 0, s.height ?? 0)
           : rectPath(s),
       );
-      return toFloat32Content(
-        transformPathContent(base, transformIn(center(s), shapeTransform(s))),
-      );
+      return toFloat32Content(transformPathContent(base, around(shapeTransform(s), center(s))));
     }
     default:
       return null;
@@ -291,29 +288,17 @@ export function pathShapeGeometry(
   s: PathSourceShape,
   content: readonly PathSegment[],
 ): PathShapeGeometry {
-  let transform = s.transform ?? identity();
-  const flip = (m: Matrix) => {
-    let out = m;
-    if (s.flipX) out = multiply(out, { a: -1, b: 0, c: 0, d: 1, e: 0, f: 0 });
-    if (s.flipY) out = multiply(out, { a: 1, b: 0, c: 0, d: -1, e: 0, f: 0 });
-    return out;
-  };
-  transform = flip(transform);
+  const transform = shapeTransform(s);
   const inverse = multiply(
-    flip(identity()),
+    flipped(s, identity()),
     s.transformInverse ?? invert(s.transform ?? identity()) ?? identity(),
   );
-  const c = s.selrect
-    ? P(s.selrect.x + s.selrect.width / 2, s.selrect.y + s.selrect.height / 2)
-    : (() => {
-        const r = pathSelrect(content);
-        return P(r.x + r.width / 2, r.y + r.height / 2);
-      })();
-  const base = transformPathContent(content, transformIn(c, inverse));
-  const tIn = transformIn(c, transform);
+  const c = rectCenter(s.selrect ?? pathSelrect(content));
+  const base = transformPathContent(content, around(inverse, c));
+  const tIn = around(transform, c);
   const points = rectToPoints(pathSelrect(base)).map((p) => applyToPoint(tIn, p)) as Points;
   const pc = pointsCenter(points);
-  const back = transformIn(pc, inverse);
+  const back = around(inverse, pc);
   const selrect =
     pointsToSelrect(points.map((p) => applyToPoint(back, p))) ?? makeSelrect(0, 0, 0.01, 0.01);
   return { selrect, points };

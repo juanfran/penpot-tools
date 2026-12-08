@@ -15,6 +15,7 @@ import {
   type ReplicaFile,
   type Selector,
   type Uuid,
+  ROOT_ID,
 } from '@penpot-tools/penpot-edit';
 import { engine, layersUnder, noteRead, rememberRead } from '../runtime.ts';
 import { requireToken } from '../state.ts';
@@ -29,8 +30,6 @@ import {
   viewerPageOf,
 } from './target.ts';
 import { READ_ANNOTATIONS } from './write/schemas.ts';
-
-const ROOT = '00000000-0000-0000-0000-000000000000';
 
 const LAYERS_PER_GROUP = 3;
 
@@ -223,7 +222,7 @@ export async function editableMarkup(args: {
     string,
     { name?: string; type?: string }
   >;
-  const target = ids.shapeId && ids.shapeId !== ROOT ? ids.shapeId : 'page';
+  const target = ids.shapeId && ids.shapeId !== ROOT_ID ? ids.shapeId : 'page';
   if (target !== 'page' && !objects[target]) {
     throw new Error(`Shape ${target} not found on page "${pageName(file, pageId)}" ${pageId}`);
   }
@@ -407,7 +406,7 @@ export function registerEngineReadTools(server: McpServer): void {
       );
       const rootIds = explicit.length
         ? explicit
-        : ids.shapeId && ids.shapeId !== ROOT
+        : ids.shapeId && ids.shapeId !== ROOT_ID
           ? [ids.shapeId]
           : undefined;
       const res = lintDesign(file, {

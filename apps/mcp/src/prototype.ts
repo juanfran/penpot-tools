@@ -8,12 +8,12 @@ import {
   hasDestination,
   interactionToInput,
   type InteractionInput,
+  ROOT_ID,
 } from '@penpot-tools/penpot-edit';
 
 type Rec = Record<string, unknown>;
 type Objects = Record<string, Rec | undefined>;
 
-const ROOT = '00000000-0000-0000-0000-000000000000';
 /** Lines of the section past which it is cut (a page can hold hundreds of links). */
 const MAX_LINES = 60;
 
@@ -121,7 +121,7 @@ function documentOrder(objects: Objects): string[] {
       walk(c);
     }
   };
-  walk(ROOT);
+  walk(ROOT_ID);
   return out;
 }
 
@@ -194,7 +194,7 @@ export function overviewPrototype(
   if (flow) flags.push(`flow-start:${flow.name}`);
   const ex = exportsOf(shape);
   if (ex.length) flags.push(`exports:${ex.map(exportLabel).join(',')}`);
-  if (shape['type'] === 'frame' && shape['hideInViewer'] === true && shape['frameId'] === ROOT)
+  if (shape['type'] === 'frame' && shape['hideInViewer'] === true && shape['frameId'] === ROOT_ID)
     flags.push('hidden-in-view');
   const list = interactionsOf(shape);
   return list.length

@@ -16,6 +16,7 @@ import {
   type TokenWritePlan,
   type WritePlan,
   type WriteResult,
+  ROOT_ID,
 } from '@penpot-tools/penpot-edit';
 import {
   advanceMarkupSnapshot,
@@ -206,7 +207,6 @@ const LAYOUT_ATTRS = new Set([
 ]);
 
 type FoldObjects = Record<string, { parentId?: string; type?: string; name?: string }>;
-const ROOT_ID = '00000000-0000-0000-0000-000000000000';
 
 /**
  * Layers a write only moved/resized (geometry and text layout, nothing the
@@ -572,13 +572,12 @@ function shotPlan(
     string,
     { parentId?: string; id: string }
   >;
-  const ROOT = '00000000-0000-0000-0000-000000000000';
   const top = (id: string): string | undefined => {
     let cur = objects[id];
     let guard = 0;
-    while (cur && cur.parentId && cur.parentId !== ROOT && guard++ < 200)
+    while (cur && cur.parentId && cur.parentId !== ROOT_ID && guard++ < 200)
       cur = objects[cur.parentId];
-    return cur && cur.id !== ROOT ? cur.id : undefined;
+    return cur && cur.id !== ROOT_ID ? cur.id : undefined;
   };
   const touched = new Set<string>();
   const seeds = plan.rootIds.length ? plan.rootIds : plan.diff.map((d) => d.id);
@@ -610,7 +609,8 @@ function shotPlan(
         }
       : { x1: b.x, y1: b.y, x2: b.x + b.width, y2: b.y + b.height };
   }
-  const rootOrder = (objects[ROOT] as unknown as { shapes?: string[] } | undefined)?.shapes ?? [];
+  const rootOrder =
+    (objects[ROOT_ID] as unknown as { shapes?: string[] } | undefined)?.shapes ?? [];
   const out: string[] = [];
   for (const id of rootOrder) {
     if (touched.has(id)) {

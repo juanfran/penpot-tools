@@ -6,9 +6,10 @@
  * attached to its result as `warning:` lines.
  */
 import { PenpotApiError, PenpotNetworkError } from '@penpot-tools/penpot-edit';
-import { callTarget, takeCallNotices, withCallNotices } from '../call-notices.ts';
+import { callTarget, sourceText, takeCallNotices, withCallNotices } from '../call-notices.ts';
 import type { McpContentBlock } from '../screenshot.ts';
 import { applyPenpotUrl } from '../penpot-url.ts';
+import { OPS_TOPIC } from './write/op-specs.ts';
 import { seeLine } from '../resources.ts';
 import { fileNotFound } from '../session.ts';
 import { explainPenpotError, noteTokenAnswer, PenpotAccessError } from '../state.ts';
@@ -40,15 +41,7 @@ export const LIST_FILES_HINT =
   'If the file was deleted or the viewer selection is stale, list_files lists the files this token can open (pass fileId/pageId).';
 
 /** The guide topic of each write tool's refusals (`penpot://guide/<topic>`). */
-const TOOL_TOPIC: Record<string, string> = {
-  write_markup: 'markup',
-  edit: 'edit',
-  pages: 'edit',
-  components: 'components',
-  tokens: 'tokens',
-  library: 'tokens',
-  comments: 'comments',
-};
+const TOOL_TOPIC: Record<string, string> = { ...OPS_TOPIC, write_markup: 'markup' };
 
 /**
  * `see: …` after a refusal: the resource that explains it, so the agent
@@ -100,14 +93,6 @@ export function errorText(err: unknown, tool: string): string {
   return `${tool}: ${err instanceof Error ? err.message : String(err)}`;
 }
 
-/** Where the call's file came from, for an error that names it. */
-const SOURCES = {
-  args: 'fileId given',
-  markup: 'markup header',
-  selection: 'viewer selection',
-  session: 'session file',
-} as const;
-
 /**
  * A "not found" error names the file the call acted on and where it came
  * from (a layer or page missing from the file the agent did not mean).
@@ -116,11 +101,7 @@ function withTarget(text: string): string {
   const t = callTarget();
   if (!t || !/not found|not on page|no longer exists/i.test(text) || text.includes(t.fileId))
     return text;
-  const how =
-    t.from === 'session'
-      ? `${SOURCES.session}: ${t.why === 'created' ? 'created by create-file' : 'the file this session last wrote to'}`
-      : SOURCES[t.from];
-  return `${text}\n(looked in file ${t.fileId}: ${how}; pass fileId for another)`;
+  return `${text}\n(looked in file ${t.fileId}: ${sourceText(t)}; pass fileId for another)`;
 }
 
 const GUARDED = new WeakSet<object>();
