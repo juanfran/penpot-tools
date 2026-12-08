@@ -182,15 +182,19 @@ export function prototypeSection(
   return `\n## Prototype\n${shown.join('\n')}`;
 }
 
-/** Overview fields of one layer: its interactions (compact, no ids) and flags. */
+/**
+ * Overview fields of one layer: its interactions (compact, no ids) and flags
+ * (`flows`: the page's {@link flowsOf}, when the caller has them).
+ */
 export function overviewPrototype(
   page: unknown,
   shape: Rec,
+  flows: readonly Flow[] = flowsOf(page),
 ): { interactions?: string[]; flags: string[] } {
   const objects = ((page as Rec | undefined)?.['objects'] ?? {}) as Objects;
   const id = String(shape['id']);
   const flags: string[] = [];
-  const flow = flowsOf(page).find((f) => f.startingFrame === id);
+  const flow = flows.find((f) => f.startingFrame === id);
   if (flow) flags.push(`flow-start:${flow.name}`);
   const ex = exportsOf(shape);
   if (ex.length) flags.push(`exports:${ex.map(exportLabel).join(',')}`);

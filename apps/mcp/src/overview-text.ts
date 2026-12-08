@@ -9,6 +9,7 @@ import type { DesignCommentThread } from '@penpot-tools/converter/comments';
 import type { Page, Shape } from '@penpot-tools/converter/types';
 import { commentCountsBySubtree } from '@penpot-tools/converter/comments';
 import { loadPageThreads, resolveDesignComments } from './comments.ts';
+import { flowsOf, type Flow } from './prototype.ts';
 import { loadPageAt } from './runtime.ts';
 import {
   ancestorNames,
@@ -53,12 +54,12 @@ const clip = (t: string, n: number) => {
   return one.length > n ? `${one.slice(0, n)}…` : one;
 };
 
+/** A layer's line without its indent and `+N inside`. */
 function layerLine(
   page: Page,
   s: Shape,
-  depth: number,
   comments: Map<string, number> | undefined,
-  collapsed: boolean,
+  flows: readonly Flow[],
 ): string {
   const r = s.selrect;
   const parts = [`${clip(s.name, NAME_CHARS)}`];
@@ -69,15 +70,14 @@ function layerLine(
   if (layout) parts.push(layout);
   const text = collectText(s, Infinity);
   if (text) parts.push(JSON.stringify(clip(text, TEXT_CHARS)));
-  const proto = shapePrototype(s, page);
+  const proto = shapePrototype(s, page, flows);
   const flags = shapeFlags(s, proto);
   if (flags) parts.push(flags.join(' '));
   if (proto?.interactions) parts.push(proto.interactions.join('; '));
   const n = comments?.get(s.id);
   if (n) parts.push(`${n} comment thread${n === 1 ? '' : 's'}`);
   parts.push(s.id);
-  const inside = collapsed ? ` · +${descendantCount(page.objects, s)} inside` : '';
-  return `${'  '.repeat(depth)}- ${parts.join(' · ')}${inside}`;
+  return parts.join(' · ');
 }
 
 interface TreeNode {
@@ -105,8 +105,21 @@ export function overviewTree(
     listedChildIds(s)
       .map((id) => page.objects[id])
       .filter((c): c is Shape => !!c);
-  const cost = (s: Shape, depth: number) =>
-    layerLine(page, s, depth, opts.comments, kids(s).length > 0).length + 1;
+  // each layer's line and count built once: the budget and the output read them
+  const flows = flowsOf(page);
+  const bodies = new Map<string, string>();
+  const counts = new Map<string, number>();
+  const inside = (s: Shape) => {
+    let n = counts.get(s.id);
+    if (n === undefined) counts.set(s.id, (n = descendantCount(page.objects, s)));
+    return n;
+  };
+  const line = (s: Shape, depth: number, collapsed: boolean) => {
+    let body = bodies.get(s.id);
+    if (body === undefined) bodies.set(s.id, (body = layerLine(page, s, opts.comments, flows)));
+    return `${'  '.repeat(depth)}- ${body}${collapsed ? ` · +${inside(s)} inside` : ''}`;
+  };
+  const cost = (s: Shape, depth: number) => line(s, depth, kids(s).length > 0).length + 1;
   let used = 0;
   let shown = 0;
   const top: TreeNode[] = [];
@@ -116,7 +129,7 @@ export function overviewTree(
   for (const id of rootIds) {
     const s = page.objects[id];
     if (!s) continue;
-    total += 1 + descendantCount(page.objects, s);
+    total += 1 + inside(s);
     const c = cost(s, 0);
     if ((used + c > opts.budget || shown >= maxLines) && top.length) {
       cut++;
@@ -140,9 +153,7 @@ export function overviewTree(
   }
   const lines: string[] = [];
   const emit = (n: TreeNode) => {
-    lines.push(
-      layerLine(page, n.shape, n.depth, opts.comments, !n.children && kids(n.shape).length > 0),
-    );
+    lines.push(line(n.shape, n.depth, !n.children && kids(n.shape).length > 0));
     n.children?.forEach(emit);
   };
   top.forEach(emit);

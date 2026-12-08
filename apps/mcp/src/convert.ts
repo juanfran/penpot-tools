@@ -23,7 +23,7 @@ import {
   loadPageAt,
 } from './runtime.ts';
 import type { DesignCommentThread } from '@penpot-tools/converter/comments';
-import { flowsOf, overviewPrototype } from './prototype.ts';
+import { flowsOf, overviewPrototype, type Flow } from './prototype.ts';
 
 /** Compact list of (family, weight, italic) tuples used by the page. Used to
  *  let the LLM know which fonts are involved without paying the ~35 KB
@@ -539,8 +539,8 @@ export function shapeFlags(
 }
 
 /** Prototype fields of a layer (flags + compact links), once per overview node. */
-export function shapePrototype(shape: Shape, page?: Page) {
-  return page ? overviewPrototype(page, shape as never) : undefined;
+export function shapePrototype(shape: Shape, page: Page, flows?: readonly Flow[]) {
+  return overviewPrototype(page, shape as never, flows);
 }
 
 export function shapeLayout(shape: Shape): string | undefined {
@@ -550,7 +550,7 @@ export function shapeLayout(shape: Shape): string | undefined {
   return layout === 'flex' ? `flex:${dir}` : 'grid';
 }
 
-function baseOverviewNode(shape: Shape, page?: Page): OverviewNode {
+function baseOverviewNode(shape: Shape, page: Page, flows: readonly Flow[]): OverviewNode {
   const node: OverviewNode = {
     id: shape.id,
     name: shape.name,
@@ -564,7 +564,7 @@ function baseOverviewNode(shape: Shape, page?: Page): OverviewNode {
   if (text) node.text = text;
   const layout = shapeLayout(shape);
   if (layout) node.layout = layout;
-  const proto = shapePrototype(shape, page);
+  const proto = shapePrototype(shape, page, flows);
   const flags = shapeFlags(shape, proto);
   if (flags) node.flags = flags;
   if (proto?.interactions) node.interactions = proto.interactions;
@@ -639,10 +639,11 @@ function tokenNames(shape: Shape): string[] | undefined {
 function buildMatch(
   objects: Record<string, Shape>,
   shape: Shape,
-  rootId?: string,
-  page?: Page,
+  rootId: string | undefined,
+  page: Page,
+  flows: readonly Flow[],
 ): OverviewMatch {
-  const node = baseOverviewNode(shape, page);
+  const node = baseOverviewNode(shape, page, flows);
   const match: OverviewMatch = {
     ...node,
     parentId: shape.parentId,
@@ -781,7 +782,7 @@ export function buildPageOverview(
   const maxResults = Math.max(1, Math.min(options.maxResults ?? 50, 200));
   const matches = matchedShapes
     .slice(0, maxResults)
-    .map((shape) => buildMatch(page.objects, shape, root?.id, page));
+    .map((shape) => buildMatch(page.objects, shape, root?.id, page, flows));
   result.search = {
     ...(query ? { query } : {}),
     ...(query ? { queryFields } : {}),
