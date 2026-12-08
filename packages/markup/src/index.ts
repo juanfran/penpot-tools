@@ -16,6 +16,7 @@ export {
 export { type InstanceReport } from './instances.ts';
 export {
   describeLanded,
+  importViewportWidth,
   planMarkupImport,
   tokenizeHint,
   type MarkupImportInput,
@@ -25,7 +26,7 @@ export { previewMarkup, type PreviewOptions } from './preview.ts';
 export { ATTR, LEGEND, ELIDED } from './dialect.ts';
 export { parseHtml, serializeNodes, type MElement, type MNode, type MText } from './html.ts';
 export { parseStyle, serializeStyle, normalizeValue } from './css.ts';
-export { defaultMeasure, type MeasureFn } from './measure.ts';
+export { defaultMeasure, PATCH_VIEWPORT_WIDTH, type MeasureFn } from './measure.ts';
 export { fileFromPage } from './fixture.ts';
 export {
   patchCssTable,

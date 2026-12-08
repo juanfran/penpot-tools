@@ -15,6 +15,7 @@
  */
 import {
   buildShapesFromHtml,
+  measuringViewportWidth,
   regObjectsChange,
   shapesToAddChanges,
   type BuildContext,
@@ -233,6 +234,15 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<Markup
     .map((s) => `${JSON.stringify(String(s!['name']))}: no width set: it took the `);
   plan.warnings = plan.warnings.filter((w) => !filled.some((p) => w.startsWith(p)));
   return plan;
+}
+
+/**
+ * The viewport width `planMarkupImport` lays `markup` out in (media queries,
+ * `vw`): on the page its `data-viewport`, else 1440; into a board the
+ * measuring default.
+ */
+export function importViewportWidth(markup: string, intoBoard: boolean): number {
+  return measuringViewportWidth(markup, { topLevel: intoBoard ? 'hug' : 'page' });
 }
 
 async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {

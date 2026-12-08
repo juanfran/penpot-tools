@@ -4,8 +4,8 @@
  * path / `file://` URL or an `http(s)` URL is read (files and the network in
  * Node, never in the measuring sandbox), checked from its bytes, uploaded to
  * the file like `upload_media` and rewritten to `penpot-media:<id>`. Only
- * what a rendered element draws in Chromium (at the widths a design may be
- * laid out at) is read, and only what the write's layers use is uploaded.
+ * what a rendered element draws in Chromium (at the write's viewport width)
+ * is read, and only what the write's layers use is uploaded.
  *
  * Limits: per image 30 MB (`upload_media`'s), 60 MB in all, 40 images per
  * call. http(s): only public addresses (`blockedAddress`), checked on the
@@ -65,8 +65,13 @@ export interface MarkupImagesOptions {
    * sure to go, returning made-up id → real id.
    */
   defer?: boolean;
-  /** The markers a rendered element draws at any of `widths` (default: Chromium, `image-decode.ts`). */
-  drawn?: (markup: string, widths: readonly number[]) => Promise<Set<number>>;
+  /**
+   * The viewport width the write lays the markup out in (its media queries
+   * resolve against it; default 1440, a page import's).
+   */
+  viewport?: number;
+  /** The markers a rendered element draws at `width` (default: Chromium, `image-decode.ts`). */
+  drawn?: (markup: string, width: number) => Promise<Set<number>>;
   /** Decodes the images before any upload (default: Chromium, `image-decode.ts`). */
   decode?: (images: ReadonlyArray<{ bytes: Uint8Array; type: string }>) => Promise<DecodeResult[]>;
   /** Test hooks: name resolution, and which addresses are refused. */
@@ -254,15 +259,12 @@ const sizeText = (n: number) =>
 const shortUrl = (u: string) =>
   u.startsWith('data:') ? `${u.slice(0, 30)}…` : u.length > 100 ? `${u.slice(0, 97)}…` : u;
 
-/** Widths a design is commonly laid out at (phone, tablet, laptop, the measurer's default). */
-const PROBE_WIDTHS = [360, 768, 1280, 2400];
-
 /**
  * The sources a layer can use: those a rendered element draws in Chromium
  * (`image-decode.ts` `drawnMarkers`: computed styles, so `display:none`,
  * overridden declarations and media that do not apply count for nothing),
- * at any width the import may lay the markup out at (`PROBE_WIDTHS` and its
- * `data-viewport`s). The write then uploads only what its layers use (`only`).
+ * laid out at the viewport width the write measures in. The write then
+ * uploads only what its layers use (`only`).
  */
 async function usedSources(
   markup: string,
@@ -275,11 +277,7 @@ async function usedSources(
     const i = index.get(url);
     return i === undefined ? undefined : `https://penpot-tools.invalid/img/${i}`;
   });
-  const viewports = [...markup.matchAll(/\sdata-viewport\s*=\s*["']?(\d+)/gi)]
-    .map((m) => Number(m[1]))
-    .filter((w) => w >= 1 && w <= 10_000);
-  const widths = [...new Set([...PROBE_WIDTHS, ...viewports])];
-  const drawn = await (opts.drawn ?? drawnMarkers)(marked, widths);
+  const drawn = await (opts.drawn ?? drawnMarkers)(marked, opts.viewport ?? 1440);
   return sources.filter((_, i) => drawn.has(i));
 }
 

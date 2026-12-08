@@ -309,6 +309,27 @@ describe('write_markup images', () => {
     expect(h.penpotClient.uploads).toHaveLength(1);
   });
 
+  it('a page without a width takes the background of its 1440 layout, not a probe width (verifier 958cdf2)', async () => {
+    const s = scene();
+    h = await createTestServer({ files: [s.file] });
+    const svg = (w: number) =>
+      `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="20"></svg>`).toString('base64')}`;
+    const markup =
+      `<style>.hero{background-image:url(${svg(32)})}` +
+      ` @media (min-width:1024px){.hero{background-image:url(${svg(33)})}}` +
+      ` @media (min-width:1366px){.hero{background-image:url(${svg(34)})}}` +
+      ` @media (min-width:1920px){.hero{background-image:url(${svg(35)})}}</style>` +
+      `<main data-name="Main"><div class="hero" data-name="HeroB" style="height:40px"></div></main>`;
+    const ok = await h.callTool('write_markup', { mode: 'import', markup });
+    expect(ok.isError, ok.text).toBe(false);
+    expect(ok.text).toMatch(/uploaded 1 image\b/);
+    expect(ok.text).not.toMatch(/is not an image of this file/);
+    const objs = objectsOf(h.penpotClient.server(s.file.id), s.file.pageId);
+    const hero = Object.values(objs).find((o) => o['name'] === 'HeroB')!;
+    const fills = hero['fills'] as Array<Record<string, any>>;
+    expect(fills.some((f) => f['fillImage']?.['width'] === 34)).toBe(true);
+  });
+
   it('a corrupt image is a warning and an empty box; the good one beside it is uploaded once (verifier R1g, R1e)', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });
