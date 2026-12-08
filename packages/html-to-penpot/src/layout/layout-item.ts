@@ -1,7 +1,7 @@
 import type { LayoutItemSizing } from '@penpot-tools/converter/types';
 import type { MeasuredNode, PickedComputedStyle } from '../types';
 import { parseNumber, parsePx } from '../build/css';
-import { ALIGN_ITEMS, mirrorAlign } from './flex';
+import { ALIGN_ITEMS, isFlex, isGrid, mirrorAlign } from './flex';
 
 export interface LayoutItemFields {
   layoutItemHSizing?: LayoutItemSizing;
@@ -313,11 +313,11 @@ export function cssCanStretch(
     return axis === 'h' && BLOCK_LEVEL.has(cs.display);
   }
   const ps = parent.computedStyle;
-  if (ps.display === 'flex' || ps.display === 'inline-flex') {
+  if (isFlex(ps)) {
     if ((axis === 'h') === isRow(ps)) return (parseNumber(cs.flexGrow) ?? 0) > 0;
     return stretch(self(cs.alignSelf) ?? ps.alignItems);
   }
-  if (ps.display === 'grid' || ps.display === 'inline-grid')
+  if (isGrid(ps))
     return axis === 'h'
       ? stretch(self(cs.justifySelf) ?? ps.justifyItems)
       : stretch(self(cs.alignSelf) ?? ps.alignItems);

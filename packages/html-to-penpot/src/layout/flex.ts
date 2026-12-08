@@ -172,20 +172,19 @@ export function flexLayoutFromComputed(
   // stays a plain row / column whose children are ordered line by line as
   // the browser drew them (`flexOrderedByLines`): Penpot reverses the whole
   // list, which would put the last items on the first line.
-  const reversed = css.startsWith('row')
-    ? rtl !== (css === 'row-reverse')
-    : css.endsWith('reverse');
   const axis = css.startsWith('row') ? 'row' : 'column';
-  const dir = flexOrderedByLines(style) ? axis : reversed ? (`${axis}-reverse` as const) : axis;
+  const byLines = flexOrderedByLines(style);
+  const dir = byLines ? axis : runsBackward(css, rtl) ? (`${axis}-reverse` as const) : axis;
   const common = commonLayoutFields(style, warnings);
   common.layoutJustifyContent = physicalJustify(style.justifyContent, css, rtl, common);
+  const justifyKw = (style.justifyContent ?? '').replace(/^(safe|unsafe)\s+/, '');
   // CSS space-between with one item falls back to flex-start: the main
   // start, the far edge of a reversed flow; Penpot packs it at its start
   // (left / top) whatever the direction
-  if ((style.justifyContent ?? '').replace(/^(safe|unsafe)\s+/, '') === 'space-between' && items) {
+  if (justifyKw === 'space-between' && items) {
     if (items.length === 1)
       common.layoutJustifyContent = physicalJustify('flex-start', css, rtl, common);
-    else if (flexOrderedByLines(style)) {
+    else if (byLines) {
       const lines = flexLines(style, items);
       if (lines.length > 1 && lines.some((l) => l.length === 1))
         warnings.push(
@@ -197,7 +196,6 @@ export function flexLayoutFromComputed(
   // takes the gap as a minimum (`add-line-spacing`); CSS adds the gap between
   // them: no mapping matches while the gap is > 0 (each item is off by less
   // than the gap)
-  const justifyKw = (style.justifyContent ?? '').replace(/^(safe|unsafe)\s+/, '');
   const mainGap = parsePx(axis === 'row' ? style.columnGap : style.rowGap) ?? 0;
   if (
     (justifyKw === 'space-around' || justifyKw === 'space-evenly') &&
@@ -226,6 +224,16 @@ export function flexLayoutFromComputed(
 }
 
 /**
+ * The main axis runs right to left (an rtl row, a ltr row-reverse) or
+ * bottom to top (a column-reverse).
+ */
+function runsBackward(flexDirection: string, rtl: boolean): boolean {
+  return flexDirection.startsWith('row')
+    ? rtl !== (flexDirection === 'row-reverse')
+    : flexDirection.endsWith('reverse');
+}
+
+/**
  * CSS `justify-content` → Penpot, by the physical edge it packs to. Penpot's
  * `start` is always the left / top edge (its reverse directions only reverse
  * the order, `layout_data.cljc`), so the keyword is resolved as CSS does:
@@ -234,7 +242,7 @@ export function flexLayoutFromComputed(
  * by the writing direction only (the right of an rtl row, never flipped by
  * a reverse); `left` / `right` physical in a row, `start` in a column.
  */
-export function physicalJustify(
+function physicalJustify(
   value: string | undefined,
   css: NonNullable<FrameLayoutFields['layoutFlexDir']>,
   rtl: boolean,
@@ -243,7 +251,7 @@ export function physicalJustify(
   const v = (value ?? 'normal').replace(/^(safe|unsafe)\s+/, '');
   const row = css.startsWith('row');
   // the physical "far" side: right (row) / bottom (column)
-  const mainStartFar = row ? rtl !== (css === 'row-reverse') : css === 'column-reverse';
+  const mainStartFar = runsBackward(css, rtl);
   const inlineStartFar = row && rtl;
   const side = (far: boolean) => (far ? 'end' : 'start');
   switch (v) {
@@ -275,9 +283,7 @@ export function physicalJustify(
  */
 export function flexOrderedByLines(style: PickedComputedStyle): boolean {
   if (!isFlex(style) || !style.flexWrap || style.flexWrap === 'nowrap') return false;
-  const css = style.flexDirection ?? 'row';
-  const rtl = style.direction === 'rtl';
-  return css.startsWith('row') ? rtl !== (css === 'row-reverse') : css.endsWith('reverse');
+  return runsBackward(style.flexDirection ?? 'row', style.direction === 'rtl');
 }
 
 /**
@@ -306,15 +312,10 @@ export interface FlexItemBox {
  * The lines of a wrapping flex board, in flow order, each in flow order:
  * an item that does not continue the flow's direction starts a line.
  */
-export function flexLines<T extends FlexItemBox>(
-  style: PickedComputedStyle,
-  items: readonly T[],
-): T[][] {
-  const row = (style.flexDirection ?? 'row').startsWith('row');
+function flexLines<T extends FlexItemBox>(style: PickedComputedStyle, items: readonly T[]): T[][] {
   const css = style.flexDirection ?? 'row';
-  const back = row
-    ? (style.direction === 'rtl') !== (css === 'row-reverse')
-    : css.endsWith('reverse');
+  const row = css.startsWith('row');
+  const back = runsBackward(css, style.direction === 'rtl');
   const lo = (r: T['rect']) => (row ? r.x : r.y);
   const hi = (r: T['rect']) => (row ? r.x + r.width : r.y + r.height);
   const lines: T[][] = [];
@@ -328,20 +329,6 @@ export function flexLines<T extends FlexItemBox>(
     prev = it;
   }
   return lines;
-}
-
-/**
- * Penpot stores flex children so that, for `row`/`column`, the LAST of
- * `shapes` is the first item on the main axis (`layout_data.cljc`:
- * `(cond->> children (not reverse?) reverse)`), and for the `-reverse`
- * directions `shapes[0]` is the item nearest the left/top edge. Checked on
- * real files (converter fixtures: `row` children have descending x,
- * `row-reverse` ascending). CSS visual order is DOM order for `row` and
- * reversed DOM order for `row-reverse`, so both cases come out as the DOM
- * order reversed.
- */
-export function flexChildrenReversed(_style: PickedComputedStyle): boolean {
-  return true;
 }
 
 /** start ↔ end (an rtl column's cross axis runs right to left). */
