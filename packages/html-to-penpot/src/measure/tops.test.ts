@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { measuringViewportWidth } from '../index';
 import type { MeasuredNode } from '../types';
 import {
   bodyAttrs,
@@ -79,5 +80,26 @@ describe('data-viewport', () => {
     expect(screenHeightIn('<body data-viewport="1280x720"><main></main></body>', 1280)).toBe(720);
     expect(screenHeightIn('<div data-viewport="390x600"></div>', 390)).toBe(600);
     expect(screenHeightIn('<main></main>', 390)).toBe(844);
+  });
+});
+
+describe('measuringViewportWidth', () => {
+  it('is the width the import lays out in: maxWidth, a top-level data-viewport, body, else 1440 on a page; 2400 into a board', () => {
+    expect(measuringViewportWidth('<main></main>', { topLevel: 'page' })).toBe(1440);
+    expect(
+      measuringViewportWidth('<body data-viewport="1024"><main></main></body>', {
+        topLevel: 'page',
+      }),
+    ).toBe(1024);
+    expect(measuringViewportWidth('<div data-viewport="390"></div>', { topLevel: 'page' })).toBe(
+      390,
+    );
+    expect(
+      measuringViewportWidth('<div data-viewport="390"></div>', {
+        topLevel: 'page',
+        maxWidth: 800,
+      }),
+    ).toBe(800);
+    expect(measuringViewportWidth('<main></main>', { topLevel: 'hug' })).toBe(2400);
   });
 });

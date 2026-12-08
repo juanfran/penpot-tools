@@ -318,6 +318,24 @@ function vhWarnings(html: string, width: number, height: number, page: boolean):
 }
 
 /**
+ * The width of the viewport `buildShapesFromHtml` measures `html` in: what
+ * its media queries and `vw` resolve against (a page import: `maxWidth`, the
+ * first top-level `data-viewport`, `<body data-viewport>`, else 1440; else
+ * `maxWidth` or the 2400 measuring default). Each artboard is laid out at
+ * its own width inside it.
+ */
+export function measuringViewportWidth(
+  html: string,
+  ctx: Pick<BuildContext, 'topLevel' | 'maxWidth'>,
+): number {
+  return viewportWidth(
+    ctx.topLevel === 'page'
+      ? (ctx.maxWidth ?? viewportsIn(html)[0] ?? bodyViewport(html) ?? DEFAULT_PAGE_WIDTH)
+      : ctx.maxWidth,
+  );
+}
+
+/**
  * `BuildContext.topLevel` → what `measureHtml` lays the top level out with:
  * the viewport (a page import: the page width, a single top-level
  * `data-viewport` wins: media queries, `vw`), the top-level layout, the width
@@ -341,6 +359,7 @@ function topLevelLayout(
     const viewports = viewportsIn(html);
     const body = bodyViewport(html);
     const width = ctx.maxWidth ?? body ?? DEFAULT_PAGE_WIDTH;
+    // (measuringViewportWidth says the same)
     const viewport = ctx.maxWidth ?? viewports[0] ?? width;
     // a screen, not the 6000px measuring page: `100vh` is a screen's height
     const height = ctx.maxHeight ?? screenHeightIn(html, viewport);

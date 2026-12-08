@@ -170,22 +170,40 @@ describe('a source is read only when a rendered element draws it (verifier 48506
     expect(r.summary).toMatch(/uploaded 2 images/);
   });
 
-  it('a responsive background is read at the widths a design may be laid out at, and uploaded only when a layer uses it', async () => {
+  it('a responsive background is read at the width the import is laid out at (verifier 958cdf2)', async () => {
+    const markup =
+      `<style>.hero{background-image:url(${svg(2)})}` +
+      ` @media (min-width:1024px){.hero{background-image:url(${svg(3)})}}` +
+      ` @media (min-width:1366px){.hero{background-image:url(${svg(4)})}}` +
+      ` @media (min-width:1920px){.hero{background-image:url(${svg(5)})}}</style>` +
+      `<main><div class="hero" style="height:10px"></div></main>`;
+    for (const [viewport, want] of [
+      [1440, 4],
+      [2400, 5],
+      [800, 2],
+    ] as const) {
+      const { got, upload } = widths();
+      const r = await uploadMarkupImages(markup, { upload, viewport });
+      expect(got, String(viewport)).toEqual([want]);
+      expect(r.failures).toEqual([]);
+    }
+  });
+
+  it('once planned, only the images the layers use are uploaded and counted', async () => {
     const { got, upload } = widths();
     const r = await uploadMarkupImages(
-      `<style>.hero{background-image:url(${svg(1)})}` +
-        ` @media (max-width:768px){.hero{background-image:url(${svg(2)})}}</style>` +
-        `<div class="hero" style="width:10px;height:10px"></div>`,
-      { upload, defer: true },
+      `<img alt="A" src="${svg(1)}"><img alt="B" src="${svg(2)}">`,
+      {
+        upload,
+        defer: true,
+      },
     );
-    // both may be drawn (a phone-width board takes the second): both read
     expect(Object.keys(r.media)).toHaveLength(2);
-    // the write's layers use one: only that one is uploaded
-    const desktop = Object.values(r.media).find((m) => m.width === 41)!;
-    r.only(new Set([desktop.id]));
+    const a = Object.values(r.media).find((m) => m.width === 41)!;
+    r.only(new Set([a.id]));
     const done = await r.commit!();
     expect(got).toEqual([1]);
-    expect(Object.keys(done.ids)).toEqual([desktop.id]);
+    expect(Object.keys(done.ids)).toEqual([a.id]);
     expect(done.summary).toMatch(/uploaded 1 image\b/);
   });
 });

@@ -240,6 +240,47 @@ describe('planMarkupImport into a board', () => {
     expect(r.plan.preconditions[0]!.attrs).toContain('layoutGridCells');
   });
 
+  it('a grid board honours the grid-row / grid-column the imported elements write; cell wins (verifier 958cdf2)', async () => {
+    const f = fixture();
+    const el = (name: string, css: string) =>
+      `<div data-name="${name}" style="${css};width:40px;height:40px;background:#ff0000"></div>`;
+    const r = await importInto(
+      f,
+      f.ids.grid,
+      el('Wide', 'grid-row:2;grid-column:1 / span 2') +
+        el('Far', 'grid-row:7;grid-column:2') +
+        // row 1 column 1 is A's: the span is kept in the next free cells
+        el('Taken', 'grid-row:1;grid-column:1 / span 2') +
+        el('Bad', 'grid-row:0'),
+    );
+    const cellOf = (id: Uuid) =>
+      Object.values(
+        r.objects[f.ids.grid]!['layoutGridCells'] as Record<string, Record<string, unknown>>,
+      ).find((c) => (c['shapes'] as Uuid[]).includes(id));
+    expect(cellOf(r.byName('Wide'))).toMatchObject({ row: 2, column: 1, columnSpan: 2 });
+    expect(cellOf(r.byName('Far'))).toMatchObject({ row: 7, column: 2 });
+    expect(cellOf(r.byName('Taken'))).toMatchObject({ row: 3, column: 1, columnSpan: 2 });
+    expect(cellOf(r.byName('Bad'))).toBeDefined();
+    const warned = r.plan.warnings.join('\n');
+    expect(warned).toMatch(
+      /"Taken".*cell row 1 \/ column 1 is taken or crosses another cell; placed with its 1 × 2 span in the next free cells \(row 3, column 1\)/,
+    );
+    expect(warned).toMatch(/"Bad".*grid-row: 0 is not a grid line/);
+
+    // an explicit cell wins over the element's styles
+    const g = fixture();
+    const c = await importInto(g, g.ids.grid, el('Cell', 'grid-row:1;grid-column:2'), {
+      cell: { row: 2, column: 2 },
+    });
+    const cells = Object.values(
+      c.objects[g.ids.grid]!['layoutGridCells'] as Record<string, Record<string, unknown>>,
+    );
+    expect(cells.find((x) => (x['shapes'] as Uuid[]).includes(c.byName('Cell')))).toMatchObject({
+      row: 2,
+      column: 2,
+    });
+  });
+
   it('a plain board takes the imports on top, in document order', async () => {
     const f = fixture();
     const r = await importInto(f, f.ids.plain, box('N1') + box('N2'));

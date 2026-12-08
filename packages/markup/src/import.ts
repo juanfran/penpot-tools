@@ -15,6 +15,7 @@
  */
 import {
   buildShapesFromHtml,
+  measuringViewportWidth,
   regObjectsChange,
   shapesToAddChanges,
   type BuildContext,
@@ -67,7 +68,7 @@ import {
   type InstanceReport,
   type InstanceSpec,
 } from './instances.ts';
-import { MarkupError, tokenResolver } from './patch.ts';
+import { gridPlaceOf, MarkupError, tokenResolver } from './patch.ts';
 import {
   DECL_ATTR,
   declarationSteps,
@@ -233,6 +234,30 @@ export async function planMarkupImport(input: MarkupImportInput): Promise<Markup
     .map((s) => `${JSON.stringify(String(s!['name']))}: no width set: it took the `);
   plan.warnings = plan.warnings.filter((w) => !filled.some((p) => w.startsWith(p)));
   return plan;
+}
+
+/** An element's computed grid placement (what its CSS, rules included, gives it), `auto` left out. */
+function computedGridDecls(style: Record<string, string | undefined>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [prop, key] of [
+    ['grid-row-start', 'gridRowStart'],
+    ['grid-row-end', 'gridRowEnd'],
+    ['grid-column-start', 'gridColumnStart'],
+    ['grid-column-end', 'gridColumnEnd'],
+  ] as const) {
+    const v = style[key]?.trim();
+    if (v && v !== 'auto') out.set(prop, v);
+  }
+  return out;
+}
+
+/**
+ * The viewport width `planMarkupImport` lays `markup` out in (media queries,
+ * `vw`): on the page its `data-viewport`, else 1440; into a board the
+ * measuring default.
+ */
+export function importViewportWidth(markup: string, intoBoard: boolean): number {
+  return measuringViewportWidth(markup, { topLevel: intoBoard ? 'hug' : 'page' });
 }
 
 async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
@@ -443,12 +468,31 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     );
   let all = changes;
   if (grid) {
-    // Next free auto cell per root, in document order (as `edit` reparents).
+    // Per root, in document order (as `edit` reparents): the `cell` argument
+    // (first root), else the cell its own grid-row / grid-column / grid-area
+    // name (as a patch reads them: rule 5, nearest valid + warning), else
+    // the next free auto cell.
     ctx.emit(...changes);
     let first = true;
     for (const c of changes as unknown as Array<Record<string, unknown>>)
       if (c['type'] === 'add-obj' && rootSet.has(c['id'] as string)) {
-        assignGridCell(ctx, parentId, c['id'] as Uuid, undefined, first ? input.cell : undefined);
+        const id = c['id'] as Uuid;
+        const node = built.measured[built.shapeToNode.get(id) ?? -1];
+        const label = `"${String((c['obj'] as Rec | undefined)?.['name'] ?? id)}"`;
+        const at =
+          first && input.cell
+            ? input.cell
+            : node
+              ? gridPlaceOf(
+                  computedGridDecls(
+                    node.computedStyle as unknown as Record<string, string | undefined>,
+                  ),
+                  ctx.shape(parentId) as Rec | undefined,
+                  (m) => warnings.push(`${label}: ${m}`),
+                  node.inlineStyle,
+                )
+              : undefined;
+        assignGridCell(ctx, parentId, id, undefined, at);
         first = false;
       }
     warnings.push(...ctx.warnings);

@@ -59,23 +59,18 @@ const DRAWN_SOURCE = `() => {
   return out;
 }`;
 
-/** Marker numbers drawn at any of `widths` (the markup laid out at each). */
-export async function drawnMarkers(
-  markup: string,
-  widths: readonly number[],
-): Promise<Set<number>> {
+/** Marker numbers drawn with the markup laid out in a `width` wide viewport. */
+export async function drawnMarkers(markup: string, width: number): Promise<Set<number>> {
   return chromium.use(async (browser) => {
-    const context = await browser.newContext({ javaScriptEnabled: false });
+    const context = await browser.newContext({
+      javaScriptEnabled: false,
+      viewport: { width, height: 900 },
+    });
     try {
       await context.route('**/*', (route) => route.abort());
       const page = await context.newPage();
       await page.setContent(markup, { waitUntil: 'domcontentloaded' });
-      const out = new Set<number>();
-      for (const width of widths) {
-        await page.setViewportSize({ width, height: 900 });
-        for (const n of await callInPage<number[]>(page, DRAWN_SOURCE)) out.add(n);
-      }
-      return out;
+      return new Set(await callInPage<number[]>(page, DRAWN_SOURCE));
     } finally {
       await context.close();
     }

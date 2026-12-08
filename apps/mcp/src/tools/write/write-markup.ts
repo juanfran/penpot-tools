@@ -2,7 +2,9 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
   describeLanded,
+  importViewportWidth,
   parseHtml,
+  PATCH_VIEWPORT_WIDTH,
   planMarkupImport,
   planMarkupPatch,
   tokenizeHint,
@@ -77,6 +79,8 @@ async function markupImages(
   ctx: EngineContext,
   fileId: string,
   dryRun: boolean | undefined,
+  /** The viewport width the write lays the markup out in. */
+  viewport: number,
 ): Promise<Awaited<ReturnType<typeof uploadMarkupImages>>> {
   let known = uploadedByHash.get(fileId);
   if (!known) uploadedByHash.set(fileId, (known = new Map()));
@@ -85,6 +89,7 @@ async function markupImages(
     known: dryRun ? new Map(known) : known,
     // uploaded only by `commit`, once the write passed every check
     defer: true,
+    viewport,
     ...(dryRun || !client.uploadMedia
       ? {}
       : {
@@ -248,8 +253,8 @@ export function registerWriteMarkupTool(server: McpServer): void {
       // uploaded and the real ids swapped in (runWrite `beforeSend`). A
       // refused call, an error or a dry run uploads nothing.
       const injected: Array<[Record<string, unknown>, string]> = [];
-      const uploadImages = async (markup: string, into: ReplicaFile[]) => {
-        const images = await markupImages(markup, ctx, ids.fileId, args.dryRun);
+      const uploadImages = async (markup: string, into: ReplicaFile[], viewport: number) => {
+        const images = await markupImages(markup, ctx, ids.fileId, args.dryRun, viewport);
         for (const file of into) {
           withUploads(file);
           for (const m of Object.values(images.media)) {
@@ -337,7 +342,11 @@ export function registerWriteMarkupTool(server: McpServer): void {
           return fail(
             `write_markup: target ${parentId} is not on page ${pageId}. Nothing was written.`,
           );
-        const images = await uploadImages(markupSrc, [current]);
+        const images = await uploadImages(
+          markupSrc,
+          [current],
+          importViewportWidth(markupSrc, parentId !== undefined),
+        );
         try {
           const fileMedia = mediaOfFile(current);
           const media = mediaForImport(images.markup, fileMedia);
@@ -480,7 +489,11 @@ export function registerWriteMarkupTool(server: McpServer): void {
             }" stays where it is (move it with edit move).`,
           );
       }
-      const images = await uploadImages(markup, base === current ? [base] : [base, current]);
+      const images = await uploadImages(
+        markup,
+        base === current ? [base] : [base, current],
+        PATCH_VIEWPORT_WIDTH,
+      );
       try {
         const plan = await planMarkupPatch({
           file: base,
