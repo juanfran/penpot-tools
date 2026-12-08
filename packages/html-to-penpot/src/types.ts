@@ -152,6 +152,18 @@ export interface TextRun {
    * `var()` tokens are read (`tokens/apply.ts`).
    */
   inlineStyles?: string[];
+  /**
+   * The same elements with their matched `<style>` rules too (only when a
+   * rule of the page uses `var()`): `rules` are the rules' declarations in
+   * cascade order (lowest first), `inline` the `style` attribute.
+   */
+  tokenSources?: TokenStyleSource[];
+}
+
+/** An element's declarations that can carry tokens: matched rules (cascade order) + inline style. */
+export interface TokenStyleSource {
+  inline: string;
+  rules?: string[];
 }
 
 /** Affine matrix, CSS order: x' = a·x + c·y + e, y' = b·x + d·y + f. */
@@ -281,6 +293,14 @@ export interface MeasuredNode {
    * authored values to surface token applications.
    */
   inlineStyle?: string;
+
+  /**
+   * Declarations (`cssText`) of the `<style>` rules matching the element, in
+   * cascade order (specificity, then source order; lowest first). Present
+   * only when some rule of the page uses `var()`: their tokens are linked
+   * like inline ones (`tokens/apply.ts`; inline wins per property).
+   */
+  ruleStyles?: string[];
 
   /** Legacy: the `data-penpot-id` attribute (only honoured with `preserveIds`). */
   preserveId?: string;

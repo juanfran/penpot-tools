@@ -231,9 +231,18 @@ does`; as a `data-type="group"` / single path nothing clips, warned). A
 are rewritten to the dashed CSS name first (`normalizeVarNames`), which the
 file's `tokensCss` defines and the linker maps back to the dotted token.
 
-`var(--x)` in inline styles → `appliedTokens` (`tokens/extract.ts` claims,
-`tokens/link.ts` linker, `tokens/apply.ts` on the tree). Declarations are
-read in order (a later literal clears an earlier token); shorthands expand
+`var(--x)` in inline styles and in matched `<style>` rules →
+`appliedTokens` (`tokens/extract.ts` claims, `tokens/link.ts` linker,
+`tokens/apply.ts` on the tree). When a rule of the page uses `var()`, the
+walker gives each node (and each text run's elements) the `cssText` of its
+matched rules in cascade order (`ruleStyles`, `TextRun.tokenSources`;
+`@media` as the viewport matches, our own forced-typography / tokens sheets
+excluded); `tokenClaimsOfCascade` reads rule declarations, then inline, then
+`!important` ones, so inline wins per property as in CSS. A `var()` rule
+that styles no layer (`:root`, `:hover` / `:focus` states, `::before`, a
+`display:none` element) is one walker warning (`N var(--…) in <style> rules
+not linked: …`); a rule matching nothing in the markup is not reported.
+Declarations are read in order (a later literal clears an earlier token); shorthands expand
 like CSS: `padding`/`margin` → `p1..p4`/`m1..m4`, `border-radius` →
 `r1..r4` (TL TR BR BL), `gap` → `rowGap`/`columnGap`, `border[-side]` /
 `outline` → `strokeColor` + `strokeWidthTop/Right/Bottom/Left` (a component

@@ -1,0 +1,222 @@
+<style>
+  .page {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xl, 40px);
+    padding: var(--space-xl, 40px);
+    background: var(--color-bg, #ffffff);
+    font-family: Inter;
+    color: var(--color-text, #111827);
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: var(--space-s, 8px);
+  }
+  .logo {
+    width: 48px;
+    height: 32px;
+    border-radius: var(--radius-s, 8px);
+    object-fit: cover;
+  }
+  .brandname {
+    font-size: var(--font-size-m, 16px);
+    font-weight: 700;
+  }
+  .hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-m, 16px);
+    text-align: center;
+  }
+  h1 {
+    margin: 0;
+    font-size: var(--font-size-xl, 40px);
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .sub {
+    margin: 0;
+    font-size: var(--font-size-m, 16px);
+    color: var(--color-muted, #6b7280);
+  }
+  .toggle {
+    display: flex;
+    gap: var(--space-xs, 4px);
+    padding: var(--space-xs, 4px);
+    border-radius: var(--radius-pill, 999px);
+    background: var(--color-surface, #f4f5f7);
+  }
+  .opt {
+    padding: var(--space-s, 8px) var(--space-m, 16px);
+    border-radius: var(--radius-pill, 999px);
+    font-size: var(--font-size-s, 14px);
+    font-weight: 600;
+    color: var(--color-muted, #6b7280);
+  }
+  .opt.on {
+    background: var(--color-bg, #ffffff);
+    color: var(--color-text, #111827);
+  }
+  .tiers {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: var(--space-l, 24px);
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-m, 16px);
+    padding: var(--space-l, 24px);
+    border-radius: var(--radius-m, 16px);
+    background: var(--color-surface, #f4f5f7);
+  }
+  .card.featured {
+    border: 2px solid var(--color-accent, #4f46e5);
+  }
+  .tier {
+    margin: 0;
+    font-size: var(--font-size-m, 16px);
+    font-weight: 600;
+  }
+  .price {
+    margin: 0;
+    font-size: var(--font-size-xl, 40px);
+    font-weight: 700;
+  }
+  .desc {
+    margin: 0;
+    font-size: var(--font-size-s, 14px);
+    color: var(--color-muted, #6b7280);
+  }
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-s, 8px);
+    font-size: var(--font-size-s, 14px);
+  }
+  .faq {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-m, 16px);
+  }
+  h2 {
+    margin: 0;
+    font-size: var(--font-size-l, 24px);
+    font-weight: 700;
+  }
+  .q {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-s, 8px);
+    padding: var(--space-m, 16px);
+    border-radius: var(--radius-s, 8px);
+    background: var(--color-surface, #f4f5f7);
+  }
+  .q p {
+    margin: 0;
+  }
+  .qt {
+    font-weight: 600;
+    font-size: var(--font-size-m, 16px);
+  }
+  .qa {
+    font-size: var(--font-size-s, 14px);
+    color: var(--color-muted, #6b7280);
+  }
+  @media (max-width: 700px) {
+    .page {
+      padding: var(--space-l, 24px);
+    }
+    .tiers {
+      grid-template-columns: 1fr;
+    }
+    h1 {
+      font-size: var(--font-size-l, 24px);
+    }
+  }
+</style>
+<div class="page" data-name="Pricing Desktop" data-viewport="1280">
+  <header class="top" data-name="Header">
+    <div class="brand" data-name="Brand">
+      <img
+        class="logo"
+        data-name="Logo"
+        src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+      /><span class="brandname" data-name="Brand name">Fernly</span>
+    </div>
+    <div data-name="Sign in"><span data-name="Label">Sign in</span></div>
+  </header>
+  <section class="hero" data-name="Hero">
+    <h1 data-name="Title" data-tokens="typography:type.heading">Simple, honest pricing</h1>
+    <p class="sub" data-name="Subtitle">Start free. Upgrade when your team grows.</p>
+    <div class="toggle" data-name="Billing toggle">
+      <span class="opt on" data-name="Monthly">Monthly</span>
+      <span class="opt" data-name="Yearly">Yearly · save 20%</span>
+    </div>
+  </section>
+  <section class="tiers" data-name="Tiers">
+    <div class="card" data-name="Card Starter">
+      <p class="tier" data-name="Tier">Starter</p>
+      <p class="price" data-name="Price">$0</p>
+      <p class="desc" data-name="Desc">For side projects.</p>
+      <ul data-name="Features">
+        <li data-name="F1">1 project</li>
+        <li data-name="F2">Community support</li>
+      </ul>
+      <div data-name="CTA" style="align-self: stretch">
+        <span data-name="Label">Start free</span>
+      </div>
+    </div>
+    <div class="card featured" data-name="Card Pro">
+      <p class="tier" data-name="Tier">Pro</p>
+      <p class="price" data-name="Price">$12</p>
+      <p class="desc" data-name="Desc">For growing teams.</p>
+      <ul data-name="Features">
+        <li data-name="F1">Unlimited projects</li>
+        <li data-name="F2">Priority support</li>
+        <li data-name="F3">Analytics</li>
+      </ul>
+      <div data-name="CTA" style="align-self: stretch"><span data-name="Label">Go Pro</span></div>
+    </div>
+    <div class="card" data-name="Card Team">
+      <p class="tier" data-name="Tier">Team</p>
+      <p class="price" data-name="Price">$49</p>
+      <p class="desc" data-name="Desc">For organisations.</p>
+      <ul data-name="Features">
+        <li data-name="F1">SSO &amp; audit log</li>
+        <li data-name="F2">Dedicated manager</li>
+      </ul>
+      <div data-name="CTA" style="align-self: stretch">
+        <span data-name="Label">Contact sales</span>
+      </div>
+    </div>
+  </section>
+  <section class="faq" data-name="FAQ">
+    <h2 data-name="FAQ title">Frequently asked questions</h2>
+    <div class="q" data-name="Q1">
+      <p class="qt" data-name="Question">Can I change plans later?</p>
+      <p class="qa" data-name="Answer">
+        Yes, upgrade or downgrade at any time; we prorate the difference.
+      </p>
+    </div>
+    <div class="q" data-name="Q2">
+      <p class="qt" data-name="Question">Is there a free trial of Pro?</p>
+      <p class="qa" data-name="Answer">Every new workspace gets 14 days of Pro, no card needed.</p>
+    </div>
+    <div class="q" data-name="Q3">
+      <p class="qt" data-name="Question">Do you offer discounts?</p>
+      <p class="qa" data-name="Answer">Non-profits and students get 50% off any paid plan.</p>
+    </div>
+  </section>
+</div>

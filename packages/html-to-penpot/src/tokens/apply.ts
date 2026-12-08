@@ -6,9 +6,9 @@
  * chip's text properties; its board keeps the box ones.
  */
 import type { Uuid } from '@penpot-tools/converter/types';
-import type { MeasuredNode, TextRun } from '../types';
+import type { MeasuredNode, TextRun, TokenStyleSource } from '../types';
 import {
-  tokenClaimsInInlineStyle,
+  tokenClaimsOfCascade,
   TEXT_TOKEN_ATTRS,
   type StyleClaims,
   type TokenClaim,
@@ -84,7 +84,7 @@ function runClaims(
   warn: (w: string) => void,
 ): TokenClaim[] {
   const real = (runs ?? []).filter((r) => r.text && r.text !== '\n');
-  if (!real.some((r) => r.inlineStyles?.length)) return base;
+  if (!real.some((r) => r.inlineStyles?.length || r.tokenSources?.length)) return base;
   const out: TokenClaim[] = base.filter((c) => c.ref && !c.attrs.length);
   const reported = new Set<string>();
   const report = (c: TokenClaim, why: string) => {
@@ -97,8 +97,10 @@ function runClaims(
   };
   const perRun = real.map((r) => {
     const list = [...base];
-    for (const st of r.inlineStyles ?? []) {
-      const c = tokenClaimsInInlineStyle(st);
+    const sources: readonly TokenStyleSource[] =
+      r.tokenSources ?? (r.inlineStyles ?? []).map((inline) => ({ inline }));
+    for (const src of sources) {
+      const c = tokenClaimsOfCascade(src.rules, src.inline);
       for (const b of c.box) if (b.ref) report(b, 'a run of a text cannot carry a box token');
       list.push(...c.text);
     }
@@ -144,7 +146,9 @@ export function linkTreeTokens(input: LinkTreeTokensInput): string[] {
   const ownOf = (n: MeasuredNode): StyleClaims => {
     let c = own.get(n.index);
     if (!c) {
-      c = n._chipSplitChild ? { box: [], text: [] } : tokenClaimsInInlineStyle(n.inlineStyle ?? '');
+      c = n._chipSplitChild
+        ? { box: [], text: [] }
+        : tokenClaimsOfCascade(n.ruleStyles, n.inlineStyle ?? '');
       own.set(n.index, c);
     }
     return c;

@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { applyChanges, planTokens } from '@penpot-tools/penpot-edit';
 import type { Change, ReplicaFile, Shape, Uuid } from '@penpot-tools/penpot-edit';
 import { frame, makeFile, rect, seed, uuid, ROOT_ID } from '@penpot-tools/penpot-edit/testing';
 import { buildTextContent } from '@penpot-tools/penpot-text';
@@ -276,4 +277,67 @@ export function modsOf(changes: readonly Change[], id: string): string[] {
   return changes
     .filter((c) => c.type === 'mod-obj' && (c as { id: string }).id === id)
     .flatMap((c) => (c as { operations: Array<{ attr: string }> }).operations.map((o) => o.attr));
+}
+
+/** The dogfood file's tokens: a core set, light / dark colour sets, one theme group. */
+export function pricingFile() {
+  const file = makeFile();
+  const plan = planTokens(file, [
+    {
+      op: 'create-set',
+      name: 'core',
+      active: true,
+      tokens: [
+        { name: 'space.xs', type: 'spacing', value: '4' },
+        { name: 'space.s', type: 'spacing', value: '8' },
+        { name: 'space.m', type: 'spacing', value: '16' },
+        { name: 'space.l', type: 'spacing', value: '24' },
+        { name: 'space.xl', type: 'spacing', value: '40' },
+        { name: 'radius.s', type: 'border-radius', value: '8' },
+        { name: 'radius.m', type: 'border-radius', value: '16' },
+        { name: 'radius.pill', type: 'border-radius', value: '999' },
+        { name: 'font.size.s', type: 'font-size', value: '14' },
+        { name: 'font.size.m', type: 'font-size', value: '16' },
+        { name: 'font.size.l', type: 'font-size', value: '24' },
+        { name: 'font.size.xl', type: 'font-size', value: '40' },
+        {
+          name: 'type.heading',
+          type: 'typography',
+          value: { fontFamily: 'Inter', fontSize: '40', fontWeight: '700', lineHeight: '1.2' },
+        },
+        {
+          name: 'type.body',
+          type: 'typography',
+          value: { fontFamily: 'Inter', fontSize: '16', fontWeight: '400', lineHeight: '1.5' },
+        },
+      ],
+    },
+    {
+      op: 'create-set',
+      name: 'mode/light',
+      tokens: [
+        { name: 'color.bg', type: 'color', value: '#FFFFFF' },
+        { name: 'color.surface', type: 'color', value: '#F4F5F7' },
+        { name: 'color.text', type: 'color', value: '#111827' },
+        { name: 'color.muted', type: 'color', value: '#6B7280' },
+        { name: 'color.accent', type: 'color', value: '#4F46E5' },
+      ],
+    },
+    {
+      op: 'create-set',
+      name: 'mode/dark',
+      tokens: [
+        { name: 'color.bg', type: 'color', value: '#0B0F19' },
+        { name: 'color.surface', type: 'color', value: '#161B26' },
+        { name: 'color.text', type: 'color', value: '#F9FAFB' },
+        { name: 'color.muted', type: 'color', value: '#9CA3AF' },
+        { name: 'color.accent', type: 'color', value: '#818CF8' },
+      ],
+    },
+    { op: 'create-theme', group: 'Mode', name: 'Light', sets: ['core', 'mode/light'] },
+    { op: 'create-theme', group: 'Mode', name: 'Dark', sets: ['core', 'mode/dark'] },
+    { op: 'activate-theme', theme: 'Mode/Light' },
+  ] as never);
+  applyChanges(file, plan.changes);
+  return file;
 }

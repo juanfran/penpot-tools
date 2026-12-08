@@ -259,7 +259,8 @@ layer each, its last flex items, next free grid cells, on top elsewhere;
 lines end with the bounds (\`at x,y w×h\`). In a flex/grid target \`flex:1\`,
 \`align-self:stretch\`, \`%\` fill. Put \`data-name\` on every element. Use
 flex/grid for structure, \`position:absolute\` for overlaps; later siblings
-paint on top. \`<style>\` blocks work, external CSS and scripts don't;
+paint on top. \`<style>\` blocks work (a rule's \`var(--token)\` links like an
+inline one; inline wins per property), external CSS and scripts don't;
 Google and Penpot fonts load. No CSS reset: as a browser shows it.
 Read it back with \`get_html({shapeId, editable:true})\` before patching.
 
