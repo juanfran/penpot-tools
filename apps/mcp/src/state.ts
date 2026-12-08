@@ -1,5 +1,5 @@
-import { readFileSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFileSync, statSync, type Stats } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { CLIENT_NAME } from './client-name.ts';
@@ -43,20 +43,16 @@ let warnedLoosePath: string | null = null;
  * users. The MCP only reads, so it warns once on stderr (stdout is the MCP
  * protocol channel) instead of changing someone else's file.
  */
-function warnIfShared(path: string): void {
+function warnIfShared(path: string, st: Stats): void {
   if (process.platform === 'win32' || warnedLoosePath === path) return;
-  try {
-    const mode = statSync(path).mode & 0o777;
-    if ((mode & 0o077) === 0) return;
-    warnedLoosePath = path;
-    process.stderr.write(
-      `[penpot-tools-mcp] Warning: ${path} has mode ${mode.toString(8).padStart(4, '0')}, so ` +
-        `other users on this machine can read the Penpot access token in it. Run ` +
-        `\`chmod 600 ${path}\` (the viewer also fixes it the next time it saves).\n`,
-    );
-  } catch {
-    /* missing file: nothing to warn about */
-  }
+  const mode = st.mode & 0o777;
+  if ((mode & 0o077) === 0) return;
+  warnedLoosePath = path;
+  process.stderr.write(
+    `[penpot-tools-mcp] Warning: ${path} has mode ${mode.toString(8).padStart(4, '0')}, so ` +
+      `other users on this machine can read the Penpot access token in it. Run ` +
+      `\`chmod 600 ${path}\` (the viewer also fixes it the next time it saves).\n`,
+  );
 }
 
 /** Test hook: let `warnIfShared` warn again. */
@@ -71,6 +67,35 @@ export function _resetStateWarnings(): void {
  */
 const lastReadable = new Map<string, McpState>();
 
+/**
+ * The state parsed from each path, by the file's stat then: a call reads the
+ * state many times, and an unchanged file is not read again. Only a file
+ * that had not changed for {@link SETTLED_MS} when it was read is kept: a
+ * file system whose timestamps are coarse can change it again within the
+ * same mtime, so a recent one is read every time.
+ */
+const parsedByStat = new Map<string, { key: string; state: McpState }>();
+const SETTLED_MS = 2_000;
+const statKey = (st: Stats) => `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+
+function unchanged(path: string, st: Stats): McpState | undefined {
+  const hit = parsedByStat.get(path);
+  return hit?.key === statKey(st) ? hit.state : undefined;
+}
+
+/** Parse what was read (`st`: the stat taken before reading it). */
+function readFrom(path: string, st: Stats, raw: string): { state: McpState; unreadable: boolean } {
+  warnIfShared(path, st);
+  const state = parsed(path, raw);
+  if (!state) {
+    parsedByStat.delete(path);
+    return failed(path, undefined);
+  }
+  if (Date.now() - st.mtimeMs > SETTLED_MS) parsedByStat.set(path, { key: statKey(st), state });
+  else parsedByStat.delete(path);
+  return { state, unreadable: false };
+}
+
 function parsed(path: string, raw: string): McpState | undefined {
   try {
     const state = JSON.parse(raw) as unknown;
@@ -84,6 +109,7 @@ function parsed(path: string, raw: string): McpState | undefined {
 
 /** A read failed: missing (empty state) or unreadable (the last state read stands). */
 function failed(path: string, err: unknown): { state: McpState; unreadable: boolean } {
+  parsedByStat.delete(path);
   if ((err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
     lastReadable.delete(path);
     return { state: {}, unreadable: false };
@@ -102,28 +128,25 @@ export async function readState(): Promise<McpState> {
  */
 export async function readStateChecked(): Promise<{ state: McpState; unreadable: boolean }> {
   const path = getStateFilePath();
-  let raw: string;
   try {
-    raw = await readFile(path, 'utf8');
+    const st = await stat(path);
+    const known = unchanged(path, st);
+    if (known) return { state: known, unreadable: false };
+    return readFrom(path, st, await readFile(path, 'utf8'));
   } catch (err) {
     return failed(path, err);
   }
-  warnIfShared(path);
-  const state = parsed(path, raw);
-  return state ? { state, unreadable: false } : failed(path, undefined);
 }
 
 /** Sync read for callers that build URLs synchronously (see `getPenpotBase`). */
 export function readStateSync(): McpState {
   const path = getStateFilePath();
-  let raw: string;
   try {
-    raw = readFileSync(path, 'utf8');
+    const st = statSync(path);
+    return unchanged(path, st) ?? readFrom(path, st, readFileSync(path, 'utf8')).state;
   } catch (err) {
     return failed(path, err).state;
   }
-  warnIfShared(path);
-  return parsed(path, raw) ?? failed(path, undefined).state;
 }
 
 // ---------------------------------------------------------------------------
