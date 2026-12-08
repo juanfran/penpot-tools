@@ -31,6 +31,7 @@ import type { HexColor, Shape, TextShape, Typography } from '../penpot.types';
 import { cssVarIdent } from './tokens';
 import { hexOpacityToCss } from './utils/color';
 import { shapeBox } from './utils/geometry';
+import { pascal } from './utils/case';
 import { num, numText, px } from './utils/css';
 import {
   compact4,
@@ -858,20 +859,6 @@ export const RESERVED_COMPONENT_NAMES = new Set([
 ]);
 
 const ICON_MIN_CHARS = 80;
-
-/** A JSX component name from a layer name (`✕`, `→`, emoji: `Icon`). */
-export function pascal(name: string): string {
-  const p = name
-    // accented letters keep their base letter (Botón → Boton, Ñandú → Nandu)
-    .normalize('NFD')
-    .replace(/\p{M}+/gu, '')
-    .replace(/[^A-Za-z0-9]+/g, ' ')
-    .split(' ')
-    .filter(Boolean)
-    .map((w) => w[0]!.toUpperCase() + w.slice(1))
-    .join('');
-  return /^[A-Z]/.test(p) ? p : `Icon${p}`;
-}
 
 /**
  * An `<svg>` drawn identically (viewBox, fill, children) at least twice is

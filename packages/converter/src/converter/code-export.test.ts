@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HexColor, Shape, Uuid } from '../penpot.types';
-import { pascal } from './code-export';
+import { pascal } from './utils/case';
 import { settleVars, shapeToCode, type CodeLibrary } from './shape-code';
 import type { ConverterContext } from './types';
 

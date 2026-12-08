@@ -33,7 +33,8 @@
  * one component dispatching on its variant properties.
  */
 import type { Shape } from '../penpot.types';
-import { pascal, RESERVED_COMPONENT_NAMES } from './code-export';
+import { RESERVED_COMPONENT_NAMES } from './code-export';
+import { camel, kebab, pascal, unkebab } from './utils/case';
 import { escapeHtml } from './utils/html';
 import {
   decodeEntities,
@@ -213,15 +214,6 @@ function overlaps(a: string, b: string): boolean {
   if ((a === 'inset' && box.has(b)) || (b === 'inset' && box.has(a))) return true;
   return a.startsWith(`${b}-`) || b.startsWith(`${a}-`);
 }
-
-export const camel = (name: string) => {
-  const p = pascal(name);
-  return p[0]!.toLowerCase() + p.slice(1);
-};
-export const kebab = (prop: string) => prop.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
-/** `eyebrow-style` (an HTML mark) → `eyebrowStyle` (the JSX prop): `kebab` undone. */
-export const unkebab = (mark: string) =>
-  mark.replace(/-([a-z0-9])/g, (_m, c: string) => c.toUpperCase());
 
 /** Props a definition never takes: React's own and what references pass. */
 const RESERVED_PROPS = new Set(['className', 'children', 'key', 'ref', 'style', 'props']);
@@ -778,9 +770,7 @@ const jsxString = (v: string) => (/^[^"{}<>&\\\n]*$/.test(v) ? `"${v}"` : `{${JS
 /** `a: 1; b-c: 2` as a JSX style object (`{{ a: "1", bC: "2" }}`). */
 export function styleObject(decls: string): string {
   const parts = parseStyle(decls).map(([p, v]) => {
-    const key = p.startsWith('--')
-      ? JSON.stringify(p)
-      : p.replace(/^-ms-/, 'ms-').replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase());
+    const key = p.startsWith('--') ? JSON.stringify(p) : unkebab(p.replace(/^-ms-/, 'ms-'));
     return `${key}: ${JSON.stringify(v)}`;
   });
   return `{{ ${parts.join(', ')} }}`;

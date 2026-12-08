@@ -1,8 +1,9 @@
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 import type { Shape, Uuid } from '../penpot.types';
-import { applyExportPasses, pascal, type CodeLibrary } from './code-export';
-import { camel, expandComponentRefs, referenceComponents } from './component-refs';
+import { applyExportPasses, type CodeLibrary } from './code-export';
+import { expandComponentRefs, referenceComponents } from './component-refs';
+import { camel, pascal } from './utils/case';
 import { convertShape } from './index';
 import { shapeToCode } from './shape-code';
 import type { ConverterContext } from './types';
