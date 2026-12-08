@@ -44,7 +44,7 @@ cells with their shapes.
 - **Round trip and undo.** An unchanged editable read sent back writes
   nothing; `undo` of a patch removes its rows.
 - **On the devenv** (when the brief forbids a second Penpot): the stdio
-  driver `tmp/verify/improvementes-december-05/c60d8ee/drv.mts` (copy it into
+  driver `tmp/verify/improvementes-december-05/485066a/drv.mts` (copy it into
   your evidence directory) creates files in the test team's Drafts and runs
   the MCP with a copied state file and its own journal:
   `npx tsx drv.mts new <label>`, `mcp <run> <tool> <json|file>`,
@@ -58,6 +58,20 @@ cells with their shapes.
 
 ## Gotchas
 
+- Proof run 2026-12-08, head `485066a`, devenv, run `20261208-105025-grid`
+  (`steps2/grid-bad.json`, `grid-place.json`, `patch-lines.json`,
+  `patch-move.json`, `span-taken.json`): malformed cells refused in < 50 ms;
+  row-only, column-only, unknown area, taken cell, column past the grid, a
+  cell on a flex parent (edit and import) written with a warning; row 104 on
+  a 2-row grid, reorder / reparent inside the own grid, patch lines (negative,
+  end-first swapped, spans with and without a start, longhands, invalid lines
+  dropped with a warning), patch moves of existing children, round trip,
+  undo pass; 1001 rows / 100000 refused fast. Fails: a span alone
+  (`cell: {rowSpan: N}` or `grid-row: span N` with no start) searches
+  linearly in N: 1e8 takes 2-3 s, 1e12 does not answer (killed after 45 s).
+  A spanning cell asked on a taken spot lands 1 × 1, the warning does not
+  say the span was dropped. `grid-row:14; grid-row:abc` drops both (CSS
+  keeps 14).
 - Proof run 2026-12-08, head `c60d8ee`, devenv, run `20261208-100904-grid`:
   edit / import validation (0, negatives, 1.5, "NaN", "2", null, Infinity,
   span 0, unknown key, `{}`, row-only, unknown area, empty area), row cap

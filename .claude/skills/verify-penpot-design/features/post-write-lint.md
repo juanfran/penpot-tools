@@ -40,7 +40,7 @@ Preconditions: `ppv doctor` prints `DOCTOR OK`; `R=$($P new-run lint)`.
 - **Large.** Import 700 clipping cards with faint texts: answer in ~3 s,
   `contrast: 700 layers …` on one line.
 - **On the devenv** (when the brief forbids a second Penpot): the stdio
-  driver `tmp/verify/improvementes-december-05/c60d8ee/drv.mts` (copy it into
+  driver `tmp/verify/improvementes-december-05/485066a/drv.mts` (copy it into
   your evidence directory) creates files in the test team's Drafts and runs
   the MCP with a copied state file and its own journal:
   `npx tsx drv.mts new <label>`, `mcp <run> <tool> <json|file>`,
@@ -51,6 +51,10 @@ Preconditions: `ppv doctor` prints `DOCTOR OK`; `R=$($P new-run lint)`.
 
 ## Gotchas
 
+- Proof run 2026-12-08, head `485066a`, devenv, run `20261208-105505-lint`
+  (`steps2/lint-play.json`, `steps2/big-play.json`): new, old (renames,
+  ±3 px, moves, unrelated move), overlaps and large (700 cards, 2 folded
+  lines, 4.6 s) pass.
 - Proof run 2026-12-08, head `c60d8ee`, devenv, run `20261208-100714-lint`:
   new (import: spill, contrast, sibling overlap; patch: contrast), old
   (rename, ±3 px resize, 2 px move, unrelated move, a patch on a layer that

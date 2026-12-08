@@ -79,7 +79,7 @@ private address)` warning.
   `confirm`, a patch over a layer changed since the read (each must leave
   the media count unchanged).
 - **On the devenv** (when the brief forbids a second Penpot): the stdio
-  driver `tmp/verify/improvementes-december-05/c60d8ee/drv.mts` (copy it into
+  driver `tmp/verify/improvementes-december-05/485066a/drv.mts` (copy it into
   your evidence directory) creates files in the test team's Drafts and runs
   the MCP with a copied state file and its own journal:
   `npx tsx drv.mts new <label>`, `mcp <run> <tool> <json|file>`,
@@ -93,6 +93,30 @@ private address)` warning.
 
 ## Gotchas
 
+- Proof run 2026-12-08, head `485066a`, devenv, run `20261208-104239-images`
+  (evidence `tmp/verify/improvementes-december-05/485066a/`; replay of the
+  `c60d8ee` requests is `steps/replay-images.json`, new probes in `steps2/`):
+  sources, dedupe, SSRF (40 + 27 spellings incl. `[::ffff:0:7f00:1]`,
+  rebinding, redirects; listener log empty), files (sparse 2 GB, 32 MB,
+  `/home/../proc`), decode, 50 MP cap by header, raw-text elements (not read,
+  text not rewritten), unmatched rules, one warning per source, 60 s cap,
+  refused calls and dry runs (no `file_media_object` row) pass. Fails:
+  images of rules that match but draw nothing are uploaded and used by no
+  layer: `display:none` (rule, inline, `hidden`, inside a hidden parent),
+  a rule overridden later or by an inline style, `@media (max-width:1px)`,
+  `@supports (display:nope)`, `<style media=print>` (`steps2/unused2.html`:
+  9 uploads, 0 image fills). An attribute value holding `<!--` or
+  `<textarea>` stops the rewrite of the `<img>`s after it (empty rects,
+  images uploaded; `steps2/cmtattr.html`). The pixel cap reads the header
+  only: a JPEG with a 0xFF fill byte before SOF (`assets/jfill.jpg`,
+  20000×20000 decoded, +3 GB) or a GIF whose frame is larger than its
+  logical screen passes. A GIF Penpot's ImageMagick rejects
+  (`InvalidColormapIndex`) passes the decode, dry run says "would upload",
+  the real call is refused after uploading the others (leftover named).
+- Agent slips with an image in the call (target not on page, `basedOn`
+  ahead, a patch over a layer changed since the read, `index` + `above`,
+  malformed `cell`, a row past the safety bound): refused, no upload,
+  `revn` unchanged (`steps2/slips.json`, `steps2/stale.json`).
 - Proof run 2026-12-08, head `c60d8ee`, devenv, run `20261208-095308-images`
   (evidence `tmp/verify/improvementes-december-05/c60d8ee/`): sources (9 →
   7 uploads), dedupe, SSRF (35 + 27 spellings incl. 6to4, Teredo, NAT64

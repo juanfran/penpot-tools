@@ -45,7 +45,7 @@ Preconditions: `ppv doctor` prints `DOCTOR OK`; `R=$($P new-run page)` and
   `space-between`. Render with `$P render` and look.
 - `$P editor $R` after the snapshots; a re-snapshot showed no item moved.
 - **On the devenv** (when the brief forbids a second Penpot): the stdio
-  driver `tmp/verify/improvementes-december-05/c60d8ee/drv.mts` (copy it into
+  driver `tmp/verify/improvementes-december-05/485066a/drv.mts` (copy it into
   your evidence directory) creates files in the test team's Drafts and runs
   the MCP with a copied state file and its own journal:
   `npx tsx drv.mts new <label>`, `mcp <run> <tool> <json|file>`,
@@ -59,6 +59,14 @@ Preconditions: `ppv doctor` prints `DOCTOR OK`; `R=$($P new-run page)` and
 
 ## Gotchas
 
+- Proof run 2026-12-08, head `485066a`, devenv, runs `20261208-105535-page`,
+  `20261208-105633-rtl`: content-box (one warning), links, nav, component
+  copies (variants too), forms, Arimo, viewport, RTL / reverse matrix
+  (22 of 436 items and 5 of 55 LTR off Chromium, every one warned) pass.
+  A copy given `style="box-sizing:border-box"` (`BtnCopy2`) is 100 wide for
+  a 124-wide main, no warning. `<input style="width:100%">` is stored fill
+  400 where Chromium draws 408 (content-box), not warned nor in
+  `penpot-deviations.md`.
 - Proof run 2026-12-08, head `c60d8ee`, devenv, runs `20261208-101144-page`,
   `20261208-101243-rtl`: content-box (warning skips form controls and
   flex-grown items, `steps/grow.html`), links, nav, components (variants
