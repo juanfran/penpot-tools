@@ -26,12 +26,11 @@ import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
 import { groupShapes, refuseCopyStructure, refuseVariant, siblingsFor } from './structure.ts';
 import {
-  assignGridCell,
   cellOf,
   cleanLoops,
-  freeGridCells,
   hasCopyAncestor,
   isGrid,
+  replaceInGrid,
   layoutItemCleanup,
   regObjects,
 } from './tree.ts';
@@ -166,8 +165,7 @@ export function booleanOp(ctx: PlanContext, ids: Uuid[], type0: unknown, name?: 
   for (const c of ordered) ctx.mod(c, layoutItemCleanup(ctx.need(c)));
   ctx.emit({ type: 'mov-objects', pageId: ctx.pageId, parentId: id, shapes: ordered } as Change);
   if (isGrid(parent)) {
-    freeGridCells(ctx, parentId, ordered);
-    assignGridCell(ctx, parentId, id, topCell);
+    replaceInGrid(ctx, parentId, ordered, id, topCell);
   }
   regObjects(ctx, [id]);
   return id;

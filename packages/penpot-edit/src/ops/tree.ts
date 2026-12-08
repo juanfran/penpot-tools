@@ -6,6 +6,7 @@
  */
 import type { Change } from '@penpot-tools/penpot-model';
 import { inComponentCopy, ROOT_ID, type ShapeRecord } from '../apply/util.ts';
+import { autoCell, sortedCells } from '../layout/grid-cells.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
 import type { Placement } from './types.ts';
@@ -282,8 +283,8 @@ export interface GridCellPlace {
  * plan, 0.1 s to encode a 3.3 MB update; past that a typo like `row: 1e9`
  * would hang the write.
  */
-export const GRID_MAX_ROWS = 1000;
-export const GRID_MAX_CELLS = 20_000;
+const GRID_MAX_ROWS = 1000;
+const GRID_MAX_CELLS = 20_000;
 
 /**
  * What is wrong with the shape of a `cell` argument, or undefined:
@@ -326,9 +327,10 @@ export function placeInGrid(
   at?: GridCellPlace,
   preferCell?: string,
 ): { attrs: Rec; note?: string } {
+  // `id` leaves the cell it holds, if any (a move within the grid)
   const cells: Record<string, Cell> = {};
   for (const [k, c] of Object.entries((grid['layoutGridCells'] ?? {}) as Record<string, Cell>))
-    cells[k] = { ...c, shapes: [...(c.shapes ?? [])] };
+    cells[k] = { ...c, shapes: (c.shapes ?? []).filter((s) => s !== id) };
   const rows = [...((grid['layoutGridRows'] as Rec[] | undefined) ?? [])];
   const cols = ((grid['layoutGridColumns'] as Rec[] | undefined) ?? []).length || 1;
   const maxRows = Math.max(rows.length, Math.min(GRID_MAX_ROWS, Math.floor(GRID_MAX_CELLS / cols)));
@@ -347,17 +349,7 @@ export function placeInGrid(
     const r = rows.length;
     for (let c = 1; c <= cols; c++) {
       const cid = newId();
-      cells[cid] = {
-        id: cid,
-        row: r,
-        rowSpan: 1,
-        column: c,
-        columnSpan: 1,
-        position: 'auto',
-        alignSelf: 'auto',
-        justifySelf: 'auto',
-        shapes: [],
-      };
+      cells[cid] = autoCell(cid, r, c);
     }
   };
   const dropRowsPast = (n: number) => {
@@ -474,11 +466,8 @@ export function placeInGrid(
   if (!target && preferCell && cells[preferCell] && free(cells[preferCell]!))
     target = cells[preferCell];
   if (!target) {
-    const order = (c: Cell) => (byRow ? [c.row, c.column] : [c.column, c.row]);
     const pick = () =>
-      Object.values(cells)
-        .filter((c) => free(c) && (c.position ?? 'auto') === 'auto')
-        .sort((a, b) => order(a)[0]! - order(b)[0]! || order(a)[1]! - order(b)[1]!)[0];
+      sortedCells(grid, cells).find((c) => free(c) && (c.position ?? 'auto') === 'auto');
     target = pick();
     if (!target) {
       addRow();
@@ -522,6 +511,23 @@ export function assignGridCell(
   const r = placeInGrid(g!, id, ctx.newId, at, preferCell);
   if (r.note) ctx.warn(`${ctx.describe(id)} in grid ${ctx.describe(gridId)}: ${r.note}`);
   ctx.mod(gridId, r.attrs);
+}
+
+/**
+ * `removed` leave the cells of grid `gridId` and `id` takes one (as
+ * {@link assignGridCell}): a layer in the place of others, or one moved to
+ * another cell.
+ */
+export function replaceInGrid(
+  ctx: PlanContext,
+  gridId: Uuid,
+  removed: Uuid[],
+  id: Uuid,
+  preferCell?: string,
+  at?: GridCellPlace,
+): void {
+  freeGridCells(ctx, gridId, removed);
+  assignGridCell(ctx, gridId, id, preferCell, at);
 }
 
 /** The grid cell holding `id`, if any. */

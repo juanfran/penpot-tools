@@ -470,8 +470,9 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   if (grid) {
     // Per root, in document order (as `edit` reparents): the `cell` argument
     // (first root), else the cell its own grid-row / grid-column / grid-area
-    // name (as a patch reads them: rule 5, nearest valid + warning), else
-    // the next free auto cell.
+    // name (as a patch reads them: an invalid declaration is dropped, a
+    // taken cell gives the nearest free one, both warned), else the next
+    // free auto cell.
     ctx.emit(...changes);
     let first = true;
     for (const c of changes as unknown as Array<Record<string, unknown>>)

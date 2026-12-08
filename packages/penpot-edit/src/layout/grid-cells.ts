@@ -14,7 +14,8 @@ import type { Uuid } from '../types.ts';
 
 type Rec = Record<string, unknown>;
 
-function sortedCells(board: ShapeRecord, cells: Record<string, Rec>): Rec[] {
+/** The cells of `board` in its flow order (by row, or by column). */
+export function sortedCells<C extends Rec>(board: ShapeRecord, cells: Record<string, C>): C[] {
   const byRow = (board['layoutGridDir'] ?? 'row') === 'row';
   const key = (c: Rec) =>
     byRow ? [Number(c['row']), Number(c['column'])] : [Number(c['column']), Number(c['row'])];
@@ -24,6 +25,19 @@ function sortedCells(board: ShapeRecord, cells: Record<string, Rec>): Rec[] {
     return a1! - b1! || a2! - b2!;
   });
 }
+
+/** A new empty `auto` cell, as Penpot adds one with a track. */
+export const autoCell = (id: string, row: number, column: number) => ({
+  id,
+  row,
+  rowSpan: 1,
+  column,
+  columnSpan: 1,
+  position: 'auto',
+  alignSelf: 'auto',
+  justifySelf: 'auto',
+  shapes: [] as string[],
+});
 
 const absent = (objects: Objects, id: Uuid) => {
   const s = objects[id];
@@ -147,17 +161,7 @@ export function resizeGridTracks(
     for (let k = 1; k <= count[other]; k++) {
       if (covered.has(k)) continue;
       const id = newId();
-      cells[id] = {
-        id,
-        [prop]: track,
-        [o.prop]: k,
-        rowSpan: 1,
-        columnSpan: 1,
-        position: 'auto',
-        alignSelf: 'auto',
-        justifySelf: 'auto',
-        shapes: [],
-      };
+      cells[id] = prop === 'row' ? autoCell(id, track, k) : autoCell(id, k, track);
     }
   };
   /** Children of the dropped cells, with the place they had. */

@@ -34,6 +34,7 @@ import {
   inCopyNotHead,
   instanceRoot,
   isGrid,
+  replaceInGrid,
   isGroupLike,
   layoutItemCleanup,
   moveChange,
@@ -138,7 +139,6 @@ export function reparent(
   }
   if (
     placement.cell &&
-    isGrid(parent) &&
     oldParents.length === 1 &&
     oldParents[0] === parentId &&
     placement.index === undefined &&
@@ -243,8 +243,7 @@ function moveToCell(
   cell: NonNullable<Placement['cell']>,
 ): void {
   if (ids.length !== 1) ctx.fail('cell: move one layer at a time');
-  freeGridCells(ctx, gridId, ids);
-  assignGridCell(ctx, gridId, ids[0]!, undefined, cell);
+  replaceInGrid(ctx, gridId, ids, ids[0]!, undefined, cell);
 }
 
 export function reorder(
@@ -617,8 +616,7 @@ export function groupShapes(ctx: PlanContext, ids: Uuid[], name?: string): Uuid 
   const empty = emptyGroupsAfter(ctx, ordered, parentId);
   ctx.emit({ type: 'mov-objects', pageId: ctx.pageId, parentId: id, shapes: ordered } as Change);
   if (isGrid(parent)) {
-    freeGridCells(ctx, parentId, ordered);
-    assignGridCell(ctx, parentId, id, topCell);
+    replaceInGrid(ctx, parentId, ordered, id, topCell);
   }
   for (const e of empty)
     if (ctx.shape(e)) ctx.emit({ type: 'del-obj', pageId: ctx.pageId, id: e } as Change);
@@ -743,8 +741,7 @@ export function wrapInBoard(
     index: 0,
   } as Change);
   if (isGrid(parent)) {
-    freeGridCells(ctx, parentId, ordered);
-    assignGridCell(ctx, parentId, id, topCell);
+    replaceInGrid(ctx, parentId, ordered, id, topCell);
   }
   for (const e of empty)
     if (ctx.shape(e)) ctx.emit({ type: 'del-obj', pageId: ctx.pageId, id: e } as Change);
