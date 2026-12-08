@@ -198,7 +198,7 @@ pass `fileId` to the tools (and `pageId` for any page but the first).
 
 `fileId` also takes a Penpot link (`src/penpot-url.ts`): the workspace
 address bar or "Copy link" (`?screen=workspace&file-id=…&page-id=…&board-id=…`,
-Penpot 2.x `#/workspace?…`, legacy `#/workspace/<project>/<file>`), and view
+Penpot 2.x `#/workspace?…`), and view
 mode (`#/view?file-id=…&page-id=…&frame-id=…`; an `index` alone is not
 resolved: said in a warning). The link's page fills `pageId`, its boards
 `shapeIds` (`lint`, `download_asset`) or `shapeId` (the first; `get_screenshot`

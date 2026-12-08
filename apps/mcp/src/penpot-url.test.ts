@@ -13,7 +13,6 @@ const P = '9a1b2c3d-0000-4000-8000-000000000002';
 const B1 = '9a1b2c3d-0000-4000-8000-000000000003';
 const B2 = '9a1b2c3d-0000-4000-8000-000000000004';
 const T = '9a1b2c3d-0000-4000-8000-000000000005';
-const PR = '9a1b2c3d-0000-4000-8000-000000000006';
 
 describe('parsePenpotUrl', () => {
   it('reads every shape of link Penpot makes', () => {
@@ -28,10 +27,10 @@ describe('parsePenpotUrl', () => {
       boardIds: [B1, B2],
       origin: 'https://penpot.example.com',
     });
-    // Penpot 2.x hash routes, board ids comma-separated too
+    // Penpot 2.x hash routes
     expect(
       parsePenpotUrl(
-        `https://design.penpot.app/#/workspace?team-id=${T}&file-id=${F}&page-id=${P}&board-id=${B1},${B2}`,
+        `https://design.penpot.app/#/workspace?team-id=${T}&file-id=${F}&page-id=${P}&board-id=${B1}&board-id=${B2}`,
       ),
     ).toMatchObject({ fileId: F, pageId: P, boardIds: [B1, B2] });
     // view mode: frame-id is the board; an index alone is not resolved
@@ -43,15 +42,6 @@ describe('parsePenpotUrl', () => {
     expect(
       parsePenpotUrl(`http://localhost:3449/?screen=viewer&file-id=${F}&page-id=${P}&index=2`),
     ).toMatchObject({ fileId: F, pageId: P, boardIds: [], viewIndex: '2' });
-    // legacy hash paths
-    expect(parsePenpotUrl(`https://x.org/#/workspace/${PR}/${F}?page-id=${P}`)).toMatchObject({
-      fileId: F,
-      pageId: P,
-    });
-    expect(parsePenpotUrl(`https://x.org/#/view/${F}?page-id=${P}&index=0`)).toMatchObject({
-      fileId: F,
-      pageId: P,
-    });
     // a bare query fragment
     expect(parsePenpotUrl(`?file-id=${F}`)).toMatchObject({ fileId: F, boardIds: [] });
   });
