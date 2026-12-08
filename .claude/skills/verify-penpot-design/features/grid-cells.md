@@ -52,12 +52,23 @@ cells with their shapes.
   (`file_media_object` rows from `penpotdev-infra-postgres-1`), `del <run>`.
   Render with `get_screenshot` (Penpot's render page, wasm renderer there);
   the editor cannot be opened (no session cookie for the token).
+- **Span on a taken spot.** On a full first row: import `cell {row:1,
+column:1, rowSpan:2, columnSpan:2}`, a patch `grid-row:1 / span 2;
+grid-column:2 / span 2` and `grid-area:1 / 1 / span 2 / span 3`, `edit
+reparent` with `{row:1, column:2, columnSpan:2}`, and `columnSpan:4` on 3
+  columns (nothing fits: 1 × 1, "its span dropped"). Also import markup whose
+  root carries `grid-row` / `grid-column` (ignored without warning at `958cdf2`).
 - **Longhands.** Patch `grid-row-start`, `grid-row-end`, `grid-column-end`
   one by one (`0`, `span 0`, `abc`, `-20`), not only the shorthands, and a
   `cell` on a flex parent (`reparent` / import into a non-grid board).
 
 ## Gotchas
 
+- Proof run 2026-12-08, head `958cdf2`, devenv, run `20261208-111840-grid`
+  (`steps/grid.json`, `grid2.json`): each span kept in the first free block
+  in flow order, rows grown, warning names the cell; `columnSpan:4` placed
+  1 × 1 with "its span dropped"; round trip writes nothing. Import roots'
+  own `grid-row` / `grid-column` are ignored silently.
 - Proof run 2026-12-08, head `485066a`, devenv, run `20261208-105025-grid`
   (`steps2/grid-bad.json`, `grid-place.json`, `patch-lines.json`,
   `patch-move.json`, `span-taken.json`): malformed cells refused in < 50 ms;

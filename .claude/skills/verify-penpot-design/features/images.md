@@ -87,12 +87,31 @@ private address)` warning.
   (`file_media_object` rows from `penpotdev-infra-postgres-1`), `del <run>`.
   Render with `get_screenshot` (Penpot's render page, wasm renderer there);
   the editor cannot be opened (no session cookie for the token).
+- **Unused images** (what layers draw, not what CSS mentions): `display:none`
+  (rule, inline, `hidden` on `<img>` and `<div>`, inside a hidden parent),
+  a declaration overridden by a later rule or by inline style, `@media
+(max-width:1px)`, `@supports (display:nope)`, `<style media=print>`; then
+  a copied landing page (hidden burger + mobile menu, hidden modal,
+  `:hover` bg, `@media print`, mobile/desktop/1920 hero, `<picture>` with a
+  mobile `<source>`, `loading=lazy` far below): dry run and real count
+  match, `file_media_object` holds only the used names. **Also a breakpoint
+  between the probe widths and the layout viewport** (default page 1440:
+  `@media (min-width:1366px)` overridden at `1920px`): the layer's image
+  must still upload (at `958cdf2` it is dropped, `PROBE_WIDTHS` lacks 1440).
 - **Refused at send time.** One call with a new valid PNG _before_ a PNG
   signature followed by junk (`corrupt.png`): the whole call is refused by
   Penpot's `invalid-image`, then count `file_media_object` rows.
 
 ## Gotchas
 
+- Proof run 2026-12-08, head `958cdf2`, devenv, run `20261208-111557-images`
+  (evidence `tmp/verify/improvementes-december-05/958cdf2/`, `steps/unused.json`,
+  `page.json`, `breakpoints.json`, `target.json`, `regress.json`,
+  `timing.json`): every hidden / overridden / non-applying case uploads 0;
+  the landing page uploads exactly 6 (z11 z16 z20 z23 z25 z28), dry = real.
+  Fails: default-1440 page with a 1366 + 1920 hero → `uploaded 0`, HeroB
+  empty, warning "is not an image of this file". Warm dry run: no images
+  0.17 s, 6 local images 0.25 s.
 - Proof run 2026-12-08, head `485066a`, devenv, run `20261208-104239-images`
   (evidence `tmp/verify/improvementes-december-05/485066a/`; replay of the
   `c60d8ee` requests is `steps/replay-images.json`, new probes in `steps2/`):
