@@ -77,3 +77,7 @@ Preconditions:
 - The patch step's `replace` uses a regex for the border
   (`/border:1px solid [^;"]+/`), so it still matches when the import starts
   linking the stroke to a token.
+- `data-tokens` edited in a patch writes the token's value too (2026-12-08,
+  `b80606c`, devenv): relinked `r1`/`p1`/`rowGap` and a new `fill` on a text
+  re-resolve and re-lay out; see the devenv probe in [tokens.md](./tokens.md)
+  for the recipe and what a patch still links without validating.

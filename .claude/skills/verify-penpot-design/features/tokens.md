@@ -88,7 +88,48 @@ Gotchas:
   silent (documented choice).
 - `data-tokens` wins over the CSS: a wrong token name in `fill:` also drops the
   fill link the rule would have made (warned only about the bad name).
-- An entry without a slot (`data-tokens="color.surface"`) is dropped without
-  a warning (`parseDataTokens` skips it).
+- An entry without a slot (`data-tokens="color.surface"`) was dropped without
+  a warning at `b9a9eac`; at `b80606c` it is warned (import and patch:
+  `data-tokens "color.surface" has no slot … not linked`).
 - Last proof run (2026-12-08, `b9a9eac`, devenv): F1 pass, F2 fail on that
   silent entry.
+
+## `data-tokens` in a patch, token-level undo, sets of inactive themes (devenv probe)
+
+Entry points: `get_html({shapeId, editable:true})` → edit `data-tokens` →
+`write_markup` (patch); `tokens` `update-token` on tokens applied inside
+component mains, a later `activate-theme`, then `undo({writeId, dryRun})` and
+`undo({writeId})`; `tokens` `create-set` + `create-theme` / `update-theme
+addSets` in one call. Driven over stdio against the devenv with a daemon
+client: `npx tsx tmp/verify/followups-dec/b80606c/mcpd.mts` (one MCP session
+on 127.0.0.1:47811, `POST /quit` stops it), calls with
+`tmp/verify/followups-dec/b80606c/c.sh <label> <tool> '<json>'`, stored file
+with `npx tsx …/dump.mts <fileId> <label> [names]` (get-file → shapes'
+fills, radii, gap, padding, appliedTokens). Preconditions: devenv
+`get-profile` 200 with a copied token; files created with `pages`
+`create-file` in the Drafts project, deleted with `delete-file` + `confirm`.
+
+Gotchas:
+
+- Patch: a changed or added slot writes the link and the token's value
+  (radius, text colour in `content`, padding/gap re-lay out the board); only
+  the slots that changed are re-resolved. `data-tokens` wins over the style
+  (a `border-radius:var(--radius-s)` left in the style does not stop
+  `r1:radius.m`).
+- The editable markup shows most applied tokens as `var(--x, v)` in the style
+  and only the rest in `data-tokens`, so an agent adding a slot to
+  `data-tokens` usually adds a new key.
+- Patch, unlike import, links an unknown slot (`background:color.muted`, no
+  warning), a token of the wrong type (`r1:color.accent`, warned "Chip
+  unchanged" although the link is written) and a missing token
+  (`fill:color.nope`, warned "not in any active set"). Import refuses all
+  three with a clear warning.
+- Token-level undo is chosen only when a later write changed the layers;
+  undone right away, the same token edit undoes per layer (diff of every
+  layer) and the report does not name the tokens.
+- The inactive-theme note is still listed under `warnings`; it names the
+  theme (`belongs to theme "Mode/Dark", not active now`). A set in no theme
+  keeps `will not resolve until the set (or a theme with it) is active`.
+- Last proof run (2026-12-08, `b80606c`, devenv): data-tokens patch pass,
+  token-level undo pass (names `color.accent → #0d9488 in mode/light`),
+  inactive-theme set pass.

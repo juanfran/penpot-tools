@@ -100,3 +100,17 @@ Preconditions: `ppv doctor` prints `DOCTOR OK`; `R=$($P new-run page)` and
 - The content-box warning also lists flex-grown items with the width flex
   gave them ("`Grow` is 358 wide for width:350.219px").
 - Only the SVG renderer / CLJS layout (ppv, Penpot 2.19.5) was driven.
+- Into a board (`target`), the board is the screen (`b80606c`): a
+  `@media (max-width:600px)` / `50vw` snippet imported into a 375 px board
+  takes the mobile CSS (column, 187.5 px box), into a 1280 px board the
+  desktop CSS (640 px box). Devenv probe:
+  `tmp/verify/followups-dec/b80606c/r2-*.json` through `c.sh` (see
+  [tokens.md](./tokens.md) for the daemon client), checked with `dump.mts`
+  and `get_screenshot`.
+- `<picture><source media srcset>` and `<img srcset>` are not image sources
+  of the upload: when the browser draws the `<source>` (a narrow board or
+  `data-viewport`), the `<img src>` is not uploaded and the layer is an empty
+  rect, warned "is not an image of this file … write_markup uploads data:
+  … images itself".
+- A `<div>` with a size and background but no children imports as a rect;
+  a later import with that `target` is refused ("is a rect").

@@ -71,6 +71,9 @@ order: `Sub-features`, `How to get to it (user POV)`, `Driving it with ppv`,
   and contrast reported, old ones not repeated.
 - [Grid cells](./grid-cells.md): `cell` in `edit` and import, grid lines in
   a patch, invalid cells refused.
+- [Code from a design](./get-html-code.md): `get_html` Tailwind theme
+  utilities checked with real Tailwind v4, the viewer's export, and the
+  outline's everything-at-once call and size.
 - [Browser-faithful page imports and RTL](./page-import.md): content-box,
   links, component copies, form controls, fonts, viewport, rtl / reverse
   flex against Chromium.
