@@ -530,6 +530,19 @@ describe('more edits', () => {
 
   it('data-tokens is edited key by key', async () => {
     const { file, ids, markup, plan } = await setup();
+    applyChanges(
+      file,
+      planTokens(file, {
+        op: 'create-set',
+        name: 'core',
+        tokens: [
+          { name: 'op-half', type: 'opacity', value: '0.5' },
+          { name: 'op-full', type: 'opacity', value: '1' },
+          { name: 'sw-1', type: 'stroke-width', value: '1' },
+          { name: 'radius-s', type: 'border-radius', value: '4' },
+        ],
+      }).changes,
+    );
     pageObjects(file, file.pageId)[ids.dot]!['appliedTokens'] = {
       opacity: 'op-half',
       strokeWidth: 'sw-1',

@@ -81,4 +81,23 @@ describe('data-tokens in a patch', () => {
     );
     expect(warnings).toMatch(/data-tokens "color\.muted" has no slot/);
   }, 30_000);
+
+  it('what import would not link is warned and not linked: unknown slot, unknown token, wrong type', async () => {
+    const { file, markup } = await withCard();
+    const { byName, warnings } = await patch(
+      file,
+      markup.replace(
+        'data-tokens="p1:space.s, r1:radius.s"',
+        'data-tokens="p1:space.s, r1:radius.s, background:color.muted, r2:color.accent, r3:radius.nope"',
+      ),
+    );
+    expect(byName('Card')['appliedTokens']).toEqual({
+      fill: 'color.surface',
+      p1: 'space.s',
+      r1: 'radius.s',
+    });
+    expect(warnings).toMatch(/data-tokens "background" is not a token attribute/);
+    expect(warnings).toMatch(/"color\.accent" is a color token and cannot go on r2; not linked/);
+    expect(warnings).toMatch(/"radius\.nope" is not a token in this file.*; not linked/);
+  }, 30_000);
 });
