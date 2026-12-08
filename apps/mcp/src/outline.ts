@@ -99,6 +99,8 @@ export interface OutlineInput {
   maxChars: number;
   /** Other arguments a part's call repeats (format, styling, editable…). */
   args: Record<string, unknown>;
+  /** What the everything-at-once call adds (the components mode `total` was measured in). */
+  wholeArgs?: Record<string, unknown>;
   /** What a part's answer adds around its code, at most (default PART_OVERHEAD). */
   overhead?: (shapeId: string) => number;
   /** The real answer is within [size × lo, size × hi]. */
@@ -159,7 +161,7 @@ export async function outline(input: OutlineInput): Promise<string> {
       ...input.args,
       ...extra,
     })})`;
-  const whole = call(input.targetId, { maxChars: 0 });
+  const whole = call(input.targetId, { ...input.wholeArgs, maxChars: 0 });
   const about = input.totalAtLeast ? 'over ' : '~';
 
   const room = maxChars - (input.reserved ?? 0);
