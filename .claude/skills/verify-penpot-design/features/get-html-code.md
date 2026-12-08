@@ -20,7 +20,7 @@ design system's colours and radii as theme utilities defined in `@theme`.
 ## How to get to it (user POV)
 
 - MCP: `get_html({fileId, pageId, shapeId, styling?, format?, components?,
-  maxChars?})`; `get_page_tokens({format:"tailwind"})` for the theme.
+maxChars?})`; `get_page_tokens({format:"tailwind"})` for the theme.
 - Viewer: inspector → export dialog (CSS / Tailwind), which calls
   `shapeToCode` without `library`.
 
@@ -34,7 +34,7 @@ Driven on the devenv (no ppv) with the daemon client of
   `c.sh r5-tw get_html '{"fileId":…,"shapeId":…,"styling":"tailwind"}'` and
   the same without `styling`. Compile and compare with real Tailwind 4.2.2,
   offline: `npx tsx tmp/verify/followups-dec/b80606c/tw.mts <tw-answer.md>
-  <css-answer.md> <label>` (writes `tw/<label>.compiled.css`, both pages and
+<css-answer.md> <label>` (writes `tw/<label>.compiled.css`, both pages and
   screenshots, prints computed differences). Single classes:
   `npx tsx …/twcands.mts '<@theme body>' <class>…`.
 - Viewer path: `npx tsx …/viewer-probe.mts <fileId> <pageId> <shapeId>`.

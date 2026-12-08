@@ -128,7 +128,7 @@ Gotchas:
   warned "not in any active set". Removing an entry unlinks it. Import still
   drops `rowGap` on a `<p>` silently (patch warns). Recipe:
   `tmp/verify/followups-dec/8ca77ba/mkpatch.cjs <read.md> <out.json> <dry>
-  '<data-id>=<data-tokens>'…` adds or replaces `data-tokens` on a read.
+'<data-id>=<data-tokens>'…` adds or replaces `data-tokens` on a read.
 - Any later `tokens` write re-resolves a radius-0 token on a layer imported
   without stored radii: the diff lists it (`Box none [r1, r2, r3, r4]`), no
   visual change.
