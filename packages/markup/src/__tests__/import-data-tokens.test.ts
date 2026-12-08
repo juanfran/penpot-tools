@@ -103,4 +103,12 @@ describe('data-tokens on import', () => {
     expect(warnings).toMatch(/data-tokens: "color\.nope" is not a token in this file; not linked/);
     expect(warnings).toMatch(/data-tokens: "color\.accent" is a color token and cannot go on r2/);
   }, 30_000);
+
+  it('warns about an entry without a slot instead of dropping it silently', async () => {
+    const { byName, warnings } = await importMarkup(
+      `<div data-name="B" data-tokens="color.accent, r1:radius.s" style="width:100px;height:40px;background:#ffffff"></div>`,
+    );
+    expect(byName('B')['appliedTokens']).toEqual({ r1: 'radius.s' });
+    expect(warnings).toMatch(/data-tokens "color\.accent" has no slot/);
+  }, 30_000);
 });

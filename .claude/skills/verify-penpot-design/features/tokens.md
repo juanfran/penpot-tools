@@ -68,3 +68,27 @@ Preconditions:
 - `tokensLib` in `get-file` JSON is DTCG: set names at the top level, nested
   groups, `$value`/`$type` leaves (`borderRadius`, not `border-radius`; the
   audit compares both spellings as one), `$themes`, `$metadata`.
+
+## `<style>` rule tokens and `data-tokens` on import (devenv probe)
+
+Entry points: `write_markup` import with `var(--x)` in `<style>` rules;
+`data-tokens="slot:token, …"` on imported elements; `tokens`
+`activate-theme` / `update-token` afterwards. Driven over stdio against the
+devenv (no ppv), with a probe client in the evidence directory:
+`npx tsx tmp/verify/improvementes-december-05/b9a9eac/probe.mts` (then
+`probe2.mts`, `probe3.mts`; `cleanup.mts` deletes leftover `verify-f*` files).
+Preconditions: devenv `get-profile` 200 with a copied token; the probe creates
+its sets (`core`, `light`, `dark`) and themes `mode/Light`, `mode/Dark`.
+Proof: read `get-file` before/after the theme switch (`stored-*.json`).
+
+Gotchas:
+
+- Rules are linked; inline wins per property; `:hover`, `::before`, `:root`
+  and `display:none` rules give one warning. A rule matching no element is
+  silent (documented choice).
+- `data-tokens` wins over the CSS: a wrong token name in `fill:` also drops the
+  fill link the rule would have made (warned only about the bad name).
+- An entry without a slot (`data-tokens="color.surface"`) is dropped without
+  a warning (`parseDataTokens` skips it).
+- Last proof run (2026-12-08, `b9a9eac`, devenv): F1 pass, F2 fail on that
+  silent entry.

@@ -21,12 +21,18 @@ import { TokenLinker, type CatalogToken, type TokenCatalog } from './link';
 
 export const DATA_TOKENS_ATTR = 'data-tokens';
 
-/** `slot:name` pairs of a `data-tokens` value, in order. */
+/**
+ * `slot:name` pairs of a `data-tokens` value, in order. An entry without a
+ * slot (`"color.accent"`) comes back with slot `''`, so the claims can warn.
+ */
 export function parseDataTokens(value: string | undefined): Array<[string, string]> {
   const out: Array<[string, string]> = [];
   for (const part of (value ?? '').split(',')) {
     const i = part.indexOf(':');
-    if (i < 0) continue;
+    if (i < 0) {
+      if (part.trim()) out.push(['', part.trim()]);
+      continue;
+    }
     const slot = part.slice(0, i).trim();
     const name = part.slice(i + 1).trim();
     if (slot && name) out.push([slot, name]);
@@ -195,6 +201,12 @@ export function dataTokenClaims(
   const box: TokenClaim[] = [];
   const text: TokenClaim[] = [];
   for (const [slot, name] of parseDataTokens(value)) {
+    if (!slot) {
+      warn(
+        `data-tokens "${name}" has no slot: write it as slot:token ("fill:${name}", "typography:${name}", "p1:${name}"…); not linked`,
+      );
+      continue;
+    }
     if (!isKnownSlot(slot)) {
       warn(
         `data-tokens "${slot}" is not a token attribute (fill, strokeColor, r1…r4, p1…p4, m1…m4, rowGap, columnGap, width, height, opacity, strokeWidth, typography, fontSize…); "${name}" not linked`,
