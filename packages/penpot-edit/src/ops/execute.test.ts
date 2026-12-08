@@ -320,7 +320,7 @@ describe('grid layouts', () => {
   });
 });
 
-describe('grid cell: what cannot be honoured lands nearest, warned (rule 5)', () => {
+describe('grid cell: what cannot be honoured lands in the nearest free cell, with a warning', () => {
   /** A rows × cols grid board with every cell, `areas` naming some by `row,col`. */
   function gridBoard(rows: number, cols: number, areas: Record<string, string> = {}) {
     const cells: Record<string, Record<string, unknown>> = {};
@@ -414,7 +414,7 @@ describe('grid cell: what cannot be honoured lands nearest, warned (rule 5)', ()
     expect(plan.warnings.filter((m) => /is not a grid board/.test(m))).toHaveLength(2);
   });
 
-  it('a span asked on a taken spot keeps its span in the next free cells; one that fits nowhere says it was dropped (verifier 485066a)', () => {
+  it('a span asked on a taken spot keeps its span in the next free cells; one that fits nowhere says it was dropped', () => {
     const s = setup();
     const grid = gridBoard(3, 3);
     const more = ['X', 'Y'].map((name, i) =>

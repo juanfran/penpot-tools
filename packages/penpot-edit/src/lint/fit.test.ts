@@ -41,7 +41,7 @@ const layoutLines = (w: readonly string[] | undefined) =>
   (w ?? []).filter((l) => l.startsWith('layout:'));
 
 describe('layout warnings on writes', () => {
-  // Opus round 2: a card filling the height of a row that hugs it is sized by
+  // A card filling the height of a row that hugs it is sized by
   // its siblings; an 8th day row overflowed it and the write said nothing.
   function forecast() {
     const row = frame({
@@ -157,7 +157,7 @@ describe('layout warnings on writes', () => {
   });
 });
 
-describe('overlaps a write creates (verifier R2a)', () => {
+describe('overlaps a write creates', () => {
   // a plain panel: two cards side by side (each with a text), two loose texts
   function panel() {
     const p = frame({ name: 'Panel', x: 0, y: 0, width: 600, height: 300 });
@@ -241,7 +241,7 @@ describe('overlaps a write creates (verifier R2a)', () => {
     ]);
   });
 
-  it('one line for the same issue on many boards, the names aside (verifier R2a, clip lines)', () => {
+  it('clip lines: the same issue on many boards is one line, the names aside', () => {
     const pre = makeFile();
     const post = structuredClone(pre);
     const made: Shape[] = [];

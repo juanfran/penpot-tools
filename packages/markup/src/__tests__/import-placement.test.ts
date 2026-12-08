@@ -240,7 +240,7 @@ describe('planMarkupImport into a board', () => {
     expect(r.plan.preconditions[0]!.attrs).toContain('layoutGridCells');
   });
 
-  it('a grid board honours the grid-row / grid-column the imported elements write; cell wins (verifier 958cdf2)', async () => {
+  it('a grid board honours the grid-row / grid-column the imported elements write; cell wins', async () => {
     const f = fixture();
     const el = (name: string, css: string) =>
       `<div data-name="${name}" style="${css};width:40px;height:40px;background:#ff0000"></div>`;
