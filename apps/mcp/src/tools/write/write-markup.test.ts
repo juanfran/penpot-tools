@@ -74,6 +74,42 @@ describe('write_markup import into a flex board', () => {
   });
 });
 
+describe('write_markup import: a cell that cannot be honoured is refused (verifier 9369d72)', () => {
+  it('a row without a column, an unknown area, a cell outside a grid', async () => {
+    const s = scene();
+    const grid = frame({
+      name: 'Grid',
+      x: 0,
+      y: 200,
+      width: 200,
+      height: 100,
+      layout: 'grid',
+      layoutGridRows: [{ type: 'flex', value: 1 }],
+      layoutGridColumns: [
+        { type: 'flex', value: 1 },
+        { type: 'flex', value: 1 },
+      ],
+      layoutGridCells: {},
+    });
+    seed(s.file, s.file.pageId, [grid]);
+    h = await createTestServer({ files: [s.file] });
+    const cases: Array<[string, Record<string, unknown>, RegExp]> = [
+      ['lone row', { target: grid.id, cell: { row: 1 } }, /cell: row and column, or area/],
+      ['unknown area', { target: grid.id, cell: { area: 'nope' } }, /has no area "nope"/],
+      [
+        'flex target',
+        { target: s.row, cell: { row: 1, column: 1 } },
+        /cell: "Row" .* is not a grid board/,
+      ],
+    ];
+    for (const [what, args, msg] of cases) {
+      const res = await h.callTool('write_markup', { mode: 'import', markup: box('X'), ...args });
+      expect(res.isError, `${what}: ${res.text}`).toBe(true);
+      expect(res.text, what).toMatch(msg);
+    }
+  });
+});
+
 describe('write_markup import into a board without layout', () => {
   it('places position:absolute elements at their left/top in the board', async () => {
     const file = makeFile();

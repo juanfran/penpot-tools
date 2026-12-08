@@ -252,6 +252,10 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const grid = parent['layout'] === 'grid';
   const given = [input.index, input.above, input.below].filter((x) => x !== undefined).length;
   if (given > 1) throw new Error('give only one of index, above, below');
+  if (input.cell && !grid)
+    throw new Error(
+      `cell: ${intoBoard ? `"${String(parent['name'])}" ${parentId}` : 'the page'} is not a grid board`,
+    );
   // Final slot in the parent's `shapes`, with `edit`'s semantics (it refuses a
   // non-integer index or a sibling that is not a child of the parent).
   const ctx = new PlanContext(file, pageId);

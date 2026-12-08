@@ -131,6 +131,8 @@ export function reparent(
     refuseMainIntoComponent(ctx, id, parentId);
   }
   const oldParents = [...new Set(ids.map((id) => ctx.need(id).parentId as Uuid))];
+  if (placement.cell && !isGrid(parent))
+    ctx.fail(`cell: ${ctx.describe(parentId)} is not a grid board`);
   if (
     placement.cell &&
     isGrid(parent) &&
