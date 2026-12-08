@@ -39,7 +39,7 @@ cells with their shapes.
 - **Round trip and undo.** An unchanged editable read sent back writes
   nothing; `undo` of a patch removes its rows.
 - **On the devenv** (when the brief forbids a second Penpot): the stdio
-  driver `tmp/verify/improvementes-december-05/9369d72/drv.mts` (copy it into
+  driver `tmp/verify/improvementes-december-05/c60d8ee/drv.mts` (copy it into
   your evidence directory) creates files in the test team's Drafts and runs
   the MCP with a copied state file and its own journal:
   `npx tsx drv.mts new <label>`, `mcp <run> <tool> <json|file>`,
@@ -53,6 +53,19 @@ cells with their shapes.
 
 ## Gotchas
 
+- Proof run 2026-12-08, head `c60d8ee`, devenv, run `20261208-100904-grid`:
+  edit / import validation (0, negatives, 1.5, "NaN", "2", null, Infinity,
+  span 0, unknown key, `{}`, row-only, unknown area, empty area), row cap
+  (1e9, 2^53, 1e308 answered in < 60 ms), placement with spans, reorder and
+  reparent inside the own grid, patch lines incl. `-1 / -3` and `3 / 1`
+  (swapped), `-end` longhands, round trip and undo pass. Under write-engine
+  rule 5 (help, don't gatekeep) these are now findings: row-only cell,
+  unknown area, `cell` on a flex parent, every invalid patch grid line
+  (`grid-row: 0`, `abc`, `2.5`, `span 0`, `-20`…) and moving an existing
+  element between cells in a patch are refused instead of written in their
+  closest form with a warning; the 100-new-rows cap refuses a legal
+  `row: 104` on a 2-row grid. A column past the grid is placed in the next
+  free cell with a warning (not a refusal).
 - Proof run 2026-12-08, head `9369d72`, devenv, run `20261208-091656-grid`:
   edit / import / reorder validation, row cap, placement with spans, reparent
   into the own grid, shorthand patch lines (`grid-row: 0`, `span 0`, `-20`,

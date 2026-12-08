@@ -79,7 +79,7 @@ private address)` warning.
   `confirm`, a patch over a layer changed since the read (each must leave
   the media count unchanged).
 - **On the devenv** (when the brief forbids a second Penpot): the stdio
-  driver `tmp/verify/improvementes-december-05/9369d72/drv.mts` (copy it into
+  driver `tmp/verify/improvementes-december-05/c60d8ee/drv.mts` (copy it into
   your evidence directory) creates files in the test team's Drafts and runs
   the MCP with a copied state file and its own journal:
   `npx tsx drv.mts new <label>`, `mcp <run> <tool> <json|file>`,
@@ -93,6 +93,29 @@ private address)` warning.
 
 ## Gotchas
 
+- Proof run 2026-12-08, head `c60d8ee`, devenv, run `20261208-095308-images`
+  (evidence `tmp/verify/improvementes-december-05/c60d8ee/`): sources (9 →
+  7 uploads), dedupe, SSRF (35 + 27 spellings incl. 6to4, Teredo, NAT64
+  local-use, `foo.localhost`, redirects to each), files, limits (40 images,
+  60 MB, 30 MB, 60 s per call), decode-before-upload (truncated / bad-CRC /
+  IEND-less PNG, truncated JPEG / WebP refused in the dry run too), refused
+  calls (cell, unknown media, target, index+above, rect, basedOn, prune,
+  stale patch, row-only / unknown area / non-grid cell) upload nothing.
+  Fails: text inside `<textarea>` / `<xmp>` / `<plaintext>` / `<noscript>`
+  is parsed as markup: an `<img src>` written there is uploaded and, when the
+  same URL is a real source, the text is rewritten to
+  `<img src="penpot-media:…" data-penpot-media-id=…>` (`steps/txtrw.html`).
+  Rules matching nothing (`.nomatch`, `@media print`) upload an unused
+  image. `[::ffff:0:7f00:1]` (IPv4-translated) is not blocked (connect
+  attempted, ENETUNREACH).
+- **Leftover media.** `delwatch.mts <fileId>` (evidence dir) polls
+  `file_media_object` and deletes the file as soon as the first of two
+  25 MB images is uploaded: the call answers `Penpot refused the image of
+<img data-name="LoB"> (… 404 …). Nothing was written; 1 image this call
+uploaded (…, media <id>) is unused`. Use a dedicated run (the file is gone).
+- **Pixel bombs.** A 1.1 MB 20000×20000 PNG decodes (≈2 GB in the MCP's
+  Chromium, run it under `systemd-run --user --scope -p MemoryMax=4G`);
+  32768×32768 is refused by Chromium. Only dry-run bombs on the devenv.
 - Proof run 2026-12-08, head `9369d72`, devenv (develop, wasm renderer), run
   `20261208-090859-images` (evidence
   `tmp/verify/improvementes-december-05/9369d72/`): sources, dedupe, SSRF

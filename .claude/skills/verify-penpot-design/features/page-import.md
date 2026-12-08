@@ -45,7 +45,7 @@ Preconditions: `ppv doctor` prints `DOCTOR OK`; `R=$($P new-run page)` and
   `space-between`. Render with `$P render` and look.
 - `$P editor $R` after the snapshots; a re-snapshot showed no item moved.
 - **On the devenv** (when the brief forbids a second Penpot): the stdio
-  driver `tmp/verify/improvementes-december-05/9369d72/drv.mts` (copy it into
+  driver `tmp/verify/improvementes-december-05/c60d8ee/drv.mts` (copy it into
   your evidence directory) creates files in the test team's Drafts and runs
   the MCP with a copied state file and its own journal:
   `npx tsx drv.mts new <label>`, `mcp <run> <tool> <json|file>`,
@@ -59,6 +59,12 @@ Preconditions: `ppv doctor` prints `DOCTOR OK`; `R=$($P new-run page)` and
 
 ## Gotchas
 
+- Proof run 2026-12-08, head `c60d8ee`, devenv, runs `20261208-101144-page`,
+  `20261208-101243-rtl`: content-box (warning skips form controls and
+  flex-grown items, `steps/grow.html`), links, nav, components (variants
+  too), form sizing, Arimo, viewport pass; RTL / reverse matrix: 22 of 436
+  items off Chromium, every one warned (space-around / evenly with a gap,
+  2 px; a lone item on a wrapped space-between line; wrap-reverse).
 - Proof run 2026-12-08, head `9369d72`, devenv (wasm renderer), runs
   `20261208-091951-page`, `20261208-092102-rtl`: content-box, links, nav,
   component copies (variants too), form sizing, Arimo, viewport, every
