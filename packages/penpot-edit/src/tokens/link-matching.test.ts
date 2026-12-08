@@ -200,7 +200,6 @@ describe('planLinkMatching', () => {
   });
 
   it('lists translucent paints whose colour is a token instead of making them opaque', () => {
-    // GPT round 4: `#b6f2dd @ 73%` left as info after link-matching, unexplained.
     const solid = rect({ name: 'Solid', fills: fill('#b6f2dd') });
     const glow = rect({
       name: 'Glow',
@@ -222,8 +221,6 @@ describe('planLinkMatching', () => {
   });
 
   it('names the theme aliases a primitive link will not follow', () => {
-    // Opus round 2: strokes #0b6f6a linked to color.sea.600 (theme-safe),
-    // missed by a later accent change.
     const lines = [0, 1, 2].map((i) =>
       rect({
         name: `Line ${i}`,

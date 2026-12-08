@@ -347,7 +347,7 @@ export function noteRead(ctx: EngineContext, fileId: string, revn: number, scope
  * time, or of its page) or the write of ours that created it; for tokens and
  * library assets the last `get_page_tokens`; else the first read of the file
  * in this session. Undefined when the agent read nothing of the file (no
- * check, as before). Where a layer is now does not matter: only what each
+ * check). Where a layer is now does not matter: only what each
  * read showed.
  */
 export function readBase(ctx: EngineContext, fileId: string): BaseOf | undefined {

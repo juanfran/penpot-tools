@@ -299,7 +299,7 @@ describe('patch: new children of a grid board', () => {
       ),
       measureText: sameSizeText,
     });
-    // auto placed where two free cells side by side are, as CSS (verifier c60d8ee)
+    // auto placed where two free cells side by side are, as CSS
     const objs2 = await run(file, plan);
     const sId = Object.values(objs2).find((o) => o['name'] === 'S')!['id'];
     expect(cellOf(objs2, g2, sId)).toMatchObject({ row: 2, column: 1, columnSpan: 2 });
@@ -341,7 +341,7 @@ describe('patch: new children of a grid board', () => {
       ['grid-row:-20', [2, 1], /"Bad".*grid-row: -20 is before the first line of a grid of 1 row/],
       ['grid-row:1 / span 0', [2, 1], /"Bad".*grid-row: 1 \/ span 0 is not a grid line/],
       ['grid-area:1 / 0', [2, 1], /"Bad".*grid-area: 1 \/ 0 is not a grid line/],
-      // the -end longhands alone (verifier 9369d72)
+      // the -end longhands alone
       ['grid-row-end:0', [2, 1], /"Bad".*grid-row-end: 0 is not a grid line/],
       ['grid-column-end:span 0', [2, 1], /"Bad".*grid-column-end: span 0 is not a grid line/],
       // only the bad longhand goes: row 2 stays
@@ -359,7 +359,7 @@ describe('patch: new children of a grid board', () => {
     }
   });
 
-  it('moving an existing element to another cell: as edit reorder {cell} (verifier c60d8ee)', async () => {
+  it('moving an existing element to another cell: as edit reorder {cell}', async () => {
     const { file, g, kids } = scene();
     const markup = await toEditableMarkup(file, [g], { pageId: file.pageId });
     const tagOf = (k: Uuid) => new RegExp(`<div data-id="${k}"[^>]*>`).exec(markup)![0];

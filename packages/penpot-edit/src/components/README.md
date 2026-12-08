@@ -159,7 +159,7 @@ A copy text whose box the sync moves but whose `positionData` it keeps
 (content overridden) gets its glyphs moved with the box (cleared, then
 measured, when its size changes): Penpot leaves them for the editor to
 re-lay out on render; stored stale, each later reflow shifted them again
-(the drift of round 3: 24 → 72 → 120 px). A `text-change-value` equal to
+(24 → 72 → 120 px). A `text-change-value` equal to
 the copy's content but for the editor's draft `key`s is no change (Penpot
 rewrites it and resets the text layout).
 

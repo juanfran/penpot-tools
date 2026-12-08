@@ -754,7 +754,7 @@ describe('concurrent edits since the last read (every write tool)', () => {
     expect(fillOf(fx.ids.button)).toBe('#2e86e4');
   });
 
-  it('without any read in the session, only changes after planning are checked (as before)', async () => {
+  it('without any read in the session, only changes after planning are checked', async () => {
     await setup();
     designerRecolours();
     const res = await h!.callTool('edit', {

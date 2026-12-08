@@ -568,8 +568,6 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     );
     await syncOurs();
     await syncTheirs();
-    const diffs = withoutTypographyTouch(await compareConsumers());
-    console.log('colour switch, Penpot vs ours:\n' + diffs.join('\n'));
     const a = await objs(C.ours, page.ours);
     const b = await objs(C.theirs, page.theirs);
     const bg = (o: Objects, root: Uuid) => o[(o[root]!['shapes'] as Uuid[])[0]!]!;

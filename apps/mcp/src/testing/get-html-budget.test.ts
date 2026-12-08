@@ -99,7 +99,7 @@ describe('get_page_overview compatibility', () => {
     expect(res.isError, res.text).toBe(false);
     expect(res.text).toMatch(/^note: maxNodes is deprecated/m);
     expect(res.text).toMatch(/## Layers: [12] of \d+/);
-    // accepted, but no longer in the listing
+    // accepted, not listed
     const tool = (await h!.client.listTools()).tools.find((t) => t.name === 'get_page_overview')!;
     expect(Object.keys((tool.inputSchema as { properties: object }).properties)).not.toContain(
       'maxNodes',

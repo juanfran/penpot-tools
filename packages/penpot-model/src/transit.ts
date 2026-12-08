@@ -297,8 +297,6 @@ function orderedMapHandler(value: unknown, tag: string, opts: ResolvedDecodeOpti
 
 /** Tag of Penpot's `ObjectsMap` (`common/src/app/common/types/objects_map.cljc`). */
 export const OBJECTS_MAP_TAG = 'penpot/objects-map/v2';
-/** Tag of an unresolved pointer-map fragment (`app.common.transit/Pointer`). */
-export const POINTER_TAG = 'penpot/pointer';
 
 /**
  * `penpot/objects-map/v2`: a page's `objects` stored with the
