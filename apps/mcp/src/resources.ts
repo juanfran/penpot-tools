@@ -25,7 +25,9 @@ What it already carries from the design system:
   stored value differs (a stale token, an override) keeps its literal. A
   library typography is one \`typo-<name>\` class, from the library's own
   values, on the texts that match it exactly (others keep their font
-  declarations). Tailwind: add the classes as \`@utility\`.
+  declarations). Tailwind: add the classes as \`@utility\`; colour and
+  radius vars are theme utilities (\`bg-accent\`, \`rounded-card\`) that the
+  block's \`@theme\` defines, the names get_page_tokens' tailwind export uses.
 - **Components used**: copies carry \`data-component\` (and \`data-variant\`);
   the list gives name, variant, count and the main's id.
 - **Component references** (\`components: "reference"\`; automatic when only
@@ -320,6 +322,10 @@ written (one note per write).
 const LAYOUT_GUIDE = `# Layout, sizing and placement
 
 ## Placement (\`index\`, \`above\`, \`below\`, in every tool that takes them)
+
+write_markup import into a board (\`target\`): the board is the screen, so
+media queries and \`vw\` resolve against its width (a 375px board takes the
+mobile CSS).
 
 In a flex
 board they follow the visual order: \`index: 0\` = first item of the row/column, \`-1\` =
