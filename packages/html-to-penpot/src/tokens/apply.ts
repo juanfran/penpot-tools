@@ -6,6 +6,7 @@
  * chip's text properties; its board keeps the box ones.
  */
 import type { Uuid } from '@penpot-tools/converter/types';
+import { parseCssColor } from '@penpot-tools/penpot-geom';
 import type { MeasuredNode, TextRun, TokenStyleSource } from '../types';
 import {
   tokenClaimsOfCascade,
@@ -13,7 +14,23 @@ import {
   type StyleClaims,
   type TokenClaim,
 } from './extract';
+import { COLOR_SLOTS, DATA_TOKENS_ATTR, dataTokenClaims } from './data-tokens';
 import { TokenLinker, type TokenCatalog } from './link';
+
+/** Atomic text token keys a typography token replaces. */
+const TYPOGRAPHY_ATOMIC = TEXT_TOKEN_ATTRS.filter((k) => k !== 'fill');
+
+/** Every leaf of a text content painted with `paint`. */
+function withTextFill(content: unknown, paint: Rec): unknown {
+  const visit = (n: unknown): unknown => {
+    if (!n || typeof n !== 'object') return n;
+    const o = { ...(n as Rec) };
+    if (typeof o['text'] === 'string') o['fills'] = [{ ...paint }];
+    if (Array.isArray(o['children'])) o['children'] = (o['children'] as unknown[]).map(visit);
+    return o;
+  };
+  return visit(content);
+}
 
 type Rec = Record<string, unknown>;
 
@@ -142,23 +159,37 @@ export interface LinkTreeTokensInput {
 export function linkTreeTokens(input: LinkTreeTokensInput): string[] {
   const { nodes, nodeToShape, byId } = input;
   const linker = new TokenLinker(input.catalog);
+  const shapeOf = (n: MeasuredNode) => {
+    const id = nodeToShape.get(n.index);
+    return id ? byId.get(id) : undefined;
+  };
   const own = new Map<number, StyleClaims>();
+  /** `data-tokens` claims: after the CSS ones (they win), a text's own ones after its runs'. */
+  const dataOwn = new Map<number, StyleClaims>();
   const ownOf = (n: MeasuredNode): StyleClaims => {
     let c = own.get(n.index);
     if (!c) {
       c = n._chipSplitChild
         ? { box: [], text: [] }
         : tokenClaimsOfCascade(n.ruleStyles, n.inlineStyle ?? '');
+      const dt = n._chipSplitChild ? undefined : n.dataAttrs[DATA_TOKENS_ATTR];
+      if (dt) {
+        const d = dataTokenClaims(dt, shapeOf(n)?.type === 'text', input.warnFor(n));
+        dataOwn.set(n.index, d);
+        c = { box: [...c.box, ...d.box], text: c.text };
+      }
       own.set(n.index, c);
     }
     return c;
   };
+  const dataTextOf = (n: MeasuredNode) => (ownOf(n), dataOwn.get(n.index)?.text ?? []);
   const inherited = new Map<number, TokenClaim[]>();
   const textOf = (n: MeasuredNode): TokenClaim[] => {
     let c = inherited.get(n.index);
     if (!c) {
       const parent = n.parentIndex !== null ? nodes[n.parentIndex] : undefined;
-      c = [...(parent ? textOf(parent) : []), ...ownOf(n).text];
+      const isText = shapeOf(n)?.type === 'text';
+      c = [...(parent ? textOf(parent) : []), ...ownOf(n).text, ...(isText ? [] : dataTextOf(n))];
       inherited.set(n.index, c);
     }
     return c;
@@ -186,7 +217,8 @@ export function linkTreeTokens(input: LinkTreeTokensInput): string[] {
         );
         return false;
       });
-      claims = [...claims, ...textClaims];
+      // its own data-tokens apply to every run (Penpot's apply-token)
+      claims = [...claims, ...textClaims, ...dataTextOf(node)];
     } else if (isImage) {
       claims = claims.filter((c) => !c.attrs.includes('fill'));
     }
@@ -204,8 +236,44 @@ export function linkTreeTokens(input: LinkTreeTokensInput): string[] {
     );
     const applied: Record<string, string> = {};
     for (const [attr, name] of linked) if (name) applied[attr] = name;
-    if (Object.keys(applied).length)
-      shape['appliedTokens'] = { ...(shape['appliedTokens'] as Rec | undefined), ...applied };
+    // data-tokens colours: written on the shape now that its kind is known
+    for (const c of claims) {
+      if (c.prop !== 'data-tokens' || !c.ref || !COLOR_SLOTS.has(c.attrs[0] ?? '')) continue;
+      const attr = c.attrs[0]!;
+      const token = linker.find(c.ref.css);
+      if (!token || applied[attr] !== token.name) continue;
+      const color = token.value ? parseCssColor(token.value) : null;
+      if (!color) {
+        warn(
+          `data-tokens "${attr}:${token.name}": linked, but its value ${token.value ?? '(none)'} is not a colour import can write`,
+        );
+        continue;
+      }
+      const paint = { fillColor: color.hex.toLowerCase(), fillOpacity: color.alpha };
+      if (attr === 'fill') {
+        if (isText) shape['content'] = withTextFill(shape['content'], paint);
+        else shape['fills'] = [paint];
+      } else {
+        const strokes = shape['strokes'] as Rec[] | undefined;
+        if (!strokes?.length) {
+          delete applied[attr];
+          warn(
+            `data-tokens "strokeColor:${token.name}" not linked: the layer has no stroke (give it a border)`,
+          );
+        } else
+          shape['strokes'] = strokes.map((st, i) =>
+            i === 0
+              ? { ...st, strokeColor: paint.fillColor, strokeOpacity: paint.fillOpacity }
+              : st,
+          );
+      }
+    }
+    if (Object.keys(applied).length) {
+      const next: Rec = { ...(shape['appliedTokens'] as Rec | undefined), ...applied };
+      // a typography token excludes the atomic text ones (Penpot's apply-token)
+      if (applied['typography']) for (const k of TYPOGRAPHY_ATOMIC) delete next[k];
+      shape['appliedTokens'] = next;
+    }
   }
   return [...linker.referenced];
 }

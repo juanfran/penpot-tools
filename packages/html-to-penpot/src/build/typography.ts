@@ -98,12 +98,17 @@ function decodeEntities(s: string): string {
   });
 }
 
+/** Distinct values of attribute `name` in the HTML (entities decoded, as the DOM reads them). */
+export function attrValuesInHtml(html: string, name: string): string[] {
+  const out = new Set<string>();
+  const re = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'gi');
+  for (const m of html.matchAll(re)) out.add(decodeEntities(m[1] ?? m[2] ?? m[3] ?? ''));
+  return [...out].filter((v) => v.trim() !== '');
+}
+
 /** Distinct `data-typography` values of the HTML (entities decoded, as the DOM reads them). */
 export function typographyRefsInHtml(html: string): string[] {
-  const out = new Set<string>();
-  for (const m of html.matchAll(/\sdata-typography\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi))
-    out.add(decodeEntities(m[1] ?? m[2] ?? m[3] ?? ''));
-  return [...out].filter((v) => v.trim() !== '');
+  return attrValuesInHtml(html, 'data-typography');
 }
 
 const cssString = (s: string) =>

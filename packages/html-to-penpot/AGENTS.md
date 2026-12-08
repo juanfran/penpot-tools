@@ -258,6 +258,20 @@ Runs keep the inline styles between the text root and them
 linked when every run ends up with it, else reported (`--x (color) on part
 of the text is not linked…`).
 
+`data-tokens="slot:token, …"` (what `get_html({editable:true})` prints;
+`tokens/data-tokens.ts`) applies each token as Penpot's apply-token does,
+after the element's CSS claims (it wins): layout and text values are forced
+while measuring (`dataTokensCss`, `!important` on the element, text
+properties inherited by everything inside, appended to `extraCss`; a
+`typography` slot uses the catalog token's `css` declarations, which markup's
+`tokenCatalogOf` derives from the resolved composite), `fill` /
+`strokeColor` are written on the built shape (a text's fill is its colour;
+no stroke → not linked, warned). Text slots on a box go to its texts; a
+text's own ones apply to every run. A `typography` link drops the atomic
+text keys. Unknown slots, unknown tokens, a type that does not fit and the
+slots whose value import does not write (`shadow`, `rotation`, `x`, `y`) are
+warned (`data-tokens: …`).
+
 With `ctx.tokens` (markup `import` passes the file's tokens and Penpot's
 applicability rules from penpot-edit), a name links only to a token whose
 CSS name (dots as dashes, `tokenToCssVarName`) matches, of a type that fits
