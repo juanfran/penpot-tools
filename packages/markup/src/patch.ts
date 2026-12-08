@@ -2680,21 +2680,24 @@ function gridPlaceOf(
     column: ((grid?.['layoutGridColumns'] as unknown[] | undefined) ?? []).length || 1,
   };
   const axis = (name: 'row' | 'column', v: string | undefined, end: string | undefined) => {
-    if (!v || v === 'auto') return {};
-    const [a, b] = v.includes('/') ? v.split('/').map((p) => p.trim()) : [v, end];
+    const [a, b] = v?.includes('/') ? v.split('/').map((p) => p.trim()) : [v, end];
+    const given = (x: string | undefined) => !!x && x !== 'auto';
+    if (!given(a) && !given(b)) return {};
+    // the pair as written (a grid-area part or a longhand alone is shown whole)
+    const label = b !== undefined ? `${a || 'auto'} / ${b}` : a!;
     // what CSS drops as invalid would land in another cell: refused
     for (const part of [a, b]) {
-      if (part === undefined || part === '' || part === 'auto') continue;
-      const n = /^-?\d+$/.test(part) ? Number(part) : /^span\s+(\d+)$/.exec(part)?.[1];
+      if (!given(part)) continue;
+      const n = /^-?\d+$/.test(part!) ? Number(part) : /^span\s+(\d+)$/.exec(part!)?.[1];
       if (n === undefined || Number(n) === 0) {
         refuse(
-          `grid-${name}: ${v} is not a grid line (an integer line ≠ 0, negative counts from the end: -1 is after the last track; or span N ≥ 1)`,
+          `grid-${name}: ${label} is not a grid line (an integer line ≠ 0, negative counts from the end: -1 is after the last track; or span N ≥ 1)`,
         );
         return {};
       }
       if (typeof n === 'number' && n < 0 && tracks[name] + 2 + n < 1) {
         refuse(
-          `grid-${name}: ${v} is before the first line of a grid of ${tracks[name]} ${name}(s) (line -${tracks[name] + 1} is the first)`,
+          `grid-${name}: ${label} is before the first line of a grid of ${tracks[name]} ${name}(s) (line -${tracks[name] + 1} is the first)`,
         );
         return {};
       }
@@ -2705,20 +2708,35 @@ function gridPlaceOf(
       const n = Number(s);
       return n > 0 ? n : n < 0 ? tracks[name] + 2 + n : undefined;
     };
-    const start = line(a);
-    const span = /^span\s+(\d+)$/.exec(b ?? '')?.[1];
-    const endN = line(b);
-    if (start === undefined && /^span\s+\d+$/.test(a ?? ''))
+    const spanOf = (s: string | undefined) => {
+      const m = /^span\s+(\d+)$/.exec(s ?? '')?.[1];
+      return m ? Number(m) : undefined;
+    };
+    let start = line(a);
+    let endN = line(b);
+    let span = spanOf(b);
+    if (start === undefined && endN !== undefined) {
+      // only the end line: the span (default 1) ends there
+      start = endN - (spanOf(a) ?? 1);
+      if (start < 1) {
+        refuse(`grid-${name}: ${label} starts before the first line of the grid`);
+        return {};
+      }
+      span = endN - start;
+      endN = undefined;
+    }
+    if (start !== undefined && endN !== undefined) {
+      // CSS swaps a pair given end first; equal lines span one track
+      if (endN < start) [start, endN] = [endN, start];
+      span = endN > start ? endN - start : undefined;
+    }
+    if (start === undefined && spanOf(a) !== undefined)
       warn(
-        `grid-${name}: ${v} has no start line; placed in the next free cell, one cell (write grid-${name}: <line> / ${a})`,
+        `grid-${name}: ${label} has no start line; placed in the next free cell, one cell (write grid-${name}: <line> / ${a})`,
       );
     return {
       ...(start !== undefined && start > 0 ? { start } : {}),
-      ...(span
-        ? { span: Number(span) }
-        : start && endN && endN > start
-          ? { span: endN - start }
-          : {}),
+      ...(span && span > 1 ? { span } : {}),
     };
   };
   const row = axis(

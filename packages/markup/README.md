@@ -477,7 +477,8 @@ moves something, which is then correct).
 - Grid: a new child of a grid board takes the free cell after the cell of
   the sibling before it in the markup, else the next free cell (a new row
   when the grid is full), or the one its `grid-row` / `grid-column` /
-  `grid-area` name (lines, negative ones from the last track, `a / span n`;
+  `grid-area` name (lines, negative ones from the last track, `a / span n`,
+  a pair given end first swapped and an end line alone as CSS does;
   spans merge free cells; the cell becomes manual; a span without a start
   line is warned). A cell at most 100 rows past the grid's last (1000 rows
   in all); further is refused, as is a line CSS would drop (0, 2.5, a
