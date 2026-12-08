@@ -107,7 +107,7 @@ export function cljsLayoutMin(c: FlexChild, column: boolean, strict: boolean): n
   return min;
 }
 
-function clamp(v: number, lo: number, hi: number): number {
+export function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
@@ -563,7 +563,10 @@ export function solveFlexCljs(input: CljsFlexInput): LayoutResult {
 }
 
 /** The child as the first layout left it (its fill sizes applied). */
-function withPlaced(c: FlexChild, boxes: ReadonlyMap<string, Box>): FlexChild {
+export function withPlaced<C extends { id: string; box: Box }>(
+  c: C,
+  boxes: ReadonlyMap<string, Box>,
+): C {
   const b = boxes.get(c.id);
   return b ? { ...c, box: { x: b.x, y: b.y, width: b.width, height: b.height } } : c;
 }

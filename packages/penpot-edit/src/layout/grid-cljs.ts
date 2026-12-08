@@ -27,7 +27,7 @@
  */
 import { MIN_SIZE, type Box, type LayoutResult, type Placed } from './flex.ts';
 import type { GridCell, GridChild, GridInput, TrackType } from './grid.ts';
-import { cljsLayoutMin } from './flex-cljs.ts';
+import { clamp, cljsLayoutMin, withPlaced } from './flex-cljs.ts';
 
 interface Track {
   type: TrackType;
@@ -38,7 +38,6 @@ interface Track {
   start: number;
 }
 
-const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const clampI = (v: number, n: number) => clamp(v, 0, n - 1);
 
 /** `grid-layout.layout-data/child-min-width`: the strict min plus the margins. */
@@ -378,13 +377,7 @@ export function solveGridCljs(input: CljsGridInput): LayoutResult {
   if ((input.autoW || input.autoH) && inFlow) {
     // the hug is measured on the laid-out children, then the grid is laid out again
     const boxes = new Map(placed.map((q) => [q.id, q]));
-    const again = {
-      ...input,
-      children: input.children.map((c) => {
-        const b = boxes.get(c.id);
-        return b ? { ...c, box: { x: b.x, y: b.y, width: b.width, height: b.height } } : c;
-      }),
-    };
+    const again = { ...input, children: input.children.map((c) => withPlaced(c, boxes)) };
     const size = contentSize(layoutData(again, input.box), input.storedPadding);
     if (size) {
       if (input.autoW) width = size.width;
