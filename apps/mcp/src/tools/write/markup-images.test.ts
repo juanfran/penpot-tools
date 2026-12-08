@@ -90,6 +90,44 @@ describe('every image is decoded before any upload (verifier R1g, R1e)', () => {
   });
 });
 
+describe('only what a layer can use is uploaded, and text is never rewritten (verifier c60d8ee)', () => {
+  it('an <img> written as text in textarea / xmp / plaintext / noscript / title is text', async () => {
+    const inText = `<img src="${DATA}">`;
+    for (const tag of ['textarea', 'xmp', 'noscript', 'title', 'plaintext']) {
+      const markup = `<${tag}>${inText}</${tag}>`;
+      const { calls, upload } = uploader();
+      const r = await uploadMarkupImages(markup, { upload });
+      expect(calls, tag).toEqual([]);
+      expect(r.markup, tag).toBe(markup);
+    }
+    // the same URL as a real image too: uploaded once, the textarea's text untouched
+    const { calls, upload } = uploader();
+    const both = `<img alt="Real" src="${DATA}"><textarea data-name="TA">${inText}</textarea>`;
+    const r = await uploadMarkupImages(both, { upload });
+    expect(calls).toHaveLength(1);
+    expect(r.markup).toBe(
+      `<img alt="Real" src="penpot-media:00000000-0000-0000-0000-000000000001"><textarea data-name="TA">${inText}</textarea>`,
+    );
+  });
+
+  it('a style rule that matches no element (or only prints, or styles a pseudo-element) uploads nothing', async () => {
+    const svg = (n: number) =>
+      `data:image/svg+xml;base64,${Buffer.from(SVG.replace('40', String(40 + n))).toString('base64')}`;
+    const { calls, upload } = uploader();
+    const r = await uploadMarkupImages(
+      `<style>.nomatch{background:url(${svg(1)})} @media print{.pr{background-image:url(${svg(2)})}}` +
+        ` .pr::before{background:url(${svg(3)})} .pr:hover{background:url(${svg(4)})}` +
+        ` @media (min-width:1px){.pr{background:url(${svg(5)})}}</style><div class="pr"></div>`,
+      { upload },
+    );
+    expect(r.failures).toEqual([]);
+    // only the rule that styles a real element on screen
+    expect(calls).toEqual(['image:image/svg+xml:' + SVG.length]);
+    expect(r.markup).toContain('url(penpot-media:');
+    expect(r.markup).toContain(`.nomatch{background:url(${svg(1)})}`);
+  });
+});
+
 describe('imageSources', () => {
   it('finds img src and url() sources it can upload, labelled by element', () => {
     const s = imageSources(
