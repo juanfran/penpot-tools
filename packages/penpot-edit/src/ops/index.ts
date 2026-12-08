@@ -30,8 +30,8 @@ export {
 export {
   assignGridCell,
   fixFlexSizing,
+  GRID_MAX_CELLS,
   GRID_MAX_ROWS,
-  GRID_ROW_GROWTH,
   gridCellProblem,
   hugAxesToFix,
   placeInGrid,

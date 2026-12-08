@@ -280,24 +280,26 @@ describe('grid layouts', () => {
           }),
         JSON.stringify(cell),
       ).toThrow(/integer ≥ 1|area name/);
-    // a far row: refused at once, not grown row by row
+    // a far row: refused at once (a safety bound), not grown row by row
     const t0 = Date.now();
     expect(() =>
       planEdit(full, {
         pageId: s.p,
         ops: [{ op: 'reorder', ids: s.t.id, cell: { row: 1e9, column: 1 } }],
       }),
-    ).toThrow(/cell row 1000000000 is past what a grid of 2 row\(s\) can grow to \(row 102/);
+    ).toThrow(
+      /cell row 1000000000 is past row 1000, the most a grid of 2 columns can have \(at most 1000 rows and 20000 cells: a safety bound\)/,
+    );
     expect(Date.now() - t0).toBeLessThan(1000);
-    // up to 100 new rows is fine
+    // any row within the bound, however far past the last (verifier c60d8ee: row 104 of 2)
     const far = roundTrip(
       full,
       planEdit(full, {
         pageId: s.p,
-        ops: [{ op: 'reorder', ids: s.t.id, cell: { row: 102, column: 1 } }],
+        ops: [{ op: 'reorder', ids: s.t.id, cell: { row: 104, column: 1 } }],
       }),
     );
-    expect(obj(far, s.p, grid.id).layoutGridRows).toHaveLength(102);
+    expect(obj(far, s.p, grid.id).layoutGridRows).toHaveLength(104);
 
     // reparent with a cell into the grid the layer is already in: moved
     // there as reorder does, its z-order and constraints untouched (verifier R4b)
@@ -318,39 +320,115 @@ describe('grid layouts', () => {
   });
 });
 
-describe('grid cell: what cannot be honoured is refused (verifier 9369d72)', () => {
-  it('a cell without a column, an unknown area, a cell outside a grid', () => {
-    const s = setup();
-    const grid = frame({
+describe('grid cell: what cannot be honoured lands nearest, warned (rule 5, verifier c60d8ee)', () => {
+  /** A rows × cols grid board with every cell, `areas` naming some by `row,col`. */
+  function gridBoard(rows: number, cols: number, areas: Record<string, string> = {}) {
+    const cells: Record<string, Record<string, unknown>> = {};
+    let n = 0;
+    for (let r = 1; r <= rows; r++)
+      for (let c = 1; c <= cols; c++) {
+        const id = `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+        cells[id] = {
+          id,
+          row: r,
+          rowSpan: 1,
+          column: c,
+          columnSpan: 1,
+          position: 'auto',
+          alignSelf: 'auto',
+          justifySelf: 'auto',
+          shapes: [],
+          ...(areas[`${r},${c}`] ? { areaName: areas[`${r},${c}`] } : {}),
+        };
+      }
+    return frame({
       name: 'Grid',
       x: 400,
       y: 0,
       width: 200,
       height: 100,
       layout: 'grid',
-      layoutGridRows: [{ type: 'flex', value: 1 }],
-      layoutGridColumns: [
-        { type: 'flex', value: 1 },
-        { type: 'flex', value: 1 },
-      ],
-      layoutGridCells: {},
+      layoutGridDir: 'row',
+      layoutGridRows: Array.from({ length: rows }, () => ({ type: 'flex', value: 1 })),
+      layoutGridColumns: Array.from({ length: cols }, () => ({ type: 'flex', value: 1 })),
+      layoutGridCells: cells,
     });
+  }
+
+  it('a row or a column alone, a full row, an unknown area, a cell outside a grid', () => {
+    const s = setup();
+    const grid = gridBoard(2, 2, { '1,1': 'hero' });
     const flex = frame({ name: 'Wrap', x: 700, y: 0, width: 200, height: 100, layout: 'flex' });
-    seed(s.f, s.p, [grid, flex]);
+    const more = ['X', 'Y', 'Z', 'W'].map((name, i) =>
+      rect({ name, x: 10 * i, y: 400, width: 10, height: 10 }),
+    );
+    seed(s.f, s.p, [grid, flex, ...more]);
+    const [x, y, z, w] = more.map((m) => m.id);
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [
+        { op: 'reparent', ids: [s.a.id], parent: grid.id, cell: { row: 2 } },
+        { op: 'reparent', ids: [s.b.id], parent: grid.id, cell: { column: 1 } },
+        // column 1 is full: a new row
+        { op: 'reparent', ids: [s.t.id], parent: grid.id, cell: { column: 1 } },
+        { op: 'reparent', ids: [x!], parent: grid.id, cell: { row: 2 } },
+        // row 2 is full: the next free cell
+        { op: 'reparent', ids: [y!], parent: grid.id, cell: { row: 2 } },
+        { op: 'reparent', ids: [z!], parent: grid.id, cell: { area: 'nope' } },
+        // not a grid: moved, the cell ignored
+        { op: 'reparent', ids: [w!], parent: flex.id, cell: { row: 1, column: 1 } },
+        { op: 'reorder', ids: w!, cell: { row: 1, column: 1 } },
+      ] as never,
+    });
+    const post = roundTrip(s.f, plan);
+    const cells = Object.values(obj(post, s.p, grid.id).layoutGridCells as Record<string, any>);
+    const at = (id: string) => {
+      const c = cells.find((c) => c.shapes.includes(id));
+      return c && [c.row, c.column];
+    };
+    expect(at(s.a.id)).toEqual([2, 1]);
+    expect(at(s.b.id)).toEqual([1, 1]);
+    expect(at(s.t.id)).toEqual([3, 1]);
+    expect(at(x!)).toEqual([2, 2]);
+    expect(at(y!)).toEqual([1, 2]);
+    expect(at(z!)).toEqual([3, 2]);
+    expect(obj(post, s.p, grid.id).layoutGridRows).toHaveLength(3);
+    expect(obj(post, s.p, w!).parentId).toBe(flex.id);
+    const warned = plan.warnings.join('\n');
+    expect(warned).toMatch(
+      /"A".*: cell has row 2 and no column; placed in its first free column \(row 2, column 1\)/,
+    );
+    expect(warned).toMatch(
+      /"B".*: cell has column 1 and no row; placed in its first free row \(row 1, column 1\)/,
+    );
+    expect(warned).toMatch(
+      /"T".*: cell has column 1 and no row; placed in its first free row \(row 3, column 1\)/,
+    );
+    expect(warned).toMatch(
+      /"Y".*: cell has row 2 and no column, and row 2 is full; placed in the next free cell \(row 1, column 2\)/,
+    );
+    expect(warned).toMatch(
+      /"Z".*: no grid area "nope" \(its areas: hero\); placed in the next free cell \(row 3, column 2\)/,
+    );
+    expect(warned).toMatch(/cell: "Wrap".* is not a grid board; the cell is ignored/);
+    expect(plan.warnings.filter((m) => /is not a grid board/.test(m))).toHaveLength(2);
+  });
+
+  it('the shape of the argument is still checked', () => {
+    const s = setup();
+    const grid = gridBoard(1, 2);
+    seed(s.f, s.p, [grid]);
     const plan = (op: Record<string, unknown>) => () =>
       planEdit(s.f, { pageId: s.p, ops: [op as never] });
-    expect(plan({ op: 'reparent', ids: [s.a.id], parent: grid.id, cell: { row: 1 } })).toThrow(
-      /cell: row and column, or area/,
+    expect(plan({ op: 'reparent', ids: [s.a.id], parent: grid.id, cell: {} })).toThrow(
+      /cell: a row, a column or an area/,
     );
-    expect(plan({ op: 'reparent', ids: [s.a.id], parent: grid.id, cell: { column: 2 } })).toThrow(
-      /cell: row and column, or area/,
+    expect(plan({ op: 'reparent', ids: [s.a.id], parent: grid.id, cell: { rows: 1 } })).toThrow(
+      /cell\.rows: unknown/,
     );
     expect(
-      plan({ op: 'reparent', ids: [s.a.id], parent: grid.id, cell: { area: 'nope' } }),
-    ).toThrow(/cell: grid "Grid".* has no area "nope"/);
-    expect(
-      plan({ op: 'reparent', ids: [s.a.id], parent: flex.id, cell: { row: 1, column: 1 } }),
-    ).toThrow(/cell: "Wrap".* is not a grid board/);
+      plan({ op: 'reparent', ids: [s.a.id], parent: grid.id, index: 0, above: s.b.id }),
+    ).toThrow(/give only one of index, above, below/);
   });
 });
 

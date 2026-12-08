@@ -275,14 +275,21 @@ export interface GridCellPlace {
   area?: string;
 }
 
-/** Rows a cell may add past a grid's last row, and the most rows a grid gets that way. */
-export const GRID_ROW_GROWTH = 100;
+/**
+ * A safety bound on what a `cell` may grow a grid to (Penpot sets none):
+ * every row adds a cell per column, and the whole cell map is sent on each
+ * write of the grid. Measured at 20000 cells (1000 rows × 20): ~0.3 s to
+ * plan, 0.1 s to encode a 3.3 MB update; past that a typo like `row: 1e9`
+ * would hang the write.
+ */
 export const GRID_MAX_ROWS = 1000;
+export const GRID_MAX_CELLS = 20_000;
 
 /**
- * What is wrong with a `cell` placement, or undefined: `row` / `column` /
- * `rowSpan` / `columnSpan` integers ≥ 1 (row or column given), or `area`
- * a name. Nothing is coerced.
+ * What is wrong with the shape of a `cell` argument, or undefined:
+ * `row` / `column` / `rowSpan` / `columnSpan` integers ≥ 1, or `area` a
+ * name (not both). Nothing is coerced. A row or a column alone is no
+ * problem: `placeInGrid` places it nearest and says so.
  */
 export function gridCellProblem(cell: unknown): string | undefined {
   const usage = 'cell: {row, column, rowSpan?, columnSpan?} (integers ≥ 1) or {area: "name"}';
@@ -298,17 +305,19 @@ export function gridCellProblem(cell: unknown): string | undefined {
   }
   if (c['area'] !== undefined && Object.keys(c).length > 1)
     return `cell: area or row / column, not both (${usage})`;
-  if (c['area'] === undefined && (c['row'] === undefined || c['column'] === undefined))
-    return `cell: row and column, or area (${usage})`;
+  if (!Object.keys(c).length) return `cell: a row, a column or an area (${usage})`;
   return undefined;
 }
 
 /**
  * The grid attributes with `id` placed (`layoutGridCells`, plus
- * `layoutGridRows` when a row had to be added): `at` when given (its cell
- * becomes `manual`, merged across its span), else the first free auto cell,
- * else a new `auto` row (Penpot adds a track for a shape with no free cell).
- * `note` says what could not be honoured.
+ * `layoutGridRows` when rows were added): `at` when it can be honoured (its
+ * cell becomes `manual`, merged across its span; a row alone takes that
+ * row's first free column, a column alone its first free row, a span alone
+ * the first place it fits), else `preferCell`, else the first free auto
+ * cell, else a new `auto` row (Penpot adds a track for a shape with no free
+ * cell). `note` says what was not honoured and where it went. Throws only
+ * past the safety bound (`GRID_MAX_ROWS`, `GRID_MAX_CELLS`).
  */
 export function placeInGrid(
   grid: ShapeRecord,
@@ -322,6 +331,7 @@ export function placeInGrid(
     cells[k] = { ...c, shapes: [...(c.shapes ?? [])] };
   const rows = [...((grid['layoutGridRows'] as Rec[] | undefined) ?? [])];
   const cols = ((grid['layoutGridColumns'] as Rec[] | undefined) ?? []).length || 1;
+  const maxRows = Math.max(rows.length, Math.min(GRID_MAX_ROWS, Math.floor(GRID_MAX_CELLS / cols)));
   const free = (c: Cell) => (c.shapes ?? []).length === 0;
   const span = (c: Cell, k: 'rowSpan' | 'columnSpan') => Number(c[k] ?? 1);
   const covering = (r: number, col: number) =>
@@ -350,53 +360,97 @@ export function placeInGrid(
       };
     }
   };
+  const dropRowsPast = (n: number) => {
+    if (rows.length <= n) return;
+    rows.length = n;
+    for (const [k, c] of Object.entries(cells)) if (c.row > n) delete cells[k];
+  };
+  // positions held by a layer (a quick test before the full one, for the searches below)
+  const held = new Set<string>();
+  for (const c of Object.values(cells))
+    if (!free(c))
+      for (let i = c.row; i < c.row + span(c, 'rowSpan'); i++)
+        for (let j = c.column; j < c.column + span(c, 'columnSpan'); j++) held.add(`${i},${j}`);
+  const anyHeld = (r: number, c: number, rs: number, cs: number) => {
+    for (let i = r; i < r + rs; i++)
+      for (let j = c; j < c + cs; j++) if (held.has(`${i},${j}`)) return true;
+    return false;
+  };
+  /** The cell at r / c spanning rs × cs, merged, when its cells are free (rows added as needed). */
+  const claim = (r: number, c: number, rs: number, cs: number): Cell | undefined => {
+    const last = r + rs - 1;
+    if (c + cs - 1 > cols || last > maxRows || anyHeld(r, c, rs, cs)) return undefined;
+    const before = rows.length;
+    while (rows.length < last) addRow();
+    const covered: Cell[] = [];
+    for (let i = r; i < r + rs; i++)
+      for (let j = c; j < c + cs; j++) {
+        const cell = covering(i, j);
+        if (cell && !covered.includes(cell)) covered.push(cell);
+      }
+    const head = covering(r, c);
+    const fits =
+      head &&
+      covered.every((x) => free(x)) &&
+      covered.every(
+        (x) =>
+          x.row >= r &&
+          x.row + span(x, 'rowSpan') <= r + rs &&
+          x.column >= c &&
+          x.column + span(x, 'columnSpan') <= c + cs,
+      );
+    if (!fits) {
+      dropRowsPast(before);
+      return undefined;
+    }
+    for (const x of covered) if (x !== head) delete cells[x.id];
+    const cell = { ...head!, row: r, column: c, rowSpan: rs, columnSpan: cs, position: 'manual' };
+    cells[cell.id] = cell;
+    return cell;
+  };
   const rowsBefore = rows.length;
   let note: string | undefined;
+  let found: string | undefined;
   let target: Cell | undefined;
-  if (at?.area) {
+  if (at?.area !== undefined) {
     target = Object.values(cells).find((c) => c['areaName'] === at.area);
-    if (!target) note = `no grid area "${at.area}"`;
-    else if (!free(target)) {
+    if (!target) {
+      const names = [...new Set(Object.values(cells).map((c) => c['areaName']))].filter(Boolean);
+      note = `no grid area "${at.area}" ${names.length ? `(its areas: ${names.join(', ')})` : '(it has no named areas)'}`;
+    } else if (!free(target)) {
       note = `area "${at.area}" is taken`;
       target = undefined;
     }
-  } else if (at?.row !== undefined || at?.column !== undefined) {
-    const r = Math.max(1, Math.floor(at.row ?? 1));
-    const c = Math.max(1, Math.floor(at.column ?? 1));
+  } else if (at) {
     const rs = Math.max(1, Math.floor(at.rowSpan ?? 1));
     const cs = Math.max(1, Math.floor(at.columnSpan ?? 1));
-    const last = r + rs - 1;
-    const limit = Math.min(rows.length + GRID_ROW_GROWTH, Math.max(rows.length, GRID_MAX_ROWS));
-    if (last > limit)
+    const r = at.row === undefined ? undefined : Math.max(1, Math.floor(at.row));
+    const c = at.column === undefined ? undefined : Math.max(1, Math.floor(at.column));
+    if (r !== undefined && r + rs - 1 > maxRows)
       throw new Error(
-        `cell row ${last} is past what a grid of ${rows.length} row(s) can grow to (row ${limit}: at most ${GRID_ROW_GROWTH} new rows, ${GRID_MAX_ROWS} in all)`,
+        `cell row ${r + rs - 1} is past row ${maxRows}, the most a grid of ${cols} column${cols === 1 ? '' : 's'} can have (at most ${GRID_MAX_ROWS} rows and ${GRID_MAX_CELLS} cells: a safety bound)`,
       );
-    if (c + cs - 1 > cols) note = `column ${c + cs - 1} is past the grid's ${cols} column(s)`;
-    else {
-      while (rows.length < last) addRow();
-      const covered: Cell[] = [];
-      for (let i = r; i < r + rs; i++)
-        for (let j = c; j < c + cs; j++) {
-          const cell = covering(i, j);
-          if (cell && !covered.includes(cell)) covered.push(cell);
-        }
-      const head = covering(r, c);
-      const fits =
-        head &&
-        covered.every((x) => free(x)) &&
-        covered.every(
-          (x) =>
-            x.row >= r &&
-            x.row + span(x, 'rowSpan') <= r + rs &&
-            x.column >= c &&
-            x.column + span(x, 'columnSpan') <= c + cs,
-        );
-      if (!fits) note = `cell row ${r} / column ${c} is taken or crosses another cell`;
-      else {
-        for (const x of covered) if (x !== head) delete cells[x.id];
-        target = { ...head!, row: r, column: c, rowSpan: rs, columnSpan: cs, position: 'manual' };
-        cells[target.id] = target;
-      }
+    if (c !== undefined && c + cs - 1 > cols)
+      note = `column ${c + cs - 1} is past the grid's ${cols} column(s)`;
+    else if (r !== undefined && c !== undefined) {
+      target = claim(r, c, rs, cs);
+      if (!target) note = `cell row ${r} / column ${c} is taken or crosses another cell`;
+    } else if (r !== undefined) {
+      for (let j = 1; !target && j + cs - 1 <= cols; j++) target = claim(r, j, rs, cs);
+      if (target) found = `cell has row ${r} and no column; placed in its first free column`;
+      else note = `cell has row ${r} and no column, and row ${r} is full`;
+    } else if (c !== undefined) {
+      for (let i = 1; !target && i <= rows.length + 1; i++) target = claim(i, c, rs, cs);
+      if (target) found = `cell has column ${c} and no row; placed in its first free row`;
+      else note = `cell has column ${c} and no row, and column ${c} is full`;
+    } else if (rs > 1 || cs > 1) {
+      // a span alone: the first place it fits, in the grid's flow order
+      const byRow = (grid['layoutGridDir'] ?? 'row') === 'row';
+      const total = rows.length + rs;
+      for (let a = 1; !target && a <= (byRow ? total : cols); a++)
+        for (let b = 1; !target && b <= (byRow ? cols : total); b++)
+          target = byRow ? claim(a, b, rs, cs) : claim(b, a, rs, cs);
+      if (!target) note = `no free ${rs} × ${cs} cells`;
     }
   }
   if (!target && preferCell && cells[preferCell] && free(cells[preferCell]!))
@@ -415,16 +469,23 @@ export function placeInGrid(
     }
   }
   cells[target!.id] = { ...cells[target!.id]!, shapes: [id] };
+  const where = `(row ${target!.row}, column ${target!.column})`;
+  const said = note
+    ? `${note}; placed in the next free cell ${where}`
+    : found && `${found} ${where}`;
   return {
     attrs: {
       layoutGridCells: cells,
       ...(rows.length !== rowsBefore ? { layoutGridRows: rows } : {}),
     },
-    ...(note ? { note } : {}),
+    ...(said ? { note: said } : {}),
   };
 }
 
-/** Put `id` in grid `gridId`: at `at`, else `preferCell`, else the first free auto cell (a new row when none is free). */
+/**
+ * Put `id` in grid `gridId`: at `at`, else `preferCell`, else the first free
+ * auto cell (a new row when none is free). What `at` could not be is warned.
+ */
 export function assignGridCell(
   ctx: PlanContext,
   gridId: Uuid,
@@ -437,23 +498,8 @@ export function assignGridCell(
   const cells = (g!['layoutGridCells'] ?? {}) as Record<string, Cell>;
   if (Object.values(cells).some((c) => (c.shapes ?? []).includes(id))) return;
   if (ctx.shape(id)?.['layoutItemAbsolute'] === true) return;
-  if (at?.area !== undefined && !Object.values(cells).some((c) => c['areaName'] === at.area)) {
-    const names = [
-      ...new Set(
-        Object.values(cells)
-          .map((c) => c['areaName'])
-          .filter(Boolean),
-      ),
-    ];
-    ctx.fail(
-      `cell: grid ${ctx.describe(gridId)} has no area "${at.area}"${names.length ? ` (its areas: ${names.join(', ')})` : ' (it has no named areas)'}`,
-    );
-  }
   const r = placeInGrid(g!, id, ctx.newId, at, preferCell);
-  if (r.note)
-    ctx.warn(
-      `${ctx.describe(id)}: ${r.note} in grid ${ctx.describe(gridId)}; placed in the next free cell`,
-    );
+  if (r.note) ctx.warn(`${ctx.describe(id)} in grid ${ctx.describe(gridId)}: ${r.note}`);
   ctx.mod(gridId, r.attrs);
 }
 
