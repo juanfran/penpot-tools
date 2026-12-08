@@ -599,11 +599,13 @@ class CommentSession {
         throw new Error(`op #${i}: pin a layer, not the page root (or give x and y)`);
       if (!page.objects[shapeId])
         throw new Error(`op #${i}: layer ${shapeId} is not on page "${pageName(file, pageId)}"`);
-      pin = pinOnShape(page, shapeId, {
-        ...(x !== undefined && y !== undefined
+      pin = pinOnShape(
+        page,
+        shapeId,
+        x !== undefined && y !== undefined
           ? { offset: { x, y } }
-          : { at: op['at'] as PinPlacement | undefined }),
-      });
+          : { at: op['at'] as PinPlacement | undefined },
+      );
       if (!pin) throw new Error(`op #${i}: layer ${shapeId} has no geometry to pin a comment on`);
       if (!pin.onTarget)
         base.warnings.push(
