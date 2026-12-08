@@ -133,7 +133,15 @@ Each rule here cost an earlier run its machine or its results.
    with the attempted path and the unmet precondition, never `pass` through
    another surface.
 
-4. **Probes.** Try to break what the change touches. Each probe that applies
+4. **Probes.** Try to break what the change touches the way its real
+   callers would. The MCP's callers are AI agents, not people: probe what an
+   agent plausibly sends (the markup an LLM writes, its usual slips such as a
+   wrong id, a missing field, a stale read, a misread warning, a page far
+   larger than its budget) and how well the answers steer it (clear,
+   actionable warnings and errors, within `maxChars`). Don't hunt inputs no
+   agent would produce; one you happen to find is at most **low**. Security
+   is the exception: markup and URLs an agent copies from untrusted content
+   are realistic, so network and file probes stay. Each probe that applies
    is run and recorded (command, result); one you could not run goes in
    `pending` with the reason.
    - **Edge inputs:** empty, huge, deeply nested; unicode, emoji, RTL text;
@@ -218,9 +226,11 @@ unproven.
 ```
 
 Severity: **high** is a requirement that fails, data loss, a security hole,
-or a crash or hang on a reachable input; **medium** is a wrong or misleading
-result on an edge case, a broken documented contract, or a missing warning;
-**low** is wording, docs drift, or cosmetics. Evidence paths are relative to
+or a crash or hang on input an agent could plausibly send; **medium** is a
+wrong or misleading result an agent would plausibly hit, a broken documented
+contract, or a missing warning; **low** is wording, docs drift, cosmetics, or
+anything that needs input no agent would realistically produce. Say in each
+finding why an agent would hit it. Evidence paths are relative to
 the evidence directory.
 
 `outcome` is `pass` only when every requirement passes and no finding is
