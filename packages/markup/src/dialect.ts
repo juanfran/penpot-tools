@@ -204,13 +204,23 @@ export function parseSizing(v: string | undefined): [Sizing, Sizing] | null {
   return null;
 }
 
-/** `"slot:name, slot:name"` ⇄ record. */
-export function parseTokenList(v: string | undefined): Record<string, string> {
+/** `"slot:name, slot:name"` ⇄ record. `warn` hears of an entry without a slot. */
+export function parseTokenList(
+  v: string | undefined,
+  warn?: (w: string) => void,
+): Record<string, string> {
   const out: Record<string, string> = {};
   if (!v) return out;
   for (const part of v.split(',')) {
     const idx = part.indexOf(':');
-    if (idx === -1) continue;
+    if (idx === -1) {
+      const name = part.trim();
+      if (name)
+        warn?.(
+          `data-tokens "${name}" has no slot: write it as slot:token ("fill:${name}", "typography:${name}", "p1:${name}"…); not linked`,
+        );
+      continue;
+    }
     const k = part.slice(0, idx).trim();
     const name = part.slice(idx + 1).trim();
     if (k && name) out[k] = name;

@@ -366,7 +366,12 @@ export function unapplyTokenInto(b: PlanBuilder, op: UnapplyTokenOp): void {
  */
 export function propagateInto(
   b: PlanBuilder,
-  opts: TokenApplyOptions & { pageIds?: Uuid[]; shapeIds?: ReadonlySet<string> } = {},
+  opts: TokenApplyOptions & {
+    pageIds?: Uuid[];
+    shapeIds?: ReadonlySet<string>;
+    /** Only these attributes of each shape (a shape not in it: all of its applied tokens). */
+    attrs?: ReadonlyMap<string, ReadonlySet<string>>;
+  } = {},
 ): void {
   const resolved = resolveTokens(b.work);
   const broken = new Set<string>();
@@ -379,7 +384,7 @@ export function propagateInto(
       if (!applied) continue;
       const byToken = new Map<string, TokenAttr[]>();
       for (const [attr, name] of Object.entries(applied)) {
-        if (!isTokenAttr(attr)) continue;
+        if (!isTokenAttr(attr) || (opts.attrs?.has(id) && !opts.attrs.get(id)!.has(attr))) continue;
         const list = byToken.get(name) ?? [];
         list.push(attr);
         byToken.set(name, list);

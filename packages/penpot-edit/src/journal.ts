@@ -216,10 +216,35 @@ function tokenLevelUndo(
     refused,
     tokenLevel:
       `undone at the token level: ${kept.length} token library change(s) reverted` +
+      revertedTokens(file, kept) +
       (dropped.length ? ` (${dropped.length} not: changed since)` : '') +
       `, then ${layers} layer(s) re-resolved from their tokens on the current file` +
       (later.length
         ? `; ${later.length} layer(s) changed since the write${shown ? ` (${shown})` : ''} are not reverted, only their token values re-resolved`
         : ''),
   };
+}
+
+/** ` (color.accent → #0d9488 in mode/light, …)`: the tokens an undo puts back. */
+function revertedTokens(file: ReplicaFile, changes: readonly Change[]): string {
+  const sets = file.tokens?.sets ?? [];
+  const items: string[] = [];
+  for (const c of changes) {
+    if (c.type !== 'set-token') continue;
+    const set = sets.find((x) => x.id === c.setId);
+    const was = set?.tokens.find((t) => t.id === c.tokenId);
+    const name = c.attrs?.name ?? was?.name ?? c.tokenId;
+    const where = set ? ` in ${set.name}` : '';
+    items.push(
+      c.attrs === null
+        ? `${name} removed${where}`
+        : !was
+          ? `${name} restored${where}`
+          : `${name} → ${String(c.attrs.value)}${where}`,
+    );
+  }
+  if (!items.length) return '';
+  const shown =
+    items.slice(0, 4).join(', ') + (items.length > 4 ? `, +${items.length - 4} more` : '');
+  return ` (${shown})`;
 }

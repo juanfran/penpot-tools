@@ -106,6 +106,14 @@ export class PlanBuilder {
     const out: string[] = [];
     for (const [id, e] of this.inactive) {
       if (active.has(id) || !this.work.tokens?.sets.some((x) => x.id === id)) continue;
+      // a set of an inactive theme (mode/dark next to an active mode/light) is
+      // expected: say when it resolves, not that something is wrong
+      const theme = this.work.tokens.themes.find((t) => t.sets.includes(e.name));
+      if (theme) {
+        const msg = `set "${e.name}" belongs to theme "${theme.group ? `${theme.group}/` : ''}${theme.name}", not active now: its tokens resolve when that theme is activated`;
+        out.push(e.label ? `${e.label}: ${msg}` : msg);
+        continue;
+      }
       const msg =
         e.what.length === 1
           ? `${e.what[0]} is in set "${e.name}", which is not active: it will not resolve until the set (or a theme with it) is active`

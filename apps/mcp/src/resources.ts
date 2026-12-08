@@ -25,7 +25,9 @@ What it already carries from the design system:
   stored value differs (a stale token, an override) keeps its literal. A
   library typography is one \`typo-<name>\` class, from the library's own
   values, on the texts that match it exactly (others keep their font
-  declarations). Tailwind: add the classes as \`@utility\`.
+  declarations). Tailwind: add the classes as \`@utility\`; colour and
+  radius vars are theme utilities (\`bg-accent\`, \`rounded-card\`) that the
+  block's \`@theme\` defines, the names get_page_tokens' tailwind export uses.
 - **Components used**: copies carry \`data-component\` (and \`data-variant\`);
   the list gives name, variant, count and the main's id.
 - **Component references** (\`components: "reference"\`; automatic when only
@@ -318,6 +320,12 @@ written (one note per write).
 `;
 
 const LAYOUT_GUIDE = `# Layout, sizing and placement
+
+## Import into a board
+
+write_markup import into a board (\`target\`): the board is the screen, so
+media queries and \`vw\` resolve against its width (a 375px board takes the
+mobile CSS).
 
 ## Placement (\`index\`, \`above\`, \`below\`, in every tool that takes them)
 
@@ -694,14 +702,15 @@ const TOKENS_GUIDE = `# Tokens and library
 
 - \`var(--token-name, value)\` (core rule: \`penpot://write-guide\`):
   \`data-tokens="slot:name"\` lists
-  applied tokens CSS cannot show. Edited key by key. The value written is the
+  applied tokens CSS cannot show. Edited key by key, on import and patch alike:
+  a slot set there writes the token's value too, over the style's. The value written is the
   token's in the ACTIVE sets/themes; a token not active there takes your
   fallback (warned). Import: \`var()\` in a \`<style>\` rule links like inline
   (inline wins per property); one that styles no layer (\`:hover\`, \`:root\`) is warned.
 - A typography TOKEN is not CSS: \`<h1 data-tokens="typography:type.heading">\`
   (on a text, or a box: its texts). Import lays it out and stores it with the
-  token's font, size, weight and line height (data-tokens values win over the
-  style, any slot: \`data-tokens="fill:color.accent, r1:radius.s"\`).
+  token's font, size, weight and line height (any slot:
+  \`data-tokens="fill:color.accent, r1:radius.s"\`).
 - \`data-typography="Path / Name"\` applies a library typography to a text;
   a font, size, weight, line-height, spacing or case set by value detaches it
   (warned, as Penpot).

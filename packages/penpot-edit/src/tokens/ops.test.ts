@@ -468,6 +468,23 @@ describe('planTokens: import-dtcg is idempotent and warns once per inactive set'
     expect(inactive[0]).toMatch(/set "brand\/off" is not active: its 2 new token/);
   });
 
+  it('a set of an inactive theme is said to resolve with that theme, not flagged as a mistake', () => {
+    const { file } = themedFile();
+    const plan = planTokens(file, [
+      {
+        op: 'create-set',
+        name: 'mode/dim',
+        tokens: [{ name: 'color.bg', type: 'color', value: '#000000' }],
+      },
+      { op: 'create-theme', group: 'Mode', name: 'Dim', sets: ['mode/dim'] },
+    ]);
+    const w = plan.warnings.join('\n');
+    expect(w).toMatch(
+      /set "mode\/dim" belongs to theme "Mode\/Dim", not active now: its tokens resolve when that theme is activated/,
+    );
+    expect(w).not.toMatch(/will not resolve/);
+  });
+
   it('importing the same document again writes nothing', () => {
     const { file } = themedFile();
     const once = post(file, planTokens(file, { op: 'import-dtcg', json: doc() }).changes);

@@ -876,6 +876,93 @@ describe('token names with characters a CSS name cannot hold', () => {
     expect(r.designCss).toContain('--radius\\$sm: 6px;');
   });
 
+  it('Tailwind: colour and radius tokens are theme utilities, defined in @theme', async () => {
+    const card = frame('card', {
+      ...box(0, 0, 100, 40),
+      r1: 12,
+      r2: 12,
+      r3: 12,
+      r4: 12,
+      fills: [{ fillColor: '#4f46e5', fillOpacity: 1 }],
+      appliedTokens: {
+        fill: 'color.accent',
+        r1: 'radius.card',
+        r2: 'radius.card',
+        r3: 'radius.card',
+        r4: 'radius.card',
+        p1: 'space.md',
+      },
+      layout: 'flex',
+      layoutPadding: { p1: 16, p2: 0, p3: 0, p4: 0 },
+    });
+    const library = {
+      tokens: {
+        'color.accent': { type: 'color', resolved: '#4F46E5' },
+        'radius.card': { type: 'border-radius', resolved: 12 },
+        'space.md': { type: 'spacing', resolved: 16 },
+      },
+    };
+    const objects = page(card);
+    const withMap = { ...ctx, tokens: new Map([['color.accent', '#4f46e5']]) };
+    const r = await shapeToCode(card, objects, withMap, {
+      format: 'html',
+      styling: 'tailwind',
+      library,
+    });
+    expect(r.code).toMatch(/\bbg-accent\b/);
+    expect(r.code).toMatch(/\brounded-card\b/);
+    expect(r.code).not.toContain('var(--color-accent');
+    // a spacing token has no theme utility here: the var stays
+    expect(r.code).toContain('var(--space-md');
+    expect(r.designCss).toMatch(/@theme \{[^}]*--color-accent: #4f46e5;[^}]*--radius-card: 12px;/);
+    expect(r.designCss).toMatch(/:root \{[^}]*--space-md: 16px;/);
+    // a name Tailwind reads as another utility (`rounded-s`: the start
+    // corners) keeps the var
+    const small = {
+      ...card,
+      appliedTokens: { r1: 'radius.s', r2: 'radius.s', r3: 'radius.s', r4: 'radius.s' },
+    } as Shape;
+    const s = await shapeToCode(small, page(small), withMap, {
+      format: 'html',
+      styling: 'tailwind',
+      library: { tokens: { 'radius.s': { type: 'border-radius', resolved: 12 } } },
+    });
+    expect(s.code).not.toMatch(/\brounded-s\b/);
+    expect(s.code).toContain('var(--radius-s');
+    expect(s.designCss).not.toContain('@theme');
+    // nor a colour named like Tailwind's own (`bg-transparent`)
+    const clear = {
+      ...card,
+      appliedTokens: { fill: 'color.transparent' },
+    } as Shape;
+    const t = await shapeToCode(
+      clear,
+      page(clear),
+      { ...ctx, tokens: new Map([['color.transparent', '#4f46e5']]) },
+      {
+        format: 'html',
+        styling: 'tailwind',
+        library: { tokens: { 'color.transparent': { type: 'color', resolved: '#4F46E5' } } },
+      },
+    );
+    expect(t.code).not.toMatch(/\bbg-transparent\b/);
+    expect(t.code).toContain('var(--color-transparent');
+    // without the design system loaded (the viewer's export) the vars stay
+    const plain = await shapeToCode(card, objects, withMap, {
+      format: 'html',
+      styling: 'tailwind',
+    });
+    expect(plain.code).toContain('var(--color-accent');
+    // css keeps the vars
+    const css = await shapeToCode(card, objects, withMap, {
+      format: 'html',
+      styling: 'css',
+      library,
+    });
+    expect(css.css).toContain('var(--color-accent');
+    expect(css.designCss).not.toContain('@theme');
+  });
+
   it.each(['space_md', 'space$md'])(
     'Tailwind: the design block keeps the value of `%s` (escaped in the class)',
     async (token) => {

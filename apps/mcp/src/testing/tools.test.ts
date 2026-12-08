@@ -1435,7 +1435,7 @@ describe('tokens', () => {
     const u = await h!.callTool('undo', { writeId: writeIdOf(upd.text)! });
     expect(u.isError, u.text).toBe(false);
     expect(u.text).toMatch(
-      /undone at the token level: 1 token library change\(s\) reverted, then 0 layer\(s\) re-resolved .*; 1 layer\(s\) changed since the write \(fills\) are not reverted/,
+      /undone at the token level: 1 token library change\(s\) reverted \([^)]+\), then 0 layer\(s\) re-resolved .*; 1 layer\(s\) changed since the write \(fills\) are not reverted/,
     );
     expect(u.text).not.toMatch(/changed after write/);
     expect(server().tokens!.sets[0]!.tokens[0]!.value).toBe('#1d6f42');

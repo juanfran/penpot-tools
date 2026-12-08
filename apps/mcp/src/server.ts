@@ -309,6 +309,31 @@ export function createServer(opts: CreateServerOptions): McpServer {
  * An outlined get_html keeps the design comments' header (counts) only:
  * each part's code carries the threads on it.
  */
+/**
+ * The whole answer's size for the outline. Code over maxChars is left
+ * unformatted, so its length is a lower bound (formatting adds 3–35 %): for a
+ * layer, its unformatted code is swapped for the export's own model of the
+ * formatted one (`sizeByShapeId`, within ~10 % of the real part), so the
+ * estimate is of what the everything-at-once call returns.
+ */
+function wholeSize(
+  length: number,
+  bundle: {
+    formatted: boolean;
+    code: string;
+    css: string;
+    designCss: string;
+    sizeByShapeId: Record<string, number>;
+  },
+  shapeId: string | undefined,
+): { total: number; totalAtLeast?: boolean } {
+  if (bundle.formatted) return { total: length };
+  const modelled = shapeId ? bundle.sizeByShapeId[shapeId] : undefined;
+  if (!modelled) return { total: length, totalAtLeast: true };
+  const raw = bundle.code.length + bundle.css.length + bundle.designCss.length;
+  return { total: Math.max(length, length - raw + modelled) };
+}
+
 function commentCount(comments: string): string {
   const head = /\n## Design comments[^\n]*(\n_[^\n]*_)?/.exec(comments)?.[0] ?? '';
   return head && !head.includes('_') ? `${head}\n_With each part's code, or get_comments._` : head;
@@ -650,8 +675,11 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
             pageId: target.pageId,
             ...(target.shapeId ? { targetId: target.shapeId } : {}),
             sizeByShapeId: await partSizesOf(bundle, components),
-            total: text.length,
-            totalAtLeast: !bundle.formatted,
+            ...wholeSize(text.length, bundle, target.shapeId),
+            // the size is this mode's: the whole call asks for it (auto would go inline)
+            ...(!args.components && components === 'reference'
+              ? { wholeArgs: { components } }
+              : {}),
             maxChars,
             args: partArgs,
             reserved: pageNote.length,

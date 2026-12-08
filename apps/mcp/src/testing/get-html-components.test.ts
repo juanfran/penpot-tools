@@ -81,4 +81,41 @@ describe('get_html components', () => {
       expect(part.text.length).toBeLessThanOrEqual(8000);
     }
   });
+
+  it('an outline from the references: the everything-at-once call asks for them, sized as they come back', async () => {
+    const { h, page } = await setup();
+    const inline = await h.callTool('get_html', { ...page, maxChars: 0 });
+    const ref = await h.callTool('get_html', { ...page, maxChars: 0, components: 'reference' });
+    // both over: an outline, built from the references (auto's last try)
+    const maxChars = Math.round(Math.min(inline.text.length, ref.text.length) / 3);
+    const res = await h.callTool('get_html', { ...page, maxChars });
+    expect(res.text).toMatch(/## Outline/);
+    const whole = /Everything at once: `get_html\((\{.*?\})\)`/.exec(res.text);
+    expect(whole, res.text.slice(-800)).not.toBeNull();
+    const args = JSON.parse(whole![1]!) as Record<string, unknown>;
+    expect(args['components']).toBe('reference');
+    expect(args['maxChars']).toBe(0);
+    const again = await h.callTool('get_html', args);
+    expect(again.text.length).toBe(ref.text.length);
+  });
+
+  it("a layer's outline sizes the whole answer as it comes back (formatted), not the unformatted lower bound", async () => {
+    const file = dashboardFile();
+    h = await createTestServer({ files: [file] });
+    const objects = file.data.pagesIndex[file.pageId]!.objects as Record<string, { name?: string }>;
+    const mainId = Object.keys(objects).find((id) => objects[id]!.name === 'Main')!;
+    const shape = { fileId: file.id, pageId: file.pageId, shapeId: mainId };
+    const ref = await h.callTool('get_html', { ...shape, maxChars: 0, components: 'reference' });
+    const res = await h.callTool('get_html', {
+      ...shape,
+      maxChars: Math.round(ref.text.length / 3),
+      components: 'reference',
+    });
+    const m = /## Outline \(the code is (over |~)([\d.]+)k chars/.exec(res.text);
+    expect(m, res.text.slice(0, 600)).not.toBeNull();
+    expect(m![1]).toBe('~');
+    const estimate = Number(m![2]) * 1000;
+    expect(estimate / ref.text.length).toBeGreaterThan(0.85);
+    expect(estimate / ref.text.length).toBeLessThan(1.15);
+  });
 });

@@ -27,6 +27,16 @@ const TOKEN_LIBRARY_CHANGES = new Set<string>([
   'set-tokens-source',
 ]);
 
+/** The fields of a `mod-component` that only stamps a component as modified. */
+const COMPONENT_TOUCH = new Set([
+  'type',
+  'id',
+  'modifiedAt',
+  'annotation',
+  'variantId',
+  'variantProperties',
+]);
+
 export function isTokenLibraryChange(change: Change): boolean {
   return TOKEN_LIBRARY_CHANGES.has(change.type);
 }
@@ -46,6 +56,8 @@ export function isDerivedTokenWrite(changes: readonly Change[]): boolean {
   if (!changesTokenLibrary(changes)) return false;
   return changes.every((c) => {
     if (isTokenLibraryChange(c) || c.type === 'reorder-children') return true;
+    // a component whose main the propagation changed is stamped (sync.ts): bookkeeping
+    if (c.type === 'mod-component') return Object.keys(c).every((k) => COMPONENT_TOUCH.has(k));
     if (c.type !== 'mod-obj') return false;
     return c.operations.every(
       (o) =>

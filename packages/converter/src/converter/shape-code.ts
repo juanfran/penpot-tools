@@ -475,15 +475,23 @@ export function rootVarsCss(
   text: string,
   vars: Map<string, string> = new Map(),
   mixed: Set<string> = new Set(),
+  theme: ReadonlySet<string> = new Set(),
 ): string {
   const lines: string[] = [];
-  const used = new Set<string>();
+  const themeLines: string[] = [];
+  const used = new Set<string>(theme);
   // Tailwind writes `space_md` as `space\_md`: one key per var however written
   for (const m of text.matchAll(/var\(--((?:[\w-]|\\.)+)/g)) used.add(cssVarKey(m[1]!));
   for (const name of [...used].sort()) {
-    lines.push(rootVarLine(name, vars.get(name), mixed.has(name)));
+    (theme.has(name) ? themeLines : lines).push(rootVarLine(name, vars.get(name), mixed.has(name)));
   }
-  return lines.length ? `:root {\n${lines.join('\n')}\n}` : '';
+  // Tailwind v4: the theme vars make the utilities the code uses (`bg-accent`)
+  return [
+    themeLines.length ? `@theme {\n${themeLines.join('\n')}\n}` : '',
+    lines.length ? `:root {\n${lines.join('\n')}\n}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 /** `data-ds-class` (design-system classes) merged in front of the element's class. */
@@ -519,12 +527,24 @@ async function finishCode(
     if (s.name) names.set(id, s.name);
   }
   const passed = exportPasses(html, allObjects, options);
+  // design vars the Tailwind code writes as theme utilities (`bg-accent`)
+  const themeVars = new Set<string>();
   const {
     html: classed,
     css,
     classByShapeId,
   } = options.styling === 'tailwind'
-    ? { html: stylesToTailwind(passed.html, classAttr), css: '', classByShapeId: {} }
+    ? {
+        // theme utilities only with the design system loaded (the MCP), whose
+        // answer carries the design block that defines them
+        html: stylesToTailwind(
+          passed.html,
+          classAttr,
+          options.library ? { has: (name) => passed.vars.has(name), used: themeVars } : undefined,
+        ),
+        css: '',
+        classByShapeId: {},
+      }
     : stylesToCssClasses(passed.html, classAttr, names);
   const merged = mergeDesignClasses(classed, classAttr);
   // a referenced copy's layers are drawn by the definition's
@@ -573,7 +593,7 @@ async function finishCode(
   // the `:root` vars the code and its CSS use, then the typography classes
   const designBlock = (code: string, cssOut: string) => {
     const typo = typographyCss(passed.typographyClasses);
-    return [rootVarsCss(`${code}\n${cssOut}\n${typo}`, passed.vars, passed.mixed), typo]
+    return [rootVarsCss(`${code}\n${cssOut}\n${typo}`, passed.vars, passed.mixed, themeVars), typo]
       .filter(Boolean)
       .join('\n');
   };
@@ -770,17 +790,167 @@ const STYLE_ATTR_RE = /\sstyle="([^"]*)"/g;
  * Tailwind v4 arbitrary-value/property fallback (`[prop:value]`), so the
  * round-trip preserves the visual.
  */
-export function stylesToTailwind(html: string, classAttr: 'class' | 'className'): string {
+export function stylesToTailwind(
+  html: string,
+  classAttr: 'class' | 'className',
+  theme?: TailwindTheme,
+): string {
   return html.replace(STYLE_ATTR_RE, (_match, declarations: string, offset: number) => {
     const decls = parseDeclarations(decodeEntities(declarations));
     const utilities: string[] = [];
     for (const [prop, value] of pruneDeclarations(decls, tagAt(html, offset))) {
-      const util = declToTailwind(prop, value);
+      const util = (theme && themeUtility(prop, value, theme)) || declToTailwind(prop, value);
       if (util) utilities.push(util);
     }
     if (utilities.length === 0) return '';
     return ` ${classAttr}="${utilities.join(' ')}"`;
   });
+}
+
+/**
+ * The design vars a Tailwind export may write as theme utilities: `has` says
+ * the design block defines the var (with a value); `used` collects the ones
+ * written so, which the block then puts in `@theme`.
+ */
+export interface TailwindTheme {
+  has: (name: string) => boolean;
+  used: Set<string>;
+}
+
+/** Tailwind v4 theme namespaces → the utility prefix per CSS property. */
+const THEME_UTILITIES: Record<string, Record<string, string>> = {
+  color: {
+    color: 'text',
+    background: 'bg',
+    'background-color': 'bg',
+    'border-color': 'border',
+    'outline-color': 'outline',
+    fill: 'fill',
+    stroke: 'stroke',
+  },
+  radius: { 'border-radius': 'rounded' },
+};
+
+const SIZES = [
+  'xs',
+  'sm',
+  'base',
+  'md',
+  'lg',
+  'xl',
+  ...[2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${n}xl`),
+];
+const STYLES = ['solid', 'dashed', 'dotted', 'double', 'hidden', 'none'];
+/** Tailwind's own colours: `bg-transparent` is never a theme var's. */
+const KEYWORD_COLORS = ['inherit', 'current', 'transparent'];
+/**
+ * Names Tailwind already reads as another utility after the prefix
+ * (`rounded-s` is the start corners, `text-lg` a font size, `border-t` a
+ * side's width): a theme var of that name keeps the `var()` form.
+ */
+const TAKEN: Record<string, ReadonlySet<string>> = {
+  rounded: new Set([
+    's',
+    'e',
+    't',
+    'r',
+    'b',
+    'l',
+    'ss',
+    'se',
+    'ee',
+    'es',
+    'tl',
+    'tr',
+    'br',
+    'bl',
+    'full',
+    'none',
+  ]),
+  text: new Set([
+    ...SIZES,
+    ...KEYWORD_COLORS,
+    'left',
+    'center',
+    'right',
+    'justify',
+    'start',
+    'end',
+    'wrap',
+    'nowrap',
+    'balance',
+    'pretty',
+    'clip',
+    'ellipsis',
+    'shadow',
+  ]),
+  bg: new Set([
+    ...KEYWORD_COLORS,
+    'fixed',
+    'local',
+    'scroll',
+    'cover',
+    'contain',
+    'auto',
+    'none',
+    'repeat',
+    'no-repeat',
+    'repeat-x',
+    'repeat-y',
+    'repeat-round',
+    'repeat-space',
+    'top',
+    'bottom',
+    'left',
+    'right',
+    'center',
+    'left-top',
+    'left-bottom',
+    'right-top',
+    'right-bottom',
+    'clip',
+    'origin',
+    'blend',
+    'linear',
+    'radial',
+    'conic',
+    'size',
+    'position',
+    'image',
+  ]),
+  border: new Set([
+    ...STYLES,
+    ...KEYWORD_COLORS,
+    'x',
+    'y',
+    't',
+    'r',
+    'b',
+    'l',
+    's',
+    'e',
+    'collapse',
+    'separate',
+    'spacing',
+  ]),
+  outline: new Set([...STYLES, ...KEYWORD_COLORS, 'offset']),
+  fill: new Set([...KEYWORD_COLORS, 'none']),
+  stroke: new Set([...KEYWORD_COLORS, 'none']),
+};
+
+/**
+ * `background-color: var(--color-accent, #4f46e5)` → `bg-accent`: a whole
+ * value that is a design var of a Tailwind theme namespace (`--color-*`,
+ * `--radius-*`) the design block defines is the theme's utility, as
+ * get_page_tokens({format:'tailwind'}) exports the same names. Else null.
+ */
+function themeUtility(prop: string, value: string, theme: TailwindTheme): string | null {
+  const m = /^var\(--((color|radius)-([A-Za-z][A-Za-z0-9-]*))(?:\s*,.*)?\)$/.exec(value.trim());
+  if (!m) return null;
+  const prefix = THEME_UTILITIES[m[2]!]![prop];
+  if (!prefix || !theme.has(m[1]!) || TAKEN[prefix]?.has(m[3]!)) return null;
+  theme.used.add(m[1]!);
+  return `${prefix}-${m[3]}`;
 }
 
 /**

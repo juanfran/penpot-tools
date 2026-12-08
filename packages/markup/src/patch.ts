@@ -23,6 +23,11 @@ import {
   deleteCleanupPageChanges,
   diffOf,
   placeInGrid,
+  appliableAttrs,
+  isTokenAttr,
+  PlanBuilder,
+  propagateInto,
+  TOKEN_TYPE_INFO,
   resizeGridTracks,
   resolveTokens,
   type GridCellPlace,
@@ -711,6 +716,36 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
 
   // 2. CSS-space diff of existing layers -------------------------------------
   const edits = new Map<Uuid, ShapeEdit>();
+  // slots data-tokens links anew: their values are written after the edits
+  const dataTokenSlots = new Map<string, Set<string>>();
+  const dataTokenSlot = (id: string, slot: string) => {
+    const set = dataTokenSlots.get(id) ?? new Set<string>();
+    set.add(slot);
+    dataTokenSlots.set(id, set);
+  };
+  // what a data-tokens entry cannot link, as import says it (null: it links)
+  let catalog: ReturnType<typeof resolveTokens> | undefined;
+  const dataTokenIssue = (
+    slot: string,
+    name: string,
+    s: { type?: unknown; layout?: unknown },
+    parentHasLayout: boolean,
+  ): string | null => {
+    if (!isTokenAttr(slot))
+      return `data-tokens "${slot}" is not a token attribute (fill, strokeColor, r1…r4, p1…p4, m1…m4, rowGap, columnGap, width, height, opacity, strokeWidth, typography, fontSize…); "${name}" not linked`;
+    catalog ??= resolveTokens(file, { scope: 'all' });
+    const token = catalog.get(name);
+    if (!token) {
+      const near = didYouMeanNames(name, [...catalog.keys()]);
+      return `data-tokens: "${name}" is not a token in this file${near}; not linked`;
+    }
+    const info = TOKEN_TYPE_INFO[token.type as keyof typeof TOKEN_TYPE_INFO];
+    if (!info || !(info.all as readonly string[]).includes(slot))
+      return `data-tokens: "${name}" is a ${token.type} token and cannot go on ${slot}; not linked`;
+    if (!appliableAttrs([slot], s as { type?: string; layout?: unknown }, parentHasLayout).length)
+      return `data-tokens: a ${String(s.type)} layer takes no ${slot} token ("${name}" not linked)`;
+    return null;
+  };
   const edit = (id: Uuid): ShapeEdit => {
     let e = edits.get(id);
     if (!e) edits.set(id, (e = { attrs: {}, tokens: {} }));
@@ -804,6 +839,27 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       layoutDirty = true;
     }
     // data-* attributes
+    {
+      const was = parseTokenList(b.el.attrs.get(ATTR.tokens));
+      const now = parseTokenList(t.el.attrs.get(ATTR.tokens), (w) =>
+        warnings.push(`${t.label}: ${w}`),
+      );
+      for (const k of new Set([...Object.keys(now), ...Object.keys(was)])) {
+        const v = now[k];
+        if (v === was[k]) continue;
+        if (v === undefined) {
+          edit(t.key).tokens[k] = null;
+          continue;
+        }
+        const issue = dataTokenIssue(k, v, shape, pLayout !== null);
+        if (issue) {
+          warnings.push(`${t.label}: ${issue}`);
+          continue;
+        }
+        edit(t.key).tokens[k] = v;
+        dataTokenSlot(t.key, k);
+      }
+    }
     diffDataAttrs(
       t,
       b,
@@ -1931,8 +1987,17 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     Object.assign(shape, r.attrs);
     const applied: Record<string, string> = {};
     for (const [k, v] of Object.entries(r.tokens)) if (v) applied[k] = v;
-    for (const [k, v] of Object.entries(parseTokenList(t.el.attrs.get(ATTR.tokens))))
+    for (const [k, v] of Object.entries(
+      parseTokenList(t.el.attrs.get(ATTR.tokens), (w) => warnings.push(`${t.label}: ${w}`)),
+    )) {
+      const issue = dataTokenIssue(k, v, shape, pLayout !== null);
+      if (issue) {
+        warnings.push(`${t.label}: ${issue}`);
+        continue;
+      }
       applied[k] = v;
+      dataTokenSlot(t.key, k);
+    }
     if (t.type === 'frame' && finalLayout(t) === 'flex' && !shape['layoutFlexDir'])
       shape['layoutFlexDir'] = 'row';
     if (t.el.attrs.has(ATTR.hidden)) shape['hidden'] = true;
@@ -2110,6 +2175,27 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     if (ops.length) changes.push({ type: 'mod-obj', pageId, id, operations: ops } as Change);
   }
   changes.push(...componentChanges);
+
+  // data-tokens is Penpot's apply-token: the linked token's value is written
+  // too (not only the link), so the layer shows what it says it uses
+  if (dataTokenSlots.size) {
+    const pb = new PlanBuilder(file);
+    pb.emit(...changes);
+    const n = pb.changes.length;
+    propagateInto(pb, {
+      pageIds: [pageId],
+      shapeIds: new Set(dataTokenSlots.keys()),
+      attrs: dataTokenSlots,
+      ...(input.fontCatalog ? { catalog: input.fontCatalog } : {}),
+    });
+    for (const c of pb.changes.slice(n)) {
+      changes.push(c);
+      const cc = c as unknown as { id?: Uuid; operations?: Array<{ attr?: string }> };
+      if (cc.id && objects[cc.id])
+        for (const o of cc.operations ?? []) if (o.attr) touch(cc.id, o.attr);
+    }
+    warnings.push(...pb.warnings);
+  }
 
   // what a delete takes with it, as `edit delete` (Penpot `generate-delete-shapes`):
   // interactions leading to a deleted board, flows starting at one, its guides
@@ -2548,13 +2634,7 @@ function diffDataAttrs(
       }
     });
   }
-  // applied tokens shown in data-tokens: key by key
-  const nt = parseTokenList(get(t, ATTR.tokens));
-  const ot = parseTokenList(get(b, ATTR.tokens));
-  for (const k of new Set([...Object.keys(nt), ...Object.keys(ot)])) {
-    if (nt[k] === ot[k]) continue;
-    edit(t.key).tokens[k] = nt[k] ?? null;
-  }
+  // applied tokens shown in data-tokens: linked key by key by the caller
   void ctx;
 }
 

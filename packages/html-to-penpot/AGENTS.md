@@ -515,7 +515,8 @@ coordinates (`data-penpot-anchored`, warned over existing content); others
 `vw`); several are warned. The viewport is a screen tall (`vh`; `hug` too):
 `data-viewport="1440x900"` on body or a screen, else `screenHeight`
 (900 desktop, 844 at 390, 4:3 tablets), warned when the markup uses `vh`. Rects are page coordinates (`pageCoordinates`).
-`topLevel: 'hug'` (markup import into a board): in-flow elements are
+`topLevel: 'hug'` (markup import into a board, `maxWidth` = the board's
+width: the board is the screen for media queries and `vw`): in-flow elements are
 measured in a `flex-start` column of the board's content width: artboard-like
 ones hug, flowing ones stretch to the width (`align-self: stretch`) in a
 plain board or flex column (`cssParent.row` false), the collapsing ones are

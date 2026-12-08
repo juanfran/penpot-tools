@@ -85,8 +85,8 @@ const CLEANUP_NOTES = `
 The code mirrors the Penpot layer tree. Adapt it before pasting: flatten
 single-child wrappers, use semantic tags (button, a, ul/li, h1–h6), reuse
 your components for \`data-component\` copies (see "Components used") and
-your icon set for icons, keep the \`var(--…)\` / \`typo-…\` design-system
-names, rename \`s-N\` classes. The code assumes \`box-sizing: border-box\`
+your icon set for icons, keep the design-system names (\`var(--…)\`, Tailwind
+theme utilities, \`typo-…\`), rename \`s-N\` classes. The code assumes \`box-sizing: border-box\`
 and \`p { margin: 0 }\` (Tailwind's preflight; the css output starts with them).
 `.trimStart();
 
@@ -140,7 +140,7 @@ function designSection(css: string, styling: string): string {
   if (!css) return '';
   const note =
     styling === 'tailwind'
-      ? '\n_`typo-*` classes: add them as `@utility` (Tailwind v4) or plain CSS._'
+      ? '\n_Tailwind v4: `@theme` defines the colour / radius utilities the code uses (`bg-accent`, `rounded-card`); `typo-*` classes: add them as `@utility` or plain CSS._'
       : '';
   return section('Design system (tokens, library colours, typographies)', 'css', css) + note;
 }

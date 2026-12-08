@@ -62,7 +62,10 @@ describe('get_html maxChars', () => {
       maxChars: 1000,
     });
     expect(jsx.text).not.toMatch(/## JSX/);
-    expect(jsx.text).toContain('"format":"jsx","styling":"tailwind","maxChars":0})');
+    // (in the components mode the size was measured in)
+    expect(jsx.text).toMatch(
+      /"format":"jsx","styling":"tailwind","maxChars":0(?:,"components":"reference")?\}\)/,
+    );
 
     // within the default budget: the code
     const small = await h!.callTool('get_html', { shapeId: fx.ids.chips });
