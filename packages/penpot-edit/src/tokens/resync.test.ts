@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
 import { executeUndo, executeWrite } from '../execute.ts';
+import { isDerivedTokenWrite } from './resync.ts';
 import { Journal } from '../journal.ts';
 import { ReplicaStore } from '../replica.ts';
 import { FakePenpotClient } from '../testing/fake-client.ts';
@@ -77,7 +78,7 @@ describe('token re-sync', () => {
     // a token write is undone at the token level: nothing refused, all re-resolved
     expect(u.refused).toEqual([]);
     expect(u.tokenLevel).toMatch(
-      /undone at the token level: 1 token library change\(s\) reverted, then 2 layer\(s\) re-resolved .*; 1 layer\(s\) changed since the write \(fills\) are not reverted/,
+      /undone at the token level: 1 token library change\(s\) reverted \(color\.primary → #0b6e8a in [^)]+\), then 2 layer\(s\) re-resolved .*; 1 layer\(s\) changed since the write \(fills\) are not reverted/,
     );
     expect(u.plan.warnings.join('\n')).toMatch(/token values re-applied to 2 layer/);
 
@@ -196,6 +197,31 @@ describe('token re-sync', () => {
     const w = await executeWrite({ ...common, plan: upd });
     expect(w.status).toBe('refused');
     expect(tokenValue(client.server(f.id))).toBe('#0b6e8a');
+  });
+
+  it('a component stamped by the propagation is still a derived token write', () => {
+    const setToken = {
+      type: 'set-token',
+      setId: 's',
+      tokenId: 't',
+      attrs: null,
+    } as unknown as Change;
+    const fills = {
+      type: 'mod-obj',
+      pageId: 'p',
+      id: 'x',
+      operations: [{ type: 'set', attr: 'fills', val: [] }],
+    } as unknown as Change;
+    const touch = {
+      type: 'mod-component',
+      id: 'c',
+      modifiedAt: '2026-12-08T00:00:00.000Z',
+      variantId: 'v',
+    } as unknown as Change;
+    expect(isDerivedTokenWrite([setToken, fills, touch])).toBe(true);
+    // a rename of the component is not
+    const rename = { type: 'mod-component', id: 'c', name: 'New' } as unknown as Change;
+    expect(isDerivedTokenWrite([setToken, fills, rename])).toBe(false);
   });
 
   it('leaves plans that do not touch the token library alone', async () => {
