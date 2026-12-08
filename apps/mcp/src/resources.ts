@@ -327,7 +327,8 @@ last, \`above: X\` = right before X, \`below: X\` = right after X, default = las
 Elsewhere they are layer order: \`index: 0\` = backmost, \`-1\` = frontmost, \`above\` =
 in front of X. Indexes are 0-based. In a grid board, \`cell: {row, column,
 rowSpan?, columnSpan?}\` (1-based; the spanned cells must be free) or
-\`{area}\` picks the cell (edit reparent / reorder, write_markup import);
+\`{area}\` picks the cell (edit reparent / reorder, write_markup import, where an
+imported element's own \`grid-row\` / \`grid-column\` / \`grid-area\` also do; \`cell\` wins);
 default: the next free cell, a new row when the grid is full. A row alone takes
 that row's first free column, a column alone its first free row; a taken cell
 or an unknown area falls back to the next free cell (a span to the next free

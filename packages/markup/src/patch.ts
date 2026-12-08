@@ -2698,7 +2698,7 @@ function domOrderCell(grid: Rec, t: TNode): string | undefined {
  * that is not a valid placement is dropped with a warning, as CSS drops it,
  * and the others apply.
  */
-function gridPlaceOf(
+export function gridPlaceOf(
   style: DeclMap,
   grid: Rec | undefined,
   warn: (msg: string) => void,
