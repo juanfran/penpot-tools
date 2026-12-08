@@ -1,4 +1,5 @@
 import type { PathContent } from '../../penpot.types';
+import { num } from './css';
 
 /**
  * A path / bool `content` as SVG path data. Penpot's read API sends a string
@@ -39,10 +40,7 @@ export function pathContentToD(content: PathContent | null | undefined): string 
  * A number for compact SVG output: at most 2 decimals (≤ 0.005px off, far
  * below a device pixel), no trailing zeros, no `-0`.
  */
-export function svgNum(v: number): string {
-  const r = Math.round(v * 100) / 100;
-  return String(r === 0 ? 0 : r);
-}
+export const svgNum = (v: number): string => num(v, 2);
 
 /** Parameters each SVG path command takes per segment. */
 const PARAM_COUNT: Record<string, number> = {

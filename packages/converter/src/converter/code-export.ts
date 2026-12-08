@@ -33,7 +33,10 @@ import { hexOpacityToCss } from './utils/color';
 import { shapeBox } from './utils/geometry';
 import { num, numText, px } from './utils/css';
 import {
+  compact4,
   elements,
+  formatStyle,
+  insideSvg,
   serializeNode,
   splitTopLevel,
   StyleMap,
@@ -103,12 +106,14 @@ export interface ExportPassResult {
 type Objects = Record<string, Shape>;
 type Applied = Record<string, string | undefined>;
 
-const joinPath = (path: string | null | undefined, name: string | undefined) =>
+/** `Heading` + `H1` → `Heading / H1` (a library asset's full name). */
+export const joinPath = (path: unknown, name: unknown) =>
   [path, name]
-    .filter((s) => typeof s === 'string' && s.trim())
+    .filter((s): s is string => typeof s === 'string' && !!s.trim())
     .join(' / ')
     .replace(/\s*\/\s*/g, ' / ');
 
+/** A class / id slug: `Heading / H1` → `heading-h1`, `2x` → `_2x` ('' when nothing is left). */
 export function slug(name: string | undefined): string {
   const s = (name ?? '')
     .toLowerCase()
@@ -176,10 +181,7 @@ export function applyExportPasses(
     if (el.name === 'svg' && !insideSvg(el)) currentColorSvg(el, state);
   return {
     typographyClasses: new Map(
-      [...state.typographyClasses].map(([cls, decls]) => [
-        cls,
-        decls.map(([p, v]) => `${p}: ${v};`).join(' '),
-      ]),
+      [...state.typographyClasses].map(([cls, decls]) => [cls, formatStyle(decls)]),
     ),
     components: [...state.components.values()],
   };
@@ -197,11 +199,6 @@ interface PassState {
   components: Map<string, ComponentUse>;
 }
 
-function insideSvg(el: HElement): boolean {
-  for (let p = el.parent; p; p = p.parent) if (p.name === 'svg') return true;
-  return false;
-}
-
 // ---------------------------------------------------------------------------
 // Components
 // ---------------------------------------------------------------------------
@@ -211,13 +208,13 @@ function markComponent(el: HElement, shape: Shape, state: PassState): void {
   if (!cid) return;
   const comp = state.library.components?.[cid];
   // without the library a nested copy's layer name ("Text", "Icon") says little
-  if (!comp && !shape.componentRoot && !(shape as { mainInstance?: boolean }).mainInstance) return;
+  if (!comp && !shape.componentRoot && !shape.mainInstance) return;
   const name = (comp?.name ? joinPath(comp.path, comp.name) : '') || shape.name;
   if (!name) return;
   const variant = comp?.variantProperties?.length
     ? comp.variantProperties.map((p) => `${p.name}=${p.value}`).join(', ')
     : undefined;
-  if ((shape as { mainInstance?: boolean }).mainInstance) {
+  if (shape.mainInstance) {
     el.attrs.set('data-main', name);
     if (variant) el.attrs.set('data-variant', variant);
     return;
@@ -382,14 +379,6 @@ function expand4(parts: string[]): string[] | undefined {
   return parts.length >= 1 && parts.length <= 4 ? [a!, b!, c!, d!] : undefined;
 }
 
-function compact4(p: string[]): string {
-  let n = 4;
-  if (p[1] === p[3]) n = 3;
-  if (n === 3 && p[0] === p[2]) n = 2;
-  if (n === 2 && p[0] === p[1]) n = 1;
-  return p.slice(0, n).join(' ');
-}
-
 function boxTokens(style: StyleMap, prop: string, slots: string[], applied: Applied): void {
   const v = style.get(prop);
   if (!plain(v) || !slots.some((s) => applied[s])) return;
@@ -438,27 +427,22 @@ function tokenizeOwnStyle(el: HElement, shape: Shape): void {
     ? applied[sides[0]!]
     : undefined;
   const width = perSide ?? (sides.some((s) => applied[s]) ? undefined : applied['strokeWidth']);
-  const border = style.get('border');
-  if (width && plain(border)) {
-    const parts = splitTopLevel(border, ' ');
-    if ((parts[0] ?? '').endsWith('px')) {
-      parts[0] = cssVar(width, parts[0]!);
-      style.set('border', parts.join(' '));
-    }
-  }
-  ['top', 'right', 'bottom', 'left'].forEach((side, i) => {
-    const t = applied[sides[i]!];
-    const v = style.get(`border-${side}`);
-    if (!t || !plain(v)) return;
+  const borderWidth = (prop: string, token: string | undefined) => {
+    const v = style.get(prop);
+    if (!token || !plain(v)) return;
     const parts = splitTopLevel(v, ' ');
     if ((parts[0] ?? '').endsWith('px')) {
-      parts[0] = cssVar(t, parts[0]!);
-      style.set(`border-${side}`, parts.join(' '));
+      parts[0] = cssVar(token, parts[0]!);
+      style.set(prop, parts.join(' '));
     }
-  });
+  };
+  borderWidth('border', width);
+  ['top', 'right', 'bottom', 'left'].forEach((side, i) =>
+    borderWidth(`border-${side}`, applied[sides[i]!]),
+  );
   // one shadow, nothing else in the box-shadow (an outer stroke is drawn there too)
   const shadow = style.get('box-shadow');
-  const shadows = (shape as { shadow?: unknown[] }).shadow ?? [];
+  const shadows = shape.shadow ?? [];
   const outerStroke = (shape.strokes ?? []).some((s) => s.strokeAlignment === 'outer');
   if (applied['shadow'] && plain(shadow) && shadows.length === 1 && !outerStroke)
     style.set('box-shadow', cssVar(applied['shadow'], shadow));
@@ -685,9 +669,9 @@ function ownSpec(style: StyleMap): Map<string, string> | undefined {
   return new Map(FONT_PROPS.map((p) => [p, typoNorm(p, style.get(p))!] as [string, string]));
 }
 
-/** `style` draws exactly what `spec` does (a declaration it lacks counts as its default). */
-function matchesSpec(style: StyleMap, spec: Map<string, string>): boolean {
-  return FONT_PROPS.every((p) => typoNorm(p, style.get(p)) === typoNorm(p, spec.get(p)));
+/** `get` draws exactly what `spec` does (a declaration it lacks counts as its default). */
+function sameFont(get: (p: string) => string | undefined, spec: Map<string, string>): boolean {
+  return FONT_PROPS.every((p) => typoNorm(p, get(p)) === typoNorm(p, spec.get(p)));
 }
 
 function addClass(el: HElement, cls: string): void {
@@ -709,8 +693,9 @@ function useTypographyClass(
   spec: Map<string, string>,
   state: PassState,
 ): boolean {
-  if (!matchesSpec(style, spec)) return false;
+  if (!sameFont((p) => style.get(p), spec)) return false;
   let cls = state.typographySlugs.get(key);
+  const rule = new Map(cls ? state.typographyClasses.get(cls) : []);
   if (!cls) {
     const base = `typo-${slug(name) || 'text'}`;
     cls = base;
@@ -722,16 +707,10 @@ function useTypographyClass(
         typoNorm(p, v) !== TYPO_DEFAULTS[p],
     );
     state.typographyClasses.set(cls, decls);
-  } else if (!sameRule(state.typographyClasses.get(cls)!, spec)) return false;
+  } else if (!sameFont((p) => rule.get(p), spec)) return false;
   for (const p of FONT_PROPS) style.delete(p);
   addClass(el, cls);
   return true;
-}
-
-/** The class's rule draws what `spec` does (the font-family spelling may differ). */
-function sameRule(rule: [string, string][], spec: Map<string, string>): boolean {
-  const r = new Map(rule);
-  return FONT_PROPS.every((p) => typoNorm(p, r.get(p)) === typoNorm(p, spec.get(p)));
 }
 
 /** A resolved typography token as a library typography. */
@@ -823,8 +802,6 @@ export interface IconDefs {
   /** HTML: one hidden `<svg>` of `<symbol>`s; JSX: one component per icon. */
   defs: string;
   count: number;
-  /** Each copy (the `<svg>` / component element) → its definition's name. */
-  uses: Map<HElement, string>;
   /** Definition name → its size (see {@link IconSize}). */
   sizes: Map<string, IconSize>;
 }
@@ -922,7 +899,6 @@ export function dedupeIcons(
   const used = new Set<string>();
   const clash = new Set([...RESERVED_COMPONENT_NAMES, ...[...taken].map(pascal)]);
   const defs: string[] = [];
-  const uses = new Map<HElement, string>();
   const sizes = new Map<string, IconSize>();
   for (const [key, list] of groups) {
     if (list.length < 2) continue;
@@ -947,7 +923,6 @@ export function dedupeIcons(
         inline: inner.length + attrs.length + 2 * 'svg'.length - name.length + 3,
       });
       for (const el of list) {
-        uses.set(el, name);
         el.name = name;
         el.attrs.delete('viewBox');
         el.attrs.delete('fill');
@@ -964,7 +939,6 @@ export function dedupeIcons(
       // in place: the svg's children instead of its `<use>`
       sizes.set(id, { def: def.length, inline: inner.length - `<use href="#${id}" />`.length });
       for (const el of list) {
-        uses.set(el, id);
         el.children = [
           {
             type: 'element',
@@ -978,9 +952,8 @@ export function dedupeIcons(
       }
     }
   }
-  if (!defs.length) return { defs: '', count: 0, uses, sizes };
+  if (!defs.length) return { defs: '', count: 0, sizes };
   return {
-    uses,
     sizes,
     defs:
       format === 'jsx'

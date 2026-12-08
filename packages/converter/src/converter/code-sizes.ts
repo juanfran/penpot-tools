@@ -36,9 +36,14 @@ export interface PartSizeInput {
 }
 
 const VAR_NAME_RE = /var\(--((?:[\w-]|\\.)+)/g;
-const MIXED_NOTE =
-  " /* the value most layers store; the others keep theirs (get_page_tokens has the token's) */";
-const UNKNOWN_NOTE = ': a design token the page holds no value for (get_page_tokens) */';
+/** One `:root` line of the code's design block (`rootVarsCss`). */
+export function rootVarLine(name: string, value: string | undefined, mixed: boolean): string {
+  if (value === undefined)
+    return `  /* --${name}: a design token the page holds no value for (get_page_tokens) */`;
+  return mixed
+    ? `  --${name}: ${value}; /* the value most layers store; the others keep theirs (get_page_tokens has the token's) */`
+    : `  --${name}: ${value};`;
+}
 /** oxfmt's print width (its default; the export passes no options). */
 const WRAP_COLUMNS = 100;
 /** The data-* attributes the export keeps (`stripDataAttrs`). */
@@ -55,7 +60,8 @@ const KEPT_DATA_ATTRS = new Set([
   'data-style-prop',
   'data-p',
 ]);
-const kept = (k: string) => KEPT_DATA_ATTRS.has(k) || k.startsWith('data-p-');
+/** What the code keeps for the developer: which component a copy is, and the component references. */
+export const isKeptDataAttr = (k: string) => KEPT_DATA_ATTRS.has(k) || k.startsWith('data-p-');
 
 interface Agg {
   /** Characters of the markup, data-* attributes left out, no layout. */
@@ -117,8 +123,7 @@ export function partSizes(input: PartSizeInput): Record<string, number> {
   for (const [cls, decls] of input.typographyClasses) typos.set(cls, ruleSize(`.${cls}`, decls));
   const varLine = (name: string) => {
     const v = input.vars.get(name);
-    if (v === undefined) return `  /* --${name}${UNKNOWN_NOTE}\n`.length;
-    return `  --${name}: ${v};${input.mixed.has(name) ? MIXED_NOTE : ''}\n`.length;
+    return rootVarLine(name, v, input.mixed.has(name)).length + 1;
   };
 
   const walk = (el: HElement, depth: number): Agg => {
@@ -151,7 +156,7 @@ export function partSizes(input: PartSizeInput): Record<string, number> {
       }
     }
     for (const [k, v] of el.attrs) {
-      if (k.startsWith('data-') && !kept(k)) continue;
+      if (k.startsWith('data-') && !isKeptDataAttr(k)) continue;
       attrCount++;
       open += ` ${k}`.length + (v === '' ? 0 : `="${v}"`.length);
       for (const m of v.matchAll(VAR_NAME_RE)) own.vars.add(cssVarKey(m[1]!));

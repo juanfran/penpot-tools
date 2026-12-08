@@ -549,16 +549,17 @@ function boxOf(shape: Shape): { o: GeomPoint; u: GeomPoint; v: GeomPoint } | nul
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-function pinFor(page: Page, shapeId: string, point: GeomPoint): CommentPin {
+/** A candidate pin (its board is looked up once, for the one chosen: `withFrame`). */
+function pinFor(page: Page, shapeId: string, point: GeomPoint): Omit<CommentPin, 'frameId'> {
   const position = { x: round2(point.x), y: round2(point.y) };
   const anchor = anchorCommentAt(page, position);
-  return {
-    position,
-    frameId: commentFrameIdAt(page.objects, position),
-    anchor,
-    onTarget: !!anchor.ancestorIds?.includes(shapeId),
-  };
+  return { position, anchor, onTarget: !!anchor.ancestorIds?.includes(shapeId) };
 }
+
+const withFrame = (page: Page, pin: Omit<CommentPin, 'frameId'>): CommentPin => ({
+  ...pin,
+  frameId: commentFrameIdAt(page.objects, pin.position),
+});
 
 /**
  * A pin for a comment about `shapeId`, where a designer would drop it:
@@ -588,7 +589,8 @@ export function pinOnShape(
     y: box.o.y + s * box.u.y + t * box.v.y,
   });
   if (opts.offset) {
-    return pinFor(page, shapeId, at(lu ? opts.offset.x / lu : 0, lv ? opts.offset.y / lv : 0));
+    const p = at(lu ? opts.offset.x / lu : 0, lv ? opts.offset.y / lv : 0);
+    return withFrame(page, pinFor(page, shapeId, p));
   }
   // corner fractions moved inwards by the inset (half way on a tiny side)
   const inset = (f: number, len: number) => {
@@ -609,18 +611,18 @@ export function pinOnShape(
   ];
   const named = order.map((p) => pinFor(page, shapeId, point(p)));
   // an explicit placement on the layer or a child of it stays there
-  if (opts.at && named[0]!.onTarget) return named[0]!;
+  if (opts.at && named[0]!.onTarget) return withFrame(page, named[0]!);
   // the layer itself shows at a named point; else a descendant of it does
   const own = named.find((p) => p.anchor.shapeId === shapeId);
-  if (own) return own;
+  if (own) return withFrame(page, own);
   const near = named.find((p) => p.onTarget);
-  if (near) return near;
+  if (near) return withFrame(page, near);
   for (const t of [0.1, 0.3, 0.5, 0.7, 0.9])
     for (const s of [0.9, 0.7, 0.5, 0.3, 0.1]) {
       const pin = pinFor(page, shapeId, at(s, t));
-      if (pin.onTarget) return pin;
+      if (pin.onTarget) return withFrame(page, pin);
     }
-  return named[0]!;
+  return withFrame(page, named[0]!);
 }
 
 /** A pin at a page point: its board (`frame-id`) and what it is about. */

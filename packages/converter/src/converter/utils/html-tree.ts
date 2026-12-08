@@ -29,9 +29,11 @@ const TAG_RE = /<(\/)?([a-zA-Z][\w:-]*)((?:\s+[^\s=/>]+(?:="[^"]*")?)*)\s*(\/)?>
 const ATTR_RE = /([^\s=/>]+)(?:="([^"]*)")?/g;
 const VOID = new Set(['img', 'br', 'hr', 'input', 'meta', 'link', 'source', 'wbr']);
 
-function decode(v: string): string {
+/** The entities `escapeHtml` writes (and `&#39;`), decoded; `&amp;` last. */
+export function decodeEntities(v: string): string {
   return v
     .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&');
@@ -65,7 +67,8 @@ export function parseFragment(html: string): HNode[] | null {
     const attrs = new Map<string, string>();
     ATTR_RE.lastIndex = 0;
     let a: RegExpExecArray | null;
-    while ((a = ATTR_RE.exec(attrText ?? '')) !== null) attrs.set(a[1]!, decode(a[2] ?? ''));
+    while ((a = ATTR_RE.exec(attrText ?? '')) !== null)
+      attrs.set(a[1]!, decodeEntities(a[2] ?? ''));
     const el: HElement = {
       type: 'element',
       name: name!,
@@ -96,6 +99,20 @@ export function serializeNode(n: HNode): string {
   for (const [k, v] of n.attrs) attrs += ` ${k}="${escapeHtml(v)}"`;
   if (n.selfClosing && n.children.length === 0) return `<${n.name}${attrs} />`;
   return `<${n.name}${attrs}>${serializeNodes(n.children)}</${n.name}>`;
+}
+
+export function insideSvg(el: HElement): boolean {
+  for (let p = el.parent; p; p = p.parent) if (p.name === 'svg') return true;
+  return false;
+}
+
+/** A 4-value box (`[top, right, bottom, left]`) at its shortest CSS spelling. */
+export function compact4(p: string[]): string {
+  let n = 4;
+  if (p[1] === p[3]) n = 3;
+  if (n === 3 && p[0] === p[2]) n = 2;
+  if (n === 2 && p[0] === p[1]) n = 1;
+  return p.slice(0, n).join(' ');
 }
 
 /** Depth-first, parents before children. */

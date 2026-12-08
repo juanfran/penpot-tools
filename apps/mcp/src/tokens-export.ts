@@ -13,6 +13,7 @@
  * Var names are get_html's (`cssVarIdent`: dots to dashes, `$` escaped),
  * library names its code export's (`color-<slug>`, `typo-<slug>`).
  */
+import { joinPath, slug } from '@penpot-tools/converter/shape-code';
 import { cssVarIdent } from '@penpot-tools/converter/tokens';
 import {
   dtcgFromFile,
@@ -25,21 +26,6 @@ import {
 export type TokenExportFormat = 'css' | 'tailwind' | 'dtcg';
 
 type Rec = Record<string, unknown>;
-
-/** The code export's slug (`converter/code-export.ts`): `Heading / H1` → `heading-h1`. */
-export function slug(name: string | undefined): string {
-  const s = (name ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return /^\d/.test(s) ? `_${s}` : s;
-}
-
-const joinPath = (path: unknown, name: unknown) =>
-  [path, name]
-    .filter((s): s is string => typeof s === 'string' && !!s.trim())
-    .join(' / ')
-    .replace(/\s*\/\s*/g, ' / ');
 
 const PX = new Set([
   'spacing',

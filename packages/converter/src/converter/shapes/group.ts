@@ -1,4 +1,4 @@
-import type { CircleShape, GroupShape, PathShape, Shape } from '../../penpot.types';
+import type { CircleShape, GeomMatrix, GroupShape, PathShape, Shape } from '../../penpot.types';
 import type { ConverterContext } from '../types';
 import { tag } from '../utils/html';
 import { decl } from '../decl';
@@ -181,16 +181,16 @@ function renderGroupAsSvg(shape: GroupShape, children: Shape[], ctx: ConverterCo
   let f = PAGE;
   if (ctx.compact) {
     const d = new Map<string, string>();
+    let allShifted = true;
     for (const c of visible) {
       if (c.type !== 'path') continue;
       const shifted = compactPathD(c.content, vx, vy);
       if (shifted === null) {
-        d.clear();
+        allShifted = false;
         break;
       }
       d.set(c.id, shifted);
     }
-    const allShifted = visible.every((c) => c.type !== 'path' || d.has(c.id));
     if (allShifted) f = { ox: vx, oy: vy, n: svgNum, d };
   }
 
@@ -320,17 +320,17 @@ function maskClip(
   return '';
 }
 
-type M = { a: number; b: number; c: number; d: number; e: number; f: number };
-const IDENT: M = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+type M = GeomMatrix;
 
+/** The linear parts agree (the translation is the layers' position). */
 function sameMatrix(a: M | undefined | null, b: M | undefined | null): boolean {
-  const x = a ?? IDENT;
-  const y = b ?? IDENT;
+  const x = a ?? IDENTITY_MATRIX;
+  const y = b ?? IDENTITY_MATRIX;
   return (['a', 'b', 'c', 'd'] as const).every((k) => Math.abs(x[k] - y[k]) < 1e-6);
 }
 
 function isIdentity(m: M | undefined | null): boolean {
-  return sameMatrix(m, IDENT);
+  return sameMatrix(m, IDENTITY_MATRIX);
 }
 
 /** Whether the mask shows anything at all (its alpha is not zero everywhere). */
