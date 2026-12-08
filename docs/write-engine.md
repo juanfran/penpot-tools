@@ -18,6 +18,14 @@ internals live in each package's README / AGENTS.md; this file is the map.
 4. **Writing is editing what was read.** The editable markup
    (`get_html({editable:true})`) is the format `write_markup` patches, and an
    unchanged round trip writes nothing.
+5. **Help, don't gatekeep.** Whatever Penpot's API accepts, the tools allow:
+   checks exist to prevent mistakes, not to narrow what can be done. A write is
+   refused only when Penpot would reject it or store invalid data, when it
+   would delete more than was asked (with an explicit override such as
+   `confirm`), or to protect the machine (private-network fetches, unbounded
+   file reads, sizes that would hang or exhaust memory). Anything else that
+   looks like a mistake is written in its closest valid form and explained in
+   `warnings`, the way a browser drops an invalid CSS declaration.
 
 ## Packages
 
