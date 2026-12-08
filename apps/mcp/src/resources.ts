@@ -321,11 +321,13 @@ written (one note per write).
 
 const LAYOUT_GUIDE = `# Layout, sizing and placement
 
-## Placement (\`index\`, \`above\`, \`below\`, in every tool that takes them)
+## Import into a board
 
 write_markup import into a board (\`target\`): the board is the screen, so
 media queries and \`vw\` resolve against its width (a 375px board takes the
 mobile CSS).
+
+## Placement (\`index\`, \`above\`, \`below\`, in every tool that takes them)
 
 In a flex
 board they follow the visual order: \`index: 0\` = first item of the row/column, \`-1\` =
