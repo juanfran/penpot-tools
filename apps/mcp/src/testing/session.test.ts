@@ -82,6 +82,43 @@ describe('the session working file', () => {
     expect(h.penpotClient.calls.filter((c) => c.method === 'updateFile')).toHaveLength(1);
   });
 
+  it('the target line is said once, and again only when the target changes', async () => {
+    fx = recipeFile();
+    h = await createTestServer({ files: [fx.file] });
+    const made = await h.callTool('pages', {
+      ops: [
+        { op: 'create-file', name: 'Fresh', projectId: '11111111-1111-4111-8111-111111111111' },
+      ],
+    });
+    const id = /created file "Fresh" ([0-9a-f-]{36})/.exec(made.text)![1]!;
+    const box = (n: string) =>
+      `<div data-name="${n}" style="width:40px;height:40px;background:#f00"></div>`;
+    const first = await h.callTool('write_markup', { markup: box('A') });
+    expect(first.isError, first.text).toBe(false);
+    expect(targetOf(first.text)).toMatch(new RegExp(`^target: file "Fresh" ${id} .*session file`));
+    // the same target: not repeated (nor the viewer note)
+    for (const n of ['B', 'C']) {
+      const next = await h.callTool('write_markup', { markup: box(n) });
+      expect(next.isError, next.text).toBe(false);
+      expect(targetOf(next.text)).toBe('');
+      expect(next.text).not.toMatch(/calls without fileId use/);
+    }
+    // another file: said again, then not
+    const other = await h.callTool('edit', {
+      fileId: fx.file.id,
+      ops: [{ op: 'rename', ids: fx.ids.note, name: 'Footnote' }],
+    });
+    expect(targetOf(other.text)).toMatch(/^target: file "Recipe app"/);
+    const same = await h.callTool('edit', {
+      fileId: fx.file.id,
+      ops: [{ op: 'rename', ids: fx.ids.note, name: 'Footnote 2' }],
+    });
+    expect(targetOf(same.text)).toBe('');
+    // back to the first: said again
+    const back = await h.callTool('write_markup', { fileId: id, markup: box('D') });
+    expect(targetOf(back.text)).toMatch(/^target: file "Fresh"/);
+  });
+
   it('without a session file: the viewer selection, said so; a deleted one is refused', async () => {
     fx = recipeFile();
     h = await createTestServer({ files: [fx.file] });

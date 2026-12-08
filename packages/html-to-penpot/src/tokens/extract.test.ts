@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { tokenClaimsInInlineStyle } from './extract';
+import { tokenClaimsInInlineStyle, tokenClaimsOfCascade } from './extract';
 import { TokenLinker, type CatalogToken, type LinkTarget } from './link';
 
 const COLOR = ['fill', 'strokeColor'];
@@ -266,5 +266,31 @@ describe('TokenLinker with the file tokens', () => {
     expect(warnings[0]).toMatch(
       /token spacing.md \(padding\) cannot go on p1 of this board without/,
     );
+  });
+});
+
+describe('tokenClaimsOfCascade (matched <style> rules + inline)', () => {
+  const link = (rules: string[], inline: string) =>
+    Object.fromEntries(
+      [...new TokenLinker().link(tokenClaimsOfCascade(rules, inline).box, frame, () => {})].filter(
+        ([, v]) => v,
+      ),
+    );
+
+  it('reads rules in cascade order, then inline: the later declaration wins per attribute', () => {
+    expect(link(['padding: var(--a);', 'padding-left: var(--b);'], 'padding-top: 2px')).toEqual({
+      p2: 'a',
+      p3: 'a',
+      p4: 'b',
+    });
+  });
+
+  it('an !important rule declaration beats inline; an !important inline one beats it', () => {
+    expect(link(['background: var(--a) !important;'], 'background: #fff')).toEqual({ fill: 'a' });
+    expect(link(['background: var(--a) !important;'], 'background: #fff !important')).toEqual({});
+  });
+
+  it('without rules it is the inline style', () => {
+    expect(link([], 'opacity: var(--o)')).toEqual({ opacity: 'o' });
   });
 });

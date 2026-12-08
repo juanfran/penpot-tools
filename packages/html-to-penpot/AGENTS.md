@@ -231,9 +231,18 @@ does`; as a `data-type="group"` / single path nothing clips, warned). A
 are rewritten to the dashed CSS name first (`normalizeVarNames`), which the
 file's `tokensCss` defines and the linker maps back to the dotted token.
 
-`var(--x)` in inline styles → `appliedTokens` (`tokens/extract.ts` claims,
-`tokens/link.ts` linker, `tokens/apply.ts` on the tree). Declarations are
-read in order (a later literal clears an earlier token); shorthands expand
+`var(--x)` in inline styles and in matched `<style>` rules →
+`appliedTokens` (`tokens/extract.ts` claims, `tokens/link.ts` linker,
+`tokens/apply.ts` on the tree). When a rule of the page uses `var()`, the
+walker gives each node (and each text run's elements) the `cssText` of its
+matched rules in cascade order (`ruleStyles`, `TextRun.tokenSources`;
+`@media` as the viewport matches, our own forced-typography / tokens sheets
+excluded); `tokenClaimsOfCascade` reads rule declarations, then inline, then
+`!important` ones, so inline wins per property as in CSS. A `var()` rule
+that styles no layer (`:root`, `:hover` / `:focus` states, `::before`, a
+`display:none` element) is one walker warning (`N var(--…) in <style> rules
+not linked: …`); a rule matching nothing in the markup is not reported.
+Declarations are read in order (a later literal clears an earlier token); shorthands expand
 like CSS: `padding`/`margin` → `p1..p4`/`m1..m4`, `border-radius` →
 `r1..r4` (TL TR BR BL), `gap` → `rowGap`/`columnGap`, `border[-side]` /
 `outline` → `strokeColor` + `strokeWidthTop/Right/Bottom/Left` (a component
@@ -248,6 +257,20 @@ Runs keep the inline styles between the text root and them
 (`TextRun.inlineStyles`: merged `<p>`s, inline `<span>`s); a text token is
 linked when every run ends up with it, else reported (`--x (color) on part
 of the text is not linked…`).
+
+`data-tokens="slot:token, …"` (what `get_html({editable:true})` prints;
+`tokens/data-tokens.ts`) applies each token as Penpot's apply-token does,
+after the element's CSS claims (it wins): layout and text values are forced
+while measuring (`dataTokensCss`, `!important` on the element, text
+properties inherited by everything inside, appended to `extraCss`; a
+`typography` slot uses the catalog token's `css` declarations, which markup's
+`tokenCatalogOf` derives from the resolved composite), `fill` /
+`strokeColor` are written on the built shape (a text's fill is its colour;
+no stroke → not linked, warned). Text slots on a box go to its texts; a
+text's own ones apply to every run. A `typography` link drops the atomic
+text keys. Unknown slots, unknown tokens, a type that does not fit and the
+slots whose value import does not write (`shadow`, `rotation`, `x`, `y`) are
+warned (`data-tokens: …`).
 
 With `ctx.tokens` (markup `import` passes the file's tokens and Penpot's
 applicability rules from penpot-edit), a name links only to a token whose

@@ -1,0 +1,310 @@
+<div
+  data-name="Pricing Desktop"
+  data-viewport="1280"
+  style="
+    box-sizing: border-box;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xl, 40px);
+    padding: var(--space-xl, 40px);
+    background: var(--color-bg, #ffffff);
+    font-family: Inter;
+    color: var(--color-text, #111827);
+  "
+>
+  <header
+    data-name="Header"
+    style="display: flex; align-items: center; justify-content: space-between"
+  >
+    <div data-name="Brand" style="display: flex; align-items: center; gap: var(--space-s, 8px)">
+      <img
+        data-name="Logo"
+        src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        style="width: 48px; height: 32px; border-radius: var(--radius-s, 8px); object-fit: cover"
+      /><span data-name="Brand name" style="font-size: var(--font-size-m, 16px); font-weight: 700"
+        >Fernly</span
+      >
+    </div>
+    <div data-name="Sign in"><span data-name="Label">Sign in</span></div>
+  </header>
+  <section
+    data-name="Hero"
+    style="
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: var(--space-m, 16px);
+      text-align: center;
+    "
+  >
+    <h1
+      data-name="Title"
+      data-tokens="typography:type.heading"
+      style="margin: 0; font-size: var(--font-size-xl, 40px); font-weight: 700; line-height: 1.2"
+    >
+      Simple, honest pricing
+    </h1>
+    <p
+      data-name="Subtitle"
+      style="margin: 0; font-size: var(--font-size-m, 16px); color: var(--color-muted, #6b7280)"
+    >
+      Start free. Upgrade when your team grows.
+    </p>
+    <div
+      data-name="Billing toggle"
+      style="
+        display: flex;
+        gap: var(--space-xs, 4px);
+        padding: var(--space-xs, 4px);
+        border-radius: var(--radius-pill, 999px);
+        background: var(--color-surface, #f4f5f7);
+      "
+    >
+      <span
+        data-name="Monthly"
+        style="
+          padding: var(--space-s, 8px) var(--space-m, 16px);
+          border-radius: var(--radius-pill, 999px);
+          font-size: var(--font-size-s, 14px);
+          font-weight: 600;
+          color: var(--color-muted, #6b7280);
+          background: var(--color-bg, #ffffff);
+          color: var(--color-text, #111827);
+        "
+        >Monthly</span
+      >
+      <span
+        data-name="Yearly"
+        style="
+          padding: var(--space-s, 8px) var(--space-m, 16px);
+          border-radius: var(--radius-pill, 999px);
+          font-size: var(--font-size-s, 14px);
+          font-weight: 600;
+          color: var(--color-muted, #6b7280);
+        "
+        >Yearly · save 20%</span
+      >
+    </div>
+  </section>
+  <section
+    data-name="Tiers"
+    style="display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-l, 24px)"
+  >
+    <div
+      data-name="Card Starter"
+      style="
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-m, 16px);
+        padding: var(--space-l, 24px);
+        border-radius: var(--radius-m, 16px);
+        background: var(--color-surface, #f4f5f7);
+      "
+    >
+      <p data-name="Tier" style="margin: 0; font-size: var(--font-size-m, 16px); font-weight: 600">
+        Starter
+      </p>
+      <p
+        data-name="Price"
+        style="margin: 0; font-size: var(--font-size-xl, 40px); font-weight: 700"
+      >
+        $0
+      </p>
+      <p
+        data-name="Desc"
+        style="margin: 0; font-size: var(--font-size-s, 14px); color: var(--color-muted, #6b7280)"
+      >
+        For side projects.
+      </p>
+      <ul
+        data-name="Features"
+        style="
+          margin: 0;
+          padding: 0;
+          list-style: none;
+          display: flex;
+          flex-direction: column;
+          gap: var(--space-s, 8px);
+          font-size: var(--font-size-s, 14px);
+        "
+      >
+        <li data-name="F1">1 project</li>
+        <li data-name="F2">Community support</li>
+      </ul>
+      <div data-name="CTA" style="align-self: stretch">
+        <span data-name="Label">Start free</span>
+      </div>
+    </div>
+    <div
+      data-name="Card Pro"
+      style="
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-m, 16px);
+        padding: var(--space-l, 24px);
+        border-radius: var(--radius-m, 16px);
+        background: var(--color-surface, #f4f5f7);
+        border: 2px solid var(--color-accent, #4f46e5);
+      "
+    >
+      <p data-name="Tier" style="margin: 0; font-size: var(--font-size-m, 16px); font-weight: 600">
+        Pro
+      </p>
+      <p
+        data-name="Price"
+        style="margin: 0; font-size: var(--font-size-xl, 40px); font-weight: 700"
+      >
+        $12
+      </p>
+      <p
+        data-name="Desc"
+        style="margin: 0; font-size: var(--font-size-s, 14px); color: var(--color-muted, #6b7280)"
+      >
+        For growing teams.
+      </p>
+      <ul
+        data-name="Features"
+        style="
+          margin: 0;
+          padding: 0;
+          list-style: none;
+          display: flex;
+          flex-direction: column;
+          gap: var(--space-s, 8px);
+          font-size: var(--font-size-s, 14px);
+        "
+      >
+        <li data-name="F1">Unlimited projects</li>
+        <li data-name="F2">Priority support</li>
+        <li data-name="F3">Analytics</li>
+      </ul>
+      <div data-name="CTA" style="align-self: stretch"><span data-name="Label">Go Pro</span></div>
+    </div>
+    <div
+      data-name="Card Team"
+      style="
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-m, 16px);
+        padding: var(--space-l, 24px);
+        border-radius: var(--radius-m, 16px);
+        background: var(--color-surface, #f4f5f7);
+      "
+    >
+      <p data-name="Tier" style="margin: 0; font-size: var(--font-size-m, 16px); font-weight: 600">
+        Team
+      </p>
+      <p
+        data-name="Price"
+        style="margin: 0; font-size: var(--font-size-xl, 40px); font-weight: 700"
+      >
+        $49
+      </p>
+      <p
+        data-name="Desc"
+        style="margin: 0; font-size: var(--font-size-s, 14px); color: var(--color-muted, #6b7280)"
+      >
+        For organisations.
+      </p>
+      <ul
+        data-name="Features"
+        style="
+          margin: 0;
+          padding: 0;
+          list-style: none;
+          display: flex;
+          flex-direction: column;
+          gap: var(--space-s, 8px);
+          font-size: var(--font-size-s, 14px);
+        "
+      >
+        <li data-name="F1">SSO &amp; audit log</li>
+        <li data-name="F2">Dedicated manager</li>
+      </ul>
+      <div data-name="CTA" style="align-self: stretch">
+        <span data-name="Label">Contact sales</span>
+      </div>
+    </div>
+  </section>
+  <section data-name="FAQ" style="display: flex; flex-direction: column; gap: var(--space-m, 16px)">
+    <h2
+      data-name="FAQ title"
+      style="margin: 0; font-size: var(--font-size-l, 24px); font-weight: 700"
+    >
+      Frequently asked questions
+    </h2>
+    <div
+      data-name="Q1"
+      style="
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-s, 8px);
+        padding: var(--space-m, 16px);
+        border-radius: var(--radius-s, 8px);
+        background: var(--color-surface, #f4f5f7);
+      "
+    >
+      <p
+        data-name="Question"
+        style="margin: 0; font-weight: 600; font-size: var(--font-size-m, 16px)"
+      >
+        Can I change plans later?
+      </p>
+      <p
+        data-name="Answer"
+        style="margin: 0; font-size: var(--font-size-s, 14px); color: var(--color-muted, #6b7280)"
+      >
+        Yes, upgrade or downgrade at any time; we prorate the difference.
+      </p>
+    </div>
+    <div
+      data-name="Q2"
+      style="
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-s, 8px);
+        padding: var(--space-m, 16px);
+        border-radius: var(--radius-s, 8px);
+        background: var(--color-surface, #f4f5f7);
+      "
+    >
+      <p
+        data-name="Question"
+        style="margin: 0; font-weight: 600; font-size: var(--font-size-m, 16px)"
+      >
+        Is there a free trial of Pro?
+      </p>
+      <p
+        data-name="Answer"
+        style="margin: 0; font-size: var(--font-size-s, 14px); color: var(--color-muted, #6b7280)"
+      >
+        Every new workspace gets 14 days of Pro, no card needed.
+      </p>
+    </div>
+    <div
+      data-name="Q3"
+      style="
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-s, 8px);
+        padding: var(--space-m, 16px);
+        border-radius: var(--radius-s, 8px);
+        background: var(--color-surface, #f4f5f7);
+      "
+    >
+      <p
+        data-name="Question"
+        style="margin: 0; font-weight: 600; font-size: var(--font-size-m, 16px)"
+      >
+        Do you offer discounts?
+      </p>
+      <p
+        data-name="Answer"
+        style="margin: 0; font-size: var(--font-size-s, 14px); color: var(--color-muted, #6b7280)"
+      >
+        Non-profits and students get 50% off any paid plan.
+      </p>
+    </div>
+  </section>
+</div>

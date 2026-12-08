@@ -153,11 +153,13 @@ export function tokenCatalogOf(file: ReplicaFile): TokenCatalog {
     seen.add(t.name);
     const r = resolved.get(t.name);
     const value = r ? tokenCssValue(r) : null;
+    const css = r && t.type === 'typography' ? typographyCss(r.resolved) : null;
     tokens.push({
       name: t.name,
       type: t.type,
       attrs: isTokenType(t.type) ? TOKEN_TYPE_INFO[t.type].all : [],
       ...(value !== null ? { value } : {}),
+      ...(css ? { css } : {}),
       ...(active.has(t.name) ? {} : { inactive: true }),
     });
   }
@@ -177,6 +179,34 @@ const PX_TYPES = new Set([
   'font-size',
   'letter-spacing',
 ]);
+
+/**
+ * A resolved typography token as the CSS declarations it stands for (what
+ * `data-tokens="typography:…"` lays an import out with), or null.
+ */
+function typographyCss(v: unknown): Record<string, string> | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const t = v as Record<string, unknown>;
+  const out: Record<string, string> = {};
+  const fams = Array.isArray(t['fontFamily']) ? (t['fontFamily'] as string[]) : [];
+  if (fams.length)
+    out['font-family'] = fams.map((f) => (/[\s,]/.test(f) ? JSON.stringify(f) : f)).join(', ');
+  if (typeof t['fontSize'] === 'number') out['font-size'] = `${t['fontSize']}px`;
+  if (typeof t['fontWeight'] === 'string') {
+    const parts = t['fontWeight'].trim().split(/\s+/);
+    const w = parts.find((p) => /^\d+$/.test(p));
+    if (w) out['font-weight'] = w;
+    out['font-style'] = parts.includes('italic') ? 'italic' : 'normal';
+  }
+  if (typeof t['lineHeight'] === 'number') out['line-height'] = String(t['lineHeight']);
+  if (typeof t['letterSpacing'] === 'number') out['letter-spacing'] = `${t['letterSpacing']}px`;
+  if (typeof t['textCase'] === 'string') out['text-transform'] = t['textCase'];
+  if (typeof t['textDecoration'] === 'string')
+    out['text-decoration-line'] =
+      t['textDecoration'] === 'strike-through' ? 'line-through' : t['textDecoration'];
+  for (const k of Object.keys(out)) if (/[;{}]/.test(out[k]!)) delete out[k];
+  return Object.keys(out).length ? out : null;
+}
 
 /** A resolved token as a CSS value (px for dimension types), or null when it has none. */
 export function tokenCssValue(t: { type: string; resolved: unknown }): string | null {

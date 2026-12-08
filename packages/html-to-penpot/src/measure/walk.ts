@@ -237,19 +237,28 @@ export const WALKER_SOURCE = `
 
   // ── 2. Authored values from the CSSOM (inline style wins). ────────────
   const rules = [];
-  function collectRules(list) {
+  // Rules of our own sheets (forced typography): authored values, never tokens.
+  const notTokenRules = new Set();
+  function collectRules(list, own) {
     for (const rule of Array.from(list || [])) {
-      if (rule.type === 1) rules.push(rule);
-      else if (rule.type === 4) {
-        try { if (window.matchMedia(rule.media.mediaText).matches) collectRules(rule.cssRules); } catch (e) {}
-      } else if (rule.cssRules) collectRules(rule.cssRules);
+      if (rule.type === 1) {
+        rules.push(rule);
+        if (own) notTokenRules.add(rule);
+      } else if (rule.type === 4) {
+        try { if (window.matchMedia(rule.media.mediaText).matches) collectRules(rule.cssRules, own); } catch (e) {}
+      } else if (rule.cssRules) collectRules(rule.cssRules, own);
     }
   }
   for (const sheet of Array.from(document.styleSheets)) {
     const owner = sheet.ownerNode;
     if (owner && owner.hasAttribute && (owner.hasAttribute('data-penpot-preflight') || owner.hasAttribute('data-penpot-walker') || owner.hasAttribute('data-penpot-fonts'))) continue;
-    try { collectRules(sheet.cssRules); } catch (e) {}
+    const own = !!(owner && owner.hasAttribute && (owner.hasAttribute('data-penpot-typography') || owner.hasAttribute('data-penpot-tokens')));
+    try { collectRules(sheet.cssRules, own); } catch (e) {}
   }
+  // A rule whose declarations (custom properties aside) use var(): only then
+  // do the nodes carry their matched rules for the token linker.
+  const customProp = /(^|;)\\s*--[^:;]+:[^;]*/g;
+  const varRules = rules.some((r) => !notTokenRules.has(r) && (r.style.cssText || '').replace(customProp, '').indexOf('var(') >= 0);
   function specificity(sel) {
     const s = sel.replace(/::?[a-zA-Z-]+\\(/g, '(');
     const ids = (s.match(/#[\\w-]+/g) || []).length;
@@ -268,14 +277,36 @@ export const WALKER_SOURCE = `
     if (cur.trim()) out.push(cur.trim());
     return out;
   }
-  function authoredOf(el) {
-    const best = {};
+  // The rules matching an element, with their specificity and source order.
+  const matchCache = new Map();
+  function matchedRules(el) {
+    let out = matchCache.get(el);
+    if (out) return out;
+    out = [];
     rules.forEach((rule, order) => {
       let spec = -1;
       for (const sel of splitSelectors(rule.selectorText || '')) {
         try { if (el.matches(sel)) spec = Math.max(spec, specificity(sel)); } catch (e) {}
       }
-      if (spec < 0) return;
+      if (spec >= 0) out.push({ rule, spec, order });
+    });
+    matchCache.set(el, out);
+    return out;
+  }
+  // Declarations of the author rules matching el, in cascade order (lowest
+  // first), for the token linker; null when no rule of the page uses var().
+  function tokenRulesOf(el) {
+    if (!varRules) return null;
+    const out = matchedRules(el)
+      .filter((m) => !notTokenRules.has(m.rule))
+      .sort((a, b) => a.spec - b.spec || a.order - b.order)
+      .map((m) => m.rule.style.cssText)
+      .filter((t) => !!t);
+    return out.length ? out : null;
+  }
+  function authoredOf(el) {
+    const best = {};
+    for (const { rule, spec, order } of matchedRules(el)) {
       for (const k of AUTHORED_KEYS) {
         const v = rule.style.getPropertyValue(k);
         if (!v) continue;
@@ -283,7 +314,7 @@ export const WALKER_SOURCE = `
         const rank = (imp ? 1e9 : 0) + spec * 1e4 + order;
         if (!best[k] || best[k].rank <= rank) best[k] = { v: v.trim(), rank };
       }
-    });
+    }
     const out = {};
     for (const k of AUTHORED_KEYS) {
       const inline = el.style.getPropertyValue(k);
@@ -563,11 +594,17 @@ export const WALKER_SOURCE = `
         // Inline styles between the text root and the run (outermost first):
         // the builder reads their var() tokens.
         const styles = [];
+        const sources = [];
         for (let e = r.el; e && e !== el; e = e.parentElement) {
           const st = e.getAttribute && e.getAttribute('style');
           if (st) styles.unshift(st);
+          const rs = e.matches ? tokenRulesOf(e) : null;
+          if (rs) sources.unshift({ inline: st || '', rules: rs });
+          else if (st) sources.unshift({ inline: st });
         }
         if (styles.length) run.inlineStyles = styles;
+        // matched <style> rules too (only when the page's rules use var())
+        if (sources.some((x) => x.rules)) run.tokenSources = sources;
         return run;
       }),
       text,
@@ -716,6 +753,8 @@ export const WALKER_SOURCE = `
       if (tf.is3d) node.transform3d = true;
     }
     node.authored = authoredOf(el);
+    const ruleStyles = tokenRulesOf(el);
+    if (ruleStyles) node.ruleStyles = ruleStyles;
 
     if (dataAttrs['data-penpot-id']) node.preserveId = dataAttrs['data-penpot-id'];
 
@@ -779,6 +818,38 @@ export const WALKER_SOURCE = `
 
   Array.from(inner.children).forEach((child, i) => walk(child, null, [i]));
   if (probeHost) probeHost.remove();
+
+  // var() rules that style no layer (a state, a pseudo-element, the document
+  // root): their tokens reach nothing. Said once, never dropped silently.
+  if (varRules) {
+    const hit = new Set();
+    for (const list of matchCache.values()) for (const m of list) hit.add(m.rule);
+    const missed = [];
+    for (const rule of rules) {
+      if (hit.has(rule) || notTokenRules.has(rule)) continue;
+      const css = (rule.style.cssText || '').replace(customProp, '');
+      if (css.indexOf('var(') < 0) continue;
+      const sel = rule.selectorText || '';
+      let why = null;
+      if (/::?(before|after|marker|placeholder|selection|first-line|first-letter|backdrop|file-selector-button)\\b/i.test(sel)) why = 'a pseudo-element is not a layer';
+      else if (/:(hover|focus|focus-visible|focus-within|active|visited|checked|disabled|target)\\b/i.test(sel)) why = 'Penpot has no interaction states';
+      else {
+        let any = null;
+        try { any = document.querySelector(sel); } catch (e) {}
+        if (any) why = any === document.documentElement || any === inner ? 'the document root is not a layer: set it on the top element' : 'the elements it styles are not layers';
+      }
+      if (!why) continue;
+      const names = [];
+      const re = /var\\(\\s*(--[A-Za-z0-9_\\-]+)/g;
+      let mm;
+      while ((mm = re.exec(css))) if (names.indexOf(mm[1]) < 0) names.push(mm[1]);
+      missed.push({ sel, why, names });
+    }
+    if (missed.length) {
+      const n = missed.reduce((a, m) => a + m.names.length, 0);
+      warnings.push(n + ' var(--…) in <style> rules not linked: ' + missed.slice(0, 5).map((m) => '"' + m.sel + '" (' + m.names.join(', ') + '): ' + m.why).join('; ') + (missed.length > 5 ? '; +' + (missed.length - 5) + ' more rules' : '') + '.');
+    }
+  }
 
   return { nodes, warnings, origin: { x: minLeft, y: minTop } };
 })();

@@ -30,7 +30,7 @@ import {
   type EngineContext,
 } from '../../runtime.ts';
 import { callTarget, takeCallNotices } from '../../call-notices.ts';
-import { noteAgentWrite } from '../../session.ts';
+import { changedSince, noteAgentWrite } from '../../session.ts';
 import { shotContent, takeShot } from '../../shots.ts';
 import type { McpContentBlock } from '../../screenshot.ts';
 import { firstOf, type ToolResult } from '../result.ts';
@@ -668,7 +668,8 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
       (status === 'written' ? ` · writeId ${res.writeId}` : '') +
       ` · revn ${res.revn}`,
   );
-  lines.push(call.targetLine);
+  // said once per session, again when the target changes (and on a refusal)
+  if (changedSince('target', call.targetLine) || failed) lines.push(call.targetLine);
   if (res.plan.changes.length && status !== 'noop') {
     lines.push(`changes: ${changeSummary(res.plan)}`);
   }

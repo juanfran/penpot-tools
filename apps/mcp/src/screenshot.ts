@@ -85,7 +85,7 @@ export interface ScreenshotInput {
   fontsCss: string;
   tokensCss: string;
   background?: string;
-  /** Hard cap on viewport width / height in CSS px to keep payloads bounded. */
+  /** Caps on the image (CSS px): the content is scaled down to fit both, never cropped. */
   maxWidth?: number;
   maxHeight?: number;
   /** Device pixels per CSS px. Default 1, so the PNG has the design's size. */
@@ -529,17 +529,20 @@ async function renderIn(
     const maxH = input.fullSize
       ? view.height
       : Math.max(1, input.maxHeight ?? DEFAULT_SCREENSHOT_MAX_HEIGHT);
-    const width = Math.ceil(Math.min(view.width, maxW));
-    const height = Math.ceil(Math.min(view.height, maxH));
-    const trimmed = width < view.width || height < view.height;
+    // Scaled down to fit both caps (each axis on its own), never cropped.
+    const fit = Math.min(1, maxW / view.width, maxH / view.height);
+    const width = Math.max(1, Math.round(view.width * fit));
+    const height = Math.max(1, Math.round(view.height * fit));
 
-    if (region) {
+    if (region || fit < 1) {
       await page.evaluate(
-        ([x, y]) => {
+        ([x, y, k]) => {
           const root = document.getElementById('penpot-root');
-          if (root) root.style.transform = `translate(${-x}px, ${-y}px)`;
+          if (!root) return;
+          root.style.transformOrigin = '0 0';
+          root.style.transform = `scale(${k}) translate(${-x}px, ${-y}px)`;
         },
-        [region.x, region.y] as const,
+        [region?.x ?? 0, region?.y ?? 0, fit] as const,
       );
     }
     await page.setViewportSize({ width, height });
@@ -554,13 +557,13 @@ async function renderIn(
       base64: buffer.toString('base64'),
       pixelWidth: buffer.readUInt32BE(16),
       pixelHeight: buffer.readUInt32BE(20),
-      width,
-      height,
+      width: Math.round(view.width),
+      height: Math.round(view.height),
       fullWidth: box.width,
       fullHeight: box.height,
-      trimmed,
+      trimmed: false,
       ...(region ? { region } : {}),
-      scale,
+      scale: scale * fit,
     };
   } finally {
     await context.close();

@@ -191,7 +191,7 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
               ? { objectIds: req.ids }
               : {}),
           scale: req.scale ?? 1,
-          ...(req.fullSize ? {} : { maxSize: Math.max(maxW, maxH) }),
+          ...(req.fullSize ? {} : { maxWidth: maxW, maxHeight: maxH }),
           ...(req.region ? { region: req.region } : {}),
           ...(req.crop && !req.region ? { pageRegion: req.crop } : {}),
         });
@@ -236,13 +236,15 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
   }
   const output = await converterShot(req, maxW, maxH);
   const cropped = !!req.crop && !req.region && !!output.region;
-  const hint = cropped ? '' : sliceHint(output, { shrunk: false, maxWidth: maxW, maxHeight: maxH });
+  const shrunk = output.scale < (req.scale ?? 1) - 1e-6;
+  const hint = cropped ? '' : sliceHint(output, { shrunk, maxWidth: maxW, maxHeight: maxH });
   return {
     approximate: true,
     output,
     caption:
       `APPROXIMATE preview (penpot-tools converter, not Penpot's renderer; ${reason}) — do not treat it as proof` +
       (cropped ? '; cropped to the changed boards' : '') +
+      (shrunk ? `; scaled to ${output.scale.toFixed(2)}x to fit` : '') +
       (hint ? `; ${hint}` : ''),
   };
 }

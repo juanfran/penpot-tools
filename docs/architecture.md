@@ -201,7 +201,7 @@ Full lifecycle, concurrency rules and backend quirks:
 - **Session target** (`apps/mcp/src/session.ts`): a call without `fileId`
   acts on the most recent intent, the agent's last real write or the viewer
   selection's last change, whichever came later. Every result prints its
-  `target:` and where it came from.
+  `target:` and where it came from, once per session and again when it changes.
 - **Undo journal**: `~/.config/penpot-tools/journal/<fileId>.jsonl`
   (`PENPOT_JOURNAL_DIR`), one inverse per `writeId`; lock files in
   `~/.config/penpot-tools/locks`. Shared by the MCP and the CLI.

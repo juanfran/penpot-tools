@@ -881,14 +881,20 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
     {
       title: 'Image of a shape or page',
       description:
-        "Penpot's own render (a fallback is marked APPROXIMATE) of the selected shape, else the page. Inline ≤1600×2000, scaled down; outputPath (absolute) + scale: a full-size file. region: one slice at full scale (the caption gives the next).",
+        "Penpot's render (fallback: APPROXIMATE) of the selected shape, else the page. outputPath (absolute) + scale: a full-size file. region: one slice at full scale (caption: the next).",
       inputSchema: {
         target: z.enum(['auto', 'page', 'shape']).optional(),
         shapeId: z.string().optional(),
         fileId,
         pageId,
-        maxWidth: z.number().int().positive().max(4000).optional(),
-        maxHeight: z.number().int().positive().max(10000).optional(),
+        maxWidth: z
+          .number()
+          .int()
+          .positive()
+          .max(4000)
+          .optional()
+          .describe('Default 1600; fits both'),
+        maxHeight: z.number().int().positive().max(10000).optional().describe('Default 2000'),
         region: z
           .object({
             x: z.number().min(0).optional(),
@@ -898,7 +904,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
           })
           .strict()
           .optional()
-          .describe("Design px from the render's top-left; a missing side runs to the edge."),
+          .describe('Design px from the top-left; missing sides: to the edge.'),
         scale: z.number().min(0.25).max(4).optional(),
         outputPath: z.string().optional(),
         overwrite: z.boolean().optional(),

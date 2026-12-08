@@ -27,6 +27,7 @@ import { parsePx } from './build/css';
 import { laidOutSize } from './layout/fill-in-hug';
 import { regObjectsChange, shapesToAddChanges } from './changes/builder';
 import { resolveTypographies, typographyFamily } from './build/typography';
+import { dataTokensCss } from './tokens/data-tokens';
 import type { BuildContext, BuiltShapes, ChangeBundle, MeasuredNode } from './types';
 
 export type {
@@ -451,13 +452,17 @@ export async function buildShapesFromHtml(
     ctx.typographies,
     ctx.fontCatalog ?? penpotFontCatalog(),
   );
+  // `data-tokens`: laid out with the tokens' values (`tokens/data-tokens.ts`).
+  const dataTokens = dataTokensCss(html, ctx.tokens);
   const typoFamilies = [
-    ...new Set(
-      [...typographies.resolved.values()].map((t) =>
+    ...new Set([
+      ...[...typographies.resolved.values()].map((t) =>
         typographyFamily(t, ctx.fontCatalog ?? penpotFontCatalog()),
       ),
-    ),
+      ...dataTokens.families,
+    ]),
   ];
+  const extraCss = [typographies.css, dataTokens.css].filter(Boolean).join('\n');
   const fontsCss =
     ctx.fontsCss ??
     (baseUrl
@@ -471,7 +476,7 @@ export async function buildShapesFromHtml(
     html,
     tokensCss: ctx.tokensCss,
     fontsCss,
-    ...(typographies.css ? { extraCss: typographies.css, extraFamilies: typoFamilies } : {}),
+    ...(extraCss ? { extraCss, extraFamilies: typoFamilies } : {}),
     autoLoadFonts: baseUrl ? false : ctx.autoLoadFonts,
     background: ctx.background,
     maxWidth: layoutTops.viewport,
