@@ -149,9 +149,7 @@ export function reparent(
   ) {
     // already in this grid: only its cell changes, as reorder {cell} (its
     // z-order and attributes stay; nothing to move)
-    if (ids.length !== 1) ctx.fail('cell: move one layer at a time');
-    freeGridCells(ctx, parentId, ids);
-    assignGridCell(ctx, parentId, ids[0]!, undefined, placement.cell);
+    moveToCell(ctx, parentId, ids, placement.cell);
     return;
   }
   const index = placementIndex(ctx, parentId, placement, ids);
@@ -237,6 +235,18 @@ function joinSelrects(shapes: ShapeRecord[]): { x: number; y: number } {
 // reorder
 // ---------------------------------------------------------------------------
 
+/** A grid child to another cell of its grid (its z-order stays). */
+function moveToCell(
+  ctx: PlanContext,
+  gridId: Uuid,
+  ids: Uuid[],
+  cell: NonNullable<Placement['cell']>,
+): void {
+  if (ids.length !== 1) ctx.fail('cell: move one layer at a time');
+  freeGridCells(ctx, gridId, ids);
+  assignGridCell(ctx, gridId, ids[0]!, undefined, cell);
+}
+
 export function reorder(
   ctx: PlanContext,
   ids: Uuid[],
@@ -257,9 +267,7 @@ export function reorder(
         ctx.warn(`cell: ${ctx.describe(pid)} is not a grid board; the cell is ignored`);
         continue;
       }
-      if (group.length !== 1) ctx.fail('cell: move one layer at a time');
-      freeGridCells(ctx, pid, group);
-      assignGridCell(ctx, pid, group[0]!, undefined, placement.cell);
+      moveToCell(ctx, pid, group, placement.cell);
       continue;
     }
     const order = to === 'forward' || to === 'front' ? [...group].reverse() : group;

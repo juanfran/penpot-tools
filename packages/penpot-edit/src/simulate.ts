@@ -7,7 +7,7 @@
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges, type ApplyReport } from './apply/index.ts';
 import { containerObjects } from './apply/shapes.ts';
-import { cleanPath } from './components/model.ts';
+import { cleanPath, componentFullName, componentsOf } from './components/model.ts';
 import { setsInGroup } from './apply/tokens.ts';
 import { ROOT_ID, type Objects } from './apply/util.ts';
 import { InverseBuilder } from './inverse.ts';
@@ -200,9 +200,6 @@ export function validateTree(file: ReplicaFile, pageId: Uuid): string[] {
   return errors;
 }
 
-const componentsOf = (file: ReplicaFile): Record<string, Rec> =>
-  ((file.data as unknown as Rec)['components'] ?? {}) as Record<string, Rec>;
-
 /**
  * A main's name is its component's `path / name` (Penpot
  * `invalid-main-instance-name`); a variant set stores clean names and its
@@ -217,10 +214,9 @@ function mainNameErrors(file: ReplicaFile, objects: Objects): string[] {
       errors.push(`variant set ${id}: its name "${String(s.name)}" is not in path form`);
     if (s['mainInstance'] !== true || !s['componentId']) continue;
     const c = comps[s['componentId'] as string];
-    if (!c || c['deleted'] || c['mainInstanceId'] !== id) continue;
-    const path = String(c['path'] ?? '');
-    const full = path ? (c['name'] ? `${path} / ${String(c['name'])}` : path) : String(c['name']);
-    if (!c['variantId']) {
+    if (!c || c.deleted || c.mainInstanceId !== id) continue;
+    const full = componentFullName(c);
+    if (!c.variantId) {
       if (s.name !== full)
         errors.push(
           `main ${id}: its name "${String(s.name)}" is not its component's "${full}" (rename the component with it)`,

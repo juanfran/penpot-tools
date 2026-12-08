@@ -109,29 +109,22 @@ const INPUT_KEYS = new Set([
   'animation',
 ]);
 
+const OVERLAY_FIELDS = [
+  'destination',
+  'position',
+  'x',
+  'y',
+  'relativeTo',
+  'closeOnClickOutside',
+  'backgroundOverlay',
+  'animation',
+];
+
 /** Which input fields each action reads (besides event / delay / action). */
 const ACTION_FIELDS: Record<string, readonly string[]> = {
   navigate: ['destination', 'preserveScroll', 'animation'],
-  'open-overlay': [
-    'destination',
-    'position',
-    'x',
-    'y',
-    'relativeTo',
-    'closeOnClickOutside',
-    'backgroundOverlay',
-    'animation',
-  ],
-  'toggle-overlay': [
-    'destination',
-    'position',
-    'x',
-    'y',
-    'relativeTo',
-    'closeOnClickOutside',
-    'backgroundOverlay',
-    'animation',
-  ],
+  'open-overlay': OVERLAY_FIELDS,
+  'toggle-overlay': OVERLAY_FIELDS,
   'close-overlay': ['destination', 'animation'],
   'prev-screen': [],
   'open-url': ['url'],
@@ -496,8 +489,8 @@ export function addInteraction(
     const root = flowOrigin(inter) ? rootBoard(ctx, id) : undefined;
     const implicitFlow =
       root !== undefined &&
-      !connected(ctx, root) &&
-      !flowsOf(ctx).some((f) => f['startingFrame'] === root);
+      !flowsOf(ctx).some((f) => f['startingFrame'] === root) &&
+      !connected(ctx, root);
     ctx.mod(id, { interactions: [...interactionsOf(ctx.shape(id)), inter] });
     const dest = inter['destination'] as Uuid | undefined;
     // `show-in-viewer`: drops a `false` flag, keeps an explicit `true`
@@ -511,13 +504,19 @@ export function addInteraction(
   }
 }
 
-function indexIn(ctx: PlanContext, id: Uuid, list: Rec[], index: unknown): number {
+function indexIn(
+  ctx: PlanContext,
+  id: Uuid,
+  list: Rec[],
+  index: unknown,
+  what: 'interaction' | 'export' = 'interaction',
+): number {
   if (typeof index !== 'number' || !Number.isInteger(index))
-    ctx.fail('index: expected a whole number (0 = first interaction)');
+    ctx.fail(`index: expected a whole number (0 = first ${what})`);
   const i = (index as number) < 0 ? list.length + (index as number) : (index as number);
   if (i < 0 || i >= list.length)
     ctx.fail(
-      `${ctx.describe(id)} has ${list.length} interaction(s); index ${String(index)} is out of range`,
+      `${ctx.describe(id)} has ${list.length} ${what}(s); index ${String(index)} is out of range`,
     );
   return i;
 }
@@ -561,8 +560,6 @@ export function updateInteraction(
         );
       } else if (carried['animationType'] === 'slide') {
         const { way: _w, offsetEffect: _o, ...rest } = merged['animation'] as Rec;
-        void _w;
-        void _o;
         merged['animation'] = rest;
       }
     }
@@ -841,11 +838,7 @@ export function removeExport(ctx: PlanContext, ids: Uuid[], index?: number): voi
       if (list.length) ctx.mod(id, { exports: [] });
       continue;
     }
-    if (typeof index !== 'number' || !Number.isInteger(index))
-      ctx.fail('index: expected a whole number (0 = first export)');
-    const i = index < 0 ? list.length + index : index;
-    if (i < 0 || i >= list.length)
-      ctx.fail(`${ctx.describe(id)} has ${list.length} export(s); index ${index} is out of range`);
+    const i = indexIn(ctx, id, list, index, 'export');
     ctx.mod(id, { exports: list.filter((_, k) => k !== i) });
   }
 }

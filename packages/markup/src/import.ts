@@ -516,7 +516,6 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   );
 }
 
-/** What the plan read of the target: its children, a grid's cells, a flex board's sizing. */
 /** The new layers go to a given slot of their parent (index / above / below). */
 const slotted = (input: MarkupImportInput) =>
   input.index !== undefined || input.above !== undefined || input.below !== undefined;
@@ -527,8 +526,8 @@ const slotted = (input: MarkupImportInput) =>
  * (`add-obj` without index) merge with layers someone else added meanwhile,
  * so a shape the user draws while the import is measured never refuses it.
  */
-function preconditionAttrs(flex: boolean, grid: boolean, slotted: boolean): string[] {
-  const shapes = slotted ? ['shapes'] : [];
+function preconditionAttrs(flex: boolean, grid: boolean, inSlot: boolean): string[] {
+  const shapes = inSlot ? ['shapes'] : [];
   if (grid) return [...shapes, 'layoutGridCells'];
   if (flex) return [...shapes, 'layoutItemHSizing', 'layoutItemVSizing'];
   return shapes;
@@ -836,7 +835,7 @@ async function importWithInstances(
         file,
         pageId,
         [parentId],
-        [...(slotted(input) ? ['shapes'] : []), ...(grid ? ['layoutGridCells'] : [])],
+        preconditionAttrs(false, grid, slotted(input)),
       ),
       diff: [],
       warnings,

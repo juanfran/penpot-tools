@@ -52,6 +52,7 @@ import {
   componentsOf,
   findRefShape,
   getChildrenIds,
+  componentFullName,
   getComponent,
   getParentIds,
   inCopy,
@@ -161,7 +162,7 @@ export function planLibrarySync(
   for (const r of reports)
     for (const c of r.copies) {
       const comp = getComponent(libs.get(r.libraryId), c.componentId, true);
-      if (comp) names.set(c.componentId, comp.path ? `${comp.path} / ${comp.name}` : comp.name);
+      if (comp) names.set(c.componentId, componentFullName(comp));
     }
   const copies = reports.flatMap((r) => r.copies);
   return {
@@ -266,8 +267,6 @@ function syncComponents(
   t: Tracked,
 ): void {
   const missing = new Set<Uuid>();
-  const deleted = new Set<string>();
-  const names = new Set<string>();
   for (const pageId of b.scratch.data.pages) {
     const objects = b.objects(pageId);
     // Penpot `uses-library-components?`, deepest first.
@@ -291,15 +290,11 @@ function syncComponents(
       syncShapeDirect(b, libs, pageId, id, false, true);
       const added = b.changes.slice(start);
       if (!added.length) continue;
-      const name = comp.path ? `${comp.path} / ${comp.name}` : comp.name;
-      names.add(name);
-      if (comp.deleted) deleted.add(name);
       r.copies.push({ pageId, copyId: id, componentId: comp.id, attrs: attrsOf(added) });
-      t.copies.set(id, { name, deleted: !!comp.deleted });
+      t.copies.set(id, { name: componentFullName(comp), deleted: !!comp.deleted });
     }
   }
-  r.components = [...names];
-  r.deleted = [...deleted];
+  // the components, deleted and counts are recounted by `withoutNetNoops`
   r.missing = missing.size;
 }
 
@@ -445,10 +440,7 @@ function syncColors(b: PlanBuilder, lib: ReplicaFile, r: LibrarySyncReport, t: T
         if ('content' in patch && Array.isArray(shape['positionData']))
           patch['positionData'] = mapList(shape['positionData'], textNode);
       }
-      if (b.setAttrs(pageId, shape.id as Uuid, patch)) {
-        r.colors++;
-        t.colors.add(shape.id as string);
-      }
+      if (b.setAttrs(pageId, shape.id as Uuid, patch)) t.colors.add(shape.id as string);
     }
   }
   r.detached += counter.detached;
@@ -491,7 +483,6 @@ function syncTypographies(
         { type: 'set', attr: 'content', val: structuredClone(next), ignoreTouched: true },
         { type: 'set', attr: 'positionData', val: null, ignoreTouched: true },
       ]);
-      r.typographies++;
       t.typographies.add(shape.id as string);
       r.detached += detached;
     }
@@ -502,11 +493,6 @@ function syncTypographies(
 // Deleted components of the file
 // ---------------------------------------------------------------------------
 
-/**
- * Penpot also syncs the shapes the file's deleted components store
- * (`object-containers-seq`); the engine writes pages only. Warned, so a
- * restore that brings them back stale is no surprise.
- */
 /**
  * The editor's notice runs `propagate-workspace-tokens` on the whole file
  * after the sync; ours re-resolves only the layers the sync changed (the
@@ -524,6 +510,11 @@ function propagateSyncedTokens(b: PlanBuilder, catalog: FontCatalog | undefined)
   for (const w of tb.warnings) b.warn(w);
 }
 
+/**
+ * Penpot also syncs the shapes the file's deleted components store
+ * (`object-containers-seq`); the engine writes pages only. Warned, so a
+ * restore that brings them back stale is no surprise.
+ */
 function warnDeletedContainers(b: PlanBuilder, libId: Uuid, r: LibrarySyncReport): void {
   let n = 0;
   for (const c of Object.values(componentsOf(b.scratch))) {
