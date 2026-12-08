@@ -15,7 +15,9 @@
  * followed only to one), never under /proc, /sys or /dev, read with a bounded
  * loop (never trusting the size the file system reports). The same bytes are
  * uploaded once per call and once per file in this process, and only when
- * the write is sent (`defer`: placeholder ids until `commit`).
+ * the write is sent (`defer`: placeholder ids until `commit`), after every
+ * image was decoded (`image-decode.ts`); a source that cannot be used is one
+ * warning and leaves the markup.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
@@ -27,6 +29,7 @@ import { basename, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseHtml, parseStyle, type MElement, type MNode } from '@penpot-tools/markup';
 import { sniffImageType } from '@penpot-tools/penpot-edit';
+import { decodeImages, type DecodeResult } from './image-decode.ts';
 
 export const IMAGE_LIMITS = {
   perImage: 30 * 1024 * 1024,
@@ -57,6 +60,8 @@ export interface MarkupImagesOptions {
    * sure to go, returning made-up id → real id.
    */
   defer?: boolean;
+  /** Decodes the images before any upload (default: Chromium, `image-decode.ts`). */
+  decode?: (images: ReadonlyArray<{ bytes: Uint8Array; type: string }>) => Promise<DecodeResult[]>;
   /** Test hooks: name resolution, and which addresses are refused. */
   resolveHost?: (host: string) => Promise<string[]>;
   blocked?: (ip: string) => boolean;
@@ -220,11 +225,16 @@ export async function uploadMarkupImages(
   if (!sources.length) return { markup, media, failures, failed };
   const byUrl = new Map<string, UploadedImage>();
   const byHash = new Map<string, UploadedImage>();
-  const pending: Array<{ m: UploadedImage; bytes: Uint8Array; hash: string }> = [];
+  const pending: Array<{ m: UploadedImage; bytes: Uint8Array; hash: string; label: string }> = [];
+  const fail = (s: Source, why: string) => {
+    failed.push(s.url);
+    failures.push(
+      `${s.label}: image "${shortUrl(s.url)}" not uploaded (${why}); it stays out of the design (an empty box). Fix the source or upload it with upload_media and use src="penpot-media:<id>"`,
+    );
+  };
+  // 1. read every source and check its type from the bytes
+  const read: Array<{ s: Source; bytes: Uint8Array; name: string; type: string }> = [];
   let total = 0;
-  let uploaded = 0;
-  let reused = 0;
-  let bytesUp = 0;
   for (const [i, s] of sources.entries()) {
     try {
       if (i >= limits.count) throw new Error(`more than ${limits.count} images in one call`);
@@ -234,20 +244,41 @@ export async function uploadMarkupImages(
         throw new Error(`the images add up to more than ${sizeText(limits.total)}`);
       const type = sniffImageType(bytes);
       if (!type) throw new Error('not a PNG, JPEG, GIF, WebP or SVG image (checked its bytes)');
+      read.push({ s, bytes, name, type });
+    } catch (err) {
+      fail(s, (err as Error).message);
+    }
+  }
+  // 2. decode them all before anything is uploaded: a bad one is refused
+  // here (warning, empty box), not by Penpot half way through the write
+  const decoded = await (opts.decode ?? decodeImages)(read);
+  // 3. upload (or defer, or count for a dry run)
+  let uploaded = 0;
+  let reused = 0;
+  let bytesUp = 0;
+  for (const [k, { s, bytes, name, type }] of read.entries()) {
+    const d = decoded[k];
+    if (!d || 'error' in d) {
+      fail(s, 'not a valid image: the browser cannot decode it');
+      continue;
+    }
+    try {
       const hash = createHash('sha256').update(bytes).digest('hex');
       let m = byHash.get(hash) ?? opts.known?.get(hash);
+      const size =
+        d.width > 0 && d.height > 0
+          ? { width: d.width, height: d.height }
+          : (imageSize(bytes, type) ?? { width: 100, height: 100 });
       if (m) reused++;
       else if (opts.upload && opts.defer) {
-        const size = imageSize(bytes, type) ?? { width: 100, height: 100 };
         m = { id: randomUUID(), name, mtype: type, ...size };
-        pending.push({ m, bytes, hash });
+        pending.push({ m, bytes, hash, label: s.label });
       } else if (opts.upload) {
         m = await opts.upload(bytes, name, type);
         opts.known?.set(hash, m);
         uploaded++;
         bytesUp += bytes.length;
       } else {
-        const size = imageSize(bytes, type) ?? { width: 100, height: 100 };
         m = { id: randomUUID(), name, mtype: type, ...size };
         uploaded++;
         bytesUp += bytes.length;
@@ -256,13 +287,10 @@ export async function uploadMarkupImages(
       byUrl.set(s.url, m);
       media[m.id] = m;
     } catch (err) {
-      failed.push(s.url);
-      failures.push(
-        `${s.label}: image "${shortUrl(s.url)}" not uploaded (${(err as Error).message}); it stays out of the design (an empty box). Fix the source or upload it with upload_media and use src="penpot-media:<id>"`,
-      );
+      fail(s, (err as Error).message);
     }
   }
-  const out = rewrite(markup, byUrl);
+  const out = rewrite(markup, byUrl, new Set(failed));
   const line = (verb: string, up: number, kb: number) =>
     `${verb} ${up} image${up === 1 ? '' : 's'}${reused ? ` (+${reused} already uploaded)` : ''}, ${kb} KB → src="penpot-media:<id>"`;
   if (opts.upload && opts.defer) {
@@ -271,11 +299,28 @@ export async function uploadMarkupImages(
     const commit = () =>
       (done ??= (async () => {
         const ids: Record<string, string> = {};
+        const done: string[] = [];
         let kb = 0;
         for (const p of pending) {
-          const real = await upload(p.bytes, p.m.name, p.m.mtype);
+          let real: UploadedImage;
+          try {
+            real = await upload(p.bytes, p.m.name, p.m.mtype);
+          } catch (err) {
+            // Penpot has no call that deletes a media object: say what is
+            // left (its file cleanup purges media no layer uses)
+            const msg = (err as Error).message;
+            const why = /\(HTTP \d+ ([\w-]+)\)/.exec(msg)?.[1] ?? msg.split(':')[0];
+            const n = done.length;
+            throw new Error(
+              `Penpot refused the image of ${p.label} (${why}). Nothing was written` +
+                (n
+                  ? `; ${n} image${n === 1 ? '' : 's'} this call uploaded (${done.join('; ')}) ${n === 1 ? 'is' : 'are'} unused (Penpot's file cleanup removes unused media; a retry reuses ${n === 1 ? 'it' : 'them'})`
+                  : ''),
+            );
+          }
           opts.known?.set(p.hash, real);
           ids[p.m.id] = real.id;
+          done.push(`${p.label}, media ${real.id}`);
           kb += p.bytes.length;
         }
         return { ids, summary: line('uploaded', pending.length, Math.round(kb / 1024)) };
@@ -302,19 +347,29 @@ export async function uploadMarkupImages(
 /** `<img …>` with quoted attribute values that may hold `>`. */
 const IMG_TAG_RE = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
 
-/** Every occurrence of an uploaded source URL (img src or url()) → `penpot-media:<id>`. */
-function rewrite(markup: string, byUrl: Map<string, UploadedImage>): string {
-  if (!byUrl.size) return markup;
+/**
+ * Every occurrence of an uploaded source URL (img src or url()) →
+ * `penpot-media:<id>`; a source that could not be used leaves the markup
+ * (`<img>` without src, url() → none), so its one warning is not said again
+ * by the measuring sandbox and the builder.
+ */
+function rewrite(
+  markup: string,
+  byUrl: Map<string, UploadedImage>,
+  dropped: ReadonlySet<string>,
+): string {
+  if (!byUrl.size && !dropped.size) return markup;
   const swap = (raw: string) => {
-    const m = byUrl.get(decodeAttr(raw.trim()));
-    return m ? `penpot-media:${m.id}` : undefined;
+    const url = decodeAttr(raw.trim());
+    const m = byUrl.get(url);
+    return m ? `penpot-media:${m.id}` : dropped.has(url) ? null : undefined;
   };
   let out = markup.replace(IMG_TAG_RE, (tag) =>
     tag.replace(
       /(\ssrc\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i,
       (all, pre: string, a?: string, b?: string, c?: string) => {
         const id = swap(a ?? b ?? c ?? '');
-        return id ? `${pre}"${id}"` : all;
+        return id ? `${pre}"${id}"` : id === null ? '' : all;
       },
     ),
   );
@@ -322,7 +377,7 @@ function rewrite(markup: string, byUrl: Map<string, UploadedImage>): string {
     /url\(\s*(?:(&quot;|"|')([\s\S]*?)\1|([^)\s]*))\s*\)/gi,
     (all, _q: string, quoted?: string, bare?: string) => {
       const id = swap(quoted ?? bare ?? '');
-      return id ? `url(${id})` : all;
+      return id ? `url(${id})` : id === null ? 'none' : all;
     },
   );
   return out;
@@ -393,7 +448,8 @@ export async function readImageFile(path: string, cap: number): Promise<Uint8Arr
  * CGNAT, link-local, benchmarking, reserved and multicast IPv4; and IPv6
  * unspecified, loopback, unique-local, link-local / site-local, multicast,
  * the IPv4-mapped (`::ffff:0:0/96`) and -compatible (`::/96`) ranges and
- * NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), which all reach IPv4 hosts
+ * NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4 (`2002::/16`) and Teredo
+ * (`2001::/32`), which all reach IPv4 hosts
  * (`[::ffff:7f00:1]` is 127.0.0.1).
  */
 const [BLOCKED_V4, BLOCKED_V6] = (() => {
@@ -419,6 +475,9 @@ const [BLOCKED_V4, BLOCKED_V6] = (() => {
     ['::ffff:0:0', 96],
     ['64:ff9b::', 96],
     ['64:ff9b:1::', 48],
+    // 6to4 and Teredo embed an IPv4 address (2002:7f00:1:: is 127.0.0.1): blocked outright
+    ['2002::', 16],
+    ['2001::', 32],
     ['100::', 64],
     ['fc00::', 7],
     ['fe80::', 10],

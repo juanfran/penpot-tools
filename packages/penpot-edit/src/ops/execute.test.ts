@@ -318,6 +318,42 @@ describe('grid layouts', () => {
   });
 });
 
+describe('grid cell: what cannot be honoured is refused (verifier 9369d72)', () => {
+  it('a cell without a column, an unknown area, a cell outside a grid', () => {
+    const s = setup();
+    const grid = frame({
+      name: 'Grid',
+      x: 400,
+      y: 0,
+      width: 200,
+      height: 100,
+      layout: 'grid',
+      layoutGridRows: [{ type: 'flex', value: 1 }],
+      layoutGridColumns: [
+        { type: 'flex', value: 1 },
+        { type: 'flex', value: 1 },
+      ],
+      layoutGridCells: {},
+    });
+    const flex = frame({ name: 'Wrap', x: 700, y: 0, width: 200, height: 100, layout: 'flex' });
+    seed(s.f, s.p, [grid, flex]);
+    const plan = (op: Record<string, unknown>) => () =>
+      planEdit(s.f, { pageId: s.p, ops: [op as never] });
+    expect(plan({ op: 'reparent', ids: [s.a.id], parent: grid.id, cell: { row: 1 } })).toThrow(
+      /cell: row and column, or area/,
+    );
+    expect(plan({ op: 'reparent', ids: [s.a.id], parent: grid.id, cell: { column: 2 } })).toThrow(
+      /cell: row and column, or area/,
+    );
+    expect(
+      plan({ op: 'reparent', ids: [s.a.id], parent: grid.id, cell: { area: 'nope' } }),
+    ).toThrow(/cell: grid "Grid".* has no area "nope"/);
+    expect(
+      plan({ op: 'reparent', ids: [s.a.id], parent: flex.id, cell: { row: 1, column: 1 } }),
+    ).toThrow(/cell: "Wrap".* is not a grid board/);
+  });
+});
+
 describe('undo of a write whose local result is approximate', () => {
   /**
    * Two identical circles: their boolean is computed locally only

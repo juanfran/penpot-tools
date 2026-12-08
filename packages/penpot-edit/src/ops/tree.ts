@@ -298,7 +298,8 @@ export function gridCellProblem(cell: unknown): string | undefined {
   }
   if (c['area'] !== undefined && Object.keys(c).length > 1)
     return `cell: area or row / column, not both (${usage})`;
-  if (c['area'] === undefined && c['row'] === undefined && c['column'] === undefined) return usage;
+  if (c['area'] === undefined && (c['row'] === undefined || c['column'] === undefined))
+    return `cell: row and column, or area (${usage})`;
   return undefined;
 }
 
@@ -436,6 +437,18 @@ export function assignGridCell(
   const cells = (g!['layoutGridCells'] ?? {}) as Record<string, Cell>;
   if (Object.values(cells).some((c) => (c.shapes ?? []).includes(id))) return;
   if (ctx.shape(id)?.['layoutItemAbsolute'] === true) return;
+  if (at?.area !== undefined && !Object.values(cells).some((c) => c['areaName'] === at.area)) {
+    const names = [
+      ...new Set(
+        Object.values(cells)
+          .map((c) => c['areaName'])
+          .filter(Boolean),
+      ),
+    ];
+    ctx.fail(
+      `cell: grid ${ctx.describe(gridId)} has no area "${at.area}"${names.length ? ` (its areas: ${names.join(', ')})` : ' (it has no named areas)'}`,
+    );
+  }
   const r = placeInGrid(g!, id, ctx.newId, at, preferCell);
   if (r.note)
     ctx.warn(

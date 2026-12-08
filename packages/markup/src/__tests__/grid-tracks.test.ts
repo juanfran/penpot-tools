@@ -334,11 +334,31 @@ describe('patch: new children of a grid board', () => {
       ['grid-row:-20', /"Bad".*grid-row: -20 is before the first line of a grid of 1 row/],
       ['grid-row:1 / span 0', /"Bad".*grid-row: 1 \/ span 0 is not a grid line/],
       ['grid-area:1 / 0', /"Bad".*grid-column: 0 is not a grid line/],
+      // the -end longhands alone (verifier 9369d72)
+      ['grid-row-end:0', /"Bad".*grid-row: auto \/ 0 is not a grid line/],
+      ['grid-column-end:span 0', /"Bad".*grid-column: auto \/ span 0 is not a grid line/],
+      ['grid-row-start:1;grid-row-end:abc', /"Bad".*grid-row: 1 \/ abc is not a grid line/],
+      // grid-area names the pair it rebuilt
+      ['grid-area:2 / 1 / span 0 / 2', /"Bad".*grid-row: 2 \/ span 0 is not a grid line/],
     ];
     for (const [decl, msg] of cases)
       await expect(
         add(`<div data-name="Bad" style="${decl};width:40px;height:40px;background:#000"></div>`),
         decl,
       ).rejects.toThrow(msg);
+  });
+
+  it('lines given end first are swapped as CSS does; an end line alone places the track before it', async () => {
+    const { g, objs } = await add(
+      '<div data-name="Rev" style="grid-column:-1 / -3;grid-row:9;width:40px;height:40px;background:#000"></div>' +
+        '<div data-name="Up" style="grid-row:4 / 2;grid-column:1;width:40px;height:40px;background:#000"></div>' +
+        '<div data-name="End" style="grid-row-end:5;grid-column-end:3;width:40px;height:40px;background:#000"></div>',
+    );
+    const id = (n: string) => Object.values(objs).find((o) => o['name'] === n)!['id'];
+    // 4 columns: line -1 is 5, -3 is 3 → columns 3-4; row 9 grows the grid
+    expect(cellOf(objs, g, id('Rev'))).toMatchObject({ row: 9, column: 3, columnSpan: 2 });
+    expect(objs[g]!['layoutGridRows']).toHaveLength(9);
+    expect(cellOf(objs, g, id('Up'))).toMatchObject({ row: 2, column: 1, rowSpan: 2 });
+    expect(cellOf(objs, g, id('End'))).toMatchObject({ row: 4, column: 2 });
   });
 });

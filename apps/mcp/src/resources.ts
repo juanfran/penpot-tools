@@ -328,7 +328,8 @@ Elsewhere they are layer order: \`index: 0\` = backmost, \`-1\` = frontmost, \`a
 in front of X. Indexes are 0-based. In a grid board, \`cell: {row, column,
 rowSpan?, columnSpan?}\` (1-based; the spanned cells must be free) or
 \`{area}\` picks the cell (edit reparent / reorder, write_markup import);
-default: the next free cell, a new row when the grid is full.
+default: the next free cell, a new row when the grid is full. A row without a
+column, an area the grid lacks or a cell outside a grid board is refused.
 
 ## Sizing and order in markup (patch)
 

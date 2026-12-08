@@ -74,6 +74,42 @@ describe('write_markup import into a flex board', () => {
   });
 });
 
+describe('write_markup import: a cell that cannot be honoured is refused (verifier 9369d72)', () => {
+  it('a row without a column, an unknown area, a cell outside a grid', async () => {
+    const s = scene();
+    const grid = frame({
+      name: 'Grid',
+      x: 0,
+      y: 200,
+      width: 200,
+      height: 100,
+      layout: 'grid',
+      layoutGridRows: [{ type: 'flex', value: 1 }],
+      layoutGridColumns: [
+        { type: 'flex', value: 1 },
+        { type: 'flex', value: 1 },
+      ],
+      layoutGridCells: {},
+    });
+    seed(s.file, s.file.pageId, [grid]);
+    h = await createTestServer({ files: [s.file] });
+    const cases: Array<[string, Record<string, unknown>, RegExp]> = [
+      ['lone row', { target: grid.id, cell: { row: 1 } }, /cell: row and column, or area/],
+      ['unknown area', { target: grid.id, cell: { area: 'nope' } }, /has no area "nope"/],
+      [
+        'flex target',
+        { target: s.row, cell: { row: 1, column: 1 } },
+        /cell: "Row" .* is not a grid board/,
+      ],
+    ];
+    for (const [what, args, msg] of cases) {
+      const res = await h.callTool('write_markup', { mode: 'import', markup: box('X'), ...args });
+      expect(res.isError, `${what}: ${res.text}`).toBe(true);
+      expect(res.text, what).toMatch(msg);
+    }
+  });
+});
+
 describe('write_markup import into a board without layout', () => {
   it('places position:absolute elements at their left/top in the board', async () => {
     const file = makeFile();
@@ -190,6 +226,45 @@ describe('write_markup images', () => {
     const ok = await h.callTool('write_markup', { mode: 'import', target: s.row, markup: img });
     expect(ok.isError, ok.text).toBe(false);
     expect(h.penpotClient.uploads).toHaveLength(1);
+  });
+
+  it('a corrupt image is a warning and an empty box; the good one beside it is uploaded once (verifier R1g, R1e)', async () => {
+    const s = scene();
+    h = await createTestServer({ files: [s.file] });
+    const png = Buffer.from(PNG.slice(PNG.indexOf(',') + 1), 'base64');
+    const corrupt = Buffer.concat([png.subarray(0, 33), Buffer.from('junk, not image data')]);
+    const markup =
+      `<img data-name="Good" src="${PNG}" style="width:20px;height:20px">` +
+      `<img data-name="Bad" src="data:image/png;base64,${corrupt.toString('base64')}" style="width:20px;height:20px">`;
+    const dry = await h.callTool('write_markup', {
+      mode: 'import',
+      target: s.row,
+      markup,
+      dryRun: true,
+    });
+    expect(dry.text).toMatch(/would upload 1 image\b/);
+    expect(dry.text).toMatch(/<img data-name="Bad">: image .* not uploaded \(not a valid image/);
+    const res = await h.callTool('write_markup', { mode: 'import', target: s.row, markup });
+    expect(res.isError, res.text).toBe(false);
+    expect(h.penpotClient.uploads).toHaveLength(1);
+    expect(res.text.split('\n').filter((l) => /"Bad"/.test(l))).toHaveLength(2); // created + one warning
+  });
+
+  it('a write that fails after its images went up says which media are left (verifier R1g)', async () => {
+    const s = scene();
+    h = await createTestServer({ files: [s.file] });
+    h.penpotClient.updateFile = async () => {
+      throw new Error('update-file failed: HTTP 500');
+    };
+    const res = await h.callTool('write_markup', {
+      mode: 'import',
+      target: s.row,
+      markup: `<img data-name="Pic" src="${PNG}" style="width:20px;height:20px">`,
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(
+      /the 1 image uploaded for this write \(media [0-9a-f-]{36}\) is unused: Penpot's file cleanup removes unused media/,
+    );
   });
 
   it('a blocked image source is one warning, not three (verifier R1c)', async () => {

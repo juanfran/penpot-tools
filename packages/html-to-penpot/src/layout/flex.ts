@@ -193,6 +193,20 @@ export function flexLayoutFromComputed(
         );
     }
   }
+  // Penpot spaces space-around / -evenly items from the free space alone and
+  // takes the gap as a minimum (`add-line-spacing`); CSS adds the gap between
+  // them: no mapping matches while the gap is > 0 (each item is off by less
+  // than the gap)
+  const justifyKw = (style.justifyContent ?? '').replace(/^(safe|unsafe)\s+/, '');
+  const mainGap = parsePx(axis === 'row' ? style.columnGap : style.rowGap) ?? 0;
+  if (
+    (justifyKw === 'space-around' || justifyKw === 'space-evenly') &&
+    mainGap > 0 &&
+    (items?.length ?? 2) > 1
+  )
+    warnings.push(
+      `justify-content: ${justifyKw} with a ${mainGap}px gap: Penpot spaces the items evenly and takes the gap as a minimum only, so they sit up to ${mainGap}px off the browser's places (a 0 gap matches)`,
+    );
   if (rtl && axis === 'column') {
     // an rtl column's cross start is the right edge, and its lines run right to left
     common.layoutAlignItems = mirrorAlign(common.layoutAlignItems);
