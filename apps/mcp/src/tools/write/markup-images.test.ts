@@ -128,6 +128,68 @@ describe('only what a layer can use is uploaded, and text is never rewritten (ve
   });
 });
 
+describe('a source is read only when a rendered element draws it (verifier 485066a)', () => {
+  /** An svg data: URL told apart by its width (40 + n). */
+  const svg = (n: number) =>
+    `data:image/svg+xml;base64,${Buffer.from(SVG.replace('40', String(40 + n))).toString('base64')}`;
+  function widths() {
+    const got: number[] = [];
+    let k = 0;
+    const upload = async (bytes: Uint8Array, name: string, type: string) => {
+      got.push(Number(/width="(\d+)"/.exec(Buffer.from(bytes).toString())![1]) - 40);
+      return {
+        id: `00000000-0000-0000-0000-0000000000${String(++k).padStart(2, '0')}`,
+        name,
+        width: 1,
+        height: 1,
+        mtype: type,
+      };
+    };
+    return { got, upload };
+  }
+
+  it('display:none (rule, inline, hidden, a hidden parent), overridden, @media / @supports / <style media> that do not apply', async () => {
+    const { got, upload } = widths();
+    const r = await uploadMarkupImages(
+      `<style>.gone{display:none;background:url(${svg(1)})}` +
+        ` .ov{background:url(${svg(2)})} .ov{background-image:url(${svg(3)})}` +
+        ` @media (max-width:1px){.ov{background-image:url(${svg(4)})}}` +
+        ` @supports (display:nope){.ov{background-image:url(${svg(5)})}}</style>` +
+        `<style media="print">.ov{background-image:url(${svg(6)})}</style>` +
+        `<div class="gone" style="width:10px;height:10px"></div>` +
+        `<div class="ov" style="width:10px;height:10px"></div>` +
+        `<div style="display:none;background:url(${svg(7)})"></div>` +
+        `<img hidden src="${svg(8)}">` +
+        `<div style="display:none"><img src="${svg(9)}"></div>` +
+        `<img alt="Shown" src="${svg(10)}">`,
+      { upload },
+    );
+    expect(r.failures).toEqual([]);
+    // only the declaration that wins on a rendered element, and the shown img
+    expect(got.sort((a, b) => a - b)).toEqual([3, 10]);
+    expect(r.summary).toMatch(/uploaded 2 images/);
+  });
+
+  it('a responsive background is read at the widths a design may be laid out at, and uploaded only when a layer uses it', async () => {
+    const { got, upload } = widths();
+    const r = await uploadMarkupImages(
+      `<style>.hero{background-image:url(${svg(1)})}` +
+        ` @media (max-width:768px){.hero{background-image:url(${svg(2)})}}</style>` +
+        `<div class="hero" style="width:10px;height:10px"></div>`,
+      { upload, defer: true },
+    );
+    // both may be drawn (a phone-width board takes the second): both read
+    expect(Object.keys(r.media)).toHaveLength(2);
+    // the write's layers use one: only that one is uploaded
+    const desktop = Object.values(r.media).find((m) => m.width === 41)!;
+    r.only(new Set([desktop.id]));
+    const done = await r.commit!();
+    expect(got).toEqual([1]);
+    expect(Object.keys(done.ids)).toEqual([desktop.id]);
+    expect(done.summary).toMatch(/uploaded 1 image\b/);
+  });
+});
+
 describe('machine safety and one warning per source (verifier c60d8ee)', () => {
   it('an image over 50 megapixels by its header is not decoded nor uploaded', async () => {
     // a PNG header claiming 20000×20000 (the bytes after it do not matter: never decoded)

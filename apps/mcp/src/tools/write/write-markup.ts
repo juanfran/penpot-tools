@@ -259,12 +259,20 @@ export function registerWriteMarkupTool(server: McpServer): void {
             injected.push([media, m.id]);
           }
         }
-        let line = args.dryRun ? images.summary : undefined;
+        let line: string | undefined;
         let sent: string[] = [];
         return {
           ...images,
+          /** Once planned: only the images its layers use are uploaded (and counted). */
+          usedBy: (changes: readonly unknown[]) => {
+            const json = JSON.stringify(changes);
+            images.only(new Set(Object.keys(images.media).filter((id) => json.includes(id))));
+          },
           /** The summary line: dry run, or once uploaded. */
-          lines: () => (line ? [line] : []),
+          lines: () => {
+            const l = args.dryRun ? images.summary : line;
+            return l ? [l] : [];
+          },
           beforeSend: images.commit
             ? async () => {
                 const done = await images.commit!();
@@ -384,6 +392,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           const hint = args.tokenize
             ? undefined
             : tokenizeHint(current, pageId as Uuid, plan, { catalog });
+          images.usedBy(plan.changes);
           return await images.leftover(
             runWrite({
               tool: 'write_markup import',
@@ -521,6 +530,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
             ],
           };
         }
+        images.usedBy(plan.changes);
         const result = await images.leftover(
           runWrite({
             tool: 'write_markup patch',

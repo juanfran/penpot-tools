@@ -1825,7 +1825,12 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       gridAdds.push({
         gridId: pk,
         key: t.key,
-        at: gridPlaceOf(t.style, objects[pk], (m) => warnings.push(`${t.label}: ${m}`)),
+        at: gridPlaceOf(
+          t.style,
+          objects[pk],
+          (m) => warnings.push(`${t.label}: ${m}`),
+          t.el.attrs.get('style'),
+        ),
       });
       for (const k of [...t.style.keys()]) if (/^grid-(row|column|area)/.test(k)) t.style.delete(k);
     }
@@ -1987,7 +1992,12 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
         { ...c, shapes: ((c['shapes'] as string[] | undefined) ?? []).filter((s) => s !== t.key) },
       ]),
     );
-    const at = gridPlaceOf(t.style, grid, (m) => warnings.push(`${t.label}: ${m}`));
+    const at = gridPlaceOf(
+      t.style,
+      grid,
+      (m) => warnings.push(`${t.label}: ${m}`),
+      t.el.attrs.get('style'),
+    );
     try {
       const r = placeInGrid({ ...grid, layoutGridCells: freed } as never, t.key, newId, at);
       Object.assign(e.attrs, r.attrs);
@@ -2692,6 +2702,8 @@ function gridPlaceOf(
   style: DeclMap,
   grid: Rec | undefined,
   warn: (msg: string) => void,
+  /** The element's style attribute: every grid declaration in it, repeats too. */
+  raw?: string,
 ): GridCellPlace | undefined {
   const tracks = {
     row: ((grid?.['layoutGridRows'] as unknown[] | undefined) ?? []).length,
@@ -2709,9 +2721,7 @@ function gridPlaceOf(
     return undefined;
   };
   /** The declaration when valid (its parts on `axes`), else undefined, warned. */
-  const valid = (name: string, axes: Array<'row' | 'column'>): string | undefined => {
-    const v = style.get(name)?.trim();
-    if (v === undefined) return undefined;
+  const valid = (name: string, v: string, axes: Array<'row' | 'column'>): string | undefined => {
     const parts = v.split('/').map((p) => p.trim());
     const why =
       parts.length > axes.length
@@ -2721,30 +2731,49 @@ function gridPlaceOf(
     warn(`${name}: ${v} ${why}; dropped, as CSS drops it`);
     return undefined;
   };
-  const area = style.get('grid-area')?.trim();
-  if (area && /^[a-z_-][\w-]*$/i.test(area) && area !== 'auto') return { area };
+  // every grid declaration in order: a repeated one too, so an invalid later
+  // value is dropped alone and the earlier valid one stays, as in CSS
+  const GRID_DECL = /^grid-(area|row|column)(-start|-end)?$/;
+  const fromRaw: Array<[string, string]> = [];
+  for (const part of raw ? splitTopLevel(raw, ';') : []) {
+    const colon = part.indexOf(':');
+    const name = part.slice(0, colon).trim().toLowerCase();
+    const value = part
+      .slice(colon + 1)
+      .trim()
+      .replace(/\s*!important\s*$/i, '');
+    if (colon > 0 && value && GRID_DECL.test(name)) fromRaw.push([name, value]);
+  }
+  const decls = fromRaw.length ? fromRaw : [...style].filter(([name]) => GRID_DECL.test(name));
   // each axis' start / end line, the declarations applied in their order (the
   // later wins, as in CSS); an invalid one is skipped
   const lines: Record<'row' | 'column', Array<string | undefined>> = { row: [], column: [] };
-  for (const name of style.keys()) {
-    const m = /^grid-(area|row|column)(-start|-end)?$/.exec(name);
-    if (!m) continue;
+  let areaName: string | undefined;
+  for (const [name, value] of decls) {
+    const m = GRID_DECL.exec(name)!;
+    const v = value.trim();
+    if (m[1] === 'area' && /^[a-z_-][\w-]*$/i.test(v) && v !== 'auto') {
+      areaName = v;
+      continue;
+    }
     if (m[1] === 'area') {
-      const v = valid(name, ['row', 'column', 'row', 'column']);
-      if (v === undefined) continue;
-      const p = v.split('/').map((x) => x.trim());
+      const ok = valid(name, v, ['row', 'column', 'row', 'column']);
+      if (ok === undefined) continue;
+      areaName = undefined;
+      const p = ok.split('/').map((x) => x.trim());
       lines.row = [p[0], p[2]];
       lines.column = [p[1], p[3]];
       continue;
     }
     const ax = m[1] as 'row' | 'column';
-    const v = valid(name, m[2] ? [ax] : [ax, ax]);
-    if (v === undefined) continue;
-    const p = v.split('/').map((x) => x.trim());
+    const ok = valid(name, v, m[2] ? [ax] : [ax, ax]);
+    if (ok === undefined) continue;
+    const p = ok.split('/').map((x) => x.trim());
     if (m[2] === '-start') lines[ax][0] = p[0];
     else if (m[2] === '-end') lines[ax][1] = p[0];
     else lines[ax] = [p[0], p[1]];
   }
+  if (areaName) return { area: areaName };
   const axis = (name: 'row' | 'column', [a, b]: Array<string | undefined>) => {
     if (!given(a) && !given(b)) return {};
     // the pair as written (a longhand alone is shown whole)

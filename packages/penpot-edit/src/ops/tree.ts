@@ -408,10 +408,25 @@ export function placeInGrid(
     cells[cell.id] = cell;
     return cell;
   };
+  const byRow = (grid['layoutGridDir'] ?? 'row') === 'row';
+  /** The first free rs × cs block in the grid's flow order (rows added as needed, within the bound). */
+  const firstBlock = (rs: number, cs: number): Cell | undefined => {
+    if (cs > cols || rs > maxRows) return undefined;
+    // a block starting past the last row is all new rows: no need to look further
+    const lastRow = Math.min(rows.length + 1, maxRows - rs + 1);
+    let found: Cell | undefined;
+    for (let a = 1; !found && a <= (byRow ? lastRow : cols); a++)
+      for (let b = 1; !found && b <= (byRow ? cols : lastRow); b++)
+        found = byRow ? claim(a, b, rs, cs) : claim(b, a, rs, cs);
+    return found;
+  };
   const rowsBefore = rows.length;
   let note: string | undefined;
   let found: string | undefined;
   let target: Cell | undefined;
+  let rs = 1;
+  let cs = 1;
+  let spanKept = false;
   if (at?.area !== undefined) {
     target = Object.values(cells).find((c) => c['areaName'] === at.area);
     if (!target) {
@@ -422,13 +437,14 @@ export function placeInGrid(
       target = undefined;
     }
   } else if (at) {
-    const rs = Math.max(1, Math.floor(at.rowSpan ?? 1));
-    const cs = Math.max(1, Math.floor(at.columnSpan ?? 1));
+    rs = Math.max(1, Math.floor(at.rowSpan ?? 1));
+    cs = Math.max(1, Math.floor(at.columnSpan ?? 1));
     const r = at.row === undefined ? undefined : Math.max(1, Math.floor(at.row));
     const c = at.column === undefined ? undefined : Math.max(1, Math.floor(at.column));
-    if (r !== undefined && r + rs - 1 > maxRows)
+    // refused before any search (a span alone counts from row 1)
+    if ((r ?? 1) + rs - 1 > maxRows)
       throw new Error(
-        `cell row ${r + rs - 1} is past row ${maxRows}, the most a grid of ${cols} column${cols === 1 ? '' : 's'} can have (at most ${GRID_MAX_ROWS} rows and ${GRID_MAX_CELLS} cells: a safety bound)`,
+        `cell row ${(r ?? 1) + rs - 1} is past row ${maxRows}, the most a grid of ${cols} column${cols === 1 ? '' : 's'} can have (at most ${GRID_MAX_ROWS} rows and ${GRID_MAX_CELLS} cells: a safety bound)`,
       );
     if (c !== undefined && c + cs - 1 > cols)
       note = `column ${c + cs - 1} is past the grid's ${cols} column(s)`;
@@ -445,18 +461,19 @@ export function placeInGrid(
       else note = `cell has column ${c} and no row, and column ${c} is full`;
     } else if (rs > 1 || cs > 1) {
       // a span alone: the first place it fits, in the grid's flow order
-      const byRow = (grid['layoutGridDir'] ?? 'row') === 'row';
-      const total = rows.length + rs;
-      for (let a = 1; !target && a <= (byRow ? total : cols); a++)
-        for (let b = 1; !target && b <= (byRow ? cols : total); b++)
-          target = byRow ? claim(a, b, rs, cs) : claim(b, a, rs, cs);
-      if (!target) note = `no free ${rs} × ${cs} cells`;
+      target = firstBlock(rs, cs);
     }
   }
+  const spans = rs > 1 || cs > 1;
+  // what was asked could not be: the span kept in the next free cells it fits
+  if (!target && spans) {
+    target = firstBlock(rs, cs);
+    spanKept = !!target;
+  }
+  const spanDropped = spans && !target;
   if (!target && preferCell && cells[preferCell] && free(cells[preferCell]!))
     target = cells[preferCell];
   if (!target) {
-    const byRow = (grid['layoutGridDir'] ?? 'row') === 'row';
     const order = (c: Cell) => (byRow ? [c.row, c.column] : [c.column, c.row]);
     const pick = () =>
       Object.values(cells)
@@ -470,9 +487,13 @@ export function placeInGrid(
   }
   cells[target!.id] = { ...cells[target!.id]!, shapes: [id] };
   const where = `(row ${target!.row}, column ${target!.column})`;
-  const said = note
-    ? `${note}; placed in the next free cell ${where}`
-    : found && `${found} ${where}`;
+  const said = spanKept
+    ? note && `${note}; placed with its ${rs} × ${cs} span in the next free cells ${where}`
+    : spanDropped
+      ? `${note ? `${note}; ` : ''}no free ${rs} × ${cs} cells: placed in the next free cell ${where}, its span dropped`
+      : note
+        ? `${note}; placed in the next free cell ${where}`
+        : found && `${found} ${where}`;
   return {
     attrs: {
       layoutGridCells: cells,

@@ -483,7 +483,8 @@ moves something, which is then correct).
   line goes where it fits; a row or column alone, the first free cell on
   it). A declaration CSS would drop (0, 2.5, a name, `span 0`, a negative
   line before the first) is dropped with a warning, the others apply; a
-  taken cell falls back to the next free one, warned. Rows past 1000 or
+  taken cell falls back to the next free one (a span to the next free cells
+  it fits), warned. Rows past 1000 or
   20000 cells per grid are refused (a safety bound). Changing an existing
   child's `grid-row` / `grid-column` / `grid-area` moves it there (as edit
   reorder `cell`). A track count change adds/removes tracks at the end (Penpot's

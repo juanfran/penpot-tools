@@ -359,6 +359,34 @@ describe('patch: new children of a grid board', () => {
     }
   });
 
+  it('a span on a taken spot keeps its span; a huge span is refused at once; an invalid repeat keeps the valid one (verifier 485066a)', async () => {
+    const { g, objs, warnings } = await add(
+      '<div data-name="Tile" style="grid-row:1 / span 2;grid-column:2 / span 2;width:40px;height:40px;background:#000"></div>' +
+        '<div data-name="Rep" style="grid-row:14;grid-row:abc;grid-column:2;width:40px;height:40px;background:#000"></div>',
+    );
+    const id = (n: string) => Object.values(objs).find((o) => o['name'] === n)!['id'];
+    expect(cellOf(objs, g, id('Tile'))).toMatchObject({
+      row: 2,
+      column: 1,
+      rowSpan: 2,
+      columnSpan: 2,
+    });
+    expect(warnings.join('\n')).toMatch(
+      /"Tile".*cell row 1 \/ column 2 is taken or crosses another cell; placed with its 2 × 2 span in the next free cells \(row 2, column 1\)/,
+    );
+    // CSS keeps grid-row: 14 (the invalid later one is dropped alone)
+    expect(cellOf(objs, g, id('Rep'))).toMatchObject({ row: 14, column: 2 });
+    expect(warnings.join('\n')).toMatch(/"Rep".*grid-row: abc is not a grid line/);
+
+    const t0 = Date.now();
+    await expect(
+      add(
+        '<div data-name="Huge" style="grid-row:span 100000000;width:40px;height:40px;background:#000"></div>',
+      ),
+    ).rejects.toThrow(/cell row 100000000 is past row 1000/);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+
   it('moving an existing element to another cell: as edit reorder {cell} (verifier c60d8ee)', async () => {
     const { file, g, kids } = scene();
     const markup = await toEditableMarkup(file, [g], { pageId: file.pageId });
