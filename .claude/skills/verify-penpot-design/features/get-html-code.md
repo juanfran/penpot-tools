@@ -47,16 +47,18 @@ Driven on the devenv (no ppv) with the daemon client of
 
 ## Gotchas
 
-- Radius token names that are Tailwind side keywords (`s`, `e`, `t`, `r`,
-  `b`, `l`, `ss`, `se`, `es`, `ee`, `tl`, `tr`, `br`, `bl`) compile to two
-  rules: `rounded-s` is `border-radius: var(--radius-s)` and then
-  `border-start-start/end-start-radius: 0.25rem`, so the start corners are
-  4 px whatever the token says (`rounded-l`: the left corners). Proof
-  2026-12-08 at `b80606c`: radius.s = 6 drew `4px 6px 6px 4px`, radius.l =
-  20 drew `4px 20px 20px 4px`; the pre-change `rounded-[var(--radius-s,6px)]`
-  drew 6 px on every corner.
-- Colour names do not collide in the cases tried (`text-base`, `text-xs`
-  give the colour once `--color-base` / `--color-xs` exist).
+- Names Tailwind already reads as another utility after the prefix keep the
+  `var()` form and stay in `:root` (since `fbafee8`): radius `s`, `e`, `t`,
+  `r`, `b`, `l`, `ss`…`bl`, `full`, `none` (`rounded-[var(--radius-s,6px)]`);
+  colour `center`, `left`, `cover`, `solid`, `x`, … At `b80606c` `rounded-s`
+  compiled to two rules (start corners 4 px). Find collisions with the real
+  compiler: `npx tsx tmp/verify/followups-dec/8ca77ba/collide.mts` (prints
+  every `<prefix>-<name>` that compiles to more than its one declaration);
+  at `8ca77ba` only `inherit`, `current`, `transparent` remain untreated.
+- `rounded-sm/md/lg/xl` and colours like `white`, `fg-primary`, `brandInk`
+  are theme utilities: the `@theme` var overrides Tailwind's default, one rule
+  each.
+- A radius-0 token (`radius.none`) gives no class at all (0 is the default).
 - A `border` shorthand stays an arbitrary property
   (`[border:1px_solid_var(--color-text,#111827)]`), not `border-text`.
 - The page outline (no `shapeId`) still states a lower bound: "over 460k"
@@ -65,3 +67,12 @@ Driven on the devenv (no ppv) with the daemon client of
   / 147k returned; inline 163k / 160k; tailwind 163k / 161k; jsx 154k /
   152k), Tailwind fail on side-keyword radius names, viewer and CSS output
   unchanged.
+- Last proof run (2026-12-08, `8ca77ba`, devenv): Tailwind pass. A card with
+  radius s/m/l/sm/md/lg/xl/full/none/t/card and 9 colour tokens, compiled
+  with Tailwind 4.2.2 (`…/8ca77ba/tw.mts`), draws the same radii and colours
+  as the CSS answer (only 0-width border-style differs, preflight); the
+  Dashboard Overview board in `components:"inline"` too (1116 elements, no
+  rect/radius/colour difference). Viewer path keeps `var()` classes, no
+  `@theme`. Outline 150k / 147,245 (+1.9 %), tailwind 163k / 160,936.
+  The `components:"reference"` tailwind and css answers define different
+  templates, so `tw.mts` cannot compare them element by element.

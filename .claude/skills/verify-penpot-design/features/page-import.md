@@ -106,7 +106,10 @@ Preconditions: `ppv doctor` prints `DOCTOR OK`; `R=$($P new-run page)` and
   desktop CSS (640 px box). Devenv probe:
   `tmp/verify/followups-dec/b80606c/r2-*.json` through `c.sh` (see
   [tokens.md](./tokens.md) for the daemon client), checked with `dump.mts`
-  and `get_screenshot`.
+  and `get_screenshot`. Re-proven at `8ca77ba` (`…/8ca77ba/d-snippet.html`):
+  375 px board → column, gap 12, padding 16, 24 px heading, 187.5 px box;
+  1280 px → row, gap 32, padding 48, 48 px heading, 640 px box.
+  `penpot://guide/layout` says it since `7c0a3f1`.
 - `<picture><source media srcset>` and `<img srcset>` are not image sources
   of the upload: when the browser draws the `<source>` (a narrow board or
   `data-viewport`), the `<img src>` is not uploaded and the layer is an empty

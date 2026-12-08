@@ -119,11 +119,19 @@ Gotchas:
 - The editable markup shows most applied tokens as `var(--x, v)` in the style
   and only the rest in `data-tokens`, so an agent adding a slot to
   `data-tokens` usually adds a new key.
-- Patch, unlike import, links an unknown slot (`background:color.muted`, no
-  warning), a token of the wrong type (`r1:color.accent`, warned "Chip
-  unchanged" although the link is written) and a missing token
-  (`fill:color.nope`, warned "not in any active set"). Import refuses all
-  three with a clear warning.
+- Since `ef882a7` a patch warns and does not link an unknown slot
+  (`background:`, `radius:`, `stroke:` — aliases are not slots, in import
+  either), a missing token (with did-you-mean), a wrong type
+  (`r1:color.accent`) or a slot the layer does not take (`p1` on a rect,
+  `rowGap` on a text, `m1` on a board whose parent has no layout); new
+  elements in a patch too. A token of an inactive set links (as import),
+  warned "not in any active set". Removing an entry unlinks it. Import still
+  drops `rowGap` on a `<p>` silently (patch warns). Recipe:
+  `tmp/verify/followups-dec/8ca77ba/mkpatch.cjs <read.md> <out.json> <dry>
+  '<data-id>=<data-tokens>'…` adds or replaces `data-tokens` on a read.
+- Any later `tokens` write re-resolves a radius-0 token on a layer imported
+  without stored radii: the diff lists it (`Box none [r1, r2, r3, r4]`), no
+  visual change.
 - Token-level undo is chosen only when a later write changed the layers;
   undone right away, the same token edit undoes per layer (diff of every
   layer) and the report does not name the tokens.
@@ -133,3 +141,9 @@ Gotchas:
 - Last proof run (2026-12-08, `b80606c`, devenv): data-tokens patch pass,
   token-level undo pass (names `color.accent → #0d9488 in mode/light`),
   inactive-theme set pass.
+- Last proof run (2026-12-08, `8ca77ba`, devenv): patch data-tokens
+  validation pass (5 invalid entries warned, stored links unchanged; valid
+  fill/radius/gap/padding/fontSize/margin relinks wrote link + value;
+  unchanged round trip "nothing to write"); token-level undo and
+  inactive-theme wording pass again. Daemon: `…/8ca77ba/mcpd.mts` on
+  `PORT=47821`.
