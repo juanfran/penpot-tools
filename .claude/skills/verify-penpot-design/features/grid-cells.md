@@ -3,8 +3,9 @@
 Layers go into the grid cell the agent names: `edit` (`reparent` /
 `reorder` with `cell`), `write_markup` import with `cell`, and a patch that
 adds an element with `grid-row` / `grid-column` / `grid-area` (line numbers,
-spans, negative lines, area names). Invalid cells are refused with a clear
-error, and a huge row number is refused at once instead of adding rows.
+spans, negative lines, area names). Under write-engine rule 5 what cannot be
+honoured lands in the nearest valid cell with a warning; only a malformed
+argument and a grid past 1000 rows / 20000 cells (a safety bound) are refused.
 
 ## Sub-features
 
@@ -12,9 +13,13 @@ error, and a huge row number is refused at once instead of adding rows.
 columnSpan?}` or `{area}`.
 - `grid-import-cell` `write_markup` import `cell` into a grid target.
 - `grid-patch-lines` new elements in a patch: `grid-row: 4; grid-column: -2`,
-  `grid-area: 5 / 1 / 6 / 3`, `span` without a start line (warned).
-- `grid-validation` 0, negatives, non-integers, `"NaN"`, strings, span 0,
-  unknown keys refused; rows past the grid's rows + 100 (max 1000) refused.
+  `grid-area: 5 / 1 / 6 / 3`, `span` without a start line (auto placed with
+  its span); an invalid line is dropped with a warning; changing an existing
+  child's lines moves it (as `reorder` `cell`).
+- `grid-validation` `cell` 0, negatives, non-integers, `"NaN"`, strings,
+  span 0, unknown keys, `{}` refused; a row or column alone, an unknown area
+  or a cell on a non-grid parent written with a warning; rows past 1000 (or
+  20000 cells) refused.
 
 ## How to get to it (user POV)
 
@@ -76,6 +81,3 @@ cells with their shapes.
   instead of a refusal; `cell` on a non-grid parent is ignored without a
   warning; `grid-column: -1 / -3` is not swapped ("column 4 is past the
   grid", placed elsewhere, its `grid-row` lost).
-- Moving an existing element between cells in a patch is refused ("not
-  supported in patch mode yet"); use `edit reorder` with `cell`.
-- Reversed line pairs (`grid-row: -1 / -3`) are not swapped as CSS does.

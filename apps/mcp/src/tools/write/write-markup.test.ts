@@ -74,7 +74,7 @@ describe('write_markup import into a flex board', () => {
   });
 });
 
-describe('write_markup import: a cell that cannot be honoured is refused (verifier 9369d72)', () => {
+describe('write_markup import: a cell that cannot be honoured lands nearest, warned (rule 5, verifier c60d8ee)', () => {
   it('a row without a column, an unknown area, a cell outside a grid', async () => {
     const s = scene();
     const grid = frame({
@@ -89,24 +89,82 @@ describe('write_markup import: a cell that cannot be honoured is refused (verifi
         { type: 'flex', value: 1 },
         { type: 'flex', value: 1 },
       ],
-      layoutGridCells: {},
+      layoutGridCells: Object.fromEntries(
+        [1, 2].map((column) => {
+          const id = `00000000-0000-4000-8000-00000000000${column}`;
+          return [
+            id,
+            { id, row: 1, rowSpan: 1, column, columnSpan: 1, position: 'auto', shapes: [] },
+          ];
+        }),
+      ),
     });
     seed(s.file, s.file.pageId, [grid]);
     h = await createTestServer({ files: [s.file] });
     const cases: Array<[string, Record<string, unknown>, RegExp]> = [
-      ['lone row', { target: grid.id, cell: { row: 1 } }, /cell: row and column, or area/],
-      ['unknown area', { target: grid.id, cell: { area: 'nope' } }, /has no area "nope"/],
+      [
+        'lone row',
+        { target: grid.id, cell: { row: 1 } },
+        /cell has row 1 and no column; placed in its first free column \(row 1, column 1\)/,
+      ],
+      [
+        'unknown area',
+        { target: grid.id, cell: { area: 'nope' } },
+        /no grid area "nope" \(it has no named areas\); placed in the next free cell \(row 1, column 2\)/,
+      ],
       [
         'flex target',
         { target: s.row, cell: { row: 1, column: 1 } },
-        /cell: "Row" .* is not a grid board/,
+        /cell: "Row" .* is not a grid board; the cell is ignored/,
       ],
     ];
     for (const [what, args, msg] of cases) {
       const res = await h.callTool('write_markup', { mode: 'import', markup: box('X'), ...args });
-      expect(res.isError, `${what}: ${res.text}`).toBe(true);
+      expect(res.isError, `${what}: ${res.text}`).toBe(false);
+      expect(res.text, what).toMatch(/created "X"/);
       expect(res.text, what).toMatch(msg);
     }
+    // the shape of the argument is still checked
+    const bad = await h.callTool('write_markup', {
+      mode: 'import',
+      markup: box('X'),
+      target: grid.id,
+      cell: { row: 0 },
+    });
+    expect(bad.isError, bad.text).toBe(true);
+    expect(bad.text).toMatch(/cell\.row: 0 is not an integer ≥ 1/);
+  });
+});
+
+describe('write_markup patch: "new layers have ids now" only once they do (verifier c60d8ee)', () => {
+  it('a dry run and a refused patch do not say it; a written one does', async () => {
+    const s = scene();
+    h = await createTestServer({ files: [s.file] });
+    const read = await h.callTool('get_html', { shapeId: s.row, editable: true });
+    const body = read.text.slice(read.text.indexOf('<!-- penpot')).split('\n```')[0]!;
+    const added = body.replace(/(<\/div>\s*)$/, `${box('New')}$1`);
+    expect(added).toContain('data-name="New"');
+    const said = /new layers have ids now/;
+    const dry = await h.callTool('write_markup', { markup: added, dryRun: true });
+    expect(dry.isError, dry.text).toBe(false);
+    expect(dry.text, dry.text).toMatch(/\+ Row \/ New/);
+    expect(dry.text).not.toMatch(said);
+    const moved = await h.callTool('edit', {
+      ops: [{ op: 'set', ids: s.r1, props: { opacity: 0.5 } }],
+    });
+    expect(moved.isError, moved.text).toBe(false);
+    const stale = added.replace(/(data-name="R1"[^>]*style=")/, '$1opacity:0.8;');
+    const refused = await h.callTool('write_markup', { markup: stale });
+    expect(refused.isError, refused.text).toBe(true);
+    expect(refused.text).not.toMatch(said);
+    const again = await h.callTool('get_html', { shapeId: s.row, editable: true });
+    const fresh = again.text
+      .slice(again.text.indexOf('<!-- penpot'))
+      .split('\n```')[0]!
+      .replace(/(<\/div>\s*)$/, `${box('New')}$1`);
+    const ok = await h.callTool('write_markup', { markup: fresh });
+    expect(ok.isError, ok.text).toBe(false);
+    expect(ok.text).toMatch(said);
   });
 });
 

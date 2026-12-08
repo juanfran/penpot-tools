@@ -252,10 +252,11 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const grid = parent['layout'] === 'grid';
   const given = [input.index, input.above, input.below].filter((x) => x !== undefined).length;
   if (given > 1) throw new Error('give only one of index, above, below');
-  if (input.cell && !grid)
-    throw new Error(
-      `cell: ${intoBoard ? `"${String(parent['name'])}" ${parentId}` : 'the page'} is not a grid board`,
-    );
+  // a cell outside a grid: the import still happens, without it
+  const ignoredCell =
+    input.cell && !grid
+      ? `cell: ${intoBoard ? `"${String(parent['name'])}" ${parentId}` : 'the page'} is not a grid board; the cell is ignored`
+      : undefined;
   // Final slot in the parent's `shapes`, with `edit`'s semantics (it refuses a
   // non-integer index or a sibling that is not a child of the parent).
   const ctx = new PlanContext(file, pageId);
@@ -274,7 +275,7 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const position = input.position ?? (intoBoard ? freeSpot(objects as never, parentId) : undefined);
   const tokensCss = tokensCssOf(file);
   // `data-component` elements → empty slots the size of the copy (instances.ts)
-  const warnings: string[] = [];
+  const warnings: string[] = ignoredCell ? [ignoredCell] : [];
   let markup = input.markup;
   let specs: InstanceSpec[] = [];
   let decls: Declarations | null = null;

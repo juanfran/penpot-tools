@@ -480,11 +480,13 @@ moves something, which is then correct).
   `grid-area` name (lines, negative ones from the last track, `a / span n`,
   a pair given end first swapped and an end line alone as CSS does;
   spans merge free cells; the cell becomes manual; a span without a start
-  line is warned). A cell at most 100 rows past the grid's last (1000 rows
-  in all); further is refused, as is a line CSS would drop (0, 2.5, a
-  name, `span 0`, a negative line before the first).
-  Moving an existing child to another cell is refused here (edit reorder
-  `cell`). A track count change adds/removes tracks at the end (Penpot's
+  line goes where it fits; a row or column alone, the first free cell on
+  it). A declaration CSS would drop (0, 2.5, a name, `span 0`, a negative
+  line before the first) is dropped with a warning, the others apply; a
+  taken cell falls back to the next free one, warned. Rows past 1000 or
+  20000 cells per grid are refused (a safety bound). Changing an existing
+  child's `grid-row` / `grid-column` / `grid-area` moves it there (as edit
+  reorder `cell`). A track count change adds/removes tracks at the end (Penpot's
   add/remove track via penpot-edit `resizeGridTracks`); children whose cell
   was cut go to the free cells in reading order, with rows (or columns, when
   only rows changed) added for them, warned; a child the same patch deletes

@@ -57,7 +57,11 @@ const GROUP_INFO: Record<CssGroup, { penpot: string; notes?: string }> = {
     penpot: 'layoutItemAbsolute / geometry',
     notes: 'new elements in a plain board need position:absolute',
   },
-  'grid-cell': { penpot: 'grid cell', notes: 'refused in patch mode (moving between cells)' },
+  'grid-cell': {
+    penpot: 'grid cell',
+    notes:
+      'grid-row / grid-column / grid-area place or move a child; justify-self refused in patch mode',
+  },
   geometry: {
     penpot: 'x, y, width, height, rotation (measured)',
     notes:

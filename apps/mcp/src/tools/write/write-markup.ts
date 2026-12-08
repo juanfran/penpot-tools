@@ -538,10 +538,10 @@ export function registerWriteMarkupTool(server: McpServer): void {
               ? { markup: { rev: header.rev, read: header.read } }
               : {}),
             ...(images.beforeSend ? { beforeSend: images.beforeSend } : {}),
-            extra: () => [
+            extra: (_written, status) => [
               ...images.lines(),
               ...(plan.instances ? [instancesLine(plan.instances)] : []),
-              ...(plan.diff.some((d) => d.kind === 'created')
+              ...(status === 'written' && plan.diff.some((d) => d.kind === 'created')
                 ? [
                     'new layers have ids now: re-read with get_html({editable:true}) before patching them.',
                   ]

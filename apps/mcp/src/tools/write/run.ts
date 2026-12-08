@@ -51,9 +51,11 @@ export interface WriteCall {
   /**
    * Extra lines after the diff (per-op results, ids…). A function gets the
    * file as written (after the layout pass; the preview on a dry run), or
-   * undefined when nothing was written.
+   * undefined when nothing was written; and the write's status.
    */
-  extra?: string[] | ((written: ReplicaFile | undefined) => string[]);
+  extra?:
+    | string[]
+    | ((written: ReplicaFile | undefined, status: NonNullable<WriteResult['status']>) => string[]);
   /** Extra warnings found before planning. */
   warnings?: string[];
   /** executeWrite's `beforeSend`: last-moment work once every check passed (image uploads). */
@@ -718,6 +720,7 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
             : status === 'written'
               ? ctx.store.peek(fileId as never)
               : undefined,
+          status,
         )
       : call.extra;
   if (extra?.length) lines.push(...extra);

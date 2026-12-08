@@ -131,8 +131,11 @@ export function reparent(
     refuseMainIntoComponent(ctx, id, parentId);
   }
   const oldParents = [...new Set(ids.map((id) => ctx.need(id).parentId as Uuid))];
-  if (placement.cell && !isGrid(parent))
-    ctx.fail(`cell: ${ctx.describe(parentId)} is not a grid board`);
+  if (placement.cell && !isGrid(parent)) {
+    ctx.warn(`cell: ${ctx.describe(parentId)} is not a grid board; the cell is ignored`);
+    const { cell: _ignored, ...rest } = placement;
+    placement = rest;
+  }
   if (
     placement.cell &&
     isGrid(parent) &&
@@ -250,7 +253,10 @@ export function reorder(
   for (const [pid, group] of byParent) {
     if (placement.cell) {
       // a grid child to another cell (its z-order stays)
-      if (!isGrid(ctx.shape(pid))) ctx.fail(`cell: ${ctx.describe(pid)} is not a grid board`);
+      if (!isGrid(ctx.shape(pid))) {
+        ctx.warn(`cell: ${ctx.describe(pid)} is not a grid board; the cell is ignored`);
+        continue;
+      }
       if (group.length !== 1) ctx.fail('cell: move one layer at a time');
       freeGridCells(ctx, pid, group);
       assignGridCell(ctx, pid, group[0]!, undefined, placement.cell);

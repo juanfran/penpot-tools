@@ -16,7 +16,8 @@
  * loop (never trusting the size the file system reports). The same bytes are
  * uploaded once per call and once per file in this process, and only when
  * the write is sent (`defer`: placeholder ids until `commit`), after every
- * image was decoded (`image-decode.ts`); a source that cannot be used is one
+ * image was decoded (`image-decode.ts`; a raster over 50 megapixels by its
+ * header is refused before); a source that cannot be used is one
  * warning and leaves the markup.
  */
 import { createHash, randomUUID } from 'node:crypto';
@@ -29,7 +30,7 @@ import { basename, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseHtml, parseStyle, type MElement, type MNode } from '@penpot-tools/markup';
 import { sniffImageType } from '@penpot-tools/penpot-edit';
-import { decodeImages, type DecodeResult } from './image-decode.ts';
+import { decodeImages, matchSelectors, type DecodeResult } from './image-decode.ts';
 
 export const IMAGE_LIMITS = {
   perImage: 30 * 1024 * 1024,
@@ -38,6 +39,8 @@ export const IMAGE_LIMITS = {
   timeoutMs: 15_000,
   /** All the http(s) fetches of one call together. */
   callTimeoutMs: 60_000,
+  /** Pixels of one raster image, by its header, before it is decoded (a decoded 20000×20000 PNG takes ~2 GB). */
+  maxPixels: 50_000_000,
   redirects: 3,
 };
 
@@ -60,6 +63,8 @@ export interface MarkupImagesOptions {
    * sure to go, returning made-up id → real id.
    */
   defer?: boolean;
+  /** Which selectors match an element of the markup (default: Chromium, `image-decode.ts`). */
+  matchSelectors?: (markup: string, selectors: string[]) => Promise<boolean[]>;
   /** Decodes the images before any upload (default: Chromium, `image-decode.ts`). */
   decode?: (images: ReadonlyArray<{ bytes: Uint8Array; type: string }>) => Promise<DecodeResult[]>;
   /** Test hooks: name resolution, and which addresses are refused. */
@@ -86,9 +91,41 @@ interface Source {
   url: string;
   /** Where it appears: `<img alt="Logo">`, `.hero background-image`. */
   label: string;
+  /** Named by an element itself (img src, style attribute): always used. */
+  direct: boolean;
+  /** The style rules naming it: used only when one styles a laid-out element. */
+  rules: StyleRule[];
 }
 
-const SOURCE_RE = /^(data:|file:|https?:|\/)/i;
+interface StyleRule {
+  selector: string;
+  /** The `@media` queries around it, outermost first. */
+  media: string[];
+}
+
+/**
+ * Elements whose content is text, never layers: RCDATA / raw text
+ * (textarea, title, xmp, plaintext, iframe, noembed, noframes), what the
+ * walker does not draw (noscript, script, template). An `<img>` written in
+ * them is text: not read, never rewritten.
+ */
+const TEXT_CONTENT = new Set([
+  'textarea',
+  'title',
+  'xmp',
+  'plaintext',
+  'iframe',
+  'noembed',
+  'noframes',
+  'noscript',
+  'script',
+  'template',
+]);
+/** Of those, the ones that are no layer at all (their own attributes are not read either). */
+const NOT_DRAWN = new Set(['noscript', 'script', 'template', 'title']);
+
+/** A path, or a URL with a scheme (other schemes than data:, file and http(s) fail, one warning). */
+const SOURCE_RE = /^([a-z][a-z0-9+.-]*:|\/)/i;
 
 /** The properties whose url() is an image the importer draws. */
 const IMAGE_PROPS = new Set(['background', 'background-image']);
@@ -103,10 +140,17 @@ const IMAGE_PROPS = new Set(['background', 'background-image']);
  */
 export function imageSources(markup: string): Source[] {
   const out = new Map<string, Source>();
-  const add = (raw: string, label: string) => {
+  const add = (raw: string, label: string, rule?: StyleRule) => {
     const url = raw.trim();
     if (!url || /^penpot-media:/i.test(url) || !SOURCE_RE.test(url) || url.startsWith('//')) return;
-    if (!out.has(url)) out.set(url, { url, label });
+    let s = out.get(url);
+    if (!s) out.set(url, (s = { url, label, direct: false, rules: [] }));
+    if (rule) s.rules.push(rule);
+    else if (!s.direct) {
+      // an element's own use names it better than a rule
+      s.direct = true;
+      s.label = label;
+    }
   };
   // the parser unwraps <html>/<body>: read them as plain elements
   const { nodes } = parseHtml(markup.replace(/<(\/?)(html|body)(?=[\s>/])/gi, '<$1div'));
@@ -116,18 +160,19 @@ export function imageSources(markup: string): Source[] {
       const tag = n.tag.toLowerCase();
       if (tag === 'style') {
         const css = n.children.map((c) => (c.type === 'text' ? c.text : '')).join('');
-        for (const { selector, body } of styleRules(css))
-          for (const u of imageUrls(body)) add(u, `${selector.slice(0, 60)} { url() }`);
+        for (const { selector, body, media } of styleRules(css))
+          for (const u of imageUrls(body))
+            add(u, `${selector.slice(0, 60)} { url() }`, { selector, media });
         continue;
       }
-      if (tag === 'template' || tag === 'script') continue;
+      if (NOT_DRAWN.has(tag)) continue;
       if (tag === 'img') {
         const src = n.attrs.get('src');
         if (src !== undefined) add(src, elementLabel(n));
       }
       const style = n.attrs.get('style');
       if (style) for (const u of imageUrls(style)) add(u, `${elementLabel(n)} style`);
-      visit(n.children);
+      if (!TEXT_CONTENT.has(tag)) visit(n.children);
     }
   };
   visit(nodes);
@@ -146,9 +191,12 @@ function imageUrls(decls: string): string[] {
 }
 
 /** The style rules of a stylesheet: into `@media` / `@supports` / `@layer` / `@container`, other at-rules skipped. */
-function styleRules(css: string): { selector: string; body: string }[] {
+function styleRules(
+  css: string,
+  media: string[] = [],
+): { selector: string; body: string; media: string[] }[] {
   const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  const out: { selector: string; body: string }[] = [];
+  const out: { selector: string; body: string; media: string[] }[] = [];
   let i = 0;
   while (i < text.length) {
     const brace = text.indexOf('{', i);
@@ -172,8 +220,10 @@ function styleRules(css: string): { selector: string; body: string }[] {
     }
     const prelude = text.slice(i, brace).trim();
     const body = text.slice(brace + 1, depth ? j : j - 1);
-    if (/^@(media|supports|layer|container)\b/i.test(prelude)) out.push(...styleRules(body));
-    else if (!prelude.startsWith('@')) out.push({ selector: prelude, body });
+    const at = /^@media\b\s*([\s\S]*)$/i.exec(prelude);
+    if (at) out.push(...styleRules(body, [...media, at[1]!.trim()]));
+    else if (/^@(supports|layer|container)\b/i.test(prelude)) out.push(...styleRules(body, media));
+    else if (!prelude.startsWith('@')) out.push({ selector: prelude, body, media });
     i = j;
   }
   return out;
@@ -211,6 +261,50 @@ const sizeText = (n: number) =>
 const shortUrl = (u: string) =>
   u.startsWith('data:') ? `${u.slice(0, 30)}…` : u.length > 100 ? `${u.slice(0, 97)}…` : u;
 
+/**
+ * A media query list that can match the screen the measurer lays out on:
+ * false only for one whose every query names another media type
+ * (`print`, `speech`) or negates the screen. Features (widths) are not
+ * judged: the viewport is chosen later.
+ */
+export function screenMedia(list: string): boolean {
+  return list.split(',').some((q) => {
+    const m = /^\s*(not\s+|only\s+)?([a-z-]+)\b/i.exec(q.trim());
+    if (!m || q.trim().startsWith('(')) return true;
+    const type = m[2]!.toLowerCase();
+    const screen = type === 'screen' || type === 'all';
+    return /^not/i.test(m[1] ?? '') ? !screen : screen || !['print', 'speech'].includes(type);
+  });
+}
+
+/**
+ * The sources a layer can use: those named by an element, and those of a
+ * style rule that styles a laid-out element (no pseudo-element, no state
+ * like `:hover`, on screen; matched in the parsed markup by Chromium).
+ */
+async function usedSources(
+  markup: string,
+  sources: Source[],
+  opts: MarkupImagesOptions,
+): Promise<Source[]> {
+  const pending = sources.filter((s) => !s.direct);
+  if (!pending.length) return sources;
+  const selectors = [
+    ...new Set(
+      pending.flatMap((s) =>
+        s.rules.filter((r) => r.media.every(screenMedia)).map((r) => r.selector),
+      ),
+    ),
+  ];
+  const hits = selectors.length
+    ? await (opts.matchSelectors ?? matchSelectors)(markup, selectors)
+    : [];
+  const matched = new Set(selectors.filter((_, i) => hits[i]));
+  return sources.filter(
+    (s) => s.direct || s.rules.some((r) => r.media.every(screenMedia) && matched.has(r.selector)),
+  );
+}
+
 /** Reads every source, uploads it (or not, in a dry run) and rewrites the markup. */
 export async function uploadMarkupImages(
   markup: string,
@@ -218,7 +312,7 @@ export async function uploadMarkupImages(
 ): Promise<MarkupImagesResult> {
   const limits = { ...IMAGE_LIMITS, ...opts.limits };
   const callSignal = AbortSignal.timeout(limits.callTimeoutMs);
-  const sources = imageSources(markup);
+  const sources = await usedSources(markup, imageSources(markup), opts);
   const failures: string[] = [];
   const media: Record<string, UploadedImage> = {};
   const failed: string[] = [];
@@ -244,6 +338,11 @@ export async function uploadMarkupImages(
         throw new Error(`the images add up to more than ${sizeText(limits.total)}`);
       const type = sniffImageType(bytes);
       if (!type) throw new Error('not a PNG, JPEG, GIF, WebP or SVG image (checked its bytes)');
+      const head = type === 'image/svg+xml' ? undefined : imageSize(bytes, type);
+      if (head && head.width * head.height > limits.maxPixels)
+        throw new Error(
+          `${head.width}×${head.height} is more than ${limits.maxPixels / 1_000_000} megapixels`,
+        );
       read.push({ s, bytes, name, type });
     } catch (err) {
       fail(s, (err as Error).message);
@@ -359,6 +458,31 @@ function rewrite(
   dropped: ReadonlySet<string>,
 ): string {
   if (!byUrl.size && !dropped.size) return markup;
+  // text content (a textarea's value, a title, a comment) is never rewritten:
+  // only the opening tag of such an element is
+  let out = '';
+  let last = 0;
+  for (const m of markup.matchAll(TEXT_REGION_RE)) {
+    out += rewriteMarkup(markup.slice(last, m.index), byUrl, dropped);
+    const open = m[1] ?? '';
+    out += rewriteMarkup(open, byUrl, dropped) + m[0].slice(open.length);
+    last = m.index + m[0].length;
+  }
+  return out + rewriteMarkup(markup.slice(last), byUrl, dropped);
+}
+
+/** An element whose content is text (group 1: its opening tag), `<plaintext>` to the end, a comment. */
+const TEXT_REGION_RE = new RegExp(
+  `(<(${[...TEXT_CONTENT].filter((t) => t !== 'plaintext').join('|')})\\b(?:[^>"']|"[^"]*"|'[^']*')*>)[\\s\\S]*?<\\/\\2\\s*>` +
+    `|(<plaintext\\b(?:[^>"']|"[^"]*"|'[^']*')*>)[\\s\\S]*$|<!--[\\s\\S]*?-->`,
+  'gi',
+);
+
+function rewriteMarkup(
+  markup: string,
+  byUrl: Map<string, UploadedImage>,
+  dropped: ReadonlySet<string>,
+): string {
   const swap = (raw: string) => {
     const url = decodeAttr(raw.trim());
     const m = byUrl.get(url);
@@ -391,6 +515,8 @@ async function readSource(
 ): Promise<{ bytes: Uint8Array; name: string }> {
   if (/^data:/i.test(url)) return { bytes: dataUrlBytes(url, limits.perImage), name: 'image' };
   if (/^https?:/i.test(url)) return fetchImage(url, limits, opts, callSignal);
+  if (!/^file:/i.test(url) && /^[a-z][a-z0-9+.-]*:/i.test(url))
+    throw new Error('not a data:, file or http(s) source');
   const path = /^file:/i.test(url) ? fileURLToPath(url) : url;
   if (!isAbsolute(path)) throw new Error('not an absolute path');
   return { bytes: await readImageFile(path, limits.perImage), name: basename(path) };
@@ -473,6 +599,8 @@ const [BLOCKED_V4, BLOCKED_V6] = (() => {
   for (const [net, bits] of [
     ['::', 96],
     ['::ffff:0:0', 96],
+    // IPv4-translated (SIIT, RFC 2765): ::ffff:0:7f00:1 is 127.0.0.1
+    ['::ffff:0:0:0', 96],
     ['64:ff9b::', 96],
     ['64:ff9b:1::', 48],
     // 6to4 and Teredo embed an IPv4 address (2002:7f00:1:: is 127.0.0.1): blocked outright
