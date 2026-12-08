@@ -286,6 +286,32 @@ describe('write_markup images', () => {
     expect(h.penpotClient.uploads).toHaveLength(1);
   });
 
+  it('a client that cannot upload media: an image to upload refuses the write, as upload_media does', async () => {
+    const s = scene();
+    h = await createTestServer({ files: [s.file] });
+    (h.penpotClient as { uploadMedia?: unknown }).uploadMedia = undefined;
+    const before = objectsOf(h.penpotClient.server(s.file.id), s.file.pageId);
+    const img = `<img data-name="Pic" src="${PNG}" style="width:20px;height:20px">`;
+    const res = await h.callTool('write_markup', { mode: 'import', target: s.row, markup: img });
+    expect(res.isError, res.text).toBe(true);
+    expect(res.text).toContain('write_markup: this client cannot upload media.');
+    expect(objectsOf(h.penpotClient.server(s.file.id), s.file.pageId)).toEqual(before);
+    // a dry run still plans with made-up ids, and markup without images writes
+    const dry = await h.callTool('write_markup', {
+      mode: 'import',
+      target: s.row,
+      markup: img,
+      dryRun: true,
+    });
+    expect(dry.isError, dry.text).toBe(false);
+    const plain = await h.callTool('write_markup', {
+      mode: 'import',
+      target: s.row,
+      markup: '<div data-name="Box" style="width:20px;height:20px"></div>',
+    });
+    expect(plain.isError, plain.text).toBe(false);
+  });
+
   it('a responsive background: only the one the layout takes is uploaded and counted', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });

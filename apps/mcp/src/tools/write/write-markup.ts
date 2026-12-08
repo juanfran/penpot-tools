@@ -53,6 +53,7 @@ import {
 import { libsOf } from './components.ts';
 import { BulkGuardError, removalCheck, removedLayers } from './bulk-guard.ts';
 import {
+  CANNOT_UPLOAD,
   unusedUploads,
   unusedUploadsTail,
   uploadMarkupImages,
@@ -243,6 +244,9 @@ export function registerWriteMarkupTool(server: McpServer): void {
                 },
               }),
         });
+        // images to upload and no way to: refused, never written with made-up ids
+        if (!args.dryRun && !upload && Object.keys(images.media).length)
+          throw new Error(CANNOT_UPLOAD);
         for (const file of into) {
           for (const m of Object.values(images.media)) {
             const media = ((file.data as { media?: Record<string, unknown> }).media ??= {});

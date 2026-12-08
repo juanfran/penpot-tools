@@ -248,6 +248,9 @@ function decodeAttr(v: string): string {
     .replace(/&amp;/g, '&');
 }
 
+/** A write with images to upload on a client that cannot (`upload_media` too). */
+export const CANNOT_UPLOAD = 'this client cannot upload media.';
+
 /** What a source whose bytes are no image fails with (`upload_media` too). */
 export const NOT_AN_IMAGE = 'not a PNG, JPEG, GIF, WebP or SVG image (checked its bytes)';
 
