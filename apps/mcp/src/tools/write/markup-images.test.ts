@@ -38,6 +38,58 @@ function uploader() {
   return { calls, upload };
 }
 
+// a PNG signature and header, then junk: passes a byte sniff, not a decoder
+const CORRUPT = Buffer.concat([PNG.subarray(0, 33), Buffer.from('this is not image data at all')]);
+
+describe('every image is decoded before any upload (verifier R1g, R1e)', () => {
+  it('a corrupt image is a warning and an empty box, in a dry run and a real call', async () => {
+    const markup = `<img alt="Good" src="${DATA}"><img alt="Bad" src="data:image/png;base64,${CORRUPT.toString('base64')}">`;
+    for (const real of [false, true]) {
+      const { calls, upload } = uploader();
+      const r = await uploadMarkupImages(markup, real ? { upload } : {});
+      expect(r.failures, String(real)).toEqual([
+        expect.stringMatching(
+          /^<img alt="Bad">: image .* not uploaded \(not a valid image: the browser cannot decode it\)/,
+        ),
+      ]);
+      expect(r.summary).toMatch(/1 image\b/);
+      expect(calls).toHaveLength(real ? 1 : 0);
+      // the bad source is out of the markup: no second warning from the builder or the sandbox
+      expect(r.markup).toMatch(/<img alt="Good" src="penpot-media:[0-9a-f-]{36}">/);
+      expect(r.markup).toContain('<img alt="Bad">');
+    }
+  });
+
+  it('a failed background url() is dropped from the markup too', async () => {
+    const r = await uploadMarkupImages(
+      `<div style="background:url('/nonexistent/x.png') center / cover, #fff"></div>`,
+      {},
+    );
+    expect(r.failures).toHaveLength(1);
+    expect(r.markup).toBe(`<div style="background:none center / cover, #fff"></div>`);
+  });
+
+  it('an upload Penpot refuses: the error names what this call already uploaded', async () => {
+    let n = 0;
+    const upload = async (_b: Uint8Array, name: string, type: string): Promise<UploadedImage> => {
+      if (++n === 2)
+        throw new Error(
+          'Penpot refused upload-file-media-object (HTTP 400 invalid-image): ImageMagick said things',
+        );
+      return { id: '00000000-0000-0000-0000-000000000001', name, width: 1, height: 1, mtype: type };
+    };
+    const svg = `data:image/svg+xml;base64,${Buffer.from(SVG).toString('base64')}`;
+    const r = await uploadMarkupImages(`<img alt="A" src="${DATA}"><img alt="B" src="${svg}">`, {
+      upload,
+      defer: true,
+    });
+    await expect(r.commit!()).rejects.toThrow(
+      /^Penpot refused the image of <img alt="B"> \(invalid-image\)\. Nothing was written; 1 image this call uploaded \(<img alt="A">, media 00000000-0000-0000-0000-000000000001\) is unused/,
+    );
+    await expect(r.commit!()).rejects.not.toThrow(/ImageMagick/);
+  });
+});
+
 describe('imageSources', () => {
   it('finds img src and url() sources it can upload, labelled by element', () => {
     const s = imageSources(

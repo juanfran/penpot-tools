@@ -260,6 +260,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           }
         }
         let line = args.dryRun ? images.summary : undefined;
+        let sent: string[] = [];
         return {
           ...images,
           /** The summary line: dry run, or once uploaded. */
@@ -268,9 +269,31 @@ export function registerWriteMarkupTool(server: McpServer): void {
             ? async () => {
                 const done = await images.commit!();
                 line = done.summary;
+                sent = Object.values(done.ids);
                 return done.ids;
               }
             : undefined,
+          /** A write refused after its images went up: say they are unused. */
+          /** A write refused or failed after its images went up: say they are unused. */
+          leftover: async <
+            R extends { isError?: boolean; content: Array<{ type: string; text?: string }> },
+          >(
+            call: Promise<R>,
+          ): Promise<R> => {
+            const note = () =>
+              `the ${sent.length} image${sent.length === 1 ? '' : 's'} uploaded for this write (media ${sent.join(', ')}) ${sent.length === 1 ? 'is' : 'are'} unused: Penpot's file cleanup removes unused media; a retry reuses ${sent.length === 1 ? 'it' : 'them'}.`;
+            let result: R;
+            try {
+              result = await call;
+            } catch (err) {
+              if (sent.length && err instanceof Error) err.message += `\n${note()}`;
+              throw err;
+            }
+            const first = result.content[0];
+            if (result.isError && sent.length && first?.type === 'text')
+              first.text += `\n${note()}`;
+            return result;
+          },
         };
       };
       // the made-up media entries leave the replica whatever the outcome
@@ -333,7 +356,6 @@ export function registerWriteMarkupTool(server: McpServer): void {
               ),
             },
           });
-          dropImageEchoes(plan.warnings, images.failed);
           // Where each root landed, read from the written file (after the layout pass).
           const created = (written: ReplicaFile | undefined) =>
             (written
@@ -362,27 +384,29 @@ export function registerWriteMarkupTool(server: McpServer): void {
           const hint = args.tokenize
             ? undefined
             : tokenizeHint(current, pageId as Uuid, plan, { catalog });
-          return runWrite({
-            tool: 'write_markup import',
-            ctx,
-            fileId: ids.fileId,
-            pageId,
-            base: current,
-            plan: write,
-            dryRun: args.dryRun,
-            screenshot: args.screenshot,
-            basedOn: args.basedOn,
-            targetLine: targetLine(current, pageId, ids, parentId ? ` · into ${parentId}` : ''),
-            warnings: images.failures,
-            ...(images.beforeSend ? { beforeSend: images.beforeSend } : {}),
-            extra: (written) => [
-              ...images.lines(),
-              ...created(written),
-              ...(link ? [`tokenize: ${(link as LinkReport).summary}`] : []),
-              ...(hint ? [hint] : []),
-              'next: get_html({shapeId, editable:true}) to read it back for patch edits.',
-            ],
-          });
+          return await images.leftover(
+            runWrite({
+              tool: 'write_markup import',
+              ctx,
+              fileId: ids.fileId,
+              pageId,
+              base: current,
+              plan: write,
+              dryRun: args.dryRun,
+              screenshot: args.screenshot,
+              basedOn: args.basedOn,
+              targetLine: targetLine(current, pageId, ids, parentId ? ` · into ${parentId}` : ''),
+              warnings: images.failures,
+              ...(images.beforeSend ? { beforeSend: images.beforeSend } : {}),
+              extra: (written) => [
+                ...images.lines(),
+                ...created(written),
+                ...(link ? [`tokenize: ${(link as LinkReport).summary}`] : []),
+                ...(hint ? [hint] : []),
+                'next: get_html({shapeId, editable:true}) to read it back for patch edits.',
+              ],
+            }),
+          );
         } finally {
           dropInjected();
         }
@@ -462,7 +486,6 @@ export function registerWriteMarkupTool(server: McpServer): void {
           // `base` may be the (advanced) snapshot of an older read: refusals then say it is stale
           currentRevn: current.revn,
         });
-        dropImageEchoes(plan.warnings, images.failed);
         // bulk safety (bulk-guard.ts): over 50 layers removed needs confirm
         const removal = removalCheck(
           removedLayers(plan.diff, base.data.pagesIndex[pageId as never]?.objects as never, pageId),
@@ -498,32 +521,34 @@ export function registerWriteMarkupTool(server: McpServer): void {
             ],
           };
         }
-        const result = await runWrite({
-          tool: 'write_markup patch',
-          ctx,
-          fileId: ids.fileId,
-          pageId,
-          base,
-          plan,
-          dryRun: args.dryRun,
-          screenshot: args.screenshot,
-          basedOn: args.basedOn,
-          targetLine: targetLine(current, pageId, ids, ` · target ${target}`),
-          warnings: [...images.failures, ...warnings],
-          ...(header.rev !== undefined && header.read
-            ? { markup: { rev: header.rev, read: header.read } }
-            : {}),
-          ...(images.beforeSend ? { beforeSend: images.beforeSend } : {}),
-          extra: () => [
-            ...images.lines(),
-            ...(plan.instances ? [instancesLine(plan.instances)] : []),
-            ...(plan.diff.some((d) => d.kind === 'created')
-              ? [
-                  'new layers have ids now: re-read with get_html({editable:true}) before patching them.',
-                ]
-              : []),
-          ],
-        });
+        const result = await images.leftover(
+          runWrite({
+            tool: 'write_markup patch',
+            ctx,
+            fileId: ids.fileId,
+            pageId,
+            base,
+            plan,
+            dryRun: args.dryRun,
+            screenshot: args.screenshot,
+            basedOn: args.basedOn,
+            targetLine: targetLine(current, pageId, ids, ` · target ${target}`),
+            warnings: [...images.failures, ...warnings],
+            ...(header.rev !== undefined && header.read
+              ? { markup: { rev: header.rev, read: header.read } }
+              : {}),
+            ...(images.beforeSend ? { beforeSend: images.beforeSend } : {}),
+            extra: () => [
+              ...images.lines(),
+              ...(plan.instances ? [instancesLine(plan.instances)] : []),
+              ...(plan.diff.some((d) => d.kind === 'created')
+                ? [
+                    'new layers have ids now: re-read with get_html({editable:true}) before patching them.',
+                  ]
+                : []),
+            ],
+          }),
+        );
         // Layers changed since this markup was read (by any tool, this session
         // or another) are refused, never reverted: say how to go on.
         const first = result.content[0];
@@ -537,24 +562,4 @@ export function registerWriteMarkupTool(server: McpServer): void {
       }
     }),
   );
-}
-
-/**
- * A source the image step could not use is already one warning naming its
- * element: the measuring sandbox's `blocked request` line and the builder's
- * `not an image of this file` line about the same URL say it again.
- */
-function dropImageEchoes(warnings: string[], failed: readonly string[]): void {
-  if (!failed.length) return;
-  const keep = warnings.filter(
-    (w) =>
-      !failed.some((u) => {
-        const short = u.slice(0, 157);
-        return (
-          w.startsWith(`blocked request to ${short}`) ||
-          (w.includes(short) && w.includes('is not an image of this file'))
-        );
-      }),
-  );
-  warnings.splice(0, warnings.length, ...keep);
 }
