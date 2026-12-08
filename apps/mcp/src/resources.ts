@@ -330,8 +330,9 @@ rowSpan?, columnSpan?}\` (1-based; the spanned cells must be free) or
 \`{area}\` picks the cell (edit reparent / reorder, write_markup import);
 default: the next free cell, a new row when the grid is full. A row alone takes
 that row's first free column, a column alone its first free row; a taken cell
-or an unknown area falls back to the next free cell, and a cell outside a grid
-board is ignored (each warned). At most 1000 rows / 20000 cells per grid.
+or an unknown area falls back to the next free cell (a span to the next free
+cells it fits, else it is dropped), and a cell outside a grid board is ignored
+(each warned). At most 1000 rows / 20000 cells per grid.
 
 ## Sizing and order in markup (patch)
 

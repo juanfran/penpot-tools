@@ -414,6 +414,59 @@ describe('grid cell: what cannot be honoured lands nearest, warned (rule 5, veri
     expect(plan.warnings.filter((m) => /is not a grid board/.test(m))).toHaveLength(2);
   });
 
+  it('a span asked on a taken spot keeps its span in the next free cells; one that fits nowhere says it was dropped (verifier 485066a)', () => {
+    const s = setup();
+    const grid = gridBoard(3, 3);
+    const more = ['X', 'Y'].map((name, i) =>
+      rect({ name, x: 10 * i, y: 400, width: 10, height: 10 }),
+    );
+    seed(s.f, s.p, [grid, ...more]);
+    const [x, y] = more.map((m) => m.id);
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [
+        { op: 'reparent', ids: [s.a.id], parent: grid.id, cell: { row: 1, column: 1 } },
+        {
+          op: 'reparent',
+          ids: [x!],
+          parent: grid.id,
+          cell: { row: 1, column: 1, rowSpan: 2, columnSpan: 2 },
+        },
+        { op: 'reparent', ids: [y!], parent: grid.id, cell: { row: 3, column: 1, columnSpan: 4 } },
+      ] as never,
+    });
+    const post = roundTrip(s.f, plan);
+    const cells = Object.values(obj(post, s.p, grid.id).layoutGridCells as Record<string, any>);
+    const of = (id: string) => cells.find((c) => c.shapes.includes(id));
+    expect(of(x!)).toMatchObject({ row: 1, column: 2, rowSpan: 2, columnSpan: 2 });
+    expect(of(y!)).toMatchObject({ rowSpan: 1, columnSpan: 1 });
+    const warned = plan.warnings.join('\n');
+    expect(warned).toMatch(
+      /"X".*: cell row 1 \/ column 1 is taken or crosses another cell; placed with its 2 × 2 span in the next free cells \(row 1, column 2\)/,
+    );
+    expect(warned).toMatch(
+      /"Y".*: column 4 is past the grid's 3 column\(s\); no free 1 × 4 cells: placed in the next free cell \(row \d+, column \d+\), its span dropped/,
+    );
+  });
+
+  it('a huge span alone is refused at once, past the safety bound', () => {
+    const s = setup();
+    const grid = gridBoard(2, 2);
+    seed(s.f, s.p, [grid]);
+    for (const cell of [{ rowSpan: 1e8 }, { rowSpan: 1e12 }, { row: 2, rowSpan: 1e12 }]) {
+      const t0 = Date.now();
+      expect(
+        () =>
+          planEdit(s.f, {
+            pageId: s.p,
+            ops: [{ op: 'reparent', ids: [s.a.id], parent: grid.id, cell } as never],
+          }),
+        JSON.stringify(cell),
+      ).toThrow(/is past row 1000, the most a grid of 2 columns can have/);
+      expect(Date.now() - t0).toBeLessThan(500);
+    }
+  });
+
   it('the shape of the argument is still checked', () => {
     const s = setup();
     const grid = gridBoard(1, 2);
