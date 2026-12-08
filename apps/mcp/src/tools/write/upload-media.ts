@@ -9,9 +9,10 @@ import { fail, guard } from '../result.ts';
 import { agentWrite, noteAgentWrite } from '../../session.ts';
 import { callTarget } from '../../call-notices.ts';
 import { resolveIds } from '../target.ts';
+import { IMAGE_LIMITS, NOT_AN_IMAGE } from './markup-images.ts';
 import { WRITE_ANNOTATIONS } from './schemas.ts';
 
-const MAX_BYTES = 30 * 1024 * 1024;
+const MAX_BYTES = IMAGE_LIMITS.perImage;
 
 export function registerUploadMediaTool(server: McpServer): void {
   server.registerTool(
@@ -41,7 +42,7 @@ export function registerUploadMediaTool(server: McpServer): void {
           if (info.size > MAX_BYTES) throw new Error(`larger than ${MAX_BYTES / 1024 / 1024} MB`);
           const bytes = new Uint8Array(await readFile(path));
           const type = sniffImageType(bytes);
-          if (!type) throw new Error('not a PNG, JPEG, GIF, WebP or SVG image (checked its bytes)');
+          if (!type) throw new Error(NOT_AN_IMAGE);
           const m = await ctx.client.uploadMedia(ids.fileId as Uuid, bytes, basename(path), type);
           rememberUpload(ids.fileId, {
             id: m.id,

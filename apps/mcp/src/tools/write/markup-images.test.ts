@@ -10,6 +10,7 @@ import {
   imageSources,
   readImageFile,
   uploadMarkupImages,
+  type MarkupImagesOptions,
   type UploadedImage,
 } from './markup-images.ts';
 
@@ -38,15 +39,27 @@ function uploader() {
   return { calls, upload };
 }
 
+/**
+ * `uploadMarkupImages` as a write uses it: the uploads committed and their
+ * real ids swapped in; `summary` is the upload's or the dry run's line.
+ */
+async function images(markup: string, opts: MarkupImagesOptions) {
+  const r = await uploadMarkupImages(markup, opts);
+  const done = await r.commit?.();
+  let out = r.markup;
+  for (const [madeUp, real] of Object.entries(done?.ids ?? {})) out = out.replaceAll(madeUp, real);
+  return { ...r, markup: out, summary: done?.summary ?? r.dryRunSummary() };
+}
+
 // a PNG signature and header, then junk: passes a byte sniff, not a decoder
 const CORRUPT = Buffer.concat([PNG.subarray(0, 33), Buffer.from('this is not image data at all')]);
 
-describe('every image is decoded before any upload (verifier R1g, R1e)', () => {
+describe('every image is decoded before any upload', () => {
   it('a corrupt image is a warning and an empty box, in a dry run and a real call', async () => {
     const markup = `<img alt="Good" src="${DATA}"><img alt="Bad" src="data:image/png;base64,${CORRUPT.toString('base64')}">`;
     for (const real of [false, true]) {
       const { calls, upload } = uploader();
-      const r = await uploadMarkupImages(markup, real ? { upload } : {});
+      const r = await images(markup, real ? { upload } : {});
       expect(r.failures, String(real)).toEqual([
         expect.stringMatching(
           /^<img alt="Bad">: image .* not uploaded \(not a valid image: the browser cannot decode it\)/,
@@ -61,7 +74,7 @@ describe('every image is decoded before any upload (verifier R1g, R1e)', () => {
   });
 
   it('a failed background url() is dropped from the markup too', async () => {
-    const r = await uploadMarkupImages(
+    const r = await images(
       `<div style="background:url('/nonexistent/x.png') center / cover, #fff"></div>`,
       {},
     );
@@ -81,7 +94,6 @@ describe('every image is decoded before any upload (verifier R1g, R1e)', () => {
     const svg = `data:image/svg+xml;base64,${Buffer.from(SVG).toString('base64')}`;
     const r = await uploadMarkupImages(`<img alt="A" src="${DATA}"><img alt="B" src="${svg}">`, {
       upload,
-      defer: true,
     });
     await expect(r.commit!()).rejects.toThrow(
       /^Penpot refused the image of <img alt="B"> \(invalid-image\)\. Nothing was written; 1 image this call uploaded \(<img alt="A">, media 00000000-0000-0000-0000-000000000001\) is unused/,
@@ -90,20 +102,20 @@ describe('every image is decoded before any upload (verifier R1g, R1e)', () => {
   });
 });
 
-describe('only what a layer can use is uploaded, and text is never rewritten (verifier c60d8ee)', () => {
+describe('an image written as text is never read nor rewritten; a rule that styles nothing uploads nothing', () => {
   it('an <img> written as text in textarea / xmp / plaintext / noscript / title is text', async () => {
     const inText = `<img src="${DATA}">`;
     for (const tag of ['textarea', 'xmp', 'noscript', 'title', 'plaintext']) {
       const markup = `<${tag}>${inText}</${tag}>`;
       const { calls, upload } = uploader();
-      const r = await uploadMarkupImages(markup, { upload });
+      const r = await images(markup, { upload });
       expect(calls, tag).toEqual([]);
       expect(r.markup, tag).toBe(markup);
     }
     // the same URL as a real image too: uploaded once, the textarea's text untouched
     const { calls, upload } = uploader();
     const both = `<img alt="Real" src="${DATA}"><textarea data-name="TA">${inText}</textarea>`;
-    const r = await uploadMarkupImages(both, { upload });
+    const r = await images(both, { upload });
     expect(calls).toHaveLength(1);
     expect(r.markup).toBe(
       `<img alt="Real" src="penpot-media:00000000-0000-0000-0000-000000000001"><textarea data-name="TA">${inText}</textarea>`,
@@ -114,7 +126,7 @@ describe('only what a layer can use is uploaded, and text is never rewritten (ve
     const svg = (n: number) =>
       `data:image/svg+xml;base64,${Buffer.from(SVG.replace('40', String(40 + n))).toString('base64')}`;
     const { calls, upload } = uploader();
-    const r = await uploadMarkupImages(
+    const r = await images(
       `<style>.nomatch{background:url(${svg(1)})} @media print{.pr{background-image:url(${svg(2)})}}` +
         ` .pr::before{background:url(${svg(3)})} .pr:hover{background:url(${svg(4)})}` +
         ` @media (min-width:1px){.pr{background:url(${svg(5)})}}</style><div class="pr"></div>`,
@@ -128,7 +140,7 @@ describe('only what a layer can use is uploaded, and text is never rewritten (ve
   });
 });
 
-describe('a source is read only when a rendered element draws it (verifier 485066a)', () => {
+describe('a source is read only when a rendered element draws it', () => {
   /** An svg data: URL told apart by its width (40 + n). */
   const svg = (n: number) =>
     `data:image/svg+xml;base64,${Buffer.from(SVG.replace('40', String(40 + n))).toString('base64')}`;
@@ -150,7 +162,7 @@ describe('a source is read only when a rendered element draws it (verifier 48506
 
   it('display:none (rule, inline, hidden, a hidden parent), overridden, @media / @supports / <style media> that do not apply', async () => {
     const { got, upload } = widths();
-    const r = await uploadMarkupImages(
+    const r = await images(
       `<style>.gone{display:none;background:url(${svg(1)})}` +
         ` .ov{background:url(${svg(2)})} .ov{background-image:url(${svg(3)})}` +
         ` @media (max-width:1px){.ov{background-image:url(${svg(4)})}}` +
@@ -170,7 +182,7 @@ describe('a source is read only when a rendered element draws it (verifier 48506
     expect(r.summary).toMatch(/uploaded 2 images/);
   });
 
-  it('a responsive background is read at the width the import is laid out at (verifier 958cdf2)', async () => {
+  it('a responsive background is read at the viewport width the write lays out in', async () => {
     const markup =
       `<style>.hero{background-image:url(${svg(2)})}` +
       ` @media (min-width:1024px){.hero{background-image:url(${svg(3)})}}` +
@@ -183,7 +195,7 @@ describe('a source is read only when a rendered element draws it (verifier 48506
       [800, 2],
     ] as const) {
       const { got, upload } = widths();
-      const r = await uploadMarkupImages(markup, { upload, viewport });
+      const r = await images(markup, { upload, viewport });
       expect(got, String(viewport)).toEqual([want]);
       expect(r.failures).toEqual([]);
     }
@@ -193,10 +205,7 @@ describe('a source is read only when a rendered element draws it (verifier 48506
     const { got, upload } = widths();
     const r = await uploadMarkupImages(
       `<img alt="A" src="${svg(1)}"><img alt="B" src="${svg(2)}">`,
-      {
-        upload,
-        defer: true,
-      },
+      { upload },
     );
     expect(Object.keys(r.media)).toHaveLength(2);
     const a = Object.values(r.media).find((m) => m.width === 41)!;
@@ -208,7 +217,7 @@ describe('a source is read only when a rendered element draws it (verifier 48506
   });
 });
 
-describe('machine safety and one warning per source (verifier c60d8ee)', () => {
+describe('machine safety and one warning per source', () => {
   it('an image over 50 megapixels by its header is not decoded nor uploaded', async () => {
     // a PNG header claiming 20000×20000 (the bytes after it do not matter: never decoded)
     const big = Buffer.from(PNG);
@@ -216,7 +225,7 @@ describe('machine safety and one warning per source (verifier c60d8ee)', () => {
     big.writeUInt32BE(20000, 20);
     const decoded: number[] = [];
     const { calls, upload } = uploader();
-    const r = await uploadMarkupImages(
+    const r = await images(
       `<img alt="Bomb" src="data:image/png;base64,${big.toString('base64')}">`,
       {
         upload,
@@ -236,7 +245,7 @@ describe('machine safety and one warning per source (verifier c60d8ee)', () => {
   });
 
   it('a source of another scheme (ftp:) is one warning and leaves the markup', async () => {
-    const r = await uploadMarkupImages(`<img alt="F" src="ftp://example.com/x.png">`, {});
+    const r = await images(`<img alt="F" src="ftp://example.com/x.png">`, {});
     expect(r.failures).toEqual([
       expect.stringMatching(
         /^<img alt="F">: image "ftp:\/\/example.com\/x.png" not uploaded \(not a data:, file or http\(s\) source\)/,
@@ -280,7 +289,7 @@ describe('uploadMarkupImages', () => {
   it('uploads data: URLs once per bytes and rewrites img src and url()', async () => {
     const { calls, upload } = uploader();
     const known = new Map<string, UploadedImage>();
-    const r = await uploadMarkupImages(
+    const r = await images(
       `<img src="${DATA}"><img src='${DATA}'><div style="background:url(${DATA}) center/cover"></div>`,
       { upload, known },
     );
@@ -290,19 +299,19 @@ describe('uploadMarkupImages', () => {
     );
     expect(r.summary).toMatch(/^uploaded 1 image, 0 KB/);
     // the same bytes again (another call on that file): reused, not uploaded
-    const again = await uploadMarkupImages(`<img src="${DATA}">`, { upload, known });
+    const again = await images(`<img src="${DATA}">`, { upload, known });
     expect(calls).toHaveLength(1);
     expect(again.summary).toMatch(/uploaded 0 images \(\+1 already uploaded\)/);
   });
 
-  it('reads absolute paths and file:// URLs; refuses relative paths, special files and non-images', async () => {
+  it('reads absolute paths and file:// URLs; refuses special files and non-images', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'mimg-'));
     writeFileSync(join(dir, 'a.svg'), SVG);
     writeFileSync(join(dir, 'notes.txt'), 'hello');
     symlinkSync('/dev/null', join(dir, 'null.png'));
     symlinkSync(join(dir, 'a.svg'), join(dir, 'link.svg'));
     const { calls, upload } = uploader();
-    const r = await uploadMarkupImages(
+    const r = await images(
       `<img data-name="A" src="${join(dir, 'a.svg')}"><img data-name="L" src="file://${join(dir, 'link.svg')}"><img data-name="T" src="${join(dir, 'notes.txt')}"><img data-name="N" src="${join(dir, 'null.png')}">`,
       { upload },
     );
@@ -328,11 +337,8 @@ describe('uploadMarkupImages', () => {
     expect(Date.now() - t0).toBeLessThan(2000);
   });
 
-  it('a dry run uploads nothing and sizes images from their header', async () => {
-    const r = await uploadMarkupImages(
-      `<img src="data:image/svg+xml,${encodeURIComponent(SVG)}">`,
-      {},
-    );
+  it('a dry run uploads nothing and sizes images from their decoded pixels', async () => {
+    const r = await images(`<img src="data:image/svg+xml,${encodeURIComponent(SVG)}">`, {});
     const m = Object.values(r.media)[0]!;
     expect(m).toMatchObject({ width: 40, height: 20, mtype: 'image/svg+xml' });
     expect(r.summary).toMatch(/^dry run: would upload 1 image/);
@@ -425,10 +431,10 @@ describe('http(s) sources (a server on 127.0.0.1)', () => {
   });
   afterAll(() => new Promise<void>((r) => server.close(() => r())));
 
-  it('a slow source: no answer in time, and one time cap for the whole call (verifier R1e)', async () => {
+  it('a slow source: no answer in time, and one time cap for the whole call', async () => {
     const open = { blocked: () => false };
     const t0 = Date.now();
-    const r = await uploadMarkupImages(
+    const r = await images(
       ['silent', 'dribble']
         .map((p) => `<img alt="${p}" src="http://127.0.0.1:${port}/${p}">`)
         .join(''),
@@ -439,7 +445,7 @@ describe('http(s) sources (a server on 127.0.0.1)', () => {
     ).toEqual(['silent: no answer within 0.3 s', 'dribble: not received within 0.3 s']);
     // five slow sources stop at the call's cap, not five times the per-image one
     const t1 = Date.now();
-    const many = await uploadMarkupImages(
+    const many = await images(
       [1, 2, 3, 4, 5]
         .map((i) => `<img alt="d${i}" src="http://127.0.0.1:${port}/dribble?${i}">`)
         .join(''),
@@ -462,7 +468,7 @@ describe('http(s) sources (a server on 127.0.0.1)', () => {
       'http://[::ffff:a9fe:a9fe]/latest/meta-data/',
     ];
     const { calls, upload } = uploader();
-    const r = await uploadMarkupImages(urls.map((u) => `<img src="${u}">`).join(''), { upload });
+    const r = await images(urls.map((u) => `<img src="${u}">`).join(''), { upload });
     expect(calls).toEqual([]);
     expect(r.failures).toHaveLength(urls.length);
     for (const f of r.failures) expect(f).toMatch(/local or private address/);
@@ -479,7 +485,7 @@ describe('http(s) sources (a server on 127.0.0.1)', () => {
       'intranet.test': ['10.0.0.5'],
     };
     const { calls, upload } = uploader();
-    const r = await uploadMarkupImages(
+    const r = await images(
       ['ok.png', 'to-mapped', 'to-metadata', 'to-name', 'big.png', 'stream.png', 'missing.png']
         .map((p) => `<img alt="${p}" src="http://cdn.test:${port}/${p}">`)
         .join(''),

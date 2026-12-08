@@ -17,7 +17,7 @@
  * followed only to one), never under /proc, /sys or /dev, read with a bounded
  * loop (never trusting the size the file system reports). The same bytes are
  * uploaded once per call and once per file in this process, and only when
- * the write is sent (`defer`: placeholder ids until `commit`), after every
+ * the write is sent (placeholder ids until `commit`), after every
  * image was decoded (`image-decode.ts`; a raster over 50 megapixels by its
  * header is refused before); a source that cannot be used is one
  * warning and leaves the markup.
@@ -55,23 +55,19 @@ export interface UploadedImage {
 }
 
 export interface MarkupImagesOptions {
-  /** Uploads the bytes; absent: a dry run (ids are made up, nothing is written). */
+  /**
+   * Uploads the bytes, when the write calls `commit`: until then new images
+   * have made-up ids (sized from their pixels). Absent: a dry run (ids are
+   * made up, nothing is uploaded).
+   */
   upload?: (bytes: Uint8Array, name: string, type: string) => Promise<UploadedImage>;
   /** Hash → media already uploaded to this file (reused, filled with new uploads). */
   known?: Map<string, UploadedImage>;
-  /**
-   * With `upload`: upload nothing now. New images get made-up ids (sized
-   * from their header) and `commit` uploads them later, once the write is
-   * sure to go, returning made-up id → real id.
-   */
-  defer?: boolean;
   /**
    * The viewport width the write lays the markup out in (its media queries
    * resolve against it; default 1440, a page import's).
    */
   viewport?: number;
-  /** The markers a rendered element draws at `width` (default: Chromium, `image-decode.ts`). */
-  drawn?: (markup: string, width: number) => Promise<Set<number>>;
   /** Decodes the images before any upload (default: Chromium, `image-decode.ts`). */
   decode?: (images: ReadonlyArray<{ bytes: Uint8Array; type: string }>) => Promise<DecodeResult[]>;
   /** Test hooks: name resolution, and which addresses are refused. */
@@ -84,25 +80,26 @@ export interface MarkupImagesResult {
   markup: string;
   /** Media of the rewritten sources (id → size / type), for the builder. */
   media: Record<string, UploadedImage>;
-  /** `uploaded 2 images (…)` / `dry run: would upload …`, or nothing. */
-  summary?: string;
   /** One per source that could not be used, naming its element. */
   failures: string[];
-  /** `defer`: the images still to upload (none: absent). */
+  /**
+   * With `upload`: uploads the new images (`uploaded 2 images (…)`), made-up
+   * id → real id. Absent when no source could be used.
+   */
   commit?: () => Promise<{ ids: Record<string, string>; summary: string }>;
+  /** Without `upload`: `dry run: would upload …`, or nothing. */
+  dryRunSummary: () => string | undefined;
   /**
    * The media ids the write's layers use, once planned: `commit` uploads
-   * only those and `summary` counts only those (a responsive background the
-   * layout did not take is read, never uploaded).
+   * only those and the summaries count only those (a responsive background
+   * the layout did not take is read, never uploaded).
    */
   only: (ids: ReadonlySet<string>) => void;
-  /** The source URLs that could not be used (each named once by `failures`). */
-  failed: string[];
 }
 
 interface Source {
   url: string;
-  /** Where it appears: `<img alt="Logo">`, `.hero background-image`. */
+  /** Where it appears: `<img alt="Logo">`, `<div class="hero"> style`, `.hero { url() }`. */
   label: string;
   /** Named by an element itself (img src, style attribute): its label wins. */
   direct: boolean;
@@ -251,6 +248,9 @@ function decodeAttr(v: string): string {
     .replace(/&amp;/g, '&');
 }
 
+/** What a source whose bytes are no image fails with (`upload_media` too). */
+export const NOT_AN_IMAGE = 'not a PNG, JPEG, GIF, WebP or SVG image (checked its bytes)';
+
 const sizeText = (n: number) =>
   n >= 1024 * 1024
     ? `${Math.round(n / 1024 / 1024)} MB`
@@ -277,7 +277,7 @@ async function usedSources(
     const i = index.get(url);
     return i === undefined ? undefined : `https://penpot-tools.invalid/img/${i}`;
   });
-  const drawn = await (opts.drawn ?? drawnMarkers)(marked, opts.viewport ?? 1440);
+  const drawn = await drawnMarkers(marked, opts.viewport ?? 1440);
   return sources.filter((_, i) => drawn.has(i));
 }
 
@@ -292,7 +292,8 @@ export async function uploadMarkupImages(
   const failures: string[] = [];
   const media: Record<string, UploadedImage> = {};
   const failed: string[] = [];
-  if (!sources.length) return { markup, media, failures, failed, only: () => {} };
+  if (!sources.length)
+    return { markup, media, failures, only: () => {}, dryRunSummary: () => undefined };
   const byUrl = new Map<string, UploadedImage>();
   const byHash = new Map<string, UploadedImage>();
   const pending: Array<{ m: UploadedImage; bytes: Uint8Array; hash: string; label: string }> = [];
@@ -313,7 +314,7 @@ export async function uploadMarkupImages(
       if (total > limits.total)
         throw new Error(`the images add up to more than ${sizeText(limits.total)}`);
       const type = sniffImageType(bytes);
-      if (!type) throw new Error('not a PNG, JPEG, GIF, WebP or SVG image (checked its bytes)');
+      if (!type) throw new Error(NOT_AN_IMAGE);
       const head = type === 'image/svg+xml' ? undefined : imageSize(bytes, type);
       if (head && head.width * head.height > limits.maxPixels)
         throw new Error(
@@ -327,10 +328,7 @@ export async function uploadMarkupImages(
   // 2. decode them all before anything is uploaded: a bad one is refused
   // here (warning, empty box), not by Penpot half way through the write
   const decoded = await (opts.decode ?? decodeImages)(read);
-  // 3. upload (or defer, or count for a dry run)
-  let uploaded = 0;
-  let reused = 0;
-  let bytesUp = 0;
+  // 3. made-up ids for the new ones (`commit` uploads them)
   /** Each media once: whether it was already in the file, its size (for `only`). */
   const counted = new Map<string, { reused: boolean; bytes: number }>();
   for (const [k, { s, bytes, name, type }] of read.entries()) {
@@ -347,20 +345,10 @@ export async function uploadMarkupImages(
           ? { width: d.width, height: d.height }
           : (imageSize(bytes, type) ?? { width: 100, height: 100 });
       if (m) {
-        reused++;
         if (!counted.has(m.id)) counted.set(m.id, { reused: true, bytes: 0 });
-      } else if (opts.upload && opts.defer) {
-        m = { id: randomUUID(), name, mtype: type, ...size };
-        pending.push({ m, bytes, hash, label: s.label });
-      } else if (opts.upload) {
-        m = await opts.upload(bytes, name, type);
-        opts.known?.set(hash, m);
-        uploaded++;
-        bytesUp += bytes.length;
       } else {
         m = { id: randomUUID(), name, mtype: type, ...size };
-        uploaded++;
-        bytesUp += bytes.length;
+        pending.push({ m, bytes, hash, label: s.label });
       }
       if (!counted.has(m.id)) counted.set(m.id, { reused: false, bytes: bytes.length });
       byHash.set(hash, m);
@@ -376,82 +364,73 @@ export async function uploadMarkupImages(
     return m ? `penpot-media:${m.id}` : dropped.has(url) ? null : undefined;
   });
   let keep: ReadonlySet<string> | undefined;
-  let result: MarkupImagesResult | undefined;
-  const only = (ids: ReadonlySet<string>) => {
-    keep = ids;
-    if (!opts.upload && result) {
-      const summary = dryRunLine();
-      if (summary) result.summary = summary;
-      else delete result.summary;
-    }
-  };
   const kept = (id: string) => !keep || keep.has(id);
-  const line = (verb: string, up: number, kb: number, again: number) =>
-    `${verb} ${up} image${up === 1 ? '' : 's'}${again ? ` (+${again} already uploaded)` : ''}, ${kb} KB → src="penpot-media:<id>"`;
-  const dryRunLine = () => {
+  const line = (verb: string, up: number, bytes: number, again: number) =>
+    `${verb} ${up} image${up === 1 ? '' : 's'}${again ? ` (+${again} already uploaded)` : ''}, ${Math.round(bytes / 1024)} KB → src="penpot-media:<id>"`;
+  const dryRunSummary = () => {
+    if (opts.upload) return undefined;
     const use = [...counted].filter(([id]) => kept(id)).map(([, c]) => c);
     const up = use.filter((c) => !c.reused);
     return up.length || use.length > up.length
       ? line(
           'dry run: would upload',
           up.length,
-          Math.round(up.reduce((n, c) => n + c.bytes, 0) / 1024),
+          up.reduce((n, c) => n + c.bytes, 0),
           use.length - up.length,
         )
       : undefined;
   };
-  if (opts.upload && opts.defer) {
-    const upload = opts.upload;
-    let done: Promise<{ ids: Record<string, string>; summary: string }> | undefined;
-    const commit = () =>
-      (done ??= (async () => {
-        const ids: Record<string, string> = {};
-        const done: string[] = [];
-        let kb = 0;
-        const again = [...counted].filter(([id, c]) => c.reused && kept(id)).length;
-        const sent = pending.filter((p) => kept(p.m.id));
-        for (const p of sent) {
-          let real: UploadedImage;
-          try {
-            real = await upload(p.bytes, p.m.name, p.m.mtype);
-          } catch (err) {
-            // Penpot has no call that deletes a media object: say what is
-            // left (its file cleanup purges media no layer uses)
-            const msg = (err as Error).message;
-            const why = /\(HTTP \d+ ([\w-]+)\)/.exec(msg)?.[1] ?? msg.split(':')[0];
-            const n = done.length;
-            throw new Error(
-              `Penpot refused the image of ${p.label} (${why}). Nothing was written` +
-                (n
-                  ? `; ${n} image${n === 1 ? '' : 's'} this call uploaded (${done.join('; ')}) ${n === 1 ? 'is' : 'are'} unused (Penpot's file cleanup removes unused media; a retry reuses ${n === 1 ? 'it' : 'them'})`
-                  : ''),
-            );
-          }
-          opts.known?.set(p.hash, real);
-          ids[p.m.id] = real.id;
-          done.push(`${p.label}, media ${real.id}`);
-          kb += p.bytes.length;
+  const upload = opts.upload;
+  let committed: Promise<{ ids: Record<string, string>; summary: string }> | undefined;
+  const commit = () =>
+    (committed ??= (async () => {
+      const ids: Record<string, string> = {};
+      const uploadedLabels: string[] = [];
+      let bytes = 0;
+      const again = [...counted].filter(([id, c]) => c.reused && kept(id)).length;
+      const sent = pending.filter((p) => kept(p.m.id));
+      for (const p of sent) {
+        let real: UploadedImage;
+        try {
+          real = await upload!(p.bytes, p.m.name, p.m.mtype);
+        } catch (err) {
+          // Penpot has no call that deletes a media object: say what is
+          // left (its file cleanup purges media no layer uses)
+          const msg = (err as Error).message;
+          const why = /\(HTTP \d+ ([\w-]+)\)/.exec(msg)?.[1] ?? msg.split(':')[0];
+          throw new Error(
+            `Penpot refused the image of ${p.label} (${why}). Nothing was written` +
+              (uploadedLabels.length
+                ? `; ${unusedUploads(uploadedLabels.length, 'this call uploaded', `(${uploadedLabels.join('; ')})`)} (${unusedUploadsTail(uploadedLabels.length)})`
+                : ''),
+          );
         }
-        return { ids, summary: line('uploaded', sent.length, Math.round(kb / 1024), again) };
-      })());
-    result = {
-      markup: out,
-      media,
-      failures,
-      failed,
-      only,
-      ...(pending.length + reused ? { commit } : {}),
-    };
-    return result;
-  }
-  const summary = !opts.upload
-    ? dryRunLine()
-    : uploaded + reused
-      ? line('uploaded', uploaded, Math.round(bytesUp / 1024), reused)
-      : undefined;
-  result = { markup: out, media, failures, failed, only, ...(summary ? { summary } : {}) };
-  return result;
+        opts.known?.set(p.hash, real);
+        ids[p.m.id] = real.id;
+        uploadedLabels.push(`${p.label}, media ${real.id}`);
+        bytes += p.bytes.length;
+      }
+      return { ids, summary: line('uploaded', sent.length, bytes, again) };
+    })());
+  return {
+    markup: out,
+    media,
+    failures,
+    only: (ids) => {
+      keep = ids;
+    },
+    dryRunSummary,
+    ...(upload && counted.size ? { commit } : {}),
+  };
 }
+
+/** `2 images <what> <which> are unused`: media a refused write leaves in the file. */
+export const unusedUploads = (n: number, what: string, which: string) =>
+  `${n} image${n === 1 ? '' : 's'} ${what} ${which} ${n === 1 ? 'is' : 'are'} unused`;
+
+/** Why unused media are no harm (Penpot has no call that deletes one). */
+export const unusedUploadsTail = (n: number) =>
+  `Penpot's file cleanup removes unused media; a retry reuses ${n === 1 ? 'it' : 'them'}`;
 
 /** `<img …>` with quoted attribute values that may hold `>`. */
 const IMG_TAG_RE = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
@@ -740,7 +719,10 @@ async function fetchImage(
   throw new Error(`more than ${limits.redirects} redirects`);
 }
 
-/** Pixel size from the image header (PNG, GIF, JPEG, WebP, SVG), for dry runs. */
+/**
+ * Pixel size from the image header (PNG, GIF, JPEG, WebP, SVG): the pixel
+ * cap before decoding, and the size when the decoder reports none.
+ */
 export function imageSize(
   b: Uint8Array,
   type: string,
