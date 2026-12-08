@@ -128,6 +128,44 @@ describe('only what a layer can use is uploaded, and text is never rewritten (ve
   });
 });
 
+describe('machine safety and one warning per source (verifier c60d8ee)', () => {
+  it('an image over 50 megapixels by its header is not decoded nor uploaded', async () => {
+    // a PNG header claiming 20000×20000 (the bytes after it do not matter: never decoded)
+    const big = Buffer.from(PNG);
+    big.writeUInt32BE(20000, 16);
+    big.writeUInt32BE(20000, 20);
+    const decoded: number[] = [];
+    const { calls, upload } = uploader();
+    const r = await uploadMarkupImages(
+      `<img alt="Bomb" src="data:image/png;base64,${big.toString('base64')}">`,
+      {
+        upload,
+        decode: async (imgs) => {
+          decoded.push(imgs.length);
+          return imgs.map(() => ({ width: 1, height: 1 }));
+        },
+      },
+    );
+    expect(decoded.filter((n) => n > 0)).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(r.failures).toEqual([
+      expect.stringMatching(
+        /^<img alt="Bomb">: image .* not uploaded \(20000×20000 is more than 50 megapixels\)/,
+      ),
+    ]);
+  });
+
+  it('a source of another scheme (ftp:) is one warning and leaves the markup', async () => {
+    const r = await uploadMarkupImages(`<img alt="F" src="ftp://example.com/x.png">`, {});
+    expect(r.failures).toEqual([
+      expect.stringMatching(
+        /^<img alt="F">: image "ftp:\/\/example.com\/x.png" not uploaded \(not a data:, file or http\(s\) source\)/,
+      ),
+    ]);
+    expect(r.markup).toBe('<img alt="F">');
+  });
+});
+
 describe('imageSources', () => {
   it('finds img src and url() sources it can upload, labelled by element', () => {
     const s = imageSources(
@@ -243,6 +281,8 @@ describe('helpers', () => {
       '[::ffff:7f00:1]',
       '::ffff:a9fe:a9fe',
       '::ffff:8.8.8.8',
+      '::ffff:0:7f00:1',
+      '::ffff:0:a00:1',
       '::7f00:1',
       '64:ff9b::7f00:1',
       '2002:7f00:1::',

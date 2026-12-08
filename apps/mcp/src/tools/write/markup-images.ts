@@ -16,7 +16,8 @@
  * loop (never trusting the size the file system reports). The same bytes are
  * uploaded once per call and once per file in this process, and only when
  * the write is sent (`defer`: placeholder ids until `commit`), after every
- * image was decoded (`image-decode.ts`); a source that cannot be used is one
+ * image was decoded (`image-decode.ts`; a raster over 50 megapixels by its
+ * header is refused before); a source that cannot be used is one
  * warning and leaves the markup.
  */
 import { createHash, randomUUID } from 'node:crypto';
@@ -38,6 +39,8 @@ export const IMAGE_LIMITS = {
   timeoutMs: 15_000,
   /** All the http(s) fetches of one call together. */
   callTimeoutMs: 60_000,
+  /** Pixels of one raster image, by its header, before it is decoded (a decoded 20000×20000 PNG takes ~2 GB). */
+  maxPixels: 50_000_000,
   redirects: 3,
 };
 
@@ -121,7 +124,8 @@ const TEXT_CONTENT = new Set([
 /** Of those, the ones that are no layer at all (their own attributes are not read either). */
 const NOT_DRAWN = new Set(['noscript', 'script', 'template', 'title']);
 
-const SOURCE_RE = /^(data:|file:|https?:|\/)/i;
+/** A path, or a URL with a scheme (other schemes than data:, file and http(s) fail, one warning). */
+const SOURCE_RE = /^([a-z][a-z0-9+.-]*:|\/)/i;
 
 /** The properties whose url() is an image the importer draws. */
 const IMAGE_PROPS = new Set(['background', 'background-image']);
@@ -334,6 +338,11 @@ export async function uploadMarkupImages(
         throw new Error(`the images add up to more than ${sizeText(limits.total)}`);
       const type = sniffImageType(bytes);
       if (!type) throw new Error('not a PNG, JPEG, GIF, WebP or SVG image (checked its bytes)');
+      const head = type === 'image/svg+xml' ? undefined : imageSize(bytes, type);
+      if (head && head.width * head.height > limits.maxPixels)
+        throw new Error(
+          `${head.width}×${head.height} is more than ${limits.maxPixels / 1_000_000} megapixels`,
+        );
       read.push({ s, bytes, name, type });
     } catch (err) {
       fail(s, (err as Error).message);
@@ -506,6 +515,8 @@ async function readSource(
 ): Promise<{ bytes: Uint8Array; name: string }> {
   if (/^data:/i.test(url)) return { bytes: dataUrlBytes(url, limits.perImage), name: 'image' };
   if (/^https?:/i.test(url)) return fetchImage(url, limits, opts, callSignal);
+  if (!/^file:/i.test(url) && /^[a-z][a-z0-9+.-]*:/i.test(url))
+    throw new Error('not a data:, file or http(s) source');
   const path = /^file:/i.test(url) ? fileURLToPath(url) : url;
   if (!isAbsolute(path)) throw new Error('not an absolute path');
   return { bytes: await readImageFile(path, limits.perImage), name: basename(path) };
@@ -588,6 +599,8 @@ const [BLOCKED_V4, BLOCKED_V6] = (() => {
   for (const [net, bits] of [
     ['::', 96],
     ['::ffff:0:0', 96],
+    // IPv4-translated (SIIT, RFC 2765): ::ffff:0:7f00:1 is 127.0.0.1
+    ['::ffff:0:0:0', 96],
     ['64:ff9b::', 96],
     ['64:ff9b:1::', 48],
     // 6to4 and Teredo embed an IPv4 address (2002:7f00:1:: is 127.0.0.1): blocked outright
