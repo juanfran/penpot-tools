@@ -115,7 +115,7 @@ screenshot: Rendered by Penpot (wasm renderer, 3911 ms) (390×844 px)
 <image>
 ```
 
-- `writeId` (for `undo`), `revn`, and the `target` the call acted on, with its
+- `writeId` (for `undo`), `revn`, and the `target` the call acted on (said once per session and again whenever it changes, or on a refusal), with its
   source: none = the call's `fileId` (that call only); `(markup header)`;
   `(session file: …)` or `(viewer selection)`. Calls without `fileId` follow
   the most recent intent (`src/session.ts`): the agent's last real write

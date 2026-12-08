@@ -39,6 +39,7 @@ import {
   type TeamMember,
 } from '../../penpot-api.ts';
 import { engine, loadPage } from '../../runtime.ts';
+import { changedSince } from '../../session.ts';
 import { requireWriteToken } from '../../state.ts';
 import { selectOne } from '../engine-read.ts';
 import { errorText, guard, ok, fail } from '../result.ts';
@@ -98,8 +99,10 @@ export function registerCommentsTool(server: McpServer): void {
       const profile = await session.profile();
       const head = [
         `comments: ${args.dryRun ? 'dry run, nothing sent' : `${ops.length} op${ops.length > 1 ? 's' : ''}`} · as "${profile.fullname ?? profile.id}"`,
-        targetLine(file, pageId, ids),
       ];
+      // said once per session, again when the target changes
+      const target = targetLine(file, pageId, ids);
+      if (changedSince('target', target)) head.push(target);
       if (args.dryRun) {
         return ok(
           [...head, ...steps.map((s) => `op #${s.index} ${s.op}: would ${s.plan}`)].join('\n'),
