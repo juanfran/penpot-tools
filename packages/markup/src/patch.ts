@@ -741,6 +741,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
 
   /** Path layers whose own <svg> changed: written after the geometry pass. */
   const pathEdits: Array<{ t: TNode; b: TNode }> = [];
+  /** Existing children of grid boards whose grid-row / grid-column / grid-area changed. */
+  const gridMoves: TNode[] = [];
   for (const t of newById.values()) {
     if (!t.existing) continue;
     const dirtyBefore: boolean = layoutDirty;
@@ -781,6 +783,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     );
     if (mapped.size) {
       const r = mapDecls(mapped, t.style, ctx);
+      if (r.gridCell) gridMoves.push(t);
       Object.assign(edit(t.key).attrs, r.attrs);
       Object.assign(edit(t.key).tokens, r.tokens);
       // A skipped declaration stays out of the measurement: as before the edit.
@@ -1822,12 +1825,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       gridAdds.push({
         gridId: pk,
         key: t.key,
-        at: gridPlaceOf(
-          t.style,
-          objects[pk],
-          (m) => warnings.push(`${t.label}: ${m}`),
-          (m) => errors.push(`${t.label}: ${m}`),
-        ),
+        at: gridPlaceOf(t.style, objects[pk], (m) => warnings.push(`${t.label}: ${m}`)),
       });
       for (const k of [...t.style.keys()]) if (/^grid-(row|column|area)/.test(k)) t.style.delete(k);
     }
@@ -1975,6 +1973,29 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     if (Object.keys(applied).length) shape['appliedTokens'] = applied;
     newShapes.set(t.key, [shape]);
   }
+  // an existing child to the cell it now names, as edit reorder {cell}: its
+  // cell freed, then placed (a cell it cannot take: the next free one, warned)
+  for (const t of gridMoves) {
+    const gridId = parentKeyOf(t);
+    if (objects[gridId]?.['layout'] !== 'grid') continue;
+    if (objects[t.key]?.['layoutItemAbsolute'] === true) continue;
+    const e = edit(gridId);
+    const grid = { ...objects[gridId]!, ...e.attrs } as Rec;
+    const freed = Object.fromEntries(
+      Object.entries((grid['layoutGridCells'] ?? {}) as Record<string, Rec>).map(([k, c]) => [
+        k,
+        { ...c, shapes: ((c['shapes'] as string[] | undefined) ?? []).filter((s) => s !== t.key) },
+      ]),
+    );
+    const at = gridPlaceOf(t.style, grid, (m) => warnings.push(`${t.label}: ${m}`));
+    try {
+      const r = placeInGrid({ ...grid, layoutGridCells: freed } as never, t.key, newId, at);
+      Object.assign(e.attrs, r.attrs);
+      if (r.note) warnings.push(`${t.label}: ${r.note}`);
+    } catch (err) {
+      errors.push(`${t.label}: ${(err as Error).message}`);
+    }
+  }
   for (const g of gridAdds) {
     if (!newShapes.has(g.key) || newShapes.get(g.key)![0]!['layoutItemAbsolute'] === true) continue;
     const e = edit(g.gridId);
@@ -1986,7 +2007,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     try {
       const r = placeInGrid(grid as never, g.key, newId, g.at, prefer);
       Object.assign(e.attrs, r.attrs);
-      if (r.note) warnings.push(`${t.label}: ${r.note}; placed in the next free cell`);
+      if (r.note) warnings.push(`${t.label}: ${r.note}`);
     } catch (err) {
       errors.push(`${t.label}: ${(err as Error).message}`);
     }
@@ -2660,48 +2681,74 @@ function domOrderCell(grid: Rec, t: TNode): string | undefined {
 }
 
 /**
- * The cell a new grid child's `grid-row` / `grid-column` / `grid-area`
- * names: positive and negative lines (`-1` is the last line, counted on the
- * grid's tracks), `a / b`, `a / span n`; an area name. A span without a
- * start line (`grid-column: span 2`) is warned and placed in the next free
- * cell, one cell.
+ * The cell a grid child's `grid-row` / `grid-column` / `grid-area` names:
+ * positive and negative lines (`-1` is the last line, counted on the grid's
+ * tracks), `a / b` (a pair given end first swapped, as CSS does), `a / span
+ * n`, a span alone (auto placed where it fits); an area name. A declaration
+ * that is not a valid placement is dropped with a warning, as CSS drops it,
+ * and the others apply.
  */
 function gridPlaceOf(
   style: DeclMap,
   grid: Rec | undefined,
   warn: (msg: string) => void,
-  refuse: (msg: string) => void,
 ): GridCellPlace | undefined {
-  const area = style.get('grid-area')?.trim();
-  if (area && /^[a-z_-][\w-]*$/i.test(area) && area !== 'auto') return { area };
-  const parts = area?.split('/').map((p) => p.trim());
   const tracks = {
     row: ((grid?.['layoutGridRows'] as unknown[] | undefined) ?? []).length,
     column: ((grid?.['layoutGridColumns'] as unknown[] | undefined) ?? []).length || 1,
   };
-  const axis = (name: 'row' | 'column', v: string | undefined, end: string | undefined) => {
-    const [a, b] = v?.includes('/') ? v.split('/').map((p) => p.trim()) : [v, end];
-    const given = (x: string | undefined) => !!x && x !== 'auto';
-    if (!given(a) && !given(b)) return {};
-    // the pair as written (a grid-area part or a longhand alone is shown whole)
-    const label = b !== undefined ? `${a || 'auto'} / ${b}` : a!;
-    // what CSS drops as invalid would land in another cell: refused
-    for (const part of [a, b]) {
-      if (!given(part)) continue;
-      const n = /^-?\d+$/.test(part!) ? Number(part) : /^span\s+(\d+)$/.exec(part!)?.[1];
-      if (n === undefined || Number(n) === 0) {
-        refuse(
-          `grid-${name}: ${label} is not a grid line (an integer line ≠ 0, negative counts from the end: -1 is after the last track; or span N ≥ 1)`,
-        );
-        return {};
-      }
-      if (typeof n === 'number' && n < 0 && tracks[name] + 2 + n < 1) {
-        refuse(
-          `grid-${name}: ${label} is before the first line of a grid of ${tracks[name]} ${name}(s) (line -${tracks[name] + 1} is the first)`,
-        );
-        return {};
-      }
+  const given = (x: string | undefined) => !!x && x !== 'auto';
+  /** Why a line of `axis` is not one, or undefined. */
+  const badLine = (axis: 'row' | 'column', part: string): string | undefined => {
+    if (!given(part)) return undefined;
+    const n = /^-?\d+$/.test(part) ? Number(part) : /^span\s+(\d+)$/.exec(part)?.[1];
+    if (n === undefined || Number(n) === 0)
+      return 'is not a grid line (an integer line ≠ 0, negative counts from the end: -1 is after the last track; or span N ≥ 1)';
+    if (typeof n === 'number' && n < 0 && tracks[axis] + 2 + n < 1)
+      return `is before the first line of a grid of ${tracks[axis]} ${axis}(s) (line -${tracks[axis] + 1} is the first)`;
+    return undefined;
+  };
+  /** The declaration when valid (its parts on `axes`), else undefined, warned. */
+  const valid = (name: string, axes: Array<'row' | 'column'>): string | undefined => {
+    const v = style.get(name)?.trim();
+    if (v === undefined) return undefined;
+    const parts = v.split('/').map((p) => p.trim());
+    const why =
+      parts.length > axes.length
+        ? 'has too many lines'
+        : parts.map((p, i) => badLine(axes[i]!, p)).find(Boolean);
+    if (!why) return v;
+    warn(`${name}: ${v} ${why}; dropped, as CSS drops it`);
+    return undefined;
+  };
+  const area = style.get('grid-area')?.trim();
+  if (area && /^[a-z_-][\w-]*$/i.test(area) && area !== 'auto') return { area };
+  // each axis' start / end line, the declarations applied in their order (the
+  // later wins, as in CSS); an invalid one is skipped
+  const lines: Record<'row' | 'column', Array<string | undefined>> = { row: [], column: [] };
+  for (const name of style.keys()) {
+    const m = /^grid-(area|row|column)(-start|-end)?$/.exec(name);
+    if (!m) continue;
+    if (m[1] === 'area') {
+      const v = valid(name, ['row', 'column', 'row', 'column']);
+      if (v === undefined) continue;
+      const p = v.split('/').map((x) => x.trim());
+      lines.row = [p[0], p[2]];
+      lines.column = [p[1], p[3]];
+      continue;
     }
+    const ax = m[1] as 'row' | 'column';
+    const v = valid(name, m[2] ? [ax] : [ax, ax]);
+    if (v === undefined) continue;
+    const p = v.split('/').map((x) => x.trim());
+    if (m[2] === '-start') lines[ax][0] = p[0];
+    else if (m[2] === '-end') lines[ax][1] = p[0];
+    else lines[ax] = [p[0], p[1]];
+  }
+  const axis = (name: 'row' | 'column', [a, b]: Array<string | undefined>) => {
+    if (!given(a) && !given(b)) return {};
+    // the pair as written (a longhand alone is shown whole)
+    const label = b !== undefined ? `${a || 'auto'} / ${b}` : a!;
     // line n → the track it starts; -1 is the line after the last track
     const line = (s: string | undefined) => {
       if (!/^-?\d+$/.test(s ?? '')) return undefined;
@@ -2714,12 +2761,12 @@ function gridPlaceOf(
     };
     let start = line(a);
     let endN = line(b);
-    let span = spanOf(b);
+    let span = spanOf(b) ?? (start === undefined ? spanOf(a) : undefined);
     if (start === undefined && endN !== undefined) {
       // only the end line: the span (default 1) ends there
       start = endN - (spanOf(a) ?? 1);
       if (start < 1) {
-        refuse(`grid-${name}: ${label} starts before the first line of the grid`);
+        warn(`grid-${name}: ${label} starts before the first line of the grid; dropped`);
         return {};
       }
       span = endN - start;
@@ -2730,26 +2777,15 @@ function gridPlaceOf(
       if (endN < start) [start, endN] = [endN, start];
       span = endN > start ? endN - start : undefined;
     }
-    if (start === undefined && spanOf(a) !== undefined)
-      warn(
-        `grid-${name}: ${label} has no start line; placed in the next free cell, one cell (write grid-${name}: <line> / ${a})`,
-      );
     return {
       ...(start !== undefined && start > 0 ? { start } : {}),
       ...(span && span > 1 ? { span } : {}),
     };
   };
-  const row = axis(
-    'row',
-    style.get('grid-row') ?? style.get('grid-row-start') ?? parts?.[0],
-    style.get('grid-row-end') ?? parts?.[2],
-  );
-  const col = axis(
-    'column',
-    style.get('grid-column') ?? style.get('grid-column-start') ?? parts?.[1],
-    style.get('grid-column-end') ?? parts?.[3],
-  );
-  if (row.start === undefined && col.start === undefined) return undefined;
+  const row = axis('row', lines.row);
+  const col = axis('column', lines.column);
+  if (row.start === undefined && col.start === undefined && !row.span && !col.span)
+    return undefined;
   return {
     ...(row.start !== undefined ? { row: row.start } : {}),
     ...(col.start !== undefined ? { column: col.start } : {}),

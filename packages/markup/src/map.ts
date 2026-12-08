@@ -70,6 +70,8 @@ export interface MapResult {
    * keeps them out of the measurement too.
    */
   skipped?: string[];
+  /** Its grid-row / grid-column / grid-area changed in a grid parent: the caller moves it to that cell. */
+  gridCell?: boolean;
 }
 
 export type CssGroup =
@@ -351,9 +353,11 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
       }
       case 'grid-cell':
         if (ctx.parentLayout === 'grid') {
-          ctx.errors.push(
-            `${ctx.label}: moving an element between grid cells is not supported in patch mode yet (${[...changed].filter((p) => PROP_GROUP[p] === 'grid-cell').join(', ')})`,
-          );
+          if ([...changed].some((p) => /^grid-(row|column|area)/.test(p))) res.gridCell = true;
+          if (changed.has('justify-self'))
+            ctx.errors.push(
+              `${ctx.label}: justify-self inside a grid cell is not supported in patch mode yet`,
+            );
         } else ctx.errors.push(`${ctx.label}: grid placement needs a display:grid parent`);
         break;
       case 'geometry':
