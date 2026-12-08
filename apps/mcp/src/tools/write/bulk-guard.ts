@@ -11,6 +11,7 @@
  *   run says what it would need instead.
  */
 import { ROOT_ID, type DiffEntry } from '@penpot-tools/penpot-edit';
+import { firstOfElided } from '../result.ts';
 
 /** Layers a call may remove without `confirm: true`. */
 export const CONFIRM_OVER = 50;
@@ -44,7 +45,7 @@ export function expectError(
 ): string | undefined {
   if (op.expect === undefined || targets.length === op.expect) return undefined;
   const by = op.selector !== undefined ? 'its selector matched' : 'it reached';
-  return `op #${index} ${op.op}: expect ${String(op.expect)} layer(s), but ${by} ${targets.length}${targets.length ? ` (${targets.slice(0, 5).join(', ')}${targets.length > 5 ? ', …' : ''})` : ''}: narrow the ${op.selector !== undefined ? 'selector' : 'ids'} (find lists the matches) or fix expect`;
+  return `op #${index} ${op.op}: expect ${String(op.expect)} layer(s), but ${by} ${targets.length}${targets.length ? ` (${firstOfElided(targets, 5)})` : ''}: narrow the ${op.selector !== undefined ? 'selector' : 'ids'} (find lists the matches) or fix expect`;
 }
 
 type Objects = Record<string, Record<string, unknown> | undefined>;

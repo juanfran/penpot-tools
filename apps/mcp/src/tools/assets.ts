@@ -22,7 +22,7 @@ import {
   unreadableCopies,
 } from './component-catalog.ts';
 import { exportShapes, MAX_EXPORT } from './export-shapes.ts';
-import { fail, guard, ok, type ToolResult } from './result.ts';
+import { fail, firstOf, guard, ok, type ToolResult } from './result.ts';
 import { resolveIds, resolveReadTarget } from './target.ts';
 import { READ_ANNOTATIONS, SAVES_FILES } from './write/schemas.ts';
 
@@ -219,8 +219,10 @@ async function fontsText(
 
 /** `Shape A` 1a2b3c4d, `Shape B` …: who uses an asset, capped. */
 function usedBy(refs: readonly AssetReference[]): string {
-  const shown = refs.slice(0, 3).map((r) => `"${r.shapeName}" ${r.shapeId}`);
-  return shown.join(', ') + (refs.length > 3 ? ` +${refs.length - 3} more` : '');
+  return firstOf(
+    refs.map((r) => `"${r.shapeName}" ${r.shapeId}`),
+    3,
+  );
 }
 
 export function registerAssetTools(server: McpServer): void {

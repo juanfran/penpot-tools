@@ -33,7 +33,7 @@ import { engine, type EngineContext } from '../../runtime.ts';
 import { fileRestored, forgetFile, noteAgentWrite } from '../../session.ts';
 import { requireWriteToken } from '../../state.ts';
 import { draftsProject, rpcOf } from '../files.ts';
-import { fail, ok, type ToolResult } from '../result.ts';
+import { fail, firstOfElided, ok, type ToolResult } from '../result.ts';
 import { pageName, resolveIds, StaleSelectionError, viewerNow } from '../target.ts';
 
 type Op = { op: string } & Record<string, unknown>;
@@ -225,10 +225,10 @@ async function isShared(call: Call, fileId: string, teamId: string | undefined) 
 }
 
 const names = (list: ReadonlyArray<{ name: string }>) =>
-  `${list
-    .slice(0, 5)
-    .map((c) => `"${c.name}"`)
-    .join(', ')}${list.length > 5 ? ', …' : ''}`;
+  firstOfElided(
+    list.map((c) => `"${c.name}"`),
+    5,
+  );
 
 /** What deleting a shared library does to the files using it (Penpot's delete job). */
 function absorbNote(consumers: ReadonlyArray<{ name: string }>, trashed = 0): string {

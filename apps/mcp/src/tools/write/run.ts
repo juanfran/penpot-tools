@@ -33,7 +33,7 @@ import { callTarget, takeCallNotices } from '../../call-notices.ts';
 import { noteAgentWrite } from '../../session.ts';
 import { shotContent, takeShot } from '../../shots.ts';
 import type { McpContentBlock } from '../../screenshot.ts';
-import type { ToolResult } from '../result.ts';
+import { firstOf, type ToolResult } from '../result.ts';
 
 export interface WriteCall {
   /** Tool label, e.g. `edit` or `write_markup patch`. */
@@ -459,10 +459,10 @@ export function sinceLines(res: WriteResult, explicit: boolean): string[] {
         `next: re-read what this write changes (get_html or get_screenshot of those layers or of the page; get_page_tokens for tokens) and send it again; ${read} cannot be checked.`,
       ];
     const list = (xs: typeof u) =>
-      `${xs
-        .slice(0, 5)
-        .map((x) => x.what)
-        .join(', ')}${xs.length > 5 ? ` +${xs.length - 5} more` : ''}`;
+      firstOf(
+        xs.map((x) => x.what),
+        5,
+      );
     const shapes = u.filter((x) => x.kind === 'shape');
     const pages = u.filter((x) => x.kind === 'page');
     const assets = u.filter((x) => x.kind !== 'shape' && x.kind !== 'page');
