@@ -2,16 +2,17 @@ import { isAbsolute, join } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Page, Shape } from '@penpot-tools/converter/types';
-import {
-  fileLibraries,
-  sniffImageType,
-  type ReplicaFile,
-  type Uuid,
-} from '@penpot-tools/penpot-edit';
+import { sniffImageType, type ReplicaFile, type Uuid } from '@penpot-tools/penpot-edit';
 import { noteCallWarning } from '../call-notices.ts';
 import { CLIENT_NAME } from '../client-name.ts';
 import { getPenpotBase } from '../penpot-api.ts';
-import { engine, loadPage as fetchPage, noteRead, type EngineContext } from '../runtime.ts';
+import {
+  engine,
+  linkedLibraries,
+  loadPage as fetchPage,
+  noteRead,
+  type EngineContext,
+} from '../runtime.ts';
 import { getFileEditPermission, requireToken } from '../state.ts';
 import { saveBytes, type McpContentBlock, type McpImageBlock } from '../screenshot.ts';
 import {
@@ -138,30 +139,6 @@ async function fetchAssetBytes(
   return { buffer, mimeType: assetMime(buffer, res.headers.get('content-type')) };
 }
 
-/**
- * The libraries `fileId` links directly (the ones its assets panel lists),
- * through the replica store: a later call refetches only what changed. A
- * library that cannot be read is a warning, not a failure.
- */
-async function linkedLibraries(ctx: EngineContext, fileId: string): Promise<ReplicaFile[]> {
-  const c = ctx.client;
-  if (!c.getFileLibraries) return [];
-  const linked = (
-    await fileLibraries(c as Parameters<typeof fileLibraries>[0], fileId as Uuid)
-  ).filter((l) => !l.indirect);
-  const files = await Promise.all(
-    linked.map((l) =>
-      ctx.store.get(l.id).catch((err: unknown) => {
-        noteCallWarning(
-          `library "${l.name}" ${l.id} could not be read (${(err as Error).message}); its components are not listed.`,
-        );
-        return undefined;
-      }),
-    ),
-  );
-  return files.filter((f): f is ReplicaFile => !!f);
-}
-
 /** Font families (with their weights) the texts of `file` use, on every page. */
 export function fontsUsed(file: ReplicaFile): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
@@ -272,7 +249,14 @@ export function registerAssetTools(server: McpServer): void {
       };
       const components = async () => {
         const { ctx, file } = await fileOf();
-        const libraries = await linkedLibraries(ctx, file.id);
+        // the ones its assets panel lists; one that cannot be read is a warning
+        const libraries = await linkedLibraries(ctx, file.id, {
+          direct: true,
+          skipped: (l, err) =>
+            noteCallWarning(
+              `library "${l.name}" ${l.id} could not be read (${err.message}); its components are not listed.`,
+            ),
+        });
         // components are library assets: read with tokens and colours
         noteRead(ctx, file.id, file.revn, { library: true });
         const unreadable = unreadableCopies(file, new Set(libraries.map((l) => l.id)));

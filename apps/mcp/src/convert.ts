@@ -11,16 +11,17 @@ import {
   type ShapeCodeFormat,
   type ShapeCodeStyling,
 } from '@penpot-tools/converter/shape-code';
-import {
-  componentsOf,
-  loadLinkedLibraries,
-  resolveTokens,
-  type ReplicaFile,
-} from '@penpot-tools/penpot-edit';
+import { componentsOf, resolveTokens, type ReplicaFile } from '@penpot-tools/penpot-edit';
 import { readSemanticsFromDisk } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
 import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
-import { engine, layersUnder, loadPage as fetchPage, loadPageAt } from './runtime.ts';
+import {
+  engine,
+  layersUnder,
+  linkedLibraries,
+  loadPage as fetchPage,
+  loadPageAt,
+} from './runtime.ts';
 import type { DesignCommentThread } from '@penpot-tools/converter/comments';
 import { flowsOf, overviewPrototype } from './prototype.ts';
 
@@ -313,9 +314,13 @@ export async function convertPageToCode(
   };
 }
 
-/** Linked libraries per file, briefly: one get_html after another reuses them. */
+/**
+ * Linked libraries per file, briefly: one get_html after another reuses
+ * them. The most recently used files only (each entry holds whole replicas).
+ */
 const libraryCache = new Map<string, { at: number; libs: Promise<ReplicaFile[]> }>();
 const LIBRARY_TTL_MS = 60_000;
+const LIBRARY_CACHE_FILES = 8;
 
 /** Files other than `fileId` the page's layers take components, colours or typographies from. */
 function externalRefs(page: Page, fileId: string): boolean {
@@ -339,18 +344,16 @@ async function codeLibrary(token: string, fileId: string, page: Page): Promise<C
   const ctx = await engine(token);
   const file = await ctx.store.get(fileId as never);
   let libs: ReplicaFile[] = [];
-  const c = ctx.client as { getFileLibraries?: unknown; rpc?: unknown };
-  if (c.getFileLibraries && c.rpc && externalRefs(page, fileId)) {
+  if (externalRefs(page, fileId)) {
     let hit = libraryCache.get(fileId);
-    if (!hit || Date.now() - hit.at > LIBRARY_TTL_MS) {
-      hit = {
-        at: Date.now(),
-        libs: loadLinkedLibraries(
-          ctx.client as unknown as Parameters<typeof loadLinkedLibraries>[0],
-          fileId as never,
-        ).catch(() => []),
-      };
-      libraryCache.set(fileId, hit);
+    if (!hit || Date.now() - hit.at > LIBRARY_TTL_MS)
+      hit = { at: Date.now(), libs: linkedLibraries(ctx, fileId).catch(() => []) };
+    // most recent last; the least recently used file goes past the cap
+    libraryCache.delete(fileId);
+    libraryCache.set(fileId, hit);
+    for (const k of libraryCache.keys()) {
+      if (libraryCache.size <= LIBRARY_CACHE_FILES) break;
+      libraryCache.delete(k);
     }
     libs = await hit.libs;
   }
