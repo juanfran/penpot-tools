@@ -3,6 +3,47 @@
 How the apps and packages of penpot-tools talk to each other and to Penpot.
 This is the map only: each box links to its own doc for the details.
 
+## In plain words
+
+penpot-tools is a bridge between an AI agent and Penpot, in both directions.
+
+- **Reading.** The agent asks for a design and gets it back as code: HTML and
+  CSS, JSX or Tailwind, with tokens as CSS variables and repeated components
+  written once. That is how a design becomes code.
+- **Writing.** The agent sends HTML, or edits the HTML it read, and it becomes
+  native Penpot layers: boards with flex or grid layout, texts, tokens,
+  components. That is how an agent designs or edits in Penpot.
+
+Penpot itself is never patched and no browser tab has to be open: everything
+goes through Penpot's HTTP API with an access token.
+
+The pieces, from the agent's side inward:
+
+| Piece                            | Job in one line                                                                                                                                          |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/mcp`                       | The door the agent talks to. Read tools (`get_html`, `get_screenshot`, `lint`…) and write tools (`write_markup`, `edit`, `tokens`, `components`…).       |
+| `converter`                      | Penpot → code. The read path.                                                                                                                            |
+| `html-to-penpot` + `markup`      | HTML → Penpot layers. A headless Chromium lays the HTML out so the layers land where a browser would put them.                                           |
+| `penpot-edit` (the engine)       | Before anything is saved: simulate the change, redo the layout the way Penpot would, check nobody changed the same layers meanwhile, record it for undo. |
+| `penpot-model`, `-geom`, `-text` | The shared basics: Penpot's data shapes and wire format, geometry, text measuring.                                                                       |
+| `apps/cli`, `apps/viewer`        | Other ways in. The CLI syncs tokens and icons in scripts or CI; the viewer is a web page that also tells the MCP which file you have selected.           |
+
+A read: agent → `get_html` → fetch the file from Penpot → converter → code
+(or an outline to pick a part from, when the page is too big).
+
+A write: agent → `write_markup` or `edit` → Chromium lays out the HTML →
+the engine plans the change, redoes the layout, checks it → one `update-file`
+to Penpot → an undo entry → the answer lists what changed and every warning.
+
+Two rules shape every write ([write-engine.md](write-engine.md#rules)):
+nothing is lost silently (whatever Penpot can't express becomes a warning),
+and the tools don't forbid what Penpot allows (a likely mistake is written in
+its closest valid form and explained, not refused). The callers are AI
+agents, so effort goes to what agents actually send and to answers that steer
+them.
+
+The rest of this page is the same picture in detail.
+
 ## Module map
 
 Edges are real imports or data flows (checked against the `@penpot-tools/*`
