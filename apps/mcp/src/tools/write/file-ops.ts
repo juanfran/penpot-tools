@@ -436,7 +436,9 @@ async function moveFile(op: Op, fileIdArg: string | undefined, dryRun: boolean |
   const { ids, ctx, call } = await writeTarget(fileIdArg);
   const file = await ctx.store.get(ids.fileId as Uuid);
   if (file.projectId === projectId)
-    return fail(`pages: move-file: file "${file.name}" is already in project ${projectId}.`);
+    return ok(
+      `pages: move-file: file "${file.name}" is already in project ${projectId}; nothing moved.`,
+    );
   const project = await call<{ id: string; name: string; teamId?: string }>('get-project', {
     id: projectId,
   });
@@ -593,11 +595,16 @@ async function versionOp(op: Op, fileIdArg: string | undefined, dryRun: boolean 
   // restore-version
   const file = await ctx.store.get(fileId as Uuid);
   const effect = `replaces the whole content of file "${file.name}" ${fileId} (now revn ${file.revn}) with version ${versionLine(v)}: every change made since leaves the file, for everyone who has it open`;
+  const keep =
+    "Penpot first keeps the current state as an automatic version (restorable for the team's retention period); to keep a named one, run save-version first";
+  if (dryRun)
+    return ok(
+      `pages: dry run: restore-version ${effect}. ${keep}.${op['confirm'] === true ? '' : ' Needs confirm: true.'}`,
+    );
   if (op['confirm'] !== true)
     return fail(
-      `pages: restore-version refused: it ${effect}. Penpot first keeps the current state as an automatic version (restorable for the team's retention period); to keep a named one, run save-version first. ${NOT_UNDOABLE}. Send confirm: true to restore.`,
+      `pages: restore-version refused: it ${effect}. ${keep}. ${NOT_UNDOABLE}. Send confirm: true to restore.`,
     );
-  if (dryRun) return ok(`pages: dry run: restore-version ${effect}.`);
   await defaultWriteQueue.run(fileId, () => call('restore-file-snapshot', { fileId, id: v.id }));
   ctx.store.invalidate(fileId as Uuid);
   noteAgentWrite(fileId, undefined, 'written', callTarget()?.at);

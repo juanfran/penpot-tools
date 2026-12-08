@@ -264,11 +264,12 @@ describe('pages file ops', () => {
     ]);
   });
 
-  it('move-file: same project refused; another team drops links (force for a used library)', async () => {
+  it('move-file: same project is a no-op; another team drops links (force for a used library)', async () => {
     const { work, viewer, other } = await setup();
     const same = await pages({ fileId: work.id, ops: [{ op: 'move-file', projectId: DESIGN }] });
-    expect(same.isError).toBe(true);
+    expect(same.isError, same.text).toBe(false);
     expect(same.text).toContain('already in project');
+    expect(same.text).toContain('nothing moved');
     const moved = await pages({ fileId: work.id, ops: [{ op: 'move-file', projectId: DRAFTS }] });
     expect(moved.isError, moved.text).toBe(false);
     expect(moved.text).toContain(`to project "Drafts" ${DRAFTS}`);
@@ -348,6 +349,16 @@ describe('saved versions', () => {
     expect(list.isError, list.text).toBe(false);
     expect(list.text).toContain(`# Versions of file ${work.id}: 1 saved, 0 automatic`);
     expect(list.text).toMatch(new RegExp(`"Before redesign" ${vid} · .* · saved`));
+
+    // a dry run says what it would do and what it needs, as delete-file's
+    const dry = await pages({
+      fileId: work.id,
+      dryRun: true,
+      ops: [{ op: 'restore-version', id: 'Before redesign' }],
+    });
+    expect(dry.isError, dry.text).toBe(false);
+    expect(dry.text).toContain('dry run: restore-version replaces the whole content');
+    expect(dry.text).toContain('Needs confirm: true.');
 
     const unconfirmed = await pages({
       fileId: work.id,
