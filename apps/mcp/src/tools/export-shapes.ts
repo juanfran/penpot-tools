@@ -421,9 +421,9 @@ export async function exportShapes(args: ExportArgs): Promise<ToolResult> {
     return fail(`download_asset: dir must be an absolute path, got "${args.dir}".`);
   if (args.shapeIds?.length && args.selector)
     return fail('download_asset: pass shapeIds or selector, not both.');
-  if (args.scale !== undefined && format === 'svg')
-    return fail('download_asset: scale applies to png / jpeg / webp (an SVG has no pixels).');
-  const scale = args.scale ?? 1;
+  // an SVG has no pixels: its scale is ignored, warned
+  const svgScale = args.scale !== undefined && format === 'svg';
+  const scale = svgScale ? 1 : (args.scale ?? 1);
   const ids = await resolveIds({ fileId: args.fileId, pageId: args.pageId });
   const token = await requireToken();
   const ctx = await engine(token);
@@ -432,7 +432,9 @@ export async function exportShapes(args: ExportArgs): Promise<ToolResult> {
 
   const cap = await canRenderWithPenpot(ctx.baseUrl, ctx.token);
   const lines: string[] = [];
-  const warnings: string[] = [];
+  const warnings: string[] = svgScale
+    ? [`scale ${args.scale} ignored: it applies to png / jpeg / webp (an SVG has no pixels).`]
+    : [];
   const sources: string[] = [];
   let saved = 0;
   const t0 = performance.now();

@@ -170,10 +170,6 @@ function checkCreateTargets(ops: Op[]): void {
       );
     else if (!layer && !hasX)
       errs.push(`op #${i} create: needs shapeId or selector (a layer), or x and y (a page point)`);
-    if (!layer && o['at'] !== undefined)
-      errs.push(`op #${i} create: at places the pin on a layer; give shapeId or selector`);
-    if (layer && hasX && o['at'] !== undefined)
-      errs.push(`op #${i} create: give at or x/y (px from the layer's top-left), not both`);
   });
   if (errs.length) throw new OpsInputError(errs);
 }
@@ -592,6 +588,11 @@ class CommentSession {
     const page = await this.page(pageId);
     const x = op['x'] as number | undefined;
     const y = op['y'] as number | undefined;
+    // `at` with x/y, or without a layer: the point given wins
+    if (op['at'] !== undefined && x !== undefined)
+      base.warnings.push(
+        `at ignored: ${shapeId ? "x/y (px from the layer's top-left) place the pin" : 'without a layer x/y are the page point of the pin'}`,
+      );
     let pin;
     if (shapeId) {
       if (shapeId === ROOT_ID)
@@ -599,8 +600,9 @@ class CommentSession {
       if (!page.objects[shapeId])
         throw new Error(`op #${i}: layer ${shapeId} is not on page "${pageName(file, pageId)}"`);
       pin = pinOnShape(page, shapeId, {
-        at: op['at'] as PinPlacement | undefined,
-        ...(x !== undefined && y !== undefined ? { offset: { x, y } } : {}),
+        ...(x !== undefined && y !== undefined
+          ? { offset: { x, y } }
+          : { at: op['at'] as PinPlacement | undefined }),
       });
       if (!pin) throw new Error(`op #${i}: layer ${shapeId} has no geometry to pin a comment on`);
       if (!pin.onTarget)
