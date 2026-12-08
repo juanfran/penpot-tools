@@ -841,6 +841,8 @@ const SIZES = [
   ...[2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${n}xl`),
 ];
 const STYLES = ['solid', 'dashed', 'dotted', 'double', 'hidden', 'none'];
+/** Tailwind's own colours: `bg-transparent` is never a theme var's. */
+const KEYWORD_COLORS = ['inherit', 'current', 'transparent'];
 /**
  * Names Tailwind already reads as another utility after the prefix
  * (`rounded-s` is the start corners, `text-lg` a font size, `border-t` a
@@ -867,6 +869,7 @@ const TAKEN: Record<string, ReadonlySet<string>> = {
   ]),
   text: new Set([
     ...SIZES,
+    ...KEYWORD_COLORS,
     'left',
     'center',
     'right',
@@ -882,6 +885,7 @@ const TAKEN: Record<string, ReadonlySet<string>> = {
     'shadow',
   ]),
   bg: new Set([
+    ...KEYWORD_COLORS,
     'fixed',
     'local',
     'scroll',
@@ -916,6 +920,7 @@ const TAKEN: Record<string, ReadonlySet<string>> = {
   ]),
   border: new Set([
     ...STYLES,
+    ...KEYWORD_COLORS,
     'x',
     'y',
     't',
@@ -928,9 +933,9 @@ const TAKEN: Record<string, ReadonlySet<string>> = {
     'separate',
     'spacing',
   ]),
-  outline: new Set([...STYLES, 'offset']),
-  fill: new Set(['none']),
-  stroke: new Set(['none']),
+  outline: new Set([...STYLES, ...KEYWORD_COLORS, 'offset']),
+  fill: new Set([...KEYWORD_COLORS, 'none']),
+  stroke: new Set([...KEYWORD_COLORS, 'none']),
 };
 
 /**

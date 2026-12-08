@@ -930,6 +930,23 @@ describe('token names with characters a CSS name cannot hold', () => {
     expect(s.code).not.toMatch(/\brounded-s\b/);
     expect(s.code).toContain('var(--radius-s');
     expect(s.designCss).not.toContain('@theme');
+    // nor a colour named like Tailwind's own (`bg-transparent`)
+    const clear = {
+      ...card,
+      appliedTokens: { fill: 'color.transparent' },
+    } as Shape;
+    const t = await shapeToCode(
+      clear,
+      page(clear),
+      { ...ctx, tokens: new Map([['color.transparent', '#4f46e5']]) },
+      {
+        format: 'html',
+        styling: 'tailwind',
+        library: { tokens: { 'color.transparent': { type: 'color', resolved: '#4F46E5' } } },
+      },
+    );
+    expect(t.code).not.toMatch(/\bbg-transparent\b/);
+    expect(t.code).toContain('var(--color-transparent');
     // without the design system loaded (the viewer's export) the vars stay
     const plain = await shapeToCode(card, objects, withMap, {
       format: 'html',
