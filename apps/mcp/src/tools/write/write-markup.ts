@@ -335,7 +335,12 @@ export function registerWriteMarkupTool(server: McpServer): void {
         const images = await uploadImages(
           markupSrc,
           [current],
-          importViewportWidth(markupSrc, parentId !== undefined),
+          importViewportWidth(
+            markupSrc,
+            parentId === undefined
+              ? undefined
+              : Number(current.data.pagesIndex[pageId as never]?.objects[parentId as never]?.width),
+          ),
         );
         try {
           const fileMedia = mediaOfFile(current);

@@ -283,11 +283,19 @@ function computedGridDecls(style: Record<string, string | undefined>): Map<strin
 
 /**
  * The viewport width `planMarkupImport` lays `markup` out in (media queries,
- * `vw`): on the page its `data-viewport`, else 1440; into a board the
- * measuring default.
+ * `vw`): on the page its `data-viewport`, else 1440; into a board that
+ * board's width (`boardWidth`): the board is the screen.
  */
-export function importViewportWidth(markup: string, intoBoard: boolean): number {
-  return measuringViewportWidth(markup, { topLevel: intoBoard ? 'hug' : 'page' });
+export function importViewportWidth(markup: string, boardWidth?: number): number {
+  return boardWidth === undefined
+    ? measuringViewportWidth(markup, { topLevel: 'page' })
+    : measuringViewportWidth(markup, { topLevel: 'hug', maxWidth: screenOf(boardWidth) });
+}
+
+/** A board's width as a measuring viewport (whole CSS px, at least 1). */
+function screenOf(width: unknown): number {
+  const w = Number(width);
+  return Number.isFinite(w) ? Math.max(1, Math.round(w)) : 1;
 }
 
 async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
@@ -381,6 +389,11 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
     // (left/top = page coordinates); into a board one child of it each.
     topLevel: intoBoard ? ('hug' as const) : ('page' as const),
     ...(intoBoard ? { wrap: 'never' as const } : {}),
+    // into a board, that board is the screen: media queries and vw resolve
+    // against its width (a 375px phone board takes the mobile CSS)
+    ...(intoBoard && input.build?.maxWidth === undefined
+      ? { maxWidth: screenOf(parent['width']) }
+      : {}),
     ...(input.penpot
       ? {
           penpotBaseUrl: input.penpot.baseUrl,
