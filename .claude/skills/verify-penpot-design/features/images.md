@@ -97,13 +97,25 @@ private address)` warning.
   match, `file_media_object` holds only the used names. **Also a breakpoint
   between the probe widths and the layout viewport** (default page 1440:
   `@media (min-width:1366px)` overridden at `1920px`): the layer's image
-  must still upload (at `958cdf2` it is dropped, `PROBE_WIDTHS` lacks 1440).
+  must still upload (at `958cdf2` it is dropped, `PROBE_WIDTHS` lacks 1440;
+  fixed at `76125bf`). Then the same 4-breakpoint hero under
+  `data-viewport="1920"`, `"375"`, `<body data-viewport="1024">`, a range
+  query `(min-width:1400px) and (max-width:1919px)` and an import into a
+  board (`target`, laid out in the 2400 measuring viewport): one upload
+  each, the one the layer's stored fill references.
 - **Refused at send time.** One call with a new valid PNG _before_ a PNG
   signature followed by junk (`corrupt.png`): the whole call is refused by
   Penpot's `invalid-image`, then count `file_media_object` rows.
 
 ## Gotchas
 
+- Proof run 2026-12-08, head `76125bf`, devenv, run `20261208-112918-images`
+  (evidence `tmp/verify/improvementes-december-05/76125bf/`, `steps/img1-6.json`,
+  `host.json`, `unused.json`, `page.json`): default 1440 → z34, 1920 → y4,
+  375 → y5, body 1024 → y10, range → y14, into a board → z37 (1920 rule at
+  2400); each dry = real, fill id = DB row. Unused 0; landing page 6.
+  Import into a board resolves media queries against 2400, not the board's
+  width (a hero imported into a 375 board takes its desktop image).
 - Proof run 2026-12-08, head `958cdf2`, devenv, run `20261208-111557-images`
   (evidence `tmp/verify/improvementes-december-05/958cdf2/`, `steps/unused.json`,
   `page.json`, `breakpoints.json`, `target.json`, `regress.json`,

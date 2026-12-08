@@ -57,13 +57,22 @@ column:1, rowSpan:2, columnSpan:2}`, a patch `grid-row:1 / span 2;
 grid-column:2 / span 2` and `grid-area:1 / 1 / span 2 / span 3`, `edit
 reparent` with `{row:1, column:2, columnSpan:2}`, and `columnSpan:4` on 3
   columns (nothing fits: 1 × 1, "its span dropped"). Also import markup whose
-  root carries `grid-row` / `grid-column` (ignored without warning at `958cdf2`).
+  root carries `grid-row` / `grid-column` (ignored without warning at `958cdf2`;
+  honoured at `76125bf`: `steps/grid3.json`, `grid4.json` cover rule, inline,
+  longhands, `grid-area`, `span 2` alone, `1 / -1`, `cell` winning, taken,
+  past the columns, unknown area, two roots, inline over rule).
 - **Longhands.** Patch `grid-row-start`, `grid-row-end`, `grid-column-end`
   one by one (`0`, `span 0`, `abc`, `-20`), not only the shorthands, and a
   `cell` on a flex parent (`reparent` / import into a non-grid board).
 
 ## Gotchas
 
+- Proof run 2026-12-08, head `76125bf`, devenv, run `20261208-113138-grid`
+  (`steps/grid3.json`, `grid4.json`): every authored placement stored as
+  written; taken spot keeps its 1 × 2 span in the next free cells with a
+  warning; column 9 / area "hero" / span 5 land in the next free cell with a
+  warning; `grid-column:1 / -1` grows a row and spans it; plain roots fill
+  free cells in order.
 - Proof run 2026-12-08, head `958cdf2`, devenv, run `20261208-111840-grid`
   (`steps/grid.json`, `grid2.json`): each span kept in the first free block
   in flow order, rows grown, warning names the cell; `columnSpan:4` placed
