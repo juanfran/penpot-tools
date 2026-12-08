@@ -140,7 +140,7 @@ function designSection(css: string, styling: string): string {
   if (!css) return '';
   const note =
     styling === 'tailwind'
-      ? '\n_`typo-*` classes: add them as `@utility` (Tailwind v4) or plain CSS._'
+      ? '\n_Tailwind v4: `@theme` defines the colour / radius utilities the code uses (`bg-accent`, `rounded-card`); `typo-*` classes: add them as `@utility` or plain CSS._'
       : '';
   return section('Design system (tokens, library colours, typographies)', 'css', css) + note;
 }
