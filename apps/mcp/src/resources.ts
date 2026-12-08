@@ -694,14 +694,15 @@ const TOKENS_GUIDE = `# Tokens and library
 
 - \`var(--token-name, value)\` (core rule: \`penpot://write-guide\`):
   \`data-tokens="slot:name"\` lists
-  applied tokens CSS cannot show. Edited key by key. The value written is the
+  applied tokens CSS cannot show. Edited key by key, on import and patch alike:
+  a slot set there writes the token's value too, over the style's. The value written is the
   token's in the ACTIVE sets/themes; a token not active there takes your
   fallback (warned). Import: \`var()\` in a \`<style>\` rule links like inline
   (inline wins per property); one that styles no layer (\`:hover\`, \`:root\`) is warned.
 - A typography TOKEN is not CSS: \`<h1 data-tokens="typography:type.heading">\`
   (on a text, or a box: its texts). Import lays it out and stores it with the
-  token's font, size, weight and line height (data-tokens values win over the
-  style, any slot: \`data-tokens="fill:color.accent, r1:radius.s"\`).
+  token's font, size, weight and line height (any slot:
+  \`data-tokens="fill:color.accent, r1:radius.s"\`).
 - \`data-typography="Path / Name"\` applies a library typography to a text;
   a font, size, weight, line-height, spacing or case set by value detaches it
   (warned, as Penpot).
