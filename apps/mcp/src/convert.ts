@@ -21,7 +21,7 @@ import { readSemanticsFromDisk } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
 import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
 import { engine, layersUnder, loadPage as fetchPage, loadPageAt } from './runtime.ts';
-import { commentCountsBySubtree, type DesignCommentThread } from '@penpot-tools/converter/comments';
+import type { DesignCommentThread } from '@penpot-tools/converter/comments';
 import { flowsOf, overviewPrototype } from './prototype.ts';
 
 /** Compact list of (family, weight, italic) tuples used by the page. Used to
@@ -394,15 +394,11 @@ export interface OverviewNode {
   y: number;
   width: number;
   height: number;
-  childCount: number;
-  descendantCount: number;
   text?: string;
   layout?: string;
   flags?: string[];
   /** Prototype links of the layer, compact (`click → navigate "Checkout"`). */
   interactions?: string[];
-  /** Design-comment threads pinned on this node or any descendant. */
-  commentCount?: number;
 }
 
 export interface OverviewMatch extends OverviewNode {
@@ -551,13 +547,7 @@ export function shapeLayout(shape: Shape): string | undefined {
   return layout === 'flex' ? `flex:${dir}` : 'grid';
 }
 
-function baseOverviewNode(
-  objects: Record<string, Shape>,
-  shape: Shape,
-  commentCounts?: Map<string, number>,
-  page?: Page,
-): OverviewNode {
-  const children = childIds(shape);
+function baseOverviewNode(shape: Shape, page?: Page): OverviewNode {
   const node: OverviewNode = {
     id: shape.id,
     name: shape.name,
@@ -566,8 +556,6 @@ function baseOverviewNode(
     y: Math.round(shape.selrect.y),
     width: Math.round(shape.selrect.width),
     height: Math.round(shape.selrect.height),
-    childCount: children.length,
-    descendantCount: descendantCount(objects, shape),
   };
   const text = collectText(shape, TEXT_PREVIEW_CHARS);
   if (text) node.text = text;
@@ -577,8 +565,6 @@ function baseOverviewNode(
   const flags = shapeFlags(shape, proto);
   if (flags) node.flags = flags;
   if (proto?.interactions) node.interactions = proto.interactions;
-  const comments = commentCounts?.get(shape.id);
-  if (comments) node.commentCount = comments;
   return node;
 }
 
@@ -593,7 +579,7 @@ export interface OverviewOptions {
   scopeId?: string;
   /** Maximum number of flat search matches returned. Defaults to 50. */
   maxResults?: number;
-  /** Anchored design-comment threads; adds `commentCount` per node + a `comments` list. */
+  /** Anchored design-comment threads; adds a `comments` list. */
   comments?: DesignCommentThread[];
 }
 
@@ -651,10 +637,9 @@ function buildMatch(
   objects: Record<string, Shape>,
   shape: Shape,
   rootId?: string,
-  commentCounts?: Map<string, number>,
   page?: Page,
 ): OverviewMatch {
-  const node = baseOverviewNode(objects, shape, commentCounts, page);
+  const node = baseOverviewNode(shape, page);
   const match: OverviewMatch = {
     ...node,
     parentId: shape.parentId,
@@ -738,7 +723,6 @@ export function buildPageOverview(
       start: page.objects[f.startingFrame]?.name ?? '(missing board)',
     }));
 
-  const commentCounts = options.comments ? commentCountsBySubtree(options.comments) : undefined;
   if (options.comments && options.comments.length > 0) {
     result.comments = options.comments.map((t) => ({
       seqn: t.seqn,
@@ -794,7 +778,7 @@ export function buildPageOverview(
   const maxResults = Math.max(1, Math.min(options.maxResults ?? 50, 200));
   const matches = matchedShapes
     .slice(0, maxResults)
-    .map((shape) => buildMatch(page.objects, shape, root?.id, commentCounts, page));
+    .map((shape) => buildMatch(page.objects, shape, root?.id, page));
   result.search = {
     ...(query ? { query } : {}),
     ...(query ? { queryFields } : {}),
