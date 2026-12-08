@@ -251,6 +251,15 @@ describe('fitToMaxSize', () => {
     expect(r.effectiveScale).toBeCloseTo(0.5);
   });
 
+  it('fits each axis on its own: a width cap is not lost to a larger height cap', () => {
+    // get_screenshot({maxWidth: 800}) of a 1280×989 board (default maxHeight 2000)
+    const r = fitToMaxSize(1280, 989, 1, { width: 800, height: 2000 });
+    expect([r.pixelWidth, r.pixelHeight]).toEqual([800, 618]);
+    expect(r.effectiveScale).toBeCloseTo(0.625);
+    const tall = fitToMaxSize(400, 3000, 1, { width: 1600, height: 2000 });
+    expect([tall.pixelWidth, tall.pixelHeight]).toEqual([267, 2000]);
+  });
+
   it('throws too-large past the PNG limits', () => {
     const err = (() => {
       try {

@@ -50,10 +50,21 @@ const render = (html: string, extra: Partial<Parameters<typeof renderScreenshot>
   renderScreenshot({ html, fontsCss: '', tokensCss: '', ...extra });
 
 describe('renderScreenshot', () => {
-  it('trims to the default cap and flags it', async () => {
+  it('scales down to fit the default caps (never crops)', async () => {
     const shot = await render('<div style="width: 2400px; height: 300px; background: red"></div>');
-    expect(shot).toMatchObject({ width: 1600, height: 300, fullWidth: 2400, trimmed: true });
-    expect(pngSize(shot.base64)).toEqual({ width: 1600, height: 300 });
+    expect(shot).toMatchObject({ width: 2400, height: 300, fullWidth: 2400, trimmed: false });
+    expect(shot.scale).toBeCloseTo(2 / 3);
+    expect(pngSize(shot.base64)).toEqual({ width: 1600, height: 200 });
+  }, 30_000);
+
+  it('fits maxWidth and maxHeight independently', async () => {
+    const board = '<div style="width: 1280px; height: 989px; background: red"></div>';
+    const shot = await render(board, { maxWidth: 800, maxHeight: 2000 });
+    expect(pngSize(shot.base64)).toEqual({ width: 800, height: 618 });
+    expect(shot).toMatchObject({ pixelWidth: 800, pixelHeight: 618, trimmed: false });
+    const img = decodePng(Buffer.from(shot.base64, 'base64'));
+    // the whole board, scaled: its last column and row are still red
+    expect(pixelAt(img, 799, 617).slice(0, 3)).toEqual([255, 0, 0]);
   }, 30_000);
 
   it('renders the whole content at 1x when fullSize is set', async () => {

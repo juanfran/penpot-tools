@@ -47,6 +47,7 @@ import {
   type PenpotRenderer,
   type PlacedObject,
   type PlanShape,
+  type RenderLimit,
   type RenderRegion,
   type RendererChoice,
 } from './plan.ts';
@@ -74,6 +75,9 @@ export interface RenderWithPenpotOptions {
   scale?: number;
   /** Largest side of the PNG in device px; the render is shrunk to fit. */
   maxSize?: number;
+  /** Width / height caps of the PNG in device px, each on its own (with `maxSize`, the smaller wins). */
+  maxWidth?: number;
+  maxHeight?: number;
   /** Only this window of the content (design px from its top-left), clipped in the page. */
   region?: RenderRegion;
   /**
@@ -330,9 +334,36 @@ function validate(opts: RenderWithPenpotOptions): void {
       `background must be a CSS colour, got "${opts.background}".`,
     );
   }
-  if (opts.maxSize !== undefined && !(opts.maxSize >= 1)) {
-    throw new PenpotRenderError('invalid-input', `maxSize must be ≥ 1, got ${opts.maxSize}.`);
+  for (const k of ['maxSize', 'maxWidth', 'maxHeight'] as const) {
+    const v = opts[k];
+    if (v !== undefined && !(v >= 1))
+      throw new PenpotRenderError('invalid-input', `${k} must be ≥ 1, got ${v}.`);
   }
+}
+
+/** The PNG caps of `opts`: per axis, the smaller of `maxSize` and `maxWidth` / `maxHeight`. */
+function renderLimit(opts: RenderWithPenpotOptions): RenderLimit | undefined {
+  const min = (a?: number, b?: number) =>
+    a === undefined ? b : b === undefined ? a : Math.min(a, b);
+  const width = min(opts.maxSize, opts.maxWidth);
+  const height = min(opts.maxSize, opts.maxHeight);
+  if (width === undefined && height === undefined) return undefined;
+  return {
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+  };
+}
+
+/** `width 800 × height 2000`, for the shrink note. */
+function limitText(opts: RenderWithPenpotOptions): string {
+  const l = renderLimit(opts);
+  if (!l || typeof l === 'number') return 'the caps';
+  return [
+    l.width !== undefined ? `width ${l.width}` : '',
+    l.height !== undefined ? `height ${l.height}` : '',
+  ]
+    .filter(Boolean)
+    .join(' × ');
 }
 
 /** Start the render on `page`: trigger on a warm page, else navigate. */
@@ -577,7 +608,7 @@ async function renderWith(
         ? pageRegionIn(opts.pageRegion, layout.bounds)
         : undefined;
     const view = region ?? { x: 0, y: 0, ...content };
-    const fit = fitToMaxSize(view.width, view.height, scale, opts.maxSize);
+    const fit = fitToMaxSize(view.width, view.height, scale, renderLimit(opts));
     // CSS px per design px inside the page.
     const k = renderer === 'svg' ? fit.fit : fit.effectiveScale;
     // A region shifts the objects; the composite's overflow clips the rest.
@@ -602,7 +633,7 @@ async function renderWith(
     lap('capture');
     if (fit.fit < 1) {
       warnings.push(
-        `Shrunk to ${size.width}×${size.height} px (${fit.effectiveScale.toFixed(3)}x) to fit maxSize ${opts.maxSize}.`,
+        `Shrunk to ${size.width}×${size.height} px (${fit.effectiveScale.toFixed(3)}x) to fit ${limitText(opts)}.`,
       );
     }
     for (const w of run.tracker.warnings) warnings.push(w);
