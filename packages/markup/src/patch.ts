@@ -2023,7 +2023,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       shape['layoutFlexDir'] = 'row';
     if (t.el.attrs.has(ATTR.strokes)) {
       const extras = reconcileStrokes(t.el.attrs.get(ATTR.strokes), undefined, [], ctx);
-      if (extras) shape['strokes'] = [...((shape['strokes'] as Rec[] | undefined) ?? []), ...extras];
+      if (extras)
+        shape['strokes'] = [...((shape['strokes'] as Rec[] | undefined) ?? []), ...extras];
     }
     if (t.el.attrs.has(ATTR.hidden)) shape['hidden'] = true;
     if (t.el.attrs.has(ATTR.locked)) shape['blocked'] = true;

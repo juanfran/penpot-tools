@@ -72,7 +72,11 @@ export function splitStrokeEntries(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
-const normEntry = (e: string) => e.replace(/\s+/g, ' ').replace(/\s*([(),])\s*/g, '$1').toLowerCase();
+const normEntry = (e: string) =>
+  e
+    .replace(/\s+/g, ' ')
+    .replace(/\s*([(),])\s*/g, '$1')
+    .toLowerCase();
 
 /** One entry → a stroke, or null (the problem is pushed to `ctx.errors`). */
 export function parseStrokeEntry(entry: string, ctx: MapContext, keep?: Rec): Rec | null {
