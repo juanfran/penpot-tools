@@ -1,0 +1,657 @@
+---
+import { Image } from 'astro:assets';
+import Base from '../layouts/Base.astro';
+import SetupPrompt from '../components/SetupPrompt.astro';
+import tidewiseLight from '../assets/tidewise-light.png';
+import tidewiseDark from '../assets/tidewise-dark.png';
+
+const repo = 'https://github.com/juanfran/penpot-tools';
+const blob = `${repo}/blob/main`;
+
+const title = 'penpot-tools: the Penpot MCP server for AI agents';
+const description =
+  'Connect Penpot to Claude, Cursor, VS Code, Codex and other AI agents. Read designs as HTML, React or Tailwind, build new screens as real Penpot layers, with tokens, components, screenshots and undo.';
+
+const asks = [
+  'Implement the selected Penpot board in React with Tailwind.',
+  'Create a pricing page in Penpot using our design tokens and Button component.',
+  'Change the accent colour token, switch the file to Dark and show me both screens.',
+  'Run the design lint on this page and link every hard-coded colour to its token.',
+];
+
+const reasons = [
+  {
+    title: 'Real Penpot, not flat shapes',
+    body: 'Designs come out the way a designer would build them: design tokens with sets and themes, components with variants, flex and grid layouts, library typographies.',
+  },
+  {
+    title: 'Your agent already speaks it',
+    body: 'It reads a design as HTML and writes HTML back. It never has to learn Penpot’s file format, and it uses few tokens doing it.',
+  },
+  {
+    title: 'It checks its own work',
+    body: 'Screenshots are rendered by your Penpot, not approximated. A design lint flags hard-coded values, overflow, contrast problems and overlaps.',
+  },
+  {
+    title: 'Safe to let loose',
+    body: 'Any change can be previewed first and undone later. It won’t overwrite layers someone changed since the agent read them, and a read-only mode removes every editing tool.',
+  },
+  {
+    title: 'No browser tab, no plugin',
+    body: 'It talks to Penpot’s API with an access token, so it also works in the background or in CI. Use design.penpot.app or your own self-hosted Penpot.',
+  },
+];
+
+const reads = [
+  'A board or page as HTML, JSX or Tailwind, with CSS',
+  'The page tree, and layer search with selectors',
+  'Design tokens, themes, library colours and typographies',
+  'Screenshots rendered by Penpot itself',
+  'Comments, images and assets, and a design lint',
+];
+
+const writes = [
+  'Edit the markup it read and send it back: only the changes are written',
+  'Import plain HTML as a new board with real Penpot layout',
+  'Move, resize, reorder, group and restyle layers in bulk',
+  'Components, variants, overrides and swaps',
+  'Tokens, sets and themes, library assets, pages, images, undo',
+];
+
+const faqs = [
+  {
+    q: 'What is an MCP server?',
+    a: 'MCP (Model Context Protocol) is the standard way AI apps plug in tools. Once penpot-tools is added to your app, your agent can open, read and change your Penpot files when you ask it to.',
+  },
+  {
+    q: 'Which apps does it work with?',
+    a: 'Any app that can run a local MCP server: Claude Code, Claude Desktop, Cursor, VS Code, Codex, Windsurf and others.',
+  },
+  {
+    q: 'What is the access token for, and is it safe?',
+    a: 'The token lets penpot-tools use Penpot on your behalf, with the same access you have. It stays in your app’s settings on your computer. You can delete it any time in Penpot under Your account → Access tokens.',
+  },
+  {
+    q: 'Does Penpot need to be open?',
+    a: 'No. penpot-tools talks to Penpot directly. If you do have the file open, you see the agent’s changes appear live.',
+  },
+  {
+    q: 'Can the agent break my design?',
+    a: 'Every change can be simulated first and undone by its id, it refuses to overwrite work someone else changed in the meantime, and in read-only mode it can’t edit anything at all.',
+  },
+  {
+    q: 'Does it work with self-hosted Penpot?',
+    a: 'Yes. Give the agent your Penpot address when it asks. Your administrator needs to have access tokens turned on (enable-access-tokens in PENPOT_FLAGS).',
+  },
+  {
+    q: 'How is it different from Penpot’s official MCP server?',
+    a: 'The official one runs code inside an open Penpot editor tab. penpot-tools needs no open tab, reads designs as ready-to-use HTML and writes through checked, undoable changes. You can use both at once.',
+    link: { href: `${blob}/docs/comparison-official-mcp.md`, label: 'Read the comparison' },
+  },
+];
+---
+
+<Base title={title} description={description} image={tidewiseLight.src}>
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="wordmark" href={import.meta.env.BASE_URL}>penpot-tools</a>
+      <nav aria-label="Main">
+        <a href="#setup">Set up</a>
+        <a href={`${blob}/apps/mcp/README.md`}>Docs</a>
+        <a href={repo}>GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="canvas hero" aria-labelledby="hero-title">
+      <div class="wrap">
+        <div class="hero-intro">
+          <div>
+            <h1 id="hero-title">Let your AI agent design in Penpot.</h1>
+            <p class="lede">
+              penpot-tools is an MCP server that connects <a href="https://penpot.app/">Penpot</a>, the
+              open-source design tool, to Claude, Cursor, VS Code, Codex and other AI agents. Your agent
+              turns designs into code, builds new screens as real Penpot layers, and checks its work with
+              Penpot’s own renderer.
+            </p>
+          </div>
+
+          <div id="setup" class="setup-intro">
+            <h2>Set it up by asking your agent</h2>
+            <ol class="steps">
+              <li>Pick your app below and copy the prompt.</li>
+              <li>Paste it into your agent. It installs penpot-tools and configures it for you.</li>
+              <li>
+                When it asks, create a Penpot access token and paste it in. The agent tells you where to
+                click.
+              </li>
+            </ol>
+          </div>
+        </div>
+
+        <SetupPrompt />
+
+        <p class="fine">
+          You need a Penpot account and a computer that can run Node.js. Prefer to do it yourself? See <a
+            href="#manual">manual setup</a
+          >.
+        </p>
+      </div>
+    </section>
+
+    <section class="showcase" aria-labelledby="showcase-title">
+      <div class="wrap">
+        <h2 id="showcase-title" class="section-title">Built by an agent, rendered by Penpot</h2>
+        <p class="section-lede">
+          Two takes on the same brief, each designed end to end by an agent through penpot-tools: design
+          tokens with Light and Dark themes, variant components, flex layouts and SVG artwork.
+        </p>
+        <div class="shots">
+          <figure>
+            <figcaption>Tidewise, light theme</figcaption>
+            <Image
+              src={tidewiseLight}
+              alt="A light dashboard designed in Penpot by an AI agent through penpot-tools"
+              widths={[640, 960, 1440]}
+              sizes="(max-width: 48rem) 100vw, 50vw"
+            />
+          </figure>
+          <figure>
+            <figcaption>Tidewise, dark theme</figcaption>
+            <Image
+              src={tidewiseDark}
+              alt="The dark theme of a dashboard, designed in Penpot by an AI agent with design tokens"
+              widths={[640, 960, 1440]}
+              sizes="(max-width: 48rem) 100vw, 50vw"
+            />
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="asks" aria-labelledby="asks-title">
+      <div class="wrap">
+        <h2 id="asks-title" class="section-title">Then just ask</h2>
+        <ul class="ask-list">
+          {asks.map((ask) => <li>{ask}</li>)}
+        </ul>
+      </div>
+    </section>
+
+    <section class="reasons" aria-labelledby="reasons-title">
+      <div class="wrap">
+        <h2 id="reasons-title" class="section-title">Why penpot-tools</h2>
+        <dl class="reason-grid">
+          {
+            reasons.map((r) => (
+              <div>
+                <dt>{r.title}</dt>
+                <dd>{r.body}</dd>
+              </div>
+            ))
+          }
+        </dl>
+      </div>
+    </section>
+
+    <section class="tools" aria-labelledby="tools-title">
+      <div class="wrap">
+        <h2 id="tools-title" class="section-title">What your agent can do</h2>
+        <div class="tool-cols">
+          <div>
+            <h3>Read</h3>
+            <ul>{reads.map((item) => <li>{item}</li>)}</ul>
+          </div>
+          <div>
+            <h3>Write</h3>
+            <ul>{writes.map((item) => <li>{item}</li>)}</ul>
+          </div>
+        </div>
+        <p class="fine">
+          Every tool and option is in the <a href={`${blob}/apps/mcp/README.md`}>MCP reference</a>.
+        </p>
+      </div>
+    </section>
+
+    <section class="manual" id="manual" aria-labelledby="manual-title">
+      <div class="wrap narrow">
+        <h2 id="manual-title" class="section-title">Manual setup</h2>
+        <p class="section-lede">For when you’d rather run the commands yourself. You need Node 24, pnpm 10 and git.</p>
+
+        <h3>1. Install</h3>
+        <pre><code>git clone https://github.com/juanfran/penpot-tools.git
+cd penpot-tools
+pnpm install
+pnpm --filter @penpot-tools/mcp exec playwright install chromium</code></pre>
+
+        <h3>2. Create a Penpot access token</h3>
+        <p>
+          In Penpot, open your profile menu → <strong>Your account</strong> → <strong>Access tokens</strong>{' '}
+          →{' '}<strong>Generate new token</strong>, and copy it. On a self-hosted Penpot, the tab only appears
+          with{' '}<code>enable-access-tokens</code> in <code>PENPOT_FLAGS</code>.
+        </p>
+
+        <h3>3. Add the server to your app</h3>
+        <p>Claude Code:</p>
+        <pre><code>claude mcp add penpot --scope user \
+  --env PENPOT_TOKEN=&lt;your-token&gt; \
+  --env PENPOT_BASE_URL=https://design.penpot.app \
+  -- node /absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs</code></pre>
+        <p>Claude Desktop, Cursor, Windsurf or any other MCP client:</p>
+        <pre><code>{`{
+  "mcpServers": {
+    "penpot": {
+      "command": "node",
+      "args": ["/absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs"],
+      "env": {
+        "PENPOT_TOKEN": "<your-token>",
+        "PENPOT_BASE_URL": "https://design.penpot.app"
+      }
+    }
+  }
+}`}</code></pre>
+        <p>
+          For a self-hosted Penpot, set <code>PENPOT_BASE_URL</code> to its address. Add <code
+            >PENPOT_MCP_MODE=read-only</code
+          > if the agent should only read. More in <a href={`${blob}/docs/connecting-to-penpot.md`}
+            >Connecting to Penpot</a
+          >.
+        </p>
+      </div>
+    </section>
+
+    <section class="faq" aria-labelledby="faq-title">
+      <div class="wrap narrow">
+        <h2 id="faq-title" class="section-title">Questions</h2>
+        {
+          faqs.map((f) => (
+            <details>
+              <summary>{f.q}</summary>
+              <p>
+                {f.a}
+                {f.link && (
+                  <>
+                    {' '}
+                    <a href={f.link.href}>{f.link.label}</a>.
+                  </>
+                )}
+              </p>
+            </details>
+          ))
+        }
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <p>
+        penpot-tools is an independent open-source project. It is not affiliated with or endorsed by
+        Penpot or Kaleidos.
+      </p>
+      <a href={repo}>Source on GitHub</a>
+    </div>
+  </footer>
+</Base>
+
+<style>
+  .wrap {
+    width: 100%;
+    max-width: 72rem;
+    margin-inline: auto;
+    padding-inline: var(--gutter);
+  }
+
+  .narrow {
+    max-width: 50rem;
+  }
+
+  /* Header */
+  .site-header {
+    background: var(--canvas);
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: 3.5rem;
+  }
+
+  .wordmark {
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    text-decoration: none;
+  }
+
+  nav {
+    display: flex;
+    gap: 1.25rem;
+    font-size: var(--step--1);
+    font-weight: 500;
+  }
+
+  nav a {
+    text-decoration: none;
+  }
+
+  nav a:hover {
+    text-decoration: underline;
+  }
+
+  /* Hero: the page is a Penpot canvas, the prompt a selected board on it */
+  .canvas {
+    background-color: var(--canvas);
+    background-image: radial-gradient(var(--dot) 1px, transparent 1.2px);
+    background-size: 20px 20px;
+    background-position: -1px -1px;
+  }
+
+  .hero {
+    padding-block: clamp(3rem, 8vw, 6rem) clamp(3rem, 6vw, 4.5rem);
+  }
+
+  .hero-intro {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+    gap: clamp(2rem, 5vw, 4.5rem);
+    align-items: end;
+    margin-bottom: clamp(2.5rem, 5vw, 3.5rem);
+  }
+
+  h1 {
+    font-size: var(--step-4);
+    font-weight: 800;
+    letter-spacing: -0.035em;
+    line-height: 0.98;
+    max-width: 12ch;
+  }
+
+  .lede {
+    margin-top: 1.5rem;
+    font-size: var(--step-1);
+    line-height: 1.45;
+    color: var(--graphite);
+    max-width: 36rem;
+  }
+
+  .lede a {
+    color: var(--ink);
+  }
+
+  .setup-intro h2 {
+    font-size: var(--step-1);
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .steps {
+    list-style: none;
+    counter-reset: step;
+    margin: 1rem 0 0;
+    padding: 0;
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .steps li {
+    counter-increment: step;
+    display: grid;
+    grid-template-columns: 1.75rem 1fr;
+    gap: 0.5rem;
+    line-height: 1.45;
+  }
+
+  .steps li::before {
+    content: counter(step);
+    display: grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin-top: 0.05rem;
+    border-radius: 50%;
+    background: var(--ink);
+    color: var(--canvas);
+    font-size: 0.8125rem;
+    font-weight: 700;
+  }
+
+  .fine {
+    margin-top: 1.5rem;
+    font-size: var(--step--1);
+    color: var(--graphite);
+  }
+
+  /* Sections */
+  main > section:not(.hero) {
+    padding-block: clamp(3.5rem, 8vw, 6rem);
+  }
+
+  main > section + section:not(.showcase) {
+    border-top: 1px solid var(--hairline);
+  }
+
+  .section-title {
+    font-size: var(--step-3);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+  }
+
+  .section-lede {
+    margin-top: 1rem;
+    max-width: var(--measure);
+    color: var(--graphite);
+  }
+
+  /* Showcase */
+  .shots {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: clamp(1.25rem, 3vw, 2.5rem);
+    align-items: start;
+    margin-top: 2.5rem;
+  }
+
+  figure {
+    margin: 0;
+  }
+
+  figcaption {
+    font-size: var(--step--1);
+    color: var(--graphite);
+    margin-bottom: 0.5rem;
+  }
+
+  figure img {
+    border: 1px solid var(--hairline);
+  }
+
+  /* Asks */
+  .ask-list {
+    list-style: none;
+    margin: 2rem 0 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem 2.5rem;
+  }
+
+  .ask-list li {
+    font-size: var(--step-1);
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+    padding: 1rem 0 0 1.25rem;
+    border-left: 3px solid var(--select-strong);
+  }
+
+  .ask-list li::before {
+    content: '“';
+  }
+
+  .ask-list li::after {
+    content: '”';
+  }
+
+  /* Reasons */
+  .reason-grid {
+    margin: 2.5rem 0 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+    gap: 2.25rem 2.5rem;
+  }
+
+  .reason-grid > div {
+    padding-top: 1rem;
+    border-top: 1px solid var(--ink);
+  }
+
+  dt {
+    font-weight: 700;
+    font-size: var(--step-1);
+    letter-spacing: -0.01em;
+  }
+
+  dd {
+    margin: 0.5rem 0 0;
+    color: var(--graphite);
+  }
+
+  /* Tools */
+  .tools {
+    background: var(--canvas);
+  }
+
+  .tool-cols {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem;
+    margin-top: 2.5rem;
+  }
+
+  .tool-cols > div {
+    background: var(--board);
+    padding: 1.5rem 1.75rem;
+    border: 1px solid var(--hairline);
+  }
+
+  .tool-cols h3 {
+    font-size: var(--step-1);
+  }
+
+  .tool-cols ul {
+    margin: 1rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .tool-cols li {
+    padding-block: 0.6rem;
+    border-top: 1px solid var(--hairline);
+  }
+
+  .tool-cols li:first-child {
+    border-top: 0;
+  }
+
+  /* Manual setup */
+  .manual h3 {
+    margin-top: 2.25rem;
+    font-size: var(--step-1);
+  }
+
+  .manual p {
+    margin-top: 0.75rem;
+    max-width: var(--measure);
+  }
+
+  .manual pre {
+    margin: 0.75rem 0 0;
+    padding: 1rem 1.25rem;
+    background: var(--code-bg);
+    border: 1px solid var(--hairline);
+    overflow-x: auto;
+    font-size: 0.875rem;
+    line-height: 1.6;
+  }
+
+  .manual pre code {
+    font-size: inherit;
+  }
+
+  /* FAQ */
+  details {
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .faq h2 {
+    margin-bottom: 1.5rem;
+  }
+
+  summary {
+    cursor: pointer;
+    padding-block: 1.1rem;
+    font-weight: 700;
+    font-size: var(--step-1);
+    letter-spacing: -0.01em;
+    list-style: none;
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  summary::after {
+    content: '+';
+    font-weight: 400;
+    color: var(--graphite);
+  }
+
+  details[open] summary::after {
+    content: '−';
+  }
+
+  details p {
+    padding-bottom: 1.25rem;
+    max-width: var(--measure);
+    color: var(--graphite);
+  }
+
+  /* Footer */
+  .site-footer {
+    background: var(--canvas);
+    border-top: 1px solid var(--hairline);
+    padding-block: 2rem;
+    font-size: var(--step--1);
+    color: var(--graphite);
+  }
+
+  .footer-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  .footer-row p {
+    max-width: 42rem;
+  }
+
+  @media (max-width: 48rem) {
+    .hero-intro,
+    .shots,
+    .ask-list,
+    .tool-cols {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    nav a[href='#setup'] {
+      display: none;
+    }
+  }
+</style>

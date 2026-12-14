@@ -1,3 +1,5 @@
 packages:
   - 'apps/*'
+  # The website has its own lockfile so its deps never move the tools' versions.
+  - '!apps/landing'
   - 'packages/*'
