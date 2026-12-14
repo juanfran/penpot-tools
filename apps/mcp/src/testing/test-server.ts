@@ -59,6 +59,8 @@ export class TestPenpotClient extends FakePenpotClient {
   teams: FakeTeam[] = [];
   projects: FakeProject[] = [];
   readonly uploads: Array<{ fileId: string; name: string; mime?: string; bytes: number }> = [];
+  /** `clone-file-media-object` calls: source media id, target file, the clone's id. */
+  readonly clonedMedia: Array<{ id: string; fileId: string; clone: string }> = [];
   /** Delay every updateFile (concurrency tests). */
   writeDelayMs = 0;
   /** In-flight updateFile calls, and the maximum seen. */
@@ -223,6 +225,13 @@ export class TestPenpotClient extends FakePenpotClient {
       switch (method) {
         case 'get-font-variants':
           return this.fontVariants.filter((v) => v.teamId === body['teamId']);
+        case 'clone-file-media-object': {
+          const fileId = String(body['fileId']);
+          if (!this.has(fileId)) throw notFound(method, fileId);
+          const clone = randomUUID();
+          this.clonedMedia.push({ id: String(body['id']), fileId, clone });
+          return { id: clone, fileId, isLocal: body['isLocal'] };
+        }
         case 'get-file-info':
           if (!this.has(String(body['id']))) throw notFound(method, String(body['id']));
           return { id: body['id'], deletedAt: null };

@@ -145,9 +145,8 @@ const topicIndex = (Object.keys(GUIDE_TOPICS) as GuideTopic[])
 
 const WRITE_GUIDE = `# Writing to Penpot
 
-Every write goes through one engine: it plans minimal changes, checks that
-the layers it touches did not change since they were read (per-layer
-preconditions), validates them, sends them, and journals their inverse.
+One engine plans every write as minimal changes, checks them against what
+changed since your read, validates and sends them, and journals the inverse.
 
 - Every write answers: status, \`writeId\`, \`revn\`, a diff (\`+\` created,
   \`~\` modified [attributes], \`-\` deleted, \`↕\` moved, with layer paths),
@@ -192,7 +191,7 @@ ${topicIndex}
 | --- | --- |
 | New screen / component from HTML | \`write_markup\` (import) |
 | Edit text, colours, spacing, layout, add/remove/reorder layers | \`get_html({editable:true})\` → \`write_markup\` (patch) |
-| Move, resize, rotate, duplicate, group, rename, delete, bulk changes by selector | \`edit\` |
+| Move, resize, rotate, duplicate, group, rename, delete, bulk changes by selector; move / copy to another page or file | \`edit\` |
 | Find layer ids | \`find\`, \`get_page_overview\` |
 | Screens built from components (copies + overrides) | \`write_markup\` with \`data-component\` |
 | Which component to use, its variants | \`list_assets({kind:'components', query})\` |
@@ -542,6 +541,8 @@ than 50 takes \`confirm: true\` on the call.
 | reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` (see Placement) |
 | delete | \`force\` (needed for component mains) |
 | duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`) |
+| move-to-page / copy-to-page | \`page\` (id or exact name), \`parent\` (a board / group there; default its root, on top), Placement, \`x/y\` (default: same page position). See "Between pages and files" |
+| copy-to-file | \`file\` (id or link), \`page\` (default its first), \`parent\`, Placement, \`x/y\`; alone in its call |
 | rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\`; with a selector \`{index}\` (1-based) is reading order: a flex board's visual order, a grid's cells row by row, elsewhere top-to-bottom then left-to-right; an \`ids\` list keeps its own order |
 | hide / show / lock / unlock | — |
 | group / ungroup / wrap-in-board | \`name\`; wrap-in-board: \`layout: flex\\|grid\`, \`props\` |
@@ -570,6 +571,41 @@ its grow type. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizin
 Fills are \`{fillColor, fillOpacity}\` (or \`fillColorGradient\`); strokes
 \`{strokeColor, strokeOpacity, strokeWidth, strokeAlignment: inner|center|outer, strokeStyle}\`.
 Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius tip, \`width\` = other/that radius × H/W; strokes take \`strokeColorGradient\`): \`{fillColorGradient:{type:'linear', startX:0.5, startY:0, endX:0.5, endY:1, width:1, stops:[{color:'#ffd166', opacity:1, offset:0}, {color:'#ef476f', opacity:1, offset:1}]}, fillOpacity:1}\`.
+
+## Between pages and files
+
+As Penpot's cut / copy + paste (there is no other way in its editor):
+
+- **move-to-page**: the layers leave this page and land on \`page\` with
+  the same ids (pass \`pageId\` with them afterwards). A main stays the
+  main of its component (its copies keep syncing; Penpot's cut + paste
+  would delete the component and make a new one). Prototype links only
+  join boards of one page: links of this page's layers to a moved board
+  are removed, and a moved layer's links to boards left behind are
+  dropped (warned). A flow starting at a moved board moves with it, with
+  its name; so do its guides. Not for layers inside a component copy.
+- **copy-to-page**: a paste: new ids (the result's \`created\`); a main
+  lands as a copy of its component; a variant set becomes a new set;
+  a layer from inside a copy becomes a plain layer; links between copied
+  boards follow them, other links are dropped; a board starting a flow
+  starts \`Flow N\`. The originals stay.
+- **copy-to-file**: a paste into another file you can edit (alone in its
+  call; one write of that file, undoable there). Images are cloned into it
+  (Penpot's \`clone-file-media-object\`, when the write goes). Components:
+  if the target links this file as a library, its mains land as copies of
+  it; otherwise they become new local components there. Copies of
+  components from files the target does not link keep their link (they
+  look the same but do not sync: link the library, or \`components\`
+  detach). Colour / typography references to libraries the target does
+  not link are dropped, values kept; applied tokens keep their names
+  (create them in the target, or the values stay fixed). Custom fonts of
+  another team become the target team's font of the same family, else
+  Penpot's default (upload_media uploads a font to the team).
+  Moving to another file = copy-to-file, then delete here.
+
+Every \`$N\` of those ops names layers on the target page: later ops of
+the same call act on this page, so work on them in the next call with its
+\`pageId\` (and \`fileId\`).
 
 ## pages
 

@@ -67,6 +67,7 @@ const oneOf = (...values: string[]): Field => ({ kind: 'string', values });
 const ids: Field = { kind: 'ids' };
 const selector: Field = { kind: 'selector' };
 const placement = { index: num, above: str, below: str, cell: obj };
+const pageRef: Field = { kind: 'string', noun: 'a page id or exact name' };
 
 // --- edit -----------------------------------------------------------------
 
@@ -119,6 +120,16 @@ const EDIT = {
   rotate: editOp({ by: num, to: num }),
   reparent: editOp({ parent: req(str), ...placement, x: num, y: num }),
   reorder: editOp({ to: oneOf('front', 'back', 'forward', 'backward'), ...placement }),
+  'move-to-page': editOp({ page: req(pageRef), parent: str, ...placement, x: num, y: num }),
+  'copy-to-page': editOp({ page: req(pageRef), parent: str, ...placement, x: num, y: num }),
+  'copy-to-file': editOp({
+    file: req({ ...str, noun: 'a file id or Penpot link' }),
+    page: pageRef,
+    parent: str,
+    ...placement,
+    x: num,
+    y: num,
+  }),
   delete: editOp({ force: bool }),
   duplicate: editOp({ dx: num, dy: num, inPlace: bool, count: num, name: str }),
   rename: editOp({ name: req(str) }),
