@@ -84,6 +84,13 @@ refused whole when that would break the tree).
 column, anything else in lines top-to-bottom, left-to-right; an ancestor
 before its descendants. An explicit `ids` list keeps the given order.
 
+Grid `cell` (`reparent` / `reorder`, `placeInGrid` in `tree.ts`): the cells
+of one edit move together. A cell held by a layer a later op of the same
+call moves to a cell, reparents or deletes (by literal id) is not taken, so
+a swap is two `reorder` ops; that layer is out of the cells until its own op
+places it. A free merged cell under the one asked is split into 1 × 1
+cells; a cell a staying layer holds is taken (next free cell, warned).
+
 Messages name ops `op #N`, 0-based like `$N` (as do the tokens, library,
 pages and components planners).
 

@@ -326,15 +326,21 @@ export function placeInGrid(
   newId: () => Uuid,
   at?: GridCellPlace,
   preferCell?: string,
+  /** Layers the same write moves away later: the cells they hold are not taken for `at`. */
+  leaving?: ReadonlySet<string>,
 ): { attrs: Rec; note?: string } {
   // `id` leaves the cell it holds, if any (a move within the grid)
   const cells: Record<string, Cell> = {};
   for (const [k, c] of Object.entries((grid['layoutGridCells'] ?? {}) as Record<string, Cell>))
     cells[k] = { ...c, shapes: (c.shapes ?? []).filter((s) => s !== id) };
+  // a layer leaving later gives its cell up when `at` names it (it is then
+  // out of the cells until its own move places it)
+  const leaves = (s: string) => !!leaving?.has(s);
   const rows = [...((grid['layoutGridRows'] as Rec[] | undefined) ?? [])];
   const cols = ((grid['layoutGridColumns'] as Rec[] | undefined) ?? []).length || 1;
   const maxRows = Math.max(rows.length, Math.min(GRID_MAX_ROWS, Math.floor(GRID_MAX_CELLS / cols)));
   const free = (c: Cell) => (c.shapes ?? []).length === 0;
+  const freeFor = (c: Cell) => (c.shapes ?? []).every(leaves);
   const span = (c: Cell, k: 'rowSpan' | 'columnSpan') => Number(c[k] ?? 1);
   const covering = (r: number, col: number) =>
     Object.values(cells).find(
@@ -360,7 +366,7 @@ export function placeInGrid(
   // positions held by a layer (a quick test before the full one, for the searches below)
   const held = new Set<string>();
   for (const c of Object.values(cells))
-    if (!free(c))
+    if (!freeFor(c))
       for (let i = c.row; i < c.row + span(c, 'rowSpan'); i++)
         for (let j = c.column; j < c.column + span(c, 'columnSpan'); j++) held.add(`${i},${j}`);
   const anyHeld = (r: number, c: number, rs: number, cs: number) => {
@@ -374,27 +380,43 @@ export function placeInGrid(
     if (c + cs - 1 > cols || last > maxRows || anyHeld(r, c, rs, cs)) return undefined;
     const before = rows.length;
     while (rows.length < last) addRow();
-    const covered: Cell[] = [];
-    for (let i = r; i < r + rs; i++)
-      for (let j = c; j < c + cs; j++) {
-        const cell = covering(i, j);
-        if (cell && !covered.includes(cell)) covered.push(cell);
-      }
-    const head = covering(r, c);
+    const coveredCells = () => {
+      const out: Cell[] = [];
+      for (let i = r; i < r + rs; i++)
+        for (let j = c; j < c + cs; j++) {
+          const cell = covering(i, j);
+          if (cell && !out.includes(cell)) out.push(cell);
+        }
+      return out;
+    };
+    const inside = (x: Cell) =>
+      x.row >= r &&
+      x.row + span(x, 'rowSpan') <= r + rs &&
+      x.column >= c &&
+      x.column + span(x, 'columnSpan') <= c + cs;
+    let covered = coveredCells();
+    // every cell under the block is free; a free spanning cell it only
+    // partly covers (one a layer left, in this write or before) is split
+    // into 1 × 1 cells, as the editor frees a span; a named area is not
     const fits =
-      head &&
-      covered.every((x) => free(x)) &&
-      covered.every(
-        (x) =>
-          x.row >= r &&
-          x.row + span(x, 'rowSpan') <= r + rs &&
-          x.column >= c &&
-          x.column + span(x, 'columnSpan') <= c + cs,
-      );
+      !!covering(r, c) &&
+      covered.every((x) => freeFor(x)) &&
+      covered.every((x) => inside(x) || !x['areaName']);
     if (!fits) {
       dropRowsPast(before);
       return undefined;
     }
+    for (const x of covered) {
+      if (inside(x)) continue;
+      delete cells[x.id];
+      for (let i = x.row; i < x.row + span(x, 'rowSpan'); i++)
+        for (let j = x.column; j < x.column + span(x, 'columnSpan'); j++) {
+          const cid = i === x.row && j === x.column ? x.id : newId();
+          cells[cid] = autoCell(cid, i, j);
+        }
+    }
+    covered = coveredCells();
+    const head = covering(r, c);
     for (const x of covered) if (x !== head) delete cells[x.id];
     const cell = { ...head!, row: r, column: c, rowSpan: rs, columnSpan: cs, position: 'manual' };
     cells[cell.id] = cell;
@@ -424,7 +446,7 @@ export function placeInGrid(
     if (!target) {
       const names = [...new Set(Object.values(cells).map((c) => c['areaName']))].filter(Boolean);
       note = `no grid area "${at.area}" ${names.length ? `(its areas: ${names.join(', ')})` : '(it has no named areas)'}`;
-    } else if (!free(target)) {
+    } else if (!freeFor(target)) {
       note = `area "${at.area}" is taken`;
       target = undefined;
     }
@@ -508,7 +530,7 @@ export function assignGridCell(
   const cells = (g!['layoutGridCells'] ?? {}) as Record<string, Cell>;
   if (Object.values(cells).some((c) => (c.shapes ?? []).includes(id))) return;
   if (ctx.shape(id)?.['layoutItemAbsolute'] === true) return;
-  const r = placeInGrid(g!, id, ctx.newId, at, preferCell);
+  const r = placeInGrid(g!, id, ctx.newId, at, preferCell, at ? ctx.movedLater() : undefined);
   if (r.note) ctx.warn(`${ctx.describe(id)} in grid ${ctx.describe(gridId)}: ${r.note}`);
   ctx.mod(gridId, r.attrs);
 }

@@ -92,6 +92,8 @@ export interface PickedComputedStyle {
   justifySelf?: string;
   gridRowEnd?: string;
   gridColumnEnd?: string;
+  /** CSS `order` (grid / flex item order). */
+  order?: string;
   gridTemplateAreas?: string;
   gridAutoRows?: string;
   gridAutoColumns?: string;

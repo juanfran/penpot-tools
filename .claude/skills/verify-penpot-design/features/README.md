@@ -70,7 +70,8 @@ order: `Sub-features`, `How to get to it (user POV)`, `Driving it with ppv`,
 - [Checks after every write](./post-write-lint.md): new spills, overlaps
   and contrast reported, old ones not repeated.
 - [Grid cells](./grid-cells.md): `cell` in `edit` and import, grid lines in
-  a patch, invalid cells refused.
+  a patch, invalid cells refused, imported grids placed as the browser does,
+  several cell moves in one write.
 - [Code from a design](./get-html-code.md): `get_html` Tailwind theme
   utilities checked with real Tailwind v4, the viewer's export, and the
   outline's everything-at-once call and size.

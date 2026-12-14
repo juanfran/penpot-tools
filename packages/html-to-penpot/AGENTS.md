@@ -336,12 +336,25 @@ written on N boards with a border: …`), not one per board. The markup
   (`layout_data.cljc`); real files show `row-reverse` children with ascending
   x (first = leftmost), i.e. CSS `row-reverse`'s reversed DOM.
 - Grid: tracks from the authored template (`repeat`, `fr`, `%`, `auto`;
-  `minmax` → its max, warned); CSS placement re-run (explicit lines, spans,
-  `grid-template-areas` → `position: 'area'` cells, sparse auto flow); cells
-  tile the whole grid (free slots get empty `auto` cells); implicit tracks
-  from `grid-auto-rows/columns` (no authored rows: every row is implicit,
-  `auto` by default, so a card that gets a line grows its row; not the px
-  Chromium resolved); `justify-items`; per-cell align/justify-self.
+  `minmax` → its max, warned); item placement re-run as Chromium runs it
+  (`layout/grid-placement.ts`: integer / negative / named lines — `[name]`s
+  and areas' `-start` / `-end` —, `span N` / `span name`, conflict
+  handling, `order`, sparse and dense flow, row- / column-locked items, and
+  Chromium's auto-placement cursor, which skips to the end of the
+  earliest-ending item on a new row; placement needs only track counts and
+  names, never sizes); `grid-template-areas` → `position: 'area'` cells;
+  cells tile the whole grid (free slots get empty `auto` cells); implicit
+  tracks from `grid-auto-rows/columns` (pattern repeated; no authored rows:
+  every row is implicit, `auto` by default, so a card that gets a line grows
+  its row; not the px Chromium resolved), also **before** the explicit grid
+  (lines past its start: Penpot numbers them from 1). Tracks the authored
+  template does not have are warned (`… has 3 columns, the items need 4`),
+  and so is a track count other than the one Chromium computed (its
+  computed template lists every track). Overlapping explicit
+  items share the first one's cell (warned: Penpot cells cannot overlap).
+  `justify-items`; per-cell align/justify-self.
+  `grid-placement.integration.test.ts` diffs every item's cell against
+  Chromium's layout (random grids, seeded).
 - Children of flex/grid boards (`layout/layout-item.ts`): fill (grow,
   stretch — also across wrapped lines: Penpot's `fill` takes the line's
   cross size like CSS stretch —, `100%` / `stretch` on either axis) · fix

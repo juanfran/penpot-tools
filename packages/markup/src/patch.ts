@@ -2043,22 +2043,54 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     if (Object.keys(applied).length) shape['appliedTokens'] = applied;
     newShapes.set(t.key, [shape]);
   }
-  // an existing child to the cell it now names, as edit reorder {cell}: its
-  // cell freed, then placed (a cell it cannot take: the next free one, warned)
-  for (const t of gridMoves) {
-    const gridId = parentKeyOf(t);
-    if (objects[gridId]?.['layout'] !== 'grid') continue;
-    if (objects[t.key]?.['layoutItemAbsolute'] === true) continue;
+  // existing children to the cells they now name, as edit reorder {cell}:
+  // the moves of one patch apply together (a swap, a layer taking the cell
+  // another one leaves), so every moved child's cell is freed first, then
+  // each is placed (a cell it cannot take: the next free one, warned)
+  const moving = gridMoves.filter(
+    (t) =>
+      objects[parentKeyOf(t)]?.['layout'] === 'grid' &&
+      objects[t.key]?.['layoutItemAbsolute'] !== true,
+  );
+  for (const gridId of new Set(moving.map((t) => parentKeyOf(t)))) {
+    const keys = new Set<string>(moving.filter((t) => parentKeyOf(t) === gridId).map((t) => t.key));
     const e = edit(gridId);
-    const grid = { ...objects[gridId]!, ...e.attrs } as Rec;
+    const cells = (e.attrs['layoutGridCells'] ??
+      objects[gridId]!['layoutGridCells'] ??
+      {}) as Record<string, Rec>;
+    e.attrs['layoutGridCells'] = Object.fromEntries(
+      Object.entries(cells).map(([k, c]) => [
+        k,
+        { ...c, shapes: ((c['shapes'] as string[] | undefined) ?? []).filter((s) => !keys.has(s)) },
+      ]),
+    );
+  }
+  // the cells each move names, the most precise first (an area or a row and
+  // a column, then a row or a column, then a span alone), so a vaguer move
+  // does not take the cell a precise one names
+  const placements = moving.map((t) => {
+    const gridId = parentKeyOf(t);
+    const grid = { ...objects[gridId]!, ...edit(gridId).attrs } as Rec;
     const at = gridPlaceOf(
       t.style,
       grid,
       (m) => warnings.push(`${t.label}: ${m}`),
       t.el.attrs.get('style'),
     );
+    const rank = !at
+      ? 3
+      : at.area !== undefined || (at.row !== undefined && at.column !== undefined)
+        ? 0
+        : at.row !== undefined || at.column !== undefined
+          ? 1
+          : 2;
+    return { t, gridId, at, rank };
+  });
+  placements.sort((a, b) => a.rank - b.rank);
+  for (const { t, gridId, at } of placements) {
+    const e = edit(gridId);
+    const grid = { ...objects[gridId]!, ...e.attrs } as Rec;
     try {
-      // its own cell freed first (placeInGrid takes it out of the one it holds)
       const r = placeInGrid(grid as never, t.key, newId, at);
       Object.assign(e.attrs, r.attrs);
       if (r.note) warnings.push(`${t.label}: ${r.note}`);

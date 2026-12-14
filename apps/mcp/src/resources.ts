@@ -308,8 +308,8 @@ The core rules are in \`penpot://write-guide\`; the CSS table in
   rotated board in patch mode.
 - A property with no Penpot equivalent (\`float\`, \`transition\`…) is skipped, warned.
 - Not in patch: margins outside flex/grid, % sizes outside flex/grid,
-  editing inside an \`<img>\` or a non-path \`<svg>\` (replace it), grid cell moves, adding to
-  a grid board, structure changes inside component copies. These are refused
+  editing inside an \`<img>\` or a non-path \`<svg>\` (replace it), adding to a
+  grid the patch creates, structure changes inside component copies. These are refused
   with every reason listed; nothing is written. Full table: \`penpot://supported-css\`.
 
 ## import
@@ -341,7 +341,10 @@ default: the next free cell, a new row when the grid is full. A row alone takes
 that row's first free column, a column alone its first free row; a taken cell
 or an unknown area falls back to the next free cell (a span to the next free
 cells it fits, else it is dropped), and a cell outside a grid board is ignored
-(each warned). At most 1000 rows / 20000 cells per grid.
+(each warned). Cell moves of one write apply together (a swap: two \`reorder\`
+ops or one patch); a cell a moved layer leaves is free. Import places items as
+the browser does; tracks the template lacks are added, warned. At most 1000
+rows / 20000 cells per grid.
 
 ## Sizing and order in markup (patch)
 

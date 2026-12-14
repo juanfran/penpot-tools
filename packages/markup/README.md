@@ -194,8 +194,8 @@ flex/grid; `display` other than flex/grid/none; a background/border-radius on a 
 only text **and** painting a box is instead split into a flex board with a text
 inside, with a warning); padding/gap on a non-layout layer; editing the inside
 of an `<img>` or a non-path `<svg>` (a path's `<svg>` must hold one `<path>`); changing `data-type`, `data-component`…; adding to or
-deleting from a component copy; moving into/out of a copy; grid cell
-placement; unknown or duplicated `data-id`.
+deleting from a component copy; moving into/out of a copy; adding to a grid
+the same patch creates; unknown or duplicated `data-id`.
 
 **Warnings**: layers missing from the markup without `prune` ("not in markup,
 kept"), tokens not defined in the file, font substitutions, inert
@@ -489,7 +489,13 @@ moves something, which is then correct).
   it fits), warned. Rows past 1000 or
   20000 cells per grid are refused (a safety bound). Changing an existing
   child's `grid-row` / `grid-column` / `grid-area` moves it there (as edit
-  reorder `cell`). A track count change adds/removes tracks at the end (Penpot's
+  reorder `cell`); every move of one patch applies together: the moved
+  children's cells are freed first, then each is placed (a row and a column
+  or an area first, then a row or a column alone, then a span alone), so a
+  swap or a child taking the cell another one leaves never collides. A free
+  merged cell (one a spanning child left) is split into 1 × 1 cells around
+  the cell asked inside it; a cell a child that stays holds is taken
+  (warned). A track count change adds/removes tracks at the end (Penpot's
   add/remove track via penpot-edit `resizeGridTracks`); children whose cell
   was cut go to the free cells in reading order, with rows (or columns, when
   only rows changed) added for them, warned; a child the same patch deletes

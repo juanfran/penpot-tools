@@ -85,7 +85,18 @@ export function planEdit(
   const results: OpResult[] = [];
   const remeasure: Uuid[] = [];
   const noops: NoopOp[] = [];
+  // layers later ops move to a cell, reparent or delete, by literal id
+  // (refs and selectors are resolved as each op runs)
   input.ops.forEach((op, i) => {
+    const o = op as { op?: unknown; ids?: unknown; cell?: unknown };
+    const moves = (o?.op === 'reorder' && !!o.cell) || o?.op === 'reparent' || o?.op === 'delete';
+    if (!moves) return;
+    const raw = Array.isArray(o.ids) ? o.ids : [o.ids];
+    for (const r of raw)
+      if (typeof r === 'string' && !r.startsWith('$')) ctx.laterMoves.set(r as Uuid, i);
+  });
+  input.ops.forEach((op, i) => {
+    ctx.opIndex = i;
     ctx.label = `op #${i} (${String((op as { op?: unknown })?.op)})`;
     runLabelled(ctx.label, () => planOne(op, i));
   });
