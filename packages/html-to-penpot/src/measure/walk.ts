@@ -555,7 +555,17 @@ export const WALKER_SOURCE = `
   function lineBoxes(el) {
     const range = document.createRange();
     range.selectNodeContents(el);
-    const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 || r.height > 0);
+    // The range also reports the border box of every element in it: a merged
+    // block <p> spans all its lines and would fold them into one.
+    const boxes = new Set();
+    for (const d of el.querySelectorAll('*')) {
+      const disp = getComputedStyle(d).display;
+      if (disp.startsWith('inline') || disp === 'contents') continue;
+      for (const r of d.getClientRects()) boxes.add(r.left + ',' + r.top + ',' + r.width + ',' + r.height);
+    }
+    const rects = Array.from(range.getClientRects()).filter(
+      (r) => (r.width > 0 || r.height > 0) && !boxes.has(r.left + ',' + r.top + ',' + r.width + ',' + r.height),
+    );
     const lines = [];
     for (const r of rects) {
       const hit = lines.find((l) => Math.min(l.bottom, r.bottom) - Math.max(l.top, r.top) > Math.min(l.bottom - l.top, r.height) / 2);

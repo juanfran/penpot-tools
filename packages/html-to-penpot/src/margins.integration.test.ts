@@ -68,4 +68,18 @@ describe('layout-item margins', () => {
     expect(byName('A')).toMatchObject({ layoutItemMinH: 200 });
     expect(byName('B')['layoutItemMinH']).toBeUndefined();
   });
+
+  it('a paragraph wrapped by a max-width box with margins stays a wrapped text (designer report 4.3)', async () => {
+    const { byName } = await build(
+      `<div data-name="Col" style="width:600px;display:flex;flex-direction:column;align-items:flex-start">
+        <div data-name="C2" style="margin:8px 16px;padding:12px;max-width:240px;background:#22C55E"><p style="margin:0">Text with a max width that should wrap onto more lines</p></div>
+      </div>`,
+    );
+    // The walker counted the merged <p>'s own box as a line holding both:
+    // a one-line auto-width text 441px wide, sticking out of the 240px box.
+    const text = byName('C2 text');
+    expect(text).toMatchObject({ growType: 'auto-height', width: 216 });
+    expect(text['height'] as number).toBeGreaterThan(30);
+    expect(byName('C2')).toMatchObject({ width: 240, layoutItemMaxW: 240 });
+  });
 });
