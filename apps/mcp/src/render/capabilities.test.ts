@@ -51,6 +51,16 @@ describe('canRenderWithPenpot', () => {
     expect(cap.reason).not.toMatch(/token was rejected/);
   });
 
+  it("reads Penpot's empty-body 403 as its x-client check, not a rejected token", async () => {
+    const p = await start();
+    p.on('get-profile', () => ({ status: 403, body: '', contentType: 'application/json' }));
+    const cap = await canRenderWithPenpot(p.url, p.token);
+    expect(cap.ok).toBe(false);
+    if (cap.ok) return;
+    expect(cap.reason).toMatch(/x-client/);
+    expect(cap.reason).not.toMatch(/token was rejected/);
+  });
+
   it('still reports a rejected token', async () => {
     const p = await start();
     const cap = await canRenderWithPenpot(p.url, 'wrong-token');

@@ -96,7 +96,8 @@ $P mcp $R edit '{"ops":[{"op":"set","ids":"${shape:Choose plan}","props":{"radiu
 
 The MCP runs as `node apps/mcp/bin/mcp.mjs` with `PENPOT_BASE_URL`,
 `PENPOT_TOKEN` and `PENPOT_RANDOM_STATE_FILE=<run>/mcp-state.json` (selection
-only, the run's file and page; no token in the evidence folder), so it never
+only, the run's file and page; no token in the evidence folder) and
+`PENPOT_JOURNAL_DIR=<run>/journal` (its undo journal), so it never
 reads or writes the user's
 `~/.config/penpot-tools/state.json`. `PPV_MCP_MODE=read-only` starts it in
 read-only mode.

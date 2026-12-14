@@ -49,6 +49,14 @@ export async function rpc<T>(
         `Penpot ${method} at ${loc.origin} failed (HTTP 403): ${proxyRefusal(page.title)}`,
       );
     }
+    // Penpot's client-header check answers 403 with an empty body, before
+    // it looks at the token: not a token problem.
+    if (res.status === 403 && !text.trim()) {
+      throw new PenpotRenderError(
+        'unavailable',
+        `Penpot ${method} at ${loc.origin} failed (HTTP 403, empty body): the instance refused the request before checking the token (its \`x-client\` header check). Update penpot-tools, or ask the admin to disable the client-header-check flag.`,
+      );
+    }
     let code = errorCodeForStatus(res.status);
     // Penpot answers a missing object/page with 400/404 and a typed body.
     if (res.status === 400 && /not-found|object-not-found/.test(text)) code = 'not-found';

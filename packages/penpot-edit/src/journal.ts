@@ -8,7 +8,7 @@
 import { promises as fs } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { Change } from '@penpot-tools/penpot-model';
+import { noteStoredChanges, type Change } from '@penpot-tools/penpot-model';
 import { entityKey, partitionChanges } from './partition.ts';
 import { checkPreconditions } from './preconditions.ts';
 import { simulate } from './simulate.ts';
@@ -107,6 +107,10 @@ export class Journal {
     const entries = await this.list(file.id);
     const entry = entries.find((e) => e.writeId === writeId);
     if (!entry) throw new UndoNotFoundError(writeId, file.id);
+    // The inverse puts back what Penpot had stored, old attributes included
+    // (a deleted layer from a 2020 file), even when this process never read
+    // a file carrying them.
+    noteStoredChanges(entry.inverse as unknown as ReadonlyArray<unknown>);
     const warnings: string[] = [];
     const refused: string[] = [];
     if (entries.some((e) => e.undoOf === writeId))

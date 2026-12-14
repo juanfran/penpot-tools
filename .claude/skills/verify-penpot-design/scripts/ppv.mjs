@@ -317,6 +317,8 @@ async function mcpClient(dir) {
     PENPOT_BASE_URL: BASE,
     PENPOT_TOKEN: inst.token,
     PENPOT_RANDOM_STATE_FILE: path.join(dir, 'mcp-state.json'),
+    // the run's undo journal, never the user's (~/.config/penpot-tools)
+    PENPOT_JOURNAL_DIR: process.env.PENPOT_JOURNAL_DIR ?? path.join(dir, 'journal'),
     PENPOT_MCP_MODE: process.env.PPV_MCP_MODE ?? 'read-write',
   });
   const stderrFile = fs.openSync(path.join(dir, 'mcp-stderr.log'), 'a');

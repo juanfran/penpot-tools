@@ -1337,7 +1337,7 @@ export function validateShape(
 /** Names of undeclared shape attributes seen on stored shapes (process-wide). */
 const STORED_UNDECLARED = new Set<string>();
 /** File data already scanned (a replica's data is read once per fetch). */
-const SCANNED = new WeakSet<object>();
+let SCANNED = new WeakSet<object>();
 
 /** Attributes of `shape` that no schema of its type declares. */
 export function undeclaredShapeAttrs(shape: unknown): string[] {
@@ -1374,6 +1374,37 @@ export function noteStoredShapeAttrs(data: unknown): void {
   };
   for (const p of Object.values(d.pagesIndex ?? {})) scan(p?.objects);
   for (const c of Object.values(d.components ?? {})) scan(c?.objects);
+}
+
+/**
+ * Note the undeclared attributes of changes that put back what Penpot had
+ * stored: an undo's inverse (`add-obj` of a deleted layer, `mod-obj` setting
+ * an attribute back), read from the journal by a process that may never have
+ * read a file carrying them.
+ */
+export function noteStoredChanges(changes: ReadonlyArray<unknown>): void {
+  for (const c of changes) {
+    if (c === null || typeof c !== 'object') continue;
+    const r = c as { type?: unknown; obj?: unknown; operations?: unknown };
+    if (r.type === 'add-obj') {
+      for (const k of undeclaredShapeAttrs(r.obj)) STORED_UNDECLARED.add(k);
+    } else if (r.type === 'mod-obj' && Array.isArray(r.operations)) {
+      for (const op of r.operations as Array<{ type?: unknown; attr?: unknown }>) {
+        if (op?.type === 'set' && typeof op.attr === 'string' && !isDeclaredSomewhere(op.attr))
+          STORED_UNDECLARED.add(op.attr);
+      }
+    }
+  }
+}
+
+function isDeclaredSomewhere(attr: string): boolean {
+  return LEGACY_SHAPE_ATTRS.has(attr) || Object.values(shapeSchemas).some((s) => attr in s.shape);
+}
+
+/** Forget every noted attribute (tests: a fresh process). */
+export function forgetStoredShapeAttrs(): void {
+  STORED_UNDECLARED.clear();
+  SCANNED = new WeakSet<object>();
 }
 
 /** Whether a shape read from Penpot carried this undeclared attribute. */

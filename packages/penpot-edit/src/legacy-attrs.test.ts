@@ -7,6 +7,7 @@
  * `conformance/legacy-attrs.conformance.test.ts`.
  */
 import { describe, expect, it } from 'vitest';
+import { forgetStoredShapeAttrs, isStoredShapeAttr } from '@penpot-tools/penpot-model';
 import { applyChanges } from './apply/index.ts';
 import {
   planCreateComponent,
@@ -181,6 +182,37 @@ describe('copies of shapes from old files keep their undeclared attributes', () 
     expect(u.status, JSON.stringify(u.warnings)).toBe('written');
     const back = objectsOf(client.server(f.id), f.pageId)[card.id];
     expect(legacyOf(back)).toEqual(LEGACY);
+  });
+
+  it('undo of a delete in a process that never read the old file (MCP restart, CLI)', async () => {
+    const f = makeFile();
+    const { card } = legacyScene(f);
+    const del = planEdit(f, { pageId: f.pageId, ops: [{ op: 'delete', ids: [card.id] }] });
+    const client = new FakePenpotClient([f]);
+    const journal = new Journal({ dir: join(mkdtempSync(join(tmpdir(), 'legacy-attrs-')), 'j') });
+    const w = await executeWrite({
+      client,
+      store: new ReplicaStore(client),
+      fileId: f.id,
+      plan: del,
+      journal,
+      lock: false,
+    });
+    expect(w.status, JSON.stringify(w.warnings)).toBe('written');
+    // a fresh process: nothing noted, and the file it reads no longer has them
+    forgetStoredShapeAttrs();
+    const u = await executeUndo({
+      client,
+      store: new ReplicaStore(client),
+      fileId: f.id,
+      journal,
+      writeId: w.writeId,
+      lock: false,
+    });
+    expect(u.status, JSON.stringify(u.warnings)).toBe('written');
+    expect(legacyOf(objectsOf(client.server(f.id), f.pageId)[card.id])).toEqual(LEGACY);
+    // a typo is still refused afterwards
+    expect(isStoredShapeAttr('fillColour')).toBe(false);
   });
 
   it('pages duplicate', () => {
