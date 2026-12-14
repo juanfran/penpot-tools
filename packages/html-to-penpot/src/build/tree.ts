@@ -39,7 +39,8 @@ import { hugOutsideLayout, planBoxLayouts, textAlignFactor } from './box-layout'
 import { planAutoMargins } from './auto-margin';
 import { resolveFillInHug, resolveStretchedHug } from '../layout/fill-in-hug';
 import { resolveStretchAlign } from '../layout/stretch-align';
-import { extractInlinePx, parseNumber } from './css';
+import { resolveFillShares } from '../layout/fill-shares';
+import { extractInlinePx, parseNumber, parsePx } from './css';
 import { detectOcclusions } from './occlusion';
 import { detectTightFlexRows } from './tight-flex';
 import { constraintsFromInsets } from './constraints';
@@ -1076,6 +1077,39 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         `a negative margin does not widen a stretched layer in Penpot; imported with a fixed ${dim} (${Math.round((s[dim] as number) * 100) / 100}px)`,
       );
   }
+  // Penpot grows `fill` items equally from their min size, CSS from their
+  // flex-basis: the ones a min / max held are fixed, the rest warned.
+  const nodeOf = (s: Record<string, unknown>) => {
+    const i = shapeToNode.get(s['id'] as Uuid);
+    return i !== undefined ? nodes[i] : undefined;
+  };
+  resolveFillShares(shapes, {
+    contentSize: (board, axis) => {
+      const n = nodeOf(board);
+      if (!n) return undefined;
+      const cs = n.computedStyle;
+      const px = (v: string | undefined) => parsePx(v ?? '') ?? 0;
+      const size = board[axis === 'h' ? 'width' : 'height'];
+      if (typeof size !== 'number') return undefined;
+      return axis === 'h'
+        ? size -
+            px(cs.paddingLeft) -
+            px(cs.paddingRight) -
+            px(cs.borderLeftWidth) -
+            px(cs.borderRightWidth)
+        : size -
+            px(cs.paddingTop) -
+            px(cs.paddingBottom) -
+            px(cs.borderTopWidth) -
+            px(cs.borderBottomWidth);
+    },
+    explicit: (s) => !!nodeOf(s)?.dataAttrs['data-sizing'],
+    warn: (board, m) => {
+      const n = nodeOf(board);
+      if (n) warnFor(n)(m);
+      else warnings.push(m);
+    },
+  });
   // Penpot's CLJS layout neither adds a cross-start margin nor hugs a `fill`
   // item's cross size under `align-items: stretch`; `start` lays out the same
   // in both layouts without those quirks (layout/stretch-align.ts).
