@@ -60,6 +60,7 @@ export { placeFreeSpot, PLACEMENT_GAP } from './build/placement';
 export { penpotFontsCss, familiesInHtml } from './build/fonts';
 export { inferGrowType, buildText } from './build/text';
 export { lengthSizing, textGrowForSizing, type TextSizingFacts } from './layout/layout-item';
+export { stretchAlignQuirk } from './layout/stretch-align';
 export { buildSvgShapes, type SvgBuildInput, type SvgBuildResult } from './build/svg';
 export { inactiveSvgPaintNote } from './tokens/link';
 export {

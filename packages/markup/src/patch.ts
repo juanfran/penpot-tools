@@ -49,6 +49,7 @@ import { contentToText, measureNormalLineHeights, measureTexts } from '@penpot-t
 import {
   findTypography as findTypographyIn,
   inactiveSvgPaintNote,
+  stretchAlignQuirk,
   textGrowForSizing,
 } from '@penpot-tools/html-to-penpot';
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
@@ -2085,6 +2086,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   if (errors.length) throw new MarkupError(errors);
 
   // a negative cross margin on a layer the patch leaves `fill`, new or edited
+  const stretchAligned = new Set<Uuid>();
   for (const t of newById.values()) {
     const pk = parentKeyOf(t);
     if (finalLayout(t.parent ?? undefined, pk) !== 'flex') continue;
@@ -2096,6 +2098,23 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       : newShapes.get(t.key)?.[0];
     const note = layer && negativeMarginNote(layer, rowOf(t.parent ?? undefined, pk));
     if (note) warnings.push(`${t.label}: ${note}`);
+    // Penpot's CLJS layout ignores a cross-start margin and hugs a fill item's
+    // cross size as 0.01 under `stretch`: `start` draws the same without that
+    // (html-to-penpot layout/stretch-align.ts; new boards got it when built)
+    const board = objects[pk] ? ({ ...objects[pk], ...edits.get(pk)?.attrs } as Rec) : null;
+    if (
+      layer &&
+      board &&
+      (board['layoutAlignItems'] ?? 'stretch') === 'stretch' &&
+      stretchAlignQuirk(board, layer as Rec) &&
+      !stretchAligned.has(pk)
+    ) {
+      stretchAligned.add(pk);
+      edit(pk).attrs['layoutAlignItems'] = 'start';
+      warnings.push(
+        `"${String(board['name'])}": align-items stored as flex-start (draws the same): under stretch Penpot's SVG-renderer layout drops ${t.label}'s cross-start margin or its size in the hug`,
+      );
+    }
   }
 
   // 8. assemble ----------------------------------------------------------------

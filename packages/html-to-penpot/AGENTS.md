@@ -422,6 +422,18 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
   The markup import adds the editor's own rule on top (`hugAxesToFix`):
   a created board that ends up hugging around `fill` children (copies sized
   after the build) is fixed at its measured size, one note.
+- **`align-items: stretch` → `start`** (`layout/stretch-align.ts`, after
+  the sizings are final): Penpot's CLJS layout (the SVG renderer, a
+  profile's default) places a `stretch` board's items without their
+  cross-start margin and hugs an item that is `fill` on its main axis as
+  0.01 across (`positions.cljc`, `bounds.cljc`), so a hugging row of
+  `flex:1; margin:12px` cards collapsed to 0.01 px. Both Penpot layouts draw
+  `start` as `stretch` otherwise (only `fill` stretches), so a board with
+  such an item (a cross-start margin; a main-axis `fill` item not `fill`
+  across, in a board hugging across) is stored `start`. The editable markup
+  shows `align-items:flex-start` and `align-self:stretch` on the `fill`
+  items; a markup patch that gives such an item a margin does the same to
+  its board (warned). `stretchAlignQuirk` is exported for it.
 - **Transformed items** of flex/grid boards (rotate, flip, scale,
   translate): CSS lays them out by their untransformed box, Penpot by their
   transformed bounds. The item becomes `<name> (layout box)`: an unrotated,
