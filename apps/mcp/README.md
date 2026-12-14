@@ -255,7 +255,13 @@ Penpot's exporter uses; wasm or SVG renderer as the team uses), authenticated
 with the token, in a headless Chromium started on demand. That render shows
 real font, rotation and layout problems. When it is not available (old
 instance, no Chromium) the converter's own HTML preview is returned, captioned
-`APPROXIMATE`. Install Chromium once: `pnpm exec playwright install chromium`.
+`APPROXIMATE`. Its images are fetched with the token and served to the
+preview page (Penpot does not serve them without it; `src/approx-images.ts`,
+capped at 8 MB each, 40 MB and 200 in all); its caption names what it does
+not draw as Penpot does (images it could not fetch, masks whose mask layer is
+an image, gradient, text or translucent: drawn as the mask's outline) and
+says a blank area is not proof a layer is empty.
+Install Chromium once: `pnpm exec playwright install chromium`.
 `screenshot: true` on a write renders the boards it touched, cropped to them
 (16px margin) when they are a part of the page.
 
@@ -301,7 +307,7 @@ holds the render browser (~280 MB PSS) until that idle close.
   (`position-data` measured with penpot-text against the instance's fonts) →
   `executeWrite` (queue, lockfile, preconditions, simulate, validate, Transit
   wire, journal) → response → screenshot.
-- `src/shots.ts` — Penpot render first, approximate converter preview as fallback.
+- `src/shots.ts` — Penpot render first, approximate converter preview as fallback (`src/approx-images.ts`: its images and caveats).
 - `src/render/` — the Penpot renderer driver (`renderWithPenpot`, `canRenderWithPenpot`).
 
 ## Tests

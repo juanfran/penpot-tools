@@ -7,7 +7,12 @@
  * are `PenpotApiError` / `PenpotNetworkError`, like the engine's, so
  * `guard()` explains them the same way.
  */
-import { fetchCommand, PenpotApiError, PenpotNetworkError } from '@penpot-tools/penpot-edit';
+import {
+  fetchCommand,
+  PenpotApiError,
+  PenpotNetworkError,
+  sniffImageType,
+} from '@penpot-tools/penpot-edit';
 import type { Comment, CommentThread, GeomPoint } from '@penpot-tools/converter/types';
 import { CLIENT_NAME } from './client-name.ts';
 import { readStateSync } from './state.ts';
@@ -74,6 +79,54 @@ export async function fetchComments(token: string, threadId: string): Promise<Co
 
 export function imageUrlFor(id: string): string {
   return `${getPenpotBase()}/assets/by-file-media-id/${id}`;
+}
+
+/**
+ * The type of downloaded bytes: sniffed from the bytes (as upload_media
+ * does), else the first value of `Content-Type` (a server that sends the
+ * header twice reads `image/png, image/png` through fetch).
+ */
+export function assetMime(bytes: Uint8Array, contentType: string | null): string {
+  const sniffed = sniffImageType(bytes);
+  if (sniffed) return sniffed;
+  const first = (contentType ?? '').split(',')[0]!.split(';')[0]!.trim().toLowerCase();
+  return first === 'image/jpg' ? 'image/jpeg' : first;
+}
+
+/**
+ * The bytes of a file media object (an image of a file), with the token:
+ * Penpot answers `/assets/by-file-media-id/` 404 to an anonymous request
+ * (2.19), so a page that loads `imageUrlFor` itself gets no image. A storage
+ * redirect (S3) is followed without the token (fetch drops it across origins).
+ */
+export async function fetchMediaBytes(
+  token: string,
+  id: string,
+  max: number,
+  signal?: AbortSignal,
+): Promise<{ buffer: Buffer; mimeType: string } | { errorText: string } | { tooBig: number }> {
+  let res: Response;
+  try {
+    res = await fetch(imageUrlFor(encodeURIComponent(id)), {
+      headers: { Authorization: `Token ${token}`, 'x-client': CLIENT_NAME },
+      ...(signal ? { signal } : {}),
+    });
+  } catch (err) {
+    return { errorText: `Penpot asset fetch failed: ${(err as Error).message}` };
+  }
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    return { errorText: `Penpot asset fetch failed (${res.status}): ${text || res.statusText}` };
+  }
+  const length = Number(res.headers.get('content-length') ?? '');
+  if (Number.isFinite(length) && length > max) {
+    await res.body?.cancel().catch(() => {});
+    return { tooBig: length };
+  }
+  const arrayBuffer = await res.arrayBuffer();
+  if (arrayBuffer.byteLength > max) return { tooBig: arrayBuffer.byteLength };
+  const buffer = Buffer.from(arrayBuffer);
+  return { buffer, mimeType: assetMime(buffer, res.headers.get('content-type')) };
 }
 
 // ---------------------------------------------------------------------------
