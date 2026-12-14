@@ -40,6 +40,8 @@ export const ATTR = {
   mask: 'data-mask',
   /** Applied tokens the style cannot show: `"slot:token-name, slot:token-name"`. */
   tokens: 'data-tokens',
+  /** The strokes after the first (CSS shows the first): `"outer 6px solid #00f, …"` (strokes.ts). */
+  strokes: 'data-strokes',
 } as const;
 
 /**
@@ -60,6 +62,7 @@ export const LEGEND =
   '<!-- penpot markup: data-id = existing layer (keep it to edit; omit it on new elements). ' +
   'data-type: shape kind (read-only; absent on an existing layer = board). data-sizing="h v" fix|fill|auto (flex/grid children, hug; implied auto auto for auto-width texts). ' +
   'data-grow: text auto-width|auto-height. data-hidden, data-locked: flags. ' +
+  'data-strokes="outer 6px solid #00f, …": the strokes after the first (border / ring / svg stroke), in Penpot order. ' +
   "data-bool: a boolean's operation union|difference|intersection|exclude (its children are drawn as its <path>). data-mask: masked group, its first child is the mask. " +
   'Omitted CSS = its CSS default (flex row, align-items stretch, justify-content flex-start, text-align left, font-weight 400). ' +
   'data-typography: library typography. data-component (+data-variant) = component copy: a new element with it is a new copy (children with data-name override its layers); changing data-variant switches it. data-main="Name" = component main; data-variants="Set" = variant set (children: data-main + data-variant="Prop=Value"); new ones only on import. ' +

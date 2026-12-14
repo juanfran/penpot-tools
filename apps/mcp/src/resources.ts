@@ -289,6 +289,14 @@ The core rules are in \`penpot://write-guide\`; the CSS table in
   \`border-*-width\` longhands work. A stroke is removed only when you remove
   its border declarations (or set them to \`none\`). Padding is stored as
   written: a border (Penpot's inner stroke) takes no room.
+- More strokes: CSS shows the first (border, a \`box-shadow\` ring, a path's
+  \`stroke\`); the others are \`data-strokes="outer 6px solid #00f, center 2px
+  dashed #22c55e"\` (alignment, width, style, colour or gradient; on paths
+  \`cap-start:\`/\`cap-end:\` round, square, line-arrow, triangle-arrow,
+  square-marker, circle-marker, diamond-marker). Add, edit or remove entries;
+  unchanged ones are kept as stored. Import takes it too. A path's own caps:
+  \`stroke-linecap\` round/square, \`marker-start\`/\`marker-end\` (a triangle
+  → triangle-arrow, chevron → line-arrow, circle, square, diamond).
 - Paths: one \`<svg data-type="path">\` each (page-space \`viewBox\`, one
   \`<path>\`, gradients in \`<defs>\`). Edit its \`d\`, fill, stroke or gradient
   in place: same layer, tokens of untouched attributes kept. A new \`viewBox\`
@@ -317,6 +325,12 @@ The core rules are in \`penpot://write-guide\`; the CSS table in
 A text with a \`width\` keeps it (fixed width, its \`text-align\`); only
 shrink-to-fit text becomes auto-width. Padding next to a border is stored as
 written (one note per write).
+
+Wrappers it adds: an \`<svg>\` is a clipping board (the svg's box) holding its
+paths, and a rotated / transformed item of a flex or grid board is a
+"<name> (layout box)" board (the CSS box Penpot lays out) holding the
+transformed layer. To edit them, target the child: the path, the rotated
+layer (\`find\` / selectors by its own name).
 `;
 
 const LAYOUT_GUIDE = `# Layout, sizing and placement

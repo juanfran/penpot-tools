@@ -55,6 +55,7 @@ import {
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
 import { didYouMeanNames } from '@penpot-tools/penpot-model';
 import { parseStyle, parsePx, splitTopLevel, valuesEqual, fmtPx, type DeclMap } from './css.ts';
+import { reconcileStrokes } from './strokes.ts';
 import {
   ATTR,
   INHERITED_TEXT_PROPS,
@@ -777,6 +778,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
 
   /** Path layers whose own <svg> changed: written after the geometry pass. */
   const pathEdits: Array<{ t: TNode; b: TNode }> = [];
+  /** Layers whose data-strokes changed: their strokes after the first, set last. */
+  const extraStrokes = new Map<Uuid, Rec[]>();
   /** Existing children of grid boards whose grid-row / grid-column / grid-area changed. */
   const gridMoves: TNode[] = [];
   for (const t of newById.values()) {
@@ -859,6 +862,15 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
         }
         edit(t.key).tokens[k] = v;
         dataTokenSlot(t.key, k);
+      }
+    }
+    {
+      const was = b.el.attrs.get(ATTR.strokes);
+      const now = t.el.attrs.get(ATTR.strokes);
+      if ((was ?? '').replace(/\s+/g, '') !== (now ?? '').replace(/\s+/g, '')) {
+        const stored = ((shape['strokes'] as Rec[] | undefined) ?? []).slice(1);
+        const extras = reconcileStrokes(now, was, stored, ctx);
+        if (extras) extraStrokes.set(t.key, extras);
       }
     }
     diffDataAttrs(
@@ -1744,6 +1756,14 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     }
   }
 
+  // data-strokes: the strokes after the first, after the CSS / path edits of the first
+  for (const [id, extras] of extraStrokes) {
+    const stored = (objects[id]!['strokes'] as Rec[] | undefined) ?? [];
+    const current = (edit(id).attrs['strokes'] as Rec[] | undefined) ?? stored;
+    const head = current.slice(0, Math.max(0, current.length - Math.max(0, stored.length - 1)));
+    edit(id).attrs['strokes'] = [...head, ...extras];
+  }
+
   // turns: a new rotation / flip of a layer turns it and its whole subtree
   // around its centre (Penpot stores world transforms: children carry it).
   for (const id of scope) {
@@ -2001,6 +2021,10 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     }
     if (t.type === 'frame' && finalLayout(t) === 'flex' && !shape['layoutFlexDir'])
       shape['layoutFlexDir'] = 'row';
+    if (t.el.attrs.has(ATTR.strokes)) {
+      const extras = reconcileStrokes(t.el.attrs.get(ATTR.strokes), undefined, [], ctx);
+      if (extras) shape['strokes'] = [...((shape['strokes'] as Rec[] | undefined) ?? []), ...extras];
+    }
     if (t.el.attrs.has(ATTR.hidden)) shape['hidden'] = true;
     if (t.el.attrs.has(ATTR.locked)) shape['blocked'] = true;
     if (pLayout)

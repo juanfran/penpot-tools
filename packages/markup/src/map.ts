@@ -221,7 +221,7 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
     // Nothing to write for them: skip, write the rest (no reason to refuse).
     res.skipped = unknown;
     ctx.warnings.push(
-      `${ctx.label}: ${unknown.map((p) => (decls.has(p) ? `${p}: ${decls.get(p)}` : `${p} (removed)`)).join(', ')} skipped (no Penpot equivalent)`,
+      `${ctx.label}: ${unknown.map((p) => (decls.has(p) ? `${p}: ${decls.get(p)}` : `${p} (removed)`)).join(', ')} skipped (no Penpot equivalent)${unknown.some((p) => p.startsWith('outline')) ? '; a stroke after the first goes in data-strokes="outer 2px solid #000"' : ''}`,
     );
   }
   const t = ctx.type;
@@ -470,7 +470,7 @@ const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
  * box): angles and radii are exact on non-square boxes, `circle` stays a
  * circle. Null when the layer is not a gradient.
  */
-function parseGradient(layer: string, ctx: MapContext): Rec | null {
+export function parseGradient(layer: string, ctx: MapContext): Rec | null {
   const m = /^((?:linear|radial)-gradient)\(([\s\S]*)\)$/i.exec(layer.trim());
   if (!m) return null;
   // The importer reads computed styles: colours as rgb()/rgba().
