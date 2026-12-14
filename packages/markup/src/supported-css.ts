@@ -126,7 +126,8 @@ export const IMPORT_CSS: CssSupportRow[] = [
   {
     props: ['border*', 'outline', 'box-shadow'],
     penpot: 'strokes (border inner, outline outer) / shadows',
-    notes: 'per-side widths kept; mixed side colours warned',
+    notes:
+      'per-side widths kept; mixed side colours warned; patch: the first stroke is CSS, the others data-strokes',
   },
   { props: ['border-radius'], penpot: 'r1..r4', notes: '% against min(w,h)' },
   {

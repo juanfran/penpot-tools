@@ -214,6 +214,57 @@ describe.skipIf(!enabled)('write_markup conformance (real Penpot)', () => {
     await render('2-colour');
   }, 120_000);
 
+  it('writes every stroke (data-strokes) and a transparent gradient stop; reads back unchanged', async () => {
+    const { f, markup } = await zeroChange();
+    const row = byName(f, 'Row read');
+    const ring =
+      'outer 4px dashed #2b2118, center 2px solid linear-gradient(90deg, #6a7bd8 0%, rgba(105, 17, 212, 0) 100%)';
+    const edited = markup.replace(
+      /(<div [^>]*data-name="Row read"[^>]*?) style="([^"]*)"/,
+      `$1 data-strokes="${ring}" style="$2;border:2px solid #fdf6ec;background-image:linear-gradient(90deg, rgba(105, 17, 212, 0) 0%, #6911d4 100%)"`,
+    );
+    expect(edited).not.toBe(markup);
+    const plan = await planMarkupPatch({
+      file: f,
+      pageId,
+      target: boardId,
+      markup: edited,
+      penpot,
+    });
+    expect(plan.changes).toHaveLength(1);
+    await write(plan, 'strokes + gradient');
+    const g = await fresh();
+    const stored = byName(g, 'Row read');
+    expect(stored.id).toBe(row.id);
+    expect(stored['strokes']).toMatchObject([
+      { strokeAlignment: 'inner', strokeWidth: 2, strokeColor: '#fdf6ec' },
+      { strokeAlignment: 'outer', strokeWidth: 4, strokeStyle: 'dashed', strokeColor: '#2b2118' },
+      {
+        strokeAlignment: 'center',
+        strokeWidth: 2,
+        strokeColorGradient: {
+          stops: [
+            { color: '#6a7bd8', opacity: 1, offset: 0 },
+            { color: '#6911d4', opacity: 0, offset: 1 },
+          ],
+        },
+      },
+    ]);
+    const fills = stored['fills'] as Array<Record<string, unknown>>;
+    expect(fills[0]).toMatchObject({
+      fillOpacity: 1,
+      fillColorGradient: {
+        stops: [
+          { color: '#6911d4', opacity: 0 },
+          { color: '#6911d4', opacity: 1 },
+        ],
+      },
+    });
+    const { markup: back } = await zeroChange();
+    expect(back).toContain(`data-strokes="${ring}"`);
+    await render('2b-strokes');
+  }, 120_000);
+
   it('toggles the card between hugging and a fixed height (data-sizing)', async () => {
     const { f, markup } = await zeroChange();
     // The import may already make the card hug its content: flip whichever it is.

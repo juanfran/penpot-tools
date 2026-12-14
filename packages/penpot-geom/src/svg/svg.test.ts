@@ -436,3 +436,67 @@ describe('svgToShapeSpecs', () => {
     expect(r.warnings).toContain('svg: no <svg> element found');
   });
 });
+
+describe('stroke caps from SVG (designer report 4.4)', () => {
+  const box = { x: 0, y: 0, width: 100, height: 20 };
+  const caps = (defs: string, path: string) => {
+    const { specs, warnings } = svgToShapeSpecs(
+      `<svg viewBox="0 0 100 20"><defs>${defs}</defs>${path}</svg>`,
+      box,
+    );
+    const s = specs[0]!.strokes[0]!;
+    return { start: s.strokeCapStart, end: s.strokeCapEnd, warnings };
+  };
+  const line = (attrs: string) =>
+    `<path d="M5 10 L95 10" stroke="#000" stroke-width="2" fill="none" ${attrs}/>`;
+
+  it('stroke-linecap round / square → both caps', () => {
+    expect(caps('', line('stroke-linecap="round"'))).toMatchObject({
+      start: 'round',
+      end: 'round',
+    });
+    expect(caps('', line('stroke-linecap="square"'))).toMatchObject({
+      start: 'square',
+      end: 'square',
+    });
+  });
+
+  it('markers → arrow / marker caps; the converter markers read back exactly', () => {
+    const m = (id: string, inner: string) =>
+      `<marker id="${id}" viewBox="0 0 6 6" refX="3" refY="3" orient="auto-start-reverse">${inner}</marker>`;
+    const defs =
+      m('tri', '<path d="M 0 0 L 6 3 L 0 6 z" fill="#000"/>') +
+      m('chev', '<path d="M 0 0 L 6 3 L 0 6" fill="none" stroke="#000"/>') +
+      m('lin', '<path d="M 0.5 0.5 L 3 3 L 0.5 5.5 L 0 5 L 2 3 L 0 1 z" fill="#000"/>') +
+      m('dot', '<circle cx="3" cy="3" r="2.5"/>') +
+      m('sq', '<rect x="0.5" y="0.5" width="5" height="5"/>') +
+      m('dia', '<path d="M 3 0 L 6 3 L 3 6 L 0 3 z"/>') +
+      m('poly', '<polygon points="0,0 6,3 0,6"/>');
+    const both = (a: string, b: string) =>
+      caps(defs, line(`marker-start="url(#${a})" marker-end="url(#${b})"`));
+    expect(both('tri', 'chev')).toEqual({
+      start: 'triangle-arrow',
+      end: 'line-arrow',
+      warnings: [],
+    });
+    expect(both('lin', 'dot')).toMatchObject({ start: 'line-arrow', end: 'circle-marker' });
+    expect(both('sq', 'dia')).toMatchObject({ start: 'square-marker', end: 'diamond-marker' });
+    expect(both('poly', 'poly')).toMatchObject({ start: 'triangle-arrow', end: 'triangle-arrow' });
+    // style property and round linecap together: the marker wins on its end
+    expect(caps(defs, line('stroke-linecap="round" style="marker-end:url(#tri)"'))).toMatchObject({
+      start: 'round',
+      end: 'triangle-arrow',
+    });
+  });
+
+  it('what it cannot read is dropped with a warning naming the caps Penpot has', () => {
+    const r = caps('', line('marker-end="url(#missing)"'));
+    expect(r.end).toBeUndefined();
+    expect(r.warnings.join('\n')).toMatch(
+      /marker-end url\(#missing\) dropped \(not a marker it can read\); Penpot's stroke caps: line-arrow, triangle-arrow/,
+    );
+    expect(caps('', line('marker-mid="url(#x)"')).warnings.join('\n')).toMatch(
+      /marker-mid not supported/,
+    );
+  });
+});

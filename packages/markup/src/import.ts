@@ -57,6 +57,8 @@ import {
   type Rec,
 } from './shapes.ts';
 import { parseStyle } from './css.ts';
+import type { MapContext } from './map.ts';
+import { reconcileStrokes } from './strokes.ts';
 import { ATTR, parseSizing } from './dialect.ts';
 import { parseHtml, serializeNodes } from './html.ts';
 import {
@@ -430,6 +432,25 @@ async function planImport(input: MarkupImportInput): Promise<MarkupImportPlan> {
   const rootIds = (built.rootIds ?? [built.rootShapeId]) as Uuid[];
   const rootSet = new Set<string>(rootIds);
   const nodeOf = (id: string) => built.measured[built.shapeToNode.get(id as Uuid) ?? -1];
+  // data-strokes: the strokes after the first, as the editable markup prints them
+  {
+    const errors: string[] = [];
+    for (const c of changes as unknown as Array<Record<string, unknown>>) {
+      if (c['type'] !== 'add-obj') continue;
+      const value = nodeOf(c['id'] as string)?.dataAttrs[ATTR.strokes];
+      if (value === undefined) continue;
+      const obj = c['obj'] as Rec;
+      const ctx = {
+        label: `"${String(obj['name'])}"`,
+        size: { width: Number(obj['width'] ?? 0), height: Number(obj['height'] ?? 0) },
+        errors,
+        warnings,
+      } as unknown as MapContext;
+      const extras = reconcileStrokes(value, undefined, [], ctx);
+      if (extras) obj['strokes'] = [...((obj['strokes'] as Rec[] | undefined) ?? []), ...extras];
+    }
+    if (errors.length) throw new MarkupError(errors);
+  }
   if (decls)
     mainsKeepTheirSize(
       changes,

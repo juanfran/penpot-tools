@@ -38,6 +38,7 @@ import { splitChipPatterns } from './chip-split';
 import { hugOutsideLayout, planBoxLayouts, textAlignFactor } from './box-layout';
 import { planAutoMargins } from './auto-margin';
 import { resolveFillInHug, resolveStretchedHug } from '../layout/fill-in-hug';
+import { resolveStretchAlign } from '../layout/stretch-align';
 import { extractInlinePx, parseNumber } from './css';
 import { detectOcclusions } from './occlusion';
 import { detectTightFlexRows } from './tight-flex';
@@ -1075,6 +1076,10 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         `a negative margin does not widen a stretched layer in Penpot; imported with a fixed ${dim} (${Math.round((s[dim] as number) * 100) / 100}px)`,
       );
   }
+  // Penpot's CLJS layout neither adds a cross-start margin nor hugs a `fill`
+  // item's cross size under `align-items: stretch`; `start` lays out the same
+  // in both layouts without those quirks (layout/stretch-align.ts).
+  resolveStretchAlign(shapes);
   // Now that every sizing is final: a `fill` axis is not content-sized.
   for (const job of textJobs) {
     const s = shapes[job.shapeIndex];

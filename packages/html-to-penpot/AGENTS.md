@@ -197,7 +197,13 @@ inward (and becomes `layoutItemMargin` inside a layout).
 
 - Fills: every `background-image` layer (linear/radial; angles and radii
   exact for the box) then `background-color` — Penpot paints `fills[0]` on
-  top. `url()`, conic, `background-size`, repeating → warnings.
+  top. `url()`, conic, `background-size`, repeating → warnings. Gradient
+  fills carry `fillOpacity: 1` (as the editor stores them). A transparent
+  stop keeps its colour at opacity 0 (`rgba(105,17,212,0)`); the
+  `transparent` keyword (computed `rgba(0,0,0,0)`) takes its neighbour's
+  colour, two stops at its offset between two colours: browsers interpolate
+  premultiplied (its colour never shows), Penpot does not (black would fade
+  through grey). Same in the markup patch, which parses gradients here.
 - Strokes: border → `inner` (per-side widths → `strokeWidthTop/Right/Bottom/Left`,
   Penpot's `stroke-per-side`; mixed colours warned), outline → `outer`,
   `box-shadow: [inset] 0 0 0 N` → `outer` / `inner`. Other box-shadows →
@@ -435,6 +441,18 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
   The markup import adds the editor's own rule on top (`hugAxesToFix`):
   a created board that ends up hugging around `fill` children (copies sized
   after the build) is fixed at its measured size, one note.
+- **`align-items: stretch` → `start`** (`layout/stretch-align.ts`, after
+  the sizings are final): Penpot's CLJS layout (the SVG renderer, a
+  profile's default) places a `stretch` board's items without their
+  cross-start margin and hugs an item that is `fill` on its main axis as
+  0.01 across (`positions.cljc`, `bounds.cljc`), so a hugging row of
+  `flex:1; margin:12px` cards collapsed to 0.01 px. Both Penpot layouts draw
+  `start` as `stretch` otherwise (only `fill` stretches), so a board with
+  such an item (a cross-start margin; a main-axis `fill` item not `fill`
+  across, in a board hugging across) is stored `start`. The editable markup
+  shows `align-items:flex-start` and `align-self:stretch` on the `fill`
+  items; a markup patch that gives such an item a margin does the same to
+  its board (warned). `stretchAlignQuirk` is exported for it.
 - **Transformed items** of flex/grid boards (rotate, flip, scale,
   translate): CSS lays them out by their untransformed box, Penpot by their
   transformed bounds. The item becomes `<name> (layout box)`: an unrotated,

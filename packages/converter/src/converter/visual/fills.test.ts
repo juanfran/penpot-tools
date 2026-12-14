@@ -339,7 +339,7 @@ describe('fillsToOutput', () => {
     expect(result).toContain('#ff0000');
   });
 
-  it('multiple fills: the first (top) fill is the first CSS layer, as Penpot paints it', () => {
+  it('multiple image fills: fills[0] (painted on top by Penpot) is the first CSS layer', () => {
     const imageFill2: Fill = {
       fillImage: { id: 'img-2' as Uuid, width: 50, height: 50, mtype: 'image/jpeg' },
     };

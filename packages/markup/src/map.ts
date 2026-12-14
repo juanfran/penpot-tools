@@ -221,7 +221,7 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
     // Nothing to write for them: skip, write the rest (no reason to refuse).
     res.skipped = unknown;
     ctx.warnings.push(
-      `${ctx.label}: ${unknown.map((p) => (decls.has(p) ? `${p}: ${decls.get(p)}` : `${p} (removed)`)).join(', ')} skipped (no Penpot equivalent)`,
+      `${ctx.label}: ${unknown.map((p) => (decls.has(p) ? `${p}: ${decls.get(p)}` : `${p} (removed)`)).join(', ')} skipped (no Penpot equivalent)${unknown.some((p) => p.startsWith('outline')) ? '; a stroke after the first goes in data-strokes="outer 2px solid #000"' : ''}`,
     );
   }
   const t = ctx.type;
@@ -470,7 +470,7 @@ const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
  * box): angles and radii are exact on non-square boxes, `circle` stays a
  * circle. Null when the layer is not a gradient.
  */
-function parseGradient(layer: string, ctx: MapContext): Rec | null {
+export function parseGradient(layer: string, ctx: MapContext): Rec | null {
   const m = /^((?:linear|radial)-gradient)\(([\s\S]*)\)$/i.exec(layer.trim());
   if (!m) return null;
   // The importer reads computed styles: colours as rgb()/rgba().
@@ -503,7 +503,7 @@ function parseGradient(layer: string, ctx: MapContext): Rec | null {
   return out;
 }
 
-/** CSS background layers as Penpot fills: both list the top one first; the colour is the bottom (last) one. */
+/** CSS background layers, top first, as Penpot fills (bottom first). */
 function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
   const current = ((ctx.shape?.['fills'] as Fill[] | undefined) ?? []).slice();
   const layers: string[] = [];
@@ -535,7 +535,18 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
 
   const fills: Fill[] = [];
   let token: string | null = null;
-  // Penpot paints the last fill first (fills[0] on top), CSS the first layer on top.
+  let colorFill: Fill | undefined;
+  if (colorLayer !== undefined) {
+    const ref = parseVar(colorLayer);
+    if (ref) token = ctx.tokens.tokenName(ref.name);
+    const c = parseColor(resolveVars(colorLayer, ctx));
+    if (!c) ctx.errors.push(`${ctx.label}: background colour "${colorLayer}" is not a colour`);
+    else if (!(c.alpha === 0 && colorLayer.trim() === 'transparent')) {
+      colorFill = { fillColor: c.hex, fillOpacity: round(c.alpha) };
+    }
+  }
+  // CSS lists the top layer first, the colour under every layer; Penpot
+  // paints `fills[0]` on top too (its renderer draws the list reversed).
   for (const layer of layers) {
     const l = resolveVars(layer, ctx);
     const u = /^url\(\s*['"]?([^'")]*)['"]?\s*\)/.exec(l);
@@ -587,15 +598,7 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     if (c) fills.push({ fillColor: c.hex, fillOpacity: round(c.alpha) });
     else ctx.errors.push(`${ctx.label}: background layer "${layer}" is not supported`);
   }
-  if (colorLayer !== undefined) {
-    const ref = parseVar(colorLayer);
-    if (ref) token = ctx.tokens.tokenName(ref.name);
-    const c = parseColor(resolveVars(colorLayer, ctx));
-    if (!c) ctx.errors.push(`${ctx.label}: background colour "${colorLayer}" is not a colour`);
-    else if (!(c.alpha === 0 && colorLayer.trim() === 'transparent')) {
-      fills.push({ fillColor: c.hex, fillOpacity: round(c.alpha) });
-    }
-  }
+  if (colorFill) fills.push(colorFill);
   // Keep library colour refs of fills whose colour did not change.
   const out = fills.map((f, i) => {
     const cur = current[i];
