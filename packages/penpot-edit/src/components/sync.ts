@@ -23,6 +23,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
 import { toCamel } from '@penpot-tools/penpot-model';
+import { resizeShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
 import { closeAttrs, resolveSyncGroup, SYNC_ATTRS } from '../apply/touched.ts';
 import { deepEqual } from '../apply/util.ts';
 import { layerPath } from '../diff.ts';
@@ -201,9 +202,11 @@ function groupParents(objects: Objects, id: Uuid): Uuid[] {
 function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
   const { b, pageId } = ctx;
   const omit = !ctx.reset;
-  const origin = reposition(ctx, main) as Rec;
   const dest = inst as Rec;
   const touched = touchedOf(inst);
+  const origin = omit
+    ? withOwnTextSize(reposition(ctx, main) as Rec, dest, touched)
+    : (reposition(ctx, main) as Rec);
   const ops: ObjOperation[] = [];
   for (const attr of UPDATABLE_ATTRS) {
     const group =
@@ -292,6 +295,34 @@ function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
       { ignoreTouched: true, force: true },
     );
   }
+}
+
+/**
+ * Penpot `with-own-text-size` (2.20): a copy text whose content group is
+ * touched keeps its own size on the axes its content sets (auto-width: both,
+ * auto-height: height; not an axis where it fills its layout parent), so the
+ * main's size there is no change to sync. Its position, rotation and other
+ * axis still follow the main. Without it the sync shrank an overridden longer
+ * label to the main's box, and its hugging copy with it, until something
+ * measured the text again (nothing did when measurement failed: clipped).
+ * The grow type is the one the copy ends with (its own when that group is
+ * touched).
+ */
+function withOwnTextSize(origin: Rec, dest: Rec, touched: readonly string[]): Rec {
+  if (dest['type'] !== 'text' || origin['type'] !== 'text') return origin;
+  if (!touched.includes('content-group')) return origin;
+  const growGroup = resolveSyncGroup('text', 'growType');
+  const grow = growGroup && touched.includes(growGroup) ? dest['growType'] : origin['growType'];
+  const ownW = grow === 'auto-width' && dest['layoutItemHSizing'] !== 'fill';
+  const ownH =
+    (grow === 'auto-width' || grow === 'auto-height') && dest['layoutItemVSizing'] !== 'fill';
+  if (!ownW && !ownH) return origin;
+  const sr = origin['selrect'] as Rec;
+  const own = dest['selrect'] as Rec;
+  const width = ownW ? Number(own['width']) : Number(sr['width']);
+  const height = ownH ? Number(own['height']) : Number(sr['height']);
+  if (width === Number(sr['width']) && height === Number(sr['height'])) return origin;
+  return { ...origin, ...resizeShape(origin as unknown as StoredGeometry, width, height) };
 }
 
 function withoutKeys(v: unknown): unknown {
