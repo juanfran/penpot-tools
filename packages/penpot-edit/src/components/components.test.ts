@@ -357,6 +357,24 @@ describe('overrides, reset, detach', () => {
     };
   }
 
+  it('override width / height on a hugging copy switches that axis to fix (as edit resize)', () => {
+    const { file, pageId, ids } = kit();
+    const inst = planInstantiate(file, null, ids['btnComp']!, { pageId, x: 0, y: 1000 });
+    const post = apply(file, inst);
+    Object.assign(objectsOf(post, pageId)[inst.copyId]!, {
+      layoutItemHSizing: 'auto',
+      layoutItemVSizing: 'auto',
+    });
+    const plan = planOverride(post, inst.copyId, { width: 260 });
+    const after = objectsOf(apply(post, plan), pageId)[inst.copyId]!;
+    expect((after['selrect'] as Rec)['width']).toBeCloseTo(260);
+    expect(after['layoutItemHSizing']).toBe('fix');
+    expect(after['layoutItemVSizing']).toBe('auto');
+    expect(plan.warnings).toEqual(
+      expect.arrayContaining([expect.stringMatching(/sizing switched to fix/)]),
+    );
+  });
+
   it('override marks the touched groups; text keeps font ids', () => {
     const c = withCopy();
     let file = c.file;

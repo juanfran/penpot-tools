@@ -562,7 +562,7 @@ function cloneTree(
   for (const set of all.filter((x) => ctx.shape(x)?.['isVariantContainer'] === true)) {
     const n = [...newComponent.keys()].filter((m) => ctx.shape(m)?.parentId === set).length;
     ctx.warn(
-      `variant set ${ctx.describe(set)} duplicated as a new set ${idsMap.get(set)} of ${n} variant${n === 1 ? '' : 's'} with their own components, named as the original (rename it: components {op:"rename-variant-set"})`,
+      `variant set ${ctx.describe(set)} duplicated as a new set ${idsMap.get(set)} of ${n} variant${n === 1 ? '' : 's'} with their own components, named as the original (rename it: components {op:"rename-variant-set", component:"${idsMap.get(set)}", name})`,
     );
   }
   if (mainTree.has(id)) {

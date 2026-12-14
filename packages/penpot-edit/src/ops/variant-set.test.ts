@@ -3,6 +3,8 @@ import { applyChanges } from '../apply/index.ts';
 import {
   planCombineAsVariants,
   planCreateComponent,
+  planRenameVariantSet,
+  resolveComponentRef,
   variantComponents,
 } from '../components/index.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
@@ -132,6 +134,19 @@ describe('edit on a variant set', () => {
       expect(m['componentId']).not.toBe(was['componentId']);
     });
     expect(plan.warnings.join('\n')).toMatch(/duplicated as a new set .* of 2 variants/);
+  });
+
+  it('the id the duplicate reports names the new set (rename-variant-set takes it)', () => {
+    const s = scene();
+    const plan = planEdit(s.f, { pageId: s.p, ops: [{ op: 'duplicate', ids: s.set }] });
+    const post = roundTrip(s.f, plan);
+    const dupId = /new set ([0-9a-f-]{36})/.exec(plan.warnings.join('\n'))![1]!;
+    const r = resolveComponentRef(post, [], { component: dupId });
+    expect(r.component.variantId).toBe(dupId);
+    const renamed = roundTrip(post, planRenameVariantSet(post, dupId as Uuid, 'Btn copy'));
+    const o = renamed.data.pagesIndex[s.p]!.objects as Record<string, Record<string, any>>;
+    expect(o[dupId]!['name']).toBe('Btn copy');
+    expect(o[s.set]!['name']).not.toBe('Btn copy');
   });
 
   it('a board holding a set duplicates the set with it; a variant alone is still refused', () => {

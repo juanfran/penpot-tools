@@ -253,6 +253,22 @@ export function planOverride(
       Number(geo['width'] ?? cur.width),
       Number(geo['height'] ?? cur.height),
     );
+    // a hand-set size turns fill/auto sizing into fix (Penpot's measures
+    // panel, as `edit resize`), unless the call sets the sizing itself
+    const sr = (shape['selrect'] as { width?: number; height?: number } | undefined) ?? {};
+    const sizing: Rec = {};
+    for (const [axis, key, was] of [
+      ['width', 'layoutItemHSizing', sr.width ?? shape.width],
+      ['height', 'layoutItemVSizing', sr.height ?? shape.height],
+    ] as const) {
+      if (!(axis in geo) || key in rest) continue;
+      if (Math.abs(Number(geo[axis]) - Number(was)) <= 1e-9) continue;
+      if (['fill', 'auto'].includes(String(shape[key]))) sizing[key] = 'fix';
+    }
+    if (Object.keys(sizing).length) {
+      b.setAttrs(pageId, copyShapeId, sizing);
+      b.warn(`"${String(shape.name)}": sizing switched to fix because its size was set by hand`);
+    }
   }
   if ('x' in geo || 'y' in geo) {
     const cur = b.shape(pageId, copyShapeId)!;

@@ -488,7 +488,7 @@ Read back prints the same attributes.
 
 \`components({ ops })\`, up to 200 ops, in order; \`component\` = name (\`Path / Name\`), id, or
 \`"$N"\` (made by op N); \`ids\`/\`id\` = shapes (or \`"$N"\`). An id or \`"$N"\` is
-that exact component (a variant too); a variant set's name means the set: add
+that exact component (a variant too); a variant set's name or id means the set: add
 \`variant\` ("Prop=Value") or the default variant is used (a warning says so).
 Placement: \`penpot://guide/layout\`.
 
@@ -496,7 +496,7 @@ Placement: \`penpot://guide/layout\`.
 | --- | --- |
 | create | \`ids\` or \`selector\` (one board becomes the main; several get wrapped), \`name\` |
 | instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\` (default: the \`above\`/\`below\` sibling's), \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (see Placement), \`libraryFileId\`. Many copies: \`data-component\` in \`write_markup\` |
-| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr or the CSS names edit set reads, \`radius\`, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (children follow constraints), \`color\` (hex or colour token name: recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)) |
+| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr or the CSS names edit set reads, \`radius\`, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (children follow constraints; a hugging / fill axis becomes fix, warned), \`color\` (hex or colour token name: recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)) |
 | reset / detach | \`id\` (copy root), \`layer\` (reset: a nested copy inside it) |
 | swap | \`id\` (copy), \`layer\` (nested copy inside it, as override), \`component\`, \`variant\`, \`keepOverrides\` (default true; false = plain swap) |
 | switch-variant | \`id\`, \`layer\`, \`property\` (name), \`value\` (several: \`data-variant\` in write_markup) |
@@ -829,7 +829,7 @@ In markup a token is \`var(--name)\` with every \`.\` of its name turned into
 | rename-set-group / delete-set-group | \`path\` (group, \`a/b\`), \`newName\` |
 | create-theme / update-theme / delete-theme | \`group\`, \`name\`, \`sets\` / \`theme\` |
 | activate-theme / deactivate-theme / activate-set / deactivate-set | \`theme\` (\`Group/Name\`, or \`Name\` when one group has it) / \`set\` |
-| import-dtcg | \`json\` (DTCG / Tokens Studio document), \`setName\`, \`activate\`: unset applies the document's \`$metadata\` active themes / sets; \`true\` without \`$metadata\` switches the imported sets on by hand (Penpot's set toggle: the active themes go off, their sets stay on); \`false\` changes no activation |
+| import-dtcg | \`json\` (DTCG / Tokens Studio document), \`format\` (\`auto\`: one set unless \`$themes\`/\`$metadata\`; \`multi\`: each top-level key is a set; \`single\`), \`setName\`, \`activate\`: unset applies the document's \`$metadata\` active themes / sets; \`true\` without \`$metadata\` switches the imported sets on by hand (Penpot's set toggle: the active themes go off, their sets stay on); \`false\` changes no activation |
 | apply | \`ids\` or \`selector\`, \`token\`, \`attributes\` (default per type: fill, r1..r4, …) |
 | unapply | \`ids\` or \`selector\`, \`token\` and/or \`attributes\` |
 | link-matching | \`ids\`/\`selector\` (subtrees; default the page), \`kinds\` (color radius spacing stroke-width typography font-size), \`library\` (default true): links each hand-set value lint reports with a single fix — exactly one token, same value in every theme; else one library colour / typography whose values every run has. Nothing visible changes. Mixed sides (padding 32/40) link side by side. Ambiguous, theme-specific, mixed and translucent values (a colour token sets opacity too) are listed, not linked. \`lint\` ends with the exact call (\`fix: tokens(…)\`) |

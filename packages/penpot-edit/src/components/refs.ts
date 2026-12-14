@@ -86,7 +86,9 @@ export function resolveComponentRef(
     (x) => componentFullName(x.c).toLowerCase() === want.toLowerCase(),
     (x) => x.c.name.toLowerCase() === want.toLowerCase(),
   ];
-  let matches = byId ? [byId] : [];
+  // A variant set's id (its container's, as `edit duplicate` reports a new
+  // set) names the set, as its name does.
+  let matches = byId ? [byId] : all.filter((x) => x.c.variantId === ref.component);
   for (const t of tiers) {
     if (matches.length) break;
     matches = all.filter(t);
