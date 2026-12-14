@@ -236,8 +236,8 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
           ctx.errors.push(`${ctx.label}: groups have no fill in Penpot; use a board`);
         } else {
           mapFills(decls, ctx, res);
-          const inert = ['background-size', 'background-position', 'background-repeat'].filter(
-            (p) => changed.has(p),
+          const inert = INERT_BACKGROUND.filter(
+            (p) => changed.has(p) && decls.has(p) && !neutralBackground(p, decls),
           );
           if (inert.length && ctx.shape) {
             ctx.warnings.push(
@@ -473,11 +473,12 @@ const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
 export function parseGradient(layer: string, ctx: MapContext): Rec | null {
   const m = /^((?:linear|radial)-gradient)\(([\s\S]*)\)$/i.exec(layer.trim());
   if (!m) return null;
-  // The importer reads computed styles: colours as rgb()/rgba().
+  // The importer reads computed styles: every colour as the browser
+  // serializes it, `rgba(r, g, b, a)` (`.5`, `50%`, `rgb(r g b / a)`, hsl(),
+  // hex and names normalised here, as Chromium does for the import).
   const args = splitTopLevel(m[2]!, ',').map((part) =>
     splitTopLevel(part.trim(), ' ')
       .map((tok) => {
-        if (/^rgba?\(/i.test(tok)) return tok;
         const c = parseColor(tok);
         if (!c) return tok;
         const h = c.hex.replace('#', '');
@@ -501,6 +502,37 @@ export function parseGradient(layer: string, ctx: MapContext): Rec | null {
     color: String(st['color']).toLowerCase(),
   }));
   return out;
+}
+
+const INERT_BACKGROUND = ['background-size', 'background-position', 'background-repeat'];
+
+/**
+ * Per-layer values that draw a layer as Penpot does (what the read-back
+ * prints: `auto` / `0% 0%` / `repeat` for a gradient, which fills the box
+ * whatever its position or repeat; `cover` / `center` / `no-repeat` for an
+ * image). Removing them or writing them changes nothing: not warned.
+ */
+const NEUTRAL_GRADIENT: Record<string, RegExp> = {
+  'background-size': /^(auto|auto auto|cover|100%|100% 100%)$/,
+  'background-position': /.*/,
+  'background-repeat': /.*/,
+};
+const NEUTRAL_IMAGE: Record<string, RegExp> = {
+  'background-size': /^(cover|100% 100%)$/,
+  'background-position': /^(center|center center|50% 50%)$/,
+  'background-repeat': /^(no-repeat|no-repeat no-repeat)$/,
+};
+
+function neutralBackground(prop: string, decls: DeclMap): boolean {
+  const images = splitTopLevel(
+    decls.get('background-image') ?? decls.get('background') ?? '',
+    ',',
+  ).map((l) => /url\(/i.test(l));
+  return splitTopLevel(decls.get(prop)!, ',').every((v, i) => {
+    const isImage = images.length ? images[i % images.length]! : false;
+    const re = (isImage ? NEUTRAL_IMAGE : NEUTRAL_GRADIENT)[prop]!;
+    return re.test(v.trim().toLowerCase().replace(/\s+/g, ' '));
+  });
 }
 
 /** CSS background layers, top first, as Penpot fills (bottom first). */
