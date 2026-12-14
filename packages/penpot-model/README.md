@@ -166,6 +166,10 @@ engine must check it against its replica.
 - Both JSON and Transit bodies go through the same schema decoder, which
   only coerces typed slots (see "Typed Transit writes"). Transit map keys are
   taken verbatim, so they must be kebab keywords.
+- Plugin-data namespaces are keywords chosen by the plugin (`:my-plugin`,
+  `:camelNs`): the JSON API camelCases them, which loses the name. `getFile`'s
+  Transit decode keeps them as written and the encoder writes them back
+  unchanged (`keyword-verbatim` map keys), so a namespace round-trips.
 - In compact Transit a tag (`~#point`) takes its cache code before the
   strings inside its value; getting this order wrong makes Penpot resolve
   later `^` codes to other keys.
