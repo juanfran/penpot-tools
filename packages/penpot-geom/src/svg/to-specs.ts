@@ -44,9 +44,19 @@ export interface SpecStrokeProps {
   /** SVG strokes straddle the outline. */
   strokeAlignment: 'center';
   strokeStyle: 'solid' | 'dashed';
-  strokeCapStart?: 'round' | 'square';
-  strokeCapEnd?: 'round' | 'square';
+  strokeCapStart?: StrokeCap;
+  strokeCapEnd?: StrokeCap;
 }
+
+/** Penpot's stroke caps (paths: open ends only). */
+export type StrokeCap =
+  | 'round'
+  | 'square'
+  | 'line-arrow'
+  | 'triangle-arrow'
+  | 'square-marker'
+  | 'circle-marker'
+  | 'diamond-marker';
 
 /** Penpot keeps these SVG-only attributes under `svgAttrs` (read by both renderers). */
 export interface SpecSvgAttrs {
@@ -773,6 +783,70 @@ function paintToken(
   return undefined;
 }
 
+/**
+ * A `marker-start` / `marker-end` as one of Penpot's stroke caps, read from
+ * the marker's first shape (the converter's own markers read back exactly):
+ * a circle / ellipse → `circle-marker`, a rect → `square-marker`, a closed
+ * path / polygon of 3 points → `triangle-arrow`, of 4 with its points on the
+ * middle of its box's sides → `diamond-marker` (else `square-marker`), an
+ * open path / polyline (a chevron) or the converter's 6-point outline →
+ * `line-arrow`. Anything else is the nearest (`approx` says what was read).
+ */
+function markerCap(value: string, ctx: Ctx): { cap: StrokeCap; approx?: string } | null {
+  const id = /^url\(\s*['"]?#([^'")]+)['"]?\s*\)$/.exec(value.trim())?.[1];
+  const marker = id ? ctx.ids.get(id) : undefined;
+  if (!marker || stripPrefix(marker.name) !== 'marker') return null;
+  const shape = marker.children.find(
+    (c): c is XmlElement =>
+      c.type === 'element' &&
+      ['path', 'polygon', 'polyline', 'circle', 'ellipse', 'rect', 'line'].includes(
+        stripPrefix(c.name),
+      ),
+  );
+  if (!shape) return null;
+  const tag = stripPrefix(shape.name);
+  if (tag === 'circle' || tag === 'ellipse') return { cap: 'circle-marker' };
+  if (tag === 'rect') return { cap: 'square-marker' };
+  if (tag === 'line') return { cap: 'line-arrow', approx: 'a line' };
+  let pts: Point[] = [];
+  let closed = tag === 'polygon';
+  if (tag === 'path') {
+    const segs = parsePathData(shape.attrs.d ?? '');
+    closed = segs.some((sg) => sg.command === 'close-path');
+    for (const sg of segs)
+      if (sg.command !== 'close-path') pts.push({ x: sg.params.x, y: sg.params.y });
+  } else {
+    const n = (shape.attrs.points ?? '')
+      .trim()
+      .split(/[\s,]+/)
+      .map(Number);
+    for (let i = 0; i + 1 < n.length; i += 2) pts.push({ x: n[i]!, y: n[i + 1]! });
+  }
+  // drop a closing point repeated on the first
+  const same = (a: Point, b: Point) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
+  if (pts.length > 1 && same(pts[0]!, pts[pts.length - 1]!)) {
+    pts = pts.slice(0, -1);
+    closed = true;
+  }
+  const fill = (shape.attrs.fill ?? '').trim();
+  if (!closed || fill === 'none')
+    return { cap: 'line-arrow', ...(closed ? { approx: 'an unfilled outline' } : {}) };
+  if (pts.length === 3) return { cap: 'triangle-arrow' };
+  if (pts.length === 6) return { cap: 'line-arrow' };
+  if (pts.length === 4) {
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const mid = (p: Point) =>
+      (Math.abs(p.x - (x0 + x1) / 2) < 1e-6 &&
+        (Math.abs(p.y - y0) < 1e-6 || Math.abs(p.y - y1) < 1e-6)) ||
+      (Math.abs(p.y - (y0 + y1) / 2) < 1e-6 &&
+        (Math.abs(p.x - x0) < 1e-6 || Math.abs(p.x - x1) < 1e-6));
+    return { cap: pts.every(mid) ? 'diamond-marker' : 'square-marker' };
+  }
+  return { cap: 'triangle-arrow', approx: `a ${pts.length}-point shape` };
+}
+
 /** The corners of a box pushed out by `d` on every side (a stroke's reach). */
 function outset(pts: readonly Point[], d: number): Point[] {
   if (d <= 0) return [...pts];
@@ -878,7 +952,22 @@ function buildPaints(
     if (t) tokens.stroke = t;
   }
   for (const m of ['marker-start', 'marker-mid', 'marker-end'] as const) {
-    if (inh[m] && inh[m] !== 'none') ctx.warnings.add(`svg: ${m} not supported, markers dropped`);
+    const v = inh[m];
+    if (!v || v === 'none') continue;
+    const cap = m !== 'marker-mid' && opts.openPath ? markerCap(v, ctx) : null;
+    const stroke = strokes[0];
+    if (cap && stroke) {
+      if (m === 'marker-start') stroke.strokeCapStart = cap.cap;
+      else stroke.strokeCapEnd = cap.cap;
+      if (cap.approx)
+        ctx.warnings.add(`svg: ${m} ${v} drawn as Penpot's ${cap.cap} stroke cap (${cap.approx})`);
+      continue;
+    }
+    ctx.warnings.add(
+      m === 'marker-mid'
+        ? 'svg: marker-mid not supported (Penpot has caps on the ends only), dropped'
+        : `svg: ${m} ${v} dropped (${!stroke ? 'no stroke' : !opts.openPath ? 'Penpot caps only open paths' : 'not a marker it can read'}); Penpot's stroke caps: line-arrow, triangle-arrow, square-marker, circle-marker, diamond-marker, round, square`,
+    );
   }
   return {
     fills,

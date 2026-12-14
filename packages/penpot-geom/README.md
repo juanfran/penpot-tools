@@ -204,7 +204,13 @@ below …`), as the browser draws it; checked against Chromium in
 - Paint: `fill`, `stroke`, `stroke-width` (scaled by √|det|; not with
   `vector-effect: non-scaling-stroke`), `opacity` (layer opacity),
   `fill-opacity`, `stroke-opacity`, colour alpha, `fill-rule`,
-  `stroke-linecap` (open paths only, as Penpot), `stroke-linejoin`,
+  `stroke-linecap` (open paths only, as Penpot), `marker-start` /
+  `marker-end` → Penpot's arrow / marker caps (`markerCap`: the marker's
+  first shape — circle → `circle-marker`, rect → `square-marker`, closed
+  3 points → `triangle-arrow`, 4 on its box's side middles →
+  `diamond-marker`, open / 6-point outline → `line-arrow`; the converter's
+  own markers read back exactly; `marker-mid` and unreadable markers warned
+  with the caps Penpot has), `stroke-linejoin`,
   `currentColor` (resolves the CSS `color` property, initial value = the
   `currentColor` option), `display: none`/`visibility: hidden` → `hidden`,
   `mix-blend-mode`. Sources: presentation attributes < `<style>` rules
@@ -213,7 +219,7 @@ below …`), as the browser draws it; checked against Chromium in
 - Gradients (`fill`/`stroke` = `url(#id)` to a `<linearGradient>` /
   `<radialGradient>`) → `fillColorGradient` / `strokeColorGradient`, see
   [Gradients](#gradients).
-- Warned, never silently dropped: patterns, `clip-path`, `mask`, `filter`, markers, `text`, `image`,
+- Warned, never silently dropped: patterns, `clip-path`, `mask`, `filter`, markers it cannot read, `text`, `image`,
   `use`, `foreignObject`, `stroke-dasharray` (→ `strokeStyle: 'dashed'`),
   unsupported selectors/at-rules, unknown elements, malformed data.
 
@@ -290,6 +296,6 @@ not warned when the shape lies inside t ∈ [0, 1]), more than 16 stops.
 - No visual check through Penpot's renderer (needs a session cookie; the
   conformance script checks stored data only).
 - SVG gradient focal points and reflect/repeat spreads are approximated (warned).
-- `<use>`, `<text>`, `<image>`, masks, clip paths and markers are reported,
+- `<use>`, `<text>`, `<image>`, masks, clip paths and markers other than end caps are reported,
   not converted.
 - Boolean path algebra is not implemented (the backend computes it).

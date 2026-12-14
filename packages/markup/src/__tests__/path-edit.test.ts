@@ -339,4 +339,24 @@ describe('path edits: tokens, viewBox, rotated ancestors', () => {
       patch(file, again.replace('stop-color="#113d4e"', 'stop-color="#000000"')),
     ).rejects.toThrow(refused);
   });
+
+  it('caps: an arrow marker on a path is an arrow cap, and reads back unchanged (designer report 4.4)', async () => {
+    const { file, line } = await scene();
+    const m = await read(file);
+    const svg = svgOf(m, line);
+    const withArrow = svg
+      .replace(
+        /<path /,
+        '<defs><marker id="a" viewBox="0 0 6 6" refX="3" refY="3" orient="auto-start-reverse"><path d="M 0 0 L 6 3 L 0 6 z" fill="#00aa00"/></marker></defs><path ',
+      )
+      .replace('stroke-width="2"', 'stroke-width="2" stroke-linecap="round" marker-end="url(#a)"');
+    const p = await patch(file, m.replace(svg, withArrow));
+    const mod = p.changes.find((c) => c.type === 'mod-obj' && (c as Mod).id === line) as Mod;
+    const strokes = mod.operations.find((o) => o.attr === 'strokes')!.val as Rec[];
+    expect(strokes[0]).toMatchObject({ strokeCapStart: 'round', strokeCapEnd: 'triangle-arrow' });
+    applyChanges(file, p.changes);
+    const back = await read(file);
+    expect(svgOf(back, line)).toMatch(/marker-end:url\(#marker-/);
+    expect((await patch(file, back)).changes).toEqual([]);
+  });
 });
