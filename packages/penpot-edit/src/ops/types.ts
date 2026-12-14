@@ -68,6 +68,16 @@ export interface RotateOp extends Target {
   to?: number;
 }
 
+/**
+ * Penpot's flip (Shift+H / Shift+V): the targets mirrored together across
+ * the centre of the box around them, children with them. `horizontal`
+ * mirrors left↔right (toggles `flipX`), `vertical` top↔bottom (`flipY`).
+ */
+export interface FlipOp extends Target {
+  op: 'flip';
+  axis: 'horizontal' | 'vertical';
+}
+
 /** Where a shape lands in its parent's layer list. */
 export interface Placement {
   /**
@@ -297,6 +307,17 @@ export interface SetProps {
   exports?: ExportInput[];
   /** Boards: left out of view mode's board list (Penpot's "Show in view mode" off). */
   hideInViewer?: boolean;
+  /** Mirror the layer (and its children) across its own centre on its own x / y axis to match. */
+  flipX?: boolean;
+  flipY?: boolean;
+  /**
+   * Boards: the whole list of layout grids (`[]` / `null` = none): Penpot's
+   * `{type, display, params}` or `{type: 'column' | 'row' | 'square', size?,
+   * gutter?, margin?, itemLength?, align?, color?, opacity?, display?}`.
+   */
+  grids?: unknown[] | null;
+  /** `{namespace: {key: "value" | null}}`, merged key by key (`null` removes a key). */
+  pluginData?: Record<string, Record<string, string | null>>;
 }
 
 export interface SetOp extends Target {
@@ -317,6 +338,7 @@ export type EditOp =
   | MoveOp
   | ResizeOp
   | RotateOp
+  | FlipOp
   | ReparentOp
   | ReorderOp
   | DeleteOp

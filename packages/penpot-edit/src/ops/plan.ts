@@ -10,7 +10,14 @@ import { ALL_NOOP, noopOpsWarning, targetsLabel, type NoopOp } from '../noop.ts'
 import type { GridCellPlace } from './tree.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { finalizePlan, PlanContext, PlanError, runLabelled } from './context.ts';
-import { centerOf, GeometryEdit, translation } from './geometry.ts';
+import {
+  centerOf,
+  GeometryEdit,
+  mirror,
+  ownMirror,
+  selectionCenter,
+  translation,
+} from './geometry.ts';
 import { booleanOp, flattenOp, maskOp, unmaskOp } from './bool-mask.ts';
 import {
   addExport,
@@ -40,6 +47,7 @@ const OP_KINDS = new Set([
   'move',
   'resize',
   'rotate',
+  'flip',
   'reparent',
   'reorder',
   'delete',
@@ -279,6 +287,27 @@ function runOp(
       geo.commit();
       return [];
     }
+    case 'flip': {
+      const axis = op.axis;
+      if (axis !== 'horizontal' && axis !== 'vertical')
+        ctx.fail(
+          "axis: expected 'horizontal' (mirror left↔right, flipX) or 'vertical' (top↔bottom, flipY)",
+        );
+      // Penpot leaves variant sets out of a flip (their variants can be flipped)
+      const list = cleanLoops(ctx, ids).filter((id) => {
+        if (ctx.need(id)['isVariantContainer'] !== true) return true;
+        ctx.warn(
+          `${ctx.describe(id)} is a variant set: not flipped (as Penpot); flip its variants instead`,
+        );
+        return false;
+      });
+      if (!list.length) return [];
+      const m = mirror(axis, selectionCenter(list.map((id) => ctx.need(id))));
+      const geo = new GeometryEdit(ctx);
+      for (const id of list) geo.transformTree(id, m);
+      geo.commit();
+      return [];
+    }
     case 'reparent': {
       const parent = op.parent === 'root' ? ROOT_ID : resolveOne(ctx, op.parent, results);
       reparent(ctx, ids, parent, placement(ctx, op, results), {
@@ -390,11 +419,37 @@ function runOp(
           ...ids.filter((id) => ctx.shape(id)?.['isVariantContainer'] === true),
           ...ids.filter((id) => ctx.shape(id)?.['isVariantContainer'] !== true),
         ];
-      for (const id of ids) applySetProps(ctx, id, props, setOpts);
+      for (const id of ids) {
+        setFlips(ctx, id, props);
+        applySetProps(ctx, id, props, setOpts);
+      }
       return [];
     }
     case 'remeasure':
       return [];
+  }
+}
+
+/**
+ * `set` `flipX` / `flipY`: the flag is geometry (the transform matrix and
+ * every descendant), so a layer whose flag differs is mirrored across its
+ * own centre on its own axis; one that already has it is left alone.
+ */
+function setFlips(ctx: PlanContext, id: Uuid, props: Record<string, unknown>): void {
+  for (const [key, axis] of [
+    ['flipX', 'x'],
+    ['flipY', 'y'],
+  ] as const) {
+    if (!(key in props)) continue;
+    const s = ctx.need(id);
+    if (s['isVariantContainer'] === true) {
+      ctx.warn(`${key} not set on ${ctx.describe(id)}: a variant set is not flipped (as Penpot)`);
+      continue;
+    }
+    if (!!s[key] === props[key]) continue;
+    const geo = new GeometryEdit(ctx);
+    geo.transformTree(id, ownMirror(s, axis));
+    geo.commit();
   }
 }
 

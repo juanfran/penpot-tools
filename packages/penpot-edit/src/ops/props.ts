@@ -102,6 +102,11 @@ export const SET_KEYS: readonly string[] = [
   ...ITEM_KEYS,
   'exports',
   'hideInViewer',
+  // geometry: mirrored by the planner (`setFlips`), not written as plain attributes
+  'flipX',
+  'flipY',
+  'grids',
+  'pluginData',
 ];
 
 const RADIUS_TYPES = new Set(['rect', 'frame', 'image']);
@@ -200,6 +205,11 @@ export function checkSetProps(ctx: PlanContext, props: unknown): Rec {
   }
   if (p['hideInViewer'] !== undefined && typeof p['hideInViewer'] !== 'boolean')
     ctx.fail('props.hideInViewer: expected a boolean');
+  for (const k of ['flipX', 'flipY'])
+    if (p[k] !== undefined && typeof p[k] !== 'boolean')
+      ctx.fail(`props.${k}: expected true or false (the layer is mirrored to match)`);
+  if (p['grids'] !== undefined) p['grids'] = normalizeGrids(ctx, p['grids']);
+  if (p['pluginData'] !== undefined) checkPluginData(ctx, p['pluginData'], 'props.pluginData');
   if (p['text'] !== undefined && typeof p['text'] !== 'string')
     ctx.fail('props.text: expected a string');
   checkFontProps(ctx, p);
@@ -217,7 +227,7 @@ export function checkSetProps(ctx: PlanContext, props: unknown): Rec {
   }
   const errors: string[] = [];
   for (const [k, v] of Object.entries(p)) {
-    if (k === 'text' || k === 'appliedTokens' || v === null) continue;
+    if (k === 'text' || k === 'appliedTokens' || k === 'pluginData' || v === null) continue;
     if ((FONT_KEYS as readonly string[]).includes(k)) continue;
     const schema = shapeAttrSchemas[k];
     if (!schema) continue;
@@ -263,6 +273,12 @@ export function applySetProps(
     byValue.add(k);
   }
   if ('exports' in props) attrs['exports'] = props['exports'] ?? [];
+  if ('grids' in props) {
+    // Penpot's board options: layout grids are a board's (`frame_grid.cljs`)
+    if (s.type !== 'frame') skip('grids', 'only boards have layout grids');
+    else attrs['grids'] = props['grids'];
+  }
+  if ('pluginData' in props) emitPluginData(ctx, id, props['pluginData'] as PluginDataInput);
   if ('hideInViewer' in props) {
     if (s.type !== 'frame') skip('hideInViewer', 'only boards are listed in view mode');
     // Penpot's `change-show-in-viewer` stores the flag either way
@@ -854,4 +870,162 @@ export function setFlag(
     if (op === 'hide' || op === 'show') ctx.mod(id, { hidden: op === 'hide' });
     else for (const d of [id, ...ctx.descendants(id)]) ctx.mod(d, { blocked: op === 'lock' });
   }
+}
+
+// ---------------------------------------------------------------------------
+// Layout grids (board guides): `grids`
+// ---------------------------------------------------------------------------
+
+/** Penpot `default-grid-params` (common/types/grid.cljc) with `colors/info` / `default-layout`. */
+const GRID_DEFAULTS: Record<'square' | 'column' | 'row', Rec> = {
+  square: { size: 16, color: { color: '#59B9E2', opacity: 0.4 } },
+  column: {
+    size: 12,
+    type: 'stretch',
+    itemLength: null,
+    gutter: 8,
+    margin: 0,
+    color: { color: '#DE4762', opacity: 0.1 },
+  },
+  row: {
+    size: 12,
+    type: 'stretch',
+    itemLength: null,
+    gutter: 8,
+    margin: 0,
+    color: { color: '#DE4762', opacity: 0.1 },
+  },
+};
+
+const GRID_FLAT = ['size', 'gutter', 'margin', 'itemLength', 'align', 'color', 'opacity'] as const;
+
+/**
+ * `grids`: the whole list of a board's layout grids (`[]` / `null` = none).
+ * Each entry is Penpot's own `{type, display, params}` or the flat form
+ * `{type, size?, gutter?, margin?, itemLength?, align?, color?, opacity?,
+ * display?}` (`align` is the params' `type`: stretch | left | center |
+ * right). Missing params take the page's default grid of that type, else
+ * Penpot's defaults, as the editor's "add grid" does.
+ */
+function normalizeGrids(ctx: PlanContext, v: unknown): Rec[] {
+  if (v === null) return [];
+  if (!Array.isArray(v))
+    ctx.fail(
+      "props.grids: expected a list of grids ([] = none), e.g. [{type:'column', size:12, gutter:16, margin:24}]",
+    );
+  const page = ctx.work.data.pagesIndex[ctx.pageId] as unknown as
+    | { defaultGrids?: Record<string, Rec> }
+    | undefined;
+  return (v as unknown[]).map((g, i) => {
+    const at = `props.grids[${i}]`;
+    if (!g || typeof g !== 'object' || Array.isArray(g)) ctx.fail(`${at}: expected an object`);
+    const e = g as Rec;
+    const type = e['type'];
+    if (type !== 'column' && type !== 'row' && type !== 'square')
+      ctx.fail(`${at}.type: expected 'column', 'row' or 'square'`);
+    const t = type as 'column' | 'row' | 'square';
+    const known = new Set(['type', 'display', 'params', ...GRID_FLAT]);
+    const unknown = Object.keys(e).filter((k) => !known.has(k));
+    if (unknown.length)
+      ctx.fail(
+        `${at}: unknown key(s) ${unknown.join(', ')} (a grid is {type, display?, params?} or {type, ${GRID_FLAT.join('?, ')}?, display?})`,
+      );
+    if (e['display'] !== undefined && typeof e['display'] !== 'boolean')
+      ctx.fail(`${at}.display: expected a boolean (shown in the editor)`);
+    const flat = GRID_FLAT.filter((k) => e[k] !== undefined);
+    if (flat.length && e['params'] !== undefined)
+      ctx.fail(`${at}: give params or the flat keys (${flat.join(', ')}), not both`);
+    const params: Rec = structuredClone({
+      ...GRID_DEFAULTS[t],
+      ...page?.defaultGrids?.[t],
+    });
+    if (e['params'] !== undefined) {
+      if (!e['params'] || typeof e['params'] !== 'object')
+        ctx.fail(`${at}.params: expected an object`);
+      Object.assign(params, e['params']);
+    } else {
+      for (const k of ['size', 'gutter', 'margin', 'itemLength'] as const)
+        if (e[k] !== undefined) params[k] = e[k];
+      if (e['align'] !== undefined) {
+        if (t === 'square') ctx.fail(`${at}.align: a square grid has no alignment`);
+        params['type'] = e['align'];
+      }
+      if (e['color'] !== undefined || e['opacity'] !== undefined) {
+        const c = e['color'];
+        const base = params['color'] as Rec;
+        params['color'] =
+          typeof c === 'string'
+            ? { color: c, opacity: e['opacity'] ?? base['opacity'] }
+            : c && typeof c === 'object'
+              ? {
+                  ...base,
+                  ...(c as Rec),
+                  ...(e['opacity'] !== undefined ? { opacity: e['opacity'] } : {}),
+                }
+              : { ...base, opacity: e['opacity'] };
+      }
+    }
+    if (t === 'square')
+      for (const k of ['type', 'itemLength', 'gutter', 'margin']) delete params[k];
+    const grid = { type: t, display: (e['display'] as boolean | undefined) ?? true, params };
+    const r = shapeAttrSchemas['grids']!.safeParse([grid], { reportInput: true });
+    if (!r.success)
+      ctx.fail(
+        formatIssues(r.error)
+          .map((m) => `${at}: ${m.replace(/^\[0\]\.?/, '')}`)
+          .join('; '),
+      );
+    return grid;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Plugin data: `pluginData`
+// ---------------------------------------------------------------------------
+
+/** `{namespace: {key: value | null}}`: values are strings; `null` removes the key. */
+export type PluginDataInput = Record<string, Record<string, string | null>>;
+
+const NAMESPACE_RE = /^[A-Za-z_*+!?<>=-][A-Za-z0-9_*+!?<>=./-]*$/;
+
+/** Shape-independent check of a `pluginData` patch (Penpot keys it by a keyword namespace). */
+export function checkPluginData(ctx: { fail(m: string): never }, v: unknown, at: string): void {
+  if (!v || typeof v !== 'object' || Array.isArray(v))
+    ctx.fail(`${at}: expected {namespace: {key: "value" | null}} (null removes the key)`);
+  for (const [ns, keys] of Object.entries(v as Rec)) {
+    if (!NAMESPACE_RE.test(ns))
+      ctx.fail(
+        `${at}: namespace "${ns}" must be a keyword-like name (letters, digits, - _ . /; e.g. "my-plugin")`,
+      );
+    if (!keys || typeof keys !== 'object' || Array.isArray(keys))
+      ctx.fail(`${at}.${ns}: expected {key: "value" | null}`);
+    for (const [k, val] of Object.entries(keys as Rec)) {
+      if (val !== null && typeof val !== 'string')
+        ctx.fail(
+          `${at}.${ns}.${k}: expected a string (plugin data stores strings; JSON.stringify an object) or null to remove it`,
+        );
+    }
+  }
+}
+
+/** One `set-plugin-data` per key that changes (Penpot's `setSharedPluginData`). */
+function emitPluginData(ctx: PlanContext, id: Uuid, data: PluginDataInput): void {
+  const cur = (ctx.need(id)['pluginData'] ?? {}) as Record<string, Record<string, string>>;
+  const changes: Change[] = [];
+  for (const [ns, keys] of Object.entries(data)) {
+    for (const [key, value] of Object.entries(keys)) {
+      const was = cur[ns]?.[key];
+      if ((was ?? null) === value) continue;
+      changes.push({
+        type: 'set-plugin-data',
+        objectType: 'shape',
+        objectId: id,
+        pageId: ctx.pageId,
+        namespace: ns,
+        key,
+        value,
+      } as Change);
+    }
+  }
+  ctx.emit(...changes);
 }
