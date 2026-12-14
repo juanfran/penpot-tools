@@ -5,7 +5,12 @@
  * collected changes into a {@link WritePlan} against the untouched original.
  */
 import { randomUUID } from 'node:crypto';
-import { validateChanges, type Change, type ShapeType } from '@penpot-tools/penpot-model';
+import {
+  noteStoredShapeAttrs,
+  validateChanges,
+  type Change,
+  type ShapeType,
+} from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
 import {
   getChildrenIds,
@@ -260,6 +265,8 @@ export function finalizePlan(
     }
     return undefined;
   };
+  // copies keep the undeclared attributes their stored source carries
+  noteStoredShapeAttrs(original.data);
   const v = validateChanges(changes, {
     shapeType: (id) => lookup(id)?.type as ShapeType | undefined,
     shapeName: (id) => lookup(id)?.name as string | undefined,

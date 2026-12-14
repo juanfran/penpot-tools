@@ -24,6 +24,7 @@ import {
   stringify as stringifyTransit,
   type Change,
   encodeUpdateFileBody,
+  noteStoredShapeAttrs,
   toCamel,
   toKebab,
   type DecodeOptions,
@@ -513,6 +514,8 @@ export class PenpotClient implements PenpotWriteClient {
     const raw = res.data;
     const data = (raw['data'] ?? {}) as Record<string, unknown>;
     assertDecodedFileData(fileId, data);
+    // undeclared attributes old files carry: copies of these shapes keep them
+    noteStoredShapeAttrs(data);
     const tokens = tokensLibFromTransit(data['tokensLib']);
     delete data['tokensLib'];
     const file: ReplicaFile = {
