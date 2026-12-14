@@ -111,9 +111,18 @@ layout-child enums, grid cells/tracks, text content
 Validated with no false positives on every shape of the 12 MB file.
 On purpose stricter than Penpot:
 
-- unknown shape attributes are errors (a typo would be stored and do
-  nothing); legacy ones real files still carry (`fillStyleId`, `isOrphan`,
-  `componentPropertyReferences`, `strokeStyleId`) are allowed;
+- an attribute no schema declares is an error (a typo would be stored and
+  do nothing), unless stored data carries it: Penpot's shape map is open, and
+  files from older versions keep attributes it no longer declares
+  (`fillColor`, `strokeStyle`, `rx` on boards, `segments`,
+  `app.main.data.workspace.selection/index`…). Every file read notes the
+  undeclared attributes of its shapes (`noteStoredShapeAttrs`, called by
+  `PenpotClient.getFile` and the engine's planners on the files they copy
+  from); those names pass, so copies keep them as the editor's do. The wire
+  encoder sends the known old ones with the types Penpot stored
+  (`LEGACY_ATTR_TYPES`: uuids, keywords, point records), anything else as
+  read. `fillStyleId`, `isOrphan`, `componentPropertyReferences` and
+  `strokeStyleId` always pass;
 - `set-tokens-lib` is refused (it replaces the whole library);
 - component changes accept the keys Penpot's processors read beyond its
   malli schema: `add-component.annotation`; `mod-component.mainInstanceId`,
