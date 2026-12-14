@@ -635,11 +635,16 @@ function guardedLookup(
 }
 
 /** One GET; the connection goes only to addresses `lookup` let through. */
-function get(url: URL, lookupFn: LookupFunction, signal: AbortSignal): Promise<IncomingMessage> {
+function get(
+  url: URL,
+  lookupFn: LookupFunction,
+  signal: AbortSignal,
+  accept: string,
+): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, {
       method: 'GET',
-      headers: { accept: 'image/*', 'accept-encoding': 'identity', 'user-agent': 'penpot-tools' },
+      headers: { accept, 'accept-encoding': 'identity', 'user-agent': 'penpot-tools' },
       lookup: lookupFn,
       // a fresh socket per request: never one validated for another host
       agent: false,
@@ -651,11 +656,29 @@ function get(url: URL, lookupFn: LookupFunction, signal: AbortSignal): Promise<I
   });
 }
 
+/**
+ * One http(s) download under the image rules (public addresses only, size
+ * cap, timeouts, redirects re-checked), for other files than images.
+ */
+export function fetchPublic(
+  url: string,
+  opts: Pick<MarkupImagesOptions, 'blocked' | 'resolveHost'> & { accept: string; cap: number },
+): Promise<{ bytes: Uint8Array; name: string }> {
+  return fetchImage(
+    url,
+    { ...IMAGE_LIMITS, perImage: opts.cap },
+    { blocked: opts.blocked, resolveHost: opts.resolveHost } as MarkupImagesOptions,
+    AbortSignal.timeout(IMAGE_LIMITS.callTimeoutMs),
+    opts.accept,
+  );
+}
+
 async function fetchImage(
   start: string,
   limits: typeof IMAGE_LIMITS,
   opts: MarkupImagesOptions,
   callSignal: AbortSignal,
+  accept = 'image/*',
 ): Promise<{ bytes: Uint8Array; name: string }> {
   const blocked = opts.blocked ?? blockedAddress;
   const resolve = opts.resolveHost
@@ -680,7 +703,7 @@ async function fetchImage(
     if (isIP(host) && blocked(host)) throw new Error(`${host} is a local or private address`);
     let res: IncomingMessage;
     try {
-      res = await get(u, lookupFn, signal);
+      res = await get(u, lookupFn, signal, accept);
     } catch (err) {
       if (err instanceof BlockedError) throw err;
       if (signal.aborted) throw late(true);

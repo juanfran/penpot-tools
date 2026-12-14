@@ -1700,7 +1700,7 @@ describe('upload_media', () => {
       expect(res.isError, res.text).toBe(false);
       expect(res.text).toMatch(/1\/3 uploaded/);
       expect(res.text).toMatch(/penpot-media:/);
-      expect(res.text).toMatch(/fake\.png: ERROR not a PNG/);
+      expect(res.text).toMatch(/fake\.png: ERROR neither an image .* nor a font/);
       expect(res.text).toMatch(/relative\.png: ERROR not an absolute path/);
       expect(h!.penpotClient.uploads).toHaveLength(1);
       // an id the file has no media for (here: the file's own id) draws nothing: refused
@@ -1718,6 +1718,117 @@ describe('upload_media', () => {
         dryRun: true,
       });
       expect(ok.isError, ok.text).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('uploads fonts to the file team: names from the font, a known family gets a variant, a known variant is skipped', async () => {
+    await setup();
+    const team = '7e7e7e7e-0000-4000-8000-000000000001';
+    server().teamId = team as never;
+    h!.penpotClient.fontVariants.push({
+      teamId: team,
+      fontId: 'f0f0f0f0-0000-4000-8000-000000000001',
+      fontFamily: 'Brand Sans',
+      fontWeight: 400,
+      fontStyle: 'normal',
+    });
+    const dir = await mkdtemp(join(tmpdir(), 'mcp-font-'));
+    try {
+      const be16 = (n: number) => [(n >> 8) & 0xff, n & 0xff];
+      const be32 = (n: number) => [...be16(n >>> 16), ...be16(n & 0xffff)];
+      // a TTF holding only a name table: "Brand Sans" / "Bold Italic"
+      const names = { 16: 'Brand Sans', 17: 'Bold Italic' };
+      const strs = Object.entries(names).map(([id, t]) => ({
+        id: Number(id),
+        b: [...t].flatMap((c) => be16(c.charCodeAt(0))),
+      }));
+      let off = 0;
+      const table = [
+        ...be16(0),
+        ...be16(strs.length),
+        ...be16(6 + strs.length * 12),
+        ...strs.flatMap((x) => {
+          const r = [
+            ...be16(3),
+            ...be16(1),
+            ...be16(0x409),
+            ...be16(x.id),
+            ...be16(x.b.length),
+            ...be16(off),
+          ];
+          off += x.b.length;
+          return r;
+        }),
+        ...strs.flatMap((x) => x.b),
+      ];
+      const ttf = [
+        0,
+        1,
+        0,
+        0,
+        ...be16(1),
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0x6e,
+        0x61,
+        0x6d,
+        0x65,
+        ...be32(0),
+        ...be32(28),
+        ...be32(table.length),
+        ...table,
+      ];
+      const bold = join(dir, 'whatever.ttf');
+      await writeFile(bold, Buffer.from(ttf));
+      const res = await h!.callTool('upload_media', { paths: [bold] });
+      expect(res.isError, res.text).toBe(false);
+      expect(res.text).toMatch(
+        /font "Brand Sans" 700 italic \(font\/ttf, a new variant of the team's family\)/,
+      );
+      expect(res.text).toMatch(/font-family:"Brand Sans"; font-weight:700; font-style:italic/);
+      expect(h!.penpotClient.fontUploads).toEqual([
+        {
+          teamId: team,
+          fontId: 'f0f0f0f0-0000-4000-8000-000000000001',
+          fontFamily: 'Brand Sans',
+          fontWeight: 700,
+          fontStyle: 'italic',
+          files: { 'font/ttf': ttf.length },
+        },
+      ]);
+      const again = await h!.callTool('upload_media', { paths: [bold] });
+      expect(again.text).toMatch(/the team has this variant already, not uploaded again/);
+      expect(h!.penpotClient.fontUploads).toHaveLength(1);
+      // overrides: a new family gets a new font id
+      const other = await h!.callTool('upload_media', {
+        paths: [bold],
+        font: { family: 'Display', weight: 900 },
+      });
+      expect(other.text).toMatch(
+        /font "Display" 900 italic \(font\/ttf\) .*the file names it "Brand Sans" 700 italic/,
+      );
+      expect(h!.penpotClient.fontUploads[1]!['fontId']).not.toBe(
+        'f0f0f0f0-0000-4000-8000-000000000001',
+      );
+      const badWeight = await h!.callTool('upload_media', { paths: [bold], font: { weight: 450 } });
+      expect(badWeight.isError).toBe(true);
+      expect(badWeight.text).toMatch(/Penpot takes 100, 200/);
+      const two = await h!.callTool('upload_media', {
+        paths: [bold, bold],
+        font: { style: 'normal' },
+      });
+      expect(two.isError).toBe(true);
+      expect(two.text).toMatch(/one font per call/);
+      // URLs: public addresses only
+      const local = await h!.callTool('upload_media', { paths: ['http://127.0.0.1:9/font.woff2'] });
+      expect(local.isError).toBe(true);
+      expect(local.text).toMatch(/127\.0\.0\.1 is a local or private address/);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

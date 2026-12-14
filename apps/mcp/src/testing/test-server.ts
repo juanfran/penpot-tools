@@ -446,6 +446,36 @@ export class TestPenpotClient extends FakePenpotClient {
     return answer() as T;
   }
 
+  async getFontVariants(teamId: Uuid) {
+    return this.fontVariants
+      .filter((v) => v.teamId === teamId)
+      .map((v) => ({ id: randomUUID() as Uuid, ...v }) as never);
+  }
+
+  /** `uploadFontVariant` calls: what was sent, without the bytes (their sizes instead). */
+  readonly fontUploads: Array<Record<string, unknown>> = [];
+
+  async uploadFontVariant(args: {
+    teamId: Uuid;
+    fontId: Uuid;
+    fontFamily: string;
+    fontWeight: number;
+    fontStyle: 'normal' | 'italic';
+    files: Readonly<Record<string, Uint8Array>>;
+  }) {
+    const sizes = Object.fromEntries(Object.entries(args.files).map(([k, v]) => [k, v.length]));
+    this.fontUploads.push({ ...args, files: sizes });
+    const row = {
+      teamId: args.teamId,
+      fontId: args.fontId,
+      fontFamily: args.fontFamily,
+      fontWeight: args.fontWeight,
+      fontStyle: args.fontStyle,
+    };
+    this.fontVariants.push(row);
+    return { id: randomUUID() as Uuid, ...row } as never;
+  }
+
   async uploadMedia(fileId: Uuid, bytes: Uint8Array, name: string, mime?: string) {
     this.uploads.push({ fileId, name, mime, bytes: bytes.length });
     return { id: randomUUID() as Uuid, name, width: 64, height: 32, mtype: mime ?? 'image/png' };

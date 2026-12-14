@@ -191,14 +191,14 @@ ${topicIndex}
 | --- | --- |
 | New screen / component from HTML | \`write_markup\` (import) |
 | Edit text, colours, spacing, layout, add/remove/reorder layers | \`get_html({editable:true})\` → \`write_markup\` (patch) |
-| Move, resize, rotate, duplicate, group, rename, delete, bulk changes by selector; move / copy to another page or file | \`edit\` |
+| Move, resize, rotate, duplicate, group, rename, delete, bulk changes by selector; to another page / file | \`edit\` |
 | Find layer ids | \`find\`, \`get_page_overview\` |
 | Screens built from components (copies + overrides) | \`write_markup\` with \`data-component\` |
 | Which component to use, its variants | \`list_assets({kind:'components', query})\` |
 | Components, variants, swaps, resets | \`components\` |
 | Token sets, themes, tokens; apply a token | \`tokens\` |
 | Library colours / typographies | \`library\` |
-| Pages; files, projects, teams (new, rename, move, delete); saved versions | \`pages\` |
+| Pages, files, projects, teams; saved versions | \`pages\` |
 | Comment threads (ask / answer people) | \`comments\` |
 | Images | \`<img src>\` / \`url()\` in markup (uploaded); \`upload_media\` |
 | Check the result | \`lint\`, \`get_screenshot\` (\`region\` = a full-scale slice of a long page) |
@@ -262,13 +262,13 @@ lines end with the bounds (\`at x,y w×h\`). In a flex/grid target \`flex:1\`,
 flex/grid for structure, \`position:absolute\` for overlaps; later siblings
 paint on top. \`<style>\` blocks work, external CSS and scripts don't;
 Google and Penpot fonts load. No CSS reset: as a browser shows it.
-Read it back with \`get_html({shapeId, editable:true})\` before patching.
 
-## Images
+## Images and fonts
 
 write_markup uploads each \`<img src>\` / \`background\` url() that is a data: URL, an
 absolute path or a public http(s) URL (→ \`penpot-media:<id>\`). Or
-\`upload_media({ paths })\` → ids for \`<img src="penpot-media:<id>">\`.
+\`upload_media({ paths })\` → ids for \`<img src="penpot-media:<id>">\`. Fonts
+(TTF/OTF/WOFF/WOFF2) there join the file's team, for \`font-family\`.
 `;
 
 const MARKUP_GUIDE = `# Markup dialect details

@@ -56,6 +56,8 @@ export type EngineClient = PenpotWriteClient &
     Pick<
       PenpotClient,
       | 'uploadMedia'
+      | 'uploadFontVariant'
+      | 'getFontVariants'
       | 'createFile'
       | 'renameFile'
       | 'getFileLibraries'
@@ -243,6 +245,11 @@ export function fontCatalog(ctx: EngineContext, teamId: string | undefined): Pro
     catalogs.set(key, p);
   }
   return p;
+}
+
+/** After a font upload: the team's catalog is read again on next use. */
+export function forgetFontCatalog(teamId: string): void {
+  for (const key of catalogs.keys()) if (key.endsWith(`|${teamId}`)) catalogs.delete(key);
 }
 
 // ---------------------------------------------------------------------------
