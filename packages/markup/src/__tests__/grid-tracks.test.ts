@@ -336,17 +336,24 @@ describe('patch: new children of a grid board', () => {
   }
 
   it('a full grid gets a new row for a new child (next free cell)', async () => {
-    const { g, objs } = await add(
+    const { g, objs, warnings } = await add(
       '<div data-name="E" style="width:40px;height:40px;background:#000"></div>',
     );
     const e = Object.values(objs).find((o) => o['name'] === 'E')!;
     expect(cellOf(objs, g, e['id'])).toMatchObject({ row: 2, column: 1 });
     expect(objs[g]!['layoutGridRows']).toHaveLength(2);
+    // said as the import says it
+    expect(warnings.join('\n')).toMatch(
+      /"Stats".*grid-template-rows has 1 row, the items need 2: 1 row \(auto\) added after them \("E" \(rect, new\)\)/,
+    );
   });
 
   it('grid-row / grid-column on the new element pick its cell (spans merge free cells)', async () => {
-    const { g, objs } = await add(
+    const { g, objs, warnings } = await add(
       '<div data-name="Wide" style="grid-row:3;grid-column:2 / span 2;width:40px;height:40px;background:#000"></div>',
+    );
+    expect(warnings.join('\n')).toMatch(
+      /grid-template-rows has 1 row, the items need 3: 2 rows \(auto\) added after them \("Wide" \(rect, new\)\)/,
     );
     const wide = Object.values(objs).find((o) => o['name'] === 'Wide')!;
     expect(cellOf(objs, g, wide['id'])).toMatchObject({
@@ -496,6 +503,9 @@ describe('patch: new children of a grid board', () => {
     expect(cellOf(objs, g, kids[0]!)).toMatchObject({ row: 2, column: 3, position: 'manual' });
     expect(holding(kids[0]!)).toHaveLength(1);
     expect(objs[g]!['layoutGridRows']).toHaveLength(2);
+    expect(plan.warnings.join('\n')).toMatch(
+      /grid-template-rows has 1 row, the items need 2: 1 row \(auto\) added after them \("B" \(rect [0-9a-f]+\)\)/,
+    );
     expect(cellOf(objs, g, kids[1]!)).toMatchObject({ row: 2, column: 1 });
     expect(holding(kids[1]!)).toHaveLength(1);
     expect(plan.warnings.join('\n')).toMatch(
