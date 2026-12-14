@@ -1,11 +1,13 @@
 /**
  * The plain JSON RPC calls the MCP makes outside the engine's `PenpotClient`:
  * comment threads (read and write) and the profile / team lookups they
- * need. Every request carries the token and the `x-client` header; errors
+ * need. Every request carries the token and the `x-client` header, and goes
+ * through the engine's `fetchCommand` (a command a CDN refuses on the rpc
+ * route is sent to `/api/main/methods/`); errors
  * are `PenpotApiError` / `PenpotNetworkError`, like the engine's, so
  * `guard()` explains them the same way.
  */
-import { PenpotApiError, PenpotNetworkError } from '@penpot-tools/penpot-edit';
+import { fetchCommand, PenpotApiError, PenpotNetworkError } from '@penpot-tools/penpot-edit';
 import type { Comment, CommentThread, GeomPoint } from '@penpot-tools/converter/types';
 import { CLIENT_NAME } from './client-name.ts';
 import { readStateSync } from './state.ts';
@@ -40,7 +42,7 @@ async function answer<T>(method: string, res: Response): Promise<T> {
 async function rpcJson<T>(token: string, method: string, body: unknown): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${getPenpotBase()}/api/rpc/command/${method}`, {
+    res = await fetchCommand(fetch, getPenpotBase(), method, {
       method: 'POST',
       headers: {
         Authorization: `Token ${token}`,
@@ -215,7 +217,7 @@ export function parseEventStream(text: string): Array<{ event: string; data: unk
 export async function rpcEventStream<T>(token: string, method: string, body: unknown): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${getPenpotBase()}/api/rpc/command/${method}`, {
+    res = await fetchCommand(fetch, getPenpotBase(), method, {
       method: 'POST',
       headers: {
         Authorization: `Token ${token}`,

@@ -67,6 +67,8 @@ export interface FakeReply {
   body?: unknown;
   /** Defaults to application/json. A list sends the header once per value. */
   contentType?: string | string[];
+  /** Extra response headers. */
+  headers?: Record<string, string>;
 }
 
 export type FakeHandler = (req: RecordedRequest) => FakeReply | undefined;
@@ -279,6 +281,7 @@ function send(res: ServerResponse, reply: FakeReply): void {
         : JSON.stringify(reply.body);
   // a list sends the header once per value (as some proxies do)
   res.setHeader('content-type', contentType);
+  for (const [k, v] of Object.entries(reply.headers ?? {})) res.setHeader(k, v);
   res.writeHead(reply.status);
   res.end(payload);
 }

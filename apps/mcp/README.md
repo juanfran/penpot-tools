@@ -237,10 +237,15 @@ Writes need a **personal access token** whose profile has the Editor role in
 the file's team (`comments` only needs read access, as in Penpot). Before writing, the MCP checks the role (`get-team`, cached)
 and refuses with a clear message for Viewer roles, tokens declared
 `read-only`, and Penpot MCP tokens. Penpot errors are explained (invalid or
-revoked token, missing `x-client` header, feature not supported…); every 404
+revoked token, missing `x-client` header (an empty 403), a proxy or CDN page
+instead of Penpot's answer (an HTML 403, e.g. a Cloudflare challenge: not a
+token problem), feature not supported…); every 404
 points at `list_files` (a deleted file or a stale viewer selection). Every
 request to Penpot (engine, comments, assets, render RPCs, token probes, team
 fonts) sends `x-client: penpot-tools-mcp/<version>` (`src/client-name.ts`).
+A command a CDN challenges on `/api/rpc/command/` is sent to
+`/api/main/methods/` (design.penpot.app does it to `get-profile`, which the
+render probe and `comments` need; see the engine client's `routes.ts`).
 
 ### Screenshots
 

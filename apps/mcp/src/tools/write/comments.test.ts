@@ -3,6 +3,7 @@
  * comment RPCs (`testing/fake-penpot.ts`).
  */
 import { afterEach, describe, expect, it } from 'vitest';
+import { blockRpcRoute, CLOUDFLARE_CHALLENGE } from '../../testing/cloudflare.ts';
 import { recipeFile, type RecipeFixture } from '../../testing/fixture.ts';
 import { createTestServer, type TestServer } from '../../testing/test-server.ts';
 import { footer, matchMember, placeMention, previousBody } from './comments.ts';
@@ -342,6 +343,26 @@ describe('comments tool', () => {
     expect(res.text).toContain('op #1 reply: FAILED');
     expect(res.text).toContain('stopped: ops before #1 were sent');
     expect(res.text).toContain('{op: "delete-thread", thread: 1}');
+  });
+
+  it('comments when a CDN challenges only the rpc get-profile route (design.penpot.app)', async () => {
+    await setup();
+    blockRpcRoute(h!.penpot, 'get-profile');
+    const res = await h!.callTool('comments', { ops: [{ op: 'create', x: 1, y: 2, text: 'hi' }] });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toContain('as "Fake Designer"');
+    expect(h!.penpot.comments.threads).toHaveLength(1);
+  });
+
+  it('a CDN challenge on every route is explained as such, not as the x-client header', async () => {
+    await setup();
+    h!.penpot.on('get-profile', () => CLOUDFLARE_CHALLENGE);
+    const res = await h!.callTool('comments', { ops: [{ op: 'create', x: 1, y: 2, text: 'hi' }] });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/not from Penpot/);
+    expect(res.text).toMatch(/Cloudflare/);
+    expect(res.text).not.toMatch(/x-client/);
+    expect(h!.penpot.comments.threads).toHaveLength(0);
   });
 
   it('refuses a read-only token; Viewer role can comment (as in Penpot); read-only mode has no tool', async () => {
