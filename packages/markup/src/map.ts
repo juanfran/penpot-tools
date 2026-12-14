@@ -535,17 +535,19 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
 
   const fills: Fill[] = [];
   let token: string | null = null;
+  let colorFill: Fill | undefined;
   if (colorLayer !== undefined) {
     const ref = parseVar(colorLayer);
     if (ref) token = ctx.tokens.tokenName(ref.name);
     const c = parseColor(resolveVars(colorLayer, ctx));
     if (!c) ctx.errors.push(`${ctx.label}: background colour "${colorLayer}" is not a colour`);
     else if (!(c.alpha === 0 && colorLayer.trim() === 'transparent')) {
-      fills.push({ fillColor: c.hex, fillOpacity: round(c.alpha) });
+      colorFill = { fillColor: c.hex, fillOpacity: round(c.alpha) };
     }
   }
-  // CSS lists the top layer first; Penpot stores the bottom fill first.
-  for (const layer of [...layers].reverse()) {
+  // CSS lists the top layer first, the colour under every layer; Penpot
+  // paints `fills[0]` on top too (its renderer draws the list reversed).
+  for (const layer of layers) {
     const l = resolveVars(layer, ctx);
     const u = /^url\(\s*['"]?([^'")]*)['"]?\s*\)/.exec(l);
     if (u) {
@@ -596,6 +598,7 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     if (c) fills.push({ fillColor: c.hex, fillOpacity: round(c.alpha) });
     else ctx.errors.push(`${ctx.label}: background layer "${layer}" is not supported`);
   }
+  if (colorFill) fills.push(colorFill);
   // Keep library colour refs of fills whose colour did not change.
   const out = fills.map((f, i) => {
     const cur = current[i];

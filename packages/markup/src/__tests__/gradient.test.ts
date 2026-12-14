@@ -119,13 +119,35 @@ describe('gradients in patch mode', () => {
       fillColorGradient: { stops: unknown[] };
     }>;
     expect(fills.map((f) => f.fillOpacity)).toEqual([1, 1]);
-    expect(fills[1]!.fillColorGradient.stops).toEqual([
+    expect(fills[0]!.fillColorGradient.stops).toEqual([
       { color: '#6911d4', opacity: 1, offset: 0 },
       { color: '#6911d4', opacity: 0, offset: 1 },
     ]);
-    expect(fills[0]!.fillColorGradient.stops).toEqual([
+    expect(fills[1]!.fillColorGradient.stops).toEqual([
       { color: '#e11d48', opacity: 1, offset: 0 },
       { color: '#e11d48', opacity: 0, offset: 1 },
     ]);
+  });
+
+  it('layers keep CSS order: the first layer is fills[0] (Penpot paints it on top), the colour last', async () => {
+    const { file, banner } = scene();
+    const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
+    const layer = 'linear-gradient(160deg, #ff0000 0%, #0000ff 100%)';
+    const top = 'linear-gradient(90deg, #ffffff 0%, rgba(255, 255, 255, 0) 100%)';
+    const p = await plan(
+      file,
+      markup.replace(`background:${layer}`, `background:${top}, ${layer} #cbd5e1`),
+    );
+    expect(p.changes).toHaveLength(1);
+    applyChanges(file, p.changes);
+    const fills = pageObjects(file, file.pageId)[banner]!['fills'] as any[];
+    expect(fills.map((f) => f.fillColor ?? f.fillColorGradient.stops[0].color)).toEqual([
+      '#ffffff',
+      '#ff0000',
+      '#cbd5e1',
+    ]);
+    const again = await toEditableMarkup(file, [], { pageId: file.pageId });
+    expect(again.indexOf('#ffffff 0%')).toBeLessThan(again.indexOf('#ff0000 0%'));
+    expect((await plan(file, again)).changes).toEqual([]);
   });
 });

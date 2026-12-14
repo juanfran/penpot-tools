@@ -339,13 +339,13 @@ describe('fillsToOutput', () => {
     expect(result).toContain('#ff0000');
   });
 
-  it('multiple image fills: reversed so top fill is first CSS layer', () => {
+  it('multiple image fills: fills[0] (painted on top by Penpot) is the first CSS layer', () => {
     const imageFill2: Fill = {
       fillImage: { id: 'img-2' as Uuid, width: 50, height: 50, mtype: 'image/jpeg' },
     };
     const result = fillsToOutput([imageFill, imageFill2], makeCtx());
     const imgValue = result.match(/background-image:\s*([^;]+)/)?.[1] ?? '';
-    expect(imgValue.indexOf('img-2')).toBeLessThan(imgValue.indexOf('img-1'));
+    expect(imgValue.indexOf('img-1')).toBeLessThan(imgValue.indexOf('img-2'));
   });
 
   it('multiple fills: background-size has same count as background-image layers', () => {

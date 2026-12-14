@@ -195,10 +195,10 @@ export function fillsToOutput(
   }
 
   // Multiple fills: build CSS layered background-image.
-  // Penpot renders fills bottom-to-top (index 0 = bottom).
-  // CSS background-image: the first value is on top — so reverse the array.
+  // Penpot paints `fills[0]` on top (its renderer draws the list reversed),
+  // as CSS paints the first background-image layer on top: same order.
   const layers: BgLayer[] = [];
-  for (const fill of [...fills].reverse()) {
+  for (const fill of fills) {
     const layer = fillToBgLayer(fill, ctx, box);
     if (layer) layers.push(layer);
   }

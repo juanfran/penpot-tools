@@ -386,6 +386,21 @@ describe('contrast', () => {
     ]);
   });
 
+  it('reads fills top first: fills[0] is the one Penpot paints on top', () => {
+    const grad = { fillColorGradient: { type: 'linear', stops: [] }, fillOpacity: 1 };
+    const card = (fills: unknown[]) =>
+      rect({ name: 'Card', x: 0, y: 0, width: 300, height: 100, fills: fills as never });
+    const t = text({ name: 'Label', x: 10, y: 10, color: '#eeeeee' });
+    // an opaque colour on top hides the gradient under it
+    expect(lint([card([{ fillColor: '#ffffff', fillOpacity: 1 }, grad]), t], 'contrast')).toEqual([
+      expect.objectContaining({ name: 'Label', severity: 'error' }),
+    ]);
+    // a gradient on top of the colour is what shows
+    expect(lint([card([grad, { fillColor: '#ffffff', fillOpacity: 1 }]), t], 'contrast')).toEqual([
+      expect.objectContaining({ name: 'Label', severity: 'info' }),
+    ]);
+  });
+
   it('ignores hidden texts and whitespace-only runs', () => {
     const t = text({ name: 'Ghost', text: '   ', color: '#ffffff' });
     const h = text({ name: 'Hidden', color: '#ffffff', leaf: {} });
