@@ -503,7 +503,7 @@ function parseGradient(layer: string, ctx: MapContext): Rec | null {
   return out;
 }
 
-/** CSS background layers, top first, as Penpot fills (bottom first). */
+/** CSS background layers as Penpot fills: both list the top one first; the colour is the bottom (last) one. */
 function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
   const current = ((ctx.shape?.['fills'] as Fill[] | undefined) ?? []).slice();
   const layers: string[] = [];
@@ -535,17 +535,8 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
 
   const fills: Fill[] = [];
   let token: string | null = null;
-  if (colorLayer !== undefined) {
-    const ref = parseVar(colorLayer);
-    if (ref) token = ctx.tokens.tokenName(ref.name);
-    const c = parseColor(resolveVars(colorLayer, ctx));
-    if (!c) ctx.errors.push(`${ctx.label}: background colour "${colorLayer}" is not a colour`);
-    else if (!(c.alpha === 0 && colorLayer.trim() === 'transparent')) {
-      fills.push({ fillColor: c.hex, fillOpacity: round(c.alpha) });
-    }
-  }
-  // CSS lists the top layer first; Penpot stores the bottom fill first.
-  for (const layer of [...layers].reverse()) {
+  // Penpot paints the last fill first (fills[0] on top), CSS the first layer on top.
+  for (const layer of layers) {
     const l = resolveVars(layer, ctx);
     const u = /^url\(\s*['"]?([^'")]*)['"]?\s*\)/.exec(l);
     if (u) {
@@ -595,6 +586,15 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     const c = parseColor(l);
     if (c) fills.push({ fillColor: c.hex, fillOpacity: round(c.alpha) });
     else ctx.errors.push(`${ctx.label}: background layer "${layer}" is not supported`);
+  }
+  if (colorLayer !== undefined) {
+    const ref = parseVar(colorLayer);
+    if (ref) token = ctx.tokens.tokenName(ref.name);
+    const c = parseColor(resolveVars(colorLayer, ctx));
+    if (!c) ctx.errors.push(`${ctx.label}: background colour "${colorLayer}" is not a colour`);
+    else if (!(c.alpha === 0 && colorLayer.trim() === 'transparent')) {
+      fills.push({ fillColor: c.hex, fillOpacity: round(c.alpha) });
+    }
   }
   // Keep library colour refs of fills whose colour did not change.
   const out = fills.map((f, i) => {
