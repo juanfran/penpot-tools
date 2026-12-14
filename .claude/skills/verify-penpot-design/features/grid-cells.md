@@ -16,6 +16,14 @@ columnSpan?}` or `{area}`.
   `grid-area: 5 / 1 / 6 / 3`, `span` without a start line (auto placed with
   its span); an invalid line is dropped with a warning; changing an existing
   child's lines moves it (as `reorder` `cell`).
+- `grid-import-placement` a `write_markup` import of a CSS grid places every
+  item where Chromium does (spans, explicit / negative / named lines, areas,
+  `order`, dense, implicit tracks before and after the explicit grid);
+  tracks the template lacks are warned, never added silently.
+- `grid-move-together` the cell moves of one write apply together: a patch
+  swapping two items, a cycle, a spanning item moving away while others take
+  its cells, and `edit` with two `reorder` `cell` ops (a swap); a free merged
+  cell is split around the cell asked inside it.
 - `grid-validation` `cell` 0, negatives, non-integers, `"NaN"`, strings,
   span 0, unknown keys, `{}` refused; a row or column alone, an unknown area
   or a cell on a non-grid parent written with a warning; rows past 1000 (or
@@ -66,6 +74,35 @@ reparent` with `{row:1, column:2, columnSpan:2}`, and `columnSpan:4` on 3
   `cell` on a flex parent (`reparent` / import into a non-grid board).
 
 ## Gotchas
+
+- Proof run 2026-12-14, worktree of `5ce31a1` + fix, ppv (2.19.5), runs
+  `tmp/verify/designer-report/grid/20261214-183503-grid-fixed` (fixed) and
+  `20261214-181702-grid-repro` (base). At base: an import of `1fr 2fr 120px`
+  with `span 2`, `grid-row: span 2`, a row-locked item and `1 / -1` put
+  "Wide" in a new row (the row-locked item had made an implicit 4th column
+  the cursor did not count; no warning); random grids differed from
+  Chromium in 35/40 (no `order`, dense approximated, lines before line 1
+  clamped, cursor rules); a patch swapping two cells said "cell is taken"
+  and added a row; a patch moving a layer into a cell a spanning layer had
+  left (a free merged cell) said "taken". Fixed: the import's cells equal
+  Chromium's (`html-to-penpot/src/grid-placement.integration.test.ts`, 160
+  random grids + named cases) and Penpot's render equals the browser's
+  (`compare` 0.00 % for two span grids at 600 px with `border-box`); patch
+  swap, span-vacated and free-merged moves and an `edit` swap write with no
+  warning, and the render after them equals a reference with the final
+  lines (0.00 %).
+- Chromium's auto-placement cursor is not the spec text: on a new row it
+  jumps to the end of the earliest-ending item overlapping the cursor's row
+  (`grid_placement.cc`), which can skip a row where a spanning item would
+  fit. The import follows Chromium; a fuzz against the spec text alone
+  missed a few random grids per hundred.
+- Content-box sizing differs between the reference CSS (`reference-base.css`
+  is `border-box`) and the import (browser default `content-box`): give the
+  grid `box-sizing:border-box` before `compare`, or the sizes differ by the
+  padding.
+- `getComputedStyle(grid).gridTemplateColumns` lists every track Chromium
+  made, implicit ones before and after the explicit grid too: the import
+  compares its track count with it and warns on a mismatch.
 
 - Proof run 2026-12-08, head `76125bf`, devenv, run `20261208-113138-grid`
   (`steps/grid3.json`, `grid4.json`): every authored placement stored as
