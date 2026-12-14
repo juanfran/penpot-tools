@@ -15,6 +15,9 @@
  *   - every request carries `x-client: penpot-tools/<version>` (Penpot's
  *     `client-header-check` middleware 403s requests without it when that
  *     flag is on; audit uses the part before `/`).
+ *   - a command a CDN refuses on `/api/rpc/command/` is sent to
+ *     `/api/main/methods/` (routes.ts; design.penpot.app challenges
+ *     `get-profile`).
  */
 import { randomUUID } from 'node:crypto';
 import {
@@ -34,6 +37,7 @@ import type { FileData, Page, Uuid } from '@penpot-tools/converter/types';
 import type { PenpotWriteClient, ReplicaFile, UpdateFileResponse } from '../types.ts';
 import { PenpotApiError, PenpotNetworkError, type PenpotErrorBody } from './errors.ts';
 import { assertDecodedFileData } from './file-data.ts';
+import { fetchCommand } from './routes.ts';
 import { featuresFromError, isKnownFeature, KNOWN_FEATURES, NEVER_DECLARE } from './features.ts';
 import { sniffImageType, type ImageType } from './media.ts';
 import { dtcgFromFile, tokensLibFromTransit } from './tokens.ts';
@@ -353,7 +357,7 @@ export class PenpotClient implements PenpotWriteClient {
       (transitIn ? stringifyTransit(body) : JSON.stringify(body ?? {}));
     let res: Response;
     try {
-      res = await this.fetchImpl(`${this.baseUrl}/api/rpc/command/${method}`, {
+      res = await fetchCommand(this.fetchImpl, this.baseUrl, method, {
         method: 'POST',
         headers: this.headers(contentType, accept, opts.headers),
         body: payload,

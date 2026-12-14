@@ -100,4 +100,23 @@ describe('gradients in patch mode', () => {
     expect(again).toContain(css);
     expect((await plan(file, again)).changes).toEqual([]);
   });
+
+  it('stacked fills keep their order: fills[0] is on top in Penpot and the first CSS layer', async () => {
+    const red = { fillColor: '#ff0000', fillOpacity: 1 };
+    const blue = { fillColor: '#0000ff', fillOpacity: 1 };
+    const { file, banner } = scene();
+    (pageObjects(file, file.pageId)[banner] as Record<string, unknown>)['fills'] = [red, blue];
+    const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
+    const top = markup.indexOf('#ff0000');
+    expect(top).toBeGreaterThan(-1);
+    expect(top).toBeLessThan(markup.indexOf('#0000ff'));
+    expect((await plan(file, markup)).changes).toEqual([]);
+    // recolour the bottom layer only: the top one stays first
+    const p = await plan(file, markup.replace(/#0000ff/g, '#00ff00'));
+    applyChanges(file, p.changes);
+    expect(pageObjects(file, file.pageId)[banner]!['fills']).toEqual([
+      red,
+      { fillColor: '#00ff00', fillOpacity: 1 },
+    ]);
+  });
 });

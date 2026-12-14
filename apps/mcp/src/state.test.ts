@@ -228,6 +228,19 @@ describe('explainPenpotError', () => {
     );
   });
 
+  it('explains an HTML 403 (a CDN bot challenge) as a proxy block, not the x-client check', () => {
+    const r = explainPenpotError({
+      method: 'get-profile',
+      status: 403,
+      body: '<!DOCTYPE html><html><head><title>Just a moment...</title></head></html>',
+    });
+    expect(r.reason).toBe('blocked-by-proxy');
+    expect(r.message).toMatch(/^Penpot refused get-profile \(HTTP 403\)/);
+    expect(r.message).toMatch(/not from Penpot/);
+    expect(r.message).toMatch(/Cloudflare/);
+    expect(r.message).not.toMatch(/x-client/);
+  });
+
   it('explains a 401 as an invalid token', () => {
     const r = explainPenpotError({
       method: 'get-file',

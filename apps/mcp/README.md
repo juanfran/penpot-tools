@@ -237,10 +237,15 @@ Writes need a **personal access token** whose profile has the Editor role in
 the file's team (`comments` only needs read access, as in Penpot). Before writing, the MCP checks the role (`get-team`, cached)
 and refuses with a clear message for Viewer roles, tokens declared
 `read-only`, and Penpot MCP tokens. Penpot errors are explained (invalid or
-revoked token, missing `x-client` header, feature not supported…); every 404
+revoked token, missing `x-client` header (an empty 403), a proxy or CDN page
+instead of Penpot's answer (an HTML 403, e.g. a Cloudflare challenge: not a
+token problem), feature not supported…); every 404
 points at `list_files` (a deleted file or a stale viewer selection). Every
 request to Penpot (engine, comments, assets, render RPCs, token probes, team
 fonts) sends `x-client: penpot-tools-mcp/<version>` (`src/client-name.ts`).
+A command a CDN challenges on `/api/rpc/command/` is sent to
+`/api/main/methods/` (design.penpot.app does it to `get-profile`, which the
+render probe and `comments` need; see the engine client's `routes.ts`).
 
 ### Screenshots
 
@@ -250,7 +255,13 @@ Penpot's exporter uses; wasm or SVG renderer as the team uses), authenticated
 with the token, in a headless Chromium started on demand. That render shows
 real font, rotation and layout problems. When it is not available (old
 instance, no Chromium) the converter's own HTML preview is returned, captioned
-`APPROXIMATE`. Install Chromium once: `pnpm exec playwright install chromium`.
+`APPROXIMATE`. Its images are fetched with the token and served to the
+preview page (Penpot does not serve them without it; `src/approx-images.ts`,
+capped at 8 MB each, 40 MB and 200 in all); its caption names what it does
+not draw as Penpot does (images it could not fetch, masks whose mask layer is
+an image, gradient, text or translucent: drawn as the mask's outline) and
+says a blank area is not proof a layer is empty.
+Install Chromium once: `pnpm exec playwright install chromium`.
 `screenshot: true` on a write renders the boards it touched, cropped to them
 (16px margin) when they are a part of the page.
 
@@ -296,7 +307,7 @@ holds the render browser (~280 MB PSS) until that idle close.
   (`position-data` measured with penpot-text against the instance's fonts) →
   `executeWrite` (queue, lockfile, preconditions, simulate, validate, Transit
   wire, journal) → response → screenshot.
-- `src/shots.ts` — Penpot render first, approximate converter preview as fallback.
+- `src/shots.ts` — Penpot render first, approximate converter preview as fallback (`src/approx-images.ts`: its images and caveats).
 - `src/render/` — the Penpot renderer driver (`renderWithPenpot`, `canRenderWithPenpot`).
 
 ## Tests

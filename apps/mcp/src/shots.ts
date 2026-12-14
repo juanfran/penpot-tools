@@ -9,6 +9,7 @@ import type { ConverterContext } from '@penpot-tools/converter';
 import { extractTokens, tokensToCss } from '@penpot-tools/converter/tokens';
 import type { Page, Shape } from '@penpot-tools/converter/types';
 import type { ReplicaFile } from '@penpot-tools/penpot-edit';
+import { approximateCaveats, imageIdsOf, inlineImages, layersUnder } from './approx-images.ts';
 import { imageUrlFor } from './penpot-api.ts';
 import { canRenderWithPenpot } from './render/capabilities.ts';
 import {
@@ -234,7 +235,7 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
       }
     }
   }
-  const output = await converterShot(req, maxW, maxH);
+  const { output, caveats } = await converterShot(req, maxW, maxH);
   const cropped = !!req.crop && !req.region && !!output.region;
   const shrunk = output.scale < (req.scale ?? 1) - 1e-6;
   const hint = cropped ? '' : sliceHint(output, { shrunk, maxWidth: maxW, maxHeight: maxH });
@@ -243,6 +244,8 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
     output,
     caption:
       `APPROXIMATE preview (penpot-tools converter, not Penpot's renderer; ${reason}) — do not treat it as proof` +
+      (caveats.length ? `; not drawn as in Penpot: ${caveats.join('; ')}` : '') +
+      '; a blank area is not proof a layer is empty (read it with get_html)' +
       (cropped ? '; cropped to the changed boards' : '') +
       (shrunk ? `; scaled to ${output.scale.toFixed(2)}x to fit` : '') +
       (hint ? `; ${hint}` : ''),
@@ -253,11 +256,14 @@ async function converterShot(
   req: ShotRequest,
   maxWidth: number,
   maxHeight: number,
-): Promise<ScreenshotOutput> {
+): Promise<{ output: ScreenshotOutput; caveats: string[] }> {
   const file = req.file ?? (await req.ctx.store.get(req.fileId as never));
   const page = file.data.pagesIndex[req.pageId as never] as unknown as Page | undefined;
   if (!page) throw new Error(`page ${req.pageId} not found`);
   const tokens = extractTokens(page.objects);
+  // the preview page has no token: it is served the images fetched with it
+  const drawn = layersUnder(page.objects, req.ids.length === 1 ? req.ids : undefined);
+  const images = await inlineImages(req.ctx.token, imageIdsOf(drawn));
   const cctx: ConverterContext = {
     resolveImageUrl: imageUrlFor,
     tokens,
@@ -269,7 +275,7 @@ async function converterShot(
     ? await convertShape(shape, page.objects, cctx)
     : await convertPage(page, cctx);
   const fontsCss = await buildPenpotFontsCss(fonts, { baseUrl: req.ctx.baseUrl }).catch(() => '');
-  return renderScreenshot({
+  const output = await renderScreenshot({
     html,
     tokensCss: tokensToCss(tokens),
     fontsCss,
@@ -279,7 +285,9 @@ async function converterShot(
     fullSize: req.fullSize,
     region: req.region,
     ...(req.crop && !req.region ? { pageRegion: req.crop } : {}),
+    assets: new Map([...images.bytes].map(([id, a]) => [imageUrlFor(id), a])),
   });
+  return { output, caveats: approximateCaveats(page.objects, drawn, images) };
 }
 
 /** Caption + image blocks (`image`: the picture in another format, e.g. JPEG). */

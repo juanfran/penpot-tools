@@ -96,6 +96,11 @@ export interface ScreenshotInput {
   region?: RenderRegion;
   /** Only this box of the page (canvas px; ignored with `region`): a write's touched boards. */
   pageRegion?: Box;
+  /**
+   * Responses for these URLs, served to the page instead of fetched (images
+   * the page could not load itself: Penpot wants the token for them).
+   */
+  assets?: ReadonlyMap<string, { body: Buffer; contentType: string }>;
 }
 
 export interface ScreenshotOutput {
@@ -430,6 +435,16 @@ async function renderIn(
     deviceScaleFactor: scale,
   });
   try {
+    const assets = input.assets;
+    if (assets?.size) {
+      await context.route(
+        (url) => assets.has(url.href),
+        (route) => {
+          const a = assets.get(route.request().url())!;
+          return route.fulfill({ status: 200, contentType: a.contentType, body: a.body });
+        },
+      );
+    }
     const page = await context.newPage();
     await page.setContent(buildDocument(input), { waitUntil: 'load' });
 

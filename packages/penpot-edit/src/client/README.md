@@ -32,7 +32,17 @@ c.featuresFor(fileId) / c.fileFeatures(fileId) / c.lastEtag(fileId)
 - **x-client.** `http/security.clj` 403s requests without an `x-client`
   header when `client-header-check-middleware` is on; `loggers/audit.clj`
   takes the part before `/` as the product (unknown → `app`). We send
-  `penpot-tools/<version>`.
+  `penpot-tools/<version>`. That 403 has an empty body.
+- **Two routes per command** (`rpc.clj`): `/api/rpc/command/<m>` and, since
+  2.12, `/api/main/methods/<m>`, same handler and middleware. A CDN can treat
+  them apart: design.penpot.app's Cloudflare answers a bot challenge (403,
+  HTML "Just a moment...", `cf-mitigated: challenge`) to
+  `/api/rpc/command/get-profile` only. `routes.ts` `fetchCommand` sends to
+  the rpc route and, on a 403 that is not Penpot's (HTML or `cf-mitigated`),
+  once to the methods route, then keeps that route for the method on that
+  instance (a proxy 403 never reached Penpot, so a write is not applied
+  twice). `proxyPage` / `proxyRefusal` tell such an answer apart for error
+  messages. The MCP's own RPC calls (comments, render probe) go through it too.
 - **Features** (`common/features.cljc`). The check is
   `team-enabled − declared − frontend-only − backend-only`; anything left →
   `feature-not-supported` (400) with `feature` and a hint listing all of
