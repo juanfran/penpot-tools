@@ -445,6 +445,7 @@ describe('copy-to-file', () => {
       'custom-22222222-2222-2222-2222-222222222222',
     );
     expect(n.positionData).toBeUndefined();
+    expect(plan.warnings.join('\n')).toMatch(/the copy uses "Brand Sans", this team's own/);
     // none of that family: Penpot's default
     const other = planEdit(
       s.f,
@@ -453,7 +454,9 @@ describe('copy-to-file', () => {
     );
     const n2 = obj(roundTrip(t, other), t.pageId, other.results[0]!.created[0]!);
     expect(n2.content.children[0].children[0].children[0].fontId).not.toMatch(/^custom-/);
-    expect(other.warnings.join('\n')).toMatch(/font "Brand Sans" is a custom font of another team/);
+    expect(other.warnings.join('\n')).toMatch(
+      /font "Brand Sans" is a custom font of another team: replaced by "[^"]+", a (Penpot|Google) font/,
+    );
   });
 
   it('goes alone in its call', () => {

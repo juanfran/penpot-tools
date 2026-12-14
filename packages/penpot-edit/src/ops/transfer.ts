@@ -178,7 +178,8 @@ export function transfer(
   let droppedInteractions = 0;
   const unlinkedCopies = new Set<string>();
   const droppedRefs = { colors: 0, typographies: 0 };
-  const fonts = new Map<string, string>();
+  /** Custom font of another team → the family the copy uses ('' = unresolved) and where it is from. */
+  const fonts = new Map<string, { family: string; kind: string }>();
   const tokenNames = new Set<string>();
 
   const records: ShapeRecord[] = [];
@@ -343,7 +344,14 @@ export function transfer(
               },
               cross.fontCatalog,
             );
-            fonts.set(String(o['fontFamily']), r.fontFamily);
+            fonts.set(String(o['fontFamily']), {
+              family: r.fontFamily,
+              kind: r.fontId.startsWith('custom-')
+                ? "this team's own"
+                : r.fontId.startsWith('gfont-')
+                  ? 'a Google font'
+                  : 'a Penpot font',
+            });
             Object.assign(o, {
               fontId: r.fontId,
               fontFamily: r.fontFamily,
@@ -354,7 +362,7 @@ export function transfer(
             delete o['typographyRefId'];
             delete o['typographyRefFile'];
             changed = true;
-          } else fonts.set(String(o['fontFamily']), '');
+          } else fonts.set(String(o['fontFamily']), { family: '', kind: '' });
         }
         for (const k of Object.keys(o)) if (k !== 'positionData') fix(o[k]);
       };
@@ -553,8 +561,8 @@ export function transfer(
       );
     for (const [from, to] of fonts)
       dst.warn(
-        to
-          ? `font "${from}" is a custom font of another team: ${from === to ? `the copy uses this team's "${to}"` : `replaced by "${to}" (upload it to this team, upload_media, and set fontFamily back)`}`
+        to.family
+          ? `font "${from}" is a custom font of another team: ${from === to.family ? `the copy uses "${to.family}", ${to.kind}` : `replaced by "${to.family}", ${to.kind} (upload it to this team, upload_media, and set fontFamily back)`}`
           : `font "${from}" is a custom font of another team; this team may not have it (upload it with upload_media)`,
       );
     const n = Object.keys(media).length;
