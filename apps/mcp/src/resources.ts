@@ -736,7 +736,7 @@ In markup a token is \`var(--name)\` with every \`.\` of its name turned into
 | rename-set-group / delete-set-group | \`path\` (group, \`a/b\`), \`newName\` |
 | create-theme / update-theme / delete-theme | \`group\`, \`name\`, \`sets\` / \`theme\` |
 | activate-theme / deactivate-theme / activate-set / deactivate-set | \`theme\` (\`Group/Name\`, or \`Name\` when one group has it) / \`set\` |
-| import-dtcg | \`json\` (DTCG / Tokens Studio document) |
+| import-dtcg | \`json\` (DTCG / Tokens Studio document), \`setName\`, \`activate\`: unset applies the document's \`$metadata\` active themes / sets; \`true\` without \`$metadata\` switches the imported sets on by hand (Penpot's set toggle: the active themes go off, their sets stay on); \`false\` changes no activation |
 | apply | \`ids\` or \`selector\`, \`token\`, \`attributes\` (default per type: fill, r1..r4, …) |
 | unapply | \`ids\` or \`selector\`, \`token\` and/or \`attributes\` |
 | link-matching | \`ids\`/\`selector\` (subtrees; default the page), \`kinds\` (color radius spacing stroke-width typography font-size), \`library\` (default true): links each hand-set value lint reports with a single fix — exactly one token, same value in every theme; else one library colour / typography whose values every run has. Nothing visible changes. Mixed sides (padding 32/40) link side by side. Ambiguous, theme-specific, mixed and translucent values (a colour token sets opacity too) are listed, not linked. \`lint\` ends with the exact call (\`fix: tokens(…)\`) |
