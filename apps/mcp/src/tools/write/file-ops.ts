@@ -19,7 +19,15 @@
  * - move-file to another team of a library other files use: `force` (their
  *   links are dropped, and moving it back does not relink them);
  * - restore-version: `confirm: true`. Penpot stores the current state as an
- *   automatic version first; nothing is saved implicitly by us.
+ *   automatic version first; nothing is saved implicitly by us;
+ * - delete-project / delete-team: `confirm` = the exact name (`force` too
+ *   when they hold the viewer's file or a library files elsewhere use). A
+ *   project goes to the trash with its files (restore-file on one of them
+ *   brings it back); a team has no way back.
+ *
+ * Projects and teams: create / rename / delete (`create-project`,
+ * `rename-project`, `delete-project`, `create-team`, `update-team`,
+ * `delete-team`).
  */
 import {
   defaultWriteQueue,
@@ -52,6 +60,12 @@ export const FILE_OPS = new Set([
   'delete-version',
   'lock-version',
   'unlock-version',
+  'create-project',
+  'rename-project',
+  'delete-project',
+  'create-team',
+  'rename-team',
+  'delete-team',
 ]);
 
 const NOT_UNDOABLE = 'Not in the undo journal (undo cannot revert it)';
@@ -116,6 +130,18 @@ export async function runFileOp(
       return duplicateFile(op, fileIdArg, dryRun);
     case 'move-file':
       return moveFile(op, fileIdArg, dryRun);
+    case 'create-project':
+      return createProject(op, fileIdArg, dryRun);
+    case 'rename-project':
+      return renameProject(op, dryRun);
+    case 'delete-project':
+      return deleteProject(op, dryRun);
+    case 'create-team':
+      return createTeam(op, dryRun);
+    case 'rename-team':
+      return renameTeam(op, dryRun);
+    case 'delete-team':
+      return deleteTeam(op, dryRun);
     default:
       return versionOp(op, fileIdArg, dryRun);
   }
@@ -485,6 +511,265 @@ async function moveFile(op: Op, fileIdArg: string | undefined, dryRun: boolean |
   for (const c of consumers) ctx.store.invalidate(c.id as Uuid);
   return ok(
     `pages: moved ${what}.${dropped} ${NOT_UNDOABLE}: move-file with projectId "${file.projectId ?? '?'}" moves it back${crossTeam ? ' (without the dropped links)' : ''}.`,
+  );
+}
+
+// --- projects and teams -----------------------------------------------------
+
+interface ProjectRow {
+  id: string;
+  name: string;
+  teamId: string;
+  isDefault?: boolean;
+}
+interface TeamRow {
+  id: string;
+  name: string;
+  isDefault?: boolean;
+}
+
+/** The account's engine and RPC (no file involved). */
+async function account() {
+  const ctx = await engine(await requireWriteToken());
+  return { ctx, call: rpc(ctx) };
+}
+
+async function teamRow(call: Call, teamId: string): Promise<TeamRow | undefined> {
+  return (await call<TeamRow[]>('get-teams', {})).find((t) => t.id === teamId);
+}
+
+async function projectRow(call: Call, projectId: string): Promise<ProjectRow | undefined> {
+  try {
+    return await call<ProjectRow>('get-project', { id: projectId });
+  } catch (err) {
+    if (err instanceof PenpotApiError && err.status === 404) return undefined;
+    throw err;
+  }
+}
+
+const projectFiles = (call: Call, projectId: string) =>
+  call<Array<{ id: string; name: string }>>('get-project-files', { projectId }).catch(
+    () => [] as Array<{ id: string; name: string }>,
+  );
+
+const notListed = (what: string) =>
+  fail(`pages: ${what} not found among your teams' (list_files lists teams and projects).`);
+
+async function createProject(op: Op, fileIdArg: string | undefined, dryRun: boolean | undefined) {
+  const name = text(op['name']);
+  if (!name) return fail('pages: create-project needs a non-empty name.');
+  const { ctx, call } = await account();
+  let teamId = text(op['teamId']);
+  if (!teamId) {
+    // the current file's team; never a guess when there is none
+    try {
+      const ids = await resolveIds({ fileId: fileIdArg });
+      teamId = (await ctx.store.get(ids.fileId as Uuid)).teamId ?? '';
+    } catch {
+      teamId = '';
+    }
+    if (!teamId)
+      return fail('pages: create-project: pass teamId (no current file; list_files lists teams).');
+  }
+  const team = await teamRow(call, teamId);
+  if (!team) return notListed(`team ${teamId}`);
+  const same = (await call<ProjectRow[]>('get-projects', { teamId })).find((p) => p.name === name);
+  const note = same ? ` note: project ${same.id} has that name already (Penpot allows it).` : '';
+  if (dryRun)
+    return ok(
+      `pages: dry run: would create project "${name}" in team "${team.name}" ${teamId}.${note}`,
+    );
+  const p = await call<ProjectRow>('create-project', { teamId, name });
+  return ok(
+    `pages: created project "${p.name}" ${p.id} in team "${team.name}" ${teamId}.${note} ` +
+      `create-file {name, projectId:"${p.id}"} makes a file in it. ${NOT_UNDOABLE}: delete-project {projectId:"${p.id}", confirm:${JSON.stringify(p.name)}} removes it.`,
+  );
+}
+
+async function renameProject(op: Op, dryRun: boolean | undefined) {
+  const projectId = text(op['projectId']);
+  const name = text(op['name']);
+  if (!projectId || !name)
+    return fail('pages: rename-project needs projectId and a non-empty name.');
+  const { call } = await account();
+  const p = await projectRow(call, projectId);
+  if (!p) return notListed(`project ${projectId}`);
+  if (p.name === name)
+    return ok(`pages: project ${projectId} is already named "${name}"; nothing renamed.`);
+  const note = p.isDefault
+    ? ` note: it is the team's default project: Penpot's dashboard shows it as "Drafts" whatever its name.`
+    : '';
+  if (dryRun)
+    return ok(`pages: dry run: would rename project "${p.name}" ${projectId} to "${name}".${note}`);
+  await call('rename-project', { id: projectId, name });
+  return ok(
+    `pages: renamed project "${p.name}" ${projectId} to "${name}".${note} ${NOT_UNDOABLE}: rename-project with name ${JSON.stringify(p.name)} renames it back.`,
+  );
+}
+
+/**
+ * Why deleting these files needs `force` (the viewer's file; libraries files
+ * outside them use, which Penpot's delete job absorbs into those files).
+ */
+async function bulkDeleteRisks(
+  call: Call,
+  files: ReadonlyArray<{ id: string; name: string }>,
+  teamId: string,
+) {
+  const viewer = (await viewerNow()).selection;
+  const ids = new Set(files.map((f) => f.id));
+  const reasons: string[] = [];
+  if (viewer?.fileId && ids.has(viewer.fileId))
+    reasons.push(`it holds the file open in the viewer`);
+  const shared = new Set(
+    (await call<Array<{ id: string }>>('get-team-shared-files', { teamId }).catch(() => [])).map(
+      (f) => f.id,
+    ),
+  );
+  const libs: string[] = [];
+  for (const f of files) {
+    if (!shared.has(f.id)) continue;
+    const users = (await consumersOf(call, f.id, teamId)).live.filter((u) => !ids.has(u.id));
+    if (users.length)
+      libs.push(`"${f.name}" (used by ${users.length} file(s) elsewhere: ${names(users)})`);
+  }
+  if (libs.length)
+    reasons.push(
+      `it holds libraries files elsewhere use: ${libs.join(', ')}; Penpot copies what they use from them into those files as local assets and unlinks them`,
+    );
+  return { reasons, viewerInside: !!(viewer?.fileId && ids.has(viewer.fileId)) };
+}
+
+async function deleteProject(op: Op, dryRun: boolean | undefined) {
+  const projectId = text(op['projectId']);
+  if (!projectId) return fail('pages: delete-project needs projectId.');
+  const { ctx, call } = await account();
+  const p = await projectRow(call, projectId);
+  if (!p) return notListed(`project ${projectId}`);
+  if (p.isDefault)
+    return fail(
+      `pages: delete-project: "${p.name}" ${projectId} is its team's default project (Drafts): Penpot cannot delete it. delete-file deletes its files one by one.`,
+    );
+  const files = await projectFiles(call, projectId);
+  const what = `project "${p.name}" ${projectId}`;
+  const risks = await bulkDeleteRisks(call, files, p.teamId);
+  const effect =
+    `it moves ${what} and its ${files.length} file(s)${files.length ? ` (${names(files)})` : ''} to the team's trash, where Penpot purges them after the team's retention period` +
+    (files.length
+      ? ' (restore-file on any of its files brings it back, with the project, until then)'
+      : ' (an empty project cannot be restored)');
+  const confirmed = op['confirm'] === p.name;
+  if (dryRun)
+    return ok(
+      `pages: dry run: delete-project: ${effect}.${risks.reasons.length ? ` Needs force: true (${risks.reasons.join('; ')}).` : ''}${confirmed ? '' : ` Needs confirm: ${JSON.stringify(p.name)} (the project's exact name).`}`,
+    );
+  if (!confirmed)
+    return fail(
+      `pages: delete-project refused: ${effect}. ${NOT_UNDOABLE}. To confirm, send confirm: ${JSON.stringify(p.name)} (the project's exact name)${op['confirm'] !== undefined ? `; got ${JSON.stringify(op['confirm'])}` : ''}.`,
+    );
+  if (risks.reasons.length && op['force'] !== true)
+    return fail(
+      `pages: delete-project refused: ${risks.reasons.join('; ')}. Add force: true to delete ${what} anyway.`,
+    );
+  await call('delete-project', { id: projectId });
+  for (const f of files) {
+    ctx.store.invalidate(f.id as Uuid);
+    forgetFile(f.id);
+  }
+  return ok(
+    `pages: deleted ${what}: it and its ${files.length} file(s) are in the team's trash until Penpot purges them.` +
+      ` ${NOT_UNDOABLE}${
+        files.length
+          ? `: pages({fileId:"${files[0]!.id}", ops:[{op:"restore-file"}]}) brings the project back with that file (its files: ${firstOfElided(
+              files.map((f) => f.id),
+              10,
+            )})`
+          : ''
+      }.` +
+      (risks.viewerInside
+        ? ' The viewer still selects one of its files: calls without fileId fail until another file is opened.'
+        : ''),
+  );
+}
+
+async function createTeam(op: Op, dryRun: boolean | undefined) {
+  const name = text(op['name']);
+  if (!name) return fail('pages: create-team needs a non-empty name.');
+  const { call } = await account();
+  if (dryRun) return ok(`pages: dry run: would create team "${name}" (you its owner).`);
+  const team = await call<TeamRow>('create-team', { name });
+  const drafts = (
+    await call<ProjectRow[]>('get-projects', { teamId: team.id }).catch(() => [])
+  ).find((p) => p.isDefault);
+  return ok(
+    `pages: created team "${team.name}" ${team.id} (you are its owner)` +
+      (drafts ? `; its default project (Drafts): ${drafts.id}` : '') +
+      `. create-project {name, teamId:"${team.id}"} or create-file {name, projectId} next. ${NOT_UNDOABLE}: delete-team {teamId:"${team.id}", confirm:${JSON.stringify(team.name)}} removes it.`,
+  );
+}
+
+async function renameTeam(op: Op, dryRun: boolean | undefined) {
+  const teamId = text(op['teamId']);
+  const name = text(op['name']);
+  if (!teamId || !name) return fail('pages: rename-team needs teamId and a non-empty name.');
+  const { call } = await account();
+  const team = await teamRow(call, teamId);
+  if (!team) return notListed(`team ${teamId}`);
+  if (team.name === name)
+    return ok(`pages: team ${teamId} is already named "${name}"; nothing renamed.`);
+  const note = team.isDefault
+    ? ` note: it is your default team: Penpot's dashboard shows it under its own label, not this name.`
+    : '';
+  if (dryRun)
+    return ok(`pages: dry run: would rename team "${team.name}" ${teamId} to "${name}".${note}`);
+  await call('update-team', { id: teamId, name });
+  return ok(
+    `pages: renamed team "${team.name}" ${teamId} to "${name}".${note} ${NOT_UNDOABLE}: rename-team with name ${JSON.stringify(team.name)} renames it back.`,
+  );
+}
+
+async function deleteTeam(op: Op, dryRun: boolean | undefined) {
+  const teamId = text(op['teamId']);
+  if (!teamId) return fail('pages: delete-team needs teamId.');
+  const { ctx, call } = await account();
+  const team = await teamRow(call, teamId);
+  if (!team) return notListed(`team ${teamId}`);
+  if (team.isDefault)
+    return fail(
+      `pages: delete-team: "${team.name}" ${teamId} is your default team: Penpot cannot delete it.`,
+    );
+  const projects = await call<ProjectRow[]>('get-projects', { teamId });
+  const files = (await Promise.all(projects.map((p) => projectFiles(call, p.id)))).flat();
+  const members = await call<unknown[]>('get-team-members', { teamId }).catch(() => undefined);
+  const risks = await bulkDeleteRisks(call, files, teamId);
+  const what = `team "${team.name}" ${teamId}`;
+  const effect =
+    `it deletes ${what}: its ${projects.length} project(s) and ${files.length} file(s)${files.length ? ` (${names(files)})` : ''}, its fonts` +
+    (members ? `, and the access of its ${members.length} member(s)` : '') +
+    `. Penpot has no way back for a team (its files are not restorable)`;
+  const confirmed = op['confirm'] === team.name;
+  if (dryRun)
+    return ok(
+      `pages: dry run: delete-team: ${effect}.${risks.viewerInside ? ' Needs force: true (it holds the file open in the viewer).' : ''}${confirmed ? '' : ` Needs confirm: ${JSON.stringify(team.name)} (the team's exact name).`}`,
+    );
+  if (!confirmed)
+    return fail(
+      `pages: delete-team refused: ${effect}. To confirm, send confirm: ${JSON.stringify(team.name)} (the team's exact name)${op['confirm'] !== undefined ? `; got ${JSON.stringify(op['confirm'])}` : ''}.`,
+    );
+  if (risks.viewerInside && op['force'] !== true)
+    return fail(
+      `pages: delete-team refused: it holds the file open in the viewer. Add force: true to delete ${what} anyway.`,
+    );
+  await call('delete-team', { id: teamId });
+  for (const f of files) {
+    ctx.store.invalidate(f.id as Uuid);
+    forgetFile(f.id);
+  }
+  return ok(
+    `pages: deleted ${what} with its ${projects.length} project(s) and ${files.length} file(s). Not in the undo journal, and Penpot cannot restore a team.` +
+      (risks.viewerInside
+        ? ' The viewer still selects one of its files: calls without fileId fail until another file is opened.'
+        : ''),
   );
 }
 

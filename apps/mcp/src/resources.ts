@@ -198,7 +198,7 @@ ${topicIndex}
 | Components, variants, swaps, resets | \`components\` |
 | Token sets, themes, tokens; apply a token | \`tokens\` |
 | Library colours / typographies | \`library\` |
-| Pages; files (new, duplicate, move, delete); saved versions | \`pages\` |
+| Pages; files, projects, teams (new, rename, move, delete); saved versions | \`pages\` |
 | Comment threads (ask / answer people) | \`comments\` |
 | Images | \`<img src>\` / \`url()\` in markup (uploaded); \`upload_media\` |
 | Check the result | \`lint\`, \`get_screenshot\` (\`region\` = a full-scale slice of a long page) |
@@ -645,6 +645,16 @@ result says how to take it back.
   Restoring seconds after the delete: Penpot's background delete job (3-5 s
   after it) deletes it again when it runs, so restore-file watches for it
   (until the deletion is 10 s old; one check up to 15 s) and restores again.
+- Projects and teams (ids: \`list_files\`): create-project {name,
+  teamId?} (default: the current file's team), rename-project {projectId,
+  name}, delete-project {projectId, confirm: "<its exact name>", force?}
+  (to the trash with its files; restore-file on one of them brings it
+  back; not the team's Drafts), create-team {name} (you its owner, with
+  its Drafts project), rename-team {teamId, name}, delete-team {teamId,
+  confirm: "<its exact name>", force?} (projects, files, fonts and the
+  members' access; Penpot cannot restore a team; not your default team).
+  \`force\` as delete-file: the viewer's file, or (project) a library
+  files elsewhere use.
 - Versions (Penpot's version history; \`list_files({versionsOf: fileId})\`
   lists saved and automatic ones): save-version {label},
   rename-version {id, label}, lock-version / unlock-version {id} (a locked

@@ -381,6 +381,58 @@ export class TestPenpotClient extends FakePenpotClient {
           list.splice(i, 1);
           return null;
         }
+        case 'create-project': {
+          const p = {
+            id: randomUUID(),
+            name: String(body['name']),
+            teamId: String(body['teamId']),
+          };
+          this.projects.push(p);
+          return p;
+        }
+        case 'rename-project':
+        case 'update-team': {
+          const list: Array<{ id: string; name: string }> =
+            method === 'rename-project' ? this.projects : this.teams;
+          const row = list.find((x) => x.id === body['id']);
+          if (!row) throw notFound(method);
+          row.name = String(body['name']);
+          return null;
+        }
+        case 'delete-project': {
+          const p = this.projects.find((x) => x.id === body['id']);
+          if (!p) throw notFound(method);
+          if (p.isDefault)
+            throw new PenpotApiError(method, 400, {
+              type: 'validation',
+              code: 'non-deletable-project',
+            });
+          this.projects = this.projects.filter((x) => x !== p);
+          for (const f of projectFiles(p.id)) this.trashFile(f.id);
+          return null;
+        }
+        case 'create-team': {
+          const t = { id: randomUUID(), name: String(body['name']) };
+          this.teams.push(t);
+          this.projects.push({ id: randomUUID(), name: 'Drafts', teamId: t.id, isDefault: true });
+          return t;
+        }
+        case 'delete-team': {
+          const t = this.teams.find((x) => x.id === body['id']);
+          if (!t) throw notFound(method);
+          if (t.isDefault)
+            throw new PenpotApiError(method, 400, {
+              type: 'validation',
+              code: 'non-deletable-team',
+            });
+          this.teams = this.teams.filter((x) => x !== t);
+          for (const p of this.projects.filter((x) => x.teamId === t.id))
+            for (const f of projectFiles(p.id)) this.removeFile(f.id);
+          this.projects = this.projects.filter((x) => x.teamId !== t.id);
+          return null;
+        }
+        case 'get-team-members':
+          return this.teams.some((x) => x.id === body['teamId']) ? [{ id: 'profile-1' }] : [];
         case 'get-team-recent-files': {
           const mine = new Set(
             this.projects.filter((p) => p.teamId === body['teamId']).map((p) => p.id),

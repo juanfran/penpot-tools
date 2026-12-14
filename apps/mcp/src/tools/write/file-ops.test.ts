@@ -417,3 +417,93 @@ describe('saved versions', () => {
     expect(missing.text).toContain('no version "v1"');
   });
 });
+
+describe('pages project and team ops', () => {
+  it('create-project defaults to the current file team; rename; delete needs the exact name, trashes its files', async () => {
+    const { work } = await setup();
+    const dry = await pages({ ops: [{ op: 'create-project', name: 'Campaign' }], dryRun: true });
+    expect(dry.text).toMatch(/would create project "Campaign" in team "Kitchen"/);
+    const made = await pages({ ops: [{ op: 'create-project', name: 'Campaign' }] });
+    expect(made.isError, made.text).toBe(false);
+    const p = h!.penpotClient.projects.find((x) => x.name === 'Campaign')!;
+    expect(p.teamId).toBe(TEAM);
+    expect(made.text).toMatch(new RegExp(`created project "Campaign" ${p.id}`));
+    expect(made.text).toMatch(/delete-project .*confirm:"Campaign"/);
+
+    const renamed = await pages({
+      ops: [{ op: 'rename-project', projectId: p.id, name: 'Launch' }],
+    });
+    expect(renamed.isError, renamed.text).toBe(false);
+    expect(p.name).toBe('Launch');
+    const drafts = await pages({
+      ops: [{ op: 'rename-project', projectId: DRAFTS, name: 'Mine' }],
+    });
+    expect(drafts.text).toMatch(/default project: Penpot's dashboard shows it as "Drafts"/);
+
+    // a file in it, then delete
+    await pages({ ops: [{ op: 'move-file', projectId: p.id }], fileId: work.id });
+    const refused = await pages({ ops: [{ op: 'delete-project', projectId: p.id }] });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toMatch(/1 file\(s\) \("Scratch"\) to the team's trash/);
+    expect(refused.text).toMatch(/confirm: "Launch"/);
+    const done = await pages({
+      ops: [{ op: 'delete-project', projectId: p.id, confirm: 'Launch' }],
+    });
+    expect(done.isError, done.text).toBe(false);
+    expect(h!.penpotClient.trash.has(work.id)).toBe(true);
+    expect(done.text).toMatch(new RegExp(`fileId:"${work.id}", ops:\\[\\{op:"restore-file"\\}\\]`));
+    const def = await pages({
+      ops: [{ op: 'delete-project', projectId: DRAFTS, confirm: 'Mine' }],
+    });
+    expect(def.isError).toBe(true);
+    expect(def.text).toMatch(/default project \(Drafts\): Penpot cannot delete it/);
+  });
+
+  it('delete-project holding the viewer file needs force', async () => {
+    const { viewer } = await setup();
+    const res = await pages({
+      ops: [{ op: 'delete-project', projectId: DESIGN, confirm: 'Design' }],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/holds the file open in the viewer.*force: true/);
+    const forced = await pages({
+      ops: [{ op: 'delete-project', projectId: DESIGN, confirm: 'Design', force: true }],
+    });
+    expect(forced.isError, forced.text).toBe(false);
+    expect(h!.penpotClient.trash.has(viewer.id)).toBe(true);
+  });
+
+  it('create-team with its Drafts; rename-team; delete-team needs the exact name, never the default team', async () => {
+    await setup();
+    h!.penpotClient.teams[0]!.isDefault = true;
+    const made = await pages({ ops: [{ op: 'create-team', name: 'Studio' }] });
+    expect(made.isError, made.text).toBe(false);
+    const t = h!.penpotClient.teams.find((x) => x.name === 'Studio')!;
+    const drafts = h!.penpotClient.projects.find((p) => p.teamId === t.id && p.isDefault)!;
+    expect(made.text).toMatch(
+      new RegExp(`created team "Studio" ${t.id} .*Drafts\\): ${drafts.id}`),
+    );
+
+    const renamed = await pages({ ops: [{ op: 'rename-team', teamId: t.id, name: 'Studio B' }] });
+    expect(renamed.isError, renamed.text).toBe(false);
+    expect(t.name).toBe('Studio B');
+
+    const dry = await pages({ ops: [{ op: 'delete-team', teamId: t.id }], dryRun: true });
+    expect(dry.text).toMatch(
+      /its 1 project\(s\) and 0 file\(s\).*no way back.*confirm: "Studio B"/,
+    );
+    const refused = await pages({ ops: [{ op: 'delete-team', teamId: t.id, confirm: 'Studio' }] });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toMatch(/got "Studio"/);
+    const done = await pages({ ops: [{ op: 'delete-team', teamId: t.id, confirm: 'Studio B' }] });
+    expect(done.isError, done.text).toBe(false);
+    expect(h!.penpotClient.teams.some((x) => x.id === t.id)).toBe(false);
+
+    const def = await pages({ ops: [{ op: 'delete-team', teamId: TEAM, confirm: 'Kitchen' }] });
+    expect(def.isError).toBe(true);
+    expect(def.text).toMatch(/your default team: Penpot cannot delete it/);
+    const unknown = await pages({ ops: [{ op: 'rename-team', teamId: OTHER_PROJECT, name: 'X' }] });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.text).toMatch(/not found among your teams/);
+  });
+});

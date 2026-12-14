@@ -365,6 +365,24 @@ const PAGES = {
   'delete-version': { fields: { id: req(str) } },
   'lock-version': { fields: { id: req(str) } },
   'unlock-version': { fields: { id: req(str) } },
+  'create-project': { fields: { name: req(str), teamId: str } },
+  'rename-project': { fields: { projectId: req(str), name: req(str) } },
+  'delete-project': {
+    fields: {
+      projectId: req(str),
+      confirm: { kind: 'string', noun: "the project's exact name" },
+      force: bool,
+    },
+  },
+  'create-team': { fields: { name: req(str) } },
+  'rename-team': { fields: { teamId: req(str), name: req(str) } },
+  'delete-team': {
+    fields: {
+      teamId: req(str),
+      confirm: { kind: 'string', noun: "the team's exact name" },
+      force: bool,
+    },
+  },
 } satisfies Record<string, OpSpec>;
 
 // --- comments -------------------------------------------------------------
