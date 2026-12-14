@@ -170,3 +170,94 @@ describe('gradients in patch mode', () => {
     expect((await plan(file, again)).changes).toEqual([]);
   });
 });
+
+describe('gradient stop colours in patch mode are read as the browser reads them', () => {
+  const RED_HALF = [
+    'rgba(255,0,0,.5)',
+    'rgba(255, 0, 0, 0.5)',
+    'rgba(255,0,0,50%)',
+    'rgb(255 0 0 / 50%)',
+    'rgb(255 0 0 / .5)',
+    'rgba(255 0 0 / 0.5)',
+    'rgb(100% 0% 0% / 50%)',
+    'hsl(0 100% 50% / 50%)',
+    'hsl(0deg 100% 50% / .5)',
+    'hsla(0, 100%, 50%, .5)',
+    'hsla(360, 100%, 50%, 0.5)',
+  ];
+  const RED_OPAQUE = [
+    'red',
+    'RED',
+    '#f00',
+    '#ff0000',
+    '#FF0000',
+    'rgb(255,0,0)',
+    'hsl(0, 100%, 50%)',
+  ];
+  const RED_HEX_ALPHA: Array<[string, number]> = [
+    ['#ff000080', 0.502],
+    ['#f008', 0.5333],
+  ];
+
+  async function firstStop(color: string) {
+    const { file, banner } = scene();
+    const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
+    const p = await plan(
+      file,
+      markup.replace(
+        /linear-gradient\(160deg[^)]*\)/,
+        `linear-gradient(90deg, ${color} 0%, rgba(0,0,255,.75) 100%)`,
+      ),
+    );
+    applyChanges(file, p.changes);
+    const fill = (pageObjects(file, file.pageId)[banner]!['fills'] as any[])[0];
+    expect(fill.fillOpacity).toBe(1);
+    const stops = fill.fillColorGradient.stops;
+    expect(stops[1]).toEqual({ color: '#0000ff', opacity: 0.75, offset: 1 });
+    return stops[0];
+  }
+
+  it.each(RED_HALF)('%s → #ff0000 at opacity 0.5', async (c) => {
+    expect(await firstStop(c)).toEqual({ color: '#ff0000', opacity: 0.5, offset: 0 });
+  });
+  it.each(RED_OPAQUE)('%s → #ff0000 opaque', async (c) => {
+    expect(await firstStop(c)).toEqual({ color: '#ff0000', opacity: 1, offset: 0 });
+  });
+  it.each(RED_HEX_ALPHA)('%s → #ff0000 at its hex alpha', async (c, a) => {
+    const s = await firstStop(c);
+    expect(s.color).toBe('#ff0000');
+    expect(s.opacity).toBeCloseTo(a, 3);
+  });
+
+  it('dropping the read-back background-size/position/repeat for one shorthand warns about nothing', async () => {
+    const { file, banner } = scene();
+    (pageObjects(file, file.pageId)[banner] as Record<string, unknown>)['fills'] = [
+      { fillColorGradient: G160, fillOpacity: 1 },
+      { fillColor: '#00ff00', fillOpacity: 1 },
+    ];
+    const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
+    expect(markup).toContain('background-size');
+    const p = await plan(
+      file,
+      markup.replace(
+        /background-image:[^;"]*;\s*background-size:[^;"]*;\s*background-position:[^;"]*;\s*background-repeat:[^;"]*/,
+        'background:linear-gradient(90deg, #ffffff 0%, #000000 100%), #22c55e',
+      ),
+    );
+    expect(p.changes.length).toBeGreaterThan(0);
+    expect(p.warnings.join('\n')).not.toMatch(/background-(size|position|repeat)/);
+  });
+
+  it('a real background-size on a layer is still warned', async () => {
+    const { file } = scene();
+    const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
+    const p = await plan(
+      file,
+      markup.replace(
+        /background:(linear-gradient\(160deg[^)]*\))/,
+        'background:$1;background-size:50% 50%',
+      ),
+    );
+    expect(p.warnings.join('\n')).toMatch(/background-size ignored/);
+  });
+});

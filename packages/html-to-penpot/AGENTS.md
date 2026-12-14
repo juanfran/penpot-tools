@@ -114,15 +114,15 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
 
 ## Element → shape
 
-| HTML                                                  | Penpot                                                                                                                                                                   |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| element with element children                         | `frame` (`data-type="group"` → `group`: no visuals, union box)                                                                                                           |
-| text, `<br>`, inline `<b> <em> <a> <u> <s> <span>`…   | one `text`, one leaf per styled run                                                                                                                                      |
-| block of plain `<p>`s (no box, margins or attributes) | one `text`, one paragraph each                                                                                                                                           |
-| text leaf with box visuals (bg/border/shadow)         | flex `frame` + `"<name> text"` child (`build/chip-split.ts`)                                                                                                             |
-| empty leaf                                            | `rect` (`data-type`: `circle`, `frame`); empty flex/grid → board                                                                                                         |
-| `<img data-penpot-media-id>`                          | `rect` with `fillImage` (`data-type="image"` → `image` shape)                                                                                                            |
-| inline `<svg>`                                        | board with the svg box (no fill, clips like the svg) of `path`/`rect`/`circle` placed by the viewBox (penpot-geom `svgToShapeSpecs`); `data-type="group"` → legacy group |
+| HTML                                                  | Penpot                                                                                                                                                                                                                |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| element with element children                         | `frame` (`data-type="group"` → `group`: no visuals, union box)                                                                                                                                                        |
+| text, `<br>`, inline `<b> <em> <a> <u> <s> <span>`…   | one `text`, one leaf per styled run                                                                                                                                                                                   |
+| block of plain `<p>`s (no box, margins or attributes) | one `text`, one paragraph each                                                                                                                                                                                        |
+| text leaf with box visuals (bg/border/shadow)         | flex `frame` + `"<name> text"` child (`build/chip-split.ts`)                                                                                                                                                          |
+| empty leaf                                            | `rect` (`data-type`: `circle`, `frame`); empty flex/grid → board                                                                                                                                                      |
+| `<img data-penpot-media-id>`                          | `rect` with `fillImage` (`data-type="image"` → `image` shape)                                                                                                                                                         |
+| inline `<svg>`                                        | board with the svg box (no fill, clips like the svg) of `path`/`rect`/`circle` placed by the viewBox (penpot-geom `svgToShapeSpecs`), unnamed ones `<svg name> path` (`… path 2`); `data-type="group"` → legacy group |
 
 Inline children with `data-name`/`data-id`/`data-type` stay layers of their
 own unless loose text surrounds them; `data-type="text"` forces one text.
@@ -441,6 +441,16 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
   The markup import adds the editor's own rule on top (`hugAxesToFix`):
   a created board that ends up hugging around `fill` children (copies sized
   after the build) is fixed at its measured size, one note.
+- **Fill shares** (`layout/fill-shares.ts`, after the sizings are final):
+  Penpot grows main-axis `fill` items by equal shares from their min size
+  (both layouts), CSS from their flex-basis by flex-grow, freezing the ones a
+  min / max clamps. Per non-wrapping flex board that does not hug its main
+  axis, the browser's sizes are compared with Penpot's sharing (on the
+  browser's content box): when they differ, the `fill` items held at their
+  min (then max) become `fix` at the measured size (a `flex:1` sidebar with
+  `min-width:300px` beside a `flex:1` main: 200 / 300, not 100 / 400); what
+  still differs (unequal flex-grow, a basis, an inactive min) keeps `fill`
+  and is warned per board with both sizes. `data-sizing` is never changed.
 - **`align-items: stretch` → `start`** (`layout/stretch-align.ts`, after
   the sizings are final): Penpot's CLJS layout (the SVG renderer, a
   profile's default) places a `stretch` board's items without their
@@ -571,7 +581,8 @@ slot), which takes the board's size in the layout pass.
 
 Every CSS value or element not mapped exactly is reported, grouped per
 element (`"Name": a; b.`), plus walker warnings (orphan text, sandbox
-blocks), occlusion and tight-flex-row warnings. Tight-flex counts Chromium's
+blocks, `::before` / `::after` that draw something — their content, or the
+size and paint of an empty box — one line naming up to five elements), occlusion and tight-flex-row warnings. Tight-flex counts Chromium's
 line boxes (a stretched one-line text does not warn). Occlusion is one line
 per covering layer and skips a positioned (absolute/fixed) overlay over
 in-flow content (a modal); two positioned layers stacked still warn.

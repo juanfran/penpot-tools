@@ -699,6 +699,44 @@ export const WALKER_SOURCE = `
     }
   }
 
+  // ::before / ::after: generated content no DOM node holds, so it is no
+  // layer. Every element whose pseudo-element draws something (text, or an
+  // empty box with a background / border / shadow) is reported, never
+  // dropped silently.
+  const pseudoNotes = [];
+  function notePseudo(el, dataAttrs, tag) {
+    const parts = [];
+    for (const which of ['::before', '::after']) {
+      let cs;
+      try { cs = getComputedStyle(el, which); } catch (e) { continue; }
+      const content = cs.content;
+      if (!content || content === 'none' || content === 'normal' || cs.display === 'none') continue;
+      const empty = content === '""' || content === "''";
+      if (!empty) {
+        const shown = content.length > 30 ? content.slice(0, 29) + '…' : content;
+        parts.push(which + ' ' + shown);
+        continue;
+      }
+      const paints = [];
+      const bg = cs.backgroundColor;
+      if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') paints.push('background ' + bg);
+      if (cs.backgroundImage && cs.backgroundImage !== 'none') paints.push('a background image');
+      const bw = ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(cs['border' + side + 'Width']) > 0 && cs['border' + side + 'Style'] !== 'none');
+      if (bw) paints.push('a border');
+      if (cs.boxShadow && cs.boxShadow !== 'none') paints.push('a shadow');
+      if (!paints.length) continue;
+      const w = parseFloat(cs.width);
+      const h = parseFloat(cs.height);
+      const size = isFinite(w) && isFinite(h) ? ' ' + Math.round(w * 100) / 100 + '×' + Math.round(h * 100) / 100 : '';
+      parts.push(which + ' (an empty' + size + ' box with ' + paints.join(', ') + ')');
+    }
+    if (!parts.length) return;
+    const attrs = dataAttrs || {};
+    const name = attrs['data-name'] || el.getAttribute('data-name');
+    const cls = el.classList && el.classList.length ? '.' + el.classList[0] : '';
+    pseudoNotes.push((name ? '"' + name + '"' : '<' + tag + cls + '>') + ' ' + parts.join(' and '));
+  }
+
   // Containing block of an absolute/fixed element (CSS 2 §10.1 + the
   // properties that make one): the element, or null for the import's own
   // top level (#penpot-inner, the page / the board imported into).
@@ -807,6 +845,9 @@ export const WALKER_SOURCE = `
       else if (walkedIndex.has(cb)) node.containingIndex = walkedIndex.get(cb);
     }
 
+    notePseudo(el, dataAttrs, tag);
+    if (isLeaf && node.textRuns) for (const d of Array.from(el.querySelectorAll('*'))) notePseudo(d, null, d.tagName.toLowerCase());
+
     const myIndex = nodes.length;
     walkedIndex.set(el, myIndex);
     nodes.push(node);
@@ -829,6 +870,10 @@ export const WALKER_SOURCE = `
 
   Array.from(inner.children).forEach((child, i) => walk(child, null, [i]));
   if (probeHost) probeHost.remove();
+
+  if (pseudoNotes.length) {
+    warnings.push('::before / ::after are not layers in Penpot and were dropped: ' + pseudoNotes.slice(0, 5).join('; ') + (pseudoNotes.length > 5 ? '; +' + (pseudoNotes.length - 5) + ' more elements' : '') + '. To keep one, make it a real element (e.g. a <span> with that text, or an empty <div> with that size and background).');
+  }
 
   // var() rules that style no layer (a state, a pseudo-element, the document
   // root): their tokens reach nothing. Said once, never dropped silently.

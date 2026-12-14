@@ -272,6 +272,21 @@ export function applySetProps(
     attrs[k] = props[k];
     byValue.add(k);
   }
+  // Penpot's editor stores a gradient / image paint at opacity 1 (import and
+  // patch do too); without it the opacity is left to each renderer's default.
+  if (Array.isArray(attrs['fills']))
+    attrs['fills'] = (attrs['fills'] as Rec[]).map((f) =>
+      (f['fillColorGradient'] || f['fillImage']) && f['fillOpacity'] === undefined
+        ? { ...f, fillOpacity: 1 }
+        : f,
+    );
+  if (Array.isArray(attrs['strokes']))
+    attrs['strokes'] = (attrs['strokes'] as Rec[]).map((st) =>
+      (st['strokeColorGradient'] || st['strokeImage']) && st['strokeOpacity'] === undefined
+        ? { ...st, strokeOpacity: 1 }
+        : st,
+    );
+  if ('fills' in attrs || 'strokes' in attrs) warnSvgWrapper(ctx, id, s, attrs);
   if ('exports' in props) attrs['exports'] = props['exports'] ?? [];
   if ('grids' in props) {
     // Penpot's board options: layout grids are a board's (`frame_grid.cljs`)
@@ -395,6 +410,38 @@ export function applySetProps(
   ctx.mod(id, attrs);
   if (typeof name === 'string') renameLayer(ctx, id, name);
   if (itemKeys.length) fixLayoutSizing(ctx, id);
+}
+
+const VECTOR_TYPES = new Set(['path', 'bool', 'rect', 'circle']);
+
+/**
+ * An imported `<svg>` is a paint-less clipping board around its vector
+ * layers: fills / strokes (caps included) set on it paint the board, not the
+ * icon, and agents target it by the svg's name. Written as asked (a board may
+ * take a fill), with a warning naming the layers that draw the icon.
+ */
+function warnSvgWrapper(ctx: PlanContext, id: Uuid, s: ShapeRecord, attrs: Rec): void {
+  if (s.type !== 'frame' || hasLayout(s)) return;
+  if (((s['fills'] as unknown[] | undefined) ?? []).length) return;
+  if (((s['strokes'] as unknown[] | undefined) ?? []).length) return;
+  const kids = ctx.children(id);
+  if (!kids.length) return;
+  const vectors: Uuid[] = [];
+  const allVector = (ids: readonly Uuid[]): boolean =>
+    ids.every((k) => {
+      const t = String(ctx.need(k).type);
+      if (t === 'group') return allVector(ctx.children(k));
+      if (!VECTOR_TYPES.has(t)) return false;
+      vectors.push(k);
+      return true;
+    });
+  if (!allVector(kids)) return;
+  if (!vectors.some((k) => ['path', 'bool'].includes(String(ctx.need(k).type)))) return;
+  const what = ['fills', 'strokes'].filter((k) => k in attrs).join(' / ');
+  const shown = vectors.slice(0, 5).map((k) => ctx.describe(k));
+  ctx.warn(
+    `${ctx.describe(id)} is a board around vector layers (an imported <svg>'s clipping board): ${what} set on the board, not on the drawing; to paint the icon target ${vectors.length === 1 ? 'its path' : 'its layers'} ${shown.join(', ')}${vectors.length > 5 ? ` and ${vectors.length - 5} more` : ''} (ids: ${vectors.join(', ')})`,
+  );
 }
 
 /**

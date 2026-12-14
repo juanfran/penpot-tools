@@ -2113,11 +2113,25 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     return { t, gridId, at, rank };
   });
   placements.sort((a, b) => a.rank - b.rank);
+  // rows a placement adds (Penpot adds a track for a layer with no free
+  // cell): said as the import says it, with the layers that need them
+  const rowsAdded = new Map<Uuid, { before: number; after: number; by: string[] }>();
+  const noteRows = (gridId: Uuid, grid: Rec, attrs: Rec, label: string) => {
+    const n = (v: unknown) => ((v as unknown[] | undefined) ?? []).length;
+    const now = n(grid['layoutGridRows']);
+    const next = attrs['layoutGridRows'] === undefined ? now : n(attrs['layoutGridRows']);
+    if (next <= now) return;
+    const r = rowsAdded.get(gridId) ?? { before: now, after: now, by: [] };
+    r.after = next;
+    r.by.push(label);
+    rowsAdded.set(gridId, r);
+  };
   for (const { t, gridId, at } of placements) {
     const e = edit(gridId);
     const grid = { ...objects[gridId]!, ...e.attrs } as Rec;
     try {
       const r = placeInGrid(grid as never, t.key, newId, at);
+      noteRows(gridId, grid, r.attrs, t.label);
       Object.assign(e.attrs, r.attrs);
       if (r.note) warnings.push(`${t.label}: ${r.note}`);
     } catch (err) {
@@ -2134,11 +2148,23 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     const prefer = g.at ? undefined : domOrderCell(grid, t);
     try {
       const r = placeInGrid(grid as never, g.key, newId, g.at, prefer);
+      noteRows(g.gridId, grid, r.attrs, t.label);
       Object.assign(e.attrs, r.attrs);
       if (r.note) warnings.push(`${t.label}: ${r.note}`);
     } catch (err) {
       errors.push(`${t.label}: ${(err as Error).message}`);
     }
+  }
+  for (const [gridId, r] of rowsAdded) {
+    const rows = (k: number) => `${k} row${k === 1 ? '' : 's'}`;
+    const by =
+      r.by.length > 5
+        ? `${r.by.slice(0, 5).join(', ')} and ${r.by.length - 5} more`
+        : r.by.join(', ');
+    const label = newById.get(gridId)?.label ?? `"${String(objects[gridId]?.['name'])}"`;
+    warnings.push(
+      `${label}: grid-template-rows has ${rows(r.before)}, the items need ${r.after}: ${rows(r.after - r.before)} (auto) added after them (${by})`,
+    );
   }
   if (errors.length) throw new MarkupError(errors);
 

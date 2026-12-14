@@ -93,6 +93,7 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
           ].map((p) => applyToPoint(vbMatrix, p)),
         )
       : undefined;
+  const nameOf = layerNames(root, input.name);
   const shapes: Record<string, unknown>[] = [];
   const tokenRefs: SvgTokenRef[] = [];
   const refsOf = (s: ShapeSpec, id: Uuid) => {
@@ -197,7 +198,7 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
       ...common(spec),
     };
     shapes.push(shape);
-    const kids = spec.children.map((c) => build(c, newShapeId(), c.name, id, frameId));
+    const kids = spec.children.map((c) => build(c, newShapeId(), nameOf(c), id, frameId));
     // SVG paints later children on top; Penpot paints the last of `shapes` on top.
     shape['shapes'] = kids.map((k) => k['id']);
     Object.assign(shape, groupGeometry(kids.map((k) => ({ points: k['points'] as Points }))));
@@ -252,10 +253,51 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
     ...common(root),
   };
   shapes.push(board);
-  const kids = root.children.map((c) => build(c, newShapeId(), c.name, input.id, input.id));
+  const kids = root.children.map((c) => build(c, newShapeId(), nameOf(c), input.id, input.id));
   board['shapes'] = kids.map((k) => k['id']);
   cropWarning(root.children, input, viewBox, true, warnings, sliced);
   return { shapes, rootId: input.id, warnings, tokenRefs };
+}
+
+/** What penpot-geom names an svg element with no data-name / id / label: its tag. */
+const SVG_TAGS: Record<string, string> = {
+  path: 'path',
+  rect: 'rect',
+  circle: 'circle',
+  ellipse: 'ellipse',
+  line: 'line',
+  polyline: 'polyline',
+  polygon: 'polygon',
+  g: 'group',
+  use: 'use',
+  svg: 'svg',
+  a: 'link',
+  switch: 'switch',
+};
+
+/**
+ * Layer names for the svg's elements: their own (data-name, id, label) when
+ * they have one, else the svg's name and their kind (`Star icon path`;
+ * `Clock path 2` for the second of a kind), so a layer list and a name
+ * selector tell the icon's paths from its clipping board instead of showing
+ * a row of `path`s.
+ */
+function layerNames(root: ShapeSpec, svgName: string): (s: ShapeSpec) => string {
+  const names = new Map<ShapeSpec, string>();
+  const count = new Map<string, number>();
+  const walk = (specs: readonly ShapeSpec[]) => {
+    for (const c of specs) {
+      const kind = SVG_TAGS[c.name];
+      if (kind) {
+        const n = (count.get(kind) ?? 0) + 1;
+        count.set(kind, n);
+        names.set(c, `${svgName} ${kind}${n > 1 ? ` ${n}` : ''}`);
+      }
+      if (c.kind === 'group') walk(c.children);
+    }
+  };
+  if (root.kind === 'group') walk(root.children);
+  return (s) => names.get(s) ?? s.name;
 }
 
 function boundsOf(pts: readonly { x: number; y: number }[]) {

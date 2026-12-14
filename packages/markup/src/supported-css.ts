@@ -167,7 +167,12 @@ export const IMPORT_CSS: CssSupportRow[] = [
     penpot: 'image fill transform',
     notes: '<img src="penpot-media:<id>"> after upload_media',
   },
-  { props: ['<svg>'], penpot: 'group of paths/rects/ellipses', notes: 'gradients approximated' },
+  {
+    props: ['<svg>'],
+    penpot: 'clipping board (the svg box, no fill) of paths/rects/ellipses placed by the viewBox',
+    notes:
+      'unnamed children: "<svg name> path"; data-type="path" on a one-path svg: a bare path; data-type="group": a group',
+  },
   {
     props: ['list-style', '::marker'],
     penpot: 'marker text layers',

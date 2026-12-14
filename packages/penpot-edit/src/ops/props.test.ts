@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { planEdit } from './plan.ts';
-import { frame, makeFile, obj, rect, roundTrip, seed, text, uuid } from './test-helpers.ts';
+import { frame, makeFile, obj, path, rect, roundTrip, seed, text, uuid } from './test-helpers.ts';
 
 function scene() {
   const f = makeFile();
@@ -733,5 +733,116 @@ describe('no-op ops in a batch', () => {
     expect(plan.changes).toEqual([]);
     expect(plan.remeasure).toHaveLength(1);
     expect(plan.warnings).toEqual(['nothing to change in 1 of 2 ops: #0 show "Body"']);
+  });
+});
+
+describe('set: paint defaults and svg wrapper boards', () => {
+  const G = {
+    type: 'linear',
+    startX: 0,
+    startY: 0.5,
+    endX: 1,
+    endY: 0.5,
+    width: 1,
+    stops: [
+      { color: '#ff0000', opacity: 1, offset: 0 },
+      { color: '#0000ff', opacity: 1, offset: 1 },
+    ],
+  };
+
+  it('a gradient fill or stroke given without opacity is stored at opacity 1 (as import and patch store it)', () => {
+    const s = scene();
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [
+        {
+          op: 'set',
+          ids: s.box.id,
+          props: {
+            fills: [{ fillColorGradient: G }, { fillColor: '#00ff00', fillOpacity: 0.5 }],
+            strokes: [
+              {
+                strokeColorGradient: G,
+                strokeWidth: 2,
+                strokeAlignment: 'inner',
+                strokeStyle: 'solid',
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const post = roundTrip(s.f, plan);
+    const box = obj(post, s.p, s.box.id);
+    expect(box.fills).toEqual([
+      { fillColorGradient: G, fillOpacity: 1 },
+      { fillColor: '#00ff00', fillOpacity: 0.5 },
+    ]);
+    expect(box.strokes[0]).toMatchObject({ strokeColorGradient: G, strokeOpacity: 1 });
+  });
+
+  function svgScene() {
+    const f = makeFile();
+    const p = f.pageId;
+    const icon = frame({ name: 'Star icon', x: 0, y: 0, width: 24, height: 24, fills: [] });
+    const star = path({
+      name: 'Star icon path',
+      d: 'M12 2 L15 9 L22 9 L16 14 L18 21 L12 17 L6 21 L8 14 L2 9 L9 9 Z',
+      parentId: icon.id,
+      frameId: icon.id,
+    });
+    const card = frame({ name: 'Card', x: 100, y: 0, width: 200, height: 100 });
+    const bg = rect({
+      name: 'Bg',
+      parentId: card.id,
+      frameId: card.id,
+      x: 100,
+      y: 0,
+      width: 200,
+      height: 100,
+    });
+    seed(f, p, [icon, star, card, bg]);
+    return { f, p, icon, star, card };
+  }
+
+  it('strokes / fills / caps set on an svg wrapper board warn and name its vector children', () => {
+    const s = svgScene();
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [
+        {
+          op: 'set',
+          ids: s.icon.id,
+          props: {
+            strokes: [
+              {
+                strokeColor: '#ff0000',
+                strokeOpacity: 1,
+                strokeWidth: 2,
+                strokeAlignment: 'center',
+                strokeStyle: 'solid',
+                strokeCapEnd: 'round',
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const w = plan.warnings.join('\n');
+    expect(w).toMatch(/"Star icon".*board around vector layers/);
+    expect(w).toContain(s.star.id);
+    expect(w).toContain('Star icon path');
+  });
+
+  it('a board with other content, or props that are not paint, does not warn', () => {
+    const s = svgScene();
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [
+        { op: 'set', ids: s.card.id, props: { fills: [{ fillColor: '#ffffff', fillOpacity: 1 }] } },
+        { op: 'set', ids: s.icon.id, props: { opacity: 0.5 } },
+      ],
+    });
+    expect(plan.warnings.join('\n')).not.toMatch(/vector layers/);
   });
 });

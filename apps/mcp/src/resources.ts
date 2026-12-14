@@ -325,11 +325,14 @@ A text with a \`width\` keeps it (fixed width, its \`text-align\`); only
 shrink-to-fit text becomes auto-width. Padding next to a border is stored as
 written (one note per write).
 
-Wrappers it adds: an \`<svg>\` is a clipping board (the svg's box) holding its
-paths, and a rotated / transformed item of a flex or grid board is a
+Wrappers it adds: an \`<svg>\` is a clipping board (the svg's box, named
+after the svg) holding its paths (unnamed ones are "<svg name> path",
+"<svg name> path 2"…; \`data-type="path"\` on a one-path svg imports a bare
+path), and a rotated / transformed item of a flex or grid board is a
 "<name> (layout box)" board (the CSS box Penpot lays out) holding the
 transformed layer. To edit them, target the child: the path, the rotated
-layer (\`find\` / selectors by its own name).
+layer (\`find\` / selectors by its own name). Fills / strokes / caps set on
+the svg's board paint the board, not the icon (warned).
 `;
 
 const LAYOUT_GUIDE = `# Layout, sizing and placement
