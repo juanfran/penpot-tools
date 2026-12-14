@@ -1,4 +1,5 @@
-export { planEdit, type EditPlan } from './plan.ts';
+export { planEdit, resolvePage, type EditPlan } from './plan.ts';
+export { transfer, type CrossFile, type TransferPlace, type TransferResult } from './transfer.ts';
 export {
   PlanError,
   PlanContext,
@@ -35,6 +36,10 @@ export {
 export type {
   AddExportOp,
   AddFlowOp,
+  CopyToFileOp,
+  CopyToPageOp,
+  MoveToPageOp,
+  TransferFields,
   AddInteractionOp,
   RemoveExportOp,
   RemoveFlowOp,

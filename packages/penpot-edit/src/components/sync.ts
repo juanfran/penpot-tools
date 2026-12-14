@@ -736,16 +736,27 @@ export function componentsChanged(file: ReplicaFile, change: Change): Set<Uuid> 
  * Penpot `propagated-copy-deletions`: deleting a shape out of a main that
  * survives deletes the shapes that copy it (in every page), transitively.
  */
-function propagatedDeletions(file: ReplicaFile, change: Change): Array<{ pageId: Uuid; id: Uuid }> {
+function propagatedDeletions(
+  file: ReplicaFile,
+  change: Change,
+  batch: ReadonlySet<string> = new Set(),
+): Array<{ pageId: Uuid; id: Uuid }> {
   const c = change as unknown as Rec;
   if (c['type'] !== 'del-obj' || !c['pageId']) return [];
-  const objects = (file.data.pagesIndex[c['pageId'] as Uuid]?.objects ?? {}) as unknown as Objects;
+  const pageId = c['pageId'] as Uuid;
+  const objects = (file.data.pagesIndex[pageId]?.objects ?? {}) as unknown as Objects;
   const id = c['id'] as Uuid;
   if (!objects[id]) return [];
   const deleted = new Set<Uuid>([id, ...getChildrenIds(objects, id)]);
+  // A main the same write deletes too does not survive (the editor deletes
+  // a selection at once; an undo deletes children before their parent).
   const mutilates = (x: Uuid) =>
     getParentIds(objects, x).some(
-      (p) => p !== ROOT_ID && isMainInstance(objects[p]) && !deleted.has(p),
+      (p) =>
+        p !== ROOT_ID &&
+        isMainInstance(objects[p]) &&
+        !deleted.has(p) &&
+        !batch.has(`${pageId}|${p}`),
     );
   let dangling = [...deleted].filter(mutilates);
   if (!dangling.length) return [];
@@ -866,8 +877,12 @@ export function withComponentSync(
   // makes that main's copies sync next (the editor's cascade of commits).
   b.beforeEmit = (c, state) => enqueue(componentsChanged(state, c));
   const inputs = new Set<Change>(changes);
+  const batch = new Set<string>();
+  for (const c of changes as unknown as Rec[]) {
+    if (c['type'] === 'del-obj') batch.add(`${String(c['pageId'])}|${String(c['id'])}`);
+  }
   for (const c of changes) {
-    const extra = propagatedDeletions(b.scratch, c);
+    const extra = propagatedDeletions(b.scratch, c, batch);
     b.emit(c);
     for (const d of extra) {
       if (!b.objects(d.pageId)[d.id]) continue;
