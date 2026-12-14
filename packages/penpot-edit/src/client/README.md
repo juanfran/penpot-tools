@@ -24,6 +24,7 @@ c.getProjectFiles(projectId) / c.createFile(projectId, name) / c.renameFile / c.
 c.getFileLibraries(fileId) / c.getFontVariants(teamId) / c.getFileTokensDtcg(fileId, file?)
 c.supportsPartialSaves()            // probed once, no write (see below)
 c.uploadMedia(fileId, bytes, name, mime?)
+c.uploadFontVariant({ teamId, fontId, fontFamily, fontWeight, fontStyle, files: { 'font/ttf': bytes } })  // chunked upload sessions + create-font-variant (Penpot 2.18+)
 c.featuresFor(fileId) / c.fileFeatures(fileId) / c.lastEtag(fileId)
 ```
 
