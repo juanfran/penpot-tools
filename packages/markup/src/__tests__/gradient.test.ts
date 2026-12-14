@@ -100,4 +100,32 @@ describe('gradients in patch mode', () => {
     expect(again).toContain(css);
     expect((await plan(file, again)).changes).toEqual([]);
   });
+
+  it('a transparent stop keeps its colour (rgba) or takes its neighbour (transparent)', async () => {
+    const { file, banner } = scene();
+    const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
+    const layer = 'linear-gradient(160deg, #ff0000 0%, #0000ff 100%)';
+    const p = await plan(
+      file,
+      markup.replace(
+        layer,
+        'linear-gradient(180deg, #6911D4 0%, rgba(105,17,212,0) 100%), linear-gradient(90deg, #E11D48, transparent)',
+      ),
+    );
+    applyChanges(file, p.changes);
+    const after = pageObjects(file, file.pageId)[banner]!;
+    const fills = after['fills'] as Array<{
+      fillOpacity: number;
+      fillColorGradient: { stops: unknown[] };
+    }>;
+    expect(fills.map((f) => f.fillOpacity)).toEqual([1, 1]);
+    expect(fills[1]!.fillColorGradient.stops).toEqual([
+      { color: '#6911d4', opacity: 1, offset: 0 },
+      { color: '#6911d4', opacity: 0, offset: 1 },
+    ]);
+    expect(fills[0]!.fillColorGradient.stops).toEqual([
+      { color: '#e11d48', opacity: 1, offset: 0 },
+      { color: '#e11d48', opacity: 0, offset: 1 },
+    ]);
+  });
 });

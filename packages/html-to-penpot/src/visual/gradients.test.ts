@@ -99,4 +99,58 @@ describe('gradientFillFromBackgroundImage', () => {
     expect(g.stops[1]!.offset).toBeCloseTo(0.5);
     expect(g.stops[1]!.color).toBe('#808080');
   });
+
+  describe('transparent stops (designer report 4.2)', () => {
+    const stops = (css: string) => gradientFillFromBackgroundImage(css)!.fillColorGradient!.stops;
+
+    it('a gradient fill is stored with fillOpacity 1, as the editor does', () => {
+      expect(
+        gradientFillFromBackgroundImage('linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))'),
+      ).toMatchObject({ fillOpacity: 1 });
+      expect(
+        gradientFillFromBackgroundImage('radial-gradient(rgb(255, 0, 0), rgb(0, 0, 255))'),
+      ).toMatchObject({ fillOpacity: 1 });
+    });
+
+    it('rgba(r, g, b, 0) keeps its colour', () => {
+      expect(
+        stops('linear-gradient(180deg, rgb(105, 17, 212) 0%, rgba(105, 17, 212, 0) 100%)'),
+      ).toEqual([
+        { color: '#6911D4', opacity: 1, offset: 0 },
+        { color: '#6911D4', opacity: 0, offset: 1 },
+      ]);
+    });
+
+    it('`transparent` (computed rgba(0, 0, 0, 0)) takes its neighbour colour', () => {
+      expect(stops('linear-gradient(90deg, rgb(225, 29, 72), rgba(0, 0, 0, 0))')).toEqual([
+        { color: '#E11D48', opacity: 1, offset: 0 },
+        { color: '#E11D48', opacity: 0, offset: 1 },
+      ]);
+      expect(stops('linear-gradient(rgba(0, 0, 0, 0), rgb(0, 0, 255))')[0]).toEqual({
+        color: '#0000FF',
+        opacity: 0,
+        offset: 0,
+      });
+    });
+
+    it('between two colours it becomes one stop of each at its offset', () => {
+      expect(
+        stops(
+          'linear-gradient(90deg, rgb(255, 0, 0) 0%, rgba(0, 0, 0, 0) 50%, rgb(0, 0, 255) 100%)',
+        ),
+      ).toEqual([
+        { color: '#FF0000', opacity: 1, offset: 0 },
+        { color: '#FF0000', opacity: 0, offset: 0.5 },
+        { color: '#0000FF', opacity: 0, offset: 0.5 },
+        { color: '#0000FF', opacity: 1, offset: 1 },
+      ]);
+    });
+
+    it('all transparent: kept as is', () => {
+      expect(stops('linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0))')).toEqual([
+        { color: '#000000', opacity: 0, offset: 0 },
+        { color: '#000000', opacity: 0, offset: 1 },
+      ]);
+    });
+  });
 });

@@ -197,7 +197,13 @@ inward (and becomes `layoutItemMargin` inside a layout).
 
 - Fills: every `background-image` layer (linear/radial; angles and radii
   exact for the box) then `background-color` — Penpot paints `fills[0]` on
-  top. `url()`, conic, `background-size`, repeating → warnings.
+  top. `url()`, conic, `background-size`, repeating → warnings. Gradient
+  fills carry `fillOpacity: 1` (as the editor stores them). A transparent
+  stop keeps its colour at opacity 0 (`rgba(105,17,212,0)`); the
+  `transparent` keyword (computed `rgba(0,0,0,0)`) takes its neighbour's
+  colour, two stops at its offset between two colours: browsers interpolate
+  premultiplied (its colour never shows), Penpot does not (black would fade
+  through grey). Same in the markup patch, which parses gradients here.
 - Strokes: border → `inner` (per-side widths → `strokeWidthTop/Right/Bottom/Left`,
   Penpot's `stroke-per-side`; mixed colours warned), outline → `outer`,
   `box-shadow: [inset] 0 0 0 N` → `outer` / `inner`. Other box-shadows →

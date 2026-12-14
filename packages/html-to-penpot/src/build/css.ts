@@ -103,8 +103,6 @@ export function parseColor(value: string): ParsedColor | null {
   const b = Number(m[3]);
   const a = m[4] !== undefined ? Number(m[4]) : 1;
 
-  if (a === 0) return { hex: '#000000' as HexColor, opacity: 0 };
-
   const hex = (
     '#' +
     toHexComponent(r) +
