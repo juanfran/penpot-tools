@@ -47,6 +47,7 @@ export interface FakeProject {
   name: string;
   teamId: string;
   isDefault?: boolean;
+  deletedAt?: string;
 }
 
 /**
@@ -407,7 +408,8 @@ export class TestPenpotClient extends FakePenpotClient {
               type: 'validation',
               code: 'non-deletable-project',
             });
-          this.projects = this.projects.filter((x) => x !== p);
+          // Penpot keeps it, marked, until its purge
+          p.deletedAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
           for (const f of projectFiles(p.id)) this.trashFile(f.id);
           return null;
         }

@@ -521,7 +521,13 @@ interface ProjectRow {
   name: string;
   teamId: string;
   isDefault?: boolean;
+  /** Set on a project in the trash (Penpot still lists it). */
+  deletedAt?: string | null;
 }
+
+/** The team's live projects (`get-projects` lists those in the trash too). */
+const liveProjects = async (call: Call, teamId: string) =>
+  (await call<ProjectRow[]>('get-projects', { teamId })).filter((p) => !p.deletedAt);
 interface TeamRow {
   id: string;
   name: string;
@@ -540,7 +546,8 @@ async function teamRow(call: Call, teamId: string): Promise<TeamRow | undefined>
 
 async function projectRow(call: Call, projectId: string): Promise<ProjectRow | undefined> {
   try {
-    return await call<ProjectRow>('get-project', { id: projectId });
+    const p = await call<ProjectRow>('get-project', { id: projectId });
+    return p.deletedAt ? undefined : p;
   } catch (err) {
     if (err instanceof PenpotApiError && err.status === 404) return undefined;
     throw err;
@@ -553,7 +560,9 @@ const projectFiles = (call: Call, projectId: string) =>
   );
 
 const notListed = (what: string) =>
-  fail(`pages: ${what} not found among your teams' (list_files lists teams and projects).`);
+  fail(
+    `pages: ${what} not found among your teams' (or in the trash; list_files lists teams and projects).`,
+  );
 
 async function createProject(op: Op, fileIdArg: string | undefined, dryRun: boolean | undefined) {
   const name = text(op['name']);
@@ -573,7 +582,7 @@ async function createProject(op: Op, fileIdArg: string | undefined, dryRun: bool
   }
   const team = await teamRow(call, teamId);
   if (!team) return notListed(`team ${teamId}`);
-  const same = (await call<ProjectRow[]>('get-projects', { teamId })).find((p) => p.name === name);
+  const same = (await liveProjects(call, teamId)).find((p) => p.name === name);
   const note = same ? ` note: project ${same.id} has that name already (Penpot allows it).` : '';
   if (dryRun)
     return ok(
@@ -738,7 +747,7 @@ async function deleteTeam(op: Op, dryRun: boolean | undefined) {
     return fail(
       `pages: delete-team: "${team.name}" ${teamId} is your default team: Penpot cannot delete it.`,
     );
-  const projects = await call<ProjectRow[]>('get-projects', { teamId });
+  const projects = await liveProjects(call, teamId);
   const files = (await Promise.all(projects.map((p) => projectFiles(call, p.id)))).flat();
   const members = await call<unknown[]>('get-team-members', { teamId }).catch(() => undefined);
   const risks = await bulkDeleteRisks(call, files, teamId);

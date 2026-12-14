@@ -452,6 +452,12 @@ describe('pages project and team ops', () => {
     expect(done.isError, done.text).toBe(false);
     expect(h!.penpotClient.trash.has(work.id)).toBe(true);
     expect(done.text).toMatch(new RegExp(`fileId:"${work.id}", ops:\\[\\{op:"restore-file"\\}\\]`));
+    // in the trash: not "a project with that name", not renamed again
+    const again = await pages({ ops: [{ op: 'create-project', name: 'Launch' }] });
+    expect(again.text).not.toMatch(/has that name already/);
+    const trashed = await pages({ ops: [{ op: 'rename-project', projectId: p.id, name: 'X' }] });
+    expect(trashed.isError).toBe(true);
+    expect(trashed.text).toMatch(/or in the trash/);
     const def = await pages({
       ops: [{ op: 'delete-project', projectId: DRAFTS, confirm: 'Mine' }],
     });
