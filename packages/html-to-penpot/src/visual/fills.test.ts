@@ -40,3 +40,35 @@ describe('fillsFromComputed: url() backgrounds', () => {
     );
   });
 });
+
+describe('fillsFromComputed: unsupported layers', () => {
+  it('a conic gradient is quoted whole (never cut inside its parentheses) and the next layer kept', () => {
+    const warnings: string[] = [];
+    const conic = 'conic-gradient(rgb(255, 0, 0), rgb(255, 255, 0), rgb(0, 0, 255))';
+    const fills = fillsFromComputed(
+      style({
+        backgroundImage: `${conic}, linear-gradient(rgb(0, 0, 0), rgb(255, 255, 255))`,
+        backgroundColor: 'rgba(0, 0, 0, 0)',
+      }),
+      undefined,
+      warnings,
+    );
+    expect(fills).toHaveLength(1);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(`"${conic}"`);
+  });
+
+  it('a very long unsupported layer is named by its function', () => {
+    const warnings: string[] = [];
+    const stops = Array.from({ length: 12 }, (_, i) => `rgb(${i * 20}, 0, 0) ${i * 8}%`).join(', ');
+    fillsFromComputed(
+      style({ backgroundImage: `conic-gradient(from 90deg, ${stops})` }),
+      undefined,
+      warnings,
+    );
+    expect(warnings[0]).toMatch(
+      /^background layer "conic-gradient\(from 90deg, .*, …\)" is not supported/,
+    );
+    expect((warnings[0]!.match(/\(/g) ?? []).length).toBe((warnings[0]!.match(/\)/g) ?? []).length);
+  });
+});
