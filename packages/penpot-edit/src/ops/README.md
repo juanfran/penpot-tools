@@ -106,7 +106,11 @@ to a shape (radius on a text, layout on a rect, `text` on a board) are skipped
 with a warning, so a selector can mix types.
 
 - `name`, `hidden`, `blocked`, `opacity`, `blendMode`, `proportionLock`
-- `fills`, `strokes`, `shadow` (alias `shadows`), `blur`
+- `fills`, `strokes`, `shadow` (alias `shadows`), `blur`. A gradient or
+  image fill / stroke given without `fillOpacity` / `strokeOpacity` is
+  stored at 1, as the editor, import and patch store it. Fills / strokes on
+  a paint-less board around vector layers only (an imported `<svg>`'s
+  clipping board) are written and warned, naming the layers that draw it.
 - `radius` (number or `[r1, r2, r3, r4]`), `r1`…`r4` — rects, boards, images
 - `constraintsH`, `constraintsV`
 - `text`: replaces a text's content keeping the first run's and paragraph's
