@@ -10,9 +10,17 @@
  * or copied out of Penpot.
  *
  * Differences with Penpot on purpose:
- *   - unknown shape attributes are an error by default (a typo would
- *     otherwise be stored and do nothing — rule 3, no silent loss). A few
- *     legacy attributes real files still carry are allowed.
+ *   - Penpot's shape map is open; ours refuses an attribute no schema
+ *     declares (a typo would otherwise be stored and do nothing — rule 3,
+ *     no silent loss), unless stored Penpot data carries it. Files from
+ *     older Penpot versions keep attributes the schema no longer declares
+ *     (`fillColor`, `strokeStyle`, `rx` on boards, `segments`,
+ *     `app.main.data.workspace.selection/index`…), and the editor's copies
+ *     keep them: so do ours. Every file read notes the undeclared attributes
+ *     its shapes carry ({@link noteStoredShapeAttrs}); those names pass, as
+ *     do {@link LEGACY_SHAPE_ATTRS}, and travel with their old wire types
+ *     ({@link LEGACY_ATTR_TYPES}). Values of undeclared attributes are not
+ *     checked.
  *   - `set-tokens-lib` is rejected: it replaces the whole token library.
  *   - `del-component` with `skipUndelete` is rejected over JSON (see
  *     changes.ts).
@@ -688,7 +696,8 @@ const imageMetadata = z.looseObject({
 
 /**
  * Attributes real files carry that Penpot's schema no longer declares
- * (older versions wrote them). Accepted so copying a shape never fails.
+ * (older versions wrote them), accepted on any write. Other undeclared
+ * attributes pass when stored data carries them ({@link isStoredShapeAttr}).
  */
 export const LEGACY_SHAPE_ATTRS = new Set([
   'componentPropertyReferences',
@@ -696,6 +705,28 @@ export const LEGACY_SHAPE_ATTRS = new Set([
   'strokeStyleId',
   'isOrphan',
 ]);
+
+/**
+ * Wire types of shape attributes older Penpot versions stored and current
+ * schemas no longer declare (Penpot 1.x kept one fill and one stroke on the
+ * shape itself). Used by the wire encoder only, so a copy sends them back as
+ * Penpot stored them (uuids, keywords, point records); a value that
+ * does not fit is sent as it was read. Never used to validate.
+ */
+export const LEGACY_ATTR_TYPES: Readonly<Record<string, z.ZodType>> = {
+  fillColorRefId: uuid,
+  fillColorRefFile: uuid,
+  fillColorGradient: gradientSchema,
+  strokeColorRefId: uuid,
+  strokeColorRefFile: uuid,
+  strokeColorGradient: gradientSchema,
+  strokeStyle: kwString(),
+  strokeAlignment: kwString(),
+  strokeCapStart: kwString(),
+  strokeCapEnd: kwString(),
+  /** Path points before `content` (migrated into it, left on the shape). */
+  segments: z.array(pointSchema),
+};
 
 const common = { ...layoutChildAttrs, ...genericAttrs, ...baseAttrs };
 
@@ -1185,7 +1216,10 @@ export interface ValidateOptions {
   shapeType?: (id: string) => ShapeType | undefined;
   /** Name of an existing shape, used in messages. */
   shapeName?: (id: string) => string | undefined;
-  /** Accept attributes no Penpot schema declares (default false: they are errors). */
+  /**
+   * Accept every attribute no schema declares (default false: they are
+   * errors, except those stored data carries, see {@link isStoredShapeAttr}).
+   */
   allowUnknownAttrs?: boolean;
   /**
    * Wire the changes will travel on (default `transit`). Over `json` a few
@@ -1283,12 +1317,67 @@ export function validateShape(
   if (!res.success) errors.push(...formatIssues(res.error));
   if (!opts.allowUnknownAttrs) {
     for (const k of Object.keys(obj)) {
-      if (!(k in schema.shape) && !LEGACY_SHAPE_ATTRS.has(k)) {
+      if (!(k in schema.shape) && !acceptedUndeclared(k)) {
         errors.push(`${k}: unknown attribute for a ${type} shape`);
       }
     }
   }
   return { ok: errors.length === 0, errors };
+}
+
+// ---------------------------------------------------------------------------
+// Undeclared attributes stored data carries
+// ---------------------------------------------------------------------------
+
+/** Names of undeclared shape attributes seen on stored shapes (process-wide). */
+const STORED_UNDECLARED = new Set<string>();
+/** File data already scanned (a replica's data is read once per fetch). */
+const SCANNED = new WeakSet<object>();
+
+/** Attributes of `shape` that no schema of its type declares. */
+export function undeclaredShapeAttrs(shape: unknown): string[] {
+  if (shape === null || typeof shape !== 'object') return [];
+  const type = (shape as { type?: unknown }).type;
+  const schema =
+    typeof type === 'string' && (SHAPE_TYPES as readonly string[]).includes(type)
+      ? shapeSchemas[type as ShapeType]
+      : undefined;
+  if (!schema) return [];
+  return Object.keys(shape).filter((k) => !(k in schema.shape) && !LEGACY_SHAPE_ATTRS.has(k));
+}
+
+interface StoredFileData {
+  pagesIndex?: Record<string, { objects?: Record<string, unknown> } | undefined>;
+  components?: Record<string, { objects?: Record<string, unknown> | null } | undefined>;
+}
+
+/**
+ * Note the undeclared attributes the shapes of a file read from Penpot
+ * carry (its pages and its components' stored shapes), so copies of them
+ * validate: Penpot's shape map is open and old files keep attributes the
+ * schema no longer declares. Called on every file read; cheap to call again
+ * on the same data.
+ */
+export function noteStoredShapeAttrs(data: unknown): void {
+  if (data === null || typeof data !== 'object' || SCANNED.has(data)) return;
+  SCANNED.add(data);
+  const d = data as StoredFileData;
+  const scan = (objects: Record<string, unknown> | null | undefined) => {
+    if (!objects || typeof objects !== 'object') return;
+    for (const s of Object.values(objects))
+      for (const k of undeclaredShapeAttrs(s)) STORED_UNDECLARED.add(k);
+  };
+  for (const p of Object.values(d.pagesIndex ?? {})) scan(p?.objects);
+  for (const c of Object.values(d.components ?? {})) scan(c?.objects);
+}
+
+/** Whether a shape read from Penpot carried this undeclared attribute. */
+export function isStoredShapeAttr(attr: string): boolean {
+  return STORED_UNDECLARED.has(attr);
+}
+
+function acceptedUndeclared(attr: string): boolean {
+  return LEGACY_SHAPE_ATTRS.has(attr) || STORED_UNDECLARED.has(attr);
 }
 
 function describe(
@@ -1405,7 +1494,7 @@ export function validateChanges(
         }
         const s = attrSchemaFor(attr, shapeType);
         if (!s) {
-          if (!opts.allowUnknownAttrs && !LEGACY_SHAPE_ATTRS.has(attr)) {
+          if (!opts.allowUnknownAttrs && !acceptedUndeclared(attr)) {
             errors.push(
               `${label}: attr ${attr}: unknown shape attribute${shapeType ? ` for a ${shapeType}` : ''}`,
             );

@@ -185,6 +185,8 @@ export async function writeRenderer(
 export const defaultValidator: ChangeValidator = (changes, file) => {
   const fn = (model as unknown as Record<string, unknown>)['validateChanges'];
   if (typeof fn !== 'function') return [];
+  // copies keep the undeclared attributes their stored source carries
+  model.noteStoredShapeAttrs(file.data);
   const objectsFor = (id: string) => {
     for (const pid of file.data.pages) {
       const s = (

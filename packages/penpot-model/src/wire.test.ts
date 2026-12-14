@@ -318,6 +318,72 @@ describe('add-obj', () => {
   });
 });
 
+describe('undeclared attributes old files carry', () => {
+  it('go back with the types Penpot stored them with', () => {
+    const NS = 'app.main.data.workspace.selection/index';
+    const obj = base(U(1), 'frame', {
+      shapes: [],
+      fillColor: '#FFFFFF',
+      fillOpacity: 1,
+      fillColorRefId: U(3),
+      fillColorRefFile: FILE,
+      strokeColorRefId: 'not-a-uuid',
+      fillColorGradient: {
+        type: 'linear',
+        startX: 0,
+        startY: 0,
+        endX: 1,
+        endY: 1,
+        width: 1,
+        stops: [{ color: '#000000', offset: 0 }],
+      },
+      strokeStyle: 'none',
+      strokeAlignment: 'center',
+      rx: 4,
+      segments: [
+        { x: 1, y: 2 },
+        { x: 3, y: 4 },
+      ],
+      [NS]: 2,
+    });
+    const s = first([
+      {
+        type: 'add-obj',
+        id: U(1),
+        pageId: PAGE,
+        frameId: ROOT_ID,
+        parentId: ROOT_ID,
+        obj,
+      } as unknown as Change,
+    ])['~:obj']['~#shape'];
+    expect(s['~:fill-color']).toBe('#FFFFFF');
+    expect(s['~:fill-opacity']).toBe(1);
+    expect(s['~:fill-color-ref-id']).toBe(`~u${U(3)}`);
+    expect(s['~:fill-color-ref-file']).toBe(`~u${FILE}`);
+    // a value that does not fit the old type goes as it was read
+    expect(s['~:stroke-color-ref-id']).toBe('not-a-uuid');
+    expect(s['~:fill-color-gradient']['~:type']).toBe('~:linear');
+    expect(s['~:stroke-style']).toBe('~:none');
+    expect(s['~:stroke-alignment']).toBe('~:center');
+    expect(s['~:rx']).toBe(4);
+    expect(s['~:segments']).toEqual([
+      { '~#point': { '~:x': 1, '~:y': 2 } },
+      { '~#point': { '~:x': 3, '~:y': 4 } },
+    ]);
+    expect(s[`~:${NS}`]).toBe(2);
+  });
+
+  it('mod-obj sends them typed too', () => {
+    const c = first([
+      modObj(U(1), [
+        { type: 'set', attr: 'strokeStyle', val: 'none' },
+        { type: 'set', attr: 'fillColorRefId', val: U(3) },
+      ]),
+    ]);
+    expect(ops(c).map((o) => o['~:val'])).toEqual(['~:none', `~u${U(3)}`]);
+  });
+});
+
 describe('mod-obj', () => {
   const rectAdd = {
     type: 'add-obj',

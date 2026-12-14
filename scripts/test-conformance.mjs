@@ -47,6 +47,11 @@ export const SUITES = [
   },
   { name: 'tokens', dir: 'packages/penpot-edit', file: 'src/tokens/conformance.test.ts' },
   {
+    name: 'legacy-attrs',
+    dir: 'packages/penpot-edit',
+    file: 'src/conformance/legacy-attrs.conformance.test.ts',
+  },
+  {
     name: 'components',
     dir: 'packages/penpot-edit',
     file: 'src/components/conformance/components.conformance.test.ts',
