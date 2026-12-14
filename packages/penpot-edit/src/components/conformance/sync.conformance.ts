@@ -16,6 +16,8 @@ import { resizeShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
 import type { Change } from '@penpot-tools/penpot-model';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PenpotClient } from '../../client/index.ts';
+import { penpotTextMeasurer } from '../../layout/measure.ts';
+import { planEdit } from '../../ops/plan.ts';
 import { executeWrite } from '../../execute.ts';
 import { ReplicaStore } from '../../replica.ts';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../../testing/conformance-env.ts';
@@ -660,6 +662,112 @@ describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', ()
     };
     expect(label(theirs.copy)).toContain('Learn');
     expect(label(ours.copy)).toContain('Learn');
+    expect(unknownDiffs(compareTrees(o, ours.copy, o, theirs.copy, ids))).toEqual([]);
+  }, 300_000);
+
+  it('a copy text overridden with a longer text keeps its size when the main changes (nothing re-measures it)', async () => {
+    // A hugging flex button whose auto-width label a copy overrode with a
+    // longer text (content-group touched; the measured box and the copy's
+    // re-hug stored without touching geometry, as the editor stores them).
+    // The main's padding changes: ours is laid out with no text measurer.
+    const measureText = penpotTextMeasurer({ baseUrl: CONF.baseUrl, token: CONF.token() });
+    const side = async () => {
+      const btn = frame({
+        id: id(),
+        name: 'Pill',
+        x: 0,
+        y: 2400,
+        width: 82,
+        height: 36,
+        layout: 'flex',
+        layoutFlexDir: 'row',
+        layoutGap: { rowGap: 0, columnGap: 0 },
+        layoutPadding: { p1: 8, p2: 16, p3: 8, p4: 16 },
+        layoutAlignItems: 'start',
+        layoutJustifyContent: 'start',
+        layoutItemHSizing: 'auto',
+        layoutItemVSizing: 'auto',
+      } as Rec);
+      const lb = text({
+        id: id(),
+        name: 'Label',
+        x: 16,
+        y: 2408,
+        width: 50,
+        height: 20,
+        parentId: btn.id,
+        frameId: btn.id,
+        text: 'Pill',
+      });
+      (lb as unknown as Rec)['growType'] = 'auto-width';
+      const f = await client.getFile(F);
+      await client.updateFile({
+        fileId: F,
+        revn: f.revn,
+        vern: f.vern,
+        features: f.features,
+        changes: [btn, lb].map(
+          (x) =>
+            ({
+              type: 'add-obj',
+              pageId: page,
+              id: x.id,
+              obj: x,
+              parentId: x.parentId,
+              frameId: x.frameId,
+            }) as unknown as Change,
+        ),
+      });
+      const measured = async (build: (x: ReplicaFile) => WritePlan) => {
+        const file = await store.get(F, { force: true });
+        const res = await executeWrite({
+          client,
+          store,
+          fileId: F,
+          plan: build(file),
+          journal: null,
+          lock: false,
+          layout: { measureText },
+        });
+        expect(res.status, JSON.stringify(res.warnings)).toBe('written');
+        return res.plan;
+      };
+      await measured((x) => planEdit(x, { pageId: page, ops: [{ op: 'remeasure', ids: btn.id }] }));
+      const c = (await measured((x) =>
+        planCreateComponent(x, { pageId: page, shapeIds: [btn.id] }),
+      )) as WritePlan & { componentId: Uuid };
+      const cp = (await measured((x) =>
+        planInstantiate(x, null, c.componentId, { pageId: page, x: 0, y: 2500 }),
+      )) as WritePlan & { copyId: Uuid };
+      const label = ((await objs())[cp.copyId]!['shapes'] as Uuid[])[0]!;
+      await measured((x) => planOverride(x, label, { text: 'A much longer override' }));
+      return { main: btn.id, copy: cp.copyId, label };
+    };
+    const ours = await side();
+    const theirs = await side();
+    let o = await objs();
+    ids.pairTrees(o, ours.main, o, theirs.main);
+    ids.pairTrees(o, ours.copy, o, theirs.copy);
+    ids.set(String(o[ours.copy]!.componentId), String(o[theirs.copy]!.componentId));
+    const wide = Number(o[ours.label]!['width']);
+    expect(wide).toBeGreaterThan(Number(o[ours.main]!['width']));
+    expect(o[ours.label]!['touched']).toContain('content-group');
+    const padding = { p1: 10, p2: 20, p3: 10, p4: 20 };
+    await write(() =>
+      raw([
+        {
+          type: 'mod-obj',
+          pageId: page,
+          id: ours.main,
+          operations: [{ type: 'set', attr: 'layoutPadding', val: padding }],
+        } as unknown as Change,
+      ]),
+    );
+    await editor(update(theirs.main, assocJs('layout-padding', padding)));
+    await oracle.waitIdle(1500);
+    o = await objs();
+    expect(Number(o[ours.label]!['width'])).toBeCloseTo(wide, 3);
+    expect(Number(o[ours.copy]!['width'])).toBeCloseTo(wide + 40, 3);
     expect(unknownDiffs(compareTrees(o, ours.copy, o, theirs.copy, ids))).toEqual([]);
   }, 300_000);
 

@@ -155,6 +155,12 @@ changes a main also sends `mod-component` with a new `modifiedAt` for it
 (`touchComponents`, first in the changes, not undone): the library-updated
 notice of the files using the component compares that date with their sync
 date.
+A copy text whose content group is touched keeps its own size on the axes
+its grow type gives its content (auto-width: both, auto-height: height; not
+where it fills its layout parent): the main's size there is no change to sync
+(Penpot 2.20 `with-own-text-size`; 2.19 synced the main's size and its editor
+measured the text back on render, so a sync that nothing re-measured left a
+longer overridden label clipped in a copy shrunk around the main's box).
 A copy text whose box the sync moves but whose `positionData` it keeps
 (content overridden) gets its glyphs moved with the box (cleared, then
 measured, when its size changes): Penpot leaves them for the editor to

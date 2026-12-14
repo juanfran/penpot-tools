@@ -369,6 +369,7 @@ rows / 20000 cells per grid.
   (cross axis), hug = no length (main axis) / \`fit-content\` (cross axis);
   auto-width texts have no width/height, auto-height texts no height. Keep it
   that way: a hugging board then grows with its content instead of wrapping.
+  A px \`width\` / \`height\` on a hugging layer (a copy too) fixes that axis at it.
 - An empty flex board
   is created 1px on the axes it hugs and grows with the children you add
   (give it a width/height to reserve space).
@@ -559,7 +560,7 @@ than 50 takes \`confirm: true\` on the call.
 | reparent | \`parent\` (id / \`$N\` / \`root\`), \`index\` \\| \`above\` \\| \`below\` (see Placement), \`x/y\` |
 | reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` (see Placement) |
 | delete | \`force\` (needed for component mains) |
-| duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`) |
+| duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`). A main → a copy of it; a variant set → a new set with new components (same names and properties) |
 | rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\`; with a selector \`{index}\` (1-based) is reading order: a flex board's visual order, a grid's cells row by row, elsewhere top-to-bottom then left-to-right; an \`ids\` list keeps its own order |
 | hide / show / lock / unlock | — |
 | group / ungroup / wrap-in-board | \`name\`; wrap-in-board: \`layout: flex\\|grid\`, \`props\` |
