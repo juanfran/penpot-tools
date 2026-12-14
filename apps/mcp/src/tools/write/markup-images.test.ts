@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   blockedAddress,
+  fetchPublic,
   imageSize,
   imageSources,
   readImageFile,
@@ -514,5 +515,34 @@ describe('http(s) sources (a server on 127.0.0.1)', () => {
     expect(hits.filter((h) => h === '/ok.png')).toHaveLength(1);
     expect(resolved).toContain('intranet.test');
     expect(new Set(resolved)).toEqual(new Set(['cdn.test', 'intranet.test']));
+  });
+});
+
+describe('fetchPublic (upload_media fonts)', () => {
+  let server: Server;
+  let port = 0;
+  const accepts: string[] = [];
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      accepts.push(String(req.headers['accept']));
+      if (req.url === '/big') return res.writeHead(200).end(Buffer.alloc(2048));
+      if (req.url === '/moved') return res.writeHead(302, { location: '/Brand-Bold.woff2' }).end();
+      res.writeHead(200).end(Buffer.from('wOF2rest'));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    port = (server.address() as AddressInfo).port;
+  });
+  afterAll(() => new Promise<void>((r) => server.close(() => r())));
+
+  it('downloads with the caller accept and cap, following redirects; private addresses refused', async () => {
+    const open = { blocked: () => false, accept: 'font/*', cap: 1024 };
+    const got = await fetchPublic(`http://127.0.0.1:${port}/moved`, open);
+    expect(Buffer.from(got.bytes).toString()).toBe('wOF2rest');
+    expect(got.name).toBe('Brand-Bold.woff2');
+    expect(accepts).toEqual(['font/*', 'font/*']);
+    await expect(fetchPublic(`http://127.0.0.1:${port}/big`, open)).rejects.toThrow(/larger than/);
+    await expect(
+      fetchPublic(`http://127.0.0.1:${port}/x`, { accept: '*/*', cap: 1024 }),
+    ).rejects.toThrow(/local or private address/);
   });
 });

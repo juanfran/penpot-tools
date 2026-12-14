@@ -696,3 +696,4 @@ import './text.conformance.ts';
 import './bool.conformance.ts';
 // interactions, flows and export presets vs the editor (same suite).
 import './prototype.conformance.ts';
+import './transfer.conformance.ts';

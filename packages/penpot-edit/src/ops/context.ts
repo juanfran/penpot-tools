@@ -106,6 +106,20 @@ export class PlanContext {
     return out;
   }
 
+  /**
+   * This context on another page of the same file: same working copy,
+   * changes, warnings and ids (an op that writes two pages, as
+   * `move-to-page`). Its helpers read and emit on `pageId`.
+   */
+  forPage(pageId: Uuid): PlanContext {
+    if (pageId === this.pageId) return this;
+    if (!this.work.data.pagesIndex[pageId])
+      this.fail(`page ${pageId} not found in file "${this.original.name}"`);
+    const view = Object.create(this) as PlanContext;
+    Object.defineProperty(view, 'pageId', { value: pageId, enumerable: true });
+    return view;
+  }
+
   objects(): Objects {
     return (this.work.data.pagesIndex[this.pageId]?.objects ?? {}) as Objects;
   }

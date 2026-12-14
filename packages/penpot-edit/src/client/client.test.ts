@@ -1028,6 +1028,46 @@ describe('PenpotClient: files and media', () => {
     expect(calls[0]!.headers.get('content-type')).toBeNull();
   });
 
+  it('uploads a font variant in upload sessions, then names them by type in create-font-variant', async () => {
+    const SESSION = '5e551011-0000-4000-8000-000000000001';
+    const { c, calls } = client({
+      'create-upload-session': [{ body: { sessionId: SESSION } }],
+      'upload-chunk': [{ body: { sessionId: SESSION, index: 0 } }],
+      'create-font-variant': [{ body: { id: SHAPE, fontId: PAGE, fontFamily: 'Brand' } }],
+    });
+    const bytes = Uint8Array.from([0, 1, 0, 0, 9, 9]);
+    await c.uploadFontVariant({
+      teamId: PROJECT,
+      fontId: PAGE,
+      fontFamily: 'Brand',
+      fontWeight: 700,
+      fontStyle: 'italic',
+      files: { 'font/ttf': bytes },
+    });
+    expect(calls.map((x) => x.method)).toEqual([
+      'create-upload-session',
+      'upload-chunk',
+      'create-font-variant',
+    ]);
+    expect(calls[0]!.body).toEqual({ totalChunks: 1 });
+    const form = calls[1]!.raw as FormData;
+    expect(form.get('session-id')).toBe(SESSION);
+    expect(form.get('index')).toBe('0');
+    expect((form.get('content') as Blob).type).toBe('font/ttf');
+    expect((form.get('content') as Blob).size).toBe(6);
+    // transit: the type stays a string key (a keyword `:font/ttf` would lose its namespace)
+    expect(calls[2]!.headers.get('content-type')).toContain('transit');
+    expect(calls[2]!.raw).toContain('"font/ttf"');
+    expect(calls[2]!.raw).not.toContain('~:font/ttf');
+    expect(calls[2]!.body).toMatchObject({
+      teamId: PROJECT,
+      fontId: PAGE,
+      fontFamily: 'Brand',
+      fontWeight: 700,
+      fontStyle: 'italic',
+    });
+  });
+
   it('builds getPage requests', async () => {
     const { c, calls } = client({ 'get-page': [{ body: { id: PAGE, objects: {} } }] });
     await c.getPage(FILE, PAGE, { objectId: ROOT_ID });

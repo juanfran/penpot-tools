@@ -232,6 +232,9 @@ export interface UploadedMedia {
   [key: string]: unknown;
 }
 
+/** Chunk size of font uploads (Penpot's dashboard: 10 MiB). */
+const FONT_CHUNK_BYTES = 10 * 1024 * 1024;
+
 export interface FontVariant {
   id: Uuid;
   fontId: Uuid;
@@ -944,6 +947,57 @@ export class PenpotClient implements PenpotWriteClient {
   /** Custom fonts uploaded to the team. */
   async getFontVariants(teamId: Uuid): Promise<FontVariant[]> {
     return this.rpc('get-font-variants', { teamId });
+  }
+
+  /**
+   * Add a font variant to a team (Penpot's dashboard upload, 2.18+): each
+   * file goes up through a chunked upload session (`create-upload-session`,
+   * `upload-chunk`), then `create-font-variant` names them by type. Variants
+   * of one family share `fontId` (Penpot refuses a `fontId` of another
+   * team); Penpot generates the formats not sent.
+   */
+  async uploadFontVariant(args: {
+    teamId: Uuid;
+    fontId: Uuid;
+    fontFamily: string;
+    fontWeight: number;
+    fontStyle: 'normal' | 'italic';
+    /** Font type (`font/ttf`, `font/otf`, `font/woff`, `font/woff2`) → its bytes. */
+    files: Readonly<Record<string, Uint8Array>>;
+  }): Promise<FontVariant> {
+    const uploads: Record<string, string> = {};
+    for (const [mtype, bytes] of Object.entries(args.files)) {
+      const total = Math.max(1, Math.ceil(bytes.length / FONT_CHUNK_BYTES));
+      const { sessionId } = await this.rpc<{ sessionId: string }>('create-upload-session', {
+        totalChunks: total,
+      });
+      for (let i = 0; i < total; i++) {
+        const chunk = bytes.subarray(i * FONT_CHUNK_BYTES, (i + 1) * FONT_CHUNK_BYTES);
+        const form = new FormData();
+        form.set('session-id', sessionId);
+        form.set('index', String(i));
+        form.set(
+          'content',
+          new Blob([chunk as Uint8Array<ArrayBuffer>], { type: mtype }),
+          `chunk-${i}`,
+        );
+        await this.request('upload-chunk', undefined, { form });
+      }
+      uploads[mtype] = sessionId;
+    }
+    // a Map: transit writes its keys as strings (`font/ttf` would be a keyword as an object key)
+    return this.rpc<FontVariant>(
+      'create-font-variant',
+      {
+        teamId: args.teamId,
+        fontId: args.fontId,
+        fontFamily: args.fontFamily,
+        fontWeight: args.fontWeight,
+        fontStyle: args.fontStyle,
+        uploads: new Map(Object.entries(uploads)),
+      },
+      { transit: true },
+    );
   }
 
   /**

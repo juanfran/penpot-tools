@@ -611,7 +611,8 @@ async function executeLockedBody(
     const swapped = !!swap && Object.keys(swap).length > 0;
     if (swapped) {
       changes = substituteStrings(changes, swap);
-      postconditions = substituteStrings(postconditions, swap);
+      // hashed values: captured again on the state with the real values
+      postconditions = capturePostconditions(replica, substituteStrings(sim.post, swap), changes);
       sim.inverse = substituteStrings(sim.inverse, swap);
       Object.assign(plan, { changes, inverse: sim.inverse });
     }

@@ -67,6 +67,7 @@ const oneOf = (...values: string[]): Field => ({ kind: 'string', values });
 const ids: Field = { kind: 'ids' };
 const selector: Field = { kind: 'selector' };
 const placement = { index: num, above: str, below: str, cell: obj };
+const pageRef: Field = { kind: 'string', noun: 'a page id or exact name' };
 
 // --- edit -----------------------------------------------------------------
 
@@ -120,6 +121,16 @@ const EDIT = {
   flip: editOp({ axis: req(oneOf('horizontal', 'vertical')) }),
   reparent: editOp({ parent: req(str), ...placement, x: num, y: num }),
   reorder: editOp({ to: oneOf('front', 'back', 'forward', 'backward'), ...placement }),
+  'move-to-page': editOp({ page: req(pageRef), parent: str, ...placement, x: num, y: num }),
+  'copy-to-page': editOp({ page: req(pageRef), parent: str, ...placement, x: num, y: num }),
+  'copy-to-file': editOp({
+    file: req({ ...str, noun: 'a file id or Penpot link' }),
+    page: pageRef,
+    parent: str,
+    ...placement,
+    x: num,
+    y: num,
+  }),
   delete: editOp({ force: bool }),
   duplicate: editOp({ dx: num, dy: num, inPlace: bool, count: num, name: str }),
   rename: editOp({ name: req(str) }),
@@ -382,6 +393,24 @@ const PAGES = {
   'delete-version': { fields: { id: req(str) } },
   'lock-version': { fields: { id: req(str) } },
   'unlock-version': { fields: { id: req(str) } },
+  'create-project': { fields: { name: req(str), teamId: str } },
+  'rename-project': { fields: { projectId: req(str), name: req(str) } },
+  'delete-project': {
+    fields: {
+      projectId: req(str),
+      confirm: { kind: 'string', noun: "the project's exact name" },
+      force: bool,
+    },
+  },
+  'create-team': { fields: { name: req(str) } },
+  'rename-team': { fields: { teamId: req(str), name: req(str) } },
+  'delete-team': {
+    fields: {
+      teamId: req(str),
+      confirm: { kind: 'string', noun: "the team's exact name" },
+      force: bool,
+    },
+  },
 } satisfies Record<string, OpSpec>;
 
 // --- comments -------------------------------------------------------------

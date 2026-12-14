@@ -72,6 +72,8 @@ export interface WriteCall {
    * diff (a duplicated page: one line, not one per layer).
    */
   summarisedPages?: ReadonlySet<string>;
+  /** Rewrites the diff before it is listed (a move to another page: one `moved` line, not a delete and a create). */
+  diffFold?: (diff: readonly DiffEntry[]) => DiffEntry[];
   /**
    * The revision the agent's decision is based on (the tool's `basedOn`).
    * Default: per layer, its last read of that layer (`readBase`); a markup patch has its
@@ -673,9 +675,10 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   if (res.plan.changes.length && status !== 'noop') {
     lines.push(`changes: ${changeSummary(res.plan)}`);
   }
-  const diff = (
+  const shown = (
     status === 'refused' || status === 'rejected' ? call.plan.diff : res.plan.diff
   ).filter((d) => !d.pageId || !call.summarisedPages?.has(d.pageId));
+  const diff = call.diffFold ? call.diffFold(shown) : shown;
   if (diff.length) {
     const after = failed
       ? undefined
@@ -735,7 +738,7 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   if (res.rejected) lines.push(`penpot: ${JSON.stringify(res.rejected).slice(0, 600)}`);
   if (status === 'dry-run') {
     // New layers get fresh ids on every plan: the dry run's are not the write's.
-    const made = res.plan.diff.some((d) => d.kind === 'created');
+    const made = diff.some((d) => d.kind === 'created');
     lines.push(
       `dry run: send the same call without dryRun to write it.${made ? ' Ids of created layers are provisional: use the ids the write returns.' : ''}`,
     );

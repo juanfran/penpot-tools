@@ -79,6 +79,12 @@ paragraph (that is what `<br>` is in Penpot).
 - `fontFileFor(font, variant, baseUrl): { url, path, format, auth } | null`,
   `googleFontsCssUrl`, `gstaticToProxy`, `fontFaceRule`.
 - `parseFontMetrics(bytes): { unitsPerEm, ascender, descender, lineGap } | null`.
+- Font files (`font-file.ts`, Penpot's dashboard upload rules): `sniffFontType(bytes)`
+  (`font/ttf|otf|woff|woff2` from the first four bytes), `readFontNames(bytes)` (the
+  `name` table's typographic family / subfamily, TTF, OTF, WOFF and WOFF2 — the
+  dashboard falls back on the file name for WOFF2), `fontFileMeta(names, fileName)`
+  → `{ family, weight, style, variantName? }` (`weightFromVariantName`,
+  `styleFromVariantName`, `familyFromFileName`).
 
 ### Measurement (`measure.ts`)
 

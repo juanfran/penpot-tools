@@ -4,7 +4,11 @@
  * the changes sent, the journal and the result.
  */
 import { describe, expect, it } from 'vitest';
-import { executeWrite, substituteStrings } from './execute.ts';
+import { executeUndo, executeWrite, substituteStrings } from './execute.ts';
+import { Journal } from './journal.ts';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { planEdit } from './ops/index.ts';
 import { ReplicaStore } from './replica.ts';
 import { FakePenpotClient } from './testing/fake-client.ts';
@@ -57,6 +61,41 @@ describe('beforeSend', () => {
     expect((again.data.pagesIndex[f.pageId]!.objects[r.id] as { name: string }).name).toBe(
       'Real name',
     );
+  });
+
+  it('the write is undoable: its postconditions hold the swapped values', async () => {
+    const f = makeFile();
+    const r = rect({ name: 'R', x: 0, y: 0, width: 10, height: 10 });
+    seed(f, f.pageId, [r]);
+    const client = new FakePenpotClient([f]);
+    const store = new ReplicaStore(client);
+    const journal = new Journal({ dir: mkdtempSync(join(tmpdir(), 'before-send-')) });
+    const ok = await executeWrite({
+      client,
+      store,
+      fileId: f.id,
+      plan: planEdit(f, {
+        pageId: f.pageId,
+        ops: [{ op: 'rename', ids: r.id, name: 'Placeholder name' }],
+      }),
+      journal,
+      lock: false,
+      beforeSend: async () => ({ 'Placeholder name': 'Real name' }),
+    });
+    expect(ok.status).toBe('written');
+    const undo = await executeUndo({
+      client,
+      store,
+      fileId: f.id,
+      writeId: ok.writeId,
+      journal,
+      lock: false,
+    });
+    expect(undo.refused).toEqual([]);
+    expect(undo.status).toBe('written');
+    expect(
+      (client.server(f.id).data.pagesIndex[f.pageId]!.objects[r.id] as { name: string }).name,
+    ).toBe('R');
   });
 
   it('substituteStrings swaps whole strings and keys, deep, and nothing else', () => {
