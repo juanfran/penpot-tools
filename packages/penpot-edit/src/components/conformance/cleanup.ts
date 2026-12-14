@@ -9,7 +9,7 @@
 import type { Uuid } from '../../types.ts';
 
 export const SUITE_FILE_RE =
-  /^conformance-(components|components-lib|sync)-(\d{4}-\d\d-\d\dT[\d:.]+Z)$/;
+  /^conformance-(components|components-lib|sync|legacy|legacy-lib)-(\d{4}-\d\d-\d\dT[\d:.]+Z)$/;
 
 interface Client {
   getProjectFiles(projectId: Uuid): Promise<Array<{ id: Uuid; name: string }>>;
