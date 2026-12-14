@@ -414,6 +414,46 @@ describe('grid cell: what cannot be honoured lands in the nearest free cell, wit
     expect(plan.warnings.filter((m) => /is not a grid board/.test(m))).toHaveLength(2);
   });
 
+  it('cell moves of one edit apply together: a swap is two reorders, a vacated cell is free', () => {
+    const s = setup();
+    const grid = gridBoard(1, 3);
+    seed(s.f, s.p, [grid]);
+    const placed = roundTrip(
+      s.f,
+      planEdit(s.f, {
+        pageId: s.p,
+        ops: [
+          { op: 'reparent', ids: [s.a.id], parent: grid.id, cell: { row: 1, column: 1 } },
+          { op: 'reparent', ids: [s.b.id], parent: grid.id, cell: { row: 1, column: 2 } },
+        ],
+      }),
+    );
+    const plan = planEdit(placed, {
+      pageId: s.p,
+      ops: [
+        // A to B's cell, B to A's: neither is "taken"
+        { op: 'reorder', ids: s.a.id, cell: { row: 1, column: 2 } },
+        { op: 'reorder', ids: s.b.id, cell: { row: 1, column: 1, columnSpan: 1 } },
+      ],
+    });
+    expect(plan.warnings.filter((w) => /cell|row|column/.test(w))).toEqual([]);
+    const post = roundTrip(placed, plan);
+    const cells = Object.values(obj(post, s.p, grid.id).layoutGridCells as Record<string, any>);
+    const at = (id: string) => {
+      const c = cells.find((c) => c.shapes.includes(id));
+      return c && [c.row, c.column];
+    };
+    expect(at(s.a.id)).toEqual([1, 2]);
+    expect(at(s.b.id)).toEqual([1, 1]);
+    expect(obj(post, s.p, grid.id).layoutGridRows).toHaveLength(1);
+    // a layer no later op moves still holds its cell: warned, the next free one
+    const taken = planEdit(post, {
+      pageId: s.p,
+      ops: [{ op: 'reorder', ids: s.a.id, cell: { row: 1, column: 1 } }],
+    });
+    expect(taken.warnings.join('\n')).toMatch(/cell row 1 \/ column 1 is taken/);
+  });
+
   it('a span asked on a taken spot keeps its span in the next free cells; one that fits nowhere says it was dropped', () => {
     const s = setup();
     const grid = gridBoard(3, 3);

@@ -70,6 +70,15 @@ export class PlanContext {
   readonly rootIds: Uuid[] = [];
   /** Label prefixed to messages of the op being planned (`op #2 (move)`). */
   label = '';
+  /** Index of the op being planned. */
+  opIndex = -1;
+  /**
+   * Layers a later op of this write moves (reorder / reparent) or deletes,
+   * by the index of their last such op: a grid cell one of them holds is
+   * not "taken" for an earlier move (the moves of one write apply together:
+   * a swap of two cells is two reorders).
+   */
+  readonly laterMoves = new Map<Uuid, number>();
   readonly newId: () => Uuid;
 
   constructor(
@@ -82,6 +91,13 @@ export class PlanContext {
     if (pageId && !original.data.pagesIndex[pageId]) {
       throw new PlanError([`page ${pageId} not found in file "${original.name}"`]);
     }
+  }
+
+  /** The layers a later op moves or deletes (their grid cells may be taken now). */
+  movedLater(): Set<Uuid> {
+    const out = new Set<Uuid>();
+    for (const [id, i] of this.laterMoves) if (i > this.opIndex) out.add(id);
+    return out;
   }
 
   objects(): Objects {
