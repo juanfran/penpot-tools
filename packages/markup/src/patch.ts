@@ -1324,7 +1324,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       if (textSizing) return textSizing;
       // auto-width texts take their content size on both axes
       if (t.type === 'text' && t.el.attrs.get(ATTR.grow) === 'auto-width') return ['auto', 'auto'];
-      const s = parseSizing(t.el.attrs.get(ATTR.sizing));
+      const s = patchedSizing(t, baseById.get(t.key));
       if (s) return s;
       if (t.existing) return ['fix', 'fix'];
       const pl = t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)]);
@@ -2353,6 +2353,26 @@ function inheritedTextDecls(t: TNode): DeclMap {
   return out;
 }
 
+/**
+ * `data-sizing` as the patch means it. A hugging axis (`auto`) left as read
+ * whose px `width` / `height` the patch changed is `fix`: the editor turns a
+ * hugging board it resizes to fixed (on a copy too, a touched override), and
+ * the length written is the size asked for. Texts keep their grow types.
+ */
+function patchedSizing(t: TNode, b: TNode | undefined): [Sizing, Sizing] | null {
+  const s = parseSizing(t.el.attrs.get(ATTR.sizing));
+  if (!s || !b || b === t || t.type === 'text') return s;
+  if (t.el.attrs.get(ATTR.sizing) !== b.el.attrs.get(ATTR.sizing)) return s;
+  const out: [Sizing, Sizing] = [s[0], s[1]];
+  (['width', 'height'] as const).forEach((dim, i) => {
+    const d = t.style.get(dim);
+    if (out[i] !== 'auto' || d === undefined || parsePx(d) === null) return;
+    const before = b.style.get(dim);
+    if (before === undefined || !valuesEqual(dim, d, before)) out[i] = 'fix';
+  });
+  return out;
+}
+
 function layoutItemAttrs(
   t: TNode,
   pLayout: 'flex' | 'grid',
@@ -2612,7 +2632,17 @@ function diffDataAttrs(
       if (s[1] !== cur[1]) edit(t.key).attrs['layoutItemVSizing'] = s[1];
       dirty();
     }
-  } else if (
+  } else {
+    // a hugging board given a px width / height: fixed at it (as resizing it in the editor)
+    const want = patchedSizing(t, b);
+    (['layoutItemHSizing', 'layoutItemVSizing'] as const).forEach((attr, i) => {
+      if (want?.[i] !== 'fix' || shape[attr] !== 'auto') return;
+      edit(t.key).attrs[attr] = 'fix';
+      dirty();
+    });
+  }
+  if (
+    ns === os &&
     pLayout === 'flex' &&
     ['flex', 'flex-grow', 'width', 'height'].some((p) => changedProps.has(p))
   ) {

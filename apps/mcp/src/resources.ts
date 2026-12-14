@@ -352,6 +352,7 @@ cells it fits, else it is dropped), and a cell outside a grid board is ignored
   (cross axis), hug = no length (main axis) / \`fit-content\` (cross axis);
   auto-width texts have no width/height, auto-height texts no height. Keep it
   that way: a hugging board then grows with its content instead of wrapping.
+  A px \`width\` / \`height\` on a hugging layer (a copy too) fixes that axis at it.
 - An empty flex board
   is created 1px on the axes it hugs and grows with the children you add
   (give it a width/height to reserve space).
