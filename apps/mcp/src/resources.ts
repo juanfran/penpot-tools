@@ -542,7 +542,7 @@ than 50 takes \`confirm: true\` on the call.
 | reparent | \`parent\` (id / \`$N\` / \`root\`), \`index\` \\| \`above\` \\| \`below\` (see Placement), \`x/y\` |
 | reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` (see Placement) |
 | delete | \`force\` (needed for component mains) |
-| duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`) |
+| duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`). A main → a copy of it; a variant set → a new set with new components (same names and properties) |
 | rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\`; with a selector \`{index}\` (1-based) is reading order: a flex board's visual order, a grid's cells row by row, elsewhere top-to-bottom then left-to-right; an \`ids\` list keeps its own order |
 | hide / show / lock / unlock | — |
 | group / ungroup / wrap-in-board | \`name\`; wrap-in-board: \`layout: flex\\|grid\`, \`props\` |

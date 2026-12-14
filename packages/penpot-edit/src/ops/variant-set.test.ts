@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { applyChanges } from '../apply/index.ts';
-import { planCombineAsVariants, planCreateComponent } from '../components/index.ts';
+import {
+  planCombineAsVariants,
+  planCreateComponent,
+  variantComponents,
+} from '../components/index.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { PlanError } from './context.ts';
 import { planEdit } from './plan.ts';
@@ -84,6 +88,69 @@ describe('edit on a variant set', () => {
     expect(into).toMatch(/op:"add-variant"/);
     const del = fails(() => planEdit(s.f, { pageId: s.p, ops: [{ op: 'delete', ids: s.a }] }));
     expect(del).toMatch(/op:"delete", component:/);
+  });
+
+  it('a duplicated set is a new set: new components, same names and properties, the copy’s variants linked to it', () => {
+    const s = scene();
+    const plan = planEdit(s.f, { pageId: s.p, ops: [{ op: 'duplicate', ids: s.set }] });
+    const post = roundTrip(s.f, plan);
+    const o = post.data.pagesIndex[s.p]!.objects as Record<string, Record<string, any>>;
+    const set = o[s.set]!;
+    const dup = Object.values(o).find((x) => x['isVariantContainer'] && x['id'] !== s.set)!;
+    expect(dup).toMatchObject({ name: set['name'], parentId: ROOT_ID });
+    // to the right of the original, as Penpot's duplicate of a board
+    expect(dup['selrect'].x).toBeCloseTo(set['selrect'].x + set['selrect'].width + 50);
+    const comps = (post.data as Record<string, any>)['components'] as Record<string, any>;
+    const before = variantComponents(s.f, s.set);
+    const after = variantComponents(post, dup['id']);
+    expect(after).toHaveLength(2);
+    expect(after.map((c) => c.id).some((id) => before.some((b) => b.id === id))).toBe(false);
+    expect(after.map((c) => [c.name, c.path, c.variantProperties])).toEqual(
+      before.map((c) => [c.name, c.path, c.variantProperties]),
+    );
+    // the original set is untouched
+    expect(variantComponents(post, s.set).map((c) => c.id)).toEqual(before.map((c) => c.id));
+    // each new main: a main of its new component, in the new set, same layer name and variant name
+    const kids = dup['shapes'] as Uuid[];
+    expect(kids).toHaveLength(2);
+    (set['shapes'] as Uuid[]).forEach((oldId, i) => {
+      const m = o[kids[i]!]!;
+      const was = o[oldId]!;
+      const c = comps[m['componentId']]!;
+      expect(m).toMatchObject({
+        mainInstance: true,
+        componentRoot: true,
+        variantId: dup['id'],
+        name: was['name'],
+        variantName: was['variantName'],
+      });
+      expect(c).toMatchObject({
+        mainInstanceId: m['id'],
+        mainInstancePage: s.p,
+        variantId: dup['id'],
+      });
+      expect(m['componentId']).not.toBe(was['componentId']);
+    });
+    expect(plan.warnings.join('\n')).toMatch(/duplicated as a new set .* of 2 variants/);
+  });
+
+  it('a board holding a set duplicates the set with it; a variant alone is still refused', () => {
+    const s = scene();
+    const moved = roundTrip(
+      s.f,
+      planEdit(s.f, { pageId: s.p, ops: [{ op: 'reparent', ids: s.set, parent: s.host }] }),
+    );
+    const post = roundTrip(
+      moved,
+      planEdit(moved, { pageId: s.p, ops: [{ op: 'duplicate', ids: s.host }] }),
+    );
+    const o = post.data.pagesIndex[s.p]!.objects as Record<string, Record<string, any>>;
+    const sets = Object.values(o).filter((x) => x['isVariantContainer']);
+    expect(sets).toHaveLength(2);
+    for (const set of sets) expect(variantComponents(post, set['id'])).toHaveLength(2);
+    const one = fails(() => planEdit(s.f, { pageId: s.p, ops: [{ op: 'duplicate', ids: s.a }] }));
+    expect(one).toMatch(/variant of a set/);
+    expect(one).toMatch(/op:"add-variant"/);
   });
 
   it('a set (it holds mains) cannot go inside a component', () => {
