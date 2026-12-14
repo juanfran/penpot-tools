@@ -219,6 +219,17 @@ export function pageOverviewText(
     head.push(
       `Flows: ${meta.flows.map((f) => `"${f.name}" starts at "${f.start}" ${f.startId}`).join('; ')}`,
     );
+  if (meta.guides?.length)
+    head.push(
+      `Guides: ${meta.guides
+        .slice(0, 20)
+        .map(
+          (g) =>
+            `${g.axis}=${Math.round(g.position * 100) / 100}${g.board ? ` ("${clip(g.board.name, 30)}" +${Math.round(g.board.offset * 100) / 100})` : ''} ${g.id}`,
+        )
+        .join('; ')}${meta.guides.length > 20 ? `; +${meta.guides.length - 20} more` : ''}`,
+    );
+  if (meta.pluginData?.length) head.push(`Page plugin data: ${meta.pluginData.join(', ')}`);
 
   const tail: string[] = [];
   if (meta.matches) {

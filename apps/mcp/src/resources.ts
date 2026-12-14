@@ -538,6 +538,7 @@ than 50 takes \`confirm: true\` on the call.
 | move | \`dx/dy\` or \`x/y\` (\`relativeTo: 'parent' \\| 'page'\`); inside flex = reorder |
 | resize | \`width\`, \`height\`, \`anchor\` (top-left…bottom-right), \`keepAspect\`, \`scale\` (true = scale the content, Penpot's K: whole subtree, strokes, radii, fonts, gaps; default: children follow constraints; the layers that won't follow are listed) |
 | rotate | \`by\` or \`to\` (degrees clockwise) |
+| flip | \`axis: horizontal\\|vertical\` (Penpot's Shift+H / Shift+V): the targets mirrored together across the centre of the box around them, children with them; toggles \`flipX\` / \`flipY\` (a rotation is negated). Per layer across its own centre: \`set\` \`flipX\` / \`flipY\` |
 | reparent | \`parent\` (id / \`$N\` / \`root\`), \`index\` \\| \`above\` \\| \`below\` (see Placement), \`x/y\` |
 | reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` (see Placement) |
 | delete | \`force\` (needed for component mains) |
@@ -552,7 +553,7 @@ than 50 takes \`confirm: true\` on the call.
 | add-flow / rename-flow / remove-flow | a prototype flow starting at the target board (\`name\`, default \`Flow N\`); one per board |
 | add-export / remove-export | export preset \`type: png\\|jpeg\\|webp\\|svg\\|pdf\`, \`scale\`, \`suffix\` (added first, as Penpot); remove by \`index\` or all |
 | remeasure | — re-measures every text in the targets (fresh line layout, auto sizes) and re-lays out their boards; a fallback when a text looks stale |
-| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock exports hideInViewer |
+| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock exports hideInViewer flipX flipY grids pluginData |
 
 Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fills:[{fillColor:'#111111', fillOpacity:1}]}}\`.
 CSS names that map onto one attribute are read as it (said in a warning):
@@ -567,6 +568,20 @@ On a text, \`fills\` and the font props are written into every paragraph and
 run (as Penpot's editor does); a font change re-measures the text and keeps
 its grow type. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizing to
 \`fill\` (Penpot stretches by fill only).
+\`flipX\` / \`flipY\` (true/false): a layer whose flag differs is mirrored across
+its own centre on its own axis, children with it (rotation kept); one that
+already has it is left alone.
+\`grids\` (boards: the layout grids, Penpot's board guides; the whole list, \`[]\`
+= none): \`{type: column|row|square, size?, gutter?, margin?, itemLength?,
+align?: stretch|left|center|right, color?: '#hex', opacity?, display?}\` or
+Penpot's \`{type, display, params}\`; what is missing comes from the page's
+default grid of that type, else Penpot's (column/row: 12, stretch, gutter 8,
+margin 0, #DE4762 at 0.1; square: 16, #59B9E2 at 0.4). \`size\` is the column
+/ row count (square: the cell size). Not rendered in exports, only in the editor.
+\`pluginData\` (any layer): \`{namespace: {key: "string" | null}}\`, merged key by
+key (\`null\` removes a key); what Penpot plugins read with
+\`getSharedPluginData(namespace, key)\`. Strings only: JSON.stringify objects.
+Page / file plugin data and ruler guides: \`pages\` ops below.
 Fills are \`{fillColor, fillOpacity}\` (or \`fillColorGradient\`); strokes
 \`{strokeColor, strokeOpacity, strokeWidth, strokeAlignment: inner|center|outer, strokeStyle}\`.
 Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius tip, \`width\` = other/that radius × H/W; strokes take \`strokeColorGradient\`): \`{fillColorGradient:{type:'linear', startX:0.5, startY:0, endX:0.5, endY:1, width:1, stops:[{color:'#ffd166', opacity:1, offset:0}, {color:'#ef476f', opacity:1, offset:1}]}, fillOpacity:1}\`.
@@ -576,6 +591,20 @@ Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius t
 \`pages({ ops })\`: create {name?, index?}, rename {pageId, name}, duplicate
 {pageId, name?}, delete {pageId, force?}, move {pageId, index},
 set-background {pageId, color}.
+
+Ruler guides (Penpot's guides dragged from the rulers; \`pageId\` defaults to
+the current page):
+- add-guide {axis, position, board?, color?}: \`axis: 'x'\` is a vertical
+  line at x = position, \`'y'\` a horizontal one. With \`board\` (a board id)
+  the guide belongs to it: \`position\` is from the board's left / top edge,
+  it moves with the board (edit move / resize / flip) and goes when the board
+  is deleted. Stored as a page coordinate. The result line gives its id.
+- update-guide {id, position?, board?, color?} (position relative to its
+  board as above; \`board: null\` frees it where it is), remove-guide {id} |
+  {board} (its guides) | {all: true}.
+- set-plugin-data {pluginData: {namespace: {key: "string" | null}}, scope?:
+  'page' (default) | 'file'}: page or file plugin data (layers: edit
+  \`set\` \`pluginData\`).
 \`pageId: "$N"\` = the page of op N of this call (e.g. the page a create
 made). A duplicate keeps the layer ids (as Penpot): pass \`pageId\` with them.
 \`list_files\` lists projects.
