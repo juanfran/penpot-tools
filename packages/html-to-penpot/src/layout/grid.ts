@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { MeasuredNode, PickedComputedStyle } from '../types';
 import { parsePx } from '../build/css';
 import { ALIGN_ITEMS, commonLayoutFields, isGrid, type FrameLayoutFields } from './flex';
+import { lineNamesOf, placeGridItems } from './grid-placement';
 
 export interface GridLayoutFields extends FrameLayoutFields {
   layout: 'grid';
@@ -135,62 +136,73 @@ export function parseAreas(
   return out;
 }
 
-interface AxisPlacement {
-  line: number | null;
-  span: number;
-  area?: string;
+type AreaBox = { r1: number; r2: number; c1: number; c2: number };
+
+/**
+ * Line names of one axis: the template's `[name]`s (an auto-repeat counted
+ * so the lines match the explicit tracks) and each area's `<name>-start` /
+ * `<name>-end` lines.
+ */
+function lineNames(
+  template: string | undefined,
+  explicitTracks: number,
+  areas: Map<string, AreaBox>,
+  axis: 'r' | 'c',
+): Map<string, number[]> {
+  let { names } = lineNamesOf(template);
+  // an auto-repeat: as many repeats as give the explicit tracks
+  if (template && /repeat\(\s*auto-(fill|fit)/.test(template))
+    for (let k = 2; k <= explicitTracks; k++) {
+      const trial = lineNamesOf(template, k);
+      if (trial.tracks > explicitTracks) break;
+      names = trial.names;
+    }
+  const add = (name: string, line: number) => {
+    const l = names.get(name) ?? [];
+    if (!l.includes(line)) l.push(line);
+    l.sort((a, b) => a - b);
+    names.set(name, l);
+  };
+  for (const [name, a] of areas) {
+    add(`${name}-start`, axis === 'r' ? a.r1 : a.c1);
+    add(`${name}-end`, axis === 'r' ? a.r2 : a.c2);
+  }
+  return names;
 }
 
-function resolveAxis(
-  start: string | undefined,
-  end: string | undefined,
+/**
+ * Tracks of the implicit grid: `lead` implicit tracks, the explicit ones
+ * (`count`, at least the template's; an area past it adds `auto`), then
+ * implicit ones up to `total`. Implicit tracks take `grid-auto-*`'s pattern
+ * (repeating forwards after the explicit grid, backwards before it).
+ */
+function implicitTracks(
+  explicit: GridTrack[],
   count: number,
-  areas: Map<string, { r1: number; r2: number; c1: number; c2: number }>,
-  axis: 'row' | 'col',
-): AxisPlacement {
-  const parse = (v: string | undefined) => {
-    const t = (v ?? 'auto').trim();
-    if (t === 'auto' || t === '') return { kind: 'auto' as const };
-    let m = t.match(/^span\s+(\d+)$/);
-    if (m) return { kind: 'span' as const, n: Number(m[1]) };
-    m = t.match(/^(-?\d+)$/);
-    if (m) {
-      const n = Number(m[1]);
-      return { kind: 'line' as const, n: n < 0 ? count + 2 + n : n };
-    }
-    return { kind: 'name' as const, name: t.replace(/-(start|end)$/, '') };
-  };
-  const s = parse(start);
-  const e = parse(end);
-  if (s.kind === 'name') {
-    const a = areas.get(s.name);
-    if (a) {
-      const [l1, l2] = axis === 'row' ? [a.r1, a.r2] : [a.c1, a.c2];
-      const endLine =
-        e.kind === 'line'
-          ? e.n
-          : e.kind === 'name'
-            ? (areas.get(e.name)?.[axis === 'row' ? 'r2' : 'c2'] ?? l2)
-            : l2;
-      return { line: l1, span: Math.max(1, endLine - l1), area: s.name };
-    }
-    return { line: null, span: 1 };
+  lead: number,
+  total: number,
+  auto: GridTrack[],
+): GridTrack[] {
+  const pattern = auto.length ? auto : [{ type: 'auto' } as GridTrack];
+  const out: GridTrack[] = [];
+  for (let k = lead; k >= 1; k--)
+    out.push({ ...pattern[(pattern.length - (k % pattern.length)) % pattern.length]! });
+  for (let k = 0; k < count; k++) out.push({ ...(explicit[k] ?? { type: 'auto' }) });
+  for (let k = 0; out.length < total; k++) out.push({ ...pattern[k % pattern.length]! });
+  return out;
+}
+
+function trackCss(t: GridTrack): string {
+  switch (t.type) {
+    case 'fixed':
+      return `${t.value}px`;
+    case 'percent':
+      return `${t.value}%`;
+    case 'flex':
+      return `${t.value}fr`;
+    default:
+      return 'auto';
   }
-  if (s.kind === 'line') {
-    if (e.kind === 'line') {
-      const [a, b] = e.n > s.n ? [s.n, e.n] : [e.n, s.n];
-      return { line: a, span: Math.max(1, b - a) };
-    }
-    if (e.kind === 'span') return { line: s.n, span: e.n };
-    return { line: s.n, span: 1 };
-  }
-  if (s.kind === 'span') {
-    if (e.kind === 'line') return { line: Math.max(1, e.n - s.n), span: s.n };
-    return { line: null, span: s.n };
-  }
-  if (e.kind === 'span') return { line: null, span: e.n };
-  if (e.kind === 'line') return { line: Math.max(1, e.n - 1), span: 1 };
-  return { line: null, span: 1 };
 }
 
 export interface GridChildEntry {
@@ -213,13 +225,14 @@ const CELL_ALIGN: Record<string, GridCell['alignSelf']> = {
  * Build the Penpot grid container fields from a CSS grid container and its
  * (in-flow) children.
  *
- * `getComputedStyle` reports `auto` for the placement of auto-placed items,
- * so we run CSS Grid placement ourselves: explicit lines, `span N`, named
- * areas (`grid-template-areas` → cells with `position: 'area'`), row-locked
- * items, then the auto cursor along `grid-auto-flow` (sparse). The result
- * tiles the whole grid like Penpot requires (one cell per free slot, child
- * cells with their spans); tracks are extended with `grid-auto-rows/columns`
- * for implicit rows/columns.
+ * `getComputedStyle` reports the placement as written (`auto`, `span 2`),
+ * so the placement is run again as Chromium runs it (`placeGridItems`:
+ * lines, spans, named lines and areas, `order`, sparse / dense flow).
+ * Named areas become cells with `position: 'area'`. The result tiles the
+ * whole grid like Penpot requires (one cell per free slot, child cells with
+ * their spans); implicit tracks, before or after the explicit grid, take
+ * `grid-auto-rows/columns`. Tracks the template lacks are warned, and so is
+ * a track count other than Chromium's.
  */
 export function gridLayoutFromComputed(
   parentStyle: PickedComputedStyle,
@@ -248,119 +261,149 @@ export function gridLayoutFromComputed(
   const areas = parseAreas(authored['grid-template-areas'] ?? parentStyle.gridTemplateAreas);
   const flow = parentStyle.gridAutoFlow || 'row';
   const flowAxis: 'row' | 'column' = flow.includes('column') ? 'column' : 'row';
-  if (flow.includes('dense'))
-    warnings.push('grid-auto-flow: dense is approximated with sparse placement');
   const areaRows = Math.max(0, ...[...areas.values()].map((a) => a.r2 - 1));
   const areaCols = Math.max(0, ...[...areas.values()].map((a) => a.c2 - 1));
-  const nCols = Math.max(explicitCols.length, areaCols, 1);
-  const nRows = Math.max(explicitRows.length, areaRows, 1);
-
+  const nCols = Math.max(explicitCols.length, areaCols);
+  const nRows = Math.max(explicitRows.length, areaRows);
+  const templates = {
+    column: {
+      count: nCols,
+      names: lineNames(
+        authored['grid-template-columns'] ?? parentStyle.gridTemplateColumns,
+        explicitCols.length,
+        areas,
+        'c',
+      ),
+    },
+    row: {
+      count: nRows,
+      names: lineNames(
+        opts.authored ? authored['grid-template-rows'] : parentStyle.gridTemplateRows,
+        explicitRows.length,
+        areas,
+        'r',
+      ),
+    },
+  };
+  const placement = placeGridItems(
+    children.map(({ node }) => {
+      const cs = node.computedStyle;
+      return {
+        rowStart: cs.gridRowStart,
+        rowEnd: cs.gridRowEnd,
+        columnStart: cs.gridColumnStart,
+        columnEnd: cs.gridColumnEnd,
+        order: Number(cs.order ?? 0),
+      };
+    }),
+    templates,
+    { axis: flowAxis, dense: flow.includes('dense') },
+  );
   interface Entry extends GridChildEntry {
-    row: AxisPlacement;
-    col: AxisPlacement;
     r: number;
     c: number;
+    rowSpan: number;
+    colSpan: number;
+    area?: string;
   }
-  const entries: Entry[] = children.map(({ node, shapeId }) => {
-    const cs = node.computedStyle;
+  const entries: Entry[] = children.map((ch, i) => {
+    const p = placement.areas[i]!;
+    const cs = ch.node.computedStyle;
+    // `grid-area: hero` (its four lines named alike) on the area's own box
+    const name = cs.gridRowStart?.trim();
+    const box = name ? areas.get(name) : undefined;
+    const isArea =
+      !!box &&
+      [cs.gridRowEnd, cs.gridColumnStart, cs.gridColumnEnd].every((v) => v?.trim() === name) &&
+      p.row === box.r1 + placement.leading.row &&
+      p.column === box.c1 + placement.leading.column &&
+      p.rowSpan === box.r2 - box.r1 &&
+      p.columnSpan === box.c2 - box.c1;
     return {
-      node,
-      shapeId,
-      row: resolveAxis(cs.gridRowStart, cs.gridRowEnd, explicitRows.length, areas, 'row'),
-      col: resolveAxis(cs.gridColumnStart, cs.gridColumnEnd, explicitCols.length, areas, 'col'),
-      r: 0,
-      c: 0,
+      ...ch,
+      r: p.row,
+      c: p.column,
+      rowSpan: p.rowSpan,
+      colSpan: p.columnSpan,
+      ...(isArea ? { area: name } : {}),
     };
   });
-
-  const occupied = new Set<string>();
   const key = (r: number, c: number) => `${r},${c}`;
-  const fits = (r: number, c: number, rs: number, cspan: number) => {
-    for (let i = r; i < r + rs; i++)
-      for (let j = c; j < c + cspan; j++) if (occupied.has(key(i, j))) return false;
-    return true;
-  };
-  const occupy = (e: Entry) => {
-    for (let i = e.r; i < e.r + e.row.span; i++)
-      for (let j = e.c; j < e.c + e.col.span; j++) occupied.add(key(i, j));
-  };
-  // Minor-axis size (columns in row flow) bounds the cursor.
-  const minorCount =
-    flowAxis === 'row'
-      ? Math.max(nCols, ...entries.map((e) => e.col.span))
-      : Math.max(nRows, ...entries.map((e) => e.row.span));
 
-  // 1. Fully explicit.
-  for (const e of entries) {
-    if (e.row.line !== null && e.col.line !== null) {
-      e.r = e.row.line;
-      e.c = e.col.line;
-      occupy(e);
-    }
-  }
-  // 2. Locked to the major axis (row in row flow).
-  for (const e of entries) {
-    const majorLine = flowAxis === 'row' ? e.row.line : e.col.line;
-    const minorLine = flowAxis === 'row' ? e.col.line : e.row.line;
-    if (majorLine === null || minorLine !== null) continue;
-    for (let m = 1; ; m++) {
-      const [r, c] = flowAxis === 'row' ? [majorLine, m] : [m, majorLine];
-      if (fits(r, c, e.row.span, e.col.span)) {
-        e.r = r;
-        e.c = c;
-        occupy(e);
-        break;
-      }
-    }
-  }
-  // 3. Auto cursor.
-  let curMajor = 1;
-  let curMinor = 1;
-  for (const e of entries) {
-    if (e.r && e.c) continue;
-    const minorLine = flowAxis === 'row' ? e.col.line : e.row.line;
-    const majorSpan = flowAxis === 'row' ? e.row.span : e.col.span;
-    const minorSpan = flowAxis === 'row' ? e.col.span : e.row.span;
-    for (let guard = 0; guard < 10000; guard++) {
-      if (minorLine !== null) {
-        if (curMinor > minorLine) curMajor++;
-        curMinor = minorLine;
-      } else if (curMinor + minorSpan - 1 > minorCount) {
-        curMajor++;
-        curMinor = 1;
-      }
-      const [r, c] = flowAxis === 'row' ? [curMajor, curMinor] : [curMinor, curMajor];
-      if (
-        fits(
-          r,
-          c,
-          flowAxis === 'row' ? majorSpan : minorSpan,
-          flowAxis === 'row' ? minorSpan : majorSpan,
-        )
-      ) {
-        e.r = r;
-        e.c = c;
-        occupy(e);
-        curMinor += minorSpan;
-        break;
-      }
-      if (minorLine !== null) curMajor++;
-      else curMinor++;
-    }
-  }
-
-  const totalRows = Math.max(nRows, ...entries.map((e) => e.r + e.row.span - 1));
-  const totalCols = Math.max(nCols, ...entries.map((e) => e.c + e.col.span - 1));
-  const implicitRow = parseTracks(
-    authored['grid-auto-rows'] ?? parentStyle.gridAutoRows ?? 'auto',
-  )[0] ?? { type: 'auto' };
-  const implicitCol = parseTracks(
+  const totalRows = Math.max(1, placement.total.row);
+  const totalCols = Math.max(1, placement.total.column);
+  const autoRows = parseTracks(authored['grid-auto-rows'] ?? parentStyle.gridAutoRows ?? 'auto');
+  const autoCols = parseTracks(
     authored['grid-auto-columns'] ?? parentStyle.gridAutoColumns ?? 'auto',
-  )[0] ?? { type: 'auto' };
-  const layoutGridRows = [...explicitRows];
-  while (layoutGridRows.length < totalRows) layoutGridRows.push({ ...implicitRow });
-  const layoutGridColumns = [...explicitCols];
-  while (layoutGridColumns.length < totalCols) layoutGridColumns.push({ ...implicitCol });
+  );
+  const layoutGridRows = implicitTracks(
+    explicitRows,
+    nRows,
+    placement.leading.row,
+    totalRows,
+    autoRows,
+  );
+  const layoutGridColumns = implicitTracks(
+    explicitCols,
+    nCols,
+    placement.leading.column,
+    totalCols,
+    autoCols,
+  );
+  const who = (e: Entry) => `"${e.node.dataAttrs['data-name'] ?? e.node.semanticTag}"`;
+  // implicit tracks the explicit grid does not have: written as the browser
+  // lays them out, said (the agent may have meant fewer)
+  const explicitAxis = (
+    axis: 'row' | 'column',
+    authoredCount: number,
+    lead: number,
+    total: number,
+    auto: GridTrack[],
+  ) => {
+    const word = axis === 'row' ? 'row' : 'column';
+    const plural = (n: number) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    const trail = total - lead - authoredCount;
+    const autoCss = auto.length ? auto.map(trackCss).join(' ') : 'auto';
+    if (lead > 0) {
+      const names = entries.filter((e) => (axis === 'row' ? e.r : e.c) <= lead).map(who);
+      const by =
+        names.length > 5
+          ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more`
+          : names.join(', ');
+      warnings.push(
+        `grid: ${by} start${by.includes(',') ? '' : 's'} before line 1 of the grid (negative or named lines past its start): ${plural(lead)} (grid-auto-${word}s: ${autoCss}) added in front, as the browser does; Penpot numbers them from 1`,
+      );
+    }
+    if (authoredCount > 0 && trail > 0) {
+      const names = entries
+        .filter(
+          (e) => (axis === 'row' ? e.r + e.rowSpan : e.c + e.colSpan) - 1 > lead + authoredCount,
+        )
+        .map(who);
+      const by =
+        names.length > 5
+          ? `${names.slice(0, 5).join(', ')} and ${names.length - 5} more`
+          : names.join(', ');
+      warnings.push(
+        `grid: grid-template-${word}s has ${plural(authoredCount)}, the items need ${authoredCount + trail}: ${plural(trail)} (grid-auto-${word}s: ${autoCss}) added after them, as the browser does (${by})`,
+      );
+    }
+  };
+  explicitAxis('row', nRows, placement.leading.row, totalRows, autoRows);
+  explicitAxis('column', nCols, placement.leading.column, totalCols, autoCols);
+  // Chromium's own track count (its computed template lists every track,
+  // implicit ones too): a placement it did differently is said
+  const chromium = (v: string | undefined) =>
+    v && v !== 'none' && tokens(v).every((t) => parsePx(t) !== null) ? tokens(v).length : undefined;
+  const cr = chromium(parentStyle.gridTemplateRows);
+  const cc = chromium(parentStyle.gridTemplateColumns);
+  if (
+    children.length &&
+    ((cr !== undefined && cr !== totalRows) || (cc !== undefined && cc !== totalCols))
+  )
+    warnings.push(
+      `grid: the browser laid it out in ${cr ?? totalRows} × ${cc ?? totalCols} tracks, the import places its items in ${totalRows} × ${totalCols}: check the cells (get_html shows each item's grid-row / grid-column)`,
+    );
 
   // Cells: one per child area (children sharing an area share the cell),
   // overlapping placements merged into the first cell, free slots filled.
@@ -372,15 +415,15 @@ export function gridLayoutFromComputed(
       existing &&
       existing.row === e.r &&
       existing.column === e.c &&
-      existing.rowSpan === e.row.span &&
-      existing.columnSpan === e.col.span
+      existing.rowSpan === e.rowSpan &&
+      existing.columnSpan === e.colSpan
     ) {
       existing.shapes.push(e.shapeId);
       continue;
     }
     let overlap: GridCell | undefined;
-    for (let i = e.r; i < e.r + e.row.span && !overlap; i++)
-      for (let j = e.c; j < e.c + e.col.span && !overlap; j++) overlap = cellAt.get(key(i, j));
+    for (let i = e.r; i < e.r + e.rowSpan && !overlap; i++)
+      for (let j = e.c; j < e.c + e.colSpan && !overlap; j++) overlap = cellAt.get(key(i, j));
     if (overlap) {
       warnings.push(
         `grid items overlap at row ${e.r}, column ${e.c}; Penpot cells cannot overlap, "${e.node.dataAttrs['data-name'] ?? e.node.semanticTag}" was put in the existing cell`,
@@ -389,13 +432,13 @@ export function gridLayoutFromComputed(
       continue;
     }
     const cs = e.node.computedStyle;
-    const area = e.row.area && e.row.area === e.col.area ? e.row.area : undefined;
+    const area = e.area;
     const cell: GridCell = {
       id: randomUUID() as Uuid,
       row: e.r,
-      rowSpan: e.row.span,
+      rowSpan: e.rowSpan,
       column: e.c,
-      columnSpan: e.col.span,
+      columnSpan: e.colSpan,
       position: area ? 'area' : 'manual',
       alignSelf: CELL_ALIGN[cs.alignSelf ?? ''] ?? 'auto',
       justifySelf: CELL_ALIGN[cs.justifySelf ?? ''] ?? 'auto',
@@ -403,8 +446,8 @@ export function gridLayoutFromComputed(
       ...(area ? { areaName: area } : {}),
     } as GridCell;
     layoutGridCells[cell.id] = cell;
-    for (let i = e.r; i < e.r + e.row.span; i++)
-      for (let j = e.c; j < e.c + e.col.span; j++) cellAt.set(key(i, j), cell);
+    for (let i = e.r; i < e.r + e.rowSpan; i++)
+      for (let j = e.c; j < e.c + e.colSpan; j++) cellAt.set(key(i, j), cell);
   }
   for (let r = 1; r <= totalRows; r++) {
     for (let c = 1; c <= totalCols; c++) {

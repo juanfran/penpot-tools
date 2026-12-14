@@ -87,6 +87,7 @@ export const STYLE_KEYS = [
   'gridColumnStart',
   'gridColumnEnd',
   'gridAutoFlow',
+  'order',
   'zIndex',
   'fontFamily',
   'fontSize',
