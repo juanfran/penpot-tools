@@ -335,6 +335,104 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
     expect(objs[ROOT_ID]!['shapes']).toContain(s['ga']!.id);
   }, 120_000);
 
+  it('flip, flipX/flipY, layout grids, plugin data and ruler guides are stored as planned and undone', async () => {
+    // the namespaces exist first: removing a key (undo) leaves its map, as Penpot's dissoc
+    const seedNs = await executeWrite({
+      client,
+      store,
+      fileId,
+      journal: null,
+      lock: false,
+      plan: planPages(await replica(), [
+        { op: 'set-plugin-data', pageId, pluginData: { 'pt-test': { seed: '1' } } },
+        { op: 'set-plugin-data', scope: 'file', pluginData: { 'pt-test': { seed: '1' } } },
+      ]),
+    });
+    expect(seedNs.status).toBe('written');
+    const seeded = await replica();
+    const seedShapes = planEdit(seeded, {
+      pageId,
+      ops: [
+        {
+          op: 'set',
+          ids: [s['card']!.id, s['title']!.id],
+          props: { pluginData: { 'pt-test': { seed: '1' } } },
+        },
+      ],
+    });
+    expect(
+      (await executeWrite({ client, store, fileId, journal: null, lock: false, plan: seedShapes }))
+        .status,
+    ).toBe('written');
+
+    // guides: one free, one on the card (relative to it), then the edit ops move / flip the card
+    const before0 = await replica();
+    const guides = planPages(before0, [
+      { op: 'add-guide', pageId, axis: 'x', position: 640 },
+      { op: 'add-guide', pageId, axis: 'y', position: 24, board: s['card']!.id, color: '#FF00AA' },
+      { op: 'set-plugin-data', pageId, pluginData: { 'pt-test': { page: 'yes' } } },
+      { op: 'set-plugin-data', scope: 'file', pluginData: { 'pt-test': { file: '{"a":1}' } } },
+    ]);
+    const g = await writeAndCheck(guides, before0);
+    expect(Object.values(g.after.data.pagesIndex[pageId]!['guides' as never] as Rec)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ axis: 'x', position: 640 }),
+        expect.objectContaining({
+          axis: 'y',
+          position: 24,
+          frameId: s['card']!.id,
+          color: '#FF00AA',
+        }),
+      ]),
+    );
+    expect((g.after.data as unknown as Rec)['pluginData']).toEqual({
+      'pt-test': { seed: '1', file: '{"a":1}' },
+    });
+
+    // keep the guides for the edit batch below (writeAndCheck undid them)
+    expect(
+      (await executeWrite({ client, store, fileId, journal: null, lock: false, plan: guides }))
+        .status,
+    ).toBe('written');
+    const before = await replica();
+    const plan = planEdit(before, {
+      pageId,
+      ops: [
+        { op: 'flip', ids: s['card']!.id, axis: 'horizontal' },
+        { op: 'flip', ids: [s['rot']!.id, s['path']!.id], axis: 'vertical' },
+        { op: 'set', ids: s['title']!.id, props: { flipX: true } },
+        {
+          op: 'set',
+          ids: s['card']!.id,
+          props: {
+            grids: [
+              { type: 'column', size: 4, gutter: 16, margin: 24, color: '#0000FF' },
+              { type: 'square', size: 8, display: false },
+            ],
+            pluginData: { 'pt-test': { role: 'card', seed: null } },
+          },
+        },
+        { op: 'set', ids: s['title']!.id, props: { pluginData: { 'pt-test': { role: 'title' } } } },
+        { op: 'move', ids: s['card']!.id, dx: 30, dy: 10 },
+      ],
+    });
+    const { after } = await writeAndCheck(plan, before);
+    const objs = after.data.pagesIndex[pageId]!.objects as unknown as Record<string, Rec>;
+    expect(objs[s['card']!.id]).toMatchObject({ flipX: true });
+    expect(objs[s['card']!.id]!['grids']).toHaveLength(2);
+    expect(objs[s['card']!.id]!['pluginData']).toEqual({ 'pt-test': { role: 'card' } });
+    expect(objs[s['title']!.id]!['pluginData']).toEqual({
+      'pt-test': { seed: '1', role: 'title' },
+    });
+    // the card's guide followed its move (board-relative 24 stays 24 + the card's y)
+    const cardGuide = Object.values(
+      after.data.pagesIndex[pageId]!['guides' as never] as Record<string, Rec>,
+    ).find((x) => x['frameId'] === s['card']!.id)!;
+    expect(cardGuide['position']).toBe(
+      24 + ((objs[s['card']!.id]!['selrect'] as Rec)['y'] as number),
+    );
+  }, 180_000);
+
   it('delete with force on a main instance, and copies of it via duplicate', async () => {
     // make Inner a main component through the components-free path: add-component + attrs
     const before = await fresh();

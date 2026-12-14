@@ -167,11 +167,8 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       pluginData: { 'my-plugin': { someKey: 'v' } },
     });
     await send([addObj(pageId, obj)]);
-    // The namespace is a keyword (`:my-plugin`): read back camelCased, like the JSON API does.
-    expect(objOf(await read(), ids['rect'])).toMatchObject({
-      ...obj,
-      pluginData: { myPlugin: { someKey: 'v' } },
-    });
+    // The namespace is a keyword (`:my-plugin`): read back as written (the JSON API camelCases it).
+    expect(objOf(await read(), ids['rect'])).toMatchObject(obj);
   });
 
   it('add-obj circle', async () => {
@@ -973,11 +970,11 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       },
     ] as Change[]);
     const f = await read();
-    expect(data(f)['pluginData']).toEqual({ ptTest: { k: 'file-v' } });
+    expect(data(f)['pluginData']).toEqual({ 'pt-test': { k: 'file-v' } });
     expect((f.data.pagesIndex[pageId] as unknown as Obj)['pluginData']).toEqual({
-      ptTest: { k: 'page-v' },
+      'pt-test': { k: 'page-v' },
     });
-    expect(objOf(f, ids['rect'])['pluginData']).toMatchObject({ ptTest: { k: 'shape-v' } });
+    expect(objOf(f, ids['rect'])['pluginData']).toMatchObject({ 'pt-test': { k: 'shape-v' } });
   });
 
   // -------------------------------------------------------------------------
@@ -1329,6 +1326,27 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       features: client.featuresFor(file.id),
     });
     const { tokensLib: _ignored, ...jsonData } = json.data;
-    expect(viaTransit.data).toEqual(jsonData);
+    // One known difference: plugin-data namespaces are keywords the JSON API camelCases
+    // (`:pt-test` → `ptTest`, lossy); getFile keeps them as written, so writes round-trip.
+    expect(camelPluginData(viaTransit.data)).toEqual(jsonData);
   });
 });
+
+/** The JSON API's view of plugin data: namespaces camelCased, anywhere in the tree. */
+function camelPluginData(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(camelPluginData);
+  if (!v || typeof v !== 'object') return v;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v)) {
+    out[k] =
+      k === 'pluginData' && x && typeof x === 'object'
+        ? Object.fromEntries(
+            Object.entries(x).map(([ns, kv]) => [
+              ns.replace(/-(\w)/g, (_m, c: string) => c.toUpperCase()),
+              kv,
+            ]),
+          )
+        : camelPluginData(x);
+  }
+  return out;
+}

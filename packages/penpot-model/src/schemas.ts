@@ -46,7 +46,12 @@ export type WireAnnotation =
   /** Array → `~#set`. */
   | { kind: 'set' }
   /** Object map with typed keys (default keyword keys). */
-  | { kind: 'map'; keys: 'keyword' | 'uuid' | 'string'; ordered?: boolean }
+  | {
+      kind: 'map';
+      /** `keyword` kebab-cases camelCase keys (attribute names); `keyword-verbatim` keeps data keys (plugin namespaces). */
+      keys: 'keyword' | 'keyword-verbatim' | 'uuid' | 'string';
+      ordered?: boolean;
+    }
   /** Path / bool content → `~#penpot/path-data` bytes. */
   | { kind: 'path-content' }
   /** A full shape: per-type schema, tagged `shape`. */
@@ -432,10 +437,10 @@ export const appliedTokensSchema = wire(
   { kind: 'map', keys: 'keyword' },
 );
 
-/** Namespace (keyword) → key (string) → value (string). */
+/** Namespace (keyword, kept as written: `my-plugin`) → key (string) → value (string). */
 export const pluginDataSchema = wire(
   z.record(z.string(), wire(z.record(z.string(), z.string()), { kind: 'map', keys: 'string' })),
-  { kind: 'map', keys: 'keyword' },
+  { kind: 'map', keys: 'keyword-verbatim' },
 );
 
 // ---------------------------------------------------------------------------

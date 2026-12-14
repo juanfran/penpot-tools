@@ -497,6 +497,39 @@ describe.skipIf(!enabled)('tokens + library conformance (real Penpot)', () => {
     );
     void ROOT_ID;
   });
+  it('import-dtcg activate: true switches the imported set on as the set toggle does (themes off, their sets kept)', async () => {
+    const before = await read();
+    const st0 = getTokensStatus(before)!;
+    expect(st0.activeThemeIds.length).toBeGreaterThan(0);
+    const plan = planTokens(before, {
+      op: 'import-dtcg',
+      setName: 'import/plain',
+      activate: true,
+      json: { accent: { $type: 'color', $value: '#ff0066' } },
+    });
+    expect(plan.warnings.join('\n')).toMatch(/turned off the active theme/);
+    await write(plan, 'import activate');
+    const f = await read();
+    const st = getTokensStatus(f)!;
+    const set = f.tokens!.sets.find((s) => s.name === 'import/plain')!;
+    expect(st.activeThemeIds).toEqual([]);
+    expect([...st.activeSetIds].sort()).toEqual([...st0.activeSetIds, set.id].sort());
+    // the stored status resolves the imported token, and applying it writes its value
+    expect(resolveTokens(f).get('accent')!.resolved).toBe('#ff0066');
+    await write(
+      planApplyToken(f, [{ pageId, shapeIds: [card.id], token: 'accent' }]),
+      'apply imported',
+    );
+    expect(objects(await read())[card.id]!['fills'][0]).toMatchObject({ fillColor: '#ff0066' });
+    // put the theme back for the cases after this one
+    const back = planTokens(await read(), [
+      { op: 'delete-set', set: 'import/plain' },
+      ...st0.activeThemeIds.map((id) => ({ op: 'activate-theme' as const, theme: id })),
+    ]);
+    await write(back, 'restore theme');
+    expect(getTokensStatus(await read())!.activeThemeIds).toEqual(st0.activeThemeIds);
+  });
+
   it('set tree edits: group rename / move and set-order restores match the backend, and undo', async () => {
     const ids = { a: uuid(), gx: uuid(), gy: uuid(), b: uuid(), th: uuid(), tok: uuid() };
     const raw = (changes: unknown[]): WritePlan => ({

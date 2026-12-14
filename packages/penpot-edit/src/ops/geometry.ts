@@ -13,8 +13,16 @@
  *     `geom/shapes/constraints.cljc`), recursively for nested boards. Flex /
  *     grid children are kept relative to the top-left and reported: layout
  *     positions are recomputed by Penpot, not here.
+ *   - flip: a mirror matrix (Penpot's resize modifier of -1 on one axis
+ *     around the selection's centre, `flip-horizontal-selected`); a
+ *     flipped board's children are mirrored with it (its mirrored bounds
+ *     are not axis-aligned, so `calc-child-modifiers` keeps the parent's
+ *     transform and the constraints move nothing); `transformShape` toggles
+ *     `flipX/flipY` and negates the rotation (`adjust-shape-flips`);
  *   - groups and bools get `reg-objects`, which recomputes their selrect
- *     from the children (and the bool content, on the backend).
+ *     from the children (and the bool content, on the backend);
+ *   - board guides (`page.guides` with that `frameId`) follow their board's
+ *     x/y (`move-frame-guides`).
  *   - copies: geometric attrs of a shape whose position relative to its
  *     copy root does not change are sent with `ignoreGeometry` so the copy is
  *     not marked as overridden (`calculate-ignore-tree` / `check-delta` in
@@ -31,6 +39,7 @@ import {
   rectCenter,
   resizeShape,
   rotateShape,
+  scale,
   shapeRenderMatrix,
   transformShape,
   translate,
@@ -52,7 +61,19 @@ import type { Anchor } from './types.ts';
 export type GeometryHost = Pick<
   PlanContext,
   'pageId' | 'need' | 'shape' | 'children' | 'ancestors' | 'warn' | 'describe' | 'emit'
->;
+> & {
+  /** The page's ruler guides, so board guides follow their board (omit: they stay). */
+  pageGuides?: () => Record<string, Guide> | undefined;
+};
+
+/** A page ruler guide (`page.guides`): absolute position on its axis, optionally tied to a board. */
+export interface Guide {
+  id: Uuid;
+  axis: 'x' | 'y';
+  position: number;
+  frameId?: Uuid | null;
+  color?: string | null;
+}
 
 type Rec = Record<string, unknown>;
 
@@ -180,7 +201,9 @@ export class GeometryEdit {
       : transformShape(asStored(s), m);
     this.set(id, this.withText(s, patch));
     if (!isContainer(s)) return;
-    if (s.type === 'frame' && !isTranslation(m)) {
+    // A rigid motion (move, turn, mirror) carries the whole subtree as is; a
+    // board that is scaled passes it on through its children's constraints.
+    if (s.type === 'frame' && !isRigid(m)) {
       this.propagateFrame(id, s, this.current(id));
       return;
     }
@@ -408,11 +431,12 @@ export class GeometryEdit {
     return out;
   }
 
-  /** Emit one mod-obj per patched shape (+ reg-objects for groups and bools). */
+  /** Emit one mod-obj per patched shape (+ reg-objects for groups and bools, + board guides). */
   commit(): void {
     const ctx = this.ctx;
     const ids = this.order;
     if (ids.length === 0) return;
+    const guideChanges = this.guidesFollowing();
     const changes: Change[] = [];
     for (const id of ids) {
       const before = ctx.need(id);
@@ -438,9 +462,37 @@ export class GeometryEdit {
     }
     if (groups.size)
       changes.push({ type: 'reg-objects', pageId: ctx.pageId, shapes: [...groups] } as Change);
-    ctx.emit(...changes);
+    ctx.emit(...changes, ...guideChanges);
     this.patches.clear();
     this.order.length = 0;
+  }
+
+  /**
+   * `move-frame-guides`: the guides of a board whose x/y changed move by the
+   * same amount on their axis (Penpot stores absolute guide positions).
+   */
+  private guidesFollowing(): Change[] {
+    const guides = Object.values(this.ctx.pageGuides?.() ?? {});
+    if (!guides.length) return [];
+    const out: Change[] = [];
+    for (const g of guides) {
+      const fid = g.frameId as Uuid | null | undefined;
+      if (!fid || !this.patches.has(fid)) continue;
+      const before = this.ctx.need(fid);
+      if (before.type !== 'frame') continue;
+      const after = this.current(fid);
+      const k = g.axis === 'x' ? 'x' : 'y';
+      const box = (sh: ShapeRecord) => sh.selrect as unknown as { x: number; y: number };
+      const d = box(after)[k] - box(before)[k];
+      if (Math.abs(d) < 1e-9) continue;
+      out.push({
+        type: 'set-guide',
+        pageId: this.ctx.pageId,
+        id: g.id,
+        params: { ...g, position: g.position + d },
+      } as Change);
+    }
+    return out;
   }
 
   /** Penpot `check-delta`: same position (±1px), size and orientation relative to the copy root. */
@@ -550,6 +602,58 @@ function constraintLocal(
   return matrix(sx, 0, 0, sy, tx, ty);
 }
 
+/**
+ * Penpot's flip (`flip-horizontal-selected` / `-vertical-`): a resize of -1
+ * on one page axis around `center` (the selection's centre).
+ */
+export function mirror(axis: 'horizontal' | 'vertical', center: { x: number; y: number }): Matrix {
+  return axis === 'horizontal' ? scale(-1, 1, center) : scale(1, -1, center);
+}
+
+/**
+ * Mirror `s` across its own centre on its own (rotated) axis: what setting
+ * `flipX` / `flipY` means for one layer. `R·F·S·(R·F)⁻¹` around the centre
+ * keeps the rotation and toggles the flag.
+ */
+export function ownMirror(s: ShapeRecord, axis: 'x' | 'y'): Matrix {
+  const l = (s.transform as Matrix | undefined) ?? matrix(1, 0, 0, 1, 0, 0);
+  const lin = { ...l, e: 0, f: 0 };
+  const inv = invert(lin) ?? matrix(1, 0, 0, 1, 0, 0);
+  const c = centerOf(s);
+  return multiply(
+    translate(c.x, c.y),
+    lin,
+    axis === 'x' ? scale(-1, 1) : scale(1, -1),
+    inv,
+    translate(-c.x, -c.y),
+  );
+}
+
+/** Centre of the box around every point of `shapes` (Penpot `shapes->rect`). */
+export function selectionCenter(shapes: readonly ShapeRecord[]): { x: number; y: number } {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const s of shapes) {
+    const pts = (s.points as Array<{ x: number; y: number }> | undefined) ?? [];
+    const sr = s.selrect as unknown as { x: number; y: number; width: number; height: number };
+    const list = pts.length
+      ? pts
+      : [
+          { x: sr.x, y: sr.y },
+          { x: sr.x + sr.width, y: sr.y + sr.height },
+        ];
+    for (const p of list) {
+      x0 = Math.min(x0, p.x);
+      y0 = Math.min(y0, p.y);
+      x1 = Math.max(x1, p.x);
+      y1 = Math.max(y1, p.y);
+    }
+  }
+  return { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+}
+
 /** Page-space matrix taking shape `a` (old) to `b` (new) with `axis` per local axis. */
 function localMap(a: ShapeRecord, b: ShapeRecord, axis: AxisMap): Matrix {
   const rOld = shapeRenderMatrix(asStored(a));
@@ -570,4 +674,13 @@ export function centerOf(s: ShapeRecord): { x: number; y: number } {
 
 export function translation(dx: number, dy: number): Matrix {
   return translate(dx, dy);
+}
+
+/** No scale or shear: an orthonormal linear part (a turn, a mirror, or neither). */
+function isRigid(m: Matrix, eps = 1e-9): boolean {
+  return (
+    Math.abs(m.a * m.a + m.b * m.b - 1) <= eps &&
+    Math.abs(m.c * m.c + m.d * m.d - 1) <= eps &&
+    Math.abs(m.a * m.c + m.b * m.d) <= eps
+  );
 }

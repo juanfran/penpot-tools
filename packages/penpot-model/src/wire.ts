@@ -208,7 +208,7 @@ function object(v: unknown, def: AnyDef, ctx: Ctx, path: string): unknown {
 function map(
   v: unknown,
   def: AnyDef,
-  keys: 'keyword' | 'uuid' | 'string',
+  keys: 'keyword' | 'keyword-verbatim' | 'uuid' | 'string',
   ordered: boolean,
   ctx: Ctx,
   path: string,
@@ -217,7 +217,14 @@ function map(
   const out = new Map<unknown, unknown>();
   for (const [k, x] of Object.entries(v)) {
     if (x === undefined) continue;
-    const key = keys === 'uuid' ? tuuid(k) : keys === 'keyword' ? kw(toKebab(k)) : k;
+    const key =
+      keys === 'uuid'
+        ? tuuid(k)
+        : keys === 'keyword'
+          ? kw(toKebab(k))
+          : keys === 'keyword-verbatim'
+            ? kw(k)
+            : k;
     out.set(key, typed(x, def.valueType, ctx, `${path}.${k}`));
   }
   return ordered ? withTag('ordered-map', out) : out;

@@ -18,7 +18,7 @@ export function registerPagesTool(server: McpServer): void {
     {
       title: 'Pages and files',
       description:
-        'Page ops in order; pageId "$N" = the page of op N (e.g. one a create made). A duplicate keeps the layer ids: pass pageId with them. File / version ops go alone, outside undo. Fields: penpot://ops/pages.',
+        'Page ops (also ruler guides, plugin data) in order; pageId "$N" = the page of op N. A duplicate keeps layer ids: pass pageId with them. File / version ops go alone, outside undo. Fields: penpot://ops/pages.',
       inputSchema: {
         ops: z.array(opSchema(PAGE_OPS)).min(1).max(50),
         fileId: writeCommon.fileId,
@@ -45,8 +45,14 @@ export function registerPagesTool(server: McpServer): void {
       for (const o of ops) {
         if ((o.op === 'delete' || o.op === 'move' || o.op === 'duplicate') && !o['pageId'])
           return fail(`pages: ${o.op} needs an explicit pageId.`);
-        if (!o['pageId'] && (o.op === 'rename' || o.op === 'set-background'))
-          o['pageId'] = ids.pageId ?? file.data.pages[0];
+        const pageScoped =
+          o.op === 'rename' ||
+          o.op === 'set-background' ||
+          o.op === 'add-guide' ||
+          o.op === 'update-guide' ||
+          o.op === 'remove-guide' ||
+          (o.op === 'set-plugin-data' && o['scope'] !== 'file');
+        if (!o['pageId'] && pageScoped) o['pageId'] = ids.pageId ?? file.data.pages[0];
       }
       const plan = planPages(file, ops as unknown as PageOp[]);
       const pageId = (plan.pages.find((p) => file.data.pagesIndex[p as Uuid]) ??

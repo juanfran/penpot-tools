@@ -17,6 +17,7 @@ import {
 import type { PenpotClient } from '../client/client.ts';
 import { captureEntityPrecondition } from '../preconditions.ts';
 import { applyChanges } from '../apply/index.ts';
+import { checkPluginData } from '../ops/props.ts';
 import { finalizePlan, PlanError, runLabelled } from '../ops/context.ts';
 import type { Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
 
@@ -28,7 +29,34 @@ export type PageOp =
   | { op: 'duplicate'; pageId: Uuid; name?: string; index?: number }
   | { op: 'delete'; pageId: Uuid; force?: boolean }
   | { op: 'move'; pageId: Uuid; index: number }
-  | { op: 'set-background'; pageId: Uuid; color: string | null };
+  | { op: 'set-background'; pageId: Uuid; color: string | null }
+  | {
+      op: 'add-guide';
+      pageId: Uuid;
+      axis: 'x' | 'y';
+      /** Page coordinate; with `board`, relative to the board's left (x) / top (y) edge. */
+      position: number;
+      /** A board the guide belongs to (it moves with it, goes with it). */
+      board?: Uuid;
+      color?: string | null;
+      id?: Uuid;
+    }
+  | {
+      op: 'update-guide';
+      pageId: Uuid;
+      id: Uuid;
+      position?: number;
+      board?: Uuid | null;
+      color?: string | null;
+    }
+  | { op: 'remove-guide'; pageId: Uuid; id?: Uuid; board?: Uuid; all?: boolean }
+  | {
+      op: 'set-plugin-data';
+      /** `page` (default: `pageId`) or the whole `file`. */
+      scope?: 'page' | 'file';
+      pageId?: Uuid;
+      pluginData: Record<string, Record<string, string | null>>;
+    };
 
 export interface PagesPlan extends WritePlan {
   /** Per op: the page it acted on (the new page for create/duplicate). */
@@ -247,8 +275,117 @@ export function planPages(
         );
         break;
       }
+      case 'add-guide':
+      case 'update-guide': {
+        const p = page(op.pageId);
+        const guides = (p['guides'] ?? {}) as Record<string, Rec>;
+        const cur = op.op === 'update-guide' ? guides[op.id] : undefined;
+        if (op.op === 'update-guide' && !cur)
+          fail(
+            `guide ${op.id} not found on page ${nameOf(op.pageId)} (guides: ${Object.keys(guides).join(', ') || 'none'})`,
+          );
+        const axis = op.op === 'add-guide' ? op.axis : (cur!['axis'] as 'x' | 'y');
+        if (axis !== 'x' && axis !== 'y')
+          fail("axis: expected 'x' (a vertical line at x = position) or 'y' (a horizontal line)");
+        const boardId =
+          op.board === undefined
+            ? ((cur?.['frameId'] as Uuid | null | undefined) ?? null)
+            : (op.board ?? null);
+        let origin = 0;
+        if (boardId) {
+          const b = (p['objects'] as Objects)[boardId];
+          if (!b || b.type !== 'frame' || boardId === ROOT_ID)
+            fail(`board: ${boardId} is not a board on page ${nameOf(op.pageId)}`);
+          origin = (b!.selrect as unknown as Rec)[axis] as number;
+        }
+        const given = op.position;
+        if (op.op === 'add-guide' && given === undefined) fail('position: required');
+        if (given !== undefined && (typeof given !== 'number' || !Number.isFinite(given)))
+          fail('position: expected a number');
+        // a board change keeps the line where it is on the page unless a position is given
+        const position = given !== undefined ? origin + given : (cur!['position'] as number);
+        const color = op.color === undefined ? cur?.['color'] : op.color;
+        if (
+          color !== undefined &&
+          color !== null &&
+          (typeof color !== 'string' || !HEX.test(color))
+        )
+          fail('color: expected a hex color like #FF00AA, or null for the default');
+        const id = op.op === 'add-guide' ? (op.id ?? newId()) : op.id;
+        if (op.op === 'add-guide' && guides[id]) fail(`guide ${id} already exists`);
+        const params: Rec = {
+          id,
+          axis,
+          position,
+          ...(boardId ? { frameId: boardId } : {}),
+          ...(color ? { color } : {}),
+        };
+        emit({ type: 'set-guide', pageId: op.pageId, id, params } as unknown as Change);
+        pages.push(op.pageId);
+        const where = boardId
+          ? ` of board "${String((p['objects'] as Objects)[boardId]?.name)}" at ${position - origin} from its ${axis === 'x' ? 'left' : 'top'} edge (page ${axis} = ${position})`
+          : ` at page ${axis} = ${position}`;
+        say(
+          `${op.op === 'add-guide' ? 'added' : 'updated'} ${axis === 'x' ? 'vertical' : 'horizontal'} guide ${id}${where} on page ${nameOf(op.pageId)}`,
+        );
+        break;
+      }
+      case 'remove-guide': {
+        const p = page(op.pageId);
+        const guides = Object.values((p['guides'] ?? {}) as Record<string, Rec>);
+        const n = [op.id !== undefined, op.board !== undefined, op.all === true].filter(Boolean);
+        if (n.length !== 1) fail('give exactly one of id, board (its guides) or all: true');
+        const gone = op.id
+          ? guides.filter((g) => g['id'] === op.id)
+          : op.board
+            ? guides.filter((g) => g['frameId'] === op.board)
+            : guides;
+        if (op.id && !gone.length) fail(`guide ${op.id} not found on page ${nameOf(op.pageId)}`);
+        for (const g of gone)
+          emit({
+            type: 'set-guide',
+            pageId: op.pageId,
+            id: g['id'],
+            params: null,
+          } as unknown as Change);
+        pages.push(op.pageId);
+        say(`removed ${gone.length} guide(s) from page ${nameOf(op.pageId)}`);
+        break;
+      }
+      case 'set-plugin-data': {
+        const scope = op.scope ?? 'page';
+        if (scope !== 'page' && scope !== 'file') fail("scope: expected 'page' or 'file'");
+        checkPluginData({ fail }, op.pluginData, 'pluginData');
+        let cur: Record<string, Record<string, string>>;
+        if (scope === 'page') {
+          if (!op.pageId) fail('pageId: required for scope page');
+          cur = (page(op.pageId!)['pluginData'] ?? {}) as typeof cur;
+        } else cur = ((work.data as unknown as Rec)['pluginData'] ?? {}) as typeof cur;
+        let n = 0;
+        for (const [ns, keys] of Object.entries(op.pluginData)) {
+          for (const [key, value] of Object.entries(keys)) {
+            if ((cur[ns]?.[key] ?? null) === value) continue;
+            emit({
+              type: 'set-plugin-data',
+              objectType: scope,
+              ...(scope === 'page' ? { objectId: op.pageId } : {}),
+              namespace: ns,
+              key,
+              value,
+            } as unknown as Change);
+            n++;
+          }
+        }
+        if (scope === 'page') pages.push(op.pageId!);
+        say(
+          `${n} plugin data key(s) set on ${scope === 'page' ? `page ${nameOf(op.pageId!)}` : 'the file'}`,
+        );
+        break;
+      }
       default:
-        fail('unknown page op; expected create, rename, duplicate, delete, move or set-background');
+        fail(
+          'unknown page op; expected create, rename, duplicate, delete, move, set-background, add-guide, update-guide, remove-guide or set-plugin-data',
+        );
     }
   }
   const plan = finalizePlan(file, changes, warnings, [], {

@@ -144,6 +144,27 @@ describe('transit decode: cache', () => {
     const v = decode(['^ ', '~:fill-color', '^0'], { camelCaseKeys: true });
     expect(v).toEqual({ fillColor: 'fill-color' });
   });
+
+  it('keeps plugin-data namespaces as written (data, not attribute names), cached or not', () => {
+    const doc = [
+      '^ ',
+      '~:plugin-data',
+      ['^ ', '~:my-plugin', ['^ ', 'some-key', 'v'], '~:camelNs', ['^ ', 'k', 'v']],
+      '~:other-attr',
+      ['^ ', '~:my-plugin', 1],
+      '~:shapes',
+      [['^ ', '~:plugin-data', ['^ ', '^1', ['^ ', 'x', 'y']]]],
+    ];
+    expect(decode(doc, { camelCaseKeys: true })).toEqual({
+      pluginData: { 'my-plugin': { 'some-key': 'v' }, camelNs: { k: 'v' } },
+      otherAttr: { myPlugin: 1 },
+      shapes: [{ pluginData: { 'my-plugin': { x: 'y' } } }],
+    });
+    // verbose (object) maps too
+    expect(
+      decode({ '~:plugin-data': { '~:my-plugin': { a: 'b' } } }, { camelCaseKeys: true }),
+    ).toEqual({ pluginData: { 'my-plugin': { a: 'b' } } });
+  });
 });
 
 describe('transit decode: maps and tags', () => {

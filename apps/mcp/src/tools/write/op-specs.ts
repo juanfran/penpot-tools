@@ -117,6 +117,7 @@ const EDIT = {
     scale: bool,
   }),
   rotate: editOp({ by: num, to: num }),
+  flip: editOp({ axis: req(oneOf('horizontal', 'vertical')) }),
   reparent: editOp({ parent: req(str), ...placement, x: num, y: num }),
   reorder: editOp({ to: oneOf('front', 'back', 'forward', 'backward'), ...placement }),
   delete: editOp({ force: bool }),
@@ -337,6 +338,33 @@ const PAGES = {
   move: { fields: { pageId, index: req(num) } },
   'set-background': {
     fields: { pageId: str, color: req({ kind: ['string', 'null'], noun: 'a hex colour or null' }) },
+  },
+  'add-guide': {
+    fields: {
+      pageId: str,
+      axis: req(oneOf('x', 'y')),
+      position: req(num),
+      board: str,
+      color: { kind: ['string', 'null'], noun: 'a hex colour or null' },
+      id: str,
+    },
+  },
+  'update-guide': {
+    fields: {
+      pageId: str,
+      id: req(str),
+      position: num,
+      board: { kind: ['string', 'null'], noun: 'a board id, or null to free the guide' },
+      color: { kind: ['string', 'null'], noun: 'a hex colour or null' },
+    },
+  },
+  'remove-guide': { fields: { pageId: str, id: str, board: str, all: bool } },
+  'set-plugin-data': {
+    fields: {
+      scope: oneOf('page', 'file'),
+      pageId: str,
+      pluginData: req({ ...obj, noun: '{namespace: {key: "value" | null}}' }),
+    },
   },
   'create-file': { fields: { name: req(str), projectId: str } },
   'rename-file': { fields: { name: req(str) } },

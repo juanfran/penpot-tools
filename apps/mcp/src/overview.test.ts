@@ -267,3 +267,30 @@ describe('pageOverviewText', () => {
     expect(pageOverviewText(big, 'f', 'p', { maxDepth: 0 })).toContain('## Layers: 20 of 620');
   });
 });
+
+describe('pageOverviewText: guides, flips, layout grids, plugin data', () => {
+  it('lists the page guides (board-relative too) and flags what the markup does not carry', () => {
+    const p = {
+      ...page,
+      guides: {
+        g1: { id: 'g1', axis: 'x', position: 24 },
+        g2: { id: 'g2', axis: 'y', position: 44, frameId: 'board' },
+      },
+      // a namespace whose last key was removed stays as {} (as Penpot): not listed
+      pluginData: { 'my-plugin': { k: 'v' }, emptied: {} },
+      objects: {
+        ...page.objects,
+        board: {
+          ...board,
+          flipX: true,
+          grids: [{ type: 'column', display: true, params: { size: 12 } }],
+          pluginData: { 'my-plugin': { role: 'cta' }, emptied: {} },
+        },
+      },
+    } as unknown as Page;
+    const out = pageOverviewText(p, 'f', 'p');
+    expect(out).toContain('Guides: x=24 g1; y=44 ("Dashboard" +24) g2');
+    expect(out).toContain('Page plugin data: my-plugin\n');
+    expect(layerLine(out, 'board')).toMatch(/flipX grids:column×12 pluginData:my-plugin · /);
+  });
+});

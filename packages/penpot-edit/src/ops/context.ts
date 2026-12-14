@@ -23,6 +23,7 @@ import { diffOf } from '../diff.ts';
 import { ALL_ATTRS, captureEntityPrecondition } from '../preconditions.ts';
 import { simulate } from '../simulate.ts';
 import type { Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import type { Guide } from './geometry.ts';
 
 export class PlanError extends Error {
   readonly errors: string[];
@@ -125,6 +126,12 @@ export class PlanContext {
     const s = this.shape(id);
     if (!s) this.fail(`shape ${id} not found on page "${this.pageName()}"`);
     return s!;
+  }
+
+  /** The page's ruler guides in the working copy (board guides follow their board). */
+  pageGuides(): Record<string, Guide> | undefined {
+    return (this.work.data.pagesIndex[this.pageId] as unknown as { guides?: Record<string, Guide> })
+      ?.guides;
   }
 
   pageName(): string {

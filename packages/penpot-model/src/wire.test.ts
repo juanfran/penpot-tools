@@ -155,7 +155,7 @@ describe('add-obj', () => {
           color: { color: '#000000', opacity: 0.2 },
         },
       ],
-      pluginData: { myPlugin: { someKey: 'v' } },
+      pluginData: { 'my-plugin': { someKey: 'v' }, camelNs: { k: 'v' } },
     });
     const c = first([
       {
@@ -220,8 +220,11 @@ describe('add-obj', () => {
       '~:style': '~:drop-shadow',
       '~:offset-x': 1,
     });
-    // plugin data: keyword namespace, string keys inside.
-    expect(s['~:plugin-data']).toEqual({ '~:my-plugin': { someKey: 'v' } });
+    // plugin data: keyword namespace kept as written (it is data), string keys inside.
+    expect(s['~:plugin-data']).toEqual({
+      '~:my-plugin': { someKey: 'v' },
+      '~:camelNs': { k: 'v' },
+    });
   });
 
   it('keeps text content strings and types typography refs', () => {

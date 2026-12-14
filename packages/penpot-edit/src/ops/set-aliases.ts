@@ -228,7 +228,11 @@ const ELSEWHERE: Record<string, string> = {
   top: "the move op ({op:'move', x, y})",
   rotation: "the rotate op ({op:'rotate', to})",
   rotate: "the rotate op ({op:'rotate', to})",
-  transform: 'the move / rotate / resize ops',
+  transform:
+    "the move / rotate / resize ops; a mirror (scaleX(-1)): flipX / flipY, or the flip op ({op:'flip', axis:'horizontal'})",
+  flip: "flipX / flipY (true / false), or the flip op ({op:'flip', axis:'horizontal' | 'vertical'})",
+  flipH: "flipX: true, or the flip op ({op:'flip', axis:'horizontal'})",
+  flipV: "flipY: true, or the flip op ({op:'flip', axis:'vertical'})",
   color: 'fills (a text is painted by its fills)',
   border: "strokes ([{strokeColor, strokeWidth, strokeAlignment:'inner'}])",
   borderColor: 'strokes',

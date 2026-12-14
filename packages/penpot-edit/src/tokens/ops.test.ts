@@ -434,6 +434,91 @@ describe('planTokens: DTCG import', () => {
   });
 });
 
+describe('planTokens: import-dtcg activate (no $metadata)', () => {
+  const plain = { brand: { color: { $type: 'color', primary: { $value: '#ff0066' } } } };
+
+  it('activate: true switches the imported set on as the set toggle does: themes off, their sets kept', () => {
+    const { file, rect: r, pageId } = themedFile();
+    const before = getTokensStatus(file)!;
+    const plan = planTokens(file, {
+      op: 'import-dtcg',
+      json: plain,
+      setName: 'brand',
+      activate: true,
+    });
+    const after = post(file, plan.changes);
+    const st = getTokensStatus(after)!;
+    const brand = after.tokens!.sets.find((s) => s.name === 'brand')!;
+    expect(st.activeThemeIds).toEqual([]);
+    expect([...st.activeSetIds].sort()).toEqual([...before.activeSetIds, brand.id].sort());
+    // the imported token resolves; the theme's tokens keep resolving (their sets stay on)
+    const res = resolveTokens(after);
+    expect(res.get('brand.color.primary')!.resolved).toBe('#ff0066');
+    expect(res.get('color.bg')!.resolved).toBe('#ffffff');
+    expect((objectsOf(after, pageId)[r.id] as Rec)['fills'][0].fillColor).toBe('#ffffff');
+    const w = plan.warnings.join('\n');
+    expect(w).toMatch(
+      /activate: set\(s\) "brand" switched on by hand: as Penpot's set toggle, that turned off the active theme\(s\) "mode\/Light" \(the sets they had on stay on: "core", "mode\/light"\)/,
+    );
+    expect(w).not.toMatch(/not active/);
+    expectInvertible(file, plan.changes);
+  });
+
+  it('activate: true without themes only adds the imported sets', () => {
+    const file = makeFile();
+    withTokens(file, { core: { 'space.base': ['spacing', '4'] } }, { activeSets: ['core'] });
+    const plan = planTokens(file, {
+      op: 'import-dtcg',
+      json: plain,
+      setName: 'brand',
+      activate: true,
+    });
+    const after = post(file, plan.changes);
+    const names = (ids: readonly string[]) =>
+      after.tokens!.sets.filter((s) => ids.includes(s.id)).map((s) => s.name);
+    expect(names(getTokensStatus(after)!.activeSetIds)).toEqual(['core', 'brand']);
+    expect(plan.warnings.join('\n')).not.toMatch(/turned off/);
+  });
+
+  it('unset: the themes stay in charge and the warning says how to switch the set on', () => {
+    const { file } = themedFile();
+    const plan = planTokens(file, { op: 'import-dtcg', json: plain, setName: 'brand' });
+    const after = post(file, plan.changes);
+    expect(getTokensStatus(after)).toEqual(getTokensStatus(file));
+    const w = plan.warnings.filter((x) => /inactive|not active/.test(x));
+    expect(w).toEqual([
+      'set(s) "brand" left inactive: the active theme(s) "mode/Light" decide which sets are on. activate: true switches them on by hand (and turns the themes off, as Penpot\'s set toggle), or add them to a theme (update-theme {theme, addSets})',
+    ]);
+  });
+
+  it('activate: false writes no status', () => {
+    const { file } = themedFile();
+    const plan = planTokens(file, {
+      op: 'import-dtcg',
+      json: plain,
+      setName: 'brand',
+      activate: false,
+    });
+    expect(plan.changes.some((c) => c.type === 'set-tokens-status')).toBe(false);
+  });
+
+  it('activate: true on sets that are already on writes no status', () => {
+    const { file } = themedFile();
+    const once = post(
+      file,
+      planTokens(file, { op: 'import-dtcg', json: plain, setName: 'brand', activate: true })
+        .changes,
+    );
+    const again = planTokens(once, {
+      op: 'import-dtcg',
+      json: plain,
+      setName: 'brand',
+      activate: true,
+    });
+    expect(again.changes).toEqual([]);
+  });
+});
+
 describe('planTokens: import-dtcg is idempotent and warns once per inactive set', () => {
   const doc = () => ({
     core: { space: { $type: 'spacing', xl: { $value: '32' } } },
