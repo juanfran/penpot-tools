@@ -1,0 +1,65 @@
+# Layers from old files (legacy attributes)
+
+Files and libraries made with old Penpot versions (2020 era) keep shape
+attributes the current schema no longer declares (`fillColor`, `strokeStyle`,
+`rx`/`ry` on boards, `segments` on paths, `fillColorRefId`,
+`app.main.data.workspace.selection/index`…). Penpot's shape map is open, so
+the editor copies them. A designer expects the MCP to duplicate such layers,
+instantiate / swap / reset components of such a library, duplicate their
+page, copy them to another page or file and undo a delete of them, with
+every copy keeping the attributes exactly as stored (same Transit types).
+
+## Sub-features
+
+- `legacy-duplicate`: `edit` duplicate (dry run and real) of an old board.
+- `legacy-instantiate`: `components` instantiate from a linked old library.
+- `legacy-swap-reset`: `components` swap to another old component, override
+  then reset.
+- `legacy-page-duplicate`: `pages` duplicate of a page holding them.
+- `legacy-copy`: `edit` copy-to-page / copy-to-file (refs to libraries the
+  target does not link are dropped with a warning).
+- `legacy-undo`: `undo` of a delete of such layers, in the same MCP process
+  and in a fresh one (or the CLI).
+
+## How to get to it (user POV)
+
+- "Duplicate the header boards of the Coffee app file", "use Primary - Hover
+  from the old DS library here", "swap this button to Secondary".
+
+## Driving it with ppv
+
+Preconditions: `DOCTOR OK`; `export PENPOT_JOURNAL_DIR=$PPV_DIR/journal`
+before any `ppv mcp` (ppv does not set it: writes otherwise land in the
+user's journal).
+
+- `R=$($P new-run legacy)`; `pages create-file` a library file L in the run's
+  project; `write_markup` import a board (rect, text, svg path) in L twice
+  ("Primary - Hover", "Secondary") and once in the run file F ("Coffee card").
+- Stamp old attributes with a raw `update-file` (`validate:false`, `mod-obj`
+  `set` of the keys above, keywords with `kw()`, uuids with `uuid()`,
+  `segments` as `point` records). This is the only direct API write: it
+  stands in for a 2020 file, which ppv cannot produce otherwise. The proof
+  run's probe is `seed-legacy.mts`; `seed-null.mts` adds a raw `add-obj` with
+  null-valued old keys.
+- `components create` both boards in L, `library publish` L, `library link`
+  it to F.
+- Drive every sub-feature through `ppv mcp` with `fileId`.
+- Proof: a raw Transit `get-file` (`typed-dump.mts`: per shape, each old key
+  `stringify`d) compared copy vs source; `$P render`; `$P editor`.
+- Fresh-process undo: delete through one `ppv mcp` call, `undo` through the
+  next (each `ppv mcp` call is a new MCP process), on a file where no other
+  layer carries the keys (copy-to-file into a new file first).
+
+Proof run 2026-12-14, `2ef4bd4`, run `20261214-195601-legacy` (evidence in
+`tmp/verify/designer-report/2ef4bd4/A/`): all copies (45 layers on 2 pages)
+keep the old keys with the stored types; render and editor pass; undo in a
+fresh process (MCP and CLI) is refused with `obj.fillColor: unknown
+attribute`, while the same undo in the deleting process works.
+
+## Gotchas
+
+- Accepted names are noted process-wide from every file read, so a test in
+  one process (vitest) hides a fresh-process failure.
+- `undo` without `fileId` looks in the session file, not the write's file.
+- `ppv mcp` runs one process per call: `upload_media` ids are not usable by a
+  later `ppv mcp write_markup` (use a `file://` src instead).

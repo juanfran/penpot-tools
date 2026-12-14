@@ -76,3 +76,39 @@ Preconditions:
 - The copies' children keep the mains' names (`Choose plan label`), so those
   names are no longer unique on the page after this journey: address them
   with a selector (`path`, `within`), not `${shape:…}`.
+
+## Copy widths, variant-set duplicate, sync of longer copy texts (ppv probe)
+
+Entry points: `write_markup` import with `data-component` + `style="width:260px"`;
+`get_html({shapeId, editable:true})` → change the copy's `width:` → `write_markup`
+patch; `edit` `resize`; `components` `override {props:{width}}`; `edit`
+`duplicate` on a variant set container; a main edited with `edit set` while
+copies carry longer text overrides. Driven with `ppv mcp` one call at a time
+(run `20261214-195406-comp` in `tmp/verify/designer-report/2ef4bd4/C/`):
+import a `data-variants="PTP Button"` set (Kind × Size) plus five copies in a
+column, then each call above; `$P snapshot` after each, `$P render`,
+`$P editor`. Editor oracle for the two cases:
+`PENPOT_CONFORMANCE=1 … npx vitest run src/components/conformance/components.conformance.test.ts -t "overridden with a longer text|variants"`
+from `packages/penpot-edit` with a throwaway project (`create-project`).
+
+Gotchas:
+
+- `ppv render` and `edit` default to the run's page: rename a copy on
+  another page and `move-to-page` it to Page 1 to render it.
+- A hugging copy fixed at 260 by import, patch (`data-sizing="auto auto"`
+  kept, only `width:` changed) and `edit resize` (warned "sizing switched to
+  fix") stores `layoutItemHSizing: fix`, width 260. `components override
+{props:{width:260}}` writes only `touched: geometry-group` and the layout
+  re-hugs it (no warning) at `2ef4bd4`.
+- `edit set {width}` is refused with a pointer to `resize`.
+- `edit duplicate` on a set makes a new container and one new component per
+  variant (same name, properties; mains `variantId` = new set). Both sets are
+  then named alike: by-name `instantiate` / `rename-variant-set` are
+  ambiguous and `rename-variant-set` does not take the set id the duplicate
+  warning prints; a variant's component id (from `list_assets`) works.
+- Sync of a main padding / label font change keeps an overridden auto-width
+  copy label at its own measured width (253 px at 16 px) and the copy re-hugs
+  (301). Penpot 2.19.5's editor shrinks it instead (known diff `<2.20`).
+- Last proof run (2026-12-14, `2ef4bd4`): import/patch/resize 260 pass,
+  override width fail (silent), duplicate pass (+ conformance), sync pass
+  (+ conformance), `EDITOR PASS`.

@@ -48,6 +48,18 @@ badge.rotation`, `generic.root-on-top`, `visual.card` and `editor.opens`
 
 ## Gotchas
 
+- Proof run 2026-12-14, head `2ef4bd4`, ppv (2.19.5), run
+  `tmp/verify/designer-report/2ef4bd4/B/20261214-195201-slice-b` (fixtures
+  `../fx/flex*.html`, `automargin.html`): margins under stretch (fixed and
+  hugging rows), `flex:1` with margins in fixed and hugging columns,
+  `max-height` on a grown item, wrapped chips with min/max and margins,
+  `margin: 0 auto`, `margin-top:auto` / `margin-left:auto` (warned "End
+  group") all store the browser's geometry, keep it after an `edit resize`
+  relayout and when the editor opens. Fails: `flex:1` siblings where one has
+  `min-width` (`500px` row, `min-width:300px`) store 100 / 400 instead of the
+  browser's 200 / 300, with no warning: Penpot's `distribute-space` shares
+  the free space from each item's min, the browser from the flex basis.
+
 - Last proof run (2026-11-28, MCP `9882f0f`, run `20261128-090911-layout-v3`,
   `AUDIT FAIL 49/52`; the three failures are the `components.` lines, which
   need `components.json`): every layout line, rotation, `generic.root-on-top`,

@@ -1,0 +1,69 @@
+# Guides, layout grids, flip and plugin data
+
+A designer asks for ruler guides (free or attached to a board), board layout
+grids (columns, rows, square), a mirrored layer, or data a Penpot plugin will
+read. Each lands in the file exactly as the Penpot editor or a plugin would
+store it, a dry run writes nothing, and `undo` takes it back.
+
+## Sub-features
+
+- `ruler-guides`: `pages` add-guide / update-guide / remove-guide; a board
+  guide (`board`) follows the board when it moves.
+- `layout-grids`: `edit` `set` `grids` on a board (Penpot's "Guides" panel);
+  missing params from Penpot's defaults.
+- `flip`: `edit` `flip` (Shift+H / Shift+V over the selection) and `set`
+  `flipX` / `flipY` (per layer).
+- `plugin-data`: `edit` `set` `pluginData` (layers), `pages`
+  `set-plugin-data` (page, `scope: "file"`), as read by
+  `getSharedPluginData(namespace, key)`.
+
+## How to get to it (user POV)
+
+- "Add a 12-column grid to the card": `edit` `set` `{grids:[{type:"column",size:12}]}`.
+- "Put a guide 40 px from the card's top": `pages` add-guide `{axis:"y", position:40, board:<id>}`.
+- "Mirror the arrow": `edit` `flip {axis:"horizontal"}`.
+- "Tag this layer for my plugin": `edit` `set` `{pluginData:{ns:{key:"value"}}}`.
+
+## Driving it with ppv
+
+Preconditions: `ppv doctor` prints `DOCTOR OK`; a run with a board holding a
+rect, a text and an asymmetric `<svg>` path (`write_markup` import).
+
+- **Editor reference.** A second run with the same import, flipped in the
+  real editor: `node <evidence>/probes/editor-act.mjs <run>/run.json
+flip-actions.json <prefix>` (Playwright, logs in as the ppv bot, expands
+  the layer tree, clicks a layer name, presses `Shift+H` / `Shift+V`; a
+  `mouse` action drags from a ruler to make a guide). Snapshot both runs and
+  diff the layers (`probes/diffshapes.mjs`): only random text keys differ.
+- **What a plugin reads.** `node <evidence>/probes/plugin-act.mjs
+<run>/run.json plugin-read.js` opens the editor and loads an inline-code
+  plugin through Penpot's own `globalThis.ɵloadPlugin({pluginId, name,
+code, host:'', permissions})`; the plugin `console.log`s
+  `getSharedPluginData`, `board.guides`, `page.rulerGuides`, `flipX`.
+- **Stored keys.** `ppv snapshot` (JSON camel-cases keyword namespaces:
+  `:my-plugin` and `:shared/my-plugin` both print as `myPlugin`); read the
+  transit form (`get-file` with `Accept: application/transit+json`) to see
+  the real plugin-data keyword.
+- `ppv editor $R` shows guides and grids on the canvas.
+
+## Gotchas
+
+- Proof run 2026-12-14, `2ef4bd4` (runs `20261214-195159-slice-d`,
+  `20261214-195329-ref-editor`, evidence in
+  `tmp/verify/designer-report/2ef4bd4/D`): flip identical to the editor's
+  (`transform` a=-1, mirrored `points`, path `content` transformed); grids
+  match Penpot's defaults and schema and a plugin reads them as
+  `board.guides`; guides match the editor's (`frame-id` omitted instead of
+  `null` for a free guide, optional in Penpot's schema); board guide moved
+  with its board; undo restored each.
+- FAIL at `2ef4bd4`: `pluginData: {"my-plugin": …}` is stored under
+  `:my-plugin`, but every Penpot plugin API reads `:shared/<namespace>`
+  (`getSharedPluginData`) or `:plugin/<plugin-id>` (`getPluginData`): a real
+  plugin got `null`. Only the undocumented spelling `"shared/my-plugin"` is
+  readable.
+- `page.rulerGuides` lists only free guides (Penpot filters out board
+  guides); board guides are `board.rulerGuides`.
+- `pages` takes no top-level `pageId`: put it on each op.
+- Each `ppv mcp` call is a new MCP process: session state (the last write's
+  page, uploaded media ids) does not carry over. Drive multi-step journeys
+  with one session (`probes/session.mjs`).

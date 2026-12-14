@@ -1,0 +1,76 @@
+# Fills, gradients, strokes and path caps
+
+What an agent paints lands as Penpot paints it: gradient stops keep their
+colour when they fade to transparent (no grey veil), gradient fills are stored
+at `fillOpacity: 1`, stacked backgrounds keep CSS order (`fills[0]` on top),
+every stroke of a layer can be imported and patched, and a path's caps come
+from `stroke-linecap` / `marker-start` / `marker-end` or `data-strokes`.
+
+## Sub-features
+
+- `fill-transparent-stop` `rgba(r,g,b,0)` stops keep r,g,b; the `transparent`
+  keyword (CSS gradients) takes its neighbour's colour at opacity 0; SVG
+  `stop-color="transparent"` stays black (the browser draws SVG gradients
+  unpremultiplied too, so the render matches).
+- `fill-gradient-opacity` gradient fills from import and patch carry
+  `fillOpacity: 1`; `edit set fills` stores what the agent sends.
+- `fill-stacked` `background: <gradient>, <gradient>, <colour>` → `fills[0]`
+  is the first CSS layer, the colour last; read back and patched the same way.
+- `stroke-multi` `data-strokes="outer 3px solid #f00, center 2px dashed …"`
+  for every stroke after the first (import and patch: add, edit, remove);
+  `outline` / `box-shadow` rings on import; `outline` in a patch is skipped
+  with a warning that points at `data-strokes`; gradients in `data-strokes`.
+- `stroke-caps` `stroke-linecap` round/square, `marker-end` triangle →
+  `triangle-arrow`; `cap-start:` / `cap-end:` in `data-strokes`; an unknown cap
+  is refused with the list of valid ones.
+- `svg-wrappers` a plain `<svg>` imports as a clipping board named after its
+  `data-name` with its paths inside (named `path`, `circle`…);
+  `<svg data-type="path">` imports as a bare path; a rotated flex item gets a
+  `"<name> (layout box)"` board.
+
+## How to get to it (user POV)
+
+- "Fade this purple banner to transparent", "give the card a red outline on
+  top of its border", "draw an arrow between these two boxes".
+
+## Driving it with ppv
+
+Preconditions: `ppv doctor` prints `DOCTOR OK`; `R=$($P new-run fills)`.
+Fixtures used in the proof run are in
+`tmp/verify/designer-report/2ef4bd4/B/fx/` (`fills.html`, `strokes.html`,
+`svg.html`, `svggrad.html`, `dropped.html`, `fills-patch.json`,
+`strokes-patch.json`, `roundtrip.json`).
+
+- **Import.** `node -e` wraps an HTML file as `{"mode":"import","markup":…}`;
+  `$P mcp $R write_markup <json>`; `$P snapshot $R <label>` and print
+  `fills` / `strokes` of the named layers from `snapshot-<label>.json`
+  (`data.pagesIndex[*].objects`).
+- **Render.** `$P render $R "<root>" <label>`, `$P reference $R <html>`,
+  look at both: a grey veil on a fade is the failure to look for.
+- **Patch.** `ppv play` with a step list: `get_html({shapeId, editable:true})`
+  saved, then `write_markup` patch with `replace` pairs on the saved text.
+- **Round trip.** An unchanged editable read sent back answers "nothing to
+  write" for both the fills and the strokes boards.
+- **Colour spellings in a patch gradient** (dry run each): `transparent`,
+  `#rrggbbaa`, `hsla()`, `rgba(…,0.5)`, `rgba(…,.5)`, `rgb(r g b / 50%)`.
+
+## Gotchas
+
+- Proof run 2026-12-14, head `2ef4bd4`, ppv (2.19.5), run
+  `tmp/verify/designer-report/2ef4bd4/B/20261214-195201-slice-b`: transparent
+  stops keep their colour (import, patch, keyword, radial), render equals the
+  browser; stacked fills in CSS order in import, read-back and a 3-layer
+  patch; three strokes patched, one removed, path caps square + arrow, a
+  gradient stroke from `data-strokes`; round trips write nothing; editor
+  opens and moves nothing. Fails: in a patch gradient, `rgba(255,0,0,.5)`
+  (leading-dot alpha) is refused as "needs at least two colour stops", and
+  `rgb(255 0 0 / 50%)` becomes stop opacity 50 (refused by the schema);
+  solid `background: rgb(255 0 0 / 50%)` and import are fine. `edit set
+fills` with a gradient and no `fillOpacity` stores none (renders fine on
+  the SVG renderer). `edit set strokes`/`fills` on an svg wrapper board
+  (the layer carrying the svg's `data-name`) writes to the board without a
+  warning. `::before` / `::after` content is dropped without the warning
+  `penpot://supported-css` promises.
+- The reference render in `ppv reference` is `border-box`; the import keeps
+  the browser default `content-box` (warned): give fixtures
+  `box-sizing:border-box` before comparing sizes.

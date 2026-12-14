@@ -147,3 +147,28 @@ Gotchas:
   unchanged round trip "nothing to write"); token-level undo and
   inactive-theme wording pass again. Daemon: `…/8ca77ba/mcpd.mts` on
   `PORT=47821`.
+
+## `import-dtcg` activation with active themes (ppv probe)
+
+Entry point: `tokens` `import-dtcg` with `activate: true` / unset, single
+(`setName`) and multi-set (`format: "multi"`, or `$themes`/`$metadata`
+present) documents, while a theme is active. Driven with `ppv mcp` (run
+`20261214-195228-dtcg` in `tmp/verify/designer-report/2ef4bd4/C/`): create
+`ptp/core|light|dark`, themes `PTP/Light|Dark`, `activate-theme PTP/Light`,
+then each import; `node <evidence>/tok.cjs snapshot-*.json` prints
+`tokensStatus`.
+
+Gotchas:
+
+- `activate: true` without `$metadata` stores `activeThemeIds: []` and the
+  old active sets plus the imported one: the same as Penpot 2.19.5's
+  `set-set-active` (read from `app.common.files.tokens` in the frontend
+  container). Warned with the themes turned off. `undo` restores the theme.
+- `activate` unset leaves the set off and says how to switch it on;
+  `update-theme {addSets}` on the active theme then activates it.
+- With `$metadata.activeThemes` the document's theme is activated alongside
+  an active theme of another group.
+- A multi-set document without `$themes`/`$metadata` is read as one set
+  unless `format: "multi"`: the refusal is `invalid token name
+"ptp/imported.color.accent"` with no hint about `format`.
+- Last proof run (2026-12-14, `2ef4bd4`): pass, `EDITOR PASS`.

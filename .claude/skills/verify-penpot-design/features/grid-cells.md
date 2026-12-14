@@ -75,6 +75,20 @@ reparent` with `{row:1, column:2, columnSpan:2}`, and `columnSpan:4` on 3
 
 ## Gotchas
 
+- Proof run 2026-12-14, head `2ef4bd4`, ppv (2.19.5), run
+  `tmp/verify/designer-report/2ef4bd4/B/20261214-195201-slice-b` (fixtures in
+  `../fx/grid*.html`, `grid-patch*.json`, `grid-merged.json`): two
+  `1fr 2fr 120px` grids with `span 2`, `grid-row: span 2`, `1 / -1`, a
+  row-locked spanning item and `grid-auto-rows` render as the browser
+  (`compare` 0.13 % / 0.08 %); implicit rows and a column past the template
+  are added with a warning; a patch moving six items at once (spans, swaps,
+  a cycle, an item into the cell a span left) writes with no warning, cells
+  cover the grid without overlap and the render equals a reference with the
+  final lines (0.11 %); `edit` with two `reorder` `cell` ops swaps; a move
+  into a free merged cell splits it; `undo` restores the markup exactly.
+  Gap: a patch that appends items to a full grid (or puts one at
+  `grid-row: 6` of 5 rows) adds rows with no warning (the import warns).
+
 - Proof run 2026-12-14, worktree of `5ce31a1` + fix, ppv (2.19.5), runs
   `tmp/verify/designer-report/grid/20261214-183503-grid-fixed` (fixed) and
   `20261214-181702-grid-repro` (base). At base: an import of `1fr 2fr 120px`
