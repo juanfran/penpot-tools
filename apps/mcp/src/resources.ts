@@ -260,8 +260,8 @@ layer each, its last flex items, next free grid cells, on top elsewhere;
 lines end with the bounds (\`at x,y w×h\`). In a flex/grid target \`flex:1\`,
 \`align-self:stretch\`, \`%\` fill. Put \`data-name\` on every element. Use
 flex/grid for structure, \`position:absolute\` for overlaps; later siblings
-paint on top. \`<style>\` blocks work, external CSS and scripts don't;
-Google and Penpot fonts load. No CSS reset: as a browser shows it.
+paint on top. \`<style>\` blocks work; external CSS, Tailwind classes
+(warned) and scripts don't. Google and Penpot fonts load. No CSS reset: as a browser shows it.
 
 ## Images and fonts
 
@@ -527,7 +527,8 @@ the old variant's own design (its main's overrides) gives way; a swapped
 nested icon takes the new variant's slot colour unless the copy recoloured
 it (then warned). A resized
 copy keeps its size when both mains have the same size (children follow
-constraints; a layer moved inside it is warned). A text the copy changed
+constraints; a layer moved inside it is warned); else, a fixed width
+included, it takes the new variant's (warned, as Penpot). A text the copy changed
 whose mains differ in text keeps its letters with the new styles and their
 tokens (\`text, restyled\`).
 A swapped copy takes its component's name, as in Penpot (the diff notes
@@ -568,7 +569,7 @@ than 50 takes \`confirm: true\` on the call.
 | reparent | \`parent\` (id / \`$N\` / \`root\`), \`index\` \\| \`above\` \\| \`below\` (see Placement), \`x/y\` |
 | reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` (see Placement) |
 | delete | \`force\` (needed for component mains) |
-| duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`). A main → a copy of it; a variant set → a new set with new components (same names and properties) |
+| duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`). A main → a copy of it; a variant set → a new set with new components (same names and properties; then that name is ambiguous: pass the set id). The op line gives each copy's \`at x,y w×h\`; a top-level board landing over others (default place: width + 50 to the right, as Penpot) is warned with a free spot |
 | move-to-page / copy-to-page | \`page\` (id or exact name), \`parent\` (a board / group there; default its root, on top), Placement, \`x/y\` (default: same page position). See "Between pages and files" |
 | copy-to-file | \`file\` (id or link), \`page\` (default its first), \`parent\`, Placement, \`x/y\`; alone in its call |
 | rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\`; with a selector \`{index}\` (1-based) is reading order: a flex board's visual order, a grid's cells row by row, elsewhere top-to-bottom then left-to-right; an \`ids\` list keeps its own order |

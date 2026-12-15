@@ -149,6 +149,30 @@ describe('edit on a variant set', () => {
     expect(o[s.set]!['name']).not.toBe('Btn copy');
   });
 
+  it('two sets of one name: the refusal lists each set once, with its id, size and place', () => {
+    const s = scene();
+    const plan = planEdit(s.f, { pageId: s.p, ops: [{ op: 'duplicate', ids: s.set }] });
+    const post = roundTrip(s.f, plan);
+    const dupId = /new set ([0-9a-f-]{36})/.exec(plan.warnings.join('\n'))![1]!;
+    let msg = '';
+    try {
+      resolveComponentRef(post, [], { component: 'Btn', variant: 'Property 1=Primary' });
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    const o = post.data.pagesIndex[s.p]!.objects as Record<string, Record<string, any>>;
+    const place = (id: string) => `${Math.round(o[id]!['x'])},${Math.round(o[id]!['y'])}`;
+    expect(msg).toBe(
+      `"Btn" is ambiguous: 2 matches: ` +
+        `variant set "Btn" ${s.set} (2 variants at ${place(s.set)}); ` +
+        `variant set "Btn" ${dupId} (2 variants at ${place(dupId)}). ` +
+        'Pass one of these ids as the component (a set id takes the set, with its variant), ' +
+        `or rename a set apart: components {op:"rename-variant-set", component:"${s.set}", name}`,
+    );
+    // the set id it offers resolves
+    expect(resolveComponentRef(post, [], { component: dupId }).component.variantId).toBe(dupId);
+  });
+
   it('a board holding a set duplicates the set with it; a variant alone is still refused', () => {
     const s = scene();
     const moved = roundTrip(

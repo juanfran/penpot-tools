@@ -743,6 +743,16 @@ function themeSets(b: PlanBuilder, refs: SetRef[]): string[] {
   return [...new Set(refs.map((r) => needSet(b, r).name))];
 }
 
+/**
+ * A new theme's `externalId`, sent with it as the editor does: Penpot's
+ * `make-token-theme` fills a missing one with a random uuid of its own, which
+ * our copy of the theme would lack (the undo journal then reads the stored
+ * theme as changed since).
+ */
+function newExternalId(b: PlanBuilder): string {
+  return String(b.newId());
+}
+
 function themeAttrs(t: TokenThemeModel): Record<string, unknown> {
   const a: Record<string, unknown> = {
     id: t.id,
@@ -774,6 +784,7 @@ function createTheme(b: PlanBuilder, op: Extract<TokenOp, { op: 'create-theme' }
     group,
     description: op.description ?? '',
     isSource: false,
+    externalId: newExternalId(b),
     sets: themeSets(b, op.sets ?? []),
   };
   b.emit({ type: 'set-token-theme', id: t.id, attrs: themeAttrs(t) } as unknown as Change);
@@ -877,7 +888,7 @@ function importDtcg(b: PlanBuilder, op: Extract<TokenOp, { op: 'import-dtcg' }>)
         description: t.description ?? '',
         isSource: t.isSource ?? false,
         sets: t.sets,
-        ...(t.externalId ? { externalId: t.externalId } : {}),
+        externalId: t.externalId || newExternalId(b),
       };
       checkThemeName(b, theme.group, theme.name);
       b.emit({

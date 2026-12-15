@@ -60,6 +60,7 @@ import {
   uploadMarkupImages,
   type UploadedImage,
 } from './markup-images.ts';
+import { unstyledUtilityClasses } from './utility-classes.ts';
 import { runWrite } from './run.ts';
 import { WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
 
@@ -319,6 +320,8 @@ export function registerWriteMarkupTool(server: McpServer): void {
       const renderer =
         penpot?.renderer ?? (await writeRenderer(ctx.client, current.teamId as Uuid | undefined));
       const warnings: string[] = [];
+      const unstyled = unstyledUtilityClasses(markupSrc);
+      if (unstyled) warnings.push(unstyled);
       // `data-component` may name a library component
       const libraries = /data-(component|variant)/.test(markupSrc)
         ? await libsOf(ctx, current)
@@ -414,7 +417,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
               screenshot: args.screenshot,
               basedOn: args.basedOn,
               targetLine: targetLine(current, pageId, ids, parentId ? ` · into ${parentId}` : ''),
-              warnings: images.failures,
+              warnings: [...images.failures, ...warnings],
               ...(images.beforeSend ? { beforeSend: images.beforeSend } : {}),
               extra: (written) => [
                 ...images.lines(),

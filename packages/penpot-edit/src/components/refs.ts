@@ -54,6 +54,44 @@ export interface ResolvedComponent {
 const norm = (s: string) => splitPath(s).join(' / ');
 
 /**
+ * The refusal for a name several variant sets / components share: one entry
+ * per set (its id, how many variants, where its board is) or per plain
+ * component, and how to pick one.
+ */
+function ambiguous(
+  name: string,
+  matches: Array<{ file: ReplicaFile; c: ComponentRecord }>,
+): string {
+  const groups = new Map<string, Array<{ file: ReplicaFile; c: ComponentRecord }>>();
+  for (const m of matches) {
+    const key = m.c.variantId ?? `plain:${m.c.id}`;
+    groups.set(key, [...(groups.get(key) ?? []), m]);
+  }
+  const at = (f: ReplicaFile, page: Uuid, id: Uuid) => {
+    const o = (f.data.pagesIndex[page]?.objects as Objects | undefined)?.[id] as
+      | { x?: number; y?: number }
+      | undefined;
+    return typeof o?.x === 'number' && typeof o.y === 'number'
+      ? ` at ${Math.round(o.x)},${Math.round(o.y)}`
+      : '';
+  };
+  const items = [...groups.values()].map((g) => {
+    const { file: f, c } = g[0]!;
+    if (!c.variantId) return `component "${componentFullName(c)}" ${c.id}`;
+    const n = variantComponents(f, c.variantId).length || g.length;
+    return `variant set "${componentFullName(c)}" ${c.variantId} (${n} variant${n === 1 ? '' : 's'}${at(f, c.mainInstancePage, c.variantId)})`;
+  });
+  const set = [...groups.keys()].find((k) => !k.startsWith('plain:'));
+  return (
+    `"${name}" is ambiguous: ${groups.size} matches: ${items.join('; ')}. ` +
+    'Pass one of these ids as the component (a set id takes the set, with its variant)' +
+    (set
+      ? `, or rename a set apart: components {op:"rename-variant-set", component:"${set}", name}`
+      : '')
+  );
+}
+
+/**
  * Find the component a reference names. Looks in the file first, then in
  * the libraries (in the order given). An exact component id always resolves
  * to that very component (with `variant`, to the closest variant of its set
@@ -118,11 +156,7 @@ export function resolveComponentRef(
   }
   matches = matches.filter((m) => m.file.id === firstFile);
   const sets = new Set(matches.map((m) => m.c.variantId ?? `plain:${m.c.id}`));
-  if (sets.size > 1) {
-    throw new ComponentError(
-      `"${ref.component}" is ambiguous: ${matches.map((m) => `${componentFullName(m.c)} (${m.c.id})`).join(', ')}`,
-    );
-  }
+  if (sets.size > 1) throw new ComponentError(ambiguous(ref.component, matches));
   const lib = matches[0]!.file;
   const first = matches[0]!.c;
   if (!first.variantId) {

@@ -436,7 +436,44 @@ export function duplicate(ctx: PlanContext, ids: Uuid[], args: DuplicateArgs): U
       created.push(made);
     }
   }
+  if (!args.inPlace) warnOverlaps(ctx, created);
   return created;
+}
+
+/**
+ * Duplicated top-level boards that landed over other top-level boards (the
+ * default place, the original's width + 50 to the right, is taken whatever
+ * is there, as in Penpot's editor): where they are, what they cover and a
+ * free spot right of the page's top-level boards.
+ */
+function warnOverlaps(ctx: PlanContext, created: readonly Uuid[]): void {
+  const top = ((ctx.shape(ROOT_ID)?.shapes ?? []) as Uuid[])
+    .map((id) => ctx.shape(id))
+    .filter((s): s is ShapeRecord => !!s && s.type === 'frame');
+  const box = (s: ShapeRecord) => selrect(s);
+  const right = Math.max(...top.map((s) => box(s).x + box(s).width));
+  for (const id of created) {
+    const s = ctx.shape(id);
+    if (!s || s.parentId !== ROOT_ID || s.type !== 'frame') continue;
+    const a = box(s);
+    const over = top.filter((o) => {
+      if (o.id === id) return false;
+      const b = box(o);
+      return (
+        Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 0.5 &&
+        Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 0.5
+      );
+    });
+    if (!over.length) continue;
+    const r = (n: number) => Math.round(n * 100) / 100;
+    const names = over
+      .slice(0, 5)
+      .map((o) => `"${String(o.name)}" ${o.id}`)
+      .join(', ');
+    ctx.warn(
+      `duplicate "${String(s.name)}" ${id} landed at ${r(a.x)},${r(a.y)} ${r(a.width)}×${r(a.height)}, over top-level board${over.length > 1 ? 's' : ''} ${names}${over.length > 5 ? ` and ${over.length - 5} more` : ''}; a free spot: edit {op:"move", ids:"${id}", x:${Math.ceil(right + 50)}, y:${r(a.y)}, relativeTo:"page"}`,
+    );
+  }
 }
 
 /** Clone `id`'s subtree right above it, moved by (dx, dy). Returns the new root id. */

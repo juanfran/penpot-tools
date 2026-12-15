@@ -337,6 +337,39 @@ describe('planTokens: themes and activation', () => {
     expect(plan.warnings.join()).toMatch(/deactivated the active themes/);
   });
 
+  // Penpot's `make-token-theme` fills a missing externalId with a random one:
+  // sent by us, the theme we journal is the theme Penpot stores (undo works)
+  it('a new theme carries its externalId, as the editor sends it', () => {
+    const { file } = themedFile();
+    const created = planTokens(file, {
+      op: 'create-theme',
+      group: 'contrast',
+      name: 'High',
+      sets: ['core'],
+    }).changes;
+    const imported = planTokens(file, {
+      op: 'import-dtcg',
+      json: {
+        extra: { c: { $type: 'color', $value: '#000000' } },
+        $themes: [
+          { name: 'A', group: 'TS', selectedTokenSets: { extra: 'enabled' } },
+          { name: 'B', group: 'TS', id: 'ts-b', selectedTokenSets: { extra: 'enabled' } },
+        ],
+      },
+    }).changes;
+    const ext = (changes: unknown[]) =>
+      (changes as { type: string; attrs: Record<string, unknown> | null }[])
+        .filter((c) => c.type === 'set-token-theme' && c.attrs)
+        .map((c) => c.attrs!['externalId']);
+    const [one] = ext(created);
+    expect(one).toMatch(/^[0-9a-f-]{36}$/);
+    const [a, b] = ext(imported);
+    expect(a).toMatch(/^[0-9a-f-]{36}$/);
+    expect(b).toBe('ts-b');
+    const stored = post(file, created).tokens!.themes.find((t) => t.name === 'High');
+    expect(stored?.externalId).toBe(one);
+  });
+
   it('creates, edits (re-syncing active sets) and deletes themes', () => {
     const { file, ids } = themedFile();
     const created = planTokens(file, {

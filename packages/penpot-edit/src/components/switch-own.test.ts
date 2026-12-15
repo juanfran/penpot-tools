@@ -286,3 +286,68 @@ describe('switch keeping a resized copy’s size', () => {
     expect(plan.warnings).toEqual([]);
   });
 });
+
+describe('switch of a copy with a fixed width in a flex column', () => {
+  /** Buttons A (100 wide) and B (`bWidth`) as variants; a copy of A fixed to 260 in a flex column. */
+  function fixed(bWidth: number, sizing: 'fix' | undefined = 'fix') {
+    let file: ReplicaFile = makeFile();
+    const pageId = (file as Rec)['pageId'] as Uuid;
+    const a = frame({ name: 'Button / A', x: 0, y: 0, width: 100, height: 40 });
+    const b = frame({ name: 'Button / B', x: 0, y: 100, width: bWidth, height: 40 });
+    const column = frame({
+      name: 'Copies',
+      x: 400,
+      y: 0,
+      width: 400,
+      height: 200,
+      ...(sizing ? { layout: 'flex', layoutFlexDir: 'column', layoutAlignItems: 'start' } : {}),
+    } as Rec);
+    seed(file, pageId, [a, b, column]);
+    const ca = planCreateComponent(file, { pageId, shapeIds: [a.id as Uuid] });
+    file = apply(file, ca);
+    const cb = planCreateComponent(file, { pageId, shapeIds: [b.id as Uuid] });
+    file = apply(file, cb);
+    file = apply(file, planCombineAsVariants(file, { pageId, mainIds: [a.id, b.id] }));
+    const copy = planInstantiate(file, null, ca.componentId, {
+      pageId,
+      parentId: column.id as Uuid,
+      x: 410,
+      y: 10,
+    });
+    file = apply(file, copy);
+    file = apply(
+      file,
+      planOverride(file, copy.copyId, {
+        width: 260,
+        ...(sizing ? { layoutItemHSizing: sizing } : {}),
+      }),
+    );
+    const plan = planSwitchVariant(file, [], copy.copyId, { property: 'Property 1', value: 'B' });
+    const o = objectsOf(apply(file, plan), pageId)[copy.copyId]!;
+    return { plan, width: o['width'] as number, selrect: (o['selrect'] as Rec)['width'] as number };
+  }
+
+  // Penpot test-switch-with-layout-item-h-sizing-fix: the new variant's width
+  it('variants of different widths: the new variant’s width, stored and warned alike', () => {
+    const r = fixed(140);
+    expect(r.width).toBeCloseTo(140);
+    expect(r.selrect).toBeCloseTo(140);
+    expect(r.plan.warnings.join('\n')).toMatch(
+      /not kept .*width \(the two components differ in it\)/,
+    );
+  });
+
+  it('variants of the same width: the 260 is kept, no warning', () => {
+    const r = fixed(100);
+    expect(r.width).toBeCloseTo(260);
+    expect(r.selrect).toBeCloseTo(260);
+    expect(r.plan.warnings).toEqual([]);
+  });
+
+  it('outside a layout: the new variant’s width, warned', () => {
+    const r = fixed(140, undefined);
+    expect(r.width).toBeCloseTo(140);
+    expect(r.selrect).toBeCloseTo(140);
+    expect(r.plan.warnings.join('\n')).toMatch(/not kept .*width/);
+  });
+});

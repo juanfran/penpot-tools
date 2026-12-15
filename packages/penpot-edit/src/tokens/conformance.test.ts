@@ -8,6 +8,9 @@
  * (default: the devenv test team's Drafts). Creates one throwaway file and
  * deletes it at the end.
  */
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { conformanceEnv } from '../testing/conformance-env.ts';
 import type { Change } from '@penpot-tools/penpot-model';
@@ -16,7 +19,8 @@ import { getTokensStatus } from '../apply/tokens.ts';
 import { compareReplicas } from '../conformance/compare.ts';
 import { ROOT_ID } from '../apply/util.ts';
 import { PenpotClient, type CreatedFile } from '../client/index.ts';
-import { executeWrite } from '../execute.ts';
+import { executeUndo, executeWrite } from '../execute.ts';
+import { Journal } from '../journal.ts';
 import { ReplicaStore } from '../replica.ts';
 import { frame, rect, uuid } from '../testing/index.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
@@ -620,5 +624,87 @@ describe.skipIf(!enabled)('tokens + library conformance (real Penpot)', () => {
       await write(raw(res.plan.inverse), `undo ${label}`);
       expect(compareReplicas(before, await read()), `undo ${label}`).toEqual([]);
     }
+  }, 120_000);
+  // The undo reads the file from the server (a fresh store, as a new MCP
+  // process does): the journal's postconditions must describe what Penpot
+  // stored, theme fields it fills itself included (`externalId`).
+  it('undo of a write that created a theme (create-theme, import-dtcg $themes) removes it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pt-tokens-undo-'));
+    const journal = new Journal({ dir: join(dir, 'journal') });
+    const lock = { dir: join(dir, 'locks') };
+    const journaled = async (plan: WritePlan, label: string) => {
+      const res = await executeWrite({
+        client,
+        store,
+        fileId: created.id,
+        plan,
+        journal,
+        lock,
+        label,
+      });
+      expect(res.status, `${label}: ${JSON.stringify(res.warnings)}`).toBe('written');
+      return res;
+    };
+    const undo = async (writeId: string) => {
+      const res = await executeUndo({
+        client,
+        store: new ReplicaStore(client),
+        fileId: created.id,
+        journal,
+        lock,
+        writeId,
+      });
+      expect(res.refused, JSON.stringify(res.warnings)).toEqual([]);
+      expect(res.status, JSON.stringify(res.warnings)).toBe('written');
+      await read();
+    };
+
+    await journaled(
+      planTokens(await read(), [
+        { op: 'create-set', name: 'undo/a' },
+        { op: 'create-set', name: 'undo/b' },
+      ]),
+      'sets',
+    );
+    const theme = await journaled(
+      planTokens(await read(), {
+        op: 'create-theme',
+        group: 'Undo',
+        name: 'T',
+        sets: ['undo/a', 'undo/b'],
+      }),
+      'create-theme',
+    );
+    const stored = (await read()).tokens!.themes.find((t) => t.group === 'Undo');
+    // the id the engine sent is the one Penpot keeps
+    expect(stored?.externalId).toBeTruthy();
+    await undo(theme.writeId);
+    expect((await read()).tokens!.themes.some((t) => t.group === 'Undo')).toBe(false);
+
+    const before = await read();
+    const imported = await journaled(
+      planTokens(before, {
+        op: 'import-dtcg',
+        activate: true,
+        json: {
+          'undo-ts/base': { size: { $type: 'sizing', s: { $value: '4' } } },
+          'undo-ts/brand': { color: { $type: 'color', brand: { $value: '#e11d48' } } },
+          $themes: [
+            {
+              name: 'Brand',
+              group: 'UndoTS',
+              selectedTokenSets: { 'undo-ts/base': 'source', 'undo-ts/brand': 'enabled' },
+            },
+          ],
+        },
+      }),
+      'import-dtcg',
+    );
+    expect((await read()).tokens!.themes.some((t) => t.group === 'UndoTS')).toBe(true);
+    await undo(imported.writeId);
+    const after = await read();
+    expect(after.tokens!.themes.some((t) => t.group === 'UndoTS')).toBe(false);
+    expect(after.tokens!.sets.map((s) => s.name)).toEqual(before.tokens!.sets.map((s) => s.name));
+    expect(getTokensStatus(after)).toEqual(getTokensStatus(before));
   }, 120_000);
 });

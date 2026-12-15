@@ -324,6 +324,34 @@ describe('duplicate', () => {
     expect(root.indexOf(copy)).toBe(root.indexOf(s.b.id) + 1);
   });
 
+  it('a top-level board duplicated over other boards says where it landed and a free spot', () => {
+    const s = scene();
+    const first = planEdit(s.f, { pageId: s.p, ops: [{ op: 'duplicate', ids: s.b.id }] });
+    expect(first.warnings.join('\n')).not.toMatch(/landed/);
+    const once = roundTrip(s.f, first);
+    // the same duplicate again lands on the first copy (Penpot's place: width + 50)
+    const again = planEdit(once, { pageId: s.p, ops: [{ op: 'duplicate', ids: s.b.id }] });
+    const [dup] = again.results[0]!.created;
+    const b = obj(once, s.p, s.b.id);
+    const right = Math.max(
+      ...(obj(once, s.p, ROOT_ID).shapes as string[]).map((id) => {
+        const o = obj(once, s.p, id as Uuid);
+        return o.selrect.x + o.selrect.width;
+      }),
+    );
+    const w = again.warnings.find((x) => x.includes('landed'));
+    expect(w).toContain(
+      `duplicate "B" ${dup} landed at ${b.x + b.width + 50},${b.y} ${b.width}×${b.height}, over top-level board "B" ${first.results[0]!.created[0]}`,
+    );
+    expect(w).toContain(`ids:"${dup}", x:${Math.ceil(right + 50)}`);
+    // in place is meant to overlap
+    const inPlace = planEdit(s.f, {
+      pageId: s.p,
+      ops: [{ op: 'duplicate', ids: s.b.id, inPlace: true } as never],
+    });
+    expect(inPlace.warnings.join('\n')).not.toMatch(/landed/);
+  });
+
   it('count + offset for variations, name template; shapes stay in place by default', () => {
     const s = scene();
     const plan = planEdit(s.f, {

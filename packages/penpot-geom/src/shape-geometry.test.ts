@@ -226,6 +226,14 @@ describe('edits', () => {
     expect(p.x).toBeUndefined();
   });
 
+  it('a path left where it was keeps its content (no `640.0` → `640` rewrite)', () => {
+    const content = 'M640.0,136.5L642.0,141.5L647.0,141.5Z';
+    const shape = { type: 'path', ...pathGeometry(content), content };
+    expect(moveShape(shape, 0, 0).content).toBeUndefined();
+    expect(resizeShape(shape, shape.selrect.width, shape.selrect.height).content).toBeUndefined();
+    expect(moveShape(shape, 1, 0).content).toBe('M641,136.5L643,141.5L648,141.5Z');
+  });
+
   it('resizeShape keeps rotation and points[0]', () => {
     const p = resizeShape({ ...rect, type: 'rect' }, 200, 10);
     expect(p.width).toBe(200);

@@ -93,9 +93,32 @@ describe('diffOf: created and removed by the same plan', () => {
   });
 });
 
+describe('diffOf: path content', () => {
+  it('the same path spelled otherwise is not a change; another path is', () => {
+    const f = makeFile();
+    const shape = {
+      ...rect({ name: 'P' }),
+      type: 'path',
+      content: 'M640.0,136.5L642.0,141.5Z',
+    } as unknown as ReturnType<typeof rect>;
+    seed(f, f.pageId, [shape]);
+    const set = (content: string) =>
+      ch({
+        type: 'mod-obj',
+        pageId: f.pageId,
+        id: shape.id,
+        operations: [{ type: 'set', attr: 'content', val: content }],
+      });
+    expect(diff(f, [set('M640,136.5L642,141.5Z')])).toEqual([]);
+    expect(diff(f, [set('M640,136.5L643,141.5Z')])).toEqual([
+      { kind: 'modified', name: 'P', path: 'P', attrs: ['content'] },
+    ]);
+  });
+});
+
 describe('diffOf across pages (a duplicated page keeps the shape ids)', () => {
   it('a layer deleted on one page is "deleted", though its id lives on in another page', () => {
-    const { f, p, r } = scene();
+    const { f, p, a, r } = scene();
     const other = 'dup-page' as never;
     const pre = structuredClone(f);
     applyChanges(pre, [ch({ type: 'add-page', id: other, name: 'Copy' })]);
@@ -105,7 +128,7 @@ describe('diffOf across pages (a duplicated page keeps the shape ids)', () => {
     const post = structuredClone(pre);
     applyChanges(post, changes);
     expect(diffOf(pre, post, changes)).toEqual([
-      { kind: 'deleted', id: r.id, name: 'R', path: 'A / R', pageId: p },
+      { kind: 'deleted', id: r.id, name: 'R', path: 'A / R', pageId: p, parentId: a.id },
     ]);
   });
 });
@@ -118,6 +141,24 @@ const entry = (kind: DiffEntry['kind'], path: string): DiffEntry => ({
 });
 
 describe('foldSubtrees', () => {
+  it('two created layers of the same name each count their own children', () => {
+    const s = scene();
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [
+        { op: 'duplicate', ids: s.a.id, dx: 0, dy: 300 },
+        { op: 'duplicate', ids: s.a.id, dx: 0, dy: 600 },
+      ],
+    });
+    const post = structuredClone(s.f);
+    applyChanges(post, plan.changes);
+    const out = foldSubtrees(diffOf(s.f, post, plan.changes));
+    expect(out.map((x) => `${x.kind} ${x.path} +${x.inside ?? 0}`)).toEqual([
+      'created A +1',
+      'created A +1',
+    ]);
+  });
+
   it('folds created / deleted layers under a created / deleted parent, in order', () => {
     const out = foldSubtrees([
       entry('deleted', 'Board'),
