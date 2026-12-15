@@ -315,6 +315,7 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
         resolved: a.resolved,
       }),
   };
+  let threadSeqn = 0;
   function newThread(
     ownerId: string,
     a: {
@@ -331,7 +332,8 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
       id: randomUUID(),
       fileId: file.id,
       pageId: a.pageId,
-      seqn: comments.threads.reduce((n, t) => Math.max(n, t.seqn), 0) + 1,
+      // the file's counter: numbers are not reused after a delete (comments.clj)
+      seqn: ++threadSeqn,
       position: a.position,
       frameId: a.frameId,
       ownerId,

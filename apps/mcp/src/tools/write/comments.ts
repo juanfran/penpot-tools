@@ -4,8 +4,9 @@
  * `get_comments`.
  *
  * Comments are not file changes: they go through the comment RPCs, not
- * `update-file`, so they have no writeId and are not in the undo journal.
- * Each result says so and lists the ops that take the call back.
+ * `update-file`. What a call sends is journaled as comment steps under a
+ * writeId (`comments-undo.ts`), so `undo({writeId})` takes it back like any
+ * other write.
  *
  * Every op is resolved before anything is sent (threads by number or id,
  * comments by `#7.2`, ownership, mentions, the pin), so a refusal sends
@@ -53,6 +54,7 @@ import {
 } from '../target.ts';
 import { assertOps, opNames, OpsInputError } from './op-specs.ts';
 import { opSchema, WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
+import { excerpt, journalComments, sortByDate, type CommentStep } from './comments-undo.ts';
 
 const COMMENT_OPS = opNames('comments');
 /** Penpot's limit on a comment's content (`comment-max-length`). */
@@ -73,7 +75,7 @@ export function registerCommentsTool(server: McpServer): void {
     {
       title: 'Comment threads',
       description:
-        "Comment threads people read (posted as the token's profile): create (pinned on a layer by shapeId/selector, or at x,y), reply, resolve, reopen, edit/delete own. Refs as get_comments prints them. No writeId; undo cannot revert. Fields: penpot://ops/comments.",
+        "Comment threads people read (posted as the token's profile): create (pinned on a layer by shapeId/selector, or at x,y), reply, resolve, reopen, edit/delete own. Refs as get_comments prints them. undo({writeId}) reverts. Fields: penpot://ops/comments.",
       inputSchema: {
         ops: z.array(opSchema(COMMENT_OPS)).min(1).max(50),
         fileId: writeCommon.fileId,
@@ -109,14 +111,23 @@ export function registerCommentsTool(server: McpServer): void {
         );
       }
       const done: string[] = [];
-      const undo: Undo[] = [];
-      const gone = new Set<string>();
+      const inverse: CommentStep[] = [];
+      const journal = async () =>
+        inverse.length
+          ? footer(
+              await journalComments({
+                fileId: file.id,
+                revn: file.revn,
+                inverse,
+                label: 'comments',
+              }),
+            )
+          : 'nothing sent: nothing to undo.';
       for (const s of steps) {
         try {
           const r = await s.run();
           done.push(`op #${s.index} ${s.op}: ${r.line}`);
-          if (r.undo) undo.push(r.undo);
-          if (r.gone) gone.add(r.gone);
+          if (r.inverse) inverse.push(r.inverse);
         } catch (err) {
           const why = errorText(err, 'comments').replace(/^comments: /, '');
           if (!done.length) return fail(`comments: op #${s.index} ${s.op}: ${why}`);
@@ -126,37 +137,19 @@ export function registerCommentsTool(server: McpServer): void {
               ...done,
               `op #${s.index} ${s.op}: FAILED: ${why}`,
               `stopped: ops before #${s.index} were sent; #${s.index} and later were not.`,
-              footer(undo, gone),
+              await journal(),
             ].join('\n'),
           );
         }
       }
       const warnings = steps.flatMap((s) => s.warnings.map((w) => `warning: op #${s.index}: ${w}`));
-      return ok([...head, ...done, ...warnings, footer(undo, gone)].join('\n'));
+      return ok([...head, ...done, ...warnings, await journal()].join('\n'));
     }),
   );
 }
 
-/** An op that takes one op back, and what it acts on (dropped when the call deleted that). */
-interface Undo {
-  text: string;
-  threadId: string;
-  commentId?: string;
-  /** It deletes its thread: the other take-back ops on that thread are moot. */
-  deletesThread?: boolean;
-}
-
-export function footer(undo: Undo[], gone: ReadonlySet<string>): string {
-  const deleted = new Set(undo.filter((u) => u.deletesThread).map((u) => u.threadId));
-  const left = undo
-    .filter((u) => !gone.has(u.threadId) && !(u.commentId && gone.has(u.commentId)))
-    .filter((u) => u.deletesThread || !deleted.has(u.threadId))
-    .reverse()
-    .map((u) => u.text);
-  return (
-    'not in the undo journal (comments are not file changes; undo cannot revert them).' +
-    (left.length ? `\nto take back: comments({ops: [${left.join(', ')}]})` : '')
-  );
+export function footer(writeId: string): string {
+  return `writeId ${writeId} · to take back: undo({writeId: "${writeId}"}) (a deleted comment comes back as a new one)`;
 }
 
 /** `create` needs a layer, or both x and y. */
@@ -187,8 +180,8 @@ interface Step {
   warnings: string[];
   /** Created thread (for `$N`). */
   created?: { seqn?: number; id?: string };
-  /** `gone`: the id of the thread or comment it deleted. */
-  run(): Promise<{ line: string; undo?: Undo; gone?: string }>;
+  /** `inverse`: what undoes it (`comments-undo.ts`); none when nothing was sent. */
+  run(): Promise<{ line: string; inverse?: CommentStep }>;
 }
 
 interface ThreadRef {
@@ -230,9 +223,7 @@ class CommentSession {
   private threadComments(threadId: string): Promise<Comment[]> {
     let p = this.comments.get(threadId);
     if (!p) {
-      p = fetchComments(this.token, threadId).then((cs) =>
-        [...cs].sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))),
-      );
+      p = fetchComments(this.token, threadId).then(sortByDate);
       this.comments.set(threadId, p);
     }
     return p;
@@ -448,10 +439,12 @@ class CommentSession {
             knownComments.set(c.id, thread.id);
             return {
               line: `comment #${thread.seqn}.${n} ${c.id} on thread #${thread.seqn}${tag}`,
-              undo: {
-                text: `{op: "delete", comment: "${c.id}"}`,
+              inverse: {
+                op: 'delete',
                 threadId: thread.id,
+                seqn: thread.seqn,
                 commentId: c.id,
+                content: body.content,
               },
             };
           },
@@ -479,9 +472,10 @@ class CommentSession {
             await setThreadResolved(token, thread.id, resolved);
             return {
               line: `thread ${t.name()} ${state(resolved)}`,
-              undo: {
-                text: `{op: "${resolved ? 'reopen' : 'resolve'}", thread: ${thread.seqn}}`,
+              inverse: {
+                op: resolved ? 'reopen' : 'resolve',
                 threadId: thread.id,
+                seqn: thread.seqn,
               },
             };
           },
@@ -492,8 +486,8 @@ class CommentSession {
         await this.mine(c.comment.ownerId, `comment #${c.thread.seqn}.${c.n}`, i);
         const body = await this.body(op['text'], op['mentions'], i, base.warnings);
         const ref = `#${c.thread.seqn}.${c.n}`;
-        const prev = previousBody(this.contents.get(c.comment.id) ?? c.comment.content);
-        const was = excerpt(prev.text);
+        const prevContent = this.contents.get(c.comment.id) ?? c.comment.content;
+        const was = excerpt(previousBody(prevContent).text);
         this.contents.set(c.comment.id, body.content);
         return {
           ...base,
@@ -501,13 +495,15 @@ class CommentSession {
           plan: `edit comment ${ref} (currently "${was}")${mentionTag(body.names)}`,
           run: async () => {
             await updateComment(token, { id: c.comment.id, ...body });
-            const back = prev.mentions.length ? `, mentions: ${JSON.stringify(prev.mentions)}` : '';
             return {
               line: `comment ${ref} ${c.comment.id} edited (was "${was}")${mentionTag(body.names)}`,
-              undo: {
-                text: `{op: "edit", comment: "${c.comment.id}", text: ${q(prev.text)}${back}}`,
+              inverse: {
+                op: 'edit',
                 threadId: c.thread.id,
+                seqn: c.thread.seqn,
                 commentId: c.comment.id,
+                from: body.content,
+                to: prevContent,
               },
             };
           },
@@ -522,9 +518,8 @@ class CommentSession {
           );
         await this.mine(c.comment.ownerId, `comment ${ref}`, i);
         this.count(c.thread.id, c.thread, -1);
-        const was = excerpt(
-          previousBody(this.contents.get(c.comment.id) ?? c.comment.content).text,
-        );
+        const content = this.contents.get(c.comment.id) ?? c.comment.content;
+        const was = excerpt(previousBody(content).text);
         return {
           ...base,
           pageId: c.thread.pageId,
@@ -532,8 +527,14 @@ class CommentSession {
           run: async () => {
             await deleteComment(token, c.comment.id);
             return {
-              line: `comment ${ref} ${c.comment.id} deleted (was "${was}"; cannot be restored)`,
-              gone: c.comment.id,
+              line: `comment ${ref} ${c.comment.id} deleted (was "${was}")`,
+              inverse: {
+                op: 'restore',
+                threadId: c.thread.id,
+                seqn: c.thread.seqn,
+                commentId: c.comment.id,
+                content,
+              },
             };
           },
         };
@@ -549,10 +550,33 @@ class CommentSession {
           plan: `delete thread ${t.label} (${many})`,
           run: async () => {
             const thread = t.get();
+            // what undo posts again: the thread and its comments as they are now
+            const [row, list] = await Promise.all([
+              fetchCommentThreads(token, this.file.id).then((ts) =>
+                ts.find((x) => x.id === thread.id),
+              ),
+              fetchComments(token, thread.id),
+            ]);
             await deleteCommentThread(token, thread.id);
             return {
-              line: `thread ${t.name()} deleted with its ${many} (cannot be restored)`,
-              gone: thread.id,
+              line: `thread ${t.name()} deleted with its ${many}`,
+              ...(row && {
+                inverse: {
+                  op: 'restore-thread' as const,
+                  threadId: thread.id,
+                  seqn: row.seqn,
+                  pageId: row.pageId,
+                  position: row.position,
+                  frameId: row.frameId ?? ROOT_ID,
+                  resolved: row.isResolved,
+                  comments: sortByDate(list).map((c) => ({
+                    id: c.id,
+                    content: c.content,
+                    ownerId: c.ownerId,
+                    ...(c.ownerFullname ? { ownerName: c.ownerFullname } : {}),
+                  })),
+                },
+              }),
             };
           },
         };
@@ -640,10 +664,12 @@ class CommentSession {
         if (t.commentId) knownComments.set(t.commentId, t.id);
         return {
           line: `thread #${t.seqn} ${t.id} · comment #${t.seqn}.1 · page "${pageName(file, pageId)}" · ${where}${tag}`,
-          undo: {
-            text: `{op: "delete-thread", thread: ${t.seqn}}`,
+          inverse: {
+            op: 'delete-thread',
             threadId: t.id,
-            deletesThread: true,
+            seqn: t.seqn,
+            resolved: false,
+            comments: [{ id: t.commentId, content: body.content }],
           },
         };
       },
@@ -652,11 +678,6 @@ class CommentSession {
   }
 }
 
-/** One line, at most 60 chars, of a comment's text (to name it in results). */
-function excerpt(text: string): string {
-  const one = text.replace(/\s+/g, ' ').trim().replace(/"/g, "'");
-  return one.length > 60 ? `${one.slice(0, 59)}…` : one;
-}
 
 const state = (resolved: boolean) => (resolved ? 'resolved' : 'open');
 
