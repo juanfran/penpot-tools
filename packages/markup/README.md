@@ -557,9 +557,12 @@ need 2: 1 row (auto) added after them (…)`), or the one its `grid-row` / `grid
   child's or the board's layout-affecting CSS), html-to-penpot's
   `resolveBoardFillShares` compares the new document's boxes with Penpot's
   sharing of the patched attributes (per line when wrapping): the items the
-  browser holds at their min / max are stored `fix` at that size (resized to
-  it when the stored layout had them elsewhere), what still differs is
-  warned with both sizes (`"Row": Penpot shares the space of its fill
+  browser holds at their min that Penpot would grow past it are stored `fix`
+  at that size (resized to it when the stored layout had them elsewhere),
+  warned (`"Side" is stored at a fixed width of 300px … It no longer
+stretches …`); one held at its max stays `fill` with its max (a fixed one
+  starved its fill siblings to 0.01 on a later resize); what still differs
+  is warned with both sizes (`"Row": Penpot shares the space of its fill
 layers…`). A `data-sizing` the patch writes is never changed. In the
   measured documents a `fill` leaf's size placeholder is no min-content
   (`min-width:0` on its fill axes unless one is written), so it shrinks as
