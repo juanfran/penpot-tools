@@ -245,7 +245,7 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
           const onImage = inert.filter((i) => i.image).map((i) => i.prop);
           if (onImage.length && ctx.shape) {
             ctx.warnings.push(
-              `${ctx.label}: ${[...new Set(onImage)].join(', ')} ignored (Penpot image fills always cover the layer)`,
+              `${ctx.label}: ${[...new Set(onImage)].join(', ')} ignored (Penpot draws an image fill covering the layer (background-size: cover) or stretched over it (100% 100%), centred, once)`,
             );
           }
           for (const i of inert.filter((x) => !x.image))
@@ -520,8 +520,9 @@ const INERT_BACKGROUND = ['background-size', 'background-position', 'background-
 /**
  * Per-layer values that draw a layer as Penpot does (what the read-back
  * prints: `auto` / `0% 0%` / `repeat` for a gradient, which fills the box
- * whatever its position or repeat; `cover` / `center` / `no-repeat` for an
- * image). Removing them or writing them changes nothing: not warned.
+ * whatever its position or repeat; `cover` or `100% 100%` (which set the
+ * fill's keepAspectRatio) / `center` / `no-repeat` for an image). Removing
+ * them or writing them changes nothing else: not warned.
  */
 const NEUTRAL_GRADIENT: Record<string, RegExp> = {
   'background-size': /^(auto|auto auto|cover|100%|100% 100%)$/,
@@ -599,7 +600,17 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
   }
   // CSS lists the top layer first, the colour under every layer; Penpot
   // paints `fills[0]` on top too (its renderer draws the list reversed).
-  for (const layer of layers) {
+  const sizes = splitTopLevel(decls.get('background-size') ?? '', ',').map((v) =>
+    v.trim().replace(/\s+/g, ' ').toLowerCase(),
+  );
+  // Penpot draws an image fill covering the box ("xMidYMid slice") when it
+  // keeps its aspect ratio and stretched ("none") when not: `cover` /
+  // `100% 100%` pick one; any other value leaves it as it is.
+  const keepRatio = (i: number): boolean | undefined => {
+    const v = sizes.length ? sizes[i % sizes.length] : undefined;
+    return v === 'cover' ? true : v === '100% 100%' ? false : undefined;
+  };
+  for (const [index, layer] of layers.entries()) {
     const l = resolveVars(layer, ctx);
     const u = /^url\(\s*['"]?([^'")]*)['"]?\s*\)/.exec(l);
     if (u) {
@@ -610,7 +621,7 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
       if (!found) {
         const meta = ctx.imageMeta?.(url);
         if (meta) {
-          const cover = /\bcover\b/.test(decls.get('background-size') ?? '');
+          const cover = keepRatio(index) ?? false;
           fills.push({ fillImage: { ...meta, keepAspectRatio: cover }, fillOpacity: 1 });
           continue;
         }
@@ -619,7 +630,12 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
         );
         continue;
       }
-      fills.push({ fillImage: found.fillImage!, fillOpacity: found.fillOpacity ?? 1 });
+      const keep = keepRatio(index);
+      const fillImage =
+        keep === undefined || Boolean((found.fillImage as Rec)['keepAspectRatio']) === keep
+          ? found.fillImage!
+          : { ...found.fillImage!, keepAspectRatio: keep };
+      fills.push({ fillImage, fillOpacity: found.fillOpacity ?? 1 });
       continue;
     }
     const keep = current.find(

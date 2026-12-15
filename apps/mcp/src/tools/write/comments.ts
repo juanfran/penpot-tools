@@ -246,7 +246,9 @@ class CommentSession {
       const n = Number(dollar[1]);
       const step = steps[n];
       if (!step || n >= i || step.op !== 'create')
-        throw new Error(`op #${i}: thread "${raw}" must name an earlier create op of this call`);
+        throw new Error(
+          `op #${i}: thread "${raw}" must name an earlier create op of this call (ops count from 0: "$0" is the first)`,
+        );
       return { pending: step };
     }
     const threads = await this.allThreads();
