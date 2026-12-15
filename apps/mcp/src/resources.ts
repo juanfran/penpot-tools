@@ -563,7 +563,7 @@ than 50 takes \`confirm: true\` on the call.
 | reparent | \`parent\` (id / \`$N\` / \`root\`), \`index\` \\| \`above\` \\| \`below\` (see Placement), \`x/y\` |
 | reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` (see Placement) |
 | delete | \`force\` (needed for component mains) |
-| duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`). A main → a copy of it; a variant set → a new set with new components (same names and properties) |
+| duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`). A main → a copy of it; a variant set → a new set with new components (same names and properties; then that name is ambiguous: pass the set id). The op line gives each copy's \`at x,y w×h\`; a top-level board landing over others (default place: width + 50 to the right, as Penpot) is warned with a free spot |
 | move-to-page / copy-to-page | \`page\` (id or exact name), \`parent\` (a board / group there; default its root, on top), Placement, \`x/y\` (default: same page position). See "Between pages and files" |
 | copy-to-file | \`file\` (id or link), \`page\` (default its first), \`parent\`, Placement, \`x/y\`; alone in its call |
 | rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\`; with a selector \`{index}\` (1-based) is reading order: a flex board's visual order, a grid's cells row by row, elsewhere top-to-bottom then left-to-right; an \`ids\` list keeps its own order |

@@ -30,9 +30,28 @@ import { opSchema, WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
 
 const EDIT_OPS = opNames('edit');
 
-export function formatOpResults(plan: EditPlan, file?: ReplicaFile): string[] {
+/**
+ * One line per op. `written`: the file as written (the preview on a dry
+ * run): a duplicate's copies then say where they landed (`at x,y w×h`).
+ */
+export function formatOpResults(
+  plan: EditPlan,
+  file?: ReplicaFile,
+  written?: ReplicaFile,
+): string[] {
   const out: string[] = [];
   const page = (id: string) => (file ? `"${pageName(file, id)}" ${id}` : id);
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const at = (id: string, pageId: string | undefined) => {
+    if (!written) return '';
+    const pages = pageId ? [pageId] : written.data.pages;
+    for (const p of pages) {
+      const o = (written.data.pagesIndex[p]?.objects as Record<string, Record<string, any>>)?.[id];
+      const b = o?.['selrect'] as { x: number; y: number; width: number; height: number };
+      if (b) return ` at ${r2(b.x)},${r2(b.y)} ${r2(b.width)}×${r2(b.height)}`;
+    }
+    return '';
+  };
   plan.results.forEach((r, i) => {
     const created =
       r.op === 'move-to-page'
@@ -40,7 +59,9 @@ export function formatOpResults(plan: EditPlan, file?: ReplicaFile): string[] {
           ? ` → moved to page ${r.page ? page(r.page) : '?'} (same ids)`
           : ''
         : r.created.length
-          ? ` → created ${r.created.join(', ')}${r.page ? ` on page ${page(r.page)}` : ''}`
+          ? ` → created ${r.created
+              .map((id) => (r.op === 'duplicate' ? `${id}${at(id, r.page)}` : id))
+              .join(', ')}${r.page ? ` on page ${page(r.page)}` : ''}`
           : '';
     const targets =
       r.targets.length > 6
@@ -210,8 +231,8 @@ export function registerEditTool(server: McpServer): void {
         basedOn: args.basedOn,
         atomic: args.atomic,
         targetLine: targetLine(file, pageId, ids),
-        extra: [
-          ...formatOpResults(plan, file),
+        extra: (written) => [
+          ...formatOpResults(plan, file, written),
           ...(plan.landedOn && plan.landedOn !== pageId
             ? [
                 `calls without pageId stay on page "${pageName(file, pageId)}" ${pageId}; pass pageId:"${plan.landedOn}" to work on the layers on page "${pageName(file, plan.landedOn) || plan.landedOn}"`,
