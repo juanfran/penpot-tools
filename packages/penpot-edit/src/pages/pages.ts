@@ -36,8 +36,8 @@ export type PageOp =
       axis: 'x' | 'y';
       /** Page coordinate; with `board`, relative to the board's left (x) / top (y) edge. */
       position: number;
-      /** A board the guide belongs to (it moves with it, goes with it). */
-      board?: Uuid;
+      /** A board the guide belongs to (it moves with it, goes with it): id, name or path ("Screen / Card"). */
+      board?: string;
       color?: string | null;
       id?: Uuid;
     }
@@ -46,10 +46,10 @@ export type PageOp =
       pageId: Uuid;
       id: Uuid;
       position?: number;
-      board?: Uuid | null;
+      board?: string | null;
       color?: string | null;
     }
-  | { op: 'remove-guide'; pageId: Uuid; id?: Uuid; board?: Uuid; all?: boolean }
+  | { op: 'remove-guide'; pageId: Uuid; id?: Uuid; board?: string; all?: boolean }
   | {
       op: 'set-plugin-data';
       /**
@@ -296,14 +296,12 @@ export function planPages(
         const boardId =
           op.board === undefined
             ? ((cur?.['frameId'] as Uuid | null | undefined) ?? null)
-            : (op.board ?? null);
+            : op.board === null
+              ? null
+              : boardRef(p['objects'] as Objects, op.board, nameOf(op.pageId), fail);
         let origin = 0;
-        if (boardId) {
-          const b = (p['objects'] as Objects)[boardId];
-          if (!b || b.type !== 'frame' || boardId === ROOT_ID)
-            fail(`board: ${boardId} is not a board on page ${nameOf(op.pageId)}`);
-          origin = (b!.selrect as unknown as Rec)[axis] as number;
-        }
+        if (boardId)
+          origin = ((p['objects'] as Objects)[boardId]!.selrect as unknown as Rec)[axis] as number;
         const given = op.position;
         if (op.op === 'add-guide' && given === undefined) fail('position: required');
         if (given !== undefined && (typeof given !== 'number' || !Number.isFinite(given)))
@@ -341,10 +339,13 @@ export function planPages(
         const guides = Object.values((p['guides'] ?? {}) as Record<string, Rec>);
         const n = [op.id !== undefined, op.board !== undefined, op.all === true].filter(Boolean);
         if (n.length !== 1) fail('give exactly one of id, board (its guides) or all: true');
+        const board = op.board
+          ? boardRef(p['objects'] as Objects, op.board, nameOf(op.pageId), fail)
+          : undefined;
         const gone = op.id
           ? guides.filter((g) => g['id'] === op.id)
-          : op.board
-            ? guides.filter((g) => g['frameId'] === op.board)
+          : board
+            ? guides.filter((g) => g['frameId'] === board)
             : guides;
         if (op.id && !gone.length) fail(`guide ${op.id} not found on page ${nameOf(op.pageId)}`);
         for (const g of gone)
@@ -580,4 +581,56 @@ export async function renameFile(
 ) {
   if (!name?.trim()) throw new PlanError(['name: expected a non-empty file name']);
   return client.renameFile(fileId, name.trim());
+}
+
+/** `"Screen / Card"`: the names of a layer's ancestors (the root aside) and its own. */
+function layerPath(objects: Objects, id: Uuid): string {
+  const names: string[] = [];
+  let cur = objects[id];
+  for (let n = 0; cur && cur.id !== ROOT_ID && n < 1000; n++) {
+    names.unshift(String(cur.name));
+    cur = objects[cur.parentId as Uuid];
+  }
+  return names.join(' / ');
+}
+
+/**
+ * A board of the page by id, exact name or path (`"Screen / Card"`, the
+ * tail of its layer path): an ambiguous name is refused with the
+ * candidates, a missing one with the page's boards.
+ */
+function boardRef(objects: Objects, ref: unknown, page: string, fail: (m: string) => never): Uuid {
+  if (typeof ref !== 'string' || !ref.trim()) fail('board: expected a board id, name or path');
+  const r = (ref as string).trim();
+  const byId = objects[r as Uuid];
+  if (byId && r !== ROOT_ID) {
+    if (byId.type !== 'frame')
+      fail(
+        `board: "${String(byId.name)}" ${r} is not a board (a ${String(byId.type)}) on page ${page}`,
+      );
+    return r as Uuid;
+  }
+  const boards = Object.values(objects).filter((s) => s.type === 'frame' && s.id !== ROOT_ID);
+  const want = r
+    .split('/')
+    .map((x) => x.trim())
+    .join(' / ');
+  const hits = boards.filter((b) => {
+    if (String(b.name) === r) return true;
+    const path = layerPath(objects, b.id as Uuid);
+    return path === want || path.endsWith(` / ${want}`);
+  });
+  if (hits.length === 1) return hits[0]!.id as Uuid;
+  const show = (list: typeof boards) =>
+    list
+      .slice(0, 10)
+      .map((b) => `"${layerPath(objects, b.id as Uuid)}" ${String(b.id)}`)
+      .join(', ') + (list.length > 10 ? `, … (${list.length - 10} more)` : '');
+  if (hits.length)
+    fail(
+      `board "${r}": ${hits.length} boards match on page ${page}; pass its id or path (${show(hits)})`,
+    );
+  return fail(
+    `board "${r}" not found on page ${page} (${boards.length ? `boards: ${show(boards)}` : 'it has no boards'})`,
+  );
 }

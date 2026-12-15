@@ -686,8 +686,9 @@ set-background {pageId, color}.
 Ruler guides (Penpot's guides dragged from the rulers; \`pageId\` defaults to
 the current page):
 - add-guide {axis, position, board?, color?}: \`axis: 'x'\` is a vertical
-  line at x = position, \`'y'\` a horizontal one. With \`board\` (a board id)
-  the guide belongs to it: \`position\` is from the board's left / top edge,
+  line at x = position, \`'y'\` a horizontal one. With \`board\` (a board's
+  id, name or path "Screen / Card"; a name two boards share is refused with
+  both) the guide belongs to it: \`position\` is from the board's left / top edge,
   it moves with the board (edit move / resize / flip) and goes when the board
   is deleted. Stored as a page coordinate. The result line gives its id.
 - update-guide {id, position?, board?, color?} (position relative to its

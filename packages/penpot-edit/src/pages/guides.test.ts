@@ -85,6 +85,50 @@ describe('page guides', () => {
       planPages(s.f, [{ op: 'add-guide', pageId: s.p, axis: 'z' as never, position: 1 }]),
     ).toThrow(/axis: expected 'x'/);
   });
+
+  it('board by name or path (as the other ops take a layer); ambiguous and missing refused with the boards', () => {
+    const s = scene();
+    const screen = frame({ name: 'Screen', x: 600, y: 0, width: 400, height: 400 });
+    const card = frame({
+      name: 'Board',
+      x: 620,
+      y: 30,
+      width: 100,
+      height: 100,
+      parentId: screen.id,
+      frameId: screen.id,
+    });
+    seed(s.f, s.p, [screen, card]);
+    const one = planPages(s.f, [
+      { op: 'add-guide', pageId: s.p, axis: 'y', position: 10, board: 'Screen' },
+    ]);
+    expect(Object.values(guides(roundTrip(s.f, one), s.p))).toEqual([
+      expect.objectContaining({ frameId: screen.id, position: 10 }),
+    ]);
+    const byPath = planPages(s.f, [
+      { op: 'add-guide', pageId: s.p, axis: 'y', position: 10, board: 'Screen / Board' },
+    ]);
+    expect(Object.values(guides(roundTrip(s.f, byPath), s.p))).toEqual([
+      expect.objectContaining({ frameId: card.id, position: 40 }),
+    ]);
+    // two boards are named "Board": refused, both listed with their paths and ids
+    expect(() =>
+      planPages(s.f, [{ op: 'add-guide', pageId: s.p, axis: 'y', position: 1, board: 'Board' }]),
+    ).toThrow(
+      new RegExp(
+        `board "Board": 2 boards match .*"Board" ${s.board.id}.*"Screen / Board" ${card.id}`,
+      ),
+    );
+    expect(() =>
+      planPages(s.f, [{ op: 'add-guide', pageId: s.p, axis: 'y', position: 1, board: 'Nope' }]),
+    ).toThrow(/board "Nope" not found on page "Page 1" \(boards: /);
+    // remove-guide {board} takes a name too
+    const page = s.f.data.pagesIndex[s.p] as any;
+    const a = '00000000-0000-4000-8000-0000000000aa';
+    page.guides = { [a]: { id: a, axis: 'x', position: 650, frameId: screen.id } };
+    const rm = planPages(s.f, [{ op: 'remove-guide', pageId: s.p, board: 'Screen' }]);
+    expect(guides(roundTrip(s.f, rm), s.p)).toEqual({});
+  });
 });
 
 describe('page / file / library plugin data', () => {
