@@ -630,7 +630,14 @@ function boardRef(objects: Objects, ref: unknown, page: string, fail: (m: string
     fail(
       `board "${r}": ${hits.length} boards match on page ${page}; pass its id or path (${show(hits)})`,
     );
-  return fail(
-    `board "${r}" not found on page ${page} (${boards.length ? `boards: ${show(boards)}` : 'it has no boards'})`,
+  // a layer of that name that is no board (a childless <div> imports as a rect)
+  const other = Object.values(objects).find(
+    (s) => s.id !== ROOT_ID && s.type !== 'frame' && String(s.name) === r,
   );
+  const boardList = boards.length ? `boards: ${show(boards)}` : 'it has no boards';
+  if (other)
+    fail(
+      `board: "${r}" ${String(other.id)} is not a board (a ${String(other.type)}) on page ${page}; a guide belongs to a board (${boardList})`,
+    );
+  return fail(`board "${r}" not found on page ${page} (${boardList})`);
 }

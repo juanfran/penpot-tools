@@ -122,6 +122,10 @@ describe('page guides', () => {
     expect(() =>
       planPages(s.f, [{ op: 'add-guide', pageId: s.p, axis: 'y', position: 1, board: 'Nope' }]),
     ).toThrow(/board "Nope" not found on page "Page 1" \(boards: /);
+    // a layer of that name that is no board says so
+    expect(() =>
+      planPages(s.f, [{ op: 'add-guide', pageId: s.p, axis: 'y', position: 1, board: 'r' }]),
+    ).toThrow(new RegExp(`board: "r" ${s.r.id} is not a board \\(a rect\\)`));
     // remove-guide {board} takes a name too
     const page = s.f.data.pagesIndex[s.p] as any;
     const a = '00000000-0000-4000-8000-0000000000aa';
