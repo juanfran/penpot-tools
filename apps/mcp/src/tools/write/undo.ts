@@ -1,6 +1,12 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { executeUndo, otherDiffOf, UndoNotFoundError, type Uuid } from '@penpot-tools/penpot-edit';
+import {
+  executeUndo,
+  otherDiffOf,
+  tokenLibraryDiff,
+  UndoNotFoundError,
+  type Uuid,
+} from '@penpot-tools/penpot-edit';
 import {
   engine,
   fileOfWrite,
@@ -63,6 +69,16 @@ export function registerUndoTool(server: McpServer): void {
           positions.set(pid, positionsOf(pre.data.pagesIndex[pid as Uuid]?.objects as never));
         return positions.get(pid);
       };
+      // the token library before the undo (the replica may be updated in
+      // place), for the lines saying what it reverts there: not layers
+      const tokensBefore = {
+        ...pre,
+        tokens: structuredClone(pre.tokens),
+        data: {
+          ...pre.data,
+          tokensStatus: structuredClone((pre.data as { tokensStatus?: unknown }).tokensStatus),
+        },
+      } as typeof pre;
       // a comments call: its steps, not file changes (comments-undo.ts)
       const steps = commentSteps(
         await getJournal()
@@ -162,6 +178,15 @@ export function registerUndoTool(server: McpServer): void {
           other: status === 'noop' ? [] : otherDiffOf(pre, res.plan.changes),
         }),
       );
+      const library =
+        (status === 'written' || status === 'dry-run') && post
+          ? tokenLibraryDiff(tokensBefore, post)
+          : [];
+      if (library.length)
+        lines.push(
+          `token library (${status === 'dry-run' ? 'would be reverted' : 'reverted'}):`,
+          ...library,
+        );
       const warnings = [...new Set([...(res.warnings ?? []), ...res.plan.warnings])];
       if (warnings.length) {
         lines.push(`warnings (${warnings.length}):`);

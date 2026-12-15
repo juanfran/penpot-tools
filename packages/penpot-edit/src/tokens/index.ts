@@ -58,6 +58,8 @@ export {
   type TokenApplyOptions,
 } from './apply.ts';
 export { withTokenResync, changesTokenLibrary, isDerivedTokenWrite } from './resync.ts';
+export { tokenLibraryDiff } from './describe.ts';
+export { missingTokenWarning } from './apply.ts';
 export {
   planLinkMatching,
   linkMatchingInto,

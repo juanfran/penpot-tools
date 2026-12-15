@@ -274,7 +274,12 @@ describe('planTokens: tokens', () => {
   it('deleting a token keeps its applications (like Penpot) unless asked', () => {
     const { file, rect: r, pageId } = themedFile();
     const keep = planTokens(file, { op: 'delete-token', set: 'core', name: 'radius.md' });
-    expect(keep.warnings.join()).toMatch(/1 shape\(s\) still have "radius.md"/);
+    // said once, as the token is gone from the library, with the call that unlinks it
+    const said = keep.warnings.filter((w) => w.includes('"radius.md"'));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(
+      /token "radius\.md" is not in the token library .*1 layer still links it .*op:"unapply", token:"radius\.md", ids:\[".*Penpot keeps the links; delete-token with unapply: true removes them/,
+    );
     const drop = planTokens(file, {
       op: 'delete-token',
       set: 'core',

@@ -77,6 +77,17 @@ every token-bound layer re-resolved from the current file and re-laid out.
 Later edits of those layers are kept instead of refusing the undo layer by
 layer; `executeUndo` returns `tokenLevel`, one line saying what was done.
 
+A token the library no longer has (deleted, or its import undone) that
+layers still link is warned once per token by the propagation, with those
+layers and the ready `tokens {op:"unapply", token, ids}` that unlinks them
+(`missingTokenWarning`); "not in any active set" is only said of a token an
+inactive set holds. The re-sync keeps those warnings even when it changes no
+layer (an undone import). `tokenLibraryDiff(pre, post)` (`describe.ts`)
+lists what a write did to the library (sets, tokens, themes, active themes /
+sets, before → after): the MCP's `undo` prints it (`token library
+(reverted)` / `(would be reverted)` on a dry run), since those changes are
+not layers and the layer diff shows nothing.
+
 Refs: a set by id or full name (`mode/dark`), a theme by id or
 `group/name` (`/name` or `name` without group; a bare `name` also finds the
 one theme of that name in any group). An unknown or ambiguous theme is
