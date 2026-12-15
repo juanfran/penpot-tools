@@ -11,7 +11,11 @@
  *   undoes is as the write left it ("preconditions": a thread's comments and
  *   resolved state, a comment's text). A part someone changed since is
  *   refused with old → new and the rest still runs ("partly undone");
- * - what an undo sends is journaled the same way, so undoing it redoes.
+ * - what an undo sends is journaled the same way, so undoing it redoes;
+ * - a thread or comment an undo posts again gets new ids: the entry records
+ *   them (`recreated`, old id → new id), and every later undo of the file
+ *   follows them, so undoing in reverse order (create, delete, undo the
+ *   delete, undo the create) removes the thread that came back.
  *
  * Penpot cannot restore a deleted comment or thread: undoing a delete posts
  * it again as a new comment (new id and date, the token's profile as author,
@@ -81,6 +85,22 @@ export type CommentStep =
 export interface CommentsJournalEntry extends JournalEntry {
   /** The inverse, in the order an undo runs it. */
   comments: CommentStep[];
+  /** Threads and comments this write posted again: deleted id → new id. */
+  recreated?: Record<string, string>;
+}
+
+/**
+ * Every id an undo of the file posted again (deleted id → new id), from its
+ * journal entries, to resolve a thread or comment a later undo names by an
+ * id that no longer exists.
+ */
+export function recreatedIds(entries: readonly JournalEntry[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const e of entries) {
+    const r = (e as Partial<CommentsJournalEntry>).recreated;
+    if (r && typeof r === 'object') for (const [from, to] of Object.entries(r)) out.set(from, to);
+  }
+  return out;
 }
 
 export function commentSteps(entry: JournalEntry | undefined): CommentStep[] | undefined {
@@ -98,6 +118,7 @@ export async function journalComments(args: {
   inverse: readonly CommentStep[];
   label: string;
   undoOf?: string;
+  recreated?: Record<string, string>;
 }): Promise<string> {
   const writeId = randomUUID();
   const entry: CommentsJournalEntry = {
@@ -111,6 +132,7 @@ export async function journalComments(args: {
     postconditions: [],
     label: args.label,
     ...(args.undoOf ? { undoOf: args.undoOf } : {}),
+    ...(args.recreated && Object.keys(args.recreated).length ? { recreated: args.recreated } : {}),
     comments: [...args.inverse].reverse(),
   };
   await getJournal().append(entry);
@@ -127,6 +149,8 @@ export interface StepsResult {
   notes: string[];
   /** The inverse of what was sent, in the order it was sent. */
   inverse: CommentStep[];
+  /** Threads and comments posted again: deleted id → new id (none on a dry run). */
+  recreated: Record<string, string>;
 }
 
 const q = (s: string) => `"${excerpt(s)}"`;
@@ -166,6 +190,8 @@ export async function runCommentSteps(args: {
   dryRun?: boolean;
   /** `changed after write W` in refusals. */
   writeId: string;
+  /** Ids earlier undos posted again (deleted id → new id; {@link recreatedIds}). */
+  recreated?: ReadonlyMap<string, string>;
 }): Promise<StepsResult> {
   const { token, fileId, me, dryRun } = args;
   const threads = new Map<string, CommentThread>(
@@ -177,19 +203,36 @@ export async function runCommentSteps(args: {
     if (!cs) comments.set(threadId, (cs = sortByDate(await fetchComments(token, threadId))));
     return cs;
   };
-  const ids = new Map<string, string>();
-  const id = (x: string) => ids.get(x) ?? x;
+  const ids = new Map<string, string>(args.recreated ?? []);
+  // follow the chain: a thread posted again, deleted and posted again…
+  const id = (x: string) => {
+    let cur = x;
+    for (let n = 0; n < 100 && ids.has(cur); n++) cur = ids.get(cur)!;
+    return cur;
+  };
+  const recreated: Record<string, string> = {};
+  const map = (from: string, to: string) => {
+    ids.set(from, to);
+    if (!dryRun) recreated[from] = to;
+  };
   let fresh = 0;
   const newId = () => `(new ${++fresh})`;
-  const out: StepsResult = { lines: [], refused: [], notes: [], inverse: [] };
+  const out: StepsResult = { lines: [], refused: [], notes: [], inverse: [], recreated };
   const changed = (what: string) =>
     out.refused.push(`changed after write ${args.writeId}: ${what}`);
   const ref = (t: CommentThread, cs: readonly Comment[], c: { id: string }) =>
     `#${t.seqn}.${cs.findIndex((x) => x.id === c.id) + 1}`;
   const now = new Date().toISOString();
 
+  const followed = new Set<string>();
   for (const step of args.steps) {
     const t = threads.get(id(step.threadId));
+    if (t && t.id !== step.threadId && step.op !== 'restore-thread' && !followed.has(t.id)) {
+      followed.add(t.id);
+      out.notes.push(
+        `thread #${step.seqn} was deleted and posted again as #${t.seqn}: this undo acts on #${t.seqn}`,
+      );
+    }
     if (!t && step.op !== 'restore-thread') {
       changed(`thread #${step.seqn} was deleted since: ${describe(step)} not undone`);
       continue;
@@ -324,7 +367,7 @@ export async function runCommentSteps(args: {
                 content: step.content,
                 mentions: mentionIds(step.content),
               });
-          ids.set(step.commentId, made.id);
+          map(step.commentId, made.id);
           cs.push({
             id: made.id,
             threadId: t!.id,
@@ -361,8 +404,8 @@ export async function runCommentSteps(args: {
                 content: first.content,
                 mentions: mentionIds(first.content),
               });
-          ids.set(step.threadId, made.id);
-          ids.set(first.id, made.commentId);
+          map(step.threadId, made.id);
+          map(first.id, made.commentId);
           const label = dryRun ? `a new thread` : `thread #${made.seqn} ${made.id}`;
           const kept: StepComment[] = [{ id: made.commentId, content: first.content }];
           const skipped: StepComment[] = [];
@@ -382,7 +425,7 @@ export async function runCommentSteps(args: {
                   content: c.content,
                   mentions: mentionIds(c.content),
                 });
-            ids.set(c.id, r.id);
+            map(c.id, r.id);
             kept.push({ id: r.id, content: c.content });
           }
           if (step.resolved && !dryRun) await setThreadResolved(token, made.id, true);
@@ -488,6 +531,7 @@ export async function undoCommentsWrite(args: {
     me: args.me,
     dryRun: args.dryRun,
     writeId,
+    recreated: recreatedIds(entries),
   });
   warnings.push(...res.refused, ...res.notes);
   const sent = res.inverse.length;
@@ -504,6 +548,7 @@ export async function undoCommentsWrite(args: {
       inverse: res.inverse,
       label: `undo ${writeId}`,
       undoOf: writeId,
+      recreated: res.recreated,
     });
     status = `${res.refused.length ? `partly undone (${res.refused.length} part(s) not undone, see warnings)` : 'undone'} · writeId ${redo} (undo it to redo)`;
   }

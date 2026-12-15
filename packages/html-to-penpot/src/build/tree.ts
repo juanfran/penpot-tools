@@ -1297,7 +1297,7 @@ function shortSrc(src: string): string {
  * svg's box; on an axis that is not fixed (`data-sizing`) the drawing's
  * bounds stay its box, warned.
  */
-function keepSvgBox(
+export function keepSvgBox(
   root: ShapeRecord,
   box: { x: number; y: number; width: number; height: number },
   warn: (m: string) => void,

@@ -69,4 +69,48 @@ describe('F3: a bare path keeps its svg box in a layout', () => {
     });
     expect(again.changes).toEqual([]);
   });
+
+  it('a patch adds a new <svg data-type="path"> as the same bare path (verifier 284a4b8 B)', async () => {
+    const { file } = cardFile();
+    const base = `<div data-name="Btns" style="box-sizing:border-box;width:400px;padding:20px;display:flex;flex-direction:column;gap:12px;align-items:flex-start">
+${btn('Wrapped', ICON.replace('%NAME%', 'Arrow wrapped').replace('%TYPE%', ''))}
+<div data-name="Bare" style="display:flex;align-items:center;gap:8px;padding:8px 14px;background:#111827;border-radius:8px"><div data-name="Bare label" style="width:62px;height:20px;background:#fff"></div></div>
+</div>`;
+    const plan = await planMarkupImport({
+      file,
+      pageId: file.pageId,
+      markup: base,
+      position: { x: 0, y: 800 },
+      build: { autoLoadFonts: false },
+    });
+    const lay = await withLayout(file, plan.changes, { measureText: sameSizeText as never });
+    const built = simulate(file, lay.changes).post;
+    const find = (f: typeof built, n: string): Rec =>
+      Object.values(pageObjects(f, file.pageId)).find((o) => o['name'] === n)!;
+    const target = find(built, 'Btns')['id'] as never;
+    const markup = await toEditableMarkup(built, [target], { pageId: file.pageId });
+    const icon = ICON.replace('%NAME%', 'Arrow bare').replace('%TYPE%', 'data-type="path"');
+    const edited = markup.replace(/(<div [^>]*data-name="Bare"[^>]*>)/, `$1${icon}`);
+    expect(edited).not.toBe(markup);
+    const patch = await planMarkupPatch({
+      file: built,
+      pageId: file.pageId,
+      target,
+      markup: edited,
+      measureText: sameSizeText,
+    });
+    const lay2 = await withLayout(built, patch.changes, { measureText: sameSizeText as never });
+    const after = simulate(built, lay2.changes).post;
+    expect(find(after, 'Arrow bare')['type']).toBe('path');
+    const box = (s: Rec) => {
+      const r = s['selrect'] as Record<string, number>;
+      return [r['x'], r['y'], r['width'], r['height']].map((v) => Math.round(v! * 100) / 100);
+    };
+    const [wx, wy, ww, wh] = box(find(after, 'Wrapped'));
+    const [bx, by, bw, bh] = box(find(after, 'Bare'));
+    expect([bw, bh]).toEqual([ww, wh]);
+    const [px, py] = box(find(after, 'Arrow wrapped path'));
+    const [qx, qy] = box(find(after, 'Arrow bare'));
+    expect([qx! - bx!, qy! - by!]).toEqual([px! - wx!, py! - wy!]);
+  });
 });

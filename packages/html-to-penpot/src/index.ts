@@ -50,6 +50,7 @@ export {
 export { prevalidateHtml } from './measure/prevalidate';
 export {
   buildTree,
+  keepSvgBox,
   ROOT_ID,
   type BuildTreeInput,
   type BuildTreeResult,

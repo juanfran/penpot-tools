@@ -64,6 +64,11 @@ const any: Field = { kind: 'any' };
 const req = (f: Field): Field => ({ ...f, required: true });
 const strs = (noun: string): Field => ({ kind: 'strings', noun });
 const oneOf = (...values: string[]): Field => ({ kind: 'string', values });
+/** A ruler guide's axis, worded for agents that think in vertical / horizontal. */
+const guideAxis: Field = {
+  ...oneOf('x', 'y'),
+  noun: '"x": a vertical line at an x position, "y": a horizontal line at a y position',
+};
 const ids: Field = { kind: 'ids' };
 const selector: Field = { kind: 'selector' };
 const placement = { index: num, above: str, below: str, cell: obj };
@@ -353,7 +358,7 @@ const PAGES = {
   'add-guide': {
     fields: {
       pageId: str,
-      axis: req(oneOf('x', 'y')),
+      axis: req(guideAxis),
       position: req(num),
       board: str,
       color: { kind: ['string', 'null'], noun: 'a hex colour or null' },
@@ -477,7 +482,8 @@ export type OpName<T extends OpsTool> = keyof (typeof TABLES)[T] & string;
 const kinds = (f: Field): readonly Kind[] => (Array.isArray(f.kind) ? f.kind : [f.kind as Kind]);
 
 function expected(f: Field): string {
-  if (f.values) return `one of ${f.values.map((v) => `"${v}"`).join(', ')}`;
+  if (f.values)
+    return `one of ${f.values.map((v) => `"${v}"`).join(', ')}${f.noun ? ` (${f.noun})` : ''}`;
   if (f.items) return `an array of ${f.noun ?? 'objects'}`;
   if (f.noun && !Array.isArray(f.kind) && f.kind === 'string') return f.noun;
   return kinds(f)

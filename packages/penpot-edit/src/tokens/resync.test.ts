@@ -252,6 +252,24 @@ describe('token re-sync', () => {
   });
 });
 
+describe('undoing a write that added tokens and then edited their set', () => {
+  it('create-token + update-set is undone (the tokens the undo deletes are not "wiped")', async () => {
+    const s = setup();
+    const before = structuredClone((await s.store.get(s.f.id)).tokens);
+    const w = await executeWrite({
+      ...s.common,
+      plan: planTokens(await s.store.get(s.f.id), [
+        { op: 'create-token', set: 'core', name: 'color.extra', type: 'color', value: '#123456' },
+        { op: 'update-set', set: 'core', description: 'with extra' },
+      ]),
+    });
+    expect(w.status).toBe('written');
+    const u = await executeUndo({ ...s.common, writeId: w.writeId });
+    expect(u.status, (u.warnings ?? []).join('\n')).toBe('written');
+    expect(s.client.server(s.f.id).tokens).toEqual(before);
+  });
+});
+
 describe('undoing a write that added tokens layers now link', () => {
   async function imported() {
     const s = setup();
