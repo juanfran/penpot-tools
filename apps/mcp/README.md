@@ -157,8 +157,12 @@ screenshot: Rendered by Penpot (wasm renderer, 3911 ms) (390×844 px)
   `get_screenshot` of it, of a layer it was under at the time or of its page;
   tokens and
   library: `get_page_tokens`; else the session's first read of the file;
-  `find`, `lint` and `get_page_overview` move no base; no
-  read at all: only changes made while the call runs are checked). Layout
+  `find`, `lint`, `get_page_overview` and a `get_html` outline move no base
+  but start the session's reads; no
+  read at all: only changes made while the call runs are checked). Another
+  MCP server or CLI with the same token is someone else, like the editor.
+  Plugin data is checked per key: another writer's value for a key the write
+  sets refuses it, their other keys merge. Layout
   moves (a sibling resized in a flex board) are not conflicts, and after
   writing over a change with `basedOn` later writes of it are not refused.
   What others changed since is

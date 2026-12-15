@@ -158,6 +158,24 @@ decides. Two windows, one answer (failed preconditions, old → new):
   has its own base: it is planned against the snapshot its header names, so
   its hashes already span both windows.
 
+Plugin data merges key by key (a `set-plugin-data` sets one key of one
+namespace), so a write relies on the keys it sets, not on the whole map: its
+preconditions name each key (`pluginDataAttr`, `pluginData:["shared/ns","key"]`)
+on the entity that holds it (a layer, a page, a library entry, or the file:
+precondition kind `file`), in both windows. The foreign log records, for a
+changed `pluginData`, each key that changed, so another writer's value for a
+key we set (or its removal) is a conflict, `plugin data ns.key: "old" →
+"new"`, while their other keys merge with ours. Undo checks the same keys.
+
+**Who is someone else.** Every change the replica did not send itself:
+`update-file` rows with another `sessionId` (each `executeWrite` sends its
+own random one and records its row as ours), and whatever a refetch finds
+that our own writes did not make. Identity is the process's replica store,
+never the profile or token: another MCP server or CLI run with the same
+token, a CI job, a designer in the editor are all someone else (`based-on`
+test "another process of ours"). Within one store, our own writes never
+conflict with the next ones.
+
 `basedOn` is one revision or a function giving each entity its own (`BaseOf`).
 The MCP passes the agent's explicit `basedOn`, else, per entity, its last read
 that showed it (`runtime.ts` `noteRead` / `readBase`): each `get_html` /
@@ -168,9 +186,10 @@ read that showed it (or of its page), or the write of ours that created it
 others') never earn a layer a read that did not show it. Tokens and library
 assets take the last
 `get_page_tokens`; anything else the first read of the file in the session.
-`find`, `lint` and `get_page_overview` never show a layer's fills, strokes or
-opacity and move no base. No read in the session: only the first window, as
-before.
+`find`, `lint`, `get_page_overview` and a `get_html` answered with an outline
+(over `maxChars`) never show a layer's fills, strokes or opacity and move no
+base; they start the session's reads (its first read) all the same. No read
+in the session: only the first window, as before.
 
 **Atomicity.** A tool call is one plan and one `update-file` request; Penpot
 applies a request's `changes` in one transaction (a change it fails on saves

@@ -164,9 +164,9 @@ changed since your read, validates and sends them, and journals the inverse.
 - Someone else may edit at the same time (a designer in Penpot, another
   agent). Each write is checked against what changed since your last read of
   what it touches (get_html / get_screenshot of it, of a parent or of the
-  page; tokens: get_page_tokens; find, lint and get_page_overview do not
-  count; \`basedOn: <revn>\` names another read): an attribute it
-  touches that someone else changed since is refused with old → new
+  page; tokens: get_page_tokens; find, lint and outlines do not count;
+  \`basedOn: <revn>\` names another read): an attribute it touches that
+  someone else changed since is refused with old → new
   (\`changed by someone else since your read\`). Re-read, decide again and
   resend, or resend with \`basedOn\` = the revn it gives to write over it.
   Their other edits are kept and yours goes on top. A markup patch is checked

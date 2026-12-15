@@ -76,14 +76,18 @@ export interface TokensStatusModel {
 export interface Precondition {
   pageId: Uuid;
   shapeId: Uuid;
-  /** Attribute names covered by the hash. Empty = "the shape must still exist / not exist". */
+  /**
+   * Attribute names covered by the hash, or attribute paths (`pluginDataAttr`:
+   * one plugin data key). Empty = "the shape must still exist / not exist".
+   */
   attrs: string[];
   /** Stable hash of those attrs at read time, or `null` meaning "must not exist". */
   hash: string | null;
   /**
    * What `shapeId` names. Default `shape` (then `pageId` is its page). For
    * the other kinds `shapeId` is the entity id and `pageId` is the page id
-   * (`page`), the token set id (`token`) or empty.
+   * (`page`), the token set id (`token`) or empty. `file`: the file's own
+   * attributes (its plugin data), `shapeId` the file id.
    */
   kind?: PreconditionKind;
   /** The hashed values in short form, so a failure can say old vs new. */
@@ -98,7 +102,8 @@ export type PreconditionKind =
   | 'component'
   | 'token'
   | 'token-set'
-  | 'token-theme';
+  | 'token-theme'
+  | 'file';
 
 export interface DiffEntry {
   kind: 'created' | 'modified' | 'deleted' | 'moved';

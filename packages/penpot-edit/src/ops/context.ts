@@ -20,9 +20,15 @@ import {
   type ShapeRecord,
 } from '../apply/util.ts';
 import { diffOf } from '../diff.ts';
-import { ALL_ATTRS, captureEntityPrecondition } from '../preconditions.ts';
+import { entityKey } from '../partition.ts';
+import {
+  ALL_ATTRS,
+  captureEntityPrecondition,
+  lookupEntity,
+  pluginDataEntity,
+} from '../preconditions.ts';
 import { simulate } from '../simulate.ts';
-import type { Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import type { Precondition, PreconditionKind, ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import type { Guide } from './geometry.ts';
 
 export class PlanError extends Error {
@@ -332,6 +338,25 @@ export function finalizePlan(
   }
   for (const [pid, attrs] of pageAttrs)
     preconditions.push(captureEntityPrecondition(original, 'page', pid, pid, [...attrs]));
+  // plugin data: each key written, on the entity that holds it (another
+  // writer's value for that key is a conflict; their other keys merge)
+  const pluginKeys = new Map<
+    string,
+    { kind: PreconditionKind; container: Uuid; id: Uuid; attrs: Set<string> }
+  >();
+  for (const c of changes as unknown as Array<Record<string, unknown>>) {
+    if (c['type'] !== 'set-plugin-data') continue;
+    const ref = pluginDataEntity(c, original);
+    if (!ref || !lookupEntity(original, ref.kind, ref.container, ref.id)) continue;
+    const key = entityKey({ kind: ref.kind, pageId: ref.container, shapeId: ref.id });
+    const t = pluginKeys.get(key) ?? { ...ref, attrs: new Set<string>() };
+    t.attrs.add(ref.attr);
+    pluginKeys.set(key, t);
+  }
+  for (const t of pluginKeys.values())
+    preconditions.push(
+      captureEntityPrecondition(original, t.kind, t.container, t.id, [...t.attrs]),
+    );
   // components a rename / delete rewrites: still the record the plan read
   const components = new Set<Uuid>();
   for (const c of changes as unknown as Array<Record<string, unknown>>)

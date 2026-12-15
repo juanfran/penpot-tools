@@ -754,6 +754,19 @@ describe('concurrent edits since the last read (every write tool)', () => {
     expect(fillOf(fx.ids.button)).toBe('#2e86e4');
   });
 
+  it('a get_html outline (over maxChars) starts the reads, as get_page_overview does', async () => {
+    await setup();
+    const outline = await h!.callTool('get_html', { maxChars: 1000 });
+    expect(outline.text).toMatch(/## Outline/);
+    designerRecolours();
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } }],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/since your read at revn 0: fills: #e4572e → #000000/);
+    expect(fillOf(fx.ids.button)).toBe('#000000');
+  });
+
   it('without any read in the session, only changes after planning are checked', async () => {
     await setup();
     designerRecolours();
@@ -1718,6 +1731,35 @@ describe('upload_media', () => {
         dryRun: true,
       });
       expect(ok.isError, ok.text).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('font given with an image: uploaded as an image, with a warning that font was ignored', async () => {
+    await setup();
+    const dir = await mkdtemp(join(tmpdir(), 'mcp-media-'));
+    try {
+      const png = join(dir, 'pic.png');
+      await writeFile(
+        png,
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]),
+      );
+      const dry = await h!.callTool('upload_media', {
+        paths: [png],
+        font: { family: 'Evil' },
+        dryRun: true,
+      });
+      expect(dry.text).toMatch(
+        /warning: font applies to font files only and was ignored for it: .*pic\.png is an image\. To upload a font/,
+      );
+      const res = await h!.callTool('upload_media', { paths: [png], font: { family: 'Evil' } });
+      expect(res.isError, res.text).toBe(false);
+      expect(res.text).toMatch(/penpot-media:/);
+      expect(res.text).toMatch(/warning: font .*pic\.png is an image, uploaded as an image\./);
+      // no font: no warning
+      const plain = await h!.callTool('upload_media', { paths: [png] });
+      expect(plain.text).not.toMatch(/warning/);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
