@@ -75,6 +75,21 @@ reparent` with `{row:1, column:2, columnSpan:2}`, and `columnSpan:4` on 3
 
 ## Gotchas
 
+- Proof run 2026-12-16, head `df29ad4`, ppv (2.19.5), run
+  `tmp/verify/designer-report/df29ad4/B/20261215-230034-slice-b` (fixtures
+  `tmp/verify/designer-report/df29ad4/B/fx/grid.html`, `grid2.html`,
+  `grid2-final.html`, `gridpatch-steps.json`; `../cells.cjs`, `../geom.mjs`
+  vs `../pgeom.cjs` joined by `../cmpgeom.sh`): `1fr 2fr 120px` with
+  `span 2`, `grid-row: span 2`, `1 / -1`, `2 / span 2`, `grid-row:span 2;
+grid-column:3` import box for box as Chromium (render 0.00 %), the four
+  rows the template lacks warned; a patch moving eight items at once (span
+  ↔ full-row swap, a/b swap, spans moved into cells others left) and adding
+  a lined, a line-less and a row-7 child equals Chromium box for box (the
+  added row is `auto`: the read-back has no `grid-auto-rows`, so its empty
+  child collapses, warned); round trip writes nothing; `undo` restores cells
+  and boxes; `edit` with three `reorder` `cell` ops swaps a span with two
+  singles.
+
 - Proof run 2026-12-15, head `ff30c4f`, ppv (2.19.5), run
   `tmp/verify/designer-report/ff30c4f/B/20261215-215828-slice-b` (fixtures `tmp/verify/designer-report/ff30c4f/B/fx/grid.html`, `grid-patch.json`, `grid-grow.json`;
   `../cells.cjs`, `../geom.mjs` vs `../pgeom.cjs` joined by `../cmpgeom.sh`):

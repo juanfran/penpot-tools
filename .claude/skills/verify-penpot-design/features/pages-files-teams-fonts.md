@@ -157,3 +157,30 @@ listener.log`) and send loopback, `localhost`, `[::1]`, hex / decimal
   team font answers "not available in Penpot" and writes nothing (`edit`
   passes no team catalog; `tokens` apply does), though the copy-to-file
   warning tells the agent to do exactly that.
+- Proof run 2026-12-16, `df29ad4` (evidence
+  `tmp/verify/designer-report/df29ad4/D`, runs `20261215-225947-slice-d`
+  and a hand-made `target-run` for a file in a created team; `m.sh`,
+  `rpc.sh`, `listener.py`, `validate-probe.mjs`): copy-to-page /
+  move-to-page (same ids, main stays main, board guide follows, undo
+  restores order and `mainInstancePage`), copy-to-file across teams (dry run:
+  target revn, media rows, journal unchanged; real: image cloned into a
+  `file_media_object` of the target, main → local component, board guide
+  carried, render shows image and flip; by Penpot link), teams / projects
+  (create, rename, create-file, exact-name confirm, Drafts / default team
+  refused, one op per call), fonts (OTF + TTF paths, public WOFF2 URL with
+  `font.family`; `custom-<id>` + `normal-400` through import, patch, `edit
+set`, library typography, font-family token, typography token, markup
+  copy override and `edit set` inside a copy; Penpot render in the font),
+  delete-font confirm, 15 local / private / encoded / `file:` / `ftp:` /
+  redirect-to-loopback URLs refused dry and real with an empty listener log,
+  `@font-face` to loopback blocked in the measure sandbox. Read-only mode
+  lists no write tool.
+  FAIL (high): undo of a write that made a component main (copy-to-file,
+  or an import with `data-main`) after a layer inside it changed deletes the
+  component but keeps the main: Penpot's `debug.validate()` reports
+  `component-not-found` (`repro-copy.txt`, `repro-general.txt`).
+  FAIL (medium): `components override` takes no font prop (`fontFamily` →
+  "unknown key … did you mean y?", `fontSize` → "unknown shape attribute"),
+  though its docs say props take the names `edit set` reads.
+  Low: a `copy-to-file` to an unknown file id says it looked in the source
+  file and suggests `fileId`.

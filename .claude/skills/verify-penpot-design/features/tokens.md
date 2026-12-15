@@ -259,3 +259,27 @@ x.json` dumps the decoded library, status and applied tokens, `node
   `PTP/Light` comes back 3rd of its group instead of 1st (warned `undo of
   set-token-theme cannot restore token theme order exactly`). CLI `tokens
 sync --activate` and CLI `undo`: pass.
+- Proof run (2026-12-16, `df29ad4`, run `20261215-230004-tokens` in
+  `tmp/verify/designer-report/df29ad4/C/`; `…/C/m.sh <run> <tool> '<json>'|<abs
+file>` one MCP call with its answer, `npx tsx …/C/probes/tokstate.mts
+<fileId>` sets / themes with `[ACTIVE]`, `npx tsx …/C/probes/fulldump.mts
+<fileId> <out.json>` for before / after-undo diffs, `node
+…/C/probes/editor-sets.mjs <fileId> <pageId> <png>` the editor's Tokens
+  panel). Under active `PTP/Light`: single set, Tokens Studio
+  (`value`/`type`) and `format:"multi"` with `activate:true` switch the sets
+  on (themes off, warned); the editor shows "No theme active" with the set
+  checked; a token of it applies with no inactive note and renders;
+  `activate` unset leaves it off (warned with both remedies); `$themes` +
+  `$metadata` activates `Brand/B` next to `PTP/Light`. Undo of a 21-op mix
+  (`mix1.json`: update/create/rename/delete-token, apply, unapply,
+  update-set, rename-set, move-set, delete-set, rename-set-group,
+  create/update/delete/activate-theme, deactivate-set, activate-set,
+  import-dtcg into an existing set, link-matching, update-set after the
+  import) restores the dump except the order of the two `Brand` themes
+  (deleted `Brand/A` comes back after `Brand/B`; warned); redo is
+  byte-identical. Undo of an 11-op mix (`mix2.json`: typography and shadow
+  tokens applied, create-set + update-set, delete-set-group, theme group
+  change, `$themes` import, delete-token `unapply`) is byte-identical. A token
+  write undone after a later `edit set opacity` keeps the opacity. `undo`
+  `dryRun` lists the revert, `revn` and journal unchanged. CLI `tokens sync`
+  default / `--activate` / CLI `undo`: pass.

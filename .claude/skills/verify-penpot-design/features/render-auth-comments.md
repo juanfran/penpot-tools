@@ -138,6 +138,24 @@ points to the MCP.
   does not name the later writeId to undo first; an agent retrying in the
   right order succeeds.
 
+Proof run 2026-12-16, `df29ad4`, run `20261215-230530-cf` (evidence in
+`tmp/verify/designer-report/df29ad4/A/cf/` and `cm/`; proxy
+`probes/cfproxy.mjs` on 9251-9254 (`rpc`, `both`, `empty`, `html-nocf`),
+`probes/one.sh` with `BASE=http://localhost:9251`): rpc challenge and
+`html-nocf` → `Rendered by Penpot`, 0-0.16 % vs `$P render` (`seed`,
+`seed2`, `seed4`); `both` → APPROXIMATE with the proxy diagnosis (caption
+and comments error), images, opaque-image mask, stacked fills 0-0.03 %,
+translucent image mask 4.7 % (caption says so); `empty` → x-client text in
+both; bad token → token text in both. Comments: create / reply / resolve /
+edit undone oldest-first (refused, nothing sent) then in reverse; a
+multi-op create + reply, delete-thread, undo of the create before the
+delete (refused), undo of the delete (re-posted as a new thread), the
+create's undo follows it, redo chain; a second MCP session's reply refuses
+the undo of the thread's creation; comments `dryRun` leaves the journal
+bytes alone; CLI undo of a comments writeId points to the MCP. Every
+process tries `/api/rpc/command/get-profile` first (one challenge per
+process) and then `/api/main/methods/`.
+
 ## Gotchas
 
 - The real Cloudflare may treat headless Chromium loading `render.html`

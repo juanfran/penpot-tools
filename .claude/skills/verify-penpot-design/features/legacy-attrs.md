@@ -128,11 +128,31 @@ on F; render of the duplicate vs source 0 %, editor passes. "Undo target":
 layer-delete undo then page-delete undo (older first), redo of the page
 undo, CLI undo of that redo: rows and ids equal, typed.
 
+Proof run 2026-12-16, `df29ad4`, run `20261215-225959-legacy` (evidence in
+`tmp/verify/designer-report/df29ad4/A/`, probes `probes/` as for `ff30c4f`;
+typed dumps `dump-*.txt`): instantiate (dry run: revn and journal
+unchanged; real), swap, override + reset into "Clean consumer", copies
+typed as the source; fresh-process undo oldest-first refused whole
+(nothing written), then reverse order, a swap undo + redo + undo chain and
+the instantiate undo leave the file empty. Undo of an instantiate after a
+later `edit set` on the copy's root is now refused whole (no empty copy).
+Duplicate (dry run + real) and page duplicate on F, render of the
+duplicate vs source 0 %, editor passes. "Undo target": layer-delete undo,
+strict page-delete undo, its redo and a CLI undo of that redo, byte-equal
+typed. Undoing a `components create` that wrapped two
+boards (fresh process) restores the stamped rows.
+
+- Undo of a **page duplicate** (or a page `create`) after a later write put
+  or changed layers on that page deletes the whole page with them: for the
+  duplicate the answer says "partly undone" and lists the edited layer as
+  kept, but `del-page` still runs; for `create` it says "undone" with no
+  warning. Undo of that undo brings the page back with the later edit.
+  Not legacy-specific (`plain` page in "Clean consumer", calls 54-57).
+
 - Undo of an `instantiate` after a later write changed only the copy's root
   (an `edit set` rename / opacity, or a `reset`, which rewrites the root's
-  `layoutItemHSizing` / `VSizing`) is "partly undone": the children are
-  deleted and the root is kept, an empty component copy
-  (`partial-undo-set.txt`). Not legacy-specific (a plain component does it).
+  `layoutItemHSizing` / `VSizing`) was "partly undone" (an empty component
+  copy) up to `ff30c4f`; from `df29ad4` it is refused whole.
 
 ## Gotchas
 

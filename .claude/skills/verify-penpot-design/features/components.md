@@ -260,3 +260,35 @@ override {width: 260 | "260px" | "260"}` (warned); `"16.25rem"`, `"50%"`,
   lists the duplicate as a variant set with its properties and instantiates
   it; `revn` stays put with the editor open. Undo of an unnamed duplicate
   removes the set and its 4 components.
+- Proof run (2026-12-16, `df29ad4`, runs `20261215-230341-comp` and
+  `20261215-230929-consumer` in `tmp/verify/designer-report/df29ad4/C/`;
+  markup `…/C/fx/set.html` (Kind × Size, nested icon, tokens),
+  `fx/copies.html`, `fx/rowset.html`; `python3 …/C/cp.py <snapshot>` prints
+  each `c-*`/`d-*`/`e-*` copy's width, sizing, touched and label,
+  `python3 …/C/fit.py <snapshot>` lists texts sticking out of their copy,
+  `python3 …/C/dump.py <snapshot> '<root regex>'` a top-level tree,
+  `node …/C/mkpatch.cjs <read.md> <out.json> real 'old=>new'` a patch from a
+  read, `node …/C/probes/editor-eval.mjs <fileId> <pageId>
+…/C/probes/js-ed-copies.js` makes editor copies with long text through the
+  plugin API (variants: `comp.variants.variantComponents()`). Variants of
+  an imported set hug at their own size (S 73×24, M 104×36 in a column set;
+  a row set's S chip 36×18 next to an L 71×41; `width`, class
+  `align-self:stretch`, inline `align-self:stretch`, `width:100%` stay fix /
+  fill). 260 stored `fix` by inline style, `<style>` class, `16.25rem`,
+  `width: 260px ;`, `flex:0 0 260px`, absolute top level, patch (width only,
+  `data-sizing="auto auto"` left), `edit resize` (warned), `components
+override {width: 260 | "260px" | "260"}` (warned); `w-[260px]` and
+  `min-width` warned with the fix; `"16.25rem"` refused (`expected a number
+of px`); `instantiate {width}` refused (unknown field); `edit resize
+{width:"260px"}` refused (must be a number). Sync (`edit set` padding + font
+  size, patch of the main's padding, `sync-consumers` to a linked file) keeps
+  every 260 and re-hugs MCP-, markup- and editor-overridden long labels
+  (`fit.py` 0 bad); renders show whole texts. Duplicate (`name`, unnamed,
+  selector + `count`) then `instantiate`, `add-variant-property`,
+  `add-variant`, `swap` into it, `set-variant-property`,
+  `rename-variant-set` by set id, markup copies, import into it (`target`),
+  a main edit syncing only its copies: pass; by-name ambiguity refused /
+  warned with both set ids; `dryRun` leaves the journal alone; undo right
+  away removes it. Conformance on ppv (throwaway project, deleted): `-t
+"variants|longer text|own size"` 6 passed. `EDITOR PASS`, `revn` and
+  widths unchanged on open.

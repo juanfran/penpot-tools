@@ -148,3 +148,20 @@ flipX` / `flipY` (render mirrored; again = nothing to write; undo exact),
   Low: `move-to-page` drops a board guide's `color` (plain `move` keeps it).
 - The plugin probe needs no `add-profile-plugin` for reads: `ɵloadPlugin`
   with `host: ''` and inline `code` and `content:read` / `library:read`.
+- Proof run 2026-12-16, `df29ad4` (evidence
+  `tmp/verify/designer-report/df29ad4/D`, run `20261215-225947-slice-d`;
+  single `ppv mcp` calls through `m.sh <run> <tool> '<json>'`; plugin probe
+  `plugin-probe.mjs <teamId> <fileId> <pageId> <out.png>`, Penpot's own
+  validator `validate-probe.mjs` (same args; runs `debug.validate()` in the
+  editor)): guides (free + colour, board; board guide followed `move`;
+  `duplicate` copies it), grids (column / square / row with Penpot's
+  schema and defaults; size 0 and `columns` refused), `set flipX` (Penpot
+  render mirrored; again = nothing to write), plugin data on layer (shared
+  - private), page, file, colour, typography, component PASS; a real
+    plugin read every value plus `rulerGuides`, `guides` and `flipX`.
+    FAIL (medium): undoing a board `move` after any other guide of the page
+    changed leaves the board's guide behind (the guides precondition covers
+    the whole page map; warned only as "depends on <pageId>").
+    Low: `add-guide {board:"Card"}` (a name) answers "Card is not a board".
+- `debug.validate()` in the editor (dev frontend build) is Penpot's own file
+  validator: run it after any undo or copy that touches components.

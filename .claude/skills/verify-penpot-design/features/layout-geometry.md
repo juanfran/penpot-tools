@@ -48,6 +48,23 @@ badge.rotation`, `generic.root-on-top`, `visual.card` and `editor.opens`
 
 ## Gotchas
 
+- Proof run 2026-12-16, head `df29ad4`, ppv (2.19.5), run
+  `tmp/verify/designer-report/df29ad4/B/20261215-230034-slice-b` (fixtures
+  `tmp/verify/designer-report/df29ad4/B/fx/flex.html`, `flex2.html`,
+  `flex2-patched.html`, `flex3.html`, `cards.html`,
+  `wrap-readback440.html`, `flexpatch-steps.json`; `../geom.mjs` vs
+  `../pgeom.cjs` joined by `../cmpgeom.sh`): margins + min/max in rows,
+  hugging and fixed columns, `margin-left:auto`, `margin-top:auto`, negative
+  margin, equal-min wrap cards import as Chromium; `flex:1` share gaps in a
+  column warned with both sizes; a patch changing margins / min / max and
+  adding a margin child lands as Chromium; `edit resize` 640 → 440 / 900
+  warns each row whose fill layers now differ, with the sizes Chromium gives
+  the read-back markup (checked) and resize ops. Gaps: a wrap row of `flex:1
+1 140px` items with mixed min / max (`W3` `max-width:150px`, no min) is
+  stored on one line with `W3` 10 px wide where Chromium wraps and draws it
+  150 (warned with both sizes and lines); `flex:1;height:40px` in a hugging
+  column stores 40 tall where Chromium draws 0, no warning.
+
 - Proof run 2026-12-15, head `ff30c4f`, ppv (2.19.5), run
   `tmp/verify/designer-report/ff30c4f/B/20261215-215828-slice-b` (fixtures `tmp/verify/designer-report/ff30c4f/B/fx/flex.html`, `flex2.html`, `flex-patch.json`;
   `NOBASE=1 ../geom.mjs` vs `../pgeom.cjs` joined by `../cmpgeom.sh`):

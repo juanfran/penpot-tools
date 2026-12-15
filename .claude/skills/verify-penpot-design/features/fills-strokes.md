@@ -56,6 +56,30 @@ Fixtures used in the proof run are in
 
 ## Gotchas
 
+- Proof run 2026-12-16, head `df29ad4`, ppv (2.19.5), run
+  `tmp/verify/designer-report/df29ad4/B/20261215-230034-slice-b` (fixtures
+  `tmp/verify/designer-report/df29ad4/B/fx/`: `fills.html`, `fills-after.html`,
+  `strokes.html`, `svg.html`, `dropped.html`; step lists `rt-steps.json`,
+  `patch-steps.json`, `svgpatch-steps.json`, `svgdup-steps.json`,
+  `strokes2-steps.json`, `dropped-steps.json`, `dropped2-steps.json`;
+  `../copy.cjs` + `../bb.cjs` turn an editable read into an import):
+  transparent stops keep their colour on import (rgba, keyword, radial,
+  hsla, SVG `stop-opacity`) and patch (`transparent`, `#rrggbbaa`,
+  `hsl(… / 0)`, `rgb(… / 0)`), every gradient fill `fillOpacity: 1` (`edit
+set fills` without it too; `fillOpacity: null` refused with "expected
+  number"), stacked fills in CSS order; render = reference 0.00 % import and
+  patch. Strokes: border + outline + ring + `data-strokes`; a patch adds,
+  edits, removes entries, a gradient stroke, an outline after the border,
+  changes the border keeping the rest; caps from `stroke-linecap` /
+  `marker-end` / `cap-end:` in import and patch, a new `<svg
+data-type="path">` with a marker in a patch. SVG: the editable read-back
+  re-imported (with `*{box-sizing:border-box}`) gives the same boxes and
+  paints, straight lines included; read-back forms pasted as new elements in
+  a patch keep their size; edits inside them patch the path; round trips
+  write nothing. Dropped CSS warned in import and patch (`<style>` in a patch
+  refused). The editable read-back imported as is (no border-box) grows by
+  the padding, warned as content-box.
+
 - Proof run 2026-12-15, head `ff30c4f`, ppv (2.19.5), run
   `tmp/verify/designer-report/ff30c4f/B/20261215-215828-slice-b` (fixtures `tmp/verify/designer-report/ff30c4f/B/fx/`: `fills.html`, `fills-after.html`,
   `strokes.html`, `svg.html`, `dropped.html`; patches built with
