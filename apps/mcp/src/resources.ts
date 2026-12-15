@@ -334,7 +334,8 @@ written (one note per write).
 Wrappers it adds: an \`<svg>\` is a clipping board (the svg's box, named
 after the svg) holding its paths (unnamed ones are "<svg name> path",
 "<svg name> path 2"…; \`data-type="path"\` on a one-path svg imports a bare
-path), and a rotated / transformed item of a flex or grid board is a
+path; in a flex/grid board its margins hold the svg's box, so a 20px icon
+still takes 20px), and a rotated / transformed item of a flex or grid board is a
 "<name> (layout box)" board (the CSS box Penpot lays out) holding the
 transformed layer. To edit them, target the child: the path, the rotated
 layer (\`find\` / selectors by its own name). Fills / strokes / caps set on
@@ -412,6 +413,11 @@ padding, so a stretched layer with a negative margin is imported fixed
   children of a hugging parent (Penpot sizes them by their min or siblings,
   not their content).
 - As in the editor, a parent that hugs an axis a child now fills becomes \`fix\` at its size (and a board set to hug fixes its fill children), warned.
+- \`flex:1\` siblings with a \`min-\`/\`max-width\` (import and patch, wrapping
+  rows line by line): Penpot shares fill space from each min size, CSS from
+  the flex-basis. Items the browser holds at their min / max are stored
+  fixed at that size (the read-back shows a px width); any other difference
+  is warned per board with both sizes: give those a fixed width.
 `;
 
 const COMPONENTS_GUIDE = `# Components and variants
