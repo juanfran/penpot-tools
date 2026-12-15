@@ -8,7 +8,7 @@ import { buildPenpotFontsCss, convertPage, convertShape } from '@penpot-tools/co
 import type { ConverterContext } from '@penpot-tools/converter';
 import { extractTokens, tokensToCss } from '@penpot-tools/converter/tokens';
 import type { Page, Shape } from '@penpot-tools/converter/types';
-import type { ReplicaFile } from '@penpot-tools/penpot-edit';
+import { writeRenderer, type ReplicaFile } from '@penpot-tools/penpot-edit';
 import { approximateCaveats, imageIdsOf, inlineImages, layersUnder } from './approx-images.ts';
 import { imageUrlFor } from './penpot-api.ts';
 import { canRenderWithPenpot } from './render/capabilities.ts';
@@ -269,6 +269,7 @@ async function converterShot(
     tokens,
     format: false,
     inferWrapFromPositions: true,
+    renderer: await writeRenderer(req.ctx.client, file.teamId as never),
   };
   const shape = req.ids.length === 1 ? (page.objects[req.ids[0]!] as Shape | undefined) : undefined;
   const { html, fonts } = shape

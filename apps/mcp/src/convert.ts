@@ -22,6 +22,7 @@ import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
 import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
 import {
   engine,
+  fileRenderer,
   layersUnder,
   linkedLibraries,
   loadPage as fetchPage,
@@ -76,6 +77,7 @@ export async function convertPageToHtml(
     tokens,
     format: false,
     inferWrapFromPositions: true,
+    renderer: await fileRenderer(token, fileId),
   };
   const { html, fonts } = await convertPage(page, ctx);
   return {
@@ -110,6 +112,7 @@ export async function convertShapeToHtml(
     tokens,
     format: false,
     inferWrapFromPositions: true,
+    renderer: await fileRenderer(token, fileId),
   };
   const { html, fonts } = await convertShape(shape, page.objects, ctx);
   return {
@@ -198,6 +201,7 @@ export async function convertShapeToCode(
   const ctx: ConverterContext = {
     resolveImageUrl: imageUrlFor,
     tokens,
+    renderer: await fileRenderer(token, fileId),
   };
   const [rules, library] = await Promise.all([
     readSemanticsFromDisk(fileId),
@@ -282,6 +286,7 @@ export async function convertPageToCode(
   const ctx: ConverterContext = {
     resolveImageUrl: imageUrlFor,
     tokens,
+    renderer: await fileRenderer(token, fileId),
   };
   const [rules, library] = await Promise.all([
     readSemanticsFromDisk(fileId),
