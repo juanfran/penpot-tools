@@ -134,3 +134,17 @@ added]`, `~ color "Brand" [pluginData my-plugin]`.
 - Raw `update-file` probes that set keyword-valued attributes (`grids`
   `type`) need a transit body (`Content-Type: application/transit+json`):
   JSON leaves `"row"` a string and Penpot answers 500 `invalid shape`.
+- Proof run 2026-12-15, `ff30c4f` (evidence
+  `tmp/verify/designer-report/ff30c4f/D`, run `20261215-215813-slice-d`,
+  single `ppv mcp` calls with args in `args/`; plugin probe
+  `plugin-probe.mjs <teamId> <fileId> <pageId> <out.png>`, inline plugin with
+  `pluginId 11111111-2222-3333-4444-555555555555`): guides (free, board +
+  colour), grids (column + square, Penpot's schema and defaults), `set
+flipX` / `flipY` (render mirrored; again = nothing to write; undo exact),
+  plugin data on layer (shared + private), page, file, colour, typography,
+  component PASS; transit shows `:shared/my-plugin` / `:plugin/<uuid>`; a
+  real plugin read every value; dry runs left revn alone; undo of each, then
+  undo of the undo, restored them; editor shows guides, grids, flip.
+  Low: `move-to-page` drops a board guide's `color` (plain `move` keeps it).
+- The plugin probe needs no `add-profile-plugin` for reads: `ɵloadPlugin`
+  with `host: ''` and inline `code` and `content:read` / `library:read`.

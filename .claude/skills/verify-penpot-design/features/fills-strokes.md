@@ -56,6 +56,28 @@ Fixtures used in the proof run are in
 
 ## Gotchas
 
+- Proof run 2026-12-15, head `ff30c4f`, ppv (2.19.5), run
+  `tmp/verify/designer-report/ff30c4f/B/20261215-215828-slice-b` (fixtures `tmp/verify/designer-report/ff30c4f/B/fx/`: `fills.html`, `fills-after.html`,
+  `strokes.html`, `svg.html`, `dropped.html`; patches built with
+  `../patch.cjs <get_html.md> <out.json> old new …`, `../show.cjs` prints
+  paints): transparent stops keep their colour on import (rgba, keyword,
+  45deg, radial, hsla) and patch (`transparent`, `#rrggbbaa`, `hsl(… / 0)`,
+  `rgb(… / 0)`), every gradient fill `fillOpacity: 1` (`edit set fills`
+  without it too), stacked fills in CSS order; render = reference 0.53 % on
+  import and patch (only the third-hue transparent mid stop differs). Strokes:
+  border + outline + ring + `data-strokes` on import; a patch adds two strokes
+  (one gradient), edits and removes entries, adds an outline to a ring; caps
+  from `stroke-linecap` + `marker-end` and `cap-start:`/`cap-end:`; a new
+  `<svg data-type="path">` with caps in a patch writes a bare path whose
+  margins hold the svg box. SVG: board + `<name> path`, bare path, group,
+  "(layout box)"; `set` on the svg board warns with the path id; a path
+  selector missing the "(layout box)" gets did-you-mean. Dropped CSS warned in
+  import and patch. Fail: a straight bare path in a flex board (a divider, an
+  arrow) is read back as `height:0.01px` with a 32.01-tall `viewBox`: the
+  browser draws nothing and importing the read-back (`fx/strokes-copy.html`,
+  `fx/svg-copy.html`) collapses the path to a 0.01 × 0.01 point
+  (`render-copy.png`, `render-svgcopy.png`).
+
 - Proof run 2026-12-15, head `284a4b8`, ppv (2.19.5), run
   `tmp/verify/designer-report/284a4b8/B/20261215-211642-slice-b` (fixtures `tmp/verify/designer-report/284a4b8/B/fx/`: `fills.html`,
   `fills-after.html`, `strokes.html`, `svg.html`, `dropped.html`; step lists

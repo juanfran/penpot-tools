@@ -48,6 +48,18 @@ badge.rotation`, `generic.root-on-top`, `visual.card` and `editor.opens`
 
 ## Gotchas
 
+- Proof run 2026-12-15, head `ff30c4f`, ppv (2.19.5), run
+  `tmp/verify/designer-report/ff30c4f/B/20261215-215828-slice-b` (fixtures `tmp/verify/designer-report/ff30c4f/B/fx/flex.html`, `flex2.html`, `flex-patch.json`;
+  `NOBASE=1 ../geom.mjs` vs `../pgeom.cjs` joined by `../cmpgeom.sh`):
+  margins + min/max in rows, a centred row, a hug column, a wrap row and
+  block flow import box for box as Chromium (the wrap `flex:1` pair with
+  unequal mins warned with both sizes); `edit resize` 300 (`R1 b` 0.01 as in
+  Chromium, warned) and 900 match; a patch adding margin + min/max children
+  to a row and a column and changing margins lands as Chromium. Gap still
+  open: at 440 `R1 a` / `R1 b` (`flex:1;min-width:120px` /
+  `flex:1;max-width:90px`) store 190 / 70 vs Chromium 170 / 90 with no
+  warning.
+
 - Proof run 2026-12-15, head `284a4b8`, ppv (2.19.5), run
   `tmp/verify/designer-report/284a4b8/B/20261215-211642-slice-b` (fixtures `tmp/verify/designer-report/284a4b8/B/fx/flex.html`,
   `flex{300,440,900}.html`, `flex-after.html`, `flex-patch-steps.json`,

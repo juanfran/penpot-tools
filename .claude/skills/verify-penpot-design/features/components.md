@@ -228,3 +228,35 @@ set's name` (the container is renamed, its mains are not). Undo of a
   `add-variant-property`, `instantiate`, `swap` into the duplicate, a
   duplicate main edit syncing only its copies, markup copies of the named
   duplicate, `dryRun` (journal unchanged) and undo right away all pass.
+- Proof run (2026-12-15, `ff30c4f`, runs `20261215-220215-comp-width`,
+  `20261215-220419-comp-sync` (published as a library) and
+  `20261215-220921-consumer` in `tmp/verify/designer-report/ff30c4f/C/`;
+  markup `…/C/probes/comp-seed.html`, `comp-copies.html`,
+  `sync-copies.html`; `python3 …/C/probes/shapes.py <snapshot> <names…>`
+  prints width / sizing / touched, `python3 …/C/probes/fit.py <snapshot>`
+  checks every copy's text fits its root, `python3 …/C/probes/comps.py
+<snapshot>` lists components / sets). 260 stored `fix` by inline style,
+  `<style>` class, a variant copy, top-level absolute, patch (`width:` only,
+  `data-sizing="auto auto"` left), `edit resize` (warned), `components
+override {width: 260 | "260px" | "260"}` (warned); `"16.25rem"`, `"50%"`,
+  `"fill"` refused with `expected a number of px (e.g. 260)`; `min-width`
+  and `w-[260px]` warned with the fix. Render and editor (`revn` unchanged)
+  keep every 260.
+- Editor-made copies through the Plugin API without UI clicks:
+  `node …/C/probes/editor-eval.mjs <fileId> <pageId> <js file> [png]` opens
+  the workspace and evaluates; the JS takes
+  `app.plugins.api.create_context(app.plugins.register.mcp_plugin_id)` as
+  `penpot` (the official MCP's own API: `comp.instance()`,
+  `text.characters = …`, `penpot.library.connected.find(l => l.name === …)`
+  — `connected[0]` is the file itself). Main padding + fill, font size, and a
+  patch of padding + font size + main text re-hug every MCP- and
+  editor-overridden copy (fit.py 0 bad), same file and `sync-consumers`; the
+  render shows whole texts; editor open leaves `revn` and widths alone.
+- Duplicate with `name` and without; by-name `instantiate` after an unnamed
+  duplicate refused listing both set ids; `instantiate` + `switch-variant` +
+  `override` text, `add-variant`, `add-variant-property`,
+  `rename-variant-set` by set id, a markup copy of the renamed set, import of
+  a new variant into it (`target` = set id): pass. The editor's Plugin API
+  lists the duplicate as a variant set with its properties and instantiates
+  it; `revn` stays put with the editor open. Undo of an unnamed duplicate
+  removes the set and its 4 components.

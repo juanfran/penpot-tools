@@ -137,3 +137,23 @@ listener.log`) and send loopback, `localhost`, `[::1]`, hex / decimal
   kept), as the README documents.
 - `get-projects` still lists a deleted project (Penpot stamps `deleted_at`
   with the purge date): check `deleted_at` in Postgres, not the list.
+- Proof run 2026-12-15, `ff30c4f` (evidence
+  `tmp/verify/designer-report/ff30c4f/D`, run `20261215-215813-slice-d`,
+  single `ppv mcp` calls; `rpc.sh <method> <json>` for Penpot checks):
+  copy-to-page (new ids, flip and plugin data kept), move-to-page of a main
+  (same ids, `mainInstancePage` follows) and its undo; copy-to-file across
+  teams (dry run: target revn, media rows, journal unchanged; real: image
+  cloned into a `file_media_object` of the target, main → local component,
+  Penpot render shows both boards; undo by writeId alone); team / project
+  create, rename, create-file, delete with exact-name confirm (missing /
+  wrong confirm refused, dry run says what goes, default team refused,
+  project soft-deleted with `deleted_at`); font upload (TTF path, public
+  WOFF2 URL with `font.family`, again = not re-uploaded), `custom-<id>` +
+  `normal-700` in import, patch and typographies, Penpot render and editor
+  in the font; copy-to-file of a custom-font text maps to the target team's
+  same-family font, else `sourcesanspro` with a warning; delete-font
+  confirm; 9 local / private / encoded-IP / `file:` URLs refused. Read-only
+  mode lists no write tool. FAIL (medium): `edit` `set {fontFamily}` with a
+  team font answers "not available in Penpot" and writes nothing (`edit`
+  passes no team catalog; `tokens` apply does), though the copy-to-file
+  warning tells the agent to do exactly that.

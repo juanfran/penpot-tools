@@ -112,6 +112,28 @@ duplicate, delete + fresh undo keep `nil`. Dry runs leave the journal alone.
 Undeclared keys outside `LEGACY_ATTR_TYPES` lose their Transit type on a
 copy (keyword → string, uuid → string, set → array).
 
+Proof run 2026-12-15, `ff30c4f`, run `20261215-220310-legacy` (evidence in
+`tmp/verify/designer-report/ff30c4f/A/`, probes `probes/` as for `284a4b8`;
+typed dumps `dump-*.txt`): old keys (and keyword / uuid / set keys outside
+the known list, and null-valued keys) stamped on "Old DS" and the run file;
+instantiate (dry run: journal and revn unchanged; real), a second instance,
+swap, override + reset into "Clean consumer", each a fresh `ppv mcp`
+process: copies typed as the source except the out-of-list keys (string /
+array, documented). Fresh-process undo out of order (swap first, then the
+first instantiate) and its redo, then reverse order (reset, override,
+instantiate, swap redo, second instantiate): file back to empty, copy rows
+equal to right after instantiate. Duplicate (dry run + real), page
+duplicate, rename, get_html patch (unchanged → nothing; edited → written)
+on F; render of the duplicate vs source 0 %, editor passes. "Undo target":
+layer-delete undo then page-delete undo (older first), redo of the page
+undo, CLI undo of that redo: rows and ids equal, typed.
+
+- Undo of an `instantiate` after a later write changed only the copy's root
+  (an `edit set` rename / opacity, or a `reset`, which rewrites the root's
+  `layoutItemHSizing` / `VSizing`) is "partly undone": the children are
+  deleted and the root is kept, an empty component copy
+  (`partial-undo-set.txt`). Not legacy-specific (a plain component does it).
+
 ## Gotchas
 
 - Test instantiate / swap / undo on a file where no other layer carries the

@@ -239,3 +239,23 @@ x.json` dumps the decoded library, status and applied tokens, `node
   `update-set`, `import-dtcg` + `update-set` (the restore re-adds the token,
   the inverse create then deletes it, and `simulate`'s wipe guard counts it
   as lost). `update-set` first, or alone, undoes fine.
+- Proof run (2026-12-15, `ff30c4f`, run `20261215-215817-tokens-import` in
+  `tmp/verify/designer-report/ff30c4f/C/`; `npx tsx …/C/probes/tokstate.mts
+<fileId>` prints sets / themes with `[ACTIVE]` from the decoded
+  `tokensStatus`; `npx tsx …/C/probes/fulldump.mts <fileId> <out.json>`
+  dumps library (ids), status and layers' token attrs for before / after-undo
+  diffs; `node …/C/probes/editor-sets.mjs <fileId> <pageId>` reads the
+  editor's set checkboxes). Single-set and `format:"multi"` imports with
+  `activate:true` under `PTP/Light`: sets on, theme off (warned); the
+  editor's Tokens panel shows "No theme active" and core / light / imported
+  checked. Undo of a 16-op mixed write (create/update/rename/delete-token,
+  create/update/move/rename-set, create/update/activate/delete-theme, apply,
+  unapply, import-dtcg) and of `create-token` + `update-set` +
+  `import-dtcg` into an existing set + `update-set` restores the dump
+  byte-identically; redo works; undo over a later `update-token` refused
+  (`revn` unchanged). A second mix (delete-theme, update-theme group/name,
+  set toggles, link-matching, `$themes` import, rename-set-group,
+  delete-set) restores everything but the theme order: the deleted
+  `PTP/Light` comes back 3rd of its group instead of 1st (warned `undo of
+  set-token-theme cannot restore token theme order exactly`). CLI `tokens
+sync --activate` and CLI `undo`: pass.

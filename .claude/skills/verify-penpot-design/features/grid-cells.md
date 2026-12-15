@@ -75,6 +75,17 @@ reparent` with `{row:1, column:2, columnSpan:2}`, and `columnSpan:4` on 3
 
 ## Gotchas
 
+- Proof run 2026-12-15, head `ff30c4f`, ppv (2.19.5), run
+  `tmp/verify/designer-report/ff30c4f/B/20261215-215828-slice-b` (fixtures `tmp/verify/designer-report/ff30c4f/B/fx/grid.html`, `grid-patch.json`, `grid-grow.json`;
+  `../cells.cjs`, `../geom.mjs` vs `../pgeom.cjs` joined by `../cmpgeom.sh`):
+  `1fr 2fr 120px` with `span 2`, `grid-row: span 2`, `1 / -1`,
+  `2 / span 2` and a row-locked item import box for box as Chromium, the two
+  rows the template lacks warned; a patch moving six items at once (span
+  swap, a span into cells another left) and adding a lined and a line-less
+  child writes with no warning and equals Chromium (render 0.00 %); `undo`
+  restores the cells; a patch adding `grid-row:7` and a `span 3` warns the
+  added rows; `edit` two `reorder` `cell` ops swap a span with a single.
+
 - Proof run 2026-12-15, head `284a4b8`, ppv (2.19.5), run
   `tmp/verify/designer-report/284a4b8/B/20261215-211642-slice-b` (fixtures `tmp/verify/designer-report/284a4b8/B/fx/grid.html`,
   `grid2.html`, `grid-after.html`, `biggrid.html` (300 seeded random items),

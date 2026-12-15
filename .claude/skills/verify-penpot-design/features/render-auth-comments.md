@@ -115,6 +115,29 @@ token text.
   then refused ("thread #N was deleted since"), leaving #M. Undoing the
   undo (redo of the delete) removes #M.
 
+Proof run 2026-12-15, `ff30c4f`, run `20261215-215837-cf` (evidence in
+`tmp/verify/designer-report/ff30c4f/A/cf/` and `cm/`; proxy
+`probes/cfproxy.mjs` on 9231-9234 (`rpc`, `both`, `empty`, `html-nocf`);
+`probes/client3.mts` is `client2.mts` with `WIDS=<file>` keeping labelled
+writeIds across processes, `probes/one.sh <scenario> <label> <tool> <json>
+[undo-of-label]` runs one call per fresh MCP process): rpc challenge and
+`html-nocf` → `Rendered by Penpot`, 0 % vs `$P render`; `both` → APPROXIMATE
+with the proxy diagnosis, images, opaque-image mask, stacked fills
+(`seed.html`, `seed2.html`) and stretched / faded / rotated / clipped
+images and gradient + image + gradient (`seed4.html`) 0-0.03 % vs Penpot;
+translucent image mask 4.7 % (caption says so); `seed3.html` 2 px margin.
+Comment undo orders, one fresh process per call: oldest first (refused,
+nothing sent, then works once the later writes are undone), mixed, reverse,
+multi-op call, delete + delete-thread undone in either order, redo chain
+(undo of each undo), an original writeId undone again after its redo (acts
+on the re-posted thread, warns). `empty` → x-client text; bad token →
+token text (comments and get_screenshot); CLI undo of a comments writeId
+points to the MCP.
+
+- A refused comment undo ("#1.2 added by …", "thread #5 was deleted since")
+  does not name the later writeId to undo first; an agent retrying in the
+  right order succeeds.
+
 ## Gotchas
 
 - The real Cloudflare may treat headless Chromium loading `render.html`
