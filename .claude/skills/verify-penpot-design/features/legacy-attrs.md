@@ -67,6 +67,19 @@ instantiate passes. Fresh-process undo of a **page delete** (and so a redo
 that re-adds a page) is refused, MCP and CLI: `add-page` objects are not
 noted (`noteStoredChanges` reads `add-obj` / `mod-obj` only).
 
+Proof run 2026-12-15, `8ca3e6f`, run `20261215-163851-legacy` (evidence in
+`tmp/verify/designer-report/8ca3e6f/A/`, typed dumps `dump-*.txt`, probes
+`probes/` as above plus `ids.mts`): old keys stamped on the library mains
+_before_ `components create` (that works too); instantiate (dry run and
+real), swap, override + reset into "Clean consumer", duplicate, page
+duplicate, rename and a get_html patch (unchanged → nothing written; edited
+→ written) all keep the keys typed as the source; render of the duplicate
+equals the source (0 %), editor passes. Fresh-process undo of reset,
+override, swap and instantiate; strict layer-delete undo; strict **page
+delete** undo now passes (P2 byte-identical, typed), and so does its redo
+plus a CLI `undo` of that redo. Null-valued old keys (`addnull.mts`):
+duplicate, delete, fresh-process undo keep `nil`.
+
 ## Gotchas
 
 - Test instantiate / swap / undo on a file where no other layer carries the

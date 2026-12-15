@@ -75,6 +75,20 @@ reparent` with `{row:1, column:2, columnSpan:2}`, and `columnSpan:4` on 3
 
 ## Gotchas
 
+- Proof run 2026-12-15, head `8ca3e6f`, ppv (2.19.5), run
+  `tmp/verify/designer-report/8ca3e6f/B/20261215-163837-slice-b` (fixtures `../fx/grid*.html`, `grid-patch.json`,
+  `grid-patch2.json`, `grid-taken.json`; `../cells.cjs`, `../geom.mjs <html>
+<root>` (Chromium boxes), `../pgeom.cjs <snapshot> <root>`): two
+  `1fr 2fr 120px` grids with spans, `1 / -1`, row 5 past the auto rows import
+  box for box as Chromium; template too short → tracks added with a warning;
+  a patch moving six items at once (span swap, row cycle) writes with no
+  warning and equals Chromium; a patch adding a row warns; a new grid child
+  without a size is stored `fill` (stretch) and later moves and `edit resize`
+  800 → 420 keep every column (render = reference 0.21 %); `edit` two-`reorder`
+  swap; taken cell → next free cell, warned. Gap: `get_html` of a grid child
+  omits its `min-*` / `max-*` (`frame.ts` grid branch), so the read-back
+  renders differently in a browser.
+
 - Proof run 2026-12-15, head `c1c8e65`, ppv (2.19.5), run
   `tmp/verify/designer-report/c1c8e65/B/20261215-153124-slice-b` (fixtures
   `../fx/grid*.html`, `grid-patch.json`, `grid-patch2.json`,

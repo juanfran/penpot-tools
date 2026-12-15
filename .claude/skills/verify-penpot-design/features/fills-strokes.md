@@ -56,6 +56,25 @@ Fixtures used in the proof run are in
 
 ## Gotchas
 
+- Proof run 2026-12-15, head `8ca3e6f`, ppv (2.19.5), run
+  `tmp/verify/designer-report/8ca3e6f/B/20261215-163837-slice-b` (fixtures in `../fx/`: `fills.html`, `fills-patch.json`,
+  `strokes.html`, `strokes-patch.json`, `svg.html`, `svgbtn.html`,
+  `dropped.html`, `dropped-patch*.json`; `../show.cjs <snapshot> <root>
+fills,strokes` prints paints): import and patch keep transparent stops'
+  colour (rgba, keyword, radial, hsla, `.5`, `#rrggbbaa`, `hsl(… / 0)`),
+  every gradient fill at `fillOpacity: 1` (`edit set fills` without it too),
+  stacked fills in CSS order; render = reference 0.00 % for import and patch,
+  `45deg` / `135deg` on 352×80 included (SVG renderer). Strokes: outline /
+  ring / `data-strokes` on import; a patch adds, edits, removes extra strokes
+  and a gradient stroke; caps from `stroke-linecap` + `marker-end`, unknown
+  cap refused with the list; `outline` in a patch warned towards
+  `data-strokes`. Every dropped CSS (conic, `::before/::after`, `clip-path`,
+  `mask`, span background, `background-size`) warned in import and patch
+  (`<style>` in a patch is refused). Gaps: `<svg data-type="path">` in a flex
+  row loses the svg's box silently (`svgbtn.html`: button 109.67×32 vs the
+  browser's 118×36); a new `<span>` with a background in a patch also gets a
+  false `<span> "" … created as a board` warning.
+
 - Proof run 2026-12-15, head `c1c8e65`, ppv (2.19.5), run
   `tmp/verify/designer-report/c1c8e65/B/20261215-153124-slice-b` (fixtures in
   `../fx/`: `fills.html`, `angle.html`, `fills-patch.json`, `strokes.html`,

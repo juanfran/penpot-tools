@@ -55,6 +55,25 @@ stacked fills match `$P render`; empty 403 → x-client text in both; bad
 token → token text. Comments still have no `undo` (a "to take back" call
 instead).
 
+Proof run 2026-12-15, `8ca3e6f`, run `20261215-164255-cf-render` (evidence
+in `tmp/verify/designer-report/8ca3e6f/A/cf/`; `probes/client2.mts` is
+`client.mts` with `JOURNAL=<dir>` to share a journal between processes):
+rpc-route challenge → `Rendered by Penpot`, 0 % vs `$P render`; comments
+create / reply / resolve / edit / delete-thread, and `undo({writeId})` of
+each in the same process and in a fresh one (delete-thread comes back as a
+new thread at its old pin, with a warning); a reply someone adds in Penpot
+meanwhile → the undo is refused with old → new, nothing sent; a second undo
+of the same writeId is refused; comments `dryRun` leaves the journal alone;
+the CLI answers a comments writeId with "undo it with the MCP's undo tool".
+`html-nocf` (HTML 403 without `cf-mitigated`) also falls back and renders.
+Both routes → APPROXIMATE with the proxy diagnosis; images, a circle mask
+over an image and stacked gradient + image + colour match the Penpot render
+within the compare limit.
+
+- A translucent **image used as the mask layer** is drawn as its box in the
+  preview (15 % off the render); the caption says so ("drawn as the mask's
+  outline (Penpot uses its alpha)"). Fixture: `seed2.html` in the run.
+
 ## Gotchas
 
 - The real Cloudflare may treat headless Chromium loading `render.html`

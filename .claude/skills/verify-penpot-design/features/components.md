@@ -131,3 +131,40 @@ Gotchas:
   its components) and `dryRun` (`revn`, journal unchanged) pass.
 - Conformance at `c1c8e65` on ppv (throwaway `create-project`, deleted):
   `-t "variants|longer text"` 5 passed.
+- Proof run (2026-12-15, `8ca3e6f`, runs `20261215-164125-comp` and
+  `20261215-164312-sync` in `tmp/verify/designer-report/8ca3e6f/C/`; markup
+  `…/C/fx/set.html`, `fx/copies.html`, `fx/sync-copies.html`; copies with
+  `node …/C/dump.cjs <snapshot> '<name regex>'`): 260 by inline style,
+  `<style>` class, patch (width only), `edit resize`, `components override`
+  (warned), a new copy inside a patch and `data-component=<set id>` all store
+  `fix` 260; a `w-[260px]` class is now warned (no `<style>` rule selects
+  it); the unchanged round trip writes nothing; `EDITOR PASS`, `revn`
+  unchanged on open. `min-width:260px` on a hugging copy stores
+  `layoutItemMinW 260` but lays it out at its content width (145) with no
+  warning: Penpot 2.19.5 ignores min/max on hug boards, Penpot develop
+  (`033a5859db`, 2026-12-10) clamps them.
+- Switch-variant parity with the editor (twin copies, the editor's
+  `variants_switch` through `npx tsx …/C/editor-emit.mts <runDir> svg
+'<event js>'`): between variants of different width both end `fix` at the
+  new variant's width (134); between same-width variants the editor drops
+  the 260 (103) and ours keeps it, the documented deviation
+  (`docs/penpot-deviations.md` "Keep-touched: size").
+- Sync with copies overridden by the editor (the official MCP's path):
+  `npx tsx …/C/editor-override.mts <runDir> svg|wasm '<text>' <copy names>`
+  sets the label as the plugin API's `text.characters` does
+  (`update-shapes` + `change-text`; `INSTANTIATE=<componentId>,x,y` makes
+  an editor copy first). SVG editor: label 283 px, `touched` content only;
+  wasm editor: geometry touched too. A main fill, padding and label
+  font-size change through `edit set` keeps each label at its own measured
+  width (re-measured at 18 px: 364) and the copy re-hugs; render shows the
+  whole text; `revn` unchanged when the editor opens. Each sync also
+  rewrites the overridden label's `content` of copies whose main only moved
+  (dropping the editor's leaf `lineHeight`/`textAlign`; no visual change).
+- Duplicate: works, warns where it landed and how to rename; by-name
+  `instantiate` refuses listing each set id; `data-component` by an
+  ambiguous name makes plain layers, warned with the ids. `edit duplicate`
+  with `name` on a variant set is refused `internal: the plan would break
+the layer tree … variant main …: it and its component must carry the
+set's name` (the container is renamed, its mains are not). Undo of a
+  duplicate used by later writes is refused (50 precondition lines);
+  undone right away it removes the set and its components.

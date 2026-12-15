@@ -185,3 +185,23 @@ since it was read`, nothing else having changed; the theme stays, emptied
   of its deleted sets. Likely cause: the stored theme gets an id of the
   backend's (`get-file` `$themes[].id` ≠ the id in `tokensStatus`), probably
   its `externalId`, so the postcondition hash never matches.
+- Proof run (2026-12-15, `8ca3e6f`, run `20261215-163906-tokens` in
+  `tmp/verify/designer-report/8ca3e6f/C/`; ids by name with
+  `npx tsx tmp/verify/designer-report/8ca3e6f/C/tok.mts <fileId>`, which
+  decodes the Transit `get-file` so `tokensStatus` ids map to set / theme
+  names — the JSON `get-file` gives theme external ids and no set ids):
+  single-set `activate:true` under active `PTP/Light` switches the set on
+  (theme off, warned), a token of it applies and renders; `$themes` +
+  `$metadata.activeThemes` activates the document's theme next to the active
+  one; a Tokens-Studio document (`value`/`type`, no `$metadata`) imports and
+  activates. `undo` passes for `create-theme` alone (fixed by the
+  `externalId` change), `import-dtcg` (theme restored, set removed),
+  multi-set import with themes, `update-token` (layer re-resolved), and a
+  mixed write (`activate-theme`, `rename-token`, `delete-set`,
+  `update-theme` rename, `move-set`): status, names, order and tokens back.
+  `dryRun` leaves `revn` and the journal's line count alone; `EDITOR PASS`.
+- Undoing an `import-dtcg` whose tokens a layer linked afterwards removes the
+  set silently; the layer keeps the dangling links and every later `tokens`
+  write warns `token "brand.accent" is not in any active set` although the
+  token no longer exists. `undo` with `dryRun` on a token write prints only
+  `dry-run · revn N` (no list of what it would revert).

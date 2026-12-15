@@ -77,3 +77,22 @@ added]`, `~ color "Brand" [pluginData my-plugin]`.
 - Each `ppv mcp` call is a new MCP process: session state (the last write's
   page, uploaded media ids) does not carry over. Drive multi-step journeys
   with one session (`probes/session.mjs`).
+- Proof run 2026-12-15, `8ca3e6f` (evidence
+  `tmp/verify/designer-report/8ca3e6f/D`, runs `20261215-163831-slice-d`,
+  `20261215-164108-ref-editor`; probes `probes/session.mjs`,
+  `probes/plugin-act.mjs`, `probes/flipdiff.mjs`): guides (free, board,
+  colour), grids (Penpot's defaults), flip (`flip` and `set flipX/flipY`)
+  and plugin data (layer shared + private, page, file, colour, typography,
+  component) PASS; a real plugin read each; the editor reference (plugin
+  `flipX = true`, `addRulerGuide`) stores the same keys; undo restored each
+  in reverse order. FAIL (medium): a `pluginData` / `set-plugin-data` write
+  silently overwrites a key someone else changed after the agent's read (no
+  precondition), while guides and layer attributes are refused.
+- Plugins that write (`flipX = …`, `addRulerGuide`, `setPluginData`) need
+  the plugin registered on the profile first (`add-profile-plugin` RPC with
+  `content:write`; `probes/reg-plugin.mjs add|remove`), then
+  `ɵloadPlugin({…, host: ''})` with the same `pluginId`; a non-empty `host`
+  makes the runtime fetch the code from it (SES then rejects the HTML).
+- Concurrency probes: a second MCP session with the same journal dir (or the
+  same profile through the MCP) counts as "ours"; make "someone else" with a
+  raw `update-file` (fresh `sessionId`) from the probe instead.

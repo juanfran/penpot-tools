@@ -48,6 +48,20 @@ badge.rotation`, `generic.root-on-top`, `visual.card` and `editor.opens`
 
 ## Gotchas
 
+- Proof run 2026-12-15, head `8ca3e6f`, ppv (2.19.5), run
+  `tmp/verify/designer-report/8ca3e6f/B/20261215-163837-slice-b` (fixtures `../fx/layout.html`, `layout2.html`,
+  `layout2-patch.json`, `flexshare.html`, `fs-*.html`, `fs-patch.json`,
+  `ft-patch.json`, `cards.html`; `../geom.mjs` vs `../pgeom.cjs`): margins +
+  min/max on flex and grid children (empty div with min-height, `margin:auto`
+  centring, stretch, max-height clip, `flex:1` in a hug column) import and
+  patch box for box as Chromium, nothing collapses; nowrap `flex:1` rows the
+  browser clamps at a min are stored `fix` (or warned). Fails: a
+  `flex-wrap:wrap` row is skipped by `fill-shares.ts` (no fix, no warning):
+  `flex:1` items with unequal min-widths store 253/163/163 where Chromium
+  draws 240/170/170; a patch that adds or changes `min-width` on `flex:1`
+  items gets no fill-share fix or warning (FS Row2: 226/426 vs 326/326, the
+  import warns for the same CSS).
+
 - Proof run 2026-12-15, head `c1c8e65`, ppv (2.19.5), run
   `tmp/verify/designer-report/c1c8e65/B/20261215-153124-slice-b` (fixtures
   `../fx/flex*.html`, `block.html`; `../geom.cjs` / `../pgeom.cjs` print

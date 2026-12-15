@@ -80,3 +80,20 @@ listener.log`) and send loopback, `localhost`, `[::1]`, hex / decimal
   `PPV_DIR`.
 - Public redirectors (httpbin, httpbingo) answer 403 from this network: the
   redirect-to-private hop is proven by `markup-images.test.ts` only.
+- Proof run 2026-12-15, `8ca3e6f` (evidence
+  `tmp/verify/designer-report/8ca3e6f/D`, run `20261215-163831-slice-d`,
+  target `20261215-164108-ref-editor`, scenarios `probes/s3-…` to
+  `probes/s13-…`): copy-to-page / move-to-page / copy-to-file (cloned image,
+  main → local component as Penpot's `generate-duplicate-shape-change`),
+  their dry runs (revn, media rows, journal unchanged) and undos PASS; teams
+  / projects create, rename, delete with exact-name confirm, Drafts and the
+  default team refused, one team op per call PASS; font upload (dry run,
+  real, again = no-op), `custom-<id>` in markup, render with the team font,
+  delete-font PASS; 13 loopback / private / link-local / `file:` URLs refused
+  in dry and real runs with zero listener hits; 601-layer copy-to-page in
+  0.4 s.
+- `ppv editor` on a file `new-run` did not make (a `fonts-run/run.json` by
+  hand) reports FAIL because the header shows the file's name, not the run
+  id: look at `editor.png`.
+- `pkill -f "<pattern>"` also kills the shell that runs it: stop the
+  listener by PID.
