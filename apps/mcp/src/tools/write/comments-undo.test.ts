@@ -253,6 +253,42 @@ describe('undo of comments', () => {
     expect(store().threads).toEqual([]);
   });
 
+  it('undoing in reverse order follows a thread an undo posted again (create, delete, undo, undo)', async () => {
+    await setup();
+    const made = await comments([
+      { op: 'create', x: 4, y: 5, text: 'pin me' },
+      { op: 'reply', thread: '$0', text: 'and me' },
+    ]);
+    const del = await comments([{ op: 'delete-thread', thread: 1 }]);
+    const back = await undo(del.writeId);
+    expect(back.isError, back.text).toBe(false);
+    expect(store().threads).toMatchObject([{ seqn: 2 }]);
+    // the journal names the ids that came back
+    const raw = await readFile(join(h!.journalDir, `${fx.file.id}.jsonl`), 'utf8');
+    const last = JSON.parse(raw.trim().split('\n').at(-1)!) as Record<string, unknown>;
+    expect(Object.values(last['recreated'] as Record<string, string>)).toContain(
+      store().threads[0]!.id,
+    );
+
+    // a fresh process: only the journal knows #1 is now #2
+    const client = h!.penpotClient;
+    configureRuntime({
+      createClient: (_b, _t, hooks) => {
+        client.onWarning = hooks.onWarning;
+        return client;
+      },
+      journalDir: h!.journalDir,
+      textMeasurement: false,
+    });
+    const u = await undo(made.writeId);
+    expect(u.isError, u.text).toBe(false);
+    expect(u.text).toMatch(/thread #1 was deleted and posted again as #2: this undo acts on #2/);
+    expect(u.text).toMatch(/- comment #2\.2 \S+ deleted \("and me"\)/);
+    expect(u.text).toMatch(/- thread #2 \S+ deleted with its 1 comment/);
+    expect(store().threads).toEqual([]);
+    expect(store().comments).toEqual([]);
+  });
+
   it('a fresh process undoes it from the journal alone', async () => {
     await setup();
     const res = await comments([{ op: 'create', x: 1, y: 2, text: 'a' }]);
