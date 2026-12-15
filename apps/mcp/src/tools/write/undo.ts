@@ -1,19 +1,14 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import {
-  executeUndo,
-  penpotTextMeasurer,
-  UndoNotFoundError,
-  type Uuid,
-} from '@penpot-tools/penpot-edit';
+import { executeUndo, otherDiffOf, UndoNotFoundError, type Uuid } from '@penpot-tools/penpot-edit';
 import {
   engine,
   fileOfWrite,
   getJournal,
+  layoutPassOptions,
   lockOptions,
   noteOwnWrite,
   rememberWrite,
-  textOptions,
 } from '../../runtime.ts';
 import { requireWriteToken } from '../../state.ts';
 import { fail, guard } from '../result.ts';
@@ -34,14 +29,21 @@ export function registerUndoTool(server: McpServer): void {
         'Undo a write by its writeId (journaled across restarts). Parts changed since are kept and listed.',
       inputSchema: {
         writeId: z.string().min(1),
-        fileId: z.string().optional().describe('Only for writes made by another process.'),
+        fileId: z.string().optional().describe('Rarely: the journal knows the file.'),
         dryRun: z.boolean().optional(),
         screenshot: z.boolean().optional(),
       },
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Undo' },
     },
     guard('undo', async ({ writeId, fileId, dryRun, screenshot }) => {
-      const journaled = fileId ? undefined : fileOfWrite(writeId);
+      // this process's writes, else the journal (a write of an earlier process,
+      // a copy-to-file made on its target file)
+      const journaled = fileId
+        ? undefined
+        : (fileOfWrite(writeId) ??
+          (await getJournal()
+            .fileOf(writeId)
+            .catch(() => undefined)));
       const resolved = fileId || journaled ? undefined : await resolveIds({});
       const target = fileId ?? journaled ?? resolved!.fileId;
       const source = fileId
@@ -72,16 +74,19 @@ export function registerUndoTool(server: McpServer): void {
           label: `undo ${writeId}`,
           // a partial / token-level undo re-lays out: texts it resizes or
           // re-styles are measured, as in every other write
-          layout: (() => {
-            const t = textOptions(ctx);
-            return t ? { measureText: penpotTextMeasurer(t) } : {};
-          })(),
+          layout: await layoutPassOptions(ctx, pre.teamId),
         });
       } catch (err) {
-        if (err instanceof UndoNotFoundError)
+        if (err instanceof UndoNotFoundError) {
+          const elsewhere = await getJournal()
+            .fileOf(writeId)
+            .catch(() => undefined);
           return fail(
-            `undo: no write ${writeId} in the journal of file ${target}. Pass the fileId the write was made on.`,
+            elsewhere && elsewhere !== target
+              ? `undo: write ${writeId} was made on file ${elsewhere}, not ${target}: call undo({writeId}) without fileId, or with fileId:"${elsewhere}".`
+              : `undo: no write ${writeId} in the undo journal (looked in file ${target}'s and every file's on this machine): it was never journaled here, or another machine / journal dir made it.`,
           );
+        }
         throw err;
       }
       if (res.status === 'written') {
@@ -133,6 +138,7 @@ export function registerUndoTool(server: McpServer): void {
           // created/deleted subtrees and layers that only moved fold, like the other writes
           objectsOf: (pid) => post?.data.pagesIndex[pid as Uuid]?.objects as never,
           before,
+          other: status === 'noop' ? [] : otherDiffOf(pre, res.plan.changes),
         }),
       );
       const warnings = [...new Set([...(res.warnings ?? []), ...res.plan.warnings])];

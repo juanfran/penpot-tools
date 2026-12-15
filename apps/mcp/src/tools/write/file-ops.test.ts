@@ -512,4 +512,21 @@ describe('pages project and team ops', () => {
     expect(unknown.isError).toBe(true);
     expect(unknown.text).toMatch(/not found among your teams/);
   });
+  it("delete-team counts the projects and files in the team's trash it destroys", async () => {
+    await setup();
+    await pages({ ops: [{ op: 'create-team', name: 'Studio' }] });
+    const t = h!.penpotClient.teams.find((x) => x.name === 'Studio')!;
+    await pages({ ops: [{ op: 'create-project', name: 'Old', teamId: t.id }] });
+    const p = h!.penpotClient.projects.find((x) => x.name === 'Old')!;
+    const f = await pages({ ops: [{ op: 'create-file', name: 'Kept', projectId: p.id }] });
+    expect(f.isError, f.text).toBe(false);
+    const gone = await pages({ ops: [{ op: 'delete-project', projectId: p.id, confirm: 'Old' }] });
+    expect(gone.isError, gone.text).toBe(false);
+    const dry = await pages({ ops: [{ op: 'delete-team', teamId: t.id }], dryRun: true });
+    expect(dry.text).toMatch(
+      /its 1 project\(s\) and 0 file\(s\), the 1 project\(s\) and 1 file\(s\) in its trash \(no longer restorable\)/,
+    );
+    const done = await pages({ ops: [{ op: 'delete-team', teamId: t.id, confirm: 'Studio' }] });
+    expect(done.text).toMatch(/1 file\(s\) in its trash/);
+  });
 });

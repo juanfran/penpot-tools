@@ -19,6 +19,12 @@ import {
   type Uuid,
 } from '@penpot-tools/penpot-edit';
 import type { MeasureFn, TextMeasurer } from '@penpot-tools/markup';
+import {
+  catalogWithTeamFonts,
+  fetchTeamFonts,
+  penpotFontCatalog,
+  type FontCatalog,
+} from '@penpot-tools/penpot-text';
 
 export interface Io {
   out(text: string): void;
@@ -163,7 +169,21 @@ export class Context {
   /** What `executeWrite` re-lays out with: texts the layout resizes are measured with penpot-text. */
   get layout(): LayoutPassOptions | false {
     if (this.rt.layout !== undefined) return this.rt.layout;
-    return { measureText: penpotTextMeasurer({ baseUrl: this.baseUrl, token: this.getToken() }) };
+    const baseUrl = this.baseUrl;
+    const token = this.getToken();
+    // a text in the file's team font is measured with it (not the fallback)
+    const catalogs = new Map<string, Promise<FontCatalog>>();
+    const catalogFor = (teamId: string) => {
+      let p = catalogs.get(teamId);
+      if (!p) {
+        p = fetchTeamFonts({ baseUrl, token, teamId, clientName: 'penpot-tools-cli/0.1.0' })
+          .then((fonts) => (fonts.length ? catalogWithTeamFonts(fonts) : penpotFontCatalog()))
+          .catch(() => penpotFontCatalog());
+        catalogs.set(teamId, p);
+      }
+      return p;
+    };
+    return { measureText: penpotTextMeasurer({ baseUrl, token, catalogFor }) };
   }
 
   get store(): ReplicaStore {

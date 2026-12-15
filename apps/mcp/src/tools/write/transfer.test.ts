@@ -115,11 +115,52 @@ describe('edit between pages and files', () => {
     expect(pic['fills'][0].fillImage.id).toBe(clone);
     // the source is untouched
     expect(objectsOf(await h.penpotClient.getFile(s.f.id), s.f.pageId)[s.card.id]).toBeDefined();
+    // the session stays on the source file: calls without fileId act there
+    expect(res.text).toMatch(new RegExp(`calls without fileId stay on file ${s.f.id}`));
+    const here = await h.callTool('edit', {
+      ops: [{ op: 'rename', ids: s.card.id, name: 'Card A' }],
+    });
+    expect(here.isError, here.text).toBe(false);
     const writeId = /writeId (\S+)/.exec(res.text)![1]!;
-    const undo = await h.callTool('undo', { writeId, fileId: t.id });
+    // undo given the source file: the journal says where the write went
+    const wrong = await h.callTool('undo', { writeId, fileId: s.f.id, dryRun: true });
+    expect(wrong.isError).toBe(true);
+    expect(wrong.text).toMatch(new RegExp(`was made on file ${t.id}, not ${s.f.id}`));
+    const undo = await h.callTool('undo', { writeId });
     expect(undo.isError, undo.text).toBe(false);
     const back = await h.penpotClient.getFile(t.id);
     expect(Object.values(objectsOf(back, t.pageId)).some((o) => o.name === 'Pic')).toBe(false);
+  });
+
+  it('copy-to-page: the session stays on the source page; a layer missing from it hints pageId', async () => {
+    const s = source();
+    h = await createTestServer({ files: [s.f] });
+    const res = await h.callTool('edit', {
+      ops: [{ op: 'copy-to-page', ids: s.card.id, page: 'Second' }],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(
+      new RegExp(
+        `calls without pageId stay on page "Page 1" ${s.f.pageId}; pass pageId:"${s.second}"`,
+      ),
+    );
+    // no pageId: still the source page, where the original is
+    const next = await h.callTool('edit', {
+      ops: [{ op: 'set', ids: s.card.id, props: { opacity: 0.5 } }],
+    });
+    expect(next.isError, next.text).toBe(false);
+    expect(objectsOf(await h.penpotClient.getFile(s.f.id), s.f.pageId)[s.card.id]).toMatchObject({
+      opacity: 0.5,
+    });
+    const copy = Object.values(objectsOf(await h.penpotClient.getFile(s.f.id), s.second)).find(
+      (o) => o.name === 'Card',
+    ) as Rec;
+    const missing = await h.callTool('edit', {
+      fileId: s.f.id,
+      ops: [{ op: 'set', ids: copy['id'], props: { opacity: 0.5 } }],
+    });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toMatch(/pass pageId \(or fileId\) for another/);
   });
 
   it('copy-to-file goes alone in its call', async () => {

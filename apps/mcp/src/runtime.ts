@@ -30,7 +30,9 @@ import {
   type ClientWarning,
   type PenpotWriteClient,
   type ReplicaFile,
+  type TextMeasurer,
   type Uuid,
+  penpotTextMeasurer,
   writeRenderer,
 } from '@penpot-tools/penpot-edit';
 import {
@@ -245,6 +247,27 @@ export function fontCatalog(ctx: EngineContext, teamId: string | undefined): Pro
     catalogs.set(key, p);
   }
   return p;
+}
+
+/**
+ * `textOptions` with the team's font catalog: texts in a team font are
+ * measured with it, not with the fallback (every measurer a write builds).
+ */
+export async function teamTextOptions(
+  ctx: EngineContext,
+  teamId: string | undefined,
+): Promise<{ baseUrl: string; token: string; catalog: FontCatalog } | undefined> {
+  const t = textOptions(ctx);
+  return t && { ...t, catalog: await fontCatalog(ctx, teamId) };
+}
+
+/** `executeWrite`'s `layout`: texts the layout pass resizes are measured with the team's fonts. */
+export async function layoutPassOptions(
+  ctx: EngineContext,
+  teamId: string | undefined,
+): Promise<{ measureText?: TextMeasurer }> {
+  const t = await teamTextOptions(ctx, teamId);
+  return t ? { measureText: penpotTextMeasurer(t) } : {};
 }
 
 /** After a font upload: the team's catalog is read again on next use. */

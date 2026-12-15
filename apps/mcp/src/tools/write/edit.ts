@@ -200,6 +200,8 @@ export function registerEditTool(server: McpServer): void {
         fileId: ids.fileId,
         // where the result is: the page a move / copy landed layers on
         pageId: plan.landedOn ?? pageId,
+        // the session stays on the source page (Penpot's editor does too)
+        session: { fileId: ids.fileId, pageId },
         base: file,
         diffFold: foldPageMoves(plan),
         plan,
@@ -210,6 +212,11 @@ export function registerEditTool(server: McpServer): void {
         targetLine: targetLine(file, pageId, ids),
         extra: [
           ...formatOpResults(plan, file),
+          ...(plan.landedOn && plan.landedOn !== pageId
+            ? [
+                `calls without pageId stay on page "${pageName(file, pageId)}" ${pageId}; pass pageId:"${plan.landedOn}" to work on the layers on page "${pageName(file, plan.landedOn) || plan.landedOn}"`,
+              ]
+            : []),
           ...scopeLines(
             file,
             (args.ops as Array<{ selector?: unknown }>).flatMap((op, i) =>
@@ -268,6 +275,7 @@ async function copyToFile(
     ctx: tctx,
     fileId: dest.fileId,
     pageId: dest.pageId,
+    session: { fileId: source.id, pageId },
     base: target,
     plan,
     dryRun: args.dryRun,
@@ -279,7 +287,7 @@ async function copyToFile(
       : {}),
     extra: [
       ...formatOpResults(plan, target),
-      `copied into file "${target.name}" ${target.id}, page ${dest.pageId}: pass fileId:"${target.id}" (and pageId) to work on the copy`,
+      `copied into file "${target.name}" ${target.id}, page ${dest.pageId}: calls without fileId stay on file ${source.id}; pass fileId:"${target.id}" (and pageId) to work on the copy. undo({writeId}) alone finds the file it was written to.`,
     ],
   });
 }

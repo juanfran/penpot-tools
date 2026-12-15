@@ -62,7 +62,7 @@ describe('op specs', () => {
 
   it('an op that is not an object or not known lists the valid ops', () => {
     expect(checkOps('pages', [{ op: 'rename-page', pageId: 'p' }, 3])).toEqual([
-      'op #0: unknown op string "rename-page"; pages ops: create rename duplicate delete move set-background add-guide update-guide remove-guide set-plugin-data create-file rename-file duplicate-file move-file delete-file restore-file save-version restore-version rename-version delete-version lock-version unlock-version create-project rename-project delete-project create-team rename-team delete-team',
+      'op #0: unknown op string "rename-page"; pages ops: create rename duplicate delete move set-background add-guide update-guide remove-guide set-plugin-data create-file rename-file duplicate-file move-file delete-file restore-file save-version restore-version rename-version delete-version lock-version unlock-version create-project rename-project delete-project create-team rename-team delete-team delete-font',
       'op #1: must be an object {op, …}, got number 3',
     ]);
   });

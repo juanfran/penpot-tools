@@ -277,20 +277,22 @@ describe('pageOverviewText: guides, flips, layout grids, plugin data', () => {
         g2: { id: 'g2', axis: 'y', position: 44, frameId: 'board' },
       },
       // a namespace whose last key was removed stays as {} (as Penpot): not listed
-      pluginData: { 'my-plugin': { k: 'v' }, emptied: {} },
+      pluginData: { 'shared/my-plugin': { k: 'v' }, emptied: {} },
       objects: {
         ...page.objects,
         board: {
           ...board,
           flipX: true,
           grids: [{ type: 'column', display: true, params: { size: 12 } }],
-          pluginData: { 'my-plugin': { role: 'cta' }, emptied: {} },
+          pluginData: { 'shared/my-plugin': { role: 'cta' }, legacy: { k: 'v' }, emptied: {} },
         },
       },
     } as unknown as Page;
     const out = pageOverviewText(p, 'f', 'p');
     expect(out).toContain('Guides: x=24 g1; y=44 ("Dashboard" +24) g2');
     expect(out).toContain('Page plugin data: my-plugin\n');
-    expect(layerLine(out, 'board')).toMatch(/flipX grids:column×12 pluginData:my-plugin · /);
+    expect(layerLine(out, 'board')).toMatch(
+      /flipX grids:column×12 pluginData:my-plugin,:legacy · /,
+    );
   });
 });

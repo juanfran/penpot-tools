@@ -46,7 +46,7 @@ export function registerUploadMediaTool(server: McpServer): void {
     {
       title: 'Upload images or fonts',
       description:
-        'Images → ids for <img src="penpot-media:<id>">; fonts (TTF, OTF, WOFF, WOFF2) → the file\'s team, for font-family (font: overrides its family / weight / style). Absolute paths or http(s) URLs.',
+        'Images → <img src="penpot-media:<id>"> ids; fonts (TTF, OTF, WOFF, WOFF2) → the file\'s team for font-family (font overrides family/weight/style; pages delete-font). Absolute paths or http(s) URLs.',
       inputSchema: {
         paths: z.array(z.string().min(1)).min(1).max(20),
         fileId: z.string().optional(),
@@ -54,10 +54,11 @@ export function registerUploadMediaTool(server: McpServer): void {
           .object({ family: z.string(), weight: z.number(), style: z.string() })
           .partial()
           .optional(),
+        dryRun: z.boolean().optional(),
       },
       annotations: { ...WRITE_ANNOTATIONS, title: 'Upload media' },
     },
-    guard('upload_media', async ({ paths, fileId, font: given }) => {
+    guard('upload_media', async ({ paths, fileId, font: given, dryRun }) => {
       const font = given as FontOverride | undefined;
       if (font?.weight !== undefined && !WEIGHTS.includes(font.weight))
         return fail(
@@ -82,6 +83,13 @@ export function registerUploadMediaTool(server: McpServer): void {
             if (bytes.length > IMAGE_LIMITS.perImage)
               throw new Error(`an image larger than ${IMAGE_LIMITS.perImage / 1024 / 1024} MB`);
             if (!ctx.client.uploadMedia) throw new Error(CANNOT_UPLOAD);
+            if (dryRun) {
+              okCount++;
+              lines.push(
+                `- ${src} → would upload an image (${image}, ${bytes.length} bytes) to the file`,
+              );
+              continue;
+            }
             const m = await ctx.client.uploadMedia(ids.fileId as Uuid, bytes, name, image);
             rememberUpload(ids.fileId, {
               id: m.id,
@@ -112,11 +120,11 @@ export function registerUploadMediaTool(server: McpServer): void {
           return fail(
             'upload_media: font.weight / font.style name one variant: upload one font per call with them (font.family alone applies to all).',
           );
-        const r = await uploadFonts(ctx, ids.fileId, fonts, font);
+        const r = await uploadFonts(ctx, ids.fileId, fonts, font, dryRun === true);
         okCount += r.ok;
         lines.push(...r.lines);
       }
-      if (images) {
+      if (images && !dryRun) {
         // uploading to a file is writing to it: the session's working file
         const w = agentWrite();
         noteAgentWrite(
@@ -127,7 +135,9 @@ export function registerUploadMediaTool(server: McpServer): void {
         );
       }
       const text = [
-        `upload_media: ${okCount}/${paths.length} uploaded (file ${ids.fileId})`,
+        dryRun
+          ? `upload_media: dry run, nothing uploaded: ${okCount}/${paths.length} would upload (file ${ids.fileId})`
+          : `upload_media: ${okCount}/${paths.length} uploaded (file ${ids.fileId})`,
         ...lines,
       ].join('\n');
       return okCount === 0 ? fail(text) : { content: [{ type: 'text', text }] };
@@ -152,14 +162,24 @@ async function uploadFonts(
   fileId: string,
   fonts: ReadonlyArray<{ src: string; name: string; bytes: Uint8Array; type: FontMime }>,
   override: FontOverride | undefined,
-): Promise<{ ok: number; lines: string[] }> {
+  /** Read the fonts and say what would happen; upload nothing. */
+  dryRun = false,
+): Promise<{ ok: number; uploaded: number; lines: string[] }> {
   const lines: string[] = [];
   const client = ctx.client;
   if (!client.uploadFontVariant)
-    return { ok: 0, lines: fonts.map((f) => `- ${f.src}: ERROR this client cannot upload fonts`) };
+    return {
+      ok: 0,
+      uploaded: 0,
+      lines: fonts.map((f) => `- ${f.src}: ERROR this client cannot upload fonts`),
+    };
   const teamId = (await ctx.store.get(fileId as Uuid)).teamId;
   if (!teamId)
-    return { ok: 0, lines: fonts.map((f) => `- ${f.src}: ERROR the file's team is unknown`) };
+    return {
+      ok: 0,
+      uploaded: 0,
+      lines: fonts.map((f) => `- ${f.src}: ERROR the file's team is unknown`),
+    };
   const existing: TeamVariant[] = client.getFontVariants
     ? ((await client.getFontVariants(teamId)) as TeamVariant[])
     : client.rpc
@@ -167,6 +187,7 @@ async function uploadFonts(
       : [];
   const familyIds = new Map(existing.map((v) => [v.fontFamily, v.fontId]));
   let ok = 0;
+  let uploaded = 0;
   for (const f of fonts) {
     try {
       const read = fontFileMeta(readFontNames(f.bytes), f.name);
@@ -194,7 +215,23 @@ async function uploadFonts(
       ) {
         ok++;
         lines.push(
-          `- ${f.src} → font "${meta.family}" ${variant}: the team has this variant already, not uploaded again (${use})`,
+          `- ${f.src} → font "${meta.family}" ${variant}: the team has this variant already, not uploaded${dryRun ? '' : ' again'} (${use})`,
+        );
+        continue;
+      }
+      if (dryRun) {
+        ok++;
+        // the next files of this call see it as the team's
+        const fontId = known ?? `new:${meta.family}`;
+        familyIds.set(meta.family, fontId);
+        existing.push({
+          fontId,
+          fontFamily: meta.family,
+          fontWeight: meta.weight,
+          fontStyle: meta.style,
+        });
+        lines.push(
+          `- ${f.src} → would upload font "${meta.family}" ${variant} (${f.type}) to team ${teamId}: ${known ? "a new variant of the team's family" : 'a new family'}; every member of the team sees it (${use})`,
         );
         continue;
       }
@@ -207,6 +244,7 @@ async function uploadFonts(
         fontStyle: meta.style,
         files: { [f.type]: f.bytes },
       });
+      uploaded++;
       familyIds.set(meta.family, fontId);
       existing.push({
         fontId,
@@ -227,6 +265,10 @@ async function uploadFonts(
       lines.push(`- ${f.src}: ERROR ${(err as Error).message}`);
     }
   }
-  forgetFontCatalog(teamId);
-  return { ok, lines };
+  if (!dryRun) forgetFontCatalog(teamId);
+  if (uploaded)
+    lines.push(
+      `note: team fonts are outside undo; pages({ops:[{op:"delete-font", family, confirm: family}]}) removes one (dryRun first).`,
+    );
+  return { ok, uploaded, lines };
 }

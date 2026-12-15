@@ -1786,12 +1786,21 @@ describe('upload_media', () => {
       ];
       const bold = join(dir, 'whatever.ttf');
       await writeFile(bold, Buffer.from(ttf));
+      // a dry run reads the font and says what it would add: nothing uploaded
+      const dry = await h!.callTool('upload_media', { paths: [bold], dryRun: true });
+      expect(dry.isError, dry.text).toBe(false);
+      expect(dry.text).toMatch(/dry run, nothing uploaded/);
+      expect(dry.text).toMatch(
+        /would upload font "Brand Sans" 700 italic \(font\/ttf\) to team .*: a new variant of the team's family; every member of the team sees it/,
+      );
+      expect(h!.penpotClient.fontUploads).toEqual([]);
       const res = await h!.callTool('upload_media', { paths: [bold] });
       expect(res.isError, res.text).toBe(false);
       expect(res.text).toMatch(
         /font "Brand Sans" 700 italic \(font\/ttf, a new variant of the team's family\)/,
       );
       expect(res.text).toMatch(/font-family:"Brand Sans"; font-weight:700; font-style:italic/);
+      expect(res.text).toMatch(/pages\(\{ops:\[\{op:"delete-font"/);
       expect(h!.penpotClient.fontUploads).toEqual([
         {
           teamId: team,
@@ -1804,6 +1813,8 @@ describe('upload_media', () => {
       ]);
       const again = await h!.callTool('upload_media', { paths: [bold] });
       expect(again.text).toMatch(/the team has this variant already, not uploaded again/);
+      const dryAgain = await h!.callTool('upload_media', { paths: [bold], dryRun: true });
+      expect(dryAgain.text).toMatch(/the team has this variant already, not uploaded \(/);
       expect(h!.penpotClient.fontUploads).toHaveLength(1);
       // overrides: a new family gets a new font id
       const other = await h!.callTool('upload_media', {
@@ -1832,6 +1843,75 @@ describe('upload_media', () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it('pages delete-font: a family or one variant, with the family name as confirm; counts the file texts using it', async () => {
+    await setup();
+    const team = '7e7e7e7e-0000-4000-8000-000000000002';
+    const fontId = 'f0f0f0f0-0000-4000-8000-000000000002';
+    server().teamId = team as never;
+    const row = (fontWeight: number, fontStyle: string) => ({
+      teamId: team,
+      fontId,
+      fontFamily: 'Brand Sans',
+      fontWeight,
+      fontStyle,
+    });
+    h!.penpotClient.fontVariants.push(row(400, 'normal'), row(700, 'italic'));
+    // one text of the file set in it
+    const objects = server().data.pagesIndex[fx.file.pageId]!.objects as unknown as Record<
+      string,
+      Record<string, unknown>
+    >;
+    const text = Object.values(objects).find((o) => o['type'] === 'text')!;
+    const setFont = (n: Record<string, unknown>): void => {
+      if ('text' in n) n['fontId'] = `custom-${fontId}`;
+      for (const c of (n['children'] as Record<string, unknown>[] | undefined) ?? []) setFont(c);
+    };
+    setFont(text['content'] as Record<string, unknown>);
+
+    const dry = await h!.callTool('pages', {
+      ops: [{ op: 'delete-font', family: 'Brand Sans' }],
+      dryRun: true,
+    });
+    expect(dry.isError, dry.text).toBe(false);
+    expect(dry.text).toMatch(/font family "Brand Sans" \(400, 700 italic\)/);
+    expect(dry.text).toMatch(/1 text\(s\) use the family/);
+    expect(dry.text).toMatch(/Needs confirm: "Brand Sans"/);
+    expect(h!.penpotClient.fontVariants).toHaveLength(2);
+
+    const unknown = await h!.callTool('pages', {
+      ops: [{ op: 'delete-font', family: 'Brand', confirm: 'Brand' }],
+    });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.text).toMatch(/no font family "Brand" \(its fonts: "Brand Sans"\)/);
+    const unconfirmed = await h!.callTool('pages', {
+      ops: [{ op: 'delete-font', family: 'Brand Sans', weight: 700 }],
+    });
+    expect(unconfirmed.isError).toBe(true);
+    expect(unconfirmed.text).toMatch(/To confirm, send confirm: "Brand Sans"/);
+
+    const variant = await h!.callTool('pages', {
+      ops: [
+        {
+          op: 'delete-font',
+          family: 'Brand Sans',
+          weight: 700,
+          style: 'italic',
+          confirm: 'Brand Sans',
+        },
+      ],
+    });
+    expect(variant.isError, variant.text).toBe(false);
+    expect(variant.text).toMatch(/deleted the "Brand Sans" 700 italic \(the family keeps 400\)/);
+    expect(h!.penpotClient.fontVariants.map((v) => v.fontWeight)).toEqual([400]);
+
+    const all = await h!.callTool('pages', {
+      ops: [{ op: 'delete-font', family: 'Brand Sans', confirm: 'Brand Sans' }],
+    });
+    expect(all.isError, all.text).toBe(false);
+    expect(all.text).toMatch(/No undo: upload_media the font file again/);
+    expect(h!.penpotClient.fontVariants).toEqual([]);
   });
 
   it('import takes an image a layer of the file already uses (not in its media library)', async () => {
@@ -2222,3 +2302,29 @@ describe('tokens and permissions', () => {
 });
 
 export type { ReplicaFile };
+
+describe('the write diff outside layers', () => {
+  it('lists plugin data and free ruler guides', async () => {
+    await setup();
+    const layer = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.button, props: { pluginData: { 'my-plugin': { k: 'v' } } } }],
+    });
+    expect(layer.isError, layer.text).toBe(false);
+    expect(layer.text).toMatch(/^~ .*\[pluginData\]/m);
+    const page = await h!.callTool('pages', {
+      ops: [
+        { op: 'add-guide', axis: 'x', position: 10 },
+        { op: 'set-plugin-data', pluginData: { 'my-plugin': { k: 'v' } } },
+        { op: 'set-plugin-data', scope: 'file', pluginData: { 'my-plugin': { k: 'v' } } },
+      ],
+    });
+    expect(page.isError, page.text).toBe(false);
+    expect(page.text).toMatch(/^diff: no layers; 2 other change\(s\)$/m);
+    expect(page.text).toMatch(/^~ page ".*" \[guide added, pluginData my-plugin\]$/m);
+    expect(page.text).toMatch(/^~ file \[pluginData my-plugin\]$/m);
+    // stored where Penpot plugins read it (getSharedPluginData)
+    expect((server().data as unknown as Record<string, unknown>)['pluginData']).toEqual({
+      'shared/my-plugin': { k: 'v' },
+    });
+  });
+});
