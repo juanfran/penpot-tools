@@ -391,6 +391,34 @@ export function parsePathContent(content: PathContentInput, warnings?: string[])
   return content.map(cloneSegment);
 }
 
+/**
+ * Same path, whatever its spelling: the segments of `a` and `b` (strings as
+ * Penpot stores them, `M10.0,10.0…`, or segment arrays) match command for
+ * command, coordinates within `eps`.
+ */
+export function samePathContent(a: PathContentInput, b: PathContentInput, eps = 1e-6): boolean {
+  const sa = parsePathContent(a);
+  const sb = parsePathContent(b);
+  if (sa.length !== sb.length) return false;
+  return sa.every((x, i) => {
+    const y = sb[i]!;
+    if (x.command !== y.command) return false;
+    if (x.command === 'close-path') return true;
+    const px = x.params as unknown as Record<string, number>;
+    const py = (y as Exclude<PathSegment, { command: 'close-path' }>).params as unknown as Record<
+      string,
+      number
+    >;
+    const keys = new Set([...Object.keys(px), ...Object.keys(py)]);
+    for (const k of keys) {
+      const u = px[k];
+      const v = py[k];
+      if (typeof u !== 'number' || typeof v !== 'number' || Math.abs(u - v) > eps) return false;
+    }
+    return true;
+  });
+}
+
 export function cloneSegment(s: PathSegment): PathSegment {
   return s.command === 'close-path'
     ? { command: 'close-path' }

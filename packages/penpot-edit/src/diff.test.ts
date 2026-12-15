@@ -93,6 +93,29 @@ describe('diffOf: created and removed by the same plan', () => {
   });
 });
 
+describe('diffOf: path content', () => {
+  it('the same path spelled otherwise is not a change; another path is', () => {
+    const f = makeFile();
+    const shape = {
+      ...rect({ name: 'P' }),
+      type: 'path',
+      content: 'M640.0,136.5L642.0,141.5Z',
+    } as unknown as ReturnType<typeof rect>;
+    seed(f, f.pageId, [shape]);
+    const set = (content: string) =>
+      ch({
+        type: 'mod-obj',
+        pageId: f.pageId,
+        id: shape.id,
+        operations: [{ type: 'set', attr: 'content', val: content }],
+      });
+    expect(diff(f, [set('M640,136.5L642,141.5Z')])).toEqual([]);
+    expect(diff(f, [set('M640,136.5L643,141.5Z')])).toEqual([
+      { kind: 'modified', name: 'P', path: 'P', attrs: ['content'] },
+    ]);
+  });
+});
+
 describe('diffOf across pages (a duplicated page keeps the shape ids)', () => {
   it('a layer deleted on one page is "deleted", though its id lives on in another page', () => {
     const { f, p, r } = scene();

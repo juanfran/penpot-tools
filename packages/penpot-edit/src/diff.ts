@@ -1,4 +1,5 @@
 /** Human-sized summary of what a list of shape changes does (`WritePlan.diff`). */
+import { samePathContent, type PathContentInput } from '@penpot-tools/penpot-geom';
 import type { Change } from '@penpot-tools/penpot-model';
 import { getParentIds, ROOT_ID, type Objects } from './apply/util.ts';
 import { displayNamespace } from './plugin-data.ts';
@@ -228,7 +229,7 @@ export function diffOf(
         } else if (e.attrs) {
           // labels a planner adds (e.g. "replaced") are not attributes: kept
           const attrs = e.attrs.filter(
-            (k) => k === 'shapes' || !(k in a || k in b) || !sameFinal(a[k], b[k]),
+            (k) => k === 'shapes' || !(k in a || k in b) || !sameAttr(k, a, b),
           );
           if (!attrs.length) continue;
           e.attrs = attrs;
@@ -249,6 +250,21 @@ function pageOf(file: ReplicaFile, id: Uuid): Uuid | undefined {
 function sameFinal(a: unknown, b: unknown): boolean {
   if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
   if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-6;
+/**
+ * Same final value of `attr`; a path's `content` compares as a path (Penpot
+ * stores `M640.0,…`, a rewrite of the same path spells it `M640,…`).
+ */
+function sameAttr(attr: string, a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  if (
+    attr === 'content' &&
+    (a['type'] === 'path' || a['type'] === 'bool') &&
+    (typeof a[attr] === 'string' || Array.isArray(a[attr])) &&
+    (typeof b[attr] === 'string' || Array.isArray(b[attr]))
+  )
+    return samePathContent(a[attr] as PathContentInput, b[attr] as PathContentInput);
+  return sameFinal(a[attr], b[attr]);
+}
+
   if (Array.isArray(a) && Array.isArray(b))
     return a.length === b.length && a.every((x, i) => sameFinal(x, b[i]));
   if (a && b && typeof a === 'object' && typeof b === 'object') {
