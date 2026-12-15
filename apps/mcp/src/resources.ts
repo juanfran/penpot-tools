@@ -491,8 +491,10 @@ the response lists \`copies: "Day" ×7 (Day cell / State=Default) · 9 overrides
 \`data-variants="Set"\` makes a board a variant set laid out as the HTML lays
 it out; every child is a variant: \`data-main\` (empty) +
 \`data-variant="Prop=Value, …"\` (nothing else inside a set: labels go
-outside). A variant hugs its content unless its own CSS sizes it (the set's
-\`align-items\` stretch is not kept); other mains keep the size drawn. Copies of them may follow in the same markup. Import into an
+outside). Each variant is built at the size it has on its own: it hugs its
+content, and so do its texts and boards (the set's \`align-items\` stretch is
+not kept), unless its own CSS sizes or fills it (\`width\` / \`height\`,
+\`flex:1\`, \`align-self:stretch\`, \`%\`, \`data-sizing\`); other mains keep the size drawn. Copies of them may follow in the same markup. Import into an
 existing set (\`target\` = its id) adds variants to it (a duplicate value is
 renamed on the new variant, never an existing one; changes to existing
 variants are warned). The response lists
