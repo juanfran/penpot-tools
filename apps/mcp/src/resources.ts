@@ -521,7 +521,8 @@ the old variant's own design (its main's overrides) gives way; a swapped
 nested icon takes the new variant's slot colour unless the copy recoloured
 it (then warned). A resized
 copy keeps its size when both mains have the same size (children follow
-constraints; a layer moved inside it is warned). A text the copy changed
+constraints; a layer moved inside it is warned); else, a fixed width
+included, it takes the new variant's (warned, as Penpot). A text the copy changed
 whose mains differ in text keeps its letters with the new styles and their
 tokens (\`text, restyled\`).
 A swapped copy takes its component's name, as in Penpot (the diff notes

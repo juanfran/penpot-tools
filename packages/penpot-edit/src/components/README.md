@@ -253,7 +253,9 @@ PENPOT_CONFORMANCE=1 npx vitest run src/components/conformance
   variant's colour wins); (3) a copy resized from its main keeps its size
   when the new main has the old main's size, children following their
   constraints (Penpot: the new main's size on a swap; a switch sets the size
-  without moving the children); a layer the copy moved, resized or rotated
+  without moving the children, and gives a copy with fixed sizing in a layout
+  the new variant's size even then); per axis, mains of different sizes give
+  the new variant's size, fixed sizing included, as Penpot (warned); a layer the copy moved, resized or rotated
   inside it takes its constraint place instead, warned (`position / size`);
   (4) a text the copy changed itself is kept with the new main's styles and
   their text-case / decoration tokens (`text, restyled`) when the mains
