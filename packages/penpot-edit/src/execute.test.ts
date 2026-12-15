@@ -219,6 +219,7 @@ describe('executeWrite', () => {
         path: 'Board / Preview',
         attrs: ['name'],
         pageId: p,
+        parentId: objectsOf(f, p)[a.id]!['parentId'],
       },
     ]);
     expect(client.calls.filter((c) => c.method === 'updateFile')).toHaveLength(0);

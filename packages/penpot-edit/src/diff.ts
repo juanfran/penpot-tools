@@ -85,6 +85,7 @@ export function diffOf(
     const before = objectsOf(pre, pageId);
     const entry = (kind: DiffEntry['kind'], id: Uuid, attrs?: string[]): DiffEntry => {
       const objs = after[id] ? after : before;
+      const parentId = objs[id]?.parentId as Uuid | undefined;
       return {
         kind,
         id,
@@ -92,6 +93,7 @@ export function diffOf(
         path: layerPath(objs, id),
         ...(attrs ? { attrs } : {}),
         ...(pageId ? { pageId } : {}),
+        ...(parentId ? { parentId } : {}),
       };
     };
     switch (c.type) {
@@ -175,12 +177,14 @@ export function diffOf(
     if (!post.data.pagesIndex[pageId]) continue; // a deleted page: its own entry
     for (const id of Object.keys(before) as Uuid[]) {
       if (id === ROOT_ID || after[id]) continue;
+      const parentId = before[id]?.parentId as Uuid | undefined;
       put({
         kind: 'deleted',
         id,
         name: String(before[id]?.name ?? id),
         path: layerPath(before, id),
         pageId,
+        ...(parentId ? { parentId } : {}),
       });
     }
     // created by the plan and gone again (a duplicate then a delete of it,
@@ -246,10 +250,6 @@ function pageOf(file: ReplicaFile, id: Uuid): Uuid | undefined {
   return undefined;
 }
 
-/** Same final value (numbers within 1e-6). */
-function sameFinal(a: unknown, b: unknown): boolean {
-  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
-  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-6;
 /**
  * Same final value of `attr`; a path's `content` compares as a path (Penpot
  * stores `M640.0,…`, a rewrite of the same path spells it `M640,…`).
@@ -265,6 +265,10 @@ function sameAttr(attr: string, a: Record<string, unknown>, b: Record<string, un
   return sameFinal(a[attr], b[attr]);
 }
 
+/** Same final value (numbers within 1e-6). */
+function sameFinal(a: unknown, b: unknown): boolean {
+  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-6;
   if (Array.isArray(a) && Array.isArray(b))
     return a.length === b.length && a.every((x, i) => sameFinal(x, b[i]));
   if (a && b && typeof a === 'object' && typeof b === 'object') {
@@ -299,27 +303,41 @@ export function mergeDiff(entries: readonly DiffEntry[]): DiffEntry[] {
 /**
  * Created / deleted layers inside a created / deleted parent folded under it
  * (`inside`: how many), in order: a duplicated board is one line, not one per
- * layer. Other entries pass through.
+ * layer. Entries with a `parentId` fold by id (two created copies of one
+ * component share a path, not their children); others by path. Other
+ * entries pass through.
  */
-export function foldSubtrees<T extends Pick<DiffEntry, 'kind' | 'path'>>(
-  entries: readonly T[],
-): Array<T & { inside?: number }> {
-  const tops: Array<T & { inside?: number }> = [];
-  const kept = new Map<number, T & { inside?: number }>();
+export function foldSubtrees<
+  T extends Pick<DiffEntry, 'kind' | 'path'> &
+    Partial<Pick<DiffEntry, 'id' | 'pageId' | 'parentId'>>,
+>(entries: readonly T[]): Array<T & { inside?: number }> {
+  type Out = T & { inside?: number };
+  const tops: Out[] = [];
+  /** `kind|page|id` of every created / deleted entry → the line it shows under. */
+  const lineOf = new Map<string, Out>();
+  const key = (kind: string, pageId: string | undefined, id: string) =>
+    `${kind}|${pageId ?? ''}|${id}`;
+  const kept = new Map<number, Out>();
   const byLen = [...entries]
     .map((d, i) => ({ d, i }))
     .sort((a, b) => a.d.path.length - b.d.path.length);
   for (const { d, i } of byLen) {
     const life = d.kind === 'created' || d.kind === 'deleted';
-    const parent = life
-      ? tops.find((t) => t.kind === d.kind && t.path && d.path.startsWith(`${t.path} / `))
-      : undefined;
+    const parent = !life
+      ? undefined
+      : d.parentId && d.id
+        ? lineOf.get(key(d.kind, d.pageId, d.parentId))
+        : tops.find((t) => t.kind === d.kind && t.path && d.path.startsWith(`${t.path} / `));
     if (parent) {
       parent.inside = (parent.inside ?? 0) + 1;
+      if (d.id) lineOf.set(key(d.kind, d.pageId, d.id), parent);
       continue;
     }
-    const e = { ...d };
-    if (life) tops.push(e);
+    const e: Out = { ...d };
+    if (life) {
+      tops.push(e);
+      if (d.id) lineOf.set(key(d.kind, d.pageId, d.id), e);
+    }
     kept.set(i, e);
   }
   return entries.flatMap((_, i) => kept.get(i) ?? []);

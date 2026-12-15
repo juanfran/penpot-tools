@@ -110,6 +110,8 @@ export interface DiffEntry {
   attrs?: string[];
   /** Page of the layer (shape ids are per page: a duplicated page keeps them). */
   pageId?: Uuid;
+  /** Its parent's id (where it is, or was for a deleted layer): folds subtrees by id. */
+  parentId?: Uuid;
 }
 
 /**
