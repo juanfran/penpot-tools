@@ -108,8 +108,11 @@ export function svgShapes(args: {
   const name = args.name ?? 'svg';
   const overflow = args.style.get('overflow') ?? 'hidden';
   const color = args.style.get('color');
+  // `data-type="path"` / `bool` / `group`: the bare drawing, as import builds it
+  const forcedType = args.el.attrs.get('data-type');
   const res = buildSvgShapes({
     svg: serializeNode(args.el),
+    ...(forcedType ? { forcedType } : {}),
     box: args.box,
     matrix: args.matrix,
     id: args.id,

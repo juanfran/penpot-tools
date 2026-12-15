@@ -209,7 +209,7 @@ export function supportedCssMarkdown(): string {
   return [
     '# CSS accepted by write_markup',
     '',
-    'Generated from the writer’s own tables. Every declaration that cannot be written is reported (patch: error, nothing written; import: warning).',
+    'Generated from the writer’s own tables. Every declaration that cannot be written is reported: most as a warning naming layer, property and value, the rest of the write going through; a few that Penpot cannot hold at all (a stroke on a group, a `<style>` block in a patch…) as an error that writes nothing.',
     '',
     '## patch (edit what get_html({editable:true}) returned)',
     '',

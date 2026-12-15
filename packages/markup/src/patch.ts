@@ -53,6 +53,7 @@ import {
   textGrowForSizing,
   resolveBoardFillShares,
   placeGridItems,
+  keepSvgBox,
   type AxisTemplate,
   type PlacementItemInput,
 } from '@penpot-tools/html-to-penpot';
@@ -265,11 +266,13 @@ function hasBoxStyle(el: MElement): boolean {
 }
 
 function inferNewType(el: MElement): string {
+  const tag = el.tag.toLowerCase();
+  // a new <svg> is built as import builds it; its data-type (path / bool /
+  // group, as the read-back prints a path) picks the bare drawing
+  if (tag === 'svg') return 'svg';
   const dt = el.attrs.get(ATTR.type);
   if (dt) return dt;
-  const tag = el.tag.toLowerCase();
   if (tag === 'img') return 'image';
-  if (tag === 'svg') return 'svg';
   // a layout container is a board, even before it has children
   if (/^(inline-)?(flex|grid)$/.test(parseStyle(el.attrs.get('style')).get('display') ?? ''))
     return 'frame';
@@ -2004,6 +2007,11 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
         Object.assign(
           shapes[0],
           layoutItemAttrs(t, pLayout, rowOf(parentT, pk), alignItemsOf(t), justifyItemsOf(t)),
+        );
+      // a bare path in a layout takes the svg's box, as on import
+      if (pLayout && shapes[0] && shapes[0]['type'] !== 'frame')
+        keepSvgBox(shapes[0] as Parameters<typeof keepSvgBox>[0], box, (w) =>
+          warnings.push(`svg "${name ?? 'svg'}": ${w}`),
         );
       newShapes.set(t.key, shapes);
       continue;
