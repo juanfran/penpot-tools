@@ -100,6 +100,14 @@ export function changeDeps(file: ReplicaFile, change: Change): Deps {
       refs.push(`component|${String(c['id'])}`);
       if (c['mainInstanceId'] && c['mainInstancePage'])
         refs.push(shapeKey(c['mainInstancePage'], c['mainInstanceId']));
+      else if (change.type === 'del-component') {
+        // deleting a component goes with deleting its main: never one without the other
+        const comp = (file.data.components as Rec | undefined)?.[c['id'] as string] as
+          | Rec
+          | undefined;
+        if (comp?.['mainInstanceId'] && comp['mainInstancePage'])
+          refs.push(shapeKey(comp['mainInstancePage'], comp['mainInstanceId']));
+      }
       break;
     case 'set-guide':
     case 'set-flow':
@@ -172,6 +180,8 @@ export function partitionChanges(
         const parent = (changes[kept] as unknown as Rec)['id'];
         droppedAt.set(i, `its ancestor ${String(parent)} is not deleted (${droppedAt.get(kept)})`);
         changed = true;
+        const own = shapeKey((c as unknown as Rec)['pageId'], (c as unknown as Rec)['id']);
+        if (!blocked.has(own)) blocked.set(own, 'its delete was dropped');
         for (const k of deps[i]!.creates)
           if (!blocked.has(k)) blocked.set(k, `its change #${i} was dropped`);
         return;
@@ -179,8 +189,13 @@ export function partitionChanges(
       const hit = deps[i]!.refs.find((r) => blocked.has(r));
       if (hit === undefined) return;
       droppedAt.set(i, `depends on ${hit.split('|').slice(1).join(' ')} (${blocked.get(hit)})`);
-      // a dropped delete can drop its descendants' deletes on the next pass
-      if (c.type === 'del-obj') changed = true;
+      // a dropped delete keeps its layer: what depends on it going (its
+      // descendants' deletes, its component's delete) is dropped on the next pass
+      if (c.type === 'del-obj') {
+        changed = true;
+        const k = shapeKey(c.pageId, c.id);
+        if (!blocked.has(k)) blocked.set(k, 'its delete was dropped');
+      }
       for (const k of deps[i]!.creates) {
         if (!blocked.has(k)) {
           blocked.set(k, `its change #${i} was dropped`);
