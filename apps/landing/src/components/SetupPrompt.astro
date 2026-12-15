@@ -1,0 +1,290 @@
+---
+import { clients, setupPrompt } from '../setup-prompt';
+---
+
+<div class="artboard">
+  <p class="layer-name" aria-hidden="true">Setup prompt</p>
+  <div class="board" data-setup>
+    <span class="handle tl" aria-hidden="true"></span>
+    <span class="handle tr" aria-hidden="true"></span>
+    <span class="handle bl" aria-hidden="true"></span>
+    <span class="handle br" aria-hidden="true"></span>
+
+    <div class="toolbar">
+      <div class="paste-into">
+        <span id="paste-into-label">Paste into</span>
+        <div role="tablist" aria-labelledby="paste-into-label" class="tabs">
+          {
+            clients.map((client, i) => (
+              <button
+                type="button"
+                role="tab"
+                id={`tab-${client.id}`}
+                aria-controls={`prompt-${client.id}`}
+                aria-selected={i === 0 ? 'true' : 'false'}
+                tabindex={i === 0 ? 0 : -1}
+                data-client={client.id}
+              >
+                {client.name}
+              </button>
+            ))
+          }
+        </div>
+      </div>
+      <button type="button" class="copy" data-copy>
+        <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"
+          ><path
+            d="M5 5V2.5A1.5 1.5 0 0 1 6.5 1h7A1.5 1.5 0 0 1 15 2.5v7a1.5 1.5 0 0 1-1.5 1.5H11M2.5 5h7A1.5 1.5 0 0 1 11 6.5v7A1.5 1.5 0 0 1 9.5 15h-7A1.5 1.5 0 0 1 1 13.5v-7A1.5 1.5 0 0 1 2.5 5Z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"></path></svg
+        >
+        <span data-copy-label>Copy prompt</span>
+      </button>
+    </div>
+
+    {
+      clients.map((client, i) => (
+        <pre
+          id={`prompt-${client.id}`}
+          role="tabpanel"
+          aria-labelledby={`tab-${client.id}`}
+          tabindex="0"
+          hidden={i !== 0}
+          data-prompt={client.id}
+          set:text={setupPrompt(client)}
+        />
+      ))
+    }
+    <p class="status" role="status" aria-live="polite" data-copy-status></p>
+  </div>
+</div>
+
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>('[data-setup]')) {
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const panels = [...root.querySelectorAll<HTMLElement>('[data-prompt]')];
+    const copyButton = root.querySelector<HTMLButtonElement>('[data-copy]')!;
+    const copyLabel = root.querySelector<HTMLElement>('[data-copy-label]')!;
+    const status = root.querySelector<HTMLElement>('[data-copy-status]')!;
+    let resetTimer: number | undefined;
+
+    const select = (tab: HTMLButtonElement, focus = false) => {
+      for (const t of tabs) {
+        const on = t === tab;
+        t.setAttribute('aria-selected', String(on));
+        t.tabIndex = on ? 0 : -1;
+      }
+      for (const p of panels) p.hidden = p.dataset.prompt !== tab.dataset.client;
+      if (focus) tab.focus();
+      try {
+        localStorage.setItem('penpot-tools:client', tab.dataset.client ?? '');
+      } catch {}
+    };
+
+    try {
+      const saved = localStorage.getItem('penpot-tools:client');
+      const tab = tabs.find((t) => t.dataset.client === saved);
+      if (tab) select(tab);
+    } catch {}
+
+    tabs.forEach((tab, i) => {
+      tab.addEventListener('click', () => select(tab));
+      tab.addEventListener('keydown', (e) => {
+        const move = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (move) {
+          e.preventDefault();
+          select(tabs[(i + move + tabs.length) % tabs.length], true);
+        } else if (e.key === 'Home' || e.key === 'End') {
+          e.preventDefault();
+          select(tabs[e.key === 'Home' ? 0 : tabs.length - 1], true);
+        }
+      });
+    });
+
+    copyButton.addEventListener('click', async () => {
+      const panel = panels.find((p) => !p.hidden);
+      if (!panel) return;
+      const text = panel.textContent?.trim() ?? '';
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        // Clipboard API blocked (http, old browser): select the text instead.
+        const range = document.createRange();
+        range.selectNodeContents(panel);
+        const selection = getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+        status.textContent = 'Press Ctrl+C or ⌘C to copy the selected prompt.';
+        return;
+      }
+      copyLabel.textContent = 'Copied';
+      copyButton.dataset.copied = '';
+      status.textContent = 'Prompt copied. Paste it into your agent.';
+      clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(() => {
+        copyLabel.textContent = 'Copy prompt';
+        delete copyButton.dataset.copied;
+        status.textContent = '';
+      }, 2400);
+    });
+  }
+</script>
+
+<style>
+  .artboard {
+    position: relative;
+    padding-top: 1.75rem;
+  }
+
+  .layer-name {
+    position: absolute;
+    top: 0;
+    left: 0;
+    font-size: var(--step--1);
+    font-weight: 500;
+    color: var(--select);
+  }
+
+  .board {
+    position: relative;
+    background: var(--board);
+    outline: 1.5px solid var(--select-strong);
+    box-shadow: 0 1px 0 var(--hairline);
+  }
+
+  .handle {
+    position: absolute;
+    width: 9px;
+    height: 9px;
+    background: var(--board);
+    border: 1.5px solid var(--select-strong);
+    z-index: 1;
+  }
+
+  .tl {
+    top: -5px;
+    left: -5px;
+  }
+  .tr {
+    top: -5px;
+    right: -5px;
+  }
+  .bl {
+    bottom: -5px;
+    left: -5px;
+  }
+  .br {
+    bottom: -5px;
+    right: -5px;
+  }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .paste-into {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.875rem;
+    font-size: var(--step--1);
+    color: var(--graphite);
+  }
+
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
+  .tabs button {
+    font: inherit;
+    font-weight: 500;
+    color: var(--ink);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 0.3rem 0.65rem;
+    cursor: pointer;
+  }
+
+  .tabs button:hover {
+    background: var(--code-bg);
+  }
+
+  .tabs button[aria-selected='true'] {
+    background: var(--select-tint);
+    border-color: var(--select-strong);
+    color: var(--ink);
+  }
+
+  .copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font: inherit;
+    font-weight: 700;
+    font-size: var(--step-0);
+    color: var(--board);
+    background: var(--ink);
+    border: 0;
+    border-radius: 8px;
+    padding: 0.7rem 1.2rem;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+  }
+
+  .copy:hover {
+    background: var(--select);
+  }
+
+  .copy[data-copied] {
+    background: var(--select);
+  }
+
+  pre {
+    margin: 0;
+    padding: 1.25rem 1.25rem 1.5rem;
+    max-height: 23rem;
+    overflow: auto;
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.65;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--ink);
+    background: var(--board);
+  }
+
+  .status:empty {
+    display: none;
+  }
+
+  .status {
+    padding: 0.6rem 1.25rem;
+    font-size: var(--step--1);
+    color: var(--select);
+    border-top: 1px solid var(--hairline);
+  }
+
+  @media (max-width: 40rem) {
+    .toolbar {
+      padding: 0.875rem;
+    }
+    .copy {
+      width: 100%;
+      justify-content: center;
+    }
+    pre {
+      padding: 1rem 0.875rem 1.25rem;
+      max-height: 20rem;
+    }
+  }
+</style>

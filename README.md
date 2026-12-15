@@ -2,6 +2,8 @@
 
 **Let your AI agent design in [Penpot](https://penpot.app/), and turn Penpot designs into code.**
 
+**[Website and one-paste setup](https://juanfran.github.io/penpot-tools/):** copy a prompt into your agent and it installs and configures the MCP for you.
+
 [![MCP server](https://img.shields.io/badge/MCP-server-6e56cf)](https://modelcontextprotocol.io/)
 [![Penpot](https://img.shields.io/badge/Penpot-cloud%20%26%20self--hosted-000000)](https://penpot.app/)
 [![Node 24](https://img.shields.io/badge/node-24-339933)](https://nodejs.org/)
