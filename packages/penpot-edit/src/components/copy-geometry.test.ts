@@ -484,13 +484,34 @@ describe('copy geometry through component sync', () => {
       }),
     );
     expect(sr(objectsOf(f, pageId)[slotCopy] as Rec).x).toBeCloseTo(50, 3);
-    // a main edit: the copy's Inner goes back to its main place, the swapped child with it
-    const res = withComponentSync(f, [set(pageId, inner.id, { opacity: 0.8 })]);
+    // a main edit that leaves Inner's place alone: the copy's Inner is not
+    // moved (nothing to take there; a layout would keep it where it is)
+    const kept = withComponentSync(f, [set(pageId, inner.id, { opacity: 0.8 })]);
+    const k = structuredClone(f);
+    applyChanges(k, kept.changes);
+    const ok = objectsOf(k, pageId) as Record<string, Rec>;
+    expect(sr(ok[copyInner]!).x).toBeCloseTo(40, 3);
+    expect(sr(ok[slotCopy]!).x).toBeCloseTo(50, 3);
+    expect(ok[copyInner]!['opacity']).toBe(0.8);
+    // a main edit that moves Inner (5 px right in the main): the copy's Inner
+    // goes to its main place, the swapped child with it
+    const om = objectsOf(f, pageId) as Record<string, Rec>;
+    const mainMove = [inner.id, ...((om[inner.id]!['shapes'] as Uuid[]) ?? [])].flatMap((id) => [
+      id,
+      ...((om[id]!['shapes'] as Uuid[]) ?? []),
+    ]);
+    const res = withComponentSync(
+      f,
+      [...new Set(mainMove)].map((id) => {
+        const m = movedShape(om[id] as never, 5, 0) as Rec;
+        return set(pageId, id, { x: m['x'], selrect: m['selrect'], points: m['points'] });
+      }),
+    );
     const post = structuredClone(f);
     applyChanges(post, res.changes);
     const o = objectsOf(post, pageId) as Record<string, Rec>;
-    expect(sr(o[copyInner]!).x).toBeCloseTo(10, 3);
-    expect(sr(o[slotCopy]!).x).toBeCloseTo(20, 3);
+    expect(sr(o[copyInner]!).x).toBeCloseTo(15, 3);
+    expect(sr(o[slotCopy]!).x).toBeCloseTo(25, 3);
     expect(sr(o[slotCopy]!).y).toBeCloseTo(220, 3);
   });
 });
