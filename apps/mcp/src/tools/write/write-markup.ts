@@ -20,6 +20,7 @@ import {
   type ReplicaFile,
   type Uuid,
   type WritePlan,
+  writeRenderer,
 } from '@penpot-tools/penpot-edit';
 import {
   engine,
@@ -314,6 +315,9 @@ export function registerWriteMarkupTool(server: McpServer): void {
           : pageOf(current, ids.pageId);
       const catalog = await fontCatalog(ctx, current.teamId);
       const penpot = await markupTextOptions(ctx, current.teamId);
+      // gradients are stored for the renderer the user's editor runs
+      const renderer =
+        penpot?.renderer ?? (await writeRenderer(ctx.client, current.teamId as Uuid | undefined));
       const warnings: string[] = [];
       // `data-component` may name a library component
       const libraries = /data-(component|variant)/.test(markupSrc)
@@ -359,6 +363,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
             ...(penpot ? { penpot } : {}),
             ...(libraries.length ? { libraries } : {}),
             build: {
+              renderer,
               fontCatalog: catalog,
               media: Object.fromEntries(
                 Object.entries(fileMedia).map(([id, m]) => [
@@ -497,7 +502,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           markup: images.markup,
           prune: args.prune,
           ...(penpot ? { penpot } : {}),
-          serialize: { ...EDITABLE_OPTIONS, pageId: pageId as never },
+          serialize: { ...EDITABLE_OPTIONS, renderer, pageId: pageId as never },
           fontCatalog: catalog,
           ...(libraries.length ? { libraries } : {}),
           // `base` may be the (advanced) snapshot of an older read: refusals then say it is stale

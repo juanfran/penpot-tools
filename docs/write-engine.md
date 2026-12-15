@@ -303,6 +303,15 @@ texts; the SVG renderer does neither. Propagation is the engine's for both
 (until nothing moves); either editor can stop one update short of that
 when a fill board's hugging parent grows ([deviations](penpot-deviations.md#layout)).
 
+Gradients follow the same choice: the two renderers draw an angled linear
+gradient differently on a non-square box (SVG in the unit box, WASM in
+pixels), so markup import / patch store it for the user's renderer
+(html-to-penpot `BuildContext.renderer`, defaulting to `textRenderer`;
+markup `penpot.renderer` / `serialize.renderer`) and the reads (`get_html`,
+its editable markup, the converter preview, the CLI's `markup get`) draw it
+as that renderer does (converter `ConverterContext.renderer`), so a round
+trip writes nothing ([deviations](penpot-deviations.md#writes)).
+
 ## Tests
 
 - Unit: `pnpm test:unit` (every package, live suites forced off).

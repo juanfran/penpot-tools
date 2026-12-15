@@ -38,7 +38,10 @@ function colorCss(hex: string, opacity: number): string {
 }
 
 /** One stroke as a `data-strokes` entry. */
-export function formatStroke(s: Rec, box?: { width: number; height: number }): string {
+export function formatStroke(
+  s: Rec,
+  box?: { width: number; height: number; renderer?: 'wasm' | 'svg' },
+): string {
   const parts = [
     String(s['strokeAlignment'] ?? 'center'),
     `${round(Number(s['strokeWidth'] ?? 1), 3)}px`,
@@ -56,7 +59,7 @@ export function formatStroke(s: Rec, box?: { width: number; height: number }): s
 /** The `data-strokes` value of a layer, or undefined when it has one stroke or none. */
 export function formatExtraStrokes(
   strokes: readonly Rec[] | undefined,
-  box?: { width: number; height: number },
+  box?: { width: number; height: number; renderer?: 'wasm' | 'svg' },
 ): string | undefined {
   if (!strokes || strokes.length < 2) return undefined;
   return strokes

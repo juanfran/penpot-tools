@@ -103,6 +103,8 @@ interface Source {
   label: string;
   /** Named by an element itself (img src, style attribute): its label wins. */
   direct: boolean;
+  /** Some `<img src>` uses it (else only `background` url()s). */
+  img?: boolean;
 }
 
 /**
@@ -142,11 +144,12 @@ const IMAGE_PROPS = new Set(['background', 'background-image']);
  */
 export function imageSources(markup: string): Source[] {
   const out = new Map<string, Source>();
-  const add = (raw: string, label: string, rule?: boolean) => {
+  const add = (raw: string, label: string, rule?: boolean, img?: boolean) => {
     const url = raw.trim();
     if (!url || /^penpot-media:/i.test(url) || !SOURCE_RE.test(url) || url.startsWith('//')) return;
     let s = out.get(url);
     if (!s) out.set(url, (s = { url, label, direct: false }));
+    if (img) s.img = true;
     if (!rule && !s.direct) {
       // an element's own use names it better than a rule
       s.direct = true;
@@ -168,7 +171,7 @@ export function imageSources(markup: string): Source[] {
       if (NOT_DRAWN.has(tag)) continue;
       if (tag === 'img') {
         const src = n.attrs.get('src');
-        if (src !== undefined) add(src, elementLabel(n));
+        if (src !== undefined) add(src, elementLabel(n), false, true);
       }
       const style = n.attrs.get('style');
       if (style) for (const u of imageUrls(style)) add(u, `${elementLabel(n)} style`);
@@ -303,7 +306,11 @@ export async function uploadMarkupImages(
   const fail = (s: Source, why: string) => {
     failed.push(s.url);
     failures.push(
-      `${s.label}: image "${shortUrl(s.url)}" not uploaded (${why}); it stays out of the design (an empty box). Fix the source or upload it with upload_media and use src="penpot-media:<id>"`,
+      `${s.label}: image "${shortUrl(s.url)}" not uploaded (${why}); ${
+        s.img
+          ? 'it stays out of the design (an empty box)'
+          : 'that background layer is dropped (the layer keeps its other background layers and colour, if any)'
+      }. Fix the source or upload it with upload_media and use ${s.img ? 'src="penpot-media:<id>"' : 'url(penpot-media:<id>)'}`,
     );
   };
   // 1. read every source and check its type from the bytes

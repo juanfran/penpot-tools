@@ -29,7 +29,9 @@ omitted = appended = on top), `rootName`, `rootPosition` (else placed right
 of `existingObjects`, else 0,0), `existingObjects` (page objects), `wrap`
 (`auto` | `never`), `preserveIds`, `penpotBaseUrl` + `penpotToken` +
 `fontCatalog` + `textRenderer` (fonts and text measurement from the
-instance), `tokens` (the file's tokens: see Tokens), `typographies`
+instance), `renderer` (what angled linear gradients are stored for;
+default `textRenderer`, else `wasm`: see Visuals), `tokens` (the file's
+tokens: see Tokens), `typographies`
 (the file's library typographies, `{ fileId, typographies }`), `tokensCss`,
 `fontsCss`, `autoLoadFonts`, `background`, `maxWidth/Height` (the measuring
 viewport), `cssParent` (page box of the plain board the top-level elements
@@ -204,6 +206,12 @@ inward (and becomes `layoutItemMargin` inside a layout).
   colour, two stops at its offset between two colours: browsers interpolate
   premultiplied (its colour never shows), Penpot does not (black would fade
   through grey). Same in the markup patch, which parses gradients here.
+  Penpot's two renderers draw a linear gradient's handles differently on a
+  non-square box (SVG in the unit box, WASM in pixels): with
+  `renderer: 'svg'` the handles are stored so the SVG renderer draws the
+  CSS angle (the converter's `linearToBoxUnits`; it reads them back with
+  `ConverterContext.renderer`), inline `<svg>` gradients too. Radials draw
+  the same in both.
 - Strokes: border → `inner` (per-side widths → `strokeWidthTop/Right/Bottom/Left`,
   Penpot's `stroke-per-side`; mixed colours warned), outline → `outer`,
   `box-shadow: [inset] 0 0 0 N` → `outer` / `inner`. Other box-shadows →
@@ -366,7 +374,11 @@ written on N boards with a border: …`), not one per board. The markup
   cross size like CSS stretch —, `100%` / `stretch` on either axis) · fix
   (authored length, any other `%`, leaves, SVGs, absolute, a board its min size holds — a `min-height: 100vh` hero: Penpot
   hugs ignoring the min) · auto (hug);
-  min/max, margins (negative ones too), `align-self`, `position:absolute` →
+  min/max (px; a `%` one on a `fill` axis is resolved against the parent's
+  content box and noted; on a fixed axis the box is the clamped size, noted
+  when the `%` holds it; `width:<px>; max-width:100%` clamped across a flex
+  line or in a grid cell is `fill` capped at the length, as it behaves in
+  CSS), margins (negative ones too), `align-self`, `position:absolute` →
   `layoutItemAbsolute`, `z-index` → `layoutItemZIndex`. Absolute / fixed
   elements keep Chromium's box. The walker records their containing block
   (`MeasuredNode.containingIndex`: positioned ancestor, or one with a
@@ -482,7 +494,11 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
   line _and_ on its End group (or move the items back and delete the group).
 - Empty flex/grid boards hug where CSS sized them from their (empty)
   content, so children added later grow them; authored sizes stay fixed.
-- Positions and sizes are Chromium's (after text fitting).
+- Positions and sizes are Chromium's (after text fitting). An authored px
+  size Chromium shrank is put back only for a flex item on its parent's
+  main axis (Penpot does not shrink a `fix` item) without a smaller
+  authored `max-*`: a `max-width` / `max-height` clamp keeps the browser's
+  box.
 
 ## Root
 

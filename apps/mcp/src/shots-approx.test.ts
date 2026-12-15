@@ -100,6 +100,8 @@ const ctx = {
   baseUrl: BASE,
   token: 'tok',
   store: { get: async () => undefined },
+  // no `editorRenderer`: the default (wasm) renderer
+  client: {},
 } as unknown as EngineContext;
 
 let assetCalls: Array<{ url: string; auth: string | null }> = [];

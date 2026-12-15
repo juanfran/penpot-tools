@@ -13,6 +13,8 @@ import { pageObjects, rootIdOf } from './shapes.ts';
 export interface PreviewOptions {
   pageId: Uuid;
   resolveImageUrl?: (id: string) => string;
+  /** The renderer the gradients are stored for (default wasm): drawn as it draws them. */
+  renderer?: 'wasm' | 'svg';
 }
 
 export interface MarkupPreview {
@@ -37,6 +39,7 @@ export async function previewMarkup(
     resolveImageUrl: opts.resolveImageUrl ?? DEFAULT_IMAGE_URL,
     tokens,
     format: false,
+    ...(opts.renderer ? { renderer: opts.renderer } : {}),
   };
   const rootId = rootIdOf(objects as never);
   const ids = plan.rootIds.length ? plan.rootIds : [rootId];

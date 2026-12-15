@@ -165,7 +165,7 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
     fillAttr = `url(#${patternId})`;
   } else if (firstFill?.fillColorGradient) {
     const gradId = `fill-grad-${shape.id}`;
-    defsInner += svgGradient(firstFill.fillColorGradient, gradFrame, gradId);
+    defsInner += svgGradient(firstFill.fillColorGradient, gradFrame, gradId, ctx.renderer);
     fillAttr = `url(#${gradId})`;
   } else if (firstFill?.fillColor) {
     fillAttr = hexOpacityToCss(firstFill.fillColor, firstFill.fillOpacity);
@@ -181,7 +181,7 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
   let strokeOpacityAttr: string | undefined;
   if (firstStroke?.strokeColorGradient) {
     const gradId = `stroke-grad-${shape.id}`;
-    defsInner += svgGradient(firstStroke.strokeColorGradient, gradFrame, gradId);
+    defsInner += svgGradient(firstStroke.strokeColorGradient, gradFrame, gradId, ctx.renderer);
     strokeColor = `url(#${gradId})`;
     if ((firstStroke.strokeOpacity ?? 1) < 1)
       strokeOpacityAttr = num(firstStroke.strokeOpacity ?? 1);

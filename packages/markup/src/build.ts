@@ -101,6 +101,8 @@ export function svgShapes(args: {
   tokens?: Pick<PatchTokens, 'paint' | 'known' | 'inactiveValue'>;
   /** Inactive tokens already reported in this patch. */
   noted?: Set<string>;
+  /** The renderer gradients are stored for (html-to-penpot `BuildContext.renderer`). */
+  renderer?: 'wasm' | 'svg';
 }): Rec[] {
   const { tokens, warnings } = args;
   const name = args.name ?? 'svg';
@@ -117,6 +119,7 @@ export function svgShapes(args: {
     ...(color && !/var\(/i.test(color) ? { currentColor: color } : {}),
     clip: overflow !== 'visible',
     ...(tokens ? { resolveVar: (n: string) => tokens.paint(n) } : {}),
+    ...(args.renderer ? { renderer: args.renderer } : {}),
   });
   for (const w of res.warnings) warnings.push(`svg "${name}": ${w}`);
   const noted = args.noted ?? new Set<string>();

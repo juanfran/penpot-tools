@@ -255,7 +255,12 @@ Linear and radial gradients are affine images of a canonical one, so
 follows a shape through any affine change. Penpot's legacy SVG renderer
 (`main/ui/shapes/gradients.cljs`) draws in the unit box instead; the two agree
 for axis-aligned gradients or square boxes (CSS gradients have the same
-property).
+property). Penpot's default profile still runs the SVG renderer, so the
+writers store a linear gradient for the user's renderer: html-to-penpot /
+markup convert this module's pixel-space result with the converter's
+`linearToBoxUnits` when it is `svg`, and the converter reads it back with
+`gradientInPixels` (radials draw the same in both, checked against Penpot's
+render).
 
 SVG mapping (exact): `x1/y1/x2/y2`, `cx/cy/r`, `gradientUnits`
 (`objectBoundingBox` = the element's own geometry bbox, also through an

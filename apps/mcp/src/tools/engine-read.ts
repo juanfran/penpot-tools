@@ -16,6 +16,7 @@ import {
   type Selector,
   type Uuid,
   ROOT_ID,
+  writeRenderer,
 } from '@penpot-tools/penpot-edit';
 import { engine, layersUnder, noteRead, rememberRead } from '../runtime.ts';
 import { requireToken } from '../state.ts';
@@ -237,6 +238,8 @@ export async function editableMarkup(args: {
   );
   const markup = await toEditableMarkup(file, target === 'page' ? [] : [target], {
     ...EDITABLE_OPTIONS,
+    // gradients read as the user's editor draws them (write_markup stores them so)
+    renderer: await writeRenderer(ctx.client, file.teamId as Uuid | undefined),
     ...(args.maxPathLength ? { maxPathLength: args.maxPathLength } : {}),
     pageId: pageId as Uuid,
   });

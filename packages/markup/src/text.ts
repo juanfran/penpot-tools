@@ -174,6 +174,50 @@ function inlineParagraphs(nodes: readonly MNode[], pDecls: DeclMap): TextParaM[]
   return paras;
 }
 
+const SPAN_BOX_PROPS =
+  /^(background(-color|-image)?|border(-.*)?|outline(-.*)?|box-shadow|padding(-.*)?|margin(-.*)?|opacity|text-shadow)$/;
+
+/**
+ * What a text's inline elements (`<span>`, `<b>`…) and paragraphs declare
+ * that Penpot cannot keep inside a text (a background, a border, padding…),
+ * worded as the import warns it (html-to-penpot `build/text.ts`). The text
+ * is written without them.
+ */
+export function droppedRunStyles(el: MElement): string[] {
+  const out = new Set<string>();
+  const walk = (list: readonly MNode[], top: boolean) => {
+    for (const n of list) {
+      if (n.type !== 'element') continue;
+      const tag = n.tag.toLowerCase();
+      const where =
+        top && PARA_TAGS.has(tag) && !isInlineTag(tag) ? 'a paragraph' : 'an inline span';
+      const style = parseStyle(n.attrs.get('style'));
+      const bg = ['background', 'background-color', 'background-image'].find((p) => {
+        const v = style.get(p);
+        return v !== undefined && !/^(none|transparent|initial|unset)$/i.test(v.trim());
+      });
+      if (bg) {
+        out.add(
+          `a background on ${where} (${bg}:${style.get(bg)}) is not supported inside a Penpot text; dropped`,
+        );
+      }
+      const va = style.get('vertical-align');
+      if (va !== undefined && va.trim() !== 'baseline')
+        out.add(`vertical-align "${va}" on ${where} is not supported; drawn on the baseline`);
+      const box = [...style.keys()].filter(
+        (p) => SPAN_BOX_PROPS.test(p) && !p.startsWith('background'),
+      );
+      if (box.length)
+        out.add(
+          `${box.map((p) => `${p}:${style.get(p)}`).join(', ')} on ${where} skipped (no Penpot equivalent inside a text)`,
+        );
+      walk(n.children, false);
+    }
+  };
+  walk(el.children, true);
+  return [...out];
+}
+
 /** Whitespace-collapsed text, for comparisons. */
 export function normText(s: string): string {
   return s.replace(/[ \t\r\n\f]+/g, ' ');

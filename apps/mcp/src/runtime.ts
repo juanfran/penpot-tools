@@ -467,6 +467,16 @@ export async function loadPageAt(
   return { page, revn: file.revn };
 }
 
+/**
+ * The renderer the user's editor runs for this file's team (`writeRenderer`):
+ * reads draw gradients as it does, writes store them for it.
+ */
+export async function fileRenderer(token: string, fileId: string): Promise<'wasm' | 'svg'> {
+  const ctx = await engine(token);
+  const file = await ctx.store.get(fileId as Uuid);
+  return writeRenderer(ctx.client, file.teamId as Uuid | undefined);
+}
+
 // ---------------------------------------------------------------------------
 // Read snapshots (what get_html editable served)
 // ---------------------------------------------------------------------------

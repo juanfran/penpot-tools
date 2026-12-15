@@ -34,6 +34,8 @@ interface Frame {
   ox: number;
   oy: number;
   n: (v: number) => string;
+  /** The renderer gradients are drawn by (`ConverterContext.renderer`). */
+  renderer?: ConverterContext['renderer'];
   /** Path data per path id, already shifted (code export). */
   d?: Map<string, string>;
 }
@@ -62,7 +64,7 @@ function renderPathElement(shape: PathShape, f: Frame = PAGE): { el: string; def
   let fillOpacityAttr: string | undefined;
   if (firstFill?.fillColorGradient) {
     const id = `fill-grad-${shape.id}`;
-    defs += svgGradient(firstFill.fillColorGradient, gradFrame(shape, f), id);
+    defs += svgGradient(firstFill.fillColorGradient, gradFrame(shape, f), id, f.renderer);
     fillAttr = `url(#${id})`;
     if ((firstFill.fillOpacity ?? 1) < 1) fillOpacityAttr = num(firstFill.fillOpacity ?? 1);
   } else if (firstFill?.fillColor) {
@@ -73,7 +75,7 @@ function renderPathElement(shape: PathShape, f: Frame = PAGE): { el: string; def
   let strokeOpacityAttr: string | undefined;
   if (firstStroke?.strokeColorGradient) {
     const id = `stroke-grad-${shape.id}`;
-    defs += svgGradient(firstStroke.strokeColorGradient, gradFrame(shape, f), id);
+    defs += svgGradient(firstStroke.strokeColorGradient, gradFrame(shape, f), id, f.renderer);
     strokeAttr = `url(#${id})`;
     if ((firstStroke.strokeOpacity ?? 1) < 1)
       strokeOpacityAttr = num(firstStroke.strokeOpacity ?? 1);
@@ -178,7 +180,7 @@ function renderGroupAsSvg(shape: GroupShape, children: Shape[], ctx: ConverterCo
   // still the group's own box and rounded numbers, unless some path data
   // can't be shifted.
   const visible = children.filter((c) => !c.hidden);
-  let f = PAGE;
+  let f: Frame = { ...PAGE, renderer: ctx.renderer };
   if (ctx.compact) {
     const d = new Map<string, string>();
     let allShifted = true;
@@ -191,7 +193,7 @@ function renderGroupAsSvg(shape: GroupShape, children: Shape[], ctx: ConverterCo
       }
       d.set(c.id, shifted);
     }
-    if (allShifted) f = { ox: vx, oy: vy, n: svgNum, d };
+    if (allShifted) f = { ox: vx, oy: vy, n: svgNum, d, renderer: ctx.renderer };
   }
 
   let defs = '';

@@ -81,6 +81,12 @@ describe('every image is decoded before any upload', () => {
     );
     expect(r.failures).toHaveLength(1);
     expect(r.markup).toBe(`<div style="background:none center / cover, #fff"></div>`);
+    // the box keeps its colour: no "empty box" (verifier finding F6)
+    expect(r.failures[0]).toContain(
+      'that background layer is dropped (the layer keeps its other background layers and colour, if any)',
+    );
+    expect(r.failures[0]).not.toContain('empty box');
+    expect(r.failures[0]).toContain('url(penpot-media:<id>)');
   });
 
   it('an upload Penpot refuses: the error names what this call already uploaded', async () => {

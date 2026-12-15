@@ -17,7 +17,8 @@ export interface LayoutItemFields {
   layoutItemZIndex?: number;
 }
 
-function isRow(parentStyle: PickedComputedStyle): boolean {
+/** Is a flex parent's main axis horizontal (`row`, `row-reverse`)? */
+export function isRow(parentStyle: PickedComputedStyle): boolean {
   const dir = parentStyle.flexDirection;
   return dir === 'row' || dir === 'row-reverse' || dir === '' || dir === 'normal' || !dir;
 }
@@ -70,6 +71,101 @@ export interface LayoutItemOptions {
   grid?: boolean;
   /** Extra margin added around the shape (a text leaf's padding). */
   extraMargin?: { top: number; right: number; bottom: number; left: number };
+  /**
+   * The parent's content box (what a flex item's `%` min / max resolves
+   * against). Without it a `%` min / max is not stored, only noted.
+   */
+  parentContent?: { width: number; height: number };
+  /** The measured border box of the child (to tell whether a `%` min / max clamps it). */
+  box?: { width: number; height: number };
+  /** Receives the notes about min / max sizes Penpot cannot keep relative. */
+  notes?: string[];
+}
+
+/** `50%` → 0.5; anything else (`calc()`, lengths) → null. */
+function percentOf(v: string | undefined): number | null {
+  const m = v?.trim().match(/^(-?\d*\.?\d+)%$/);
+  return m ? Number(m[1]) / 100 : null;
+}
+
+/**
+ * Min / max sizes Penpot cannot store as CSS wrote them (`layoutItemMin*` /
+ * `Max*` are px, and only a `fill` axis reads them):
+ *
+ * - `width: <length>; max-width: 100%` across a flex line or in a grid cell
+ *   (no margins on that axis) that the parent clamps: CSS takes the smaller
+ *   of the length and the line; Penpot's `fill` capped at the length does
+ *   exactly that, and keeps following the parent → `fill` +
+ *   `layoutItemMax*` = the length (unclamped, it stays `fix` at the length);
+ * - any other `%` on a `fill` axis: resolved against the parent's content
+ *   box (`parentContent`) and stored in px, noted (it no longer follows the
+ *   parent);
+ * - a `%` on a fixed / hugging axis: the box already is the browser's
+ *   clamped size; noted when it clamps (`box`).
+ */
+function relativeMinMax(
+  out: LayoutItemFields,
+  authored: Record<string, string>,
+  childStyle: PickedComputedStyle,
+  opts: LayoutItemOptions,
+  across: { h: boolean; v: boolean },
+): void {
+  const absolute = childStyle.position === 'absolute' || childStyle.position === 'fixed';
+  for (const axis of ['h', 'v'] as const) {
+    const dim = axis === 'h' ? 'width' : 'height';
+    const sizingKey = axis === 'h' ? 'layoutItemHSizing' : 'layoutItemVSizing';
+    const maxKey = axis === 'h' ? 'layoutItemMaxW' : 'layoutItemMaxH';
+    const minKey = axis === 'h' ? 'layoutItemMinW' : 'layoutItemMinH';
+    const margins =
+      axis === 'h'
+        ? [childStyle.marginLeft, childStyle.marginRight]
+        : [childStyle.marginTop, childStyle.marginBottom];
+    const noMargins = margins.every((m) => !parsePx(m ?? ''));
+    const length = parsePx(authored[dim] ?? '');
+    if (
+      !absolute &&
+      across[axis] &&
+      noMargins &&
+      length !== null &&
+      relativeLength(authored[`max-${dim}`]) === 'full' &&
+      out[sizingKey] === 'fix' &&
+      // clamped: the parent is narrower than the length (so it does not hug it)
+      (opts.box?.[dim] ?? length) < length - 0.5
+    ) {
+      out[sizingKey] = 'fill';
+      out[maxKey] = length;
+      continue;
+    }
+    for (const [kind, key] of [
+      ['max', maxKey],
+      ['min', minKey],
+    ] as const) {
+      const prop = `${kind}-${dim}`;
+      const pct = percentOf(authored[prop]);
+      if (pct === null) continue;
+      const base = opts.parentContent?.[dim];
+      const px = base !== undefined ? Math.round(pct * base * 100) / 100 : undefined;
+      if (out[sizingKey] === 'fill') {
+        if (px === undefined) {
+          opts.notes?.push(
+            `${prop}:${authored[prop]} not kept (Penpot has no relative min / max size)`,
+          );
+          continue;
+        }
+        if (px > 0) out[key] = px;
+        opts.notes?.push(
+          `${prop}:${authored[prop]} stored as ${px}px (Penpot has no relative min / max size: it no longer follows the parent's size)`,
+        );
+        continue;
+      }
+      const size = opts.box?.[dim];
+      if (px !== undefined && size !== undefined && Math.abs(size - px) < 0.5) {
+        opts.notes?.push(
+          `${prop}:${authored[prop]} holds it at ${px}px: stored fixed at that size (Penpot has no relative min / max size)`,
+        );
+      }
+    }
+  }
 }
 
 /**
@@ -197,6 +293,13 @@ export function layoutItemFromComputed(
   if (maxW !== undefined) out.layoutItemMaxW = maxW;
   if (minH !== undefined) out.layoutItemMinH = minH;
   if (maxH !== undefined) out.layoutItemMaxH = maxH;
+  if (hasAuthored) {
+    const row = isRow(parentStyle);
+    relativeMinMax(out, authored, childStyle, opts, {
+      h: !!opts.grid || !row,
+      v: !!opts.grid || row,
+    });
+  }
 
   const extra = opts.extraMargin ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const m = {

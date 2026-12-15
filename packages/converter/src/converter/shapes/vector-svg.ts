@@ -39,6 +39,8 @@ type Attrs = Record<string, string | undefined>;
 interface Origin {
   ox: number;
   oy: number;
+  /** The renderer gradients are drawn by (`ConverterContext.renderer`). */
+  renderer?: ConverterContext['renderer'];
 }
 
 /** The container drawn as one `<svg>`, or null when it isn't a pure vector container. */
@@ -57,7 +59,7 @@ export function vectorContainerSvg(
   if (!isBareContainer(shape)) return null;
 
   const box = shapeBox(shape);
-  const origin = { ox: box.x, oy: box.y };
+  const origin: Origin = { ox: box.x, oy: box.y, renderer: ctx.renderer };
   const out = { defs: '', count: 0 };
   const inner = drawChildren(children, objects, origin, out);
   if (inner === null || out.count === 0) return null;
@@ -129,7 +131,7 @@ export function vectorPaint(
     if (f.fillImage) return null;
     if (f.fillColorGradient) {
       const id = `fill-grad-${s.id}`;
-      defs += svgGradient(f.fillColorGradient, frame, id);
+      defs += svgGradient(f.fillColorGradient, frame, id, origin.renderer);
       attrs['fill'] = `url(#${id})`;
       if ((f.fillOpacity ?? 1) < 1) attrs['fill-opacity'] = num(f.fillOpacity ?? 1);
     } else if (f.fillColor && (f.fillOpacity ?? 1) > 0) {
@@ -147,7 +149,7 @@ export function vectorPaint(
     }
     if (st.strokeColorGradient) {
       const id = `stroke-grad-${s.id}`;
-      defs += svgGradient(st.strokeColorGradient, frame, id);
+      defs += svgGradient(st.strokeColorGradient, frame, id, origin.renderer);
       attrs['stroke'] = `url(#${id})`;
       if ((st.strokeOpacity ?? 1) < 1) attrs['stroke-opacity'] = num(st.strokeOpacity ?? 1);
     } else if (st.strokeColor) {

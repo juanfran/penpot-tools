@@ -45,6 +45,12 @@ export interface EditableMarkupOptions {
   maxPathLength?: number;
   /** Newline + one-space indent per level. Default true. */
   indent?: boolean;
+  /**
+   * The renderer the user's editor runs (MCP `writeRenderer`; default wasm):
+   * angled linear gradients are read as that renderer draws them, so the
+   * markup shows the angle the user sees (converter `ConverterContext.renderer`).
+   */
+  renderer?: 'wasm' | 'svg';
 }
 
 export interface MarkupSource {
@@ -102,6 +108,7 @@ export async function editableNodes(
     format: false,
     // every path keeps its own element and data-id (edited in place)
     svgGroups: false,
+    ...(opts.renderer ? { renderer: opts.renderer } : {}),
   };
   const ids = pageMode ? [rootId] : [...rootIds];
   let html = '';
@@ -214,7 +221,10 @@ class Decorator {
     const subtreeStyles = shape.type === 'text' ? collectStyles(el.children) : '';
     const unexpressed = applyTokenVars(shape, style, subtreeStyles);
     if (Object.keys(unexpressed).length) attrs.set(ATTR.tokens, formatTokenList(unexpressed));
-    const extra = formatExtraStrokes(shape['strokes'] as Rec[] | undefined, boxOf(shape));
+    const extra = formatExtraStrokes(shape['strokes'] as Rec[] | undefined, {
+      ...boxOf(shape),
+      ...(this.opts.renderer ? { renderer: this.opts.renderer } : {}),
+    });
     if (extra) attrs.set(ATTR.strokes, extra);
 
     for (const [k, val] of old) {

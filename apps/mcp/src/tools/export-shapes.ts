@@ -237,6 +237,8 @@ export async function converterSvg(
     resolveImageUrl: imageUrlFor,
     compact: true,
     format: false,
+    // as Penpot's own SVG export draws it (its SVG renderer: gradients in the unit box)
+    renderer: 'svg',
   });
   const t = html.trim();
   if (!t.startsWith('<svg') || /<(div|span|p|img|foreignObject)\b/i.test(t)) return undefined;

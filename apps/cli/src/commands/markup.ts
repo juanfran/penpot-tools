@@ -54,7 +54,11 @@ export async function markupGet(ctx: Context, _pos: string[], v: MarkupValues): 
   const shapeId = requireOpt(v.shape, '--shape <shapeId>');
   const file = await ctx.file(fileId);
   const pageId = v.page ? resolvePage(file, v.page) : pageOfShape(file, shapeId);
-  const markup = await toEditableMarkup(file, [shapeId], { pageId });
+  // gradients read as the user's editor draws them (markup apply stores them so)
+  const markup = await toEditableMarkup(file, [shapeId], {
+    pageId,
+    renderer: await writeRenderer(ctx.client, file.teamId),
+  });
   if (ctx.json) ctx.emitJson({ fileId, pageId, shapeId, markup });
   else ctx.out(markup.endsWith('\n') ? markup : `${markup}\n`);
   return 0;
