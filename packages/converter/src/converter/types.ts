@@ -1,4 +1,5 @@
 import type { GeomMatrix, ShapeCommon, Uuid } from '../penpot.types';
+import type { GradientRenderer } from './utils/gradient-space';
 
 /** Information about a font used in the converted output */
 export interface FontInfo {
@@ -85,6 +86,12 @@ export interface ConverterContext {
    * markup keeps every layer as its own element with page coordinates.
    */
   compact?: boolean;
+  /**
+   * The Penpot renderer the user's editor runs (default `wasm`). Angled
+   * linear gradients on non-square layers are drawn differently by the two
+   * (`utils/gradient-space.ts`); the CSS shows what that renderer draws.
+   */
+  renderer?: GradientRenderer;
   /** When true (default), format the output HTML with oxfmt */
   format?: boolean;
 }

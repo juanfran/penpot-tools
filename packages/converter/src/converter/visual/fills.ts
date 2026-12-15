@@ -3,6 +3,7 @@ import type { ConverterContext } from '../types';
 import { hexOpacityToCss } from '../utils/color';
 import { tokenToCssVar } from '../tokens';
 import { decl } from '../decl';
+import { gradientInPixels, type GradientRenderer } from '../utils/gradient-space';
 
 function gradientStopToCss(stop: GradientStop, offset = stop.offset): string {
   const color = hexOpacityToCss(stop.color, stop.opacity);
@@ -19,6 +20,11 @@ function fmt2(n: number): string {
 export interface GradientBox {
   width: number;
   height: number;
+  /**
+   * The renderer the stored points are drawn by (default `wasm`: pixel
+   * space; `svg`: the unit box, see `utils/gradient-space.ts`).
+   */
+  renderer?: GradientRenderer;
 }
 
 /**
@@ -30,11 +36,14 @@ export interface GradientBox {
  * of length |w·sinθ| + |h·cosθ|. So the angle is taken from the scaled
  * vector (a `160deg` import on a 300×100 box stays 160deg, not the 173deg of
  * the unscaled one) and each stop is re-projected onto the CSS line. Without
- * a box, a unit square is assumed.
+ * a box, a unit square is assumed. `box.renderer: 'svg'` reads the points as
+ * Penpot's SVG renderer does (in the unit box) instead.
  */
-export function linearGradientCss(gradient: Gradient, box?: GradientBox): string {
+export function linearGradientCss(stored: Gradient, box?: GradientBox): string {
   const w = box && box.width > 0 ? box.width : 1;
   const h = box && box.height > 0 ? box.height : 1;
+  // what the renderer draws, as a pixel-space gradient
+  const gradient = box ? gradientInPixels(stored, { ...box, width: w, height: h }) : stored;
   const sx = gradient.startX * w;
   const sy = gradient.startY * h;
   const dx = gradient.endX * w - sx;
@@ -154,9 +163,10 @@ export function fillsToOutput(
   fills: Fill[] | null | undefined,
   ctx: ConverterContext,
   fillTokenName?: string,
-  box?: GradientBox,
+  shapeBox?: GradientBox,
 ): string {
   if (!fills || fills.length === 0) return '';
+  const box = shapeBox && ctx.renderer ? { ...shapeBox, renderer: ctx.renderer } : shapeBox;
 
   // A single fully-transparent fill wins over any applied token — Penpot lets a user
   // reference a color token and then override the opacity to 0 to hide the fill.

@@ -53,20 +53,21 @@ All styling is emitted as inline `style=` attributes.
 
 ## ConverterContext flags
 
-| Flag                      | Meaning                                                                                              |
-| ------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `_parentIsLayout`         | Parent is flex/grid; child emits `width/height: 100%` (or injected px via `_parentLayoutItemStyles`) |
-| `_parentLayoutItemStyles` | Layout-item / grid-cell styles merged onto the child directly (replaces the old wrapper div)         |
-| `_parentIsLayoutAutoW/H`  | Child emits explicit `width/height: Npx` instead of 100% (auto sizing, absolute items)               |
-| `_forceRelative`          | Emit `position: relative` (grid children, export root)                                               |
-| `_isCanvasTopLevel`       | Direct child of root frame; use `translate()` for position                                           |
-| `_isChildOfRoot`          | Enables `position: fixed` for `fixedScroll` shapes                                                   |
-| `_offsetX/_offsetY`       | Parent's page-absolute position for computing relative top/left                                      |
-| `_pageBackground`         | Background color for root frame                                                                      |
-| `_fontCollector`          | Map populated by text renderers                                                                      |
-| `tokens`                  | `Map<tokenName, cssColor>` for design token → CSS var substitution                                   |
-| `format`                  | When `false`, skip `oxfmt` formatting (required in the browser)                                      |
-| `compact`                 | Code export only (`shapeToCode` sets it): see "Code export" below                                    |
+| Flag                      | Meaning                                                                                                                                                                                                                   |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `_parentIsLayout`         | Parent is flex/grid; child emits `width/height: 100%` (or injected px via `_parentLayoutItemStyles`)                                                                                                                      |
+| `_parentLayoutItemStyles` | Layout-item / grid-cell styles merged onto the child directly (replaces the old wrapper div)                                                                                                                              |
+| `_parentIsLayoutAutoW/H`  | Child emits explicit `width/height: Npx` instead of 100% (auto sizing, absolute items)                                                                                                                                    |
+| `_forceRelative`          | Emit `position: relative` (grid children, export root)                                                                                                                                                                    |
+| `_isCanvasTopLevel`       | Direct child of root frame; use `translate()` for position                                                                                                                                                                |
+| `_isChildOfRoot`          | Enables `position: fixed` for `fixedScroll` shapes                                                                                                                                                                        |
+| `_offsetX/_offsetY`       | Parent's page-absolute position for computing relative top/left                                                                                                                                                           |
+| `_pageBackground`         | Background color for root frame                                                                                                                                                                                           |
+| `_fontCollector`          | Map populated by text renderers                                                                                                                                                                                           |
+| `tokens`                  | `Map<tokenName, cssColor>` for design token → CSS var substitution                                                                                                                                                        |
+| `format`                  | When `false`, skip `oxfmt` formatting (required in the browser)                                                                                                                                                           |
+| `compact`                 | Code export only (`shapeToCode` sets it): see "Code export" below                                                                                                                                                         |
+| `renderer`                | `wasm` (default) or `svg`: angled linear gradients drawn as that Penpot renderer draws them (`gradientInPixels`; SVG reads the handles in the unit box). The MCP passes the user's editor renderer; its SVG export, `svg` |
 
 ## Shape positioning (`resolvePositionOutput` in `visual/position.ts`)
 
