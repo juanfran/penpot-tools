@@ -34,6 +34,11 @@ export interface ConverterContext {
   _parentIsLayoutAutoH?: boolean;
   /** @internal Layout-item / grid-cell styles to merge onto the child (in place of a wrapper div) */
   _parentLayoutItemStyles?: string;
+  /**
+   * @internal The shape is an in-flow item of a flex / grid board: its CSS box
+   * is its layout box (a straight path grows into its margins: `utils/path-box.ts`).
+   */
+  _layoutFlowItem?: boolean;
   /** @internal Page background color applied to the root frame */
   _pageBackground?: string;
   /** @internal When true, the shape uses relative positioning instead of absolute */

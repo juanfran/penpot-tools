@@ -25,6 +25,7 @@ import { decl } from '../decl';
 import { renderShape } from './dispatch';
 import { vectorContainerSvg } from './vector-svg';
 import { shapeBox } from '../utils/geometry';
+import { layoutItemOfPath } from '../utils/path-box';
 
 function shadowBorderRadiusFromChildren(shape: FrameShape, children: Shape[]): string {
   if (!shape.shadow?.length) return '';
@@ -162,11 +163,13 @@ export function renderFrame(
           .layoutItemAbsolute;
         const autoW = isAbsolute || child.layoutItemHSizing === 'auto';
         const autoH = isAbsolute || child.layoutItemVSizing === 'auto';
-        const sizingStyle = isAbsolute ? '' : layoutItemSizingStyle(child, shape, parentWraps);
+        // a straight path is drawn in a larger svg box: its margins shrink to match
+        const item = layoutItemOfPath(child);
+        const sizingStyle = isAbsolute ? '' : layoutItemSizingStyle(item, shape, parentWraps);
         const shift = parentFrameShift(child, { _parentTransform: childTransform });
         const itemStyle = mergeStyles(
           sizingStyle,
-          layoutItemMarginStyle(child),
+          layoutItemMarginStyle(item),
           layoutItemAlignSelfStyle(child),
           layoutItemMinMaxStyle(child),
           layoutItemZIndexStyle(child),
@@ -178,6 +181,7 @@ export function renderFrame(
           _parentIsLayoutAutoW: autoW || undefined,
           _parentIsLayoutAutoH: autoH || undefined,
           _parentLayoutItemStyles: itemStyle || undefined,
+          _layoutFlowItem: !isAbsolute || undefined,
           _parentTransform: childTransform,
         };
         return renderShape(child, objects, flexCtx);
@@ -189,7 +193,7 @@ export function renderFrame(
         const cell = findCellForShape(shape, child.id);
         const cellStyle = mergeStyles(
           cell ? gridCellStyle(cell) : '',
-          layoutItemMarginStyle(child),
+          layoutItemMarginStyle(layoutItemOfPath(child)),
           // as a flex item: Penpot clamps a fill / auto grid child too
           layoutItemMinMaxStyle(child),
         );
@@ -203,6 +207,7 @@ export function renderFrame(
           _parentIsLayoutAutoW: undefined,
           _parentIsLayoutAutoH: undefined,
           _parentLayoutItemStyles: cellStyle || undefined,
+          _layoutFlowItem: !child.layoutItemAbsolute || undefined,
           _parentTransform: childTransform,
         };
         return renderShape(child, objects, gridCtx);
@@ -218,6 +223,7 @@ export function renderFrame(
       _parentIsLayoutAutoW: undefined,
       _parentIsLayoutAutoH: undefined,
       _parentLayoutItemStyles: undefined,
+      _layoutFlowItem: undefined,
       _offsetX: shapeBox(shape).x,
       _offsetY: shapeBox(shape).y,
       _parentTransform: childTransform,

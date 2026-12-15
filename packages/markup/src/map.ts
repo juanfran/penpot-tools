@@ -8,7 +8,7 @@
  * measured (see measure.ts).
  */
 import { randomUUID } from 'node:crypto';
-import { gradientToImageValue } from '@penpot-tools/converter';
+import { gradientToImageValue, pathSvgBox } from '@penpot-tools/converter';
 import { gradientFillFromBackgroundImage, quoteLayer } from '@penpot-tools/html-to-penpot';
 import type { Gradient } from '@penpot-tools/converter/types';
 import {
@@ -1590,6 +1590,16 @@ function mapMargin(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     else vals[i] = n;
     res.tokens[slots[i]!] = slotToken(v, ctx, p);
   });
+  // A straight path's read-back svg box grew into its margins (converter
+  // `pathSvgBox`): the viewport around the line is margin, as on import
+  // (`keepSvgBox`), so the written margins are the CSS ones plus that room.
+  if (ctx.shape?.['type'] === 'path' && !ctx.shape['layoutItemAbsolute']) {
+    const b = pathSvgBox(ctx.shape as never, true);
+    if (b.margin)
+      [b.top, b.right, b.bottom, b.left].forEach(
+        (g, i) => (vals[i] = Math.round((vals[i]! + g) * 1000) / 1000),
+      );
+  }
   // A negative cross margin on a `fill` item is warned by the planner once
   // the layer's final sizing is known (`negativeMarginNote`).
   const cur = (ctx.shape?.['layoutItemMargin'] as Rec | undefined) ?? {};
