@@ -24,6 +24,7 @@ import { entityKey } from '../partition.ts';
 import {
   ALL_ATTRS,
   captureEntityPrecondition,
+  GUIDE_ATTRS,
   lookupEntity,
   pluginDataEntity,
 } from '../preconditions.ts';
@@ -328,16 +329,24 @@ export function finalizePlan(
     const attrs = t.attrs.has(ALL_ATTRS) ? [ALL_ATTRS] : [...t.attrs];
     preconditions.push(captureEntityPrecondition(original, 'shape', t.pageId, t.id, attrs));
   }
-  // flows / guides: the page's map as read (another session's flow edit is a conflict)
+  // flows: the page's map as read (another session's flow edit is a conflict);
+  // guides one by one (another guide of the page changed is not)
   const pageAttrs = new Map<Uuid, Set<string>>();
+  const guides = new Map<string, { pageId: Uuid; id: Uuid }>();
   for (const c of changes as unknown as Array<Record<string, unknown>>) {
-    const attr = c['type'] === 'set-flow' ? 'flows' : c['type'] === 'set-guide' ? 'guides' : '';
     const pid = c['pageId'] as Uuid | undefined;
-    if (!attr || !pid || !original.data.pagesIndex[pid]) continue;
-    pageAttrs.set(pid, (pageAttrs.get(pid) ?? new Set()).add(attr));
+    if (!pid || !original.data.pagesIndex[pid]) continue;
+    if (c['type'] === 'set-guide')
+      guides.set(`${pid}|${String(c['id'])}`, { pageId: pid, id: c['id'] as Uuid });
+    if (c['type'] === 'set-flow')
+      pageAttrs.set(pid, (pageAttrs.get(pid) ?? new Set()).add('flows'));
   }
   for (const [pid, attrs] of pageAttrs)
     preconditions.push(captureEntityPrecondition(original, 'page', pid, pid, [...attrs]));
+  for (const g of guides.values())
+    preconditions.push(
+      captureEntityPrecondition(original, 'guide', g.pageId, g.id, [...GUIDE_ATTRS]),
+    );
   // plugin data: each key written, on the entity that holds it (another
   // writer's value for that key is a conflict; their other keys merge)
   const pluginKeys = new Map<

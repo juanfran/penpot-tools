@@ -97,6 +97,8 @@ export interface Precondition {
 export type PreconditionKind =
   | 'shape'
   | 'page'
+  /** A ruler guide of a page (`container` = the page): guides are written one by one. */
+  | 'guide'
   | 'color'
   | 'typography'
   | 'component'

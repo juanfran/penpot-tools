@@ -38,6 +38,9 @@ const PLUGIN_DATA_PATH = `${PLUGIN_DATA}:`;
  * `set-plugin-data` sets one key), so a write relies on the keys it sets,
  * not on the whole map; another writer's other keys are not a conflict.
  */
+/** What a ruler guide holds (Penpot `schema:guide`, its id aside): what a `guide` precondition hashes. */
+export const GUIDE_ATTRS = ['axis', 'position', 'frameId', 'color'] as const;
+
 export function pluginDataAttr(namespace: string, key: string): string {
   return PLUGIN_DATA_PATH + JSON.stringify([namespace, key]);
 }
@@ -363,6 +366,11 @@ export function lookupEntity(
       const { objects: _o, ...rest } = page;
       return rest;
     }
+    case 'guide': {
+      const guides = (file.data.pagesIndex[container] as unknown as Rec | undefined)?.['guides'];
+      const g = (guides as Rec | undefined)?.[id];
+      return g && typeof g === 'object' ? { ...(g as Rec) } : undefined;
+    }
     case 'color':
       return strip((file.data.colors as Rec | undefined)?.[id]);
     case 'typography':
@@ -396,6 +404,12 @@ export function describeTarget(p: Precondition, file: ReplicaFile, entity?: Rec)
   const name =
     (entity?.['name'] as string | undefined) ?? (p.snapshot?.['name'] as string | undefined);
   if (kind === 'file') return `the file${file.name ? ` "${file.name}"` : ''}`;
+  if (kind === 'guide') {
+    const frameId = entity?.['frameId'];
+    const objects = file.data.pagesIndex[p.pageId]?.objects as Rec | undefined;
+    const board = typeof frameId === 'string' ? (objects?.[frameId] as Rec | undefined) : undefined;
+    return `guide ${p.shapeId}${board ? ` on board "${String(board['name'])}"` : ''}`;
+  }
   const label = kind === 'shape' ? 'shape' : kind;
   return `${label} ${p.shapeId}${name ? ` (${String(name).replace(/^"|"$/g, '')})` : ''}`;
 }
@@ -856,12 +870,13 @@ export function capturePostconditions(
         add('component', '' as Uuid, c['id'] as Uuid, [ALL_ATTRS]);
         break;
       case 'set-guide':
-      case 'set-flow':
-      case 'set-default-grid': {
-        const attr = { 'set-guide': 'guides', 'set-flow': 'flows' }[c['type'] as string];
-        add('page', pageId!, pageId!, [attr ?? 'defaultGrids']);
+        // guide by guide: another guide changed since does not block this one
+        add('guide', pageId!, c['id'] as Uuid, [...GUIDE_ATTRS]);
         break;
-      }
+      case 'set-flow':
+      case 'set-default-grid':
+        add('page', pageId!, pageId!, [c['type'] === 'set-flow' ? 'flows' : 'defaultGrids']);
+        break;
       case 'set-plugin-data': {
         const ref = pluginDataEntity(c, post);
         if (ref) add(ref.kind, ref.container, ref.id, [ref.attr]);
