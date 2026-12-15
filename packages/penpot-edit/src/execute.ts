@@ -36,6 +36,7 @@ import {
 import { Journal } from './journal.ts';
 import { parseRendererOverride, type EditorRenderer } from './client/editor-renderer.ts';
 import { layoutFitWarnings } from './lint/fit.ts';
+import { ignoredBoundWarnings } from './lint/hug-bounds.ts';
 import { acquireFileLock, type FileLock, type LockOptions } from './lock.ts';
 import { entityKey, partitionChanges } from './partition.ts';
 import {
@@ -532,6 +533,7 @@ async function executeLockedBody(
     if (layoutOn && args.layoutCheck !== false) {
       try {
         warnings.push(...layoutFitWarnings(replica, sim.post, changes));
+        warnings.push(...ignoredBoundWarnings(sim.post, changes));
       } catch {
         // A sanity check: never fails the write.
       }

@@ -72,7 +72,8 @@ internals live in each package's README / AGENTS.md; this file is the map.
    local applier (`apply/`), checks postconditions and data-loss hazards.
    Lint's layout checks run on the subtrees the write touched or re-laid out
    (`lint/fit.ts`): what it pushed out of its board comes back as `layout:`
-   warnings.
+   warnings; a min / max size the write leaves on an axis that fits its
+   content, which Penpot up to 2.20 ignores, is warned (`lint/hug-bounds.ts`).
    `dryRun` stops here and returns the preview.
 5. **Send.** `executeWrite` takes the per-file lock (in-process queue + file
    lock across processes), re-checks preconditions against the latest
