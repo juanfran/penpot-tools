@@ -186,9 +186,10 @@ read that showed it (or of its page), or the write of ours that created it
 others') never earn a layer a read that did not show it. Tokens and library
 assets take the last
 `get_page_tokens`; anything else the first read of the file in the session.
-`find`, `lint` and `get_page_overview` never show a layer's fills, strokes or
-opacity and move no base. No read in the session: only the first window, as
-before.
+`find`, `lint`, `get_page_overview` and a `get_html` answered with an outline
+(over `maxChars`) never show a layer's fills, strokes or opacity and move no
+base; they start the session's reads (its first read) all the same. No read
+in the session: only the first window, as before.
 
 **Atomicity.** A tool call is one plan and one `update-file` request; Penpot
 applies a request's `changes` in one transaction (a change it fails on saves

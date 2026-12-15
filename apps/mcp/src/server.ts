@@ -588,6 +588,8 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
       // the revision the converted page was read at, and the layers it showed
       let readAt: number | undefined;
       let shown: string[] | undefined;
+      // an outline instead (over maxChars): names and sizes, no layer's state
+      let outlineAt: number | undefined;
       let inlineChars = 0;
       let inlineAtLeast = false;
       // The inline build's part sizes. A part's own answer with references is
@@ -664,6 +666,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
         }
         if (over(text.length)) {
           readAt = undefined;
+          outlineAt = bundle.revn;
           const head = code.title + commentCount(comments);
           text = await outline({
             head: [
@@ -703,6 +706,9 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
           readAt,
           shown ? { pageId: target.pageId, layers: shown } : { page: target.pageId },
         );
+      // like get_page_overview: not a read of any layer, but it starts the
+      // session's reads of the file (what others change from here is checked)
+      else if (outlineAt !== undefined) noteRead(ctx, target.fileId, outlineAt, { file: true });
       const content: ToolResult['content'] = [{ type: 'text', text }];
       if (args.includeScreenshot) {
         const shot = await takeShot({

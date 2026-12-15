@@ -754,6 +754,19 @@ describe('concurrent edits since the last read (every write tool)', () => {
     expect(fillOf(fx.ids.button)).toBe('#2e86e4');
   });
 
+  it('a get_html outline (over maxChars) starts the reads, as get_page_overview does', async () => {
+    await setup();
+    const outline = await h!.callTool('get_html', { maxChars: 1000 });
+    expect(outline.text).toMatch(/## Outline/);
+    designerRecolours();
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: fx.ids.button, props: { fills: [{ fillColor: '#2e86e4' }] } }],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/since your read at revn 0: fills: #e4572e → #000000/);
+    expect(fillOf(fx.ids.button)).toBe('#000000');
+  });
+
   it('without any read in the session, only changes after planning are checked', async () => {
     await setup();
     designerRecolours();
