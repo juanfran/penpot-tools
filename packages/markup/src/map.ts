@@ -1690,6 +1690,45 @@ function validateGeometry(changed: ReadonlySet<string>, decls: DeclMap, ctx: Map
 }
 
 /** Sizing implied by CSS for an axis, when `data-sizing` does not say. */
+/**
+ * The fixed `flex-basis` a style sets (the longhand, else the `flex`
+ * shorthand's basis): a length (`260px`, `10rem`, `calc(…)`), not `auto`,
+ * `content`, a content keyword or a `%`. In a flex parent it sizes the main
+ * axis, so the import stores that axis `fix` (html-to-penpot
+ * `layoutItemFromComputed`); undefined otherwise. `flex: 260px` alone grows
+ * (`1 1 260px`): the caller checks the grow first.
+ */
+export function fixedFlexBasis(decls: DeclMap): string | undefined {
+  let basis = decls.get('flex-basis');
+  if (basis === undefined) {
+    const flex = decls.get('flex');
+    if (flex === undefined) return undefined;
+    basis = splitTopLevel(flex.trim(), ' ').find(
+      (t) => !/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t),
+    );
+    if (basis === undefined) return undefined;
+  }
+  const t = basis.trim();
+  if (
+    /^(auto|content|initial|inherit|unset|revert|none|min-content|max-content|fit-content.*)$/.test(
+      t,
+    ) ||
+    t.includes('%')
+  )
+    return undefined;
+  return /\d/.test(t) ? t : undefined;
+}
+
+/** A style's flex-grow (the longhand, else the `flex` shorthand's; `auto` = 1, `none` = 0). */
+export function flexGrowOf(decls: DeclMap): number {
+  const grow = decls.get('flex-grow');
+  if (grow !== undefined) return parseFloat(grow) || 0;
+  const flex = decls.get('flex')?.trim();
+  if (flex === undefined) return 0;
+  if (flex === 'auto') return 1;
+  return parseFloat(splitTopLevel(flex, ' ')[0]!) || 0;
+}
+
 export function inferSizing(
   decls: DeclMap,
   axis: 'h' | 'v',

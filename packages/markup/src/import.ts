@@ -877,7 +877,7 @@ async function importWithInstances(
     const spec = key ? byKey.get(key) : undefined;
     if (!spec) continue;
     slots.set(shapeId as Uuid, spec);
-    authoredCopySize(spec, built.measured[node]?.authored);
+    authoredCopySize(spec, built.measured[node]?.authored, built.measured[node]?.computedStyle);
   }
   // A copy of a component declared here was measured as a clone of its main:
   // only its root (the slot) is kept, the copy replaces it.

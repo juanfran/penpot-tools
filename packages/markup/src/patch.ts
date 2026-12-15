@@ -83,6 +83,8 @@ import {
   type MNode,
 } from './html.ts';
 import {
+  fixedFlexBasis,
+  flexGrowOf,
   inferSizing,
   isLayoutAffecting,
   layoutFromDecls,
@@ -1363,7 +1365,13 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       if (textSizing) return textSizing;
       // auto-width texts take their content size on both axes
       if (t.type === 'text' && t.el.attrs.get(ATTR.grow) === 'auto-width') return ['auto', 'auto'];
-      const s = patchedSizing(t, baseById.get(t.key));
+      const pFlex =
+        (t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)])) === 'flex';
+      const s = patchedSizing(
+        t,
+        baseById.get(t.key),
+        pFlex ? (rowOf(t.parent ?? undefined, parentKeyOf(t)) ? 0 : 1) : undefined,
+      );
       if (s) return s;
       if (t.existing) return ['fix', 'fix'];
       const pl = t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)]);
@@ -2577,7 +2585,12 @@ function inheritedTextDecls(t: TNode): DeclMap {
  * hugging board it resizes to fixed (on a copy too, a touched override), and
  * the length written is the size asked for. Texts keep their grow types.
  */
-function patchedSizing(t: TNode, b: TNode | undefined): [Sizing, Sizing] | null {
+function patchedSizing(
+  t: TNode,
+  b: TNode | undefined,
+  /** The parent's flex main axis (0 = width, 1 = height), in a flex parent. */
+  main?: 0 | 1,
+): [Sizing, Sizing] | null {
   const s = parseSizing(t.el.attrs.get(ATTR.sizing));
   if (!s || !b || b === t || t.type === 'text') return s;
   if (t.el.attrs.get(ATTR.sizing) !== b.el.attrs.get(ATTR.sizing)) return s;
@@ -2588,6 +2601,11 @@ function patchedSizing(t: TNode, b: TNode | undefined): [Sizing, Sizing] | null 
     const before = b.style.get(dim);
     if (before === undefined || !valuesEqual(dim, d, before)) out[i] = 'fix';
   });
+  // a px flex-basis given on the main axis sizes it, as a width does (not when it grows)
+  if (main !== undefined && out[main] === 'auto' && flexGrowOf(t.style) <= 0) {
+    const basis = fixedFlexBasis(t.style);
+    if (basis !== undefined && basis !== fixedFlexBasis(b.style)) out[main] = 'fix';
+  }
   return out;
 }
 
@@ -2854,7 +2872,7 @@ function diffDataAttrs(
     }
   } else {
     // a hugging board given a px width / height: fixed at it (as resizing it in the editor)
-    const want = patchedSizing(t, b);
+    const want = patchedSizing(t, b, pLayout === 'flex' ? (parentRow ? 0 : 1) : undefined);
     (['layoutItemHSizing', 'layoutItemVSizing'] as const).forEach((attr, i) => {
       if (want?.[i] !== 'fix' || shape[attr] !== 'auto') return;
       edit(t.key).attrs[attr] = 'fix';
