@@ -54,7 +54,15 @@ import {
 } from '@penpot-tools/html-to-penpot';
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
 import { didYouMeanNames } from '@penpot-tools/penpot-model';
-import { parseStyle, parsePx, splitTopLevel, valuesEqual, fmtPx, type DeclMap } from './css.ts';
+import {
+  expandBox,
+  parseStyle,
+  parsePx,
+  splitTopLevel,
+  valuesEqual,
+  fmtPx,
+  type DeclMap,
+} from './css.ts';
 import { reconcileStrokes } from './strokes.ts';
 import {
   ATTR,
@@ -79,6 +87,8 @@ import {
   layoutFromDecls,
   mapDecls,
   negativeMarginNote,
+  relativeMinMax,
+  resolveVars,
   type MapContext,
   type TokenResolver,
 } from './map.ts';
@@ -118,6 +128,7 @@ import {
   editTextContent,
   isInlineOnly,
   looksLikeText,
+  droppedRunStyles,
   readTextParagraphs,
   removeTypography,
   textsEqual,
@@ -618,8 +629,11 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   const warnings: string[] = [];
   // the base keeps every path's data: a `d="…"` in the markup reads as it
   // (fillElided), whatever elision the read used
+  // gradients are stored and read for the renderer the user's editor runs
+  const renderer = input.serialize?.renderer ?? input.penpot?.renderer;
   const sopts: EditableMarkupOptions = {
     ...input.serialize,
+    ...(renderer ? { renderer } : {}),
     legend: false,
     maxPathLength: Infinity,
   };
@@ -702,6 +716,18 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     const a = objects[parentKeyOf(t)]?.['layoutAlignItems'];
     return a === 'stretch' ? 'stretch' : 'flex-start';
   };
+  /** A grid parent's `justify-items`, as `alignItemsOf`. */
+  const justifyItemsOf = (t: TNode): string => {
+    if (t.parent) return t.parent.style.get('justify-items') ?? 'stretch';
+    const j = objects[parentKeyOf(t)]?.['layoutJustifyItems'];
+    return j === 'stretch' || j === undefined ? 'stretch' : 'start';
+  };
+  /** A new layer's sizing on `axis` from its CSS (`inferSizing`) in its parent `pl`. */
+  const infer = (t: TNode, axis: 'h' | 'v', pl: 'flex' | 'grid' | null) =>
+    inferSizing(t.style, axis, pl, rowOf(t.parent ?? undefined, parentKeyOf(t)), alignItemsOf(t), {
+      type: t.type,
+      parentJustifyItems: justifyItemsOf(t),
+    });
   const tokens = tokenResolver(file, input.tokens, warnings);
   /** Tokens only inactive sets hold that an SVG paint linked (reported once). */
   const notedInactive = new Set<string>();
@@ -801,7 +827,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       parentLayout: pLayout,
       parentRow: rowOf(parentT, parentKeyOf(t)),
       ownLayout: finalLayout(t),
-      size: boxOf(shape),
+      size: { ...boxOf(shape), ...(renderer ? { renderer } : {}) },
       label: t.label,
       tokens,
       resolveImageUrl,
@@ -1124,6 +1150,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     if (t.existing || t.type !== 'text') continue;
     const inherited = inheritedTextDecls(t);
     const paras = readTextParagraphs(t.el, inherited);
+    for (const w of droppedRunStyles(t.el)) warnings.push(`${t.label}: ${w}`);
     const authoredGrow = t.el.attrs.get(ATTR.grow) as string | undefined;
     let growType = authoredGrow ?? inferGrow(t.style);
     const pl = t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)]);
@@ -1131,8 +1158,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       const explicit = parseSizing(t.el.attrs.get(ATTR.sizing));
       const row = rowOf(t.parent ?? undefined, parentKeyOf(t));
       const item: Rec = {
-        layoutItemHSizing: explicit?.[0] ?? inferSizing(t.style, 'h', pl, row, alignItemsOf(t)),
-        layoutItemVSizing: explicit?.[1] ?? inferSizing(t.style, 'v', pl, row, alignItemsOf(t)),
+        layoutItemHSizing: explicit?.[0] ?? infer(t, 'h', pl),
+        layoutItemVSizing: explicit?.[1] ?? infer(t, 'v', pl),
       };
       const after = textGrowForSizing(growType as 'auto-width', item, {
         fixedHeight: parsePx(t.style.get('height')) !== null,
@@ -1236,12 +1263,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     const s =
       newTextSizing.get(t.key) ??
       parseSizing(t.el.attrs.get(ATTR.sizing)) ??
-      (t.existing
-        ? null
-        : ([
-            inferSizing(t.style, 'h', pl, row, alignItemsOf(t)),
-            inferSizing(t.style, 'v', pl, row, alignItemsOf(t)),
-          ] as const));
+      (t.existing ? null : ([infer(t, 'h', pl), infer(t, 'v', pl)] as const));
     const absolute = t.style.get('position') === 'absolute';
     if (pl && !absolute && s && s[0] !== 'fix') flexibleText.add(j.id);
   }
@@ -1341,22 +1363,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       if (s) return s;
       if (t.existing) return ['fix', 'fix'];
       const pl = t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)]);
-      return [
-        inferSizing(
-          t.style,
-          'h',
-          pl,
-          rowOf(t.parent ?? undefined, parentKeyOf(t)),
-          alignItemsOf(t),
-        ),
-        inferSizing(
-          t.style,
-          'v',
-          pl,
-          rowOf(t.parent ?? undefined, parentKeyOf(t)),
-          alignItemsOf(t),
-        ),
-      ];
+      return [infer(t, 'h', pl), infer(t, 'v', pl)];
     };
     /** New layout boards with no children yet that hug on some axis. */
     const emptyHugs = new Set<Uuid>();
@@ -1968,9 +1975,13 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
         warnings,
         tokens,
         noted: notedInactive,
+        ...(renderer ? { renderer } : {}),
       });
       if (pLayout === 'flex' && shapes[0])
-        Object.assign(shapes[0], layoutItemAttrs(t, pLayout, rowOf(parentT, pk), alignItemsOf(t)));
+        Object.assign(
+          shapes[0],
+          layoutItemAttrs(t, pLayout, rowOf(parentT, pk), alignItemsOf(t), justifyItemsOf(t)),
+        );
       newShapes.set(t.key, shapes);
       continue;
     }
@@ -1983,7 +1994,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       parentLayout: pLayout,
       parentRow: rowOf(parentT, pk),
       ownLayout: finalLayout(t),
-      size: box,
+      size: { ...box, ...(renderer ? { renderer } : {}) },
       label: t.label,
       tokens,
       resolveImageUrl,
@@ -2028,11 +2039,28 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     }
     if (t.el.attrs.has(ATTR.hidden)) shape['hidden'] = true;
     if (t.el.attrs.has(ATTR.locked)) shape['blocked'] = true;
-    if (pLayout)
+    if (pLayout) {
       Object.assign(
         shape,
-        layoutItemAttrs(t, pLayout, rowOf(parentT, pk), alignItemsOf(t), newTextSizing.get(t.key)),
+        layoutItemAttrs(
+          t,
+          pLayout,
+          rowOf(parentT, pk),
+          alignItemsOf(t),
+          justifyItemsOf(t),
+          newTextSizing.get(t.key),
+        ),
       );
+      if (t.type !== 'text' && !parseSizing(t.el.attrs.get(ATTR.sizing)))
+        relativeMinMax(shape, t.style, {
+          grid: pLayout === 'grid',
+          row: rowOf(parentT, pk),
+          parentContent: contentBoxOf(npb, parentT, objects[pk], (v) => resolveVars(v, ctx)),
+          label: t.label,
+          warnings,
+          resolve: (v) => resolveVars(v, ctx),
+        });
+    }
     for (const a of READ_ONLY_ATTRS) {
       if (t.el.attrs.has(a))
         errors.push(
@@ -2480,13 +2508,15 @@ function layoutItemAttrs(
   pLayout: 'flex' | 'grid',
   parentRow: boolean,
   parentAlign: string,
+  parentJustifyItems: string,
   /** The sizing already decided (a new text's, after its grow type). */
   decided?: readonly [Sizing, Sizing],
 ): Rec {
+  const item = { type: t.type, parentJustifyItems };
   const s = decided ??
     parseSizing(t.el.attrs.get(ATTR.sizing)) ?? [
-      inferSizing(t.style, 'h', pLayout, parentRow, parentAlign),
-      inferSizing(t.style, 'v', pLayout, parentRow, parentAlign),
+      inferSizing(t.style, 'h', pLayout, parentRow, parentAlign, item),
+      inferSizing(t.style, 'v', pLayout, parentRow, parentAlign, item),
     ];
   return { layoutItemHSizing: s[0], layoutItemVSizing: s[1] };
 }
@@ -2786,6 +2816,10 @@ function planTextEdit(
   // A paragraph queued for `line-height: normal` holds a placeholder until
   // it is measured: keep the edit (dropped later if it measures as stored).
   const queuedBefore = ctx.normalLineHeights?.length ?? 0;
+  // what the read-back never prints: only an edit can bring it
+  const before = new Set(droppedRunStyles(b.el));
+  for (const w of droppedRunStyles(t.el))
+    if (!before.has(w)) ctx.warnings.push(`${ctx.label}: ${w}`);
   if (!textsEqual(newPars, basePars)) {
     const r = editTextContent(content ?? {}, basePars, newPars, ctx);
     content = r.content;
@@ -3083,5 +3117,37 @@ export function gridPlaceOf(
     ...(col.start !== undefined ? { column: col.start } : {}),
     ...(row.span ? { rowSpan: row.span } : {}),
     ...(col.span ? { columnSpan: col.span } : {}),
+  };
+}
+
+/**
+ * The content box size of a layer's parent: its measured box less its
+ * padding (the markup's, else the stored one), what a `%` min / max
+ * resolves against.
+ */
+function contentBoxOf(
+  box: Box,
+  parentT: TNode | undefined,
+  stored: Rec | undefined,
+  resolve: (v: string) => string,
+): { width: number; height: number } {
+  let pad = [0, 0, 0, 0];
+  if (parentT) {
+    const all = parentT.style.get('padding');
+    const sides = all !== undefined ? expandBox(all) : null;
+    if (sides) pad = sides.map((v) => parsePx(resolve(v)) ?? 0);
+    (['padding-top', 'padding-right', 'padding-bottom', 'padding-left'] as const).forEach(
+      (p, i) => {
+        const v = parentT.style.get(p);
+        if (v !== undefined) pad[i] = parsePx(resolve(v)) ?? 0;
+      },
+    );
+  } else if (stored?.['layoutPadding']) {
+    const lp = stored['layoutPadding'] as Record<string, number | undefined>;
+    pad = [lp['p1'] ?? 0, lp['p2'] ?? 0, lp['p3'] ?? 0, lp['p4'] ?? 0];
+  }
+  return {
+    width: Math.max(0, box.width - pad[1]! - pad[3]!),
+    height: Math.max(0, box.height - pad[0]! - pad[2]!),
   };
 }

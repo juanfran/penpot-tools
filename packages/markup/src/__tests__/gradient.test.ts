@@ -258,6 +258,9 @@ describe('gradient stop colours in patch mode are read as the browser reads them
         'background:$1;background-size:50% 50%',
       ),
     );
-    expect(p.warnings.join('\n')).toMatch(/background-size ignored/);
+    // a gradient fills the whole layer (F6: not an image fill's "cover")
+    expect(p.warnings.join('\n')).toContain(
+      'background-size "50% 50%" on a gradient is not supported; the gradient fills the whole shape',
+    );
   });
 });
