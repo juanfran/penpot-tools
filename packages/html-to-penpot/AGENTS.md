@@ -51,7 +51,11 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
    _authored_ width/height/min/max/flex-basis/line-height/grid templates
    (CSSOM rules by specificity + inline; `var()` substituted from the
    element's custom properties as Chromium does, so a property's name never
-   decides: `var(--w-2)` holding `100%` stretches), and for text elements the styled
+   decides: `var(--w-2)` holding `100%` stretches; a caller's
+   `<style data-penpot-defaults>` (`DEFAULTS_ATTR`, the markup import's
+   unstretched variants) counts as authored below every author rule and
+   inline style, never as a token source; `data-penpot-walker` sheets are
+   not authored at all), and for text elements the styled
    runs, line count and natural width. The preflight leaves `line-height`
    at the browser's `normal`; for a text whose computed line height is
    `normal` the walker records the line box Chromium used per paragraph

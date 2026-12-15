@@ -48,6 +48,7 @@ export {
   type SizeOverride,
 } from './measure/headless';
 export { prevalidateHtml } from './measure/prevalidate';
+export { DEFAULTS_ATTR } from './measure/walk';
 export {
   buildTree,
   keepSvgBox,
