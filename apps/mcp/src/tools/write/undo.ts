@@ -114,7 +114,12 @@ export function registerUndoTool(server: McpServer): void {
         rememberWrite(res.writeId, target);
         noteOwnWrite(ctx, target, res.revn, res.plan.changes);
       }
-      const shotPage = res.plan.diff.find((d) => d.pageId)?.pageId;
+      // where the undone layers are now: a page they were put back on, not one
+      // they left (undoing a move-to-page deletes them on its destination)
+      const shotPage = (
+        res.plan.diff.find((d) => d.pageId && d.kind !== 'deleted') ??
+        res.plan.diff.find((d) => d.pageId)
+      )?.pageId;
       // undoing a write is writing to that file: the session goes on there
       if (res.status === 'written') noteAgentWrite(target, shotPage, 'written');
       const status = res.status ?? 'written';

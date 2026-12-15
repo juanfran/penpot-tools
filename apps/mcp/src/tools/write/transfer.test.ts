@@ -88,6 +88,15 @@ describe('edit between pages and files', () => {
     const back = await h.penpotClient.getFile(s.f.id);
     expect(objectsOf(back, s.f.pageId)[s.card.id]).toMatchObject({ x: 0, y: 0 });
     expect(objectsOf(back, s.second)[s.card.id]).toBeUndefined();
+    // the session goes on where the layers went back, not on the move's destination
+    expect(undo.text).toMatch(new RegExp(`page "Page 1" ${s.f.pageId}`));
+    const next = await h.callTool('edit', {
+      ops: [{ op: 'set', ids: s.card.id, props: { opacity: 0.5 } }],
+    });
+    expect(next.isError, next.text).toBe(false);
+    expect(objectsOf(await h.penpotClient.getFile(s.f.id), s.f.pageId)[s.card.id]).toMatchObject({
+      opacity: 0.5,
+    });
   });
 
   it('copy-to-file: images cloned into the target as the write goes; undone there', async () => {
