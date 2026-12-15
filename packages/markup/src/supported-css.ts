@@ -20,7 +20,7 @@ const GROUP_INFO: Record<CssGroup, { penpot: string; notes?: string }> = {
   fills: {
     penpot: 'fills (bottom layer first)',
     notes:
-      "colours, linear/radial-gradient (angles drawn as the user's renderer draws them), url(penpot-media:<id>) of an image in the file; conic-gradient and other layers Penpot cannot draw are dropped (warned, the rest written); repeating-*-gradient drawn once (warned); background-size/position are inert (warned)",
+      "colours, linear/radial-gradient (angles drawn as the user's renderer draws them), url(penpot-media:<id>) of an image in the file; conic-gradient and other layers Penpot cannot draw are dropped (warned, the rest written); repeating-*-gradient drawn once (warned); an image's background-size cover (cropped) or 100% 100% (stretched) is kept, other sizes and background-position are inert (warned)",
   },
   stroke: { penpot: 'first stroke (inner/center)', notes: 'other strokes are kept as they are' },
   shadow: {

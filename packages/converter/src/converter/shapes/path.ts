@@ -147,7 +147,8 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
       y: '0',
       width: n(width),
       height: n(height),
-      preserveAspectRatio: 'xMidYMid slice',
+      // Penpot: "xMidYMid slice" only when the fill keeps its aspect ratio.
+      preserveAspectRatio: firstFill.fillImage.keepAspectRatio ? 'xMidYMid slice' : 'none',
     });
     const patternEl = tag(
       'pattern',

@@ -92,13 +92,22 @@ export function solidFillToStyle(fill: Fill): string {
   return decl.backgroundColor(cssColor);
 }
 
+/**
+ * CSS `background-size` of an image fill. Penpot draws it with
+ * `preserveAspectRatio` "xMidYMid slice" when `keepAspectRatio` is set and
+ * "none" (stretched over the box) when it is not.
+ */
+export function imageFillSize(fill: Fill): string {
+  return fill.fillImage?.keepAspectRatio ? 'cover' : '100% 100%';
+}
+
 export function imageFillToStyle(fill: Fill, ctx: ConverterContext): string {
   if (!fill.fillImage) return '';
   const url = ctx.resolveImageUrl(fill.fillImage.id);
   const safeUrl = url.replace(/'/g, '%27');
   return [
     decl.backgroundImage(`url('${safeUrl}')`),
-    decl.backgroundSize('cover'),
+    decl.backgroundSize(imageFillSize(fill)),
     decl.backgroundPosition('center'),
     decl.backgroundRepeat('no-repeat'),
   ].join(' ');
@@ -143,7 +152,7 @@ function fillToBgLayer(fill: Fill, ctx: ConverterContext, box?: GradientBox): Bg
     const url = ctx.resolveImageUrl(fill.fillImage.id).replace(/'/g, '%27');
     return {
       image: `url('${url}')`,
-      size: 'cover',
+      size: imageFillSize(fill),
       position: 'center',
       repeat: 'no-repeat',
     };
