@@ -19,6 +19,8 @@ import type { McpContentBlock } from '../../screenshot.ts';
 import { shotContent, takeShot } from '../../shots.ts';
 import { formatDiffBlock, positionsOf, shotTarget, type Pos } from './run.ts';
 import { WRITE_ANNOTATIONS } from './schemas.ts';
+import { commentSteps, undoCommentsWrite } from './comments-undo.ts';
+import { fetchProfile } from '../../penpot-api.ts';
 
 export function registerUndoTool(server: McpServer): void {
   server.registerTool(
@@ -61,6 +63,25 @@ export function registerUndoTool(server: McpServer): void {
           positions.set(pid, positionsOf(pre.data.pagesIndex[pid as Uuid]?.objects as never));
         return positions.get(pid);
       };
+      // a comments call: its steps, not file changes (comments-undo.ts)
+      const steps = commentSteps(
+        await getJournal()
+          .get(target as Uuid, writeId)
+          .catch(() => undefined),
+      );
+      if (steps) {
+        const r = await undoCommentsWrite({
+          token,
+          me: await fetchProfile(token),
+          fileId: target,
+          revn: pre.revn,
+          writeId,
+          steps,
+          target: `target: file "${pre.name}" ${target} (${source})`,
+          dryRun,
+        });
+        return { content: [{ type: 'text', text: r.text }], ...(r.isError && { isError: true }) };
+      }
       let res;
       try {
         res = await executeUndo({

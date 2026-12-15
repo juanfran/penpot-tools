@@ -133,7 +133,7 @@ export const GUIDE_TOPICS = {
   },
   comments: {
     title: 'Comment threads',
-    when: 'comments ops: pins, refs, mentions, no undo',
+    when: 'comments ops: pins, refs, mentions, undo',
   },
 } as const;
 
@@ -930,11 +930,18 @@ Mentions: active team members by name (or unique prefix), email or id;
 \`"@Full Name"\` (or \`"@<what you passed>"\`) in text marks where each
 goes, else it is put first. \`@Name\` without mentions notifies nobody.
 
-Comments are not file changes: no writeId, \`undo\` cannot revert them, and
-\`dryRun\` resolves without sending. The result ends with the ops that take
-the call back (deleted comments cannot be restored; edits come back with
-their mentions). A failure part way
-lists which ops were sent.
+\`dryRun\` resolves without sending. Comments are not file changes (the
+file's revn does not move), but a call returns a \`writeId\` and
+\`undo({writeId})\` takes back what it sent, newest first: a created thread
+or reply is deleted, resolve ↔ reopen, an edit goes back to the old text
+(with its mentions). Penpot cannot restore a deleted comment: undoing a
+delete posts it again as a new comment (new id and date, at the end of its
+thread; a thread at its old pin, resolved if it was); comments other people
+wrote in a deleted thread are quoted in the warnings, not reposted under
+your name. A part someone changed since (a reply added, an edit, a resolve,
+a delete) is not undone and is listed old → new ("partly undone"); undo the
+undo to redo. A failure part way lists which ops were sent; the writeId
+covers those.
 `;
 
 const GUIDES: Record<GuideTopic, string> = {

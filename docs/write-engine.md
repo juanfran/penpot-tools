@@ -106,8 +106,19 @@ internals live in each package's README / AGENTS.md; this file is the map.
 
 Comment threads are not file data and never go through this path: the MCP's
 `comments` tool calls Penpot's comment RPCs directly (`apps/mcp/src/tools/write/comments.ts`),
-so they have no plan, preconditions, journal or `undo`; its result lists the
-ops that take a call back. Pin placement (`pinOnShape`, `commentFrameIdAt`)
+with no plan or `update-file`. Each op it sends yields an inverse step
+(`apps/mcp/src/tools/write/comments-undo.ts`) and the call's steps go to the
+same undo journal under a `writeId` (an entry with empty `changes` and a
+`comments` list), so `undo({writeId})` takes it back: the MCP's undo tool
+runs those steps newest first instead of `executeUndo`. Each step checks
+what it undoes first (the thread's comments and resolved state, a comment's
+text) and is refused with old → new when someone changed it, the others
+still run (partly undone); what it sends is journaled again, so undoing it
+redoes. Penpot cannot restore a deleted comment or thread: undoing a delete
+posts it again as a new one by the token's profile (new id and date, at the
+end of its thread, a thread at its old pin); other people's comments of a
+deleted thread are quoted in the warnings, not reposted under that name.
+The CLI's `undo` does not run comment steps. Pin placement (`pinOnShape`, `commentFrameIdAt`)
 lives with the pin anchoring in `packages/converter/src/converter/comments.ts`.
 
 ## Concurrent edits
