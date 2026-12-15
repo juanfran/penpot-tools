@@ -82,7 +82,7 @@ const PLAIN_KEYS = [
 ] as const;
 
 /** Text style keys: written into the paragraphs and runs of a text's content. */
-const FONT_KEYS = [
+export const FONT_KEYS = [
   'fontFamily',
   'fontSize',
   'fontWeight',

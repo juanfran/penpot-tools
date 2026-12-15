@@ -25,6 +25,7 @@ export function entityKey(p: Pick<Precondition, 'kind' | 'pageId' | 'shapeId'>):
   const kind = p.kind ?? 'shape';
   if (kind === 'shape') return `shape|${p.pageId}|${p.shapeId}`;
   if (kind === 'token') return `token|${p.pageId}|${p.shapeId}`;
+  if (kind === 'guide') return `guide|${p.shapeId}|${p.pageId}`;
   return `${kind}|${p.shapeId}`;
 }
 
@@ -109,7 +110,19 @@ export function changeDeps(file: ReplicaFile, change: Change): Deps {
           refs.push(shapeKey(comp['mainInstancePage'], comp['mainInstanceId']));
       }
       break;
-    case 'set-guide':
+    case 'set-guide': {
+      // the guide itself, and a board guide goes with its board (both or neither)
+      refs.push(`guide|${String(c['id'])}|${String(c['pageId'])}`);
+      const was = (file.data.pagesIndex[c['pageId'] as string] as unknown as Rec | undefined)?.[
+        'guides'
+      ] as Record<string, Rec> | undefined;
+      for (const b of [
+        (c['params'] as Rec | null)?.['frameId'],
+        was?.[c['id'] as string]?.['frameId'],
+      ])
+        if (typeof b === 'string') refs.push(shapeKey(c['pageId'], b));
+      break;
+    }
     case 'set-flow':
     case 'set-default-grid':
       refs.push(`page|${String(c['pageId'])}`);
@@ -188,7 +201,10 @@ export function partitionChanges(
       }
       const hit = deps[i]!.refs.find((r) => blocked.has(r));
       if (hit === undefined) return;
-      droppedAt.set(i, `depends on ${hit.split('|').slice(1).join(' ')} (${blocked.get(hit)})`);
+      const on = hit.startsWith('guide|')
+        ? `guide ${hit.split('|')[1]}`
+        : hit.split('|').slice(1).join(' ');
+      droppedAt.set(i, `depends on ${on} (${blocked.get(hit)})`);
       // a dropped delete keeps its layer: what depends on it going (its
       // descendants' deletes, its component's delete) is dropped on the next pass
       if (c.type === 'del-obj') {

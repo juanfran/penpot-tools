@@ -370,7 +370,10 @@ const PAGES = {
       pageId: str,
       id: req(str),
       position: num,
-      board: { kind: ['string', 'null'], noun: 'a board id, or null to free the guide' },
+      board: {
+        kind: ['string', 'null'],
+        noun: 'a board (id, name or path), or null to free the guide',
+      },
       color: { kind: ['string', 'null'], noun: 'a hex colour or null' },
     },
   },

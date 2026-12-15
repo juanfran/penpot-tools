@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import type { FontCatalog } from '@penpot-tools/penpot-text';
 import {
   ComponentError,
   composePlans,
@@ -38,7 +39,7 @@ import {
   type Uuid,
   type WritePlan,
 } from '@penpot-tools/penpot-edit';
-import { engine, linkedLibraries, type EngineContext } from '../../runtime.ts';
+import { engine, fontCatalog, linkedLibraries, type EngineContext } from '../../runtime.ts';
 import { prewarmRenderer } from '../../shots.ts';
 import { requireWriteToken } from '../../state.ts';
 import { guard } from '../result.ts';
@@ -107,6 +108,10 @@ export function registerComponentsTool(server: McpServer): void {
       const ops = args.ops as Op[];
       const guardErrors: string[] = [];
       const libraries = ops.some((o) => LIB_OPS.has(o.op)) ? await libsOf(ctx, file) : [];
+      // an override's fontFamily can be one of the team's uploaded fonts
+      const catalog = ops.some((o) => o.op === 'override' && /font/i.test(JSON.stringify(o)))
+        ? await fontCatalog(ctx, file.teamId)
+        : undefined;
       const outs: OpOut[] = [];
       const lines: string[] = [];
       const noops: NoopOp[] = [];
@@ -128,7 +133,14 @@ export function registerComponentsTool(server: McpServer): void {
         if (expected) guardErrors.push(expected);
         try {
           resolveWarnings.length = 0;
-          const { plan, out } = planOne(cur, libraries, pageId, withoutGuardFields(op), outs);
+          const { plan, out } = planOne(
+            cur,
+            libraries,
+            pageId,
+            withoutGuardFields(op),
+            outs,
+            catalog,
+          );
           for (const w of resolveWarnings) if (!plan.warnings.includes(w)) plan.warnings.push(w);
           outs[i] = out;
           if (ops.length > 1 && plan.changes.length === 0) {
@@ -346,6 +358,7 @@ function planOne(
   pageId: Uuid,
   op: Op,
   outs: OpOut[],
+  catalog?: FontCatalog,
 ): { plan: WritePlan; out: OpOut } {
   switch (op.op) {
     case 'create': {
@@ -380,7 +393,10 @@ function planOne(
       const target = copyTarget(file, libraries, pageId, op, outs, false);
       const props = (op['props'] ?? {}) as Record<string, unknown>;
       if (!Object.keys(props).length) throw new ComponentError('override: "props" is required');
-      return { plan: planOverride(file, target, props), out: { ids: [target] } };
+      return {
+        plan: planOverride(file, target, props, catalog ? { catalog } : {}),
+        out: { ids: [target] },
+      };
     }
     case 'reset':
     case 'detach': {

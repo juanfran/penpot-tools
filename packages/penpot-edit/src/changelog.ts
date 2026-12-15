@@ -117,6 +117,9 @@ function allRefs(file: ReplicaFile): Ref[] {
   const none = '' as Uuid;
   for (const pid of file.data.pages) {
     refs.push({ kind: 'page', container: pid, id: pid });
+    const guides = (file.data.pagesIndex[pid] as unknown as Rec | undefined)?.['guides'];
+    for (const id of Object.keys((guides as Rec | undefined) ?? {}))
+      refs.push({ kind: 'guide', container: pid, id: id as Uuid });
     for (const id of Object.keys(file.data.pagesIndex[pid]?.objects ?? {}))
       refs.push({ kind: 'shape', container: pid, id: id as Uuid });
   }
@@ -219,6 +222,7 @@ function candidates(file: ReplicaFile, change: Change): Ref[] | null {
       return id ? [{ kind: 'page', container: id, id }] : null;
     }
     case 'set-guide':
+      return pageId ? [{ kind: 'guide', container: pageId, id: c['id'] as Uuid }] : null;
     case 'set-flow':
     case 'set-default-grid':
       return pageId ? [{ kind: 'page', container: pageId, id: pageId }] : null;
@@ -384,6 +388,9 @@ export function ownWrites(changes: readonly Change[], fileId: Uuid): Map<string,
         break;
       case 'set-token':
         add('token', c['setId'] as Uuid, c['tokenId'], [ALL_ATTRS]);
+        break;
+      case 'set-guide':
+        add('guide', pageId, c['id'], [ALL_ATTRS]);
         break;
       case 'set-plugin-data': {
         const ref = pluginDataEntity(c, { id: fileId });

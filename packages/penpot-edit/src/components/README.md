@@ -25,7 +25,7 @@ planRestoreComponent(file, componentId, { pageId? })
 
 // copies (instantiate.ts, overrides.ts, swap.ts)
 planInstantiate(file, libraryFile | null, componentId, { pageId, parentId?, x?, y?, index?, above?, below?, id? }) → plan & { copyId }  // no parentId: the above/below sibling's
-planOverride(file, copyShapeId, attrs, { positionData? })    // attrs: any shape attr + text / x / y / width / height / color (+ colorToken)
+planOverride(file, copyShapeId, attrs, { positionData?, catalog? }) // attrs: any shape attr + text / x / y / width / height / color (+ colorToken) + edit set's text style (fontFamily… via ops/props.ts; catalog = team fonts)
 planResetOverrides(file, libraries, copyHeadId)
 planDetach(file, libraries, copyHeadId)
 planSwap(file, libraries, copyHeadId, newComponentId, { libraryFileId?, keepTouched?, recolored? }) // keepTouched: switch rules; recolored: the caller recolours the new copy (paint not carried)

@@ -527,7 +527,7 @@ Placement: \`penpot://guide/layout\`.
 | --- | --- |
 | create | \`ids\` or \`selector\` (one board becomes the main; several get wrapped), \`name\` |
 | instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\` (default: the \`above\`/\`below\` sibling's), \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (see Placement), \`libraryFileId\`. Many copies: \`data-component\` in \`write_markup\` |
-| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr or the CSS names edit set reads, \`radius\`, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (px: 260 or "260px"; children follow constraints; a hugging / fill axis becomes fix, warned), \`color\` (hex or colour token name: recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)) |
+| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr or the CSS names edit set reads, \`radius\`, edit set's text style on a text (\`fontFamily\` incl. the team's uploaded fonts, \`fontSize\`, \`fontWeight\`, \`fontStyle\`, \`lineHeight\`, \`letterSpacing\`), or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (px: 260 or "260px"; children follow constraints; a hugging / fill axis becomes fix, warned), \`color\` (hex or colour token name: recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)) |
 | reset / detach | \`id\` (copy root), \`layer\` (reset: a nested copy inside it) |
 | swap | \`id\` (copy), \`layer\` (nested copy inside it, as override), \`component\`, \`variant\`, \`keepOverrides\` (default true; false = plain swap) |
 | switch-variant | \`id\`, \`layer\`, \`property\` (name), \`value\` (several: \`data-variant\` in write_markup) |
@@ -686,8 +686,9 @@ set-background {pageId, color}.
 Ruler guides (Penpot's guides dragged from the rulers; \`pageId\` defaults to
 the current page):
 - add-guide {axis, position, board?, color?}: \`axis: 'x'\` is a vertical
-  line at x = position, \`'y'\` a horizontal one. With \`board\` (a board id)
-  the guide belongs to it: \`position\` is from the board's left / top edge,
+  line at x = position, \`'y'\` a horizontal one. With \`board\` (a board's
+  id, name or path "Screen / Card"; a name two boards share is refused with
+  both) the guide belongs to it: \`position\` is from the board's left / top edge,
   it moves with the board (edit move / resize / flip) and goes when the board
   is deleted. Stored as a page coordinate. The result line gives its id.
 - update-guide {id, position?, board?, color?} (position relative to its
