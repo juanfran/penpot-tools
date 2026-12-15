@@ -76,6 +76,10 @@ export function changeDeps(file: ReplicaFile, change: Change): Deps {
     case 'mov-page': {
       const id = (c['id'] ?? (c['page'] as Rec | undefined)?.['id']) as string;
       refs.push(`page|${id}`);
+      // deleting a page deletes its layers: it depends on each of them
+      if (change.type === 'del-page')
+        for (const oid of Object.keys(file.data.pagesIndex[id]?.objects ?? {}))
+          refs.push(shapeKey(id, oid));
       if (change.type === 'add-page') creates.push(`page|${id}`);
       break;
     }
