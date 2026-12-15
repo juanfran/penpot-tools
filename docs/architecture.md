@@ -243,7 +243,8 @@ from our layout.
   than 50 layers needs `confirm: true`. Nothing is deleted unless asked
   (`prune`, `force`).
 - **Undo**: every write's inverse is journaled; `undo({writeId})` is itself a
-  checked, undoable write. Comment threads are outside the journal.
+  checked, undoable write. Comment writes are journaled too: `undo` sends
+  the inverse comment calls (a deleted comment comes back as a new one).
 - **Read-only mode**: `PENPOT_MCP_MODE=read-only` registers no write tool.
 
 ## Further reading
