@@ -551,7 +551,13 @@ need 2: 1 row (auto) added after them (…)`), or the one its `grid-row` / `grid
   markup: its `preserveAspectRatio`, else `xMidYMid meet` (a viewBox of
   another aspect is scaled uniformly and centred, the fit warned;
   `preserveAspectRatio="none"` stretches). New path data is stored unrotated
-  (rotation 0, warned). Under a rotated or flipped ancestor only solid
+  (rotation 0, warned). A straight (horizontal / vertical) path in a
+  flex / grid board reads back in a box grown into its layout margins (the
+  converter's `pathSvgBox`: an imported `<svg height="2">` divider comes back
+  as that svg, margin 0; a line with no margin is padded 16px a side with
+  negative margins), so the viewBox maps 1:1 and the browser draws it; a
+  `margin` written on it is that svg box's, stored plus the room around the
+  line, as import's `keepSvgBox` does. Under a rotated or flipped ancestor only solid
   fill / stroke edits are written: a new `d`, a move or a gradient is refused
   (the markup's drawing is not in the stored frame).
   `var(--token, fallback)` in `fill` / `stroke` / `color` (attribute,
@@ -585,7 +591,9 @@ stretches …`); one held at its max stays `fill` with its max (a fixed one
 layers…`). A `data-sizing` the patch writes is never changed. In the
   measured documents a `fill` leaf's size placeholder is no min-content
   (`min-width:0` on its fill axes unless one is written), so it shrinks as
-  its CSS says.
+  its CSS says. A write that re-lays out an existing board later (an
+  `edit resize`, another patch) is checked by penpot-edit's
+  `lint/fill-shares.ts` against CSS flexbox in the same box.
 - Without `penpot`/`measureText`, edited texts keep their size and lose their
   `position-data` (Penpot lays them out again).
 - A hugging board grows with a text that got longer, but an unchanged text

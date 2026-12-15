@@ -335,7 +335,7 @@ Wrappers it adds: an \`<svg>\` is a clipping board (the svg's box, named
 after the svg) holding its paths (unnamed ones are "<svg name> path",
 "<svg name> path 2"…; \`data-type="path"\` on a one-path svg imports a bare
 path; in a flex/grid board its margins hold the svg's box, so a 20px icon
-still takes 20px), and a rotated / transformed item of a flex or grid board is a
+still takes 20px, and a straight line reads back as that svg box), and a rotated / transformed item of a flex or grid board is a
 "<name> (layout box)" board (the CSS box Penpot lays out) holding the
 transformed layer. To edit them, target the child: the path, the rotated
 layer (\`find\` / selectors by its own name). Fills / strokes / caps set on
@@ -421,7 +421,9 @@ padding, so a stretched layer with a negative margin is imported fixed
   grow past it is stored fixed at that size, warned: it no longer stretches
   (the read-back shows a px width; set it to fill to stretch at Penpot's
   share). One held at its max stays fill. Any other difference is warned
-  per board with both sizes: give those a fixed width.
+  per board with both sizes: give those a fixed width. A later write that
+  re-lays such a board out (a resize, a patch) warns the same when Penpot's
+  sizes now differ from CSS's in that box, with the resize ops for CSS's.
 - A write that leaves a visible layer at 0.01px (a fill item whose siblings
   took the space) says so, with what took it and the fix.
 `;
