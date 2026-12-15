@@ -115,7 +115,7 @@ describe('undo keeps a subtree whole when its root changed since', () => {
     const server = client.server(f.id);
     const main = objectsOf(server, f.pageId)[mainId];
     const comps = Object.values(
-      (server.data.components ?? {}) as Record<string, Record<string, unknown>>,
+      (server.data.components ?? {}) as unknown as Record<string, Record<string, unknown>>,
     );
     // never a main without its component (Penpot: component-not-found)
     if (main) expect(comps.some((c) => c['mainInstanceId'] === mainId && !c['deleted'])).toBe(true);
