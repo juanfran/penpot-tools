@@ -69,7 +69,7 @@ const faqs = [
   },
   {
     q: 'What is the access token for, and is it safe?',
-    a: 'The token lets penpot-tools use Penpot on your behalf, with the same access you have. It stays in your app’s settings on your computer. You can delete it any time in Penpot under Your account → Access tokens.',
+    a: 'The token lets penpot-tools use Penpot on your behalf, with the same access you have. Treat it like a password: enter it yourself in your local MCP settings or secret manager, never in the agent chat. If you shared it in chat, delete it in Penpot under Your account → Access tokens and create a new one.',
   },
   {
     q: 'Does Penpot need to be open?',
@@ -123,8 +123,8 @@ const faqs = [
               <li>Pick your app below and copy the prompt.</li>
               <li>Paste it into your agent. It installs penpot-tools and configures it for you.</li>
               <li>
-                When it asks, create a Penpot access token and paste it in. The agent tells you where to
-                click.
+                Create a Penpot access token and enter it in your local MCP settings, not in the agent
+                chat. The agent shows you where. The first connection check is read-only.
               </li>
             </ol>
           </div>
@@ -229,32 +229,39 @@ pnpm --filter @penpot-tools/mcp exec playwright install chromium</code></pre>
         <p>
           In Penpot, open your profile menu → <strong>Your account</strong> → <strong>Access tokens</strong>{' '}
           →{' '}<strong>Generate new token</strong>, and copy it. On a self-hosted Penpot, the tab only appears
-          with{' '}<code>enable-access-tokens</code> in <code>PENPOT_FLAGS</code>.
+          with{' '}<code>enable-access-tokens</code> in <code>PENPOT_FLAGS</code>. Never paste the token
+          into an agent chat.
         </p>
 
         <h3>3. Add the server to your app</h3>
         <p>Claude Code:</p>
         <pre><code>claude mcp add penpot --scope user \
-  --env PENPOT_TOKEN=&lt;your-token&gt; \
+  --env PENPOT_TOKEN=REPLACE_WITH_PENPOT_TOKEN \
+  --env PENPOT_MCP_MODE=read-only \
   --env PENPOT_BASE_URL=https://design.penpot.app \
   -- node /absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs</code></pre>
-        <p>Claude Desktop, Cursor, Windsurf or any other MCP client:</p>
+        <p>
+          In <code>~/.claude.json</code>, replace the placeholder in the user-scoped MCP entry
+          yourself. Keep the real token out of the terminal command.
+        </p>
+        <p>Claude Desktop, Cursor, Windsurf or another client with an <code>mcpServers</code> config:</p>
         <pre><code>{`{
   "mcpServers": {
     "penpot": {
       "command": "node",
       "args": ["/absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs"],
       "env": {
-        "PENPOT_TOKEN": "<your-token>",
-        "PENPOT_BASE_URL": "https://design.penpot.app"
+        "PENPOT_TOKEN": "REPLACE_WITH_PENPOT_TOKEN",
+        "PENPOT_BASE_URL": "https://design.penpot.app",
+        "PENPOT_MCP_MODE": "read-only"
       }
     }
   }
 }`}</code></pre>
         <p>
-          For a self-hosted Penpot, set <code>PENPOT_BASE_URL</code> to its address. Add <code
-            >PENPOT_MCP_MODE=read-only</code
-          > if the agent should only read. More in <a href={`${blob}/docs/connecting-to-penpot.md`}
+          Replace the placeholder yourself in your local settings. For a self-hosted Penpot, set
+          <code>PENPOT_BASE_URL</code> to its address. Restart the client and try <code>list_files</code>
+          before enabling edits. More in <a href={`${blob}/docs/connecting-to-penpot.md`}
             >Connecting to Penpot</a
           >.
         </p>
