@@ -73,6 +73,15 @@ describe('converter fixtures', () => {
             expect(i.path, `${name}: ${i.path}: ${i.message}`).toMatch(expected[name] ?? /^(?!)/);
             break;
           }
+          case 'collapsed-layer':
+            // path-image-fill: the sidebar's "_Utilities / Divider" board is
+            // 0.01px wide and its rectangle (a fill, no stroke) 0.01×1: the
+            // divider really does not show.
+            expect(`${name}: ${i.path}`).toBe(
+              'path-image-fill.json: Dashboard / Dashboard / Sidebar / _Utilities / Divider / Rectangle',
+            );
+            expect(i.message).toBe('collapsed to 0.01×1 (width): nothing of it shows');
+            break;
           default:
             // contrast, overlap: none on these pages; untokenized: no tokens.
             throw new Error(`unexpected ${i.check} on ${name}: ${i.path}: ${i.message}`);

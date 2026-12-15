@@ -509,8 +509,12 @@ moves something, which is then correct).
 
 ## Limits
 
-- Grid: a new child of a grid board takes the free cell after the cell of
-  the sibling before it in the markup, else the next free cell (a new row
+- Grid: a new child of a grid board without a full cell (no lines, a span,
+  a row or a column alone) takes the cell CSS auto-placement gives it in
+  the patched markup (html-to-penpot `placeGridItems`: definite items
+  first, then sparse in the grid's flow from its start, so an earlier hole
+  is filled as the browser fills it; areas are the named lines), else the
+  next free cell (a new row
   when the grid is full; rows a placement adds, new child or moved one, are
   warned as the import warns them: `grid-template-rows has 1 row, the items
 need 2: 1 row (auto) added after them (…)`), or the one its `grid-row` / `grid-column` /
@@ -572,9 +576,12 @@ need 2: 1 row (auto) added after them (…)`), or the one its `grid-row` / `grid
   child's or the board's layout-affecting CSS), html-to-penpot's
   `resolveBoardFillShares` compares the new document's boxes with Penpot's
   sharing of the patched attributes (per line when wrapping): the items the
-  browser holds at their min / max are stored `fix` at that size (resized to
-  it when the stored layout had them elsewhere), what still differs is
-  warned with both sizes (`"Row": Penpot shares the space of its fill
+  browser holds at their min that Penpot would grow past it are stored `fix`
+  at that size (resized to it when the stored layout had them elsewhere),
+  warned (`"Side" is stored at a fixed width of 300px … It no longer
+stretches …`); one held at its max stays `fill` with its max (a fixed one
+  starved its fill siblings to 0.01 on a later resize); what still differs
+  is warned with both sizes (`"Row": Penpot shares the space of its fill
 layers…`). A `data-sizing` the patch writes is never changed. In the
   measured documents a `fill` leaf's size placeholder is no min-content
   (`min-width:0` on its fill axes unless one is written), so it shrinks as

@@ -52,6 +52,9 @@ import {
   stretchAlignQuirk,
   textGrowForSizing,
   resolveBoardFillShares,
+  placeGridItems,
+  type AxisTemplate,
+  type PlacementItemInput,
 } from '@penpot-tools/html-to-penpot';
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
 import { didYouMeanNames } from '@penpot-tools/penpot-model';
@@ -1888,6 +1891,12 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   const orderNew = [...newById.values()].filter((t) => !t.existing);
   /** New children of existing grid boards, in document order, and their cell. */
   const gridAdds: Array<{ gridId: Uuid; key: Uuid; at: GridCellPlace | undefined }> = [];
+  /** A grid child's placement as CSS reads it (invalid lines dropped): a new one's before its style loses it. */
+  const gridLines = new Map<Uuid, GridCellPlace | undefined>();
+  const placeOf = (t: TNode, grid: Rec) =>
+    gridLines.has(t.key)
+      ? gridLines.get(t.key)
+      : gridPlaceOf(t.style, grid, () => {}, t.el.attrs.get('style'));
   for (const t of orderNew) {
     const pk = parentKeyOf(t);
     const parentBox =
@@ -1922,16 +1931,14 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
         continue;
       }
       // the next free cell, or the one its grid-row / grid-column / grid-area name
-      gridAdds.push({
-        gridId: pk,
-        key: t.key,
-        at: gridPlaceOf(
-          t.style,
-          objects[pk],
-          (m) => warnings.push(`${t.label}: ${m}`),
-          t.el.attrs.get('style'),
-        ),
-      });
+      const at = gridPlaceOf(
+        t.style,
+        objects[pk],
+        (m) => warnings.push(`${t.label}: ${m}`),
+        t.el.attrs.get('style'),
+      );
+      gridAdds.push({ gridId: pk, key: t.key, at });
+      gridLines.set(t.key, at);
       for (const k of [...t.style.keys()]) if (/^grid-(row|column|area)/.test(k)) t.style.delete(k);
     }
     // A board without layout has no flow in Penpot: a static element is
@@ -2182,16 +2189,29 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       errors.push(`${t.label}: ${(err as Error).message}`);
     }
   }
+  // CSS auto-placement of the new children without a full cell (no lines,
+  // a span, a row or a column alone): where the browser puts them in the
+  // patched markup (sparse, in the grid's flow), computed per grid on the
+  // cells as they stand after the moves
+  const autoCells = new Map<Uuid, GridCellPlace>();
+  for (const gridId of new Set(gridAdds.map((g) => g.gridId))) {
+    const sibs = newById.get(gridAdds.find((g) => g.gridId === gridId)!.key)!.parent?.children;
+    if (!sibs) continue;
+    const grid = { ...objects[gridId]!, ...edit(gridId).attrs } as Rec;
+    for (const [key, at] of cssAutoPlaced(grid, sibs, (t) => placeOf(t, grid)))
+      if (gridAdds.some((g) => g.key === key && !fullCell(g.at))) autoCells.set(key, at);
+  }
   for (const g of gridAdds) {
     if (!newShapes.has(g.key) || newShapes.get(g.key)![0]!['layoutItemAbsolute'] === true) continue;
     const e = edit(g.gridId);
     const grid = { ...objects[g.gridId]!, ...e.attrs } as Rec;
     const t = newById.get(g.key)!;
-    // without a placement: the free cell its place in the markup gives (after
-    // the cell of the sibling before it), where there is one
-    const prefer = g.at ? undefined : domOrderCell(grid, t);
+    // without a cell: where CSS auto-placement puts it, else the free cell
+    // its place in the markup gives (after the cell of the sibling before it)
+    const at = autoCells.get(g.key) ?? g.at;
+    const prefer = at ? undefined : domOrderCell(grid, t);
     try {
-      const r = placeInGrid(grid as never, g.key, newId, g.at, prefer);
+      const r = placeInGrid(grid as never, g.key, newId, at, prefer);
       noteRows(g.gridId, grid, r.attrs, t.label);
       Object.assign(e.attrs, r.attrs);
       if (r.note) warnings.push(`${t.label}: ${r.note}`);
@@ -3006,6 +3026,93 @@ function planTextEdit(
 }
 
 export { ELIDED, splitTopLevel, cloneNode };
+
+/** A cell named by area, or by both a row and a column. */
+const fullCell = (at: GridCellPlace | undefined) =>
+  !!at && (at.area !== undefined || (at.row !== undefined && at.column !== undefined));
+
+/**
+ * Where CSS grid auto-placement puts the children of `grid` (Penpot board)
+ * laid out as `sibs` (the patched markup's children of it, in order): the
+ * explicit grid is the board's tracks, its named areas give the lines
+ * (`hero-start` / `hero-end`), the flow is its direction (sparse: Penpot has
+ * no dense packing). Absolute and `display:none` children take no cell.
+ * Undefined for a placement before the explicit grid (negative lines past
+ * its start), which Penpot cannot hold: the caller falls back.
+ */
+function cssAutoPlaced(
+  grid: Rec,
+  sibs: readonly TNode[],
+  placeOf: (t: TNode) => GridCellPlace | undefined,
+): Map<Uuid, GridCellPlace> {
+  const out = new Map<Uuid, GridCellPlace>();
+  const flow = sibs.filter((t) => {
+    const pos = t.style.get('position');
+    return pos !== 'absolute' && pos !== 'fixed' && t.style.get('display') !== 'none';
+  });
+  const names: Record<'row' | 'column', Map<string, number[]>> = {
+    row: new Map(),
+    column: new Map(),
+  };
+  const addName = (axis: 'row' | 'column', name: string, line: number) => {
+    const l = names[axis].get(name) ?? [];
+    if (!l.includes(line)) l.push(line);
+    names[axis].set(
+      name,
+      l.sort((a, b) => a - b),
+    );
+  };
+  for (const c of Object.values((grid['layoutGridCells'] ?? {}) as Record<string, Rec>)) {
+    const name = c['areaName'];
+    if (typeof name !== 'string' || !name) continue;
+    const row = Number(c['row'] ?? 1);
+    const column = Number(c['column'] ?? 1);
+    addName('row', `${name}-start`, row);
+    addName('row', `${name}-end`, row + Number(c['rowSpan'] ?? 1));
+    addName('column', `${name}-start`, column);
+    addName('column', `${name}-end`, column + Number(c['columnSpan'] ?? 1));
+  }
+  const templates: Record<'row' | 'column', AxisTemplate> = {
+    row: {
+      count: ((grid['layoutGridRows'] as unknown[] | undefined) ?? []).length,
+      names: names.row,
+    },
+    column: {
+      count: ((grid['layoutGridColumns'] as unknown[] | undefined) ?? []).length || 1,
+      names: names.column,
+    },
+  };
+  const axis = (grid['layoutGridDir'] ?? 'row') === 'column' ? 'column' : 'row';
+  const cells = Object.values((grid['layoutGridCells'] ?? {}) as Record<string, Rec>);
+  /** The lines of a cell (`span` for a missing start: auto placed). */
+  const linesOf = (t: TNode): PlacementItemInput => {
+    let at = placeOf(t);
+    if (at?.area !== undefined) {
+      const c = cells.find((x) => x['areaName'] === at!.area);
+      at = c
+        ? {
+            row: Number(c['row']),
+            column: Number(c['column']),
+            rowSpan: Number(c['rowSpan'] ?? 1),
+            columnSpan: Number(c['columnSpan'] ?? 1),
+          }
+        : undefined;
+    }
+    return {
+      rowStart: at?.row !== undefined ? String(at.row) : 'auto',
+      rowEnd: `span ${at?.rowSpan ?? 1}`,
+      columnStart: at?.column !== undefined ? String(at.column) : 'auto',
+      columnEnd: `span ${at?.columnSpan ?? 1}`,
+    };
+  };
+  const placed = placeGridItems(flow.map(linesOf), templates, { axis, dense: false });
+  if (placed.leading.row > 0 || placed.leading.column > 0) return out;
+  flow.forEach((t, i) => {
+    const a = placed.areas[i]!;
+    out.set(t.key, { row: a.row, column: a.column, rowSpan: a.rowSpan, columnSpan: a.columnSpan });
+  });
+  return out;
+}
 
 /**
  * The cell a new grid child's place in the markup gives it: the first free

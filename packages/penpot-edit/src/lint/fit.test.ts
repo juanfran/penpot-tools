@@ -114,6 +114,34 @@ describe('layout warnings on writes', () => {
     ]);
   });
 
+  it('a resize that squeezes a fill layer to 0.01 names it, what took the space and the fix', async () => {
+    // verifier B5 F1: narrowing a row whose fixed siblings keep their size
+    const row = frame({
+      name: 'Row',
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 40,
+      layout: 'flex',
+      layoutFlexDir: 'row',
+      layoutGap: { rowGap: 0, columnGap: 10 },
+    });
+    const kid = (name: string, width: number, extra: Record<string, unknown> = {}) =>
+      rect({ name, width, height: 40, parentId: row.id, frameId: row.id, ...extra });
+    const grow = kid('Grow', 40, { layoutItemHSizing: 'fill' });
+    const a = kid('Fixed A', 200);
+    const b = kid('Fixed B', 140);
+    const { write } = setup(() => [row, grow, a, b]);
+    const res = await write([{ op: 'resize', ids: row.id, width: 360 }]);
+    expect(res.status).toBe('written');
+    expect(layoutLines(res.warnings)).toEqual([
+      'layout: "Row / Grow" collapsed to 0.01×40 (width): its siblings take the whole width of "Row" (fixed "Fixed A" 200px, "Fixed B" 140px; gaps and margins 20px: 360 of 360px), so Penpot gives this fill layer its min width → give it a min width (layoutItemMinW), or let a fixed sibling "Fixed A" fill too (layoutItemHSizing: "fill", with a min width) so it shrinks with "Row"',
+    ]);
+    // already collapsed: a further resize does not repeat it
+    const again = await write([{ op: 'resize', ids: row.id, width: 359 }]);
+    expect(layoutLines(again.warnings)).toEqual([]);
+  });
+
   it('an issue already there is not new after a rename or a few px more', async () => {
     const col = frame({
       name: 'Stack',

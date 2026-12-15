@@ -459,11 +459,17 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
   (both layouts), CSS from their flex-basis by flex-grow, freezing the ones a
   min / max clamps. Per flex board that does not hug its main axis, the
   browser's sizes are compared with Penpot's sharing (on the browser's
-  content box): when they differ, the `fill` items held at their min (then
-  max, kept only when it makes nothing worse) become `fix` at the measured
-  size (a `flex:1` sidebar with `min-width:300px` beside a `flex:1` main:
-  200 / 300, not 100 / 400); what still differs (unequal flex-grow, a basis,
-  an inactive min) keeps `fill` and is warned per board with both sizes.
+  content box): when they differ, the `fill` items held at their min that
+  Penpot would draw larger become `fix` at the measured size (kept only when
+  it makes nothing worse; a `flex:1` sidebar with `min-width:300px` beside a
+  `flex:1` main: 200 / 300, not 100 / 400), warned per board: they no
+  longer stretch when the board grows (CSS grows them again past the min),
+  with the size `fill` would give. An item held at its max is never fixed
+  (a fixed max does not shrink with the board and starved its fill siblings
+  to 0.01 on a later resize: verifier B5 F1); an item Penpot already sizes
+  as the browser stays `fill`. What still differs (unequal flex-grow, a
+  basis, an inactive min, a held max) keeps `fill` and is warned per board
+  with both sizes.
   A wrapping board is compared line by line: the browser's lines read from
   its boxes (an item that does not continue the flow starts one), Penpot's
   broken in layout order by each child's min size (`fill`) or size, margins

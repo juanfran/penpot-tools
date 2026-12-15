@@ -9,7 +9,7 @@ import type { Change } from '@penpot-tools/penpot-model';
 import { planMarkupImport } from '../import.ts';
 import { MarkupError, planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
-import { frame, rect, sameSizeText, uuid } from './helpers.ts';
+import { frame, rect, sameSizeText, text, uuid } from './helpers.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -188,5 +188,116 @@ describe('data-strokes', () => {
       },
       OUTER,
     ]);
+  });
+});
+
+// verifier B5 F4: `outline` in a patch was "skipped (no Penpot equivalent)"
+// with a data-strokes example in #000, while the import makes it an outer
+// stroke. A patch now maps it as the import does.
+describe('outline in a patch', () => {
+  const RED_OUTER = {
+    strokeAlignment: 'outer',
+    strokeWidth: 2,
+    strokeStyle: 'solid',
+    strokeColor: '#ff0000',
+    strokeOpacity: 1,
+  };
+  const addStyle = (decl: string) => (t: string) => t.replace('style="', `style="${decl};`);
+
+  it('no stroke: the outline is the first stroke, outer, in the colour sent; re-read it writes nothing', async () => {
+    const { plan, ids } = await patch([], addStyle('outline:2px solid #f00'));
+    expect(strokesSet(plan.changes, ids.r)).toEqual([RED_OUTER]);
+    expect(plan.warnings.join('\n')).not.toMatch(/no Penpot equivalent|outline/);
+    // read back as Penpot stores it (the first outer stroke is a ring)
+    const stored = await patch([RED_OUTER], (t) => t);
+    expect(stored.tag).toContain('box-shadow:0 0 0 2px #ff0000');
+    expect(stored.plan.changes).toHaveLength(0);
+  });
+
+  it('after a border: border inner first, outline outer next (data-strokes in the read-back)', async () => {
+    const { plan, ids } = await patch([INNER, OUTER], addStyle('outline:2px solid #f00'));
+    expect(strokesSet(plan.changes, ids.r)).toEqual([INNER, RED_OUTER, OUTER]);
+  });
+
+  it('as the import: same strokes for the same CSS', async () => {
+    const { file } = fileWith([]);
+    const imp = await planMarkupImport({
+      file,
+      pageId: file.pageId,
+      markup:
+        '<div data-name="I" style="width:100px;height:50px;border:2px solid #ff0000;outline:2px solid #f00"></div>',
+      build: { autoLoadFonts: false },
+    });
+    const obj = (imp.changes as unknown as Rec[]).find((c) => c['type'] === 'add-obj')![
+      'obj'
+    ] as Rec;
+    const { plan, ids } = await patch([INNER], addStyle('outline:2px solid #f00'));
+    expect(strokesSet(plan.changes, ids.r)).toEqual(obj['strokes']);
+  });
+
+  it('longhands, currentColor and an offset (warned, drawn on the edge)', async () => {
+    const { plan, ids } = await patch(
+      [],
+      addStyle('color:#0000ff;outline-style:dashed;outline-width:3px;outline-offset:4px'),
+    );
+    expect(strokesSet(plan.changes, ids.r)).toEqual([
+      {
+        strokeAlignment: 'outer',
+        strokeWidth: 3,
+        strokeStyle: 'dashed',
+        strokeColor: '#0000ff',
+        strokeOpacity: 1,
+      },
+    ]);
+    expect(plan.warnings.join('\n')).toContain(
+      'outline-offset 4px is not supported; outline drawn on the edge',
+    );
+  });
+
+  it('with data-strokes edited in the same patch: border, outline, then the entries', async () => {
+    const { plan, ids } = await patch([INNER, OUTER], (t) =>
+      addStyle('outline:2px solid #f00')(
+        t.replace('outer 6px solid rgba(0, 0, 255, 0.5)', 'outer 8px dotted #000'),
+      ),
+    );
+    expect(strokesSet(plan.changes, ids.r)).toEqual([
+      INNER,
+      RED_OUTER,
+      {
+        strokeAlignment: 'outer',
+        strokeWidth: 8,
+        strokeStyle: 'dotted',
+        strokeColor: '#000000',
+        strokeOpacity: 1,
+      },
+    ]);
+  });
+
+  it('on a text: skipped, warned with what was sent (a text stroke follows its letters)', async () => {
+    const file = makeFile();
+    const b = uuid();
+    const t = uuid();
+    seed(file, file.pageId, [
+      frame({ id: b, name: 'B', x: 0, y: 0, width: 300, height: 200 }),
+      text({ id: t, name: 'T', x: 10, y: 10, parentId: b, frameId: b, text: 'Hi' }),
+    ]);
+    const m = await toEditableMarkup(file, [b], { pageId: file.pageId });
+    const tag = new RegExp(`<[a-z]+ data-id="${t}"[^>]*>`).exec(m)![0];
+    const plan = await planMarkupPatch({
+      file,
+      pageId: file.pageId,
+      target: b,
+      markup: m.replace(tag, tag.replace('style="', 'style="outline:2px solid #f00;')),
+      measureText: sameSizeText,
+    });
+    expect(strokesSet(plan.changes, t)).toBeUndefined();
+    expect(plan.warnings.join('\n')).toContain(
+      "outline: 2px solid #f00 skipped: a text's stroke follows its letters in Penpot, not its box",
+    );
+  });
+
+  it('outline:none or 0 adds nothing', async () => {
+    const { plan, ids } = await patch([INNER], addStyle('outline:none'));
+    expect(strokesSet(plan.changes, ids.r)).toBeUndefined();
   });
 });

@@ -22,13 +22,26 @@
  * browser's sizes are compared with that sharing (on the browser's content
  * box, gaps and margins):
  *
- * - when they differ, the `fill` items the browser held at their min size are
- *   stored `fix` at that size (the others keep `fill` and share the rest, as
- *   in CSS); then, if still needed, the ones held at their max (kept only
- *   when that does not make it worse, e.g. break a line elsewhere);
+ * - a `fill` item Penpot's sharing sizes as the browser did stays `fill`,
+ *   held at a min / max or not: it keeps responding to later resizes;
+ * - a `fill` item the browser held at its min size that Penpot would draw
+ *   larger (min + an equal share) is stored `fix` at that size, the others
+ *   keep `fill` and share the rest, as in CSS (kept only when that does not
+ *   make it worse, e.g. break a line elsewhere). Warned: it no longer
+ *   stretches when the board grows (CSS grows it again once the equal share
+ *   passes its min), with the size `fill` would give it. Shrinking, CSS
+ *   keeps it at its min too, so the fixed size matches there;
+ * - an item held at its max is never fixed: a fixed max does not shrink with
+ *   the board and starves its `fill` siblings to 0.01 (CSS shrinks it). It
+ *   differs only when other items have unequal (inactive) min sizes;
  * - whatever still differs (unequal flex-grow, a flex-basis, an inactive min,
- *   other lines) is warned per board with each layer's two sizes. Nothing
- *   else changes: the layer keeps `fill`, as the author asked.
+ *   a held max, other lines) is warned per board with each layer's two
+ *   sizes. Nothing else changes: the layer keeps `fill`, as the author asked.
+ *
+ * Measured (Chromium vs Penpot's layout after an edit resize, 0.5–1.6× the
+ * authored width): fixing the min-held items is exact up to the authored
+ * width and closer than `fill` above it; fixing the max-held ones never
+ * helped at the authored size and collapsed a sibling once narrower.
  *
  * Used by the import (every board it builds: `resolveFillShares`) and by a
  * markup patch (the boards it changes: `resolveBoardFillShares` with the
@@ -223,33 +236,57 @@ export function resolveBoardFillShares(
   const worse = (x: ReturnType<typeof simulate>, y: ReturnType<typeof simulate>) =>
     (x.linesDiffer ? 1000 : 0) + x.off.length > (y.linesDiffer ? 1000 : 0) + y.off.length;
 
-  let state = simulate();
+  const initial = simulate();
+  let state = initial;
   if (!state.off.length && !state.linesDiffer) return;
-  // the browser froze these at their min / max: so does a fixed size
-  for (const key of [minKey(a), maxKey(a)]) {
+  // the browser froze these at their min; Penpot would add a share to it
+  const frozen: Rec[] = [];
+  for (let round = 0; round < items.length && state.off.length; round++) {
+    const off = new Set(state.off.map((d) => d.s));
     const held = items.filter((s) => {
-      const lim = num(s[key]);
+      const lim = num(s[minKey(a)]);
       return (
-        fill(s) && !hooks.explicit(s) && lim !== undefined && Math.abs(sizeOf(s, a) - lim) <= HELD
+        fill(s) &&
+        off.has(s) &&
+        !hooks.explicit(s) &&
+        lim !== undefined &&
+        Math.abs(sizeOf(s, a) - lim) <= HELD
       );
     });
-    if (!held.length) continue;
+    if (!held.length) break;
     for (const s of held) s[sizingKey(a)] = 'fix';
     const next = simulate();
     if (worse(next, state)) {
       for (const s of held) s[sizingKey(a)] = 'fill';
-      continue;
+      break;
     }
+    frozen.push(...held);
     state = next;
-    if (!state.off.length && !state.linesDiffer) return;
   }
   const px = (n: number) => `${Math.round(n * 10) / 10}px`;
+  const dim = dimKey(a);
+  if (frozen.length) {
+    const asFill = new Map(initial.off.map((d) => [d.s, d.penpot]));
+    const one = frozen.length === 1;
+    hooks.warn(
+      board,
+      `${frozen
+        .map(
+          (s) =>
+            `"${String(s['name'])}" is stored at a fixed ${dim} of ${px(sizeOf(s, a))} (its min-${dim}, where the browser held it; as fill Penpot would draw it ${px(asFill.get(s) ?? sizeOf(s, a))}: it adds an equal share to each fill layer's min size)`,
+        )
+        .join(
+          '; ',
+        )}. ${one ? 'It no longer stretches' : 'They no longer stretch'} when "${String(board['name'])}" grows, where the browser grows ${one ? 'it' : 'them'} again once the shares pass the min; to keep ${one ? 'it' : 'them'} stretching, make ${one ? 'it' : 'them'} fill (edit set ${sizingKey(a)}: "fill", or data-sizing="${a === 'h' ? 'fill …' : '… fill'}") at Penpot's share`,
+    );
+  }
+  if (!state.off.length && !state.linesDiffer) return;
   const name = (i: number) => `"${String(items[i]!['name'])}"`;
   const linesText = (ls: Lines) => ls.map((l) => l.map(name).join(', ')).join(' | ');
   const parts: string[] = [];
   if (state.off.length)
     parts.push(
-      `Penpot shares the space of its fill layers equally from their min size (CSS by flex-grow from flex-basis), so the next layout changes their ${dimKey(a)}: ${state.off
+      `Penpot shares the space of its fill layers equally from their min size (CSS by flex-grow from flex-basis), so the next layout changes their ${dim}: ${state.off
         .map(
           (d) =>
             `"${String(d.s['name'])}" ${px(d.browser)} in the browser, ${px(d.penpot)} in Penpot`,
@@ -262,6 +299,6 @@ export function resolveBoardFillShares(
     );
   hooks.warn(
     board,
-    `${parts.join('. ')}. Give them a fixed ${dimKey(a)} (or equal flex and min sizes) to keep the browser's`,
+    `${parts.join('. ')}. Give them a fixed ${dim} (or equal flex and min sizes) to keep the browser's`,
   );
 }

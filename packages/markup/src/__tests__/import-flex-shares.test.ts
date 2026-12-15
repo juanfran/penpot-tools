@@ -2,12 +2,14 @@
  * `flex: 1` siblings held by a min / max size (designer report, verifier
  * finding F3): CSS grows them from their flex-basis (0) and freezes the ones
  * a min / max clamps; Penpot grows every `fill` layer by equal shares from
- * its min size. The import stores the clamped ones fixed at the browser's
- * size, so both of Penpot's layouts keep the browser's split; what still
- * cannot match is warned with both sizes.
+ * its min size. The import stores the ones held at their min fixed at the
+ * browser's size (warned: they no longer stretch), so both of Penpot's
+ * layouts keep the browser's split; one held at its max stays fill (a fixed
+ * max starved its fill siblings to 0.01 on a later resize: verifier B5 F1);
+ * what still cannot match is warned with both sizes.
  */
 import { describe, expect, it } from 'vitest';
-import { simulate, withLayout, type ReplicaFile } from '@penpot-tools/penpot-edit';
+import { planEdit, simulate, withLayout, type ReplicaFile } from '@penpot-tools/penpot-edit';
 import { planMarkupImport } from '../import.ts';
 import { pageObjects, type Rec } from '../shapes.ts';
 import { cardFile, sameSizeText } from './helpers.ts';
@@ -101,7 +103,7 @@ describe('flex:1 siblings with min / max sizes (import)', () => {
   }
 
   it('the sidebar case: Main 200 / Side 300 as in the browser; Side is fixed, Main still fills', async () => {
-    const { planned, after, pageId } = await importLaidOut(
+    const { planned, after, pageId, warnings } = await importLaidOut(
       CASES['min-width (sidebar + main)']!.markup,
       'svg',
     );
@@ -110,6 +112,66 @@ describe('flex:1 siblings with min / max sizes (import)', () => {
     expect(named(after, pageId, 'Side')['width']).toBe(300);
     expect(named(after, pageId, 'Side')['layoutItemHSizing']).toBe('fix');
     expect(named(after, pageId, 'Main')['layoutItemHSizing']).toBe('fill');
+    expect(named(after, pageId, 'Side')['layoutItemMinW']).toBe(300);
+    expect(warnings.join('\n')).toContain(
+      '"Side" is stored at a fixed width of 300px (its min-width, where the browser held it; as fill Penpot would draw it 400px: it adds an equal share to each fill layer\'s min size). It no longer stretches when "Shell" grows',
+    );
+    expect(warnings.join('\n')).toContain('make it fill (edit set layoutItemHSizing: "fill"');
+  });
+
+  // verifier B5 F1: M4 (flex:1, 50-90) held at its max was stored fixed at
+  // 90; narrowing the row then left M2 at 0.01 (Chromium: 22 / 50)
+  const MROW = (w: number) =>
+    `<div data-name="MRow" style="display:flex;gap:8px;padding:8px;width:${w}px;height:76px;box-sizing:border-box"><div data-name="M1" style="margin:4px 40px;min-width:80px;max-width:160px;flex:1;height:40px;background:#6366f1"></div><div data-name="M2" style="flex:1;height:60px;background:#22c55e"></div><div data-name="M3" style="width:100px;height:40px;margin-top:20px;background:#f59e0b"></div><div data-name="M4" style="flex:1;margin:10px;min-width:50px;max-width:90px;height:30px;background:#111111"></div></div>`;
+
+  it.each(['svg', 'wasm'] as const)(
+    'a flex:1 item held at its max that Penpot holds too stays fill and shrinks later (%s layout)',
+    async (renderer) => {
+      const { file } = cardFile();
+      const plan = await planMarkupImport({
+        file,
+        pageId: file.pageId,
+        markup: MROW(552),
+        position: { x: 0, y: 800 },
+        build: { autoLoadFonts: false },
+      });
+      const opts = { measureText: sameSizeText as never, renderer };
+      const imported = simulate(file, (await withLayout(file, plan.changes, opts)).changes).post;
+      const m4 = named(imported, file.pageId, 'M4');
+      expect([
+        m4['layoutItemHSizing'],
+        m4['width'],
+        m4['layoutItemMinW'],
+        m4['layoutItemMaxW'],
+      ]).toEqual(['fill', 90, 50, 90]);
+      // the edit resize the verifier made: 552 → 392 (Layout 600 → 440)
+      const row = named(imported, file.pageId, 'MRow');
+      const ed = planEdit(imported, {
+        pageId: file.pageId,
+        ops: [{ op: 'resize', ids: row['id'] as never, width: 392 }],
+      });
+      const after = simulate(imported, (await withLayout(imported, ed.changes, opts)).changes).post;
+      const w = (n: string) =>
+        Math.round((named(after, file.pageId, n)['width'] as number) * 100) / 100;
+      // Chromium at 392: 80 / 22 / 100 / 50; Penpot shares 152px from the
+      // min sizes (80, 0.01, 50 + 7.33 each). M4 fixed at 90 left M2 0.01.
+      expect([w('M1'), w('M2'), w('M3'), w('M4')]).toEqual([87.33, 7.34, 100, 57.33]);
+    },
+  );
+
+  it('a max held next to an inactive min stays fill, warned with both sizes', async () => {
+    const { after, pageId, warnings } = await importLaidOut(
+      `<div data-name="Shell" style="display:flex;width:600px;height:60px"><div data-name="XA" style="flex:1;min-width:150px;background:#2563eb"></div><div data-name="XB" style="flex:1;max-width:180px;background:#f59e0b"></div><div data-name="XC" style="flex:1;background:#111"></div></div>`,
+      'svg',
+    );
+    expect(['XA', 'XB', 'XC'].map((n) => named(after, pageId, n)['layoutItemHSizing'])).toEqual([
+      'fill',
+      'fill',
+      'fill',
+    ]);
+    const w = warnings.join('\n');
+    expect(w).toContain('"XB" 180px in the browser, 150px in Penpot');
+    expect(w).not.toContain('no longer stretch');
   });
 
   it('what Penpot cannot share like CSS (flex:1 next to flex:2) is warned with both sizes', async () => {

@@ -80,6 +80,7 @@ export interface MapResult {
 export type CssGroup =
   | 'fills'
   | 'stroke'
+  | 'outline'
   | 'shadow'
   | 'radius'
   | 'opacity'
@@ -120,6 +121,11 @@ export const PROP_GROUP: Record<string, CssGroup> = {
     ),
   ),
   'box-shadow': 'shadow',
+  outline: 'outline',
+  'outline-width': 'outline',
+  'outline-style': 'outline',
+  'outline-color': 'outline',
+  'outline-offset': 'outline',
   'border-radius': 'radius',
   'border-top-left-radius': 'radius',
   'border-top-right-radius': 'radius',
@@ -224,7 +230,7 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
     // Nothing to write for them: skip, write the rest (no reason to refuse).
     res.skipped = unknown;
     ctx.warnings.push(
-      `${ctx.label}: ${unknown.map((p) => (decls.has(p) ? `${p}: ${decls.get(p)}` : `${p} (removed)`)).join(', ')} skipped (no Penpot equivalent)${unknown.some((p) => p.startsWith('outline')) ? '; a stroke after the first goes in data-strokes="outer 2px solid #000"' : ''}`,
+      `${ctx.label}: ${unknown.map((p) => (decls.has(p) ? `${p}: ${decls.get(p)}` : `${p} (removed)`)).join(', ')} skipped (no Penpot equivalent)`,
     );
   }
   const t = ctx.type;
@@ -261,6 +267,8 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
       case 'shadow':
         mapShadows(decls, ctx, res);
         break;
+      case 'outline':
+        break; // after the border and shadow rings: it goes between them
       case 'radius':
         if (t === 'circle') {
           if (!/^50%$/.test((decls.get('border-radius') ?? '').trim())) {
@@ -382,6 +390,7 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
         break;
     }
   }
+  if (groups.has('outline')) mapOutline(decls, ctx, res);
   return res;
 }
 
@@ -1018,6 +1027,94 @@ function parseShadow(entry: string, ctx: MapContext): ParsedShadow | null {
     spread: nums[3] ?? 0,
     color: color ?? { hex: '#000000', alpha: 1 },
   };
+}
+
+/**
+ * `outline` → an `outer` stroke, as the import makes it (html-to-penpot
+ * `visual/strokes.ts`): right after the border (the first stroke when it is
+ * inner / center), else first; an `outline-offset` cannot be expressed
+ * (warned, drawn on the edge). The read-back prints it as Penpot stores it:
+ * the first stroke when outer is a `box-shadow` ring, a later one a
+ * `data-strokes` entry. The editable markup never prints `outline`, so it is
+ * always a stroke to add. A text's or group's outline is skipped (a text's
+ * stroke follows its glyphs, a group has none).
+ */
+function mapOutline(decls: DeclMap, ctx: MapContext, res: MapResult): void {
+  const props = [...decls.keys()].filter((p) => p.startsWith('outline'));
+  const sent = props.map((p) => `${p}: ${decls.get(p)}`).join('; ');
+  if (ctx.type === 'text' || ctx.type === 'group') {
+    res.skipped = [...(res.skipped ?? []), ...props];
+    ctx.warnings.push(
+      ctx.type === 'text'
+        ? `${ctx.label}: ${sent} skipped: a text's stroke follows its letters in Penpot, not its box; put the outline on a board around the text`
+        : `${ctx.label}: ${sent} skipped: a group has no stroke in Penpot; use a board`,
+    );
+    return;
+  }
+  let width = 3; // medium
+  let style = 'none';
+  let color: { hex: string; alpha: number } | null = null;
+  let colorRaw: string | undefined;
+  const setColor = (raw: string) => {
+    const c = parseColor(resolveVars(raw, ctx));
+    if (!c) ctx.errors.push(`${ctx.label}: cannot read outline colour "${raw}"`);
+    else {
+      color = c;
+      colorRaw = raw;
+    }
+  };
+  for (const [prop, v] of decls) {
+    if (prop === 'outline') {
+      width = 3;
+      style = 'none';
+      color = null;
+      colorRaw = undefined;
+      for (const tk of splitTopLevel(v.trim(), ' ')) {
+        const r = resolveVars(tk, ctx);
+        if (parsePx(r) !== null) width = parsePx(r)!;
+        else if (BORDER_STYLES.test(r) || r === 'auto') style = r === 'auto' ? 'solid' : r;
+        else if (parseColor(r)) setColor(tk);
+        else ctx.errors.push(`${ctx.label}: cannot read outline part "${tk}"`);
+      }
+    } else if (prop === 'outline-width') {
+      const px = parsePx(resolveVars(v, ctx));
+      if (px === null) ctx.errors.push(`${ctx.label}: cannot read outline width "${v}"`);
+      else width = px;
+    } else if (prop === 'outline-style') style = resolveVars(v, ctx).trim();
+    else if (prop === 'outline-color') setColor(v);
+  }
+  const offset = parsePx(resolveVars(decls.get('outline-offset') ?? '0px', ctx)) ?? 0;
+  const c = color as { hex: string; alpha: number } | null;
+  if (style === 'none' || style === 'hidden' || width <= 0 || (c && c.alpha === 0)) return;
+  if (offset !== 0)
+    ctx.warnings.push(
+      `${ctx.label}: outline-offset ${offset}px is not supported; outline drawn on the edge`,
+    );
+  if (!STROKE_STYLE[style] && style !== 'solid')
+    ctx.warnings.push(`${ctx.label}: outline style "${style}" drawn as solid`);
+  const strokes = (
+    (res.attrs['strokes'] as Rec[] | undefined) ??
+    ((ctx.shape?.['strokes'] as Rec[] | undefined) ?? []).map((s) => structuredClone(s))
+  ).slice();
+  const at = strokes[0] && strokes[0]['strokeAlignment'] !== 'outer' ? 1 : 0;
+  strokes.splice(at, 0, {
+    strokeAlignment: 'outer',
+    strokeWidth: width,
+    strokeStyle: STROKE_STYLE[style] ?? 'solid',
+    // currentColor: the CSS colour, else black
+    strokeColor: c?.hex ?? parseColor(resolveVars(decls.get('color') ?? '', ctx))?.hex ?? '#000000',
+    strokeOpacity: c ? round(c.alpha) : 1,
+  });
+  res.attrs['strokes'] = strokes;
+  const ref = colorRaw ? parseVar(colorRaw) : null;
+  if (ref) {
+    if (at === 0 && res.tokens['strokeColor'] === undefined)
+      res.tokens['strokeColor'] = ctx.tokens.tokenName(ref.name);
+    else
+      ctx.warnings.push(
+        `${ctx.label}: outline colour ${colorRaw}: written as its value; Penpot links a stroke colour token to the first stroke only (here the border)`,
+      );
+  }
 }
 
 function mapShadows(decls: DeclMap, ctx: MapContext, res: MapResult): void {

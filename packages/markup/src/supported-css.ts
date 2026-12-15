@@ -23,6 +23,11 @@ const GROUP_INFO: Record<CssGroup, { penpot: string; notes?: string }> = {
       "colours, linear/radial-gradient (angles drawn as the user's renderer draws them), url(penpot-media:<id>) of an image in the file; conic-gradient and other layers Penpot cannot draw are dropped (warned, the rest written); repeating-*-gradient drawn once (warned); an image's background-size cover (cropped) or 100% 100% (stretched) is kept, other sizes and background-position are inert (warned)",
   },
   stroke: { penpot: 'first stroke (inner/center)', notes: 'other strokes are kept as they are' },
+  outline: {
+    penpot: 'a new outer stroke after the border',
+    notes:
+      'as the import does; read back as a box-shadow ring (first stroke) or data-strokes; outline-offset warned',
+  },
   shadow: {
     penpot: 'shadow list',
     notes: 'outer `0 0 0 Npx color` = outer stroke; hidden shadows kept',
@@ -137,7 +142,7 @@ export const IMPORT_CSS: CssSupportRow[] = [
     props: ['border*', 'outline', 'box-shadow'],
     penpot: 'strokes (border inner, outline outer) / shadows',
     notes:
-      'per-side widths kept; mixed side colours warned; patch: the first stroke is CSS, the others data-strokes',
+      'per-side widths kept; mixed side colours warned; patch: the first stroke is CSS, the others data-strokes; an outline a patch adds is an outer stroke after the border',
   },
   { props: ['border-radius'], penpot: 'r1..r4', notes: '% against min(w,h)' },
   {

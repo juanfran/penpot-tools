@@ -3,14 +3,22 @@
  *
  * - F1: a patch that adds or changes `min-width` / `max-width` on `flex:1`
  *   items gets the import's fill-share rule (html-to-penpot
- *   `layout/fill-shares.ts`): the items the browser holds at their min / max
- *   are stored fixed at that size, so Penpot's layout pass keeps the
- *   browser's split; what still differs is warned with both sizes.
+ *   `layout/fill-shares.ts`): the items the browser holds at their min (that
+ *   Penpot would grow past it) are stored fixed at that size, warned, so
+ *   Penpot's layout pass keeps the browser's split; one held at its max
+ *   stays fill (B5 F1: fixed, it starved its siblings on a later resize);
+ *   what still differs is warned with both sizes.
  * - F5: a new text whose span has a background is one text (its background
  *   warned as dropped), not "created as a board".
  */
 import { describe, expect, it } from 'vitest';
-import { simulate, withLayout, type ReplicaFile, type Uuid } from '@penpot-tools/penpot-edit';
+import {
+  planEdit,
+  simulate,
+  withLayout,
+  type ReplicaFile,
+  type Uuid,
+} from '@penpot-tools/penpot-edit';
 import type { Change } from '@penpot-tools/penpot-model';
 import { planMarkupImport } from '../import.ts';
 import { planMarkupPatch } from '../patch.ts';
@@ -67,6 +75,8 @@ async function importThenPatch(
     serialize: { renderer },
   });
   return {
+    after,
+    pageId,
     width: (n: string) => byName(after, pageId, n)['width'] as number,
     sizing: (n: string) => byName(after, pageId, n)['layoutItemHSizing'],
     warnings: plan.warnings.join('\n'),
@@ -144,6 +154,53 @@ describe('F1: a patch on flex:1 min / max sizes shares as the browser does', () 
     expect(r.warnings).toContain('"PT2" 326px in the browser, 426px in Penpot');
     expect(r.sizing('PT1')).toBe('fill');
   });
+
+  it('the frozen min is warned: it no longer stretches', async () => {
+    const r = await importThenPatch(
+      PAIR,
+      'PPair',
+      restyle('PT1', (s) => `${s};min-width:400px`),
+      'svg',
+    );
+    expect(r.warnings).toContain(
+      '"PT1" is stored at a fixed width of 400px (its min-width, where the browser held it; as fill Penpot would draw it 526px',
+    );
+    expect(r.warnings).toContain('It no longer stretches when "PPair" grows');
+  });
+
+  it.each(['svg', 'wasm'] as const)(
+    'B5 F1: a new flex:1 item held at its max stays fill; a later resize collapses nothing (%s layout)',
+    async (renderer) => {
+      const MROW = `<div data-name="MRow" style="display:flex;gap:8px;padding:8px;width:552px;height:76px;box-sizing:border-box"><div data-name="M1" style="margin:4px 40px;min-width:80px;max-width:160px;flex:1;height:40px;background:#6366f1"></div><div data-name="M2" style="flex:1;height:60px;background:#22c55e"></div><div data-name="M3" style="width:100px;height:40px;margin-top:20px;background:#f59e0b"></div></div>`;
+      const r = await importThenPatch(
+        MROW,
+        'MRow',
+        (m) =>
+          m.replace(
+            /(data-name="M3"[^>]*><\/div>)/,
+            '$1<div data-name="M4" style="flex:1;margin:10px;min-width:50px;max-width:90px;height:30px;background:#111111"></div>',
+          ),
+        renderer,
+      );
+      const m4 = byName(r.after, r.pageId, 'M4');
+      expect([m4['layoutItemHSizing'], m4['width'], m4['layoutItemMaxW']]).toEqual([
+        'fill',
+        90,
+        90,
+      ]);
+      expect(r.roundTrip).toBe(0);
+      const row = byName(r.after, r.pageId, 'MRow');
+      const ed = planEdit(r.after, {
+        pageId: r.pageId,
+        ops: [{ op: 'resize', ids: row['id'] as Uuid, width: 392 }],
+      });
+      const narrow = await written(r.after, ed.changes, renderer);
+      const w = (n: string) =>
+        Math.round((byName(narrow, r.pageId, n)['width'] as number) * 100) / 100;
+      // at 9044ad3: M4 fixed at 90 and M2 0.01 (Chromium: 80 / 22 / 100 / 50)
+      expect([w('M1'), w('M2'), w('M3'), w('M4')]).toEqual([87.33, 7.34, 100, 57.33]);
+    },
+  );
 
   it('a paint-only patch of such a board checks nothing and writes only the paint', async () => {
     const r = await importThenPatch(
