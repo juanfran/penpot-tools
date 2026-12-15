@@ -8,7 +8,7 @@ export type LintCheck =
   | 'unnamed-layer'
   | 'outside-parent'
   | 'stale-token-value'
-  | 'collapsed-board';
+  | 'collapsed-layer';
 
 export const LINT_CHECKS: readonly LintCheck[] = [
   'untokenized-value',
@@ -18,8 +18,13 @@ export const LINT_CHECKS: readonly LintCheck[] = [
   'unnamed-layer',
   'outside-parent',
   'stale-token-value',
-  'collapsed-board',
+  'collapsed-layer',
 ];
+
+/** Former check names, still accepted: `collapsed-board` became `collapsed-layer` (any layer). */
+export const LINT_CHECK_ALIASES: Readonly<Record<string, LintCheck>> = {
+  'collapsed-board': 'collapsed-layer',
+};
 
 export interface LintIssue {
   check: LintCheck;

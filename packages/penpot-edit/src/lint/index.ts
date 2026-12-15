@@ -25,6 +25,7 @@ import { checkUnnamed } from './unnamed.ts';
 import { checkUntokenized } from './untokenized.ts';
 import {
   LINT_CHECKS,
+  LINT_CHECK_ALIASES,
   type LintCheck,
   type LintIssue,
   type LintOptions,
@@ -33,6 +34,7 @@ import {
 
 export {
   LINT_CHECKS,
+  LINT_CHECK_ALIASES,
   type LintCheck,
   type LintIssue,
   type LintOptions,
@@ -49,7 +51,9 @@ function run(
   measured: Map<string, MeasuredSize>,
 ): LintResult {
   const ctx = new LintContext(file, opts.pageId, opts.rootIds);
-  const checks = new Set<LintCheck>(opts.checks?.length ? opts.checks : LINT_CHECKS);
+  const checks = new Set<LintCheck>(
+    opts.checks?.length ? opts.checks.map((c) => LINT_CHECK_ALIASES[c] ?? c) : LINT_CHECKS,
+  );
   for (const c of checks)
     if (!LINT_CHECKS.includes(c))
       throw new Error(`lint: unknown check "${c}" (checks: ${LINT_CHECKS.join(', ')})`);
@@ -59,7 +63,7 @@ function run(
     checkOverlap(ctx);
     checkTextCollisions(ctx);
   }
-  if (checks.has('collapsed-board')) checkCollapsed(ctx);
+  if (checks.has('collapsed-layer')) checkCollapsed(ctx);
   if (checks.has('contrast')) checkContrast(ctx);
   if (checks.has('unnamed-layer')) checkUnnamed(ctx);
   if (checks.has('outside-parent')) checkOutsideParent(ctx);

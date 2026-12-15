@@ -1,30 +1,176 @@
 /**
- * `collapsed-board` (error): a board less than 1px wide or tall that holds
- * visible layers — a hugging board around `fill` children Penpot sized to
- * 0.01, a grid track nothing holds. Its content is clipped away, or drawn
- * over its neighbours with nothing to lay it out.
+ * `collapsed-layer` (error): a visible layer with (next to) no width or
+ * height, its content gone from the design:
+ *
+ * - a board less than 1px wide or tall that holds visible layers (a hugging
+ *   board around `fill` children Penpot sized to 0.01, a grid track nothing
+ *   holds), or that paints itself and is under 0.1px (a 0.5px hairline is
+ *   drawn on purpose);
+ * - any other layer that paints (fill, stroke, text, image) at under 0.1px
+ *   on an axis: a `fill` layout item whose siblings took the whole board
+ *   (fixed sizes, min sizes, gaps, margins), which Penpot sizes to 0.01.
+ *   Paths and booleans are skipped unless they fill that axis (a straight
+ *   line has no height on purpose).
+ *
+ * A `fill` item of a flex board that hugs that axis is left to
+ * `outside-parent` (its fill-in-hug line says why). The message names what
+ * took the space, the fix how to give it back.
  */
-import { boxOf, fmt, isBoard, type LintContext, type Rec } from './context.ts';
+import { boxOf, fmt, hasLayout, isBoard, type LintContext, type Rec } from './context.ts';
+import { fillCanRender, strokeDrawn } from './paint.ts';
+
+type Axis = 'h' | 'v';
+const SIZING = { h: 'layoutItemHSizing', v: 'layoutItemVSizing' } as const;
+const MIN = { h: 'layoutItemMinW', v: 'layoutItemMinH' } as const;
+const WORD = { h: 'width', v: 'height' } as const;
+/** Under this a non-board layer counts as collapsed (Penpot's floor is 0.01). */
+const GONE = 0.1;
+const NAMES = 3;
 
 export function checkCollapsed(ctx: LintContext): void {
   for (const s of ctx.scope) {
-    if (!isBoard(s) || ctx.hidden(s)) continue;
+    if (ctx.invisible(s)) continue;
     const b = boxOf(s);
-    if (!b || (b.width >= 1 && b.height >= 1)) continue;
-    const visible = visibleInside(ctx, s);
-    if (!visible) continue;
-    const axis =
-      b.width < 1 && b.height < 1 ? 'width and height' : b.width < 1 ? 'width' : 'height';
+    if (!b) continue;
+    if (isBoard(s)) {
+      if (b.width >= 1 && b.height >= 1) continue;
+      const visible = visibleInside(ctx, s);
+      // a hairline board (0.5px) paints on purpose: only a gone one counts
+      if (!visible && (!paints(s) || (b.width >= GONE && b.height >= GONE))) continue;
+      const axes = collapsedAxes(b, visible ? 1 : GONE);
+      const why = cause(ctx, s, axes);
+      ctx.report(
+        'collapsed-layer',
+        'error',
+        s,
+        `collapsed to ${fmt(b.width)}×${fmt(b.height)} (${axes.map((a) => WORD[a]).join(' and ')})${
+          visible ? ` around ${visible} visible layer${visible === 1 ? '' : 's'}` : ''
+        }${why ? `: ${why.reason}` : ''}`,
+        {
+          fix:
+            why?.fix ??
+            'give it a fixed size, or let one of its children hug its content so it sizes the board',
+        },
+      );
+      continue;
+    }
+    if (b.width >= GONE && b.height >= GONE) continue;
+    const t = s['type'];
+    if (t === 'group') continue;
+    let axes = collapsedAxes(b, GONE);
+    if (t === 'path' || t === 'bool' || t === 'svg-raw')
+      axes = axes.filter((a) => s[SIZING[a]] === 'fill');
+    if (!axes.length || !paints(s)) continue;
+    const parent = ctx.parent(s);
+    // fill-in-hug (outside-parent) explains a fill child of a hugging flex board
+    if (
+      parent?.['layout'] === 'flex' &&
+      !s['layoutItemAbsolute'] &&
+      axes.every((a) => s[SIZING[a]] === 'fill' && parent[SIZING[a]] === 'auto')
+    )
+      continue;
+    const why = cause(ctx, s, axes);
     ctx.report(
-      'collapsed-board',
+      'collapsed-layer',
       'error',
       s,
-      `collapsed to ${fmt(b.width)}×${fmt(b.height)} (${axis}) around ${visible} visible layer${visible === 1 ? '' : 's'}`,
-      {
-        fix: 'give it a fixed size, or let one of its children hug its content so it sizes the board',
-      },
+      `collapsed to ${fmt(b.width)}×${fmt(b.height)} (${axes.map((a) => WORD[a]).join(' and ')}): ${
+        why?.reason ?? 'nothing of it shows'
+      }`,
+      { fix: why?.fix ?? `give it a ${axes.map((a) => WORD[a]).join(' and ')} (edit resize)` },
     );
   }
+}
+
+const collapsedAxes = (b: { width: number; height: number }, under: number): Axis[] =>
+  (['h', 'v'] as const).filter((a) => (a === 'h' ? b.width : b.height) < under);
+
+/** It draws something of its own: a fill, a stroke, a text, an image. */
+function paints(s: Rec): boolean {
+  const t = s['type'];
+  if (t === 'text' || t === 'image') return true;
+  const fills = (s['fills'] as Rec[] | undefined) ?? [];
+  if (
+    fills.some((f) => Number(f['fillOpacity'] ?? 1) > 0) &&
+    (t === 'rect' || t === 'circle' || t === 'frame' || fillCanRender(s))
+  )
+    return true;
+  const strokes = (s['strokes'] as Rec[] | undefined) ?? [];
+  return strokes.some((k) => Number(k['strokeOpacity'] ?? 1) > 0 && strokeDrawn(k));
+}
+
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+const sizeOn = (s: Rec, a: Axis) => {
+  const b = boxOf(s);
+  return b ? (a === 'h' ? b.width : b.height) : 0;
+};
+
+/**
+ * Why a `fill` layout item has nothing left, and how to give it room: in a
+ * flex board on its main axis, what the siblings take (fixed sizes, the
+ * other fill layers' min sizes, gaps and margins).
+ */
+function cause(ctx: LintContext, s: Rec, axes: Axis[]): { reason: string; fix: string } | null {
+  const p = ctx.parent(s);
+  if (!p || !hasLayout(p) || s['layoutItemAbsolute']) return null;
+  const a = axes.find((x) => s[SIZING[x]] === 'fill');
+  if (!a) return null;
+  const w = WORD[a];
+  const minFix = `give it a min ${w} (layoutItemMin${a === 'h' ? 'W' : 'H'})`;
+  if (p['layout'] !== 'flex') {
+    return {
+      reason: `it fills a ${w} of grid "${String(p['name'])}" its track does not give it`,
+      fix: `${minFix}, or give its track a size`,
+    };
+  }
+  const main: Axis = String(p['layoutFlexDir'] ?? 'row').startsWith('row') ? 'h' : 'v';
+  if (a !== main)
+    return {
+      reason: `it fills the ${w} of "${String(p['name'])}", which has none left for it`,
+      fix: `${minFix}, or give "${String(p['name'])}" a ${w}`,
+    };
+  const pad = (p['layoutPadding'] as Record<string, number> | undefined) ?? {};
+  const content =
+    sizeOn(p, a) - (a === 'h' ? num(pad['p2']) + num(pad['p4']) : num(pad['p1']) + num(pad['p3']));
+  const kids = ctx
+    .children(String(p['id']))
+    .filter((c) => !c['hidden'] && !c['layoutItemAbsolute']);
+  const gap = (p['layoutGap'] as Record<string, number> | undefined) ?? {};
+  const gaps = num(a === 'h' ? gap['columnGap'] : gap['rowGap']) * Math.max(0, kids.length - 1);
+  const margin = (c: Rec) => {
+    const m = (c['layoutItemMargin'] as Record<string, number> | undefined) ?? {};
+    return a === 'h' ? num(m['m2']) + num(m['m4']) : num(m['m1']) + num(m['m3']);
+  };
+  const margins = kids.reduce((t, c) => t + margin(c), 0);
+  const others = kids.filter((c) => c !== s);
+  const fixed = others
+    .filter((c) => c[SIZING[a]] !== 'fill')
+    .map((c) => ({ c, v: sizeOn(c, a) }))
+    .filter((x) => x.v >= 1)
+    .sort((x, y) => y.v - x.v);
+  const mins = others
+    .filter((c) => c[SIZING[a]] === 'fill' && num(c[MIN[a]]) >= 1)
+    .map((c) => ({ c, v: num(c[MIN[a]]) }))
+    .sort((x, y) => y.v - x.v);
+  const list = (xs: Array<{ c: Rec; v: number }>) =>
+    `${xs
+      .slice(0, NAMES)
+      .map((x) => `"${String(x.c['name'])}" ${fmt(x.v)}px`)
+      .join(', ')}${xs.length > NAMES ? ` +${xs.length - NAMES} more` : ''}`;
+  const parts: string[] = [];
+  if (fixed.length) parts.push(`fixed ${list(fixed)}`);
+  if (mins.length) parts.push(`min ${w}s of the other fill layers ${list(mins)}`);
+  if (gaps + margins >= 1) parts.push(`gaps and margins ${fmt(gaps + margins)}px`);
+  const taken =
+    fixed.reduce((t, x) => t + x.v, 0) + mins.reduce((t, x) => t + x.v, 0) + gaps + margins;
+  const pname = String(p['name']);
+  const grow = fixed.length
+    ? `let ${fixed.length === 1 ? 'the fixed sibling' : 'a fixed sibling'} ${`"${String(fixed[0]!.c['name'])}"`} fill too (${SIZING[a]}: "fill", with a min ${w}) so it shrinks with "${pname}"`
+    : `widen "${pname}"`;
+  return {
+    reason: `its siblings take the whole ${w} of "${pname}" (${parts.join('; ') || 'nothing'}: ${fmt(taken)} of ${fmt(Math.max(0, content))}px), so Penpot gives this fill layer its min ${w}`,
+    fix: `${minFix}, or ${grow}`,
+  };
 }
 
 /** Visible layers with a box under `s` (at most 99 counted). */
