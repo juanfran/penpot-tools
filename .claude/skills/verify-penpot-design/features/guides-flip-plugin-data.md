@@ -14,8 +14,11 @@ store it, a dry run writes nothing, and `undo` takes it back.
 - `flip`: `edit` `flip` (Shift+H / Shift+V over the selection) and `set`
   `flipX` / `flipY` (per layer).
 - `plugin-data`: `edit` `set` `pluginData` (layers), `pages`
-  `set-plugin-data` (page, `scope: "file"`), as read by
-  `getSharedPluginData(namespace, key)`.
+  `set-plugin-data` (page, `scope: "file" | "color" | "typography" |
+"component"` with `id`), as read by `getSharedPluginData(namespace, key)`
+  (plain namespace → stored `:shared/<ns>`) or the plugin's own
+  `getPluginData(key)` (namespace = the plugin's UUID → `:plugin/<uuid>`);
+  `":name"` is stored verbatim (no plugin API reads it).
 
 ## How to get to it (user POV)
 
@@ -56,11 +59,18 @@ code, host:'', permissions})`; the plugin `console.log`s
   `board.guides`; guides match the editor's (`frame-id` omitted instead of
   `null` for a free guide, optional in Penpot's schema); board guide moved
   with its board; undo restored each.
-- FAIL at `2ef4bd4`: `pluginData: {"my-plugin": …}` is stored under
-  `:my-plugin`, but every Penpot plugin API reads `:shared/<namespace>`
-  (`getSharedPluginData`) or `:plugin/<plugin-id>` (`getPluginData`): a real
-  plugin got `null`. Only the undocumented spelling `"shared/my-plugin"` is
-  readable.
+- Fixed at `4cfbe54` (was FAIL at `2ef4bd4`): `"my-plugin"` is stored as
+  `:shared/my-plugin`, a UUID namespace as `:plugin/<uuid>`. Proof run
+  2026-12-15 (`tmp/verify/designer-report/4cfbe54/D`, run
+  `20261215-152316-plugin`, `probes/plugin-read3.js`): a real plugin read the
+  shape's shared and private data, the page, the file, a library colour,
+  typography and component; after `undo` (no `fileId`) the undone ones read
+  `null`. Overview shows `pluginData:my-plugin,<uuid>,:raw-tool` and `Page
+plugin data: …`; the diff lists `~ Card [pluginData]`, `~ page … [guide
+added]`, `~ color "Brand" [pluginData my-plugin]`.
+- The plugin harness loads with `pluginId
+00000000-0000-0000-0000-00000000a11d`: write that UUID as a namespace to
+  test `getPluginData`.
 - `page.rulerGuides` lists only free guides (Penpot filters out board
   guides); board guides are `board.rulerGuides`.
 - `pages` takes no top-level `pageId`: put it on each op.

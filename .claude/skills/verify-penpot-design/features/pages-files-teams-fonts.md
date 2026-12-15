@@ -58,15 +58,25 @@ listener.log`) and send loopback, `localhost`, `[::1]`, hex / decimal
   `tmp/verify/designer-report/2ef4bd4/D`): every op above PASS; dry runs left
   revn, media rows, journal and team / project lists unchanged; copy-to-file
   rendered with its cloned image; undo of copy / move restored the source.
-- FAIL at `2ef4bd4`: texts the layout pass re-measures (sibling `<p>`s merged
-  into one flex child, reflow) ignore the team's fonts: "font custom-… is not
-  in the catalog; measured with sourcesanspro" and squeezed glyphs in
-  Penpot's render (`apps/mcp/src/tools/write/run.ts` builds
-  `penpotTextMeasurer` without `catalog`).
-- After `copy-to-page`, calls without `pageId` work on the target page (the
-  session follows the last write's page); pass `pageId` to keep editing the
-  source.
-- `undo` of a `copy-to-file` write needs the target file's `fileId`.
-- `upload_media` has no `dryRun`, and no MCP op removes a team font.
+- Fixed at `4cfbe54` (proof run 2026-12-15, evidence
+  `tmp/verify/designer-report/4cfbe54/D`, runs `20261215-152316-plugin`,
+  `20261215-152511-teams`): texts the layout pass re-measures use team fonts
+  (same position-data width as a solo text, no "not in the catalog"
+  warning; `img-*.png` render); `upload_media` `dryRun` uploads nothing and
+  says new family / new variant / already there; `pages` `delete-font`
+  (confirm = exact family, `weight` / `style` for one variant, alone in its
+  call, counts the current file's texts by font id); after copy / move the
+  session stays on the source page and file (the result says so, the
+  not-found error names `pageId`); `undo({writeId})` alone finds a
+  `copy-to-file`'s target; `delete-team` counts the trash it destroys.
+- Pick test fonts with Latin glyphs or give them a `font.family` override:
+  Noto Serif Yezidi has no Latin, so its Latin text falls back in every
+  renderer, and Noto Serif Yezidi / Source Code Pro are also Google fonts
+  (markup resolves them to `gfont-…` until the team has its own).
+- `copy-to-file` into another team maps the source team's custom fonts to
+  the Google font of the same name, with a warning.
+- `ppv mcp` puts the run journal at `<PPV_DIR>/<run>/journal` relative to
+  `apps/mcp` (the MCP's cwd) when `PPV_DIR` is relative: export an absolute
+  `PPV_DIR`.
 - Public redirectors (httpbin, httpbingo) answer 403 from this network: the
   redirect-to-private hop is proven by `markup-images.test.ts` only.
