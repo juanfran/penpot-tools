@@ -11,6 +11,12 @@
  *     outside (invisible); partly cut by an artwork board (an imported
  *     svg's viewport, an icon) → `info`: the crop is the drawing's.
  *
+ *   - an auto-width text of a component copy's fixed-width layout board
+ *     whose glyphs run past the board's padding (still inside its edge):
+ *     `warning`. A browser would wrap it; Penpot draws an auto-width text on
+ *     one line, so a longer override than the main's runs into the padding
+ *     (a 260 px button copy with a long label);
+ *
  *   - a fill child of a flex board that hugs on that axis, where Penpot
  *     gives it only its min size: on the main axis always, across when every
  *     flow child fills (the editor turns such a parent to fixed) →
@@ -53,6 +59,28 @@ export function overhang(outer: Box, inner: Box): string {
   if (top > TOL) parts.push(`${fmt(top)}px above`);
   if (bottom > TOL) parts.push(`${fmt(bottom)}px below`);
   return parts.join(', ');
+}
+
+/**
+ * How far an auto-width text runs into the horizontal padding of the fixed
+ * layout board of a component copy that holds it (`"12px right"`), or
+ * undefined.
+ */
+function intoCopyPadding(parent: Rec, pb: Box, s: Rec, drawn: Box): string | undefined {
+  if (s['type'] !== 'text' || s['growType'] !== 'auto-width') return undefined;
+  if (!parent['shapeRef'] || !hasLayout(parent)) return undefined;
+  if ((parent['layoutItemHSizing'] ?? 'fix') === 'auto') return undefined;
+  const p = (parent['layoutPadding'] as Record<string, number> | undefined) ?? {};
+  const left = Number(p['p4'] ?? 0);
+  const right = Number(p['p2'] ?? 0);
+  if (left <= TOL && right <= TOL) return undefined;
+  const content: Box = { ...pb, x: pb.x + left, width: Math.max(0, pb.width - left - right) };
+  const parts: string[] = [];
+  const l = content.x - drawn.x;
+  const r = drawn.x + drawn.width - (content.x + content.width);
+  if (l > TOL) parts.push(`${fmt(l)}px left`);
+  if (r > TOL) parts.push(`${fmt(r)}px right`);
+  return parts.length ? parts.join(', ') : undefined;
 }
 
 /** Nearest ancestor board (through groups), or undefined at the page root. */
@@ -195,7 +223,22 @@ export function checkOutsideParent(ctx: LintContext): void {
       const pb = boxOf(parent);
       // A text's empty box area is invisible: compare its glyphs when known.
       const drawn = s['type'] === 'text' ? (glyphBox(s) ?? box) : box;
-      if (!pb || contains(pb, drawn, TOL)) continue;
+      if (pb && contains(pb, drawn, TOL)) {
+        const into = intoCopyPadding(parent, pb, s, drawn);
+        if (into)
+          ctx.report(
+            'outside-parent',
+            'warning',
+            s,
+            `runs past the padding of component copy "${parent['name']}" (${into}): Penpot does not wrap an auto-width text`,
+            {
+              relatedId: String(parent['id']) as never,
+              fix: 'let the text wrap (auto-height with fill width), shorten it, or widen / hug the copy',
+            },
+          );
+        continue;
+      }
+      if (!pb) continue;
       const vertical = drawn.y < pb.y - TOL || drawn.y + drawn.height > pb.y + pb.height + TOL;
       const filled = fillsAcrossHug(ctx, parent, vertical ? 'v' : 'h');
       ctx.report(
