@@ -109,7 +109,9 @@ function withTarget(text: string): string {
   const t = callTarget();
   if (!t || !/not found|not on page|no longer exists/i.test(text) || text.includes(t.fileId))
     return text;
-  return `${text}\n(looked in file ${t.fileId}: ${sourceText(t)}; pass fileId for another)`;
+  // a layer missing from the page the call worked on: most often on another page of the file
+  const other = /not found on page|not on page/i.test(text) ? 'pageId (or fileId)' : 'fileId';
+  return `${text}\n(looked in file ${t.fileId}: ${sourceText(t)}; pass ${other} for another)`;
 }
 
 const GUARDED = new WeakSet<object>();

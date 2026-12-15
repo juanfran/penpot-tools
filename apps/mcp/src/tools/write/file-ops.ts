@@ -33,11 +33,12 @@ import {
   defaultWriteQueue,
   libraryFileReferences,
   PenpotApiError,
+  type ReplicaFile,
   type Uuid,
 } from '@penpot-tools/penpot-edit';
 import { callTarget } from '../../call-notices.ts';
 import { rpcEventStream } from '../../penpot-api.ts';
-import { engine, type EngineContext } from '../../runtime.ts';
+import { engine, forgetFontCatalog, type EngineContext } from '../../runtime.ts';
 import { fileRestored, forgetFile, noteAgentWrite } from '../../session.ts';
 import { requireWriteToken } from '../../state.ts';
 import { draftsProject, rpcOf } from '../files.ts';
@@ -66,6 +67,7 @@ export const FILE_OPS = new Set([
   'create-team',
   'rename-team',
   'delete-team',
+  'delete-font',
 ]);
 
 const NOT_UNDOABLE = 'Not in the undo journal (undo cannot revert it)';
@@ -142,6 +144,8 @@ export async function runFileOp(
       return renameTeam(op, dryRun);
     case 'delete-team':
       return deleteTeam(op, dryRun);
+    case 'delete-font':
+      return deleteFont(op, fileIdArg, dryRun);
     default:
       return versionOp(op, fileIdArg, dryRun);
   }
@@ -747,13 +751,21 @@ async function deleteTeam(op: Op, dryRun: boolean | undefined) {
     return fail(
       `pages: delete-team: "${team.name}" ${teamId} is your default team: Penpot cannot delete it.`,
     );
-  const projects = await liveProjects(call, teamId);
+  const allProjects = await call<ProjectRow[]>('get-projects', { teamId });
+  const projects = allProjects.filter((p) => !p.deletedAt);
   const files = (await Promise.all(projects.map((p) => projectFiles(call, p.id)))).flat();
+  // the team's trash goes with it: those can no longer be restored
+  const trashedProjects = allProjects.length - projects.length;
+  const trashedFiles = (await trashOf(call, teamId)).length;
+  const trash =
+    trashedProjects || trashedFiles
+      ? `, the ${trashedProjects} project(s) and ${trashedFiles} file(s) in its trash (no longer restorable)`
+      : '';
   const members = await call<unknown[]>('get-team-members', { teamId }).catch(() => undefined);
   const risks = await bulkDeleteRisks(call, files, teamId);
   const what = `team "${team.name}" ${teamId}`;
   const effect =
-    `it deletes ${what}: its ${projects.length} project(s) and ${files.length} file(s)${files.length ? ` (${names(files)})` : ''}, its fonts` +
+    `it deletes ${what}: its ${projects.length} project(s) and ${files.length} file(s)${files.length ? ` (${names(files)})` : ''}${trash}, its fonts` +
     (members ? `, and the access of its ${members.length} member(s)` : '') +
     `. Penpot has no way back for a team (its files are not restorable)`;
   const confirmed = op['confirm'] === team.name;
@@ -775,11 +787,115 @@ async function deleteTeam(op: Op, dryRun: boolean | undefined) {
     forgetFile(f.id);
   }
   return ok(
-    `pages: deleted ${what} with its ${projects.length} project(s) and ${files.length} file(s). Not in the undo journal, and Penpot cannot restore a team.` +
+    `pages: deleted ${what} with its ${projects.length} project(s) and ${files.length} file(s)${trash}. Not in the undo journal, and Penpot cannot restore a team.` +
       (risks.viewerInside
         ? ' The viewer still selects one of its files: calls without fileId fail until another file is opened.'
         : ''),
   );
+}
+
+// --- team fonts -------------------------------------------------------------
+
+interface FontVariantRow {
+  id: string;
+  fontId: string;
+  fontFamily: string;
+  fontWeight: number | string;
+  fontStyle: string;
+}
+
+/** Texts of `file` whose content uses one of `fontIds` (Penpot's `custom-<font-id>`). */
+function textsUsing(file: ReplicaFile, fontIds: ReadonlySet<string>): number {
+  let n = 0;
+  const walk = (node: unknown): boolean => {
+    if (!node || typeof node !== 'object') return false;
+    const r = node as Record<string, unknown>;
+    if (typeof r['fontId'] === 'string' && fontIds.has(r['fontId'])) return true;
+    return Array.isArray(r['children']) && r['children'].some(walk);
+  };
+  for (const pid of file.data.pages)
+    for (const s of Object.values(file.data.pagesIndex[pid]?.objects ?? {}) as unknown as Array<
+      Record<string, unknown>
+    >)
+      if (s['type'] === 'text' && walk(s['content'])) n++;
+  return n;
+}
+
+/**
+ * delete-font: a team font family (Penpot's `delete-font`) or one variant
+ * of it (`delete-font-variant`), with the family's exact name as `confirm`.
+ */
+async function deleteFont(op: Op, fileIdArg: string | undefined, dryRun: boolean | undefined) {
+  const family = text(op['family']);
+  if (!family) return fail('pages: delete-font needs family (list_assets kind fonts lists them).');
+  const weight = op['weight'] === undefined ? undefined : Number(op['weight']);
+  const style = op['style'] === undefined ? undefined : String(op['style']);
+  let teamId = text(op['teamId']);
+  let file: ReplicaFile | undefined;
+  let ctx: EngineContext;
+  if (!teamId) {
+    const t = await writeTarget(fileIdArg);
+    ctx = t.ctx;
+    file = await ctx.store.get(t.ids.fileId as Uuid);
+    teamId = file.teamId ?? '';
+    if (!teamId) return fail("pages: delete-font: the file's team is unknown; pass teamId.");
+  } else {
+    ctx = (await account()).ctx;
+    if (fileIdArg) file = await ctx.store.get(fileIdArg as Uuid).catch(() => undefined);
+  }
+  const call = rpc(ctx);
+  const all = await call<FontVariantRow[]>('get-font-variants', { teamId });
+  const ofFamily = all.filter((v) => v.fontFamily === family);
+  if (!ofFamily.length) {
+    const families = [...new Set(all.map((v) => v.fontFamily))];
+    return fail(
+      `pages: delete-font: team ${teamId} has no font family ${JSON.stringify(family)}` +
+        (families.length
+          ? ` (its fonts: ${names(families.map((name) => ({ name })))})`
+          : ' (it has no fonts of its own)') +
+        '. Nothing deleted.',
+    );
+  }
+  const label = (v: FontVariantRow) =>
+    `${Number(v.fontWeight)}${v.fontStyle === 'italic' ? ' italic' : ''}`;
+  const variants = ofFamily.filter(
+    (v) =>
+      (weight === undefined || Number(v.fontWeight) === weight) &&
+      (style === undefined || v.fontStyle === style),
+  );
+  if (!variants.length)
+    return fail(
+      `pages: delete-font: "${family}" has no variant ${weight ?? ''}${style ? ` ${style}` : ''} (its variants: ${ofFamily.map(label).join(', ')}). Nothing deleted.`,
+    );
+  const whole = variants.length === ofFamily.length;
+  const what = whole
+    ? `font family "${family}" (${ofFamily.map(label).join(', ')})`
+    : `"${family}" ${variants.map(label).join(', ')} (the family keeps ${ofFamily
+        .filter((v) => !variants.includes(v))
+        .map(label)
+        .join(', ')})`;
+  const ids = new Set(variants.map((v) => `custom-${v.fontId}`));
+  const used = file && file.teamId === teamId ? textsUsing(file, ids) : undefined;
+  const usage =
+    `texts set in it, in any file of the team, then render with Penpot's fallback font` +
+    (used !== undefined ? ` (file "${file!.name}": ${used} text(s) use the family)` : '') +
+    "; Penpot does not track the team's other files";
+  const effect = `it removes the team's ${what} for every member of team ${teamId}: ${usage}`;
+  const back =
+    'No undo: upload_media the font file again adds it with a new font id, and texts set in the old one stay on the fallback';
+  const confirmed = op['confirm'] === family;
+  if (dryRun)
+    return ok(
+      `pages: dry run: delete-font: ${effect}.${confirmed ? '' : ` Needs confirm: ${JSON.stringify(family)} (the family's exact name).`} ${back}.`,
+    );
+  if (!confirmed)
+    return fail(
+      `pages: delete-font refused: ${effect}. To confirm, send confirm: ${JSON.stringify(family)} (the family's exact name)${op['confirm'] !== undefined ? `; got ${JSON.stringify(op['confirm'])}` : ''}.`,
+    );
+  if (whole) await call('delete-font', { teamId, id: variants[0]!.fontId });
+  else for (const v of variants) await call('delete-font-variant', { teamId, id: v.id });
+  forgetFontCatalog(teamId);
+  return ok(`pages: deleted the ${what} from team ${teamId}; ${usage}. ${back}.`);
 }
 
 // --- versions ---------------------------------------------------------------

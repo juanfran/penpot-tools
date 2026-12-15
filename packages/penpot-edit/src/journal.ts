@@ -98,6 +98,35 @@ export class Journal {
   }
 
   /**
+   * The file a write was made on, from the journal alone (any file of this
+   * journal's dir): what undo needs when the caller gives no file, e.g. a
+   * copy-to-file write (made on its target file) undone by a later process.
+   */
+  async fileOf(writeId: string): Promise<Uuid | undefined> {
+    let names: string[];
+    try {
+      names = await fs.readdir(this.dir);
+    } catch {
+      return undefined;
+    }
+    for (const name of names) {
+      if (!name.endsWith('.jsonl')) continue;
+      const raw = await fs.readFile(join(this.dir, name), 'utf8').catch(() => '');
+      if (!raw.includes(writeId)) continue;
+      for (const line of raw.split('\n')) {
+        if (!line.includes(writeId)) continue;
+        try {
+          const e = JSON.parse(line) as JournalEntry;
+          if (e.writeId === writeId) return e.fileId;
+        } catch {
+          // a torn line
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /**
    * Plan undoing `writeId` on the current `file`. The plan carries the
    * inverse changes and, as preconditions, the post-write state of every
    * touched entity. Parts whose entities changed after the write are left

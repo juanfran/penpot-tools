@@ -1,6 +1,7 @@
 /** Human-sized summary of what a list of shape changes does (`WritePlan.diff`). */
 import type { Change } from '@penpot-tools/penpot-model';
 import { getParentIds, ROOT_ID, type Objects } from './apply/util.ts';
+import { displayNamespace } from './plugin-data.ts';
 import type { DiffEntry, DiffNote, ReplicaFile, Uuid } from './types.ts';
 
 function objectsOf(file: ReplicaFile, pageId: Uuid | undefined): Objects {
@@ -140,6 +141,12 @@ export function diffOf(
               ? `flow "${was.name}" renamed "${c.params.name}"`
               : `flow "${c.params.name}"`;
         put(entry('modified', board, [label]));
+        break;
+      }
+      case 'set-plugin-data': {
+        const cc = c as unknown as { objectType: string; objectId: Uuid };
+        if (cc.objectType === 'shape' && (after[cc.objectId] || before[cc.objectId]))
+          put(entry('modified', cc.objectId, ['pluginData']));
         break;
       }
       case 'set-guide': {
@@ -300,4 +307,55 @@ export function foldSubtrees<T extends Pick<DiffEntry, 'kind' | 'path'>>(
     kept.set(i, e);
   }
   return entries.flatMap((_, i) => kept.get(i) ?? []);
+}
+
+/** What a write changes outside the layers: a page, the file, a library entry. */
+export interface OtherDiffEntry {
+  /** `page "Home"`, `file`, `color "Brand"`, `typography "Body"`, `component "Button"`. */
+  what: string;
+  attrs: string[];
+}
+
+/**
+ * The changes `diffOf` does not list (it lists layers): free ruler guides
+ * (board guides are on their board's entry) and plugin data of a page, the
+ * file or a library colour / typography / component. Names come from `pre`.
+ */
+export function otherDiffOf(pre: ReplicaFile, changes: readonly Change[]): OtherDiffEntry[] {
+  const out = new Map<string, OtherDiffEntry>();
+  const add = (key: string, what: string, attr: string) => {
+    const e = out.get(key) ?? { what, attrs: [] };
+    if (!e.attrs.includes(attr)) e.attrs.push(attr);
+    out.set(key, e);
+  };
+  const data = pre.data as unknown as Record<string, any>;
+  const pageLabel = (id: string) =>
+    `page ${JSON.stringify(String(data['pagesIndex']?.[id]?.name ?? id))}`;
+  const LIB: Record<string, string> = {
+    color: 'colors',
+    typography: 'typographies',
+    component: 'components',
+  };
+  for (const ch of changes) {
+    const c = ch as unknown as Record<string, any>;
+    if (c['type'] === 'set-guide') {
+      const was = data['pagesIndex']?.[c['pageId']]?.['guides']?.[c['id']];
+      if (c['params']?.frameId || was?.frameId) continue; // on its board's layer entry
+      add(
+        `page|${c['pageId']}`,
+        pageLabel(c['pageId']),
+        !c['params'] ? 'guide removed' : was ? 'guide' : 'guide added',
+      );
+    } else if (c['type'] === 'set-plugin-data') {
+      const ns = `pluginData ${displayNamespace(String(c['namespace']))}`;
+      const kind = String(c['objectType']);
+      if (kind === 'page') add(`page|${c['objectId']}`, pageLabel(c['objectId']), ns);
+      else if (kind === 'file') add('file', 'file', ns);
+      else if (LIB[kind]) {
+        const name = data[LIB[kind]]?.[c['objectId']]?.name ?? c['objectId'];
+        add(`${kind}|${c['objectId']}`, `${kind} ${JSON.stringify(String(name))}`, ns);
+      }
+    }
+  }
+  return [...out.values()];
 }

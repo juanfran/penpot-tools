@@ -11,7 +11,12 @@ import {
   type ShapeCodeFormat,
   type ShapeCodeStyling,
 } from '@penpot-tools/converter/shape-code';
-import { componentsOf, resolveTokens, type ReplicaFile } from '@penpot-tools/penpot-edit';
+import {
+  componentsOf,
+  pluginNamespaces,
+  resolveTokens,
+  type ReplicaFile,
+} from '@penpot-tools/penpot-edit';
 import { readSemanticsFromDisk } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
 import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
@@ -844,11 +849,4 @@ export function buildPageOverview(
   };
   result.matches = matches;
   return result;
-}
-
-/** Plugin-data namespaces that hold keys (removing the last key leaves `{}`, as Penpot). */
-function pluginNamespaces(data: Record<string, unknown> | undefined): string[] {
-  return Object.entries(data ?? {})
-    .filter(([, kv]) => kv && typeof kv === 'object' && Object.keys(kv).length > 0)
-    .map(([ns]) => ns);
 }

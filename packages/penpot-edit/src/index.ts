@@ -48,7 +48,21 @@ export {
 export { MAX_FOREIGN_ENTRIES } from './changelog.ts';
 export { simulate, hazardsOf, validateTree, type Simulation } from './simulate.ts';
 export { partitionChanges, changeDeps, entityKey, type PartitionResult } from './partition.ts';
-export { diffOf, foldSubtrees, layerPath, withDiffNotes } from './diff.ts';
+export {
+  diffOf,
+  otherDiffOf,
+  foldSubtrees,
+  layerPath,
+  withDiffNotes,
+  type OtherDiffEntry,
+} from './diff.ts';
+export {
+  storedNamespace,
+  displayNamespace,
+  pluginNamespaces,
+  checkPluginData,
+  type PluginDataInput,
+} from './plugin-data.ts';
 export {
   noopOpsWarning,
   targetsLabel,

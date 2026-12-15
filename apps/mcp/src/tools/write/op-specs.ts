@@ -372,8 +372,12 @@ const PAGES = {
   'remove-guide': { fields: { pageId: str, id: str, board: str, all: bool } },
   'set-plugin-data': {
     fields: {
-      scope: oneOf('page', 'file'),
+      scope: oneOf('page', 'file', 'color', 'typography', 'component'),
       pageId: str,
+      id: {
+        kind: 'string',
+        noun: 'the library colour / typography / component: id, name or "path / name" (scope)',
+      },
       pluginData: req({ ...obj, noun: '{namespace: {key: "value" | null}}' }),
     },
   },
@@ -409,6 +413,15 @@ const PAGES = {
       teamId: req(str),
       confirm: { kind: 'string', noun: "the team's exact name" },
       force: bool,
+    },
+  },
+  'delete-font': {
+    fields: {
+      family: req(str),
+      weight: num,
+      style: oneOf('normal', 'italic'),
+      teamId: str,
+      confirm: { kind: 'string', noun: "the font family's exact name" },
     },
   },
 } satisfies Record<string, OpSpec>;

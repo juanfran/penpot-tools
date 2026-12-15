@@ -601,9 +601,13 @@ default grid of that type, else Penpot's (column/row: 12, stretch, gutter 8,
 margin 0, #DE4762 at 0.1; square: 16, #59B9E2 at 0.4). \`size\` is the column
 / row count (square: the cell size). Not rendered in exports, only in the editor.
 \`pluginData\` (any layer): \`{namespace: {key: "string" | null}}\`, merged key by
-key (\`null\` removes a key); what Penpot plugins read with
-\`getSharedPluginData(namespace, key)\`. Strings only: JSON.stringify objects.
-Page / file plugin data and ruler guides: \`pages\` ops below.
+key (\`null\` removes a key). A plain namespace (\`"my-plugin"\`) is what
+plugins read with \`getSharedPluginData("my-plugin", key)\` (stored as
+\`shared/my-plugin\`); a plugin's id (UUID) is that plugin's private
+\`getPluginData(key)\`; \`":name"\` writes the keyword \`name\` as is (no plugin
+API reads it). Reads show namespaces the same way. Strings only:
+JSON.stringify objects. Page / file / library plugin data and ruler guides:
+\`pages\` ops below.
 Fills are \`{fillColor, fillOpacity}\` (or \`fillColorGradient\`); strokes
 \`{strokeColor, strokeOpacity, strokeWidth, strokeAlignment: inner|center|outer, strokeStyle}\`.
 Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius tip, \`width\` = other/that radius × H/W; strokes take \`strokeColorGradient\`): \`{fillColorGradient:{type:'linear', startX:0.5, startY:0, endX:0.5, endY:1, width:1, stops:[{color:'#ffd166', opacity:1, offset:0}, {color:'#ef476f', opacity:1, offset:1}]}, fillOpacity:1}\`.
@@ -641,7 +645,8 @@ As Penpot's cut / copy + paste (there is no other way in its editor):
 
 Every \`$N\` of those ops names layers on the target page: later ops of
 the same call act on this page, so work on them in the next call with its
-\`pageId\` (and \`fileId\`).
+\`pageId\` (and \`fileId\`). Calls without \`pageId\` / \`fileId\` stay on this
+page and file. \`undo({writeId})\` finds the file a copy-to-file wrote.
 
 ## pages
 
@@ -660,8 +665,10 @@ the current page):
   board as above; \`board: null\` frees it where it is), remove-guide {id} |
   {board} (its guides) | {all: true}.
 - set-plugin-data {pluginData: {namespace: {key: "string" | null}}, scope?:
-  'page' (default) | 'file'}: page or file plugin data (layers: edit
-  \`set\` \`pluginData\`).
+  'page' (default) | 'file' | 'color' | 'typography' | 'component', id?}:
+  plugin data of the page, the file, or a local library colour / typography
+  / component (\`id\`: its id, name or "path / name", as library ops take);
+  namespaces as edit \`set\` \`pluginData\` (layers).
 \`pageId: "$N"\` = the page of op N of this call (e.g. the page a create
 made). A duplicate keeps the layer ids (as Penpot): pass \`pageId\` with them.
 \`list_files\` lists projects.
@@ -705,6 +712,13 @@ result says how to take it back.
   members' access; Penpot cannot restore a team; not your default team).
   \`force\` as delete-file: the viewer's file, or (project) a library
   files elsewhere use.
+- Team fonts (upload_media adds them; list_assets kind fonts lists them):
+  delete-font {family, weight?, style?, teamId?, confirm: "<the family's
+  exact name>"} removes the family, or one variant with weight / style
+  (default team: the current file's). Texts set in it, in any file of the
+  team, render with Penpot's fallback font; the result counts those of the
+  current file (Penpot does not track the others). No undo: upload_media
+  the file again makes a new font id, so those texts stay on the fallback.
 - Versions (Penpot's version history; \`list_files({versionsOf: fileId})\`
   lists saved and automatic ones): save-version {label},
   rename-version {id, label}, lock-version / unlock-version {id} (a locked

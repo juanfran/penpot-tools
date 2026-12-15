@@ -87,31 +87,140 @@ describe('page guides', () => {
   });
 });
 
-describe('page / file plugin data', () => {
+describe('page / file / library plugin data', () => {
   it('sets, changes and removes keys on the page and the file; unchanged keys write nothing', () => {
     const s = scene();
     // removing a key leaves its namespace map (Penpot's `dissoc`): start with it so undo is exact
-    (s.f.data.pagesIndex[s.p] as any).pluginData = { 'my-plugin': {} };
-    (s.f.data as any).pluginData = { shared: {} };
+    (s.f.data.pagesIndex[s.p] as any).pluginData = { 'shared/my-plugin': {} };
+    (s.f.data as any).pluginData = { 'shared/team': {} };
     const plan = planPages(s.f, [
       { op: 'set-plugin-data', pageId: s.p, pluginData: { 'my-plugin': { a: '1', b: '{"x":2}' } } },
-      { op: 'set-plugin-data', scope: 'file', pluginData: { shared: { theme: 'dark' } } },
+      { op: 'set-plugin-data', scope: 'file', pluginData: { team: { theme: 'dark' } } },
     ]);
     const post = roundTrip(s.f, plan);
     expect((post.data.pagesIndex[s.p] as any).pluginData).toEqual({
-      'my-plugin': { a: '1', b: '{"x":2}' },
+      'shared/my-plugin': { a: '1', b: '{"x":2}' },
     });
-    expect((post.data as any).pluginData).toEqual({ shared: { theme: 'dark' } });
+    expect((post.data as any).pluginData).toEqual({ 'shared/team': { theme: 'dark' } });
     const again = planPages(post, [
       { op: 'set-plugin-data', pageId: s.p, pluginData: { 'my-plugin': { a: '1', b: null } } },
     ]);
     expect(again.changes).toHaveLength(1);
     expect((roundTrip(post, again).data.pagesIndex[s.p] as any).pluginData).toEqual({
-      'my-plugin': { a: '1' },
+      'shared/my-plugin': { a: '1' },
     });
   });
 
-  it('refuses non-string values and odd namespaces', () => {
+  // Penpot's plugin API reads `:shared/<ns>` (getSharedPluginData) and
+  // `:plugin/<plugin-id>` (getPluginData); nothing reads a bare `:<ns>`.
+  it('stores namespaces where Penpot plugins read them', () => {
+    const s = scene();
+    const id = 'a1b2c3d4-0000-4000-8000-00000000abcd';
+    const plan = planPages(s.f, [
+      {
+        op: 'set-plugin-data',
+        pageId: s.p,
+        pluginData: {
+          'my-plugin': { k: 'shared' },
+          [id]: { k: 'private' },
+          'shared/explicit': { k: 'kept' },
+          ':legacy': { k: 'raw' },
+        },
+      },
+    ]);
+    expect(plan.changes.map((c) => (c as any).namespace)).toEqual([
+      'shared/my-plugin',
+      `plugin/${id}`,
+      'shared/explicit',
+      'legacy',
+    ]);
+    // the plugin API takes any string namespace: so does this
+    const spaced = planPages(s.f, [
+      { op: 'set-plugin-data', pageId: s.p, pluginData: { 'my plugin': { a: 'x' } } },
+    ]);
+    expect((spaced.changes[0] as any).namespace).toBe('shared/my plugin');
+  });
+
+  it('library colour / typography / component plugin data (by id)', () => {
+    const s = scene();
+    const data = s.f.data as any;
+    const c = '00000000-0000-4000-8000-0000000000c1';
+    const t = '00000000-0000-4000-8000-0000000000c2';
+    const k = '00000000-0000-4000-8000-0000000000c3';
+    // undo leaves the namespace map (Penpot's `dissoc`): start with it so undo is exact
+    const pd = () => ({ 'shared/p': {} });
+    data.colors = { [c]: { id: c, name: 'Brand', color: '#ff0000', opacity: 1, pluginData: pd() } };
+    data.typographies = {
+      [t]: {
+        id: t,
+        name: 'Body',
+        fontId: 'sourcesanspro',
+        fontFamily: 'sourcesanspro',
+        pluginData: pd(),
+      },
+    };
+    data.components = {
+      [k]: {
+        id: k,
+        name: 'Button',
+        path: '',
+        mainInstanceId: s.r.id,
+        mainInstancePage: s.p,
+        pluginData: pd(),
+      },
+    };
+    const plan = planPages(s.f, [
+      { op: 'set-plugin-data', scope: 'color', id: c as Uuid, pluginData: { p: { a: '1' } } },
+      { op: 'set-plugin-data', scope: 'typography', id: t as Uuid, pluginData: { p: { a: '2' } } },
+      { op: 'set-plugin-data', scope: 'component', id: k as Uuid, pluginData: { p: { a: '3' } } },
+    ]);
+    expect(plan.changes).toEqual([
+      expect.objectContaining({
+        objectType: 'color',
+        objectId: c,
+        namespace: 'shared/p',
+        key: 'a',
+        value: '1',
+      }),
+      expect.objectContaining({
+        objectType: 'typography',
+        objectId: t,
+        namespace: 'shared/p',
+        value: '2',
+      }),
+      expect.objectContaining({
+        objectType: 'component',
+        objectId: k,
+        namespace: 'shared/p',
+        value: '3',
+      }),
+    ]);
+    expect(plan.summaries[0]).toMatch(/1 plugin data key\(s\) set on color "Brand"/);
+    const post = roundTrip(s.f, plan);
+    expect((post.data as any).colors[c].pluginData).toEqual({ 'shared/p': { a: '1' } });
+    expect((post.data as any).typographies[t].pluginData).toEqual({ 'shared/p': { a: '2' } });
+    expect((post.data as any).components[k].pluginData).toEqual({ 'shared/p': { a: '3' } });
+    expect(() =>
+      planPages(s.f, [{ op: 'set-plugin-data', scope: 'color', pluginData: { p: { a: '1' } } }]),
+    ).toThrow(/id: required for scope color .*get_page_tokens/);
+    expect(() =>
+      planPages(s.f, [
+        { op: 'set-plugin-data', scope: 'color', id: t as Uuid, pluginData: { p: { a: '1' } } },
+      ]),
+    ).toThrow(/no local color/);
+    // by name too, as library ops take it
+    const byName = planPages(s.f, [
+      {
+        op: 'set-plugin-data',
+        scope: 'typography',
+        id: 'Body' as Uuid,
+        pluginData: { p: { a: 'n' } },
+      },
+    ]);
+    expect(byName.changes[0]).toMatchObject({ objectType: 'typography', objectId: t });
+  });
+
+  it('refuses non-string values and empty namespaces', () => {
     const s = scene();
     expect(() =>
       planPages(s.f, [
@@ -119,7 +228,7 @@ describe('page / file plugin data', () => {
       ]),
     ).toThrow(/expected a string \(plugin data stores strings/);
     expect(() =>
-      planPages(s.f, [{ op: 'set-plugin-data', pageId: s.p, pluginData: { 'a b': { a: 'x' } } }]),
-    ).toThrow(/keyword-like/);
+      planPages(s.f, [{ op: 'set-plugin-data', pageId: s.p, pluginData: { '': { a: 'x' } } }]),
+    ).toThrow(/is empty/);
   });
 });

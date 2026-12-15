@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from './apply/index.ts';
-import { diffOf, foldSubtrees } from './diff.ts';
+import { diffOf, foldSubtrees, otherDiffOf } from './diff.ts';
 import { planEdit } from './ops/plan.ts';
 import { frame, makeFile, rect, seed } from './testing/fixtures.ts';
 import type { DiffEntry, Uuid } from './types.ts';
@@ -133,6 +133,75 @@ describe('foldSubtrees', () => {
       'modified Other',
       'modified Board / Kept',
       'created New +1',
+    ]);
+  });
+});
+
+describe('plugin data and free guides in the diff', () => {
+  it("a layer's plugin data is a modified attribute of it", () => {
+    const s = scene();
+    const c = ch({
+      type: 'set-plugin-data',
+      objectType: 'shape',
+      objectId: s.a.id,
+      pageId: s.p,
+      namespace: 'shared/my-plugin',
+      key: 'k',
+      value: 'v',
+    });
+    expect(diff(s.f, [c])).toEqual([
+      { kind: 'modified', name: 'A', path: 'A', attrs: ['pluginData'] },
+    ]);
+  });
+
+  it('page / file / library plugin data and free guides are listed outside the layers', () => {
+    const s = scene();
+    const color = '00000000-0000-4000-8000-0000000000c1';
+    (s.f.data as any).colors = { [color]: { id: color, name: 'Brand', color: '#f00', opacity: 1 } };
+    const g = '00000000-0000-4000-8000-0000000000a1';
+    const changes = [
+      ch({ type: 'set-guide', pageId: s.p, id: g, params: { id: g, axis: 'x', position: 10 } }),
+      // a board guide is on its board's layer entry, not here
+      ch({
+        type: 'set-guide',
+        pageId: s.p,
+        id: '00000000-0000-4000-8000-0000000000a2',
+        params: {
+          id: '00000000-0000-4000-8000-0000000000a2',
+          axis: 'y',
+          position: 1,
+          frameId: s.a.id,
+        },
+      }),
+      ch({
+        type: 'set-plugin-data',
+        objectType: 'page',
+        objectId: s.p,
+        namespace: 'shared/p',
+        key: 'k',
+        value: 'v',
+      }),
+      ch({
+        type: 'set-plugin-data',
+        objectType: 'file',
+        namespace: 'legacy',
+        key: 'k',
+        value: 'v',
+      }),
+      ch({
+        type: 'set-plugin-data',
+        objectType: 'color',
+        objectId: color,
+        namespace: 'shared/p',
+        key: 'k',
+        value: null,
+      }),
+    ];
+    const page = String((s.f.data.pagesIndex[s.p] as any).name);
+    expect(otherDiffOf(s.f, changes)).toEqual([
+      { what: `page ${JSON.stringify(page)}`, attrs: ['guide added', 'pluginData p'] },
+      { what: 'file', attrs: ['pluginData :legacy'] },
+      { what: 'color "Brand"', attrs: ['pluginData p'] },
     ]);
   });
 });

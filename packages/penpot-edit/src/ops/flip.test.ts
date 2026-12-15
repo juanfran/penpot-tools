@@ -320,8 +320,8 @@ describe('set pluginData (shapes)', () => {
   it('one set-plugin-data per changed key, merged; null removes; undo restores', () => {
     const s = scene();
     // removing a key leaves its namespace map (Penpot's `dissoc`): start with it so undo is exact
-    obj(s.f, s.p, s.a.id).pluginData = { 'my-plugin': {} };
-    obj(s.f, s.p, s.b.id).pluginData = { 'my-plugin': {} };
+    obj(s.f, s.p, s.a.id).pluginData = { 'shared/my-plugin': {} };
+    obj(s.f, s.p, s.b.id).pluginData = { 'shared/my-plugin': {} };
     const plan = edit(s, [
       {
         op: 'set',
@@ -334,10 +334,13 @@ describe('set pluginData (shapes)', () => {
       objectType: 'shape',
       pageId: s.p,
       objectId: s.a.id,
-      namespace: 'my-plugin',
+      // what a plugin's getSharedPluginData('my-plugin', key) reads
+      namespace: 'shared/my-plugin',
     });
     const post = roundTrip(s.f, plan);
-    expect(obj(post, s.p, s.a.id).pluginData).toEqual({ 'my-plugin': { role: 'cta', n: '1' } });
+    expect(obj(post, s.p, s.a.id).pluginData).toEqual({
+      'shared/my-plugin': { role: 'cta', n: '1' },
+    });
     const next = planEdit(post, {
       pageId: s.p,
       ops: [
@@ -350,7 +353,7 @@ describe('set pluginData (shapes)', () => {
     });
     expect(next.changes).toHaveLength(1);
     expect(obj(roundTrip(post, next), s.p, s.a.id).pluginData).toEqual({
-      'my-plugin': { role: 'cta' },
+      'shared/my-plugin': { role: 'cta' },
     });
   });
 });

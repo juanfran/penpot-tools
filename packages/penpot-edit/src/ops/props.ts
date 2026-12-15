@@ -27,6 +27,7 @@ import type { PlanContext } from './context.ts';
 import { buildExport, type ExportInput } from './prototype.ts';
 import { expandSetAliases } from './set-aliases.ts';
 import { fixFlexSizing, hasLayout, isFlex, isGrid, layoutItemCleanup } from './tree.ts';
+import { checkPluginData, pluginDataEdits, type PluginDataInput } from '../plugin-data.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -1030,49 +1031,22 @@ function normalizeGrids(ctx: PlanContext, v: unknown): Rec[] {
 // Plugin data: `pluginData`
 // ---------------------------------------------------------------------------
 
-/** `{namespace: {key: value | null}}`: values are strings; `null` removes the key. */
-export type PluginDataInput = Record<string, Record<string, string | null>>;
-
-const NAMESPACE_RE = /^[A-Za-z_*+!?<>=-][A-Za-z0-9_*+!?<>=./-]*$/;
-
-/** Shape-independent check of a `pluginData` patch (Penpot keys it by a keyword namespace). */
-export function checkPluginData(ctx: { fail(m: string): never }, v: unknown, at: string): void {
-  if (!v || typeof v !== 'object' || Array.isArray(v))
-    ctx.fail(`${at}: expected {namespace: {key: "value" | null}} (null removes the key)`);
-  for (const [ns, keys] of Object.entries(v as Rec)) {
-    if (!NAMESPACE_RE.test(ns))
-      ctx.fail(
-        `${at}: namespace "${ns}" must be a keyword-like name (letters, digits, - _ . /; e.g. "my-plugin")`,
-      );
-    if (!keys || typeof keys !== 'object' || Array.isArray(keys))
-      ctx.fail(`${at}.${ns}: expected {key: "value" | null}`);
-    for (const [k, val] of Object.entries(keys as Rec)) {
-      if (val !== null && typeof val !== 'string')
-        ctx.fail(
-          `${at}.${ns}.${k}: expected a string (plugin data stores strings; JSON.stringify an object) or null to remove it`,
-        );
-    }
-  }
-}
-
-/** One `set-plugin-data` per key that changes (Penpot's `setSharedPluginData`). */
+/**
+ * One `set-plugin-data` per key that changes (Penpot's `setSharedPluginData`):
+ * a plain namespace is the shared one plugins read (`plugin-data.ts`).
+ */
 function emitPluginData(ctx: PlanContext, id: Uuid, data: PluginDataInput): void {
-  const cur = (ctx.need(id)['pluginData'] ?? {}) as Record<string, Record<string, string>>;
-  const changes: Change[] = [];
-  for (const [ns, keys] of Object.entries(data)) {
-    for (const [key, value] of Object.entries(keys)) {
-      const was = cur[ns]?.[key];
-      if ((was ?? null) === value) continue;
-      changes.push({
-        type: 'set-plugin-data',
-        objectType: 'shape',
-        objectId: id,
-        pageId: ctx.pageId,
-        namespace: ns,
-        key,
-        value,
-      } as Change);
-    }
-  }
-  ctx.emit(...changes);
+  const edits = pluginDataEdits(ctx.need(id)['pluginData'], data);
+  ctx.emit(
+    ...edits.map(
+      (e) =>
+        ({
+          type: 'set-plugin-data',
+          objectType: 'shape',
+          objectId: id,
+          pageId: ctx.pageId,
+          ...e,
+        }) as Change,
+    ),
+  );
 }
