@@ -75,7 +75,9 @@ describe('undo of comments', () => {
     // redo: a new thread at the same pin, its comments and resolved state
     const redo = await undo(writeIdOf(u.text));
     expect(redo.isError, redo.text).toBe(false);
-    expect(redo.text).toMatch(/thread #1 posted again as thread #2 \S+ at \(312, 8\) with 1 comment/);
+    expect(redo.text).toMatch(
+      /thread #1 posted again as thread #2 \S+ at \(312, 8\) with 1 comment/,
+    );
     expect(redo.text).toMatch(/comment #2\.2 \S+ posted again \("checking"\)/);
     expect(redo.text).toContain('- thread #2 resolved');
     expect(redo.text).toMatch(/came back as a new thread/);
@@ -157,7 +159,9 @@ describe('undo of comments', () => {
     expect(u.isError, u.text).toBe(false);
     expect(store().threads[0]).toMatchObject({ seqn: 2, position: { x: 40, y: 50 } });
     expect(contents()).toEqual(['mine first', 'mine too']);
-    expect(u.text).toMatch(/not posted again: 1 comment of thread #1 by other people .*Ana García: "Ana says hi"/);
+    expect(u.text).toMatch(
+      /not posted again: 1 comment of thread #1 by other people .*Ana García: "Ana says hi"/,
+    );
   });
 
   it('refuses what someone changed since, with old → new, and undoes the rest', async () => {
@@ -193,7 +197,9 @@ describe('undo of comments', () => {
     const u = await undo(res.writeId);
     expect(u.isError).toBe(true);
     expect(u.text).toMatch(/not undone \(refused, nothing sent/);
-    expect(u.text).toMatch(/thread #1: open → resolved; #1\.1 edited: "v1" → "v2 by hand": not deleted/);
+    expect(u.text).toMatch(
+      /thread #1: open → resolved; #1\.1 edited: "v1" → "v2 by hand": not deleted/,
+    );
     const writes = h!.penpot.requests
       .slice(before)
       .filter((r) => /^(create|update|delete)-comment/.test(r.command));

@@ -122,9 +122,7 @@ describe('comments tool', () => {
     );
     // results name the old text: a #N.n may have shifted since the read
     expect(edit.text).toMatch(/comment #1\.2 [0-9a-f-]{36} edited \(was "Not yet"\)/);
-    expect(edit.text).toMatch(
-      /comment #2\.2 [0-9a-f-]{36} deleted \(was "checking"\)/,
-    );
+    expect(edit.text).toMatch(/comment #2\.2 [0-9a-f-]{36} deleted \(was "checking"\)/);
 
     // a delete after an edit in the same call quotes the edited text
     const twice = await h!.callTool('comments', {

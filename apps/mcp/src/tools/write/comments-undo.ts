@@ -303,7 +303,13 @@ export async function runCommentSteps(args: {
               mentions: mentionIds(step.to),
             });
           c.content = step.to;
-          out.inverse.push({ ...step, commentId: c.id, threadId: t!.id, from: step.to, to: step.from });
+          out.inverse.push({
+            ...step,
+            commentId: c.id,
+            threadId: t!.id,
+            from: step.to,
+            to: step.from,
+          });
           out.lines.push(
             `comment ${ref(t!, cs, c)} ${c.id} edited back to ${q(step.to)} (was ${q(step.from)})`,
           );
@@ -426,7 +432,9 @@ export async function runCommentSteps(args: {
         }
       }
     } catch (err) {
-      out.refused.push(`${describe(step)}: failed: ${errorText(err, 'comments').replace(/^comments: /, '')}`);
+      out.refused.push(
+        `${describe(step)}: failed: ${errorText(err, 'comments').replace(/^comments: /, '')}`,
+      );
     }
   }
   return out;

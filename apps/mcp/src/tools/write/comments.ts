@@ -678,7 +678,6 @@ class CommentSession {
   }
 }
 
-
 const state = (resolved: boolean) => (resolved ? 'resolved' : 'open');
 
 const mentionTag = (names: string[]) =>
