@@ -11,7 +11,10 @@
  * (README "Oracle").
  */
 import { LEGACY_SHAPE_ATTRS, shapeAttrSchemas } from '@penpot-tools/penpot-model';
+import type { FontCatalog } from '@penpot-tools/penpot-text';
 import { deepEqual } from '../apply/util.ts';
+import { PlanContext } from '../ops/context.ts';
+import { applySetProps, checkSetProps, FONT_KEYS } from '../ops/props.ts';
 import { expandSetAliases } from '../ops/set-aliases.ts';
 import { parseTokenColor } from '../tokens/color.ts';
 import { resolveTokens } from '../tokens/resolve.ts';
@@ -52,6 +55,11 @@ export interface OverrideOptions {
    * when the file is opened.
    */
   positionData?: unknown[];
+  /**
+   * Fonts `fontFamily` may name (Penpot's and the team's uploaded ones,
+   * `catalogWithTeamFonts`); Penpot's own catalog without it.
+   */
+  catalog?: FontCatalog;
 }
 
 type Leaf = Rec & { text?: string };
@@ -194,9 +202,12 @@ export function recolorVectorsInto(
  * `width`/`height` (resize the shape; its children follow their
  * constraints) and `color` (a colour, or a colour token's name, recolouring
  * the strokes and fills of the shape's vector layers, `recolorVectorsInto`;
- * `colorToken` binds a token to the given colour). No `ignoreTouched`:
- * Penpot marks each attr's sync group in `touched`, so the override
- * survives library syncs.
+ * `colorToken` binds a token to the given colour) and the text style keys of
+ * `edit set` (`fontFamily`, `fontSize`, `fontWeight`, `fontStyle`,
+ * `lineHeight`, `letterSpacing`), written by `set`'s own code into the
+ * text's paragraphs and runs. No `ignoreTouched`: Penpot marks each attr's
+ * sync group in `touched` (a text's content: `text-content-*`), so the
+ * override survives library syncs.
  */
 export function planOverride(
   file: ReplicaFile,
@@ -214,6 +225,13 @@ export function planOverride(
   }
   const b = new PlanBuilder(file);
   const rest = overrideAttrs(b, attrs);
+  const style: Rec = {};
+  for (const k of FONT_KEYS)
+    if (k in rest) {
+      style[k] = rest[k];
+      delete rest[k];
+    }
+  const styled = Object.keys(style).length > 0;
   if ('text' in rest) {
     if (shape.type !== 'text') throw new ComponentError(`"${String(shape.name)}" is not a text`);
     rest['content'] = replaceTextKeepingStyle(shape['content'], String(rest['text']));
@@ -233,15 +251,19 @@ export function planOverride(
     }
   }
   if ('content' in rest && shape.type === 'text' && !deepEqual(rest['content'], shape['content'])) {
-    if (opts.positionData) rest['positionData'] = opts.positionData;
+    // measured for the old style when a text style follows: cleared then
+    if (opts.positionData && !styled) rest['positionData'] = opts.positionData;
     else if (shape['positionData'] !== undefined) {
       rest['positionData'] = null;
-      b.warn(
-        `text "${String(shape.name)}": position data cleared; Penpot lays the text out again when the file is opened (pass positionData from penpot-text to avoid it)`,
-      );
+      // a text style that moves glyphs says it below
+      if (!styled)
+        b.warn(
+          `text "${String(shape.name)}": position data cleared; Penpot lays the text out again when the file is opened (pass positionData from penpot-text to avoid it)`,
+        );
     }
   }
   b.setAttrs(pageId, copyShapeId, rest);
+  if (styled) setTextStyle(b, pageId, copyShapeId, style, opts.catalog);
   if (recolor) recolorVectorsInto(b, pageId, copyShapeId, recolor, `"${String(shape.name)}"`);
   if ('width' in geo || 'height' in geo) {
     const cur = b.shape(pageId, copyShapeId)!;
@@ -292,6 +314,27 @@ export function planOverride(
   return b.finish();
 }
 
+/**
+ * The text style of `edit set` on a copy's text: `set`'s checks and writer
+ * (`checkSetProps` / `applySetProps`) on the builder's state, their changes
+ * emitted as the override's (no `ignoreTouched`: Penpot marks the
+ * text-content groups). A layer that is no text is skipped with set's
+ * warning.
+ */
+function setTextStyle(
+  b: PlanBuilder,
+  pageId: Uuid,
+  id: Uuid,
+  style: Rec,
+  catalog: FontCatalog | undefined,
+): void {
+  const ctx = new PlanContext(b.scratch, pageId);
+  const p = checkSetProps(ctx, style);
+  applySetProps(ctx, id, p, catalog ? { catalog } : {});
+  b.emit(...ctx.changes);
+  for (const w of ctx.warnings) b.warn(w);
+}
+
 /** The conveniences of `planOverride` besides the shape attributes. */
 const OVERRIDE_EXTRAS = ['text', 'color', 'colorToken', 'x', 'y', 'width', 'height', 'radius'];
 
@@ -304,6 +347,7 @@ const OVERRIDE_EXTRAS = ['text', 'color', 'colorToken', 'x', 'y', 'width', 'heig
 function overrideAttrs(b: PlanBuilder, attrs: Rec): Rec {
   const x = expandSetAliases(attrs, [
     ...OVERRIDE_EXTRAS,
+    ...FONT_KEYS,
     ...Object.keys(shapeAttrSchemas),
     ...LEGACY_SHAPE_ATTRS,
   ]);
