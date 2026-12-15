@@ -40,7 +40,7 @@ Exit codes:
 # re-running with the same source writes nothing.
 penpot-tools tokens sync tokens/design-tokens.json --file <fileId> \
   [--set-prefix repo] [--set-name Global] [--format auto|single|multi] \
-  [--no-activate] [--prune] [--dry-run]
+  [--activate | --no-activate] [--prune] [--dry-run]
 
 # One component per SVG ("Icons / <file name>") on a page (created if needed).
 # Changed icons are updated in place (same component and main ids, copies keep
@@ -67,6 +67,13 @@ penpot-tools render --file <fileId> --page Icons --shape <shapeId> -o icon.png -
 
 Notes:
 
+- `tokens sync` activation: by default the document's `$metadata` active
+  themes / sets are applied; sets it does not activate stay off (a theme in
+  charge decides, warned). `--activate` switches the synced sets on as
+  Penpot's set toggle does (the active themes go off, warned);
+  `--no-activate` leaves the active themes and sets as they are. The CLI has
+  no theme command: add sets to a theme in Penpot or with the MCP `tokens`
+  tool.
 - `--prune` is the only way anything is deleted:
   - `tokens sync` removes the tokens of synced sets, and the sets, that the
     source does not have. With `--set-prefix`, only sets under that prefix

@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { getTokensStatus, planTokens, simulate } from '@penpot-tools/penpot-edit';
 import { makeFile } from '@penpot-tools/penpot-edit/testing';
 import { isMultiSet, prefixMultiSet } from './commands/tokens.ts';
 import { FIXTURES, harness, SECRET } from './test-helpers.ts';
@@ -183,5 +184,64 @@ describe('tokens sync', () => {
     );
     expect(r.code, r.err).toBe(0);
     expect(seen).toBe(SECRET);
+  });
+});
+
+describe('tokens sync under an active theme', () => {
+  /** A file whose theme "mode/Light" is on, and a document without $metadata. */
+  function themed() {
+    const base = makeFile();
+    const plan = planTokens(base, [
+      { op: 'create-set', name: 'core', tokens: [{ name: 'space.m', type: 'spacing', value: 8 }] },
+      { op: 'create-theme', group: 'mode', name: 'Light', sets: ['core'], active: true },
+    ]);
+    const file = simulate(base, plan.changes).post;
+    const h = harness([file]);
+    const doc = join(h.dir, 'brand.json');
+    writeFileSync(doc, JSON.stringify({ color: { $type: 'color', brand: { $value: '#ff0066' } } }));
+    return { file, h, doc };
+  }
+
+  it('says how the CLI switches the set on, with no MCP op fields as if they were flags', async () => {
+    const { file, h, doc } = themed();
+    const r = await h.run('tokens', 'sync', doc, '--file', file.id, '--set-name', 'brand');
+    expect(r.code, r.err).toBe(0);
+    const w = r.out.split('\n').find((l) => /left inactive/.test(l))!;
+    expect(w).toContain('--activate switches them on by hand');
+    expect(w).toContain('the CLI has no theme command');
+    expect(w).not.toMatch(/activate: true/);
+  });
+
+  it('--activate switches the synced set on (the theme goes off, warned); with --no-activate it is a usage error', async () => {
+    const { file, h, doc } = themed();
+    const r = await h.run(
+      'tokens',
+      'sync',
+      doc,
+      '--file',
+      file.id,
+      '--set-name',
+      'brand',
+      '--activate',
+    );
+    expect(r.code, r.err).toBe(0);
+    const server = h.client.server(file.id);
+    const brand = server.tokens!.sets.find((s) => s.name === 'brand')!;
+    const st = getTokensStatus(server)!;
+    expect(st.activeThemeIds).toEqual([]);
+    expect(st.activeSetIds).toContain(brand.id);
+    expect(r.out).toMatch(/turned off the active theme\(s\) "mode\/Light"/);
+    expect(r.out).toMatch(/Penpot's Themes panel/);
+    expect(r.out).not.toMatch(/\(update-theme \{theme, addSets\}\) and activate-theme/);
+    const both = await h.run(
+      'tokens',
+      'sync',
+      doc,
+      '--file',
+      file.id,
+      '--activate',
+      '--no-activate',
+    );
+    expect(both.code).toBe(2);
   });
 });
