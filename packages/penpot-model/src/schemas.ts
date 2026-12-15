@@ -1378,7 +1378,8 @@ export function noteStoredShapeAttrs(data: unknown): void {
 
 /**
  * Note the undeclared attributes of changes that put back what Penpot had
- * stored: an undo's inverse (`add-obj` of a deleted layer, `mod-obj` setting
+ * stored: an undo's inverse (`add-obj` of a deleted layer, `add-page` of a
+ * deleted page, `mod-obj` setting
  * an attribute back), read from the journal by a process that may never have
  * read a file carrying them.
  */
@@ -1388,6 +1389,12 @@ export function noteStoredChanges(changes: ReadonlyArray<unknown>): void {
     const r = c as { type?: unknown; obj?: unknown; operations?: unknown };
     if (r.type === 'add-obj') {
       for (const k of undeclaredShapeAttrs(r.obj)) STORED_UNDECLARED.add(k);
+    } else if (r.type === 'add-page') {
+      // a deleted page put back whole (its layers in `page.objects`)
+      const objects = (c as { page?: { objects?: unknown } }).page?.objects;
+      if (objects && typeof objects === 'object')
+        for (const o of Object.values(objects as Record<string, unknown>))
+          for (const k of undeclaredShapeAttrs(o)) STORED_UNDECLARED.add(k);
     } else if (r.type === 'mod-obj' && Array.isArray(r.operations)) {
       for (const op of r.operations as Array<{ type?: unknown; attr?: unknown }>) {
         if (op?.type === 'set' && typeof op.attr === 'string' && !isDeclaredSomewhere(op.attr))

@@ -4,6 +4,8 @@ import {
   InvalidChangesError,
   isStoredShapeAttr,
   noteStoredShapeAttrs,
+  noteStoredChanges,
+  forgetStoredShapeAttrs,
   undeclaredShapeAttrs,
   validateChanges,
   validateShape,
@@ -434,5 +436,24 @@ describe('component changes carry the fields Penpot reads', () => {
     expect(dropObjects['~:objects']).toBeNull();
     // absent stays absent (Penpot keeps the stored shapes)
     expect('~:annotation' in dropObjects).toBe(false);
+  });
+});
+
+describe('noteStoredChanges (an undo read from the journal by a fresh process)', () => {
+  it('notes the attributes of shapes a re-added page carries', () => {
+    forgetStoredShapeAttrs();
+    expect(isStoredShapeAttr('strokeAlignment')).toBe(false);
+    noteStoredChanges([
+      {
+        type: 'add-page',
+        page: {
+          id: 'p',
+          name: 'Old',
+          objects: { r: { type: 'rect', name: 'R', strokeAlignment: 'center' } },
+        },
+      },
+    ]);
+    expect(isStoredShapeAttr('strokeAlignment')).toBe(true);
+    expect(isStoredShapeAttr('fillColour')).toBe(false);
   });
 });
