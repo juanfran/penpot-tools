@@ -75,6 +75,20 @@ reparent` with `{row:1, column:2, columnSpan:2}`, and `columnSpan:4` on 3
 
 ## Gotchas
 
+- Proof run 2026-12-15, head `9044ad3`, ppv (2.19.5), run
+  `tmp/verify/designer-report/9044ad3/B/20261215-201345-grid` (fixtures `tmp/verify/designer-report/9044ad3/B/fx/grid.html`, `grid2.html`,
+  `gridm.html`, `grid-patch.json`, `grid-add.json`; `../cells.cjs <snapshot>
+<grid>`, `../geom.mjs <html>` vs `../pgeom.cjs <snapshot> <root>`):
+  `1fr 2fr 120px` with `span 2`, `grid-row: span 2`, `1 / -1`, `5 / span 2`
+  and `grid-auto-rows` import box for box as Chromium (render 0.11 %);
+  template rows too short → rows added and warned; grid children with
+  margins / min / max equal Chromium; a patch moving six items at once
+  (span swap, a span into the cells another left, a cycle) writes with no
+  warning, equals Chromium (render 0.16 %), `undo` restores the cells; round
+  trip writes nothing. Gap: new children without lines in a patch take the
+  cell after their markup sibling (r6c1), not CSS auto-placement (the free
+  r4c1), no note (documented only in `packages/markup/README.md` Limits).
+
 - Proof run 2026-12-15, head `8ca3e6f`, ppv (2.19.5), run
   `tmp/verify/designer-report/8ca3e6f/B/20261215-163837-slice-b` (fixtures `../fx/grid*.html`, `grid-patch.json`,
   `grid-patch2.json`, `grid-taken.json`; `../cells.cjs`, `../geom.mjs <html>

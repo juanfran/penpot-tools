@@ -97,3 +97,18 @@ listener.log`) and send loopback, `localhost`, `[::1]`, hex / decimal
   id: look at `editor.png`.
 - `pkill -f "<pattern>"` also kills the shell that runs it: stop the
   listener by PID.
+- Proof run 2026-12-15, `9044ad3` (evidence
+  `tmp/verify/designer-report/9044ad3/D`, runs `20261215-200751-slice-d`,
+  `20261215-201338-slice-d-target`, `fonts-run`; scenarios
+  `probes/c5-copy-file.mjs` … `c11-cleanup.mjs`): copy-to-page /
+  move-to-page (same ids, x/y, plugin data and flip kept) and undo;
+  copy-to-file dry run (target revn, media rows, journal unchanged), real
+  (image cloned, render shows it), alone-in-call, bad file id, undo by
+  writeId alone; main → local component in the target; 601-layer
+  copy-to-page in 0.36 s; create / rename team and project, create-file in
+  the project, delete with exact-name confirm (no / wrong confirm refused,
+  dry run says what goes), Drafts and the default team refused; font upload
+  dry / real / again, `custom-<id>` in markup, Penpot render in the font,
+  public https URL, delete-font confirm; 14 local / private / link-local /
+  `file:` / `ftp:` URLs refused dry and real, listener log empty. Read-only
+  mode lists no write tool. All PASS.

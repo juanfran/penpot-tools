@@ -56,6 +56,27 @@ Fixtures used in the proof run are in
 
 ## Gotchas
 
+- Proof run 2026-12-15, head `9044ad3`, ppv (2.19.5), runs
+  `tmp/verify/designer-report/9044ad3/B/20261215-200803-fills`, `…-200916-strokes`, `…-201023-svg`,
+  `…-201521-dropped` (fixtures in `tmp/verify/designer-report/9044ad3/B/fx/`: `fills.html`, `strokes.html`,
+  `svg.html`, `dropped.html`; patches built with `../patch.cjs <get_html.md>
+<out.json> old new …`, paints printed with `../show.cjs <snapshot> <names>
+fills,strokes`): transparent stops keep their colour on import (rgba,
+  keyword, radial, hsla) and patch (`#rrggbbaa`, `rgb(… / 0%)`, keyword,
+  `.6`), every gradient fill `fillOpacity: 1` (`edit set fills` without it
+  too), stacked fills in CSS order; render = reference 0.00 % for import and
+  patch (import: 45deg on 352×80). Strokes: border + outline + ring +
+  `data-strokes` on import; a patch edits, adds (gradient stroke), removes
+  extra strokes; caps from `stroke-linecap` / `marker-start` / `marker-end`
+  and `cap-end:` in `data-strokes`; `cap-end:arrowz` refused with the list;
+  `outline` in a patch warned towards `data-strokes` (but says "no Penpot
+  equivalent" although the import maps it). SVG: plain `<svg>` = board +
+  `<name> path`, `data-type="path"` bare path holding the svg's box in a flex
+  button (render 0.26 %), `set` on the svg board warns with the path's id;
+  `{path:"Row / Tilted"}` misses the rotated item behind its "(layout box)"
+  (refused with did-you-mean). Every dropped CSS warned in import and patch
+  (`<style>` in a patch refused).
+
 - Proof run 2026-12-15, head `8ca3e6f`, ppv (2.19.5), run
   `tmp/verify/designer-report/8ca3e6f/B/20261215-163837-slice-b` (fixtures in `../fx/`: `fills.html`, `fills-patch.json`,
   `strokes.html`, `strokes-patch.json`, `svg.html`, `svgbtn.html`,

@@ -80,6 +80,22 @@ delete** undo now passes (P2 byte-identical, typed), and so does its redo
 plus a CLI `undo` of that redo. Null-valued old keys (`addnull.mts`):
 duplicate, delete, fresh-process undo keep `nil`.
 
+Proof run 2026-12-15, `9044ad3`, run `20261215-200806-legacy` (evidence in
+`tmp/verify/designer-report/9044ad3/A/`, typed dumps `dump-*.txt`, probes
+`probes/` as above plus `cmp.sh` (copy rows vs source rows, typed) and
+`shape.mts`): old keys stamped on library L and run file F before
+`components create`; undo of a `create` that wrapped two boards (fresh
+process, on L) passes; instantiate (dry run + real), swap, override + reset
+into "Clean consumer" keep the keys typed as the source; duplicate (dry run
++ real), page duplicate, get_html patch (unchanged → nothing; edited →
+written) on F; copy-to-file into "Undo target" keeps them except the
+`fill-color-ref-*` refs to the unlinked library (dropped, warned). On
+"Undo target" (no other old layers): layer-delete undo, page-delete undo,
+its redo and a CLI undo of that redo, each in a fresh process, byte-equal
+typed. Null-valued keys survive copy-to-file, duplicate, delete + undo.
+`edit set {fillColor}` is still refused (props whitelist). Render of the
+duplicate vs source and editor pass.
+
 ## Gotchas
 
 - Test instantiate / swap / undo on a file where no other layer carries the

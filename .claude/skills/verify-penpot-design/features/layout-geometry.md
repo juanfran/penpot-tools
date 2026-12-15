@@ -48,6 +48,19 @@ badge.rotation`, `generic.root-on-top`, `visual.card` and `editor.opens`
 
 ## Gotchas
 
+- Proof run 2026-12-15, head `9044ad3`, ppv (2.19.5), run
+  `tmp/verify/designer-report/9044ad3/B/20261215-201123-flex` (fixtures `tmp/verify/designer-report/9044ad3/B/fx/flex.html`, `flex-patch.json`,
+  `frz.html`; `../geom.mjs <html>` vs `../pgeom.cjs <snapshot> <root>`):
+  margins + min / max in rows, columns, a wrap row with unequal min-widths
+  and a `%` max import box for box as Chromium (render 0.00 %); a patch adding
+  children with margin + min-height / min / max lands as Chromium, and the
+  `flex:1` pair with unequal mins Penpot shares differently is warned with
+  both sizes. Gap: an `edit resize` of the root 600 → 440 left `M2`
+  (`flex:1`) at 0.01 px wide, with no warning and `lint` clean, because the
+  patch had stored its `flex:1; max-width:90px` sibling `fix` at 90 (the
+  browser shrinks it to its min 50); growing a row keeps items frozen at
+  their min (`frz.html` at 900: 300 / 484 vs Chromium 392 / 392).
+
 - Proof run 2026-12-15, head `8ca3e6f`, ppv (2.19.5), run
   `tmp/verify/designer-report/8ca3e6f/B/20261215-163837-slice-b` (fixtures `../fx/layout.html`, `layout2.html`,
   `layout2-patch.json`, `flexshare.html`, `fs-*.html`, `fs-patch.json`,

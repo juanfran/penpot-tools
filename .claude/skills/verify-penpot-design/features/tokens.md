@@ -205,3 +205,21 @@ since it was read`, nothing else having changed; the theme stays, emptied
   write warns `token "brand.accent" is not in any active set` although the
   token no longer exists. `undo` with `dryRun` on a token write prints only
   `dry-run · revn N` (no list of what it would revert).
+- Proof run (2026-12-15, `9044ad3`, run `20261215-200808-tokens` in
+  `tmp/verify/designer-report/9044ad3/C/`; `npx tsx …/C/tok2.mts <fileId>`
+  prints the token library, status by name and each layer's applied tokens
+  as JSON, for diffing before / after an undo): single-set and Tokens-Studio
+  `import-dtcg` with `activate:true` under active `PTP/Light` switch the set
+  on (themes off, their sets kept, warned; Penpot 2.19.5's `set-set-active`
+  in `app.common.files.tokens` does the same); `$themes` + `$metadata`
+  activates the document's theme next to the active one. Undo of a mixed
+  write (activate-theme, update-token on a linked layer, rename-token,
+  delete-set, theme rename, move-set, create/delete-token, update-set,
+  create-theme) restores the library byte-for-byte (`tok2` diff empty) and
+  the layer's radius; the undo report omits the set order and description it
+  reverted. Undo of an import a layer linked names the layer and the
+  `unapply` call; `undo` `dryRun` lists what it would revert and leaves
+  `revn` and the journal alone; redo (undo of the undo) works. CLI `tokens
+sync` (default activate) leaves the set off under an active theme and its
+  warning says `activate: true` / `update-theme {theme, addSets}`, which are
+  MCP op fields, not CLI flags; CLI `undo` reverts it.

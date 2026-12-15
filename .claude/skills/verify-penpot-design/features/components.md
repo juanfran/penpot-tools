@@ -168,3 +168,33 @@ the layer tree … variant main …: it and its component must carry the
 set's name` (the container is renamed, its mains are not). Undo of a
   duplicate used by later writes is refused (50 precondition lines);
   undone right away it removes the set and its components.
+- Proof run (2026-12-15, `9044ad3`, runs `20261215-201057-comp` and
+  `20261215-201502-sync` in `tmp/verify/designer-report/9044ad3/C/`; markup
+  `…/C/fx/set.html`, `copies.html`, `extra.html`, `basis.html`,
+  `copystyle.html`, `sync-copies.html`; `…/C/id.sh <snapshot> <name>` prints
+  ids, `…/C/lab.cjs <snapshot> <names>` the copies' label content, `…/C/m.sh
+<run> <tool> '<json>'` one MCP call with its answer): 260 by inline style,
+  `<style>` class, patch (width only), a new copy in a patch, `edit resize`
+  (warned), `components override` (warned), a top-level copy and a copy in a
+  row all store `fix` 260; `w-[260px]` and `min-width` are warned; `edit set
+{width}` is refused with a pointer to `resize`. `flex:0 0 260px` /
+  `flex-basis:260px` on a copy stays hugging with no warning (a plain board
+  honours it), and `padding` on a copy root is dropped silently: the root's
+  override call passes `warnRest: false` (`packages/markup/src/instances.ts`
+  `authored` reads only `width`; `layerAttrs(…, false)` for the root).
+- Duplicate with `name` renames the container, its mains and components
+  (`{name} {index}` with `count`); `instantiate` / `add-variant` /
+  `add-variant-property` / `switch-variant` into the duplicate /
+  `rename-variant-set` (by name and by set id) / a duplicate main edit
+  syncing only its own copies all pass; an unnamed duplicate makes by-name
+  `instantiate` refuse (both set ids) and `data-component` warn ("created
+  as plain layers"); undo right away removes the set and its components;
+  `EDITOR PASS`, `revn` unchanged on open.
+- Sync: copies overridden by our MCP, by the SVG editor and by the wasm
+  editor (`editor-override.mts … wasm`, geometry touched on copy and label)
+  keep each label's measured width through an icon recolour (patch of the
+  main), padding + font-size, label colour and padding + fill changes; the
+  copies re-hug and the render shows the whole text. A main `reorder` syncs
+  nothing; label `content` of overridden copies is left byte-identical by a
+  padding/fill sync. Conformance on ppv (throwaway `create-project`,
+  deleted): `-t "variants|longer text"` 6 passed.

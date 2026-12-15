@@ -96,3 +96,21 @@ added]`, `~ color "Brand" [pluginData my-plugin]`.
 - Concurrency probes: a second MCP session with the same journal dir (or the
   same profile through the MCP) counts as "ours"; make "someone else" with a
   raw `update-file` (fresh `sessionId`) from the probe instead.
+- Proof run 2026-12-15, `9044ad3` (evidence
+  `tmp/verify/designer-report/9044ad3/D`, run `20261215-200751-slice-d`;
+  probes `probes/plugin-read.js`, `probes/plugin-read-lib.js`,
+  `probes/c1-plugin-conc.mjs` … `c4-merge.mjs`): guides (free, board,
+  colour; board guide followed a `move`; `board: null` frees it), grids
+  (Penpot's schema and defaults; `grids` on a rect = warning, size 0
+  refused), flip (`set flipX`, `flip` vertical; again = nothing to write),
+  plugin data on layer / page / file / colour / typography PASS, each read
+  by a real plugin; transit shows `:shared/my-plugin` and `:plugin/<uuid>`.
+  The plugin-data precondition (FAIL at `8ca3e6f`) now holds: another
+  writer's value for a key the write sets refuses it (shape, page, file),
+  their other keys merge, undo keeps them.
+- `get_page_overview` moves no read base (README): after a refused write,
+  re-read with `get_html` of the layer, not the overview, or the retry is
+  refused again.
+- `copy-to-page` / `copy-to-file` also copy a board's ruler guides; Penpot's
+  cross-page paste does not (`generate-duplicate-guides` looks on the
+  target page).

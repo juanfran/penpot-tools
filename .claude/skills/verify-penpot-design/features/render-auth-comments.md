@@ -74,6 +74,26 @@ within the compare limit.
   preview (15 % off the render); the caption says so ("drawn as the mask's
   outline (Penpot uses its alpha)"). Fixture: `seed2.html` in the run.
 
+Proof run 2026-12-15, `9044ad3`, run `20261215-201224-cf` (evidence in
+`tmp/verify/designer-report/9044ad3/A/cf/`; proxy `probes/cfproxy.mjs`,
+client `probes/client2.mts`, Penpot-side comment dump `probes/cdump.mts`
+reading `get-comment-threads` / `get-comments` directly): rpc challenge →
+`Rendered by Penpot` (proxy log: rpc 403 then `/api/main/methods/` 200);
+comments create + reply, resolve + edit, delete-thread; `undo` of each in
+fresh processes (shared `JOURNAL`), delete-thread back as a new thread at
+its old pin; a reply from a second MCP session → undo refused, nothing
+sent; double undo refused; comments `dryRun` leaves the journal bytes
+alone; CLI undo of a comments writeId points to the MCP. `both` → proxy
+diagnosis in caption and comments error; `empty` → x-client text; bad
+token → token text; `html-nocf` → renders. Approximate preview draws the
+image, stacked gradient + image + colour and the circle-masked image; a
+translucent image as mask layer is drawn as its box (caption says so).
+
+- The preview and `get_html` draw an image fill with
+  `keepAspectRatio: false` as `background-size: cover` (cropped); Penpot
+  stretches it to the box (`compare-approx3-diff.png`). An `<img>` imported
+  with a box of another ratio shows this.
+
 ## Gotchas
 
 - The real Cloudflare may treat headless Chromium loading `render.html`
