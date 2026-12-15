@@ -114,3 +114,23 @@ added]`, `~ color "Brand" [pluginData my-plugin]`.
 - `copy-to-page` / `copy-to-file` also copy a board's ruler guides; Penpot's
   cross-page paste does not (`generate-duplicate-guides` looks on the
   target page).
+- Proof run 2026-12-15, `284a4b8` (evidence
+  `tmp/verify/designer-report/284a4b8/D`, runs `20261215-211640-slice-d`,
+  `20261215-211640-slice-d-target`; scenarios `probes/s4-gfp.mjs`,
+  `s8-undo-all.mjs`, `s10-libpd.mjs`, `s11-conc.mjs`, `s12-conc-grids.mjs`;
+  plugins `probes/plugin-read.js`, `plugin-read-lib.js`, `plugin-write.js`;
+  stored-key diff `probes/cmp.mjs`): guides, grids, flip, plugin data (layer
+  shared + private, page, file, colour, typography, component) PASS, each
+  read by a real plugin; flip identical to a plugin's `flipX = true` (float
+  noise only); dry runs left revn and journal alone; undo of each in reverse
+  left a plugin reading `null` (empty namespace maps remain, as Penpot's own
+  nil `set-plugin-data`); another writer's plugin key or `grids` refuses the
+  write. Low: `add-guide {axis:"horizontal"}` is refused without saying that
+  a horizontal line is `axis:"y"`.
+- Penpot's own `page.addRulerGuide(o, value, board)` stores `value` raw
+  (board-relative) while the editor's drag, the plugin `position` setter and
+  getter, and the MCP store page coordinates: compare MCP board guides with
+  an editor drag or the `position` setter, not with `addRulerGuide`.
+- Raw `update-file` probes that set keyword-valued attributes (`grids`
+  `type`) need a transit body (`Content-Type: application/transit+json`):
+  JSON leaves `"row"` a string and Penpot answers 500 `invalid shape`.

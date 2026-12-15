@@ -48,6 +48,21 @@ badge.rotation`, `generic.root-on-top`, `visual.card` and `editor.opens`
 
 ## Gotchas
 
+- Proof run 2026-12-15, head `284a4b8`, ppv (2.19.5), run
+  `tmp/verify/designer-report/284a4b8/B/20261215-211642-slice-b` (fixtures `tmp/verify/designer-report/284a4b8/B/fx/flex.html`,
+  `flex{300,440,900}.html`, `flex-after.html`, `flex-patch-steps.json`,
+  `flex-divider-steps.json`; `NOBASE=1 ../geom.mjs <html>` vs `../pgeom.cjs`
+  joined by `../cmpgeom.sh`): margins + min/max in rows, columns and a wrap
+  row import box for box as Chromium except a `flex:1`/`flex:2` pair with
+  a min (warned with both sizes). `edit resize` 300: the items Chromium
+  shrinks to 0 are 0.01, warned and `lint` errors; 900: frozen mins (warned
+  at import) and `width:50%` (documented `fix`) differ. Gap: at 440 `R1 a`
+  / `R1 b` (`flex:1;min-width:120px` / `flex:1;max-width:90px`) store
+  188 / 68 vs Chromium 166 / 90 with no warning (Penpot shares from the
+  min; the import warned only rows divergent at its width). A patch adding
+  a margin + min/max child to a read-back column (`align-items:flex-start`)
+  without a width stores 0.01 wide (warned, as the read-back CSS draws it).
+
 - Proof run 2026-12-15, head `9044ad3`, ppv (2.19.5), run
   `tmp/verify/designer-report/9044ad3/B/20261215-201123-flex` (fixtures `tmp/verify/designer-report/9044ad3/B/fx/flex.html`, `flex-patch.json`,
   `frz.html`; `../geom.mjs <html>` vs `../pgeom.cjs <snapshot> <root>`):

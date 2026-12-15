@@ -223,3 +223,19 @@ since it was read`, nothing else having changed; the theme stays, emptied
 sync` (default activate) leaves the set off under an active theme and its
   warning says `activate: true` / `update-theme {theme, addSets}`, which are
   MCP op fields, not CLI flags; CLI `undo` reverts it.
+- Proof run (2026-12-15, `284a4b8`, run `20261215-211638-tokens` in
+  `tmp/verify/designer-report/284a4b8/C/`; `npx tsx …/C/tok.mts <fileId> >
+x.json` dumps the decoded library, status and applied tokens, `node
+…/C/st.cjs x.json` prints active themes / sets by name). Single set,
+  Tokens Studio and `$themes`+`$metadata` imports under active `PTP/Light`:
+  pass (sets on, warned; a token of the import applies and renders). CLI
+  `tokens sync` default (left off, warned with CLI remedies) and
+  `--activate` (on), CLI `undo`: pass. Undo restores the library
+  byte-identically for create/activate/delete/update-theme, rename-set,
+  delete-set-group, deactivate-theme + activate-set, a multi-set import.
+  Undo is refused ("would wipe 1 token(s) … set-token-set replaces the set")
+  for one write that adds tokens to a set and then changes that set's
+  description: `create-token` + `update-set`, `create-set {tokens}` +
+  `update-set`, `import-dtcg` + `update-set` (the restore re-adds the token,
+  the inverse create then deletes it, and `simulate`'s wipe guard counts it
+  as lost). `update-set` first, or alone, undoes fine.

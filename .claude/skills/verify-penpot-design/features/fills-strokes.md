@@ -56,6 +56,26 @@ Fixtures used in the proof run are in
 
 ## Gotchas
 
+- Proof run 2026-12-15, head `284a4b8`, ppv (2.19.5), run
+  `tmp/verify/designer-report/284a4b8/B/20261215-211642-slice-b` (fixtures `tmp/verify/designer-report/284a4b8/B/fx/`: `fills.html`,
+  `fills-after.html`, `strokes.html`, `svg.html`, `dropped.html`; step lists
+  `strokes-steps.json`, `caps-steps.json`, `dropped-patch-steps.json`,
+  `newsvg-steps.json`; `../show.cjs`, `../patch.cjs`): transparent stops keep
+  their colour on import (rgba, keyword, 45deg, radial, hsla, `#rrggbbaa`) and
+  patch (`#rrggbbaa`, keyword mid-stop split in two, `hsl(… / 0)`), every
+  gradient fill `fillOpacity: 1` (`edit set fills` without it too), stacked
+  fills in CSS order; render = reference 0.56 % import / 0.00 % patch. Strokes:
+  border + outline + ring + `data-strokes`; a patch adds a third stroke, edits,
+  removes, adds a gradient stroke and an outline (outer stroke); caps from
+  `stroke-linecap` + `marker-end` and `cap-start:`/`cap-end:`; `cap-end:arrowz`
+  refused with the list. SVG: `{path:"SVGs / Tilted"}` misses → did-you-mean
+  with the "(layout box)"; `set fills` on an svg board warns with the path id.
+  Dropped CSS warned in import and patch; `<style>` in a patch refused. Gaps:
+  a new `<svg data-type="path">` in a patch is refused ("new path layers cannot
+  be created from markup") though a plain `<svg>` with the same path and caps
+  writes; a transparent middle stop of a third hue (`#ef4444, rgba(234,179,8,0)
+50%, #22c55e`) shows a yellow tint the browser (premultiplied) does not draw.
+
 - Proof run 2026-12-15, head `9044ad3`, ppv (2.19.5), runs
   `tmp/verify/designer-report/9044ad3/B/20261215-200803-fills`, `…-200916-strokes`, `…-201023-svg`,
   `…-201521-dropped` (fixtures in `tmp/verify/designer-report/9044ad3/B/fx/`: `fills.html`, `strokes.html`,

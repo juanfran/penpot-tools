@@ -198,3 +198,33 @@ set's name` (the container is renamed, its mains are not). Undo of a
   nothing; label `content` of overridden copies is left byte-identical by a
   padding/fill sync. Conformance on ppv (throwaway `create-project`,
   deleted): `-t "variants|longer text"` 6 passed.
+- Proof run (2026-12-15, `284a4b8`, runs `20261215-212100-comp` and
+  `20261215-212818-consumer` in `tmp/verify/designer-report/284a4b8/C/`;
+  markup `…/C/fx/set.html` (Kind × Size, nested icon), `copies.html`,
+  `sync.html`, `edge.html`, `consumer.html`; `node …/C/mk.cjs <html> <out.json>
+[import|patch]` wraps markup as args, `…/C/m.sh <run> <tool> '<json>|file'`
+  one call with its answer, `node …/C/dump.cjs <snapshot> '<regex>'` each
+  copy's width / sizing / touched / label). 260 by inline style, `<style>`
+  class, `16.25rem`, `box-sizing:border-box`, `flex:0 0 260px`,
+  `flex-basis:260px`, top-level absolute, patch (width only), a new copy in a
+  patch, `edit resize` (warned), `components override {width:260}` (warned)
+  all store `fix` 260; `w-[260px]` and `min-width` warned; a 260 copy with a
+  too-long label warned (sticks out). `components override {width:"260px"}`
+  is refused with ~85 `expected a number, got null` lines and no hint that
+  the value must be a number (`"260"` works; `edit resize` names it).
+- Editor-made overrides without a helper file: `npx tsx …/C/ed.mts <runDir>
+'<js>'` opens the workspace (dev build exposes `app.*`, `cljs.core`) and
+  evaluates, e.g. the plugin `characters` path
+  `app.main.store.emit_BANG_(app.main.data.workspace.shapes.update_shapes(cljs.core.vector(cljs.core.uuid(id)), s=>cljs.core.update(s, cljs.core.keyword("content"), c=>app.common.types.text.change_text(c, "…"))))`
+  or `…libraries.instantiate_component(fileUuid, compUuid, app.common.geom.point.point(x,y))`.
+  Sync (main fill, padding + label font-size, patch of padding + label
+  colour) and cross-file `library sync-consumers` keep editor- and
+  MCP-overridden labels at their measured width; copies re-hug; renders show
+  the whole text; `revn` unchanged on editor open. Right after many API
+  writes the editor canvas can show stale board thumbnails for ~15 s+
+  (Penpot's own render is the proof).
+- Duplicate (unnamed and `name`), by-name `instantiate` refused listing both
+  set ids, `rename-variant-set` by set id, `add-variant`,
+  `add-variant-property`, `instantiate`, `swap` into the duplicate, a
+  duplicate main edit syncing only its copies, markup copies of the named
+  duplicate, `dryRun` (journal unchanged) and undo right away all pass.

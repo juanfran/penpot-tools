@@ -112,3 +112,28 @@ listener.log`) and send loopback, `localhost`, `[::1]`, hex / decimal
   public https URL, delete-font confirm; 14 local / private / link-local /
   `file:` / `ftp:` URLs refused dry and real, listener log empty. Read-only
   mode lists no write tool. All PASS.
+- Proof run 2026-12-15, `284a4b8` (evidence
+  `tmp/verify/designer-report/284a4b8/D`, runs `20261215-211640-slice-d`,
+  `20261215-211640-slice-d-target`, `fonts-run`; scenarios
+  `probes/s5-pages.mjs`, `s6-file.mjs`, `s7-undo-copyfile.mjs`,
+  `s13-teams.mjs`, `s14-fonts.mjs`, `s15-fonts2.mjs`, `s16-main-large.mjs`):
+  copy-to-page / move-to-page (same ids, restored index on undo, main stays
+  main with `mainInstancePage` following, a copied main lands as a copy),
+  copy-to-file by link (dry run: target revn, media rows, journal unchanged;
+  image cloned into the target's media; main → local component; board guide
+  carried; render shows image and flip), 300-layer copies in < 0.4 s; teams /
+  projects create, rename, create-file, move-file across teams and back,
+  delete with exact-name confirm, Drafts / default team refused; fonts OTF,
+  TTF (`font` override), public WOFF2 URL (stored ttf/otf/woff1/woff2 ids),
+  Penpot render in each; 14 local / private / `file:` / `ftp:` URLs and a
+  public 302 to `127.0.0.1` (`postman-echo.com/redirect-to`) refused dry and
+  real, listener log empty. All PASS.
+- `postman-echo.com/redirect-to?url=…` answers the redirect from this
+  network (httpbin / httpbingo answer 403): use it for the
+  redirect-to-private hop.
+- Undo from a session with another journal dir sees a `ppv mcp` write as
+  someone else's (ppv journals per run): a later rename of a copy-to-file
+  root makes the undo "partly undone" (children removed, the renamed root
+  kept), as the README documents.
+- `get-projects` still lists a deleted project (Penpot stamps `deleted_at`
+  with the purge date): check `deleted_at` in Postgres, not the list.

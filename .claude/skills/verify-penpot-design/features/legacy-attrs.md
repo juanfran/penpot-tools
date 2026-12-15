@@ -97,6 +97,21 @@ into "Clean consumer" keep the keys typed as the source; duplicate (dry run
   `edit set {fillColor}` is still refused (props whitelist). Render of the
   duplicate vs source and editor pass.
 
+Proof run 2026-12-15, `284a4b8`, run `20261215-211645-legacy` (evidence in
+`tmp/verify/designer-report/284a4b8/A/`, probes `probes/` as for `9044ad3`
+plus `raw.mts` (one shape as JSON), `stamp-exotic.mts` / `dump2.mts`
+(undeclared keys outside the known list: keyword, uuid, set) and
+`fillx.mts`): instantiate (dry run + real), swap, override + reset into
+"Clean consumer", and the fresh-process undo of each plus a redo of the
+instantiate undo: copies typed as the source, undo byte-equal. Duplicate
+(dry run + real) and page duplicate on the stamped run file; render of the
+duplicate equals the source (0 %), editor passes. "Undo target": strict
+page-delete undo, its redo, a strict layer-delete undo (each a fresh MCP
+process) and a CLI undo of the redo, byte-equal typed. Null-valued keys:
+duplicate, delete + fresh undo keep `nil`. Dry runs leave the journal alone.
+Undeclared keys outside `LEGACY_ATTR_TYPES` lose their Transit type on a
+copy (keyword → string, uuid → string, set → array).
+
 ## Gotchas
 
 - Test instantiate / swap / undo on a file where no other layer carries the
@@ -111,3 +126,8 @@ into "Clean consumer" keep the keys typed as the source; duplicate (dry run
 - `undo` without `fileId` looks in the session file, not the write's file.
 - `ppv mcp` runs one process per call: `upload_media` ids are not usable by a
   later `ppv mcp write_markup` (use a `file://` src instead).
+- Penpot itself refuses nil-valued keys inside `fills` / `strokes` entries
+  (`fill-color-ref-file nil` → `params-validation`), so stored files cannot
+  carry them; `fillx.mts` shows the refusal.
+- The MCP's answer to an undo of a page delete names only the file (no
+  restored page in the answer); the CLI prints `+ page <name>`.

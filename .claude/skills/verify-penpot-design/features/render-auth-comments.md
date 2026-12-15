@@ -94,6 +94,27 @@ translucent image as mask layer is drawn as its box (caption says so).
   stretches it to the box (`compare-approx3-diff.png`). An `<img>` imported
   with a box of another ratio shows this.
 
+Proof run 2026-12-15, `284a4b8`, run `20261215-212146-cf` (evidence in
+`tmp/verify/designer-report/284a4b8/A/cf/`; proxy `probes/cfproxy.mjs` on
+ports 9211-9214 (`rpc`, `both`, `empty`, `html-nocf`), client
+`probes/client2.mts`, comment dump `probes/cdump.mts`): rpc challenge →
+`Rendered by Penpot`, 0 % vs `$P render` on images, opaque-image mask and
+stacked fills (`seed.html`, `seed2.html`); comments create, reply,
+resolve + edit, delete-thread, dry run (journal unchanged); fresh-process
+undo of each; a colleague's reply (second MCP session) refuses the undo of
+the thread's creation; a second undo is refused; CLI points to the MCP.
+`both` → APPROXIMATE with the proxy diagnosis, images, opaque-image mask
+and stacked fills 0 % vs Penpot; translucent image mask differs (4.7 %,
+caption says so); `seed3.html` (blur, inner + drop shadow, dashed stroke,
+stroked image, underline) close but offset by a 2 px margin (904×204 for
+900×200). `empty` → x-client text; `html-nocf` → renders; bad token →
+token text.
+
+- Reverse-order undo of comment writes: undoing a `delete-thread` posts
+  thread #N again as #M; a later undo of the write that created #N is
+  then refused ("thread #N was deleted since"), leaving #M. Undoing the
+  undo (redo of the delete) removes #M.
+
 ## Gotchas
 
 - The real Cloudflare may treat headless Chromium loading `render.html`

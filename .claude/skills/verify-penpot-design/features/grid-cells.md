@@ -75,6 +75,21 @@ reparent` with `{row:1, column:2, columnSpan:2}`, and `columnSpan:4` on 3
 
 ## Gotchas
 
+- Proof run 2026-12-15, head `284a4b8`, ppv (2.19.5), run
+  `tmp/verify/designer-report/284a4b8/B/20261215-211642-slice-b` (fixtures `tmp/verify/designer-report/284a4b8/B/fx/grid.html`,
+  `grid2.html`, `grid-after.html`, `biggrid.html` (300 seeded random items),
+  `grid-patch-steps.json`, `biggrid-patch-steps.json`; `../cells.cjs`,
+  `../geom.mjs`, `../pgeom.cjs`, `../cmpgeom.sh <browser.tsv> <stored.tsv>`):
+  `1fr 2fr 120px` with spans, `1 / -1`, `2 / span 2` import box for box as
+  Chromium (render 0.11 %), short `grid-template-rows` → rows added and
+  warned; 300-item grid imports in ~1 s, all 301 boxes equal. A patch with a
+  three-way cycle, a move out, and two new line-less children (one
+  `span 2`) equals Chromium (render 0.09 %), warns the added row, round trip
+  writes nothing, `undo` restores cells and geometry. On the 300-item grid
+  five new line-less children fill the holes Chromium's auto-placement
+  picks (the patched markup measured with `reference-base.css`). `edit`
+  four `reorder` `cell` ops (swap + cross moves) in one write.
+
 - Proof run 2026-12-15, head `9044ad3`, ppv (2.19.5), run
   `tmp/verify/designer-report/9044ad3/B/20261215-201345-grid` (fixtures `tmp/verify/designer-report/9044ad3/B/fx/grid.html`, `grid2.html`,
   `gridm.html`, `grid-patch.json`, `grid-add.json`; `../cells.cjs <snapshot>
