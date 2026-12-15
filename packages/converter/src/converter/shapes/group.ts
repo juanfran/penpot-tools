@@ -265,6 +265,7 @@ export function renderGroup(
     _parentIsLayoutAutoW: undefined,
     _parentIsLayoutAutoH: undefined,
     _parentLayoutItemStyles: undefined,
+    _layoutFlowItem: undefined,
     _offsetX: shapeBox(shape).x,
     _offsetY: shapeBox(shape).y,
     _parentTransform: ownParentTransform(shape),

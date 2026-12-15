@@ -74,6 +74,11 @@ internals live in each package's README / AGENTS.md; this file is the map.
    (`lint/fit.ts`): what it pushed out of its board comes back as `layout:`
    warnings; a min / max size the write leaves on an axis that fits its
    content, which Penpot up to 2.20 ignores, is warned (`lint/hug-bounds.ts`).
+   A flex board the write re-laid out whose `fill` layers with a min / max
+   Penpot now sizes unlike CSS flexbox in the same box (equal shares from the
+   min vs a 0 basis with clamped items frozen) is warned once, with both
+   sizes and the resize ops for CSS's (`lint/fill-shares.ts`; not a gap the
+   board already had).
    `dryRun` stops here and returns the preview.
 5. **Send.** `executeWrite` takes the per-file lock (in-process queue + file
    lock across processes), re-checks preconditions against the latest

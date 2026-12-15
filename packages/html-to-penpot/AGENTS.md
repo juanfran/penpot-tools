@@ -476,7 +476,11 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
   and gaps (past the main space by 0.01 WASM / 0.5 CLJS); lines that differ
   are warned with both. `data-sizing` is never changed. The markup patch
   runs the same check (`resolveBoardFillShares`, exported) on the boards it
-  changes the layout of.
+  changes the layout of. Both sharings (`penpotFillShares`, and
+  `cssFillShares`: CSS's for `flex:1` items in a given box) live in
+  penpot-geom `flex-shares.ts`; penpot-edit's `lint/fill-shares.ts` uses them
+  after any write that re-lays out an existing board (an `edit resize`, …),
+  where no browser measured the new size.
 - **`align-items: stretch` → `start`** (`layout/stretch-align.ts`, after
   the sizings are final): Penpot's CLJS layout (the SVG renderer, a
   profile's default) places a `stretch` board's items without their

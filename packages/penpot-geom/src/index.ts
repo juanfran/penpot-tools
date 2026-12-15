@@ -8,6 +8,7 @@ export * from './path/serialize.ts';
 export * from './path/transform.ts';
 export * from './path/bounds.ts';
 export * from './bool.ts';
+export * from './flex-shares.ts';
 export { boolContent, type BoolContentReport } from './path/bool-content.ts';
 export {
   boolShapeContent,

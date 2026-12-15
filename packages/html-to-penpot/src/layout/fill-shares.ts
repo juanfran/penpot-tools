@@ -47,6 +47,8 @@
  * markup patch (the boards it changes: `resolveBoardFillShares` with the
  * patched attributes and the boxes its own Chromium pass measured).
  */
+import { FILL_SHARES_NOTE, penpotFillShares } from '@penpot-tools/penpot-geom';
+
 type Rec = Record<string, unknown>;
 type Axis = 'h' | 'v';
 
@@ -95,25 +97,7 @@ function marginsOf(s: Rec, a: Axis): number {
 const num = (v: unknown): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) ? v : undefined;
 
-/** Penpot's sizes for the `fill` items: their min, then equal shares capped by their max. */
-export function penpotFillShares(
-  fills: ReadonlyArray<{ min: number; max: number }>,
-  space: number,
-): number[] {
-  const out = fills.map((f) => f.min);
-  let left = space - out.reduce((a, b) => a + b, 0);
-  for (let guard = 0; left > 1e-9 && guard < 1000; guard++) {
-    const open = out.map((v, i) => i).filter((i) => out[i]! < fills[i]!.max - 1e-9);
-    if (!open.length) break;
-    const share = left / open.length;
-    for (const i of open) {
-      const inc = Math.min(share, fills[i]!.max - out[i]!);
-      out[i] = out[i]! + inc;
-      left -= inc;
-    }
-  }
-  return out;
-}
+export { penpotFillShares };
 
 /**
  * Every flex board of `shapes` (the import's), its children in Penpot's
@@ -286,7 +270,7 @@ export function resolveBoardFillShares(
   const parts: string[] = [];
   if (state.off.length)
     parts.push(
-      `Penpot shares the space of its fill layers equally from their min size (CSS by flex-grow from flex-basis), so the next layout changes their ${dim}: ${state.off
+      `${FILL_SHARES_NOTE} (CSS by flex-grow from flex-basis), so the next layout changes their ${dim}: ${state.off
         .map(
           (d) =>
             `"${String(d.s['name'])}" ${px(d.browser)} in the browser, ${px(d.penpot)} in Penpot`,
