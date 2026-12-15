@@ -30,6 +30,31 @@ const CASES: Record<string, { markup: string; names: string[] }> = {
     </div>`,
     names: ['Grow max', 'Grow min', 'Plain', 'Fixed'],
   },
+  // verifier B4 F2: a wrapping row shares per line, as both Penpot layouts do
+  'wrapping row, one line, margins (fs-wrapm)': {
+    markup: `<div data-name="WRow" style="display:flex;flex-wrap:wrap;gap:8px;width:660px">
+      <div data-name="WA" style="flex:1;height:40px;margin:10px 20px;min-width:240px;max-width:300px;background:#d97706"></div>
+      <div data-name="WB" style="flex:1;height:40px;margin:6px;min-width:150px;max-width:260px;background:#b45309"></div>
+      <div data-name="WC" style="flex:1;height:40px;margin:6px;min-width:150px;max-width:260px;background:#92400e"></div>
+    </div>`,
+    names: ['WA', 'WB', 'WC'],
+  },
+  'wrapping row, one line, no margins (fs-wrapnom)': {
+    markup: `<div data-name="WRow" style="display:flex;flex-wrap:wrap;gap:8px;width:660px">
+      <div data-name="WA" style="flex:1;height:40px;min-width:240px;max-width:300px;background:#d97706"></div>
+      <div data-name="WB" style="flex:1;height:40px;min-width:150px;max-width:260px;background:#b45309"></div>
+      <div data-name="WC" style="flex:1;height:40px;min-width:150px;max-width:260px;background:#92400e"></div>
+    </div>`,
+    names: ['WA', 'WB', 'WC'],
+  },
+  'wrapping row, two lines': {
+    markup: `<div data-name="WRow" style="display:flex;flex-wrap:wrap;gap:10px;width:500px">
+      <div data-name="WA" style="flex:1;height:40px;min-width:260px;background:#d97706"></div>
+      <div data-name="WB" style="flex:1;height:40px;min-width:150px;background:#b45309"></div>
+      <div data-name="WC" style="flex:1;height:40px;min-width:150px;background:#92400e"></div>
+    </div>`,
+    names: ['WA', 'WB', 'WC'],
+  },
   'column with min-height': {
     markup: `<div data-name="Col" style="display:flex;flex-direction:column;width:100px;height:400px"><div data-name="Top" style="flex:1;min-height:250px;background:#2563eb"></div><div data-name="Bottom" style="flex:1;background:#f59e0b"></div></div>`,
     names: ['Top', 'Bottom'],
@@ -96,5 +121,29 @@ describe('flex:1 siblings with min / max sizes (import)', () => {
     expect(w).toMatch(/"Shell".*shares the space/);
     expect(w).toContain('"One" 100px in the browser, 150px in Penpot');
     expect(w).toContain('"Two" 200px in the browser, 150px in Penpot');
+  });
+
+  it('wrapping row: browser sizes per line (fs-wrapm: 240 / 170 / 170, A fixed)', async () => {
+    const { after, pageId } = await importLaidOut(
+      CASES['wrapping row, one line, margins (fs-wrapm)']!.markup,
+      'wasm',
+    );
+    expect(['WA', 'WB', 'WC'].map((n) => named(after, pageId, n)['width'])).toEqual([
+      240, 170, 170,
+    ]);
+    expect(named(after, pageId, 'WA')['layoutItemHSizing']).toBe('fix');
+    expect(named(after, pageId, 'WB')['layoutItemHSizing']).toBe('fill');
+  });
+
+  it('wrapping row whose lines Penpot breaks elsewhere (a flex-basis) is warned with both', async () => {
+    const { warnings } = await importLaidOut(
+      `<div data-name="WRow" style="display:flex;flex-wrap:wrap;width:500px"><div data-name="WA" style="flex:1 1 200px;min-width:100px;height:40px;background:#d97706"></div><div data-name="WB" style="flex:1 1 200px;min-width:100px;height:40px;background:#b45309"></div><div data-name="WC" style="flex:1 1 200px;min-width:100px;height:40px;background:#92400e"></div></div>`,
+      'svg',
+    );
+    const w = warnings.join('\n');
+    expect(w).toContain('"WA" 250px in the browser, 166.7px in Penpot');
+    expect(w).toContain(
+      'its lines differ: "WA", "WB" | "WC" in the browser, "WA", "WB", "WC" in Penpot',
+    );
   });
 });
