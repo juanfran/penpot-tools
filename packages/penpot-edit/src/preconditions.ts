@@ -830,6 +830,11 @@ export function capturePostconditions(
       case 'mod-page': {
         const id = (c['id'] ?? (c['page'] as Rec | undefined)?.['id']) as Uuid;
         add('page', id, id, c['type'] === 'mod-page' ? ['name', 'background'] : [ALL_ATTRS]);
+        // a new page's layers as the write left them: undoing it (deleting the
+        // page) must not take a layer someone changed since
+        if (c['type'] === 'add-page')
+          for (const oid of Object.keys(post.data.pagesIndex[id]?.objects ?? {}))
+            add('shape', id, oid as Uuid, [ALL_ATTRS]);
         break;
       }
       case 'mov-page':

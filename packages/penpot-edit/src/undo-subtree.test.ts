@@ -77,4 +77,48 @@ describe('undo keeps a subtree whole when its root changed since', () => {
     expect(objs[inst.copyId]!['shapes']).toHaveLength(1);
     expect((u.warnings ?? []).join('\n')).toMatch(/changed after write/);
   });
+
+  it('a write that created a component main → a child edited → undo keeps main and component together', async () => {
+    const f = makeFile();
+    const card = frame({ name: 'Card', x: 0, y: 0, width: 100, height: 40 });
+    const label = rect({ name: 'Label', parentId: card.id, frameId: card.id });
+    seed(f, f.pageId, [card as Shape, label as Shape]);
+    const client = new FakePenpotClient([f]);
+    const store = new ReplicaStore(client);
+    const journal = new Journal({ dir: join(mkdtempSync(join(tmpdir(), 'undo-main-')), 'j') });
+    const common = { client, store, fileId: f.id, journal, lock: false as const };
+
+    // one write: a new board (duplicate) made a component main
+    const base = await store.get(f.id);
+    const dup = planEdit(base, { pageId: f.pageId, ops: [{ op: 'duplicate', ids: [card.id] }] });
+    const mid = structuredClone(base);
+    applyChanges(mid, dup.changes);
+    const newCard = dup.results[0]!.created[0]!;
+    const cc = planCreateComponent(mid, { pageId: f.pageId, shapeIds: [newCard] });
+    const w = await executeWrite({
+      ...common,
+      plan: { ...dup, changes: [...dup.changes, ...cc.changes], inverse: [] },
+    });
+    expect(w.status, JSON.stringify(w.warnings)).toBe('written');
+    const mainId = Object.values(objectsOf(client.server(f.id), f.pageId)).find(
+      (s) => s['mainInstance'] === true,
+    )!['id'] as Uuid;
+    const child = (objectsOf(client.server(f.id), f.pageId)[mainId]!['shapes'] as Uuid[])[0]!;
+
+    const edit = planEdit(await store.get(f.id), {
+      pageId: f.pageId,
+      ops: [{ op: 'set', ids: [child], props: { opacity: 0.5 } }],
+    });
+    expect((await executeWrite({ ...common, plan: edit })).status).toBe('written');
+
+    await executeUndo({ ...common, writeId: w.writeId });
+    const server = client.server(f.id);
+    const main = objectsOf(server, f.pageId)[mainId];
+    const comps = Object.values(
+      (server.data.components ?? {}) as unknown as Record<string, Record<string, unknown>>,
+    );
+    // never a main without its component (Penpot: component-not-found)
+    if (main) expect(comps.some((c) => c['mainInstanceId'] === mainId && !c['deleted'])).toBe(true);
+    expect(main).toBeDefined();
+  });
 });

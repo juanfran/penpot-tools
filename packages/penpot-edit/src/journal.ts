@@ -10,7 +10,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { noteStoredChanges, type Change } from '@penpot-tools/penpot-model';
 import { entityKey, partitionChanges } from './partition.ts';
-import { checkPreconditions } from './preconditions.ts';
+import { checkPreconditions, type PreconditionFailure } from './preconditions.ts';
+import { ROOT_ID } from './apply/util.ts';
 import { simulate } from './simulate.ts';
 import { diffOf } from './diff.ts';
 import { isDerivedTokenWrite, isTokenLibraryChange, withTokenResync } from './tokens/resync.ts';
@@ -146,7 +147,10 @@ export class Journal {
       warnings.push(`write ${writeId} was already undone once`);
     for (const note of entry.inexact ?? []) warnings.push(note);
 
-    const all = checkPreconditions(file, entry.postconditions);
+    const all = [
+      ...checkPreconditions(file, entry.postconditions),
+      ...pagesWithNewLayers(file, entry),
+    ];
     // Layers whose only changes since are recomputed ones (text layout, a
     // layout's positions and sizes) do not block: their inverse skips those
     // and the layout pass recomputes them (undo-derived.ts).
@@ -280,4 +284,41 @@ function revertedTokens(file: ReplicaFile, changes: readonly Change[]): string {
   const shown =
     items.slice(0, 4).join(', ') + (items.length > 4 ? `, +${items.length - 4} more` : '');
   return ` (${shown})`;
+}
+
+/**
+ * Pages the undo would delete (the inverse of a page create / duplicate)
+ * that hold layers the write did not leave there: someone added them since,
+ * and deleting the page would take them. A failure for the page, so the
+ * delete is refused with what it would lose.
+ */
+function pagesWithNewLayers(file: ReplicaFile, entry: JournalEntry): PreconditionFailure[] {
+  const out: PreconditionFailure[] = [];
+  for (const c of entry.inverse as unknown as Array<Record<string, unknown>>) {
+    if (c['type'] !== 'del-page') continue;
+    const pageId = c['id'] as Uuid;
+    const page = file.data.pagesIndex[pageId];
+    if (!page) continue;
+    const known = new Set(
+      entry.postconditions
+        .filter((p) => (p.kind ?? 'shape') === 'shape' && p.pageId === pageId)
+        .map((p) => p.shapeId as string),
+    );
+    const objects = (page.objects ?? {}) as unknown as Record<string, Record<string, unknown>>;
+    const added = Object.keys(objects).filter((id) => id !== ROOT_ID && !known.has(id));
+    if (!added.length) continue;
+    const names = added
+      .slice(0, 5)
+      .map((id) => `"${String(objects[id]?.['name'] ?? id)}"`)
+      .join(', ');
+    out.push({
+      kind: 'page',
+      pageId,
+      shapeId: pageId,
+      attrs: [],
+      hash: '',
+      reason: `page "${String((page as unknown as Record<string, unknown>)['name'] ?? pageId)}" has ${added.length} layer(s) added since (${names}${added.length > 5 ? ', …' : ''}): not deleted, so they are kept`,
+    });
+  }
+  return out;
 }
