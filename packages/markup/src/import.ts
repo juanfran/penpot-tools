@@ -646,11 +646,14 @@ function preconditionAttrs(flex: boolean, grid: boolean, inSlot: boolean): strin
  * The variants of a set never take `fill` from how the browser laid them
  * out (stretched to the tallest one, `align-items`' default): Penpot drops
  * `fill` / `fix` from a copy root, so a stretched variant left its copies
- * fixed at the size Chromium measured while the main itself hugged. It hugs
- * (`auto`, a board with a layout) or keeps its size; a `fill` its own CSS
- * asks for (`flex:1`, `align-self:stretch`, `%` — from a class too —,
- * `data-sizing`) stays. Other mains keep what the browser drew (a card main
- * in a column is as wide as the column).
+ * fixed at the size Chromium measured while the main itself hugged. They are
+ * measured unstretched (`fit-content` defaults, declare.ts
+ * `unstretchedVariants`); here a variant hugs (`auto`, a board with a
+ * layout) or keeps its size, and a `fill` its own CSS asks for (`flex:1`,
+ * `align-self:stretch`, `%` — from a class too —, `data-sizing`) is set:
+ * a class's `align-self:stretch` does not beat the `fit-content` default in
+ * the browser, so the layout pass stretches it. Other mains keep what the
+ * browser drew (a card main in a column is as wide as the column).
  */
 function mainsKeepTheirSize(
   changes: readonly Change[],
@@ -671,9 +674,17 @@ function mainsKeepTheirSize(
       : objects[obj['parentId'] as string]?.['isVariantContainer'] === true;
     if (!inSet) continue;
     const explicit = explicitFill(node, parentNode);
+    const parentLayout = /flex|grid/.test(parentNode?.computedStyle.display ?? '');
     const hug = obj['layout'] === 'flex' || obj['layout'] === 'grid' ? 'auto' : 'fix';
-    if (obj['layoutItemHSizing'] === 'fill' && !explicit.w) obj['layoutItemHSizing'] = hug;
-    if (obj['layoutItemVSizing'] === 'fill' && !explicit.h) obj['layoutItemVSizing'] = hug;
+    const asked = parseSizing(node.dataAttrs[ATTR.sizing]);
+    for (const [axis, key, own] of [
+      ['w', 'layoutItemHSizing', asked?.[0]],
+      ['h', 'layoutItemVSizing', asked?.[1]],
+    ] as const) {
+      if (own) continue;
+      if (obj[key] === 'fill' && !explicit[axis]) obj[key] = hug;
+      else if (explicit[axis] && obj[key] !== 'fill' && parentLayout) obj[key] = 'fill';
+    }
   }
 }
 

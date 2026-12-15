@@ -37,8 +37,10 @@ import {
   type VariantProperty,
   type WritePlan,
 } from '@penpot-tools/penpot-edit';
-import { parseStyle } from './css.ts';
-import { ATTR } from './dialect.ts';
+import { DEFAULTS_ATTR } from '@penpot-tools/html-to-penpot';
+import { parseStyle, serializeStyle, type DeclMap } from './css.ts';
+import { ATTR, parseSizing } from './dialect.ts';
+import { flexGrowOf, layoutFromDecls } from './map.ts';
 import { isMetadataElement, textContent, type MElement, type MNode } from './html.ts';
 import { newId } from './build.ts';
 import { pageObjects, type Rec } from './shapes.ts';
@@ -256,7 +258,69 @@ export function extractDeclarations(
     }
   };
   visit(nodes, {}, target);
+  const standIns = out.sets.flatMap(unstretchedVariants);
+  if (standIns.length)
+    nodes.unshift({
+      type: 'element',
+      tag: 'style',
+      attrs: new Map([[DEFAULTS_ATTR, '']]),
+      children: [{ type: 'text', text: standIns.join('\n') }],
+    });
   return out.mains.length || out.sets.some((s) => s.el) ? out : null;
+}
+
+/**
+ * Each variant of a set is measured at the size it has on its own (as
+ * imported alone into the set: it hugs), not stretched by the set's
+ * `align-items` (or a block's width) to the largest one: its texts and
+ * boards would have taken that stretch too (a small chip as tall as the
+ * large one, its label a fixed box at the top). One `:where()` rule per
+ * variant gives `fit-content` on each axis its own inline CSS does not size
+ * or fill (`width` / `height`, `%`, growing, `align-self` / `justify-self:
+ * stretch`, `data-sizing` fill / fix). html-to-penpot reads that sheet
+ * (`DEFAULTS_ATTR`) as authored CSS below any author rule, so the builder
+ * sees a hugging box (its texts and boards are sized as in one) and a class
+ * that sizes or stretches the variant still wins. Copies of a variant get the
+ * same default (`extractInstances`).
+ */
+function unstretchedVariants(set: SetDecl): string[] {
+  if (!set.el) return [];
+  const setStyle = parseStyle(set.el.attrs.get('style'));
+  const layout = layoutFromDecls(setStyle);
+  const row = !(setStyle.get('flex-direction') ?? 'row').startsWith('column');
+  const out: string[] = [];
+  for (const m of set.members) {
+    const style = parseStyle(m.el.attrs.get('style'));
+    const own = ownAxes(style, parseSizing(m.el.attrs.get(ATTR.sizing)), { layout, row });
+    const defaults: DeclMap = new Map();
+    if (!own.w) defaults.set('width', 'fit-content');
+    if (!own.h) defaults.set('height', 'fit-content');
+    if (defaults.size) out.push(`:where([${DECL_ATTR}="${m.key}"]){${serializeStyle(defaults)}}`);
+  }
+  return out;
+}
+
+/** Axes a variant's inline CSS sizes or fills in its set (unknown layout: a stretch counts on both). */
+function ownAxes(
+  style: DeclMap,
+  sizing: ReturnType<typeof parseSizing>,
+  set: { layout: 'flex' | 'grid' | null; row: boolean },
+): { w: boolean; h: boolean } {
+  // `data-sizing` auto hugs: measured unstretched too
+  const sized = (s: string | undefined) => s !== undefined && s !== 'auto';
+  const own = {
+    w: style.has('width') || sized(sizing?.[0]),
+    h: style.has('height') || sized(sizing?.[1]),
+  };
+  const flex = set.layout === 'flex';
+  if (flex && flexGrowOf(style) > 0) own[set.row ? 'w' : 'h'] = true;
+  if (style.get('align-self') === 'stretch') {
+    if (flex) own[set.row ? 'h' : 'w'] = true;
+    else if (set.layout === 'grid') own.h = true;
+    else own.w = own.h = true;
+  }
+  if (style.get('justify-self') === 'stretch') own.w = true;
+  return own;
 }
 
 /** Stored properties of every variant of `set` (Penpot's rules), keyed by main key. */

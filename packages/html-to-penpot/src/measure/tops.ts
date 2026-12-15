@@ -238,7 +238,7 @@ export const TOPS_SOURCE = String.raw`(opts) => {
   }
   for (const sheet of Array.from(document.styleSheets)) {
     const owner = sheet.ownerNode;
-    if (owner && owner.hasAttribute && (owner.hasAttribute('data-penpot-preflight') || owner.hasAttribute('data-penpot-walker') || owner.hasAttribute('data-penpot-fonts'))) continue;
+    if (owner && owner.hasAttribute && (owner.hasAttribute('data-penpot-preflight') || owner.hasAttribute('data-penpot-walker') || owner.hasAttribute('data-penpot-defaults') || owner.hasAttribute('data-penpot-fonts'))) continue;
     try { collect(sheet.cssRules); } catch (e) {}
   }
   function specificity(sel) {

@@ -164,6 +164,15 @@ export const AUTHORED_KEYS = [
  * because of its transform gets `position: relative` to stay one. The builder
  * re-applies each transform (around its origin) with penpot-geom.
  */
+/**
+ * Marks a `<style>` of default values a caller gives elements (the markup
+ * import's variants: `width: fit-content` so a set does not stretch them).
+ * It lays out like any sheet, and the walker reads its rules as authored
+ * values below every author rule and inline style (a class beats it), never
+ * as token sources.
+ */
+export const DEFAULTS_ATTR = 'data-penpot-defaults';
+
 export const WALKER_SOURCE = `
 (() => {
   const NON_RENDERABLE = ${JSON.stringify(NON_RENDERABLE_TAGS)};
@@ -240,21 +249,25 @@ export const WALKER_SOURCE = `
   const rules = [];
   // Rules of our own sheets (forced typography): authored values, never tokens.
   const notTokenRules = new Set();
-  function collectRules(list, own) {
+  // Rules of a caller's defaults sheet (\`${DEFAULTS_ATTR}\`): authored, below every author rule.
+  const defaultRules = new Set();
+  function collectRules(list, own, defaults) {
     for (const rule of Array.from(list || [])) {
       if (rule.type === 1) {
         rules.push(rule);
-        if (own) notTokenRules.add(rule);
+        if (own || defaults) notTokenRules.add(rule);
+        if (defaults) defaultRules.add(rule);
       } else if (rule.type === 4) {
-        try { if (window.matchMedia(rule.media.mediaText).matches) collectRules(rule.cssRules, own); } catch (e) {}
-      } else if (rule.cssRules) collectRules(rule.cssRules, own);
+        try { if (window.matchMedia(rule.media.mediaText).matches) collectRules(rule.cssRules, own, defaults); } catch (e) {}
+      } else if (rule.cssRules) collectRules(rule.cssRules, own, defaults);
     }
   }
   for (const sheet of Array.from(document.styleSheets)) {
     const owner = sheet.ownerNode;
     if (owner && owner.hasAttribute && (owner.hasAttribute('data-penpot-preflight') || owner.hasAttribute('data-penpot-walker') || owner.hasAttribute('data-penpot-fonts'))) continue;
     const own = !!(owner && owner.hasAttribute && (owner.hasAttribute('data-penpot-typography') || owner.hasAttribute('data-penpot-tokens')));
-    try { collectRules(sheet.cssRules, own); } catch (e) {}
+    const defaults = !!(owner && owner.hasAttribute && owner.hasAttribute('${DEFAULTS_ATTR}'));
+    try { collectRules(sheet.cssRules, own, defaults); } catch (e) {}
   }
   // A rule whose declarations (custom properties aside) use var(): only then
   // do the nodes carry their matched rules for the token linker.
@@ -312,7 +325,7 @@ export const WALKER_SOURCE = `
         const v = rule.style.getPropertyValue(k);
         if (!v) continue;
         const imp = rule.style.getPropertyPriority(k) === 'important';
-        const rank = (imp ? 1e9 : 0) + spec * 1e4 + order;
+        const rank = defaultRules.has(rule) ? order - 1e8 : (imp ? 1e9 : 0) + spec * 1e4 + order;
         if (!best[k] || best[k].rank <= rank) best[k] = { v: v.trim(), rank };
       }
     }

@@ -408,10 +408,19 @@ variants, each `data-main` (empty: it takes the set's name) +
    partial `%` / `calc()` is its measured size (`fix` in a layout), `100%` /
    `stretch` fills a layout parent (`authoredCopySize`).
 2. The builder lays everything out as HTML; only the root of a clone is kept
-   (the slot). A variant takes no `fill` from the layout around it
-   (`mainsKeepTheirSize`: the variants of a set stretched to the tallest by
-   `align-items`' default), only from its own CSS (computed: `flex:1`,
-   `align-self:stretch`, `%`, `data-sizing`, a class too): Penpot drops
+   (the slot). Each variant of a set is measured at the size it has on its
+   own, as when imported alone into the set (`unstretchedVariants`): one
+   `:where()` rule per variant gives `width` / `height: fit-content` on each
+   axis its inline CSS does not size or fill, in a `<style
+data-penpot-defaults>` html-to-penpot reads as authored CSS below any
+   author rule (`DEFAULTS_ATTR`). So the set's `align-items` stretch reaches
+   neither the variant nor, through it, its texts and boards (a small chip
+   was as tall as the large one, its label a fixed box at the top), and the
+   builder sees a hugging box. A variant takes no `fill` from the layout
+   around it (`mainsKeepTheirSize`), only from its own CSS (computed:
+   `flex:1`, `align-self:stretch`, `%`, `data-sizing`, a class too; a
+   class's `align-self:stretch` loses to the default in the browser, so the
+   variant is set `fill` and the layout pass stretches it): Penpot drops
    `fill` / `fix` from a copy root (keeps `auto`), so its copies were left
    fixed at Chromium's size while the main hugged at Penpot's (37 vs 35px).
    Other mains keep what the browser drew (a card main in a column is as
