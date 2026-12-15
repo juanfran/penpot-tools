@@ -481,6 +481,41 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     expectSame(r.file, o, K['copy']!, ids.get(K['copy']!) as Uuid);
   }, 120_000);
 
+  it("override a copy text's style with edit set's writer: touched as the editor's", async () => {
+    let { o } = await objs(F, page);
+    const a = copyParts(o, K['copy']!);
+    await ours(F, (f) => planOverride(f, a.title, { fontSize: 22, letterSpacing: 1 }));
+    const r0 = await objs(F, page);
+    // the editor sets the same content on its copy's title (keys as the editor holds them)
+    const kebab = (v: unknown): unknown =>
+      Array.isArray(v)
+        ? v.map(kebab)
+        : v && typeof v === 'object'
+          ? Object.fromEntries(
+              Object.entries(v as Rec).map(([k, x]) => [
+                k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`),
+                kebab(x),
+              ]),
+            )
+          : v;
+    const content = JSON.stringify(kebab(r0.o[a.title]!['content']));
+    const t = copyParts(r0.o, ids.get(K['copy']!) as Uuid);
+    await editor(
+      F,
+      page,
+      `${SH}.update_shapes(P.c.vector(${u(t.title)}), (s) => P.c.assoc(s, P.kw('content'), P.c.js__GT_clj(${content}, P.kw('keywordize-keys'), true)))`,
+    );
+    const r = await objs(F, page);
+    o = r.o;
+    expect(o[a.title]!['touched']?.sort()).toEqual([
+      'content-group',
+      'text-content-attribute',
+      'text-content-text',
+    ]);
+    expect(o[t.title]!['touched']?.sort()).toEqual(o[a.title]!['touched']?.sort());
+    expectSame(r.file, o, K['copy']!, ids.get(K['copy']!) as Uuid);
+  }, 120_000);
+
   it('reset the nested copy, swap it, reset the top copy', async () => {
     const { o } = await objs(F, page);
     const a = copyParts(o, K['copy']!);
