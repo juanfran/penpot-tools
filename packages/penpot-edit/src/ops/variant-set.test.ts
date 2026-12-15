@@ -149,6 +149,93 @@ describe('edit on a variant set', () => {
     expect(o[s.set]!['name']).not.toBe('Btn copy');
   });
 
+  it('a duplicate with a name renames the new set as rename-variant-set does: container, variant mains, components', () => {
+    const s = scene();
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [{ op: 'duplicate', ids: s.set, name: 'Forms/Btn copy' }],
+    });
+    const post = roundTrip(s.f, plan);
+    const dupId = plan.results[0]!.created[0]!;
+    const o = post.data.pagesIndex[s.p]!.objects as Record<string, Record<string, any>>;
+    expect(o[dupId]!['name']).toBe('Forms / Btn copy');
+    const comps = variantComponents(post, dupId);
+    expect(comps).toHaveLength(2);
+    for (const c of comps) {
+      expect(c).toMatchObject({ name: 'Btn copy', path: 'Forms' });
+      expect(o[c.mainInstanceId]).toMatchObject({ name: 'Forms / Btn copy', variantId: dupId });
+    }
+    // variant names and properties stay; the original set keeps its name
+    expect(comps.map((c) => c.variantProperties)).toEqual(
+      variantComponents(s.f, s.set).map((c) => c.variantProperties),
+    );
+    expect(o[s.set]!['name']).toBe('Btn');
+    for (const c of variantComponents(post, s.set)) expect(c.name).toBe('Btn');
+    // the answer names the new set and its id; no rename hint
+    const w = plan.warnings.join('\n');
+    expect(w).toContain(`new set ${dupId} of 2 variants`);
+    expect(w).toContain('named "Forms / Btn copy"');
+    expect(w).toContain('stored in path form: "Forms / Btn copy"');
+    expect(w).not.toMatch(/rename-variant-set/);
+    // same as duplicating, then renaming the new set
+    const plain = planEdit(s.f, { pageId: s.p, ops: [{ op: 'duplicate', ids: s.set }] });
+    const mid = roundTrip(s.f, plain);
+    const id2 = plain.results[0]!.created[0]!;
+    const renamed = roundTrip(mid, planRenameVariantSet(mid, id2, 'Forms/Btn copy'));
+    const o2 = renamed.data.pagesIndex[s.p]!.objects as Record<string, Record<string, any>>;
+    expect(o2[id2]!['name']).toBe(o[dupId]!['name']);
+    expect(variantComponents(renamed, id2).map((c) => [c.name, c.path])).toEqual(
+      comps.map((c) => [c.name, c.path]),
+    );
+    // a bare name resolves to the new set alone
+    expect(
+      resolveComponentRef(post, [], { component: 'Forms / Btn copy' }).component.variantId,
+    ).toBe(dupId);
+  });
+
+  it('a duplicate of a set with count and an {index} name: one consistent set per copy', () => {
+    const s = scene();
+    const plan = planEdit(s.f, {
+      pageId: s.p,
+      ops: [{ op: 'duplicate', ids: s.set, count: 2, name: '{name} {index}', dy: 200 }],
+    });
+    const post = roundTrip(s.f, plan);
+    const made = plan.results[0]!.created;
+    expect(made).toHaveLength(2);
+    made.forEach((id, i) => {
+      const o = post.data.pagesIndex[s.p]!.objects as Record<string, Record<string, any>>;
+      expect(o[id]!['name']).toBe(`Btn ${i + 1}`);
+      for (const c of variantComponents(post, id)) {
+        expect(c.name).toBe(`Btn ${i + 1}`);
+        expect(o[c.mainInstanceId]!['name']).toBe(`Btn ${i + 1}`);
+      }
+    });
+    // a blank name is refused, nothing planned
+    expect(
+      fails(() =>
+        planEdit(s.f, { pageId: s.p, ops: [{ op: 'duplicate', ids: s.set, name: ' / ' }] }),
+      ),
+    ).toMatch(/not a usable variant set name/);
+  });
+
+  it('a duplicate with a name of a board holding a set names the board only', () => {
+    const s = scene();
+    const moved = roundTrip(
+      s.f,
+      planEdit(s.f, { pageId: s.p, ops: [{ op: 'reparent', ids: s.set, parent: s.host }] }),
+    );
+    const plan = planEdit(moved, {
+      pageId: s.p,
+      ops: [{ op: 'duplicate', ids: s.host, name: 'Host 2' }],
+    });
+    const post = roundTrip(moved, plan);
+    const o = post.data.pagesIndex[s.p]!.objects as Record<string, Record<string, any>>;
+    const host2 = plan.results[0]!.created[0]!;
+    expect(o[host2]!['name']).toBe('Host 2');
+    const set2 = (o[host2]!['shapes'] as Uuid[]).find((x) => o[x]!['isVariantContainer'])!;
+    expect(o[set2]!['name']).toBe('Btn');
+  });
+
   it('two sets of one name: the refusal lists each set once, with its id, size and place', () => {
     const s = scene();
     const plan = planEdit(s.f, { pageId: s.p, ops: [{ op: 'duplicate', ids: s.set }] });

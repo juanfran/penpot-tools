@@ -786,6 +786,47 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     }
   }, 240_000);
 
+  it('variants: duplicate a set with a name = the editor duplicate-shapes, then rename-variant on the new set', async () => {
+    const theirSet = ids.get(K['variant']!) as Uuid;
+    const before = await objs(F, page);
+    const known = new Set(Object.keys(before.o));
+    const name = 'Controls / Btn named';
+    await ours(F, (f) =>
+      planEdit(f, { pageId: page, ops: [{ op: 'duplicate', ids: K['variant']!, name }] }),
+    );
+    const mid = await objs(F, page);
+    const ourDup = Object.values(mid.o).find((s) => s['isVariantContainer'] && !known.has(s.id))!
+      .id as Uuid;
+    await editor(
+      F,
+      page,
+      `${SEL}.duplicate_shapes(P.set([${u(theirSet)}]), P.kw('move-delta?'), true)`,
+    );
+    await oracle.waitIdle(1500);
+    const dupd = await objs(F, page);
+    const theirDup = Object.values(dupd.o).find(
+      (s) => s['isVariantContainer'] && !known.has(s.id) && s.id !== ourDup,
+    )!.id as Uuid;
+    await editor(F, page, `${VAR}.rename_variant(${u(theirDup)}, ${JSON.stringify(name)})`);
+    await oracle.waitIdle(1500);
+    const r = await objs(F, page);
+    expect(r.o[ourDup]!['name']).toBe(name);
+    expect(r.o[theirDup]!['name']).toBe(name);
+    expect(ids.pairTrees(r.o, ourDup, r.o, theirDup)).toEqual([]);
+    for (const m of r.o[ourDup]!['shapes'] as Uuid[]) {
+      const a = compOf(r.file, m)!;
+      const b = compOf(r.file, ids.get(m)!)!;
+      expect(a).toMatchObject({ name: 'Btn named', path: 'Controls', variantId: ourDup });
+      ids.set(String(a['id']), String(b['id']));
+      expect(
+        unknownDiffs(compareComponents(r.file, a['id'] as Uuid, r.file, b['id'] as Uuid, ids)),
+      ).toEqual([]);
+    }
+    expectSame(r.file, r.o, ourDup, theirDup);
+    // the original set keeps its name
+    expect(r.o[K['variant']!]!['name']).toBe('Controls / Btn');
+  }, 240_000);
+
   it('a variant set from scratch is written in one atomic plan', async () => {
     const a = frame({ id: id(), name: 'A', x: 0, y: 2000, width: 100, height: 40 });
     const b = frame({ id: id(), name: 'B', x: 150, y: 2000, width: 100, height: 40 });
