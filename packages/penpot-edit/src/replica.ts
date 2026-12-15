@@ -258,7 +258,7 @@ export class ReplicaStore {
           const changes = l.changes ?? [];
           const report = applyChanges(entry.file, changes);
           if (report.approximate.length) entry.stale = true;
-          log?.supersede(ownWrites(changes));
+          log?.supersede(ownWrites(changes, fileId));
         }
       } catch (err) {
         // An unsupported change type, or a change in a form we do not expect
@@ -353,7 +353,7 @@ export class ReplicaStore {
         fetchedAt: Date.now(),
       });
       const log = this.logs.get(fileId);
-      if (log) log.supersede(ownWrites(args.changes));
+      if (log) log.supersede(ownWrites(args.changes, fileId));
       else this.logs.set(fileId, new ForeignLog(baseRevn));
       return {
         applied: lagged.length,

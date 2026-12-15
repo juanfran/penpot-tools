@@ -225,6 +225,36 @@ describe('executeWrite({ basedOn })', () => {
     expect(res.since).toEqual({ revn: 0 });
   });
 
+  it('another process of ours (its own store and journal, same token) is someone else', async () => {
+    const { store, client, f, p, a, common, edit, server } = setup();
+    const read = await store.get(f.id);
+    // a second MCP server: same client credentials, its own replica store
+    const second = new ReplicaStore(client);
+    const theirs = await executeWrite({
+      ...common,
+      store: second,
+      journal: null,
+      plan: planEdit(await second.get(f.id), {
+        pageId: p,
+        ops: [{ op: 'set', ids: [a.id], props: { fills: fill('#ff0000') } }],
+      }),
+    });
+    expect(theirs.status).toBe('written');
+    // ours learns it from the lagged row of its next write: still someone else's
+    const first = await executeWrite({
+      ...common,
+      plan: await edit([{ op: 'rename', ids: [a.id], name: 'Mine' }]),
+    });
+    expect(first.status).toBe('written');
+    const plan = await edit([{ op: 'set', ids: [a.id], props: { fills: fill('#00ff00') } }]);
+    const res = await executeWrite({ ...common, plan, basedOn: read.revn });
+    expect(res.status).toBe('refused');
+    expect(res.failedPreconditions[0]!.reason).toMatch(
+      /\(Mine\) was changed by someone else .*→ #ff0000/,
+    );
+    expect(server()[a.id]!['fills']).toEqual(fill('#ff0000'));
+  });
+
   it('a layer deleted since the read is a conflict', async () => {
     const { store, client, f, p, a, b, common, edit } = setup();
     const read = await store.get(f.id);
