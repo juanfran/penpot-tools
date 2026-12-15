@@ -20,7 +20,7 @@ const PROJECT = 'penpot-verify';
 const PORT = process.env.PPV_PORT ?? '9101';
 const VERSION = process.env.PPV_PENPOT_VERSION ?? '2.19.5';
 const BASE = `http://localhost:${PORT}`;
-const VERIFY_DIR = process.env.PPV_DIR ?? path.join(REPO, 'tmp/verify');
+const VERIFY_DIR = path.resolve(process.env.PPV_DIR ?? path.join(REPO, 'tmp/verify'));
 const INSTANCE_FILE = path.join(VERIFY_DIR, '.instance.json');
 const BOT = { fullname: 'Verify Bot', email: 'verify@example.com', password: 'Verify-penpot-123!' };
 
