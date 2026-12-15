@@ -1736,6 +1736,35 @@ describe('upload_media', () => {
     }
   });
 
+  it('font given with an image: uploaded as an image, with a warning that font was ignored', async () => {
+    await setup();
+    const dir = await mkdtemp(join(tmpdir(), 'mcp-media-'));
+    try {
+      const png = join(dir, 'pic.png');
+      await writeFile(
+        png,
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]),
+      );
+      const dry = await h!.callTool('upload_media', {
+        paths: [png],
+        font: { family: 'Evil' },
+        dryRun: true,
+      });
+      expect(dry.text).toMatch(
+        /warning: font applies to font files only and was ignored for it: .*pic\.png is an image\. To upload a font/,
+      );
+      const res = await h!.callTool('upload_media', { paths: [png], font: { family: 'Evil' } });
+      expect(res.isError, res.text).toBe(false);
+      expect(res.text).toMatch(/penpot-media:/);
+      expect(res.text).toMatch(/warning: font .*pic\.png is an image, uploaded as an image\./);
+      // no font: no warning
+      const plain = await h!.callTool('upload_media', { paths: [png] });
+      expect(plain.text).not.toMatch(/warning/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('uploads fonts to the file team: names from the font, a known family gets a variant, a known variant is skipped', async () => {
     await setup();
     const team = '7e7e7e7e-0000-4000-8000-000000000001';

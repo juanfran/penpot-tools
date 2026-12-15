@@ -74,12 +74,15 @@ export function registerUploadMediaTool(server: McpServer): void {
       const lines: string[] = [];
       let okCount = 0;
       let images = 0;
+      /** Images among the sources (dry run included): `font` does not apply to them. */
+      const imageSrcs: string[] = [];
       const fonts: Array<{ src: string; name: string; bytes: Uint8Array; type: FontMime }> = [];
       for (const src of paths) {
         try {
           const { bytes, name } = await readSource(src);
           const image = sniffImageType(bytes);
           if (image) {
+            imageSrcs.push(src);
             if (bytes.length > IMAGE_LIMITS.perImage)
               throw new Error(`an image larger than ${IMAGE_LIMITS.perImage / 1024 / 1024} MB`);
             if (!ctx.client.uploadMedia) throw new Error(CANNOT_UPLOAD);
@@ -123,6 +126,15 @@ export function registerUploadMediaTool(server: McpServer): void {
         const r = await uploadFonts(ctx, ids.fileId, fonts, font, dryRun === true);
         okCount += r.ok;
         lines.push(...r.lines);
+      }
+      if (font && imageSrcs.length) {
+        const which =
+          imageSrcs.length === 1
+            ? `${imageSrcs[0]} is an image`
+            : `${imageSrcs.length} sources are images (${imageSrcs.slice(0, 3).join(', ')}${imageSrcs.length > 3 ? ', …' : ''})`;
+        lines.push(
+          `warning: font applies to font files only and was ignored for ${imageSrcs.length === 1 ? 'it' : 'them'}: ${which}${dryRun ? '' : ', uploaded as an image'}. To upload a font, pass its TTF, OTF, WOFF or WOFF2 file.`,
+        );
       }
       if (images && !dryRun) {
         // uploading to a file is writing to it: the session's working file
