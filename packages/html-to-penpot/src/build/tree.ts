@@ -724,6 +724,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         svgItem['layoutItemVSizing'] = 'fix';
       }
       Object.assign(root, flags, svgItem);
+      if (layoutParent && root.type !== 'frame') keepSvgBox(root, box, warn);
       if (root.type === 'group') groupIds.push(root.id);
       for (const s of res.shapes) {
         if (s['type'] === 'group' && s !== root) groupIds.push(s['id'] as Uuid);
@@ -1285,4 +1286,55 @@ function shortSrc(src: string): string {
     : src.length > 80
       ? `${src.slice(0, 77)}…`
       : src;
+}
+
+/**
+ * A bare path / group standing for an `<svg>` (`data-type="path"`) in a
+ * flex / grid board: Penpot lays it out by its drawing's bounds, the browser
+ * by the svg's box (a 20×20 icon whose arrow is 11.67×10 made its button
+ * 110×32 instead of 118×36). The space of the viewport around the drawing
+ * becomes the layer's margins (added to its own), so the layout takes the
+ * svg's box; on an axis that is not fixed (`data-sizing`) the drawing's
+ * bounds stay its box, warned.
+ */
+function keepSvgBox(
+  root: ShapeRecord,
+  box: { x: number; y: number; width: number; height: number },
+  warn: (m: string) => void,
+): void {
+  const sel = root['selrect'] as
+    | { x: number; y: number; width: number; height: number }
+    | undefined;
+  if (!sel) return;
+  const r = (v: number) => Math.round(v * 1000) / 1000;
+  const gap = {
+    m1: r(sel.y - box.y),
+    m2: r(box.x + box.width - (sel.x + sel.width)),
+    m3: r(box.y + box.height - (sel.y + sel.height)),
+    m4: r(sel.x - box.x),
+  };
+  const fixH = root['layoutItemHSizing'] === 'fix';
+  const fixV = root['layoutItemVSizing'] === 'fix';
+  if (!fixH) gap.m2 = gap.m4 = 0;
+  if (!fixV) gap.m1 = gap.m3 = 0;
+  if ((!fixH && r(box.width - sel.width)) || (!fixV && r(box.height - sel.height)))
+    warn(
+      `a bare ${String(root.type)} (data-type) is laid out by its drawing's bounds (${r(sel.width)}×${r(sel.height)}), not the svg's box (${r(box.width)}×${r(box.height)}), on an axis that is not fixed; drop data-type to keep the svg's box as a board`,
+    );
+  if (!gap.m1 && !gap.m2 && !gap.m3 && !gap.m4) return;
+  const own = (root['layoutItemMargin'] as typeof gap | undefined) ?? {
+    m1: 0,
+    m2: 0,
+    m3: 0,
+    m4: 0,
+  };
+  const m = {
+    m1: r(own.m1 + gap.m1),
+    m2: r(own.m2 + gap.m2),
+    m3: r(own.m3 + gap.m3),
+    m4: r(own.m4 + gap.m4),
+  };
+  root['layoutItemMargin'] = m;
+  root['layoutItemMarginType'] =
+    m.m1 === m.m2 && m.m2 === m.m3 && m.m3 === m.m4 ? 'simple' : 'multiple';
 }
