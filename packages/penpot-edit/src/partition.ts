@@ -8,7 +8,9 @@
  * dropped shape…) are dropped transitively. `reg-objects` only loses the
  * dropped ids. Deleting a shape also depends on its whole subtree: if any
  * descendant changed since it was read, the delete is dropped rather than
- * taking that change with it.
+ * taking that change with it; and when a delete is dropped, the deletes of
+ * its descendants in the same batch are dropped too (undoing an instantiate
+ * whose copy was renamed since keeps the copy whole, not an empty root).
  *
  * The caller then checks the reduced plan structurally (see `simulate`) and
  * refuses everything if it would leave the tree inconsistent.
@@ -138,15 +140,43 @@ export function partitionChanges(
 ): PartitionResult {
   const blocked = new Map<string, string>([...failedKeys].map((k) => [k, 'precondition failed']));
   const deps = changes.map((c) => changeDeps(file, c));
+  // del-obj → the del-objs of the same batch that delete one of its ancestors
+  const delAt = new Map<string, number>();
+  changes.forEach((c, i) => {
+    if (c.type === 'del-obj') delAt.set(shapeKey(c.pageId, c.id), i);
+  });
+  const deletedAncestors = changes.map((c) => {
+    if (c.type !== 'del-obj' || !c.pageId) return [] as number[];
+    const objects = (file.data.pagesIndex[c.pageId]?.objects ?? {}) as Objects;
+    const out: number[] = [];
+    let p = objects[c.id]?.parentId;
+    for (let n = 0; p && p !== ROOT_ID && n < 1000; n++) {
+      const j = delAt.get(shapeKey(c.pageId, p));
+      if (j !== undefined) out.push(j);
+      p = objects[p]?.parentId;
+    }
+    return out;
+  });
   const droppedAt = new Map<number, string>();
   let changed = true;
   while (changed) {
     changed = false;
     changes.forEach((c, i) => {
       if (droppedAt.has(i) || c.type === 'reg-objects') return;
+      const kept = deletedAncestors[i]!.find((j) => droppedAt.has(j));
+      if (kept !== undefined) {
+        const parent = (changes[kept] as unknown as Rec)['id'];
+        droppedAt.set(i, `its ancestor ${String(parent)} is not deleted (${droppedAt.get(kept)})`);
+        changed = true;
+        for (const k of deps[i]!.creates)
+          if (!blocked.has(k)) blocked.set(k, `its change #${i} was dropped`);
+        return;
+      }
       const hit = deps[i]!.refs.find((r) => blocked.has(r));
       if (hit === undefined) return;
       droppedAt.set(i, `depends on ${hit.split('|').slice(1).join(' ')} (${blocked.get(hit)})`);
+      // a dropped delete can drop its descendants' deletes on the next pass
+      if (c.type === 'del-obj') changed = true;
       for (const k of deps[i]!.creates) {
         if (!blocked.has(k)) {
           blocked.set(k, `its change #${i} was dropped`);
