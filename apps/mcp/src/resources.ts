@@ -260,8 +260,8 @@ layer each, its last flex items, next free grid cells, on top elsewhere;
 lines end with the bounds (\`at x,y w×h\`). In a flex/grid target \`flex:1\`,
 \`align-self:stretch\`, \`%\` fill. Put \`data-name\` on every element. Use
 flex/grid for structure, \`position:absolute\` for overlaps; later siblings
-paint on top. \`<style>\` blocks work, external CSS and scripts don't;
-Google and Penpot fonts load. No CSS reset: as a browser shows it.
+paint on top. \`<style>\` blocks work; external CSS, Tailwind classes
+(warned) and scripts don't. Google and Penpot fonts load. No CSS reset: as a browser shows it.
 
 ## Images and fonts
 
