@@ -378,7 +378,9 @@ rows / 20000 cells per grid.
   (cross axis), hug = no length (main axis) / \`fit-content\` (cross axis);
   auto-width texts have no width/height, auto-height texts no height. Keep it
   that way: a hugging board then grows with its content instead of wrapping.
-  A px \`width\` / \`height\` on a hugging layer (a copy too) fixes that axis at it.
+  A px \`width\` / \`height\` (or, in a flex parent, a px \`flex-basis\` /
+  \`flex: 0 0 260px\` on its main axis) on a hugging layer (a copy too) fixes
+  that axis at it.
 - An empty flex board
   is created 1px on the axes it hugs and grows with the children you add
   (give it a width/height to reserve space).
@@ -459,7 +461,13 @@ nested \`data-component\` swaps that nested copy (keeping its overrides, as
 stays so; \`color\` on it recolours the new one); nest overrides inside it to
 reach its layers. A px size on a copy resizes it through its children's
 constraints (scale, left/right, center…; an svg / icon main's layers scale);
-layers a resize leaves outside are warned. Text directly on the element fills a copy with one text.
+layers a resize leaves outside are warned. A copy keeps \`flex-basis\` like a
+board (px = fixed at it, \`flex:1\` = fill); \`padding\`, \`gap\`, \`align-items\`,
+\`justify-content\`, \`flex-direction\`, \`overflow\` (and \`display:flex\` on a copy
+without layout) on the copy or a board inside are overrides that a sync keeps;
+any other CSS on a copy is warned, never dropped silently. An auto-width text
+running into a fixed copy's padding is warned (Penpot does not wrap it).
+Text directly on the element fills a copy with one text.
 Unknown components (made as plain layers) and layers are warned. One write;
 the response lists \`copies: "Day" ×7 (Day cell / State=Default) · 9 overrides\`.
 

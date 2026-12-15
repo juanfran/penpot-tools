@@ -180,7 +180,7 @@ emits round-trips. Changed or new declarations must map to Penpot:
 | `margin*` on a flex/grid child                                                                                                                                                                                                                                                 | `layoutItemMargin` (negative too; on a layer left `fill` warned: Penpot's fill stays inside a fixed board's padding; a cross-start margin in a `stretch` board stores the board `start`, warned: Penpot's SVG-renderer layout drops it under `stretch`)                                                                                     |
 | `flex:1`, `width:100%` (flex child)                                                                                                                                                                                                                                            | `fill` sizing (when `data-sizing` is unchanged)                                                                                                                                                                                                                                                                                             |
 | A new child of a grid board without a size (or `auto`)                                                                                                                                                                                                                         | `fill` on the axes its cell stretches (`justify-self` / `align-self`, else the grid's `justify-items` / `align-items`: `stretch` / `normal`), as the import; never `auto` on a layer with no content (a rect)                                                                                                                               |
-| A px `width` / `height` changed on a hugging layer (`data-sizing` `auto` on that axis, unchanged; a copy too)                                                                                                                                                                  | `fix` sizing at that length, as resizing it in the editor                                                                                                                                                                                                                                                                                   |
+| A px `width` / `height` changed on a hugging layer (`data-sizing` `auto` on that axis, unchanged; a copy too), or a px `flex-basis` (`flex: 0 0 260px`) on a flex parent's main axis                                                                                           | `fix` sizing at that length, as resizing it in the editor                                                                                                                                                                                                                                                                                   |
 | `min-/max-width/height`, `z-index`, `align-self`, `position:absolute` on a flex child (a min / max outside a flex / grid board: not stored, warned; the layer keeps the browser's clamped box)                                                                                 | `layoutItemMin*/Max*` (px; a new layer's `%` is resolved as the import does: on a `fill` axis against the parent's content box, noted; `width:<px>; max-width:100%` clamped across the line is `fill` capped at the length; an existing layer's `%` is not stored, warned), `layoutItemZIndex`, `layoutItemAlignSelf`, `layoutItemAbsolute` |
 | `left/top/width/height/right/bottom`, `inset`, `translate()`                                                                                                                                                                                                                   | geometry, by measurement                                                                                                                                                                                                                                                                                                                    |
 | `rotate()`                                                                                                                                                                                                                                                                     | `rotation` (+ transform, points)                                                                                                                                                                                                                                                                                                            |
@@ -330,11 +330,26 @@ a copy of that component, where the element sits:
    `planInstantiate` (same id, parent and index — grid cells keep it — at
    the slot's position), and plans on the copy with the components planners:
    - root, one `planOverride`: layout-item sizing from the CSS (`flex:1`,
-     `align-self:stretch`, `%` = fill; px width/height = fix and resize;
-     nothing = the copy's own; outside a layout parent a px size on a copy
-     whose main hugs makes that axis fix, else the hug shrinks it back),
+     `align-self:stretch`, `%` = fill; px width/height = fix and resize, and
+     so is a px `flex-basis` (longhand or `flex: 0 0 260px`, inline or a
+     class) on a flex parent's main axis, as html-to-penpot sizes a board;
+     a `%` basis is warned; nothing = the copy's own; outside a layout
+     parent a px size on a copy whose main hugs makes that axis fix, else
+     the hug shrinks it back; a min / max there is warned),
      margins, absolute, z-index, align-self,
-     min/max, `data-name` (rename), `data-hidden`, paint;
+     min/max, `data-name` (rename), `data-hidden`, paint, and its box
+     (`boxAttrs`, also on boards inside the copy): `padding*`, `gap` /
+     `row-gap` / `column-gap`, `flex-direction`, `flex-wrap`,
+     `align-items` / `-content`, `justify-content` / `-items`, `overflow`
+     are overrides (touched `layout-padding`, `layout-gap`, … groups, so a
+     sync keeps them); only what is written changes (`padding-left` alone
+     keeps the other sides). `display:flex` adds a layout to a copy without
+     one; any other layout change (`display:grid` on a flex copy, `block`
+     on one with a layout, `none`) and layout properties on a board without
+     layout are warned. Text styles go to the copy's text when text is
+     written on the element. Any other CSS on the root (`cursor`,
+     `aspect-ratio`, `order`…) is warned: nothing on a copy is dropped
+     silently;
    - children with `data-name` (a layer name or `A / B` path of the main, as
      `mapOverrides`; nested `data-name`s form the path): text (the patch
      planner's `editTextContent` on paragraphs that inherit the stored

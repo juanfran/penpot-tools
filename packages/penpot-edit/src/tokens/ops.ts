@@ -139,9 +139,30 @@ export type TokenOp =
       activate?: boolean;
     } & DtcgReadOptions);
 
+/**
+ * How the caller's own interface spells the remedies `import-dtcg` warnings
+ * suggest (the MCP's op fields by default; the CLI passes its flags).
+ */
+export interface TokenHints {
+  /** Switch the imported sets on by hand: `activate: true`. */
+  activate: string;
+  /** Add sets to a theme: `update-theme {theme, addSets}`. */
+  addToTheme: string;
+  /** Turn a theme back on: `activate-theme`. */
+  activateTheme: string;
+}
+
+export const MCP_TOKEN_HINTS: TokenHints = {
+  activate: 'activate: true',
+  addToTheme: 'update-theme {theme, addSets}',
+  activateTheme: 'activate-theme',
+};
+
 export interface PlanTokensOptions {
   /** Re-write applied token values into shapes after value / activation changes. Default true. */
   propagate?: boolean;
+  /** Wording of the remedies warnings suggest (default `MCP_TOKEN_HINTS`). */
+  hints?: TokenHints;
   catalog?: FontCatalog;
   /**
    * Index of the first op in the caller's whole batch (messages say `op #N`,
@@ -163,7 +184,7 @@ export function planTokens(
     b.label = base !== undefined || list.length > 1 ? `op #${(base ?? 0) + i} (${op.op})` : '';
     let may = false;
     const noop = b.track((base ?? 0) + i, opLabel(op), () => {
-      may = runOp(b, op);
+      may = runOp(b, op, opts.hints ?? MCP_TOKEN_HINTS);
     });
     if (may && !noop) valuesMayChange = true;
   });
@@ -366,7 +387,7 @@ function warnIfInactive(b: PlanBuilder, set: TokenSetModel, what: string): void 
 // Op runners. Return true when resolved values may have changed.
 // ---------------------------------------------------------------------------
 
-function runOp(b: PlanBuilder, op: TokenOp): boolean {
+function runOp(b: PlanBuilder, op: TokenOp, hints: TokenHints): boolean {
   switch (op.op) {
     case 'create-token':
       createToken(b, op, op.set);
@@ -439,7 +460,7 @@ function runOp(b: PlanBuilder, op: TokenOp): boolean {
       return emitStatus(b, next);
     }
     case 'import-dtcg':
-      importDtcg(b, op);
+      importDtcg(b, op, hints);
       return true;
     default:
       // A typo or an apply/unapply op (those go through planApplyToken) must
@@ -827,7 +848,11 @@ function updateTheme(b: PlanBuilder, op: Extract<TokenOp, { op: 'update-theme' }
   return false;
 }
 
-function importDtcg(b: PlanBuilder, op: Extract<TokenOp, { op: 'import-dtcg' }>): void {
+function importDtcg(
+  b: PlanBuilder,
+  op: Extract<TokenOp, { op: 'import-dtcg' }>,
+  hints: TokenHints,
+): void {
   const doc = readDtcg(op.json, {
     ...(op.format ? { format: op.format } : {}),
     ...(op.setName ? { setName: op.setName } : {}),
@@ -916,7 +941,7 @@ function importDtcg(b: PlanBuilder, op: Extract<TokenOp, { op: 'import-dtcg' }>)
     if (!before.activeThemeIds.length || st.activeThemeIds.length) return;
     const kept = before.activeSetIds.filter((id) => st.activeSetIds.includes(id));
     b.warn(
-      `${what}: as Penpot's set toggle, that turned off the active theme(s) ${themeNames(before.activeThemeIds)}${kept.length ? ` (the sets they had on stay on: ${setNames(kept)})` : ''}. To keep a theme in charge instead, add the set(s) to it (update-theme {theme, addSets}) and activate-theme`,
+      `${what}: as Penpot's set toggle, that turned off the active theme(s) ${themeNames(before.activeThemeIds)}${kept.length ? ` (the sets they had on stay on: ${setNames(kept)})` : ''}. To keep a theme in charge instead, add the set(s) to it (${hints.addToTheme}) and turn it back on (${hints.activateTheme})`,
     );
   };
   const fromMetadata = doc.activeThemes.length > 0 || doc.activeSets.length > 0;
@@ -952,8 +977,8 @@ function importDtcg(b: PlanBuilder, op: Extract<TokenOp, { op: 'import-dtcg' }>)
     if (off.length)
       b.warn(
         before.activeThemeIds.length
-          ? `set(s) ${setNames(off.map((s) => s.id))} left inactive: the active theme(s) ${themeNames(before.activeThemeIds)} decide which sets are on. activate: true switches them on by hand (and turns the themes off, as Penpot's set toggle), or add them to a theme (update-theme {theme, addSets})`
-          : `set(s) ${setNames(off.map((s) => s.id))} left inactive (the document has no $metadata active sets): activate: true switches them on`,
+          ? `set(s) ${setNames(off.map((s) => s.id))} left inactive: the active theme(s) ${themeNames(before.activeThemeIds)} decide which sets are on. ${hints.activate} switches them on by hand (and turns the themes off, as Penpot's set toggle), or add them to a theme (${hints.addToTheme})`
+          : `set(s) ${setNames(off.map((s) => s.id))} left inactive (the document has no $metadata active sets): ${hints.activate} switches them on`,
       );
   }
   b.warn(

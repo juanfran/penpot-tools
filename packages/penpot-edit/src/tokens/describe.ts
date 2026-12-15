@@ -20,6 +20,33 @@ const list = (xs: readonly string[]) =>
 
 const show = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v));
 
+const quoted = (v: string | undefined) => (v ? `"${v}"` : '(none)');
+
+/**
+ * The ids of `after` that changed place relative to `before` (same ids, other
+ * order): those outside a longest common subsequence, i.e. the fewest moves.
+ */
+function movedIds<T extends string>(before: readonly T[], after: readonly T[]): T[] {
+  if (before.join('|') === after.join('|')) return [];
+  const n = before.length;
+  const m = after.length;
+  const L: number[][] = Array.from({ length: n + 1 }, () => Array.from({ length: m + 1 }, () => 0));
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--)
+      L[i]![j] =
+        before[i] === after[j] ? L[i + 1]![j + 1]! + 1 : Math.max(L[i + 1]![j]!, L[i]![j + 1]!);
+  const kept = new Set<T>();
+  for (let i = 0, j = 0; i < n && j < m; ) {
+    if (before[i] === after[j]) {
+      kept.add(before[i]!);
+      i++;
+      j++;
+    } else if (L[i + 1]![j]! >= L[i]![j + 1]!) i++;
+    else j++;
+  }
+  return after.filter((id) => !kept.has(id));
+}
+
 export function tokenLibraryDiff(pre: ReplicaFile, post: ReplicaFile): string[] {
   const a = pre.tokens ?? { sets: [], themes: [], activeThemes: [] };
   const b = post.tokens ?? { sets: [], themes: [], activeThemes: [] };
@@ -42,6 +69,10 @@ export function tokenLibraryDiff(pre: ReplicaFile, post: ReplicaFile): string[] 
     const was = setsA.get(s.id);
     if (!was) continue;
     if (was.name !== s.name) out.push(`~ set "${was.name}" → "${s.name}"`);
+    if ((was.description ?? '') !== (s.description ?? ''))
+      out.push(
+        `~ set "${s.name}" description: ${quoted(was.description)} → ${quoted(s.description)}`,
+      );
     const tokA = new Map(was.tokens.map((t) => [t.id, t]));
     const tokB = new Map(s.tokens.map((t) => [t.id, t]));
     const plus = s.tokens.filter((t) => !tokA.has(t.id)).map((t) => t.name);
@@ -85,9 +116,15 @@ export function tokenLibraryDiff(pre: ReplicaFile, post: ReplicaFile): string[] 
         : `~ theme "${themePathOf(t)}"`,
     );
   }
-  // order of sets (move-set) without other change: one line
-  const order = (f: typeof a) => f.sets.map((s) => s.id).join('|');
-  if (!added.length && !removed.length && order(a) !== order(b)) out.push('~ set order');
+  // order of the sets both have (move-set; an undo puts a set back where it was)
+  const moved = movedIds(
+    a.sets.filter((s) => setsB.has(s.id)).map((s) => s.id),
+    b.sets.filter((s) => setsA.has(s.id)).map((s) => s.id),
+  );
+  if (moved.length)
+    out.push(
+      `~ set order: ${list(moved.map((id) => setsB.get(id)!.name))} moved (now ${list(b.sets.map((s) => s.name))})`,
+    );
   const sa = effectiveStatus(pre);
   const sb = effectiveStatus(post);
   const themeNames = (ids: readonly string[], lib: typeof a) =>

@@ -74,9 +74,11 @@ export {
 } from './link-matching.ts';
 export {
   planTokens,
+  MCP_TOKEN_HINTS,
   type TokenOp,
   type TokenInput,
   type PlanTokensOptions,
+  type TokenHints,
   type SetRef,
   type ThemeRef,
 } from './ops.ts';
