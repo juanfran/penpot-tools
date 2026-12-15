@@ -17,7 +17,7 @@ import {
 import type { PenpotClient } from '../client/client.ts';
 import { captureEntityPrecondition } from '../preconditions.ts';
 import { applyChanges } from '../apply/index.ts';
-import { checkPluginData } from '../ops/props.ts';
+import { checkPluginData, pluginDataEdits } from '../plugin-data.ts';
 import { finalizePlan, PlanError, runLabelled } from '../ops/context.ts';
 import type { Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
 
@@ -52,9 +52,15 @@ export type PageOp =
   | { op: 'remove-guide'; pageId: Uuid; id?: Uuid; board?: Uuid; all?: boolean }
   | {
       op: 'set-plugin-data';
-      /** `page` (default: `pageId`) or the whole `file`. */
-      scope?: 'page' | 'file';
+      /**
+       * `page` (default: `pageId`), the whole `file`, or a local library
+       * `color` / `typography` / `component` (`id`).
+       */
+      scope?: 'page' | 'file' | 'color' | 'typography' | 'component';
       pageId?: Uuid;
+      /** The library entry (scope color / typography / component). */
+      id?: Uuid;
+      /** Namespace → key → value: a plain namespace is the shared one plugins read (`plugin-data.ts`). */
       pluginData: Record<string, Record<string, string | null>>;
     };
 
@@ -354,32 +360,69 @@ export function planPages(
       }
       case 'set-plugin-data': {
         const scope = op.scope ?? 'page';
-        if (scope !== 'page' && scope !== 'file') fail("scope: expected 'page' or 'file'");
+        const LIB = {
+          color: 'colors',
+          typography: 'typographies',
+          component: 'components',
+        } as const;
+        if (scope !== 'page' && scope !== 'file' && !(scope in LIB))
+          fail("scope: expected 'page', 'file', 'color', 'typography' or 'component'");
         checkPluginData({ fail }, op.pluginData, 'pluginData');
-        let cur: Record<string, Record<string, string>>;
+        let cur: unknown;
+        let where: string;
+        let objId: Uuid | undefined;
         if (scope === 'page') {
           if (!op.pageId) fail('pageId: required for scope page');
-          cur = (page(op.pageId!)['pluginData'] ?? {}) as typeof cur;
-        } else cur = ((work.data as unknown as Rec)['pluginData'] ?? {}) as typeof cur;
-        let n = 0;
-        for (const [ns, keys] of Object.entries(op.pluginData)) {
-          for (const [key, value] of Object.entries(keys)) {
-            if ((cur[ns]?.[key] ?? null) === value) continue;
-            emit({
-              type: 'set-plugin-data',
-              objectType: scope,
-              ...(scope === 'page' ? { objectId: op.pageId } : {}),
-              namespace: ns,
-              key,
-              value,
-            } as unknown as Change);
-            n++;
-          }
+          cur = page(op.pageId!)['pluginData'];
+          where = `page ${nameOf(op.pageId!)}`;
+        } else if (scope === 'file') {
+          cur = (work.data as unknown as Rec)['pluginData'];
+          where = 'the file';
+        } else {
+          const kind = scope as keyof typeof LIB;
+          const entries = Object.values(
+            ((work.data as unknown as Rec)[LIB[kind]] ?? {}) as Record<string, Rec>,
+          ).filter((e) => !e['deleted']);
+          const lists =
+            kind === 'component' ? 'list_assets kind components' : 'get_page_tokens (library)';
+          if (!op.id)
+            fail(
+              `id: required for scope ${kind} (the ${kind}'s id, name or "path / name"; ${lists} lists them)`,
+            );
+          const full = (e: Rec) => {
+            const path = String(e['path'] ?? '').trim();
+            return path ? `${path} / ${String(e['name'])}` : String(e['name']);
+          };
+          const ref = String(op.id).trim();
+          const byId = entries.find((e) => e['id'] === ref);
+          const named = byId ? [byId] : entries.filter((e) => full(e) === ref || e['name'] === ref);
+          if (named.length > 1)
+            fail(
+              `id: ${named.length} local ${kind}s are named ${JSON.stringify(ref)} (${named.map((e) => `"${full(e)}" ${String(e['id'])}`).join(', ')}): pass the id or "path / name"`,
+            );
+          const entry = named[0];
+          if (!entry)
+            fail(
+              `id: no local ${kind} ${JSON.stringify(ref)} in this file (plugin data goes on the file's own library entries; ${lists} lists them)`,
+            );
+          objId = entry!['id'] as Uuid;
+          cur = entry!['pluginData'];
+          where = `${kind} ${JSON.stringify(String(entry!['name'] ?? op.id))}`;
         }
+        const edits = pluginDataEdits(cur, op.pluginData);
+        for (const e of edits)
+          emit({
+            type: 'set-plugin-data',
+            objectType: scope,
+            ...(scope === 'page'
+              ? { objectId: op.pageId }
+              : scope === 'file'
+                ? {}
+                : { objectId: objId }),
+            ...e,
+          } as unknown as Change);
         if (scope === 'page') pages.push(op.pageId!);
-        say(
-          `${n} plugin data key(s) set on ${scope === 'page' ? `page ${nameOf(op.pageId!)}` : 'the file'}`,
-        );
+        say(`${edits.length} plugin data key(s) set on ${where!}`);
         break;
       }
       default:

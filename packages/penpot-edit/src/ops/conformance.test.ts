@@ -386,7 +386,7 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
       ]),
     );
     expect((g.after.data as unknown as Rec)['pluginData']).toEqual({
-      'pt-test': { seed: '1', file: '{"a":1}' },
+      'shared/pt-test': { seed: '1', file: '{"a":1}' },
     });
 
     // keep the guides for the edit batch below (writeAndCheck undid them)
@@ -420,9 +420,9 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
     const objs = after.data.pagesIndex[pageId]!.objects as unknown as Record<string, Rec>;
     expect(objs[s['card']!.id]).toMatchObject({ flipX: true });
     expect(objs[s['card']!.id]!['grids']).toHaveLength(2);
-    expect(objs[s['card']!.id]!['pluginData']).toEqual({ 'pt-test': { role: 'card' } });
+    expect(objs[s['card']!.id]!['pluginData']).toEqual({ 'shared/pt-test': { role: 'card' } });
     expect(objs[s['title']!.id]!['pluginData']).toEqual({
-      'pt-test': { seed: '1', role: 'title' },
+      'shared/pt-test': { seed: '1', role: 'title' },
     });
     // the card's guide followed its move (board-relative 24 stays 24 + the card's y)
     const cardGuide = Object.values(

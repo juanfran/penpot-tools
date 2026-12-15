@@ -1012,6 +1012,20 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       opacity: 1,
     });
     expect(colors[grad]).toMatchObject({ id: grad, name: 'Fade', gradient });
+    // plugin data on a library colour, under the namespaced keyword plugins read
+    await send([
+      {
+        type: 'set-plugin-data',
+        objectType: 'color',
+        objectId: solid,
+        namespace: 'shared/pt-test',
+        key: 'k',
+        value: 'color-v',
+      },
+    ] as Change[]);
+    expect(data(await read())['colors'][solid]['pluginData']).toEqual({
+      'shared/pt-test': { k: 'color-v' },
+    });
     await send([
       {
         type: 'mod-color',

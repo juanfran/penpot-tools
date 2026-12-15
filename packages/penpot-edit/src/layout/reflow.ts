@@ -80,7 +80,8 @@ export interface MeasureOutput {
  */
 export type TextMeasurer = (
   inputs: MeasureInput[],
-  opts?: { renderer?: EditorRenderer },
+  /** `teamId`: the file's team, whose own fonts the texts may use. */
+  opts?: { renderer?: EditorRenderer; teamId?: string },
 ) => Promise<MeasureOutput[]>;
 
 export interface ReflowOptions {
@@ -93,6 +94,8 @@ export interface ReflowOptions {
   renderer?: EditorRenderer;
   /** Rounds of layout + text measurement before giving up. Default 24. */
   maxRounds?: number;
+  /** The file's team, passed to `measureText` (its team fonts). */
+  teamId?: string;
 }
 
 /** What one board's layout changed: its items moved/resized, and whether it re-hugged. */
@@ -743,7 +746,7 @@ export class LayoutWork {
     try {
       res = await measure(
         jobs.map((j) => j.input),
-        { renderer: this.renderer },
+        { renderer: this.renderer, ...(this.opts.teamId ? { teamId: this.opts.teamId } : {}) },
       );
     } catch (err) {
       this.warn(`texts resized by the layout could not be measured (${(err as Error).message})`);

@@ -133,7 +133,10 @@ params}`; missing params come from the page's default grid of that type,
   at 0.1; square: 16, #59B9E2 at 0.4). Not on other shapes (skipped, warned).
 - `pluginData`: `{namespace: {key: string | null}}`, merged key by key
   (`null` removes a key; Penpot leaves the namespace as `{}`), sent as
-  `set-plugin-data` changes. Namespaces are keywords kept as written.
+  `set-plugin-data` changes. A plain namespace `x` is stored as `:shared/x`
+  (what `getSharedPluginData("x", key)` reads), a UUID as `:plugin/<uuid>`
+  (that plugin's `getPluginData`), `shared/…` / `plugin/…` as written, and
+  `":name"` as the bare keyword `:name` (`plugin-data.ts`).
 - `exports`: the list of export presets (each `{type, scale?, suffix?}`, the
   editor's defaults filled); `hideInViewer` (boards; "Show in view mode" off).
 - `appliedTokens`: merged key by key (`null` removes a key); names only — the

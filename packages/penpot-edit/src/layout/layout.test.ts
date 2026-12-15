@@ -450,6 +450,48 @@ describe('withLayout', () => {
     ]);
   });
 
+  // a text in a team font measured with the fallback renders squeezed: the
+  // measurer is told whose fonts the file may use
+  it("the measurer gets the file's team (its own fonts)", async () => {
+    const f = makeFile();
+    (f as { teamId?: string }).teamId = 'team-1';
+    const col = rowBoard({ name: 'Col', layoutFlexDir: 'column', width: 200, height: 100 });
+    const t = {
+      ...rect({
+        name: 'T',
+        x: 10,
+        y: 10,
+        width: 50,
+        height: 20,
+        parentId: col.id,
+        frameId: col.id,
+      }),
+      type: 'text',
+      growType: 'auto-height',
+      layoutItemHSizing: 'fill',
+      content: { type: 'root', children: [] },
+      positionData: [{ x: 10, y: 30, width: 40, height: 20, text: 'x' }],
+    } as unknown as Shape;
+    seed(f, f.pageId, [col, t]);
+    const seen: Array<string | undefined> = [];
+    await withLayout(
+      f,
+      [mod(f.pageId, col.id, { layoutPadding: { p1: 10, p2: 10, p3: 10, p4: 10 } })],
+      {
+        measureText: async (inputs, o) => {
+          seen.push(o?.teamId);
+          return inputs.map((i) => ({
+            width: i.width ?? 0,
+            height: 20,
+            positionData: [],
+            warnings: [],
+          }));
+        },
+      },
+    );
+    expect(seen).toEqual(['team-1']);
+  });
+
   it('a text edit that keeps the size causes no reflow and keeps the measured position-data', async () => {
     const f = makeFile();
     const row = rowBoard();
