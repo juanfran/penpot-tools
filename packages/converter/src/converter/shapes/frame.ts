@@ -190,6 +190,8 @@ export function renderFrame(
         const cellStyle = mergeStyles(
           cell ? gridCellStyle(cell) : '',
           layoutItemMarginStyle(child),
+          // as a flex item: Penpot clamps a fill / auto grid child too
+          layoutItemMinMaxStyle(child),
         );
         // Reset the flex-child flags this frame may have inherited as a flex
         // item itself: a grid child is sized by its own box, whatever the

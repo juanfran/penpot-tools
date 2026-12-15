@@ -51,6 +51,7 @@ import {
   inactiveSvgPaintNote,
   stretchAlignQuirk,
   textGrowForSizing,
+  resolveBoardFillShares,
 } from '@penpot-tools/html-to-penpot';
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
 import { didYouMeanNames } from '@penpot-tools/penpot-model';
@@ -318,8 +319,11 @@ function splitBoxedText(nodes: MNode[], warnings: string[]): void {
       );
       continue;
     }
-    if (!n.attrs.has(ATTR.id) || n.attrs.get(ATTR.type) !== 'text')
-      splitBoxedText(n.children, warnings);
+    // runs of a text stay runs (a span's background is warned as dropped)
+    const text =
+      n.attrs.get(ATTR.type) === 'text' ||
+      (!n.attrs.has(ATTR.type) && looksLikeText(n) && !hasBoxStyle(n));
+    if (!text) splitBoxedText(n.children, warnings);
   }
 }
 
@@ -1459,6 +1463,10 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
           html = `<div style="width:${fmtPx(size.width)};height:${fmtPx(size.height)};flex:none"></div>`;
           if (h !== 'fill') style.set('width', fmtPx(size.width));
           if (v !== 'fill') style.set('height', fmtPx(size.height));
+          // the placeholder is no min-content: a `fill` layer shrinks as its
+          // CSS says (a flex:1 rect with no content goes down to 0, or its min)
+          if (h === 'fill' && !style.has('min-width')) style.set('min-width', '0');
+          if (v === 'fill' && !style.has('min-height')) style.set('min-height', '0');
           if (t.type === 'text') {
             style.set('min-width', '0');
             style.set('min-height', '0');
@@ -2225,6 +2233,86 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       warnings.push(
         `"${String(board['name'])}": align-items stored as flex-start (draws the same): under stretch Penpot's SVG-renderer layout drops ${t.label}'s cross-start margin or its size in the hug`,
       );
+    }
+  }
+
+  // flex:1 siblings held by a min / max (the import's rule, html-to-penpot
+  // layout/fill-shares.ts): Penpot shares `fill` items from their min size,
+  // CSS from their flex-basis. On every flex board this patch changes the
+  // layout of, the browser's sizes (the new document) are compared with
+  // Penpot's sharing of the patched attributes: the items it held at their
+  // min / max are stored fixed at that size, what still differs is warned.
+  if (newBoxes.size) {
+    const sizingAttr = { h: 'layoutItemHSizing', v: 'layoutItemVSizing' } as const;
+    const layerRec = (t: TNode): Rec | undefined =>
+      t.existing
+        ? ({ ...objects[t.key], ...edits.get(t.key)?.attrs } as Rec)
+        : newShapes.get(t.key)?.[0];
+    for (const bt of newById.values()) {
+      if (finalLayout(bt) !== 'flex') continue;
+      const kids = bt.children;
+      if (
+        bt.existing &&
+        !touched.has(bt.key) &&
+        !kids.some((k) => !k.existing || touched.has(k.key))
+      )
+        continue;
+      const board = layerRec(bt);
+      const bb = newBoxes.get(bt.key);
+      if (!board || !bb) continue;
+      const items: Array<{ t: TNode; rec: Rec; before: Rec }> = [];
+      for (const k of kids) {
+        const rec = layerRec(k);
+        const kb = newBoxes.get(k.key);
+        if (!rec || !kb) continue;
+        items.push({
+          t: k,
+          before: rec,
+          rec: { ...rec, x: kb.x, y: kb.y, width: kb.width, height: kb.height },
+        });
+      }
+      const pad = (board['layoutPadding'] as Partial<Record<string, number>> | undefined) ?? {};
+      resolveBoardFillShares(
+        { ...board, width: bb.width, height: bb.height },
+        items.map((i) => i.rec),
+        {
+          contentSize: (_b, axis) =>
+            axis === 'h'
+              ? bb.width - (pad['p2'] ?? 0) - (pad['p4'] ?? 0)
+              : bb.height - (pad['p1'] ?? 0) - (pad['p3'] ?? 0),
+          // a data-sizing the patch writes is the author's
+          explicit: (r) => {
+            const t = items.find((i) => i.rec === r)?.t;
+            const own = t?.el.attrs.get(ATTR.sizing);
+            if (!t || own === undefined) return false;
+            return !t.existing || baseById.get(t.key)?.el.attrs.get(ATTR.sizing) !== own;
+          },
+          warn: (_b, m) => warnings.push(`${bt.label}: ${m}`),
+        },
+      );
+      for (const { t, rec, before } of items)
+        for (const [axis, key] of Object.entries(sizingAttr) as Array<['h' | 'v', string]>) {
+          if (rec[key] === before[key]) continue;
+          if (!t.existing) {
+            before[key] = rec[key];
+            continue;
+          }
+          edit(t.key).attrs[key] = rec[key];
+          // fixed at the browser's size, also where the stored layout differed
+          const shape = objects[t.key]!;
+          if (shape.type === 'group' || shape.type === 'bool') continue;
+          const d = deltas.get(t.key) ?? { dx: 0, dy: 0, dw: 0, dh: 0 };
+          const cur = boxOf(shape);
+          const miss =
+            axis === 'h'
+              ? (rec['width'] as number) - (cur.width + d.dw)
+              : (rec['height'] as number) - (cur.height + d.dh);
+          if (Math.abs(miss) <= 0.01) continue;
+          const nd = axis === 'h' ? { ...d, dw: d.dw + miss } : { ...d, dh: d.dh + miss };
+          deltas.set(t.key, nd);
+          const p = deltaPatch(shape, nd);
+          if (p) geomEdits.set(t.key, { ...geomEdits.get(t.key), ...p });
+        }
     }
   }
 

@@ -125,6 +125,7 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
 | empty leaf                                            | `rect` (`data-type`: `circle`, `frame`); empty flex/grid → board                                                                                                                                                      |
 | `<img data-penpot-media-id>`                          | `rect` with `fillImage` (`data-type="image"` → `image` shape)                                                                                                                                                         |
 | inline `<svg>`                                        | board with the svg box (no fill, clips like the svg) of `path`/`rect`/`circle` placed by the viewBox (penpot-geom `svgToShapeSpecs`), unnamed ones `<svg name> path` (`… path 2`); `data-type="group"` → legacy group |
+| `<svg data-type="path">` (one shape)                  | that shape alone; in a flex/grid board its layout-item margins add the viewport's space around the drawing, so it lays out with the svg's box (`keepSvgBox`; an axis not fixed by `data-sizing`: the bounds, warned)  |
 
 Inline children with `data-name`/`data-id`/`data-type` stay layers of their
 own unless loose text surrounds them; `data-type="text"` forces one text.
@@ -456,13 +457,20 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
 - **Fill shares** (`layout/fill-shares.ts`, after the sizings are final):
   Penpot grows main-axis `fill` items by equal shares from their min size
   (both layouts), CSS from their flex-basis by flex-grow, freezing the ones a
-  min / max clamps. Per non-wrapping flex board that does not hug its main
-  axis, the browser's sizes are compared with Penpot's sharing (on the
-  browser's content box): when they differ, the `fill` items held at their
-  min (then max) become `fix` at the measured size (a `flex:1` sidebar with
-  `min-width:300px` beside a `flex:1` main: 200 / 300, not 100 / 400); what
-  still differs (unequal flex-grow, a basis, an inactive min) keeps `fill`
-  and is warned per board with both sizes. `data-sizing` is never changed.
+  min / max clamps. Per flex board that does not hug its main axis, the
+  browser's sizes are compared with Penpot's sharing (on the browser's
+  content box): when they differ, the `fill` items held at their min (then
+  max, kept only when it makes nothing worse) become `fix` at the measured
+  size (a `flex:1` sidebar with `min-width:300px` beside a `flex:1` main:
+  200 / 300, not 100 / 400); what still differs (unequal flex-grow, a basis,
+  an inactive min) keeps `fill` and is warned per board with both sizes.
+  A wrapping board is compared line by line: the browser's lines read from
+  its boxes (an item that does not continue the flow starts one), Penpot's
+  broken in layout order by each child's min size (`fill`) or size, margins
+  and gaps (past the main space by 0.01 WASM / 0.5 CLJS); lines that differ
+  are warned with both. `data-sizing` is never changed. The markup patch
+  runs the same check (`resolveBoardFillShares`, exported) on the boards it
+  changes the layout of.
 - **`align-items: stretch` → `start`** (`layout/stretch-align.ts`, after
   the sizings are final): Penpot's CLJS layout (the SVG renderer, a
   profile's default) places a `stretch` board's items without their

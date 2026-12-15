@@ -551,6 +551,19 @@ need 2: 1 row (auto) added after them (…)`), or the one its `grid-row` / `grid
 - Layout is Chromium's flex/grid, not Penpot's; the differential measurement
   keeps unchanged layers exact, but new or re-flowed layers inherit any
   difference between the two engines (none seen in the conformance run).
+  One known difference is handled as import does: `fill` items share a line
+  from their min size in Penpot, from their flex-basis in CSS. On every flex
+  board whose layout the patch changes (new / moved / deleted children, a
+  child's or the board's layout-affecting CSS), html-to-penpot's
+  `resolveBoardFillShares` compares the new document's boxes with Penpot's
+  sharing of the patched attributes (per line when wrapping): the items the
+  browser holds at their min / max are stored `fix` at that size (resized to
+  it when the stored layout had them elsewhere), what still differs is
+  warned with both sizes (`"Row": Penpot shares the space of its fill
+layers…`). A `data-sizing` the patch writes is never changed. In the
+  measured documents a `fill` leaf's size placeholder is no min-content
+  (`min-width:0` on its fill axes unless one is written), so it shrinks as
+  its CSS says.
 - Without `penpot`/`measureText`, edited texts keep their size and lose their
   `position-data` (Penpot lays them out again).
 - A hugging board grows with a text that got longer, but an unchanged text
