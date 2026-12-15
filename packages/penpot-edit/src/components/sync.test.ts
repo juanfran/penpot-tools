@@ -10,6 +10,7 @@ import { executeUndo, executeWrite } from '../execute.ts';
 import { invertChanges } from '../inverse.ts';
 import { Journal } from '../journal.ts';
 import { ReplicaStore } from '../replica.ts';
+import { moveShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
 import { withLayout } from '../layout/index.ts';
 import { simulate } from '../simulate.ts';
 import { FakePenpotClient, frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
@@ -20,7 +21,7 @@ import {
   planInstantiate,
   planOverride,
 } from './index.ts';
-import { syncPlan, tokenAttrsOf, withComponentSync } from './sync.ts';
+import { attrEqual, syncPlan, tokenAttrsOf, withComponentSync } from './sync.ts';
 
 type Rec = Record<string, any>;
 const ch = (c: unknown) => c as Change;
@@ -450,6 +451,93 @@ describe('component sync: a copy text overridden with a longer text (Penpot with
       set(k.pageId, k.mainLabel, { width: 70, height: 30, selrect: sr }),
     ]);
     expect(o[k.label]).toMatchObject({ width: 70, height: 30 });
+  });
+});
+
+/**
+ * `kit()` with b2's label overridden as Penpot's editor writes it
+ * (`change-text`: every leaf carries the paragraph's attrs and a few of its
+ * own, e.g. `lineHeight` 1.2, that the main's leaves do not have).
+ */
+function editorOverride() {
+  const k = kit();
+  const label = k.part(k.ids.b2, 1);
+  const own = structuredClone(content('A much longer label')) as Rec;
+  Object.assign(own['children'][0].children[0].children[0], {
+    lineHeight: '1.2',
+    textAlign: 'left',
+    textDirection: 'ltr',
+    typographyRefId: null,
+  });
+  const file = step(k.file, {
+    changes: [set(k.pageId, label, { content: own })],
+  } as unknown as WritePlan);
+  expect(objectsOf(file, k.pageId)[label]!['touched']).toContain('content-group');
+  const leaf = (o: Record<string, Rec>) =>
+    (o[label]!['content'] as Rec)['children'][0].children[0].children[0] as Rec;
+  return { ...k, file, label, own, leaf };
+}
+
+describe('component sync: a copy text the editor overrode', () => {
+  it('a main edit that leaves its text alone does not rewrite the copy’s text', () => {
+    const k = editorOverride();
+    const red = [{ fillColor: '#FF0000', fillOpacity: 1 }];
+    const { res, o } = synced(k.file, [set(k.pageId, k.ids.bg, { fills: red })]);
+    expect(o[k.label]!['content']).toEqual(k.own);
+    // b2 keeps its own fill and its own text: nothing synced, not listed
+    expect(res.copies.map((c) => c.copyId)).not.toContain(k.ids.b2);
+    expect(res.added.some((c) => (c as Rec)['id'] === k.label)).toBe(false);
+  });
+
+  it('a main moved as a whole syncs nothing', () => {
+    const k = editorOverride();
+    const o0 = objectsOf(k.file, k.pageId);
+    const moves = [k.ids.btn, k.ids.bg, k.ids.lb, k.ids.dot].map((id) =>
+      set(k.pageId, id, moveShape(o0[id] as unknown as StoredGeometry, 0, 300) as Rec),
+    );
+    const { res, o } = synced(k.file, moves);
+    expect(res.copies).toEqual([]);
+    expect(o[k.label]!['content']).toEqual(k.own);
+  });
+
+  it('path data is compared by its numbers, not their spelling (the editor saves `816.0`)', () => {
+    let file: ReplicaFile = makeFile();
+    const pageId = file.data.pages[0]!;
+    const icon = frame({ name: 'Icon', x: 0, y: 0, width: 20, height: 20 });
+    const star = {
+      ...rect({ name: 'Star', x: 0, y: 0, width: 10, height: 10, parentId: icon.id }),
+      type: 'path',
+      frameId: icon.id,
+      content: 'M0,0L10,0L10,10Z',
+    } as unknown as Shape;
+    seed(file, pageId, [icon, star]);
+    const c = planCreateComponent(file, { pageId, shapeIds: [icon.id] });
+    file = step(file, c);
+    const cp = planInstantiate(file, null, c.componentId, { pageId, x: 100, y: 0 });
+    file = step(file, cp);
+    const copyStar = (objectsOf(file, pageId)[cp.copyId]!['shapes'] as Uuid[])[0]!;
+    // as the editor stores it after a save
+    objectsOf(file, pageId)[copyStar]!['content'] = 'M100.0,0.0L110.0,0.0L110.0,10.0Z';
+    const red = [{ fillColor: '#FF0000', fillOpacity: 1 }];
+    const { res } = synced(file, [set(pageId, star.id, { fills: red })]);
+    expect(res.copies.map((x) => x.attrs)).toEqual([['fills']]);
+    // what a reset or a library sync (no state before the write) compares
+    const p = (content: string) => ({ content });
+    expect(attrEqual('content', p('M100,0L110,0Z'), p('M100.0,0.0L110.0,0.0Z'))).toBe(true);
+    expect(attrEqual('content', p('M100,0L110,0Z'), p('M100.0,0.0L110.5,0.0Z'))).toBe(false);
+    expect(attrEqual('content', p('M100,0L110,0Z'), p('M100,0C110,0Z'))).toBe(false);
+  });
+
+  it('a main text change is synced and keeps the leaf attrs only the copy has', () => {
+    const k = editorOverride();
+    const { o } = synced(k.file, [set(k.pageId, k.ids.lb, { content: content('Press', '20') })]);
+    expect(k.leaf(o)).toMatchObject({
+      text: 'A much longer label',
+      fontSize: '20',
+      lineHeight: '1.2',
+      textAlign: 'left',
+      textDirection: 'ltr',
+    });
   });
 });
 

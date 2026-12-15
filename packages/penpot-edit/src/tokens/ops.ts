@@ -36,7 +36,7 @@ import type {
 } from '../types.ts';
 import { DTCG_TO_TOKEN_TYPE, isTokenType, type TokenType } from './attributes.ts';
 import { readDtcg, type DtcgReadOptions } from './dtcg.ts';
-import { propagateInto } from './apply.ts';
+import { missingTokenWarning, propagateInto } from './apply.ts';
 import { changesTokenLibrary } from './resync.ts';
 import { PlanBuilder, type TokenWritePlan } from './plan.ts';
 import { ALL_NOOP } from '../noop.ts';
@@ -552,11 +552,13 @@ function deleteToken(
   b.guard('token', set.id, token.id);
   setToken(b, set, null, token.id);
   let users = 0;
+  const layers: Array<{ id: Uuid; name: string }> = [];
   for (const pageId of b.work.data.pages) {
     for (const [id, s] of Object.entries(b.objects(pageId))) {
       const applied = s['appliedTokens'] as Record<string, string> | undefined;
       if (!applied || !Object.values(applied).includes(name)) continue;
       users++;
+      layers.push({ id: id as Uuid, name: String(s['name'] ?? id) });
       if (unapply) {
         const next = Object.fromEntries(Object.entries(applied).filter(([, v]) => v !== name));
         b.mod(pageId, id as Uuid, { appliedTokens: Object.keys(next).length ? next : null });
@@ -567,8 +569,11 @@ function deleteToken(
     .sets.flatMap((s) => s.tokens)
     .filter((t) => findReferences(t.value).includes(name));
   if (users && !unapply) {
+    const gone = !lib(b).sets.some((x) => x.tokens.some((t) => t.name === name));
     b.warn(
-      `${users} shape(s) still have "${name}" applied (Penpot keeps it; pass unapply: true to remove it)`,
+      gone
+        ? `${missingTokenWarning(name, layers)} (Penpot keeps the links; delete-token with unapply: true removes them)`
+        : `${users} shape(s) still have "${name}" applied (Penpot keeps it; pass unapply: true to remove it)`,
     );
   }
   if (referencing.length) {

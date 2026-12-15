@@ -89,15 +89,20 @@ export const KNOWN_DIFFS: KnownDiff[] = [
     reason:
       'Penpot <2.20 editor writes default constraints (left/top) on the synced copy of a child moved inside a main; develop leaves them unset',
   },
-  {
-    suite: 'components',
-    case: 'variants: duplicate a variant set (edit duplicate = the editor duplicate-shapes)',
-    penpot: '<2.20',
-    renderer: 'wasm',
-    match: /\.(variantName|variantProperties\[0\]\.value): "Secondary \(1\)" ≠ "Secondary"$/,
-    reason:
-      "the set duplicated is the one the previous case left: Penpot <2.20 doesn't suffix the variant name its property removal left duplicated (see that case); the duplicate copies it as is on both sides",
-  },
+  ...[
+    'variants: duplicate a variant set (edit duplicate = the editor duplicate-shapes)',
+    'variants: duplicate a set with a name = the editor duplicate-shapes, then rename-variant on the new set',
+  ].map(
+    (name): KnownDiff => ({
+      suite: 'components',
+      case: name,
+      penpot: '<2.20',
+      renderer: 'wasm',
+      match: /\.(variantName|variantProperties\[0\]\.value): "Secondary \(1\)" ≠ "Secondary"$/,
+      reason:
+        "the set duplicated is the one the previous case left: Penpot <2.20 doesn't suffix the variant name its property removal left duplicated (see that case); the duplicate copies it as is on both sides",
+    }),
+  ),
   {
     suite: 'components',
     case: 'variants: remove a property (dedupe), rename the set, create a set from one component',

@@ -484,7 +484,27 @@ describe('planPropagateTokens', () => {
     t.value = '#ff0000';
     const plan = planPropagateTokens(applied);
     expect(objs(post(applied, plan.changes), p)[box.id]!['fills'][0].fillColor).toBe('#ff0000');
-    // the stroke token "old.token" does not exist: reported, not touched
-    expect(plan.warnings.join()).toMatch(/"old.token" is not in any active set/);
+    // the stroke token "old.token" does not exist: reported as such, with the call that unlinks it
+    expect(plan.warnings).toContain(
+      `token "old.token" is not in the token library (deleted, or its import undone): 1 layer still links it and keeps the value it gave ("Box" ${box.id}); unlink: tokens {ops:[{op:"unapply", token:"old.token", ids:["${box.id}"]}]}, or create the token again`,
+    );
+    expect(plan.warnings.join()).not.toMatch(/"old.token" is not in any active set/);
+    // that call unlinks it
+    const un = planUnapplyToken(applied, { shapeIds: [box.id], token: 'old.token' });
+    expect(objs(post(applied, un.changes), p)[box.id]!['appliedTokens']).not.toHaveProperty(
+      'strokeColor',
+    );
+  });
+
+  it('a token only in an inactive set is still "not in any active set"', () => {
+    const { file, p, box } = setup();
+    const applied = post(
+      file,
+      planApplyToken(file, { pageId: p, shapeIds: [box.id], token: 'color.primary' }).changes,
+    );
+    objs(applied, p)[box.id]!['appliedTokens'] = { fill: 'only.off' };
+    const plan = planPropagateTokens(applied);
+    expect(plan.warnings.join()).toMatch(/"only.off" is not in any active set/);
+    expect(plan.warnings.join()).not.toMatch(/not in the token library/);
   });
 });

@@ -170,6 +170,21 @@ re-lay out on render; stored stale, each later reflow shifted them again
 the copy's content but for the editor's draft `key`s is no change (Penpot
 rewrites it and resets the text layout).
 
+Only what the main changed is synced (deliberate: Penpot's `update-attrs`
+copies every attribute on every sync). An attribute whose main value the
+write left as it was, placed relative to the main's root, is skipped
+whatever the copy shows (`priorOrigin`, from the file before the write; in
+`withComponentSync` only: a reset and a library sync compare as Penpot): a
+main that only moved (a set reflowed around a sibling variant) syncs
+nothing and its copies are not listed as synced; a fill change leaves an
+overridden copy text alone (Penpot rewrites it with `text-change-value`,
+dropping what the copy's editing stored); a hugging copy is not reset to its
+main's size for the layout to put back. When the main's text did change, the
+copy's text keeps the attrs its nodes have and the main's lack (Penpot's
+`change-text` writes `lineHeight` / `textAlign` / `textDirection` on every
+leaf; `copy-text-keys` drops them). Path data compares by its numbers
+(`M816.0,83.0` as the editor saves it = `M816,83`).
+
 ## Library sync (copies in other files)
 
 The editor syncs a file from a library only when its user accepts the

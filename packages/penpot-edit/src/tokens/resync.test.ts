@@ -10,6 +10,8 @@ import { ReplicaStore } from '../replica.ts';
 import { FakePenpotClient } from '../testing/fake-client.ts';
 import { frame, makeFile, objectsOf, rect, seed } from '../testing/fixtures.ts';
 import type { ReplicaFile } from '../types.ts';
+import { planApplyToken } from './apply.ts';
+import { tokenLibraryDiff } from './describe.ts';
 import { planTokens } from './ops.ts';
 import { withTokens } from './testing.ts';
 
@@ -247,5 +249,58 @@ describe('token re-sync', () => {
     const u = await executeUndo({ ...common, writeId: w.writeId });
     expect(u.plan.changes).toHaveLength(1);
     expect(objectsOf(client.server(f.id), f.pageId)[a.id]!['name']).toBe('See all');
+  });
+});
+
+describe('undoing a write that added tokens layers now link', () => {
+  async function imported() {
+    const s = setup();
+    const imp = planTokens(await s.store.get(s.f.id), {
+      op: 'import-dtcg',
+      setName: 'brand',
+      activate: true,
+      json: { brand: { accent: { $value: '#ff5500', $type: 'color' } } },
+    });
+    const w = await executeWrite({ ...s.common, plan: imp });
+    expect(w.status).toBe('written');
+    // a layer links the imported token afterwards
+    const link = planApplyToken(await s.store.get(s.f.id), {
+      pageId: s.f.pageId,
+      shapeIds: [s.a.id],
+      token: 'brand.accent',
+    });
+    expect((await executeWrite({ ...s.common, plan: link })).status).toBe('written');
+    return { ...s, importId: w.writeId };
+  }
+
+  const missing = (id: string) =>
+    `token "brand.accent" is not in the token library (deleted, or its import undone): 1 layer still links it and keeps the value it gave ("See all" ${id}); unlink: tokens {ops:[{op:"unapply", token:"brand.accent", ids:["${id}"]}]}, or create the token again`;
+
+  it('the undo says which layers keep the link, with the call that unlinks them (dry run too)', async () => {
+    const s = await imported();
+    const pre = structuredClone(await s.store.get(s.f.id));
+    const dry = await executeUndo({ ...s.common, writeId: s.importId, dryRun: true });
+    // the result's warnings: the run's and the plan's (as the MCP prints them)
+    const said = (r: { warnings?: string[]; plan: { warnings: string[] } }) => [
+      ...(r.warnings ?? []),
+      ...r.plan.warnings,
+    ];
+    expect(said(dry)).toContain(missing(s.a.id));
+    // what the dry run would revert in the library (no layer diff to show it)
+    expect(tokenLibraryDiff(pre, dry.preview!)).toEqual([
+      '- set "brand" (1 token: "brand.accent")',
+      '~ active sets: core, brand → core',
+    ]);
+    const u = await executeUndo({ ...s.common, writeId: s.importId });
+    expect(u.status).toBe('written');
+    expect(said(u)).toContain(missing(s.a.id));
+    // a later token write says the token is gone, not "not in any active set"
+    const later = planTokens(await s.store.get(s.f.id), {
+      op: 'create-set',
+      name: 'later',
+      tokens: [{ name: 'x.y', type: 'color', value: '#123456' }],
+    });
+    expect(later.warnings).toContain(missing(s.a.id));
+    expect(later.warnings.join()).not.toMatch(/"brand.accent" is not in any active set/);
   });
 });

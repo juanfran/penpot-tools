@@ -375,6 +375,12 @@ export function propagateInto(
 ): void {
   const resolved = resolveTokens(b.work);
   const broken = new Set<string>();
+  // tokens the library does not have at all (deleted, an undone import):
+  // the layers still linking them, for one warning per token at the end
+  const inLibrary = new Set(
+    (b.work.tokens?.sets ?? []).flatMap((x) => x.tokens.map((t) => t.name)),
+  );
+  const missing = new Map<string, Array<{ id: Uuid; name: string }>>();
   for (const pageId of opts.pageIds ?? b.work.data.pages) {
     const ids = Object.keys(b.objects(pageId)) as Uuid[];
     for (const id of ids) {
@@ -391,6 +397,12 @@ export function propagateInto(
       }
       for (const [name, attrs] of byToken) {
         const r = resolved.get(name);
+        if (!r && !inLibrary.has(name)) {
+          const list = missing.get(name) ?? [];
+          list.push({ id, name: String(s?.name ?? id) });
+          missing.set(name, list);
+          continue;
+        }
         if (!r || r.errors.length || r.resolved === undefined) {
           if (!broken.has(name)) {
             broken.add(name);
@@ -412,6 +424,37 @@ export function propagateInto(
       }
     }
   }
+  for (const [name, layers] of missing) {
+    // said once per plan (a delete-token says it for the layers it leaves)
+    if (b.warnings.some((w) => w.includes(missingTokenLead(name)))) continue;
+    b.warn(missingTokenWarning(name, layers));
+  }
+}
+
+const missingTokenLead = (name: string) => `token "${name}" is not in the token library`;
+
+/** At most this many layer ids in the ready `unapply` call (a selector beyond). */
+const UNAPPLY_IDS = 20;
+
+/**
+ * A token no set of the library has that layers still link: they keep the
+ * value it last gave them, and nothing will update them. The ready call
+ * unlinks them.
+ */
+export function missingTokenWarning(
+  name: string,
+  layers: ReadonlyArray<{ id: Uuid; name: string }>,
+): string {
+  const n = layers.length;
+  const shown = layers
+    .slice(0, 3)
+    .map((l) => `"${l.name}" ${l.id}`)
+    .join(', ');
+  const target =
+    n <= UNAPPLY_IDS
+      ? `ids:${JSON.stringify(layers.map((l) => l.id))}`
+      : `selector:${JSON.stringify({ token: name })}`;
+  return `${missingTokenLead(name)} (deleted, or its import undone): ${n} layer${n === 1 ? '' : 's'} still link${n === 1 ? 's' : ''} it and keep${n === 1 ? 's' : ''} the value it gave (${shown}${n > 3 ? ` and ${n - 3} more` : ''}); unlink: tokens {ops:[{op:"unapply", token:"${name}", ${target}}]}, or create the token again`;
 }
 
 export { PlanError };

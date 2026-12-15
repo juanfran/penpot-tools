@@ -15,7 +15,7 @@
 import type { Change } from '@penpot-tools/penpot-model';
 import { groupGeometry, moveShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
 import { inComponentCopy, ROOT_ID, type ShapeRecord } from '../apply/util.ts';
-import { getComponent } from '../components/model.ts';
+import { getComponent, normalizePathName, splitGroupName } from '../components/model.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
 import { GeometryEdit, translation } from './geometry.ts';
@@ -426,10 +426,23 @@ export function duplicate(ctx: PlanContext, ids: Uuid[], args: DuplicateArgs): U
         // calc-duplicate-delta: boards that are not component instances go to the right
         if (s.type === 'frame' && !s.componentId) dx = selrect(s).width + 50;
       }
-      const name = args.name
+      let name = args.name
         ? args.name.replaceAll('{name}', String(s.name)).replaceAll('{index}', String(k))
         : String(s.name);
-      const made = cloneTree(ctx, id, dx * k, dy * k, name, last.get(id) ?? id);
+      // a set's name is also its variants' and their components' (Penpot
+      // `rename-variant`, what renaming the duplicate in the editor does)
+      const renameSet = !!args.name && s['isVariantContainer'] === true;
+      if (renameSet) {
+        const clean = normalizePathName(name);
+        if (!clean)
+          ctx.fail(
+            `"${name}" is not a usable variant set name (empty, or ending in "/") for the duplicate of ${ctx.describe(id)}`,
+          );
+        if (clean !== name && k === 1)
+          ctx.warn(`variant set names are stored in path form: "${clean}"`);
+        name = clean!;
+      }
+      const made = cloneTree(ctx, id, dx * k, dy * k, name, last.get(id) ?? id, renameSet);
       // a flow starting at a duplicated board starts again at the copy; its guides are copied
       duplicatePageEntries(ctx, id, made, dx * k, dy * k);
       last.set(id, made);
@@ -484,6 +497,8 @@ function cloneTree(
   dy: number,
   name: string,
   above: Uuid,
+  /** `id` is a variant set renamed `name`: its variant mains and their components take it too. */
+  renameSet = false,
 ): Uuid {
   const src = ctx.need(id);
   const parentId = src.parentId as Uuid;
@@ -516,7 +531,7 @@ function cloneTree(
     n.id = idsMap.get(x)!;
     n.parentId = x === id ? parentId : idsMap.get(old)!;
     n.frameId = (idsMap.get(s.frameId as Uuid) ?? s.frameId) as ShapeRecord['frameId'];
-    if (x === id) n.name = name;
+    if (x === id || (renameSet && newComponent.has(x) && s['variantId'] === id)) n.name = name;
     if (Array.isArray(s['shapes'])) n['shapes'] = [];
     delete n['useForThumbnail'];
     if (n['layoutGridCells']) {
@@ -579,14 +594,16 @@ function cloneTree(
       index: x === id ? index : null,
     } as unknown as Change);
   }
+  const [setPath, setName] = splitGroupName(name);
   for (const [mainId, componentId] of newComponent) {
     const comp = getComponent(ctx.work, ctx.need(mainId).componentId as Uuid);
     if (!comp) ctx.fail(`component of variant ${ctx.describe(mainId)} not found`);
+    const renamed = renameSet && comp!.variantId === id;
     ctx.emit({
       type: 'add-component',
       id: componentId,
-      name: comp!.name,
-      path: comp!.path ?? '',
+      name: renamed ? setName : comp!.name,
+      path: renamed ? setPath : (comp!.path ?? ''),
       mainInstanceId: idsMap.get(mainId)!,
       mainInstancePage: ctx.pageId,
       variantId: idsMap.get(comp!.variantId as Uuid)!,
@@ -598,8 +615,11 @@ function cloneTree(
   }
   for (const set of all.filter((x) => ctx.shape(x)?.['isVariantContainer'] === true)) {
     const n = [...newComponent.keys()].filter((m) => ctx.shape(m)?.parentId === set).length;
+    const what = `variant set ${ctx.describe(set)} duplicated as a new set ${idsMap.get(set)} of ${n} variant${n === 1 ? '' : 's'} with their own components`;
     ctx.warn(
-      `variant set ${ctx.describe(set)} duplicated as a new set ${idsMap.get(set)} of ${n} variant${n === 1 ? '' : 's'} with their own components, named as the original (rename it: components {op:"rename-variant-set", component:"${idsMap.get(set)}", name})`,
+      renameSet && set === id
+        ? `${what}, named "${name}" (its variants and components too)`
+        : `${what}, named as the original (rename it: components {op:"rename-variant-set", component:"${idsMap.get(set)}", name}, or duplicate with name)`,
     );
   }
   if (mainTree.has(id)) {
