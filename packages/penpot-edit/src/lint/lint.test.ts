@@ -1523,6 +1523,8 @@ describe('broken geometry', () => {
         'fills height in the auto row 1 of grid "Grid" that nothing else sizes: Penpot collapses it (no min height)',
       ],
     ]);
+    // said once: collapsed-layer leaves it to this line
+    expect(lint([g, a, b], 'collapsed-layer')).toEqual([]);
   });
 
   it('outside-parent: a text spilling out of a board that does not clip', () => {

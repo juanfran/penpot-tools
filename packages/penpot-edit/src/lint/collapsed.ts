@@ -4,16 +4,16 @@
  *
  * - a board less than 1px wide or tall that holds visible layers (a hugging
  *   board around `fill` children Penpot sized to 0.01, a grid track nothing
- *   holds), or that paints itself and is under 0.1px (a 0.5px hairline is
- *   drawn on purpose);
+ *   holds), or an empty one that paints itself and is under 0.1px (a 0.5px
+ *   hairline is drawn on purpose);
  * - any other layer that paints (fill, stroke, text, image) at under 0.1px
  *   on an axis: a `fill` layout item whose siblings took the whole board
  *   (fixed sizes, min sizes, gaps, margins), which Penpot sizes to 0.01.
  *   Paths and booleans are skipped unless they fill that axis (a straight
  *   line has no height on purpose).
  *
- * A `fill` item of a flex board that hugs that axis is left to
- * `outside-parent` (its fill-in-hug line says why). The message names what
+ * A `fill` item of a flex board that hugs that axis, or of a grid, is left
+ * to `outside-parent` (its fill-in-hug / auto-track lines say why). The message names what
  * took the space, the fix how to give it back.
  */
 import { boxOf, fmt, hasLayout, isBoard, type LintContext, type Rec } from './context.ts';
@@ -35,9 +35,12 @@ export function checkCollapsed(ctx: LintContext): void {
     if (isBoard(s)) {
       if (b.width >= 1 && b.height >= 1) continue;
       const visible = visibleInside(ctx, s);
-      // a hairline board (0.5px) paints on purpose: only a gone one counts
-      if (!visible && (!paints(s) || (b.width >= GONE && b.height >= GONE))) continue;
+      // without visible layers: an empty board that paints, gone (a 0.5px
+      // hairline paints on purpose; one around collapsed layers is theirs)
+      const empty = !ctx.children(String(s['id'])).length;
+      if (!visible && (!empty || !paints(s) || (b.width >= GONE && b.height >= GONE))) continue;
       const axes = collapsedAxes(b, visible ? 1 : GONE);
+      if (!visible && explainedElsewhere(ctx, s, axes)) continue;
       const why = cause(ctx, s, axes);
       ctx.report(
         'collapsed-layer',
@@ -61,14 +64,7 @@ export function checkCollapsed(ctx: LintContext): void {
     if (t === 'path' || t === 'bool' || t === 'svg-raw')
       axes = axes.filter((a) => s[SIZING[a]] === 'fill');
     if (!axes.length || !paints(s)) continue;
-    const parent = ctx.parent(s);
-    // fill-in-hug (outside-parent) explains a fill child of a hugging flex board
-    if (
-      parent?.['layout'] === 'flex' &&
-      !s['layoutItemAbsolute'] &&
-      axes.every((a) => s[SIZING[a]] === 'fill' && parent[SIZING[a]] === 'auto')
-    )
-      continue;
+    if (explainedElsewhere(ctx, s, axes)) continue;
     const why = cause(ctx, s, axes);
     ctx.report(
       'collapsed-layer',
@@ -80,6 +76,23 @@ export function checkCollapsed(ctx: LintContext): void {
       { fix: why?.fix ?? `give it a ${axes.map((a) => WORD[a]).join(' and ')} (edit resize)` },
     );
   }
+}
+
+/**
+ * `outside-parent` explains it: a fill child of a hugging flex board
+ * (fill-in-hug) or of a grid (its auto track that nothing sizes).
+ */
+function explainedElsewhere(ctx: LintContext, s: Rec, axes: Axis[]): boolean {
+  const parent = ctx.parent(s);
+  return (
+    !!parent &&
+    hasLayout(parent) &&
+    !s['layoutItemAbsolute'] &&
+    axes.every(
+      (a) =>
+        s[SIZING[a]] === 'fill' && (parent['layout'] === 'grid' || parent[SIZING[a]] === 'auto'),
+    )
+  );
 }
 
 const collapsedAxes = (b: { width: number; height: number }, under: number): Axis[] =>
@@ -117,12 +130,7 @@ function cause(ctx: LintContext, s: Rec, axes: Axis[]): { reason: string; fix: s
   if (!a) return null;
   const w = WORD[a];
   const minFix = `give it a min ${w} (layoutItemMin${a === 'h' ? 'W' : 'H'})`;
-  if (p['layout'] !== 'flex') {
-    return {
-      reason: `it fills a ${w} of grid "${String(p['name'])}" its track does not give it`,
-      fix: `${minFix}, or give its track a size`,
-    };
-  }
+  if (p['layout'] !== 'flex') return null;
   const main: Axis = String(p['layoutFlexDir'] ?? 'row').startsWith('row') ? 'h' : 'v';
   if (a !== main)
     return {
