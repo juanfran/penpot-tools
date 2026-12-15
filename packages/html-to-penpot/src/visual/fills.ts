@@ -8,7 +8,7 @@ import { gradientFillFromBackgroundImage, splitTopLevel, type GradientBox } from
  * function with the first top-level arguments that fit (never cut inside a
  * nested `rgb(…)`).
  */
-function quoteLayer(layer: string): string {
+export function quoteLayer(layer: string): string {
   if (layer.length <= 100) return layer;
   const m = /^([\w-]+)\(([\s\S]*)\)$/.exec(layer);
   if (!m) return `${layer.slice(0, 60)}…`;

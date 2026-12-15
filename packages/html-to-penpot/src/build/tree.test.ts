@@ -356,6 +356,17 @@ describe('buildTree — flex shrink rescue for thin leaves', () => {
       {
         index: 0,
         parentIndex: null,
+        childIndices: [1],
+        semanticTag: 'div',
+        rect: { x: 0, y: 10, width: 100, height: 36 },
+        offsetWidth: 100,
+        offsetHeight: 36,
+        computedStyle: style({ display: 'flex', flexDirection: 'row' }),
+        dataAttrs: { 'data-name': 'Row' },
+      },
+      {
+        index: 1,
+        parentIndex: 0,
         childIndices: [],
         semanticTag: 'div',
         rect: { x: 50, y: 10, width: 0, height: 36 },

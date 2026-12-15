@@ -1,3 +1,4 @@
+import { linearToBoxUnits } from '@penpot-tools/converter';
 import type { Gradient, Shape, Uuid } from '@penpot-tools/converter/types';
 import {
   applyToPoint,
@@ -36,6 +37,11 @@ export interface SvgBuildInput {
   forcedType?: string;
   /** The `<svg>` clips its content (CSS `overflow` not visible; the UA default). */
   clip?: boolean;
+  /**
+   * The renderer gradients are stored for (`BuildContext.renderer`): `svg`
+   * re-expresses linear ones in the unit box (converter `gradient-space.ts`).
+   */
+  renderer?: 'wasm' | 'svg';
   /** Value of a custom property (a token) for `var()` paints (penpot-geom `resolveVar`). */
   resolveVar?: (name: string) => string | undefined;
 }
@@ -107,8 +113,12 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
    * Gradients are relative to the spec's own box: when the element's matrix
    * is baked in (`to` = the transformed geometry), they follow it.
    */
-  const gradientIn = (g: Gradient, s: ShapeSpec, to: GradientFrame): Gradient =>
-    m ? (remapGradient(g, s.geometry, m, to) ?? g) : g;
+  const gradientIn = (g: Gradient, s: ShapeSpec, to: GradientFrame): Gradient => {
+    const px = m ? (remapGradient(g, s.geometry, m, to) ?? g) : g;
+    return input.renderer === 'svg'
+      ? (linearToBoxUnits(px as never, to.selrect.width, to.selrect.height) as Gradient)
+      : px;
+  };
   const fillsOf = (s: ShapeSpec, to: GradientFrame) =>
     s.fills.map((f) =>
       f.fillColorGradient

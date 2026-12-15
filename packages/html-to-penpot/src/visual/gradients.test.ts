@@ -154,3 +154,52 @@ describe('gradientFillFromBackgroundImage', () => {
     });
   });
 });
+
+describe('gradientFillFromBackgroundImage for the SVG renderer', () => {
+  // Penpot's SVG renderer draws a linear gradient in the unit box
+  // (objectBoundingBox): colour lines perpendicular there, not in pixels.
+  const box = { width: 352, height: 80 };
+
+  it('stores an angled gradient so the unit-box drawing has the CSS angle', () => {
+    const g = gradientFillFromBackgroundImage(
+      'linear-gradient(45deg, rgb(255, 0, 0) 0%, rgb(0, 0, 255) 100%)',
+      {
+        ...box,
+        renderer: 'svg',
+      },
+    )!.fillColorGradient!;
+    // the colour lines of the stored gradient, mapped to pixels, are perpendicular to 45deg
+    const dx = (g.endX - g.startX) * box.width;
+    const dy = (g.endY - g.startY) * box.height;
+    // in the unit box the gradient vector is the normal of the colour lines;
+    // in pixels that normal is (dx / w², dy / h²) · w·h
+    const nx = dx / box.width ** 2;
+    const ny = dy / box.height ** 2;
+    expect((Math.atan2(nx, -ny) * 180) / Math.PI).toBeCloseTo(45, 3);
+    // and it differs from the pixel-space (wasm) storage
+    const wasm = gradientFillFromBackgroundImage(
+      'linear-gradient(45deg, rgb(255, 0, 0) 0%, rgb(0, 0, 255) 100%)',
+      box,
+    )!.fillColorGradient!;
+    expect(Math.abs(wasm.endX - g.endX)).toBeGreaterThan(0.05);
+  });
+
+  it('leaves axis-aligned gradients and square boxes as they are', () => {
+    for (const [css, b] of [
+      ['linear-gradient(90deg, rgb(255, 0, 0) 0%, rgb(0, 0, 255) 100%)', box],
+      [
+        'linear-gradient(45deg, rgb(255, 0, 0) 0%, rgb(0, 0, 255) 100%)',
+        { width: 100, height: 100 },
+      ],
+    ] as const) {
+      const svg = gradientFillFromBackgroundImage(css, {
+        ...b,
+        renderer: 'svg',
+      })!.fillColorGradient!;
+      const wasm = gradientFillFromBackgroundImage(css, b)!.fillColorGradient!;
+      expect(svg.startX).toBeCloseTo(wasm.startX, 6);
+      expect(svg.endX).toBeCloseTo(wasm.endX, 6);
+      expect(svg.endY).toBeCloseTo(wasm.endY, 6);
+    }
+  });
+});

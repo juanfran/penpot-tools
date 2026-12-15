@@ -71,6 +71,7 @@ export {
   type TypographyCatalog,
 } from './build/typography';
 export { gradientFillFromBackgroundImage, type GradientBox } from './visual/gradients';
+export { quoteLayer } from './visual/fills';
 export { shapesToAddChanges, regObjectsChange } from './changes/builder';
 
 type ShapeRecord = ReturnType<typeof buildTree>['shapes'][number];
@@ -538,6 +539,9 @@ export async function buildShapesFromHtml(
       ...(ctx.fontCatalog ? { fontCatalog: ctx.fontCatalog } : {}),
       ...(ctx.tokens ? { tokens: ctx.tokens } : {}),
       ...(ctx.media ? { media: ctx.media } : {}),
+      ...((ctx.renderer ?? ctx.textRenderer)
+        ? { renderer: (ctx.renderer ?? ctx.textRenderer)! }
+        : {}),
       typographies: {
         resolved: typographies.resolved,
         fileId: ctx.typographies?.fileId,

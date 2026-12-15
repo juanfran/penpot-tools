@@ -1,4 +1,5 @@
 import type { Fill, Gradient, GradientStop, HexColor } from '@penpot-tools/converter/types';
+import { linearToBoxUnits } from '@penpot-tools/converter';
 import { parseColor } from '../build/css';
 
 /**
@@ -63,6 +64,13 @@ function splitTopLevel(input: string): string[] {
 export interface GradientBox {
   width: number;
   height: number;
+  /**
+   * The renderer the stored points are meant for (default `wasm`, pixel
+   * space). `svg`: Penpot's SVG renderer reads them in the unit box, so an
+   * angled gradient is re-expressed there to keep the CSS angle
+   * (converter `gradient-space.ts`).
+   */
+  renderer?: 'wasm' | 'svg';
 }
 
 const SQUARE: GradientBox = { width: 1, height: 1 };
@@ -195,7 +203,7 @@ function parseLinearGradient(args: string, box: GradientBox): Gradient | null {
   const { startX, startY, endX, endY, lengthPx } = angleToEndpoints(angleRad, box);
   const stops = parseStops(stopParts, lengthPx);
   if (stops.length === 0) return null;
-  return {
+  const g: Gradient = {
     type: 'linear',
     startX,
     startY,
@@ -204,6 +212,7 @@ function parseLinearGradient(args: string, box: GradientBox): Gradient | null {
     width: 1,
     stops: stops as [GradientStop, ...GradientStop[]],
   };
+  return box.renderer === 'svg' ? linearToBoxUnits(g, box.width, box.height) : g;
 }
 
 function lengthOrPct(token: string, base: number): number | null {

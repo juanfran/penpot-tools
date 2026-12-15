@@ -21,6 +21,7 @@ import { gridLayoutFromComputed } from '../layout/grid';
 import {
   cssCanStretch,
   isFixedLength,
+  isRow,
   layoutItemFromComputed,
   textGrowForSizing,
   type LayoutItemOptions,
@@ -72,6 +73,8 @@ export interface BuildTreeInput {
   tokens?: TokenCatalog;
   /** The file's images (`BuildContext.media`): `url(penpot-media:<id>)` backgrounds. */
   media?: Readonly<Record<string, MediaSize>>;
+  /** The renderer gradients are stored for (`BuildContext.renderer`). */
+  renderer?: 'wasm' | 'svg';
   /**
    * `data-typography` values that name a library typography of the target
    * file (`build/typography.ts`), and that file's id. Texts at or below such
@@ -540,16 +543,37 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     }
 
     // Box (page coordinates, untransformed). Flex shrink can crush a leaf
-    // with an explicit `width:Npx` below N; the authored size is the intent.
+    // with an explicit `width:Npx` below N on its parent's main axis (a 1px
+    // separator in a tight row); the authored size is the intent. Only
+    // there: a `max-width` / `max-height` that clamps it (`width:600px;
+    // max-width:100%`) is the browser's size, and so is any other box.
     let box = {
       x: node.rect.x + offset.x,
       y: node.rect.y + offset.y,
       width: node.rect.width,
       height: node.rect.height,
     };
-    if (node.childIndices.length === 0 && kind !== 'svg' && kind !== 'image' && kind !== 'text') {
-      const inlineW = extractInlinePx(node.inlineStyle ?? '', 'width');
-      const inlineH = extractInlinePx(node.inlineStyle ?? '', 'height');
+    if (
+      node.childIndices.length === 0 &&
+      kind !== 'svg' &&
+      kind !== 'image' &&
+      kind !== 'text' &&
+      parentNode &&
+      isFlex(parentNode.computedStyle) &&
+      cs.position !== 'absolute' &&
+      cs.position !== 'fixed'
+    ) {
+      const row = isRow(parentNode.computedStyle);
+      const shrunk = (dim: 'width' | 'height'): number | null => {
+        if ((dim === 'width') !== row) return null;
+        const px = extractInlinePx(node.inlineStyle ?? '', dim);
+        if (px === null) return null;
+        const max = node.authored?.[`max-${dim}`];
+        if (max !== undefined && max !== 'none' && !((parsePx(max) ?? -1) >= px)) return null;
+        return px;
+      };
+      const inlineW = shrunk('width');
+      const inlineH = shrunk('height');
       if (inlineW !== null && inlineW > box.width) {
         box.x -= (inlineW - box.width) / 2;
         box.width = inlineW;
@@ -587,12 +611,32 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         : undefined;
     const itemFields = (opts: LayoutItemOptions): Record<string, unknown> => {
       if (!layoutParent) return {};
+      const ps = layoutParent.computedStyle;
+      const px = (v: string | undefined) => parsePx(v ?? '') ?? 0;
+      const notes: string[] = [];
       const f: Record<string, unknown> = {
-        ...layoutItemFromComputed(layoutParent.computedStyle, cs, node, {
+        ...layoutItemFromComputed(ps, cs, node, {
           ...opts,
-          grid: isGrid(layoutParent.computedStyle),
+          grid: isGrid(ps),
+          parentContent: {
+            width:
+              layoutParent.rect.width -
+              px(ps.paddingLeft) -
+              px(ps.paddingRight) -
+              px(ps.borderLeftWidth) -
+              px(ps.borderRightWidth),
+            height:
+              layoutParent.rect.height -
+              px(ps.paddingTop) -
+              px(ps.paddingBottom) -
+              px(ps.borderTopWidth) -
+              px(ps.borderBottomWidth),
+          },
+          box: { width: node.rect.width, height: node.rect.height },
+          notes,
         }),
       };
+      for (const n of notes) warn(n);
       const sizing = node.dataAttrs['data-sizing'];
       if (sizing) {
         const [h, v] = sizing.trim().split(/\s+/);
@@ -659,6 +703,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         ...(node.dataAttrs['data-type'] ? { forcedType: node.dataAttrs['data-type'] } : {}),
         clip: (cs.overflowX ?? 'hidden') !== 'visible' || (cs.overflowY ?? 'hidden') !== 'visible',
         resolveVar: (name) => svgLinker.value(name),
+        ...(input.renderer ? { renderer: input.renderer } : {}),
       });
       for (const w of res.warnings) warn(w);
       linkSvgTokens(res.shapes, res.tokenRefs, warn);
@@ -687,7 +732,11 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
       return true;
     }
 
-    const radiusBase = { width: box.width, height: box.height };
+    const radiusBase = {
+      width: box.width,
+      height: box.height,
+      ...(input.renderer ? { renderer: input.renderer } : {}),
+    };
     if (kind === 'text') {
       const t = buildText(node, {
         ...(input.fontCatalog ? { catalog: input.fontCatalog } : {}),
