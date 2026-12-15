@@ -75,6 +75,23 @@ reparent` with `{row:1, column:2, columnSpan:2}`, and `columnSpan:4` on 3
 
 ## Gotchas
 
+- Proof run 2026-12-15, head `c1c8e65`, ppv (2.19.5), run
+  `tmp/verify/designer-report/c1c8e65/B/20261215-153124-slice-b` (fixtures
+  `../fx/grid*.html`, `grid-patch.json`, `grid-patch2.json`,
+  `grid-add.json`; `../cells.cjs <snapshot> <grid>` prints cells,
+  `../geom.cjs <html>` / `../pgeom.cjs <snapshot> <root>` the browser's and
+  the stored boxes): `1fr 2fr 120px` grids with `1 / -1`, `span 2`,
+  `grid-row: span 2`, `grid-row:1 / span 2`, row 4 past auto rows import
+  cell for cell as Chromium; a patch moving four items at once (a span into
+  cells another span leaves) writes with no warning, render = reference
+  (0.00 %); a patch adding a row warns; `edit` two-`reorder` swap works.
+  Fails: an element a patch adds to a grid without a width/height is stored
+  `auto auto` (hug) on a rect, where CSS (and the import) stretch it
+  (`fill`); its current size then acts as a minimum track size: a later
+  move (`grid-patch2.json`) or `edit resize` of the grid collapses a `1fr`
+  column to 0.01 px and pushes the `120px` column out
+  (`render-gridpatch2.png`, `snapshot-gridresize.json`).
+
 - Proof run 2026-12-14, head `2ef4bd4`, ppv (2.19.5), run
   `tmp/verify/designer-report/2ef4bd4/B/20261214-195201-slice-b` (fixtures in
   `../fx/grid*.html`, `grid-patch*.json`, `grid-merged.json`): two

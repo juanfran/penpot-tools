@@ -56,7 +56,25 @@ keep the old keys with the stored types; render and editor pass; undo in a
 fresh process (MCP and CLI) is refused with `obj.fillColor: unknown
 attribute`, while the same undo in the deleting process works.
 
+Proof run 2026-12-15, `c1c8e65`, run `20261215-153219-legacy` (evidence in
+`tmp/verify/designer-report/c1c8e65/A/`, probes in `probes/`: `stamp.mts`
+stamps old keys with hand-written Transit, `dump.mts` dumps them typed with
+transit-js, `addnull.mts` adds null-valued keys): duplicate, instantiate and
+swap into files with no old layers ("Clean consumer", "Swap target"), reset,
+page duplicate and a get_html patch round trip pass, copies typed as the
+source; fresh-process undo of layer deletes, swap, reset, override and
+instantiate passes. Fresh-process undo of a **page delete** (and so a redo
+that re-adds a page) is refused, MCP and CLI: `add-page` objects are not
+noted (`noteStoredChanges` reads `add-obj` / `mod-obj` only).
+
 ## Gotchas
+
+- Test instantiate / swap / undo on a file where no other layer carries the
+  old keys and no linked library is read: any shape read with them makes the
+  names pass and hides the failure.
+- Strict page-delete undo: `pages create` + `edit copy-to-page` the old board
+  there, delete it on the first page, `pages delete` the new page, then
+  `undo` in the next `ppv mcp` call.
 
 - Accepted names are noted process-wide from every file read, so a test in
   one process (vitest) hides a fresh-process failure.

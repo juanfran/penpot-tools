@@ -112,3 +112,22 @@ Gotchas:
 - Last proof run (2026-12-14, `2ef4bd4`): import/patch/resize 260 pass,
   override width fail (silent), duplicate pass (+ conformance), sync pass
   (+ conformance), `EDITOR PASS`.
+- Proof run (2026-12-15, `c1c8e65`, run `20261215-153323-comp` in
+  `tmp/verify/designer-report/c1c8e65/C/`; markup in `…/C/fx/button-set.html`,
+  `fx/import2.html`; `node …/C/dump.cjs <snapshot> '<name regex>'` prints
+  each copy's width, sizing, touched and label): 260 by inline style,
+  `<style>` class, patch, `components override` (now warned "sizing
+  switched to fix"), `edit resize`, absolute and in a stretch column all
+  store `fix` 260; they keep it through a main padding/font sync and the
+  editor leaves them alone on open (`revn` unchanged). A Tailwind class
+  (`w-[260px]`) is ignored with no warning (no stylesheet: documented).
+  `switch-variant` on a 260 copy keeps 260 but warns `width … not kept`.
+- Duplicate: `rename-variant-set` / `instantiate` / `data-component` take
+  the set id the warning prints; by name, two same-named sets are refused
+  with the 12 variant-component ids, not grouped by set. The duplicate lands
+  at the original's width + 50 (as the editor), over any board there, and
+  the answer gives no position. `add-variant`, `switch-variant` into the
+  duplicate, a main edit syncing only the duplicate's copies, `undo` (removes
+  its components) and `dryRun` (`revn`, journal unchanged) pass.
+- Conformance at `c1c8e65` on ppv (throwaway `create-project`, deleted):
+  `-t "variants|longer text"` 5 passed.

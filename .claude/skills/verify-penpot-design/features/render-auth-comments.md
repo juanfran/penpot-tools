@@ -45,11 +45,23 @@ with a stdio client script (`PENPOT_BASE_URL=http://localhost:<proxy>`,
 Proof run 2026-12-14, `2ef4bd4`, run `20261214-195249-cf-render` (evidence
 in `tmp/verify/designer-report/2ef4bd4/A/cf/`).
 
+Proof run 2026-12-15, `c1c8e65`, run `20261215-153806-cf-render` (evidence
+in `tmp/verify/designer-report/c1c8e65/A/cf/`; proxy `probes/cfproxy.mjs`
+with modes `rpc`, `both`, `empty`, `html-nocf`; client `probes/client.mts`,
+one MCP process per call list): rpc-route challenge → `Rendered by Penpot`
+and comments create / reply / resolve / edit / delete / delete-thread work;
+both routes → APPROXIMATE with the proxy diagnosis, images, image mask and
+stacked fills match `$P render`; empty 403 → x-client text in both; bad
+token → token text. Comments still have no `undo` (a "to take back" call
+instead).
+
 ## Gotchas
 
 - The real Cloudflare may treat headless Chromium loading `render.html`
   differently from the stand-in; only design.penpot.app proves that.
 - The approximate preview scales an image layer like `object-fit: cover`;
   Penpot stretches it to the layer's box.
-- The render probe still calls an empty 403 a rejected token; `comments`
-  calls it the x-client check.
+- An empty 403 is now the x-client check in both the render probe and
+  `comments` (was a rejected token in the probe before `df2d781`).
+- A mask whose mask layer is an opaque image looks right in the preview
+  (outline of the image's box); use a translucent image to see the caveat.

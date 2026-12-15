@@ -48,6 +48,20 @@ badge.rotation`, `generic.root-on-top`, `visual.card` and `editor.opens`
 
 ## Gotchas
 
+- Proof run 2026-12-15, head `c1c8e65`, ppv (2.19.5), run
+  `tmp/verify/designer-report/c1c8e65/B/20261215-153124-slice-b` (fixtures
+  `../fx/flex*.html`, `block.html`; `../geom.cjs` / `../pgeom.cjs` print
+  browser and stored boxes side by side): margins in rows, columns and
+  hugging boards, `flex:1` with min/max, `margin-left:auto`, `margin:0 auto`
+  with `max-width`, `min-width` on a hugging button and the `flex:1` +
+  `min-width` split (warned) all store the browser's geometry, also after an
+  `edit resize`. Fails: a fixed length clamped by a max is stored at the
+  declared length with no warning: `width:600px;max-width:100%` (a flex
+  item: 600 wide, only a "sticks out" layout warning; block flow: 600 wide
+  centred off the board), `height:200px;max-height:60px` (200 tall, block
+  flow overlapping the next box), `width:400px;max-width:50%`; `%` maxes
+  are not stored at all (`layoutItemMaxW` absent).
+
 - Proof run 2026-12-14, head `2ef4bd4`, ppv (2.19.5), run
   `tmp/verify/designer-report/2ef4bd4/B/20261214-195201-slice-b` (fixtures
   `../fx/flex*.html`, `automargin.html`): margins under stretch (fixed and

@@ -56,6 +56,26 @@ Fixtures used in the proof run are in
 
 ## Gotchas
 
+- Proof run 2026-12-15, head `c1c8e65`, ppv (2.19.5), run
+  `tmp/verify/designer-report/c1c8e65/B/20261215-153124-slice-b` (fixtures in
+  `../fx/`: `fills.html`, `angle.html`, `fills-patch.json`, `strokes.html`,
+  `strokes-patch.json`, `svg.html`, `svggrad.html`, `dropped.html`,
+  `dropped-patch*.json`, `outline-patch.json`): transparent stops keep their
+  colour on import (rgba, keyword, radial, hsla, SVG `stop-opacity` and
+  `rgba()` `stop-color`) and in a patch (`.5`, `rgb(r g b / 50%)`, `#rrggbbaa`,
+  `hsl(… / .8)`, `0.25turn`), every gradient fill at `fillOpacity: 1`
+  (`edit set fills` without it too), stacked fills in CSS order; three
+  strokes patched / one removed / a gradient stroke, caps from
+  `stroke-linecap` + markers, unknown cap refused; round trips and undo
+  exact; `set` on an svg board warns. Fails: an angled `linear-gradient`
+  (45deg, 135deg, `to top right`) on a non-square box renders at the wrong
+  angle in 2.19.5's SVG renderer (`angle.html`: `render-angles.png` vs
+  `reference-angles.png`; Penpot's SVG `linearGradient` uses
+  objectBoundingBox units, the import computes the points in px space, which
+  only the wasm renderer follows); a patch refuses `conic-gradient` (the
+  import drops it with a warning); a patch drops a `<span>` background
+  without a warning (the import warns).
+
 - Proof run 2026-12-14, head `2ef4bd4`, ppv (2.19.5), run
   `tmp/verify/designer-report/2ef4bd4/B/20261214-195201-slice-b`: transparent
   stops keep their colour (import, patch, keyword, radial), render equals the

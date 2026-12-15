@@ -172,3 +172,16 @@ Gotchas:
   unless `format: "multi"`: the refusal is `invalid token name
 "ptp/imported.color.accent"` with no hint about `format`.
 - Last proof run (2026-12-14, `2ef4bd4`): pass, `EDITOR PASS`.
+- Proof run (2026-12-15, `c1c8e65`, run `20261215-153127-dtcg` in
+  `tmp/verify/designer-report/c1c8e65/C/`, seed `…/C/fx/dtcg-seed.json`):
+  single set and `$themes` multi-set imports with `activate: true` under an
+  active theme switch the sets on (theme off, its sets kept, warned); a
+  token of the imported set applies with no "not in any active set" note
+  and renders; re-importing into a set the active theme has keeps the theme.
+  `dryRun` leaves `revn` and `tokensStatus` alone.
+- `undo` of a write that created a theme (`create-theme`, or `import-dtcg`
+  with `$themes`) is refused for that theme right away: `token-theme … changed
+since it was read`, nothing else having changed; the theme stays, emptied
+  of its deleted sets. Likely cause: the stored theme gets an id of the
+  backend's (`get-file` `$themes[].id` ≠ the id in `tokensStatus`), probably
+  its `externalId`, so the postcondition hash never matches.
