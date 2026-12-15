@@ -187,11 +187,19 @@ export function registerEditTool(server: McpServer): void {
           args,
           `file "${file.name}" ${file.id} · page "${pageName(file, pageId)}"`,
         );
-      const plan = planEdit(file, {
-        pageId: pageId as never,
-        ops: ops.map(withoutGuardFields) as unknown as EditOp[],
-        ...(args.atomic !== undefined ? { atomic: args.atomic } : {}),
-      });
+      // a font set by name can be one of the team's uploaded fonts
+      const catalog = /font/i.test(JSON.stringify(ops))
+        ? await fontCatalog(ctx, file.teamId)
+        : undefined;
+      const plan = planEdit(
+        file,
+        {
+          pageId: pageId as never,
+          ops: ops.map(withoutGuardFields) as unknown as EditOp[],
+          ...(args.atomic !== undefined ? { atomic: args.atomic } : {}),
+        },
+        catalog ? { fontCatalog: catalog } : {},
+      );
       // expect / confirm (bulk safety): all or nothing, whatever `atomic` says
       const objects = (file.data.pagesIndex[pageId as never]?.objects ?? {}) as unknown as Record<
         string,

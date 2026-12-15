@@ -489,6 +489,7 @@ export function transfer(
       pageId: dst.pageId,
       id,
       params: {
+        ...g,
         id,
         axis: g['axis'],
         position: (g['position'] as number) + d,

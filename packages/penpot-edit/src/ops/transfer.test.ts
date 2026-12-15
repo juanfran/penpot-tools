@@ -95,7 +95,7 @@ function scene() {
     [FL]: { id: FL, name: 'Checkout', startingFrame: a.id },
   };
   (f.data.pagesIndex[p] as Rec).guides = {
-    [GD]: { id: GD, axis: 'x', position: 50, frameId: a.id },
+    [GD]: { id: GD, axis: 'x', position: 50, frameId: a.id, color: '#ff00ff' },
   };
   const p2 = addPage(f, 'Second');
   return { f, p, p2, a, r1, r2, b, main, mr, comp };
@@ -121,7 +121,11 @@ describe('move-to-page', () => {
       { id: FL, name: 'Checkout', startingFrame: s.a.id },
     ]);
     expect((post.data.pagesIndex[s.p] as Rec).flows ?? {}).toEqual({});
-    expect((post.data.pagesIndex[s.p2] as Rec).guides[GD]).toMatchObject({ frameId: s.a.id });
+    // the guide keeps its colour
+    expect((post.data.pagesIndex[s.p2] as Rec).guides[GD]).toMatchObject({
+      frameId: s.a.id,
+      color: '#ff00ff',
+    });
     expect(plan.landedOn).toBe(s.p2);
     expect(plan.results[0]!.created).toEqual([s.a.id]);
     const w = plan.warnings.join('\n');
@@ -408,6 +412,31 @@ describe('copy-to-file', () => {
       componentFile: s.f.id,
     });
     expect(plan.warnings.join('\n')).toMatch(/keep their link to that file/);
+  });
+
+  it('set fontFamily takes a team font when the catalog has it (as edit passes it)', () => {
+    const s = scene();
+    const tx = text({ name: 'Label', text: 'Hi', x: 0, y: 700 });
+    seed(s.f, s.p, [tx]);
+    const catalog = catalogWithTeamFonts([
+      {
+        id: 'custom-33333333-3333-3333-3333-333333333333',
+        family: 'Brand Sans',
+        name: 'Brand Sans',
+        backend: 'custom',
+        variants: [{ id: 'normal-400', name: '400', weight: '400', style: 'normal', files: {} }],
+      },
+    ]);
+    const ops = [{ op: 'set', ids: tx.id, props: { fontFamily: 'Brand Sans' } }] as never;
+    const without = planEdit(s.f, { pageId: s.p, ops });
+    expect(without.warnings.join('\n')).toMatch(/not available/);
+    const plan = planEdit(s.f, { pageId: s.p, ops }, { fontCatalog: catalog });
+    const post = roundTrip(s.f, plan);
+    const leaf = obj(post, s.p, tx.id).content.children[0].children[0].children[0];
+    expect(leaf).toMatchObject({
+      fontId: 'custom-33333333-3333-3333-3333-333333333333',
+      fontFamily: 'Brand Sans',
+    });
   });
 
   it("another team's custom font becomes the target team's font of that family", () => {
