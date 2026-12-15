@@ -49,6 +49,7 @@ describeVariantSet(file, variantId)                                 // 'Nav item
 // markup helpers (refs.ts)
 resolveComponentRef(file, libraries, { component: 'Button', variant?: 'Type=Primary, State=Default', fileId? })
   → { componentId, fileId, component, variant?, warnings }
+  // a name several sets share is refused with one entry per set (id, variant count, place)
 mapOverrides(file, libraries, copyRootId, ['Label', 'Icon / Path']) → { ids, missing, ambiguous }
 
 // plumbing
