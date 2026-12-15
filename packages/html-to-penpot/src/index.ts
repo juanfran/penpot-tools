@@ -62,6 +62,11 @@ export { inferGrowType, buildText } from './build/text';
 export { lengthSizing, textGrowForSizing, type TextSizingFacts } from './layout/layout-item';
 export { stretchAlignQuirk } from './layout/stretch-align';
 export {
+  placeGridItems,
+  type AxisTemplate,
+  type PlacementItemInput,
+} from './layout/grid-placement';
+export {
   resolveBoardFillShares,
   penpotFillShares,
   type FillSharesHooks,

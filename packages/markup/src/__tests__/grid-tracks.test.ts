@@ -393,14 +393,33 @@ describe('patch: new children of a grid board', () => {
     expect(plan.warnings.join('\n')).not.toMatch(/span 2/);
   });
 
-  it('a new element without placement takes the free cell after the sibling before it', async () => {
+  it('a new element without placement takes the cell CSS auto-placement gives it', async () => {
     const { g, objs } = await add(
       '<div data-name="N1" style="grid-row:2;grid-column:2;width:40px;height:40px;background:#000"></div><div data-name="N2" style="width:40px;height:40px;background:#000"></div>',
     );
     const id = (n: string) => Object.values(objs).find((o) => o['name'] === n)!['id'];
     expect(cellOf(objs, g, id('N1'))).toMatchObject({ row: 2, column: 2 });
-    // not the first free cell (2, 1): the one after N1's
-    expect(cellOf(objs, g, id('N2'))).toMatchObject({ row: 2, column: 3 });
+    // N1 is placed first (definite), N2 auto-placed from the grid's start:
+    // the first free cell (2, 1), as the browser draws it
+    expect(cellOf(objs, g, id('N2'))).toMatchObject({ row: 2, column: 1 });
+  });
+
+  it('verifier B5 F2: new children skip to a hole first, sparse, and a full-width one goes below', async () => {
+    // N0 takes row 3 / column 1, leaving row 2 free; Chromium puts N1, N2 at
+    // (2, 1), (2, 2) and the 1 / -1 one at row 4 (the cursor is past column 1
+    // of row 3, which N0 holds). The old rule put N1 after N0, at (3, 2).
+    const { g, objs, warnings } = await add(
+      '<div data-name="N0" style="grid-row:3;grid-column:1;width:40px;height:40px;background:#000"></div>' +
+        '<div data-name="N1" style="width:40px;height:40px;background:#111"></div>' +
+        '<div data-name="N2" style="width:40px;height:40px;background:#222"></div>' +
+        '<div data-name="N3" style="grid-column:1 / -1;width:40px;height:40px;background:#333"></div>',
+    );
+    const id = (n: string) => Object.values(objs).find((o) => o['name'] === n)!['id'];
+    expect(cellOf(objs, g, id('N0'))).toMatchObject({ row: 3, column: 1 });
+    expect(cellOf(objs, g, id('N1'))).toMatchObject({ row: 2, column: 1 });
+    expect(cellOf(objs, g, id('N2'))).toMatchObject({ row: 2, column: 2 });
+    expect(cellOf(objs, g, id('N3'))).toMatchObject({ row: 4, column: 1, columnSpan: 4 });
+    expect(warnings.join('\n')).not.toMatch(/taken/);
   });
 
   it('a far grid-row is refused at once, past the safety bound; any row within it is written', async () => {
@@ -470,7 +489,7 @@ describe('patch: new children of a grid board', () => {
       add(
         '<div data-name="Huge" style="grid-row:span 100000000;width:40px;height:40px;background:#000"></div>',
       ),
-    ).rejects.toThrow(/cell row 100000000 is past row 1000/);
+    ).rejects.toThrow(/cell row 100000001 is past row 1000/); // from row 2, as CSS places it
     expect(Date.now() - t0).toBeLessThan(5000);
   });
 

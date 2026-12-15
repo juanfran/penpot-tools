@@ -241,7 +241,7 @@ Dialect (it is the converter's own output; the rest: \`penpot://guide/markup\`):
 - Geometry: \`position:absolute;left;top\` inside plain boards (no flow in
   Penpot: a new static element stays where CSS flow puts it; \`fixed\` =
   \`absolute\`, warned), flex/grid placement inside layout boards (a new grid
-  child: next free cell, or its \`grid-row\`/\`grid-column\`),
+  child: its \`grid-row\`/\`grid-column\`, else where CSS auto-placement puts it),
   \`transform:translate(x,y)\` for page-level layers.
 - \`prune: true\` deletes layers of the target missing from the markup (without
   it they are kept and warned).

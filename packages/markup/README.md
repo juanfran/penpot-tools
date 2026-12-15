@@ -494,8 +494,12 @@ moves something, which is then correct).
 
 ## Limits
 
-- Grid: a new child of a grid board takes the free cell after the cell of
-  the sibling before it in the markup, else the next free cell (a new row
+- Grid: a new child of a grid board without a full cell (no lines, a span,
+  a row or a column alone) takes the cell CSS auto-placement gives it in
+  the patched markup (html-to-penpot `placeGridItems`: definite items
+  first, then sparse in the grid's flow from its start, so an earlier hole
+  is filled as the browser fills it; areas are the named lines), else the
+  next free cell (a new row
   when the grid is full; rows a placement adds, new child or moved one, are
   warned as the import warns them: `grid-template-rows has 1 row, the items
 need 2: 1 row (auto) added after them (…)`), or the one its `grid-row` / `grid-column` /
