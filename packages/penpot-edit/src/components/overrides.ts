@@ -310,6 +310,22 @@ function overrideAttrs(b: PlanBuilder, attrs: Rec): Rec {
   if (x.errors.length) throw new ComponentError(x.errors.join('; '));
   if (x.read.length) b.warn(`props read as Penpot attributes: ${x.read.join(', ')}`);
   const out = x.props;
+  // a size / position in px: a number, or "260" / "260px" as CSS writes it
+  for (const k of ['x', 'y', 'width', 'height']) {
+    const v = out[k];
+    if (v === undefined || typeof v === 'number') continue;
+    const m = typeof v === 'string' ? /^\s*(-?\d+(?:\.\d+)?)\s*(?:px)?\s*$/i.exec(v) : null;
+    if (!m)
+      throw new ComponentError(
+        `props.${k}: expected a number of px (e.g. ${k === 'width' || k === 'height' ? 260 : 40}), got ${JSON.stringify(v)}`,
+      );
+    out[k] = Number(m[1]);
+  }
+  if (
+    (typeof out['width'] === 'number' && out['width'] <= 0) ||
+    (typeof out['height'] === 'number' && out['height'] <= 0)
+  )
+    throw new ComponentError('props.width / props.height: expected a size > 0 px');
   if (out['radius'] !== undefined) {
     const r = out['radius'];
     const four = typeof r === 'number' ? [r, r, r, r] : r;
