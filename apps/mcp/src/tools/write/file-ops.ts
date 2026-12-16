@@ -642,7 +642,11 @@ async function pinProject(op: Op, dryRun: boolean | undefined, pinned: boolean) 
   const p = await projectRow(call, projectId);
   if (!p) return notListed(`project ${projectId}`);
   const verb = pinned ? 'pin' : 'unpin';
-  if (!!p.isPinned === pinned)
+  // the pin is per profile: get-projects has it, get-project does not
+  const listed = (
+    await call<ProjectRow[]>('get-projects', { teamId: p.teamId }).catch(() => [] as ProjectRow[])
+  ).find((x) => x.id === projectId);
+  if (!!listed?.isPinned === pinned)
     return ok(`pages: project "${p.name}" ${projectId} is already ${verb}ned; nothing changed.`);
   if (dryRun) return ok(`pages: dry run: would ${verb} project "${p.name}" ${projectId}.`);
   await call('update-project-pin', { teamId: p.teamId, id: projectId, isPinned: pinned });
@@ -772,7 +776,7 @@ async function deleteProject(op: Op, dryRun: boolean | undefined) {
   const effect =
     `it moves ${what} and its ${files.length} file(s)${files.length ? ` (${names(files)})` : ''} to the team's trash, where Penpot purges them after the team's retention period` +
     (files.length
-      ? ' (restore-file on any of its files brings it back, with the project, until then)'
+      ? ' (restore-project brings it back with its files until then; restore-file one of them)'
       : ' (an empty project cannot be restored)');
   const confirmed = op['confirm'] === p.name;
   if (dryRun)
@@ -796,7 +800,7 @@ async function deleteProject(op: Op, dryRun: boolean | undefined) {
     `pages: deleted ${what}: it and its ${files.length} file(s) are in the team's trash until Penpot purges them.` +
       ` ${NOT_UNDOABLE}${
         files.length
-          ? `: pages({fileId:"${files[0]!.id}", ops:[{op:"restore-file"}]}) brings the project back with that file (its files: ${firstOfElided(
+          ? `: pages({ops:[{op:"restore-project", projectId:"${projectId}"}]}) brings it back with its files; pages({fileId:"${files[0]!.id}", ops:[{op:"restore-file"}]}) with that file only (its files: ${firstOfElided(
               files.map((f) => f.id),
               10,
             )})`

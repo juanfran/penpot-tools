@@ -57,6 +57,8 @@ export class PlanBuilder {
   label = '';
   /** Why a token layers link may be missing from the library now (the propagation's warning). */
   missingCause: string | undefined;
+  /** What to do about it, with `missingCause` (default: create the token again). */
+  missingRemedy: string | undefined;
   readonly noopOps: NoopOp[] = [];
 
   /**

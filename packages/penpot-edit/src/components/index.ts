@@ -39,6 +39,7 @@ export {
   type OverrideOptions,
 } from './overrides.ts';
 export { planSwap, type SwapOptions } from './swap.ts';
+export { planUpdateMain } from './sync.ts';
 export {
   planCombineAsVariants,
   planCreateVariantSet,

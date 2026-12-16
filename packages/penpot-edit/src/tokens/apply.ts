@@ -35,7 +35,7 @@ import {
 import { PlanBuilder, PlanError, type TokenWritePlan } from './plan.ts';
 import { resolveTokens, type ResolvedToken } from './resolve.ts';
 import { writeTokenValue } from './write.ts';
-import { effectiveTokensLib } from './source.ts';
+import { effectiveTokensLib, tokenSourceLabel, tokensSourceId } from './source.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -432,7 +432,17 @@ export function propagateInto(
   for (const [name, layers] of missing) {
     // said once per plan (a delete-token says it for the layers it leaves)
     if (b.warnings.some((w) => w.includes(missingTokenLead(name)))) continue;
-    b.warn(missingTokenWarning(name, layers, b.missingCause));
+    const sourceId = tokensSourceId(b.work);
+    b.warn(
+      sourceId && !b.missingCause
+        ? missingTokenWarning(
+            name,
+            layers,
+            `not in ${tokenSourceLabel(b.work)}, the tokens source`,
+            `add it to the source library (tokens with fileId:"${sourceId}")`,
+          )
+        : missingTokenWarning(name, layers, b.missingCause, b.missingRemedy),
+    );
   }
 }
 
@@ -450,6 +460,7 @@ export function missingTokenWarning(
   name: string,
   layers: ReadonlyArray<{ id: Uuid; name: string }>,
   cause = 'deleted, or its import undone',
+  remedy = 'create the token again',
 ): string {
   const n = layers.length;
   const shown = layers
@@ -460,7 +471,7 @@ export function missingTokenWarning(
     n <= UNAPPLY_IDS
       ? `ids:${JSON.stringify(layers.map((l) => l.id))}`
       : `selector:${JSON.stringify({ token: name })}`;
-  return `${missingTokenLead(name)} (${cause}): ${n} layer${n === 1 ? '' : 's'} still link${n === 1 ? 's' : ''} it and keep${n === 1 ? 's' : ''} the value it gave (${shown}${n > 3 ? ` and ${n - 3} more` : ''}); unlink: tokens {ops:[{op:"unapply", token:"${name}", ${target}}]}, or create the token again`;
+  return `${missingTokenLead(name)} (${cause}): ${n} layer${n === 1 ? '' : 's'} still link${n === 1 ? 's' : ''} it and keep${n === 1 ? 's' : ''} the value it gave (${shown}${n > 3 ? ` and ${n - 3} more` : ''}); unlink: tokens {ops:[{op:"unapply", token:"${name}", ${target}}]}, or ${remedy}`;
 }
 
 export { PlanError };

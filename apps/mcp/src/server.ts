@@ -768,7 +768,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
     {
       title: 'Design tokens and library',
       description:
-        "Token sets/themes (name, CSS var, type, resolved value), library colours and typographies, and the page's applied tokens as :root CSS. format: export the active tokens + library (css, tailwind v4, dtcg), inline or to outputPath (absolute).",
+        "Token sets/themes (CSS var, type, resolved value; the tokens source), library colours / typographies, the page's applied tokens as :root CSS. format: export css / tailwind v4 / dtcg, inline or to outputPath (absolute).",
       inputSchema: {
         fileId,
         pageId: pageId.describe('Page for the applied tokens (default: viewer page, else first).'),

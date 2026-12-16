@@ -603,7 +603,8 @@ async function linkOp(op: Op, args: SyncArgs): Promise<ToolResult> {
     noteAgentWrite(file.id, undefined, 'written', callTarget()?.at);
     return ok(`${label}: ${libLabel(lib)} unlinked from ${libLabel(file)}.${keep}${tokens}`);
   }
-  if (linked.some((l) => l.id === want || l.name === want))
+  // only a direct link counts: one used through another library is linked directly
+  if (linked.some((l) => !l.indirect && (l.id === want || l.name === want)))
     return ok(`${label}: "${want}" is already a library of ${libLabel(file)}.`);
   const byId = UUID_RE.test(want);
   const shared = await sharedFiles(client, file.teamId);

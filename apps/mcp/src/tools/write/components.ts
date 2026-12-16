@@ -25,6 +25,7 @@ import {
   planRenameComponent,
   planAnnotateComponent,
   planDuplicateComponent,
+  planUpdateMain,
   planRenameVariantProperty,
   planRenameVariantSet,
   planResetOverrides,
@@ -92,7 +93,7 @@ export function registerComponentsTool(server: McpServer): void {
     {
       title: 'Components and variants',
       description:
-        'Ops in order. component = name ("Path / Name"), id or "$N" (made by op N). override/reset/swap/switch-variant take `layer` (name or "A / B" path inside the copy `id`) for a nested copy. Fields: penpot://ops/components; rules: penpot://guide/components.',
+        'Ops in order. component = name ("Path / Name"), id or "$N" (op N). override/reset/swap/switch-variant take `layer` (name or "A / B" path inside the copy `id`) for a nested copy. Fields: penpot://ops/components; rules: penpot://guide/components.',
       inputSchema: {
         ops: z.array(opSchema(COMPONENT_OPS)).min(1).max(MAX_OPS),
         ...writeCommon,
@@ -409,6 +410,11 @@ function planOne(
           : planDetach(file, libraries, id);
       return { plan: p, out: { ids: [id] } };
     }
+    case 'update-main': {
+      const id = copyTarget(file, libraries, pageId, op, outs, true);
+      const p = planUpdateMain(file, id);
+      return { plan: p, out: { componentId: p.componentId, ids: [id, p.mainId] } };
+    }
     case 'swap': {
       const id = copyTarget(file, libraries, pageId, op, outs, true);
       const c = componentOf(file, libraries, op, outs);
@@ -442,6 +448,10 @@ function planOne(
       if (getComponent(file, c.componentId)?.variantId) {
         const p = planAddVariant(file, c.componentId);
         p.warnings.push('a variant is duplicated as a new variant of its set (add-variant)');
+        if (str(op, 'name', false) !== undefined)
+          p.warnings.push(
+            "name ignored: the new variant takes its set's name (set-variant-property gives it its own values)",
+          );
         return {
           plan: p,
           out: {

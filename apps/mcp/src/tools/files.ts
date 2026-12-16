@@ -164,7 +164,7 @@ export async function trashReport(ctx: EngineContext, teamId: string): Promise<s
     );
     for (const f of files)
       lines.push(
-        `    "${f.name}" ${f.id} · purged ${when(f.willBeDeletedAt)}${deleted ? '' : ` · pages({fileId:"${f.id}", ops:[{op:"restore-file"}]})`}`,
+        `    "${f.name}" ${f.id} · purged ${when(f.willBeDeletedAt ?? (deleted ? (p?.deletedAt ?? undefined) : undefined))}${deleted ? '' : ` · pages({fileId:"${f.id}", ops:[{op:"restore-file"}]})`}`,
       );
   }
   return lines.join('\n');

@@ -401,13 +401,14 @@ describe('annotate and duplicate', () => {
       ...SET_OPS(s),
       { op: 'create', ids: s.ids.card, name: 'Card' },
       { op: 'duplicate', component: '$4', name: 'Card copy' },
-      { op: 'duplicate', component: '$1' },
+      { op: 'duplicate', component: '$1', name: 'Ignored' },
     ]);
     expect(res.isError, res.text).toBe(false);
     const names = Object.values(server.data.components as Rec).map((c: Rec) => c.name);
     expect(names).toContain('Card');
     expect(names).toContain('Card copy');
     expect(res.text).toMatch(/duplicated as a new variant of its set/);
+    expect(res.text).toMatch(/name ignored: the new variant takes its set's name/);
     // Button had 3 variants (2 + add-variant): the duplicate makes 4
     expect(names.filter((n) => n === 'Button')).toHaveLength(4);
   });
@@ -424,5 +425,46 @@ describe('edit set fixedScroll', () => {
     expect(
       objectsOf(h.penpotClient.server(s.file.id), s.file.pageId)[s.ids.r1]!['fixedScroll'],
     ).toBe(true);
+  });
+});
+
+describe('update-main', () => {
+  it("a copy's override goes into its main; the other copy follows; undo restores all", async () => {
+    const s = scene();
+    const made = await run(s.file, [
+      { op: 'create', ids: s.ids.card, name: 'Card' },
+      { op: 'instantiate', component: '$0', x: 600, y: 0 },
+      { op: 'instantiate', component: '$0', x: 900, y: 0 },
+    ]);
+    expect(made.res.isError, made.res.text).toBe(false);
+    const copies = Object.values(made.objs).filter(
+      (o: Rec) => o['componentRoot'] && !o['mainInstance'],
+    ) as Rec[];
+    expect(copies).toHaveLength(2);
+    const [a, b] = copies as [Rec, Rec];
+    const over = await h!.callTool('components', {
+      ops: [
+        {
+          op: 'override',
+          id: a['id'],
+          props: { fills: [{ fillColor: '#ff0000', fillOpacity: 1 }] },
+        },
+      ],
+    });
+    expect(over.isError, over.text).toBe(false);
+    const up = await h!.callTool('components', { ops: [{ op: 'update-main', id: a['id'] }] });
+    expect(up.isError, up.text).toBe(false);
+    const o = objectsOf(h!.penpotClient.server(s.file.id), s.file.pageId) as Record<string, Rec>;
+    const main = Object.values(o).find((x) => x['mainInstance'] && x['name'] === 'Card')!;
+    expect(main['fills'][0].fillColor).toBe('#ff0000');
+    expect(o[b['id']]!['fills'][0].fillColor).toBe('#ff0000');
+    expect(o[a['id']]!['touched'] ?? []).toEqual([]);
+    const writeId = /writeId ([0-9a-f-]{36})/.exec(up.text)![1];
+    const u = await h!.callTool('undo', { writeId });
+    expect(u.isError, u.text).toBe(false);
+    const back = objectsOf(h!.penpotClient.server(s.file.id), s.file.pageId) as Record<string, Rec>;
+    expect(back[main['id']]!['fills'][0].fillColor).not.toBe('#ff0000');
+    expect(back[a['id']]!['fills'][0].fillColor).toBe('#ff0000');
+    expect(back[b['id']]!['fills'][0].fillColor).not.toBe('#ff0000');
   });
 });

@@ -194,6 +194,8 @@ export interface PlanTokensOptions {
    * (`rememberTokenSource`) before planning.
    */
   linkedLibraries?: ReadonlyArray<{ id: Uuid; name: string }>;
+  /** Libraries the file uses only through another linked one (not a source until linked directly). */
+  indirectLibraries?: ReadonlyArray<{ id: Uuid; name: string }>;
 }
 
 export function planTokens(
@@ -454,7 +456,7 @@ function runOp(
   checkEditable(b, op);
   switch (op.op) {
     case 'set-source':
-      return setSource(b, op.library, opts.linkedLibraries);
+      return setSource(b, op.library, opts.linkedLibraries, opts.indirectLibraries);
     case 'create-token':
       createToken(b, op, op.set);
       return true;
@@ -561,6 +563,7 @@ function setSource(
   b: PlanBuilder,
   want: string | null,
   linked: ReadonlyArray<{ id: Uuid; name: string }> | undefined,
+  indirect: ReadonlyArray<{ id: Uuid; name: string }> = [],
 ): boolean {
   const file = b.work;
   let targetId: Uuid | null = null;
@@ -573,6 +576,11 @@ function setSource(
         `library "${want}" names ${byName.length} linked libraries: pass its id (${byName.map(libLabel).join(', ')})`,
       );
     const hit = byId ?? byName[0];
+    const through = hit ? undefined : indirect.find((l) => l.id === want || l.name === want);
+    if (through)
+      b.fail(
+        `library ${libLabel(through)} is used by this file only through another linked library: library {op:"link", library:"${through.id}"} links it directly, then it can be the tokens source (Penpot offers only directly linked libraries)`,
+      );
     if (!hit)
       b.fail(
         `library "${want}" is not linked to this file (linked: ${list.map(libLabel).join(', ') || 'none'}): library {op:"link"} links it first`,
@@ -613,6 +621,9 @@ function setSource(
   b.missingCause = toOwn
     ? "not in this file's own tokens, its tokens source again"
     : `not in library "${target!.name ?? targetId}", the new tokens source`;
+  b.missingRemedy = toOwn
+    ? 'create the token in this file'
+    : `add it to the library (tokens with fileId:"${targetId}")`;
   b.emit({ type: 'set-tokens-source', fileId: file.id, libraryId: targetId } as unknown as Change);
   b.emit({
     type: 'set-tokens-status',

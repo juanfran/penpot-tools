@@ -49,7 +49,7 @@ export function registerTokensTool(server: McpServer): void {
     {
       title: 'Design tokens',
       description:
-        'Ops in order; never replaces the whole library. apply/unapply: ids or selector + token (+ attributes); applying writes the resolved value too. link-matching links hand-set values equal to exactly one theme-safe token (else a library asset). Fields: penpot://ops/tokens; rules: penpot://guide/tokens.',
+        'Ops in order; never replaces the whole library. apply/unapply: ids or selector + token; link-matching binds hand-set values to tokens. Fields: penpot://ops/tokens; rules: penpot://guide/tokens.',
       inputSchema: {
         ops: z.array(opSchema(TOKEN_OPS)).min(1).max(200),
         ...writeCommon,
@@ -65,7 +65,7 @@ export function registerTokensTool(server: McpServer): void {
       const file = await ctx.store.get(ids.fileId as never);
       const pageId = pageOf(file, ids.pageId) as Uuid;
       const catalog = await fontCatalog(ctx, file.teamId);
-      const linkedLibraries = await prepareSourceSwitch(ctx, file, args.ops as Op[]);
+      const libs = await prepareSourceSwitch(ctx, file, args.ops as Op[]);
       // Consecutive library ops are planned together (they compose), apply /
       // unapply runs on the result of everything before them.
       // `first` = index of the run's first op in the call: messages say `op #N`
@@ -118,7 +118,7 @@ export function registerTokensTool(server: McpServer): void {
             ? planTokens(cur, r.ops as unknown as TokenOp[], {
                 catalog,
                 firstOpIndex,
-                ...(linkedLibraries ? { linkedLibraries } : {}),
+                ...(libs ? { linkedLibraries: libs.linked, indirectLibraries: libs.indirect } : {}),
               })
             : r.kind === 'apply'
               ? planApplyToken(cur, ops as unknown as ApplyTokenOp[], { catalog, firstOpIndex })
@@ -156,15 +156,18 @@ async function prepareSourceSwitch(
   ctx: Awaited<ReturnType<typeof engine>>,
   file: ReplicaFile,
   ops: readonly Op[],
-): Promise<Array<{ id: Uuid; name: string }> | undefined> {
+): Promise<
+  | { linked: Array<{ id: Uuid; name: string }>; indirect: Array<{ id: Uuid; name: string }> }
+  | undefined
+> {
   const wanted = ops.filter((o) => o.op === 'set-source').map((o) => o['library']);
   if (!wanted.length) return undefined;
   const c = ctx.client;
   if (!c.getFileLibraries)
     throw new Error('set-source: this Penpot client cannot list file libraries');
-  const linked = (await fileLibraries(c as Parameters<typeof fileLibraries>[0], file.id))
-    .filter((l) => !l.indirect)
-    .map((l) => ({ id: l.id, name: l.name }));
+  const all = await fileLibraries(c as Parameters<typeof fileLibraries>[0], file.id);
+  const linked = all.filter((l) => !l.indirect).map((l) => ({ id: l.id, name: l.name }));
+  const indirect = all.filter((l) => l.indirect).map((l) => ({ id: l.id, name: l.name }));
   for (const want of wanted) {
     if (typeof want !== 'string' || want === file.id) continue;
     const hits = linked.filter((l) => l.id === want || l.name === want);
@@ -181,7 +184,7 @@ async function prepareSourceSwitch(
       });
     }
   }
-  return linked;
+  return { linked, indirect };
 }
 
 /** `link-matching: linked 23 values: {color.action} ×12, …` (`op #N` in a batch). */

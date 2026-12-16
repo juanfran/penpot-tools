@@ -261,4 +261,22 @@ describe('set-source', () => {
     }
     expect(() => plan(k, viaLib, { op: 'deactivate-set', set: 'light' })).not.toThrow();
   });
+
+  it('under an external source, a missing token is said to be missing from the source, with where to add it', () => {
+    const k = kit();
+    const r = rect({ name: 'Badge' });
+    (r as unknown as Record<string, unknown>)['appliedTokens'] = { fill: 'accent' };
+    seed(k.file, k.file.pageId, [r]);
+    const viaLib = applied(
+      k.file,
+      plan(k, k.file, { op: 'set-source', library: k.lib.id }).changes,
+    );
+    const p = plan(k, viaLib, { op: 'activate-theme', theme: 'Mode/Dark' });
+    const w = p.warnings.join('\n');
+    expect(w).toMatch(
+      /token "accent" is not in the token library \(not in library "Brand DS" .*, the tokens source\)/,
+    );
+    expect(w).toContain(`fileId:"${k.lib.id}"`);
+    expect(w).not.toMatch(/create the token again|import undone/);
+  });
 });

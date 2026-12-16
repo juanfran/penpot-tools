@@ -181,6 +181,7 @@ const COMPONENTS = {
   },
   override: { fields: { ...shapes, layer: str, props: req(obj) }, target: SHAPES },
   reset: { fields: { ...shapes, layer: str }, target: SHAPES },
+  'update-main': { fields: shapes, target: SHAPES },
   detach: { fields: { ...shapes, layer: str }, target: SHAPES },
   swap: { fields: { ...shapes, layer: str, ...component, keepOverrides: bool }, target: SHAPES },
   'switch-variant': {

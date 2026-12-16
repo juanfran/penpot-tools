@@ -217,6 +217,10 @@ describe('tokens set-source', () => {
     expect(serverData(k)['tokensSource']).toBeUndefined();
     expect(fillOf(h!.penpotClient.server(k.file.id), k.file.pageId, k.rectId)).toBe(OWN);
     expect(h!.penpotClient.libraryLinks.get(k.file.id)?.has(k.lib.id)).toBe(false);
+    // undoing that switch makes an unlinked library the source again: said
+    const u = await h!.callTool('undo', { writeId: writeIdOf(res.text) });
+    expect(u.isError, u.text).toBe(false);
+    expect(u.text).toMatch(/is not linked to this file any more: library \{op:"link"/);
   });
 
   it('lint and the export read the library tokens', async () => {
@@ -233,5 +237,33 @@ describe('tokens set-source', () => {
     const lint = await h!.callTool('lint', { fileId: k.file.id });
     expect(lint.isError, lint.text).toBe(false);
     expect(lint.text).not.toMatch(/stale|not in the token library/);
+  });
+});
+
+describe('a library linked only through another library', () => {
+  it('set-source says how to link it; library link links it directly; then set-source works', async () => {
+    const k = kit();
+    h = await createTestServer({ files: [k.file, k.lib] });
+    h.penpotClient.shared.add(k.lib.id);
+    h.penpotClient.indirectLinks.set(k.file.id, new Set([k.lib.id]));
+    const refused = await h.callTool('tokens', {
+      fileId: k.file.id,
+      ops: [{ op: 'set-source', library: 'Brand DS' }],
+    });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toMatch(
+      /only through another linked library: library \{op:"link", library:"[^"]+"\} links it directly/,
+    );
+    const link = await h.callTool('library', {
+      fileId: k.file.id,
+      ops: [{ op: 'link', library: 'Brand DS' }],
+    });
+    expect(link.isError, link.text).toBe(false);
+    expect(h.penpotClient.libraryLinks.get(k.file.id)?.has(k.lib.id)).toBe(true);
+    const ok = await h.callTool('tokens', {
+      fileId: k.file.id,
+      ops: [{ op: 'set-source', library: 'Brand DS' }],
+    });
+    expect(ok.isError, ok.text).toBe(false);
   });
 });

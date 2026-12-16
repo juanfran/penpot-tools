@@ -28,6 +28,7 @@ planInstantiate(file, libraryFile | null, componentId, { pageId, parentId?, x?, 
 planOverride(file, copyShapeId, attrs, { positionData?, catalog? }) // attrs: any shape attr + text / x / y / width / height / color (+ colorToken) + edit set's text style (fontFamily… via ops/props.ts; catalog = team fonts)
 planResetOverrides(file, libraries, copyHeadId)
 planDetach(file, libraries, copyHeadId)
+planUpdateMain(file, copyHeadId) → plan & { componentId, mainId }  // copy → main, same file (sync.ts)
 planSwap(file, libraries, copyHeadId, newComponentId, { libraryFileId?, keepTouched?, recolored? }) // keepTouched: switch rules; recolored: the caller recolours the new copy (paint not carried)
 
 // variants (variants.ts)
@@ -71,6 +72,18 @@ file links (`loadLinkedLibraries`). The file itself is always included.
 Planners throw `ComponentError` for what Penpot refuses (main inside a main,
 shape inside a copy, nesting loops, detaching a nested copy, unknown variant
 value…) and list in `warnings` what they could not reproduce.
+
+`planUpdateMain` is Penpot's "Update main component"
+(`generate-sync-shape-inverse`): every synced attribute and token binding of
+the copy (geometry relative to the roots) goes into the main, layer by layer
+through `shapeRef`; the copy's `touched` is reset and its `remoteSynced`
+cleared (from a component root, as Penpot); a main layer inside a nested copy
+takes the copy's touched groups (`copy-touched?`); a touched name renames the
+component (cleaned; not for a variant). The main's other copies follow
+through `executeWrite`'s component sync. Limits, refused or warned: the main
+must be in the same file (a library's would be a second file's write), the
+copy a component root, and structure is not pushed (Penpot adds, removes and
+reorders the main's children; here they are warned).
 
 A new copy takes the file's tokens: `planInstantiate`, `planSwap` and
 `planSwitchVariant` (and markup `data-component`, which uses them) end with

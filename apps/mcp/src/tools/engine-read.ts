@@ -304,7 +304,7 @@ export function registerEngineReadTools(server: McpServer): void {
     {
       title: 'Find layers by selector',
       description:
-        'Layers matching a selector (keys ANDed): id(s), name (exact, glob, /regex/, list), path ("Card / * / Title", ** any depth), type, text, token, tokenAttr, fill, stroke, color, component, within, childOf, has, hidden, locked, any (ORed), limit. Returns id, type, path. Same selector in edit/tokens/library ops: penpot://guide/selectors.',
+        'Layers matching a selector (keys ANDed: id(s), name, path, type, text, token, tokenAttr, fill, stroke, color, component, within, childOf, has, hidden, locked, any, limit). Returns id, type, path. Same selector in edit/tokens/library ops; syntax: penpot://guide/selectors.',
       inputSchema: {
         selector: z.record(z.string(), z.unknown()),
         allPages: z.boolean().optional(),
@@ -417,6 +417,26 @@ export function registerEngineReadTools(server: McpServer): void {
         ...(rootIds ? { rootIds: rootIds as Uuid[] } : {}),
         ...(args.checks ? { checks: args.checks as LintCheck[] } : {}),
       });
+      // integrity is about the file: every other page too, unless the call narrowed it
+      if (args.checks?.includes('integrity' as LintCheck)) {
+        const narrowed = !!(rootIds || args.pageId);
+        if (narrowed)
+          res.notes = [
+            ...(res.notes ?? []),
+            `integrity: this page only${rootIds ? ' (these subtrees)' : ''}; without pageId / shapeIds it checks every page`,
+          ];
+        else
+          for (const other of file.data.pages) {
+            if (other === pageId) continue;
+            const more = lintDesign(file, {
+              pageId: other as Uuid,
+              checks: ['integrity' as LintCheck],
+            });
+            const label = `page "${pageName(file, other as string)}"`;
+            res.issues.push(...more.issues.map((i) => ({ ...i, path: `${label}: ${i.path}` })));
+            res.checked += more.checked;
+          }
+      }
       // issues name layers, they do not show them: not a read of any layer
       noteRead(ctx, file.id, file.revn, { file: true });
       const head = [

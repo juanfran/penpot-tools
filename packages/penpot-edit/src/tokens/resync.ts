@@ -13,6 +13,7 @@ import { diffOf } from '../diff.ts';
 import { simulate } from '../simulate.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { propagateInto } from './apply.ts';
+import { tokensSourceId } from './source.ts';
 import { PlanBuilder, shapeGuards } from './plan.ts';
 
 /** Change types that edit the token library or which sets / themes are active. */
@@ -173,6 +174,9 @@ export function withCopyTokens<P extends WritePlan>(
       }
     const pages = [...pageIds];
     b.missingCause = "not in this file's tokens: the copy keeps the value its component gave it";
+    b.missingRemedy = tokensSourceId(b.work)
+      ? `add it to the tokens source (tokens with fileId:"${tokensSourceId(b.work)}")`
+      : 'create it in this file';
     propagateInto(b, { pageIds: pages, shapeIds });
     extra = b.changes.slice(n);
     notes = b.warnings;
