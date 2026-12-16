@@ -208,7 +208,7 @@ export function partitionChanges(
       // other files may hold copies this file cannot see
       blocked.set(
         `component|${c.id}`,
-        'this file is a shared library: files linking it may use the component, so it is kept with its main (delete it with edit delete: a soft delete, restorable)',
+        'this file is a shared library: files linking it may use the component, so it is kept with its main (to delete it: edit delete with force: true, a soft delete restorable from the assets panel)',
       );
       continue;
     }
