@@ -328,3 +328,21 @@ of px`); `instantiate {width}` refused (unknown field); `edit resize
   component whose copy lives in another (linked) file is purged by undo of
   its creation; the consumer's `debug.validate()` reports
   `component-not-found` + `ref-shape-not-found`.
+- Proof run 2026-12-16, `c95ec9d` (evidence
+  `tmp/verify/designer-report/c95ec9d/final3`, runs `*-s2-comp`,
+  `*-s2b-comp`; scenarios `probes/s2-comp.mjs` (shared library L, consumer
+  C made with `pages create-file` + `library link` + `instantiate
+libraryFileId`, unshared U, all in the run's project), `s2b-comp.mjs`,
+  `s6-steer.mjs`; editor `probes/ev-file.mjs <run> <fileId> <label>`).
+  PASS: in a shared library, undo of `components create` (no consumer, and
+  with a linked consumer's copy) and of an import with `data-main` keeps
+  component + main ("this file is a shared library: files linking it may
+  use the component, so it is kept with its main (delete it with edit
+  delete…)"); consumer revn unchanged, `debug.validate()` 0 errors in L and
+  C. Unshared: no copies → undo removes the component and the main flags
+  (board back to plain), a `data-main` import is removed whole; copy on the
+  same page, on another page (instantiate or markup `data-component`) →
+  kept with its main ("1 copy still uses it"); copy deleted first →
+  removed fully. Undo of `instantiate` after renaming the copy keeps it
+  whole. The steer "delete it with edit delete" is refused once ("Pass
+  force: true") then soft-deletes (`deleted: true`, validate clean).

@@ -93,3 +93,23 @@ Preconditions:
   leave the page identical to before (`pagediff.mjs <a> <b> <pageId>`: 0
   diffs); a foreign `update-file` (`other-writer.mjs`) on one layer of a
   three-layer write makes undo refuse only that layer, old → new.
+- Proof run 2026-12-16, `c95ec9d` (evidence
+  `tmp/verify/designer-report/c95ec9d/final3`, runs `*-s1-pages`,
+  `*-s1b-pages`, `*-s4-regress`, `*-s5-dupmain`; scenarios
+  `probes/s1-pages.mjs`, `s1b-pages.mjs`, `s4-regress.mjs`, `s5-dupmain.mjs`,
+  one MCP session each through `probes/lib.mjs`; page diff
+  `probes/util.mjs` `diffPage`; editor + Penpot `debug.validate()` per page
+  `probes/ev-file.mjs <run> [fileId] [label]`). PASS: undo of a page
+  `duplicate` (index 1) or `create` after a layer edit (`set`, `move`,
+  markup patch, `delete`), a layer added, a board guide, a free guide, a
+  copied guide updated / removed, a background or a rename is refused as a
+  whole ("not undone (refused, nothing written)"): the page keeps every
+  layer, guide, background and its index (`diffPage` 0); the original
+  page's guide with the same id is untouched. Untouched, only moved in the
+  list, or after the later writes were undone first, the page is deleted
+  whole. Plain edit / patch / delete undo: 0 diffs; undo `dryRun` leaves revn
+  and journal alone. Low: only "layers added" is said in plain words; other
+  kept pages are explained as `not undoing del-page (depends on <page>
+(precondition failed))`.
+- `pages` takes no top-level `pageId` (Zod refuses it): put it on each op.
+  Address layers on a duplicated page with its `pageId` (ids are shared).

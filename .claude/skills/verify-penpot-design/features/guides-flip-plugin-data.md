@@ -205,3 +205,16 @@ flipX` / `flipY` (render mirrored; again = nothing to write; undo exact),
   looks the board up on every page).
 - A seed `<div>` with only a size and a background imports as a rect, not a
   board: give it a child (or `display:flex`) before `add-guide … board`.
+- Proof run 2026-12-16, `c95ec9d` (evidence
+  `tmp/verify/designer-report/c95ec9d/final3`, runs `*-s3-guides`,
+  `*-s1-pages`, `*-s1b-pages`; scenario `probes/s3-guides.mjs`). Board
+  guide `position` is board-relative on add / update (page coordinate in
+  the stored guide). PASS: board `move` then its guide changed → undo puts
+  the board back and keeps the later offset ("moved with its board (-50 on
+  x)"); `move-to-page` then guide changed + a new guide on the target →
+  undo: one guide per id, both on the board's page, colour kept; undo of an
+  import / `edit duplicate` / `copy-to-page` whose board got a guide removes
+  it ("removed with its board"); unrelated free and board guides changed
+  meanwhile do not block a move undo and stay; page `duplicate` + guide on
+  its board + undo keeps the page, the original page's board guide
+  untouched. `debug.validate()` 0 errors on every page.
