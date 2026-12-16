@@ -165,3 +165,23 @@ flipX` / `flipY` (render mirrored; again = nothing to write; undo exact),
     Low: `add-guide {board:"Card"}` (a name) answers "Card is not a board".
 - `debug.validate()` in the editor (dev frontend build) is Penpot's own file
   validator: run it after any undo or copy that touches components.
+- Proof run 2026-12-16, `70a7281` (evidence
+  `tmp/verify/designer-report/70a7281/final`, run
+  `20261216-000600-undo-slice`; single calls through `m.sh <run> <tool>
+'<json>'`, guide dump `guides.mjs <snapshot> <pageId>`, editor + Penpot
+  validator `editor-check.mjs <teamId> <fileId> <pageId> <out.png>`):
+  `board` by id, name or path (`"A / B"`) on add / update / remove PASS;
+  ambiguous name (lists both ids), unknown name and path (lists the page's
+  boards), a rect or text name ("is not a board (a rect)") refused. Undo of a
+  board `move` after another guide changed restores the board's guide
+  (PASS); after its own guide changed, the guide keeps its later page
+  coordinate and the answer says so, but it is no longer where the later
+  write put it relative to the board (MEDIUM). Undo of `move-to-page` restores
+  the board's guides with colour (PASS); FAIL (high) when the board's guide
+  was changed on the target page: the old guide is re-added on the board's
+  page and the changed one stays on the target page with a `frameId` of a
+  board that is not there (same id on two pages). Undo of an import whose
+  boards later got guides deletes the boards and leaves those guides
+  dangling; the editor draws them as free full-canvas guides (MEDIUM).
+- Pick writeIds from a response file by its number (`NN-<tool>`), not with
+  `ls | tail -1`: `100-…` sorts before `70-…`.

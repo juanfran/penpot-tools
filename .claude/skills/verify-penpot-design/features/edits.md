@@ -81,3 +81,15 @@ Preconditions:
   `b80606c`, devenv): relinked `r1`/`p1`/`rowGap` and a new `fill` on a text
   re-resolve and re-lay out; see the devenv probe in [tokens.md](./tokens.md)
   for the recipe; since `ef882a7` a patch validates entries as import does.
+- Undo of page writes, proof run 2026-12-16, `70a7281` (evidence
+  `tmp/verify/designer-report/70a7281/final`, run
+  `20261216-000600-undo-slice`): undo of `pages create` after layers were
+  imported, moved in (`move-to-page`), or a guide / background / rename was
+  added is refused ("page … has N layer(s) added since … kept"); an
+  untouched created or duplicated page is deleted. Undo of `duplicate` after
+  a layer on the copy was edited keeps the page and its layers but still
+  sends the inverse `mov-page`: the kept page moves to the end, and the
+  answer does not say so (low). Plain edit, markup patch and delete undo
+  leave the page identical to before (`pagediff.mjs <a> <b> <pageId>`: 0
+  diffs); a foreign `update-file` (`other-writer.mjs`) on one layer of a
+  three-layer write makes undo refuse only that layer, old → new.

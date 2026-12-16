@@ -76,6 +76,23 @@ Preconditions:
 - The copies' children keep the mains' names (`Choose plan label`), so those
   names are no longer unique on the page after this journey: address them
   with a selector (`path`, `within`), not `${shape:…}`.
+- Proof run 2026-12-16, `70a7281` (evidence
+  `tmp/verify/designer-report/70a7281/final`, run
+  `20261216-000600-undo-slice`; editor-side sync `editor-sync-probe.mjs
+<teamId> <fileId> <pageId> <mainTextId> <copyTextId> <text> <out.png>`
+  registers a write plugin, sets the main text through the plugin API and
+  reads the copy): `override` with `fontFamily` (team font uploaded through
+  `upload_media`), `fontSize`, `fontWeight`, `lineHeight`, `letterSpacing`
+  stores `touched: [content-group, text-content-attribute]`; a later main
+  text change (MCP `edit set text`, and Penpot's own editor sync) reaches the
+  copy and keeps its style (PASS). `textAlign` is refused with a pointer to
+  write_markup; `textDecoration`, `textTransform`, `typography` are refused
+  with "did you mean text, x?" (MEDIUM); `color` on a text recolours
+  nothing (warned). Undo of `components create` after a copy was
+  instantiated removes the component and leaves the copy pointing at it
+  (Penpot `debug.validate()`: `component-not-found`, HIGH); after a later
+  rename of the main, or a child edit of a `data-main` import, main and
+  component are both kept (PASS).
 
 ## Copy widths, variant-set duplicate, sync of longer copy texts (ppv probe)
 
