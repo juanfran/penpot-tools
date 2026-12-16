@@ -231,6 +231,16 @@ describe('set', () => {
       /props.gridTemplateRows: more than 1000 tracks/,
     );
     expect(err({ gridColumn: '1 / 3' })).toMatch(/gridColumn is not a set prop: use write_markup/);
+    // text styling set does not do: pointed to what does it, not "did you mean text, x?"
+    expect(err({ textDecoration: 'underline' })).toMatch(
+      /textDecoration is not a set prop: use write_markup \(text-decoration\)/,
+    );
+    expect(err({ textTransform: 'uppercase' })).toMatch(
+      /textTransform is not a set prop: use write_markup \(text-transform\)/,
+    );
+    expect(err({ typography: 'Body' })).toMatch(
+      /typography is not a set prop: use library apply-typography/,
+    );
     // named colours and per-corner radii
     const named = roundTrip(
       s.f,

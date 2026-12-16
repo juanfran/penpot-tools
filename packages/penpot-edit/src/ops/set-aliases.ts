@@ -253,6 +253,10 @@ const ELSEWHERE: Record<string, string> = {
   gridTemplateAreas: 'write_markup patch (grid-area on the children)',
   gridTemplate: 'gridTemplateColumns and gridTemplateRows (each a track list)',
   textAlign: "write_markup (text-align), or the text's content",
+  textDecoration: 'write_markup (text-decoration)',
+  textTransform: 'write_markup (text-transform)',
+  typography: "library apply-typography ({op:'apply-typography', typography, ids})",
+  font: 'fontFamily, fontSize, fontWeight, fontStyle, lineHeight (one key each)',
 };
 
 export interface ExpandedProps {
