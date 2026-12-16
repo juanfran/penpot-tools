@@ -309,3 +309,22 @@ of px`); `instantiate {width}` refused (unknown field); `edit resize
   away removes it. Conformance on ppv (throwaway project, deleted): `-t
 "variants|longer text|own size"` 6 passed. `EDITOR PASS`, `revn` and
   widths unchanged on open.
+- Proof run 2026-12-16, `6149260` (evidence
+  `tmp/verify/designer-report/6149260/final2`, runs `*-s1-comp-undo`,
+  `*-s1b-comp-undo`, `*-s4-override`, `*-s5-regress`, `*-s7-lib`; scenarios
+  `probes/s1-components.mjs`, `s1b.mjs`, `s4-override.mjs`, `s4b-pointers.mjs`,
+  `s4c.mjs`, `s5-regress.mjs`, `s7-lib.mjs`; editor check `probes/ev.mjs <run>`
+  runs Penpot's `debug.validate()` per page, `ev-consumer.mjs` for a second
+  file). PASS: undo of an import with `data-main` (or `components create`)
+  after copies on the same page, on another page and via markup
+  `data-component` keeps component + main ("3 copies still use it … kept,
+  with its main"), revn unchanged, `debug.validate()` 0 errors; with no
+  copies, or copies deleted / undone first, the undo removes it fully.
+  `override` fontFamily / fontSize / fontWeight / lineHeight / letterSpacing
+  stored on the copy's text (touched `text-content-attribute`), main text
+  change still reaches it; textDecoration / textTransform / textAlign
+  refused → write_markup (followed: patch on the copy works), typography →
+  library apply-typography (works on the copy). FAIL (medium): a library
+  component whose copy lives in another (linked) file is purged by undo of
+  its creation; the consumer's `debug.validate()` reports
+  `component-not-found` + `ref-shape-not-found`.

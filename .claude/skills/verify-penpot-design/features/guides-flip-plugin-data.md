@@ -185,3 +185,23 @@ flipX` / `flipY` (render mirrored; again = nothing to write; undo exact),
   dangling; the editor draws them as free full-canvas guides (MEDIUM).
 - Pick writeIds from a response file by its number (`NN-<tool>`), not with
   `ls | tail -1`: `100-…` sorts before `70-…`.
+- Proof run 2026-12-16, `6149260` (evidence
+  `tmp/verify/designer-report/6149260/final2`, runs `*-s2-guides` (second),
+  `*-s3-pages`, `*-s6-probes`; scenarios `probes/s2-guides.mjs`,
+  `s3-pages.mjs`, `s6-probes.mjs`, one MCP session each through
+  `probes/lib.mjs`; `probes/ev.mjs <run>` opens every page in the editor and
+  runs Penpot's `debug.validate()`). PASS: undo of a board `move` after its
+  own guide changed puts the board back and keeps the guide at the later
+  board-relative offset (80), answer "moved with its board (-500 on x)";
+  `move-to-page` + guide changed / added on the target + undo: one guide per
+  id, on the board's page, at the later offset; another guide changed
+  meanwhile → plain "undone"; undo of an import / `edit duplicate` /
+  `copy-to-page` whose boards got guides removes them ("removed with its
+  board"); `debug.validate()` 0 errors. FAIL (high): page `duplicate`, a
+  guide on a board of the duplicate, undo the duplicate → the duplicate's
+  layers are deleted, the page stays empty, and the guide lands on the
+  ORIGINAL page's board of the same id (Penpot's duplicate-page keeps shape
+  ids; `guidesWithTheirBoards` in `packages/penpot-edit/src/journal.ts`
+  looks the board up on every page).
+- A seed `<div>` with only a size and a background imports as a rect, not a
+  board: give it a child (or `display:flex`) before `add-guide … board`.

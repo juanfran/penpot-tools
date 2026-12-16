@@ -184,3 +184,12 @@ set`, library typography, font-family token, typography token, markup
   though its docs say props take the names `edit set` reads.
   Low: a `copy-to-file` to an unknown file id says it looked in the source
   file and suggests `fileId`.
+- Proof run 2026-12-16, `6149260` (evidence
+  `tmp/verify/designer-report/6149260/final2`, runs `*-s3-pages`,
+  `*-s6-probes`; `probes/s3-pages.mjs`, `s6-probes.mjs`). PASS: undo of a page
+  `duplicate` (default index or `index`) after a layer of it was edited
+  writes nothing and keeps the page order (also after another page moved
+  meanwhile); untouched duplicate → removed, order back; page `create` with
+  later layers kept. FAIL (medium): after a page-level change on the
+  duplicate (free guide, background), undo deletes its layers but keeps the
+  page (an empty "Dup" page, "partly undone").
