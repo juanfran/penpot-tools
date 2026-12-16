@@ -74,3 +74,19 @@ Preconditions: `ppv doctor` prints `DOCTOR OK`; `R=$($P new-run lint)`.
   `9369d72`).
 - 700 identical clips fold into one line naming the first board
   (`text cut by board "BC699" (+699 more)`).
+
+## File integrity (`lint checks:["integrity"]`, ppv probe)
+
+Read-only. Driven with `ppv mcp` (run `20261216-112543-p1`); a broken
+parent reference stored by a second actor with
+`npx tsx <evidence>/corrupt.mts <fileId> <pageId> <shapeId> [parentId]`
+(PenpotClient `updateFile`; the last argument puts it back).
+
+Gotchas:
+
+- Sound files: 0 issues and the note of what is not checked; revn unchanged.
+- FAIL (medium) at `150ed71`: the check covers one page only (the default
+  or `pageId`). With the broken shape on page `P2`, `lint
+{checks:["integrity"]}` says `0 issue(s) … page "Page 1"` and its note
+  does not say other pages were not checked; with `pageId` of `P2` it
+  reports `parent-not-found`.

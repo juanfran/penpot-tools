@@ -200,3 +200,7 @@ fills` with a gradient and no `fillOpacity` stores none (renders fine on
 - The reference render in `ppv reference` is `border-box`; the import keeps
   the browser default `content-box` (warned): give fixtures
   `box-sizing:border-box` before comparing sizes.
+- SVG class styles (`<style>.a{stroke:…;fill:none}` + `<svg class="a">`,
+  `.c path{…}`, a class on a `<circle>`): stored and rendered as the inline
+  `style` equivalent (stroke, no fill, width scaled by the viewBox). Proof
+  run 2026-12-16, `150ed71`, run `20261216-113323-svgclass`: PASS.

@@ -346,3 +346,31 @@ libraryFileId`, unshared U, all in the run's project), `s2b-comp.mjs`,
   removed fully. Undo of `instantiate` after renaming the copy keeps it
   whole. The steer "delete it with edit delete" is refused once ("Pass
   force: true") then soft-deletes (`deleted: true`, validate clean).
+
+## Annotations, duplicates and library copies taking the file's tokens (ppv probe)
+
+Entry points: `components annotate {component, variant?, annotation|null}`,
+`components duplicate {component, variant?, name?}`, and the four ways a
+library copy lands (`instantiate`, `swap`, `switch-variant`,
+`write_markup` import `data-component`). Driven with `ppv mcp` (runs
+`20261216-112543-p1` and `20261216-111259-tsapp` in
+`tmp/verify/juan-token-management-fix/150ed71/`); stored file read with
+`node <evidence>/line.cjs` / `objdiff.cjs`, annotations with a one-line
+`node -e` over `snapshot-*.json` `data.components`.
+
+Gotchas:
+
+- Annotate: set / edit / remove (`null`) / unchanged (nothing to write);
+  > 300 chars stored whole and warned; `list_assets {kind:"components"}`
+  > shows it; a set name without variant annotates the default variant
+  > (warned).
+- Duplicate: a plain component becomes a new component with the same name
+  and annotation, its main next to the original (re-laid out inside a flex
+  parent); a variant becomes a new variant `Tone=Value 3` (Penpot's assets
+  panel offers no duplicate for variants). `name` is dropped silently for a
+  variant (low).
+- Copies of a library component in a consumer take the consumer's token
+  values (own tokens, or its tokens source in Dark), nested copies and
+  texts too; tokens the file lacks keep the main's value and are warned with
+  the layer. Only the new layers change (`objdiff`). Proof run 2026-12-16,
+  `150ed71`: PASS.

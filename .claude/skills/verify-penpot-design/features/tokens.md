@@ -321,3 +321,37 @@ Last run (2026-12-16, Penpot 2.19.5, uncommitted tree on fb8a794):
 in `tmp/verify/`: every step above as described (renders
 `render-source.png`, `render-dark.png`, `render-new-copy.png`; `editor.json`
 pass, 0 errors). Not an independent verifier run (nothing committed).
+
+Independent verifier run (2026-12-16, `150ed71`, evidence
+`tmp/verify/juan-token-management-fix/150ed71/`, runs `20261216-111142-tslib`
+and `20261216-111259-tsapp`; `node <evidence>/line.cjs <snapshot>` prints
+every layer's fills, text fills, font sizes, padding, geometry and applied
+tokens on every page; `node <evidence>/objdiff.cjs a.json b.json` lists the
+objects a write added / changed; `node <evidence>/concurrent.mjs <runDir>
+'<steps json>'` drives two MCP sessions A / B for concurrent-change probes;
+`node <evidence>/editor-theme.mjs <runDir> <out.png> Dark` picks a theme in
+the editor's Tokens panel, as a designer would):
+
+- PASS: set-source by name and by id, dryRun (revn, journal unchanged),
+  library status copied, own status kept aside and restored (by
+  `set-source null`, the file's own id, and `library unlink`), every layer
+  of both pages re-applied (padding re-flows the layouts, font-size the
+  texts), Dark in the consumer leaves the library's revn alone, render and
+  `EDITOR PASS`, undo of 9 writes newest first restores the stored file
+  object for object (`snapshot-own` vs `snapshot-undone`: 0 diffs).
+  Penpot's editor switching Light → Dark itself stores the same token
+  values as the MCP (its headless text layout leaves the 28 px title 20 px
+  high; the MCP's 35 px is the right one).
+- PASS: create / update / delete / rename-token, create / delete / rename /
+  move-set, create / update-theme and import-dtcg refused (`isError`, revn
+  unchanged), also from the CLI `tokens sync`; refusals for a not linked,
+  token-less or chained library; a status-only change by session B makes
+  session A's set-source fail its precondition on the file.
+- FAIL (medium): a library linked only through another linked library is
+  refused as "not linked … library {op:"link"} links it first", and
+  `library link` answers "already a library" without linking: the agent
+  cannot get out (after unlinking the source while a second linked library
+  links it).
+- Low: undoing the token switch of `library unlink` makes the file's source
+  a library it no longer links, without a warning; the missing-token warning
+  ends with "or create the token again" when tokens cannot be created here.

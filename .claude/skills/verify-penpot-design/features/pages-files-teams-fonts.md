@@ -193,3 +193,22 @@ set`, library typography, font-family token, typography token, markup
   later layers kept. FAIL (medium): after a page-level change on the
   duplicate (free guide, background), undo deletes its layers but keeps the
   page (an empty "Dup" page, "partly undone").
+
+## Pinned projects and the trash (ppv probe)
+
+Entry points: `pages` `pin-project` / `unpin-project` / `restore-project
+{projectId}`, `list_files {trashOf: teamId}`. Driven with `ppv mcp` (run
+`20261216-112543-p1` in `tmp/verify/juan-token-management-fix/150ed71/`);
+pin state read with `node <evidence>/rpc.mjs get-projects '{"teamId":…}'`
+(`isPinned`; `get-project` does not return it).
+
+Gotchas:
+
+- FAIL (high) at `150ed71`: `unpin-project` answers "already unpinned;
+  nothing changed" while `get-projects` says `isPinned: true`, and
+  `pin-project` / its dryRun on a pinned project say "pinned" / "would pin":
+  the MCP reads the state from `get-project`, which has no `isPinned`.
+- `list_files trashOf` lists a deleted project with its files and the
+  `restore-project` call; `restore-project` brings back the project and both
+  files (dryRun lists them); a second call says nothing to restore.
+  `delete-project`'s answer still points at `restore-file` (low).

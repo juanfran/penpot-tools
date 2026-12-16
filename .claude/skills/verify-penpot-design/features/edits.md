@@ -113,3 +113,23 @@ Preconditions:
 (precondition failed))`.
 - `pages` takes no top-level `pageId` (Zod refuses it): put it on each op.
   Address layers on a duplicated page with its `pageId` (ids are shared).
+
+## Align, distribute and fixed scroll (ppv probe)
+
+Entry points: `edit` `align {to}`, `distribute {axis}`, `set
+{props:{fixedScroll}}`. Driven with `ppv mcp` (run `20261216-112543-p1` in
+`tmp/verify/juan-token-management-fix/150ed71/`, board `AlignBoard` with
+absolute `A1`–`A4`); positions read from `snapshot-*.json` with a one-line
+`node -e`.
+
+Gotchas:
+
+- Several layers align to their bounding box, one to its parent board
+  (A4 `right` → parent's right edge); distribute keeps the outermost and
+  spaces the rest evenly (fractional x kept); fewer than 3 layers refused.
+- Flex / grid items stay where the layout puts them (warned); in a mixed
+  selection the free layers still move to the box that includes them.
+- `fixedScroll` true / false stores the attribute; a top-level layer is
+  warned (no effect outside a board); a string is refused; the editable
+  markup does not show it.
+- Proof run 2026-12-16, `150ed71`: PASS.
