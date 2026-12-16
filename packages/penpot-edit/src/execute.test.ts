@@ -9,7 +9,7 @@ import { capturePreconditions } from './preconditions.ts';
 import { ReplicaStore } from './replica.ts';
 import { FakePenpotClient } from './testing/fake-client.ts';
 import { frame, makeFile, objectsOf, rect, ROOT_ID, seed } from './testing/fixtures.ts';
-import type { WritePlan } from './types.ts';
+import type { Uuid, WritePlan } from './types.ts';
 
 const ch = (c: unknown) => c as Change;
 const dirs: string[] = [];
@@ -219,6 +219,7 @@ describe('executeWrite', () => {
         path: 'Board / Preview',
         attrs: ['name'],
         pageId: p,
+        parentId: objectsOf(f, p)[a.id]!['parentId'],
       },
     ]);
     expect(client.calls.filter((c) => c.method === 'updateFile')).toHaveLength(0);
@@ -397,5 +398,30 @@ describe('undo', () => {
     const u = await executeUndo({ ...common, writeId: w.writeId });
     expect(u.status).toBe('refused');
     expect(objectsOf(client.server(f.id), p)[theirs.id]).toBeDefined();
+  });
+});
+
+describe('Journal.fileOf', () => {
+  it('finds the file a write was journaled for, across the journal dir', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'journal-of-'));
+    const j = new Journal({ dir });
+    const entry = (fileId: string, writeId: string) =>
+      ({
+        writeId,
+        fileId: fileId as Uuid,
+        timestamp: '2026-01-01T00:00:00Z',
+        baseRevn: 0,
+        revn: 1,
+        changes: [],
+        inverse: [],
+        postconditions: [],
+      }) as never;
+    await j.append(entry('file-a', 'w-1'));
+    await j.append(entry('file-b', 'w-2'));
+    await j.append({ ...(entry('file-b', 'w-3') as object), undoOf: 'w-1' } as never);
+    expect(await j.fileOf('w-2')).toBe('file-b');
+    expect(await j.fileOf('w-1')).toBe('file-a');
+    expect(await j.fileOf('nope')).toBeUndefined();
+    expect(await new Journal({ dir: join(dir, 'missing') }).fileOf('w-1')).toBeUndefined();
   });
 });

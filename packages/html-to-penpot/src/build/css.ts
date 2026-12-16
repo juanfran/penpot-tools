@@ -6,7 +6,7 @@
 
 import type { HexColor } from '@penpot-tools/converter/types';
 
-const NUM = /-?\d+(?:\.\d+)?/.source;
+const NUM = /-?(?:\d+(?:\.\d*)?|\.\d+)/.source;
 
 /** Parse a px value (e.g. "12px", "0px") into a number. Returns null otherwise. */
 export function parsePx(value: string): number | null {
@@ -93,7 +93,9 @@ export function parseColor(value: string): ParsedColor | null {
   // rgb(r g b) | rgb(r g b / a) — space separated
   if (!m) {
     m = trimmed.match(
-      new RegExp(`^rgba?\\(\\s*(${NUM})\\s+(${NUM})\\s+(${NUM})(?:\\s*\\/\\s*(${NUM})%?)?\\s*\\)$`),
+      new RegExp(
+        `^rgba?\\(\\s*(${NUM})\\s+(${NUM})\\s+(${NUM})(?:\\s*\\/\\s*(${NUM})(%?))?\\s*\\)$`,
+      ),
     );
   }
   if (!m) return null;
@@ -101,9 +103,7 @@ export function parseColor(value: string): ParsedColor | null {
   const r = Number(m[1]);
   const g = Number(m[2]);
   const b = Number(m[3]);
-  const a = m[4] !== undefined ? Number(m[4]) : 1;
-
-  if (a === 0) return { hex: '#000000' as HexColor, opacity: 0 };
+  const a = m[4] === undefined ? 1 : m[5] ? Number(m[4]) / 100 : Number(m[4]);
 
   const hex = (
     '#' +

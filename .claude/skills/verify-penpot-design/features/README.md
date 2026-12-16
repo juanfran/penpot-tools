@@ -69,11 +69,26 @@ order: `Sub-features`, `How to get to it (user POV)`, `Driving it with ppv`,
   by a dry run or a refused call.
 - [Checks after every write](./post-write-lint.md): new spills, overlaps
   and contrast reported, old ones not repeated.
+- [Fills, gradients, strokes and path caps](./fills-strokes.md): transparent
+  gradient stops, stacked fills, every stroke in import and patch, path caps,
+  svg wrapper boards.
 - [Grid cells](./grid-cells.md): `cell` in `edit` and import, grid lines in
-  a patch, invalid cells refused.
+  a patch, invalid cells refused, imported grids placed as the browser does,
+  several cell moves in one write.
 - [Code from a design](./get-html-code.md): `get_html` Tailwind theme
   utilities checked with real Tailwind v4, the viewer's export, and the
   outline's everything-at-once call and size.
 - [Browser-faithful page imports and RTL](./page-import.md): content-box,
   links, component copies, form controls, fonts, viewport, rtl / reverse
   flex against Chromium.
+- [Layers from old files](./legacy-attrs.md): duplicate, instantiate, swap,
+  reset, page duplicate, copy and undo keep the attributes old files carry.
+- [Penpot render and comments behind a CDN](./render-auth-comments.md):
+  render probe and comments through a Cloudflare stand-in, diagnosis
+  messages, the APPROXIMATE fallback's images, masks and stacked fills.
+- [Guides, layout grids, flip and plugin data](./guides-flip-plugin-data.md):
+  ruler and board guides, board grids, flip by op and by `set`, plugin data
+  read back by a real plugin.
+- [Layers across pages and files, teams, projects and fonts](./pages-files-teams-fonts.md):
+  move / copy to a page or file, team and project ops with confirm, font
+  uploads and their URL guard.

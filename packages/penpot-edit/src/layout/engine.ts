@@ -356,7 +356,7 @@ export async function withLayout(
   const added: Change[] = [];
   const boards: ReflowedBoard[] = [];
   const warnings: string[] = [];
-  const reflowOpts = reflowOptions(opts);
+  const reflowOpts = reflowOptions(opts, file);
   for (const [pageId, seeds] of seedsOf(pre, post, seedChanges)) {
     const objects = objectsOf(post, pageId);
     const work = new LayoutWork(objects, reflowOpts);
@@ -382,8 +382,9 @@ export async function withLayout(
 }
 
 /** The solver's options out of a pass's. */
-function reflowOptions(opts: LayoutPassOptions): ReflowOptions {
+function reflowOptions(opts: LayoutPassOptions, file: ReplicaFile): ReflowOptions {
   return {
+    ...(file.teamId ? { teamId: file.teamId } : {}),
     ...(opts.measureText !== undefined ? { measureText: opts.measureText } : {}),
     ...(opts.maxRounds !== undefined ? { maxRounds: opts.maxRounds } : {}),
     ...(opts.renderer ? { renderer: opts.renderer } : {}),
@@ -403,7 +404,7 @@ export async function reflowBoards(
 ): Promise<LayoutPassResult> {
   const post = structuredClone(file);
   const objects = objectsOf(post, pageId);
-  const work = new LayoutWork(objects, reflowOptions(opts));
+  const work = new LayoutWork(objects, reflowOptions(opts, file));
   const seeds: Uuid[] = [];
   const visit = (id: Uuid) => {
     if (layoutKind(objects[id])) seeds.push(id);

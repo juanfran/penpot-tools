@@ -62,7 +62,7 @@ describe('op specs', () => {
 
   it('an op that is not an object or not known lists the valid ops', () => {
     expect(checkOps('pages', [{ op: 'rename-page', pageId: 'p' }, 3])).toEqual([
-      'op #0: unknown op string "rename-page"; pages ops: create rename duplicate delete move set-background create-file rename-file duplicate-file move-file delete-file restore-file save-version restore-version rename-version delete-version lock-version unlock-version',
+      'op #0: unknown op string "rename-page"; pages ops: create rename duplicate delete move set-background add-guide update-guide remove-guide set-plugin-data create-file rename-file duplicate-file move-file delete-file restore-file save-version restore-version rename-version delete-version lock-version unlock-version create-project rename-project delete-project create-team rename-team delete-team delete-font',
       'op #1: must be an object {op, …}, got number 3',
     ]);
   });
@@ -75,6 +75,7 @@ describe('op specs', () => {
           { op: 'set', selector: { type: 'text' }, props: { opacity: 0.5 } },
           { op: 'reparent', ids: ['a', '$0'], parent: 'root', index: -1 },
           { op: 'resize', ids: 'a', width: 10, anchor: 'center', scale: true },
+          { op: 'flip', ids: 'a', axis: 'vertical' },
         ],
       ],
       [
@@ -119,6 +120,10 @@ describe('op specs', () => {
         [
           { op: 'set-background', color: null },
           { op: 'duplicate', pageId: '$0' },
+          { op: 'add-guide', axis: 'x', position: 24, board: 'b', color: null },
+          { op: 'update-guide', id: 'g', board: null },
+          { op: 'remove-guide', all: true },
+          { op: 'set-plugin-data', scope: 'file', pluginData: { 'my-plugin': { k: 'v' } } },
         ],
       ],
     ];

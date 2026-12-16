@@ -87,6 +87,7 @@ export const STYLE_KEYS = [
   'gridColumnStart',
   'gridColumnEnd',
   'gridAutoFlow',
+  'order',
   'zIndex',
   'fontFamily',
   'fontSize',
@@ -163,6 +164,15 @@ export const AUTHORED_KEYS = [
  * because of its transform gets `position: relative` to stay one. The builder
  * re-applies each transform (around its origin) with penpot-geom.
  */
+/**
+ * Marks a `<style>` of default values a caller gives elements (the markup
+ * import's variants: `width: fit-content` so a set does not stretch them).
+ * It lays out like any sheet, and the walker reads its rules as authored
+ * values below every author rule and inline style (a class beats it), never
+ * as token sources.
+ */
+export const DEFAULTS_ATTR = 'data-penpot-defaults';
+
 export const WALKER_SOURCE = `
 (() => {
   const NON_RENDERABLE = ${JSON.stringify(NON_RENDERABLE_TAGS)};
@@ -239,21 +249,25 @@ export const WALKER_SOURCE = `
   const rules = [];
   // Rules of our own sheets (forced typography): authored values, never tokens.
   const notTokenRules = new Set();
-  function collectRules(list, own) {
+  // Rules of a caller's defaults sheet (\`${DEFAULTS_ATTR}\`): authored, below every author rule.
+  const defaultRules = new Set();
+  function collectRules(list, own, defaults) {
     for (const rule of Array.from(list || [])) {
       if (rule.type === 1) {
         rules.push(rule);
-        if (own) notTokenRules.add(rule);
+        if (own || defaults) notTokenRules.add(rule);
+        if (defaults) defaultRules.add(rule);
       } else if (rule.type === 4) {
-        try { if (window.matchMedia(rule.media.mediaText).matches) collectRules(rule.cssRules, own); } catch (e) {}
-      } else if (rule.cssRules) collectRules(rule.cssRules, own);
+        try { if (window.matchMedia(rule.media.mediaText).matches) collectRules(rule.cssRules, own, defaults); } catch (e) {}
+      } else if (rule.cssRules) collectRules(rule.cssRules, own, defaults);
     }
   }
   for (const sheet of Array.from(document.styleSheets)) {
     const owner = sheet.ownerNode;
     if (owner && owner.hasAttribute && (owner.hasAttribute('data-penpot-preflight') || owner.hasAttribute('data-penpot-walker') || owner.hasAttribute('data-penpot-fonts'))) continue;
     const own = !!(owner && owner.hasAttribute && (owner.hasAttribute('data-penpot-typography') || owner.hasAttribute('data-penpot-tokens')));
-    try { collectRules(sheet.cssRules, own); } catch (e) {}
+    const defaults = !!(owner && owner.hasAttribute && owner.hasAttribute('${DEFAULTS_ATTR}'));
+    try { collectRules(sheet.cssRules, own, defaults); } catch (e) {}
   }
   // A rule whose declarations (custom properties aside) use var(): only then
   // do the nodes carry their matched rules for the token linker.
@@ -311,7 +325,7 @@ export const WALKER_SOURCE = `
         const v = rule.style.getPropertyValue(k);
         if (!v) continue;
         const imp = rule.style.getPropertyPriority(k) === 'important';
-        const rank = (imp ? 1e9 : 0) + spec * 1e4 + order;
+        const rank = defaultRules.has(rule) ? order - 1e8 : (imp ? 1e9 : 0) + spec * 1e4 + order;
         if (!best[k] || best[k].rank <= rank) best[k] = { v: v.trim(), rank };
       }
     }
@@ -555,7 +569,17 @@ export const WALKER_SOURCE = `
   function lineBoxes(el) {
     const range = document.createRange();
     range.selectNodeContents(el);
-    const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 || r.height > 0);
+    // The range also reports the border box of every element in it: a merged
+    // block <p> spans all its lines and would fold them into one.
+    const boxes = new Set();
+    for (const d of el.querySelectorAll('*')) {
+      const disp = getComputedStyle(d).display;
+      if (disp.startsWith('inline') || disp === 'contents') continue;
+      for (const r of d.getClientRects()) boxes.add(r.left + ',' + r.top + ',' + r.width + ',' + r.height);
+    }
+    const rects = Array.from(range.getClientRects()).filter(
+      (r) => (r.width > 0 || r.height > 0) && !boxes.has(r.left + ',' + r.top + ',' + r.width + ',' + r.height),
+    );
     const lines = [];
     for (const r of rects) {
       const hit = lines.find((l) => Math.min(l.bottom, r.bottom) - Math.max(l.top, r.top) > Math.min(l.bottom - l.top, r.height) / 2);
@@ -688,6 +712,44 @@ export const WALKER_SOURCE = `
     }
   }
 
+  // ::before / ::after: generated content no DOM node holds, so it is no
+  // layer. Every element whose pseudo-element draws something (text, or an
+  // empty box with a background / border / shadow) is reported, never
+  // dropped silently.
+  const pseudoNotes = [];
+  function notePseudo(el, dataAttrs, tag) {
+    const parts = [];
+    for (const which of ['::before', '::after']) {
+      let cs;
+      try { cs = getComputedStyle(el, which); } catch (e) { continue; }
+      const content = cs.content;
+      if (!content || content === 'none' || content === 'normal' || cs.display === 'none') continue;
+      const empty = content === '""' || content === "''";
+      if (!empty) {
+        const shown = content.length > 30 ? content.slice(0, 29) + '…' : content;
+        parts.push(which + ' ' + shown);
+        continue;
+      }
+      const paints = [];
+      const bg = cs.backgroundColor;
+      if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') paints.push('background ' + bg);
+      if (cs.backgroundImage && cs.backgroundImage !== 'none') paints.push('a background image');
+      const bw = ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(cs['border' + side + 'Width']) > 0 && cs['border' + side + 'Style'] !== 'none');
+      if (bw) paints.push('a border');
+      if (cs.boxShadow && cs.boxShadow !== 'none') paints.push('a shadow');
+      if (!paints.length) continue;
+      const w = parseFloat(cs.width);
+      const h = parseFloat(cs.height);
+      const size = isFinite(w) && isFinite(h) ? ' ' + Math.round(w * 100) / 100 + '×' + Math.round(h * 100) / 100 : '';
+      parts.push(which + ' (an empty' + size + ' box with ' + paints.join(', ') + ')');
+    }
+    if (!parts.length) return;
+    const attrs = dataAttrs || {};
+    const name = attrs['data-name'] || el.getAttribute('data-name');
+    const cls = el.classList && el.classList.length ? '.' + el.classList[0] : '';
+    pseudoNotes.push((name ? '"' + name + '"' : '<' + tag + cls + '>') + ' ' + parts.join(' and '));
+  }
+
   // Containing block of an absolute/fixed element (CSS 2 §10.1 + the
   // properties that make one): the element, or null for the import's own
   // top level (#penpot-inner, the page / the board imported into).
@@ -796,6 +858,9 @@ export const WALKER_SOURCE = `
       else if (walkedIndex.has(cb)) node.containingIndex = walkedIndex.get(cb);
     }
 
+    notePseudo(el, dataAttrs, tag);
+    if (isLeaf && node.textRuns) for (const d of Array.from(el.querySelectorAll('*'))) notePseudo(d, null, d.tagName.toLowerCase());
+
     const myIndex = nodes.length;
     walkedIndex.set(el, myIndex);
     nodes.push(node);
@@ -818,6 +883,10 @@ export const WALKER_SOURCE = `
 
   Array.from(inner.children).forEach((child, i) => walk(child, null, [i]));
   if (probeHost) probeHost.remove();
+
+  if (pseudoNotes.length) {
+    warnings.push('::before / ::after are not layers in Penpot and were dropped: ' + pseudoNotes.slice(0, 5).join('; ') + (pseudoNotes.length > 5 ? '; +' + (pseudoNotes.length - 5) + ' more elements' : '') + '. To keep one, make it a real element (e.g. a <span> with that text, or an empty <div> with that size and background).');
+  }
 
   // var() rules that style no layer (a state, a pseudo-element, the document
   // root): their tokens reach nothing. Said once, never dropped silently.

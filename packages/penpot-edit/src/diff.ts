@@ -1,6 +1,8 @@
 /** Human-sized summary of what a list of shape changes does (`WritePlan.diff`). */
+import { samePathContent, type PathContentInput } from '@penpot-tools/penpot-geom';
 import type { Change } from '@penpot-tools/penpot-model';
 import { getParentIds, ROOT_ID, type Objects } from './apply/util.ts';
+import { displayNamespace } from './plugin-data.ts';
 import type { DiffEntry, DiffNote, ReplicaFile, Uuid } from './types.ts';
 
 function objectsOf(file: ReplicaFile, pageId: Uuid | undefined): Objects {
@@ -83,6 +85,7 @@ export function diffOf(
     const before = objectsOf(pre, pageId);
     const entry = (kind: DiffEntry['kind'], id: Uuid, attrs?: string[]): DiffEntry => {
       const objs = after[id] ? after : before;
+      const parentId = objs[id]?.parentId as Uuid | undefined;
       return {
         kind,
         id,
@@ -90,6 +93,7 @@ export function diffOf(
         path: layerPath(objs, id),
         ...(attrs ? { attrs } : {}),
         ...(pageId ? { pageId } : {}),
+        ...(parentId ? { parentId } : {}),
       };
     };
     switch (c.type) {
@@ -142,6 +146,12 @@ export function diffOf(
         put(entry('modified', board, [label]));
         break;
       }
+      case 'set-plugin-data': {
+        const cc = c as unknown as { objectType: string; objectId: Uuid };
+        if (cc.objectType === 'shape' && (after[cc.objectId] || before[cc.objectId]))
+          put(entry('modified', cc.objectId, ['pluginData']));
+        break;
+      }
       case 'set-guide': {
         const was = (pre.data.pagesIndex[c.pageId] as unknown as Record<string, any> | undefined)?.[
           'guides'
@@ -167,12 +177,14 @@ export function diffOf(
     if (!post.data.pagesIndex[pageId]) continue; // a deleted page: its own entry
     for (const id of Object.keys(before) as Uuid[]) {
       if (id === ROOT_ID || after[id]) continue;
+      const parentId = before[id]?.parentId as Uuid | undefined;
       put({
         kind: 'deleted',
         id,
         name: String(before[id]?.name ?? id),
         path: layerPath(before, id),
         pageId,
+        ...(parentId ? { parentId } : {}),
       });
     }
     // created by the plan and gone again (a duplicate then a delete of it,
@@ -221,7 +233,7 @@ export function diffOf(
         } else if (e.attrs) {
           // labels a planner adds (e.g. "replaced") are not attributes: kept
           const attrs = e.attrs.filter(
-            (k) => k === 'shapes' || !(k in a || k in b) || !sameFinal(a[k], b[k]),
+            (k) => k === 'shapes' || !(k in a || k in b) || !sameAttr(k, a, b),
           );
           if (!attrs.length) continue;
           e.attrs = attrs;
@@ -236,6 +248,21 @@ export function diffOf(
 function pageOf(file: ReplicaFile, id: Uuid): Uuid | undefined {
   for (const p of file.data.pages) if (objectsOf(file, p)[id]) return p;
   return undefined;
+}
+
+/**
+ * Same final value of `attr`; a path's `content` compares as a path (Penpot
+ * stores `M640.0,…`, a rewrite of the same path spells it `M640,…`).
+ */
+function sameAttr(attr: string, a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  if (
+    attr === 'content' &&
+    (a['type'] === 'path' || a['type'] === 'bool') &&
+    (typeof a[attr] === 'string' || Array.isArray(a[attr])) &&
+    (typeof b[attr] === 'string' || Array.isArray(b[attr]))
+  )
+    return samePathContent(a[attr] as PathContentInput, b[attr] as PathContentInput);
+  return sameFinal(a[attr], b[attr]);
 }
 
 /** Same final value (numbers within 1e-6). */
@@ -276,28 +303,93 @@ export function mergeDiff(entries: readonly DiffEntry[]): DiffEntry[] {
 /**
  * Created / deleted layers inside a created / deleted parent folded under it
  * (`inside`: how many), in order: a duplicated board is one line, not one per
- * layer. Other entries pass through.
+ * layer. Entries with a `parentId` fold by id (two created copies of one
+ * component share a path, not their children); others by path. Other
+ * entries pass through.
  */
-export function foldSubtrees<T extends Pick<DiffEntry, 'kind' | 'path'>>(
-  entries: readonly T[],
-): Array<T & { inside?: number }> {
-  const tops: Array<T & { inside?: number }> = [];
-  const kept = new Map<number, T & { inside?: number }>();
+export function foldSubtrees<
+  T extends Pick<DiffEntry, 'kind' | 'path'> &
+    Partial<Pick<DiffEntry, 'id' | 'pageId' | 'parentId'>>,
+>(entries: readonly T[]): Array<T & { inside?: number }> {
+  type Out = T & { inside?: number };
+  const tops: Out[] = [];
+  /** `kind|page|id` of every created / deleted entry → the line it shows under. */
+  const lineOf = new Map<string, Out>();
+  const key = (kind: string, pageId: string | undefined, id: string) =>
+    `${kind}|${pageId ?? ''}|${id}`;
+  const kept = new Map<number, Out>();
   const byLen = [...entries]
     .map((d, i) => ({ d, i }))
     .sort((a, b) => a.d.path.length - b.d.path.length);
   for (const { d, i } of byLen) {
     const life = d.kind === 'created' || d.kind === 'deleted';
-    const parent = life
-      ? tops.find((t) => t.kind === d.kind && t.path && d.path.startsWith(`${t.path} / `))
-      : undefined;
+    const parent = !life
+      ? undefined
+      : d.parentId && d.id
+        ? lineOf.get(key(d.kind, d.pageId, d.parentId))
+        : tops.find((t) => t.kind === d.kind && t.path && d.path.startsWith(`${t.path} / `));
     if (parent) {
       parent.inside = (parent.inside ?? 0) + 1;
+      if (d.id) lineOf.set(key(d.kind, d.pageId, d.id), parent);
       continue;
     }
-    const e = { ...d };
-    if (life) tops.push(e);
+    const e: Out = { ...d };
+    if (life) {
+      tops.push(e);
+      if (d.id) lineOf.set(key(d.kind, d.pageId, d.id), e);
+    }
     kept.set(i, e);
   }
   return entries.flatMap((_, i) => kept.get(i) ?? []);
+}
+
+/** What a write changes outside the layers: a page, the file, a library entry. */
+export interface OtherDiffEntry {
+  /** `page "Home"`, `file`, `color "Brand"`, `typography "Body"`, `component "Button"`. */
+  what: string;
+  attrs: string[];
+}
+
+/**
+ * The changes `diffOf` does not list (it lists layers): free ruler guides
+ * (board guides are on their board's entry) and plugin data of a page, the
+ * file or a library colour / typography / component. Names come from `pre`.
+ */
+export function otherDiffOf(pre: ReplicaFile, changes: readonly Change[]): OtherDiffEntry[] {
+  const out = new Map<string, OtherDiffEntry>();
+  const add = (key: string, what: string, attr: string) => {
+    const e = out.get(key) ?? { what, attrs: [] };
+    if (!e.attrs.includes(attr)) e.attrs.push(attr);
+    out.set(key, e);
+  };
+  const data = pre.data as unknown as Record<string, any>;
+  const pageLabel = (id: string) =>
+    `page ${JSON.stringify(String(data['pagesIndex']?.[id]?.name ?? id))}`;
+  const LIB: Record<string, string> = {
+    color: 'colors',
+    typography: 'typographies',
+    component: 'components',
+  };
+  for (const ch of changes) {
+    const c = ch as unknown as Record<string, any>;
+    if (c['type'] === 'set-guide') {
+      const was = data['pagesIndex']?.[c['pageId']]?.['guides']?.[c['id']];
+      if (c['params']?.frameId || was?.frameId) continue; // on its board's layer entry
+      add(
+        `page|${c['pageId']}`,
+        pageLabel(c['pageId']),
+        !c['params'] ? 'guide removed' : was ? 'guide' : 'guide added',
+      );
+    } else if (c['type'] === 'set-plugin-data') {
+      const ns = `pluginData ${displayNamespace(String(c['namespace']))}`;
+      const kind = String(c['objectType']);
+      if (kind === 'page') add(`page|${c['objectId']}`, pageLabel(c['objectId']), ns);
+      else if (kind === 'file') add('file', 'file', ns);
+      else if (LIB[kind]) {
+        const name = data[LIB[kind]]?.[c['objectId']]?.name ?? c['objectId'];
+        add(`${kind}|${c['objectId']}`, `${kind} ${JSON.stringify(String(name))}`, ns);
+      }
+    }
+  }
+  return [...out.values()];
 }

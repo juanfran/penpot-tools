@@ -30,7 +30,9 @@ import {
   type ClientWarning,
   type PenpotWriteClient,
   type ReplicaFile,
+  type TextMeasurer,
   type Uuid,
+  penpotTextMeasurer,
   writeRenderer,
 } from '@penpot-tools/penpot-edit';
 import {
@@ -56,6 +58,8 @@ export type EngineClient = PenpotWriteClient &
     Pick<
       PenpotClient,
       | 'uploadMedia'
+      | 'uploadFontVariant'
+      | 'getFontVariants'
       | 'createFile'
       | 'renameFile'
       | 'getFileLibraries'
@@ -243,6 +247,32 @@ export function fontCatalog(ctx: EngineContext, teamId: string | undefined): Pro
     catalogs.set(key, p);
   }
   return p;
+}
+
+/**
+ * `textOptions` with the team's font catalog: texts in a team font are
+ * measured with it, not with the fallback (every measurer a write builds).
+ */
+export async function teamTextOptions(
+  ctx: EngineContext,
+  teamId: string | undefined,
+): Promise<{ baseUrl: string; token: string; catalog: FontCatalog } | undefined> {
+  const t = textOptions(ctx);
+  return t && { ...t, catalog: await fontCatalog(ctx, teamId) };
+}
+
+/** `executeWrite`'s `layout`: texts the layout pass resizes are measured with the team's fonts. */
+export async function layoutPassOptions(
+  ctx: EngineContext,
+  teamId: string | undefined,
+): Promise<{ measureText?: TextMeasurer }> {
+  const t = await teamTextOptions(ctx, teamId);
+  return t ? { measureText: penpotTextMeasurer(t) } : {};
+}
+
+/** After a font upload: the team's catalog is read again on next use. */
+export function forgetFontCatalog(teamId: string): void {
+  for (const key of catalogs.keys()) if (key.endsWith(`|${teamId}`)) catalogs.delete(key);
 }
 
 // ---------------------------------------------------------------------------
@@ -435,6 +465,16 @@ export async function loadPageAt(
     );
   }
   return { page, revn: file.revn };
+}
+
+/**
+ * The renderer the user's editor runs for this file's team (`writeRenderer`):
+ * reads draw gradients as it does, writes store them for it.
+ */
+export async function fileRenderer(token: string, fileId: string): Promise<'wasm' | 'svg'> {
+  const ctx = await engine(token);
+  const file = await ctx.store.get(fileId as Uuid);
+  return writeRenderer(ctx.client, file.teamId as Uuid | undefined);
 }
 
 // ---------------------------------------------------------------------------

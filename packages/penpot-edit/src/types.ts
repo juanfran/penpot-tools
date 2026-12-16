@@ -16,6 +16,8 @@ export interface ReplicaFile {
   features: string[];
   projectId?: Uuid;
   teamId?: Uuid;
+  /** Shared as a library (other files may use its components). */
+  isShared?: boolean;
   data: FileData;
   /**
    * Token library decoded from Transit (keeps set/theme/token ids, which the
@@ -76,14 +78,18 @@ export interface TokensStatusModel {
 export interface Precondition {
   pageId: Uuid;
   shapeId: Uuid;
-  /** Attribute names covered by the hash. Empty = "the shape must still exist / not exist". */
+  /**
+   * Attribute names covered by the hash, or attribute paths (`pluginDataAttr`:
+   * one plugin data key). Empty = "the shape must still exist / not exist".
+   */
   attrs: string[];
   /** Stable hash of those attrs at read time, or `null` meaning "must not exist". */
   hash: string | null;
   /**
    * What `shapeId` names. Default `shape` (then `pageId` is its page). For
    * the other kinds `shapeId` is the entity id and `pageId` is the page id
-   * (`page`), the token set id (`token`) or empty.
+   * (`page`), the token set id (`token`) or empty. `file`: the file's own
+   * attributes (its plugin data), `shapeId` the file id.
    */
   kind?: PreconditionKind;
   /** The hashed values in short form, so a failure can say old vs new. */
@@ -93,12 +99,15 @@ export interface Precondition {
 export type PreconditionKind =
   | 'shape'
   | 'page'
+  /** A ruler guide of a page (`container` = the page): guides are written one by one. */
+  | 'guide'
   | 'color'
   | 'typography'
   | 'component'
   | 'token'
   | 'token-set'
-  | 'token-theme';
+  | 'token-theme'
+  | 'file';
 
 export interface DiffEntry {
   kind: 'created' | 'modified' | 'deleted' | 'moved';
@@ -110,6 +119,8 @@ export interface DiffEntry {
   attrs?: string[];
   /** Page of the layer (shape ids are per page: a duplicated page keeps them). */
   pageId?: Uuid;
+  /** Its parent's id (where it is, or was for a deleted layer): folds subtrees by id. */
+  parentId?: Uuid;
 }
 
 /**

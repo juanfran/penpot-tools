@@ -38,7 +38,7 @@ const COMMANDS: Command[] = [
   {
     path: ['tokens', 'sync'],
     usage:
-      'tokens sync <dtcg.json> --file <fileId> [--set-prefix <p>] [--set-name <n>] [--format auto|single|multi] [--no-activate] [--prune] [--dry-run]',
+      'tokens sync <dtcg.json> --file <fileId> [--set-prefix <p>] [--set-name <n>] [--format auto|single|multi] [--activate | --no-activate] [--prune] [--dry-run]',
     options: TOKENS_OPTIONS,
     run: tokensSync as Handler,
   },

@@ -4,6 +4,23 @@ import { parseColor } from '../build/css';
 import { gradientFillFromBackgroundImage, splitTopLevel, type GradientBox } from './gradients';
 
 /**
+ * A background layer for a warning: whole up to 100 characters, else its
+ * function with the first top-level arguments that fit (never cut inside a
+ * nested `rgb(…)`).
+ */
+export function quoteLayer(layer: string): string {
+  if (layer.length <= 100) return layer;
+  const m = /^([\w-]+)\(([\s\S]*)\)$/.exec(layer);
+  if (!m) return `${layer.slice(0, 60)}…`;
+  let args = '';
+  for (const a of splitTopLevel(m[2]!)) {
+    if (args && args.length + a.length > 60) break;
+    args += (args ? ', ' : '') + a;
+  }
+  return `${m[1]}(${args}, …)`;
+}
+
+/**
  * Extract Penpot fills from `background-color` and `background-image`.
  *
  * Penpot paints `fills` last-to-first (the first fill is on top, see
@@ -69,7 +86,7 @@ export function fillsFromComputed(
     const g = gradientFillFromBackgroundImage(layer, box);
     if (!g) {
       warnings?.push(
-        `background layer "${layer.slice(0, 40)}" is not supported (only linear/radial gradients)`,
+        `background layer "${quoteLayer(layer)}" is not supported (only linear/radial gradients): dropped`,
       );
       return;
     }

@@ -11,7 +11,10 @@
  * (README "Oracle").
  */
 import { LEGACY_SHAPE_ATTRS, shapeAttrSchemas } from '@penpot-tools/penpot-model';
+import type { FontCatalog } from '@penpot-tools/penpot-text';
 import { deepEqual } from '../apply/util.ts';
+import { PlanContext } from '../ops/context.ts';
+import { applySetProps, checkSetProps, FONT_KEYS } from '../ops/props.ts';
 import { expandSetAliases } from '../ops/set-aliases.ts';
 import { parseTokenColor } from '../tokens/color.ts';
 import { resolveTokens } from '../tokens/resolve.ts';
@@ -52,6 +55,11 @@ export interface OverrideOptions {
    * when the file is opened.
    */
   positionData?: unknown[];
+  /**
+   * Fonts `fontFamily` may name (Penpot's and the team's uploaded ones,
+   * `catalogWithTeamFonts`); Penpot's own catalog without it.
+   */
+  catalog?: FontCatalog;
 }
 
 type Leaf = Rec & { text?: string };
@@ -194,9 +202,12 @@ export function recolorVectorsInto(
  * `width`/`height` (resize the shape; its children follow their
  * constraints) and `color` (a colour, or a colour token's name, recolouring
  * the strokes and fills of the shape's vector layers, `recolorVectorsInto`;
- * `colorToken` binds a token to the given colour). No `ignoreTouched`:
- * Penpot marks each attr's sync group in `touched`, so the override
- * survives library syncs.
+ * `colorToken` binds a token to the given colour) and the text style keys of
+ * `edit set` (`fontFamily`, `fontSize`, `fontWeight`, `fontStyle`,
+ * `lineHeight`, `letterSpacing`), written by `set`'s own code into the
+ * text's paragraphs and runs. No `ignoreTouched`: Penpot marks each attr's
+ * sync group in `touched` (a text's content: `text-content-*`), so the
+ * override survives library syncs.
  */
 export function planOverride(
   file: ReplicaFile,
@@ -214,6 +225,13 @@ export function planOverride(
   }
   const b = new PlanBuilder(file);
   const rest = overrideAttrs(b, attrs);
+  const style: Rec = {};
+  for (const k of FONT_KEYS)
+    if (k in rest) {
+      style[k] = rest[k];
+      delete rest[k];
+    }
+  const styled = Object.keys(style).length > 0;
   if ('text' in rest) {
     if (shape.type !== 'text') throw new ComponentError(`"${String(shape.name)}" is not a text`);
     rest['content'] = replaceTextKeepingStyle(shape['content'], String(rest['text']));
@@ -233,15 +251,19 @@ export function planOverride(
     }
   }
   if ('content' in rest && shape.type === 'text' && !deepEqual(rest['content'], shape['content'])) {
-    if (opts.positionData) rest['positionData'] = opts.positionData;
+    // measured for the old style when a text style follows: cleared then
+    if (opts.positionData && !styled) rest['positionData'] = opts.positionData;
     else if (shape['positionData'] !== undefined) {
       rest['positionData'] = null;
-      b.warn(
-        `text "${String(shape.name)}": position data cleared; Penpot lays the text out again when the file is opened (pass positionData from penpot-text to avoid it)`,
-      );
+      // a text style that moves glyphs says it below
+      if (!styled)
+        b.warn(
+          `text "${String(shape.name)}": position data cleared; Penpot lays the text out again when the file is opened (pass positionData from penpot-text to avoid it)`,
+        );
     }
   }
   b.setAttrs(pageId, copyShapeId, rest);
+  if (styled) setTextStyle(b, pageId, copyShapeId, style, opts.catalog);
   if (recolor) recolorVectorsInto(b, pageId, copyShapeId, recolor, `"${String(shape.name)}"`);
   if ('width' in geo || 'height' in geo) {
     const cur = b.shape(pageId, copyShapeId)!;
@@ -253,6 +275,22 @@ export function planOverride(
       Number(geo['width'] ?? cur.width),
       Number(geo['height'] ?? cur.height),
     );
+    // a hand-set size turns fill/auto sizing into fix (Penpot's measures
+    // panel, as `edit resize`), unless the call sets the sizing itself
+    const sr = (shape['selrect'] as { width?: number; height?: number } | undefined) ?? {};
+    const sizing: Rec = {};
+    for (const [axis, key, was] of [
+      ['width', 'layoutItemHSizing', sr.width ?? shape.width],
+      ['height', 'layoutItemVSizing', sr.height ?? shape.height],
+    ] as const) {
+      if (!(axis in geo) || key in rest) continue;
+      if (Math.abs(Number(geo[axis]) - Number(was)) <= 1e-9) continue;
+      if (['fill', 'auto'].includes(String(shape[key]))) sizing[key] = 'fix';
+    }
+    if (Object.keys(sizing).length) {
+      b.setAttrs(pageId, copyShapeId, sizing);
+      b.warn(`"${String(shape.name)}": sizing switched to fix because its size was set by hand`);
+    }
   }
   if ('x' in geo || 'y' in geo) {
     const cur = b.shape(pageId, copyShapeId)!;
@@ -276,6 +314,27 @@ export function planOverride(
   return b.finish();
 }
 
+/**
+ * The text style of `edit set` on a copy's text: `set`'s checks and writer
+ * (`checkSetProps` / `applySetProps`) on the builder's state, their changes
+ * emitted as the override's (no `ignoreTouched`: Penpot marks the
+ * text-content groups). A layer that is no text is skipped with set's
+ * warning.
+ */
+function setTextStyle(
+  b: PlanBuilder,
+  pageId: Uuid,
+  id: Uuid,
+  style: Rec,
+  catalog: FontCatalog | undefined,
+): void {
+  const ctx = new PlanContext(b.scratch, pageId);
+  const p = checkSetProps(ctx, style);
+  applySetProps(ctx, id, p, catalog ? { catalog } : {});
+  b.emit(...ctx.changes);
+  for (const w of ctx.warnings) b.warn(w);
+}
+
 /** The conveniences of `planOverride` besides the shape attributes. */
 const OVERRIDE_EXTRAS = ['text', 'color', 'colorToken', 'x', 'y', 'width', 'height', 'radius'];
 
@@ -288,12 +347,29 @@ const OVERRIDE_EXTRAS = ['text', 'color', 'colorToken', 'x', 'y', 'width', 'heig
 function overrideAttrs(b: PlanBuilder, attrs: Rec): Rec {
   const x = expandSetAliases(attrs, [
     ...OVERRIDE_EXTRAS,
+    ...FONT_KEYS,
     ...Object.keys(shapeAttrSchemas),
     ...LEGACY_SHAPE_ATTRS,
   ]);
   if (x.errors.length) throw new ComponentError(x.errors.join('; '));
   if (x.read.length) b.warn(`props read as Penpot attributes: ${x.read.join(', ')}`);
   const out = x.props;
+  // a size / position in px: a number, or "260" / "260px" as CSS writes it
+  for (const k of ['x', 'y', 'width', 'height']) {
+    const v = out[k];
+    if (v === undefined || typeof v === 'number') continue;
+    const m = typeof v === 'string' ? /^\s*(-?\d+(?:\.\d+)?)\s*(?:px)?\s*$/i.exec(v) : null;
+    if (!m)
+      throw new ComponentError(
+        `props.${k}: expected a number of px (e.g. ${k === 'width' || k === 'height' ? 260 : 40}), got ${JSON.stringify(v)}`,
+      );
+    out[k] = Number(m[1]);
+  }
+  if (
+    (typeof out['width'] === 'number' && out['width'] <= 0) ||
+    (typeof out['height'] === 'number' && out['height'] <= 0)
+  )
+    throw new ComponentError('props.width / props.height: expected a size > 0 px');
   if (out['radius'] !== undefined) {
     const r = out['radius'];
     const four = typeof r === 'number' ? [r, r, r, r] : r;

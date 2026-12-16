@@ -3,6 +3,7 @@
  * comment RPCs (`testing/fake-penpot.ts`).
  */
 import { afterEach, describe, expect, it } from 'vitest';
+import { blockRpcRoute, CLOUDFLARE_CHALLENGE } from '../../testing/cloudflare.ts';
 import { recipeFile, type RecipeFixture } from '../../testing/fixture.ts';
 import { createTestServer, type TestServer } from '../../testing/test-server.ts';
 import { footer, matchMember, placeMention, previousBody } from './comments.ts';
@@ -46,8 +47,7 @@ describe('comments tool', () => {
     expect(res.text).toContain('"Recipe card > Cook button"');
     expect(res.text).toContain('filed under board "Recipe card"');
     expect(res.text).toContain('as "Fake Designer"');
-    expect(res.text).toMatch(/not in the undo journal/);
-    expect(res.text).toContain('comments({ops: [{op: "delete-thread", thread: 1}]})');
+    expect(res.text).toMatch(/writeId \S+ · to take back: undo\(\{writeId: "\S+"\}\)/);
 
     // get_comments lists it under the layer, with its number, id and comment ref
     const read = await h!.callTool('get_comments', { shapeId: fx.ids.button });
@@ -120,13 +120,9 @@ describe('comments tool', () => {
     expect(h!.penpot.comments.comments.find((c) => c.content.startsWith('Not yet'))!.content).toBe(
       'Not yet, waiting on legal',
     );
-    expect(edit.text).toContain('{op: "edit", comment: ');
-    expect(edit.text).toContain('text: "Not yet"');
     // results name the old text: a #N.n may have shifted since the read
     expect(edit.text).toMatch(/comment #1\.2 [0-9a-f-]{36} edited \(was "Not yet"\)/);
-    expect(edit.text).toMatch(
-      /comment #2\.2 [0-9a-f-]{36} deleted \(was "checking"; cannot be restored\)/,
-    );
+    expect(edit.text).toMatch(/comment #2\.2 [0-9a-f-]{36} deleted \(was "checking"\)/);
 
     // a delete after an edit in the same call quotes the edited text
     const twice = await h!.callTool('comments', {
@@ -136,7 +132,7 @@ describe('comments tool', () => {
       ],
     });
     expect(twice.text).toMatch(/edited \(was "Not yet, waiting on legal"\)/);
-    expect(twice.text).toMatch(/deleted \(was "Final answer"; cannot be restored\)/);
+    expect(twice.text).toMatch(/deleted \(was "Final answer"\)/);
     expect(h!.penpot.comments.threads[0]!.isResolved).toBe(false);
   });
 
@@ -194,7 +190,7 @@ describe('comments tool', () => {
     expect(read.text).toContain('> @Bo Chen @Ana García can you check the copy? cc');
   });
 
-  it('$N threads are named by their number once made; the take-back skips what the call deleted', async () => {
+  it('$N threads are named by their number once made', async () => {
     await setup();
     const res = await h!.callTool('comments', {
       ops: [
@@ -208,38 +204,16 @@ describe('comments tool', () => {
     expect(res.isError, res.text).toBe(false);
     expect(res.text).toContain('op #2 resolve: thread #1 resolved');
     expect(res.text).toContain('op #4 delete-thread: thread #1 deleted with its 2 comments');
-    expect(res.text).toContain('to take back: comments({ops: [{op: "delete-thread", thread: 2}]})');
     expect(h!.penpot.comments.threads.map((t) => t.seqn)).toEqual([2]);
   });
 
-  it('the take-back of a created thread is just its delete-thread', async () => {
-    await setup();
-    const res = await h!.callTool('comments', {
-      ops: [
-        { op: 'create', shapeId: fx.ids.card, text: 'a' },
-        { op: 'reply', thread: '$0', text: 'b' },
-        { op: 'resolve', thread: '$0' },
-      ],
-    });
-    expect(res.isError, res.text).toBe(false);
-    expect(res.text).toContain('to take back: comments({ops: [{op: "delete-thread", thread: 1}]})');
-  });
-
-  it('edits a comment with mentions; its take-back puts the mentions back', async () => {
+  it('edits a comment back with its mentions given as ids (what an edit result quotes)', async () => {
     await setup();
     const ana = h!.penpot.comments.members[1]!;
     const made = await h!.callTool('comments', {
       ops: [{ op: 'create', shapeId: fx.ids.card, text: '@Ana thoughts?', mentions: ['Ana'] }],
     });
     expect(made.isError, made.text).toBe(false);
-    const edit = await h!.callTool('comments', {
-      ops: [{ op: 'edit', comment: '#1.1', text: 'never mind' }],
-    });
-    expect(edit.isError, edit.text).toBe(false);
-    const back = /to take back: comments\(\{ops: \[(.*)\]\}\)/.exec(edit.text)![1]!;
-    expect(back).toContain('text: "@Ana García thoughts?"');
-    expect(back).toContain(`mentions: ["${ana.id}"]`);
-    // running it restores the markup and the mention
     const undo = await h!.callTool('comments', {
       ops: [{ op: 'edit', comment: '#1.1', text: '@Ana García thoughts?', mentions: [ana.id] }],
     });
@@ -341,7 +315,27 @@ describe('comments tool', () => {
     expect(res.isError).toBe(false);
     expect(res.text).toContain('op #1 reply: FAILED');
     expect(res.text).toContain('stopped: ops before #1 were sent');
-    expect(res.text).toContain('{op: "delete-thread", thread: 1}');
+    expect(res.text).toMatch(/to take back: undo\(\{writeId: /);
+  });
+
+  it('comments when a CDN challenges only the rpc get-profile route (design.penpot.app)', async () => {
+    await setup();
+    blockRpcRoute(h!.penpot, 'get-profile');
+    const res = await h!.callTool('comments', { ops: [{ op: 'create', x: 1, y: 2, text: 'hi' }] });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toContain('as "Fake Designer"');
+    expect(h!.penpot.comments.threads).toHaveLength(1);
+  });
+
+  it('a CDN challenge on every route is explained as such, not as the x-client header', async () => {
+    await setup();
+    h!.penpot.on('get-profile', () => CLOUDFLARE_CHALLENGE);
+    const res = await h!.callTool('comments', { ops: [{ op: 'create', x: 1, y: 2, text: 'hi' }] });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/not from Penpot/);
+    expect(res.text).toMatch(/Cloudflare/);
+    expect(res.text).not.toMatch(/x-client/);
+    expect(h!.penpot.comments.threads).toHaveLength(0);
   });
 
   it('refuses a read-only token; Viewer role can comment (as in Penpot); read-only mode has no tool', async () => {
@@ -393,14 +387,10 @@ describe('the take-back', () => {
       mentions: ['a1', 'b2'],
     });
   });
-  it('drops ops on threads deleted by it or by the call, newest first', () => {
-    const u = [
-      { text: 'A', threadId: 't1', deletesThread: true },
-      { text: 'B', threadId: 't1', commentId: 'c2' },
-      { text: 'C', threadId: 't2', commentId: 'c3' },
-      { text: 'D', threadId: 't3' },
-    ];
-    expect(footer(u, new Set(['t3']))).toContain('comments({ops: [C, A]})');
+  it('points to undo with the writeId', () => {
+    expect(footer('w1')).toBe(
+      'writeId w1 · to take back: undo({writeId: "w1"}) (a deleted comment comes back as a new one)',
+    );
   });
 });
 

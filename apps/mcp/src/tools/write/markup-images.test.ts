@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   blockedAddress,
+  fetchPublic,
   imageSize,
   imageSources,
   readImageFile,
@@ -80,6 +81,12 @@ describe('every image is decoded before any upload', () => {
     );
     expect(r.failures).toHaveLength(1);
     expect(r.markup).toBe(`<div style="background:none center / cover, #fff"></div>`);
+    // the box keeps its colour: no "empty box" (verifier finding F6)
+    expect(r.failures[0]).toContain(
+      'that background layer is dropped (the layer keeps its other background layers and colour, if any)',
+    );
+    expect(r.failures[0]).not.toContain('empty box');
+    expect(r.failures[0]).toContain('url(penpot-media:<id>)');
   });
 
   it('an upload Penpot refuses: the error names what this call already uploaded', async () => {
@@ -514,5 +521,34 @@ describe('http(s) sources (a server on 127.0.0.1)', () => {
     expect(hits.filter((h) => h === '/ok.png')).toHaveLength(1);
     expect(resolved).toContain('intranet.test');
     expect(new Set(resolved)).toEqual(new Set(['cdn.test', 'intranet.test']));
+  });
+});
+
+describe('fetchPublic (upload_media fonts)', () => {
+  let server: Server;
+  let port = 0;
+  const accepts: string[] = [];
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      accepts.push(String(req.headers['accept']));
+      if (req.url === '/big') return res.writeHead(200).end(Buffer.alloc(2048));
+      if (req.url === '/moved') return res.writeHead(302, { location: '/Brand-Bold.woff2' }).end();
+      res.writeHead(200).end(Buffer.from('wOF2rest'));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    port = (server.address() as AddressInfo).port;
+  });
+  afterAll(() => new Promise<void>((r) => server.close(() => r())));
+
+  it('downloads with the caller accept and cap, following redirects; private addresses refused', async () => {
+    const open = { blocked: () => false, accept: 'font/*', cap: 1024 };
+    const got = await fetchPublic(`http://127.0.0.1:${port}/moved`, open);
+    expect(Buffer.from(got.bytes).toString()).toBe('wOF2rest');
+    expect(got.name).toBe('Brand-Bold.woff2');
+    expect(accepts).toEqual(['font/*', 'font/*']);
+    await expect(fetchPublic(`http://127.0.0.1:${port}/big`, open)).rejects.toThrow(/larger than/);
+    await expect(
+      fetchPublic(`http://127.0.0.1:${port}/x`, { accept: '*/*', cap: 1024 }),
+    ).rejects.toThrow(/local or private address/);
   });
 });

@@ -9,8 +9,16 @@ import { ROOT_ID } from '../apply/util.ts';
 import { ALL_NOOP, noopOpsWarning, targetsLabel, type NoopOp } from '../noop.ts';
 import type { GridCellPlace } from './tree.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import { transfer, type TransferPlace } from './transfer.ts';
 import { finalizePlan, PlanContext, PlanError, runLabelled } from './context.ts';
-import { centerOf, GeometryEdit, translation } from './geometry.ts';
+import {
+  centerOf,
+  GeometryEdit,
+  mirror,
+  ownMirror,
+  selectionCenter,
+  translation,
+} from './geometry.ts';
 import { booleanOp, flattenOp, maskOp, unmaskOp } from './bool-mask.ts';
 import {
   addExport,
@@ -37,9 +45,13 @@ import { cleanLoops, gridCellProblem, isFlex, isGrid, moveChange } from './tree.
 import type { EditOp, OpResult, PlanEditInput, PlanEditOptions, Target } from './types.ts';
 
 const OP_KINDS = new Set([
+  'move-to-page',
+  'copy-to-page',
+  'copy-to-file',
   'move',
   'resize',
   'rotate',
+  'flip',
   'reparent',
   'reorder',
   'delete',
@@ -71,6 +83,14 @@ const OP_KINDS = new Set([
 export interface EditPlan extends WritePlan {
   /** Per op: the shapes it targeted and the ones it created. */
   results: OpResult[];
+  /**
+   * `copy-to-file`: the plan writes this file (not the one planned on), and
+   * `media` maps the placeholder media ids in its changes to the source
+   * file's media objects, to clone into it before sending.
+   */
+  target?: { fileId: Uuid; pageId: Uuid; media: Record<string, string> };
+  /** The page the last `move-to-page` / `copy-to-page` op put layers on. */
+  landedOn?: Uuid;
 }
 
 export function planEdit(
@@ -82,10 +102,23 @@ export function planEdit(
     throw new PlanError(['ops: expected an array of edit ops']);
   if (input.ops.length === 0) throw new PlanError(['ops: nothing to do']);
   const ctx = new PlanContext(file, input.pageId, opts);
+  if (input.ops.some((o) => o?.op === 'copy-to-file')) return planCopyToFile(ctx, input, opts);
+  let landedOn: Uuid | undefined;
   const results: OpResult[] = [];
   const remeasure: Uuid[] = [];
   const noops: NoopOp[] = [];
+  // layers later ops move to a cell, reparent or delete, by literal id
+  // (refs and selectors are resolved as each op runs)
   input.ops.forEach((op, i) => {
+    const o = op as { op?: unknown; ids?: unknown; cell?: unknown };
+    const moves = (o?.op === 'reorder' && !!o.cell) || o?.op === 'reparent' || o?.op === 'delete';
+    if (!moves) return;
+    const raw = Array.isArray(o.ids) ? o.ids : [o.ids];
+    for (const r of raw)
+      if (typeof r === 'string' && !r.startsWith('$')) ctx.laterMoves.set(r as Uuid, i);
+  });
+  input.ops.forEach((op, i) => {
+    ctx.opIndex = i;
     ctx.label = `op #${i} (${String((op as { op?: unknown })?.op)})`;
     runLabelled(ctx.label, () => planOne(op, i));
   });
@@ -98,13 +131,18 @@ export function planEdit(
     if (op.op === 'remeasure')
       for (const t of targets) if (!remeasure.includes(t)) remeasure.push(t);
     const before = ctx.changes.length;
+    const page =
+      op.op === 'move-to-page' || op.op === 'copy-to-page'
+        ? resolvePage(ctx, file, op.page)
+        : undefined;
+    if (page) landedOn = page;
     const created = op.op === 'remeasure' ? [] : runOp(ctx, op, targets, results, opts);
     if (op.op !== 'remeasure' && ctx.changes.length === before)
       noops.push({
         index: i,
         label: `${op.op} ${targetsLabel(targets.map((t) => ctx.describe(t)))}`.trim(),
       });
-    results.push({ op: op.op, targets, created });
+    results.push({ op: op.op, targets, created, ...(page ? { page } : {}) });
     ctx.rootIds.push(...(created.length ? created : targets.filter((t) => ctx.shape(t))));
   }
   ctx.label = '';
@@ -129,7 +167,78 @@ export function planEdit(
   // A batch is one decision: all of it or nothing (`atomic: false` opts out).
   const atomic = input.atomic ?? true;
   const plan = finalizePlan(file, ctx.changes, ctx.warnings, ctx.rootIds, { atomic });
-  return { ...plan, results, ...extra };
+  return { ...plan, results, ...extra, ...(landedOn ? { landedOn } : {}) };
+}
+
+/** A page of `file` by id or exact name (`what`: for messages). */
+export function resolvePage(ctx: PlanContext, file: ReplicaFile, ref: unknown): Uuid {
+  if (typeof ref !== 'string' || !ref.trim()) ctx.fail('page: expected a page id or name');
+  const r = (ref as string).trim();
+  if (file.data.pagesIndex[r as Uuid]) return r as Uuid;
+  const named = file.data.pages.filter(
+    (p) => String(file.data.pagesIndex[p as Uuid]?.name ?? '') === r,
+  );
+  if (named.length === 1) return named[0] as Uuid;
+  const list = file.data.pages
+    .map((p) => `"${String(file.data.pagesIndex[p as Uuid]?.name)}" ${p}`)
+    .join(', ');
+  return ctx.fail(
+    named.length
+      ? `page "${r}": ${named.length} pages have that name; pass its id (${named.join(', ')})`
+      : `page "${r}" not found in file "${file.name}" (pages: ${list}; pages {op:"create"} adds one)`,
+  );
+}
+
+function transferPlace(
+  ctx: PlanContext,
+  op: Extract<EditOp, { op: 'move-to-page' | 'copy-to-page' | 'copy-to-file' }>,
+  results: OpResult[],
+): TransferPlace {
+  return {
+    ...placement(ctx, op, results),
+    ...(op.parent !== undefined && op.parent !== 'root' ? { parent: op.parent as Uuid } : {}),
+    ...(op.x !== undefined ? { x: num(ctx, op.x, 'x') } : {}),
+    ...(op.y !== undefined ? { y: num(ctx, op.y, 'y') } : {}),
+  };
+}
+
+/**
+ * `copy-to-file` (alone in its call): the layers, read on `ctx`'s page,
+ * copied into `opts.copyTarget`; the plan is a write of that file.
+ */
+function planCopyToFile(ctx: PlanContext, input: PlanEditInput, opts: PlanEditOptions): EditPlan {
+  const op = input.ops[0] as Extract<EditOp, { op: 'copy-to-file' }>;
+  ctx.label = `op #0 (copy-to-file)`;
+  return runLabelled(ctx.label, () => {
+    if (input.ops.length > 1 || op.op !== 'copy-to-file')
+      ctx.fail(
+        'copy-to-file goes alone in its call (it writes another file); send the other ops in their own edit call',
+      );
+    const target = opts.copyTarget?.file;
+    if (!target || target.id !== op.file)
+      ctx.fail(`internal: the target file ${String(op.file)} was not given to the planner`);
+    if (target!.id === ctx.original.id)
+      ctx.fail('that is this file: use copy-to-page (or duplicate) within a file');
+    const results: OpResult[] = [];
+    const ids = resolveTargets(ctx, op, results);
+    const pageId =
+      op.page !== undefined ? resolvePage(ctx, target!, op.page) : (target!.data.pages[0] as Uuid);
+    const dst = new PlanContext(target!, pageId, opts);
+    dst.label = ctx.label;
+    const out = transfer(ctx, dst, ids, 'copy', transferPlace(ctx, op, results), {
+      source: ctx.original,
+      libraries: new Set([target!.id, ...opts.copyTarget!.libraries]),
+      ...(opts.copyTarget!.fontCatalog ? { fontCatalog: opts.copyTarget!.fontCatalog } : {}),
+    });
+    const plan = finalizePlan(target!, dst.changes, [...ctx.warnings, ...dst.warnings], out.roots, {
+      atomic: input.atomic ?? true,
+    });
+    return {
+      ...plan,
+      results: [{ op: 'copy-to-file', targets: ids, created: out.roots, page: pageId }],
+      target: { fileId: target!.id, pageId, media: out.media },
+    };
+  });
 }
 
 function resolveRef(ctx: PlanContext, ref: string, results: OpResult[]): Uuid[] {
@@ -201,6 +310,14 @@ function runOp(
 ): Uuid[] {
   const setOpts = opts.fontCatalog ? { catalog: opts.fontCatalog } : {};
   switch (op.op) {
+    case 'move-to-page':
+    case 'copy-to-page': {
+      const dst = ctx.forPage(resolvePage(ctx, ctx.original, op.page));
+      const mode = op.op === 'move-to-page' ? 'move' : 'copy';
+      return transfer(ctx, dst, ids, mode, transferPlace(ctx, op, results)).roots;
+    }
+    case 'copy-to-file':
+      return ctx.fail('copy-to-file goes alone in its call (it writes another file)');
     case 'move':
       moveOp(ctx, ids, op);
       return [];
@@ -276,6 +393,27 @@ function runOp(
         if (delta === 0) continue;
         geo.rotateTree(id, delta, centerOf(s));
       }
+      geo.commit();
+      return [];
+    }
+    case 'flip': {
+      const axis = op.axis;
+      if (axis !== 'horizontal' && axis !== 'vertical')
+        ctx.fail(
+          "axis: expected 'horizontal' (mirror left↔right, flipX) or 'vertical' (top↔bottom, flipY)",
+        );
+      // Penpot leaves variant sets out of a flip (their variants can be flipped)
+      const list = cleanLoops(ctx, ids).filter((id) => {
+        if (ctx.need(id)['isVariantContainer'] !== true) return true;
+        ctx.warn(
+          `${ctx.describe(id)} is a variant set: not flipped (as Penpot); flip its variants instead`,
+        );
+        return false;
+      });
+      if (!list.length) return [];
+      const m = mirror(axis, selectionCenter(list.map((id) => ctx.need(id))));
+      const geo = new GeometryEdit(ctx);
+      for (const id of list) geo.transformTree(id, m);
       geo.commit();
       return [];
     }
@@ -390,11 +528,37 @@ function runOp(
           ...ids.filter((id) => ctx.shape(id)?.['isVariantContainer'] === true),
           ...ids.filter((id) => ctx.shape(id)?.['isVariantContainer'] !== true),
         ];
-      for (const id of ids) applySetProps(ctx, id, props, setOpts);
+      for (const id of ids) {
+        setFlips(ctx, id, props);
+        applySetProps(ctx, id, props, setOpts);
+      }
       return [];
     }
     case 'remeasure':
       return [];
+  }
+}
+
+/**
+ * `set` `flipX` / `flipY`: the flag is geometry (the transform matrix and
+ * every descendant), so a layer whose flag differs is mirrored across its
+ * own centre on its own axis; one that already has it is left alone.
+ */
+function setFlips(ctx: PlanContext, id: Uuid, props: Record<string, unknown>): void {
+  for (const [key, axis] of [
+    ['flipX', 'x'],
+    ['flipY', 'y'],
+  ] as const) {
+    if (!(key in props)) continue;
+    const s = ctx.need(id);
+    if (s['isVariantContainer'] === true) {
+      ctx.warn(`${key} not set on ${ctx.describe(id)}: a variant set is not flipped (as Penpot)`);
+      continue;
+    }
+    if (!!s[key] === props[key]) continue;
+    const geo = new GeometryEdit(ctx);
+    geo.transformTree(id, ownMirror(s, axis));
+    geo.commit();
   }
 }
 

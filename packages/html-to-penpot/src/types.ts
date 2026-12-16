@@ -92,6 +92,8 @@ export interface PickedComputedStyle {
   justifySelf?: string;
   gridRowEnd?: string;
   gridColumnEnd?: string;
+  /** CSS `order` (grid / flex item order). */
+  order?: string;
   gridTemplateAreas?: string;
   gridAutoRows?: string;
   gridAutoColumns?: string;
@@ -484,6 +486,12 @@ export interface BuildContext {
   fontCatalog?: FontCatalog;
   /** Which Penpot renderer text measurement agrees with. Default `wasm`. */
   textRenderer?: 'wasm' | 'svg';
+  /**
+   * The renderer the user's editor runs, for what its two renderers draw
+   * differently: an angled `linear-gradient` on a non-square box is stored
+   * for it (converter `gradient-space.ts`). Default `textRenderer`, else `wasm`.
+   */
+  renderer?: 'wasm' | 'svg';
   /** Optional :root { ... } CSS injected before measuring (token resolution). */
   tokensCss?: string;
   /**

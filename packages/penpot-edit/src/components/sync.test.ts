@@ -10,6 +10,8 @@ import { executeUndo, executeWrite } from '../execute.ts';
 import { invertChanges } from '../inverse.ts';
 import { Journal } from '../journal.ts';
 import { ReplicaStore } from '../replica.ts';
+import { moveShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
+import { withLayout } from '../layout/index.ts';
 import { simulate } from '../simulate.ts';
 import { FakePenpotClient, frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
@@ -19,7 +21,7 @@ import {
   planInstantiate,
   planOverride,
 } from './index.ts';
-import { syncPlan, tokenAttrsOf, withComponentSync } from './sync.ts';
+import { attrEqual, syncPlan, tokenAttrsOf, withComponentSync } from './sync.ts';
 
 type Rec = Record<string, any>;
 const ch = (c: unknown) => c as Change;
@@ -328,6 +330,216 @@ describe('component sync: attributes', () => {
 });
 
 const kid = (o: Record<string, Rec>, copy: Uuid, i: number) => (o[copy]!['shapes'] as Uuid[])[i]!;
+
+/**
+ * A hugging flex button main (Label: a text of `growType`), one copy whose
+ * label the editor overrode with a longer text: content without
+ * ignoreTouched (content-group), the text's and the copy's new size with it
+ * (commit-resize-text / layout reflow): 50 → 134 wide, two lines when
+ * auto-height.
+ */
+function overriddenLabel(growType: 'auto-width' | 'auto-height' | 'fixed') {
+  let file: ReplicaFile = makeFile();
+  const pageId = file.data.pages[0]!;
+  const btn = frame({
+    name: 'Btn',
+    x: 0,
+    y: 0,
+    width: 82,
+    height: 36,
+    layout: 'flex',
+    layoutFlexDir: 'row',
+    layoutGap: { rowGap: 0, columnGap: 0 },
+    layoutPadding: { p1: 8, p2: 16, p3: 8, p4: 16 },
+    layoutAlignItems: 'start',
+    layoutJustifyContent: 'start',
+    layoutItemHSizing: 'auto',
+    layoutItemVSizing: 'auto',
+  } as Rec);
+  const lb = text({
+    name: 'Label',
+    x: 16,
+    y: 8,
+    width: 50,
+    height: 20,
+    parentId: btn.id,
+    frameId: btn.id,
+    text: 'Button',
+  });
+  (lb as Rec)['growType'] = growType;
+  seed(file, pageId, [btn, lb]);
+  const bc = planCreateComponent(file, { pageId, shapeIds: [btn.id] });
+  file = step(file, bc);
+  const cp = planInstantiate(file, null, bc.componentId, { pageId, x: 0, y: 100 });
+  file = step(file, cp);
+  const label = (objectsOf(file, pageId)[cp.copyId]!['shapes'] as Uuid[])[0]!;
+  file = step(file, planOverride(file, label, { text: 'Text override longer' }));
+  const [w, h] = growType === 'auto-width' ? [134, 20] : [50, 40];
+  const box = (x: number, y: number, bw: number, bh: number) => ({
+    x,
+    y,
+    width: bw,
+    height: bh,
+    selrect: { x, y, width: bw, height: bh, x1: x, y1: y, x2: x + bw, y2: y + bh },
+    points: [
+      { x, y },
+      { x: x + bw, y },
+      { x: x + bw, y: y + bh },
+      { x, y: y + bh },
+    ],
+  });
+  const resized = (id: Uuid, attrs: Rec) =>
+    ch({
+      type: 'mod-obj',
+      pageId,
+      id,
+      operations: Object.entries(attrs).map(([attr, val]) => ({
+        type: 'set',
+        attr,
+        val,
+        ignoreTouched: true,
+      })),
+    });
+  if (growType !== 'fixed') {
+    applyChanges(file, [
+      resized(label, box(16, 108, w, h)),
+      resized(cp.copyId, box(0, 100, w + 32, h + 16)),
+    ]);
+  }
+  const o = objectsOf(file, pageId);
+  expect(o[label]!['touched']).toContain('content-group');
+  expect(o[label]!['touched'] ?? []).not.toContain('geometry-group');
+  return { file, pageId, main: btn.id, mainLabel: lb.id, copy: cp.copyId, label, w, h };
+}
+
+describe('component sync: a copy text overridden with a longer text (Penpot with-own-text-size)', () => {
+  it('auto-width: keeps its own size, follows the main’s position; the hugging copy stays as wide', async () => {
+    const k = overriddenLabel('auto-width');
+    // the main's padding changes: its label moves, the copy's follows
+    const change = set(k.pageId, k.main, { layoutPadding: { p1: 10, p2: 20, p3: 10, p4: 20 } });
+    const { o } = synced(k.file, [change]);
+    expect(o[k.label]).toMatchObject({ width: 134, height: 20 });
+    // with the layout pass and no text measurer (nothing re-measures it)
+    const lay = await withLayout(k.file, withComponentSync(k.file, [change]).changes, {});
+    const post = objectsOf(simulate(k.file, lay.changes).post, k.pageId);
+    expect(post[k.label]).toMatchObject({ width: 134, x: 20, y: 110 });
+    expect(post[k.copy]).toMatchObject({ width: 174, height: 40 });
+  });
+
+  it('a change to the main label’s size does not reach the overridden copy text', () => {
+    const k = overriddenLabel('auto-width');
+    const { o } = synced(k.file, [
+      set(k.pageId, k.mainLabel, {
+        width: 60,
+        selrect: { x: 16, y: 8, width: 60, height: 20, x1: 16, y1: 8, x2: 76, y2: 28 },
+      }),
+    ]);
+    expect(o[k.label]).toMatchObject({ width: 134, height: 20 });
+  });
+
+  it('auto-height: keeps its height, takes the main’s width', () => {
+    const k = overriddenLabel('auto-height');
+    const sr = { x: 16, y: 8, width: 70, height: 20, x1: 16, y1: 8, x2: 86, y2: 28 };
+    const { o } = synced(k.file, [set(k.pageId, k.mainLabel, { width: 70, selrect: sr })]);
+    expect(o[k.label]).toMatchObject({ width: 70, height: 40 });
+  });
+
+  it('fixed: the main’s size is synced as before', () => {
+    const k = overriddenLabel('fixed');
+    const sr = { x: 16, y: 8, width: 70, height: 30, x1: 16, y1: 8, x2: 86, y2: 38 };
+    const { o } = synced(k.file, [
+      set(k.pageId, k.mainLabel, { width: 70, height: 30, selrect: sr }),
+    ]);
+    expect(o[k.label]).toMatchObject({ width: 70, height: 30 });
+  });
+});
+
+/**
+ * `kit()` with b2's label overridden as Penpot's editor writes it
+ * (`change-text`: every leaf carries the paragraph's attrs and a few of its
+ * own, e.g. `lineHeight` 1.2, that the main's leaves do not have).
+ */
+function editorOverride() {
+  const k = kit();
+  const label = k.part(k.ids.b2, 1);
+  const own = structuredClone(content('A much longer label')) as Rec;
+  Object.assign(own['children'][0].children[0].children[0], {
+    lineHeight: '1.2',
+    textAlign: 'left',
+    textDirection: 'ltr',
+    typographyRefId: null,
+  });
+  const file = step(k.file, {
+    changes: [set(k.pageId, label, { content: own })],
+  } as unknown as WritePlan);
+  expect(objectsOf(file, k.pageId)[label]!['touched']).toContain('content-group');
+  const leaf = (o: Record<string, Rec>) =>
+    (o[label]!['content'] as Rec)['children'][0].children[0].children[0] as Rec;
+  return { ...k, file, label, own, leaf };
+}
+
+describe('component sync: a copy text the editor overrode', () => {
+  it('a main edit that leaves its text alone does not rewrite the copy’s text', () => {
+    const k = editorOverride();
+    const red = [{ fillColor: '#FF0000', fillOpacity: 1 }];
+    const { res, o } = synced(k.file, [set(k.pageId, k.ids.bg, { fills: red })]);
+    expect(o[k.label]!['content']).toEqual(k.own);
+    // b2 keeps its own fill and its own text: nothing synced, not listed
+    expect(res.copies.map((c) => c.copyId)).not.toContain(k.ids.b2);
+    expect(res.added.some((c) => (c as Rec)['id'] === k.label)).toBe(false);
+  });
+
+  it('a main moved as a whole syncs nothing', () => {
+    const k = editorOverride();
+    const o0 = objectsOf(k.file, k.pageId);
+    const moves = [k.ids.btn, k.ids.bg, k.ids.lb, k.ids.dot].map((id) =>
+      set(k.pageId, id, moveShape(o0[id] as unknown as StoredGeometry, 0, 300) as Rec),
+    );
+    const { res, o } = synced(k.file, moves);
+    expect(res.copies).toEqual([]);
+    expect(o[k.label]!['content']).toEqual(k.own);
+  });
+
+  it('path data is compared by its numbers, not their spelling (the editor saves `816.0`)', () => {
+    let file: ReplicaFile = makeFile();
+    const pageId = file.data.pages[0]!;
+    const icon = frame({ name: 'Icon', x: 0, y: 0, width: 20, height: 20 });
+    const star = {
+      ...rect({ name: 'Star', x: 0, y: 0, width: 10, height: 10, parentId: icon.id }),
+      type: 'path',
+      frameId: icon.id,
+      content: 'M0,0L10,0L10,10Z',
+    } as unknown as Shape;
+    seed(file, pageId, [icon, star]);
+    const c = planCreateComponent(file, { pageId, shapeIds: [icon.id] });
+    file = step(file, c);
+    const cp = planInstantiate(file, null, c.componentId, { pageId, x: 100, y: 0 });
+    file = step(file, cp);
+    const copyStar = (objectsOf(file, pageId)[cp.copyId]!['shapes'] as Uuid[])[0]!;
+    // as the editor stores it after a save
+    objectsOf(file, pageId)[copyStar]!['content'] = 'M100.0,0.0L110.0,0.0L110.0,10.0Z';
+    const red = [{ fillColor: '#FF0000', fillOpacity: 1 }];
+    const { res } = synced(file, [set(pageId, star.id, { fills: red })]);
+    expect(res.copies.map((x) => x.attrs)).toEqual([['fills']]);
+    // what a reset or a library sync (no state before the write) compares
+    const p = (content: string) => ({ content });
+    expect(attrEqual('content', p('M100,0L110,0Z'), p('M100.0,0.0L110.0,0.0Z'))).toBe(true);
+    expect(attrEqual('content', p('M100,0L110,0Z'), p('M100.0,0.0L110.5,0.0Z'))).toBe(false);
+    expect(attrEqual('content', p('M100,0L110,0Z'), p('M100,0C110,0Z'))).toBe(false);
+  });
+
+  it('a main text change is synced and keeps the leaf attrs only the copy has', () => {
+    const k = editorOverride();
+    const { o } = synced(k.file, [set(k.pageId, k.ids.lb, { content: content('Press', '20') })]);
+    expect(k.leaf(o)).toMatchObject({
+      text: 'A much longer label',
+      fontSize: '20',
+      lineHeight: '1.2',
+      textAlign: 'left',
+      textDirection: 'ltr',
+    });
+  });
+});
 
 describe('component sync: structure', () => {
   it('a child added to a main is added to every copy at the same index', () => {

@@ -48,11 +48,14 @@ const imp = await planMarkupImport({ file, pageId, markup: html, parentId?, posi
 `EditableMarkupOptions`: `pageId`, `resolveImageUrl` (default
 `penpot-media:<id>`), `tokens` (default `extractTokens(objects)`, as
 `get_html`), `legend` (default true), `maxPathLength` (default 400; longer
-`d` → `d="…"`, which a patch reads as the stored data), `indent` (default true).
+`d` → `d="…"`, which a patch reads as the stored data), `indent` (default true),
+`renderer` (`wasm` default | `svg`: angled linear gradients read as that
+Penpot renderer draws them).
 
 `MarkupPatchInput`: `file`, `pageId`, `target` (shape id or `'page'`),
 `markup`, `prune?`, `tokens?` (values by CSS name or token name; beat the
-file's), `penpot?` (`{ baseUrl, token }` for penpot-text), `measureText?` /
+file's), `penpot?` (`{ baseUrl, token, renderer? }` for penpot-text; `renderer`
+also stores gradients for it), `measureText?` /
 `measure?` / `measureNormalLineHeights?` (test doubles), `serialize?`
 (**must be the options `get_html` used**), `fontCatalog?` (team fonts),
 `libraries?` (linked library replicas, for `data-component`).
@@ -91,23 +94,24 @@ new top-level layers).
 </div>
 ```
 
-| Attribute                        | Meaning                                                                                                                                                                                        | Patch                                                                             |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `data-id`                        | Existing layer. Omit it on new elements.                                                                                                                                                       | identity; unknown id = error; twice = error                                       |
-| `data-type`                      | `rect circle text group path bool image svg-raw`; absent on an existing layer = `frame` (board)                                                                                                | read-only; may be set on a new element to force a type                            |
-| `data-name`                      | Layer name                                                                                                                                                                                     | rename                                                                            |
-| `data-sizing="h v"`              | `fix \| fill \| auto` per axis (`layoutItemHSizing/VSizing`). Absent = `fix fix` (`auto auto` on an auto-width text). Shown on children of flex/grid boards and on layout boards (auto = hug). | sizing; changes trigger re-layout                                                 |
-| `data-grow`                      | Text grow type `auto-width \| auto-height`; absent = `fixed`                                                                                                                                   | grow type + re-measure                                                            |
-| `data-hidden`                    | Hidden layer (never `display:none`, which would lose `display:flex`)                                                                                                                           | hide / show                                                                       |
-| `data-locked`                    | Blocked layer                                                                                                                                                                                  | lock / unlock                                                                     |
-| `data-typography`                | Library typography of the whole text (`path / name`, or `id:<uuid>`); on import also on a box, for the texts inside                                                                            | apply / remove                                                                    |
-| `data-component`, `data-variant` | Copy root (component `path / name`), variant properties                                                                                                                                        | new element = new copy; on a copy: swap / switch (see Component copies)           |
-| `data-main`, `data-variants`     | Main (`data-main="Path / Name"`; empty on a set's variants, which carry `data-variant`), variant set board (`data-variants="Set"`)                                                             | import: declares components (see Components declared in markup); patch: read-only |
-| `data-bool`                      | A boolean's operation (`union \| difference \| intersection \| exclude`); its children are drawn as its `<path>`, not listed                                                                   | changes the operation (content follows); new bools: `edit` `{op:"boolean"}`       |
-| `data-mask`                      | A masked group: its first child is the mask (drawn `visibility:hidden`, the group clipped to its outline)                                                                                      | added / removed = mask / unmask                                                   |
-| `data-tokens="slot:name, …"`     | Applied tokens the style cannot show                                                                                                                                                           | edited key by key; a slot set writes the token's value too                        |
-| `var(--token, value)`            | Applied token (`fill`, `strokeColor`, `strokeWidth`, `r1..r4`, `rowGap/columnGap`, `p1..p4`, `opacity`, `width/height`, `layoutItemMin/Max*`, text `fill`)                                     | sets that `appliedTokens` key and writes the value                                |
-| `d="…"`                          | Elided path data                                                                                                                                                                               | leave as is, or write a full `d` (in place)                                       |
+| Attribute                        | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Patch                                                                                                                                                                                |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `data-id`                        | Existing layer. Omit it on new elements.                                                                                                                                                                                                                                                                                                                                                                                                                                                           | identity; unknown id = error; twice = error                                                                                                                                          |
+| `data-type`                      | `rect circle text group path bool image svg-raw`; absent on an existing layer = `frame` (board)                                                                                                                                                                                                                                                                                                                                                                                                    | read-only; may be set on a new element to force a type                                                                                                                               |
+| `data-name`                      | Layer name                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | rename                                                                                                                                                                               |
+| `data-sizing="h v"`              | `fix \| fill \| auto` per axis (`layoutItemHSizing/VSizing`). Absent = `fix fix` (`auto auto` on an auto-width text). Shown on children of flex/grid boards and on layout boards (auto = hug).                                                                                                                                                                                                                                                                                                     | sizing; changes trigger re-layout                                                                                                                                                    |
+| `data-grow`                      | Text grow type `auto-width \| auto-height`; absent = `fixed`                                                                                                                                                                                                                                                                                                                                                                                                                                       | grow type + re-measure                                                                                                                                                               |
+| `data-hidden`                    | Hidden layer (never `display:none`, which would lose `display:flex`)                                                                                                                                                                                                                                                                                                                                                                                                                               | hide / show                                                                                                                                                                          |
+| `data-locked`                    | Blocked layer                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | lock / unlock                                                                                                                                                                        |
+| `data-typography`                | Library typography of the whole text (`path / name`, or `id:<uuid>`); on import also on a box, for the texts inside                                                                                                                                                                                                                                                                                                                                                                                | apply / remove                                                                                                                                                                       |
+| `data-component`, `data-variant` | Copy root (component `path / name`), variant properties                                                                                                                                                                                                                                                                                                                                                                                                                                            | new element = new copy; on a copy: swap / switch (see Component copies)                                                                                                              |
+| `data-main`, `data-variants`     | Main (`data-main="Path / Name"`; empty on a set's variants, which carry `data-variant`), variant set board (`data-variants="Set"`)                                                                                                                                                                                                                                                                                                                                                                 | import: declares components (see Components declared in markup); patch: read-only                                                                                                    |
+| `data-bool`                      | A boolean's operation (`union \| difference \| intersection \| exclude`); its children are drawn as its `<path>`, not listed                                                                                                                                                                                                                                                                                                                                                                       | changes the operation (content follows); new bools: `edit` `{op:"boolean"}`                                                                                                          |
+| `data-mask`                      | A masked group: its first child is the mask (drawn `visibility:hidden`, the group clipped to its outline)                                                                                                                                                                                                                                                                                                                                                                                          | added / removed = mask / unmask                                                                                                                                                      |
+| `data-tokens="slot:name, …"`     | Applied tokens the style cannot show                                                                                                                                                                                                                                                                                                                                                                                                                                                               | edited key by key; a slot set writes the token's value too                                                                                                                           |
+| `data-strokes="…"`               | The strokes after the first (CSS shows the first: `border`, a `box-shadow` ring, a path's `stroke`), in Penpot order: `outer 6px solid rgba(0, 0, 255, 0.5), center 2px dashed #22c55e`. An entry is `<inner\|center\|outer> <width> <solid\|dashed\|dotted\|mixed\|none> <colour \| linear-/radial-gradient()>` in any order, plus `cap-start:` / `cap-end:` (`round square line-arrow triangle-arrow square-marker circle-marker diamond-marker`); an image stroke prints `image` (`strokes.ts`) | an unchanged entry keeps its stroke as stored (library colour, per-side widths); a changed or new one is what it says; a removed one is removed. Import and new elements take it too |
+| `var(--token, value)`            | Applied token (`fill`, `strokeColor`, `strokeWidth`, `r1..r4`, `rowGap/columnGap`, `p1..p4`, `opacity`, `width/height`, `layoutItemMin/Max*`, text `fill`)                                                                                                                                                                                                                                                                                                                                         | sets that `appliedTokens` key and writes the value                                                                                                                                   |
+| `d="…"`                          | Elided path data                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | leave as is, or write a full `d` (in place)                                                                                                                                          |
 
 Conventions:
 
@@ -163,22 +167,24 @@ Conventions:
 Only declarations whose text changed are read, so anything the converter
 emits round-trips. Changed or new declarations must map to Penpot:
 
-| CSS                                                                                                                                                                                                         | Penpot                                                                                                               |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `background`, `background-color`, `background-image` (colours, `linear-/radial-gradient`, `url()` of an image already in the file), layered                                                                 | `fills` (bottom first); library colour refs kept when the colour did not change                                      |
-| `border` / `border-width/-style/-color`                                                                                                                                                                     | first inner/center stroke                                                                                            |
-| `box-shadow` (outer `0 0 0 Npx c` = outer stroke)                                                                                                                                                           | `shadow` (hidden shadows and ids kept), outer stroke                                                                 |
-| `border-radius` (1–4 values, %, longhands)                                                                                                                                                                  | `r1..r4`                                                                                                             |
-| `opacity`, `mix-blend-mode`, `filter/backdrop-filter: blur()`                                                                                                                                               | `opacity`, `blendMode`, `blur`                                                                                       |
-| `overflow:hidden`                                                                                                                                                                                           | `showContent: false` (clip)                                                                                          |
-| `display:flex` + `flex-direction/-wrap`, `align-items/-content`, `justify-content`, `gap`, `row-gap`, `column-gap`, `padding*`                                                                              | flex layout (reverse directions kept; turning a board into a grid is not supported yet)                              |
-| `grid-template-columns/rows` (count changes add/remove tracks at the end, as Penpot's track edits; children of cut cells re-placed, warned)                                                                 | grid tracks + cells                                                                                                  |
-| `margin*` on a flex/grid child                                                                                                                                                                              | `layoutItemMargin` (negative too; on a layer left `fill` warned: Penpot's fill stays inside a fixed board's padding) |
-| `flex:1`, `width:100%` (flex child)                                                                                                                                                                         | `fill` sizing (when `data-sizing` is unchanged)                                                                      |
-| `min-/max-width/height`, `z-index`, `align-self`, `position:absolute` on a flex child                                                                                                                       | `layoutItemMin*/Max*`, `layoutItemZIndex`, `layoutItemAlignSelf`, `layoutItemAbsolute`                               |
-| `left/top/width/height/right/bottom`, `inset`, `translate()`                                                                                                                                                | geometry, by measurement                                                                                             |
-| `rotate()`                                                                                                                                                                                                  | `rotation` (+ transform, points)                                                                                     |
-| text: `font-family/-size/-weight/-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration`, `text-transform`, `color`; `white-space:nowrap`; `display:flex;justify-content` on the text div | leaf / paragraph attributes, grow type, vertical align                                                               |
+| CSS                                                                                                                                                                                                                                                                            | Penpot                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `background`, `background-color`, `background-image` (colours, `linear-/radial-gradient` — every stop colour read as the browser reads it: hex 3/4/6/8, names, `rgb()`/`hsl()` legacy or space syntax, alpha `.5` / `50%` —, `url()` of an image already in the file), layered | `fills` in CSS order (the first layer `fills[0]`, painted on top by Penpot; the colour last); library colour refs kept when the colour did not change                                                                                                                                                                                       |
+| `border` / `border-width/-style/-color`                                                                                                                                                                                                                                        | first inner/center stroke (the others: `data-strokes`)                                                                                                                                                                                                                                                                                      |
+| `box-shadow` (outer `0 0 0 Npx c` = outer stroke)                                                                                                                                                                                                                              | `shadow` (hidden shadows and ids kept), outer stroke                                                                                                                                                                                                                                                                                        |
+| `border-radius` (1–4 values, %, longhands)                                                                                                                                                                                                                                     | `r1..r4`                                                                                                                                                                                                                                                                                                                                    |
+| `opacity`, `mix-blend-mode`, `filter/backdrop-filter: blur()`                                                                                                                                                                                                                  | `opacity`, `blendMode`, `blur`                                                                                                                                                                                                                                                                                                              |
+| `overflow:hidden`                                                                                                                                                                                                                                                              | `showContent: false` (clip)                                                                                                                                                                                                                                                                                                                 |
+| `display:flex` + `flex-direction/-wrap`, `align-items/-content`, `justify-content`, `gap`, `row-gap`, `column-gap`, `padding*`                                                                                                                                                 | flex layout (reverse directions kept; turning a board into a grid is not supported yet)                                                                                                                                                                                                                                                     |
+| `grid-template-columns/rows` (count changes add/remove tracks at the end, as Penpot's track edits; children of cut cells re-placed, warned)                                                                                                                                    | grid tracks + cells                                                                                                                                                                                                                                                                                                                         |
+| `margin*` on a flex/grid child                                                                                                                                                                                                                                                 | `layoutItemMargin` (negative too; on a layer left `fill` warned: Penpot's fill stays inside a fixed board's padding; a cross-start margin in a `stretch` board stores the board `start`, warned: Penpot's SVG-renderer layout drops it under `stretch`)                                                                                     |
+| `flex:1`, `width:100%` (flex child)                                                                                                                                                                                                                                            | `fill` sizing (when `data-sizing` is unchanged)                                                                                                                                                                                                                                                                                             |
+| A new child of a grid board without a size (or `auto`)                                                                                                                                                                                                                         | `fill` on the axes its cell stretches (`justify-self` / `align-self`, else the grid's `justify-items` / `align-items`: `stretch` / `normal`), as the import; never `auto` on a layer with no content (a rect)                                                                                                                               |
+| A px `width` / `height` changed on a hugging layer (`data-sizing` `auto` on that axis, unchanged; a copy too), or a px `flex-basis` (`flex: 0 0 260px`) on a flex parent's main axis                                                                                           | `fix` sizing at that length, as resizing it in the editor                                                                                                                                                                                                                                                                                   |
+| `min-/max-width/height`, `z-index`, `align-self`, `position:absolute` on a flex child (a min / max outside a flex / grid board: not stored, warned; the layer keeps the browser's clamped box)                                                                                 | `layoutItemMin*/Max*` (px; a new layer's `%` is resolved as the import does: on a `fill` axis against the parent's content box, noted; `width:<px>; max-width:100%` clamped across the line is `fill` capped at the length; an existing layer's `%` is not stored, warned), `layoutItemZIndex`, `layoutItemAlignSelf`, `layoutItemAbsolute` |
+| `left/top/width/height/right/bottom`, `inset`, `translate()`                                                                                                                                                                                                                   | geometry, by measurement                                                                                                                                                                                                                                                                                                                    |
+| `rotate()`                                                                                                                                                                                                                                                                     | `rotation` (+ transform, points)                                                                                                                                                                                                                                                                                                            |
+| text: `font-family/-size/-weight/-style`, `line-height`, `letter-spacing`, `text-align`, `text-decoration`, `text-transform`, `color`; `white-space:nowrap`; `display:flex;justify-content` on the text div                                                                    | leaf / paragraph attributes, grow type, vertical align                                                                                                                                                                                                                                                                                      |
 
 Lengths take the forms the import resolves: px, unitless, `rem` (16px root)
 and `calc()` of those (offsets also `%`, measured by Chromium). A `var()` is
@@ -194,14 +200,26 @@ flex/grid; `display` other than flex/grid/none; a background/border-radius on a 
 only text **and** painting a box is instead split into a flex board with a text
 inside, with a warning); padding/gap on a non-layout layer; editing the inside
 of an `<img>` or a non-path `<svg>` (a path's `<svg>` must hold one `<path>`); changing `data-type`, `data-component`…; adding to or
-deleting from a component copy; moving into/out of a copy; grid cell
-placement; unknown or duplicated `data-id`.
+deleting from a component copy; moving into/out of a copy; adding to a grid
+the same patch creates; unknown or duplicated `data-id`.
 
 **Warnings**: layers missing from the markup without `prune` ("not in markup,
 kept"), tokens not defined in the file, font substitutions, inert
-`background-size/position`, texts not re-measured, a property with no Penpot
+`background-size/position/repeat` (not when removed, nor at the values the
+read-back prints or that draw as Penpot does; on a gradient: it fills the
+whole shape), a background layer Penpot cannot draw (`conic-gradient()`…:
+dropped, the other layers written; `repeating-*-gradient`: drawn once), a
+`url()` that could not be fetched (that layer dropped, the layer keeps its
+colour), a style inside a text that Penpot texts have no equivalent for (a
+`<span>` / paragraph background, `vertical-align`, a box property: dropped),
+texts not re-measured, a property with no Penpot
 equivalent (`float`, `transition`…: skipped, also in the measurement; the
 rest is written).
+
+Angled linear gradients are stored for the renderer the user's editor runs
+(`penpot.renderer` / `serialize.renderer`, the MCP's `writeRenderer`) and
+read back as it draws them (`EditableMarkupOptions.renderer`), so the CSS
+angle is what the user sees and a round trip writes nothing.
 
 ### CSS in import mode
 
@@ -312,11 +330,26 @@ a copy of that component, where the element sits:
    `planInstantiate` (same id, parent and index — grid cells keep it — at
    the slot's position), and plans on the copy with the components planners:
    - root, one `planOverride`: layout-item sizing from the CSS (`flex:1`,
-     `align-self:stretch`, `%` = fill; px width/height = fix and resize;
-     nothing = the copy's own; outside a layout parent a px size on a copy
-     whose main hugs makes that axis fix, else the hug shrinks it back),
+     `align-self:stretch`, `%` = fill; px width/height = fix and resize, and
+     so is a px `flex-basis` (longhand or `flex: 0 0 260px`, inline or a
+     class) on a flex parent's main axis, as html-to-penpot sizes a board;
+     a `%` basis is warned; nothing = the copy's own; outside a layout
+     parent a px size on a copy whose main hugs makes that axis fix, else
+     the hug shrinks it back; a min / max there is warned),
      margins, absolute, z-index, align-self,
-     min/max, `data-name` (rename), `data-hidden`, paint;
+     min/max, `data-name` (rename), `data-hidden`, paint, and its box
+     (`boxAttrs`, also on boards inside the copy): `padding*`, `gap` /
+     `row-gap` / `column-gap`, `flex-direction`, `flex-wrap`,
+     `align-items` / `-content`, `justify-content` / `-items`, `overflow`
+     are overrides (touched `layout-padding`, `layout-gap`, … groups, so a
+     sync keeps them); only what is written changes (`padding-left` alone
+     keeps the other sides). `display:flex` adds a layout to a copy without
+     one; any other layout change (`display:grid` on a flex copy, `block`
+     on one with a layout, `none`) and layout properties on a board without
+     layout are warned. Text styles go to the copy's text when text is
+     written on the element. Any other CSS on the root (`cursor`,
+     `aspect-ratio`, `order`…) is warned: nothing on a copy is dropped
+     silently;
    - children with `data-name` (a layer name or `A / B` path of the main, as
      `mapOverrides`; nested `data-name`s form the path): text (the patch
      planner's `editTextContent` on paragraphs that inherit the stored
@@ -375,10 +408,19 @@ variants, each `data-main` (empty: it takes the set's name) +
    partial `%` / `calc()` is its measured size (`fix` in a layout), `100%` /
    `stretch` fills a layout parent (`authoredCopySize`).
 2. The builder lays everything out as HTML; only the root of a clone is kept
-   (the slot). A variant takes no `fill` from the layout around it
-   (`mainsKeepTheirSize`: the variants of a set stretched to the tallest by
-   `align-items`' default), only from its own CSS (computed: `flex:1`,
-   `align-self:stretch`, `%`, `data-sizing`, a class too): Penpot drops
+   (the slot). Each variant of a set is measured at the size it has on its
+   own, as when imported alone into the set (`unstretchedVariants`): one
+   `:where()` rule per variant gives `width` / `height: fit-content` on each
+   axis its inline CSS does not size or fill, in a `<style
+data-penpot-defaults>` html-to-penpot reads as authored CSS below any
+   author rule (`DEFAULTS_ATTR`). So the set's `align-items` stretch reaches
+   neither the variant nor, through it, its texts and boards (a small chip
+   was as tall as the large one, its label a fixed box at the top), and the
+   builder sees a hugging box. A variant takes no `fill` from the layout
+   around it (`mainsKeepTheirSize`), only from its own CSS (computed:
+   `flex:1`, `align-self:stretch`, `%`, `data-sizing`, a class too; a
+   class's `align-self:stretch` loses to the default in the browser, so the
+   variant is set `fill` and the layout pass stretches it): Penpot drops
    `fill` / `fix` from a copy root (keeps `auto`), so its copies were left
    fixed at Chromium's size while the main hugged at Penpot's (37 vs 35px).
    Other mains keep what the browser drew (a card main in a column is as
@@ -476,9 +518,15 @@ moves something, which is then correct).
 
 ## Limits
 
-- Grid: a new child of a grid board takes the free cell after the cell of
-  the sibling before it in the markup, else the next free cell (a new row
-  when the grid is full), or the one its `grid-row` / `grid-column` /
+- Grid: a new child of a grid board without a full cell (no lines, a span,
+  a row or a column alone) takes the cell CSS auto-placement gives it in
+  the patched markup (html-to-penpot `placeGridItems`: definite items
+  first, then sparse in the grid's flow from its start, so an earlier hole
+  is filled as the browser fills it; areas are the named lines), else the
+  next free cell (a new row
+  when the grid is full; rows a placement adds, new child or moved one, are
+  warned as the import warns them: `grid-template-rows has 1 row, the items
+need 2: 1 row (auto) added after them (…)`), or the one its `grid-row` / `grid-column` /
   `grid-area` name (lines, negative ones from the last track, `a / span n`,
   a pair given end first swapped and an end line alone as CSS does;
   spans merge free cells; the cell becomes manual; a span without a start
@@ -489,7 +537,13 @@ moves something, which is then correct).
   it fits), warned. Rows past 1000 or
   20000 cells per grid are refused (a safety bound). Changing an existing
   child's `grid-row` / `grid-column` / `grid-area` moves it there (as edit
-  reorder `cell`). A track count change adds/removes tracks at the end (Penpot's
+  reorder `cell`); every move of one patch applies together: the moved
+  children's cells are freed first, then each is placed (a row and a column
+  or an area first, then a row or a column alone, then a span alone), so a
+  swap or a child taking the cell another one leaves never collides. A free
+  merged cell (one a spanning child left) is split into 1 × 1 cells around
+  the cell asked inside it; a cell a child that stays holds is taken
+  (warned). A track count change adds/removes tracks at the end (Penpot's
   add/remove track via penpot-edit `resizeGridTracks`); children whose cell
   was cut go to the free cells in reading order, with rows (or columns, when
   only rows changed) added for them, warned; a child the same patch deletes
@@ -506,7 +560,13 @@ moves something, which is then correct).
   markup: its `preserveAspectRatio`, else `xMidYMid meet` (a viewBox of
   another aspect is scaled uniformly and centred, the fit warned;
   `preserveAspectRatio="none"` stretches). New path data is stored unrotated
-  (rotation 0, warned). Under a rotated or flipped ancestor only solid
+  (rotation 0, warned). A straight (horizontal / vertical) path in a
+  flex / grid board reads back in a box grown into its layout margins (the
+  converter's `pathSvgBox`: an imported `<svg height="2">` divider comes back
+  as that svg, margin 0; a line with no margin is padded 16px a side with
+  negative margins), so the viewBox maps 1:1 and the browser draws it; a
+  `margin` written on it is that svg box's, stored plus the room around the
+  line, as import's `keepSvgBox` does. Under a rotated or flipped ancestor only solid
   fill / stroke edits are written: a new `d`, a move or a gradient is refused
   (the markup's drawing is not in the stored frame).
   `var(--token, fallback)` in `fill` / `stroke` / `color` (attribute,
@@ -520,11 +580,29 @@ moves something, which is then correct).
   in import: a board with the svg's box (clipping unless `overflow:visible`)
   holding its paths, with the same fit and crop warnings (gradients
   approximated, see penpot-geom's README).
-- Only the first stroke is visible/editable as CSS (the rest are kept).
+- Only the first stroke is CSS; the others are `data-strokes` entries (one width each: an entry you change loses per-side widths).
 - Images can only reference media already in the file.
 - Layout is Chromium's flex/grid, not Penpot's; the differential measurement
   keeps unchanged layers exact, but new or re-flowed layers inherit any
   difference between the two engines (none seen in the conformance run).
+  One known difference is handled as import does: `fill` items share a line
+  from their min size in Penpot, from their flex-basis in CSS. On every flex
+  board whose layout the patch changes (new / moved / deleted children, a
+  child's or the board's layout-affecting CSS), html-to-penpot's
+  `resolveBoardFillShares` compares the new document's boxes with Penpot's
+  sharing of the patched attributes (per line when wrapping): the items the
+  browser holds at their min that Penpot would grow past it are stored `fix`
+  at that size (resized to it when the stored layout had them elsewhere),
+  warned (`"Side" is stored at a fixed width of 300px … It no longer
+stretches …`); one held at its max stays `fill` with its max (a fixed one
+  starved its fill siblings to 0.01 on a later resize); what still differs
+  is warned with both sizes (`"Row": Penpot shares the space of its fill
+layers…`). A `data-sizing` the patch writes is never changed. In the
+  measured documents a `fill` leaf's size placeholder is no min-content
+  (`min-width:0` on its fill axes unless one is written), so it shrinks as
+  its CSS says. A write that re-lays out an existing board later (an
+  `edit resize`, another patch) is checked by penpot-edit's
+  `lint/fill-shares.ts` against CSS flexbox in the same box.
 - Without `penpot`/`measureText`, edited texts keep their size and lose their
   `position-data` (Penpot lays them out again).
 - A hugging board grows with a text that got longer, but an unchanged text

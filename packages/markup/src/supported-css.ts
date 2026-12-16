@@ -20,9 +20,14 @@ const GROUP_INFO: Record<CssGroup, { penpot: string; notes?: string }> = {
   fills: {
     penpot: 'fills (bottom layer first)',
     notes:
-      'colours, linear/radial-gradient, url(penpot-media:<id>) of an image in the file; background-size/position are inert (warned)',
+      "colours, linear/radial-gradient (angles drawn as the user's renderer draws them), url(penpot-media:<id>) of an image in the file; conic-gradient and other layers Penpot cannot draw are dropped (warned, the rest written); repeating-*-gradient drawn once (warned); an image's background-size cover (cropped) or 100% 100% (stretched) is kept, other sizes and background-position are inert (warned)",
   },
   stroke: { penpot: 'first stroke (inner/center)', notes: 'other strokes are kept as they are' },
+  outline: {
+    penpot: 'a new outer stroke after the border',
+    notes:
+      'as the import does; read back as a box-shadow ring (first stroke) or data-strokes; outline-offset warned',
+  },
   shadow: {
     penpot: 'shadow list',
     notes: 'outer `0 0 0 Npx color` = outer stroke; hidden shadows kept',
@@ -50,7 +55,11 @@ const GROUP_INFO: Record<CssGroup, { penpot: string; notes?: string }> = {
     penpot: 'layoutItemMargin',
     notes: 'children of flex/grid boards only (error elsewhere)',
   },
-  'item-minmax': { penpot: 'layoutItemMin*/Max*' },
+  'item-minmax': {
+    penpot: 'layoutItemMin*/Max*',
+    notes:
+      "px; a new layer's % is resolved as import does (fill axis: against the parent's content box, noted; width:<px>;max-width:100% clamped = fill capped at the length); outside flex/grid: not stored, the layer keeps the clamped box (warned)",
+  },
   'item-align': { penpot: 'layoutItemAlignSelf', notes: 'not inside grid cells' },
   'item-z': { penpot: 'layoutItemZIndex' },
   'item-absolute': {
@@ -67,7 +76,11 @@ const GROUP_INFO: Record<CssGroup, { penpot: string; notes?: string }> = {
     notes:
       '% sizes only inside flex/grid; translate() for page-level layers; matrix() / rotate(Ndeg) / scaleX(-1): rotation (clockwise) and flips, children of a rotated board in its unrotated frame',
   },
-  'sizing-infer': { penpot: 'fill sizing', notes: 'flex:1 / width:100% on a flex child' },
+  'sizing-infer': {
+    penpot: 'fill sizing',
+    notes:
+      'flex:1 / width:100% on a flex child; a new grid child without a size fills the axes its cell stretches',
+  },
   ignore: { penpot: '(ignored)' },
 };
 
@@ -87,7 +100,7 @@ export function patchCssTable(): CssSupportRow[] {
     props: [...TEXT_PROPS].sort(),
     penpot: 'text content (paragraph / leaf attributes)',
     notes:
-      'on the <p>/<span> inside a data-type="text" element; white-space:nowrap = auto-width; fonts resolved against Penpot fonts (substitutions warned)',
+      'on the <p>/<span> inside a data-type="text" element; white-space:nowrap = auto-width; fonts resolved against Penpot fonts (substitutions warned); a <span> background, vertical-align or box property is dropped (warned)',
   });
   return rows;
 }
@@ -116,17 +129,20 @@ export const IMPORT_CSS: CssSupportRow[] = [
   {
     props: ['width', 'height', 'min-*', 'max-*', 'margin', '%'],
     penpot: 'geometry (Chromium layout copied)',
-    notes: 'margins only through layout',
+    notes:
+      "margins only through layout; a max-* clamp keeps the browser's box; min/max of flex/grid children → layoutItemMin*/Max* (px; % resolved, noted)",
   },
   {
     props: ['background', 'background-color', 'background-image'],
     penpot: 'fills',
-    notes: 'colours, linear/radial gradients; url()/conic/background-size warned',
+    notes:
+      "colours, linear/radial gradients (angles drawn as the user's renderer draws them); url()/conic/background-size warned",
   },
   {
     props: ['border*', 'outline', 'box-shadow'],
     penpot: 'strokes (border inner, outline outer) / shadows',
-    notes: 'per-side widths kept; mixed side colours warned',
+    notes:
+      'per-side widths kept; mixed side colours warned; patch: the first stroke is CSS, the others data-strokes; an outline a patch adds is an outer stroke after the border',
   },
   { props: ['border-radius'], penpot: 'r1..r4', notes: '% against min(w,h)' },
   {
@@ -166,7 +182,12 @@ export const IMPORT_CSS: CssSupportRow[] = [
     penpot: 'image fill transform',
     notes: '<img src="penpot-media:<id>"> after upload_media',
   },
-  { props: ['<svg>'], penpot: 'group of paths/rects/ellipses', notes: 'gradients approximated' },
+  {
+    props: ['<svg>'],
+    penpot: 'clipping board (the svg box, no fill) of paths/rects/ellipses placed by the viewBox',
+    notes:
+      'unnamed children: "<svg name> path"; data-type="path" on a one-path svg: a bare path; data-type="group": a group',
+  },
   {
     props: ['list-style', '::marker'],
     penpot: 'marker text layers',
@@ -188,7 +209,7 @@ export function supportedCssMarkdown(): string {
   return [
     '# CSS accepted by write_markup',
     '',
-    'Generated from the writer’s own tables. Every declaration that cannot be written is reported (patch: error, nothing written; import: warning).',
+    'Generated from the writer’s own tables. Every declaration that cannot be written is reported: most as a warning naming layer, property and value, the rest of the write going through; a few that Penpot cannot hold at all (a stroke on a group, a `<style>` block in a patch…) as an error that writes nothing.',
     '',
     '## patch (edit what get_html({editable:true}) returned)',
     '',

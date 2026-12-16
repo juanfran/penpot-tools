@@ -2,6 +2,7 @@ import { readFileSync, statSync, type Stats } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { proxyPage, proxyRefusal } from '@penpot-tools/penpot-edit';
 import { CLIENT_NAME } from './client-name.ts';
 
 export interface McpSelection {
@@ -468,6 +469,7 @@ export type PenpotAccessReason =
   | 'invalid-token'
   | 'missing-perms'
   | 'client-header'
+  | 'blocked-by-proxy'
   | 'no-edit-permission'
   | 'not-found'
   | 'other';
@@ -480,6 +482,15 @@ export class PenpotAccessError extends Error {
     this.name = 'PenpotAccessError';
     this.reason = reason;
   }
+}
+
+function isEmptyBody(body: unknown): boolean {
+  return (
+    body === undefined ||
+    body === null ||
+    (typeof body === 'string' && body.trim() === '') ||
+    (typeof body === 'object' && Object.values(body).every((v) => v === undefined))
+  );
 }
 
 function errorCode(body: unknown): { type?: string; code?: string; required?: unknown } {
@@ -519,7 +530,12 @@ export function explainPenpotError(args: { method: string; status: number; body:
       message: `${prefix}: the token lacks the permission(s) ${list}.`,
     };
   }
-  if (status === 403 && !type && !code) {
+  const page = status === 403 ? proxyPage(args.body) : undefined;
+  if (page) {
+    return { reason: 'blocked-by-proxy', message: `${prefix}: ${proxyRefusal(page.title)}` };
+  }
+  // Penpot's client-header check answers 403 with an empty body.
+  if (status === 403 && !type && !code && isEmptyBody(args.body)) {
     return {
       reason: 'client-header',
       message:

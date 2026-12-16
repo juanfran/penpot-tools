@@ -114,6 +114,34 @@ describe('layout warnings on writes', () => {
     ]);
   });
 
+  it('a resize that squeezes a fill layer to 0.01 names it, what took the space and the fix', async () => {
+    // verifier B5 F1: narrowing a row whose fixed siblings keep their size
+    const row = frame({
+      name: 'Row',
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 40,
+      layout: 'flex',
+      layoutFlexDir: 'row',
+      layoutGap: { rowGap: 0, columnGap: 10 },
+    });
+    const kid = (name: string, width: number, extra: Record<string, unknown> = {}) =>
+      rect({ name, width, height: 40, parentId: row.id, frameId: row.id, ...extra });
+    const grow = kid('Grow', 40, { layoutItemHSizing: 'fill' });
+    const a = kid('Fixed A', 200);
+    const b = kid('Fixed B', 140);
+    const { write } = setup(() => [row, grow, a, b]);
+    const res = await write([{ op: 'resize', ids: row.id, width: 360 }]);
+    expect(res.status).toBe('written');
+    expect(layoutLines(res.warnings)).toEqual([
+      'layout: "Row / Grow" collapsed to 0.01×40 (width): its siblings take the whole width of "Row" (fixed "Fixed A" 200px, "Fixed B" 140px; gaps and margins 20px: 360 of 360px), so Penpot gives this fill layer its min width → give it a min width (layoutItemMinW), or let a fixed sibling "Fixed A" fill too (layoutItemHSizing: "fill", with a min width) so it shrinks with "Row"',
+    ]);
+    // already collapsed: a further resize does not repeat it
+    const again = await write([{ op: 'resize', ids: row.id, width: 359 }]);
+    expect(layoutLines(again.warnings)).toEqual([]);
+  });
+
   it('an issue already there is not new after a rename or a few px more', async () => {
     const col = frame({
       name: 'Stack',
@@ -272,5 +300,70 @@ describe('overlaps a write creates', () => {
       ),
     ]);
     expect(lines.join('\n')).not.toMatch(/more \(lint lists them\)/);
+  });
+});
+
+describe('a copy’s auto-width text past its padding', () => {
+  // Designer report: a long label in a 260 px button copy ran into its
+  // padding (1 px short of the edge), and nothing said so.
+  function copyWith(textWidth: number, sizing: 'fix' | 'auto' = 'fix') {
+    const f = makeFile();
+    const copy = frame({
+      name: 'Button copy',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 40,
+      layout: 'flex',
+      layoutFlexDir: 'row',
+      layoutPadding: { p1: 10, p2: 16, p3: 10, p4: 16 },
+      layoutItemHSizing: sizing,
+      shapeRef: 'main-id',
+    } as never);
+    const label = textShape({
+      name: 'Label',
+      x: 16,
+      y: 10,
+      width: textWidth,
+      height: 20,
+      growType: 'auto-width',
+      parentId: copy.id,
+      frameId: copy.id,
+    });
+    seed(f, f.pageId, [copy, label]);
+    return { f, label };
+  }
+  const widen = (f: ReturnType<typeof makeFile>, id: string, width: number) => {
+    const post = structuredClone(f);
+    const objs = post.data.pagesIndex[f.pageId]!.objects as unknown as Record<string, any>;
+    const s = objs[id]!;
+    s.width = width;
+    s.positionData = null; // the box, as the glyphs of a re-measured text
+    s.selrect = { ...s.selrect, width, x2: s.selrect.x1 + width };
+    s.points = [
+      { x: s.x, y: s.y },
+      { x: s.x + width, y: s.y },
+      { x: s.x + width, y: s.y + s.height },
+      { x: s.x, y: s.y + s.height },
+    ];
+    const changes = [
+      { type: 'mod-obj', id, pageId: f.pageId, operations: [] },
+    ] as unknown as Change[];
+    return layoutFitWarnings(f, post, changes);
+  };
+
+  it('is warned when the write makes it run into the padding of a fixed copy', () => {
+    const { f, label } = copyWith(60);
+    const lines = widen(f, label.id, 80);
+    expect(lines).toEqual([
+      'layout: "Button copy / Label" runs past the padding of component copy "Button copy" (12px right): Penpot does not wrap an auto-width text → let the text wrap (auto-height with fill width), shorten it, or widen / hug the copy',
+    ]);
+  });
+
+  it('not when it still fits, or the copy hugs', () => {
+    const { f, label } = copyWith(60);
+    expect(widen(f, label.id, 68)).toEqual([]);
+    const hug = copyWith(60, 'auto');
+    expect(widen(hug.f, hug.label.id, 80)).toEqual([]);
   });
 });

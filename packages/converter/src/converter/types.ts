@@ -1,4 +1,5 @@
 import type { GeomMatrix, ShapeCommon, Uuid } from '../penpot.types';
+import type { GradientRenderer } from './utils/gradient-space';
 
 /** Information about a font used in the converted output */
 export interface FontInfo {
@@ -33,6 +34,11 @@ export interface ConverterContext {
   _parentIsLayoutAutoH?: boolean;
   /** @internal Layout-item / grid-cell styles to merge onto the child (in place of a wrapper div) */
   _parentLayoutItemStyles?: string;
+  /**
+   * @internal The shape is an in-flow item of a flex / grid board: its CSS box
+   * is its layout box (a straight path grows into its margins: `utils/path-box.ts`).
+   */
+  _layoutFlowItem?: boolean;
   /** @internal Page background color applied to the root frame */
   _pageBackground?: string;
   /** @internal When true, the shape uses relative positioning instead of absolute */
@@ -85,6 +91,12 @@ export interface ConverterContext {
    * markup keeps every layer as its own element with page coordinates.
    */
   compact?: boolean;
+  /**
+   * The Penpot renderer the user's editor runs (default `wasm`). Angled
+   * linear gradients on non-square layers are drawn differently by the two
+   * (`utils/gradient-space.ts`); the CSS shows what that renderer draws.
+   */
+  renderer?: GradientRenderer;
   /** When true (default), format the output HTML with oxfmt */
   format?: boolean;
 }

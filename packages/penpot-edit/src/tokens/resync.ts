@@ -95,7 +95,12 @@ export function withTokenResync<P extends WritePlan>(file: ReplicaFile, plan: P)
       ],
     };
   }
-  if (extra.length === 0) return plan;
+  if (extra.length === 0) {
+    // nothing to re-apply, but what could not be (a token the plan removed
+    // that layers still link) is said
+    const said = notes.filter((w) => !plan.warnings.includes(w));
+    return said.length ? { ...plan, warnings: [...plan.warnings, ...said] } : plan;
+  }
   const changes = [...plan.changes, ...extra];
   const sim = simulate(file, changes);
   const ids = new Set(extra.map((c) => (c as { id?: string }).id));

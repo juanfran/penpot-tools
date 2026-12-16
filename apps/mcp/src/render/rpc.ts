@@ -3,6 +3,7 @@
  * personal access token. Errors come back as `PenpotRenderError` so the
  * caller can fall back to the converter preview.
  */
+import { fetchCommand, proxyPage, proxyRefusal } from '@penpot-tools/penpot-edit';
 import { CLIENT_NAME } from '../client-name.ts';
 import {
   errorCodeForStatus,
@@ -21,7 +22,7 @@ export async function rpc<T>(
 ): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${loc.origin}${loc.basePath}api/rpc/command/${method}`, {
+    res = await fetchCommand(fetch, `${loc.origin}${loc.basePath.replace(/\/+$/, '')}`, method, {
       method: 'POST',
       headers: {
         Authorization: `Token ${token}`,
@@ -41,6 +42,21 @@ export async function rpc<T>(
   }
   const text = await res.text().catch(() => '');
   if (!res.ok) {
+    const page = res.status === 403 ? proxyPage(text) : undefined;
+    if (page) {
+      throw new PenpotRenderError(
+        'unavailable',
+        `Penpot ${method} at ${loc.origin} failed (HTTP 403): ${proxyRefusal(page.title)}`,
+      );
+    }
+    // Penpot's client-header check answers 403 with an empty body, before
+    // it looks at the token: not a token problem.
+    if (res.status === 403 && !text.trim()) {
+      throw new PenpotRenderError(
+        'unavailable',
+        `Penpot ${method} at ${loc.origin} failed (HTTP 403, empty body): the instance refused the request before checking the token (its \`x-client\` header check). Update penpot-tools, or ask the admin to disable the client-header-check flag.`,
+      );
+    }
     let code = errorCodeForStatus(res.status);
     // Penpot answers a missing object/page with 400/404 and a typed body.
     if (res.status === 400 && /not-found|object-not-found/.test(text)) code = 'not-found';

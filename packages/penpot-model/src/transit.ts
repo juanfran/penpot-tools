@@ -537,7 +537,30 @@ class Decoder {
    * `decodeString(raw, true)` would. Keys that decode to an exotic scalar
    * (`~f`, `~$`…) keep their wire text.
    */
-  private objectKey(raw: unknown): string {
+  /**
+   * Set right before decoding the value of a `plugin-data` key: the next map
+   * keeps its keys as written. They are plugin namespaces (`:my-plugin`),
+   * data rather than attribute names; camelCasing them would lose the name.
+   */
+  private verbatimNext = false;
+
+  private valueOf(key: string, node: unknown): unknown {
+    this.verbatimNext = this.opts.camelCaseKeys && key === 'pluginData';
+    try {
+      return this.decode(node, false, false);
+    } finally {
+      this.verbatimNext = false;
+    }
+  }
+
+  /** Whether the map being decoded keeps its keys verbatim (consumes the flag). */
+  private takeVerbatim(): boolean {
+    const v = this.verbatimNext;
+    this.verbatimNext = false;
+    return v;
+  }
+
+  private objectKey(raw: unknown, verbatim = false): string {
     if (typeof raw !== 'string') return keyToString(this.decode(raw, true, false)) ?? String(raw);
     let wire = raw;
     if (isCacheable(raw, true)) this.cacheWrite(raw);
@@ -546,6 +569,10 @@ class Decoder {
       if (typeof hit !== 'string') throw new Error(`transit: unknown cache code ${raw}`);
       wire = hit;
     }
+    if (verbatim)
+      return wire.startsWith('~:')
+        ? wire.slice(2)
+        : (keyToString(this.parseString(wire, true)) ?? wire);
     let key = this.keyMemo.get(wire);
     if (key === undefined) {
       key = keyToString(this.parseString(wire, true)) ?? wire;
@@ -555,10 +582,12 @@ class Decoder {
   }
 
   private decodeArrayMap(node: unknown[]): unknown {
+    const verbatim = this.takeVerbatim();
     if (this.opts.maps === 'object') {
       const obj: Record<string, unknown> = {};
       for (let i = 1; i + 1 < node.length; i += 2) {
-        obj[this.objectKey(node[i])] = this.decode(node[i + 1], false, false);
+        const key = this.objectKey(node[i], verbatim);
+        obj[key] = this.valueOf(key, node[i + 1]);
       }
       return obj;
     }
@@ -576,6 +605,7 @@ class Decoder {
   }
 
   private decodeObject(obj: Record<string, unknown>): unknown {
+    const verbatim = this.takeVerbatim();
     const keys = Object.keys(obj);
     if (keys.length === 1) {
       const head = this.decode(keys[0], false, false);
@@ -583,7 +613,10 @@ class Decoder {
     }
     if (this.opts.maps === 'object') {
       const out: Record<string, unknown> = {};
-      for (const k of keys) out[this.objectKey(k)] = this.decode(obj[k], false, false);
+      for (const k of keys) {
+        const key = this.objectKey(k, verbatim);
+        out[key] = this.valueOf(key, obj[k]);
+      }
       return out;
     }
     const entries: Array<[unknown, unknown]> = [];

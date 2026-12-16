@@ -111,9 +111,18 @@ layout-child enums, grid cells/tracks, text content
 Validated with no false positives on every shape of the 12 MB file.
 On purpose stricter than Penpot:
 
-- unknown shape attributes are errors (a typo would be stored and do
-  nothing); legacy ones real files still carry (`fillStyleId`, `isOrphan`,
-  `componentPropertyReferences`, `strokeStyleId`) are allowed;
+- an attribute no schema declares is an error (a typo would be stored and
+  do nothing), unless stored data carries it: Penpot's shape map is open, and
+  files from older versions keep attributes it no longer declares
+  (`fillColor`, `strokeStyle`, `rx` on boards, `segments`,
+  `app.main.data.workspace.selection/index`…). Every file read notes the
+  undeclared attributes of its shapes (`noteStoredShapeAttrs`, called by
+  `PenpotClient.getFile` and the engine's planners on the files they copy
+  from); those names pass, so copies keep them as the editor's do. The wire
+  encoder sends the known old ones with the types Penpot stored
+  (`LEGACY_ATTR_TYPES`: uuids, keywords, point records), anything else as
+  read. `fillStyleId`, `isOrphan`, `componentPropertyReferences` and
+  `strokeStyleId` always pass;
 - `set-tokens-lib` is refused (it replaces the whole library);
 - component changes accept the keys Penpot's processors read beyond its
   malli schema: `add-component.annotation`; `mod-component.mainInstanceId`,
@@ -166,6 +175,10 @@ engine must check it against its replica.
 - Both JSON and Transit bodies go through the same schema decoder, which
   only coerces typed slots (see "Typed Transit writes"). Transit map keys are
   taken verbatim, so they must be kebab keywords.
+- Plugin-data namespaces are keywords chosen by the plugin (`:my-plugin`,
+  `:camelNs`): the JSON API camelCases them, which loses the name. `getFile`'s
+  Transit decode keeps them as written and the encoder writes them back
+  unchanged (`keyword-verbatim` map keys), so a namespace round-trips.
 - In compact Transit a tag (`~#point`) takes its cache code before the
   strings inside its value; getting this order wrong makes Penpot resolve
   later `^` codes to other keys.

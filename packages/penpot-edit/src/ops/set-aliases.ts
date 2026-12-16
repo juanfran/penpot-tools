@@ -228,7 +228,11 @@ const ELSEWHERE: Record<string, string> = {
   top: "the move op ({op:'move', x, y})",
   rotation: "the rotate op ({op:'rotate', to})",
   rotate: "the rotate op ({op:'rotate', to})",
-  transform: 'the move / rotate / resize ops',
+  transform:
+    "the move / rotate / resize ops; a mirror (scaleX(-1)): flipX / flipY, or the flip op ({op:'flip', axis:'horizontal'})",
+  flip: "flipX / flipY (true / false), or the flip op ({op:'flip', axis:'horizontal' | 'vertical'})",
+  flipH: "flipX: true, or the flip op ({op:'flip', axis:'horizontal'})",
+  flipV: "flipY: true, or the flip op ({op:'flip', axis:'vertical'})",
   color: 'fills (a text is painted by its fills)',
   border: "strokes ([{strokeColor, strokeWidth, strokeAlignment:'inner'}])",
   borderColor: 'strokes',
@@ -249,6 +253,10 @@ const ELSEWHERE: Record<string, string> = {
   gridTemplateAreas: 'write_markup patch (grid-area on the children)',
   gridTemplate: 'gridTemplateColumns and gridTemplateRows (each a track list)',
   textAlign: "write_markup (text-align), or the text's content",
+  textDecoration: 'write_markup (text-decoration)',
+  textTransform: 'write_markup (text-transform)',
+  typography: "library apply-typography ({op:'apply-typography', typography, ids})",
+  font: 'fontFamily, fontSize, fontWeight, fontStyle, lineHeight (one key each)',
 };
 
 export interface ExpandedProps {

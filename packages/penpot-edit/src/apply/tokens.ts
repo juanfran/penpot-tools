@@ -303,7 +303,8 @@ function makeTheme(attrs: Record<string, unknown>): TokenThemeModel {
     ],
   };
   // Penpot defaults `external-id` to a fresh random id; we leave it absent
-  // rather than invent one the backend will not have.
+  // rather than invent one the backend will not have. Our planners send one
+  // with every theme they create (tokens/ops.ts `newExternalId`).
   if (attrs['externalId'] !== undefined) t.externalId = attrs['externalId'] as string;
   return t;
 }

@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   assertValidChanges,
   InvalidChangesError,
+  isStoredShapeAttr,
+  noteStoredShapeAttrs,
+  noteStoredChanges,
+  forgetStoredShapeAttrs,
+  undeclaredShapeAttrs,
   validateChanges,
   validateShape,
 } from './schemas.ts';
@@ -167,6 +172,54 @@ describe('validateChanges', () => {
     );
     // Legacy attributes real files carry are fine.
     expect(errorsOf([addRect(rect({ fillStyleId: null }))])).toEqual([]);
+  });
+
+  it('accepts undeclared attributes stored Penpot data carries (old files), not others', () => {
+    // A 2020 board: Penpot's shape map is open, the editor's copies keep these.
+    const NS = 'app.main.data.workspace.selection/index';
+    const legacy = {
+      strokeStyle: 'none',
+      strokeAlignment: 'center',
+      fillOpacity: 1,
+      rx: 0,
+      segments: [{ x: 0, y: 0 }],
+      [NS]: 2,
+    };
+    const board = rect({ type: 'frame', shapes: [], ...legacy });
+    const copy = addRect(board as never);
+    const refused = errorsOf([copy]);
+    expect(refused).toEqual(
+      Object.keys(legacy).map(
+        (k) => `change #0 (add-obj 'Card'): obj.${k}: unknown attribute for a frame shape`,
+      ),
+    );
+    expect(undeclaredShapeAttrs(board)).toEqual(Object.keys(legacy));
+    // `rx` is declared on rects: not undeclared there
+    expect(undeclaredShapeAttrs(rect({ rx: 2 }))).toEqual([]);
+
+    // the file it was read from carried them
+    noteStoredShapeAttrs({
+      pagesIndex: { [PAGE]: { objects: {} } },
+      components: { c: { objects: { [ID]: board } }, gone: { objects: null } },
+    });
+    for (const k of Object.keys(legacy)) expect(isStoredShapeAttr(k)).toBe(true);
+    expect(errorsOf([copy])).toEqual([]);
+    // a mod-obj setting one (a layer kept as stored) passes too
+    expect(
+      errorsOf([
+        {
+          type: 'mod-obj',
+          id: ID,
+          pageId: PAGE,
+          operations: [{ type: 'set', attr: 'strokeStyle', val: 'none' }],
+        },
+      ]),
+    ).toEqual([]);
+    // a typo nothing stored carries is still refused, next to them
+    expect(errorsOf([{ ...copy, obj: { ...board, fillColour: '#fff' } }])).toEqual([
+      "change #0 (add-obj 'Card'): obj.fillColour: unknown attribute for a frame shape",
+    ]);
+    expect(isStoredShapeAttr('fillColour')).toBe(false);
   });
 
   it('allows removing optional attrs but not base ones', () => {
@@ -383,5 +436,24 @@ describe('component changes carry the fields Penpot reads', () => {
     expect(dropObjects['~:objects']).toBeNull();
     // absent stays absent (Penpot keeps the stored shapes)
     expect('~:annotation' in dropObjects).toBe(false);
+  });
+});
+
+describe('noteStoredChanges (an undo read from the journal by a fresh process)', () => {
+  it('notes the attributes of shapes a re-added page carries', () => {
+    forgetStoredShapeAttrs();
+    expect(isStoredShapeAttr('strokeAlignment')).toBe(false);
+    noteStoredChanges([
+      {
+        type: 'add-page',
+        page: {
+          id: 'p',
+          name: 'Old',
+          objects: { r: { type: 'rect', name: 'R', strokeAlignment: 'center' } },
+        },
+      },
+    ]);
+    expect(isStoredShapeAttr('strokeAlignment')).toBe(true);
+    expect(isStoredShapeAttr('fillColour')).toBe(false);
   });
 });

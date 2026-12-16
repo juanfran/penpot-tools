@@ -18,14 +18,17 @@ import type { Shape } from '@penpot-tools/converter/types';
 import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
 import { parseStyle, serializeStyle, splitTopLevel, type DeclMap } from './css.ts';
 import { ATTR, ELIDED, LEGEND, formatTokenList } from './dialect.ts';
+import { formatExtraStrokes } from './strokes.ts';
 import { escapeAttr, escapeText, parseHtml, VOID_TAGS, type MElement, type MNode } from './html.ts';
 import {
+  boxOf,
   descendants,
   isRowFlex,
   layoutOf,
   pageObjects,
   rootIdOf,
   type Objects,
+  type Rec,
   type ShapeRec,
 } from './shapes.ts';
 
@@ -42,6 +45,12 @@ export interface EditableMarkupOptions {
   maxPathLength?: number;
   /** Newline + one-space indent per level. Default true. */
   indent?: boolean;
+  /**
+   * The renderer the user's editor runs (MCP `writeRenderer`; default wasm):
+   * angled linear gradients are read as that renderer draws them, so the
+   * markup shows the angle the user sees (converter `ConverterContext.renderer`).
+   */
+  renderer?: 'wasm' | 'svg';
 }
 
 export interface MarkupSource {
@@ -99,6 +108,7 @@ export async function editableNodes(
     format: false,
     // every path keeps its own element and data-id (edited in place)
     svgGroups: false,
+    ...(opts.renderer ? { renderer: opts.renderer } : {}),
   };
   const ids = pageMode ? [rootId] : [...rootIds];
   let html = '';
@@ -211,6 +221,11 @@ class Decorator {
     const subtreeStyles = shape.type === 'text' ? collectStyles(el.children) : '';
     const unexpressed = applyTokenVars(shape, style, subtreeStyles);
     if (Object.keys(unexpressed).length) attrs.set(ATTR.tokens, formatTokenList(unexpressed));
+    const extra = formatExtraStrokes(shape['strokes'] as Rec[] | undefined, {
+      ...boxOf(shape),
+      ...(this.opts.renderer ? { renderer: this.opts.renderer } : {}),
+    });
+    if (extra) attrs.set(ATTR.strokes, extra);
 
     for (const [k, val] of old) {
       if (k.startsWith('data-') || k === 'style') continue;

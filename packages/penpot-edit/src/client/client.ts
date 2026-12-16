@@ -15,6 +15,9 @@
  *   - every request carries `x-client: penpot-tools/<version>` (Penpot's
  *     `client-header-check` middleware 403s requests without it when that
  *     flag is on; audit uses the part before `/`).
+ *   - a command a CDN refuses on `/api/rpc/command/` is sent to
+ *     `/api/main/methods/` (routes.ts; design.penpot.app challenges
+ *     `get-profile`).
  */
 import { randomUUID } from 'node:crypto';
 import {
@@ -24,6 +27,7 @@ import {
   stringify as stringifyTransit,
   type Change,
   encodeUpdateFileBody,
+  noteStoredShapeAttrs,
   toCamel,
   toKebab,
   type DecodeOptions,
@@ -34,6 +38,7 @@ import type { FileData, Page, Uuid } from '@penpot-tools/converter/types';
 import type { PenpotWriteClient, ReplicaFile, UpdateFileResponse } from '../types.ts';
 import { PenpotApiError, PenpotNetworkError, type PenpotErrorBody } from './errors.ts';
 import { assertDecodedFileData } from './file-data.ts';
+import { fetchCommand } from './routes.ts';
 import { featuresFromError, isKnownFeature, KNOWN_FEATURES, NEVER_DECLARE } from './features.ts';
 import { sniffImageType, type ImageType } from './media.ts';
 import { dtcgFromFile, tokensLibFromTransit } from './tokens.ts';
@@ -227,6 +232,9 @@ export interface UploadedMedia {
   [key: string]: unknown;
 }
 
+/** Chunk size of font uploads (Penpot's dashboard: 10 MiB). */
+const FONT_CHUNK_BYTES = 10 * 1024 * 1024;
+
 export interface FontVariant {
   id: Uuid;
   fontId: Uuid;
@@ -353,7 +361,7 @@ export class PenpotClient implements PenpotWriteClient {
       (transitIn ? stringifyTransit(body) : JSON.stringify(body ?? {}));
     let res: Response;
     try {
-      res = await this.fetchImpl(`${this.baseUrl}/api/rpc/command/${method}`, {
+      res = await fetchCommand(this.fetchImpl, this.baseUrl, method, {
         method: 'POST',
         headers: this.headers(contentType, accept, opts.headers),
         body: payload,
@@ -513,6 +521,8 @@ export class PenpotClient implements PenpotWriteClient {
     const raw = res.data;
     const data = (raw['data'] ?? {}) as Record<string, unknown>;
     assertDecodedFileData(fileId, data);
+    // undeclared attributes old files carry: copies of these shapes keep them
+    noteStoredShapeAttrs(data);
     const tokens = tokensLibFromTransit(data['tokensLib']);
     delete data['tokensLib'];
     const file: ReplicaFile = {
@@ -526,6 +536,7 @@ export class PenpotClient implements PenpotWriteClient {
     };
     if (typeof raw['projectId'] === 'string') file.projectId = raw['projectId'] as Uuid;
     if (typeof raw['teamId'] === 'string') file.teamId = raw['teamId'] as Uuid;
+    if (raw['isShared'] === true) file.isShared = true;
     info.fileFeatures = Array.isArray(raw['features']) ? (raw['features'] as string[]) : undefined;
     info.projectId = file.projectId ?? info.projectId;
     info.teamId = file.teamId ?? info.teamId;
@@ -937,6 +948,57 @@ export class PenpotClient implements PenpotWriteClient {
   /** Custom fonts uploaded to the team. */
   async getFontVariants(teamId: Uuid): Promise<FontVariant[]> {
     return this.rpc('get-font-variants', { teamId });
+  }
+
+  /**
+   * Add a font variant to a team (Penpot's dashboard upload, 2.18+): each
+   * file goes up through a chunked upload session (`create-upload-session`,
+   * `upload-chunk`), then `create-font-variant` names them by type. Variants
+   * of one family share `fontId` (Penpot refuses a `fontId` of another
+   * team); Penpot generates the formats not sent.
+   */
+  async uploadFontVariant(args: {
+    teamId: Uuid;
+    fontId: Uuid;
+    fontFamily: string;
+    fontWeight: number;
+    fontStyle: 'normal' | 'italic';
+    /** Font type (`font/ttf`, `font/otf`, `font/woff`, `font/woff2`) → its bytes. */
+    files: Readonly<Record<string, Uint8Array>>;
+  }): Promise<FontVariant> {
+    const uploads: Record<string, string> = {};
+    for (const [mtype, bytes] of Object.entries(args.files)) {
+      const total = Math.max(1, Math.ceil(bytes.length / FONT_CHUNK_BYTES));
+      const { sessionId } = await this.rpc<{ sessionId: string }>('create-upload-session', {
+        totalChunks: total,
+      });
+      for (let i = 0; i < total; i++) {
+        const chunk = bytes.subarray(i * FONT_CHUNK_BYTES, (i + 1) * FONT_CHUNK_BYTES);
+        const form = new FormData();
+        form.set('session-id', sessionId);
+        form.set('index', String(i));
+        form.set(
+          'content',
+          new Blob([chunk as Uint8Array<ArrayBuffer>], { type: mtype }),
+          `chunk-${i}`,
+        );
+        await this.request('upload-chunk', undefined, { form });
+      }
+      uploads[mtype] = sessionId;
+    }
+    // a Map: transit writes its keys as strings (`font/ttf` would be a keyword as an object key)
+    return this.rpc<FontVariant>(
+      'create-font-variant',
+      {
+        teamId: args.teamId,
+        fontId: args.fontId,
+        fontFamily: args.fontFamily,
+        fontWeight: args.fontWeight,
+        fontStyle: args.fontStyle,
+        uploads: new Map(Object.entries(uploads)),
+      },
+      { transit: true },
+    );
   }
 
   /**

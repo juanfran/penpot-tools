@@ -15,6 +15,7 @@
 import type { Change } from '@penpot-tools/penpot-model';
 import { groupGeometry, moveShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
 import { inComponentCopy, ROOT_ID, type ShapeRecord } from '../apply/util.ts';
+import { getComponent, normalizePathName, splitGroupName } from '../components/model.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
 import { GeometryEdit, translation } from './geometry.ts';
@@ -74,7 +75,7 @@ export function refuseVariant(
   if (container && opts.allowContainer) return;
   const cid = String(s.componentId ?? '');
   const hint = container
-    ? `use the \`components\` tool on its variants (e.g. {op:"rename-variant-set"}, {op:"add-variant"}); move or reorder the set with \`edit\` {op:"reparent"|"reorder"|"move"} on the container`
+    ? `use the \`components\` tool on its variants (e.g. {op:"rename-variant-set"}, {op:"add-variant"}); move, reorder or duplicate the set with \`edit\` {op:"reparent"|"reorder"|"move"|"duplicate"} on the container`
     : `use the \`components\` tool: {op:"delete", component:"${cid}"} removes this variant, {op:"add-variant", component:"${cid}"} adds one; reorder it inside its set with \`edit\` {op:"reorder"}, or move the whole set by its container ${String(s.parentId)}`;
   ctx.fail(
     `${ctx.describe(id)} is ${container ? 'a variant set' : 'a variant of a set'}: ${what} it is not an \`edit\` operation; ${hint}`,
@@ -402,7 +403,16 @@ export function duplicate(ctx: PlanContext, ids: Uuid[], args: DuplicateArgs): U
         `${ctx.describe(id)} is inside a component copy: duplicating it would change the copy's structure`,
       );
     }
-    for (const d of [id, ...ctx.descendants(id)]) refuseVariant(ctx, d, 'duplicating');
+    // A variant set duplicated whole (its container in the selection, at any
+    // depth) is a new set with new components (Penpot `duplicate-variant`); a
+    // variant alone is the components tool's add-variant.
+    const sub = [id, ...ctx.descendants(id)];
+    for (const d of sub) {
+      const v = ctx.need(d);
+      if (v['isVariantContainer'] === true) continue;
+      if (v.mainInstance === true && sub.includes(v['variantId'] as Uuid)) continue;
+      refuseVariant(ctx, d, 'duplicating');
+    }
   }
   const created: Uuid[] = [];
   // each further copy goes right above the previous one (Penpot's repeated duplicate)
@@ -416,17 +426,67 @@ export function duplicate(ctx: PlanContext, ids: Uuid[], args: DuplicateArgs): U
         // calc-duplicate-delta: boards that are not component instances go to the right
         if (s.type === 'frame' && !s.componentId) dx = selrect(s).width + 50;
       }
-      const name = args.name
+      let name = args.name
         ? args.name.replaceAll('{name}', String(s.name)).replaceAll('{index}', String(k))
         : String(s.name);
-      const made = cloneTree(ctx, id, dx * k, dy * k, name, last.get(id) ?? id);
+      // a set's name is also its variants' and their components' (Penpot
+      // `rename-variant`, what renaming the duplicate in the editor does)
+      const renameSet = !!args.name && s['isVariantContainer'] === true;
+      if (renameSet) {
+        const clean = normalizePathName(name);
+        if (!clean)
+          ctx.fail(
+            `"${name}" is not a usable variant set name (empty, or ending in "/") for the duplicate of ${ctx.describe(id)}`,
+          );
+        if (clean !== name && k === 1)
+          ctx.warn(`variant set names are stored in path form: "${clean}"`);
+        name = clean!;
+      }
+      const made = cloneTree(ctx, id, dx * k, dy * k, name, last.get(id) ?? id, renameSet);
       // a flow starting at a duplicated board starts again at the copy; its guides are copied
       duplicatePageEntries(ctx, id, made, dx * k, dy * k);
       last.set(id, made);
       created.push(made);
     }
   }
+  if (!args.inPlace) warnOverlaps(ctx, created);
   return created;
+}
+
+/**
+ * Duplicated top-level boards that landed over other top-level boards (the
+ * default place, the original's width + 50 to the right, is taken whatever
+ * is there, as in Penpot's editor): where they are, what they cover and a
+ * free spot right of the page's top-level boards.
+ */
+function warnOverlaps(ctx: PlanContext, created: readonly Uuid[]): void {
+  const top = ((ctx.shape(ROOT_ID)?.shapes ?? []) as Uuid[])
+    .map((id) => ctx.shape(id))
+    .filter((s): s is ShapeRecord => !!s && s.type === 'frame');
+  const box = (s: ShapeRecord) => selrect(s);
+  const right = Math.max(...top.map((s) => box(s).x + box(s).width));
+  for (const id of created) {
+    const s = ctx.shape(id);
+    if (!s || s.parentId !== ROOT_ID || s.type !== 'frame') continue;
+    const a = box(s);
+    const over = top.filter((o) => {
+      if (o.id === id) return false;
+      const b = box(o);
+      return (
+        Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 0.5 &&
+        Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 0.5
+      );
+    });
+    if (!over.length) continue;
+    const r = (n: number) => Math.round(n * 100) / 100;
+    const names = over
+      .slice(0, 5)
+      .map((o) => `"${String(o.name)}" ${o.id}`)
+      .join(', ');
+    ctx.warn(
+      `duplicate "${String(s.name)}" ${id} landed at ${r(a.x)},${r(a.y)} ${r(a.width)}×${r(a.height)}, over top-level board${over.length > 1 ? 's' : ''} ${names}${over.length > 5 ? ` and ${over.length - 5} more` : ''}; a free spot: edit {op:"move", ids:"${id}", x:${Math.ceil(right + 50)}, y:${r(a.y)}, relativeTo:"page"}`,
+    );
+  }
 }
 
 /** Clone `id`'s subtree right above it, moved by (dx, dy). Returns the new root id. */
@@ -437,17 +497,27 @@ function cloneTree(
   dy: number,
   name: string,
   above: Uuid,
+  /** `id` is a variant set renamed `name`: its variant mains and their components take it too. */
+  renameSet = false,
 ): Uuid {
   const src = ctx.need(id);
   const parentId = src.parentId as Uuid;
   const all = [id, ...ctx.descendants(id)];
   const idsMap = new Map<Uuid, Uuid>(all.map((x) => [x, ctx.newId()]));
   const parentInComponent = parentId !== ROOT_ID && inAnyComponent(ctx, parentId);
-  // shapes inside a main instance tree become a copy of it
+  // variants duplicated with their set: a new component each, in the new set
+  // (Penpot `duplicate-variant` → `generate-duplicate-component`)
+  const newComponent = new Map<Uuid, Uuid>(); // variant main → its new component id
+  for (const x of all) {
+    const s = ctx.shape(x)!;
+    if (s.mainInstance === true && s.componentId && idsMap.has(s['variantId'] as Uuid))
+      newComponent.set(x, ctx.newId());
+  }
+  // shapes inside any other main instance tree become a copy of it
   const mainTree = new Map<Uuid, Uuid>(); // shape → root of its main tree
   for (const x of all) {
     const s = ctx.shape(x)!;
-    if (s.mainInstance === true && s.componentId)
+    if (s.mainInstance === true && s.componentId && !newComponent.has(x))
       for (const d of [x, ...ctx.descendants(x)]) if (!mainTree.has(d)) mainTree.set(d, x);
   }
   const index = ctx.children(parentId).indexOf(above) + 1;
@@ -461,7 +531,7 @@ function cloneTree(
     n.id = idsMap.get(x)!;
     n.parentId = x === id ? parentId : idsMap.get(old)!;
     n.frameId = (idsMap.get(s.frameId as Uuid) ?? s.frameId) as ShapeRecord['frameId'];
-    if (x === id) n.name = name;
+    if (x === id || (renameSet && newComponent.has(x) && s['variantId'] === id)) n.name = name;
     if (Array.isArray(s['shapes'])) n['shapes'] = [];
     delete n['useForThumbnail'];
     if (n['layoutGridCells']) {
@@ -482,7 +552,10 @@ function cloneTree(
     }
     // components
     const parentInComp = x === id ? parentInComponent : inComponentAfter.get(old) === true;
-    if (mainTree.has(x)) {
+    if (newComponent.has(x)) {
+      n.componentId = newComponent.get(x)! as ShapeRecord['componentId'];
+      (n as Rec)['variantId'] = idsMap.get(s['variantId'] as Uuid);
+    } else if (mainTree.has(x)) {
       // instantiate instead of creating a second main (`generate-duplicate-component-change`)
       n.shapeRef = x as ShapeRecord['shapeRef'];
       delete n.mainInstance;
@@ -520,6 +593,34 @@ function cloneTree(
       frameId: n.frameId,
       index: x === id ? index : null,
     } as unknown as Change);
+  }
+  const [setPath, setName] = splitGroupName(name);
+  for (const [mainId, componentId] of newComponent) {
+    const comp = getComponent(ctx.work, ctx.need(mainId).componentId as Uuid);
+    if (!comp) ctx.fail(`component of variant ${ctx.describe(mainId)} not found`);
+    const renamed = renameSet && comp!.variantId === id;
+    ctx.emit({
+      type: 'add-component',
+      id: componentId,
+      name: renamed ? setName : comp!.name,
+      path: renamed ? setPath : (comp!.path ?? ''),
+      mainInstanceId: idsMap.get(mainId)!,
+      mainInstancePage: ctx.pageId,
+      variantId: idsMap.get(comp!.variantId as Uuid)!,
+      ...(comp!.variantProperties?.length
+        ? { variantProperties: structuredClone(comp!.variantProperties) }
+        : {}),
+      ...(comp!.annotation ? { annotation: comp!.annotation } : {}),
+    } as unknown as Change);
+  }
+  for (const set of all.filter((x) => ctx.shape(x)?.['isVariantContainer'] === true)) {
+    const n = [...newComponent.keys()].filter((m) => ctx.shape(m)?.parentId === set).length;
+    const what = `variant set ${ctx.describe(set)} duplicated as a new set ${idsMap.get(set)} of ${n} variant${n === 1 ? '' : 's'} with their own components`;
+    ctx.warn(
+      renameSet && set === id
+        ? `${what}, named "${name}" (its variants and components too)`
+        : `${what}, named as the original (rename it: components {op:"rename-variant-set", component:"${idsMap.get(set)}", name}, or duplicate with name)`,
+    );
   }
   if (mainTree.has(id)) {
     ctx.warn(

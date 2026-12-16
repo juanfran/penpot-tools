@@ -36,7 +36,7 @@ import type {
 } from '../types.ts';
 import { DTCG_TO_TOKEN_TYPE, isTokenType, type TokenType } from './attributes.ts';
 import { readDtcg, type DtcgReadOptions } from './dtcg.ts';
-import { propagateInto } from './apply.ts';
+import { missingTokenWarning, propagateInto } from './apply.ts';
 import { changesTokenLibrary } from './resync.ts';
 import { PlanBuilder, type TokenWritePlan } from './plan.ts';
 import { ALL_NOOP } from '../noop.ts';
@@ -130,13 +130,39 @@ export type TokenOp =
   | ({
       op: 'import-dtcg';
       json: unknown;
-      /** Apply the document's `$metadata` active themes / sets. Default true. */
+      /**
+       * Default (unset): apply the document's `$metadata` active themes / sets,
+       * if any. `true`: the same, and without `$metadata` switch every imported
+       * set on as the editor's set toggle does (themes go off). `false`: leave
+       * the active themes / sets as they are.
+       */
       activate?: boolean;
     } & DtcgReadOptions);
+
+/**
+ * How the caller's own interface spells the remedies `import-dtcg` warnings
+ * suggest (the MCP's op fields by default; the CLI passes its flags).
+ */
+export interface TokenHints {
+  /** Switch the imported sets on by hand: `activate: true`. */
+  activate: string;
+  /** Add sets to a theme: `update-theme {theme, addSets}`. */
+  addToTheme: string;
+  /** Turn a theme back on: `activate-theme`. */
+  activateTheme: string;
+}
+
+export const MCP_TOKEN_HINTS: TokenHints = {
+  activate: 'activate: true',
+  addToTheme: 'update-theme {theme, addSets}',
+  activateTheme: 'activate-theme',
+};
 
 export interface PlanTokensOptions {
   /** Re-write applied token values into shapes after value / activation changes. Default true. */
   propagate?: boolean;
+  /** Wording of the remedies warnings suggest (default `MCP_TOKEN_HINTS`). */
+  hints?: TokenHints;
   catalog?: FontCatalog;
   /**
    * Index of the first op in the caller's whole batch (messages say `op #N`,
@@ -158,7 +184,7 @@ export function planTokens(
     b.label = base !== undefined || list.length > 1 ? `op #${(base ?? 0) + i} (${op.op})` : '';
     let may = false;
     const noop = b.track((base ?? 0) + i, opLabel(op), () => {
-      may = runOp(b, op);
+      may = runOp(b, op, opts.hints ?? MCP_TOKEN_HINTS);
     });
     if (may && !noop) valuesMayChange = true;
   });
@@ -361,7 +387,7 @@ function warnIfInactive(b: PlanBuilder, set: TokenSetModel, what: string): void 
 // Op runners. Return true when resolved values may have changed.
 // ---------------------------------------------------------------------------
 
-function runOp(b: PlanBuilder, op: TokenOp): boolean {
+function runOp(b: PlanBuilder, op: TokenOp, hints: TokenHints): boolean {
   switch (op.op) {
     case 'create-token':
       createToken(b, op, op.set);
@@ -434,7 +460,7 @@ function runOp(b: PlanBuilder, op: TokenOp): boolean {
       return emitStatus(b, next);
     }
     case 'import-dtcg':
-      importDtcg(b, op);
+      importDtcg(b, op, hints);
       return true;
     default:
       // A typo or an apply/unapply op (those go through planApplyToken) must
@@ -547,11 +573,13 @@ function deleteToken(
   b.guard('token', set.id, token.id);
   setToken(b, set, null, token.id);
   let users = 0;
+  const layers: Array<{ id: Uuid; name: string }> = [];
   for (const pageId of b.work.data.pages) {
     for (const [id, s] of Object.entries(b.objects(pageId))) {
       const applied = s['appliedTokens'] as Record<string, string> | undefined;
       if (!applied || !Object.values(applied).includes(name)) continue;
       users++;
+      layers.push({ id: id as Uuid, name: String(s['name'] ?? id) });
       if (unapply) {
         const next = Object.fromEntries(Object.entries(applied).filter(([, v]) => v !== name));
         b.mod(pageId, id as Uuid, { appliedTokens: Object.keys(next).length ? next : null });
@@ -562,8 +590,11 @@ function deleteToken(
     .sets.flatMap((s) => s.tokens)
     .filter((t) => findReferences(t.value).includes(name));
   if (users && !unapply) {
+    const gone = !lib(b).sets.some((x) => x.tokens.some((t) => t.name === name));
     b.warn(
-      `${users} shape(s) still have "${name}" applied (Penpot keeps it; pass unapply: true to remove it)`,
+      gone
+        ? `${missingTokenWarning(name, layers)} (Penpot keeps the links; delete-token with unapply: true removes them)`
+        : `${users} shape(s) still have "${name}" applied (Penpot keeps it; pass unapply: true to remove it)`,
     );
   }
   if (referencing.length) {
@@ -738,6 +769,16 @@ function themeSets(b: PlanBuilder, refs: SetRef[]): string[] {
   return [...new Set(refs.map((r) => needSet(b, r).name))];
 }
 
+/**
+ * A new theme's `externalId`, sent with it as the editor does: Penpot's
+ * `make-token-theme` fills a missing one with a random uuid of its own, which
+ * our copy of the theme would lack (the undo journal then reads the stored
+ * theme as changed since).
+ */
+function newExternalId(b: PlanBuilder): string {
+  return String(b.newId());
+}
+
 function themeAttrs(t: TokenThemeModel): Record<string, unknown> {
   const a: Record<string, unknown> = {
     id: t.id,
@@ -769,6 +810,7 @@ function createTheme(b: PlanBuilder, op: Extract<TokenOp, { op: 'create-theme' }
     group,
     description: op.description ?? '',
     isSource: false,
+    externalId: newExternalId(b),
     sets: themeSets(b, op.sets ?? []),
   };
   b.emit({ type: 'set-token-theme', id: t.id, attrs: themeAttrs(t) } as unknown as Change);
@@ -806,7 +848,11 @@ function updateTheme(b: PlanBuilder, op: Extract<TokenOp, { op: 'update-theme' }
   return false;
 }
 
-function importDtcg(b: PlanBuilder, op: Extract<TokenOp, { op: 'import-dtcg' }>): void {
+function importDtcg(
+  b: PlanBuilder,
+  op: Extract<TokenOp, { op: 'import-dtcg' }>,
+  hints: TokenHints,
+): void {
   const doc = readDtcg(op.json, {
     ...(op.format ? { format: op.format } : {}),
     ...(op.setName ? { setName: op.setName } : {}),
@@ -814,9 +860,12 @@ function importDtcg(b: PlanBuilder, op: Extract<TokenOp, { op: 'import-dtcg' }>)
   for (const w of doc.warnings) b.warn(w);
   let created = 0;
   let updated = 0;
+  /** Every set of the document, as it is in the library now (activated by `activate: true`). */
+  const imported: TokenSetModel[] = [];
   for (const s of doc.sets) {
     const existing = findSet(b, s.name);
     const set = existing ?? createSet(b, { op: 'create-set', name: s.name, active: false });
+    imported.push(set);
     for (const t of s.tokens) {
       const cur = findSet(b, set.id)!.tokens.find((x) => x.name === t.name);
       if (cur) {
@@ -869,7 +918,7 @@ function importDtcg(b: PlanBuilder, op: Extract<TokenOp, { op: 'import-dtcg' }>)
         description: t.description ?? '',
         isSource: t.isSource ?? false,
         sets: t.sets,
-        ...(t.externalId ? { externalId: t.externalId } : {}),
+        externalId: t.externalId || newExternalId(b),
       };
       checkThemeName(b, theme.group, theme.name);
       b.emit({
@@ -879,8 +928,25 @@ function importDtcg(b: PlanBuilder, op: Extract<TokenOp, { op: 'import-dtcg' }>)
       } as unknown as Change);
     }
   }
-  if (op.activate !== false && (doc.activeThemes.length || doc.activeSets.length)) {
-    let st: TokensStatusModel = status(b);
+  const before = status(b);
+  const themeNames = (ids: readonly Uuid[]) =>
+    ids
+      .map((id) => lib(b).themes.find((t) => t.id === id))
+      .filter((t): t is TokenThemeModel => !!t)
+      .map((t) => `"${t.group ? `${t.group}/` : ''}${t.name}"`)
+      .join(', ');
+  const setNames = (ids: readonly Uuid[]) =>
+    ids.map((id) => `"${findSet(b, id)?.name ?? id}"`).join(', ');
+  const themesOff = (st: TokensStatusModel, what: string) => {
+    if (!before.activeThemeIds.length || st.activeThemeIds.length) return;
+    const kept = before.activeSetIds.filter((id) => st.activeSetIds.includes(id));
+    b.warn(
+      `${what}: as Penpot's set toggle, that turned off the active theme(s) ${themeNames(before.activeThemeIds)}${kept.length ? ` (the sets they had on stay on: ${setNames(kept)})` : ''}. To keep a theme in charge instead, add the set(s) to it (${hints.addToTheme}) and turn it back on (${hints.activateTheme})`,
+    );
+  };
+  const fromMetadata = doc.activeThemes.length > 0 || doc.activeSets.length > 0;
+  if (op.activate !== false && fromMetadata) {
+    let st: TokensStatusModel = before;
     const themes = doc.activeThemes
       .map((p) => findTheme(lib(b), p))
       .filter((t): t is TokenThemeModel => !!t);
@@ -889,8 +955,31 @@ function importDtcg(b: PlanBuilder, op: Extract<TokenOp, { op: 'import-dtcg' }>)
     } else {
       const ids = doc.activeSets.map((n) => findSet(b, n)?.id).filter((x): x is Uuid => !!x);
       st = { activeThemeIds: [], activeSetIds: ids };
+      themesOff(st, `the document's activeSets (${setNames(ids)}) were switched on by hand`);
     }
     emitStatus(b, st);
+  } else if (op.activate === true) {
+    // No $metadata to follow: activate the imported sets the way the editor's
+    // set toggle does (`set-set-active`): each one on, every theme off, the
+    // sets that were on stay on.
+    let st: TokensStatusModel = before;
+    for (const s of imported) st = setSetActive(st, lib(b), s.id, true);
+    if (!sameStatus(before, st)) {
+      emitStatus(b, st);
+      themesOff(
+        st,
+        `activate: set(s) ${setNames(imported.map((s) => s.id).filter((id) => !before.activeSetIds.includes(id)))} switched on by hand`,
+      );
+    }
+  } else if (op.activate === undefined) {
+    const off = imported.filter((s) => !before.activeSetIds.includes(s.id));
+    for (const s of off) b.forgetInactiveSet(s.id);
+    if (off.length)
+      b.warn(
+        before.activeThemeIds.length
+          ? `set(s) ${setNames(off.map((s) => s.id))} left inactive: the active theme(s) ${themeNames(before.activeThemeIds)} decide which sets are on. ${hints.activate} switches them on by hand (and turns the themes off, as Penpot's set toggle), or add them to a theme (${hints.addToTheme})`
+          : `set(s) ${setNames(off.map((s) => s.id))} left inactive (the document has no $metadata active sets): ${hints.activate} switches them on`,
+      );
   }
   b.warn(
     `imported ${doc.sets.length} set(s), ${created} new and ${updated} updated token(s), ${doc.themes.length} theme(s)`,

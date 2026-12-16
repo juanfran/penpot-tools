@@ -243,6 +243,24 @@ describe('write_markup: data-component copies', () => {
     expect(flow[2]!['width']).toBe(90);
   });
 
+  it('import: a Tailwind class on a copy styles nothing, and says so', async () => {
+    const s = withTile();
+    h = await createTestServer({ files: [s.file] });
+    const made = await h.callTool('components', { ops: [{ op: 'create', ids: s.tile }] });
+    expect(made.isError, made.text).toBe(false);
+    const res = await h.callTool('write_markup', {
+      mode: 'import',
+      target: s.row,
+      markup: '<div data-name="Tw" class="w-[260px] tile" data-component="Tile"></div>',
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(
+      /- class names no <style> rule .*: w-\[260px\]\. Write them as style=/,
+    );
+    const objs = objectsOf(h.penpotClient.server(s.file.id), s.file.pageId);
+    expect(Object.values(objs).find((o) => o['name'] === 'Tw')!['width']).toBe(60);
+  });
+
   it('components instantiate: above without parent lands next to that sibling', async () => {
     const s = withTile();
     h = await createTestServer({ files: [s.file] });

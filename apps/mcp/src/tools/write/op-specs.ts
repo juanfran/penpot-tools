@@ -64,9 +64,15 @@ const any: Field = { kind: 'any' };
 const req = (f: Field): Field => ({ ...f, required: true });
 const strs = (noun: string): Field => ({ kind: 'strings', noun });
 const oneOf = (...values: string[]): Field => ({ kind: 'string', values });
+/** A ruler guide's axis, worded for agents that think in vertical / horizontal. */
+const guideAxis: Field = {
+  ...oneOf('x', 'y'),
+  noun: '"x": a vertical line at an x position, "y": a horizontal line at a y position',
+};
 const ids: Field = { kind: 'ids' };
 const selector: Field = { kind: 'selector' };
 const placement = { index: num, above: str, below: str, cell: obj };
+const pageRef: Field = { kind: 'string', noun: 'a page id or exact name' };
 
 // --- edit -----------------------------------------------------------------
 
@@ -117,8 +123,19 @@ const EDIT = {
     scale: bool,
   }),
   rotate: editOp({ by: num, to: num }),
+  flip: editOp({ axis: req(oneOf('horizontal', 'vertical')) }),
   reparent: editOp({ parent: req(str), ...placement, x: num, y: num }),
   reorder: editOp({ to: oneOf('front', 'back', 'forward', 'backward'), ...placement }),
+  'move-to-page': editOp({ page: req(pageRef), parent: str, ...placement, x: num, y: num }),
+  'copy-to-page': editOp({ page: req(pageRef), parent: str, ...placement, x: num, y: num }),
+  'copy-to-file': editOp({
+    file: req({ ...str, noun: 'a file id or Penpot link' }),
+    page: pageRef,
+    parent: str,
+    ...placement,
+    x: num,
+    y: num,
+  }),
   delete: editOp({ force: bool }),
   duplicate: editOp({ dx: num, dy: num, inPlace: bool, count: num, name: str }),
   rename: editOp({ name: req(str) }),
@@ -338,6 +355,40 @@ const PAGES = {
   'set-background': {
     fields: { pageId: str, color: req({ kind: ['string', 'null'], noun: 'a hex colour or null' }) },
   },
+  'add-guide': {
+    fields: {
+      pageId: str,
+      axis: req(guideAxis),
+      position: req(num),
+      board: str,
+      color: { kind: ['string', 'null'], noun: 'a hex colour or null' },
+      id: str,
+    },
+  },
+  'update-guide': {
+    fields: {
+      pageId: str,
+      id: req(str),
+      position: num,
+      board: {
+        kind: ['string', 'null'],
+        noun: 'a board (id, name or path), or null to free the guide',
+      },
+      color: { kind: ['string', 'null'], noun: 'a hex colour or null' },
+    },
+  },
+  'remove-guide': { fields: { pageId: str, id: str, board: str, all: bool } },
+  'set-plugin-data': {
+    fields: {
+      scope: oneOf('page', 'file', 'color', 'typography', 'component'),
+      pageId: str,
+      id: {
+        kind: 'string',
+        noun: 'the library colour / typography / component: id, name or "path / name" (scope)',
+      },
+      pluginData: req({ ...obj, noun: '{namespace: {key: "value" | null}}' }),
+    },
+  },
   'create-file': { fields: { name: req(str), projectId: str } },
   'rename-file': { fields: { name: req(str) } },
   'duplicate-file': { fields: { name: str } },
@@ -354,6 +405,33 @@ const PAGES = {
   'delete-version': { fields: { id: req(str) } },
   'lock-version': { fields: { id: req(str) } },
   'unlock-version': { fields: { id: req(str) } },
+  'create-project': { fields: { name: req(str), teamId: str } },
+  'rename-project': { fields: { projectId: req(str), name: req(str) } },
+  'delete-project': {
+    fields: {
+      projectId: req(str),
+      confirm: { kind: 'string', noun: "the project's exact name" },
+      force: bool,
+    },
+  },
+  'create-team': { fields: { name: req(str) } },
+  'rename-team': { fields: { teamId: req(str), name: req(str) } },
+  'delete-team': {
+    fields: {
+      teamId: req(str),
+      confirm: { kind: 'string', noun: "the team's exact name" },
+      force: bool,
+    },
+  },
+  'delete-font': {
+    fields: {
+      family: req(str),
+      weight: num,
+      style: oneOf('normal', 'italic'),
+      teamId: str,
+      confirm: { kind: 'string', noun: "the font family's exact name" },
+    },
+  },
 } satisfies Record<string, OpSpec>;
 
 // --- comments -------------------------------------------------------------
@@ -407,7 +485,8 @@ export type OpName<T extends OpsTool> = keyof (typeof TABLES)[T] & string;
 const kinds = (f: Field): readonly Kind[] => (Array.isArray(f.kind) ? f.kind : [f.kind as Kind]);
 
 function expected(f: Field): string {
-  if (f.values) return `one of ${f.values.map((v) => `"${v}"`).join(', ')}`;
+  if (f.values)
+    return `one of ${f.values.map((v) => `"${v}"`).join(', ')}${f.noun ? ` (${f.noun})` : ''}`;
   if (f.items) return `an array of ${f.noun ?? 'objects'}`;
   if (f.noun && !Array.isArray(f.kind) && f.kind === 'string') return f.noun;
   return kinds(f)

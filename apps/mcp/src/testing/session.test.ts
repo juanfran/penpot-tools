@@ -545,7 +545,7 @@ describe('the implicit target: the most recent intent (the agent last write, or 
     expect(missing.isError).toBe(true);
     expect(missing.text).toMatch(/not found/);
     expect(missing.text).toContain(
-      `(looked in file ${fx.file.id}: session file: the file this session last wrote to; pass fileId for another)`,
+      `(looked in file ${fx.file.id}: session file: the file this session last wrote to; pass pageId (or fileId) for another)`,
     );
   });
 

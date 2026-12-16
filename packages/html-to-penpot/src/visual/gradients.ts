@@ -1,4 +1,5 @@
 import type { Fill, Gradient, GradientStop, HexColor } from '@penpot-tools/converter/types';
+import { linearToBoxUnits } from '@penpot-tools/converter';
 import { parseColor } from '../build/css';
 
 /**
@@ -63,6 +64,13 @@ function splitTopLevel(input: string): string[] {
 export interface GradientBox {
   width: number;
   height: number;
+  /**
+   * The renderer the stored points are meant for (default `wasm`, pixel
+   * space). `svg`: Penpot's SVG renderer reads them in the unit box, so an
+   * angled gradient is re-expressed there to keep the CSS angle
+   * (converter `gradient-space.ts`).
+   */
+  renderer?: 'wasm' | 'svg';
 }
 
 const SQUARE: GradientBox = { width: 1, height: 1 };
@@ -98,7 +106,42 @@ function parseStops(parts: string[], lengthPx = 0): GradientStop[] {
   for (let i = 1; i < stops.length; i++) {
     if (stops[i]!.offset < stops[i - 1]!.offset) stops[i]!.offset = stops[i - 1]!.offset;
   }
-  return stops;
+  return withTransparentColors(stops);
+}
+
+const isTransparentKeyword = (s: GradientStop) => s.opacity === 0 && s.color === '#000000';
+
+/**
+ * `transparent` stops. Browsers interpolate gradients in premultiplied
+ * colour, so a fully transparent stop's colour never shows: `red →
+ * transparent` fades red out. Penpot interpolates colour and opacity apart,
+ * so the `transparent` keyword (computed `rgba(0, 0, 0, 0)`) would fade
+ * through grey. Such a stop takes its neighbour's colour (at opacity 0); with
+ * two neighbours of different colours it becomes two stops at its offset, one
+ * of each colour, which is what the browser draws. A transparent stop with
+ * any other colour (`rgba(105, 17, 212, 0)`) keeps it: the author chose it.
+ */
+function withTransparentColors(stops: GradientStop[]): GradientStop[] {
+  if (!stops.some(isTransparentKeyword)) return stops;
+  const solid = (from: number, step: number): GradientStop | undefined => {
+    for (let j = from; j >= 0 && j < stops.length; j += step)
+      if (!isTransparentKeyword(stops[j]!)) return stops[j];
+    return undefined;
+  };
+  const out: GradientStop[] = [];
+  stops.forEach((s, i) => {
+    if (!isTransparentKeyword(s)) {
+      out.push(s);
+      return;
+    }
+    const before = solid(i - 1, -1);
+    const after = solid(i + 1, 1);
+    const at = (c: GradientStop) => ({ color: c.color, opacity: 0, offset: s.offset });
+    if (before && after && before.color !== after.color) out.push(at(before), at(after));
+    else if (before ?? after) out.push(at((before ?? after)!));
+    else out.push(s);
+  });
+  return out;
 }
 
 /**
@@ -160,7 +203,7 @@ function parseLinearGradient(args: string, box: GradientBox): Gradient | null {
   const { startX, startY, endX, endY, lengthPx } = angleToEndpoints(angleRad, box);
   const stops = parseStops(stopParts, lengthPx);
   if (stops.length === 0) return null;
-  return {
+  const g: Gradient = {
     type: 'linear',
     startX,
     startY,
@@ -169,6 +212,7 @@ function parseLinearGradient(args: string, box: GradientBox): Gradient | null {
     width: 1,
     stops: stops as [GradientStop, ...GradientStop[]],
   };
+  return box.renderer === 'svg' ? linearToBoxUnits(g, box.width, box.height) : g;
 }
 
 function lengthOrPct(token: string, base: number): number | null {
@@ -273,12 +317,12 @@ export function gradientFillFromBackgroundImage(
   let m = trimmed.match(/^linear-gradient\(([\s\S]+)\)$/);
   if (m) {
     const g = parseLinearGradient(m[1]!, box);
-    return g ? { fillColorGradient: g } : null;
+    return g ? { fillColorGradient: g, fillOpacity: 1 } : null;
   }
   m = trimmed.match(/^radial-gradient\(([\s\S]+)\)$/);
   if (m) {
     const g = parseRadialGradient(m[1]!, box);
-    return g ? { fillColorGradient: g } : null;
+    return g ? { fillColorGradient: g, fillOpacity: 1 } : null;
   }
   return null;
 }

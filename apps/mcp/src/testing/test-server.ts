@@ -47,6 +47,7 @@ export interface FakeProject {
   name: string;
   teamId: string;
   isDefault?: boolean;
+  deletedAt?: string;
 }
 
 /**
@@ -59,6 +60,8 @@ export class TestPenpotClient extends FakePenpotClient {
   teams: FakeTeam[] = [];
   projects: FakeProject[] = [];
   readonly uploads: Array<{ fileId: string; name: string; mime?: string; bytes: number }> = [];
+  /** `clone-file-media-object` calls: source media id, target file, the clone's id. */
+  readonly clonedMedia: Array<{ id: string; fileId: string; clone: string }> = [];
   /** Delay every updateFile (concurrency tests). */
   writeDelayMs = 0;
   /** In-flight updateFile calls, and the maximum seen. */
@@ -71,6 +74,8 @@ export class TestPenpotClient extends FakePenpotClient {
 
   /** Team custom fonts (`get-font-variants`). */
   fontVariants: Array<{
+    /** The variant's id (given one on first read when missing). */
+    id?: string;
     teamId: string;
     fontId: string;
     fontFamily: string;
@@ -222,7 +227,32 @@ export class TestPenpotClient extends FakePenpotClient {
     const answer = (): unknown => {
       switch (method) {
         case 'get-font-variants':
-          return this.fontVariants.filter((v) => v.teamId === body['teamId']);
+          return this.fontVariants
+            .filter((v) => v.teamId === body['teamId'])
+            .map((v) => ((v.id ??= randomUUID()), v));
+        case 'delete-font': {
+          const gone = this.fontVariants.filter(
+            (v) => v.teamId === body['teamId'] && v.fontId === body['id'],
+          );
+          if (!gone.length) throw notFound(method);
+          this.fontVariants = this.fontVariants.filter((v) => !gone.includes(v));
+          return null;
+        }
+        case 'delete-font-variant': {
+          const v = this.fontVariants.find(
+            (x) => x.teamId === body['teamId'] && x.id === body['id'],
+          );
+          if (!v) throw notFound(method);
+          this.fontVariants = this.fontVariants.filter((x) => x !== v);
+          return null;
+        }
+        case 'clone-file-media-object': {
+          const fileId = String(body['fileId']);
+          if (!this.has(fileId)) throw notFound(method, fileId);
+          const clone = randomUUID();
+          this.clonedMedia.push({ id: String(body['id']), fileId, clone });
+          return { id: clone, fileId, isLocal: body['isLocal'] };
+        }
         case 'get-file-info':
           if (!this.has(String(body['id']))) throw notFound(method, String(body['id']));
           return { id: body['id'], deletedAt: null };
@@ -372,6 +402,59 @@ export class TestPenpotClient extends FakePenpotClient {
           list.splice(i, 1);
           return null;
         }
+        case 'create-project': {
+          const p = {
+            id: randomUUID(),
+            name: String(body['name']),
+            teamId: String(body['teamId']),
+          };
+          this.projects.push(p);
+          return p;
+        }
+        case 'rename-project':
+        case 'update-team': {
+          const list: Array<{ id: string; name: string }> =
+            method === 'rename-project' ? this.projects : this.teams;
+          const row = list.find((x) => x.id === body['id']);
+          if (!row) throw notFound(method);
+          row.name = String(body['name']);
+          return null;
+        }
+        case 'delete-project': {
+          const p = this.projects.find((x) => x.id === body['id']);
+          if (!p) throw notFound(method);
+          if (p.isDefault)
+            throw new PenpotApiError(method, 400, {
+              type: 'validation',
+              code: 'non-deletable-project',
+            });
+          // Penpot keeps it, marked, until its purge
+          p.deletedAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
+          for (const f of projectFiles(p.id)) this.trashFile(f.id);
+          return null;
+        }
+        case 'create-team': {
+          const t = { id: randomUUID(), name: String(body['name']) };
+          this.teams.push(t);
+          this.projects.push({ id: randomUUID(), name: 'Drafts', teamId: t.id, isDefault: true });
+          return t;
+        }
+        case 'delete-team': {
+          const t = this.teams.find((x) => x.id === body['id']);
+          if (!t) throw notFound(method);
+          if (t.isDefault)
+            throw new PenpotApiError(method, 400, {
+              type: 'validation',
+              code: 'non-deletable-team',
+            });
+          this.teams = this.teams.filter((x) => x !== t);
+          for (const p of this.projects.filter((x) => x.teamId === t.id))
+            for (const f of projectFiles(p.id)) this.removeFile(f.id);
+          this.projects = this.projects.filter((x) => x.teamId !== t.id);
+          return null;
+        }
+        case 'get-team-members':
+          return this.teams.some((x) => x.id === body['teamId']) ? [{ id: 'profile-1' }] : [];
         case 'get-team-recent-files': {
           const mine = new Set(
             this.projects.filter((p) => p.teamId === body['teamId']).map((p) => p.id),
@@ -385,6 +468,37 @@ export class TestPenpotClient extends FakePenpotClient {
     return answer() as T;
   }
 
+  async getFontVariants(teamId: Uuid) {
+    return this.fontVariants
+      .filter((v) => v.teamId === teamId)
+      .map((v) => ((v.id ??= randomUUID()), { ...v }) as never);
+  }
+
+  /** `uploadFontVariant` calls: what was sent, without the bytes (their sizes instead). */
+  readonly fontUploads: Array<Record<string, unknown>> = [];
+
+  async uploadFontVariant(args: {
+    teamId: Uuid;
+    fontId: Uuid;
+    fontFamily: string;
+    fontWeight: number;
+    fontStyle: 'normal' | 'italic';
+    files: Readonly<Record<string, Uint8Array>>;
+  }) {
+    const sizes = Object.fromEntries(Object.entries(args.files).map(([k, v]) => [k, v.length]));
+    this.fontUploads.push({ ...args, files: sizes });
+    const row = {
+      id: randomUUID() as string,
+      teamId: args.teamId,
+      fontId: args.fontId,
+      fontFamily: args.fontFamily,
+      fontWeight: args.fontWeight,
+      fontStyle: args.fontStyle,
+    };
+    this.fontVariants.push(row);
+    return { ...row } as never;
+  }
+
   async uploadMedia(fileId: Uuid, bytes: Uint8Array, name: string, mime?: string) {
     this.uploads.push({ fileId, name, mime, bytes: bytes.length });
     return { id: randomUUID() as Uuid, name, width: 64, height: 32, mtype: mime ?? 'image/png' };
@@ -394,6 +508,9 @@ export class TestPenpotClient extends FakePenpotClient {
     const f = makeFile();
     f.name = name;
     f.projectId = projectId;
+    // a file belongs to its project's team (as in Penpot)
+    const teamId = this.projects.find((p) => p.id === projectId)?.teamId;
+    if (teamId) f.teamId = teamId as Uuid;
     this.addFile(f);
     return {
       id: f.id,

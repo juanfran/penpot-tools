@@ -37,7 +37,7 @@ function over(top: { color: Rgb; alpha: number }, below: { color: Rgb; alpha: nu
 }
 
 /**
- * Paint of one shape's fills (Penpot paints index 0 at the bottom), composed
+ * Paint of one shape's fills (Penpot paints index 0 on top), composed
  * into one layer. A gradient / image that is not hidden under an opaque solid
  * fill makes it `complex`.
  */
@@ -46,8 +46,7 @@ function fillLayer(s: Rec): Layer | null {
   const fills = (s['fills'] as Rec[] | null | undefined) ?? [];
   const opacity = Number(s['opacity'] ?? 1);
   let acc: { color: Rgb; alpha: number } | null = null;
-  for (let i = fills.length - 1; i >= 0; i--) {
-    const f = fills[i]!;
+  for (const f of fills) {
     if (f['fillColorGradient']) return { kind: 'complex', what: 'gradient', shape: s };
     if (f['fillImage']) return { kind: 'complex', what: 'image', shape: s };
     const c = parseHex(f['fillColor']);

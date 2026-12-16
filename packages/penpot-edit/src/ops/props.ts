@@ -27,6 +27,7 @@ import type { PlanContext } from './context.ts';
 import { buildExport, type ExportInput } from './prototype.ts';
 import { expandSetAliases } from './set-aliases.ts';
 import { fixFlexSizing, hasLayout, isFlex, isGrid, layoutItemCleanup } from './tree.ts';
+import { checkPluginData, pluginDataEdits, type PluginDataInput } from '../plugin-data.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -81,7 +82,7 @@ const PLAIN_KEYS = [
 ] as const;
 
 /** Text style keys: written into the paragraphs and runs of a text's content. */
-const FONT_KEYS = [
+export const FONT_KEYS = [
   'fontFamily',
   'fontSize',
   'fontWeight',
@@ -102,6 +103,11 @@ export const SET_KEYS: readonly string[] = [
   ...ITEM_KEYS,
   'exports',
   'hideInViewer',
+  // geometry: mirrored by the planner (`setFlips`), not written as plain attributes
+  'flipX',
+  'flipY',
+  'grids',
+  'pluginData',
 ];
 
 const RADIUS_TYPES = new Set(['rect', 'frame', 'image']);
@@ -200,6 +206,11 @@ export function checkSetProps(ctx: PlanContext, props: unknown): Rec {
   }
   if (p['hideInViewer'] !== undefined && typeof p['hideInViewer'] !== 'boolean')
     ctx.fail('props.hideInViewer: expected a boolean');
+  for (const k of ['flipX', 'flipY'])
+    if (p[k] !== undefined && typeof p[k] !== 'boolean')
+      ctx.fail(`props.${k}: expected true or false (the layer is mirrored to match)`);
+  if (p['grids'] !== undefined) p['grids'] = normalizeGrids(ctx, p['grids']);
+  if (p['pluginData'] !== undefined) checkPluginData(ctx, p['pluginData'], 'props.pluginData');
   if (p['text'] !== undefined && typeof p['text'] !== 'string')
     ctx.fail('props.text: expected a string');
   checkFontProps(ctx, p);
@@ -217,7 +228,7 @@ export function checkSetProps(ctx: PlanContext, props: unknown): Rec {
   }
   const errors: string[] = [];
   for (const [k, v] of Object.entries(p)) {
-    if (k === 'text' || k === 'appliedTokens' || v === null) continue;
+    if (k === 'text' || k === 'appliedTokens' || k === 'pluginData' || v === null) continue;
     if ((FONT_KEYS as readonly string[]).includes(k)) continue;
     const schema = shapeAttrSchemas[k];
     if (!schema) continue;
@@ -262,7 +273,28 @@ export function applySetProps(
     attrs[k] = props[k];
     byValue.add(k);
   }
+  // Penpot's editor stores a gradient / image paint at opacity 1 (import and
+  // patch do too); without it the opacity is left to each renderer's default.
+  if (Array.isArray(attrs['fills']))
+    attrs['fills'] = (attrs['fills'] as Rec[]).map((f) =>
+      (f['fillColorGradient'] || f['fillImage']) && f['fillOpacity'] === undefined
+        ? { ...f, fillOpacity: 1 }
+        : f,
+    );
+  if (Array.isArray(attrs['strokes']))
+    attrs['strokes'] = (attrs['strokes'] as Rec[]).map((st) =>
+      (st['strokeColorGradient'] || st['strokeImage']) && st['strokeOpacity'] === undefined
+        ? { ...st, strokeOpacity: 1 }
+        : st,
+    );
+  if ('fills' in attrs || 'strokes' in attrs) warnSvgWrapper(ctx, id, s, attrs);
   if ('exports' in props) attrs['exports'] = props['exports'] ?? [];
+  if ('grids' in props) {
+    // Penpot's board options: layout grids are a board's (`frame_grid.cljs`)
+    if (s.type !== 'frame') skip('grids', 'only boards have layout grids');
+    else attrs['grids'] = props['grids'];
+  }
+  if ('pluginData' in props) emitPluginData(ctx, id, props['pluginData'] as PluginDataInput);
   if ('hideInViewer' in props) {
     if (s.type !== 'frame') skip('hideInViewer', 'only boards are listed in view mode');
     // Penpot's `change-show-in-viewer` stores the flag either way
@@ -379,6 +411,38 @@ export function applySetProps(
   ctx.mod(id, attrs);
   if (typeof name === 'string') renameLayer(ctx, id, name);
   if (itemKeys.length) fixLayoutSizing(ctx, id);
+}
+
+const VECTOR_TYPES = new Set(['path', 'bool', 'rect', 'circle']);
+
+/**
+ * An imported `<svg>` is a paint-less clipping board around its vector
+ * layers: fills / strokes (caps included) set on it paint the board, not the
+ * icon, and agents target it by the svg's name. Written as asked (a board may
+ * take a fill), with a warning naming the layers that draw the icon.
+ */
+function warnSvgWrapper(ctx: PlanContext, id: Uuid, s: ShapeRecord, attrs: Rec): void {
+  if (s.type !== 'frame' || hasLayout(s)) return;
+  if (((s['fills'] as unknown[] | undefined) ?? []).length) return;
+  if (((s['strokes'] as unknown[] | undefined) ?? []).length) return;
+  const kids = ctx.children(id);
+  if (!kids.length) return;
+  const vectors: Uuid[] = [];
+  const allVector = (ids: readonly Uuid[]): boolean =>
+    ids.every((k) => {
+      const t = String(ctx.need(k).type);
+      if (t === 'group') return allVector(ctx.children(k));
+      if (!VECTOR_TYPES.has(t)) return false;
+      vectors.push(k);
+      return true;
+    });
+  if (!allVector(kids)) return;
+  if (!vectors.some((k) => ['path', 'bool'].includes(String(ctx.need(k).type)))) return;
+  const what = ['fills', 'strokes'].filter((k) => k in attrs).join(' / ');
+  const shown = vectors.slice(0, 5).map((k) => ctx.describe(k));
+  ctx.warn(
+    `${ctx.describe(id)} is a board around vector layers (an imported <svg>'s clipping board): ${what} set on the board, not on the drawing; to paint the icon target ${vectors.length === 1 ? 'its path' : 'its layers'} ${shown.join(', ')}${vectors.length > 5 ? ` and ${vectors.length - 5} more` : ''} (ids: ${vectors.join(', ')})`,
+  );
 }
 
 /**
@@ -854,4 +918,135 @@ export function setFlag(
     if (op === 'hide' || op === 'show') ctx.mod(id, { hidden: op === 'hide' });
     else for (const d of [id, ...ctx.descendants(id)]) ctx.mod(d, { blocked: op === 'lock' });
   }
+}
+
+// ---------------------------------------------------------------------------
+// Layout grids (board guides): `grids`
+// ---------------------------------------------------------------------------
+
+/** Penpot `default-grid-params` (common/types/grid.cljc) with `colors/info` / `default-layout`. */
+const GRID_DEFAULTS: Record<'square' | 'column' | 'row', Rec> = {
+  square: { size: 16, color: { color: '#59B9E2', opacity: 0.4 } },
+  column: {
+    size: 12,
+    type: 'stretch',
+    itemLength: null,
+    gutter: 8,
+    margin: 0,
+    color: { color: '#DE4762', opacity: 0.1 },
+  },
+  row: {
+    size: 12,
+    type: 'stretch',
+    itemLength: null,
+    gutter: 8,
+    margin: 0,
+    color: { color: '#DE4762', opacity: 0.1 },
+  },
+};
+
+const GRID_FLAT = ['size', 'gutter', 'margin', 'itemLength', 'align', 'color', 'opacity'] as const;
+
+/**
+ * `grids`: the whole list of a board's layout grids (`[]` / `null` = none).
+ * Each entry is Penpot's own `{type, display, params}` or the flat form
+ * `{type, size?, gutter?, margin?, itemLength?, align?, color?, opacity?,
+ * display?}` (`align` is the params' `type`: stretch | left | center |
+ * right). Missing params take the page's default grid of that type, else
+ * Penpot's defaults, as the editor's "add grid" does.
+ */
+function normalizeGrids(ctx: PlanContext, v: unknown): Rec[] {
+  if (v === null) return [];
+  if (!Array.isArray(v))
+    ctx.fail(
+      "props.grids: expected a list of grids ([] = none), e.g. [{type:'column', size:12, gutter:16, margin:24}]",
+    );
+  const page = ctx.work.data.pagesIndex[ctx.pageId] as unknown as
+    | { defaultGrids?: Record<string, Rec> }
+    | undefined;
+  return (v as unknown[]).map((g, i) => {
+    const at = `props.grids[${i}]`;
+    if (!g || typeof g !== 'object' || Array.isArray(g)) ctx.fail(`${at}: expected an object`);
+    const e = g as Rec;
+    const type = e['type'];
+    if (type !== 'column' && type !== 'row' && type !== 'square')
+      ctx.fail(`${at}.type: expected 'column', 'row' or 'square'`);
+    const t = type as 'column' | 'row' | 'square';
+    const known = new Set(['type', 'display', 'params', ...GRID_FLAT]);
+    const unknown = Object.keys(e).filter((k) => !known.has(k));
+    if (unknown.length)
+      ctx.fail(
+        `${at}: unknown key(s) ${unknown.join(', ')} (a grid is {type, display?, params?} or {type, ${GRID_FLAT.join('?, ')}?, display?})`,
+      );
+    if (e['display'] !== undefined && typeof e['display'] !== 'boolean')
+      ctx.fail(`${at}.display: expected a boolean (shown in the editor)`);
+    const flat = GRID_FLAT.filter((k) => e[k] !== undefined);
+    if (flat.length && e['params'] !== undefined)
+      ctx.fail(`${at}: give params or the flat keys (${flat.join(', ')}), not both`);
+    const params: Rec = structuredClone({
+      ...GRID_DEFAULTS[t],
+      ...page?.defaultGrids?.[t],
+    });
+    if (e['params'] !== undefined) {
+      if (!e['params'] || typeof e['params'] !== 'object')
+        ctx.fail(`${at}.params: expected an object`);
+      Object.assign(params, e['params']);
+    } else {
+      for (const k of ['size', 'gutter', 'margin', 'itemLength'] as const)
+        if (e[k] !== undefined) params[k] = e[k];
+      if (e['align'] !== undefined) {
+        if (t === 'square') ctx.fail(`${at}.align: a square grid has no alignment`);
+        params['type'] = e['align'];
+      }
+      if (e['color'] !== undefined || e['opacity'] !== undefined) {
+        const c = e['color'];
+        const base = params['color'] as Rec;
+        params['color'] =
+          typeof c === 'string'
+            ? { color: c, opacity: e['opacity'] ?? base['opacity'] }
+            : c && typeof c === 'object'
+              ? {
+                  ...base,
+                  ...(c as Rec),
+                  ...(e['opacity'] !== undefined ? { opacity: e['opacity'] } : {}),
+                }
+              : { ...base, opacity: e['opacity'] };
+      }
+    }
+    if (t === 'square')
+      for (const k of ['type', 'itemLength', 'gutter', 'margin']) delete params[k];
+    const grid = { type: t, display: (e['display'] as boolean | undefined) ?? true, params };
+    const r = shapeAttrSchemas['grids']!.safeParse([grid], { reportInput: true });
+    if (!r.success)
+      ctx.fail(
+        formatIssues(r.error)
+          .map((m) => `${at}: ${m.replace(/^\[0\]\.?/, '')}`)
+          .join('; '),
+      );
+    return grid;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Plugin data: `pluginData`
+// ---------------------------------------------------------------------------
+
+/**
+ * One `set-plugin-data` per key that changes (Penpot's `setSharedPluginData`):
+ * a plain namespace is the shared one plugins read (`plugin-data.ts`).
+ */
+function emitPluginData(ctx: PlanContext, id: Uuid, data: PluginDataInput): void {
+  const edits = pluginDataEdits(ctx.need(id)['pluginData'], data);
+  ctx.emit(
+    ...edits.map(
+      (e) =>
+        ({
+          type: 'set-plugin-data',
+          objectType: 'shape',
+          objectId: id,
+          pageId: ctx.pageId,
+          ...e,
+        }) as Change,
+    ),
+  );
 }

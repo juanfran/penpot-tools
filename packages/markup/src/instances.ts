@@ -40,17 +40,12 @@ import {
 } from '@penpot-tools/penpot-edit';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import { lengthSizing } from '@penpot-tools/html-to-penpot';
-import {
-  parseColor,
-  parseStyle,
-  parseVar,
-  serializeStyle,
-  splitTopLevel,
-  type DeclMap,
-} from './css.ts';
+import { parseColor, parseStyle, parseVar, serializeStyle, type DeclMap } from './css.ts';
 import { ATTR, parseSizing, TEXT_PROPS } from './dialect.ts';
 import { cloneNode, textContent, type MElement, type MNode } from './html.ts';
 import {
+  fixedFlexBasis,
+  flexGrowOf,
   layoutFromDecls,
   mapColorOnly,
   mapDecls,
@@ -98,12 +93,18 @@ export interface InstanceSpec {
   library: ReplicaFile | null;
   /** `data-name`, else the component's name: for messages and the report. */
   label: string;
-  /** Inline px `width` / `height` written on the instance element (fixed size). */
+  /**
+   * A size written on the instance element (inline `width` / `height`, or a
+   * fixed `flex-basis` on its flex parent's main axis): the copy is resized to
+   * the slot's measured size on that axis (and fixed in a layout).
+   */
   authored: { w: boolean; h: boolean };
   /** Axes its CSS (or `data-sizing`) makes fill / hug in a layout parent. */
   sizing: { w?: 'fill' | 'auto' | 'fix'; h?: 'fill' | 'auto' | 'fix' };
   /** Its parent has a flex / grid layout (a copy's own size there is `fix`). */
   inLayout?: boolean;
+  /** Its parent's flex main axis (a flex parent only): where `flex-basis` / `flex-grow` size it. */
+  mainAxis?: 'w' | 'h';
 }
 
 /**
@@ -113,7 +114,20 @@ export interface InstanceSpec {
  * a layout; `100%` / `stretch` fills a layout parent, else is the measured
  * size. The stand-in's default sizes are not authored CSS (`STAND_IN_ATTR`).
  */
-export function authoredCopySize(spec: InstanceSpec, authored: Record<string, string> = {}): void {
+export function authoredCopySize(
+  spec: InstanceSpec,
+  authored: Record<string, string> = {},
+  computed: { flexGrow?: string } = {},
+): void {
+  const main = spec.mainAxis;
+  if (main && !spec.authored[main] && spec.sizing[main] === undefined) {
+    // a class's `flex: 1` grows it, a class's px `flex-basis` sizes it (as a board's)
+    if ((parseFloat(computed.flexGrow ?? '0') || 0) > 0) spec.sizing[main] = 'fill';
+    else if (fixedFlexBasis(new Map([['flex-basis', authored['flex-basis'] ?? 'auto']]))) {
+      spec.authored[main] = true;
+      spec.sizing[main] = 'fix';
+    }
+  }
   for (const [axis, prop] of [
     ['w', 'width'],
     ['h', 'height'],
@@ -179,17 +193,7 @@ export function fillAxes(
 }
 
 function grows(style: DeclMap): boolean {
-  const grow = style.get('flex-grow');
-  const flex = style.get('flex');
-  const g =
-    grow !== undefined
-      ? parseFloat(grow)
-      : flex !== undefined
-        ? flex.trim() === 'auto'
-          ? 1
-          : parseFloat(splitTopLevel(flex, ' ')[0]!)
-        : 0;
-  return g > 0;
+  return flexGrowOf(style) > 0;
 }
 
 /**
@@ -256,9 +260,13 @@ export function extractInstances(
     const key = newId();
     const layoutParent = parent.layout !== null;
     const fill = fillAxes(style, parent);
+    // a fixed flex-basis sizes the main axis of a flex parent, as `width` does
+    // (a plain board with it is `fix` at that size: html-to-penpot)
+    const mainAxis = parent.layout === 'flex' ? (parent.row ? 'w' : 'h') : undefined;
+    const basis = mainAxis && !fill[mainAxis] ? fixedFlexBasis(style) : undefined;
     const authored = {
-      w: style.has('width') && !fill.w,
-      h: style.has('height') && !fill.h,
+      w: (style.has('width') || (basis !== undefined && mainAxis === 'w')) && !fill.w,
+      h: (style.has('height') || (basis !== undefined && mainAxis === 'h')) && !fill.h,
     };
     const sizing: InstanceSpec['sizing'] = {};
     const ds = parseSizing(n.attrs.get(ATTR.sizing));
@@ -277,6 +285,7 @@ export function extractInstances(
       authored,
       sizing,
       ...(layoutParent ? { inLayout: true } : {}),
+      ...(mainAxis ? { mainAxis } : {}),
     };
     specs.push(spec);
     // the slot: placement CSS, the main's size where nothing sizes it
@@ -304,6 +313,11 @@ export function extractInstances(
     }
     if (style.has('transform') || style.has('rotate'))
       warnings.push(`"${spec.label}": transform ignored on a component copy`);
+    const rawBasis = style.get('flex-basis') ?? (style.has('flex') ? style.get('flex') : undefined);
+    if (mainAxis && !fill[mainAxis] && !basis && rawBasis?.includes('%') && !authored[mainAxis])
+      warnings.push(
+        `"${spec.label}": flex-basis ${rawBasis} not kept on a component copy (Penpot has no relative size): it keeps its own ${mainAxis === 'w' ? 'width' : 'height'}; give a px flex-basis or ${mainAxis === 'w' ? 'width' : 'height'}`,
+      );
     if (!('type' in size)) {
       if (!style.has('width') && !fill.w) defaults.set('width', `${size.width}px`);
       if (!style.has('height') && !fill.h) defaults.set('height', `${size.height}px`);
@@ -322,7 +336,9 @@ export function extractInstances(
     // browser does). A copy that only reuses a main declared here takes the
     // main's own box-sizing with the rest of its CSS: both are the same size.
     const sizesItself =
-      n.attrs.has('class') || [...style.keys()].some((k) => /^(min-|max-)?(width|height)$/.test(k));
+      n.attrs.has('class') ||
+      basis !== undefined ||
+      [...style.keys()].some((k) => /^(min-|max-)?(width|height)$/.test(k));
     if (opts.mode === 'import' && (!clone || sizesItself) && !style.has('box-sizing'))
       defaults.set('box-sizing', 'border-box');
     if (defaults !== slot && defaults.size)
@@ -676,6 +692,14 @@ async function instanceOverrides(run: Run, spec: InstanceSpec, id: Uuid, slot: R
     ] as const) {
       if (spec.authored[axis] && copy[attr] === 'auto') attrs[attr] = 'fix';
     }
+    const style = parseStyle(spec.el.attrs.get('style'));
+    const minMax = ['min-width', 'max-width', 'min-height', 'max-height'].filter((p) =>
+      style.has(p),
+    );
+    if (minMax.length)
+      run.warnings.push(
+        `"${spec.label}": ${minMax.join(', ')} not kept: Penpot stores a min / max size only on a flex / grid child; give the copy a width / height instead`,
+      );
   }
   // fill axes are sized by the layout pass; px sizes resize the copy
   const sb = boxOf(slot as ShapeRec);
@@ -684,7 +708,25 @@ async function instanceOverrides(run: Run, spec: InstanceSpec, id: Uuid, slot: R
   if (spec.authored.h && Math.abs(sb.height - cb.height) > 0.01) attrs['height'] = sb.height;
   const name = spec.el.attrs.get(ATTR.name);
   if (name !== undefined && name !== copy.name) attrs['name'] = name;
-  Object.assign(attrs, layerAttrs(run, spec.el, copy, spec.label, false));
+  // the rest of the root's CSS: placement and size are the slot's (above),
+  // text styles go with text written on it (scopeOverrides); anything else
+  // is a box / paint override or warned
+  const directText =
+    !spec.el.children.some((c) => c.type === 'element') && textContent(spec.el).trim() !== '';
+  Object.assign(
+    attrs,
+    layerAttrs(
+      run,
+      spec.el,
+      copy,
+      spec.label,
+      (p) =>
+        SLOT_PROP.test(p) ||
+        p === 'transform' ||
+        p === 'rotate' ||
+        (directText && TEXT_PROPS.has(p)),
+    ),
+  );
   if (Object.keys(attrs).length) push(run, planOverride(run.scratch, id, attrs));
   await scopeOverrides(run, spec.el, id, spec.label);
 }
@@ -756,7 +798,7 @@ async function walkOverrides(
       const recolored = parseStyle(c.attrs.get('style')).has('color');
       swapNested(run, id, ref, variant, `${label} / ${name}`, recolored);
       const target = objectsOf(run)[id]!;
-      const attrs = layerAttrs(run, c, target, `${label} / ${name}`, false);
+      const attrs = layerAttrs(run, c, target, `${label} / ${name}`, true);
       if (Object.keys(attrs).length) {
         push(run, planOverride(run.scratch, id, attrs));
         run.overrides++;
@@ -818,16 +860,18 @@ function swapNested(
 }
 
 /**
- * Attributes an override element sets on a (non-text) layer: `data-hidden`
- * and paint (`background`, `border`, `opacity`… with `var(--token)`).
- * Anything else in its style is warned (`warnRest`), never silently dropped.
+ * Attributes an override element sets on a (non-text) layer: `data-hidden`,
+ * paint (`background`, `border`, `opacity`… with `var(--token)`) and, on a
+ * board, its box (`boxAttrs`: padding, gap, flex alignment, overflow).
+ * Anything else in its style is warned (`warnRest`: true, or a test of the
+ * properties the caller handles itself), never silently dropped.
  */
 function layerAttrs(
   run: Run,
   el: MElement,
   shape: ShapeRec,
   label: string,
-  warnRest: boolean,
+  warnRest: boolean | ((prop: string) => boolean),
 ): Rec {
   const attrs: Rec = {};
   if (el.attrs.has(ATTR.hidden) && !shape['hidden']) attrs['hidden'] = true;
@@ -839,15 +883,20 @@ function layerAttrs(
   // `color` on a copy / board / group: currentColor for the vector layers inside
   const tint = !vector && shape.type !== 'text' ? style.get('color') : undefined;
   if (tint !== undefined) Object.assign(attrs, tintAttrs(run, tint, label));
+  const box = shape.type === 'frame' ? boxAttrs(run, style, shape, label) : undefined;
+  if (box) Object.assign(attrs, box.attrs);
+  const handled = typeof warnRest === 'function' ? warnRest : () => false;
   const rest = [...style.keys()].filter(
     (p) =>
       !paint.has(p) &&
       !(p === 'color' && tint !== undefined) &&
-      !(shape.type === 'text' && TEXT_PROPS.has(p)),
+      !(shape.type === 'text' && TEXT_PROPS.has(p)) &&
+      !box?.used.has(p) &&
+      !handled(p),
   );
-  if (warnRest && rest.length)
+  if (warnRest !== false && rest.length)
     run.warnings.push(
-      `"${label}": ${rest.join(', ')} ignored on a layer override (overrides take text, data-hidden and paint: background, border, opacity…)`,
+      `"${label}": ${rest.join(', ')} ignored on a ${typeof warnRest === 'function' ? 'component copy' : 'layer override'} (overrides take text, data-hidden, paint: background, border, opacity…, and a board's padding, gap and flex alignment)`,
     );
   if (paint.size && shape.type !== 'text') {
     const ctx: MapContext = {
@@ -875,7 +924,9 @@ function layerAttrs(
     }
     warnRemovedPaint(run, shape, r.attrs, label);
     for (const [k, v] of Object.entries(r.attrs)) if (!deepEqual(v, shape[k])) attrs[k] = v;
-    const applied = { ...(shape['appliedTokens'] as Record<string, string> | undefined) };
+    const applied = {
+      ...((attrs['appliedTokens'] ?? shape['appliedTokens']) as Record<string, string> | undefined),
+    };
     for (const [k, v] of Object.entries(r.tokens)) {
       if (v === null) delete applied[k];
       else applied[k] = v;
@@ -887,6 +938,113 @@ function layerAttrs(
     );
   }
   return attrs;
+}
+
+/** A board's box a copy may override (Penpot's layout-container / padding / gap / show-content groups). */
+const OVERRIDE_BOX =
+  /^(display|flex-direction|flex-wrap|align-items|align-content|justify-content|justify-items|gap|row-gap|column-gap|padding(-top|-right|-bottom|-left)?|overflow)$/;
+
+const PADDING_SLOT: Record<string, 'p1' | 'p2' | 'p3' | 'p4'> = {
+  'padding-top': 'p1',
+  'padding-right': 'p2',
+  'padding-bottom': 'p3',
+  'padding-left': 'p4',
+};
+
+/**
+ * Padding, gap, flex direction / wrap / alignment and overflow on a board of
+ * a copy (its root or a layer): overrides, as Penpot lets a designer set
+ * them on a copy (`layout-padding`, `layout-gap`, `layout-container`,
+ * `show-content` touched groups, so a sync keeps them). Only what is written
+ * changes: a lone `padding-left` keeps the other sides, a lone `row-gap` the
+ * column gap. A layout the board does not have (`display`, or flex
+ * properties on a board without one) is warned, not written: a copy keeps
+ * its main's layout. Returns the attrs and the properties it read.
+ */
+function boxAttrs(
+  run: Run,
+  style: DeclMap,
+  shape: ShapeRec,
+  label: string,
+): { attrs: Rec; used: Set<string> } {
+  const props = [...style.keys()].filter((p) => OVERRIDE_BOX.test(p));
+  const used = new Set(props);
+  const attrs: Rec = {};
+  if (!props.length) return { attrs, used };
+  const own = layoutOf(shape);
+  const display = style.get('display');
+  const keep = new Set(props.filter((p) => p !== 'display'));
+  // the layout the copy ends with: its own; flex added to a copy without one
+  // (as a designer can in Penpot); never removed or switched (warned)
+  let layout = own;
+  const asked = layoutFromDecls(style);
+  if (display === 'none')
+    run.warnings.push(
+      `"${label}": display:none ignored on a component copy; hide it with data-hidden`,
+    );
+  else if (asked === 'flex' && !own) layout = 'flex';
+  else if (display !== undefined && asked !== own && (asked !== null || own !== null)) {
+    run.warnings.push(
+      `"${label}": display:${display} ignored on a component copy: it keeps its main's ${own ? `${own} layout` : 'lack of layout'} (change the main, or detach the copy)`,
+    );
+  }
+  if (!layout) {
+    const lay = [...keep].filter((p) => p !== 'overflow');
+    if (lay.length)
+      run.warnings.push(
+        `"${label}": ${lay.join(', ')} ignored: this copy board has no flex/grid layout (its main has none); add display:flex to give the copy one, or add the layout to the main`,
+      );
+    for (const p of lay) keep.delete(p);
+  }
+  if (layout === 'grid')
+    for (const p of ['flex-direction', 'flex-wrap'].filter((x) => keep.has(x))) {
+      run.warnings.push(`"${label}": ${p} ignored: the copy has a grid layout`);
+      keep.delete(p);
+    }
+  if (layout !== own) keep.add('display');
+  if (!keep.size) return { attrs, used };
+  const decls: DeclMap = new Map([...style].filter(([p]) => keep.has(p)));
+  if (layout) decls.set('display', layout);
+  // what is not written keeps the copy's value (a patch's style is complete; an override's is not)
+  const written = new Set<string>();
+  const pad = (shape['layoutPadding'] as Rec | undefined) ?? {};
+  if (decls.has('padding')) for (const s of ['p1', 'p2', 'p3', 'p4']) written.add(s);
+  else if ([...keep].some((p) => p.startsWith('padding-'))) {
+    decls.set('padding', ['p1', 'p2', 'p3', 'p4'].map((s) => `${Number(pad[s] ?? 0)}px`).join(' '));
+    for (const p of keep) if (PADDING_SLOT[p]) written.add(PADDING_SLOT[p]);
+  }
+  const gap = (shape['layoutGap'] as Rec | undefined) ?? {};
+  if (decls.has('gap')) ['rowGap', 'columnGap'].forEach((s) => written.add(s));
+  if (keep.has('row-gap')) written.add('rowGap');
+  if (keep.has('column-gap')) written.add('columnGap');
+  if (!decls.has('gap') && (keep.has('row-gap') || keep.has('column-gap'))) {
+    if (!keep.has('row-gap')) decls.set('row-gap', `${Number(gap['rowGap'] ?? 0)}px`);
+    if (!keep.has('column-gap')) decls.set('column-gap', `${Number(gap['columnGap'] ?? 0)}px`);
+  }
+  const ctx: MapContext = {
+    shape,
+    type: String(shape.type),
+    parentLayout: null,
+    parentRow: true,
+    ownLayout: layout,
+    size: boxOf(shape),
+    label: `"${label}"`,
+    tokens: run.tokens,
+    resolveImageUrl: DEFAULT_IMAGE_URL,
+    errors: run.errors,
+    warnings: run.warnings,
+  };
+  const changed = new Set(keep);
+  const m = mapDecls(changed, decls, ctx);
+  for (const [k, v] of Object.entries(m.attrs)) if (!deepEqual(v, shape[k])) attrs[k] = v;
+  const applied = { ...(shape['appliedTokens'] as Record<string, string> | undefined) };
+  for (const [k, v] of Object.entries(m.tokens)) {
+    if (/^(p[1-4]|rowGap|columnGap)$/.test(k) && !written.has(k)) continue;
+    if (v === null) delete applied[k];
+    else applied[k] = v;
+  }
+  if (!deepEqual(applied, shape['appliedTokens'] ?? {})) attrs['appliedTokens'] = applied;
+  return { attrs, used };
 }
 
 /**

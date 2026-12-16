@@ -76,9 +76,25 @@ export function simulate(
     const before = new Set(validateTree(file, p));
     return validateTree(post, p).filter((e) => !before.has(e));
   });
+  // what a later change of the batch deletes on purpose is not lost (an
+  // undo of "add tokens, then edit the set" restores the set, then deletes them)
+  const deletedLater = (i: number, setId: Uuid, tokenId: Uuid) =>
+    changes.some((c, j) => {
+      if (j <= i) return false;
+      const r = c as unknown as Rec;
+      if (r['type'] === 'set-token-set') return r['id'] === setId && r['attrs'] === null;
+      return (
+        r['type'] === 'set-token' &&
+        r['setId'] === setId &&
+        r['tokenId'] === tokenId &&
+        r['attrs'] === null
+      );
+    });
   for (const w of wiped) {
     const now = post.tokens?.sets.find((s) => s.id === w.setId);
-    const lost = w.tokenIds.filter((id) => !now?.tokens.some((t) => t.id === id));
+    const lost = w.tokenIds.filter(
+      (id) => !now?.tokens.some((t) => t.id === id) && !deletedLater(w.i, w.setId, id),
+    );
     if (lost.length) {
       hazards.push(
         `change #${w.i} (set-token-set): would wipe ${lost.length} token(s) of set "${w.name}" (set-token-set replaces the set; re-add them with set-token)`,

@@ -20,9 +20,71 @@ import type {
 import type { Objects } from './apply/util.ts';
 import { derivedAttrs, flowItemOf } from './undo-derived.ts';
 import type { ShapeRecord } from './apply/util.ts';
+import { displayNamespace } from './plugin-data.ts';
 
 /** `attrs: ['*']` in a precondition = every attribute of the shape/entity. */
 export const ALL_ATTRS = '*';
+
+// ---------------------------------------------------------------------------
+// Attribute paths: one plugin data key
+// ---------------------------------------------------------------------------
+
+const PLUGIN_DATA = 'pluginData';
+const PLUGIN_DATA_PATH = `${PLUGIN_DATA}:`;
+
+/**
+ * The precondition attribute for one plugin data key (`namespace` as stored,
+ * e.g. `shared/my-plugin`): plugin data merges key by key (a
+ * `set-plugin-data` sets one key), so a write relies on the keys it sets,
+ * not on the whole map; another writer's other keys are not a conflict.
+ */
+/** What a ruler guide holds (Penpot `schema:guide`, its id aside): what a `guide` precondition hashes. */
+export const GUIDE_ATTRS = ['axis', 'position', 'frameId', 'color'] as const;
+
+export function pluginDataAttr(namespace: string, key: string): string {
+  return PLUGIN_DATA_PATH + JSON.stringify([namespace, key]);
+}
+
+/** `[namespace, key]` of a {@link pluginDataAttr}, else undefined. */
+function pluginDataPath(attr: string): [string, string] | undefined {
+  if (!attr.startsWith(PLUGIN_DATA_PATH)) return undefined;
+  try {
+    const v = JSON.parse(attr.slice(PLUGIN_DATA_PATH.length)) as unknown;
+    return Array.isArray(v) && v.length === 2 ? [String(v[0]), String(v[1])] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The top-level attribute an attribute (or attribute path) lives in. */
+export function rootAttr(attr: string): string {
+  return attr.startsWith(PLUGIN_DATA_PATH) ? PLUGIN_DATA : attr;
+}
+
+/** The value of `attr` (an attribute or a {@link pluginDataAttr}) on `obj`. */
+export function attrValue(obj: Record<string, unknown> | undefined, attr: string): unknown {
+  const path = pluginDataPath(attr);
+  if (!path) return obj?.[attr];
+  const data = obj?.[PLUGIN_DATA] as
+    | Record<string, Record<string, unknown> | undefined>
+    | undefined;
+  return data?.[path[0]]?.[path[1]];
+}
+
+/**
+ * The {@link pluginDataAttr}s whose value differs between two plugin data
+ * maps (an entity's `pluginData` before and after a change).
+ */
+export function pluginDataKeysChanged(a: unknown, b: unknown): string[] {
+  type PD = Record<string, Record<string, unknown> | undefined>;
+  const x = (a ?? {}) as PD;
+  const y = (b ?? {}) as PD;
+  const out: string[] = [];
+  for (const ns of new Set([...Object.keys(x), ...Object.keys(y)]))
+    for (const k of new Set([...Object.keys(x[ns] ?? {}), ...Object.keys(y[ns] ?? {})]))
+      if ((x[ns]?.[k] ?? null) !== (y[ns]?.[k] ?? null)) out.push(pluginDataAttr(ns, k));
+  return out;
+}
 
 export interface PreconditionFailure extends Precondition {
   reason: string;
@@ -142,7 +204,7 @@ function digest(value: unknown): string {
 function pick(obj: Rec, attrs: readonly string[] | undefined): Rec {
   if (!attrs || attrs.includes(ALL_ATTRS)) return obj;
   const out: Rec = {};
-  for (const a of attrs) out[a] = obj[a] ?? null;
+  for (const a of attrs) out[a] = attrValue(obj, a) ?? null;
   return out;
 }
 
@@ -216,7 +278,7 @@ function attrForm(attr: string, value: unknown): string {
 
 function snapshotOf(obj: Rec, attrs: readonly string[]): Record<string, unknown> | undefined {
   if (attrs.length === 0 || attrs.includes(ALL_ATTRS)) return undefined;
-  return Object.fromEntries(attrs.map((a) => [a, attrForm(a, obj[a])]));
+  return Object.fromEntries(attrs.map((a) => [a, attrForm(a, attrValue(obj, a))]));
 }
 
 const GEOMETRY_PRIMARY = ['x', 'y', 'width', 'height', 'selrect'];
@@ -236,9 +298,16 @@ const ATTR_LABEL: Record<string, string> = {
 /** Order of the details: what the content is first, then where it is. */
 const ATTR_RANK = ['content', 'name', 'fills', 'strokes', 'hidden', 'opacity'];
 
+/** What the reader calls an attribute (or attribute path) in a conflict message. */
+function attrLabel(attr: string): string {
+  const path = pluginDataPath(attr);
+  if (path) return `plugin data ${displayNamespace(path[0])}.${path[1]}`;
+  return ATTR_LABEL[attr] ?? attr;
+}
+
 /** `old → new` for one changed attribute. */
 function changeDetail(attr: string, then: string, now: string): string {
-  const label = ATTR_LABEL[attr] ?? attr;
+  const label = attrLabel(attr);
   if (attr === 'content') {
     const words = (f: string) => f.replace(/ #[0-9a-f]{8}$/, '');
     if (words(then) === words(now)) return `${label}: style changed (same words ${words(now)})`;
@@ -297,6 +366,11 @@ export function lookupEntity(
       const { objects: _o, ...rest } = page;
       return rest;
     }
+    case 'guide': {
+      const guides = (file.data.pagesIndex[container] as unknown as Rec | undefined)?.['guides'];
+      const g = (guides as Rec | undefined)?.[id];
+      return g && typeof g === 'object' ? { ...(g as Rec) } : undefined;
+    }
     case 'color':
       return strip((file.data.colors as Rec | undefined)?.[id]);
     case 'typography':
@@ -316,6 +390,11 @@ export function lookupEntity(
       const t = index ? index.themes.get(id) : file.tokens?.themes.find((x) => x.id === id);
       return t ? { ...(strip(t) as Rec), sets: [...t.sets].sort() } : undefined;
     }
+    case 'file': {
+      // the file's own attributes a write can set: its plugin data
+      const pd = (file.data as unknown as Rec)[PLUGIN_DATA];
+      return pd === undefined ? {} : { [PLUGIN_DATA]: pd };
+    }
   }
 }
 
@@ -324,8 +403,14 @@ export function describeTarget(p: Precondition, file: ReplicaFile, entity?: Rec)
   const kind = p.kind ?? 'shape';
   const name =
     (entity?.['name'] as string | undefined) ?? (p.snapshot?.['name'] as string | undefined);
+  if (kind === 'file') return `the file${file.name ? ` "${file.name}"` : ''}`;
+  if (kind === 'guide') {
+    const frameId = entity?.['frameId'];
+    const objects = file.data.pagesIndex[p.pageId]?.objects as Rec | undefined;
+    const board = typeof frameId === 'string' ? (objects?.[frameId] as Rec | undefined) : undefined;
+    return `guide ${p.shapeId}${board ? ` on board "${String(board['name'])}"` : ''}`;
+  }
   const label = kind === 'shape' ? 'shape' : kind;
-  void file;
   return `${label} ${p.shapeId}${name ? ` (${String(name).replace(/^"|"$/g, '')})` : ''}`;
 }
 
@@ -424,7 +509,7 @@ function checkOne(
   for (const a of p.attrs) {
     const then = p.snapshot[a];
     if (then === undefined) continue;
-    const now = attrForm(a, entity[a]);
+    const now = attrForm(a, attrValue(entity, a));
     if (now !== then) {
       changed.push(a);
       forms.set(a, [String(then), now]);
@@ -614,7 +699,8 @@ export function baseConflicts(
         !derived?.has(a) &&
         (a === 'shapes'
           ? added.length > 0
-          : JSON.stringify(canonical(before[a], a)) !== JSON.stringify(canonical(cur[a], a))),
+          : JSON.stringify(canonical(attrValue(before, a), a)) !==
+            JSON.stringify(canonical(attrValue(cur, a), a))),
     );
     if (!changed.length) continue;
     seen.add(key);
@@ -631,7 +717,11 @@ export function baseConflicts(
               .join(', ')}${added.length > 3 ? ` +${added.length - 3} more` : ''}`,
           ]
         : []),
-      ...new Set(shown.map((a) => changeDetail(a, attrForm(a, before[a]), attrForm(a, cur[a])))),
+      ...new Set(
+        shown.map((a) =>
+          changeDetail(a, attrForm(a, attrValue(before, a)), attrForm(a, attrValue(cur, a))),
+        ),
+      ),
     ];
     out.push({
       ...p,
@@ -641,6 +731,36 @@ export function baseConflicts(
     });
   }
   return out;
+}
+
+/**
+ * The entity a `set-plugin-data` change writes and the attribute path of
+ * its key, as preconditions name them (undefined: an object type we do not
+ * know).
+ */
+export function pluginDataEntity(
+  c: Rec,
+  file: Pick<ReplicaFile, 'id'>,
+): { kind: PreconditionKind; container: Uuid; id: Uuid; attr: string } | undefined {
+  const oid = c['objectId'] as Uuid;
+  const attr = pluginDataAttr(String(c['namespace']), String(c['key']));
+  const none = '' as Uuid;
+  switch (c['objectType']) {
+    case 'shape':
+      return c['pageId']
+        ? { kind: 'shape', container: c['pageId'] as Uuid, id: oid, attr }
+        : undefined;
+    case 'page':
+      return { kind: 'page', container: oid, id: oid, attr };
+    case 'file':
+      return { kind: 'file', container: none, id: file.id, attr };
+    case 'color':
+    case 'typography':
+    case 'component':
+      return { kind: c['objectType'], container: none, id: oid, attr };
+    default:
+      return undefined;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -724,6 +844,11 @@ export function capturePostconditions(
       case 'mod-page': {
         const id = (c['id'] ?? (c['page'] as Rec | undefined)?.['id']) as Uuid;
         add('page', id, id, c['type'] === 'mod-page' ? ['name', 'background'] : [ALL_ATTRS]);
+        // a new page's layers as the write left them: undoing it (deleting the
+        // page) must not take a layer someone changed since
+        if (c['type'] === 'add-page')
+          for (const oid of Object.keys(post.data.pagesIndex[id]?.objects ?? {}))
+            add('shape', id, oid as Uuid, [ALL_ATTRS]);
         break;
       }
       case 'mov-page':
@@ -750,19 +875,16 @@ export function capturePostconditions(
         add('component', '' as Uuid, c['id'] as Uuid, [ALL_ATTRS]);
         break;
       case 'set-guide':
-      case 'set-flow':
-      case 'set-default-grid': {
-        const attr = { 'set-guide': 'guides', 'set-flow': 'flows' }[c['type'] as string];
-        add('page', pageId!, pageId!, [attr ?? 'defaultGrids']);
+        // guide by guide: another guide changed since does not block this one
+        add('guide', pageId!, c['id'] as Uuid, [...GUIDE_ATTRS]);
         break;
-      }
+      case 'set-flow':
+      case 'set-default-grid':
+        add('page', pageId!, pageId!, [c['type'] === 'set-flow' ? 'flows' : 'defaultGrids']);
+        break;
       case 'set-plugin-data': {
-        const oid = c['objectId'] as Uuid;
-        const kind = c['objectType'] as string;
-        if (kind === 'shape' && pageId) add('shape', pageId, oid, ['pluginData']);
-        else if (kind === 'page') add('page', oid, oid, ['pluginData']);
-        else if (kind === 'color' || kind === 'typography' || kind === 'component')
-          add(kind, '' as Uuid, oid, ['pluginData']);
+        const ref = pluginDataEntity(c, post);
+        if (ref) add(ref.kind, ref.container, ref.id, [ref.attr]);
         break;
       }
       case 'set-token':

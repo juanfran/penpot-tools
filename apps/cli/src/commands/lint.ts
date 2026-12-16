@@ -5,6 +5,7 @@
  */
 import {
   LINT_CHECKS,
+  LINT_CHECK_ALIASES,
   lintDesignAsync,
   type LintCheck,
   type LintIssue,
@@ -45,7 +46,8 @@ export async function lint(ctx: Context, _pos: string[], v: LintValues): Promise
     ? (v.checks
         .split(',')
         .map((c) => c.trim())
-        .filter(Boolean) as LintCheck[])
+        .filter(Boolean)
+        .map((c) => LINT_CHECK_ALIASES[c] ?? c) as LintCheck[])
     : undefined;
   for (const c of checks ?? [])
     if (!LINT_CHECKS.includes(c))

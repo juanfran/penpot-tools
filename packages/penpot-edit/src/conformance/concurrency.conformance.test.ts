@@ -21,7 +21,7 @@ import { createFileInProject } from '../pages/pages.ts';
 import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv } from '../testing/conformance-env.ts';
 import type { EditOp } from '../ops/types.ts';
-import type { Shape, Uuid } from '../types.ts';
+import type { Shape, Uuid, WritePlan } from '../types.ts';
 
 const CONF = conformanceEnv();
 type Rec = Record<string, unknown>;
@@ -76,7 +76,7 @@ describe.skipIf(!CONF.enabled)('concurrent edits (real backend)', () => {
       operations: [{ type: 'set', attr: 'fills', val: [{ fillColor: color, fillOpacity: 1 }] }],
     }) as unknown as Change;
   const edit = async (ops: EditOp[]) => planEdit(await store.get(fileId), { pageId, ops });
-  const write = (plan: ReturnType<typeof planEdit>, basedOn?: number, c: PenpotClient = client) =>
+  const write = (plan: WritePlan, basedOn?: number, c: PenpotClient = client) =>
     executeWrite({
       client: c,
       store,
@@ -214,5 +214,67 @@ describe.skipIf(!CONF.enabled)('concurrent edits (real backend)', () => {
     expect(res.status).toBe('refused');
     expect(res.failedPreconditions[0]!.reason).toMatch(/\(B\) .*fills: #bbbbbb → #0000ff/);
     expect(await fillOf(b.id)).toBe('#0000ff');
+  }, 60_000);
+
+  it('plugin data: a key another session set since the read refuses the write, other keys merge (layer, page, file)', async () => {
+    const NS = 'shared/conformance';
+    const scopes = [
+      { objectType: 'shape', objectId: a.id, pageId },
+      { objectType: 'page', objectId: pageId },
+      { objectType: 'file' },
+    ] as const;
+    const pd = (s: (typeof scopes)[number], key: string, value: string) =>
+      ({ type: 'set-plugin-data', ...s, namespace: NS, key, value }) as unknown as Change;
+    const stored = async () => {
+      const f = await client.getFile(fileId);
+      const of = (o: unknown) => (o as Rec)['pluginData'] as Record<string, Rec> | undefined;
+      return [
+        of(f.data.pagesIndex[pageId]!.objects[a.id])?.[NS],
+        of(f.data.pagesIndex[pageId])?.[NS],
+        of(f.data)?.[NS],
+      ];
+    };
+    await otherSession(scopes.flatMap((s) => [pd(s, 'status', 'orig'), pd(s, 'other', 'orig')]));
+    const readRevn = (await store.get(fileId)).revn;
+    await otherSession(scopes.flatMap((s) => [pd(s, 'status', 'B'), pd(s, 'other', 'B')]));
+    const file = await store.get(fileId);
+    const { planPages } = await import('../pages/pages.ts');
+    const mine = (key: string) => [
+      planEdit(file, {
+        pageId,
+        ops: [{ op: 'set', ids: [a.id], props: { pluginData: { conformance: { [key]: 'A' } } } }],
+      }),
+      planPages(file, [
+        { op: 'set-plugin-data', pageId, pluginData: { conformance: { [key]: 'A' } } },
+      ]),
+      planPages(file, [
+        { op: 'set-plugin-data', scope: 'file', pluginData: { conformance: { [key]: 'A' } } },
+      ]),
+    ];
+    for (const [i, plan] of mine('status').entries()) {
+      const res = await write(plan, readRevn);
+      expect(res.status, `scope ${scopes[i]!.objectType}`).toBe('refused');
+      expect(res.failedPreconditions[0]!.reason).toMatch(
+        /changed by someone else since your read at revn \d+: plugin data conformance\.status: "orig" → "B"/,
+      );
+    }
+    expect(await stored()).toEqual([
+      { status: 'B', other: 'B' },
+      { status: 'B', other: 'B' },
+      { status: 'B', other: 'B' },
+    ]);
+    // a key nobody else set since the read: written, theirs kept
+    for (const [i, plan] of mine('fresh').entries()) {
+      const res = await write(plan, readRevn);
+      expect(
+        res.status,
+        `scope ${scopes[i]!.objectType}: ${JSON.stringify(res.failedPreconditions)}`,
+      ).toBe('written');
+    }
+    expect(await stored()).toEqual([
+      { status: 'B', other: 'B', fresh: 'A' },
+      { status: 'B', other: 'B', fresh: 'A' },
+      { status: 'B', other: 'B', fresh: 'A' },
+    ]);
   }, 60_000);
 });

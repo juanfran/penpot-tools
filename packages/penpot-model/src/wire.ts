@@ -24,6 +24,7 @@ import { encodePathData, type PathSegment } from './path-data.ts';
 import {
   attrSchemaFor,
   changeSchemas,
+  LEGACY_ATTR_TYPES,
   SHAPE_TYPES,
   shapeSchemas,
   wireAnnotation,
@@ -135,6 +136,29 @@ function generic(v: unknown): unknown {
   return v;
 }
 
+/**
+ * A shape attribute no schema of its type declares (carried from stored
+ * data: see schemas.ts): typed as older Penpot versions stored it when we
+ * know how and the value fits, else as it was read.
+ */
+function undeclared(attr: string, v: unknown, ctx: Ctx, path: string): unknown {
+  const s = LEGACY_ATTR_TYPES[attr];
+  if (s && v !== null && s.safeParse(v).success) return typed(v, s, ctx, path);
+  return generic(v);
+}
+
+/** An attribute value as `mod-obj` sends it. */
+function attrValue(
+  attr: string,
+  v: unknown,
+  shapeType: ShapeType | undefined,
+  ctx: Ctx,
+  path: string,
+): unknown {
+  const s = attrSchemaFor(attr, shapeType);
+  return s ? typed(v, s, ctx, path) : undeclared(attr, v, ctx, path);
+}
+
 function typed(v: unknown, s: z.ZodType | undefined, ctx: Ctx, path: string): unknown {
   if (v === undefined) return undefined;
   if (v === null) return null;
@@ -184,7 +208,7 @@ function object(v: unknown, def: AnyDef, ctx: Ctx, path: string): unknown {
 function map(
   v: unknown,
   def: AnyDef,
-  keys: 'keyword' | 'uuid' | 'string',
+  keys: 'keyword' | 'keyword-verbatim' | 'uuid' | 'string',
   ordered: boolean,
   ctx: Ctx,
   path: string,
@@ -193,7 +217,14 @@ function map(
   const out = new Map<unknown, unknown>();
   for (const [k, x] of Object.entries(v)) {
     if (x === undefined) continue;
-    const key = keys === 'uuid' ? tuuid(k) : keys === 'keyword' ? kw(toKebab(k)) : k;
+    const key =
+      keys === 'uuid'
+        ? tuuid(k)
+        : keys === 'keyword'
+          ? kw(toKebab(k))
+          : keys === 'keyword-verbatim'
+            ? kw(k)
+            : k;
     out.set(key, typed(x, def.valueType, ctx, `${path}.${k}`));
   }
   return ordered ? withTag('ordered-map', out) : out;
@@ -264,7 +295,12 @@ function shape(v: unknown, ctx: Ctx, path: string): unknown {
   if (typeof type !== 'string' || !(SHAPE_TYPES as readonly string[]).includes(type)) {
     throw new WireEncodeError(path, `unknown shape type ${JSON.stringify(type)}`);
   }
-  return withTag('shape', object(v, defOf(shapeSchemas[type as ShapeType]), ctx, path) as object);
+  const def = defOf(shapeSchemas[type as ShapeType]);
+  const out = object(v, def, ctx, path) as Record<string, unknown>;
+  const declared = def.shape ?? {};
+  for (const [k, x] of Object.entries(v))
+    if (x !== undefined && !(k in declared)) out[k] = undeclared(k, x, ctx, `${path}.${k}`);
+  return withTag('shape', out);
 }
 
 // ---------------------------------------------------------------------------
@@ -435,7 +471,7 @@ function operation(op: ObjOperation, shapeType: ShapeType | undefined, path: str
       const flags = { ignoreTouched: op.ignoreTouched, ignoreGeometry: op.ignoreGeometry };
       let val: unknown;
       try {
-        val = typed(op.val, attrSchemaFor(attr, shapeType), RAW, `${path}.val`);
+        val = attrValue(attr, op.val, shapeType, RAW, `${path}.val`);
       } catch (e) {
         // An SVG path we cannot parse: `assign` has Penpot decode it, with
         // the same touched semantics as `set` (see AssignOperation).
@@ -451,10 +487,7 @@ function operation(op: ObjOperation, shapeType: ShapeType | undefined, path: str
       for (const [k, x] of Object.entries(op.value)) {
         if (x === undefined) continue;
         const attr = toCamel(k);
-        value.set(
-          kw(toKebab(attr)),
-          typed(x, attrSchemaFor(attr, shapeType), DECODED, `${path}.value.${k}`),
-        );
+        value.set(kw(toKebab(attr)), attrValue(attr, x, shapeType, DECODED, `${path}.value.${k}`));
       }
       return {
         type: kw('assign'),
@@ -576,5 +609,5 @@ export function shapeToTransit(shapeValue: unknown): unknown {
 /** One attribute value typed as `mod-obj` `set` sends it. */
 export function attrToTransit(attr: string, val: unknown, shapeType?: ShapeType): unknown {
   const a = toCamel(attr);
-  return typed(val, attrSchemaFor(a, shapeType), RAW, a);
+  return attrValue(a, val, shapeType, RAW, a);
 }

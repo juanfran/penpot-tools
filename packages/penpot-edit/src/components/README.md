@@ -25,7 +25,7 @@ planRestoreComponent(file, componentId, { pageId? })
 
 // copies (instantiate.ts, overrides.ts, swap.ts)
 planInstantiate(file, libraryFile | null, componentId, { pageId, parentId?, x?, y?, index?, above?, below?, id? }) → plan & { copyId }  // no parentId: the above/below sibling's
-planOverride(file, copyShapeId, attrs, { positionData? })    // attrs: any shape attr + text / x / y / width / height / color (+ colorToken)
+planOverride(file, copyShapeId, attrs, { positionData?, catalog? }) // attrs: any shape attr + text / x / y / width / height / color (+ colorToken) + edit set's text style (fontFamily… via ops/props.ts; catalog = team fonts)
 planResetOverrides(file, libraries, copyHeadId)
 planDetach(file, libraries, copyHeadId)
 planSwap(file, libraries, copyHeadId, newComponentId, { libraryFileId?, keepTouched?, recolored? }) // keepTouched: switch rules; recolored: the caller recolours the new copy (paint not carried)
@@ -49,6 +49,7 @@ describeVariantSet(file, variantId)                                 // 'Nav item
 // markup helpers (refs.ts)
 resolveComponentRef(file, libraries, { component: 'Button', variant?: 'Type=Primary, State=Default', fileId? })
   → { componentId, fileId, component, variant?, warnings }
+  // a name several sets share is refused with one entry per set (id, variant count, place)
 mapOverrides(file, libraries, copyRootId, ['Label', 'Icon / Path']) → { ids, missing, ambiguous }
 
 // plumbing
@@ -155,6 +156,12 @@ changes a main also sends `mod-component` with a new `modifiedAt` for it
 (`touchComponents`, first in the changes, not undone): the library-updated
 notice of the files using the component compares that date with their sync
 date.
+A copy text whose content group is touched keeps its own size on the axes
+its grow type gives its content (auto-width: both, auto-height: height; not
+where it fills its layout parent): the main's size there is no change to sync
+(Penpot 2.20 `with-own-text-size`; 2.19 synced the main's size and its editor
+measured the text back on render, so a sync that nothing re-measured left a
+longer overridden label clipped in a copy shrunk around the main's box).
 A copy text whose box the sync moves but whose `positionData` it keeps
 (content overridden) gets its glyphs moved with the box (cleared, then
 measured, when its size changes): Penpot leaves them for the editor to
@@ -162,6 +169,21 @@ re-lay out on render; stored stale, each later reflow shifted them again
 (24 → 72 → 120 px). A `text-change-value` equal to
 the copy's content but for the editor's draft `key`s is no change (Penpot
 rewrites it and resets the text layout).
+
+Only what the main changed is synced (deliberate: Penpot's `update-attrs`
+copies every attribute on every sync). An attribute whose main value the
+write left as it was, placed relative to the main's root, is skipped
+whatever the copy shows (`priorOrigin`, from the file before the write; in
+`withComponentSync` only: a reset and a library sync compare as Penpot): a
+main that only moved (a set reflowed around a sibling variant) syncs
+nothing and its copies are not listed as synced; a fill change leaves an
+overridden copy text alone (Penpot rewrites it with `text-change-value`,
+dropping what the copy's editing stored); a hugging copy is not reset to its
+main's size for the layout to put back. When the main's text did change, the
+copy's text keeps the attrs its nodes have and the main's lack (Penpot's
+`change-text` writes `lineHeight` / `textAlign` / `textDirection` on every
+leaf; `copy-text-keys` drops them). Path data compares by its numbers
+(`M816.0,83.0` as the editor saves it = `M816,83`).
 
 ## Library sync (copies in other files)
 
@@ -247,7 +269,9 @@ PENPOT_CONFORMANCE=1 npx vitest run src/components/conformance
   variant's colour wins); (3) a copy resized from its main keeps its size
   when the new main has the old main's size, children following their
   constraints (Penpot: the new main's size on a swap; a switch sets the size
-  without moving the children); a layer the copy moved, resized or rotated
+  without moving the children, and gives a copy with fixed sizing in a layout
+  the new variant's size even then); per axis, mains of different sizes give
+  the new variant's size, fixed sizing included, as Penpot (warned); a layer the copy moved, resized or rotated
   inside it takes its constraint place instead, warned (`position / size`);
   (4) a text the copy changed itself is kept with the new main's styles and
   their text-case / decoration tokens (`text, restyled`) when the mains

@@ -357,6 +357,36 @@ describe('overrides, reset, detach', () => {
     };
   }
 
+  it('override width / height on a hugging copy switches that axis to fix (as edit resize)', () => {
+    const { file, pageId, ids } = kit();
+    const inst = planInstantiate(file, null, ids['btnComp']!, { pageId, x: 0, y: 1000 });
+    const post = apply(file, inst);
+    Object.assign(objectsOf(post, pageId)[inst.copyId]!, {
+      layoutItemHSizing: 'auto',
+      layoutItemVSizing: 'auto',
+    });
+    const plan = planOverride(post, inst.copyId, { width: 260 });
+    const after = objectsOf(apply(post, plan), pageId)[inst.copyId]!;
+    expect((after['selrect'] as Rec)['width']).toBeCloseTo(260);
+    expect(after['layoutItemHSizing']).toBe('fix');
+    expect(after['layoutItemVSizing']).toBe('auto');
+    expect(plan.warnings).toEqual(
+      expect.arrayContaining([expect.stringMatching(/sizing switched to fix/)]),
+    );
+  });
+
+  it('override width "260px" is 260; another unit is refused in one line', () => {
+    const { file, pageId, ids } = kit();
+    const inst = planInstantiate(file, null, ids['btnComp']!, { pageId, x: 0, y: 1000 });
+    const post = apply(file, inst);
+    const plan = planOverride(post, inst.copyId, { width: '260px' });
+    const after = objectsOf(apply(post, plan), pageId)[inst.copyId]!;
+    expect((after['selrect'] as Rec)['width']).toBeCloseTo(260);
+    expect(() => planOverride(post, inst.copyId, { width: '50%' })).toThrow(
+      /^props\.width: expected a number of px \(e\.g\. 260\), got "50%"$/,
+    );
+  });
+
   it('override marks the touched groups; text keeps font ids', () => {
     const c = withCopy();
     let file = c.file;

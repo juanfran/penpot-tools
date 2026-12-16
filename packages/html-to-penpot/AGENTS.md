@@ -29,7 +29,9 @@ omitted = appended = on top), `rootName`, `rootPosition` (else placed right
 of `existingObjects`, else 0,0), `existingObjects` (page objects), `wrap`
 (`auto` | `never`), `preserveIds`, `penpotBaseUrl` + `penpotToken` +
 `fontCatalog` + `textRenderer` (fonts and text measurement from the
-instance), `tokens` (the file's tokens: see Tokens), `typographies`
+instance), `renderer` (what angled linear gradients are stored for;
+default `textRenderer`, else `wasm`: see Visuals), `tokens` (the file's
+tokens: see Tokens), `typographies`
 (the file's library typographies, `{ fileId, typographies }`), `tokensCss`,
 `fontsCss`, `autoLoadFonts`, `background`, `maxWidth/Height` (the measuring
 viewport), `cssParent` (page box of the plain board the top-level elements
@@ -49,7 +51,11 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
    _authored_ width/height/min/max/flex-basis/line-height/grid templates
    (CSSOM rules by specificity + inline; `var()` substituted from the
    element's custom properties as Chromium does, so a property's name never
-   decides: `var(--w-2)` holding `100%` stretches), and for text elements the styled
+   decides: `var(--w-2)` holding `100%` stretches; a caller's
+   `<style data-penpot-defaults>` (`DEFAULTS_ATTR`, the markup import's
+   unstretched variants) counts as authored below every author rule and
+   inline style, never as a token source; `data-penpot-walker` sheets are
+   not authored at all), and for text elements the styled
    runs, line count and natural width. The preflight leaves `line-height`
    at the browser's `normal`; for a text whose computed line height is
    `normal` the walker records the line box Chromium used per paragraph
@@ -114,15 +120,16 @@ go into: positioned ones keep their CSS coordinates in it, see Root),
 
 ## Element → shape
 
-| HTML                                                  | Penpot                                                                                                                                                                   |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| element with element children                         | `frame` (`data-type="group"` → `group`: no visuals, union box)                                                                                                           |
-| text, `<br>`, inline `<b> <em> <a> <u> <s> <span>`…   | one `text`, one leaf per styled run                                                                                                                                      |
-| block of plain `<p>`s (no box, margins or attributes) | one `text`, one paragraph each                                                                                                                                           |
-| text leaf with box visuals (bg/border/shadow)         | flex `frame` + `"<name> text"` child (`build/chip-split.ts`)                                                                                                             |
-| empty leaf                                            | `rect` (`data-type`: `circle`, `frame`); empty flex/grid → board                                                                                                         |
-| `<img data-penpot-media-id>`                          | `rect` with `fillImage` (`data-type="image"` → `image` shape)                                                                                                            |
-| inline `<svg>`                                        | board with the svg box (no fill, clips like the svg) of `path`/`rect`/`circle` placed by the viewBox (penpot-geom `svgToShapeSpecs`); `data-type="group"` → legacy group |
+| HTML                                                  | Penpot                                                                                                                                                                                                                |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| element with element children                         | `frame` (`data-type="group"` → `group`: no visuals, union box)                                                                                                                                                        |
+| text, `<br>`, inline `<b> <em> <a> <u> <s> <span>`…   | one `text`, one leaf per styled run                                                                                                                                                                                   |
+| block of plain `<p>`s (no box, margins or attributes) | one `text`, one paragraph each                                                                                                                                                                                        |
+| text leaf with box visuals (bg/border/shadow)         | flex `frame` + `"<name> text"` child (`build/chip-split.ts`)                                                                                                                                                          |
+| empty leaf                                            | `rect` (`data-type`: `circle`, `frame`); empty flex/grid → board                                                                                                                                                      |
+| `<img data-penpot-media-id>`                          | `rect` with `fillImage` (`data-type="image"` → `image` shape)                                                                                                                                                         |
+| inline `<svg>`                                        | board with the svg box (no fill, clips like the svg) of `path`/`rect`/`circle` placed by the viewBox (penpot-geom `svgToShapeSpecs`), unnamed ones `<svg name> path` (`… path 2`); `data-type="group"` → legacy group |
+| `<svg data-type="path">` (one shape)                  | that shape alone; in a flex/grid board its layout-item margins add the viewport's space around the drawing, so it lays out with the svg's box (`keepSvgBox`; an axis not fixed by `data-sizing`: the bounds, warned)  |
 
 Inline children with `data-name`/`data-id`/`data-type` stay layers of their
 own unless loose text surrounds them; `data-type="text"` forces one text.
@@ -197,7 +204,19 @@ inward (and becomes `layoutItemMargin` inside a layout).
 
 - Fills: every `background-image` layer (linear/radial; angles and radii
   exact for the box) then `background-color` — Penpot paints `fills[0]` on
-  top. `url()`, conic, `background-size`, repeating → warnings.
+  top. `url()`, conic, `background-size`, repeating → warnings. Gradient
+  fills carry `fillOpacity: 1` (as the editor stores them). A transparent
+  stop keeps its colour at opacity 0 (`rgba(105,17,212,0)`); the
+  `transparent` keyword (computed `rgba(0,0,0,0)`) takes its neighbour's
+  colour, two stops at its offset between two colours: browsers interpolate
+  premultiplied (its colour never shows), Penpot does not (black would fade
+  through grey). Same in the markup patch, which parses gradients here.
+  Penpot's two renderers draw a linear gradient's handles differently on a
+  non-square box (SVG in the unit box, WASM in pixels): with
+  `renderer: 'svg'` the handles are stored so the SVG renderer draws the
+  CSS angle (the converter's `linearToBoxUnits`; it reads them back with
+  `ConverterContext.renderer`), inline `<svg>` gradients too. Radials draw
+  the same in both.
 - Strokes: border → `inner` (per-side widths → `strokeWidthTop/Right/Bottom/Left`,
   Penpot's `stroke-per-side`; mixed colours warned), outline → `outer`,
   `box-shadow: [inset] 0 0 0 N` → `outer` / `inner`. Other box-shadows →
@@ -336,18 +355,35 @@ written on N boards with a border: …`), not one per board. The markup
   (`layout_data.cljc`); real files show `row-reverse` children with ascending
   x (first = leftmost), i.e. CSS `row-reverse`'s reversed DOM.
 - Grid: tracks from the authored template (`repeat`, `fr`, `%`, `auto`;
-  `minmax` → its max, warned); CSS placement re-run (explicit lines, spans,
-  `grid-template-areas` → `position: 'area'` cells, sparse auto flow); cells
-  tile the whole grid (free slots get empty `auto` cells); implicit tracks
-  from `grid-auto-rows/columns` (no authored rows: every row is implicit,
-  `auto` by default, so a card that gets a line grows its row; not the px
-  Chromium resolved); `justify-items`; per-cell align/justify-self.
+  `minmax` → its max, warned); item placement re-run as Chromium runs it
+  (`layout/grid-placement.ts`: integer / negative / named lines — `[name]`s
+  and areas' `-start` / `-end` —, `span N` / `span name`, conflict
+  handling, `order`, sparse and dense flow, row- / column-locked items, and
+  Chromium's auto-placement cursor, which skips to the end of the
+  earliest-ending item on a new row; placement needs only track counts and
+  names, never sizes); `grid-template-areas` → `position: 'area'` cells;
+  cells tile the whole grid (free slots get empty `auto` cells); implicit
+  tracks from `grid-auto-rows/columns` (pattern repeated; no authored rows:
+  every row is implicit, `auto` by default, so a card that gets a line grows
+  its row; not the px Chromium resolved), also **before** the explicit grid
+  (lines past its start: Penpot numbers them from 1). Tracks the authored
+  template does not have are warned (`… has 3 columns, the items need 4`),
+  and so is a track count other than the one Chromium computed (its
+  computed template lists every track). Overlapping explicit
+  items share the first one's cell (warned: Penpot cells cannot overlap).
+  `justify-items`; per-cell align/justify-self.
+  `grid-placement.integration.test.ts` diffs every item's cell against
+  Chromium's layout (random grids, seeded).
 - Children of flex/grid boards (`layout/layout-item.ts`): fill (grow,
   stretch — also across wrapped lines: Penpot's `fill` takes the line's
   cross size like CSS stretch —, `100%` / `stretch` on either axis) · fix
   (authored length, any other `%`, leaves, SVGs, absolute, a board its min size holds — a `min-height: 100vh` hero: Penpot
   hugs ignoring the min) · auto (hug);
-  min/max, margins (negative ones too), `align-self`, `position:absolute` →
+  min/max (px; a `%` one on a `fill` axis is resolved against the parent's
+  content box and noted; on a fixed axis the box is the clamped size, noted
+  when the `%` holds it; `width:<px>; max-width:100%` clamped across a flex
+  line or in a grid cell is `fill` capped at the length, as it behaves in
+  CSS), margins (negative ones too), `align-self`, `position:absolute` →
   `layoutItemAbsolute`, `z-index` → `layoutItemZIndex`. Absolute / fixed
   elements keep Chromium's box. The walker records their containing block
   (`MeasuredNode.containingIndex`: positioned ancestor, or one with a
@@ -422,6 +458,45 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
   The markup import adds the editor's own rule on top (`hugAxesToFix`):
   a created board that ends up hugging around `fill` children (copies sized
   after the build) is fixed at its measured size, one note.
+- **Fill shares** (`layout/fill-shares.ts`, after the sizings are final):
+  Penpot grows main-axis `fill` items by equal shares from their min size
+  (both layouts), CSS from their flex-basis by flex-grow, freezing the ones a
+  min / max clamps. Per flex board that does not hug its main axis, the
+  browser's sizes are compared with Penpot's sharing (on the browser's
+  content box): when they differ, the `fill` items held at their min that
+  Penpot would draw larger become `fix` at the measured size (kept only when
+  it makes nothing worse; a `flex:1` sidebar with `min-width:300px` beside a
+  `flex:1` main: 200 / 300, not 100 / 400), warned per board: they no
+  longer stretch when the board grows (CSS grows them again past the min),
+  with the size `fill` would give. An item held at its max is never fixed
+  (a fixed max does not shrink with the board and starved its fill siblings
+  to 0.01 on a later resize: verifier B5 F1); an item Penpot already sizes
+  as the browser stays `fill`. What still differs (unequal flex-grow, a
+  basis, an inactive min, a held max) keeps `fill` and is warned per board
+  with both sizes.
+  A wrapping board is compared line by line: the browser's lines read from
+  its boxes (an item that does not continue the flow starts one), Penpot's
+  broken in layout order by each child's min size (`fill`) or size, margins
+  and gaps (past the main space by 0.01 WASM / 0.5 CLJS); lines that differ
+  are warned with both. `data-sizing` is never changed. The markup patch
+  runs the same check (`resolveBoardFillShares`, exported) on the boards it
+  changes the layout of. Both sharings (`penpotFillShares`, and
+  `cssFillShares`: CSS's for `flex:1` items in a given box) live in
+  penpot-geom `flex-shares.ts`; penpot-edit's `lint/fill-shares.ts` uses them
+  after any write that re-lays out an existing board (an `edit resize`, …),
+  where no browser measured the new size.
+- **`align-items: stretch` → `start`** (`layout/stretch-align.ts`, after
+  the sizings are final): Penpot's CLJS layout (the SVG renderer, a
+  profile's default) places a `stretch` board's items without their
+  cross-start margin and hugs an item that is `fill` on its main axis as
+  0.01 across (`positions.cljc`, `bounds.cljc`), so a hugging row of
+  `flex:1; margin:12px` cards collapsed to 0.01 px. Both Penpot layouts draw
+  `start` as `stretch` otherwise (only `fill` stretches), so a board with
+  such an item (a cross-start margin; a main-axis `fill` item not `fill`
+  across, in a board hugging across) is stored `start`. The editable markup
+  shows `align-items:flex-start` and `align-self:stretch` on the `fill`
+  items; a markup patch that gives such an item a margin does the same to
+  its board (warned). `stretchAlignQuirk` is exported for it.
 - **Transformed items** of flex/grid boards (rotate, flip, scale,
   translate): CSS lays them out by their untransformed box, Penpot by their
   transformed bounds. The item becomes `<name> (layout box)`: an unrotated,
@@ -441,7 +516,11 @@ to "Bell" …`): Penpot has no containing blocks, the shape sits in its
   line _and_ on its End group (or move the items back and delete the group).
 - Empty flex/grid boards hug where CSS sized them from their (empty)
   content, so children added later grow them; authored sizes stay fixed.
-- Positions and sizes are Chromium's (after text fitting).
+- Positions and sizes are Chromium's (after text fitting). An authored px
+  size Chromium shrank is put back only for a flex item on its parent's
+  main axis (Penpot does not shrink a `fix` item) without a smaller
+  authored `max-*`: a `max-width` / `max-height` clamp keeps the browser's
+  box.
 
 ## Root
 
@@ -540,7 +619,8 @@ slot), which takes the board's size in the layout pass.
 
 Every CSS value or element not mapped exactly is reported, grouped per
 element (`"Name": a; b.`), plus walker warnings (orphan text, sandbox
-blocks), occlusion and tight-flex-row warnings. Tight-flex counts Chromium's
+blocks, `::before` / `::after` that draw something — their content, or the
+size and paint of an empty box — one line naming up to five elements), occlusion and tight-flex-row warnings. Tight-flex counts Chromium's
 line boxes (a stretched one-line text does not warn). Occlusion is one line
 per covering layer and skips a positioned (absolute/fixed) overlay over
 in-flow content (a modal); two positioned layers stacked still warn.

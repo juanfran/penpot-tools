@@ -76,3 +76,273 @@ Preconditions:
 - The copies' children keep the mains' names (`Choose plan label`), so those
   names are no longer unique on the page after this journey: address them
   with a selector (`path`, `within`), not `${shape:…}`.
+- Proof run 2026-12-16, `70a7281` (evidence
+  `tmp/verify/designer-report/70a7281/final`, run
+  `20261216-000600-undo-slice`; editor-side sync `editor-sync-probe.mjs
+<teamId> <fileId> <pageId> <mainTextId> <copyTextId> <text> <out.png>`
+  registers a write plugin, sets the main text through the plugin API and
+  reads the copy): `override` with `fontFamily` (team font uploaded through
+  `upload_media`), `fontSize`, `fontWeight`, `lineHeight`, `letterSpacing`
+  stores `touched: [content-group, text-content-attribute]`; a later main
+  text change (MCP `edit set text`, and Penpot's own editor sync) reaches the
+  copy and keeps its style (PASS). `textAlign` is refused with a pointer to
+  write_markup; `textDecoration`, `textTransform`, `typography` are refused
+  with "did you mean text, x?" (MEDIUM); `color` on a text recolours
+  nothing (warned). Undo of `components create` after a copy was
+  instantiated removes the component and leaves the copy pointing at it
+  (Penpot `debug.validate()`: `component-not-found`, HIGH); after a later
+  rename of the main, or a child edit of a `data-main` import, main and
+  component are both kept (PASS).
+
+## Copy widths, variant-set duplicate, sync of longer copy texts (ppv probe)
+
+Entry points: `write_markup` import with `data-component` + `style="width:260px"`;
+`get_html({shapeId, editable:true})` → change the copy's `width:` → `write_markup`
+patch; `edit` `resize`; `components` `override {props:{width}}`; `edit`
+`duplicate` on a variant set container; a main edited with `edit set` while
+copies carry longer text overrides. Driven with `ppv mcp` one call at a time
+(run `20261214-195406-comp` in `tmp/verify/designer-report/2ef4bd4/C/`):
+import a `data-variants="PTP Button"` set (Kind × Size) plus five copies in a
+column, then each call above; `$P snapshot` after each, `$P render`,
+`$P editor`. Editor oracle for the two cases:
+`PENPOT_CONFORMANCE=1 … npx vitest run src/components/conformance/components.conformance.test.ts -t "overridden with a longer text|variants"`
+from `packages/penpot-edit` with a throwaway project (`create-project`).
+
+Gotchas:
+
+- `ppv render` and `edit` default to the run's page: rename a copy on
+  another page and `move-to-page` it to Page 1 to render it.
+- A hugging copy fixed at 260 by import, patch (`data-sizing="auto auto"`
+  kept, only `width:` changed) and `edit resize` (warned "sizing switched to
+  fix") stores `layoutItemHSizing: fix`, width 260. `components override
+{props:{width:260}}` writes only `touched: geometry-group` and the layout
+  re-hugs it (no warning) at `2ef4bd4`.
+- `edit set {width}` is refused with a pointer to `resize`.
+- `edit duplicate` on a set makes a new container and one new component per
+  variant (same name, properties; mains `variantId` = new set). Both sets are
+  then named alike: by-name `instantiate` / `rename-variant-set` are
+  ambiguous and `rename-variant-set` does not take the set id the duplicate
+  warning prints; a variant's component id (from `list_assets`) works.
+- Sync of a main padding / label font change keeps an overridden auto-width
+  copy label at its own measured width (253 px at 16 px) and the copy re-hugs
+  (301). Penpot 2.19.5's editor shrinks it instead (known diff `<2.20`).
+- Last proof run (2026-12-14, `2ef4bd4`): import/patch/resize 260 pass,
+  override width fail (silent), duplicate pass (+ conformance), sync pass
+  (+ conformance), `EDITOR PASS`.
+- Proof run (2026-12-15, `c1c8e65`, run `20261215-153323-comp` in
+  `tmp/verify/designer-report/c1c8e65/C/`; markup in `…/C/fx/button-set.html`,
+  `fx/import2.html`; `node …/C/dump.cjs <snapshot> '<name regex>'` prints
+  each copy's width, sizing, touched and label): 260 by inline style,
+  `<style>` class, patch, `components override` (now warned "sizing
+  switched to fix"), `edit resize`, absolute and in a stretch column all
+  store `fix` 260; they keep it through a main padding/font sync and the
+  editor leaves them alone on open (`revn` unchanged). A Tailwind class
+  (`w-[260px]`) is ignored with no warning (no stylesheet: documented).
+  `switch-variant` on a 260 copy keeps 260 but warns `width … not kept`.
+- Duplicate: `rename-variant-set` / `instantiate` / `data-component` take
+  the set id the warning prints; by name, two same-named sets are refused
+  with the 12 variant-component ids, not grouped by set. The duplicate lands
+  at the original's width + 50 (as the editor), over any board there, and
+  the answer gives no position. `add-variant`, `switch-variant` into the
+  duplicate, a main edit syncing only the duplicate's copies, `undo` (removes
+  its components) and `dryRun` (`revn`, journal unchanged) pass.
+- Conformance at `c1c8e65` on ppv (throwaway `create-project`, deleted):
+  `-t "variants|longer text"` 5 passed.
+- Proof run (2026-12-15, `8ca3e6f`, runs `20261215-164125-comp` and
+  `20261215-164312-sync` in `tmp/verify/designer-report/8ca3e6f/C/`; markup
+  `…/C/fx/set.html`, `fx/copies.html`, `fx/sync-copies.html`; copies with
+  `node …/C/dump.cjs <snapshot> '<name regex>'`): 260 by inline style,
+  `<style>` class, patch (width only), `edit resize`, `components override`
+  (warned), a new copy inside a patch and `data-component=<set id>` all store
+  `fix` 260; a `w-[260px]` class is now warned (no `<style>` rule selects
+  it); the unchanged round trip writes nothing; `EDITOR PASS`, `revn`
+  unchanged on open. `min-width:260px` on a hugging copy stores
+  `layoutItemMinW 260` but lays it out at its content width (145) with no
+  warning: Penpot 2.19.5 ignores min/max on hug boards, Penpot develop
+  (`033a5859db`, 2026-12-10) clamps them.
+- Switch-variant parity with the editor (twin copies, the editor's
+  `variants_switch` through `npx tsx …/C/editor-emit.mts <runDir> svg
+'<event js>'`): between variants of different width both end `fix` at the
+  new variant's width (134); between same-width variants the editor drops
+  the 260 (103) and ours keeps it, the documented deviation
+  (`docs/penpot-deviations.md` "Keep-touched: size").
+- Sync with copies overridden by the editor (the official MCP's path):
+  `npx tsx …/C/editor-override.mts <runDir> svg|wasm '<text>' <copy names>`
+  sets the label as the plugin API's `text.characters` does
+  (`update-shapes` + `change-text`; `INSTANTIATE=<componentId>,x,y` makes
+  an editor copy first). SVG editor: label 283 px, `touched` content only;
+  wasm editor: geometry touched too. A main fill, padding and label
+  font-size change through `edit set` keeps each label at its own measured
+  width (re-measured at 18 px: 364) and the copy re-hugs; render shows the
+  whole text; `revn` unchanged when the editor opens. Each sync also
+  rewrites the overridden label's `content` of copies whose main only moved
+  (dropping the editor's leaf `lineHeight`/`textAlign`; no visual change).
+- Duplicate: works, warns where it landed and how to rename; by-name
+  `instantiate` refuses listing each set id; `data-component` by an
+  ambiguous name makes plain layers, warned with the ids. `edit duplicate`
+  with `name` on a variant set is refused `internal: the plan would break
+the layer tree … variant main …: it and its component must carry the
+set's name` (the container is renamed, its mains are not). Undo of a
+  duplicate used by later writes is refused (50 precondition lines);
+  undone right away it removes the set and its components.
+- Proof run (2026-12-15, `9044ad3`, runs `20261215-201057-comp` and
+  `20261215-201502-sync` in `tmp/verify/designer-report/9044ad3/C/`; markup
+  `…/C/fx/set.html`, `copies.html`, `extra.html`, `basis.html`,
+  `copystyle.html`, `sync-copies.html`; `…/C/id.sh <snapshot> <name>` prints
+  ids, `…/C/lab.cjs <snapshot> <names>` the copies' label content, `…/C/m.sh
+<run> <tool> '<json>'` one MCP call with its answer): 260 by inline style,
+  `<style>` class, patch (width only), a new copy in a patch, `edit resize`
+  (warned), `components override` (warned), a top-level copy and a copy in a
+  row all store `fix` 260; `w-[260px]` and `min-width` are warned; `edit set
+{width}` is refused with a pointer to `resize`. `flex:0 0 260px` /
+  `flex-basis:260px` on a copy stays hugging with no warning (a plain board
+  honours it), and `padding` on a copy root is dropped silently: the root's
+  override call passes `warnRest: false` (`packages/markup/src/instances.ts`
+  `authored` reads only `width`; `layerAttrs(…, false)` for the root).
+- Duplicate with `name` renames the container, its mains and components
+  (`{name} {index}` with `count`); `instantiate` / `add-variant` /
+  `add-variant-property` / `switch-variant` into the duplicate /
+  `rename-variant-set` (by name and by set id) / a duplicate main edit
+  syncing only its own copies all pass; an unnamed duplicate makes by-name
+  `instantiate` refuse (both set ids) and `data-component` warn ("created
+  as plain layers"); undo right away removes the set and its components;
+  `EDITOR PASS`, `revn` unchanged on open.
+- Sync: copies overridden by our MCP, by the SVG editor and by the wasm
+  editor (`editor-override.mts … wasm`, geometry touched on copy and label)
+  keep each label's measured width through an icon recolour (patch of the
+  main), padding + font-size, label colour and padding + fill changes; the
+  copies re-hug and the render shows the whole text. A main `reorder` syncs
+  nothing; label `content` of overridden copies is left byte-identical by a
+  padding/fill sync. Conformance on ppv (throwaway `create-project`,
+  deleted): `-t "variants|longer text"` 6 passed.
+- Proof run (2026-12-15, `284a4b8`, runs `20261215-212100-comp` and
+  `20261215-212818-consumer` in `tmp/verify/designer-report/284a4b8/C/`;
+  markup `…/C/fx/set.html` (Kind × Size, nested icon), `copies.html`,
+  `sync.html`, `edge.html`, `consumer.html`; `node …/C/mk.cjs <html> <out.json>
+[import|patch]` wraps markup as args, `…/C/m.sh <run> <tool> '<json>|file'`
+  one call with its answer, `node …/C/dump.cjs <snapshot> '<regex>'` each
+  copy's width / sizing / touched / label). 260 by inline style, `<style>`
+  class, `16.25rem`, `box-sizing:border-box`, `flex:0 0 260px`,
+  `flex-basis:260px`, top-level absolute, patch (width only), a new copy in a
+  patch, `edit resize` (warned), `components override {width:260}` (warned)
+  all store `fix` 260; `w-[260px]` and `min-width` warned; a 260 copy with a
+  too-long label warned (sticks out). `components override {width:"260px"}`
+  is refused with ~85 `expected a number, got null` lines and no hint that
+  the value must be a number (`"260"` works; `edit resize` names it).
+- Editor-made overrides without a helper file: `npx tsx …/C/ed.mts <runDir>
+'<js>'` opens the workspace (dev build exposes `app.*`, `cljs.core`) and
+  evaluates, e.g. the plugin `characters` path
+  `app.main.store.emit_BANG_(app.main.data.workspace.shapes.update_shapes(cljs.core.vector(cljs.core.uuid(id)), s=>cljs.core.update(s, cljs.core.keyword("content"), c=>app.common.types.text.change_text(c, "…"))))`
+  or `…libraries.instantiate_component(fileUuid, compUuid, app.common.geom.point.point(x,y))`.
+  Sync (main fill, padding + label font-size, patch of padding + label
+  colour) and cross-file `library sync-consumers` keep editor- and
+  MCP-overridden labels at their measured width; copies re-hug; renders show
+  the whole text; `revn` unchanged on editor open. Right after many API
+  writes the editor canvas can show stale board thumbnails for ~15 s+
+  (Penpot's own render is the proof).
+- Duplicate (unnamed and `name`), by-name `instantiate` refused listing both
+  set ids, `rename-variant-set` by set id, `add-variant`,
+  `add-variant-property`, `instantiate`, `swap` into the duplicate, a
+  duplicate main edit syncing only its copies, markup copies of the named
+  duplicate, `dryRun` (journal unchanged) and undo right away all pass.
+- Proof run (2026-12-15, `ff30c4f`, runs `20261215-220215-comp-width`,
+  `20261215-220419-comp-sync` (published as a library) and
+  `20261215-220921-consumer` in `tmp/verify/designer-report/ff30c4f/C/`;
+  markup `…/C/probes/comp-seed.html`, `comp-copies.html`,
+  `sync-copies.html`; `python3 …/C/probes/shapes.py <snapshot> <names…>`
+  prints width / sizing / touched, `python3 …/C/probes/fit.py <snapshot>`
+  checks every copy's text fits its root, `python3 …/C/probes/comps.py
+<snapshot>` lists components / sets). 260 stored `fix` by inline style,
+  `<style>` class, a variant copy, top-level absolute, patch (`width:` only,
+  `data-sizing="auto auto"` left), `edit resize` (warned), `components
+override {width: 260 | "260px" | "260"}` (warned); `"16.25rem"`, `"50%"`,
+  `"fill"` refused with `expected a number of px (e.g. 260)`; `min-width`
+  and `w-[260px]` warned with the fix. Render and editor (`revn` unchanged)
+  keep every 260.
+- Editor-made copies through the Plugin API without UI clicks:
+  `node …/C/probes/editor-eval.mjs <fileId> <pageId> <js file> [png]` opens
+  the workspace and evaluates; the JS takes
+  `app.plugins.api.create_context(app.plugins.register.mcp_plugin_id)` as
+  `penpot` (the official MCP's own API: `comp.instance()`,
+  `text.characters = …`, `penpot.library.connected.find(l => l.name === …)`
+  — `connected[0]` is the file itself). Main padding + fill, font size, and a
+  patch of padding + font size + main text re-hug every MCP- and
+  editor-overridden copy (fit.py 0 bad), same file and `sync-consumers`; the
+  render shows whole texts; editor open leaves `revn` and widths alone.
+- Duplicate with `name` and without; by-name `instantiate` after an unnamed
+  duplicate refused listing both set ids; `instantiate` + `switch-variant` +
+  `override` text, `add-variant`, `add-variant-property`,
+  `rename-variant-set` by set id, a markup copy of the renamed set, import of
+  a new variant into it (`target` = set id): pass. The editor's Plugin API
+  lists the duplicate as a variant set with its properties and instantiates
+  it; `revn` stays put with the editor open. Undo of an unnamed duplicate
+  removes the set and its 4 components.
+- Proof run (2026-12-16, `df29ad4`, runs `20261215-230341-comp` and
+  `20261215-230929-consumer` in `tmp/verify/designer-report/df29ad4/C/`;
+  markup `…/C/fx/set.html` (Kind × Size, nested icon, tokens),
+  `fx/copies.html`, `fx/rowset.html`; `python3 …/C/cp.py <snapshot>` prints
+  each `c-*`/`d-*`/`e-*` copy's width, sizing, touched and label,
+  `python3 …/C/fit.py <snapshot>` lists texts sticking out of their copy,
+  `python3 …/C/dump.py <snapshot> '<root regex>'` a top-level tree,
+  `node …/C/mkpatch.cjs <read.md> <out.json> real 'old=>new'` a patch from a
+  read, `node …/C/probes/editor-eval.mjs <fileId> <pageId>
+…/C/probes/js-ed-copies.js` makes editor copies with long text through the
+  plugin API (variants: `comp.variants.variantComponents()`). Variants of
+  an imported set hug at their own size (S 73×24, M 104×36 in a column set;
+  a row set's S chip 36×18 next to an L 71×41; `width`, class
+  `align-self:stretch`, inline `align-self:stretch`, `width:100%` stay fix /
+  fill). 260 stored `fix` by inline style, `<style>` class, `16.25rem`,
+  `width: 260px ;`, `flex:0 0 260px`, absolute top level, patch (width only,
+  `data-sizing="auto auto"` left), `edit resize` (warned), `components
+override {width: 260 | "260px" | "260"}` (warned); `w-[260px]` and
+  `min-width` warned with the fix; `"16.25rem"` refused (`expected a number
+of px`); `instantiate {width}` refused (unknown field); `edit resize
+{width:"260px"}` refused (must be a number). Sync (`edit set` padding + font
+  size, patch of the main's padding, `sync-consumers` to a linked file) keeps
+  every 260 and re-hugs MCP-, markup- and editor-overridden long labels
+  (`fit.py` 0 bad); renders show whole texts. Duplicate (`name`, unnamed,
+  selector + `count`) then `instantiate`, `add-variant-property`,
+  `add-variant`, `swap` into it, `set-variant-property`,
+  `rename-variant-set` by set id, markup copies, import into it (`target`),
+  a main edit syncing only its copies: pass; by-name ambiguity refused /
+  warned with both set ids; `dryRun` leaves the journal alone; undo right
+  away removes it. Conformance on ppv (throwaway project, deleted): `-t
+"variants|longer text|own size"` 6 passed. `EDITOR PASS`, `revn` and
+  widths unchanged on open.
+- Proof run 2026-12-16, `6149260` (evidence
+  `tmp/verify/designer-report/6149260/final2`, runs `*-s1-comp-undo`,
+  `*-s1b-comp-undo`, `*-s4-override`, `*-s5-regress`, `*-s7-lib`; scenarios
+  `probes/s1-components.mjs`, `s1b.mjs`, `s4-override.mjs`, `s4b-pointers.mjs`,
+  `s4c.mjs`, `s5-regress.mjs`, `s7-lib.mjs`; editor check `probes/ev.mjs <run>`
+  runs Penpot's `debug.validate()` per page, `ev-consumer.mjs` for a second
+  file). PASS: undo of an import with `data-main` (or `components create`)
+  after copies on the same page, on another page and via markup
+  `data-component` keeps component + main ("3 copies still use it … kept,
+  with its main"), revn unchanged, `debug.validate()` 0 errors; with no
+  copies, or copies deleted / undone first, the undo removes it fully.
+  `override` fontFamily / fontSize / fontWeight / lineHeight / letterSpacing
+  stored on the copy's text (touched `text-content-attribute`), main text
+  change still reaches it; textDecoration / textTransform / textAlign
+  refused → write_markup (followed: patch on the copy works), typography →
+  library apply-typography (works on the copy). FAIL (medium): a library
+  component whose copy lives in another (linked) file is purged by undo of
+  its creation; the consumer's `debug.validate()` reports
+  `component-not-found` + `ref-shape-not-found`.
+- Proof run 2026-12-16, `c95ec9d` (evidence
+  `tmp/verify/designer-report/c95ec9d/final3`, runs `*-s2-comp`,
+  `*-s2b-comp`; scenarios `probes/s2-comp.mjs` (shared library L, consumer
+  C made with `pages create-file` + `library link` + `instantiate
+libraryFileId`, unshared U, all in the run's project), `s2b-comp.mjs`,
+  `s6-steer.mjs`; editor `probes/ev-file.mjs <run> <fileId> <label>`).
+  PASS: in a shared library, undo of `components create` (no consumer, and
+  with a linked consumer's copy) and of an import with `data-main` keeps
+  component + main ("this file is a shared library: files linking it may
+  use the component, so it is kept with its main (delete it with edit
+  delete…)"); consumer revn unchanged, `debug.validate()` 0 errors in L and
+  C. Unshared: no copies → undo removes the component and the main flags
+  (board back to plain), a `data-main` import is removed whole; copy on the
+  same page, on another page (instantiate or markup `data-component`) →
+  kept with its main ("1 copy still uses it"); copy deleted first →
+  removed fully. Undo of `instantiate` after renaming the copy keeps it
+  whole. The steer "delete it with edit delete" is refused once ("Pass
+  force: true") then soft-deletes (`deleted: true`, validate clean).

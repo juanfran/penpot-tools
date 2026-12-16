@@ -133,7 +133,7 @@ export const GUIDE_TOPICS = {
   },
   comments: {
     title: 'Comment threads',
-    when: 'comments ops: pins, refs, mentions, no undo',
+    when: 'comments ops: pins, refs, mentions, undo',
   },
 } as const;
 
@@ -145,9 +145,8 @@ const topicIndex = (Object.keys(GUIDE_TOPICS) as GuideTopic[])
 
 const WRITE_GUIDE = `# Writing to Penpot
 
-Every write goes through one engine: it plans minimal changes, checks that
-the layers it touches did not change since they were read (per-layer
-preconditions), validates them, sends them, and journals their inverse.
+One engine plans every write as minimal changes, checks them against what
+changed since your read, validates and sends them, and journals the inverse.
 
 - Every write answers: status, \`writeId\`, \`revn\`, a diff (\`+\` created,
   \`~\` modified [attributes], \`-\` deleted, \`↕\` moved, with layer paths),
@@ -165,9 +164,9 @@ preconditions), validates them, sends them, and journals their inverse.
 - Someone else may edit at the same time (a designer in Penpot, another
   agent). Each write is checked against what changed since your last read of
   what it touches (get_html / get_screenshot of it, of a parent or of the
-  page; tokens: get_page_tokens; find, lint and get_page_overview do not
-  count; \`basedOn: <revn>\` names another read): an attribute it
-  touches that someone else changed since is refused with old → new
+  page; tokens: get_page_tokens; find, lint and outlines do not count;
+  \`basedOn: <revn>\` names another read): an attribute it touches that
+  someone else changed since is refused with old → new
   (\`changed by someone else since your read\`). Re-read, decide again and
   resend, or resend with \`basedOn\` = the revn it gives to write over it.
   Their other edits are kept and yours goes on top. A markup patch is checked
@@ -192,14 +191,14 @@ ${topicIndex}
 | --- | --- |
 | New screen / component from HTML | \`write_markup\` (import) |
 | Edit text, colours, spacing, layout, add/remove/reorder layers | \`get_html({editable:true})\` → \`write_markup\` (patch) |
-| Move, resize, rotate, duplicate, group, rename, delete, bulk changes by selector | \`edit\` |
+| Move, resize, rotate, duplicate, group, rename, delete, bulk changes by selector; to another page / file | \`edit\` |
 | Find layer ids | \`find\`, \`get_page_overview\` |
 | Screens built from components (copies + overrides) | \`write_markup\` with \`data-component\` |
 | Which component to use, its variants | \`list_assets({kind:'components', query})\` |
 | Components, variants, swaps, resets | \`components\` |
 | Token sets, themes, tokens; apply a token | \`tokens\` |
 | Library colours / typographies | \`library\` |
-| Pages; files (new, duplicate, move, delete); saved versions | \`pages\` |
+| Pages, files, projects, teams; saved versions | \`pages\` |
 | Comment threads (ask / answer people) | \`comments\` |
 | Images | \`<img src>\` / \`url()\` in markup (uploaded); \`upload_media\` |
 | Check the result | \`lint\`, \`get_screenshot\` (\`region\` = a full-scale slice of a long page) |
@@ -242,7 +241,7 @@ Dialect (it is the converter's own output; the rest: \`penpot://guide/markup\`):
 - Geometry: \`position:absolute;left;top\` inside plain boards (no flow in
   Penpot: a new static element stays where CSS flow puts it; \`fixed\` =
   \`absolute\`, warned), flex/grid placement inside layout boards (a new grid
-  child: next free cell, or its \`grid-row\`/\`grid-column\`),
+  child: its \`grid-row\`/\`grid-column\`, else where CSS auto-placement puts it),
   \`transform:translate(x,y)\` for page-level layers.
 - \`prune: true\` deletes layers of the target missing from the markup (without
   it they are kept and warned).
@@ -261,15 +260,15 @@ layer each, its last flex items, next free grid cells, on top elsewhere;
 lines end with the bounds (\`at x,y w×h\`). In a flex/grid target \`flex:1\`,
 \`align-self:stretch\`, \`%\` fill. Put \`data-name\` on every element. Use
 flex/grid for structure, \`position:absolute\` for overlaps; later siblings
-paint on top. \`<style>\` blocks work, external CSS and scripts don't;
-Google and Penpot fonts load. No CSS reset: as a browser shows it.
-Read it back with \`get_html({shapeId, editable:true})\` before patching.
+paint on top. \`<style>\` blocks work; external CSS, Tailwind classes
+(warned) and scripts don't. Google and Penpot fonts load. No CSS reset: as a browser shows it.
 
-## Images
+## Images and fonts
 
 write_markup uploads each \`<img src>\` / \`background\` url() that is a data: URL, an
 absolute path or a public http(s) URL (→ \`penpot-media:<id>\`). Or
-\`upload_media({ paths })\` → ids for \`<img src="penpot-media:<id>">\`.
+\`upload_media({ paths })\` → ids for \`<img src="penpot-media:<id>">\`. Fonts
+(TTF/OTF/WOFF/WOFF2) there join the file's team, for \`font-family\`.
 `;
 
 const MARKUP_GUIDE = `# Markup dialect details
@@ -289,6 +288,14 @@ The core rules are in \`penpot://write-guide\`; the CSS table in
   \`border-*-width\` longhands work. A stroke is removed only when you remove
   its border declarations (or set them to \`none\`). Padding is stored as
   written: a border (Penpot's inner stroke) takes no room.
+- More strokes: CSS shows the first (border, a \`box-shadow\` ring, a path's
+  \`stroke\`); the others are \`data-strokes="outer 6px solid #00f, center 2px
+  dashed #22c55e"\` (alignment, width, style, colour or gradient; on paths
+  \`cap-start:\`/\`cap-end:\` round, square, line-arrow, triangle-arrow,
+  square-marker, circle-marker, diamond-marker). Add, edit or remove entries;
+  unchanged ones are kept as stored. Import takes it too. A path's own caps:
+  \`stroke-linecap\` round/square, \`marker-start\`/\`marker-end\` (a triangle
+  → triangle-arrow, chevron → line-arrow, circle, square, diamond).
 - Paths: one \`<svg data-type="path">\` each (page-space \`viewBox\`, one
   \`<path>\`, gradients in \`<defs>\`). Edit its \`d\`, fill, stroke or gradient
   in place: same layer, tokens of untouched attributes kept. A new \`viewBox\`
@@ -307,9 +314,15 @@ The core rules are in \`penpot://write-guide\`; the CSS table in
   the board turns them with it. No scale/skew; no new layers inside a
   rotated board in patch mode.
 - A property with no Penpot equivalent (\`float\`, \`transition\`…) is skipped, warned.
+- Backgrounds: a layer Penpot cannot draw (\`conic-gradient()\`) is dropped and
+  the other layers written (warned); an angled \`linear-gradient\` is stored for
+  the renderer the user's editor runs and read back as written.
+- \`min-/max-width/height\` are stored on flex/grid children (px; a new
+  layer's \`%\` is resolved, noted). Outside a layout Penpot has none: the
+  layer keeps the clamped box the browser lays out (warned).
 - Not in patch: margins outside flex/grid, % sizes outside flex/grid,
-  editing inside an \`<img>\` or a non-path \`<svg>\` (replace it), grid cell moves, adding to
-  a grid board, structure changes inside component copies. These are refused
+  editing inside an \`<img>\` or a non-path \`<svg>\` (replace it), adding to a
+  grid the patch creates, structure changes inside component copies. These are refused
   with every reason listed; nothing is written. Full table: \`penpot://supported-css\`.
 
 ## import
@@ -317,6 +330,16 @@ The core rules are in \`penpot://write-guide\`; the CSS table in
 A text with a \`width\` keeps it (fixed width, its \`text-align\`); only
 shrink-to-fit text becomes auto-width. Padding next to a border is stored as
 written (one note per write).
+
+Wrappers it adds: an \`<svg>\` is a clipping board (the svg's box, named
+after the svg) holding its paths (unnamed ones are "<svg name> path",
+"<svg name> path 2"…; \`data-type="path"\` on a one-path svg imports a bare
+path; in a flex/grid board its margins hold the svg's box, so a 20px icon
+still takes 20px, and a straight line reads back as that svg box), and a rotated / transformed item of a flex or grid board is a
+"<name> (layout box)" board (the CSS box Penpot lays out) holding the
+transformed layer. To edit them, target the child: the path, the rotated
+layer (\`find\` / selectors by its own name). Fills / strokes / caps set on
+the svg's board paint the board, not the icon (warned).
 `;
 
 const LAYOUT_GUIDE = `# Layout, sizing and placement
@@ -341,7 +364,10 @@ default: the next free cell, a new row when the grid is full. A row alone takes
 that row's first free column, a column alone its first free row; a taken cell
 or an unknown area falls back to the next free cell (a span to the next free
 cells it fits, else it is dropped), and a cell outside a grid board is ignored
-(each warned). At most 1000 rows / 20000 cells per grid.
+(each warned). Cell moves of one write apply together (a swap: two \`reorder\`
+ops or one patch); a cell a moved layer leaves is free. Import places items as
+the browser does; tracks the template lacks are added, warned. At most 1000
+rows / 20000 cells per grid.
 
 ## Sizing and order in markup (patch)
 
@@ -352,6 +378,9 @@ cells it fits, else it is dropped), and a cell outside a grid board is ignored
   (cross axis), hug = no length (main axis) / \`fit-content\` (cross axis);
   auto-width texts have no width/height, auto-height texts no height. Keep it
   that way: a hugging board then grows with its content instead of wrapping.
+  A px \`width\` / \`height\` (or, in a flex parent, a px \`flex-basis\` /
+  \`flex: 0 0 260px\` on its main axis) on a hugging layer (a copy too) fixes
+  that axis at it.
 - An empty flex board
   is created 1px on the axes it hugs and grows with the children you add
   (give it a width/height to reserve space).
@@ -386,6 +415,17 @@ padding, so a stretched layer with a negative margin is imported fixed
   children of a hugging parent (Penpot sizes them by their min or siblings,
   not their content).
 - As in the editor, a parent that hugs an axis a child now fills becomes \`fix\` at its size (and a board set to hug fixes its fill children), warned.
+- \`flex:1\` siblings with a \`min-\`/\`max-width\` (import and patch, wrapping
+  rows line by line): Penpot shares fill space from each min size, CSS from
+  the flex-basis. An item the browser holds at its min that Penpot would
+  grow past it is stored fixed at that size, warned: it no longer stretches
+  (the read-back shows a px width; set it to fill to stretch at Penpot's
+  share). One held at its max stays fill. Any other difference is warned
+  per board with both sizes: give those a fixed width. A later write that
+  re-lays such a board out (a resize, a patch) warns the same when Penpot's
+  sizes now differ from CSS's in that box, with the resize ops for CSS's.
+- A write that leaves a visible layer at 0.01px (a fill item whose siblings
+  took the space) says so, with what took it and the fix.
 `;
 
 const COMPONENTS_GUIDE = `# Components and variants
@@ -427,7 +467,13 @@ nested \`data-component\` swaps that nested copy (keeping its overrides, as
 stays so; \`color\` on it recolours the new one); nest overrides inside it to
 reach its layers. A px size on a copy resizes it through its children's
 constraints (scale, left/right, center…; an svg / icon main's layers scale);
-layers a resize leaves outside are warned. Text directly on the element fills a copy with one text.
+layers a resize leaves outside are warned. A copy keeps \`flex-basis\` like a
+board (px = fixed at it, \`flex:1\` = fill); \`padding\`, \`gap\`, \`align-items\`,
+\`justify-content\`, \`flex-direction\`, \`overflow\` (and \`display:flex\` on a copy
+without layout) on the copy or a board inside are overrides that a sync keeps;
+any other CSS on a copy is warned, never dropped silently. An auto-width text
+running into a fixed copy's padding is warned (Penpot does not wrap it).
+Text directly on the element fills a copy with one text.
 Unknown components (made as plain layers) and layers are warned. One write;
 the response lists \`copies: "Day" ×7 (Day cell / State=Default) · 9 overrides\`.
 
@@ -447,8 +493,10 @@ the response lists \`copies: "Day" ×7 (Day cell / State=Default) · 9 overrides
 \`data-variants="Set"\` makes a board a variant set laid out as the HTML lays
 it out; every child is a variant: \`data-main\` (empty) +
 \`data-variant="Prop=Value, …"\` (nothing else inside a set: labels go
-outside). A variant hugs its content unless its own CSS sizes it (the set's
-\`align-items\` stretch is not kept); other mains keep the size drawn. Copies of them may follow in the same markup. Import into an
+outside). Each variant is built at the size it has on its own: it hugs its
+content, and so do its texts and boards (the set's \`align-items\` stretch is
+not kept), unless its own CSS sizes or fills it (\`width\` / \`height\`,
+\`flex:1\`, \`align-self:stretch\`, \`%\`, \`data-sizing\`); other mains keep the size drawn. Copies of them may follow in the same markup. Import into an
 existing set (\`target\` = its id) adds variants to it (a duplicate value is
 renamed on the new variant, never an existing one; changes to existing
 variants are warned). The response lists
@@ -471,7 +519,7 @@ Read back prints the same attributes.
 
 \`components({ ops })\`, up to 200 ops, in order; \`component\` = name (\`Path / Name\`), id, or
 \`"$N"\` (made by op N); \`ids\`/\`id\` = shapes (or \`"$N"\`). An id or \`"$N"\` is
-that exact component (a variant too); a variant set's name means the set: add
+that exact component (a variant too); a variant set's name or id means the set: add
 \`variant\` ("Prop=Value") or the default variant is used (a warning says so).
 Placement: \`penpot://guide/layout\`.
 
@@ -479,7 +527,7 @@ Placement: \`penpot://guide/layout\`.
 | --- | --- |
 | create | \`ids\` or \`selector\` (one board becomes the main; several get wrapped), \`name\` |
 | instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\` (default: the \`above\`/\`below\` sibling's), \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (see Placement), \`libraryFileId\`. Many copies: \`data-component\` in \`write_markup\` |
-| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr or the CSS names edit set reads, \`radius\`, or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (children follow constraints), \`color\` (hex or colour token name: recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)) |
+| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr or the CSS names edit set reads, \`radius\`, edit set's text style on a text (\`fontFamily\` incl. the team's uploaded fonts, \`fontSize\`, \`fontWeight\`, \`fontStyle\`, \`lineHeight\`, \`letterSpacing\`), or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (px: 260 or "260px"; children follow constraints; a hugging / fill axis becomes fix, warned), \`color\` (hex or colour token name: recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)) |
 | reset / detach | \`id\` (copy root), \`layer\` (reset: a nested copy inside it) |
 | swap | \`id\` (copy), \`layer\` (nested copy inside it, as override), \`component\`, \`variant\`, \`keepOverrides\` (default true; false = plain swap) |
 | switch-variant | \`id\`, \`layer\`, \`property\` (name), \`value\` (several: \`data-variant\` in write_markup) |
@@ -501,7 +549,8 @@ the old variant's own design (its main's overrides) gives way; a swapped
 nested icon takes the new variant's slot colour unless the copy recoloured
 it (then warned). A resized
 copy keeps its size when both mains have the same size (children follow
-constraints; a layer moved inside it is warned). A text the copy changed
+constraints; a layer moved inside it is warned); else, a fixed width
+included, it takes the new variant's (warned, as Penpot). A text the copy changed
 whose mains differ in text keeps its letters with the new styles and their
 tokens (\`text, restyled\`).
 A swapped copy takes its component's name, as in Penpot (the diff notes
@@ -538,10 +587,13 @@ than 50 takes \`confirm: true\` on the call.
 | move | \`dx/dy\` or \`x/y\` (\`relativeTo: 'parent' \\| 'page'\`); inside flex = reorder |
 | resize | \`width\`, \`height\`, \`anchor\` (top-left…bottom-right), \`keepAspect\`, \`scale\` (true = scale the content, Penpot's K: whole subtree, strokes, radii, fonts, gaps; default: children follow constraints; the layers that won't follow are listed) |
 | rotate | \`by\` or \`to\` (degrees clockwise) |
+| flip | \`axis: horizontal\\|vertical\` (Penpot's Shift+H / Shift+V): the targets mirrored together across the centre of the box around them, children with them; toggles \`flipX\` / \`flipY\` (a rotation is negated). Per layer across its own centre: \`set\` \`flipX\` / \`flipY\` |
 | reparent | \`parent\` (id / \`$N\` / \`root\`), \`index\` \\| \`above\` \\| \`below\` (see Placement), \`x/y\` |
 | reorder | \`to: front\\|back\\|forward\\|backward\` or \`index\`/\`above\`/\`below\` (see Placement) |
 | delete | \`force\` (needed for component mains) |
-| duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`) |
+| duplicate | \`dx/dy\`, \`inPlace\`, \`count\` (≤100), \`name\` (\`{name}\`, \`{index}\`). A main → a copy of it; a variant set → a new set with new components (same properties; with \`name\` the new set, its variants and components take it, as rename-variant-set; without, they keep the original's name, which is then ambiguous: pass the set id). The op line gives each copy's \`at x,y w×h\`; a top-level board landing over others (default place: width + 50 to the right, as Penpot) is warned with a free spot |
+| move-to-page / copy-to-page | \`page\` (id or exact name), \`parent\` (a board / group there; default its root, on top), Placement, \`x/y\` (default: same page position). See "Between pages and files" |
+| copy-to-file | \`file\` (id or link), \`page\` (default its first), \`parent\`, Placement, \`x/y\`; alone in its call |
 | rename | \`name\` template: \`{name}\` \`{text}\` \`{index}\` \`{type}\`; with a selector \`{index}\` (1-based) is reading order: a flex board's visual order, a grid's cells row by row, elsewhere top-to-bottom then left-to-right; an \`ids\` list keeps its own order |
 | hide / show / lock / unlock | — |
 | group / ungroup / wrap-in-board | \`name\`; wrap-in-board: \`layout: flex\\|grid\`, \`props\` |
@@ -552,7 +604,7 @@ than 50 takes \`confirm: true\` on the call.
 | add-flow / rename-flow / remove-flow | a prototype flow starting at the target board (\`name\`, default \`Flow N\`); one per board |
 | add-export / remove-export | export preset \`type: png\\|jpeg\\|webp\\|svg\\|pdf\`, \`scale\`, \`suffix\` (added first, as Penpot); remove by \`index\` or all |
 | remeasure | — re-measures every text in the targets (fresh line layout, auto sizes) and re-lays out their boards; a fallback when a text looks stale |
-| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock exports hideInViewer |
+| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock exports hideInViewer flipX flipY grids pluginData |
 
 Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fills:[{fillColor:'#111111', fillOpacity:1}]}}\`.
 CSS names that map onto one attribute are read as it (said in a warning):
@@ -567,15 +619,86 @@ On a text, \`fills\` and the font props are written into every paragraph and
 run (as Penpot's editor does); a font change re-measures the text and keeps
 its grow type. \`layoutItemAlignSelf: 'stretch'\` also sets the cross-axis sizing to
 \`fill\` (Penpot stretches by fill only).
+\`flipX\` / \`flipY\` (true/false): a layer whose flag differs is mirrored across
+its own centre on its own axis, children with it (rotation kept); one that
+already has it is left alone.
+\`grids\` (boards: the layout grids, Penpot's board guides; the whole list, \`[]\`
+= none): \`{type: column|row|square, size?, gutter?, margin?, itemLength?,
+align?: stretch|left|center|right, color?: '#hex', opacity?, display?}\` or
+Penpot's \`{type, display, params}\`; what is missing comes from the page's
+default grid of that type, else Penpot's (column/row: 12, stretch, gutter 8,
+margin 0, #DE4762 at 0.1; square: 16, #59B9E2 at 0.4). \`size\` is the column
+/ row count (square: the cell size). Not rendered in exports, only in the editor.
+\`pluginData\` (any layer): \`{namespace: {key: "string" | null}}\`, merged key by
+key (\`null\` removes a key). A plain namespace (\`"my-plugin"\`) is what
+plugins read with \`getSharedPluginData("my-plugin", key)\` (stored as
+\`shared/my-plugin\`); a plugin's id (UUID) is that plugin's private
+\`getPluginData(key)\`; \`":name"\` writes the keyword \`name\` as is (no plugin
+API reads it). Reads show namespaces the same way. Strings only:
+JSON.stringify objects. Page / file / library plugin data and ruler guides:
+\`pages\` ops below.
 Fills are \`{fillColor, fillOpacity}\` (or \`fillColorGradient\`); strokes
 \`{strokeColor, strokeOpacity, strokeWidth, strokeAlignment: inner|center|outer, strokeStyle}\`.
-Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius tip, \`width\` = other/that radius × H/W; strokes take \`strokeColorGradient\`): \`{fillColorGradient:{type:'linear', startX:0.5, startY:0, endX:0.5, endY:1, width:1, stops:[{color:'#ffd166', opacity:1, offset:0}, {color:'#ef476f', opacity:1, offset:1}]}, fillOpacity:1}\`.
+Gradient (points 0..1 in the layer's box; radial: start = centre, end = radius tip, \`width\` = other/that radius × H/W; strokes take \`strokeColorGradient\`; on a non-square layer an angled linear one is drawn at another angle by Penpot's SVG renderer, which reads the points in the unit box: write_markup's \`linear-gradient(Ndeg…)\` stores it for the user's renderer): \`{fillColorGradient:{type:'linear', startX:0.5, startY:0, endX:0.5, endY:1, width:1, stops:[{color:'#ffd166', opacity:1, offset:0}, {color:'#ef476f', opacity:1, offset:1}]}, fillOpacity:1}\`.
+
+## Between pages and files
+
+As Penpot's cut / copy + paste (there is no other way in its editor):
+
+- **move-to-page**: the layers leave this page and land on \`page\` with
+  the same ids (pass \`pageId\` with them afterwards). A main stays the
+  main of its component (its copies keep syncing; Penpot's cut + paste
+  would delete the component and make a new one). Prototype links only
+  join boards of one page: links of this page's layers to a moved board
+  are removed, and a moved layer's links to boards left behind are
+  dropped (warned). A flow starting at a moved board moves with it, with
+  its name; so do its guides. Not for layers inside a component copy.
+- **copy-to-page**: a paste: new ids (the result's \`created\`); a main
+  lands as a copy of its component; a variant set becomes a new set;
+  a layer from inside a copy becomes a plain layer; links between copied
+  boards follow them, other links are dropped; a board starting a flow
+  starts \`Flow N\`. The originals stay.
+- **copy-to-file**: a paste into another file you can edit (alone in its
+  call; one write of that file, undoable there). Images are cloned into it
+  (Penpot's \`clone-file-media-object\`, when the write goes). Components:
+  if the target links this file as a library, its mains land as copies of
+  it; otherwise they become new local components there. Copies of
+  components from files the target does not link keep their link (they
+  look the same but do not sync: link the library, or \`components\`
+  detach). Colour / typography references to libraries the target does
+  not link are dropped, values kept; applied tokens keep their names
+  (create them in the target, or the values stay fixed). Custom fonts of
+  another team become the target team's font of the same family, else
+  Penpot's default (upload_media uploads a font to the team).
+  Moving to another file = copy-to-file, then delete here.
+
+Every \`$N\` of those ops names layers on the target page: later ops of
+the same call act on this page, so work on them in the next call with its
+\`pageId\` (and \`fileId\`). Calls without \`pageId\` / \`fileId\` stay on this
+page and file. \`undo({writeId})\` finds the file a copy-to-file wrote.
 
 ## pages
 
 \`pages({ ops })\`: create {name?, index?}, rename {pageId, name}, duplicate
 {pageId, name?}, delete {pageId, force?}, move {pageId, index},
 set-background {pageId, color}.
+
+Ruler guides (Penpot's guides dragged from the rulers; \`pageId\` defaults to
+the current page):
+- add-guide {axis, position, board?, color?}: \`axis: 'x'\` is a vertical
+  line at x = position, \`'y'\` a horizontal one. With \`board\` (a board's
+  id, name or path "Screen / Card"; a name two boards share is refused with
+  both) the guide belongs to it: \`position\` is from the board's left / top edge,
+  it moves with the board (edit move / resize / flip) and goes when the board
+  is deleted. Stored as a page coordinate. The result line gives its id.
+- update-guide {id, position?, board?, color?} (position relative to its
+  board as above; \`board: null\` frees it where it is), remove-guide {id} |
+  {board} (its guides) | {all: true}.
+- set-plugin-data {pluginData: {namespace: {key: "string" | null}}, scope?:
+  'page' (default) | 'file' | 'color' | 'typography' | 'component', id?}:
+  plugin data of the page, the file, or a local library colour / typography
+  / component (\`id\`: its id, name or "path / name", as library ops take);
+  namespaces as edit \`set\` \`pluginData\` (layers).
 \`pageId: "$N"\` = the page of op N of this call (e.g. the page a create
 made). A duplicate keeps the layer ids (as Penpot): pass \`pageId\` with them.
 \`list_files\` lists projects.
@@ -609,6 +732,23 @@ result says how to take it back.
   Restoring seconds after the delete: Penpot's background delete job (3-5 s
   after it) deletes it again when it runs, so restore-file watches for it
   (until the deletion is 10 s old; one check up to 15 s) and restores again.
+- Projects and teams (ids: \`list_files\`): create-project {name,
+  teamId?} (default: the current file's team), rename-project {projectId,
+  name}, delete-project {projectId, confirm: "<its exact name>", force?}
+  (to the trash with its files; restore-file on one of them brings it
+  back; not the team's Drafts), create-team {name} (you its owner, with
+  its Drafts project), rename-team {teamId, name}, delete-team {teamId,
+  confirm: "<its exact name>", force?} (projects, files, fonts and the
+  members' access; Penpot cannot restore a team; not your default team).
+  \`force\` as delete-file: the viewer's file, or (project) a library
+  files elsewhere use.
+- Team fonts (upload_media adds them; list_assets kind fonts lists them):
+  delete-font {family, weight?, style?, teamId?, confirm: "<the family's
+  exact name>"} removes the family, or one variant with weight / style
+  (default team: the current file's). Texts set in it, in any file of the
+  team, render with Penpot's fallback font; the result counts those of the
+  current file (Penpot does not track the others). No undo: upload_media
+  the file again makes a new font id, so those texts stay on the fallback.
 - Versions (Penpot's version history; \`list_files({versionsOf: fileId})\`
   lists saved and automatic ones): save-version {label},
   rename-version {id, label}, lock-version / unlock-version {id} (a locked
@@ -736,7 +876,7 @@ In markup a token is \`var(--name)\` with every \`.\` of its name turned into
 | rename-set-group / delete-set-group | \`path\` (group, \`a/b\`), \`newName\` |
 | create-theme / update-theme / delete-theme | \`group\`, \`name\`, \`sets\` / \`theme\` |
 | activate-theme / deactivate-theme / activate-set / deactivate-set | \`theme\` (\`Group/Name\`, or \`Name\` when one group has it) / \`set\` |
-| import-dtcg | \`json\` (DTCG / Tokens Studio document) |
+| import-dtcg | \`json\` (DTCG / Tokens Studio document), \`format\` (\`auto\`: one set unless \`$themes\`/\`$metadata\`; \`multi\`: each top-level key is a set; \`single\`), \`setName\`, \`activate\`: unset applies the document's \`$metadata\` active themes / sets; \`true\` without \`$metadata\` switches the imported sets on by hand (Penpot's set toggle: the active themes go off, their sets stay on); \`false\` changes no activation |
 | apply | \`ids\` or \`selector\`, \`token\`, \`attributes\` (default per type: fill, r1..r4, …) |
 | unapply | \`ids\` or \`selector\`, \`token\` and/or \`attributes\` |
 | link-matching | \`ids\`/\`selector\` (subtrees; default the page), \`kinds\` (color radius spacing stroke-width typography font-size), \`library\` (default true): links each hand-set value lint reports with a single fix — exactly one token, same value in every theme; else one library colour / typography whose values every run has. Nothing visible changes. Mixed sides (padding 32/40) link side by side. Ambiguous, theme-specific, mixed and translucent values (a colour token sets opacity too) are listed, not linked. \`lint\` ends with the exact call (\`fix: tokens(…)\`) |
@@ -820,11 +960,18 @@ Mentions: active team members by name (or unique prefix), email or id;
 \`"@Full Name"\` (or \`"@<what you passed>"\`) in text marks where each
 goes, else it is put first. \`@Name\` without mentions notifies nobody.
 
-Comments are not file changes: no writeId, \`undo\` cannot revert them, and
-\`dryRun\` resolves without sending. The result ends with the ops that take
-the call back (deleted comments cannot be restored; edits come back with
-their mentions). A failure part way
-lists which ops were sent.
+\`dryRun\` resolves without sending. Comments are not file changes (the
+file's revn does not move), but a call returns a \`writeId\` and
+\`undo({writeId})\` takes back what it sent, newest first: a created thread
+or reply is deleted, resolve ↔ reopen, an edit goes back to the old text
+(with its mentions). Penpot cannot restore a deleted comment: undoing a
+delete posts it again as a new comment (new id and date, at the end of its
+thread; a thread at its old pin, resolved if it was); comments other people
+wrote in a deleted thread are quoted in the warnings, not reposted under
+your name. A part someone changed since (a reply added, an edit, a resolve,
+a delete) is not undone and is listed old → new ("partly undone"); undo the
+undo to redo. A failure part way lists which ops were sent; the writeId
+covers those.
 `;
 
 const GUIDES: Record<GuideTopic, string> = {

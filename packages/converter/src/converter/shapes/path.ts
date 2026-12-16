@@ -15,6 +15,7 @@ import { shapeBox } from '../utils/geometry';
 import { svgSizeAttrs } from './vector-svg';
 import { compactPathD, pathContentToD, svgNum } from '../utils/path-content';
 import { svgGradient } from '../utils/svg-gradient';
+import { pathSvgBox } from '../utils/path-box';
 
 function buildMarkerDef(capType: StrokeCap, color: string, id: string): string | null {
   if (!capType || capType === 'round' || capType === 'square') return null;
@@ -106,20 +107,18 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
 
   const { x, y, width, height } = shapeBox(shape);
 
-  // A strictly vertical or horizontal line (start.x === end.x or
-  // start.y === end.y) lands here with selrect.width or selrect.height ≈ 0.
-  // The natural svg viewport — width="0.01" height="174" — collapses in
-  // Chromium: even with `overflow: visible`, a sub-pixel-wide viewport is not
-  // painted at all and the stroke/marker disappear. Inflate the box (and shift
-  // it back the same amount) so the viewport has actual paint area while the
-  // path coordinates still land where the design expects.
-  const DEGENERATE_PAD = 16;
-  const inflateX = width < 1 ? DEGENERATE_PAD : 0;
-  const inflateY = height < 1 ? DEGENERATE_PAD : 0;
-  const svgX = x - inflateX;
-  const svgY = y - inflateY;
-  const svgWidth = width + 2 * inflateX;
-  const svgHeight = height + 2 * inflateY;
+  // A straight line has a selrect 0.01 high / wide: grow its svg box so it
+  // is painted (`pathSvgBox`). An in-flow layout item grows into its layout
+  // margins, which `frame.ts` prints reduced by the same amount
+  // (`layoutItemOfPath`), so its margin box stays the layer's.
+  const flowItem = !!ctx._layoutFlowItem && !shape.layoutItemAbsolute;
+  const svgBox = pathSvgBox(shape, flowItem);
+  const inflateX = svgBox.left;
+  const inflateY = svgBox.top;
+  const svgX = svgBox.x;
+  const svgY = svgBox.y;
+  const svgWidth = svgBox.width;
+  const svgHeight = svgBox.height;
 
   // Code export: draw in the svg's own box (viewBox `0 0 w h`, path data
   // shifted and rounded) instead of page coordinates. Data it can't shift
@@ -147,7 +146,8 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
       y: '0',
       width: n(width),
       height: n(height),
-      preserveAspectRatio: 'xMidYMid slice',
+      // Penpot: "xMidYMid slice" only when the fill keeps its aspect ratio.
+      preserveAspectRatio: firstFill.fillImage.keepAspectRatio ? 'xMidYMid slice' : 'none',
     });
     const patternEl = tag(
       'pattern',
@@ -165,7 +165,7 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
     fillAttr = `url(#${patternId})`;
   } else if (firstFill?.fillColorGradient) {
     const gradId = `fill-grad-${shape.id}`;
-    defsInner += svgGradient(firstFill.fillColorGradient, gradFrame, gradId);
+    defsInner += svgGradient(firstFill.fillColorGradient, gradFrame, gradId, ctx.renderer);
     fillAttr = `url(#${gradId})`;
   } else if (firstFill?.fillColor) {
     fillAttr = hexOpacityToCss(firstFill.fillColor, firstFill.fillOpacity);
@@ -181,7 +181,7 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
   let strokeOpacityAttr: string | undefined;
   if (firstStroke?.strokeColorGradient) {
     const gradId = `stroke-grad-${shape.id}`;
-    defsInner += svgGradient(firstStroke.strokeColorGradient, gradFrame, gradId);
+    defsInner += svgGradient(firstStroke.strokeColorGradient, gradFrame, gradId, ctx.renderer);
     strokeColor = `url(#${gradId})`;
     if ((firstStroke.strokeOpacity ?? 1) < 1)
       strokeOpacityAttr = num(firstStroke.strokeOpacity ?? 1);

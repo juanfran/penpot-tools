@@ -72,7 +72,13 @@ internals live in each package's README / AGENTS.md; this file is the map.
    local applier (`apply/`), checks postconditions and data-loss hazards.
    Lint's layout checks run on the subtrees the write touched or re-laid out
    (`lint/fit.ts`): what it pushed out of its board comes back as `layout:`
-   warnings.
+   warnings; a min / max size the write leaves on an axis that fits its
+   content, which Penpot up to 2.20 ignores, is warned (`lint/hug-bounds.ts`).
+   A flex board the write re-laid out whose `fill` layers with a min / max
+   Penpot now sizes unlike CSS flexbox in the same box (equal shares from the
+   min vs a 0 basis with clamped items frozen) is warned once, with both
+   sizes and the resize ops for CSS's (`lint/fill-shares.ts`; not a gap the
+   board already had).
    `dryRun` stops here and returns the preview.
 5. **Send.** `executeWrite` takes the per-file lock (in-process queue + file
    lock across processes), re-checks preconditions against the latest
@@ -103,11 +109,30 @@ internals live in each package's README / AGENTS.md; this file is the map.
    content would read as someone's later edit. An undo whose parts were all
    refused writes nothing and says so (`status: 'refused'`); one with some
    parts refused is `partial`.
+   Later work an undo would take with it is kept (`partition.ts`,
+   `journal.ts`): a page with layers added or changed since is not deleted
+   (nor moved, nor emptied: kept whole), a subtree whose root changed keeps
+   its children, a component keeps its main and stays while copies use it
+   (in a shared library always: linked files' copies are out of sight). A board guide changed or
+   added since follows its board where the undo puts it, or is removed with
+   it (as Penpot's own move and delete do); a guide's halves on two pages
+   (an undone `move-to-page`) are undone together or not at all.
 
 Comment threads are not file data and never go through this path: the MCP's
 `comments` tool calls Penpot's comment RPCs directly (`apps/mcp/src/tools/write/comments.ts`),
-so they have no plan, preconditions, journal or `undo`; its result lists the
-ops that take a call back. Pin placement (`pinOnShape`, `commentFrameIdAt`)
+with no plan or `update-file`. Each op it sends yields an inverse step
+(`apps/mcp/src/tools/write/comments-undo.ts`) and the call's steps go to the
+same undo journal under a `writeId` (an entry with empty `changes` and a
+`comments` list), so `undo({writeId})` takes it back: the MCP's undo tool
+runs those steps newest first instead of `executeUndo`. Each step checks
+what it undoes first (the thread's comments and resolved state, a comment's
+text) and is refused with old → new when someone changed it, the others
+still run (partly undone); what it sends is journaled again, so undoing it
+redoes. Penpot cannot restore a deleted comment or thread: undoing a delete
+posts it again as a new one by the token's profile (new id and date, at the
+end of its thread, a thread at its old pin); other people's comments of a
+deleted thread are quoted in the warnings, not reposted under that name.
+The CLI's `undo` does not run comment steps. Pin placement (`pinOnShape`, `commentFrameIdAt`)
 lives with the pin anchoring in `packages/converter/src/converter/comments.ts`.
 
 ## Concurrent edits
@@ -147,6 +172,24 @@ decides. Two windows, one answer (failed preconditions, old → new):
   has its own base: it is planned against the snapshot its header names, so
   its hashes already span both windows.
 
+Plugin data merges key by key (a `set-plugin-data` sets one key of one
+namespace), so a write relies on the keys it sets, not on the whole map: its
+preconditions name each key (`pluginDataAttr`, `pluginData:["shared/ns","key"]`)
+on the entity that holds it (a layer, a page, a library entry, or the file:
+precondition kind `file`), in both windows. The foreign log records, for a
+changed `pluginData`, each key that changed, so another writer's value for a
+key we set (or its removal) is a conflict, `plugin data ns.key: "old" →
+"new"`, while their other keys merge with ours. Undo checks the same keys.
+
+**Who is someone else.** Every change the replica did not send itself:
+`update-file` rows with another `sessionId` (each `executeWrite` sends its
+own random one and records its row as ours), and whatever a refetch finds
+that our own writes did not make. Identity is the process's replica store,
+never the profile or token: another MCP server or CLI run with the same
+token, a CI job, a designer in the editor are all someone else (`based-on`
+test "another process of ours"). Within one store, our own writes never
+conflict with the next ones.
+
 `basedOn` is one revision or a function giving each entity its own (`BaseOf`).
 The MCP passes the agent's explicit `basedOn`, else, per entity, its last read
 that showed it (`runtime.ts` `noteRead` / `readBase`): each `get_html` /
@@ -157,9 +200,10 @@ read that showed it (or of its page), or the write of ours that created it
 others') never earn a layer a read that did not show it. Tokens and library
 assets take the last
 `get_page_tokens`; anything else the first read of the file in the session.
-`find`, `lint` and `get_page_overview` never show a layer's fills, strokes or
-opacity and move no base. No read in the session: only the first window, as
-before.
+`find`, `lint`, `get_page_overview` and a `get_html` answered with an outline
+(over `maxChars`) never show a layer's fills, strokes or opacity and move no
+base; they start the session's reads (its first read) all the same. No read
+in the session: only the first window, as before.
 
 **Atomicity.** A tool call is one plan and one `update-file` request; Penpot
 applies a request's `changes` in one transaction (a change it fails on saves
@@ -291,6 +335,15 @@ CI. Text: WASM breaks words that do not fit and adds 1 px to auto-width
 texts; the SVG renderer does neither. Propagation is the engine's for both
 (until nothing moves); either editor can stop one update short of that
 when a fill board's hugging parent grows ([deviations](penpot-deviations.md#layout)).
+
+Gradients follow the same choice: the two renderers draw an angled linear
+gradient differently on a non-square box (SVG in the unit box, WASM in
+pixels), so markup import / patch store it for the user's renderer
+(html-to-penpot `BuildContext.renderer`, defaulting to `textRenderer`;
+markup `penpot.renderer` / `serialize.renderer`) and the reads (`get_html`,
+its editable markup, the converter preview, the CLI's `markup get`) draw it
+as that renderer does (converter `ConverterContext.renderer`), so a round
+trip writes nothing ([deviations](penpot-deviations.md#writes)).
 
 ## Tests
 

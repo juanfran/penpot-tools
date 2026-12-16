@@ -2,7 +2,8 @@
  * Layout sanity after a write: lint's `outside-parent` (flow children that
  * stick out of their layout board, layers cut by a clipping board, fill
  * children Penpot can only give their min size, texts spilling out of a
- * board), `text-overflow`'s clip errors, `collapsed-board`, `contrast`
+ * board), `text-overflow`'s clip errors, `collapsed-layer` (with what took
+ * the space of a fill layer squeezed to 0.01), `contrast`
  * errors, texts drawn over other texts (of their top-level board) and
  * sibling overlaps that involve a text, on the subtrees the write touched or
  * re-laid out, as a few aggregated warning lines. Only what the write introduced or changed is
@@ -31,7 +32,7 @@ import type { LintIssue } from './types.ts';
 
 /**
  * Layers in the touched subtrees above which the post-write check runs only
- * its cheap checks (layout, collapsed boards): contrast and text collisions
+ * its cheap checks (layout, collapsed layers): contrast and text collisions
  * walk ancestors / pairs. Measured: 4000 touched layers (cards of texts)
  * check in ~130 ms, before and after the write together (`fit-cost.test.ts`).
  */

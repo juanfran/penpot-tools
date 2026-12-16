@@ -41,6 +41,14 @@ const NESTED_HUG =
 
 export const KNOWN_DIFFS: KnownDiff[] = [
   {
+    suite: 'components',
+    case: 'a copy text overridden with a longer text keeps its size when the main changes (nothing re-measures it)',
+    penpot: '<2.20',
+    match: /^(Pill|Label)\.(width|points\[[12]\]\.x|selrect\.(width|x2))(:|$)/,
+    reason:
+      "Penpot <2.20 syncs the main's size onto a copy text whose content is overridden and does not measure it again: the hugging copy shrinks around the main's label (2.20 with-own-text-size keeps the copy's own size, as we do)",
+  },
+  {
     suite: 'layout',
     case: 'hugging column: a sibling grows, a fill wrap board rewraps',
     check: 'edit',
@@ -81,6 +89,20 @@ export const KNOWN_DIFFS: KnownDiff[] = [
     reason:
       'Penpot <2.20 editor writes default constraints (left/top) on the synced copy of a child moved inside a main; develop leaves them unset',
   },
+  ...[
+    'variants: duplicate a variant set (edit duplicate = the editor duplicate-shapes)',
+    'variants: duplicate a set with a name = the editor duplicate-shapes, then rename-variant on the new set',
+  ].map(
+    (name): KnownDiff => ({
+      suite: 'components',
+      case: name,
+      penpot: '<2.20',
+      renderer: 'wasm',
+      match: /\.(variantName|variantProperties\[0\]\.value): "Secondary \(1\)" ≠ "Secondary"$/,
+      reason:
+        "the set duplicated is the one the previous case left: Penpot <2.20 doesn't suffix the variant name its property removal left duplicated (see that case); the duplicate copies it as is on both sides",
+    }),
+  ),
   {
     suite: 'components',
     case: 'variants: remove a property (dedupe), rename the set, create a set from one component',

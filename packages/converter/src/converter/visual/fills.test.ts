@@ -206,7 +206,8 @@ describe('imageFillToStyle', () => {
     };
     const result = imageFillToStyle(fill, makeCtx());
     expect(result).toContain("url('https://assets.example.com/abc-123')");
-    expect(result).toContain('background-size: cover');
+    // no keepAspectRatio: Penpot stretches the image over the box
+    expect(result).toContain('background-size: 100% 100%');
   });
 
   it('includes background-position: center', () => {
@@ -223,7 +224,22 @@ describe('imageFillToStyle', () => {
     expect(imageFillToStyle(fill, makeCtx())).toContain('background-repeat: no-repeat');
   });
 
-  it('uses cover regardless of keepAspectRatio', () => {
+  it('stretches the image when keepAspectRatio is false (Penpot: preserveAspectRatio none)', () => {
+    const fill: Fill = {
+      fillImage: {
+        id: 'abc-123' as Uuid,
+        width: 100,
+        height: 100,
+        mtype: 'image/png',
+        keepAspectRatio: false,
+      },
+    };
+    const result = imageFillToStyle(fill, makeCtx());
+    expect(result).toContain('background-size: 100% 100%');
+    expect(result).not.toContain('cover');
+  });
+
+  it('covers the box when keepAspectRatio is true (Penpot: xMidYMid slice)', () => {
     const fill: Fill = {
       fillImage: {
         id: 'abc-123' as Uuid,
@@ -314,7 +330,7 @@ describe('fillsToOutput', () => {
   it('single image fill returns background-image style', () => {
     const result = fillsToOutput([imageFill], makeCtx());
     expect(result).toContain("url('https://assets.example.com/img-1')");
-    expect(result).toContain('background-size: cover');
+    expect(result).toContain('background-size: 100% 100%');
   });
 
   it('multiple solid fills: uses layered background-image', () => {
@@ -339,13 +355,13 @@ describe('fillsToOutput', () => {
     expect(result).toContain('#ff0000');
   });
 
-  it('multiple image fills: reversed so top fill is first CSS layer', () => {
+  it('multiple image fills: fills[0] (painted on top by Penpot) is the first CSS layer', () => {
     const imageFill2: Fill = {
       fillImage: { id: 'img-2' as Uuid, width: 50, height: 50, mtype: 'image/jpeg' },
     };
     const result = fillsToOutput([imageFill, imageFill2], makeCtx());
     const imgValue = result.match(/background-image:\s*([^;]+)/)?.[1] ?? '';
-    expect(imgValue.indexOf('img-2')).toBeLessThan(imgValue.indexOf('img-1'));
+    expect(imgValue.indexOf('img-1')).toBeLessThan(imgValue.indexOf('img-2'));
   });
 
   it('multiple fills: background-size has same count as background-image layers', () => {

@@ -2,10 +2,11 @@ import { isAbsolute, join } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Page, Shape } from '@penpot-tools/converter/types';
-import { sniffImageType, type ReplicaFile, type Uuid } from '@penpot-tools/penpot-edit';
+import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
 import { noteCallWarning } from '../call-notices.ts';
-import { CLIENT_NAME } from '../client-name.ts';
-import { getPenpotBase } from '../penpot-api.ts';
+import { fetchMediaBytes } from '../penpot-api.ts';
+
+export { assetMime } from '../penpot-api.ts';
 import {
   engine,
   linkedLibraries,
@@ -101,42 +102,17 @@ const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'];
 
 type McpImageMime = McpImageBlock['mimeType'];
 
-/**
- * The type of downloaded bytes: sniffed from the bytes (as upload_media
- * does), else the first value of `Content-Type` (a server that sends the
- * header twice reads `image/png, image/png` through fetch).
- */
-export function assetMime(bytes: Uint8Array, contentType: string | null): string {
-  const sniffed = sniffImageType(bytes);
-  if (sniffed) return sniffed;
-  const first = (contentType ?? '').split(',')[0]!.split(';')[0]!.trim().toLowerCase();
-  return first === 'image/jpg' ? 'image/jpeg' : first;
-}
-
 async function fetchAssetBytes(
   token: string,
   id: string,
   max: number,
 ): Promise<{ buffer: Buffer; mimeType: string } | { errorText: string }> {
-  const url = `${getPenpotBase()}/assets/by-file-media-id/${encodeURIComponent(id)}`;
-  const res = await fetch(url, {
-    headers: {
-      Authorization: `Token ${token}`,
-      'x-client': CLIENT_NAME,
-    },
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    return { errorText: `Penpot asset fetch failed (${res.status}): ${text || res.statusText}` };
-  }
-  const tooBig = (n: number) =>
-    `Asset ${id} is ${n} bytes; exceeds the ${max}-byte cap${max < MAX_SAVE_BYTES ? ' for inline results (pass dir or outputPath to save it)' : ''}.`;
-  const length = Number(res.headers.get('content-length') ?? '');
-  if (Number.isFinite(length) && length > max) return { errorText: tooBig(length) };
-  const arrayBuffer = await res.arrayBuffer();
-  if (arrayBuffer.byteLength > max) return { errorText: tooBig(arrayBuffer.byteLength) };
-  const buffer = Buffer.from(arrayBuffer);
-  return { buffer, mimeType: assetMime(buffer, res.headers.get('content-type')) };
+  const got = await fetchMediaBytes(token, id, max);
+  if ('tooBig' in got)
+    return {
+      errorText: `Asset ${id} is ${got.tooBig} bytes; exceeds the ${max}-byte cap${max < MAX_SAVE_BYTES ? ' for inline results (pass dir or outputPath to save it)' : ''}.`,
+    };
+  return got;
 }
 
 /** Font families (with their weights) the texts of `file` use, on every page. */

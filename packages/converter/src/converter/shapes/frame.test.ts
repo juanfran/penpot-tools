@@ -268,6 +268,20 @@ describe('renderFrame', () => {
       expect(html).toContain('grid-column-start: 3;');
     });
 
+    it('emits min / max sizes of fill grid children, as for flex items', () => {
+      const child = {
+        ...makeChild('child-1'),
+        layoutItemHSizing: 'fill',
+        layoutItemVSizing: 'fill',
+        layoutItemMinH: 50,
+        layoutItemMaxW: 100,
+      } as Shape;
+      const objects: Record<string, Shape> = { 'child-1': child };
+      const html = renderFrame(makeFrame({ layoutType: 'grid' }), [child], objects, ctx);
+      expect(html).toContain('min-height: 50px;');
+      expect(html).toContain('max-width: 100px;');
+    });
+
     it('does not apply absolute positioning to grid children', () => {
       const child = makeChild('child-1');
       const objects: Record<string, Shape> = { 'child-1': child };

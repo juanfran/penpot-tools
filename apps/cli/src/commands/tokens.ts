@@ -12,6 +12,7 @@ import {
   normalizeSetName,
   planTokens,
   readDtcg,
+  type TokenHints,
   type TokenOp,
 } from '@penpot-tools/penpot-edit';
 import { reportWrite, summarize } from '../report.ts';
@@ -24,6 +25,7 @@ export const TOKENS_OPTIONS = {
   format: { type: 'string' },
   'dry-run': { type: 'boolean' },
   prune: { type: 'boolean' },
+  activate: { type: 'boolean' },
   'no-activate': { type: 'boolean' },
 } as const;
 
@@ -34,8 +36,21 @@ export interface TokensValues {
   format?: string;
   'dry-run'?: boolean;
   prune?: boolean;
+  activate?: boolean;
   'no-activate'?: boolean;
 }
+
+/**
+ * The remedies `import-dtcg` warnings suggest, in the CLI's terms: it has
+ * `--activate`, but no theme command (Penpot's Themes panel or the MCP's
+ * `tokens` tool edit themes).
+ */
+export const CLI_TOKEN_HINTS: TokenHints = {
+  activate: '--activate',
+  addToTheme:
+    "in Penpot's Themes panel, or the MCP tokens tool's update-theme {theme, addSets}; the CLI has no theme command",
+  activateTheme: "Penpot's Themes panel, or the MCP tokens tool's activate-theme",
+};
 
 type Rec = Record<string, unknown>;
 const isObj = (v: unknown): v is Rec => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -88,6 +103,8 @@ export async function tokensSync(
 ): Promise<number> {
   const src = positionals[0];
   if (!src) throw new UsageError('tokens sync: missing <dtcg.json>');
+  if (v.activate && v['no-activate'])
+    throw new UsageError('tokens sync: --activate and --no-activate cannot be used together');
   const fileId = requireOpt(v.file, '--file <fileId>');
   const format = v.format ?? 'auto';
   if (!['auto', 'single', 'multi'].includes(format))
@@ -113,7 +130,12 @@ export async function tokensSync(
 
   const before = await ctx.file(fileId);
   const ops: TokenOp[] = [
-    { op: 'import-dtcg', json, ...readOpts, ...(v['no-activate'] ? { activate: false } : {}) },
+    {
+      op: 'import-dtcg',
+      json,
+      ...readOpts,
+      ...(v['no-activate'] ? { activate: false } : v.activate ? { activate: true } : {}),
+    },
   ];
   const pruned: string[] = [];
   if (v.prune) {
@@ -135,7 +157,7 @@ export async function tokensSync(
     }
   }
 
-  const plan = planTokens(before, ops);
+  const plan = planTokens(before, ops, { hints: CLI_TOKEN_HINTS });
   // `import-dtcg` adds a one-line summary; the report already says what changed.
   plan.warnings = plan.warnings.filter((w) => !/^imported \d+ set\(s\)/.test(w));
   const res = await executeWrite({

@@ -49,6 +49,12 @@ export async function undo(ctx: Context, pos: string[], v: UndoValues): Promise<
   if (!writeId) throw new UsageError('undo: missing <writeId>');
   const fileId = v.file ?? (await findFileOf(ctx, writeId));
   const before = await ctx.file(fileId);
+  // a comments call (MCP `comments`): comment steps, not file changes
+  const entry = await ctx.journal.get(before.id, writeId);
+  if (entry && Array.isArray((entry as { comments?: unknown }).comments))
+    throw new CliError(
+      `write ${writeId} is a comments call (comment threads, not file data): undo it with the MCP's undo tool`,
+    );
   let res;
   try {
     res = await executeUndo({

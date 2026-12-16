@@ -67,6 +67,8 @@ export interface FakeReply {
   body?: unknown;
   /** Defaults to application/json. A list sends the header once per value. */
   contentType?: string | string[];
+  /** Extra response headers. */
+  headers?: Record<string, string>;
 }
 
 export type FakeHandler = (req: RecordedRequest) => FakeReply | undefined;
@@ -279,6 +281,7 @@ function send(res: ServerResponse, reply: FakeReply): void {
         : JSON.stringify(reply.body);
   // a list sends the header once per value (as some proxies do)
   res.setHeader('content-type', contentType);
+  for (const [k, v] of Object.entries(reply.headers ?? {})) res.setHeader(k, v);
   res.writeHead(reply.status);
   res.end(payload);
 }
@@ -312,6 +315,7 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
         resolved: a.resolved,
       }),
   };
+  let threadSeqn = 0;
   function newThread(
     ownerId: string,
     a: {
@@ -328,7 +332,8 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
       id: randomUUID(),
       fileId: file.id,
       pageId: a.pageId,
-      seqn: comments.threads.reduce((n, t) => Math.max(n, t.seqn), 0) + 1,
+      // the file's counter: numbers are not reused after a delete (comments.clj)
+      seqn: ++threadSeqn,
       position: a.position,
       frameId: a.frameId,
       ownerId,

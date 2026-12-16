@@ -8,8 +8,8 @@
  * measured (see measure.ts).
  */
 import { randomUUID } from 'node:crypto';
-import { gradientToImageValue } from '@penpot-tools/converter';
-import { gradientFillFromBackgroundImage } from '@penpot-tools/html-to-penpot';
+import { gradientToImageValue, pathSvgBox } from '@penpot-tools/converter';
+import { gradientFillFromBackgroundImage, quoteLayer } from '@penpot-tools/html-to-penpot';
 import type { Gradient } from '@penpot-tools/converter/types';
 import {
   expandBox,
@@ -50,8 +50,11 @@ export interface MapContext {
   parentRow: boolean;
   /** Final own layout (after display changes). */
   ownLayout: 'flex' | 'grid' | null;
-  /** Box size, for `%` radius. */
-  size: { width: number; height: number };
+  /**
+   * Box size, for `%` radius and gradients; `renderer`: the renderer the
+   * gradients are stored for (converter `gradientInPixels`; default wasm).
+   */
+  size: { width: number; height: number; renderer?: 'wasm' | 'svg' };
   label: string;
   tokens: TokenResolver;
   resolveImageUrl: (id: string) => string;
@@ -77,6 +80,7 @@ export interface MapResult {
 export type CssGroup =
   | 'fills'
   | 'stroke'
+  | 'outline'
   | 'shadow'
   | 'radius'
   | 'opacity'
@@ -117,6 +121,11 @@ export const PROP_GROUP: Record<string, CssGroup> = {
     ),
   ),
   'box-shadow': 'shadow',
+  outline: 'outline',
+  'outline-width': 'outline',
+  'outline-style': 'outline',
+  'outline-color': 'outline',
+  'outline-offset': 'outline',
   'border-radius': 'radius',
   'border-top-left-radius': 'radius',
   'border-top-right-radius': 'radius',
@@ -236,14 +245,19 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
           ctx.errors.push(`${ctx.label}: groups have no fill in Penpot; use a board`);
         } else {
           mapFills(decls, ctx, res);
-          const inert = ['background-size', 'background-position', 'background-repeat'].filter(
-            (p) => changed.has(p),
+          const inert = INERT_BACKGROUND.filter((p) => changed.has(p) && decls.has(p)).flatMap(
+            (p) => inertBackground(p, decls),
           );
-          if (inert.length && ctx.shape) {
+          const onImage = inert.filter((i) => i.image).map((i) => i.prop);
+          if (onImage.length && ctx.shape) {
             ctx.warnings.push(
-              `${ctx.label}: ${inert.join(', ')} ignored (Penpot image fills always cover the layer)`,
+              `${ctx.label}: ${[...new Set(onImage)].join(', ')} ignored (Penpot draws an image fill covering the layer (background-size: cover) or stretched over it (100% 100%), centred, once)`,
             );
           }
+          for (const i of inert.filter((x) => !x.image))
+            ctx.warnings.push(
+              `${ctx.label}: background-size "${i.value}" on a gradient is not supported; the gradient fills the whole shape`,
+            );
         }
         break;
       case 'stroke':
@@ -253,6 +267,8 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
       case 'shadow':
         mapShadows(decls, ctx, res);
         break;
+      case 'outline':
+        break; // after the border and shadow rings: it goes between them
       case 'radius':
         if (t === 'circle') {
           if (!/^50%$/.test((decls.get('border-radius') ?? '').trim())) {
@@ -374,6 +390,7 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
         break;
     }
   }
+  if (groups.has('outline')) mapOutline(decls, ctx, res);
   return res;
 }
 
@@ -458,7 +475,10 @@ const STROKE_WIDTH_TOKEN_KEYS = [...STROKE_SIDE_WIDTHS, 'strokeWidth'] as const;
  * Same text the converter writes for a gradient on a `box` (its own
  * `gradientToImageValue`), so an unchanged one is kept exactly.
  */
-export function gradientCss(g: Rec, box?: { width: number; height: number }): string {
+export function gradientCss(
+  g: Rec,
+  box?: { width: number; height: number; renderer?: 'wasm' | 'svg' },
+): string {
   return gradientToImageValue(g as unknown as Gradient, box);
 }
 
@@ -470,14 +490,15 @@ const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
  * box): angles and radii are exact on non-square boxes, `circle` stays a
  * circle. Null when the layer is not a gradient.
  */
-function parseGradient(layer: string, ctx: MapContext): Rec | null {
+export function parseGradient(layer: string, ctx: MapContext): Rec | null {
   const m = /^((?:linear|radial)-gradient)\(([\s\S]*)\)$/i.exec(layer.trim());
   if (!m) return null;
-  // The importer reads computed styles: colours as rgb()/rgba().
+  // The importer reads computed styles: every colour as the browser
+  // serializes it, `rgba(r, g, b, a)` (`.5`, `50%`, `rgb(r g b / a)`, hsl(),
+  // hex and names normalised here, as Chromium does for the import).
   const args = splitTopLevel(m[2]!, ',').map((part) =>
     splitTopLevel(part.trim(), ' ')
       .map((tok) => {
-        if (/^rgba?\(/i.test(tok)) return tok;
         const c = parseColor(tok);
         if (!c) return tok;
         const h = c.hex.replace('#', '');
@@ -501,6 +522,47 @@ function parseGradient(layer: string, ctx: MapContext): Rec | null {
     color: String(st['color']).toLowerCase(),
   }));
   return out;
+}
+
+const INERT_BACKGROUND = ['background-size', 'background-position', 'background-repeat'];
+
+/**
+ * Per-layer values that draw a layer as Penpot does (what the read-back
+ * prints: `auto` / `0% 0%` / `repeat` for a gradient, which fills the box
+ * whatever its position or repeat; `cover` or `100% 100%` (which set the
+ * fill's keepAspectRatio) / `center` / `no-repeat` for an image). Removing
+ * them or writing them changes nothing else: not warned.
+ */
+const NEUTRAL_GRADIENT: Record<string, RegExp> = {
+  'background-size': /^(auto|auto auto|cover|100%|100% 100%)$/,
+  'background-position': /.*/,
+  'background-repeat': /.*/,
+};
+const NEUTRAL_IMAGE: Record<string, RegExp> = {
+  'background-size': /^(cover|100% 100%)$/,
+  'background-position': /^(center|center center|50% 50%)$/,
+  'background-repeat': /^(no-repeat|no-repeat no-repeat)$/,
+};
+
+/**
+ * The per-layer values of `prop` that do not draw as Penpot does, each with
+ * whether its layer is an image (`url()`) or a gradient (which always fills
+ * the whole layer).
+ */
+function inertBackground(
+  prop: string,
+  decls: DeclMap,
+): Array<{ prop: string; value: string; image: boolean }> {
+  const images = splitTopLevel(
+    decls.get('background-image') ?? decls.get('background') ?? '',
+    ',',
+  ).map((l) => /url\(/i.test(l));
+  return splitTopLevel(decls.get(prop)!, ',').flatMap((v, i) => {
+    const image = images.length ? images[i % images.length]! : false;
+    const re = (image ? NEUTRAL_IMAGE : NEUTRAL_GRADIENT)[prop]!;
+    const value = v.trim().replace(/\s+/g, ' ');
+    return re.test(value.toLowerCase()) ? [] : [{ prop, value, image }];
+  });
 }
 
 /** CSS background layers, top first, as Penpot fills (bottom first). */
@@ -535,17 +597,29 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
 
   const fills: Fill[] = [];
   let token: string | null = null;
+  let colorFill: Fill | undefined;
   if (colorLayer !== undefined) {
     const ref = parseVar(colorLayer);
     if (ref) token = ctx.tokens.tokenName(ref.name);
     const c = parseColor(resolveVars(colorLayer, ctx));
     if (!c) ctx.errors.push(`${ctx.label}: background colour "${colorLayer}" is not a colour`);
     else if (!(c.alpha === 0 && colorLayer.trim() === 'transparent')) {
-      fills.push({ fillColor: c.hex, fillOpacity: round(c.alpha) });
+      colorFill = { fillColor: c.hex, fillOpacity: round(c.alpha) };
     }
   }
-  // CSS lists the top layer first; Penpot stores the bottom fill first.
-  for (const layer of [...layers].reverse()) {
+  // CSS lists the top layer first, the colour under every layer; Penpot
+  // paints `fills[0]` on top too (its renderer draws the list reversed).
+  const sizes = splitTopLevel(decls.get('background-size') ?? '', ',').map((v) =>
+    v.trim().replace(/\s+/g, ' ').toLowerCase(),
+  );
+  // Penpot draws an image fill covering the box ("xMidYMid slice") when it
+  // keeps its aspect ratio and stretched ("none") when not: `cover` /
+  // `100% 100%` pick one; any other value leaves it as it is.
+  const keepRatio = (i: number): boolean | undefined => {
+    const v = sizes.length ? sizes[i % sizes.length] : undefined;
+    return v === 'cover' ? true : v === '100% 100%' ? false : undefined;
+  };
+  for (const [index, layer] of layers.entries()) {
     const l = resolveVars(layer, ctx);
     const u = /^url\(\s*['"]?([^'")]*)['"]?\s*\)/.exec(l);
     if (u) {
@@ -556,7 +630,7 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
       if (!found) {
         const meta = ctx.imageMeta?.(url);
         if (meta) {
-          const cover = /\bcover\b/.test(decls.get('background-size') ?? '');
+          const cover = keepRatio(index) ?? false;
           fills.push({ fillImage: { ...meta, keepAspectRatio: cover }, fillOpacity: 1 });
           continue;
         }
@@ -565,7 +639,12 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
         );
         continue;
       }
-      fills.push({ fillImage: found.fillImage!, fillOpacity: found.fillOpacity ?? 1 });
+      const keep = keepRatio(index);
+      const fillImage =
+        keep === undefined || Boolean((found.fillImage as Rec)['keepAspectRatio']) === keep
+          ? found.fillImage!
+          : { ...found.fillImage!, keepAspectRatio: keep };
+      fills.push({ fillImage, fillOpacity: found.fillOpacity ?? 1 });
       continue;
     }
     const keep = current.find(
@@ -575,7 +654,13 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
       fills.push(structuredClone(keep));
       continue;
     }
-    const g = parseGradient(l, ctx);
+    const gradientLayer = /^(repeating-)?(linear|radial)-gradient\(/i.test(l.trim());
+    // Penpot draws a gradient once: `repeating-*` keeps its first period, as the import.
+    if (/^repeating-/i.test(l.trim()))
+      ctx.warnings.push(
+        `${ctx.label}: ${l.trim().split('(')[0]} is not supported by Penpot; drawn once, not repeated`,
+      );
+    const g = gradientLayer ? parseGradient(l.trim().replace(/^repeating-/i, ''), ctx) : null;
     if (g) {
       const stops = g['stops'] as Rec[];
       // The converter encodes extra solid fills as `linear-gradient(c, c)`.
@@ -592,10 +677,16 @@ function mapFills(decls: DeclMap, ctx: MapContext, res: MapResult): void {
       } else fills.push({ fillColorGradient: g, fillOpacity: 1 });
       continue;
     }
+    if (gradientLayer) continue; // unreadable: `parseGradient` reported it
     const c = parseColor(l);
     if (c) fills.push({ fillColor: c.hex, fillOpacity: round(c.alpha) });
-    else ctx.errors.push(`${ctx.label}: background layer "${layer}" is not supported`);
+    else
+      // conic-gradient(), image-set()…: dropped, the other layers written (as the import)
+      ctx.warnings.push(
+        `${ctx.label}: background layer "${quoteLayer(layer)}" is not supported (only linear/radial gradients): dropped`,
+      );
   }
+  if (colorFill) fills.push(colorFill);
   // Keep library colour refs of fills whose colour did not change.
   const out = fills.map((f, i) => {
     const cur = current[i];
@@ -936,6 +1027,94 @@ function parseShadow(entry: string, ctx: MapContext): ParsedShadow | null {
     spread: nums[3] ?? 0,
     color: color ?? { hex: '#000000', alpha: 1 },
   };
+}
+
+/**
+ * `outline` → an `outer` stroke, as the import makes it (html-to-penpot
+ * `visual/strokes.ts`): right after the border (the first stroke when it is
+ * inner / center), else first; an `outline-offset` cannot be expressed
+ * (warned, drawn on the edge). The read-back prints it as Penpot stores it:
+ * the first stroke when outer is a `box-shadow` ring, a later one a
+ * `data-strokes` entry. The editable markup never prints `outline`, so it is
+ * always a stroke to add. A text's or group's outline is skipped (a text's
+ * stroke follows its glyphs, a group has none).
+ */
+function mapOutline(decls: DeclMap, ctx: MapContext, res: MapResult): void {
+  const props = [...decls.keys()].filter((p) => p.startsWith('outline'));
+  const sent = props.map((p) => `${p}: ${decls.get(p)}`).join('; ');
+  if (ctx.type === 'text' || ctx.type === 'group') {
+    res.skipped = [...(res.skipped ?? []), ...props];
+    ctx.warnings.push(
+      ctx.type === 'text'
+        ? `${ctx.label}: ${sent} skipped: a text's stroke follows its letters in Penpot, not its box; put the outline on a board around the text`
+        : `${ctx.label}: ${sent} skipped: a group has no stroke in Penpot; use a board`,
+    );
+    return;
+  }
+  let width = 3; // medium
+  let style = 'none';
+  let color: { hex: string; alpha: number } | null = null;
+  let colorRaw: string | undefined;
+  const setColor = (raw: string) => {
+    const c = parseColor(resolveVars(raw, ctx));
+    if (!c) ctx.errors.push(`${ctx.label}: cannot read outline colour "${raw}"`);
+    else {
+      color = c;
+      colorRaw = raw;
+    }
+  };
+  for (const [prop, v] of decls) {
+    if (prop === 'outline') {
+      width = 3;
+      style = 'none';
+      color = null;
+      colorRaw = undefined;
+      for (const tk of splitTopLevel(v.trim(), ' ')) {
+        const r = resolveVars(tk, ctx);
+        if (parsePx(r) !== null) width = parsePx(r)!;
+        else if (BORDER_STYLES.test(r) || r === 'auto') style = r === 'auto' ? 'solid' : r;
+        else if (parseColor(r)) setColor(tk);
+        else ctx.errors.push(`${ctx.label}: cannot read outline part "${tk}"`);
+      }
+    } else if (prop === 'outline-width') {
+      const px = parsePx(resolveVars(v, ctx));
+      if (px === null) ctx.errors.push(`${ctx.label}: cannot read outline width "${v}"`);
+      else width = px;
+    } else if (prop === 'outline-style') style = resolveVars(v, ctx).trim();
+    else if (prop === 'outline-color') setColor(v);
+  }
+  const offset = parsePx(resolveVars(decls.get('outline-offset') ?? '0px', ctx)) ?? 0;
+  const c = color as { hex: string; alpha: number } | null;
+  if (style === 'none' || style === 'hidden' || width <= 0 || (c && c.alpha === 0)) return;
+  if (offset !== 0)
+    ctx.warnings.push(
+      `${ctx.label}: outline-offset ${offset}px is not supported; outline drawn on the edge`,
+    );
+  if (!STROKE_STYLE[style] && style !== 'solid')
+    ctx.warnings.push(`${ctx.label}: outline style "${style}" drawn as solid`);
+  const strokes = (
+    (res.attrs['strokes'] as Rec[] | undefined) ??
+    ((ctx.shape?.['strokes'] as Rec[] | undefined) ?? []).map((s) => structuredClone(s))
+  ).slice();
+  const at = strokes[0] && strokes[0]['strokeAlignment'] !== 'outer' ? 1 : 0;
+  strokes.splice(at, 0, {
+    strokeAlignment: 'outer',
+    strokeWidth: width,
+    strokeStyle: STROKE_STYLE[style] ?? 'solid',
+    // currentColor: the CSS colour, else black
+    strokeColor: c?.hex ?? parseColor(resolveVars(decls.get('color') ?? '', ctx))?.hex ?? '#000000',
+    strokeOpacity: c ? round(c.alpha) : 1,
+  });
+  res.attrs['strokes'] = strokes;
+  const ref = colorRaw ? parseVar(colorRaw) : null;
+  if (ref) {
+    if (at === 0 && res.tokens['strokeColor'] === undefined)
+      res.tokens['strokeColor'] = ctx.tokens.tokenName(ref.name);
+    else
+      ctx.warnings.push(
+        `${ctx.label}: outline colour ${colorRaw}: written as its value; Penpot links a stroke colour token to the first stroke only (here the border)`,
+      );
+  }
 }
 
 function mapShadows(decls: DeclMap, ctx: MapContext, res: MapResult): void {
@@ -1411,6 +1590,16 @@ function mapMargin(decls: DeclMap, ctx: MapContext, res: MapResult): void {
     else vals[i] = n;
     res.tokens[slots[i]!] = slotToken(v, ctx, p);
   });
+  // A straight path's read-back svg box grew into its margins (converter
+  // `pathSvgBox`): the viewport around the line is margin, as on import
+  // (`keepSvgBox`), so the written margins are the CSS ones plus that room.
+  if (ctx.shape?.['type'] === 'path' && !ctx.shape['layoutItemAbsolute']) {
+    const b = pathSvgBox(ctx.shape as never, true);
+    if (b.margin)
+      [b.top, b.right, b.bottom, b.left].forEach(
+        (g, i) => (vals[i] = Math.round((vals[i]! + g) * 1000) / 1000),
+      );
+  }
   // A negative cross margin on a `fill` item is warned by the planner once
   // the layer's final sizing is known (`negativeMarginNote`).
   const cur = (ctx.shape?.['layoutItemMargin'] as Rec | undefined) ?? {};
@@ -1433,27 +1622,126 @@ export function negativeMarginNote(layer: Rec, parentRow: boolean): string | nul
   return `a negative margin does not widen a fill layer in Penpot (in a fixed-size board it only shifts it); give it a fixed ${dim} to bleed past the padding`;
 }
 
+const MIN_MAX = [
+  ['min-width', 'layoutItemMinW'],
+  ['max-width', 'layoutItemMaxW'],
+  ['min-height', 'layoutItemMinH'],
+  ['max-height', 'layoutItemMaxH'],
+] as const;
+
 function mapMinMax(decls: DeclMap, ctx: MapContext, res: MapResult): void {
   if (!ctx.parentLayout && !ctx.ownLayout) {
-    ctx.errors.push(`${ctx.label}: min/max sizes only exist for flex/grid children in Penpot`);
+    // The box is measured with them (as the browser clamps it); Penpot keeps
+    // no min / max outside a layout.
+    const set = MIN_MAX.map(([p]) => p).filter((p) => {
+      const v = decls.get(p);
+      return v !== undefined && v !== 'none' && v !== 'auto';
+    });
+    if (set.length)
+      ctx.warnings.push(
+        `${ctx.label}: ${set.join(', ')} not stored (Penpot has min / max sizes only on flex / grid children); the layer keeps the size the browser lays out`,
+      );
     return;
   }
-  for (const [prop, attr] of [
-    ['min-width', 'layoutItemMinW'],
-    ['max-width', 'layoutItemMaxW'],
-    ['min-height', 'layoutItemMinH'],
-    ['max-height', 'layoutItemMaxH'],
-  ] as const) {
+  for (const [prop, attr] of MIN_MAX) {
     const v = decls.get(prop);
+    // a new layer has none to clear (Penpot refuses a null min / max)
     if (v === undefined || v === 'none' || v === 'auto') {
-      res.attrs[attr] = null;
-      res.tokens[attr] = null;
+      if (ctx.shape) {
+        res.attrs[attr] = null;
+        res.tokens[attr] = null;
+      }
       continue;
     }
-    const n = parsePx(resolveVars(v, ctx));
+    const r = resolveVars(v, ctx);
+    if (isPercent(r)) {
+      // A new layer: `relativeMinMax` resolves it once its box and sizing
+      // are known. An existing one: the % replaces its px value, not stored.
+      if (!ctx.shape) continue;
+      res.attrs[attr] = null;
+      res.tokens[attr] = null;
+      ctx.warnings.push(
+        `${ctx.label}: ${prop}:${v} not stored (Penpot has no relative min / max size); write it in px`,
+      );
+      continue;
+    }
+    const n = parsePx(r);
     if (n === null) ctx.errors.push(`${ctx.label}: ${prop} "${v}" must be px or rem`);
     else res.attrs[attr] = n;
     res.tokens[attr] = slotToken(v, ctx, prop);
+  }
+}
+
+/**
+ * Relative min / max sizes of a new layout item, as the import stores them
+ * (html-to-penpot `layout-item.ts`): `width: <px>; max-width: 100%` across a
+ * flex line or in a grid cell, clamped by its parent, is `fill` capped at the
+ * length; another `%` on a `fill` axis is resolved against the parent's
+ * content box (noted); on a fixed axis the box already is the clamped size
+ * (noted when the `%` holds it). `shape` has its sizing and measured box.
+ */
+export function relativeMinMax(
+  shape: Rec,
+  decls: DeclMap,
+  opts: {
+    grid: boolean;
+    row: boolean;
+    parentContent: { width: number; height: number } | undefined;
+    label: string;
+    warnings: string[];
+    resolve: (v: string) => string;
+  },
+): void {
+  if (decls.get('position') === 'absolute' || decls.get('position') === 'fixed') return;
+  const pct = (v: string | undefined) => {
+    const m = v === undefined ? null : /^(-?\d*\.?\d+)%$/.exec(opts.resolve(v).trim());
+    return m ? Number(m[1]) / 100 : null;
+  };
+  for (const axis of ['h', 'v'] as const) {
+    const dim = axis === 'h' ? 'width' : 'height';
+    const sizingKey = axis === 'h' ? 'layoutItemHSizing' : 'layoutItemVSizing';
+    const across = opts.grid || (axis === 'h') !== opts.row;
+    const m = shape['layoutItemMargin'] as Record<string, number> | undefined;
+    const noMargins = !m || (axis === 'h' ? !m['m2'] && !m['m4'] : !m['m1'] && !m['m3']);
+    const len = decls.get(dim) === undefined ? null : parsePx(opts.resolve(decls.get(dim)!));
+    const size = shape[dim] as number;
+    if (
+      across &&
+      noMargins &&
+      len !== null &&
+      pct(decls.get(`max-${dim}`)) === 1 &&
+      shape[sizingKey] === 'fix' &&
+      size < len - 0.5
+    ) {
+      shape[sizingKey] = 'fill';
+      shape[axis === 'h' ? 'layoutItemMaxW' : 'layoutItemMaxH'] = len;
+      continue;
+    }
+    for (const kind of ['max', 'min'] as const) {
+      const prop = `${kind}-${dim}`;
+      const p = pct(decls.get(prop));
+      if (p === null) continue;
+      const key = `layoutItem${kind === 'max' ? 'Max' : 'Min'}${axis === 'h' ? 'W' : 'H'}`;
+      const base = opts.parentContent?.[dim];
+      const px = base !== undefined ? Math.round(p * base * 100) / 100 : undefined;
+      const v = decls.get(prop)!;
+      if (shape[sizingKey] === 'fill') {
+        if (px === undefined) {
+          opts.warnings.push(
+            `${opts.label}: ${prop}:${v} not kept (Penpot has no relative min / max size)`,
+          );
+          continue;
+        }
+        if (px > 0) shape[key] = px;
+        opts.warnings.push(
+          `${opts.label}: ${prop}:${v} stored as ${px}px (Penpot has no relative min / max size: it no longer follows the parent's size)`,
+        );
+      } else if (px !== undefined && Math.abs(size - px) < 0.5) {
+        opts.warnings.push(
+          `${opts.label}: ${prop}:${v} holds it at ${px}px: stored fixed at that size (Penpot has no relative min / max size)`,
+        );
+      }
+    }
   }
 }
 
@@ -1509,6 +1797,45 @@ function validateGeometry(changed: ReadonlySet<string>, decls: DeclMap, ctx: Map
 }
 
 /** Sizing implied by CSS for an axis, when `data-sizing` does not say. */
+/**
+ * The fixed `flex-basis` a style sets (the longhand, else the `flex`
+ * shorthand's basis): a length (`260px`, `10rem`, `calc(…)`), not `auto`,
+ * `content`, a content keyword or a `%`. In a flex parent it sizes the main
+ * axis, so the import stores that axis `fix` (html-to-penpot
+ * `layoutItemFromComputed`); undefined otherwise. `flex: 260px` alone grows
+ * (`1 1 260px`): the caller checks the grow first.
+ */
+export function fixedFlexBasis(decls: DeclMap): string | undefined {
+  let basis = decls.get('flex-basis');
+  if (basis === undefined) {
+    const flex = decls.get('flex');
+    if (flex === undefined) return undefined;
+    basis = splitTopLevel(flex.trim(), ' ').find(
+      (t) => !/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t),
+    );
+    if (basis === undefined) return undefined;
+  }
+  const t = basis.trim();
+  if (
+    /^(auto|content|initial|inherit|unset|revert|none|min-content|max-content|fit-content.*)$/.test(
+      t,
+    ) ||
+    t.includes('%')
+  )
+    return undefined;
+  return /\d/.test(t) ? t : undefined;
+}
+
+/** A style's flex-grow (the longhand, else the `flex` shorthand's; `auto` = 1, `none` = 0). */
+export function flexGrowOf(decls: DeclMap): number {
+  const grow = decls.get('flex-grow');
+  if (grow !== undefined) return parseFloat(grow) || 0;
+  const flex = decls.get('flex')?.trim();
+  if (flex === undefined) return 0;
+  if (flex === 'auto') return 1;
+  return parseFloat(splitTopLevel(flex, ' ')[0]!) || 0;
+}
+
 export function inferSizing(
   decls: DeclMap,
   axis: 'h' | 'v',
@@ -1516,6 +1843,29 @@ export function inferSizing(
   parentRow: boolean,
   /** The parent's CSS `align-items` (absent = CSS default, `stretch`). */
   parentAlignItems?: string,
+  item: {
+    /** The layer's type: only boards (and texts) hug; a rect, image, path… has no content. */
+    type?: string;
+    /** A grid parent's CSS `justify-items` (absent = CSS default, `stretch`). */
+    parentJustifyItems?: string;
+  } = {},
+): 'fix' | 'fill' | 'auto' {
+  const s = inferSizingOf(decls, axis, parentLayout, parentRow, parentAlignItems, item);
+  // Nothing to hug (`auto` on a rect keeps its first size, which the layout
+  // then takes as its minimum): the size it is given, as the import does.
+  return s === 'auto' && item.type !== undefined && !HUGS.has(item.type) ? 'fix' : s;
+}
+
+/** Layer types whose `auto` sizing hugs something. */
+const HUGS = new Set(['frame', 'text', 'group', 'bool']);
+
+function inferSizingOf(
+  decls: DeclMap,
+  axis: 'h' | 'v',
+  parentLayout: 'flex' | 'grid' | null,
+  parentRow: boolean,
+  parentAlignItems: string | undefined,
+  item: { type?: string; parentJustifyItems?: string },
 ): 'fix' | 'fill' | 'auto' {
   const dim = decls.get(axis === 'h' ? 'width' : 'height');
   const main = parentLayout === 'flex' && (axis === 'h') === parentRow;
@@ -1540,6 +1890,16 @@ export function inferSizing(
     self === 'stretch' ||
     ((self === undefined || self === 'auto') && (parentAlignItems ?? 'stretch') === 'stretch');
   if (cross && (dim === undefined || dim === 'auto') && stretches) return 'fill';
+  // A grid item without a size stretches over its cell (`justify-items` /
+  // `align-items` `normal` / `stretch`, the CSS default), as the import reads it.
+  if (parentLayout === 'grid' && (dim === undefined || dim === 'auto')) {
+    const own = decls.get(axis === 'h' ? 'justify-self' : 'align-self');
+    const align =
+      own !== undefined && own !== 'auto'
+        ? own
+        : ((axis === 'h' ? item.parentJustifyItems : parentAlignItems) ?? 'stretch');
+    if (align === 'stretch' || align === 'normal' || align === 'legacy') return 'fill';
+  }
   if (dim === undefined) return parentLayout ? 'auto' : 'fix';
   if (isPercent(dim) || dim === 'stretch') return 'fill';
   if (/^(auto|max-content|fit-content|min-content)$/.test(dim)) return 'auto';

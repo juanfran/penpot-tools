@@ -101,6 +101,11 @@ export class PlanBuilder {
     this.inactive.set(setId, e);
   }
 
+  /** The caller already said why `setId` stays inactive: no generic warning for it. */
+  forgetInactiveSet(setId: Uuid): void {
+    this.inactive.delete(setId);
+  }
+
   private inactiveWarnings(): string[] {
     const active = new Set(getTokensStatus(this.work)?.activeSetIds ?? []);
     const out: string[] = [];

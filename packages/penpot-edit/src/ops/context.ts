@@ -5,7 +5,12 @@
  * collected changes into a {@link WritePlan} against the untouched original.
  */
 import { randomUUID } from 'node:crypto';
-import { validateChanges, type Change, type ShapeType } from '@penpot-tools/penpot-model';
+import {
+  noteStoredShapeAttrs,
+  validateChanges,
+  type Change,
+  type ShapeType,
+} from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
 import {
   getChildrenIds,
@@ -15,9 +20,17 @@ import {
   type ShapeRecord,
 } from '../apply/util.ts';
 import { diffOf } from '../diff.ts';
-import { ALL_ATTRS, captureEntityPrecondition } from '../preconditions.ts';
+import { entityKey } from '../partition.ts';
+import {
+  ALL_ATTRS,
+  captureEntityPrecondition,
+  GUIDE_ATTRS,
+  lookupEntity,
+  pluginDataEntity,
+} from '../preconditions.ts';
 import { simulate } from '../simulate.ts';
-import type { Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import type { Precondition, PreconditionKind, ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import type { Guide } from './geometry.ts';
 
 export class PlanError extends Error {
   readonly errors: string[];
@@ -70,6 +83,15 @@ export class PlanContext {
   readonly rootIds: Uuid[] = [];
   /** Label prefixed to messages of the op being planned (`op #2 (move)`). */
   label = '';
+  /** Index of the op being planned. */
+  opIndex = -1;
+  /**
+   * Layers a later op of this write moves (reorder / reparent) or deletes,
+   * by the index of their last such op: a grid cell one of them holds is
+   * not "taken" for an earlier move (the moves of one write apply together:
+   * a swap of two cells is two reorders).
+   */
+  readonly laterMoves = new Map<Uuid, number>();
   readonly newId: () => Uuid;
 
   constructor(
@@ -82,6 +104,27 @@ export class PlanContext {
     if (pageId && !original.data.pagesIndex[pageId]) {
       throw new PlanError([`page ${pageId} not found in file "${original.name}"`]);
     }
+  }
+
+  /** The layers a later op moves or deletes (their grid cells may be taken now). */
+  movedLater(): Set<Uuid> {
+    const out = new Set<Uuid>();
+    for (const [id, i] of this.laterMoves) if (i > this.opIndex) out.add(id);
+    return out;
+  }
+
+  /**
+   * This context on another page of the same file: same working copy,
+   * changes, warnings and ids (an op that writes two pages, as
+   * `move-to-page`). Its helpers read and emit on `pageId`.
+   */
+  forPage(pageId: Uuid): PlanContext {
+    if (pageId === this.pageId) return this;
+    if (!this.work.data.pagesIndex[pageId])
+      this.fail(`page ${pageId} not found in file "${this.original.name}"`);
+    const view = Object.create(this) as PlanContext;
+    Object.defineProperty(view, 'pageId', { value: pageId, enumerable: true });
+    return view;
   }
 
   objects(): Objects {
@@ -104,6 +147,12 @@ export class PlanContext {
     const s = this.shape(id);
     if (!s) this.fail(`shape ${id} not found on page "${this.pageName()}"`);
     return s!;
+  }
+
+  /** The page's ruler guides in the working copy (board guides follow their board). */
+  pageGuides(): Record<string, Guide> | undefined {
+    return (this.work.data.pagesIndex[this.pageId] as unknown as { guides?: Record<string, Guide> })
+      ?.guides;
   }
 
   pageName(): string {
@@ -260,6 +309,8 @@ export function finalizePlan(
     }
     return undefined;
   };
+  // copies keep the undeclared attributes their stored source carries
+  noteStoredShapeAttrs(original.data);
   const v = validateChanges(changes, {
     shapeType: (id) => lookup(id)?.type as ShapeType | undefined,
     shapeName: (id) => lookup(id)?.name as string | undefined,
@@ -278,16 +329,43 @@ export function finalizePlan(
     const attrs = t.attrs.has(ALL_ATTRS) ? [ALL_ATTRS] : [...t.attrs];
     preconditions.push(captureEntityPrecondition(original, 'shape', t.pageId, t.id, attrs));
   }
-  // flows / guides: the page's map as read (another session's flow edit is a conflict)
+  // flows: the page's map as read (another session's flow edit is a conflict);
+  // guides one by one (another guide of the page changed is not)
   const pageAttrs = new Map<Uuid, Set<string>>();
+  const guides = new Map<string, { pageId: Uuid; id: Uuid }>();
   for (const c of changes as unknown as Array<Record<string, unknown>>) {
-    const attr = c['type'] === 'set-flow' ? 'flows' : c['type'] === 'set-guide' ? 'guides' : '';
     const pid = c['pageId'] as Uuid | undefined;
-    if (!attr || !pid || !original.data.pagesIndex[pid]) continue;
-    pageAttrs.set(pid, (pageAttrs.get(pid) ?? new Set()).add(attr));
+    if (!pid || !original.data.pagesIndex[pid]) continue;
+    if (c['type'] === 'set-guide')
+      guides.set(`${pid}|${String(c['id'])}`, { pageId: pid, id: c['id'] as Uuid });
+    if (c['type'] === 'set-flow')
+      pageAttrs.set(pid, (pageAttrs.get(pid) ?? new Set()).add('flows'));
   }
   for (const [pid, attrs] of pageAttrs)
     preconditions.push(captureEntityPrecondition(original, 'page', pid, pid, [...attrs]));
+  for (const g of guides.values())
+    preconditions.push(
+      captureEntityPrecondition(original, 'guide', g.pageId, g.id, [...GUIDE_ATTRS]),
+    );
+  // plugin data: each key written, on the entity that holds it (another
+  // writer's value for that key is a conflict; their other keys merge)
+  const pluginKeys = new Map<
+    string,
+    { kind: PreconditionKind; container: Uuid; id: Uuid; attrs: Set<string> }
+  >();
+  for (const c of changes as unknown as Array<Record<string, unknown>>) {
+    if (c['type'] !== 'set-plugin-data') continue;
+    const ref = pluginDataEntity(c, original);
+    if (!ref || !lookupEntity(original, ref.kind, ref.container, ref.id)) continue;
+    const key = entityKey({ kind: ref.kind, pageId: ref.container, shapeId: ref.id });
+    const t = pluginKeys.get(key) ?? { ...ref, attrs: new Set<string>() };
+    t.attrs.add(ref.attr);
+    pluginKeys.set(key, t);
+  }
+  for (const t of pluginKeys.values())
+    preconditions.push(
+      captureEntityPrecondition(original, t.kind, t.container, t.id, [...t.attrs]),
+    );
   // components a rename / delete rewrites: still the record the plan read
   const components = new Set<Uuid>();
   for (const c of changes as unknown as Array<Record<string, unknown>>)

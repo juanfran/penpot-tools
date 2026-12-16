@@ -149,9 +149,30 @@ describe('renderPath', () => {
     expect(html).toContain('height="50"');
     expect(html).toContain('<image');
     expect(html).toContain('href="https://assets.example.com/abc-123"');
-    // image covers the pattern tile with center alignment
-    expect(html).toContain('preserveAspectRatio="xMidYMid slice"');
+    // no keepAspectRatio: Penpot stretches the image over the tile
+    expect(html).toContain('preserveAspectRatio="none"');
     expect(html).toContain('fill="url(#img-path-1)"');
+  });
+
+  it('crops the image fill to the box when it keeps its aspect ratio', () => {
+    const html = renderPath(
+      makePath({
+        fills: [
+          {
+            fillImage: {
+              id: 'abc-123' as Uuid,
+              width: 200,
+              height: 100,
+              mtype: 'image/jpeg',
+              keepAspectRatio: true,
+            },
+            fillOpacity: 1,
+          },
+        ],
+      }),
+      ctx,
+    );
+    expect(html).toContain('preserveAspectRatio="xMidYMid slice"');
   });
 
   it('falls back to selrect when x/y/width/height are null', () => {

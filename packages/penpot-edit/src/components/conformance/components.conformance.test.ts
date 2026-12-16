@@ -83,6 +83,7 @@ const LIB = `P.ns('app.main.data.workspace.libraries')`;
 const SH = `P.ns('app.main.data.workspace.shapes')`;
 const VAR = `P.ns('app.main.data.workspace.variants')`;
 const WS = `P.ns('app.main.data.workspace')`;
+const SEL = `P.ns('app.main.data.workspace.selection')`;
 
 function content(text: string) {
   return {
@@ -480,6 +481,41 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     expectSame(r.file, o, K['copy']!, ids.get(K['copy']!) as Uuid);
   }, 120_000);
 
+  it("override a copy text's style with edit set's writer: touched as the editor's", async () => {
+    let { o } = await objs(F, page);
+    const a = copyParts(o, K['copy']!);
+    await ours(F, (f) => planOverride(f, a.title, { fontSize: 22, letterSpacing: 1 }));
+    const r0 = await objs(F, page);
+    // the editor sets the same content on its copy's title (keys as the editor holds them)
+    const kebab = (v: unknown): unknown =>
+      Array.isArray(v)
+        ? v.map(kebab)
+        : v && typeof v === 'object'
+          ? Object.fromEntries(
+              Object.entries(v as Rec).map(([k, x]) => [
+                k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`),
+                kebab(x),
+              ]),
+            )
+          : v;
+    const content = JSON.stringify(kebab(r0.o[a.title]!['content']));
+    const t = copyParts(r0.o, ids.get(K['copy']!) as Uuid);
+    await editor(
+      F,
+      page,
+      `${SH}.update_shapes(P.c.vector(${u(t.title)}), (s) => P.c.assoc(s, P.kw('content'), P.c.js__GT_clj(${content}, P.kw('keywordize-keys'), true)))`,
+    );
+    const r = await objs(F, page);
+    o = r.o;
+    expect(o[a.title]!['touched']?.sort()).toEqual([
+      'content-group',
+      'text-content-attribute',
+      'text-content-text',
+    ]);
+    expect(o[t.title]!['touched']?.sort()).toEqual(o[a.title]!['touched']?.sort());
+    expectSame(r.file, o, K['copy']!, ids.get(K['copy']!) as Uuid);
+  }, 120_000);
+
   it('reset the nested copy, swap it, reset the top copy', async () => {
     const { o } = await objs(F, page);
     const a = copyParts(o, K['copy']!);
@@ -737,6 +773,93 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     for (const c of [String(dupOurs['id']), String(compOf(r.file, K['tag']!)!['id'])]) {
       expect(compareComponents(r.file, c as Uuid, r.file, ids.get(c) as Uuid, ids)).toEqual([]);
     }
+  }, 240_000);
+
+  it('variants: duplicate a variant set (edit duplicate = the editor duplicate-shapes)', async () => {
+    const theirSet = ids.get(K['variant']!) as Uuid;
+    const before = await objs(F, page);
+    const known = new Set(Object.keys(before.o));
+    await ours(F, (f) =>
+      planEdit(f, { pageId: page, ops: [{ op: 'duplicate', ids: K['variant']! }] }),
+    );
+    const mid = await objs(F, page);
+    const ourDup = Object.values(mid.o).find((s) => s['isVariantContainer'] && !known.has(s.id))!
+      .id as Uuid;
+    await editor(
+      F,
+      page,
+      `${SEL}.duplicate_shapes(P.set([${u(theirSet)}]), P.kw('move-delta?'), true)`,
+    );
+    await oracle.waitIdle(1500);
+    const r = await objs(F, page);
+    const theirDup = Object.values(r.o).find(
+      (s) => s['isVariantContainer'] && !known.has(s.id) && s.id !== ourDup,
+    )!.id as Uuid;
+    // where each copy lands in its parent: right above its original
+    const root = r.o[ROOT_ID]!['shapes'] as Uuid[];
+    expect(root.indexOf(ourDup)).toBe(root.indexOf(K['variant']!) + 1);
+    expect(root.indexOf(theirDup)).toBe(root.indexOf(theirSet) + 1);
+    // each set in its original's layer order
+    const vnames = (set: Uuid) =>
+      (r.o[set]!['shapes'] as Uuid[]).map((m) => r.o[m]!['variantName']);
+    expect(vnames(ourDup)).toEqual(vnames(K['variant']!));
+    expect(vnames(theirDup)).toEqual(vnames(theirSet));
+    expect(ids.pairTrees(r.o, ourDup, r.o, theirDup)).toEqual([]);
+    for (const m of r.o[ourDup]!['shapes'] as Uuid[]) {
+      const a = compOf(r.file, m)!;
+      const b = compOf(r.file, ids.get(m)!)!;
+      ids.set(String(a['id']), String(b['id']));
+      expect(
+        unknownDiffs(compareComponents(r.file, a['id'] as Uuid, r.file, b['id'] as Uuid, ids)),
+      ).toEqual([]);
+    }
+    expectSame(r.file, r.o, ourDup, theirDup);
+    // new components, the originals untouched
+    for (const m of r.o[ourDup]!['shapes'] as Uuid[]) {
+      expect(compOf(r.file, m)!['variantId']).toBe(ourDup);
+      expect(compOf(before.file, m)).toBeUndefined();
+    }
+  }, 240_000);
+
+  it('variants: duplicate a set with a name = the editor duplicate-shapes, then rename-variant on the new set', async () => {
+    const theirSet = ids.get(K['variant']!) as Uuid;
+    const before = await objs(F, page);
+    const known = new Set(Object.keys(before.o));
+    const name = 'Controls / Btn named';
+    await ours(F, (f) =>
+      planEdit(f, { pageId: page, ops: [{ op: 'duplicate', ids: K['variant']!, name }] }),
+    );
+    const mid = await objs(F, page);
+    const ourDup = Object.values(mid.o).find((s) => s['isVariantContainer'] && !known.has(s.id))!
+      .id as Uuid;
+    await editor(
+      F,
+      page,
+      `${SEL}.duplicate_shapes(P.set([${u(theirSet)}]), P.kw('move-delta?'), true)`,
+    );
+    await oracle.waitIdle(1500);
+    const dupd = await objs(F, page);
+    const theirDup = Object.values(dupd.o).find(
+      (s) => s['isVariantContainer'] && !known.has(s.id) && s.id !== ourDup,
+    )!.id as Uuid;
+    await editor(F, page, `${VAR}.rename_variant(${u(theirDup)}, ${JSON.stringify(name)})`);
+    await oracle.waitIdle(1500);
+    const r = await objs(F, page);
+    expect(r.o[ourDup]!['name']).toBe(name);
+    expect(r.o[theirDup]!['name']).toBe(name);
+    expect(ids.pairTrees(r.o, ourDup, r.o, theirDup)).toEqual([]);
+    for (const m of r.o[ourDup]!['shapes'] as Uuid[]) {
+      const a = compOf(r.file, m)!;
+      const b = compOf(r.file, ids.get(m)!)!;
+      expect(a).toMatchObject({ name: 'Btn named', path: 'Controls', variantId: ourDup });
+      ids.set(String(a['id']), String(b['id']));
+      expect(
+        unknownDiffs(compareComponents(r.file, a['id'] as Uuid, r.file, b['id'] as Uuid, ids)),
+      ).toEqual([]);
+    }
+    expectSame(r.file, r.o, ourDup, theirDup);
+    // the original set keeps its name
+    expect(r.o[K['variant']!]!['name']).toBe('Controls / Btn');
   }, 240_000);
 
   it('a variant set from scratch is written in one atomic plan', async () => {

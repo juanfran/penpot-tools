@@ -48,8 +48,10 @@ export {
   type SizeOverride,
 } from './measure/headless';
 export { prevalidateHtml } from './measure/prevalidate';
+export { DEFAULTS_ATTR } from './measure/walk';
 export {
   buildTree,
+  keepSvgBox,
   ROOT_ID,
   type BuildTreeInput,
   type BuildTreeResult,
@@ -60,6 +62,17 @@ export { placeFreeSpot, PLACEMENT_GAP } from './build/placement';
 export { penpotFontsCss, familiesInHtml } from './build/fonts';
 export { inferGrowType, buildText } from './build/text';
 export { lengthSizing, textGrowForSizing, type TextSizingFacts } from './layout/layout-item';
+export { stretchAlignQuirk } from './layout/stretch-align';
+export {
+  placeGridItems,
+  type AxisTemplate,
+  type PlacementItemInput,
+} from './layout/grid-placement';
+export {
+  resolveBoardFillShares,
+  penpotFillShares,
+  type FillSharesHooks,
+} from './layout/fill-shares';
 export { buildSvgShapes, type SvgBuildInput, type SvgBuildResult } from './build/svg';
 export { inactiveSvgPaintNote } from './tokens/link';
 export {
@@ -70,6 +83,7 @@ export {
   type TypographyCatalog,
 } from './build/typography';
 export { gradientFillFromBackgroundImage, type GradientBox } from './visual/gradients';
+export { quoteLayer } from './visual/fills';
 export { shapesToAddChanges, regObjectsChange } from './changes/builder';
 
 type ShapeRecord = ReturnType<typeof buildTree>['shapes'][number];
@@ -537,6 +551,9 @@ export async function buildShapesFromHtml(
       ...(ctx.fontCatalog ? { fontCatalog: ctx.fontCatalog } : {}),
       ...(ctx.tokens ? { tokens: ctx.tokens } : {}),
       ...(ctx.media ? { media: ctx.media } : {}),
+      ...((ctx.renderer ?? ctx.textRenderer)
+        ? { renderer: (ctx.renderer ?? ctx.textRenderer)! }
+        : {}),
       typographies: {
         resolved: typographies.resolved,
         fileId: ctx.typographies?.fileId,

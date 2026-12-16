@@ -575,6 +575,92 @@ describe.skipIf(!ENABLED)('html-to-penpot live conformance', () => {
     }
   }, 180_000);
 
+  it('places grid items with spans where Chromium does, and Penpot lays them out the same', async () => {
+    const { baseUrl, token } = credentials();
+    const client = new PenpotClient({ baseUrl, token });
+    const created = await client.createFile(
+      PROJECT_ID as Uuid,
+      `html-to-penpot grid spans ${new Date().toISOString()}`,
+    );
+    const fileId = created.id;
+    try {
+      let file = await client.getFile(fileId);
+      const pageId = file.data.pages[0] as Uuid;
+      // The designer report's grid: 1fr 2fr 120px, spans, a row-locked item
+      // that makes an implicit 4th column, a full-width banner.
+      const html = `<div data-name="Grid spans" style="display:grid;grid-template-columns:1fr 2fr 120px;gap:8px;width:600px;box-sizing:border-box;padding:16px;background:#f1f5f9">
+  <div data-name="Feature" style="grid-column:span 2;background:#fca5a5;height:60px"></div>
+  <div data-name="Tall" style="grid-row:span 2;background:#93c5fd"></div>
+  <div data-name="Second row" style="grid-row:2;background:#86efac;height:60px"></div>
+  <div data-name="Card" style="background:#fde68a;height:60px"></div>
+  <div data-name="Wide" style="grid-column:span 2;background:#c4b5fd;height:60px"></div>
+  <div data-name="Banner" style="grid-column:1 / -1;grid-row:2;background:#f9a8d4;height:40px"></div>
+</div>`;
+      const bundle = await htmlToChanges(html, {
+        pageId,
+        penpotBaseUrl: baseUrl,
+        penpotToken: token,
+        rootPosition: { x: 0, y: 0 },
+      });
+      expect(validateChanges(bundle.changes)).toEqual({ ok: true });
+      expect(bundle.warnings.join('\n')).toMatch(/the items need 4: 1 column/);
+      const laid = await withLayout(file, bundle.changes as never);
+      await client.updateFile({
+        fileId,
+        revn: file.revn,
+        vern: file.vern,
+        features: file.features,
+        changes: laid.changes as never,
+      });
+      file = await client.getFile(fileId);
+      const objects = (
+        file.data.pagesIndex[pageId] as unknown as {
+          objects: Record<string, Record<string, any>>;
+        }
+      ).objects;
+      const grid = objects[bundle.rootShapeId]!;
+      const place = (name: string) => {
+        const id = Object.values(objects).find((o) => o['name'] === name)!['id'];
+        const c = Object.values(grid['layoutGridCells'] as Record<string, any>).find((x) =>
+          x.shapes.includes(id),
+        );
+        return `${c.row}/${c.column} ${c.rowSpan}x${c.columnSpan}`;
+      };
+      expect(['Feature', 'Tall', 'Second row', 'Card', 'Wide', 'Banner'].map(place)).toEqual([
+        '1/1 1x2',
+        '3/1 2x1',
+        '2/4 1x1',
+        '3/2 1x1',
+        '3/3 1x2',
+        '2/1 1x3',
+      ]);
+      expect(grid['layoutGridRows']).toHaveLength(4);
+      expect(grid['layoutGridColumns']).toHaveLength(4);
+
+      mkdirSync(OUT_DIR, { recursive: true });
+      const htmlPng = await screenshotHtml(html, baseUrl);
+      const render = await renderWithPenpot({
+        baseUrl,
+        token,
+        fileId,
+        pageId,
+        objectId: bundle.rootShapeId,
+        scale: 1,
+      });
+      writeFileSync(join(OUT_DIR, 'grid-spans.html.png'), htmlPng);
+      writeFileSync(join(OUT_DIR, 'grid-spans.penpot.png'), render.png);
+      const diff = await pixelDiff(htmlPng, render.png);
+      writeFileSync(join(OUT_DIR, 'grid-spans.diff.png'), diff.diffPng);
+      console.log(
+        `grid spans diff=${(diff.ratio * 100).toFixed(2)}% (${diff.width}×${diff.height})`,
+      );
+      // flat boxes, no text: every cell lands on Chromium's pixels
+      expect(diff.ratio).toBeLessThan(0.01);
+    } finally {
+      await client.deleteFile(fileId).catch(() => undefined);
+    }
+  }, 180_000);
+
   it('stores inline SVG gradients as gradient fills/strokes that Penpot draws like Chromium', async () => {
     const { baseUrl, token } = credentials();
     const client = new PenpotClient({ baseUrl, token });

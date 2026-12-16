@@ -715,4 +715,50 @@ describe('authored size on a copy of a hugging component', () => {
     );
     expect(wide['width']).toBeCloseTo(200);
   });
+
+  // Designer report: a hugging copy read back (`data-sizing="auto auto"`) and
+  // sent with a px width kept hugging its label (fixed at its old width).
+  it.each([
+    ['a flex parent', `<div data-name="Wrap" style="display:flex;width:400px">`],
+    [
+      'a parent without layout',
+      `<div data-name="Wrap" style="position:relative;width:400px;height:100px">`,
+    ],
+  ])('a hugging copy patched with a px width is fixed at that width, in %s', async (_, open) => {
+    const file: ReplicaFile = makeFile();
+    const pageId = (file as ReplicaFile & { pageId: Uuid }).pageId;
+    const imp = await planMarkupImport({
+      file,
+      pageId,
+      position: { x: 0, y: 0 },
+      markup: `<div data-name="Root" style="display:flex;flex-direction:column;gap:20px;width:600px">
+      <div data-main="Chip" style="display:inline-flex;align-self:flex-start;padding:4px 8px;background:#eeeeee"><span data-name="Label">Hi</span></div>
+      ${open}<div data-component="Chip" data-name="Wide"></div></div>
+    </div>`,
+      build: { autoLoadFonts: false },
+    });
+    const lay = await withLayout(file, imp.changes, {});
+    const made = simulate(file, lay.changes).post;
+    const o0 = pageObjects(made, pageId) as Objects;
+    const wide = Object.values(o0).find((s) => s['name'] === 'Wide')!;
+    const wrap = Object.values(o0).find((s) => s['name'] === 'Wrap')!;
+    expect(wide['layoutItemHSizing']).toBe('auto');
+    const before = Number(wide['width']);
+    const markup = await toEditableMarkup(made, [wrap['id'] as Uuid], { pageId, legend: false });
+    const tag = new RegExp(`<div data-id="${String(wide['id'])}"[^>]*>`).exec(markup)![0];
+    expect(tag).toContain('data-sizing="auto auto"');
+    const sized = tag.replace(/style="/, 'style="width:260px;').replace(/;width:[^;"]*/, '');
+    const plan = await planMarkupPatch({
+      file: made,
+      pageId,
+      target: wrap['id'] as Uuid,
+      markup: markup.replace(tag, sized),
+      measureText: sameSizeText,
+    });
+    const lay2 = await withLayout(made, plan.changes, { measureText: sameSizeText as never });
+    const after = pageObjects(simulate(made, lay2.changes).post, pageId) as Objects;
+    expect(before).toBeLessThan(100);
+    expect(after[wide['id'] as Uuid]).toMatchObject({ width: 260, layoutItemHSizing: 'fix' });
+    expect(after[wide['id'] as Uuid]!['layoutItemVSizing']).toBe('auto');
+  });
 });

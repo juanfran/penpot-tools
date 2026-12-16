@@ -386,6 +386,21 @@ describe('contrast', () => {
     ]);
   });
 
+  it('reads fills top first: fills[0] is the one Penpot paints on top', () => {
+    const grad = { fillColorGradient: { type: 'linear', stops: [] }, fillOpacity: 1 };
+    const card = (fills: unknown[]) =>
+      rect({ name: 'Card', x: 0, y: 0, width: 300, height: 100, fills: fills as never });
+    const t = text({ name: 'Label', x: 10, y: 10, color: '#eeeeee' });
+    // an opaque colour on top hides the gradient under it
+    expect(lint([card([{ fillColor: '#ffffff', fillOpacity: 1 }, grad]), t], 'contrast')).toEqual([
+      expect.objectContaining({ name: 'Label', severity: 'error' }),
+    ]);
+    // a gradient on top of the colour is what shows
+    expect(lint([card([grad, { fillColor: '#ffffff', fillOpacity: 1 }]), t], 'contrast')).toEqual([
+      expect.objectContaining({ name: 'Label', severity: 'info' }),
+    ]);
+  });
+
   it('ignores hidden texts and whitespace-only runs', () => {
     const t = text({ name: 'Ghost', text: '   ', color: '#ffffff' });
     const h = text({ name: 'Hidden', color: '#ffffff', leaf: {} });
@@ -1374,7 +1389,7 @@ describe('stale-token-value', () => {
 });
 
 describe('broken geometry', () => {
-  it('collapsed-board: a board under 1px with visible layers is an error', () => {
+  it('collapsed-layer: a board under 1px with visible layers is an error (old name accepted)', () => {
     const card = frame({ name: 'Card', x: 0, y: 0, width: 300, height: 0.01 });
     const t = text({
       name: 'Title',
@@ -1385,10 +1400,75 @@ describe('broken geometry', () => {
       parentId: card.id,
       frameId: card.id,
     });
-    const empty = frame({ name: 'Spacer', x: 400, y: 0, width: 300, height: 0.01 });
-    const issues = lint([card, t, empty], 'collapsed-board');
-    expect(issues.map((i) => [i.severity, i.name, i.message])).toEqual([
-      ['error', 'Card', 'collapsed to 300×0.01 (height) around 1 visible layer'],
+    const empty = frame({ name: 'Spacer', x: 400, y: 0, width: 300, height: 0.01, fills: [] });
+    const hairline = frame({ name: 'Hairline', x: 800, y: 0, width: 300, height: 0.5 });
+    const issues = lint([card, t, empty, hairline], 'collapsed-board' as LintCheck);
+    expect(issues.map((i) => [i.check, i.severity, i.name, i.message])).toEqual([
+      ['collapsed-layer', 'error', 'Card', 'collapsed to 300×0.01 (height) around 1 visible layer'],
+    ]);
+  });
+
+  it('collapsed-layer: any visible layer at 0.01, with what took its space', () => {
+    // verifier B5 F1: a flex:1 rect squeezed by fixed siblings after a resize
+    const row = frame({
+      name: 'MRow',
+      x: 0,
+      y: 0,
+      width: 392,
+      height: 76,
+      layout: 'flex',
+      layoutFlexDir: 'row',
+      layoutGap: { rowGap: 0, columnGap: 8 },
+      layoutPadding: { p1: 8, p2: 8, p3: 8, p4: 8 },
+    });
+    const kid = (name: string, x: number, width: number, extra: Record<string, unknown> = {}) =>
+      rect({ name, x, y: 8, width, height: 40, parentId: row.id, frameId: row.id, ...extra });
+    const m1 = kid('M1', 48, 80, {
+      layoutItemHSizing: 'fill',
+      layoutItemMinW: 80,
+      layoutItemMargin: { m1: 4, m2: 40, m3: 4, m4: 40 },
+    });
+    const m2 = kid('M2', 176, 0.01, { layoutItemHSizing: 'fill' });
+    const m3 = kid('M3', 184, 100);
+    const m4 = kid('M4', 302, 90, { layoutItemMargin: { m1: 10, m2: 10, m3: 10, m4: 10 } });
+    // nothing to see: an unpainted spacer, a straight line path, a hidden rect
+    const spacer = kid('Spacer', 0, 0.01, { layoutItemHSizing: 'fill', fills: [] });
+    const line = rect({ name: 'Rule', x: 0, y: 200, width: 100, height: 0, type: 'path' } as never);
+    const gone = rect({ name: 'Gone', x: 0, y: 300, width: 0.01, height: 10, hidden: true });
+    const issues = lint([row, m1, m2, m3, m4, spacer, line, gone], 'collapsed-layer');
+    expect(issues.map((i) => [i.name, i.message, i.fix])).toEqual([
+      [
+        'M2',
+        'collapsed to 0.01×40 (width): its siblings take the whole width of "MRow" (fixed "M3" 100px, "M4" 90px; min widths of the other fill layers "M1" 80px; gaps and margins 132px: 402 of 376px), so Penpot gives this fill layer its min width',
+        'give it a min width (layoutItemMinW), or let a fixed sibling "M3" fill too (layoutItemHSizing: "fill", with a min width) so it shrinks with "MRow"',
+      ],
+    ]);
+  });
+
+  it('collapsed-layer: a fill item of a hugging row is left to outside-parent', () => {
+    const row = frame({
+      name: 'Hug',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 40,
+      layout: 'flex',
+      layoutFlexDir: 'row',
+      layoutItemHSizing: 'auto',
+    });
+    const r = rect({
+      name: 'Fill',
+      x: 0,
+      y: 0,
+      width: 0.01,
+      height: 40,
+      parentId: row.id,
+      frameId: row.id,
+      layoutItemHSizing: 'fill',
+    });
+    expect(lint([row, r], 'collapsed-layer')).toEqual([]);
+    expect(lint([row, r], 'outside-parent').map((i) => i.message)).toEqual([
+      'fills width in "Hug" that hugs width: Penpot collapses it (no min width)',
     ]);
   });
 
@@ -1443,6 +1523,8 @@ describe('broken geometry', () => {
         'fills height in the auto row 1 of grid "Grid" that nothing else sizes: Penpot collapses it (no min height)',
       ],
     ]);
+    // said once: collapsed-layer leaves it to this line
+    expect(lint([g, a, b], 'collapsed-layer')).toEqual([]);
   });
 
   it('outside-parent: a text spilling out of a board that does not clip', () => {

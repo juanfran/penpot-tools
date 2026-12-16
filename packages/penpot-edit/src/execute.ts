@@ -36,6 +36,8 @@ import {
 import { Journal } from './journal.ts';
 import { parseRendererOverride, type EditorRenderer } from './client/editor-renderer.ts';
 import { layoutFitWarnings } from './lint/fit.ts';
+import { ignoredBoundWarnings } from './lint/hug-bounds.ts';
+import { fillShareWarnings } from './lint/fill-shares.ts';
 import { acquireFileLock, type FileLock, type LockOptions } from './lock.ts';
 import { entityKey, partitionChanges } from './partition.ts';
 import {
@@ -185,6 +187,8 @@ export async function writeRenderer(
 export const defaultValidator: ChangeValidator = (changes, file) => {
   const fn = (model as unknown as Record<string, unknown>)['validateChanges'];
   if (typeof fn !== 'function') return [];
+  // copies keep the undeclared attributes their stored source carries
+  model.noteStoredShapeAttrs(file.data);
   const objectsFor = (id: string) => {
     for (const pid of file.data.pages) {
       const s = (
@@ -530,6 +534,13 @@ async function executeLockedBody(
     if (layoutOn && args.layoutCheck !== false) {
       try {
         warnings.push(...layoutFitWarnings(replica, sim.post, changes));
+        warnings.push(...ignoredBoundWarnings(sim.post, changes));
+        warnings.push(
+          ...fillShareWarnings(replica, sim.post, changes, layoutOpts.renderer, [
+            ...args.plan.warnings,
+            ...warnings,
+          ]),
+        );
       } catch {
         // A sanity check: never fails the write.
       }
@@ -609,7 +620,8 @@ async function executeLockedBody(
     const swapped = !!swap && Object.keys(swap).length > 0;
     if (swapped) {
       changes = substituteStrings(changes, swap);
-      postconditions = substituteStrings(postconditions, swap);
+      // hashed values: captured again on the state with the real values
+      postconditions = capturePostconditions(replica, substituteStrings(sim.post, swap), changes);
       sim.inverse = substituteStrings(sim.inverse, swap);
       Object.assign(plan, { changes, inverse: sim.inverse });
     }

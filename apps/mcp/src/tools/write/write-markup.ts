@@ -20,6 +20,7 @@ import {
   type ReplicaFile,
   type Uuid,
   type WritePlan,
+  writeRenderer,
 } from '@penpot-tools/penpot-edit';
 import {
   engine,
@@ -59,6 +60,7 @@ import {
   uploadMarkupImages,
   type UploadedImage,
 } from './markup-images.ts';
+import { unstyledUtilityClasses } from './utility-classes.ts';
 import { runWrite } from './run.ts';
 import { WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
 
@@ -314,7 +316,12 @@ export function registerWriteMarkupTool(server: McpServer): void {
           : pageOf(current, ids.pageId);
       const catalog = await fontCatalog(ctx, current.teamId);
       const penpot = await markupTextOptions(ctx, current.teamId);
+      // gradients are stored for the renderer the user's editor runs
+      const renderer =
+        penpot?.renderer ?? (await writeRenderer(ctx.client, current.teamId as Uuid | undefined));
       const warnings: string[] = [];
+      const unstyled = unstyledUtilityClasses(markupSrc);
+      if (unstyled) warnings.push(unstyled);
       // `data-component` may name a library component
       const libraries = /data-(component|variant)/.test(markupSrc)
         ? await libsOf(ctx, current)
@@ -359,6 +366,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
             ...(penpot ? { penpot } : {}),
             ...(libraries.length ? { libraries } : {}),
             build: {
+              renderer,
               fontCatalog: catalog,
               media: Object.fromEntries(
                 Object.entries(fileMedia).map(([id, m]) => [
@@ -409,7 +417,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
               screenshot: args.screenshot,
               basedOn: args.basedOn,
               targetLine: targetLine(current, pageId, ids, parentId ? ` · into ${parentId}` : ''),
-              warnings: images.failures,
+              warnings: [...images.failures, ...warnings],
               ...(images.beforeSend ? { beforeSend: images.beforeSend } : {}),
               extra: (written) => [
                 ...images.lines(),
@@ -497,7 +505,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           markup: images.markup,
           prune: args.prune,
           ...(penpot ? { penpot } : {}),
-          serialize: { ...EDITABLE_OPTIONS, pageId: pageId as never },
+          serialize: { ...EDITABLE_OPTIONS, renderer, pageId: pageId as never },
           fontCatalog: catalog,
           ...(libraries.length ? { libraries } : {}),
           // `base` may be the (advanced) snapshot of an older read: refusals then say it is stale

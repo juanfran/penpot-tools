@@ -58,6 +58,8 @@ export {
   type TokenApplyOptions,
 } from './apply.ts';
 export { withTokenResync, changesTokenLibrary, isDerivedTokenWrite } from './resync.ts';
+export { tokenLibraryDiff } from './describe.ts';
+export { missingTokenWarning } from './apply.ts';
 export {
   planLinkMatching,
   linkMatchingInto,
@@ -72,9 +74,11 @@ export {
 } from './link-matching.ts';
 export {
   planTokens,
+  MCP_TOKEN_HINTS,
   type TokenOp,
   type TokenInput,
   type PlanTokensOptions,
+  type TokenHints,
   type SetRef,
   type ThemeRef,
 } from './ops.ts';

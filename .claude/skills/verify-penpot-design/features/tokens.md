@@ -147,3 +147,139 @@ Gotchas:
   unchanged round trip "nothing to write"); token-level undo and
   inactive-theme wording pass again. Daemon: `…/8ca77ba/mcpd.mts` on
   `PORT=47821`.
+
+## `import-dtcg` activation with active themes (ppv probe)
+
+Entry point: `tokens` `import-dtcg` with `activate: true` / unset, single
+(`setName`) and multi-set (`format: "multi"`, or `$themes`/`$metadata`
+present) documents, while a theme is active. Driven with `ppv mcp` (run
+`20261214-195228-dtcg` in `tmp/verify/designer-report/2ef4bd4/C/`): create
+`ptp/core|light|dark`, themes `PTP/Light|Dark`, `activate-theme PTP/Light`,
+then each import; `node <evidence>/tok.cjs snapshot-*.json` prints
+`tokensStatus`.
+
+Gotchas:
+
+- `activate: true` without `$metadata` stores `activeThemeIds: []` and the
+  old active sets plus the imported one: the same as Penpot 2.19.5's
+  `set-set-active` (read from `app.common.files.tokens` in the frontend
+  container). Warned with the themes turned off. `undo` restores the theme.
+- `activate` unset leaves the set off and says how to switch it on;
+  `update-theme {addSets}` on the active theme then activates it.
+- With `$metadata.activeThemes` the document's theme is activated alongside
+  an active theme of another group.
+- A multi-set document without `$themes`/`$metadata` is read as one set
+  unless `format: "multi"`: the refusal is `invalid token name
+"ptp/imported.color.accent"` with no hint about `format`.
+- Last proof run (2026-12-14, `2ef4bd4`): pass, `EDITOR PASS`.
+- Proof run (2026-12-15, `c1c8e65`, run `20261215-153127-dtcg` in
+  `tmp/verify/designer-report/c1c8e65/C/`, seed `…/C/fx/dtcg-seed.json`):
+  single set and `$themes` multi-set imports with `activate: true` under an
+  active theme switch the sets on (theme off, its sets kept, warned); a
+  token of the imported set applies with no "not in any active set" note
+  and renders; re-importing into a set the active theme has keeps the theme.
+  `dryRun` leaves `revn` and `tokensStatus` alone.
+- `undo` of a write that created a theme (`create-theme`, or `import-dtcg`
+  with `$themes`) is refused for that theme right away: `token-theme … changed
+since it was read`, nothing else having changed; the theme stays, emptied
+  of its deleted sets. Likely cause: the stored theme gets an id of the
+  backend's (`get-file` `$themes[].id` ≠ the id in `tokensStatus`), probably
+  its `externalId`, so the postcondition hash never matches.
+- Proof run (2026-12-15, `8ca3e6f`, run `20261215-163906-tokens` in
+  `tmp/verify/designer-report/8ca3e6f/C/`; ids by name with
+  `npx tsx tmp/verify/designer-report/8ca3e6f/C/tok.mts <fileId>`, which
+  decodes the Transit `get-file` so `tokensStatus` ids map to set / theme
+  names — the JSON `get-file` gives theme external ids and no set ids):
+  single-set `activate:true` under active `PTP/Light` switches the set on
+  (theme off, warned), a token of it applies and renders; `$themes` +
+  `$metadata.activeThemes` activates the document's theme next to the active
+  one; a Tokens-Studio document (`value`/`type`, no `$metadata`) imports and
+  activates. `undo` passes for `create-theme` alone (fixed by the
+  `externalId` change), `import-dtcg` (theme restored, set removed),
+  multi-set import with themes, `update-token` (layer re-resolved), and a
+  mixed write (`activate-theme`, `rename-token`, `delete-set`,
+  `update-theme` rename, `move-set`): status, names, order and tokens back.
+  `dryRun` leaves `revn` and the journal's line count alone; `EDITOR PASS`.
+- Undoing an `import-dtcg` whose tokens a layer linked afterwards removes the
+  set silently; the layer keeps the dangling links and every later `tokens`
+  write warns `token "brand.accent" is not in any active set` although the
+  token no longer exists. `undo` with `dryRun` on a token write prints only
+  `dry-run · revn N` (no list of what it would revert).
+- Proof run (2026-12-15, `9044ad3`, run `20261215-200808-tokens` in
+  `tmp/verify/designer-report/9044ad3/C/`; `npx tsx …/C/tok2.mts <fileId>`
+  prints the token library, status by name and each layer's applied tokens
+  as JSON, for diffing before / after an undo): single-set and Tokens-Studio
+  `import-dtcg` with `activate:true` under active `PTP/Light` switch the set
+  on (themes off, their sets kept, warned; Penpot 2.19.5's `set-set-active`
+  in `app.common.files.tokens` does the same); `$themes` + `$metadata`
+  activates the document's theme next to the active one. Undo of a mixed
+  write (activate-theme, update-token on a linked layer, rename-token,
+  delete-set, theme rename, move-set, create/delete-token, update-set,
+  create-theme) restores the library byte-for-byte (`tok2` diff empty) and
+  the layer's radius; the undo report omits the set order and description it
+  reverted. Undo of an import a layer linked names the layer and the
+  `unapply` call; `undo` `dryRun` lists what it would revert and leaves
+  `revn` and the journal alone; redo (undo of the undo) works. CLI `tokens
+sync` (default activate) leaves the set off under an active theme and its
+  warning says `activate: true` / `update-theme {theme, addSets}`, which are
+  MCP op fields, not CLI flags; CLI `undo` reverts it.
+- Proof run (2026-12-15, `284a4b8`, run `20261215-211638-tokens` in
+  `tmp/verify/designer-report/284a4b8/C/`; `npx tsx …/C/tok.mts <fileId> >
+x.json` dumps the decoded library, status and applied tokens, `node
+…/C/st.cjs x.json` prints active themes / sets by name). Single set,
+  Tokens Studio and `$themes`+`$metadata` imports under active `PTP/Light`:
+  pass (sets on, warned; a token of the import applies and renders). CLI
+  `tokens sync` default (left off, warned with CLI remedies) and
+  `--activate` (on), CLI `undo`: pass. Undo restores the library
+  byte-identically for create/activate/delete/update-theme, rename-set,
+  delete-set-group, deactivate-theme + activate-set, a multi-set import.
+  Undo is refused ("would wipe 1 token(s) … set-token-set replaces the set")
+  for one write that adds tokens to a set and then changes that set's
+  description: `create-token` + `update-set`, `create-set {tokens}` +
+  `update-set`, `import-dtcg` + `update-set` (the restore re-adds the token,
+  the inverse create then deletes it, and `simulate`'s wipe guard counts it
+  as lost). `update-set` first, or alone, undoes fine.
+- Proof run (2026-12-15, `ff30c4f`, run `20261215-215817-tokens-import` in
+  `tmp/verify/designer-report/ff30c4f/C/`; `npx tsx …/C/probes/tokstate.mts
+<fileId>` prints sets / themes with `[ACTIVE]` from the decoded
+  `tokensStatus`; `npx tsx …/C/probes/fulldump.mts <fileId> <out.json>`
+  dumps library (ids), status and layers' token attrs for before / after-undo
+  diffs; `node …/C/probes/editor-sets.mjs <fileId> <pageId>` reads the
+  editor's set checkboxes). Single-set and `format:"multi"` imports with
+  `activate:true` under `PTP/Light`: sets on, theme off (warned); the
+  editor's Tokens panel shows "No theme active" and core / light / imported
+  checked. Undo of a 16-op mixed write (create/update/rename/delete-token,
+  create/update/move/rename-set, create/update/activate/delete-theme, apply,
+  unapply, import-dtcg) and of `create-token` + `update-set` +
+  `import-dtcg` into an existing set + `update-set` restores the dump
+  byte-identically; redo works; undo over a later `update-token` refused
+  (`revn` unchanged). A second mix (delete-theme, update-theme group/name,
+  set toggles, link-matching, `$themes` import, rename-set-group,
+  delete-set) restores everything but the theme order: the deleted
+  `PTP/Light` comes back 3rd of its group instead of 1st (warned `undo of
+  set-token-theme cannot restore token theme order exactly`). CLI `tokens
+sync --activate` and CLI `undo`: pass.
+- Proof run (2026-12-16, `df29ad4`, run `20261215-230004-tokens` in
+  `tmp/verify/designer-report/df29ad4/C/`; `…/C/m.sh <run> <tool> '<json>'|<abs
+file>` one MCP call with its answer, `npx tsx …/C/probes/tokstate.mts
+<fileId>` sets / themes with `[ACTIVE]`, `npx tsx …/C/probes/fulldump.mts
+<fileId> <out.json>` for before / after-undo diffs, `node
+…/C/probes/editor-sets.mjs <fileId> <pageId> <png>` the editor's Tokens
+  panel). Under active `PTP/Light`: single set, Tokens Studio
+  (`value`/`type`) and `format:"multi"` with `activate:true` switch the sets
+  on (themes off, warned); the editor shows "No theme active" with the set
+  checked; a token of it applies with no inactive note and renders;
+  `activate` unset leaves it off (warned with both remedies); `$themes` +
+  `$metadata` activates `Brand/B` next to `PTP/Light`. Undo of a 21-op mix
+  (`mix1.json`: update/create/rename/delete-token, apply, unapply,
+  update-set, rename-set, move-set, delete-set, rename-set-group,
+  create/update/delete/activate-theme, deactivate-set, activate-set,
+  import-dtcg into an existing set, link-matching, update-set after the
+  import) restores the dump except the order of the two `Brand` themes
+  (deleted `Brand/A` comes back after `Brand/B`; warned); redo is
+  byte-identical. Undo of an 11-op mix (`mix2.json`: typography and shadow
+  tokens applied, create-set + update-set, delete-set-group, theme group
+  change, `$themes` import, delete-token `unapply`) is byte-identical. A token
+  write undone after a later `edit set opacity` keeps the opacity. `undo`
+  `dryRun` lists the revert, `revn` and journal unchanged. CLI `tokens sync`
+  default / `--activate` / CLI `undo`: pass.

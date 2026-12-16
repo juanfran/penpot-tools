@@ -15,6 +15,7 @@ import { ROOT_ID, type Change } from '@penpot-tools/penpot-model';
 import type { Uuid } from '@penpot-tools/converter/types';
 import { PenpotClient, type CreatedFile } from './client.ts';
 import { PenpotApiError } from './errors.ts';
+import { METHODS_ROUTE, RPC_ROUTE } from './routes.ts';
 
 const CONF = conformanceEnv();
 const enabled = CONF.enabled;
@@ -101,6 +102,24 @@ describe.skipIf(!enabled)('PenpotClient conformance (real Penpot)', () => {
     });
     expect(f.tokens).toBeNull();
     expect(warnings).toEqual([]);
+  });
+
+  it('serves a command on both routes alike (routes.ts falls back to /api/main/methods/)', async (ctx) => {
+    const headers = {
+      Authorization: `Token ${readToken()}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'x-client': 'penpot-tools/conformance',
+    };
+    const ask = (route: string) =>
+      fetch(`${BASE}/${route}get-profile`, { method: 'POST', headers, body: '{}' });
+    const methods = await ask(METHODS_ROUTE);
+    if (methods.status === 404) ctx.skip(); // before 2.12
+    const rpc = await ask(RPC_ROUTE);
+    expect([rpc.status, methods.status]).toEqual([200, 200]);
+    const [a, b] = [await rpc.json(), await methods.json()];
+    expect(b).toEqual(a);
+    expect((a as { id?: string }).id).not.toBe(ROOT_ID); // the token's profile, not the anonymous one
   });
 
   it('writes an add-obj rect over JSON and reads it back', async () => {

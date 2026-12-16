@@ -23,6 +23,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
 import { toCamel } from '@penpot-tools/penpot-model';
+import { resizeShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
 import { closeAttrs, resolveSyncGroup, SYNC_ATTRS } from '../apply/touched.ts';
 import { deepEqual } from '../apply/util.ts';
 import { layerPath } from '../diff.ts';
@@ -89,6 +90,20 @@ function positionDataClose(a: unknown, b: unknown): boolean {
   });
 }
 
+const PATH_NUMBER = /-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
+
+/**
+ * Path data as Penpot compares it (segments and their numbers, not their
+ * spelling): `M816.0,83.0L…` as the editor saves it equals `M816,83L…` as
+ * penpot-geom writes it.
+ */
+function samePathData(a: string, b: string): boolean {
+  if (a.replace(PATH_NUMBER, '#') !== b.replace(PATH_NUMBER, '#')) return false;
+  const na = a.match(PATH_NUMBER) ?? [];
+  const nb = b.match(PATH_NUMBER) ?? [];
+  return na.length === nb.length && na.every((x, i) => closeNum(Number(x), Number(nb[i])));
+}
+
 /** Penpot `attr-equal?` (libraries.cljc). */
 export function attrEqual(attr: string, origin: Rec, dest: Rec): boolean {
   const a = origin[attr];
@@ -99,6 +114,8 @@ export function attrEqual(attr: string, origin: Rec, dest: Rec): boolean {
   }
   if (DRIFTING.has(attr)) return closeAttrs(attr, a, b);
   if (attr === 'positionData') return positionDataClose(a, b);
+  if (attr === 'content' && typeof a === 'string' && typeof b === 'string')
+    return samePathData(a, b);
   if (attr === 'constraintsH') return (a ?? 'left') === (b ?? 'left');
   if (attr === 'constraintsV') return (a ?? 'top') === (b ?? 'top');
   return false;
@@ -175,6 +192,12 @@ interface SyncCtx {
   rootMain: ShapeRecord;
   initialRoot: boolean;
   reset: boolean;
+  /**
+   * The main's shape as it was before the write (in-file sync only): a copy
+   * text whose content the copy overrode is rewritten only when its main's
+   * text changed.
+   */
+  before?: (mainId: Uuid) => ShapeRecord | undefined;
 }
 
 function reposition(ctx: SyncCtx, main: ShapeRecord): ShapeRecord {
@@ -201,9 +224,15 @@ function groupParents(objects: Objects, id: Uuid): Uuid[] {
 function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
   const { b, pageId } = ctx;
   const omit = !ctx.reset;
-  const origin = reposition(ctx, main) as Rec;
   const dest = inst as Rec;
   const touched = touchedOf(inst);
+  const origin = omit
+    ? withOwnTextSize(reposition(ctx, main) as Rec, dest, touched)
+    : (reposition(ctx, main) as Rec);
+  // The main's values before the write, placed the same way: an attribute
+  // the write left as it was (relative to the main's root: a main that only
+  // moved changes nothing) has nothing to take, whatever the copy shows.
+  const prior = omit ? priorOrigin(ctx, main, dest, touched) : undefined;
   const ops: ObjOperation[] = [];
   for (const attr of UPDATABLE_ATTRS) {
     const group =
@@ -217,10 +246,18 @@ function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
       touched.includes('geometry-group');
     const textChange = omit && origin['type'] === 'text' && attr === 'content' && isTouched;
     if (equal || (isTouched && omit && !textChange)) continue;
+    // Penpot syncs every attribute on every sync: an overridden text is
+    // rewritten with `text-change-value` (dropping the leaf attrs the copy's
+    // own editing stored), a hugging copy reset to its main's size for the
+    // layout to put back, and the copy listed as synced for nothing.
+    if (prior && attrEqual(attr, origin, prior)) continue;
     const val = resetPos
       ? null
       : textChange
-        ? textChangeValue(dest['content'] as Rec, origin['content'] as Rec, touched)
+        ? keepOwnLeafAttrs(
+            textChangeValue(dest['content'] as Rec, origin['content'] as Rec, touched),
+            dest['content'] as Rec,
+          )
         : origin[attr];
     if (deepEqual(val ?? null, dest[attr] ?? null)) continue;
     // `text-change-value` drops the editor's draft `key`s: the same content
@@ -277,6 +314,8 @@ function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
   }
   const cur = b.shape(pageId, inst.id as Uuid)!;
   const orig = (main['appliedTokens'] ?? {}) as Rec;
+  // the main's bindings as they were: nothing to take
+  if (prior && deepEqual(prior['appliedTokens'] ?? {}, orig)) return;
   const now = (cur['appliedTokens'] ?? {}) as Rec;
   const next: Rec = { ...now };
   for (const t of tokenAttrs) {
@@ -292,6 +331,80 @@ function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
       { ignoreTouched: true, force: true },
     );
   }
+}
+
+/**
+ * Penpot `with-own-text-size` (2.20): a copy text whose content group is
+ * touched keeps its own size on the axes its content sets (auto-width: both,
+ * auto-height: height; not an axis where it fills its layout parent), so the
+ * main's size there is no change to sync. Its position, rotation and other
+ * axis still follow the main. Without it the sync shrank an overridden longer
+ * label to the main's box, and its hugging copy with it, until something
+ * measured the text again (nothing did when measurement failed: clipped).
+ * The grow type is the one the copy ends with (its own when that group is
+ * touched).
+ */
+function withOwnTextSize(origin: Rec, dest: Rec, touched: readonly string[]): Rec {
+  if (dest['type'] !== 'text' || origin['type'] !== 'text') return origin;
+  if (!touched.includes('content-group')) return origin;
+  const growGroup = resolveSyncGroup('text', 'growType');
+  const grow = growGroup && touched.includes(growGroup) ? dest['growType'] : origin['growType'];
+  const ownW = grow === 'auto-width' && dest['layoutItemHSizing'] !== 'fill';
+  const ownH =
+    (grow === 'auto-width' || grow === 'auto-height') && dest['layoutItemVSizing'] !== 'fill';
+  if (!ownW && !ownH) return origin;
+  const sr = origin['selrect'] as Rec;
+  const own = dest['selrect'] as Rec;
+  const width = ownW ? Number(own['width']) : Number(sr['width']);
+  const height = ownH ? Number(own['height']) : Number(sr['height']);
+  if (width === Number(sr['width']) && height === Number(sr['height'])) return origin;
+  return { ...origin, ...resizeShape(origin as unknown as StoredGeometry, width, height) };
+}
+
+/**
+ * `main` as it was before the write, placed on the copy as `reposition`
+ * places it now (by its root then), or undefined when the write created it
+ * (or the sync has no before: reset, library sync).
+ */
+function priorOrigin(
+  ctx: SyncCtx,
+  main: ShapeRecord,
+  dest: Rec,
+  touched: readonly string[],
+): Rec | undefined {
+  const was = ctx.before?.(main.id as Uuid);
+  const root = ctx.before?.(ctx.rootMain.id as Uuid);
+  if (!was || !root) return undefined;
+  const a = selrectXY(root);
+  const d = selrectXY(ctx.rootInst);
+  return withOwnTextSize(movedShape(was, d.x - a.x, d.y - a.y) as Rec, dest, touched);
+}
+
+const NODE_KEYS = new Set(['children', 'text', 'key', 'type']);
+
+/**
+ * `next` (the content a sync gives a copy text) with the attrs each node of
+ * the copy's own content has and the same node of `next` lacks: what the
+ * copy's editing stored there (Penpot's `change-text` writes `lineHeight`,
+ * `textAlign`, `textDirection` on every leaf) is not something the main
+ * changed. Nodes are matched by position; a node of `next` the copy does
+ * not have is left as it is.
+ */
+function keepOwnLeafAttrs(next: Rec, own: Rec | undefined): Rec {
+  if (!own || typeof own !== 'object') return next;
+  const out: Rec = { ...next };
+  for (const [k, v] of Object.entries(own)) {
+    if (NODE_KEYS.has(k) || k in next) continue;
+    out[k] = structuredClone(v);
+  }
+  const kids = next['children'];
+  const ownKids = own['children'];
+  if (Array.isArray(kids) && Array.isArray(ownKids)) {
+    out['children'] = (kids as Rec[]).map((c, i) =>
+      c && typeof c === 'object' ? keepOwnLeafAttrs(c, ownKids[i] as Rec | undefined) : c,
+    );
+  }
+  return out;
 }
 
 function withoutKeys(v: unknown): unknown {
@@ -630,6 +743,8 @@ export function syncShapeDirect(
   reset: boolean,
   /** Sync against a deleted component's stored shapes too (Penpot's library sync does). */
   includeDeleted = false,
+  /** The file before the write (in-file sync): copy texts follow only a main text that changed. */
+  before?: ReplicaFile,
 ): boolean {
   const objects = b.objects(pageId);
   const inst = objects[headId];
@@ -645,6 +760,11 @@ export function syncShapeDirect(
     initialRoot: inst.componentRoot === true,
     reset,
   };
+  const mainPage = ref.container.pageId;
+  if (before && mainPage && ref.container.file.id === before.id) {
+    const objects = before.data.pagesIndex[mainPage]?.objects as unknown as Objects | undefined;
+    ctx.before = (id) => objects?.[id];
+  }
   syncRec(ctx, inst, ref.shape, ref.container);
   return true;
 }
@@ -736,16 +856,27 @@ export function componentsChanged(file: ReplicaFile, change: Change): Set<Uuid> 
  * Penpot `propagated-copy-deletions`: deleting a shape out of a main that
  * survives deletes the shapes that copy it (in every page), transitively.
  */
-function propagatedDeletions(file: ReplicaFile, change: Change): Array<{ pageId: Uuid; id: Uuid }> {
+function propagatedDeletions(
+  file: ReplicaFile,
+  change: Change,
+  batch: ReadonlySet<string> = new Set(),
+): Array<{ pageId: Uuid; id: Uuid }> {
   const c = change as unknown as Rec;
   if (c['type'] !== 'del-obj' || !c['pageId']) return [];
-  const objects = (file.data.pagesIndex[c['pageId'] as Uuid]?.objects ?? {}) as unknown as Objects;
+  const pageId = c['pageId'] as Uuid;
+  const objects = (file.data.pagesIndex[pageId]?.objects ?? {}) as unknown as Objects;
   const id = c['id'] as Uuid;
   if (!objects[id]) return [];
   const deleted = new Set<Uuid>([id, ...getChildrenIds(objects, id)]);
+  // A main the same write deletes too does not survive (the editor deletes
+  // a selection at once; an undo deletes children before their parent).
   const mutilates = (x: Uuid) =>
     getParentIds(objects, x).some(
-      (p) => p !== ROOT_ID && isMainInstance(objects[p]) && !deleted.has(p),
+      (p) =>
+        p !== ROOT_ID &&
+        isMainInstance(objects[p]) &&
+        !deleted.has(p) &&
+        !batch.has(`${pageId}|${p}`),
     );
   let dangling = [...deleted].filter(mutilates);
   if (!dangling.length) return [];
@@ -866,8 +997,12 @@ export function withComponentSync(
   // makes that main's copies sync next (the editor's cascade of commits).
   b.beforeEmit = (c, state) => enqueue(componentsChanged(state, c));
   const inputs = new Set<Change>(changes);
+  const batch = new Set<string>();
+  for (const c of changes as unknown as Rec[]) {
+    if (c['type'] === 'del-obj') batch.add(`${String(c['pageId'])}|${String(c['id'])}`);
+  }
   for (const c of changes) {
-    const extra = propagatedDeletions(b.scratch, c);
+    const extra = propagatedDeletions(b.scratch, c, batch);
     b.emit(c);
     for (const d of extra) {
       if (!b.objects(d.pageId)[d.id]) continue;
@@ -900,7 +1035,7 @@ export function withComponentSync(
         const ref = findRefShape(libs, b.objects(pageId), head, false);
         if (!ref || ref.container.component.id !== compId) continue; // not a direct copy
         const start = b.changes.length;
-        syncShapeDirect(b, libs, pageId, id, false);
+        syncShapeDirect(b, libs, pageId, id, false, false, file);
         const added = b.changes.slice(start);
         if (!added.length) continue;
         synced++;

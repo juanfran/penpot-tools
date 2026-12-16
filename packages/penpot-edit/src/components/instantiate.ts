@@ -22,6 +22,7 @@
  */
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { randomUUID } from 'node:crypto';
+import { noteStoredShapeAttrs } from '@penpot-tools/penpot-model';
 import { PlanBuilder } from './builder.ts';
 import { movedShape, selrectXY } from './geometry.ts';
 import {
@@ -187,6 +188,9 @@ export function cloneComponent(
     gridCellByCaller?: boolean;
   },
 ): CloneResult {
+  // the copy keeps the undeclared attributes the main's shapes carry (old
+  // libraries), as the editor's does
+  noteStoredShapeAttrs(library.data);
   const cc = componentContainer(library, component);
   const mainRoot = cc.root;
   if (!mainRoot) {

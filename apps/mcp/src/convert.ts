@@ -11,12 +11,18 @@ import {
   type ShapeCodeFormat,
   type ShapeCodeStyling,
 } from '@penpot-tools/converter/shape-code';
-import { componentsOf, resolveTokens, type ReplicaFile } from '@penpot-tools/penpot-edit';
+import {
+  componentsOf,
+  pluginNamespaces,
+  resolveTokens,
+  type ReplicaFile,
+} from '@penpot-tools/penpot-edit';
 import { readSemanticsFromDisk } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
 import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
 import {
   engine,
+  fileRenderer,
   layersUnder,
   linkedLibraries,
   loadPage as fetchPage,
@@ -71,6 +77,7 @@ export async function convertPageToHtml(
     tokens,
     format: false,
     inferWrapFromPositions: true,
+    renderer: await fileRenderer(token, fileId),
   };
   const { html, fonts } = await convertPage(page, ctx);
   return {
@@ -105,6 +112,7 @@ export async function convertShapeToHtml(
     tokens,
     format: false,
     inferWrapFromPositions: true,
+    renderer: await fileRenderer(token, fileId),
   };
   const { html, fonts } = await convertShape(shape, page.objects, ctx);
   return {
@@ -193,6 +201,7 @@ export async function convertShapeToCode(
   const ctx: ConverterContext = {
     resolveImageUrl: imageUrlFor,
     tokens,
+    renderer: await fileRenderer(token, fileId),
   };
   const [rules, library] = await Promise.all([
     readSemanticsFromDisk(fileId),
@@ -277,6 +286,7 @@ export async function convertPageToCode(
   const ctx: ConverterContext = {
     resolveImageUrl: imageUrlFor,
     tokens,
+    renderer: await fileRenderer(token, fileId),
   };
   const [rules, library] = await Promise.all([
     readSemanticsFromDisk(fileId),
@@ -426,6 +436,15 @@ export interface PageOverview {
   tokenSummary: { name: string; category: string; usageCount: number }[];
   /** Prototype flows of the page: name and starting board. */
   flows?: { name: string; startId: string; start: string }[];
+  /** Ruler guides of the page (`pages` add-guide…): position on the page, board-relative too. */
+  guides?: {
+    id: string;
+    axis: 'x' | 'y';
+    position: number;
+    board?: { id: string; name: string; offset: number };
+  }[];
+  /** Namespaces of the page's plugin data (`pages` set-plugin-data). */
+  pluginData?: string[];
   search?: {
     query?: string;
     queryFields?: OverviewQueryField[];
@@ -533,6 +552,21 @@ export function shapeFlags(
   // (its first child is the mask)
   if (shape.type === 'bool' && shape.boolType) flags.push(`bool:${shape.boolType}`);
   if (shape.type === 'group' && shape.maskedGroup === true) flags.push('masked');
+  // mirrored (edit flip / set flipX), layout grids, plugin data: not in the markup
+  const extra = shape as {
+    flipX?: boolean;
+    flipY?: boolean;
+    grids?: { type: string; params?: { size?: number | null } }[];
+    pluginData?: Record<string, unknown>;
+  };
+  if (extra.flipX) flags.push('flipX');
+  if (extra.flipY) flags.push('flipY');
+  if (extra.grids?.length)
+    flags.push(
+      `grids:${extra.grids.map((g) => `${g.type}${g.params?.size != null ? `×${g.params.size}` : ''}`).join(',')}`,
+    );
+  const ns = pluginNamespaces(extra.pluginData);
+  if (ns.length) flags.push(`pluginData:${ns.join(',')}`);
   // prototype: flow start, export presets, a top-level board left out of view mode
   if (proto) flags.push(...proto.flags);
   return flags.length > 0 ? flags : undefined;
@@ -726,6 +760,32 @@ export function buildPageOverview(
       startId: f.startingFrame,
       start: page.objects[f.startingFrame]?.name ?? '(missing board)',
     }));
+  const guides = Object.values(
+    ((page as unknown as { guides?: Record<string, Record<string, unknown>> }).guides ??
+      {}) as Record<string, { id: string; axis: 'x' | 'y'; position: number; frameId?: string }>,
+  ).sort((a, b) => a.axis.localeCompare(b.axis) || a.position - b.position);
+  if (guides.length)
+    result.guides = guides.map((g) => {
+      const b = g.frameId ? page.objects[g.frameId] : undefined;
+      return {
+        id: g.id,
+        axis: g.axis,
+        position: g.position,
+        ...(b
+          ? {
+              board: {
+                id: b.id,
+                name: b.name,
+                offset: g.position - (g.axis === 'x' ? b.selrect.x : b.selrect.y),
+              },
+            }
+          : {}),
+      };
+    });
+  const pagePlugin = pluginNamespaces(
+    (page as unknown as { pluginData?: Record<string, unknown> }).pluginData,
+  );
+  if (pagePlugin.length) result.pluginData = pagePlugin;
 
   if (options.comments && options.comments.length > 0) {
     result.comments = options.comments.map((t) => ({

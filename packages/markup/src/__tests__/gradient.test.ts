@@ -100,4 +100,167 @@ describe('gradients in patch mode', () => {
     expect(again).toContain(css);
     expect((await plan(file, again)).changes).toEqual([]);
   });
+
+  it('stacked fills keep their order: fills[0] is on top in Penpot and the first CSS layer', async () => {
+    const red = { fillColor: '#ff0000', fillOpacity: 1 };
+    const blue = { fillColor: '#0000ff', fillOpacity: 1 };
+    const { file, banner } = scene();
+    (pageObjects(file, file.pageId)[banner] as Record<string, unknown>)['fills'] = [red, blue];
+    const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
+    const top = markup.indexOf('#ff0000');
+    expect(top).toBeGreaterThan(-1);
+    expect(top).toBeLessThan(markup.indexOf('#0000ff'));
+    expect((await plan(file, markup)).changes).toEqual([]);
+    // recolour the bottom layer only: the top one stays first
+    const p = await plan(file, markup.replace(/#0000ff/g, '#00ff00'));
+    applyChanges(file, p.changes);
+    expect(pageObjects(file, file.pageId)[banner]!['fills']).toEqual([
+      red,
+      { fillColor: '#00ff00', fillOpacity: 1 },
+    ]);
+  });
+
+  it('a transparent stop keeps its colour (rgba) or takes its neighbour (transparent)', async () => {
+    const { file, banner } = scene();
+    const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
+    const layer = 'linear-gradient(160deg, #ff0000 0%, #0000ff 100%)';
+    const p = await plan(
+      file,
+      markup.replace(
+        layer,
+        'linear-gradient(180deg, #6911D4 0%, rgba(105,17,212,0) 100%), linear-gradient(90deg, #E11D48, transparent)',
+      ),
+    );
+    applyChanges(file, p.changes);
+    const after = pageObjects(file, file.pageId)[banner]!;
+    const fills = after['fills'] as Array<{
+      fillOpacity: number;
+      fillColorGradient: { stops: unknown[] };
+    }>;
+    expect(fills.map((f) => f.fillOpacity)).toEqual([1, 1]);
+    expect(fills[0]!.fillColorGradient.stops).toEqual([
+      { color: '#6911d4', opacity: 1, offset: 0 },
+      { color: '#6911d4', opacity: 0, offset: 1 },
+    ]);
+    expect(fills[1]!.fillColorGradient.stops).toEqual([
+      { color: '#e11d48', opacity: 1, offset: 0 },
+      { color: '#e11d48', opacity: 0, offset: 1 },
+    ]);
+  });
+
+  it('layers keep CSS order: the first layer is fills[0] (Penpot paints it on top), the colour last', async () => {
+    const { file, banner } = scene();
+    const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
+    const layer = 'linear-gradient(160deg, #ff0000 0%, #0000ff 100%)';
+    const top = 'linear-gradient(90deg, #ffffff 0%, rgba(255, 255, 255, 0) 100%)';
+    const p = await plan(
+      file,
+      markup.replace(`background:${layer}`, `background:${top}, ${layer} #cbd5e1`),
+    );
+    expect(p.changes).toHaveLength(1);
+    applyChanges(file, p.changes);
+    const fills = pageObjects(file, file.pageId)[banner]!['fills'] as any[];
+    expect(fills.map((f) => f.fillColor ?? f.fillColorGradient.stops[0].color)).toEqual([
+      '#ffffff',
+      '#ff0000',
+      '#cbd5e1',
+    ]);
+    const again = await toEditableMarkup(file, [], { pageId: file.pageId });
+    expect(again.indexOf('#ffffff 0%')).toBeLessThan(again.indexOf('#ff0000 0%'));
+    expect((await plan(file, again)).changes).toEqual([]);
+  });
+});
+
+describe('gradient stop colours in patch mode are read as the browser reads them', () => {
+  const RED_HALF = [
+    'rgba(255,0,0,.5)',
+    'rgba(255, 0, 0, 0.5)',
+    'rgba(255,0,0,50%)',
+    'rgb(255 0 0 / 50%)',
+    'rgb(255 0 0 / .5)',
+    'rgba(255 0 0 / 0.5)',
+    'rgb(100% 0% 0% / 50%)',
+    'hsl(0 100% 50% / 50%)',
+    'hsl(0deg 100% 50% / .5)',
+    'hsla(0, 100%, 50%, .5)',
+    'hsla(360, 100%, 50%, 0.5)',
+  ];
+  const RED_OPAQUE = [
+    'red',
+    'RED',
+    '#f00',
+    '#ff0000',
+    '#FF0000',
+    'rgb(255,0,0)',
+    'hsl(0, 100%, 50%)',
+  ];
+  const RED_HEX_ALPHA: Array<[string, number]> = [
+    ['#ff000080', 0.502],
+    ['#f008', 0.5333],
+  ];
+
+  async function firstStop(color: string) {
+    const { file, banner } = scene();
+    const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
+    const p = await plan(
+      file,
+      markup.replace(
+        /linear-gradient\(160deg[^)]*\)/,
+        `linear-gradient(90deg, ${color} 0%, rgba(0,0,255,.75) 100%)`,
+      ),
+    );
+    applyChanges(file, p.changes);
+    const fill = (pageObjects(file, file.pageId)[banner]!['fills'] as any[])[0];
+    expect(fill.fillOpacity).toBe(1);
+    const stops = fill.fillColorGradient.stops;
+    expect(stops[1]).toEqual({ color: '#0000ff', opacity: 0.75, offset: 1 });
+    return stops[0];
+  }
+
+  it.each(RED_HALF)('%s → #ff0000 at opacity 0.5', async (c) => {
+    expect(await firstStop(c)).toEqual({ color: '#ff0000', opacity: 0.5, offset: 0 });
+  });
+  it.each(RED_OPAQUE)('%s → #ff0000 opaque', async (c) => {
+    expect(await firstStop(c)).toEqual({ color: '#ff0000', opacity: 1, offset: 0 });
+  });
+  it.each(RED_HEX_ALPHA)('%s → #ff0000 at its hex alpha', async (c, a) => {
+    const s = await firstStop(c);
+    expect(s.color).toBe('#ff0000');
+    expect(s.opacity).toBeCloseTo(a, 3);
+  });
+
+  it('dropping the read-back background-size/position/repeat for one shorthand warns about nothing', async () => {
+    const { file, banner } = scene();
+    (pageObjects(file, file.pageId)[banner] as Record<string, unknown>)['fills'] = [
+      { fillColorGradient: G160, fillOpacity: 1 },
+      { fillColor: '#00ff00', fillOpacity: 1 },
+    ];
+    const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
+    expect(markup).toContain('background-size');
+    const p = await plan(
+      file,
+      markup.replace(
+        /background-image:[^;"]*;\s*background-size:[^;"]*;\s*background-position:[^;"]*;\s*background-repeat:[^;"]*/,
+        'background:linear-gradient(90deg, #ffffff 0%, #000000 100%), #22c55e',
+      ),
+    );
+    expect(p.changes.length).toBeGreaterThan(0);
+    expect(p.warnings.join('\n')).not.toMatch(/background-(size|position|repeat)/);
+  });
+
+  it('a real background-size on a layer is still warned', async () => {
+    const { file } = scene();
+    const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
+    const p = await plan(
+      file,
+      markup.replace(
+        /background:(linear-gradient\(160deg[^)]*\))/,
+        'background:$1;background-size:50% 50%',
+      ),
+    );
+    // a gradient fills the whole layer (F6: not an image fill's "cover")
+    expect(p.warnings.join('\n')).toContain(
+      'background-size "50% 50%" on a gradient is not supported; the gradient fills the whole shape',
+    );
+  });
 });

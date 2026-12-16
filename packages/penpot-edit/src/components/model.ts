@@ -4,6 +4,7 @@
  * the behaviour of Penpot's `types/component.cljc`, `types/container.cljc`,
  * `types/file.cljc` and `path_names.cljc` (spec only, no code taken).
  */
+import { noteStoredShapeAttrs } from '@penpot-tools/penpot-model';
 import {
   getChildrenIds,
   getParentIds,
@@ -43,7 +44,11 @@ export function libraryMap(file: ReplicaFile, libraries: Libraries = []): Map<Uu
   const list = Array.isArray(libraries)
     ? libraries
     : [...(libraries as ReadonlyMap<Uuid, ReplicaFile>).values()];
-  for (const l of list) out.set(l.id, l);
+  for (const l of list) {
+    // copies of its components keep the undeclared attributes they carry
+    noteStoredShapeAttrs(l.data);
+    out.set(l.id, l);
+  }
   out.set(file.id, file);
   return out;
 }

@@ -2,7 +2,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
   executeUndo,
-  penpotTextMeasurer,
+  otherDiffOf,
+  tokenLibraryDiff,
   UndoNotFoundError,
   type Uuid,
 } from '@penpot-tools/penpot-edit';
@@ -10,10 +11,10 @@ import {
   engine,
   fileOfWrite,
   getJournal,
+  layoutPassOptions,
   lockOptions,
   noteOwnWrite,
   rememberWrite,
-  textOptions,
 } from '../../runtime.ts';
 import { requireWriteToken } from '../../state.ts';
 import { fail, guard } from '../result.ts';
@@ -24,6 +25,8 @@ import type { McpContentBlock } from '../../screenshot.ts';
 import { shotContent, takeShot } from '../../shots.ts';
 import { formatDiffBlock, positionsOf, shotTarget, type Pos } from './run.ts';
 import { WRITE_ANNOTATIONS } from './schemas.ts';
+import { commentSteps, undoCommentsWrite } from './comments-undo.ts';
+import { fetchProfile } from '../../penpot-api.ts';
 
 export function registerUndoTool(server: McpServer): void {
   server.registerTool(
@@ -34,14 +37,21 @@ export function registerUndoTool(server: McpServer): void {
         'Undo a write by its writeId (journaled across restarts). Parts changed since are kept and listed.',
       inputSchema: {
         writeId: z.string().min(1),
-        fileId: z.string().optional().describe('Only for writes made by another process.'),
+        fileId: z.string().optional().describe('Rarely: the journal knows the file.'),
         dryRun: z.boolean().optional(),
         screenshot: z.boolean().optional(),
       },
       annotations: { ...WRITE_ANNOTATIONS, destructiveHint: true, title: 'Undo' },
     },
     guard('undo', async ({ writeId, fileId, dryRun, screenshot }) => {
-      const journaled = fileId ? undefined : fileOfWrite(writeId);
+      // this process's writes, else the journal (a write of an earlier process,
+      // a copy-to-file made on its target file)
+      const journaled = fileId
+        ? undefined
+        : (fileOfWrite(writeId) ??
+          (await getJournal()
+            .fileOf(writeId)
+            .catch(() => undefined)));
       const resolved = fileId || journaled ? undefined : await resolveIds({});
       const target = fileId ?? journaled ?? resolved!.fileId;
       const source = fileId
@@ -59,6 +69,35 @@ export function registerUndoTool(server: McpServer): void {
           positions.set(pid, positionsOf(pre.data.pagesIndex[pid as Uuid]?.objects as never));
         return positions.get(pid);
       };
+      // the token library before the undo (the replica may be updated in
+      // place), for the lines saying what it reverts there: not layers
+      const tokensBefore = {
+        ...pre,
+        tokens: structuredClone(pre.tokens),
+        data: {
+          ...pre.data,
+          tokensStatus: structuredClone((pre.data as { tokensStatus?: unknown }).tokensStatus),
+        },
+      } as typeof pre;
+      // a comments call: its steps, not file changes (comments-undo.ts)
+      const steps = commentSteps(
+        await getJournal()
+          .get(target as Uuid, writeId)
+          .catch(() => undefined),
+      );
+      if (steps) {
+        const r = await undoCommentsWrite({
+          token,
+          me: await fetchProfile(token),
+          fileId: target,
+          revn: pre.revn,
+          writeId,
+          steps,
+          target: `target: file "${pre.name}" ${target} (${source})`,
+          dryRun,
+        });
+        return { content: [{ type: 'text', text: r.text }], ...(r.isError && { isError: true }) };
+      }
       let res;
       try {
         res = await executeUndo({
@@ -72,23 +111,31 @@ export function registerUndoTool(server: McpServer): void {
           label: `undo ${writeId}`,
           // a partial / token-level undo re-lays out: texts it resizes or
           // re-styles are measured, as in every other write
-          layout: (() => {
-            const t = textOptions(ctx);
-            return t ? { measureText: penpotTextMeasurer(t) } : {};
-          })(),
+          layout: await layoutPassOptions(ctx, pre.teamId),
         });
       } catch (err) {
-        if (err instanceof UndoNotFoundError)
+        if (err instanceof UndoNotFoundError) {
+          const elsewhere = await getJournal()
+            .fileOf(writeId)
+            .catch(() => undefined);
           return fail(
-            `undo: no write ${writeId} in the journal of file ${target}. Pass the fileId the write was made on.`,
+            elsewhere && elsewhere !== target
+              ? `undo: write ${writeId} was made on file ${elsewhere}, not ${target}: call undo({writeId}) without fileId, or with fileId:"${elsewhere}".`
+              : `undo: no write ${writeId} in the undo journal (looked in file ${target}'s and every file's on this machine): it was never journaled here, or another machine / journal dir made it.`,
           );
+        }
         throw err;
       }
       if (res.status === 'written') {
         rememberWrite(res.writeId, target);
         noteOwnWrite(ctx, target, res.revn, res.plan.changes);
       }
-      const shotPage = res.plan.diff.find((d) => d.pageId)?.pageId;
+      // where the undone layers are now: a page they were put back on, not one
+      // they left (undoing a move-to-page deletes them on its destination)
+      const shotPage = (
+        res.plan.diff.find((d) => d.pageId && d.kind !== 'deleted') ??
+        res.plan.diff.find((d) => d.pageId)
+      )?.pageId;
       // undoing a write is writing to that file: the session goes on there
       if (res.status === 'written') noteAgentWrite(target, shotPage, 'written');
       const status = res.status ?? 'written';
@@ -133,8 +180,18 @@ export function registerUndoTool(server: McpServer): void {
           // created/deleted subtrees and layers that only moved fold, like the other writes
           objectsOf: (pid) => post?.data.pagesIndex[pid as Uuid]?.objects as never,
           before,
+          other: status === 'noop' ? [] : otherDiffOf(pre, res.plan.changes),
         }),
       );
+      const library =
+        (status === 'written' || status === 'dry-run') && post
+          ? tokenLibraryDiff(tokensBefore, post)
+          : [];
+      if (library.length)
+        lines.push(
+          `token library (${status === 'dry-run' ? 'would be reverted' : 'reverted'}):`,
+          ...library,
+        );
       const warnings = [...new Set([...(res.warnings ?? []), ...res.plan.warnings])];
       if (warnings.length) {
         lines.push(`warnings (${warnings.length}):`);

@@ -103,6 +103,8 @@ interface Source {
   label: string;
   /** Named by an element itself (img src, style attribute): its label wins. */
   direct: boolean;
+  /** Some `<img src>` uses it (else only `background` url()s). */
+  img?: boolean;
 }
 
 /**
@@ -142,11 +144,12 @@ const IMAGE_PROPS = new Set(['background', 'background-image']);
  */
 export function imageSources(markup: string): Source[] {
   const out = new Map<string, Source>();
-  const add = (raw: string, label: string, rule?: boolean) => {
+  const add = (raw: string, label: string, rule?: boolean, img?: boolean) => {
     const url = raw.trim();
     if (!url || /^penpot-media:/i.test(url) || !SOURCE_RE.test(url) || url.startsWith('//')) return;
     let s = out.get(url);
     if (!s) out.set(url, (s = { url, label, direct: false }));
+    if (img) s.img = true;
     if (!rule && !s.direct) {
       // an element's own use names it better than a rule
       s.direct = true;
@@ -168,7 +171,7 @@ export function imageSources(markup: string): Source[] {
       if (NOT_DRAWN.has(tag)) continue;
       if (tag === 'img') {
         const src = n.attrs.get('src');
-        if (src !== undefined) add(src, elementLabel(n));
+        if (src !== undefined) add(src, elementLabel(n), false, true);
       }
       const style = n.attrs.get('style');
       if (style) for (const u of imageUrls(style)) add(u, `${elementLabel(n)} style`);
@@ -303,7 +306,11 @@ export async function uploadMarkupImages(
   const fail = (s: Source, why: string) => {
     failed.push(s.url);
     failures.push(
-      `${s.label}: image "${shortUrl(s.url)}" not uploaded (${why}); it stays out of the design (an empty box). Fix the source or upload it with upload_media and use src="penpot-media:<id>"`,
+      `${s.label}: image "${shortUrl(s.url)}" not uploaded (${why}); ${
+        s.img
+          ? 'it stays out of the design (an empty box)'
+          : 'that background layer is dropped (the layer keeps its other background layers and colour, if any)'
+      }. Fix the source or upload it with upload_media and use ${s.img ? 'src="penpot-media:<id>"' : 'url(penpot-media:<id>)'}`,
     );
   };
   // 1. read every source and check its type from the bytes
@@ -635,11 +642,16 @@ function guardedLookup(
 }
 
 /** One GET; the connection goes only to addresses `lookup` let through. */
-function get(url: URL, lookupFn: LookupFunction, signal: AbortSignal): Promise<IncomingMessage> {
+function get(
+  url: URL,
+  lookupFn: LookupFunction,
+  signal: AbortSignal,
+  accept: string,
+): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, {
       method: 'GET',
-      headers: { accept: 'image/*', 'accept-encoding': 'identity', 'user-agent': 'penpot-tools' },
+      headers: { accept, 'accept-encoding': 'identity', 'user-agent': 'penpot-tools' },
       lookup: lookupFn,
       // a fresh socket per request: never one validated for another host
       agent: false,
@@ -651,11 +663,29 @@ function get(url: URL, lookupFn: LookupFunction, signal: AbortSignal): Promise<I
   });
 }
 
+/**
+ * One http(s) download under the image rules (public addresses only, size
+ * cap, timeouts, redirects re-checked), for other files than images.
+ */
+export function fetchPublic(
+  url: string,
+  opts: Pick<MarkupImagesOptions, 'blocked' | 'resolveHost'> & { accept: string; cap: number },
+): Promise<{ bytes: Uint8Array; name: string }> {
+  return fetchImage(
+    url,
+    { ...IMAGE_LIMITS, perImage: opts.cap },
+    { blocked: opts.blocked, resolveHost: opts.resolveHost } as MarkupImagesOptions,
+    AbortSignal.timeout(IMAGE_LIMITS.callTimeoutMs),
+    opts.accept,
+  );
+}
+
 async function fetchImage(
   start: string,
   limits: typeof IMAGE_LIMITS,
   opts: MarkupImagesOptions,
   callSignal: AbortSignal,
+  accept = 'image/*',
 ): Promise<{ bytes: Uint8Array; name: string }> {
   const blocked = opts.blocked ?? blockedAddress;
   const resolve = opts.resolveHost
@@ -680,7 +710,7 @@ async function fetchImage(
     if (isIP(host) && blocked(host)) throw new Error(`${host} is a local or private address`);
     let res: IncomingMessage;
     try {
-      res = await get(u, lookupFn, signal);
+      res = await get(u, lookupFn, signal, accept);
     } catch (err) {
       if (err instanceof BlockedError) throw err;
       if (signal.aborted) throw late(true);

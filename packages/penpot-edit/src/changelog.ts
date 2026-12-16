@@ -4,8 +4,9 @@
  *
  * Every time the replica moves past a revision it did not write itself it
  * records which entities (shapes, pages, colours, typographies, components,
- * tokens, sets, themes) changed, which of their attributes, and what each
- * entity looked like before. Two sources:
+ * tokens, sets, themes, the file's own plugin data) changed, which of their
+ * attributes (for plugin data also which keys: `pluginDataAttr`), and what
+ * each entity looked like before. Two sources:
  *
  * - a refetch after the revision moved: the old and new replica are compared
  *   (`diffReplicas`);
@@ -26,6 +27,9 @@ import {
   ALL_ATTRS,
   canonical,
   lookupEntity,
+  pluginDataEntity,
+  pluginDataKeysChanged,
+  rootAttr,
   tokenIndex,
   type TokenIndex,
 } from './preconditions.ts';
@@ -41,7 +45,10 @@ export interface EntityTouch {
   id: Uuid;
   /** The entity before the first foreign change (`undefined`: it did not exist). */
   before: Rec | undefined;
-  /** Attributes that changed (`*`: created or deleted). */
+  /**
+   * Attributes that changed (`*`: created or deleted). A changed `pluginData`
+   * also lists each key that changed (`pluginDataAttr`).
+   */
   attrs: Set<string>;
 }
 
@@ -94,6 +101,8 @@ function touch(
   if (!before && !after) return;
   const attrs = !before || !after ? [ALL_ATTRS] : changedAttrs(before, after);
   if (!attrs.length) return;
+  if (attrs.includes('pluginData'))
+    attrs.push(...pluginDataKeysChanged(before?.['pluginData'], after?.['pluginData']));
   const key = keyOf(kind, container, id);
   const t = out.get(key);
   if (t) for (const a of attrs) t.attrs.add(a);
@@ -108,9 +117,13 @@ function allRefs(file: ReplicaFile): Ref[] {
   const none = '' as Uuid;
   for (const pid of file.data.pages) {
     refs.push({ kind: 'page', container: pid, id: pid });
+    const guides = (file.data.pagesIndex[pid] as unknown as Rec | undefined)?.['guides'];
+    for (const id of Object.keys((guides as Rec | undefined) ?? {}))
+      refs.push({ kind: 'guide', container: pid, id: id as Uuid });
     for (const id of Object.keys(file.data.pagesIndex[pid]?.objects ?? {}))
       refs.push({ kind: 'shape', container: pid, id: id as Uuid });
   }
+  refs.push({ kind: 'file', container: none, id: file.id });
   const data = file.data as unknown as Rec;
   for (const [kind, field] of [
     ['color', 'colors'],
@@ -209,6 +222,7 @@ function candidates(file: ReplicaFile, change: Change): Ref[] | null {
       return id ? [{ kind: 'page', container: id, id }] : null;
     }
     case 'set-guide':
+      return pageId ? [{ kind: 'guide', container: pageId, id: c['id'] as Uuid }] : null;
     case 'set-flow':
     case 'set-default-grid':
       return pageId ? [{ kind: 'page', container: pageId, id: pageId }] : null;
@@ -231,13 +245,8 @@ function candidates(file: ReplicaFile, change: Change): Ref[] | null {
     case 'purge-component':
       return [{ kind: 'component', container: none, id: c['id'] as Uuid }];
     case 'set-plugin-data': {
-      const kind = c['objectType'] as string;
-      const id = c['objectId'] as Uuid;
-      if (kind === 'shape') return shape(id);
-      if (kind === 'page') return [{ kind: 'page', container: id, id }];
-      if (kind === 'color' || kind === 'typography' || kind === 'component')
-        return [{ kind, container: none, id }];
-      return [];
+      const ref = pluginDataEntity(c, file);
+      return ref ? [{ kind: ref.kind, container: ref.container, id: ref.id }] : [];
     }
     case 'set-token':
       return [
@@ -324,7 +333,7 @@ export function applyForeignRow(
  * our write those values are ours, whatever others had set before
  * (`ForeignLog.supersede`). Change types not listed set nothing here.
  */
-export function ownWrites(changes: readonly Change[]): Map<string, Set<string>> {
+export function ownWrites(changes: readonly Change[], fileId: Uuid): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   const none = '' as Uuid;
   const add = (kind: PreconditionKind, container: Uuid, id: unknown, attrs: string[]) => {
@@ -380,6 +389,14 @@ export function ownWrites(changes: readonly Change[]): Map<string, Set<string>> 
       case 'set-token':
         add('token', c['setId'] as Uuid, c['tokenId'], [ALL_ATTRS]);
         break;
+      case 'set-guide':
+        add('guide', pageId, c['id'], [ALL_ATTRS]);
+        break;
+      case 'set-plugin-data': {
+        const ref = pluginDataEntity(c, { id: fileId });
+        if (ref) add(ref.kind, ref.container, ref.id, [ref.attr]);
+        break;
+      }
       default:
         break;
     }
@@ -427,6 +444,12 @@ export class ForeignLog {
         const t = e.touches.get(key);
         if (!t) continue;
         if (!attrs.has(ALL_ATTRS)) for (const a of attrs) t.attrs.delete(a);
+        // plugin data: the map counts as changed by others while one of its keys does
+        if (
+          t.attrs.has('pluginData') &&
+          ![...t.attrs].some((a) => a !== 'pluginData' && rootAttr(a) === 'pluginData')
+        )
+          t.attrs.delete('pluginData');
         if (attrs.has(ALL_ATTRS) || !t.attrs.size) {
           e.touches.delete(key);
           this.size--;

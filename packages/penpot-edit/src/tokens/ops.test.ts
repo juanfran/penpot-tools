@@ -274,7 +274,12 @@ describe('planTokens: tokens', () => {
   it('deleting a token keeps its applications (like Penpot) unless asked', () => {
     const { file, rect: r, pageId } = themedFile();
     const keep = planTokens(file, { op: 'delete-token', set: 'core', name: 'radius.md' });
-    expect(keep.warnings.join()).toMatch(/1 shape\(s\) still have "radius.md"/);
+    // said once, as the token is gone from the library, with the call that unlinks it
+    const said = keep.warnings.filter((w) => w.includes('"radius.md"'));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(
+      /token "radius\.md" is not in the token library .*1 layer still links it .*op:"unapply", token:"radius\.md", ids:\[".*Penpot keeps the links; delete-token with unapply: true removes them/,
+    );
     const drop = planTokens(file, {
       op: 'delete-token',
       set: 'core',
@@ -335,6 +340,39 @@ describe('planTokens: themes and activation', () => {
       activeSetIds: [ids.sets['core'], ids.sets['mode/light'], ids.sets['mode/dark']],
     });
     expect(plan.warnings.join()).toMatch(/deactivated the active themes/);
+  });
+
+  // Penpot's `make-token-theme` fills a missing externalId with a random one:
+  // sent by us, the theme we journal is the theme Penpot stores (undo works)
+  it('a new theme carries its externalId, as the editor sends it', () => {
+    const { file } = themedFile();
+    const created = planTokens(file, {
+      op: 'create-theme',
+      group: 'contrast',
+      name: 'High',
+      sets: ['core'],
+    }).changes;
+    const imported = planTokens(file, {
+      op: 'import-dtcg',
+      json: {
+        extra: { c: { $type: 'color', $value: '#000000' } },
+        $themes: [
+          { name: 'A', group: 'TS', selectedTokenSets: { extra: 'enabled' } },
+          { name: 'B', group: 'TS', id: 'ts-b', selectedTokenSets: { extra: 'enabled' } },
+        ],
+      },
+    }).changes;
+    const ext = (changes: unknown[]) =>
+      (changes as { type: string; attrs: Record<string, unknown> | null }[])
+        .filter((c) => c.type === 'set-token-theme' && c.attrs)
+        .map((c) => c.attrs!['externalId']);
+    const [one] = ext(created);
+    expect(one).toMatch(/^[0-9a-f-]{36}$/);
+    const [a, b] = ext(imported);
+    expect(a).toMatch(/^[0-9a-f-]{36}$/);
+    expect(b).toBe('ts-b');
+    const stored = post(file, created).tokens!.themes.find((t) => t.name === 'High');
+    expect(stored?.externalId).toBe(one);
   });
 
   it('creates, edits (re-syncing active sets) and deletes themes', () => {
@@ -431,6 +469,91 @@ describe('planTokens: DTCG import', () => {
     expect(plan.warnings.join('\n')).toMatch(/unsupported type "cubicBezier"/);
     expect(plan.warnings.join('\n')).toMatch(/missing are not in the document/);
     expectInvertible(file, plan.changes);
+  });
+});
+
+describe('planTokens: import-dtcg activate (no $metadata)', () => {
+  const plain = { brand: { color: { $type: 'color', primary: { $value: '#ff0066' } } } };
+
+  it('activate: true switches the imported set on as the set toggle does: themes off, their sets kept', () => {
+    const { file, rect: r, pageId } = themedFile();
+    const before = getTokensStatus(file)!;
+    const plan = planTokens(file, {
+      op: 'import-dtcg',
+      json: plain,
+      setName: 'brand',
+      activate: true,
+    });
+    const after = post(file, plan.changes);
+    const st = getTokensStatus(after)!;
+    const brand = after.tokens!.sets.find((s) => s.name === 'brand')!;
+    expect(st.activeThemeIds).toEqual([]);
+    expect([...st.activeSetIds].sort()).toEqual([...before.activeSetIds, brand.id].sort());
+    // the imported token resolves; the theme's tokens keep resolving (their sets stay on)
+    const res = resolveTokens(after);
+    expect(res.get('brand.color.primary')!.resolved).toBe('#ff0066');
+    expect(res.get('color.bg')!.resolved).toBe('#ffffff');
+    expect((objectsOf(after, pageId)[r.id] as Rec)['fills'][0].fillColor).toBe('#ffffff');
+    const w = plan.warnings.join('\n');
+    expect(w).toMatch(
+      /activate: set\(s\) "brand" switched on by hand: as Penpot's set toggle, that turned off the active theme\(s\) "mode\/Light" \(the sets they had on stay on: "core", "mode\/light"\)/,
+    );
+    expect(w).not.toMatch(/not active/);
+    expectInvertible(file, plan.changes);
+  });
+
+  it('activate: true without themes only adds the imported sets', () => {
+    const file = makeFile();
+    withTokens(file, { core: { 'space.base': ['spacing', '4'] } }, { activeSets: ['core'] });
+    const plan = planTokens(file, {
+      op: 'import-dtcg',
+      json: plain,
+      setName: 'brand',
+      activate: true,
+    });
+    const after = post(file, plan.changes);
+    const names = (ids: readonly string[]) =>
+      after.tokens!.sets.filter((s) => ids.includes(s.id)).map((s) => s.name);
+    expect(names(getTokensStatus(after)!.activeSetIds)).toEqual(['core', 'brand']);
+    expect(plan.warnings.join('\n')).not.toMatch(/turned off/);
+  });
+
+  it('unset: the themes stay in charge and the warning says how to switch the set on', () => {
+    const { file } = themedFile();
+    const plan = planTokens(file, { op: 'import-dtcg', json: plain, setName: 'brand' });
+    const after = post(file, plan.changes);
+    expect(getTokensStatus(after)).toEqual(getTokensStatus(file));
+    const w = plan.warnings.filter((x) => /inactive|not active/.test(x));
+    expect(w).toEqual([
+      'set(s) "brand" left inactive: the active theme(s) "mode/Light" decide which sets are on. activate: true switches them on by hand (and turns the themes off, as Penpot\'s set toggle), or add them to a theme (update-theme {theme, addSets})',
+    ]);
+  });
+
+  it('activate: false writes no status', () => {
+    const { file } = themedFile();
+    const plan = planTokens(file, {
+      op: 'import-dtcg',
+      json: plain,
+      setName: 'brand',
+      activate: false,
+    });
+    expect(plan.changes.some((c) => c.type === 'set-tokens-status')).toBe(false);
+  });
+
+  it('activate: true on sets that are already on writes no status', () => {
+    const { file } = themedFile();
+    const once = post(
+      file,
+      planTokens(file, { op: 'import-dtcg', json: plain, setName: 'brand', activate: true })
+        .changes,
+    );
+    const again = planTokens(once, {
+      op: 'import-dtcg',
+      json: plain,
+      setName: 'brand',
+      activate: true,
+    });
+    expect(again.changes).toEqual([]);
   });
 });
 

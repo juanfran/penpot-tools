@@ -158,6 +158,26 @@ describe('hug and fill sizes are not pinned in px', () => {
     expect(p.changes).toEqual([]);
   });
 
+  it('a px width given to a hugging board fixes it at that width (as resizing it in the editor)', async () => {
+    const { file, ids } = dashboard();
+    const markup = await toEditableMarkup(file, [ids.main], { pageId: file.pageId });
+    const tag = new RegExp(`<div data-id="${ids.column}"[^>]*>`).exec(markup)![0];
+    expect(tag).toContain('data-sizing="auto auto"');
+    const p = await planMarkupPatch({
+      file,
+      pageId: file.pageId,
+      target: ids.main,
+      markup: markup.replace(tag, tag.replace('style="', 'style="width:300px;')),
+      measureText: charWidthText,
+    });
+    const post = pageObjects(simulate(file, p.changes).post, file.pageId);
+    expect(post[ids.column]).toMatchObject({
+      width: 300,
+      layoutItemHSizing: 'fix',
+      layoutItemVSizing: 'auto',
+    });
+  });
+
   it('a longer title widens its hugging column instead of wrapping; nothing outside the header moves', async () => {
     const { file, ids } = dashboard();
     const markup = await toEditableMarkup(file, [ids.main], { pageId: file.pageId });

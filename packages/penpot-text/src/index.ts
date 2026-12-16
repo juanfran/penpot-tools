@@ -4,6 +4,7 @@ export * from './fonts/types.ts';
 export * from './fonts/catalog.ts';
 export * from './fonts/resolve.ts';
 export * from './fonts/urls.ts';
+export * from './fonts/font-file.ts';
 export * from './measure.ts';
 export { closeTextMeasurer } from './browser.ts';
 export * from './render.ts';

@@ -21,6 +21,7 @@ import { gridLayoutFromComputed } from '../layout/grid';
 import {
   cssCanStretch,
   isFixedLength,
+  isRow,
   layoutItemFromComputed,
   textGrowForSizing,
   type LayoutItemOptions,
@@ -38,7 +39,9 @@ import { splitChipPatterns } from './chip-split';
 import { hugOutsideLayout, planBoxLayouts, textAlignFactor } from './box-layout';
 import { planAutoMargins } from './auto-margin';
 import { resolveFillInHug, resolveStretchedHug } from '../layout/fill-in-hug';
-import { extractInlinePx, parseNumber } from './css';
+import { resolveStretchAlign } from '../layout/stretch-align';
+import { resolveFillShares } from '../layout/fill-shares';
+import { extractInlinePx, parseNumber, parsePx } from './css';
 import { detectOcclusions } from './occlusion';
 import { detectTightFlexRows } from './tight-flex';
 import { constraintsFromInsets } from './constraints';
@@ -70,6 +73,8 @@ export interface BuildTreeInput {
   tokens?: TokenCatalog;
   /** The file's images (`BuildContext.media`): `url(penpot-media:<id>)` backgrounds. */
   media?: Readonly<Record<string, MediaSize>>;
+  /** The renderer gradients are stored for (`BuildContext.renderer`). */
+  renderer?: 'wasm' | 'svg';
   /**
    * `data-typography` values that name a library typography of the target
    * file (`build/typography.ts`), and that file's id. Texts at or below such
@@ -538,16 +543,37 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     }
 
     // Box (page coordinates, untransformed). Flex shrink can crush a leaf
-    // with an explicit `width:Npx` below N; the authored size is the intent.
+    // with an explicit `width:Npx` below N on its parent's main axis (a 1px
+    // separator in a tight row); the authored size is the intent. Only
+    // there: a `max-width` / `max-height` that clamps it (`width:600px;
+    // max-width:100%`) is the browser's size, and so is any other box.
     let box = {
       x: node.rect.x + offset.x,
       y: node.rect.y + offset.y,
       width: node.rect.width,
       height: node.rect.height,
     };
-    if (node.childIndices.length === 0 && kind !== 'svg' && kind !== 'image' && kind !== 'text') {
-      const inlineW = extractInlinePx(node.inlineStyle ?? '', 'width');
-      const inlineH = extractInlinePx(node.inlineStyle ?? '', 'height');
+    if (
+      node.childIndices.length === 0 &&
+      kind !== 'svg' &&
+      kind !== 'image' &&
+      kind !== 'text' &&
+      parentNode &&
+      isFlex(parentNode.computedStyle) &&
+      cs.position !== 'absolute' &&
+      cs.position !== 'fixed'
+    ) {
+      const row = isRow(parentNode.computedStyle);
+      const shrunk = (dim: 'width' | 'height'): number | null => {
+        if ((dim === 'width') !== row) return null;
+        const px = extractInlinePx(node.inlineStyle ?? '', dim);
+        if (px === null) return null;
+        const max = node.authored?.[`max-${dim}`];
+        if (max !== undefined && max !== 'none' && !((parsePx(max) ?? -1) >= px)) return null;
+        return px;
+      };
+      const inlineW = shrunk('width');
+      const inlineH = shrunk('height');
       if (inlineW !== null && inlineW > box.width) {
         box.x -= (inlineW - box.width) / 2;
         box.width = inlineW;
@@ -585,12 +611,32 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         : undefined;
     const itemFields = (opts: LayoutItemOptions): Record<string, unknown> => {
       if (!layoutParent) return {};
+      const ps = layoutParent.computedStyle;
+      const px = (v: string | undefined) => parsePx(v ?? '') ?? 0;
+      const notes: string[] = [];
       const f: Record<string, unknown> = {
-        ...layoutItemFromComputed(layoutParent.computedStyle, cs, node, {
+        ...layoutItemFromComputed(ps, cs, node, {
           ...opts,
-          grid: isGrid(layoutParent.computedStyle),
+          grid: isGrid(ps),
+          parentContent: {
+            width:
+              layoutParent.rect.width -
+              px(ps.paddingLeft) -
+              px(ps.paddingRight) -
+              px(ps.borderLeftWidth) -
+              px(ps.borderRightWidth),
+            height:
+              layoutParent.rect.height -
+              px(ps.paddingTop) -
+              px(ps.paddingBottom) -
+              px(ps.borderTopWidth) -
+              px(ps.borderBottomWidth),
+          },
+          box: { width: node.rect.width, height: node.rect.height },
+          notes,
         }),
       };
+      for (const n of notes) warn(n);
       const sizing = node.dataAttrs['data-sizing'];
       if (sizing) {
         const [h, v] = sizing.trim().split(/\s+/);
@@ -657,6 +703,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         ...(node.dataAttrs['data-type'] ? { forcedType: node.dataAttrs['data-type'] } : {}),
         clip: (cs.overflowX ?? 'hidden') !== 'visible' || (cs.overflowY ?? 'hidden') !== 'visible',
         resolveVar: (name) => svgLinker.value(name),
+        ...(input.renderer ? { renderer: input.renderer } : {}),
       });
       for (const w of res.warnings) warn(w);
       linkSvgTokens(res.shapes, res.tokenRefs, warn);
@@ -677,6 +724,7 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         svgItem['layoutItemVSizing'] = 'fix';
       }
       Object.assign(root, flags, svgItem);
+      if (layoutParent && root.type !== 'frame') keepSvgBox(root, box, warn);
       if (root.type === 'group') groupIds.push(root.id);
       for (const s of res.shapes) {
         if (s['type'] === 'group' && s !== root) groupIds.push(s['id'] as Uuid);
@@ -685,7 +733,11 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
       return true;
     }
 
-    const radiusBase = { width: box.width, height: box.height };
+    const radiusBase = {
+      width: box.width,
+      height: box.height,
+      ...(input.renderer ? { renderer: input.renderer } : {}),
+    };
     if (kind === 'text') {
       const t = buildText(node, {
         ...(input.fontCatalog ? { catalog: input.fontCatalog } : {}),
@@ -1075,6 +1127,43 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
         `a negative margin does not widen a stretched layer in Penpot; imported with a fixed ${dim} (${Math.round((s[dim] as number) * 100) / 100}px)`,
       );
   }
+  // Penpot grows `fill` items equally from their min size, CSS from their
+  // flex-basis: the ones a min / max held are fixed, the rest warned.
+  const nodeOf = (s: Record<string, unknown>) => {
+    const i = shapeToNode.get(s['id'] as Uuid);
+    return i !== undefined ? nodes[i] : undefined;
+  };
+  resolveFillShares(shapes, {
+    contentSize: (board, axis) => {
+      const n = nodeOf(board);
+      if (!n) return undefined;
+      const cs = n.computedStyle;
+      const px = (v: string | undefined) => parsePx(v ?? '') ?? 0;
+      const size = board[axis === 'h' ? 'width' : 'height'];
+      if (typeof size !== 'number') return undefined;
+      return axis === 'h'
+        ? size -
+            px(cs.paddingLeft) -
+            px(cs.paddingRight) -
+            px(cs.borderLeftWidth) -
+            px(cs.borderRightWidth)
+        : size -
+            px(cs.paddingTop) -
+            px(cs.paddingBottom) -
+            px(cs.borderTopWidth) -
+            px(cs.borderBottomWidth);
+    },
+    explicit: (s) => !!nodeOf(s)?.dataAttrs['data-sizing'],
+    warn: (board, m) => {
+      const n = nodeOf(board);
+      if (n) warnFor(n)(m);
+      else warnings.push(m);
+    },
+  });
+  // Penpot's CLJS layout neither adds a cross-start margin nor hugs a `fill`
+  // item's cross size under `align-items: stretch`; `start` lays out the same
+  // in both layouts without those quirks (layout/stretch-align.ts).
+  resolveStretchAlign(shapes);
   // Now that every sizing is final: a `fill` axis is not content-sized.
   for (const job of textJobs) {
     const s = shapes[job.shapeIndex];
@@ -1197,4 +1286,55 @@ function shortSrc(src: string): string {
     : src.length > 80
       ? `${src.slice(0, 77)}…`
       : src;
+}
+
+/**
+ * A bare path / group standing for an `<svg>` (`data-type="path"`) in a
+ * flex / grid board: Penpot lays it out by its drawing's bounds, the browser
+ * by the svg's box (a 20×20 icon whose arrow is 11.67×10 made its button
+ * 110×32 instead of 118×36). The space of the viewport around the drawing
+ * becomes the layer's margins (added to its own), so the layout takes the
+ * svg's box; on an axis that is not fixed (`data-sizing`) the drawing's
+ * bounds stay its box, warned.
+ */
+export function keepSvgBox(
+  root: ShapeRecord,
+  box: { x: number; y: number; width: number; height: number },
+  warn: (m: string) => void,
+): void {
+  const sel = root['selrect'] as
+    | { x: number; y: number; width: number; height: number }
+    | undefined;
+  if (!sel) return;
+  const r = (v: number) => Math.round(v * 1000) / 1000;
+  const gap = {
+    m1: r(sel.y - box.y),
+    m2: r(box.x + box.width - (sel.x + sel.width)),
+    m3: r(box.y + box.height - (sel.y + sel.height)),
+    m4: r(sel.x - box.x),
+  };
+  const fixH = root['layoutItemHSizing'] === 'fix';
+  const fixV = root['layoutItemVSizing'] === 'fix';
+  if (!fixH) gap.m2 = gap.m4 = 0;
+  if (!fixV) gap.m1 = gap.m3 = 0;
+  if ((!fixH && r(box.width - sel.width)) || (!fixV && r(box.height - sel.height)))
+    warn(
+      `a bare ${String(root.type)} (data-type) is laid out by its drawing's bounds (${r(sel.width)}×${r(sel.height)}), not the svg's box (${r(box.width)}×${r(box.height)}), on an axis that is not fixed; drop data-type to keep the svg's box as a board`,
+    );
+  if (!gap.m1 && !gap.m2 && !gap.m3 && !gap.m4) return;
+  const own = (root['layoutItemMargin'] as typeof gap | undefined) ?? {
+    m1: 0,
+    m2: 0,
+    m3: 0,
+    m4: 0,
+  };
+  const m = {
+    m1: r(own.m1 + gap.m1),
+    m2: r(own.m2 + gap.m2),
+    m3: r(own.m3 + gap.m3),
+    m4: r(own.m4 + gap.m4),
+  };
+  root['layoutItemMargin'] = m;
+  root['layoutItemMarginType'] =
+    m.m1 === m.m2 && m.m2 === m.m3 && m.m3 === m.m4 ? 'simple' : 'multiple';
 }

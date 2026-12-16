@@ -1,6 +1,7 @@
 import type { Gradient, GeomMatrix, GeomRect } from '../../penpot.types';
 import { hexOpacityToCss } from './color';
 import { tag } from './html';
+import { gradientInPixels, type GradientRenderer } from './gradient-space';
 
 /**
  * A Penpot gradient (`fillColorGradient` / `strokeColorGradient`) as an SVG
@@ -16,11 +17,14 @@ import { tag } from './html';
  * depends on this package).
  */
 export function svgGradient(
-  g: Gradient,
+  stored: Gradient,
   frame: { selrect: GeomRect; transform?: GeomMatrix | null },
   id: string,
+  /** The renderer the stored points are drawn by (`gradient-space.ts`; default `wasm`). */
+  renderer?: GradientRenderer,
 ): string {
   const { x, y, width: W, height: H } = frame.selrect;
+  const g = gradientInPixels(stored, { width: W, height: H, renderer });
   const s = { x: g.startX * W, y: g.startY * H };
   const v = { x: g.endX * W - s.x, y: g.endY * H - s.y };
   const k = g.type === 'radial' && Math.hypot(v.x, v.y) > 0 ? (g.width * W) / H : 1;

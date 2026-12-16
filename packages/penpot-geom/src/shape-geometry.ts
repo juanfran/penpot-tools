@@ -15,7 +15,7 @@ import {
   translate,
 } from './matrix.ts';
 import { pathSelrect } from './path/bounds.ts';
-import { parsePathContent } from './path/parse.ts';
+import { parsePathContent, samePathContent } from './path/parse.ts';
 import { serializePathData } from './path/serialize.ts';
 import { toFloat32Content, transformPathContent } from './path/transform.ts';
 import type { PathContentInput, PathSegment } from './path/types.ts';
@@ -346,6 +346,9 @@ function contentPatch(shape: StoredGeometry, m: Matrix): string | PathSegment[] 
   if (!isPathLike(shape) || shape.content == null) return undefined;
   const raw = shape.content as PathContentInput;
   const moved = transformPathContent(parsePathContent(raw), m);
+  // left where it was (a zero move, a resize of 1): no change, whatever spelling
+  // `raw` has (`640.0` would come back `640` and read as an edit)
+  if (samePathContent(raw, moved, 1e-9)) return undefined;
   return typeof raw === 'string' ? serializePathData(moved) : moved;
 }
 

@@ -5,7 +5,7 @@ import type { GridCellPlace } from './tree.ts';
  */
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import type { Selector } from '../find/selector.ts';
-import type { Uuid } from '../types.ts';
+import type { ReplicaFile, Uuid } from '../types.ts';
 import type { ExportInput, InteractionInput } from './prototype.ts';
 
 /**
@@ -66,6 +66,16 @@ export interface RotateOp extends Target {
   by?: number;
   /** Rotate to this absolute angle. */
   to?: number;
+}
+
+/**
+ * Penpot's flip (Shift+H / Shift+V): the targets mirrored together across
+ * the centre of the box around them, children with them. `horizontal`
+ * mirrors left↔right (toggles `flipX`), `vertical` top↔bottom (`flipY`).
+ */
+export interface FlipOp extends Target {
+  op: 'flip';
+  axis: 'horizontal' | 'vertical';
 }
 
 /** Where a shape lands in its parent's layer list. */
@@ -297,6 +307,17 @@ export interface SetProps {
   exports?: ExportInput[];
   /** Boards: left out of view mode's board list (Penpot's "Show in view mode" off). */
   hideInViewer?: boolean;
+  /** Mirror the layer (and its children) across its own centre on its own x / y axis to match. */
+  flipX?: boolean;
+  flipY?: boolean;
+  /**
+   * Boards: the whole list of layout grids (`[]` / `null` = none): Penpot's
+   * `{type, display, params}` or `{type: 'column' | 'row' | 'square', size?,
+   * gutter?, margin?, itemLength?, align?, color?, opacity?, display?}`.
+   */
+  grids?: unknown[] | null;
+  /** `{namespace: {key: "value" | null}}`, merged key by key (`null` removes a key). */
+  pluginData?: Record<string, Record<string, string | null>>;
 }
 
 export interface SetOp extends Target {
@@ -313,10 +334,53 @@ export interface RemeasureOp extends Target {
   op: 'remeasure';
 }
 
+/** Where `move-to-page` / `copy-to-page` / `copy-to-file` put the layers on the target page. */
+export interface TransferFields extends Placement {
+  /** A board or group of the target page, or `root` (default: the page root, on top). */
+  parent?: Uuid | string;
+  /** Position relative to `parent` (the page at the root). Default: the same page coordinates. */
+  x?: number;
+  y?: number;
+}
+
+/**
+ * Move the layers to another page of the file, ids kept (mains stay the
+ * mains of their components). Interactions of the page's other layers that
+ * led to a moved board are removed; flows and guides of moved boards move.
+ */
+export interface MoveToPageOp extends Target, TransferFields {
+  op: 'move-to-page';
+  /** The target page: id or exact name. */
+  page: string;
+}
+
+/** Copy the layers to another page of the file, as Penpot's copy + paste (new ids). */
+export interface CopyToPageOp extends Target, TransferFields {
+  op: 'copy-to-page';
+  /** The target page: id or exact name. */
+  page: string;
+}
+
+/**
+ * Copy the layers into another file, as Penpot's copy + paste between files
+ * (alone in its call; `PlanEditOptions.copyTarget` is that file).
+ */
+export interface CopyToFileOp extends Target, TransferFields {
+  op: 'copy-to-file';
+  /** The target file id. */
+  file: string;
+  /** Its page: id or exact name (default: its first page). */
+  page?: string;
+}
+
 export type EditOp =
+  | MoveToPageOp
+  | CopyToPageOp
+  | CopyToFileOp
   | MoveOp
   | ResizeOp
   | RotateOp
+  | FlipOp
   | ReparentOp
   | ReorderOp
   | DeleteOp
@@ -359,6 +423,12 @@ export interface PlanEditOptions {
   newId?: () => Uuid;
   /** Fonts `set` resolves `fontFamily` / `fontWeight` against (default: Penpot's builtin + Google fonts). */
   fontCatalog?: FontCatalog;
+  /**
+   * The file a `copy-to-file` op writes: the plan is a write of that file.
+   * `libraries`: ids of the libraries linked to it; `fontCatalog`: its
+   * team's fonts (custom fonts of another team are remapped by family).
+   */
+  copyTarget?: { file: ReplicaFile; libraries: readonly string[]; fontCatalog?: FontCatalog };
 }
 
 /** What one op did, for the caller (`created` feeds `$N` references). */
@@ -366,4 +436,6 @@ export interface OpResult {
   op: EditOpKind;
   targets: Uuid[];
   created: Uuid[];
+  /** move-to-page / copy-to-page / copy-to-file: the page the layers landed on. */
+  page?: Uuid;
 }

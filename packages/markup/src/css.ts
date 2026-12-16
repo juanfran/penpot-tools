@@ -356,7 +356,43 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
   return [f(0) * 255, f(8) * 255, f(4) * 255];
 }
 
-/** `#rgb[a]`, `#rrggbb[aa]`, `rgb()/rgba()`, `hsl()/hsla()`, named, `transparent`. */
+const NUM = String.raw`[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?`;
+const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
+/** An alpha as CSS reads it: `.5`, `0.5`, `50%`; clamped to [0, 1]. */
+const alphaOf = (v: string | undefined) =>
+  v === undefined || v === 'none'
+    ? 1
+    : clamp01(v.endsWith('%') ? parseFloat(v) / 100 : parseFloat(v));
+
+/** `rgb()` / `hsl()` arguments, legacy (commas) or modern (spaces, `/ alpha`). */
+function colorArgs(body: string): { ch: string[]; alpha?: string } | null {
+  const tok = String.raw`(?:${NUM})(?:%|deg|grad|rad|turn)?|none`;
+  const legacy = new RegExp(
+    String.raw`^\s*(${tok})\s*,\s*(${tok})\s*,\s*(${tok})\s*(?:,\s*(${tok})\s*)?$`,
+  ).exec(body);
+  if (legacy) return { ch: [legacy[1]!, legacy[2]!, legacy[3]!], alpha: legacy[4] };
+  const modern = new RegExp(
+    String.raw`^\s*(${tok})\s+(${tok})\s+(${tok})\s*(?:\/\s*(${tok})\s*)?$`,
+  ).exec(body);
+  if (modern) return { ch: [modern[1]!, modern[2]!, modern[3]!], alpha: modern[4] };
+  return null;
+}
+
+function hueDeg(v: string): number {
+  if (v === 'none') return 0;
+  const n = parseFloat(v);
+  if (v.endsWith('turn')) return n * 360;
+  if (v.endsWith('grad')) return n * 0.9;
+  if (v.endsWith('rad')) return (n * 180) / Math.PI;
+  return n;
+}
+
+/**
+ * Any CSS colour a browser reads: `#rgb[a]`, `#rrggbb[aa]`, `rgb()`/`rgba()`
+ * and `hsl()`/`hsla()` in legacy (commas) or modern (spaces, `/ alpha`)
+ * syntax, alpha as `.5`, `0.5` or `50%`, channels as numbers or `%`, named
+ * colours, `transparent`. Out-of-range values are clamped as CSS does.
+ */
 export function parseColor(input: string): ParsedColor | null {
   const s = input.trim().toLowerCase();
   if (s === 'transparent') return { hex: '#000000', alpha: 0 };
@@ -364,32 +400,27 @@ export function parseColor(input: string): ParsedColor | null {
   let m = /^#([0-9a-f]{3,4})$/.exec(s);
   if (m) {
     const [r, g, b, a] = m[1]!.split('').map((c) => parseInt(c + c, 16));
-    return { hex: `#${hex2(r!)}${hex2(g!)}${hex2(b!)}`, alpha: a === undefined ? 1 : a / 255 };
+    return {
+      hex: `#${hex2(r!)}${hex2(g!)}${hex2(b!)}`,
+      alpha: a === undefined ? 1 : round(a / 255),
+    };
   }
   m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/.exec(s);
   if (m) return { hex: `#${m[1]}`, alpha: m[2] ? round(parseInt(m[2], 16) / 255) : 1 };
-  m =
-    /^rgba?\(\s*([\d.]+)(%?)[\s,]+([\d.]+)(%?)[\s,]+([\d.]+)(%?)(?:[\s,/]+([\d.]+)(%?))?\s*\)$/.exec(
-      s,
-    );
-  if (m) {
-    const ch = (v: string, pct: string) => (pct ? (parseFloat(v) * 255) / 100 : parseFloat(v));
-    const a = m[7] === undefined ? 1 : m[8] ? parseFloat(m[7]) / 100 : parseFloat(m[7]);
-    return {
-      hex: `#${hex2(ch(m[1]!, m[2]!))}${hex2(ch(m[3]!, m[4]!))}${hex2(ch(m[5]!, m[6]!))}`,
-      alpha: a,
-    };
+  m = /^(rgba?|hsla?)\(([^()]*)\)$/.exec(s);
+  const args = m ? colorArgs(m[2]!) : null;
+  if (!m || !args) return null;
+  const alpha = round(alphaOf(args.alpha));
+  if (m[1]!.startsWith('rgb')) {
+    const ch = (v: string) =>
+      v === 'none' ? 0 : v.endsWith('%') ? (parseFloat(v) * 255) / 100 : parseFloat(v);
+    const [r, g, b] = args.ch.map(ch) as [number, number, number];
+    return { hex: `#${hex2(r)}${hex2(g)}${hex2(b)}`, alpha };
   }
-  m =
-    /^hsla?\(\s*([\d.]+)(?:deg)?[\s,]+([\d.]+)%[\s,]+([\d.]+)%(?:[\s,/]+([\d.]+)(%?))?\s*\)$/.exec(
-      s,
-    );
-  if (m) {
-    const [r, g, b] = hslToRgb(+m[1]!, +m[2]! / 100, +m[3]! / 100);
-    const a = m[4] === undefined ? 1 : m[5] ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
-    return { hex: `#${hex2(r)}${hex2(g)}${hex2(b)}`, alpha: a };
-  }
-  return null;
+  const pct = (v: string) => clamp01((v === 'none' ? 0 : parseFloat(v)) / 100);
+  const h = ((hueDeg(args.ch[0]!) % 360) + 360) % 360;
+  const [r, g, b] = hslToRgb(h, pct(args.ch[1]!), pct(args.ch[2]!));
+  return { hex: `#${hex2(r)}${hex2(g)}${hex2(b)}`, alpha };
 }
 
 export function round(n: number, digits = 4): number {

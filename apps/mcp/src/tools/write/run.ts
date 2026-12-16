@@ -8,11 +8,12 @@ import {
   executeWrite,
   foldSubtrees,
   measureTextChanges,
-  penpotTextMeasurer,
+  otherDiffOf,
   simulate,
   touchedIds,
   writeRenderer,
   type DiffEntry,
+  type OtherDiffEntry,
   type ReplicaFile,
   type TokenWritePlan,
   type WritePlan,
@@ -22,11 +23,12 @@ import {
 import {
   advanceMarkupSnapshot,
   getJournal,
+  layoutPassOptions,
   lockOptions,
   noteOwnWrite,
   readBase,
   rememberWrite,
-  textOptions,
+  teamTextOptions,
   type EngineContext,
 } from '../../runtime.ts';
 import { callTarget, takeCallNotices } from '../../call-notices.ts';
@@ -51,6 +53,12 @@ export interface WriteCall {
   /** A write the agent did not target itself (a library's consumers synced): not the session's file. */
   fanOut?: boolean;
   /**
+   * Where calls without fileId / pageId go on after this write (default: the
+   * file and page written). A copy / move to another page or file keeps the
+   * session where the agent works, as Penpot's editor stays on its page.
+   */
+  session?: { fileId: string; pageId: string };
+  /**
    * Extra lines after the diff (per-op results, ids…). A function gets the
    * file as written (after the layout pass; the preview on a dry run), or
    * undefined when nothing was written; and the write's status.
@@ -72,6 +80,8 @@ export interface WriteCall {
    * diff (a duplicated page: one line, not one per layer).
    */
   summarisedPages?: ReadonlySet<string>;
+  /** Rewrites the diff before it is listed (a move to another page: one `moved` line, not a delete and a create). */
+  diffFold?: (diff: readonly DiffEntry[]) => DiffEntry[];
   /**
    * The revision the agent's decision is based on (the tool's `basedOn`).
    * Default: per layer, its last read of that layer (`readBase`); a markup patch has its
@@ -126,7 +136,8 @@ export async function completeTexts(
     }
   }
   if (texts.length === 0) return { plan, warnings: [] };
-  const opts = textOptions(ctx);
+  // the team's fonts too: a text in a team font is measured with it
+  const opts = await teamTextOptions(ctx, file.teamId);
   if (!opts) {
     return {
       plan,
@@ -409,9 +420,11 @@ export function formatDiffBlock(
     objectsOf?: (pageId: string) => (FoldObjects & PosObjects) | undefined;
     /** Where each page's layers were before the write: moved layers get `moved a → b`. */
     before?: (pageId: string) => ReadonlyMap<string, Pos> | undefined;
+    /** What changed outside the layers (free guides, page / file / library plugin data). */
+    other?: readonly OtherDiffEntry[];
   } = {},
 ): string[] {
-  if (!diff.length) return [];
+  if (!diff.length) return otherDiffLines(opts.other ?? [], opts.label ?? 'diff');
   let entries: DiffEntry[] = [...diff];
   let repositioned = 0;
   if (opts.objectsOf) {
@@ -433,6 +446,19 @@ export function formatDiffBlock(
     `${opts.label ?? 'diff'}: ${kindCounts(diff)}` +
       (repositioned ? ` (${repositioned} repositioned)` : ''),
     ...formatDiff(entries),
+    ...otherDiffLines(opts.other ?? []),
+  ];
+}
+
+/**
+ * `~ page "Home" [guide added, pluginData my-plugin]` lines; with `label`
+ * (no layer changed) they get a header of their own.
+ */
+export function otherDiffLines(other: readonly OtherDiffEntry[], label?: string): string[] {
+  if (!other.length) return [];
+  return [
+    ...(label ? [`${label}: no layers; ${other.length} other change(s)`] : []),
+    ...other.map((o) => `~ ${o.what} [${o.attrs.join(', ')}]`),
   ];
 }
 
@@ -640,11 +666,9 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     lock: lockOptions(),
     label: call.tool,
     ...(call.beforeSend ? { beforeSend: call.beforeSend } : {}),
-    // Texts the layout pass resizes are measured like completeTexts does.
-    layout: (() => {
-      const t = textOptions(ctx);
-      return t ? { measureText: penpotTextMeasurer(t) } : {};
-    })(),
+    // Texts the layout pass resizes are measured like completeTexts does
+    // (the team's fonts included).
+    layout: await layoutPassOptions(ctx, call.base.teamId),
   });
   await call.onResult?.(res);
   if (res.status === 'written') {
@@ -657,10 +681,15 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   const failed = status === 'refused' || status === 'rejected';
   if (status === 'written' && !call.fanOut) {
     // the agent's last write: calls without fileId go on there until the viewer changes
-    const now = ctx.store.peek(fileId as never) ?? call.base;
-    // (page ops change the page list, not a page: they name no page to go on with)
-    const page = call.tool !== 'pages' && now.data.pagesIndex[pageId as never] ? pageId : undefined;
-    noteAgentWrite(fileId, page, 'written', callTarget()?.at);
+    if (call.session)
+      noteAgentWrite(call.session.fileId, call.session.pageId, 'written', callTarget()?.at);
+    else {
+      const now = ctx.store.peek(fileId as never) ?? call.base;
+      // (page ops change the page list, not a page: they name no page to go on with)
+      const page =
+        call.tool !== 'pages' && now.data.pagesIndex[pageId as never] ? pageId : undefined;
+      noteAgentWrite(fileId, page, 'written', callTarget()?.at);
+    }
   }
   const lines: string[] = [];
   lines.push(
@@ -673,9 +702,10 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   if (res.plan.changes.length && status !== 'noop') {
     lines.push(`changes: ${changeSummary(res.plan)}`);
   }
-  const diff = (
+  const shown = (
     status === 'refused' || status === 'rejected' ? call.plan.diff : res.plan.diff
   ).filter((d) => !d.pageId || !call.summarisedPages?.has(d.pageId));
+  const diff = call.diffFold ? call.diffFold(shown) : shown;
   if (diff.length) {
     const after = failed
       ? undefined
@@ -691,6 +721,12 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     const labelled = withMoves(diff, moves, after);
     lines.push(...formatDiff(objects ? foldLayoutOnly(labelled, objects) : labelled));
   }
+  // free ruler guides, page / file / library plugin data: not layers
+  const other =
+    status === 'noop' ? [] : otherDiffOf(call.base, (failed ? call.plan : res.plan).changes);
+  lines.push(
+    ...otherDiffLines(other, diff.length ? undefined : failed ? 'planned (not written)' : 'diff'),
+  );
   const sync = res.plan.componentSync;
   if (sync?.copies && !failed) {
     lines.push(
@@ -735,7 +771,7 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
   if (res.rejected) lines.push(`penpot: ${JSON.stringify(res.rejected).slice(0, 600)}`);
   if (status === 'dry-run') {
     // New layers get fresh ids on every plan: the dry run's are not the write's.
-    const made = res.plan.diff.some((d) => d.kind === 'created');
+    const made = diff.some((d) => d.kind === 'created');
     lines.push(
       `dry run: send the same call without dryRun to write it.${made ? ' Ids of created layers are provisional: use the ids the write returns.' : ''}`,
     );

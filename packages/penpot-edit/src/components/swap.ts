@@ -606,8 +606,15 @@ function updateAttrsOnSwitch(
       const cs = cur['selrect'] as Rec;
       const x = cs['x'] as number;
       const y = cs['y'] as number;
-      const w = ps['width'] as number;
-      const h = ps['height'] as number;
+      // Penpot `switch-fixed-layout-geom-change-value` / `switch-geom-change-value`:
+      // per axis, the copy's size survives only when the two variants share
+      // it; otherwise (a fixed layout item included) the new variant's wins,
+      // as the `width` / `height` attrs (and their "not kept" warning) do.
+      const rs = (ref['selrect'] ?? {}) as Rec;
+      const keepW = closeValue(rs['width'], cs['width']);
+      const keepH = closeValue(rs['height'], cs['height']);
+      const w = (keepW ? ps['width'] : cs['width']) as number;
+      const h = (keepH ? ps['height'] : cs['height']) as number;
       const sr = { ...cs, width: w, height: h, x, y, x1: x, y1: y, x2: x + w, y2: y + h };
       val =
         attr === 'selrect'

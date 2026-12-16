@@ -49,11 +49,26 @@ import { contentToText, measureNormalLineHeights, measureTexts } from '@penpot-t
 import {
   findTypography as findTypographyIn,
   inactiveSvgPaintNote,
+  stretchAlignQuirk,
   textGrowForSizing,
+  resolveBoardFillShares,
+  placeGridItems,
+  keepSvgBox,
+  type AxisTemplate,
+  type PlacementItemInput,
 } from '@penpot-tools/html-to-penpot';
 import { tokenToCssVarName } from '@penpot-tools/converter/tokens';
 import { didYouMeanNames } from '@penpot-tools/penpot-model';
-import { parseStyle, parsePx, splitTopLevel, valuesEqual, fmtPx, type DeclMap } from './css.ts';
+import {
+  expandBox,
+  parseStyle,
+  parsePx,
+  splitTopLevel,
+  valuesEqual,
+  fmtPx,
+  type DeclMap,
+} from './css.ts';
+import { reconcileStrokes } from './strokes.ts';
 import {
   ATTR,
   INHERITED_TEXT_PROPS,
@@ -72,11 +87,15 @@ import {
   type MNode,
 } from './html.ts';
 import {
+  fixedFlexBasis,
+  flexGrowOf,
   inferSizing,
   isLayoutAffecting,
   layoutFromDecls,
   mapDecls,
   negativeMarginNote,
+  relativeMinMax,
+  resolveVars,
   type MapContext,
   type TokenResolver,
 } from './map.ts';
@@ -116,6 +135,7 @@ import {
   editTextContent,
   isInlineOnly,
   looksLikeText,
+  droppedRunStyles,
   readTextParagraphs,
   removeTypography,
   textsEqual,
@@ -246,11 +266,13 @@ function hasBoxStyle(el: MElement): boolean {
 }
 
 function inferNewType(el: MElement): string {
+  const tag = el.tag.toLowerCase();
+  // a new <svg> is built as import builds it; its data-type (path / bool /
+  // group, as the read-back prints a path) picks the bare drawing
+  if (tag === 'svg') return 'svg';
   const dt = el.attrs.get(ATTR.type);
   if (dt) return dt;
-  const tag = el.tag.toLowerCase();
   if (tag === 'img') return 'image';
-  if (tag === 'svg') return 'svg';
   // a layout container is a board, even before it has children
   if (/^(inline-)?(flex|grid)$/.test(parseStyle(el.attrs.get('style')).get('display') ?? ''))
     return 'frame';
@@ -305,8 +327,11 @@ function splitBoxedText(nodes: MNode[], warnings: string[]): void {
       );
       continue;
     }
-    if (!n.attrs.has(ATTR.id) || n.attrs.get(ATTR.type) !== 'text')
-      splitBoxedText(n.children, warnings);
+    // runs of a text stay runs (a span's background is warned as dropped)
+    const text =
+      n.attrs.get(ATTR.type) === 'text' ||
+      (!n.attrs.has(ATTR.type) && looksLikeText(n) && !hasBoxStyle(n));
+    if (!text) splitBoxedText(n.children, warnings);
   }
 }
 
@@ -616,8 +641,11 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   const warnings: string[] = [];
   // the base keeps every path's data: a `d="…"` in the markup reads as it
   // (fillElided), whatever elision the read used
+  // gradients are stored and read for the renderer the user's editor runs
+  const renderer = input.serialize?.renderer ?? input.penpot?.renderer;
   const sopts: EditableMarkupOptions = {
     ...input.serialize,
+    ...(renderer ? { renderer } : {}),
     legend: false,
     maxPathLength: Infinity,
   };
@@ -700,6 +728,18 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     const a = objects[parentKeyOf(t)]?.['layoutAlignItems'];
     return a === 'stretch' ? 'stretch' : 'flex-start';
   };
+  /** A grid parent's `justify-items`, as `alignItemsOf`. */
+  const justifyItemsOf = (t: TNode): string => {
+    if (t.parent) return t.parent.style.get('justify-items') ?? 'stretch';
+    const j = objects[parentKeyOf(t)]?.['layoutJustifyItems'];
+    return j === 'stretch' || j === undefined ? 'stretch' : 'start';
+  };
+  /** A new layer's sizing on `axis` from its CSS (`inferSizing`) in its parent `pl`. */
+  const infer = (t: TNode, axis: 'h' | 'v', pl: 'flex' | 'grid' | null) =>
+    inferSizing(t.style, axis, pl, rowOf(t.parent ?? undefined, parentKeyOf(t)), alignItemsOf(t), {
+      type: t.type,
+      parentJustifyItems: justifyItemsOf(t),
+    });
   const tokens = tokenResolver(file, input.tokens, warnings);
   /** Tokens only inactive sets hold that an SVG paint linked (reported once). */
   const notedInactive = new Set<string>();
@@ -776,6 +816,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
 
   /** Path layers whose own <svg> changed: written after the geometry pass. */
   const pathEdits: Array<{ t: TNode; b: TNode }> = [];
+  /** Layers whose data-strokes changed: their strokes after the first, set last. */
+  const extraStrokes = new Map<Uuid, Rec[]>();
   /** Existing children of grid boards whose grid-row / grid-column / grid-area changed. */
   const gridMoves: TNode[] = [];
   for (const t of newById.values()) {
@@ -797,7 +839,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       parentLayout: pLayout,
       parentRow: rowOf(parentT, parentKeyOf(t)),
       ownLayout: finalLayout(t),
-      size: boxOf(shape),
+      size: { ...boxOf(shape), ...(renderer ? { renderer } : {}) },
       label: t.label,
       tokens,
       resolveImageUrl,
@@ -858,6 +900,15 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
         }
         edit(t.key).tokens[k] = v;
         dataTokenSlot(t.key, k);
+      }
+    }
+    {
+      const was = b.el.attrs.get(ATTR.strokes);
+      const now = t.el.attrs.get(ATTR.strokes);
+      if ((was ?? '').replace(/\s+/g, '') !== (now ?? '').replace(/\s+/g, '')) {
+        const stored = ((shape['strokes'] as Rec[] | undefined) ?? []).slice(1);
+        const extras = reconcileStrokes(now, was, stored, ctx);
+        if (extras) extraStrokes.set(t.key, extras);
       }
     }
     diffDataAttrs(
@@ -1111,6 +1162,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     if (t.existing || t.type !== 'text') continue;
     const inherited = inheritedTextDecls(t);
     const paras = readTextParagraphs(t.el, inherited);
+    for (const w of droppedRunStyles(t.el)) warnings.push(`${t.label}: ${w}`);
     const authoredGrow = t.el.attrs.get(ATTR.grow) as string | undefined;
     let growType = authoredGrow ?? inferGrow(t.style);
     const pl = t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)]);
@@ -1118,8 +1170,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       const explicit = parseSizing(t.el.attrs.get(ATTR.sizing));
       const row = rowOf(t.parent ?? undefined, parentKeyOf(t));
       const item: Rec = {
-        layoutItemHSizing: explicit?.[0] ?? inferSizing(t.style, 'h', pl, row, alignItemsOf(t)),
-        layoutItemVSizing: explicit?.[1] ?? inferSizing(t.style, 'v', pl, row, alignItemsOf(t)),
+        layoutItemHSizing: explicit?.[0] ?? infer(t, 'h', pl),
+        layoutItemVSizing: explicit?.[1] ?? infer(t, 'v', pl),
       };
       const after = textGrowForSizing(growType as 'auto-width', item, {
         fixedHeight: parsePx(t.style.get('height')) !== null,
@@ -1223,12 +1275,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     const s =
       newTextSizing.get(t.key) ??
       parseSizing(t.el.attrs.get(ATTR.sizing)) ??
-      (t.existing
-        ? null
-        : ([
-            inferSizing(t.style, 'h', pl, row, alignItemsOf(t)),
-            inferSizing(t.style, 'v', pl, row, alignItemsOf(t)),
-          ] as const));
+      (t.existing ? null : ([infer(t, 'h', pl), infer(t, 'v', pl)] as const));
     const absolute = t.style.get('position') === 'absolute';
     if (pl && !absolute && s && s[0] !== 'fix') flexibleText.add(j.id);
   }
@@ -1324,26 +1371,17 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       if (textSizing) return textSizing;
       // auto-width texts take their content size on both axes
       if (t.type === 'text' && t.el.attrs.get(ATTR.grow) === 'auto-width') return ['auto', 'auto'];
-      const s = parseSizing(t.el.attrs.get(ATTR.sizing));
+      const pFlex =
+        (t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)])) === 'flex';
+      const s = patchedSizing(
+        t,
+        baseById.get(t.key),
+        pFlex ? (rowOf(t.parent ?? undefined, parentKeyOf(t)) ? 0 : 1) : undefined,
+      );
       if (s) return s;
       if (t.existing) return ['fix', 'fix'];
       const pl = t.parent ? finalLayout(t.parent) : layoutOf(objects[parentKeyOf(t)]);
-      return [
-        inferSizing(
-          t.style,
-          'h',
-          pl,
-          rowOf(t.parent ?? undefined, parentKeyOf(t)),
-          alignItemsOf(t),
-        ),
-        inferSizing(
-          t.style,
-          'v',
-          pl,
-          rowOf(t.parent ?? undefined, parentKeyOf(t)),
-          alignItemsOf(t),
-        ),
-      ];
+      return [infer(t, 'h', pl), infer(t, 'v', pl)];
     };
     /** New layout boards with no children yet that hug on some axis. */
     const emptyHugs = new Set<Uuid>();
@@ -1439,6 +1477,10 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
           html = `<div style="width:${fmtPx(size.width)};height:${fmtPx(size.height)};flex:none"></div>`;
           if (h !== 'fill') style.set('width', fmtPx(size.width));
           if (v !== 'fill') style.set('height', fmtPx(size.height));
+          // the placeholder is no min-content: a `fill` layer shrinks as its
+          // CSS says (a flex:1 rect with no content goes down to 0, or its min)
+          if (h === 'fill' && !style.has('min-width')) style.set('min-width', '0');
+          if (v === 'fill' && !style.has('min-height')) style.set('min-height', '0');
           if (t.type === 'text') {
             style.set('min-width', '0');
             style.set('min-height', '0');
@@ -1743,6 +1785,14 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     }
   }
 
+  // data-strokes: the strokes after the first, after the CSS / path edits of the first
+  for (const [id, extras] of extraStrokes) {
+    const stored = (objects[id]!['strokes'] as Rec[] | undefined) ?? [];
+    const current = (edit(id).attrs['strokes'] as Rec[] | undefined) ?? stored;
+    const head = current.slice(0, Math.max(0, current.length - Math.max(0, stored.length - 1)));
+    edit(id).attrs['strokes'] = [...head, ...extras];
+  }
+
   // turns: a new rotation / flip of a layer turns it and its whole subtree
   // around its centre (Penpot stores world transforms: children carry it).
   for (const id of scope) {
@@ -1844,6 +1894,12 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   const orderNew = [...newById.values()].filter((t) => !t.existing);
   /** New children of existing grid boards, in document order, and their cell. */
   const gridAdds: Array<{ gridId: Uuid; key: Uuid; at: GridCellPlace | undefined }> = [];
+  /** A grid child's placement as CSS reads it (invalid lines dropped): a new one's before its style loses it. */
+  const gridLines = new Map<Uuid, GridCellPlace | undefined>();
+  const placeOf = (t: TNode, grid: Rec) =>
+    gridLines.has(t.key)
+      ? gridLines.get(t.key)
+      : gridPlaceOf(t.style, grid, () => {}, t.el.attrs.get('style'));
   for (const t of orderNew) {
     const pk = parentKeyOf(t);
     const parentBox =
@@ -1878,16 +1934,14 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
         continue;
       }
       // the next free cell, or the one its grid-row / grid-column / grid-area name
-      gridAdds.push({
-        gridId: pk,
-        key: t.key,
-        at: gridPlaceOf(
-          t.style,
-          objects[pk],
-          (m) => warnings.push(`${t.label}: ${m}`),
-          t.el.attrs.get('style'),
-        ),
-      });
+      const at = gridPlaceOf(
+        t.style,
+        objects[pk],
+        (m) => warnings.push(`${t.label}: ${m}`),
+        t.el.attrs.get('style'),
+      );
+      gridAdds.push({ gridId: pk, key: t.key, at });
+      gridLines.set(t.key, at);
       for (const k of [...t.style.keys()]) if (/^grid-(row|column|area)/.test(k)) t.style.delete(k);
     }
     // A board without layout has no flow in Penpot: a static element is
@@ -1947,9 +2001,18 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
         warnings,
         tokens,
         noted: notedInactive,
+        ...(renderer ? { renderer } : {}),
       });
       if (pLayout === 'flex' && shapes[0])
-        Object.assign(shapes[0], layoutItemAttrs(t, pLayout, rowOf(parentT, pk), alignItemsOf(t)));
+        Object.assign(
+          shapes[0],
+          layoutItemAttrs(t, pLayout, rowOf(parentT, pk), alignItemsOf(t), justifyItemsOf(t)),
+        );
+      // a bare path in a layout takes the svg's box, as on import
+      if (pLayout && shapes[0] && shapes[0]['type'] !== 'frame')
+        keepSvgBox(shapes[0] as Parameters<typeof keepSvgBox>[0], box, (w) =>
+          warnings.push(`svg "${name ?? 'svg'}": ${w}`),
+        );
       newShapes.set(t.key, shapes);
       continue;
     }
@@ -1962,7 +2025,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       parentLayout: pLayout,
       parentRow: rowOf(parentT, pk),
       ownLayout: finalLayout(t),
-      size: box,
+      size: { ...box, ...(renderer ? { renderer } : {}) },
       label: t.label,
       tokens,
       resolveImageUrl,
@@ -2000,13 +2063,35 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     }
     if (t.type === 'frame' && finalLayout(t) === 'flex' && !shape['layoutFlexDir'])
       shape['layoutFlexDir'] = 'row';
+    if (t.el.attrs.has(ATTR.strokes)) {
+      const extras = reconcileStrokes(t.el.attrs.get(ATTR.strokes), undefined, [], ctx);
+      if (extras)
+        shape['strokes'] = [...((shape['strokes'] as Rec[] | undefined) ?? []), ...extras];
+    }
     if (t.el.attrs.has(ATTR.hidden)) shape['hidden'] = true;
     if (t.el.attrs.has(ATTR.locked)) shape['blocked'] = true;
-    if (pLayout)
+    if (pLayout) {
       Object.assign(
         shape,
-        layoutItemAttrs(t, pLayout, rowOf(parentT, pk), alignItemsOf(t), newTextSizing.get(t.key)),
+        layoutItemAttrs(
+          t,
+          pLayout,
+          rowOf(parentT, pk),
+          alignItemsOf(t),
+          justifyItemsOf(t),
+          newTextSizing.get(t.key),
+        ),
       );
+      if (t.type !== 'text' && !parseSizing(t.el.attrs.get(ATTR.sizing)))
+        relativeMinMax(shape, t.style, {
+          grid: pLayout === 'grid',
+          row: rowOf(parentT, pk),
+          parentContent: contentBoxOf(npb, parentT, objects[pk], (v) => resolveVars(v, ctx)),
+          label: t.label,
+          warnings,
+          resolve: (v) => resolveVars(v, ctx),
+        });
+    }
     for (const a of READ_ONLY_ATTRS) {
       if (t.el.attrs.has(a))
         errors.push(
@@ -2043,48 +2128,120 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     if (Object.keys(applied).length) shape['appliedTokens'] = applied;
     newShapes.set(t.key, [shape]);
   }
-  // an existing child to the cell it now names, as edit reorder {cell}: its
-  // cell freed, then placed (a cell it cannot take: the next free one, warned)
-  for (const t of gridMoves) {
-    const gridId = parentKeyOf(t);
-    if (objects[gridId]?.['layout'] !== 'grid') continue;
-    if (objects[t.key]?.['layoutItemAbsolute'] === true) continue;
+  // existing children to the cells they now name, as edit reorder {cell}:
+  // the moves of one patch apply together (a swap, a layer taking the cell
+  // another one leaves), so every moved child's cell is freed first, then
+  // each is placed (a cell it cannot take: the next free one, warned)
+  const moving = gridMoves.filter(
+    (t) =>
+      objects[parentKeyOf(t)]?.['layout'] === 'grid' &&
+      objects[t.key]?.['layoutItemAbsolute'] !== true,
+  );
+  for (const gridId of new Set(moving.map((t) => parentKeyOf(t)))) {
+    const keys = new Set<string>(moving.filter((t) => parentKeyOf(t) === gridId).map((t) => t.key));
     const e = edit(gridId);
-    const grid = { ...objects[gridId]!, ...e.attrs } as Rec;
+    const cells = (e.attrs['layoutGridCells'] ??
+      objects[gridId]!['layoutGridCells'] ??
+      {}) as Record<string, Rec>;
+    e.attrs['layoutGridCells'] = Object.fromEntries(
+      Object.entries(cells).map(([k, c]) => [
+        k,
+        { ...c, shapes: ((c['shapes'] as string[] | undefined) ?? []).filter((s) => !keys.has(s)) },
+      ]),
+    );
+  }
+  // the cells each move names, the most precise first (an area or a row and
+  // a column, then a row or a column, then a span alone), so a vaguer move
+  // does not take the cell a precise one names
+  const placements = moving.map((t) => {
+    const gridId = parentKeyOf(t);
+    const grid = { ...objects[gridId]!, ...edit(gridId).attrs } as Rec;
     const at = gridPlaceOf(
       t.style,
       grid,
       (m) => warnings.push(`${t.label}: ${m}`),
       t.el.attrs.get('style'),
     );
+    const rank = !at
+      ? 3
+      : at.area !== undefined || (at.row !== undefined && at.column !== undefined)
+        ? 0
+        : at.row !== undefined || at.column !== undefined
+          ? 1
+          : 2;
+    return { t, gridId, at, rank };
+  });
+  placements.sort((a, b) => a.rank - b.rank);
+  // rows a placement adds (Penpot adds a track for a layer with no free
+  // cell): said as the import says it, with the layers that need them
+  const rowsAdded = new Map<Uuid, { before: number; after: number; by: string[] }>();
+  const noteRows = (gridId: Uuid, grid: Rec, attrs: Rec, label: string) => {
+    const n = (v: unknown) => ((v as unknown[] | undefined) ?? []).length;
+    const now = n(grid['layoutGridRows']);
+    const next = attrs['layoutGridRows'] === undefined ? now : n(attrs['layoutGridRows']);
+    if (next <= now) return;
+    const r = rowsAdded.get(gridId) ?? { before: now, after: now, by: [] };
+    r.after = next;
+    r.by.push(label);
+    rowsAdded.set(gridId, r);
+  };
+  for (const { t, gridId, at } of placements) {
+    const e = edit(gridId);
+    const grid = { ...objects[gridId]!, ...e.attrs } as Rec;
     try {
-      // its own cell freed first (placeInGrid takes it out of the one it holds)
       const r = placeInGrid(grid as never, t.key, newId, at);
+      noteRows(gridId, grid, r.attrs, t.label);
       Object.assign(e.attrs, r.attrs);
       if (r.note) warnings.push(`${t.label}: ${r.note}`);
     } catch (err) {
       errors.push(`${t.label}: ${(err as Error).message}`);
     }
+  }
+  // CSS auto-placement of the new children without a full cell (no lines,
+  // a span, a row or a column alone): where the browser puts them in the
+  // patched markup (sparse, in the grid's flow), computed per grid on the
+  // cells as they stand after the moves
+  const autoCells = new Map<Uuid, GridCellPlace>();
+  for (const gridId of new Set(gridAdds.map((g) => g.gridId))) {
+    const sibs = newById.get(gridAdds.find((g) => g.gridId === gridId)!.key)!.parent?.children;
+    if (!sibs) continue;
+    const grid = { ...objects[gridId]!, ...edit(gridId).attrs } as Rec;
+    for (const [key, at] of cssAutoPlaced(grid, sibs, (t) => placeOf(t, grid)))
+      if (gridAdds.some((g) => g.key === key && !fullCell(g.at))) autoCells.set(key, at);
   }
   for (const g of gridAdds) {
     if (!newShapes.has(g.key) || newShapes.get(g.key)![0]!['layoutItemAbsolute'] === true) continue;
     const e = edit(g.gridId);
     const grid = { ...objects[g.gridId]!, ...e.attrs } as Rec;
     const t = newById.get(g.key)!;
-    // without a placement: the free cell its place in the markup gives (after
-    // the cell of the sibling before it), where there is one
-    const prefer = g.at ? undefined : domOrderCell(grid, t);
+    // without a cell: where CSS auto-placement puts it, else the free cell
+    // its place in the markup gives (after the cell of the sibling before it)
+    const at = autoCells.get(g.key) ?? g.at;
+    const prefer = at ? undefined : domOrderCell(grid, t);
     try {
-      const r = placeInGrid(grid as never, g.key, newId, g.at, prefer);
+      const r = placeInGrid(grid as never, g.key, newId, at, prefer);
+      noteRows(g.gridId, grid, r.attrs, t.label);
       Object.assign(e.attrs, r.attrs);
       if (r.note) warnings.push(`${t.label}: ${r.note}`);
     } catch (err) {
       errors.push(`${t.label}: ${(err as Error).message}`);
     }
   }
+  for (const [gridId, r] of rowsAdded) {
+    const rows = (k: number) => `${k} row${k === 1 ? '' : 's'}`;
+    const by =
+      r.by.length > 5
+        ? `${r.by.slice(0, 5).join(', ')} and ${r.by.length - 5} more`
+        : r.by.join(', ');
+    const label = newById.get(gridId)?.label ?? `"${String(objects[gridId]?.['name'])}"`;
+    warnings.push(
+      `${label}: grid-template-rows has ${rows(r.before)}, the items need ${r.after}: ${rows(r.after - r.before)} (auto) added after them (${by})`,
+    );
+  }
   if (errors.length) throw new MarkupError(errors);
 
   // a negative cross margin on a layer the patch leaves `fill`, new or edited
+  const stretchAligned = new Set<Uuid>();
   for (const t of newById.values()) {
     const pk = parentKeyOf(t);
     if (finalLayout(t.parent ?? undefined, pk) !== 'flex') continue;
@@ -2096,6 +2253,103 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       : newShapes.get(t.key)?.[0];
     const note = layer && negativeMarginNote(layer, rowOf(t.parent ?? undefined, pk));
     if (note) warnings.push(`${t.label}: ${note}`);
+    // Penpot's CLJS layout ignores a cross-start margin and hugs a fill item's
+    // cross size as 0.01 under `stretch`: `start` draws the same without that
+    // (html-to-penpot layout/stretch-align.ts; new boards got it when built)
+    const board = objects[pk] ? ({ ...objects[pk], ...edits.get(pk)?.attrs } as Rec) : null;
+    if (
+      layer &&
+      board &&
+      (board['layoutAlignItems'] ?? 'stretch') === 'stretch' &&
+      stretchAlignQuirk(board, layer as Rec) &&
+      !stretchAligned.has(pk)
+    ) {
+      stretchAligned.add(pk);
+      edit(pk).attrs['layoutAlignItems'] = 'start';
+      warnings.push(
+        `"${String(board['name'])}": align-items stored as flex-start (draws the same): under stretch Penpot's SVG-renderer layout drops ${t.label}'s cross-start margin or its size in the hug`,
+      );
+    }
+  }
+
+  // flex:1 siblings held by a min / max (the import's rule, html-to-penpot
+  // layout/fill-shares.ts): Penpot shares `fill` items from their min size,
+  // CSS from their flex-basis. On every flex board this patch changes the
+  // layout of, the browser's sizes (the new document) are compared with
+  // Penpot's sharing of the patched attributes: the items it held at their
+  // min / max are stored fixed at that size, what still differs is warned.
+  if (newBoxes.size) {
+    const sizingAttr = { h: 'layoutItemHSizing', v: 'layoutItemVSizing' } as const;
+    const layerRec = (t: TNode): Rec | undefined =>
+      t.existing
+        ? ({ ...objects[t.key], ...edits.get(t.key)?.attrs } as Rec)
+        : newShapes.get(t.key)?.[0];
+    for (const bt of newById.values()) {
+      if (finalLayout(bt) !== 'flex') continue;
+      const kids = bt.children;
+      if (
+        bt.existing &&
+        !touched.has(bt.key) &&
+        !kids.some((k) => !k.existing || touched.has(k.key))
+      )
+        continue;
+      const board = layerRec(bt);
+      const bb = newBoxes.get(bt.key);
+      if (!board || !bb) continue;
+      const items: Array<{ t: TNode; rec: Rec; before: Rec }> = [];
+      for (const k of kids) {
+        const rec = layerRec(k);
+        const kb = newBoxes.get(k.key);
+        if (!rec || !kb) continue;
+        items.push({
+          t: k,
+          before: rec,
+          rec: { ...rec, x: kb.x, y: kb.y, width: kb.width, height: kb.height },
+        });
+      }
+      const pad = (board['layoutPadding'] as Partial<Record<string, number>> | undefined) ?? {};
+      resolveBoardFillShares(
+        { ...board, width: bb.width, height: bb.height },
+        items.map((i) => i.rec),
+        {
+          contentSize: (_b, axis) =>
+            axis === 'h'
+              ? bb.width - (pad['p2'] ?? 0) - (pad['p4'] ?? 0)
+              : bb.height - (pad['p1'] ?? 0) - (pad['p3'] ?? 0),
+          // a data-sizing the patch writes is the author's
+          explicit: (r) => {
+            const t = items.find((i) => i.rec === r)?.t;
+            const own = t?.el.attrs.get(ATTR.sizing);
+            if (!t || own === undefined) return false;
+            return !t.existing || baseById.get(t.key)?.el.attrs.get(ATTR.sizing) !== own;
+          },
+          warn: (_b, m) => warnings.push(`${bt.label}: ${m}`),
+        },
+      );
+      for (const { t, rec, before } of items)
+        for (const [axis, key] of Object.entries(sizingAttr) as Array<['h' | 'v', string]>) {
+          if (rec[key] === before[key]) continue;
+          if (!t.existing) {
+            before[key] = rec[key];
+            continue;
+          }
+          edit(t.key).attrs[key] = rec[key];
+          // fixed at the browser's size, also where the stored layout differed
+          const shape = objects[t.key]!;
+          if (shape.type === 'group' || shape.type === 'bool') continue;
+          const d = deltas.get(t.key) ?? { dx: 0, dy: 0, dw: 0, dh: 0 };
+          const cur = boxOf(shape);
+          const miss =
+            axis === 'h'
+              ? (rec['width'] as number) - (cur.width + d.dw)
+              : (rec['height'] as number) - (cur.height + d.dh);
+          if (Math.abs(miss) <= 0.01) continue;
+          const nd = axis === 'h' ? { ...d, dw: d.dw + miss } : { ...d, dh: d.dh + miss };
+          deltas.set(t.key, nd);
+          const p = deltaPatch(shape, nd);
+          if (p) geomEdits.set(t.key, { ...geomEdits.get(t.key), ...p });
+        }
+    }
   }
 
   // 8. assemble ----------------------------------------------------------------
@@ -2353,18 +2607,50 @@ function inheritedTextDecls(t: TNode): DeclMap {
   return out;
 }
 
+/**
+ * `data-sizing` as the patch means it. A hugging axis (`auto`) left as read
+ * whose px `width` / `height` the patch changed is `fix`: the editor turns a
+ * hugging board it resizes to fixed (on a copy too, a touched override), and
+ * the length written is the size asked for. Texts keep their grow types.
+ */
+function patchedSizing(
+  t: TNode,
+  b: TNode | undefined,
+  /** The parent's flex main axis (0 = width, 1 = height), in a flex parent. */
+  main?: 0 | 1,
+): [Sizing, Sizing] | null {
+  const s = parseSizing(t.el.attrs.get(ATTR.sizing));
+  if (!s || !b || b === t || t.type === 'text') return s;
+  if (t.el.attrs.get(ATTR.sizing) !== b.el.attrs.get(ATTR.sizing)) return s;
+  const out: [Sizing, Sizing] = [s[0], s[1]];
+  (['width', 'height'] as const).forEach((dim, i) => {
+    const d = t.style.get(dim);
+    if (out[i] !== 'auto' || d === undefined || parsePx(d) === null) return;
+    const before = b.style.get(dim);
+    if (before === undefined || !valuesEqual(dim, d, before)) out[i] = 'fix';
+  });
+  // a px flex-basis given on the main axis sizes it, as a width does (not when it grows)
+  if (main !== undefined && out[main] === 'auto' && flexGrowOf(t.style) <= 0) {
+    const basis = fixedFlexBasis(t.style);
+    if (basis !== undefined && basis !== fixedFlexBasis(b.style)) out[main] = 'fix';
+  }
+  return out;
+}
+
 function layoutItemAttrs(
   t: TNode,
   pLayout: 'flex' | 'grid',
   parentRow: boolean,
   parentAlign: string,
+  parentJustifyItems: string,
   /** The sizing already decided (a new text's, after its grow type). */
   decided?: readonly [Sizing, Sizing],
 ): Rec {
+  const item = { type: t.type, parentJustifyItems };
   const s = decided ??
     parseSizing(t.el.attrs.get(ATTR.sizing)) ?? [
-      inferSizing(t.style, 'h', pLayout, parentRow, parentAlign),
-      inferSizing(t.style, 'v', pLayout, parentRow, parentAlign),
+      inferSizing(t.style, 'h', pLayout, parentRow, parentAlign, item),
+      inferSizing(t.style, 'v', pLayout, parentRow, parentAlign, item),
     ];
   return { layoutItemHSizing: s[0], layoutItemVSizing: s[1] };
 }
@@ -2612,7 +2898,17 @@ function diffDataAttrs(
       if (s[1] !== cur[1]) edit(t.key).attrs['layoutItemVSizing'] = s[1];
       dirty();
     }
-  } else if (
+  } else {
+    // a hugging board given a px width / height: fixed at it (as resizing it in the editor)
+    const want = patchedSizing(t, b, pLayout === 'flex' ? (parentRow ? 0 : 1) : undefined);
+    (['layoutItemHSizing', 'layoutItemVSizing'] as const).forEach((attr, i) => {
+      if (want?.[i] !== 'fix' || shape[attr] !== 'auto') return;
+      edit(t.key).attrs[attr] = 'fix';
+      dirty();
+    });
+  }
+  if (
+    ns === os &&
     pLayout === 'flex' &&
     ['flex', 'flex-grow', 'width', 'height'].some((p) => changedProps.has(p))
   ) {
@@ -2654,6 +2950,10 @@ function planTextEdit(
   // A paragraph queued for `line-height: normal` holds a placeholder until
   // it is measured: keep the edit (dropped later if it measures as stored).
   const queuedBefore = ctx.normalLineHeights?.length ?? 0;
+  // what the read-back never prints: only an edit can bring it
+  const before = new Set(droppedRunStyles(b.el));
+  for (const w of droppedRunStyles(t.el))
+    if (!before.has(w)) ctx.warnings.push(`${ctx.label}: ${w}`);
   if (!textsEqual(newPars, basePars)) {
     const r = editTextContent(content ?? {}, basePars, newPars, ctx);
     content = r.content;
@@ -2734,6 +3034,93 @@ function planTextEdit(
 }
 
 export { ELIDED, splitTopLevel, cloneNode };
+
+/** A cell named by area, or by both a row and a column. */
+const fullCell = (at: GridCellPlace | undefined) =>
+  !!at && (at.area !== undefined || (at.row !== undefined && at.column !== undefined));
+
+/**
+ * Where CSS grid auto-placement puts the children of `grid` (Penpot board)
+ * laid out as `sibs` (the patched markup's children of it, in order): the
+ * explicit grid is the board's tracks, its named areas give the lines
+ * (`hero-start` / `hero-end`), the flow is its direction (sparse: Penpot has
+ * no dense packing). Absolute and `display:none` children take no cell.
+ * Undefined for a placement before the explicit grid (negative lines past
+ * its start), which Penpot cannot hold: the caller falls back.
+ */
+function cssAutoPlaced(
+  grid: Rec,
+  sibs: readonly TNode[],
+  placeOf: (t: TNode) => GridCellPlace | undefined,
+): Map<Uuid, GridCellPlace> {
+  const out = new Map<Uuid, GridCellPlace>();
+  const flow = sibs.filter((t) => {
+    const pos = t.style.get('position');
+    return pos !== 'absolute' && pos !== 'fixed' && t.style.get('display') !== 'none';
+  });
+  const names: Record<'row' | 'column', Map<string, number[]>> = {
+    row: new Map(),
+    column: new Map(),
+  };
+  const addName = (axis: 'row' | 'column', name: string, line: number) => {
+    const l = names[axis].get(name) ?? [];
+    if (!l.includes(line)) l.push(line);
+    names[axis].set(
+      name,
+      l.sort((a, b) => a - b),
+    );
+  };
+  for (const c of Object.values((grid['layoutGridCells'] ?? {}) as Record<string, Rec>)) {
+    const name = c['areaName'];
+    if (typeof name !== 'string' || !name) continue;
+    const row = Number(c['row'] ?? 1);
+    const column = Number(c['column'] ?? 1);
+    addName('row', `${name}-start`, row);
+    addName('row', `${name}-end`, row + Number(c['rowSpan'] ?? 1));
+    addName('column', `${name}-start`, column);
+    addName('column', `${name}-end`, column + Number(c['columnSpan'] ?? 1));
+  }
+  const templates: Record<'row' | 'column', AxisTemplate> = {
+    row: {
+      count: ((grid['layoutGridRows'] as unknown[] | undefined) ?? []).length,
+      names: names.row,
+    },
+    column: {
+      count: ((grid['layoutGridColumns'] as unknown[] | undefined) ?? []).length || 1,
+      names: names.column,
+    },
+  };
+  const axis = (grid['layoutGridDir'] ?? 'row') === 'column' ? 'column' : 'row';
+  const cells = Object.values((grid['layoutGridCells'] ?? {}) as Record<string, Rec>);
+  /** The lines of a cell (`span` for a missing start: auto placed). */
+  const linesOf = (t: TNode): PlacementItemInput => {
+    let at = placeOf(t);
+    if (at?.area !== undefined) {
+      const c = cells.find((x) => x['areaName'] === at!.area);
+      at = c
+        ? {
+            row: Number(c['row']),
+            column: Number(c['column']),
+            rowSpan: Number(c['rowSpan'] ?? 1),
+            columnSpan: Number(c['columnSpan'] ?? 1),
+          }
+        : undefined;
+    }
+    return {
+      rowStart: at?.row !== undefined ? String(at.row) : 'auto',
+      rowEnd: `span ${at?.rowSpan ?? 1}`,
+      columnStart: at?.column !== undefined ? String(at.column) : 'auto',
+      columnEnd: `span ${at?.columnSpan ?? 1}`,
+    };
+  };
+  const placed = placeGridItems(flow.map(linesOf), templates, { axis, dense: false });
+  if (placed.leading.row > 0 || placed.leading.column > 0) return out;
+  flow.forEach((t, i) => {
+    const a = placed.areas[i]!;
+    out.set(t.key, { row: a.row, column: a.column, rowSpan: a.rowSpan, columnSpan: a.columnSpan });
+  });
+  return out;
+}
 
 /**
  * The cell a new grid child's place in the markup gives it: the first free
@@ -2951,5 +3338,37 @@ export function gridPlaceOf(
     ...(col.start !== undefined ? { column: col.start } : {}),
     ...(row.span ? { rowSpan: row.span } : {}),
     ...(col.span ? { columnSpan: col.span } : {}),
+  };
+}
+
+/**
+ * The content box size of a layer's parent: its measured box less its
+ * padding (the markup's, else the stored one), what a `%` min / max
+ * resolves against.
+ */
+function contentBoxOf(
+  box: Box,
+  parentT: TNode | undefined,
+  stored: Rec | undefined,
+  resolve: (v: string) => string,
+): { width: number; height: number } {
+  let pad = [0, 0, 0, 0];
+  if (parentT) {
+    const all = parentT.style.get('padding');
+    const sides = all !== undefined ? expandBox(all) : null;
+    if (sides) pad = sides.map((v) => parsePx(resolve(v)) ?? 0);
+    (['padding-top', 'padding-right', 'padding-bottom', 'padding-left'] as const).forEach(
+      (p, i) => {
+        const v = parentT.style.get(p);
+        if (v !== undefined) pad[i] = parsePx(resolve(v)) ?? 0;
+      },
+    );
+  } else if (stored?.['layoutPadding']) {
+    const lp = stored['layoutPadding'] as Record<string, number | undefined>;
+    pad = [lp['p1'] ?? 0, lp['p2'] ?? 0, lp['p3'] ?? 0, lp['p4'] ?? 0];
+  }
+  return {
+    width: Math.max(0, box.width - pad[1]! - pad[3]!),
+    height: Math.max(0, box.height - pad[0]! - pad[2]!),
   };
 }
