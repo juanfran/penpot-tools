@@ -371,3 +371,58 @@ describe('components tool: op cap', () => {
     expect(res.text).toMatch(/200/);
   });
 });
+
+describe('annotate and duplicate', () => {
+  it('annotate sets and removes the annotation; list_assets reads it back', async () => {
+    const s = scene();
+    const { res, server } = await run(s.file, [
+      { op: 'create', ids: s.ids.card, name: 'Card' },
+      { op: 'annotate', component: '$0', annotation: 'Use on light surfaces' },
+    ]);
+    expect(res.isError, res.text).toBe(false);
+    const comp = Object.values(server.data.components as Rec).find(
+      (c: Rec) => c.name === 'Card',
+    ) as Rec;
+    expect(comp.annotation).toBe('Use on light surfaces');
+    const assets = await h!.callTool('list_assets', { kind: 'components' });
+    expect(assets.text).toContain('Use on light surfaces');
+    const del = await h!.callTool('components', {
+      ops: [{ op: 'annotate', component: comp.id, annotation: null }],
+    });
+    expect(del.isError, del.text).toBe(false);
+    expect(
+      (h!.penpotClient.server(s.file.id).data.components as Rec)[comp.id].annotation,
+    ).toBeUndefined();
+  });
+
+  it('duplicate makes a new component; on a variant it adds a variant', async () => {
+    const s = scene();
+    const { res, server } = await run(s.file, [
+      ...SET_OPS(s),
+      { op: 'create', ids: s.ids.card, name: 'Card' },
+      { op: 'duplicate', component: '$4', name: 'Card copy' },
+      { op: 'duplicate', component: '$1' },
+    ]);
+    expect(res.isError, res.text).toBe(false);
+    const names = Object.values(server.data.components as Rec).map((c: Rec) => c.name);
+    expect(names).toContain('Card');
+    expect(names).toContain('Card copy');
+    expect(res.text).toMatch(/duplicated as a new variant of its set/);
+    // Button had 3 variants (2 + add-variant): the duplicate makes 4
+    expect(names.filter((n) => n === 'Button')).toHaveLength(4);
+  });
+});
+
+describe('edit set fixedScroll', () => {
+  it('stores Fix when scrolling on a layer of a board', async () => {
+    const s = scene();
+    h = await createTestServer({ files: [s.file] });
+    const res = await h.callTool('edit', {
+      ops: [{ op: 'set', ids: s.ids.r1, props: { fixedScroll: true } }],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(
+      objectsOf(h.penpotClient.server(s.file.id), s.file.pageId)[s.ids.r1]!['fixedScroll'],
+    ).toBe(true);
+  });
+});

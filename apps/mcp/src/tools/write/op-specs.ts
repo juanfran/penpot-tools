@@ -123,6 +123,8 @@ const EDIT = {
     scale: bool,
   }),
   rotate: editOp({ by: num, to: num }),
+  align: editOp({ to: req(oneOf('left', 'hcenter', 'right', 'top', 'vcenter', 'bottom')) }),
+  distribute: editOp({ axis: req(oneOf('horizontal', 'vertical')) }),
   flip: editOp({ axis: req(oneOf('horizontal', 'vertical')) }),
   reparent: editOp({ parent: req(str), ...placement, x: num, y: num }),
   reorder: editOp({ to: oneOf('front', 'back', 'forward', 'backward'), ...placement }),
@@ -187,6 +189,16 @@ const COMPONENTS = {
     oneOf: [['property', 'pos']],
   },
   rename: { fields: { ...component, name: req(str) } },
+  duplicate: { fields: { ...component, name: str } },
+  annotate: {
+    fields: {
+      ...component,
+      annotation: req({
+        kind: ['string', 'null'],
+        noun: 'the annotation text, or null to remove it',
+      }),
+    },
+  },
   delete: { fields: component },
   restore: { fields: { component: req(str) } },
   'combine-as-variants': {
@@ -271,6 +283,14 @@ const TOKENS = {
   'deactivate-theme': { fields: { theme: themeRef } },
   'activate-set': { fields: { set: setRef } },
   'deactivate-set': { fields: { set: setRef } },
+  'set-source': {
+    fields: {
+      library: req({
+        kind: ['string', 'null'],
+        noun: "a linked library id or name, or null for the file's own tokens",
+      }),
+    },
+  },
   'import-dtcg': {
     fields: {
       json: req({ kind: ['object', 'string'], noun: 'a DTCG document (object or JSON text)' }),
@@ -407,6 +427,9 @@ const PAGES = {
   'unlock-version': { fields: { id: req(str) } },
   'create-project': { fields: { name: req(str), teamId: str } },
   'rename-project': { fields: { projectId: req(str), name: req(str) } },
+  'restore-project': { fields: { projectId: req(str) } },
+  'pin-project': { fields: { projectId: req(str) } },
+  'unpin-project': { fields: { projectId: req(str) } },
   'delete-project': {
     fields: {
       projectId: req(str),

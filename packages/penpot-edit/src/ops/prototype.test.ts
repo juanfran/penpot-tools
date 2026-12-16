@@ -595,3 +595,33 @@ describe('normalizeUrl (Penpot normalize-url)', () => {
     expect(normalizeUrl('a b.com')).toBeUndefined();
   });
 });
+
+describe('fixedScroll (Penpot "Fix when scrolling")', () => {
+  it('is stored on a layer of a board; anywhere else it is stored and warned', () => {
+    const f = makeFile();
+    const p = f.pageId;
+    const board = frame({ name: 'Screen', width: 400, height: 800 });
+    const header = rect({ name: 'Header', parentId: board.id, frameId: board.id });
+    const loose = rect({ name: 'Loose', x: 600 });
+    seed(f, p, [board, header, loose]);
+    const plan = planEdit(f, {
+      pageId: p,
+      ops: [{ op: 'set', ids: [header.id, loose.id], props: { fixedScroll: true } }],
+    });
+    const post = roundTrip(f, plan);
+    expect(obj(post, p, header.id).fixedScroll).toBe(true);
+    expect(obj(post, p, loose.id).fixedScroll).toBe(true);
+    expect(plan.warnings.join('\n')).toMatch(
+      /"Loose".*only takes effect on a layer directly inside a board.*not in a board/,
+    );
+    expect(plan.warnings.join('\n')).not.toMatch(/"Header"/);
+    const off = roundTrip(
+      post,
+      planEdit(post, {
+        pageId: p,
+        ops: [{ op: 'set', ids: header.id, props: { fixedScroll: false } }],
+      }),
+    );
+    expect(obj(off, p, header.id).fixedScroll).toBe(false);
+  });
+});

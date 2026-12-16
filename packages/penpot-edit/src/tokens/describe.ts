@@ -8,6 +8,7 @@
 import { isHiddenTheme } from '../apply/tokens.ts';
 import type { ReplicaFile, TokenModel } from '../types.ts';
 import { effectiveStatus, themePathOf } from './status.ts';
+import { effectiveTokensLib, tokenSourceLabel, tokensSourceId } from './source.ts';
 
 /** Items named per line at most. */
 const NAMES = 6;
@@ -48,9 +49,13 @@ function movedIds<T extends string>(before: readonly T[], after: readonly T[]): 
 }
 
 export function tokenLibraryDiff(pre: ReplicaFile, post: ReplicaFile): string[] {
+  // edits land in the file's own library; the active themes / sets name the
+  // effective one (a linked library's, when it is the tokens source)
   const a = pre.tokens ?? { sets: [], themes: [], activeThemes: [] };
   const b = post.tokens ?? { sets: [], themes: [], activeThemes: [] };
   const out: string[] = [];
+  if (tokensSourceId(pre) !== tokensSourceId(post))
+    out.push(`~ tokens source: ${tokenSourceLabel(pre)} → ${tokenSourceLabel(post)}`);
   const setsA = new Map(a.sets.map((s) => [s.id, s]));
   const setsB = new Map(b.sets.map((s) => [s.id, s]));
   const added = b.sets.filter((s) => !setsA.has(s.id));
@@ -135,10 +140,12 @@ export function tokenLibraryDiff(pre: ReplicaFile, post: ReplicaFile): string[] 
   const setNames = (ids: readonly string[], lib: typeof a) =>
     ids.map((id) => lib.sets.find((x) => x.id === id)?.name ?? id);
   const fmt = (xs: readonly string[]) => (xs.length ? xs.join(', ') : 'none');
-  const ta = themeNames(sa.activeThemeIds, a);
-  const tb = themeNames(sb.activeThemeIds, b);
-  const xa = setNames(sa.activeSetIds, a);
-  const xb = setNames(sb.activeSetIds, b);
+  const ea = effectiveTokensLib(pre) ?? a;
+  const eb = effectiveTokensLib(post) ?? b;
+  const ta = themeNames(sa.activeThemeIds, ea);
+  const tb = themeNames(sb.activeThemeIds, eb);
+  const xa = setNames(sa.activeSetIds, ea);
+  const xb = setNames(sb.activeSetIds, eb);
   if ([...ta].sort().join('|') !== [...tb].sort().join('|'))
     out.push(`~ active themes: ${fmt(ta)} → ${fmt(tb)}`);
   if ([...xa].sort().join('|') !== [...xb].sort().join('|'))

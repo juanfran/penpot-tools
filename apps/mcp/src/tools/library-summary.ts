@@ -4,7 +4,15 @@
  */
 import { trimFloatNoise } from '@penpot-tools/converter';
 import { cssVarIdent } from '@penpot-tools/converter/tokens';
-import { effectiveStatus, resolveTokens, type ReplicaFile } from '@penpot-tools/penpot-edit';
+import {
+  effectiveStatus,
+  effectiveTokensLib,
+  resolveTokens,
+  tokenSourceLabel,
+  tokenSourceProblem,
+  tokensSourceId,
+  type ReplicaFile,
+} from '@penpot-tools/penpot-edit';
 
 const MAX_TOKENS = 300;
 const HIDDEN_THEME = '__PENPOT__HIDDEN__TOKEN__THEME__';
@@ -40,7 +48,14 @@ export function tokenUsageLines(
 
 export function librarySummary(file: ReplicaFile): string {
   const lines: string[] = [];
-  const lib = file.tokens;
+  const lib = effectiveTokensLib(file);
+  const sourceId = tokensSourceId(file);
+  if (sourceId) {
+    const problem = tokenSourceProblem(file);
+    lines.push(
+      `tokens source: ${tokenSourceLabel(file)} (its tokens are edited there; this file switches its active themes / sets${problem ? `; ${problem}: tokens unknown` : ''})`,
+    );
+  }
   if (lib && (lib.sets.length || lib.themes.length)) {
     const status = effectiveStatus(file);
     const activeSets = new Set(status.activeSetIds);
@@ -99,7 +114,7 @@ export function librarySummary(file: ReplicaFile): string {
       }
     }
     if (n > MAX_TOKENS) lines.push(`  … ${n - MAX_TOKENS} more tokens`);
-  } else {
+  } else if (!sourceId) {
     lines.push('no token sets (create them with the tokens tool)');
   }
   const colors = Object.values(

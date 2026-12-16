@@ -363,7 +363,7 @@ export function registerEngineReadTools(server: McpServer): void {
     {
       title: 'Design lint',
       description:
-        'Check a page or subtrees (default: every check). Returns issues with layer paths and fixes.',
+        'Check a page or subtrees (default: all but integrity, the file structure). Returns issues with layer paths and fixes.',
       inputSchema: {
         shapeId: z.string().optional(),
         shapeIds: z
@@ -422,6 +422,7 @@ export function registerEngineReadTools(server: McpServer): void {
       const head = [
         `lint: ${res.issues.length} issue(s) in ${res.checked} layer(s) · page "${pageName(file, pageId)}"${rootIds ? ` · ${rootIds.length} subtree(s)` : ''} · revn ${file.revn}`,
         ...(note ? [`note: ${note}`] : []),
+        ...(res.notes ?? []).map((n) => `note: ${n}`),
       ];
       const lines = formatLintIssues(res.issues, {
         includeInfo: args.includeInfo,

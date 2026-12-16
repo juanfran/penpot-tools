@@ -35,6 +35,7 @@ import {
 import { hasLayout, type LintContext, type Rec } from './context.ts';
 import { fillCanRender, strokeDrawn, strokeSideWidths } from './paint.ts';
 import { textLeaves } from './text.ts';
+import { effectiveTokensLib } from '../tokens/source.ts';
 
 type Index = Map<string, string[]>;
 
@@ -87,7 +88,7 @@ function put(idx: Index, key: string, name: string): void {
 }
 
 export function hasTokens(ctx: LintContext): boolean {
-  return !!ctx.file.tokens?.sets.some((s) => s.tokens.length > 0);
+  return !!effectiveTokensLib(ctx.file)?.sets.some((s) => s.tokens.length > 0);
 }
 
 const KINDS: readonly Kind[] = [
@@ -196,7 +197,7 @@ function indexOf(resolved: Map<string, ResolvedToken>, label: string): ThemeInde
  */
 export function buildTokenIndexes(ctx: LintContext): TokenIndexes {
   const file = ctx.file;
-  const lib = file.tokens;
+  const lib = effectiveTokensLib(file);
   const base = { baseFontSize: baseFontSizeOf(file) };
   if (!lib) {
     return { current: indexOf(new Map(), 'active sets'), others: [] };

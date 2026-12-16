@@ -18,7 +18,9 @@ import {
   mapLimit,
   markLibrarySynced,
   planLibrarySync,
+  planTokens,
   setFileShared,
+  tokensSourceId,
   unlinkLibrary,
   type LibraryClient,
   type LibrarySyncReport,
@@ -570,11 +572,36 @@ async function linkOp(op: Op, args: SyncArgs): Promise<ToolResult> {
     const keep = parts.length
       ? ` What uses it stays (${parts.join(', ')}): copies show as from a missing library, colours and typographies keep their values.`
       : '';
+    // Penpot's libraries dialog: unlinking the tokens source makes the file
+    // its own source again. Switched first (a write, undoable), so a refused
+    // switch leaves the link in place.
+    let switched: ToolResult | undefined;
+    if (tokensSourceId(file) === lib.id) {
+      const catalog = await fontCatalog(ctx, file.teamId);
+      const pageId = file.data.pages[0]!;
+      switched = await runWrite({
+        tool: 'library',
+        ctx,
+        fileId: file.id,
+        pageId,
+        base: file,
+        plan: planTokens(file, { op: 'set-source', library: null }, { catalog }),
+        dryRun: args.dryRun,
+        basedOn: args.basedOn,
+        targetLine: targetLine(file, pageId, ids),
+      });
+      if (switched.isError) return switched;
+    }
+    const tokens = switched
+      ? ` It was the file's tokens source: the file uses its own tokens again (${args.dryRun ? 'would be written' : 'written first, undoable with undo; the link itself is not'}):\n${textOf(switched)}`
+      : '';
     if (args.dryRun)
-      return ok(`${label}: dry run: would unlink ${libLabel(lib)} from ${libLabel(file)}.${keep}`);
+      return ok(
+        `${label}: dry run: would unlink ${libLabel(lib)} from ${libLabel(file)}.${keep}${tokens}`,
+      );
     await unlinkLibrary(client, file.id, lib.id);
     noteAgentWrite(file.id, undefined, 'written', callTarget()?.at);
-    return ok(`${label}: ${libLabel(lib)} unlinked from ${libLabel(file)}.${keep}`);
+    return ok(`${label}: ${libLabel(lib)} unlinked from ${libLabel(file)}.${keep}${tokens}`);
   }
   if (linked.some((l) => l.id === want || l.name === want))
     return ok(`${label}: "${want}" is already a library of ${libLabel(file)}.`);

@@ -66,6 +66,7 @@ import { attrsOf, syncShapeDirect, type SyncedCopy } from './sync.ts';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import { propagateInto } from '../tokens/apply.ts';
 import { PlanBuilder as TokenPlanBuilder } from '../tokens/plan.ts';
+import { effectiveTokensLib } from '../tokens/source.ts';
 
 export type LibraryAssetKind = 'components' | 'colors' | 'typographies';
 
@@ -499,7 +500,7 @@ function syncTypographies(
  * rest is the tokens tool's business), with `ignoreTouched` as Penpot.
  */
 function propagateSyncedTokens(b: PlanBuilder, catalog: FontCatalog | undefined): void {
-  if (!b.scratch.tokens?.sets?.length) return;
+  if (!effectiveTokensLib(b.scratch)?.sets?.length) return;
   const ids = new Set<string>();
   for (const c of b.changes as unknown as Rec[])
     if (c['type'] === 'mod-obj' || c['type'] === 'add-obj') ids.add(String(c['id']));

@@ -56,6 +56,7 @@ import {
   sortByZ,
 } from './tree.ts';
 import type { Placement } from './types.ts';
+import { effectiveTokensLib } from '../tokens/source.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -576,7 +577,7 @@ export function transfer(
 }
 
 function hasToken(file: ReplicaFile, name: string): boolean {
-  return !!file.tokens?.sets.some((s) => s.tokens.some((t) => t.name === name));
+  return !!effectiveTokensLib(file)?.sets.some((s) => s.tokens.some((t) => t.name === name));
 }
 
 /** The moved layers leave `src`'s page as a delete would (`generate-delete-shapes`), minus the component deletion. */

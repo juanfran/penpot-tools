@@ -21,6 +21,7 @@ import { composePlans, PlanBuilder } from './builder.ts';
 import { modComponent, planCreateComponent, renameVariantSetInto, wrapperBoard } from './create.ts';
 import { boundsOf, movedShape } from './geometry.ts';
 import { swapInto } from './swap.ts';
+import { withCopyTokens } from '../tokens/resync.ts';
 import { VARIANT_STROKE } from './variant-chrome.ts';
 import {
   childIds,
@@ -1103,8 +1104,12 @@ export function planSwitchVariant(
   ].filter((x): x is ShapeRecord => !!x);
   if (nestingLoop(kids, parents))
     throw new ComponentError('the switch would nest a component in itself');
-  swapInto(b, libs, copyHeadId, nearest.id, { libraryFileId: lib.id, keepTouched: true });
-  return { ...b.finish(), componentId: nearest.id };
+  const rootId = swapInto(b, libs, copyHeadId, nearest.id, {
+    libraryFileId: lib.id,
+    keepTouched: true,
+  });
+  // the editor re-resolves the switched copy's tokens against this file
+  return { ...withCopyTokens(file, b.finish(), [rootId]), componentId: nearest.id };
 }
 
 export { isVariantContainer };

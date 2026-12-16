@@ -23,6 +23,8 @@ import {
   planOverride,
   planRemoveVariantProperty,
   planRenameComponent,
+  planAnnotateComponent,
+  planDuplicateComponent,
   planRenameVariantProperty,
   planRenameVariantSet,
   planResetOverrides,
@@ -427,6 +429,37 @@ function planOne(
       const c = componentOf(file, libraries, op, outs);
       return {
         plan: planRenameComponent(file, c.componentId, str(op, 'name')!),
+        out: { componentId: c.componentId, ids: [] },
+      };
+    }
+    case 'duplicate': {
+      const c = componentOf(file, libraries, op, outs);
+      if (c.fileId && c.fileId !== file.id)
+        throw new ComponentError(
+          `duplicate: the component is in library ${c.fileId}; duplicate it there (fileId of the library), or instantiate it here`,
+        );
+      // a variant: Penpot's "Add new variant" (a new variant of its set)
+      if (getComponent(file, c.componentId)?.variantId) {
+        const p = planAddVariant(file, c.componentId);
+        p.warnings.push('a variant is duplicated as a new variant of its set (add-variant)');
+        return {
+          plan: p,
+          out: {
+            componentId: p.componentId,
+            ids: p.rootIds,
+            summary: `${p.summary} · ${variantsLine(p.variants)}`,
+          },
+        };
+      }
+      const name = str(op, 'name', false);
+      const p = planDuplicateComponent(file, c.componentId, name !== undefined ? { name } : {});
+      return { plan: p, out: { componentId: p.componentId, ids: [p.mainId] } };
+    }
+    case 'annotate': {
+      const c = componentOf(file, libraries, op, outs);
+      const text = op['annotation'];
+      return {
+        plan: planAnnotateComponent(file, c.componentId, typeof text === 'string' ? text : null),
         out: { componentId: c.componentId, ids: [] },
       };
     }

@@ -11,7 +11,7 @@
 import type { Change } from '@penpot-tools/penpot-model';
 import { diffOf } from '../diff.ts';
 import { simulate } from '../simulate.ts';
-import type { ReplicaFile, WritePlan } from '../types.ts';
+import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { propagateInto } from './apply.ts';
 import { PlanBuilder, shapeGuards } from './plan.ts';
 
@@ -119,6 +119,88 @@ export function withTokenResync<P extends WritePlan>(file: ReplicaFile, plan: P)
             `${texts} text(s) re-styled by a token: Penpot lays them out again when the file is opened`,
           ]
         : []),
+    ],
+  };
+}
+
+/**
+ * `plan` plus this file's token values on the copies it creates or swaps in
+ * (`rootIds` and everything under them, as the plan leaves them). A copy of
+ * a library component carries the values its main has there (the library's
+ * active themes); Penpot's editor re-resolves the tokens of the new copy
+ * against the current file right after instantiating or swapping it
+ * (`propagate-workspace-tokens` with `:root-ids`). Only those layers change;
+ * a token this file does not have keeps the copy's value, with a warning.
+ * Never throws (a re-sync that cannot be planned is a warning).
+ */
+export function withCopyTokens<P extends WritePlan>(
+  file: ReplicaFile,
+  plan: P,
+  rootIds: readonly Uuid[],
+): P {
+  if (!rootIds.length) return plan;
+  // cheap first: a copy is created by add-obj; none with tokens, nothing to do
+  const bound = plan.changes.some(
+    (c) =>
+      c.type === 'add-obj' &&
+      !!(c.obj as unknown as { appliedTokens?: Record<string, unknown> }).appliedTokens &&
+      Object.keys((c.obj as unknown as { appliedTokens: Record<string, unknown> }).appliedTokens)
+        .length > 0,
+  );
+  if (!bound) return plan;
+  let extra: Change[];
+  let notes: string[];
+  let layers: number;
+  try {
+    const b = new PlanBuilder(file);
+    b.emit(...plan.changes);
+    const n = b.changes.length;
+    const pageIds = new Set<Uuid>();
+    const shapeIds = new Set<string>();
+    for (const root of rootIds)
+      for (const pid of b.work.data.pages) {
+        const objects = b.objects(pid);
+        if (!objects[root]) continue;
+        pageIds.add(pid);
+        const stack: string[] = [root];
+        while (stack.length) {
+          const id = stack.pop()!;
+          if (shapeIds.has(id)) continue;
+          shapeIds.add(id);
+          for (const c of (objects[id as Uuid]?.['shapes'] as string[] | undefined) ?? [])
+            stack.push(c);
+        }
+      }
+    const pages = [...pageIds];
+    b.missingCause = "not in this file's tokens: the copy keeps the value its component gave it";
+    propagateInto(b, { pageIds: pages, shapeIds });
+    extra = b.changes.slice(n);
+    notes = b.warnings;
+    layers = new Set(extra.map((c) => (c as { id?: string }).id)).size;
+  } catch (err) {
+    return {
+      ...plan,
+      warnings: [
+        ...plan.warnings,
+        `the copy's tokens were not re-resolved against this file (${(err as Error).message}): tokens apply on its layers does it`,
+      ],
+    };
+  }
+  const said = notes.filter((w) => !plan.warnings.includes(w));
+  if (extra.length === 0)
+    return said.length ? { ...plan, warnings: [...plan.warnings, ...said] } : plan;
+  const changes = [...plan.changes, ...extra];
+  const sim = simulate(file, changes);
+  return {
+    ...plan,
+    changes,
+    inverse: sim.inverse,
+    preconditions: [...plan.preconditions, ...shapeGuards(file, extra)],
+    diff: diffOf(file, sim.post, changes),
+    warnings: [
+      ...plan.warnings,
+      ...said,
+      `${layers} layer(s) of the copy take this file's token values (Penpot re-resolves a new copy's tokens against the file it lands in)`,
     ],
   };
 }

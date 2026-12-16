@@ -318,6 +318,45 @@ export const WALKER_SOURCE = `
       .filter((t) => !!t);
     return out.length ? out : null;
   }
+  // An inline <svg> goes to the builder as markup, which cannot see the
+  // page's <style> rules: the paint properties a matched rule sets on the
+  // svg or an element inside it are written into that element's style
+  // (inline style already wins; a declared var() stays a var() for the
+  // token linker, anything else is the computed value the browser drew).
+  const SVG_PAINT = ['fill', 'stroke', 'stroke-width', 'fill-opacity', 'stroke-opacity', 'opacity',
+    'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-miterlimit',
+    'fill-rule', 'color', 'display', 'visibility'];
+  function svgOuterOf(svg) {
+    if (!rules.length) return svg.outerHTML;
+    const src = [svg].concat(Array.from(svg.querySelectorAll('*')));
+    const clone = svg.cloneNode(true);
+    const dst = [clone].concat(Array.from(clone.querySelectorAll('*')));
+    let changed = false;
+    src.forEach((el, i) => {
+      const matched = matchedRules(el);
+      if (!matched.length) return;
+      const decls = [];
+      for (const p of SVG_PAINT) {
+        if (el.style && el.style.getPropertyValue(p)) continue;
+        let win = null;
+        for (const m of matched) {
+          const v = m.rule.style.getPropertyValue(p);
+          if (!v) continue;
+          const rank = (m.rule.style.getPropertyPriority(p) === 'important' ? 1e9 : 0) + m.spec * 1e4 + m.order;
+          if (!win || win.rank <= rank) win = { v: v.trim(), rank };
+        }
+        if (!win) continue;
+        const v = win.v.indexOf('var(') >= 0 ? win.v : getComputedStyle(el).getPropertyValue(p).trim();
+        if (v) decls.push(p + ':' + v);
+      }
+      if (!decls.length || !dst[i]) return;
+      const prev = dst[i].getAttribute('style');
+      const base = prev ? prev.trim() : '';
+      dst[i].setAttribute('style', (base && base[base.length - 1] !== ';' ? base + ';' : base) + decls.join(';'));
+      changed = true;
+    });
+    return changed ? clone.outerHTML : svg.outerHTML;
+  }
   function authoredOf(el) {
     const best = {};
     for (const { rule, spec, order } of matchedRules(el)) {
@@ -836,7 +875,7 @@ export const WALKER_SOURCE = `
       if (!node.imageNaturalHeight && h) node.imageNaturalHeight = h;
       isLeaf = true;
     } else if (tag === 'svg') {
-      node.svgOuter = el.outerHTML;
+      node.svgOuter = svgOuterOf(el);
       isLeaf = true;
     } else {
       const forcedText = dataAttrs['data-type'] === 'text';

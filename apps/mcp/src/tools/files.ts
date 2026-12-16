@@ -26,6 +26,8 @@ interface ProjectRow {
   name: string;
   teamId: string;
   isDefault?: boolean;
+  /** Pinned by this profile (Penpot's dashboard sidebar, `update-project-pin`). */
+  isPinned?: boolean;
   count?: number;
   deletedAt?: string | null;
 }
@@ -68,7 +70,7 @@ function projectBlock(
   const total = Math.max(p.count ?? files.length, files.length);
   const shown = files.slice(0, max);
   const lines = [
-    `  project "${p.name}" ${p.id}${p.isDefault ? ' · drafts' : ''} · ${total} file(s)`,
+    `  project "${p.name}" ${p.id}${p.isDefault ? ' · drafts' : ''}${p.isPinned ? ' · pinned' : ''} · ${total} file(s)`,
     ...shown.map((f) => fileLine(f, selected)),
   ];
   if (total > shown.length) {
@@ -130,6 +132,45 @@ export async function listFiles(
 }
 
 /**
+ * A team's trash (Penpot's dashboard "Deleted"): the deleted files by
+ * project (a deleted project with its files), when Penpot purges each, and
+ * the call that restores it. `get-team-deleted-files` lists files only: a
+ * deleted project with no file comes back with none of them, so it is not
+ * listed (Penpot's dashboard does not show it either).
+ */
+export async function trashReport(ctx: EngineContext, teamId: string): Promise<string> {
+  const rpc = rpcOf(ctx);
+  if (!rpc) throw new Error('this Penpot client cannot list files.');
+  const [teams, projects, rows] = await Promise.all([
+    rpc<TeamRow[]>('get-teams', {}),
+    rpc<ProjectRow[]>('get-projects', { teamId }),
+    rpc<Array<FileRow & { willBeDeletedAt?: string }>>('get-team-deleted-files', { teamId }),
+  ]);
+  const team = teams.find((t) => t.id === teamId);
+  if (!team)
+    throw new Error(
+      `team ${teamId} is not one of the token's teams (list_files without teamId lists them).`,
+    );
+  const lines = [`# Trash of team "${team.name}" ${teamId}`];
+  if (!rows.length) return [...lines, '(empty)'].join('\n');
+  const when = (iso?: string) => (iso ? `${iso.slice(0, 10)}` : '?');
+  const byProject = new Map<string, typeof rows>();
+  for (const r of rows) byProject.set(r.projectId, [...(byProject.get(r.projectId) ?? []), r]);
+  for (const [pid, files] of byProject) {
+    const p = projects.find((x) => x.id === pid);
+    const deleted = !!p?.deletedAt;
+    lines.push(
+      `  project "${p?.name ?? '?'}" ${pid}${deleted ? ` · deleted (purged ${when(p?.deletedAt ?? undefined)}): pages({ops:[{op:"restore-project", projectId:"${pid}"}]}) restores it with its ${files.length} file(s)` : ''}`,
+    );
+    for (const f of files)
+      lines.push(
+        `    "${f.name}" ${f.id} · purged ${when(f.willBeDeletedAt)}${deleted ? '' : ` · pages({fileId:"${f.id}", ops:[{op:"restore-file"}]})`}`,
+      );
+  }
+  return lines.join('\n');
+}
+
+/**
  * Whether `fileId` still exists, from `get-file-info` (one indexed row; no
  * file download). `unknown` when Penpot could not say (old instance, network).
  */
@@ -168,20 +209,24 @@ export function registerFilesTool(server: McpServer): void {
     {
       title: 'Teams, projects and files',
       description:
-        "Teams → projects → files the token can open (id, name, modified), newest first; marks Drafts, libraries, the viewer's file. teamId / projectId narrow it; consumersOf: a library's users; versionsOf: a file's versions.",
+        "Teams → projects → files the token can open (id, name, modified), newest first; marks Drafts, libraries, the viewer's file. teamId / projectId narrow it; consumersOf: a library's users; versionsOf: a file's versions; trashOf: a team's trash.",
       inputSchema: {
         teamId: z.string().optional(),
         projectId: z.string().optional(),
         consumersOf: z.string().optional(),
         versionsOf: z.string().optional(),
+        trashOf: z.string().optional(),
       },
       annotations: READ_ANNOTATIONS,
     },
     guard('list_files', async (args) => {
       if (
-        [args.teamId, args.projectId, args.consumersOf, args.versionsOf].filter(Boolean).length > 1
+        [args.teamId, args.projectId, args.consumersOf, args.versionsOf, args.trashOf].filter(
+          Boolean,
+        ).length > 1
       )
-        return fail('list_files: pass one of teamId, projectId, consumersOf, versionsOf.');
+        return fail('list_files: pass one of teamId, projectId, consumersOf, versionsOf, trashOf.');
+      if (args.trashOf) return ok(await trashReport(await engine(), args.trashOf));
       if (args.versionsOf) return ok(await versionsReport(await engine(), args.versionsOf));
       if (args.consumersOf)
         return ok(await consumersReport(await engine(), args.consumersOf, false));

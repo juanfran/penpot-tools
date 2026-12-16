@@ -48,6 +48,7 @@ export interface FakeProject {
   teamId: string;
   isDefault?: boolean;
   deletedAt?: string;
+  isPinned?: boolean;
 }
 
 /**
@@ -120,6 +121,9 @@ export class TestPenpotClient extends FakePenpotClient {
     this.trash.delete(fileId);
     this.trashedAt.delete(fileId);
     this.addFile(f);
+    // Penpot's restore also clears the deletion of the file's project
+    const p = this.projects.find((x) => x.id === f.projectId);
+    if (p) delete p.deletedAt;
   }
 
   private trashFile(id: string): void {
@@ -418,6 +422,12 @@ export class TestPenpotClient extends FakePenpotClient {
           const row = list.find((x) => x.id === body['id']);
           if (!row) throw notFound(method);
           row.name = String(body['name']);
+          return null;
+        }
+        case 'update-project-pin': {
+          const p = this.projects.find((x) => x.id === body['id']);
+          if (!p || p.teamId !== body['teamId']) throw notFound(method);
+          p.isPinned = body['isPinned'] === true;
           return null;
         }
         case 'delete-project': {

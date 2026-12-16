@@ -30,6 +30,7 @@ import { setMaskSelrect, updateBoolShape, updateGroupSelrect } from './apply/geo
 import { containerObjects, movObjectsInvalidReason, type ContainerRef } from './apply/shapes.ts';
 import { closeAttrs } from './apply/touched.ts';
 import {
+  getOwnTokensStatus,
   getTokensStatus,
   normalizeSetName,
   setsInGroup,
@@ -186,6 +187,20 @@ function prepare(pre: ReplicaFile, c: Change, inexact: string[]): Finish {
     case 'set-token-theme':
     case 'set-tokens-status':
       return prepTokens(pre, c, inexact);
+    case 'set-tokens-source': {
+      const prev = (pre.data as unknown as { tokensSource?: Uuid }).tokensSource ?? null;
+      return () => [asChange({ type: 'set-tokens-source', fileId: c.fileId, libraryId: prev })];
+    }
+    case 'set-own-tokens-status': {
+      const prev = getOwnTokensStatus(pre);
+      return () => [
+        asChange({
+          type: 'set-own-tokens-status',
+          themeIds: prev ? [...prev.activeThemeIds] : null,
+          setIds: prev ? [...prev.activeSetIds] : null,
+        }),
+      ];
+    }
     case 'set-guide':
       return prepPageEntry(pre, c, 'guides', c.id, 'id');
     case 'set-flow':

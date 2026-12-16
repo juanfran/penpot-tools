@@ -283,3 +283,41 @@ file>` one MCP call with its answer, `npx tsx …/C/probes/tokstate.mts
   write undone after a later `edit set opacity` keeps the opacity. `undo`
   `dryRun` lists the revert, `revn` and journal unchanged. CLI `tokens sync`
   default / `--activate` / CLI `undo`: pass.
+
+## Tokens source: a linked library's tokens (ppv probe)
+
+A consumer file uses its library's tokens (`tokens set-source`): its active
+themes switch in the consumer, every layer of every page (library copies,
+their texts) follows, the library is never written, and undo brings the
+file's own tokens back exactly.
+
+- **Library run.** `R1=$($P new-run tokens-source-lib)`, then play: `tokens`
+  (`create-set` light / dark with `bg`, `ink`; `create-theme` Mode/Light,
+  Mode/Dark; `activate-theme` Mode/Light), `write_markup` import of a `Card`
+  with `background:var(--bg)` and two texts in `color:var(--ink)`,
+  `components create` on it, `library publish`.
+- **Consumer run.** `R2=$($P new-run tokens-source-app)`, then play: `library
+link` R1's file id, `tokens create-set local` (own `bg` #7b2222, `ink`
+  #00ff00), `write_markup` import of a `Screen` row with a `Panel` in
+  `var(--bg)`, `components instantiate` `Card` (`libraryFileId` R1's file,
+  `parent` Screen). The copy takes the consumer's own tokens (warning `3
+layer(s) of the copy take this file's token values`). `$P snapshot $R2 own`.
+- **Switch.** `$P mcp $R2 tokens '{"ops":[{"op":"set-source","library":"<R1 file name or id>"}]}'`
+  → `set-tokens-source`, `set-tokens-status`, `set-own-tokens-status` +
+  `mod-obj` on Panel, Card, its texts; `get_page_tokens` starts with `tokens
+source: library "…"`. Snapshot `source`, `$P render $R2 Screen source`
+  (white).
+- **Dark in the consumer.** `tokens activate-theme Mode/Dark` → snapshot
+  `dark`, render (dark), `$P editor $R2` (EDITOR PASS) and a snapshot after
+  it: the same revn (the editor changed nothing). R1's revn does not move.
+- **Undo** both writes (newest first): snapshot `undone` equals `own` in
+  `tokensSource`, `tokensStatus`, `ownTokensStatus` and every layer's fills,
+  content, applied tokens, geometry and touched.
+- **Copy in a Dark consumer of a Light library.** Switch again + Dark in one
+  call, then `components instantiate` Card: the new copy renders dark.
+
+Last run (2026-12-16, Penpot 2.19.5, uncommitted tree on fb8a794):
+`20261216-100829-tokens-source-lib` and `20261216-100908-tokens-source-app`
+in `tmp/verify/`: every step above as described (renders
+`render-source.png`, `render-dark.png`, `render-new-copy.png`; `editor.json`
+pass, 0 errors). Not an independent verifier run (nothing committed).

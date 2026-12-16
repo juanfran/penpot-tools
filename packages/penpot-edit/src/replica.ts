@@ -25,6 +25,7 @@ import {
   type ForeignEntry,
 } from './changelog.ts';
 import { entityKey } from './partition.ts';
+import { rememberTokenSource, tokensSourceId } from './tokens/source.ts';
 import type { PenpotWriteClient, ReplicaFile, UpdateFileResponse, Uuid } from './types.ts';
 
 interface Entry {
@@ -89,10 +90,23 @@ export class ReplicaStore {
     return this.entries.get(fileId)?.file;
   }
 
-  /** Current replica: revision check, refetch only if the revn moved. */
+  /**
+   * Current replica: revision check, refetch only if the revn moved. A file
+   * whose tokens come from a linked library (`data.tokensSource`) gets that
+   * library's token library attached (`tokenSources`), checked the same way;
+   * `tokenSource: false` skips it.
+   */
   async get(
     fileId: Uuid,
-    opts: { force?: boolean; skipRevisionCheck?: boolean } = {},
+    opts: { force?: boolean; skipRevisionCheck?: boolean; tokenSource?: boolean } = {},
+  ): Promise<ReplicaFile> {
+    const file = await this.getOwn(fileId, opts);
+    return opts.tokenSource === false ? file : this.attachTokenSource(file, opts);
+  }
+
+  private async getOwn(
+    fileId: Uuid,
+    opts: { force?: boolean; skipRevisionCheck?: boolean },
   ): Promise<ReplicaFile> {
     const entry = this.entries.get(fileId);
     if (entry && !entry.stale && !opts.force) {
@@ -105,6 +119,33 @@ export class ReplicaStore {
       }
     }
     return this.refetch(fileId);
+  }
+
+  /**
+   * Keep `file.tokenSources` current for its tokens source: the library is
+   * read through this store (one revision check while it does not move; its
+   * own source is not followed). A library that cannot be read is recorded
+   * with the error: readers then say the tokens are unknown.
+   */
+  private async attachTokenSource(
+    file: ReplicaFile,
+    opts: { skipRevisionCheck?: boolean },
+  ): Promise<ReplicaFile> {
+    const id = tokensSourceId(file);
+    if (!id) return file;
+    const known = file.tokenSources?.[id];
+    try {
+      const lib = await this.getOwn(id, { skipRevisionCheck: opts.skipRevisionCheck });
+      if (!known || known.error || known.revn !== lib.revn) rememberTokenSource(file, lib);
+    } catch (err) {
+      rememberTokenSource(file, {
+        fileId: id,
+        ...(known?.name ? { name: known.name } : {}),
+        tokens: null,
+        error: (err as Error).message,
+      });
+    }
+    return file;
   }
 
   /** Fetch the whole file (deduplicating concurrent requests). */
@@ -120,6 +161,8 @@ export class ReplicaStore {
         // the newer copy, and compare against what we hold now.
         const cur = this.entries.get(fileId);
         if (cur && cur !== prev && !cur.stale && cur.file.revn > file.revn) return cur.file;
+        // other files' token libraries it knew (derived): `get` refreshes its source's
+        if (cur?.file.tokenSources) file.tokenSources = cur.file.tokenSources;
         this.logRefetch(fileId, cur, file);
         this.entries.set(fileId, { file, stale: false, fetchedAt: Date.now() });
         return file;

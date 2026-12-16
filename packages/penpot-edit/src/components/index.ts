@@ -20,6 +20,9 @@ export {
 export {
   planCreateComponent,
   planRenameComponent,
+  planAnnotateComponent,
+  planDuplicateComponent,
+  ANNOTATION_MAX,
   planDeleteComponent,
   planRestoreComponent,
   layerRename,

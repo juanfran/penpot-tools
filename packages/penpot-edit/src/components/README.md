@@ -72,6 +72,17 @@ Planners throw `ComponentError` for what Penpot refuses (main inside a main,
 shape inside a copy, nesting loops, detaching a nested copy, unknown variant
 value…) and list in `warnings` what they could not reproduce.
 
+A new copy takes the file's tokens: `planInstantiate`, `planSwap` and
+`planSwitchVariant` (and markup `data-component`, which uses them) end with
+`withCopyTokens` (`tokens/resync.ts`), which re-resolves every applied token
+of the new subtree (its texts and nested copies too) against the file it
+lands in, as the editor's `propagate-workspace-tokens {:root-ids}` right
+after instantiating or swapping (`workspace/libraries.cljs`, 2.19.5 and
+develop). A library main stores the values of the library's active theme;
+its copy shows the file's. Only the new layers change, written with
+`ignoreTouched` (no override). A token the file does not have keeps the
+component's value and is warned.
+
 ## Attributes written
 
 All confirmed against the editor (the conformance suite compares every

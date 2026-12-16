@@ -23,9 +23,11 @@ import { checkTextOverflow, type MeasuredSize } from './overflow.ts';
 import { glyphBox } from './text.ts';
 import { checkUnnamed } from './unnamed.ts';
 import { checkUntokenized } from './untokenized.ts';
+import { checkIntegrity, INTEGRITY_NOT_CHECKED } from './integrity.ts';
 import {
   LINT_CHECKS,
   LINT_CHECK_ALIASES,
+  LINT_DEFAULT_CHECKS,
   type LintCheck,
   type LintIssue,
   type LintOptions,
@@ -33,6 +35,7 @@ import {
 } from './types.ts';
 
 export {
+  LINT_DEFAULT_CHECKS,
   LINT_CHECKS,
   LINT_CHECK_ALIASES,
   type LintCheck,
@@ -52,7 +55,7 @@ function run(
 ): LintResult {
   const ctx = new LintContext(file, opts.pageId, opts.rootIds);
   const checks = new Set<LintCheck>(
-    opts.checks?.length ? opts.checks.map((c) => LINT_CHECK_ALIASES[c] ?? c) : LINT_CHECKS,
+    opts.checks?.length ? opts.checks.map((c) => LINT_CHECK_ALIASES[c] ?? c) : LINT_DEFAULT_CHECKS,
   );
   for (const c of checks)
     if (!LINT_CHECKS.includes(c))
@@ -68,6 +71,7 @@ function run(
   if (checks.has('unnamed-layer')) checkUnnamed(ctx);
   if (checks.has('outside-parent')) checkOutsideParent(ctx);
   if (checks.has('stale-token-value')) checkStaleTokens(ctx);
+  if (checks.has('integrity')) checkIntegrity(ctx);
   // Stable order: severity, then layer order on the page.
   const order = new Map(ctx.scope.map((s, i) => [String(s['id']), i]));
   const issues = ctx.issues
@@ -79,7 +83,11 @@ function run(
         a.i - b.i,
     )
     .map((x) => x.issue);
-  return { issues, checked: ctx.scope.length };
+  return {
+    issues,
+    checked: ctx.scope.length,
+    ...(checks.has('integrity') ? { notes: [`integrity: ${INTEGRITY_NOT_CHECKED}`] } : {}),
+  };
 }
 
 export function lintDesign(file: ReplicaFile, opts: LintOptions): LintResult {
