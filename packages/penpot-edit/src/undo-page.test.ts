@@ -96,4 +96,31 @@ describe('undoing a page create / duplicate keeps work done on the page since', 
     expect(u.status).toBe('written');
     expect(pagesOf(client, f.id)).toEqual([f.pageId]);
   });
+
+  it('a duplicate the undo keeps stays where it is in the page list', async () => {
+    const { f, client, store, common } = setup();
+    expect(
+      (
+        await executeWrite({
+          ...common,
+          plan: planPages(await store.get(f.id), [{ op: 'create', name: 'Last' }]),
+        })
+      ).status,
+    ).toBe('written');
+    const dup = planPages(await store.get(f.id), [{ op: 'duplicate', pageId: f.pageId }]);
+    const w = await executeWrite({ ...common, plan: dup });
+    expect(w.status, JSON.stringify(w.warnings)).toBe('written');
+    const order = [...pagesOf(client, f.id)];
+    const copy = dup.pages[0]!;
+    const bgCopy = Object.values(objectsOf(client.server(f.id), copy)).find(
+      (s) => s['name'] === 'Bg',
+    )!;
+    const edit = planEdit(await store.get(f.id), {
+      pageId: copy,
+      ops: [{ op: 'set', ids: [bgCopy['id'] as Uuid], props: { opacity: 0.5 } }],
+    });
+    expect((await executeWrite({ ...common, plan: edit })).status).toBe('written');
+    await executeUndo({ ...common, writeId: w.writeId });
+    expect(pagesOf(client, f.id)).toEqual(order);
+  });
 });

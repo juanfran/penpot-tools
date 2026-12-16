@@ -121,4 +121,41 @@ describe('undo keeps a subtree whole when its root changed since', () => {
     if (main) expect(comps.some((c) => c['mainInstanceId'] === mainId && !c['deleted'])).toBe(true);
     expect(main).toBeDefined();
   });
+
+  it('create a component → instantiate a copy → undo the create: the component and its main are kept for the copy', async () => {
+    const f = makeFile();
+    const card = frame({ name: 'Card', x: 0, y: 0, width: 100, height: 40 });
+    const label = rect({ name: 'Label', parentId: card.id, frameId: card.id });
+    seed(f, f.pageId, [card as Shape, label as Shape]);
+    const client = new FakePenpotClient([f]);
+    const store = new ReplicaStore(client);
+    const journal = new Journal({ dir: join(mkdtempSync(join(tmpdir(), 'undo-copies-')), 'j') });
+    const common = { client, store, fileId: f.id, journal, lock: false as const };
+
+    const cc = planCreateComponent(await store.get(f.id), {
+      pageId: f.pageId,
+      shapeIds: [card.id],
+    });
+    const w = await executeWrite({ ...common, plan: cc });
+    expect(w.status, JSON.stringify(w.warnings)).toBe('written');
+    const inst = planInstantiate(await store.get(f.id), null, cc.componentId, {
+      pageId: f.pageId,
+      x: 0,
+      y: 200,
+    });
+    expect((await executeWrite({ ...common, plan: inst })).status).toBe('written');
+
+    const u = await executeUndo({ ...common, writeId: w.writeId });
+    const server = client.server(f.id);
+    const comp = (server.data.components as unknown as Record<string, Record<string, unknown>>)[
+      cc.componentId
+    ];
+    // never a copy pointing at a component that is gone (Penpot: component-not-found)
+    expect(comp).toBeDefined();
+    expect(comp!['deleted']).toBeFalsy();
+    expect(objectsOf(server, f.pageId)[card.id]!['mainInstance']).toBe(true);
+    expect([...(u.warnings ?? []), ...(u.plan?.warnings ?? [])].join('\n')).toMatch(
+      /1 copy still uses it \("Card"\)/,
+    );
+  });
 });

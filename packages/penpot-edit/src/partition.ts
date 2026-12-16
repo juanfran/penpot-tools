@@ -102,17 +102,23 @@ export function changeDeps(file: ReplicaFile, change: Change): Deps {
       if (c['mainInstanceId'] && c['mainInstancePage'])
         refs.push(shapeKey(c['mainInstancePage'], c['mainInstanceId']));
       else if (change.type === 'del-component') {
-        // deleting a component goes with deleting its main: never one without the other
+        // deleting a component goes with deleting (or un-maining) its main:
+        // never one without the other, so a kept component keeps its main
         const comp = (file.data.components as Rec | undefined)?.[c['id'] as string] as
           | Rec
           | undefined;
-        if (comp?.['mainInstanceId'] && comp['mainInstancePage'])
-          refs.push(shapeKey(comp['mainInstancePage'], comp['mainInstanceId']));
+        if (comp?.['mainInstanceId'] && comp['mainInstancePage']) {
+          const main = shapeKey(comp['mainInstancePage'], comp['mainInstanceId']);
+          refs.push(main);
+          creates.push(main);
+        }
       }
       break;
     case 'set-guide': {
-      // the guide itself, and a board guide goes with its board (both or neither)
-      refs.push(`guide|${String(c['id'])}|${String(c['pageId'])}`);
+      // the guide itself on any page (an undone move-to-page removes it from
+      // one page and adds it back on another: both or neither), and a board
+      // guide goes with its board
+      refs.push(`guide|${String(c['id'])}`);
       const was = (file.data.pagesIndex[c['pageId'] as string] as unknown as Rec | undefined)?.[
         'guides'
       ] as Record<string, Rec> | undefined;
@@ -164,6 +170,9 @@ export function partitionChanges(
   failedKeys: ReadonlySet<string>,
 ): PartitionResult {
   const blocked = new Map<string, string>([...failedKeys].map((k) => [k, 'precondition failed']));
+  // a guide changed since on one page holds its changes on every page
+  for (const k of failedKeys)
+    if (k.startsWith('guide|')) blocked.set(`guide|${k.split('|')[1]}`, 'precondition failed');
   const deps = changes.map((c) => changeDeps(file, c));
   // del-obj → the del-objs of the same batch that delete one of its ancestors
   const delAt = new Map<string, number>();
@@ -182,6 +191,21 @@ export function partitionChanges(
     }
     return out;
   });
+  // a component the batch deletes while copies outside it still use it
+  // (made since, typically): kept, with its main
+  for (const c of changes) {
+    if (c.type !== 'del-component') continue;
+    const used = copiesLeft(file, c.id as Uuid, changes, delAt);
+    if (!used.length) continue;
+    const names = used
+      .slice(0, 3)
+      .map((n) => `"${n}"`)
+      .join(', ');
+    blocked.set(
+      `component|${c.id}`,
+      `${used.length} cop${used.length === 1 ? 'y' : 'ies'} still use${used.length === 1 ? 's' : ''} it (${names}${used.length > 3 ? ', …' : ''}): kept, with its main`,
+    );
+  }
   const droppedAt = new Map<number, string>();
   let changed = true;
   while (changed) {
@@ -201,9 +225,7 @@ export function partitionChanges(
       }
       const hit = deps[i]!.refs.find((r) => blocked.has(r));
       if (hit === undefined) return;
-      const on = hit.startsWith('guide|')
-        ? `guide ${hit.split('|')[1]}`
-        : hit.split('|').slice(1).join(' ');
+      const on = describeKey(file, hit);
       droppedAt.set(i, `depends on ${on} (${blocked.get(hit)})`);
       // a dropped delete keeps its layer: what depends on it going (its
       // descendants' deletes, its component's delete) is dropped on the next pass
@@ -211,6 +233,11 @@ export function partitionChanges(
         changed = true;
         const k = shapeKey(c.pageId, c.id);
         if (!blocked.has(k)) blocked.set(k, 'its delete was dropped');
+      }
+      // a kept page stays where it is (no reorder of a page the undo keeps)
+      if (c.type === 'del-page' && !blocked.has(`page|${c.id}`)) {
+        blocked.set(`page|${c.id}`, 'its delete was dropped');
+        changed = true;
       }
       for (const k of deps[i]!.creates) {
         if (!blocked.has(k)) {
@@ -241,4 +268,48 @@ export function partitionChanges(
     kept.push(c);
   });
   return { kept, dropped };
+}
+
+/** How a refusal names what a change depends on: `component "Pill"`, `guide <id>`, `<page> <shape>`. */
+function describeKey(file: ReplicaFile, key: string): string {
+  const [kind, a, b] = key.split('|');
+  if (kind === 'guide') return `guide ${a}`;
+  if (kind === 'component') {
+    const name = ((file.data.components as Rec | undefined)?.[a!] as Rec | undefined)?.['name'];
+    return `component ${typeof name === 'string' ? `"${name}"` : a}`;
+  }
+  if (kind === 'shape') {
+    const name = (file.data.pagesIndex[a!]?.objects as Rec | undefined)?.[b!] as Rec | undefined;
+    return `shape ${b}${name?.['name'] ? ` (${String(name['name'])})` : ''}`;
+  }
+  return key.split('|').slice(1).join(' ');
+}
+
+/** Names of the copies of `componentId` in this file that the batch leaves in place. */
+function copiesLeft(
+  file: ReplicaFile,
+  componentId: Uuid,
+  changes: readonly Change[],
+  delAt: ReadonlyMap<string, number>,
+): string[] {
+  const gonePages = new Set(changes.filter((c) => c.type === 'del-page').map((c) => c.id));
+  const out: string[] = [];
+  for (const [pageId, page] of Object.entries(file.data.pagesIndex)) {
+    if (gonePages.has(pageId as Uuid)) continue;
+    const objects = (page?.objects ?? {}) as unknown as Record<string, Rec>;
+    for (const [id, o] of Object.entries(objects)) {
+      if (o['componentId'] !== componentId || o['mainInstance'] === true) continue;
+      if (o['componentFile'] && o['componentFile'] !== file.id) continue;
+      let gone = false;
+      for (let p: unknown = id, n = 0; typeof p === 'string' && p !== ROOT_ID && n < 1000; n++) {
+        if (delAt.has(shapeKey(pageId, p))) {
+          gone = true;
+          break;
+        }
+        p = objects[p]?.['parentId'];
+      }
+      if (!gone) out.push(String(o['name'] ?? id));
+    }
+  }
+  return out;
 }

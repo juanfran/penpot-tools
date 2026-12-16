@@ -72,7 +72,7 @@ describe('guide preconditions per guide', () => {
     expect(s.guides()[FREE].position).toBe(420);
   });
 
-  it('the board guide itself changed since: board goes back, the guide stays, named with its board', async () => {
+  it('the board guide itself changed since: board goes back, the guide keeps its change and follows the board', async () => {
     const s = await setup();
     const w = await s.moveCard(100);
     await s.write(
@@ -82,8 +82,10 @@ describe('guide preconditions per guide', () => {
     );
     const u = await executeUndo({ ...s.common, writeId: w.writeId });
     expect(s.cardAt()['y']).toBe(0);
-    expect(s.guides()[BG].position).toBe(170);
+    // 70 below the board's top, as the later write set it, with the board back at 0
+    expect(s.guides()[BG].position).toBe(70);
     const text = (u.warnings ?? []).join('\n');
+    expect(u.plan?.warnings.join('\n')).toMatch(/moved with its board \(-100 on y\)/);
     expect(text).toMatch(
       new RegExp(`guide ${BG} on board "Card" changed since it was read: position: 150 → 170`),
     );
@@ -163,5 +165,60 @@ describe('guide preconditions per guide', () => {
     expect(w.status, JSON.stringify(w.warnings)).toBe('written');
     expect(s.guides()[BG].position).toBe(5);
     expect(s.guides()[FREE].position).toBe(1);
+  });
+
+  it('move-to-page, the board guide changed on the new page, undo: one guide, back with its board', async () => {
+    const s = await setup();
+    const p2 = planPages(await s.store.get(s.f.id), [{ op: 'create', name: 'Two' }]);
+    await s.write(p2);
+    const page2 = p2.pages[0]!;
+    const w = await s.write(
+      planEdit(await s.store.get(s.f.id), {
+        pageId: s.f.pageId,
+        ops: [{ op: 'move-to-page', ids: [s.card.id], page: 'Two' }],
+      }),
+    );
+    const guides2 = async () =>
+      ((((await s.store.get(s.f.id)) as ReplicaFile).data.pagesIndex[page2] as Rec)['guides'] ??
+        {}) as Rec;
+    expect((await guides2())[BG]).toBeDefined();
+    const cardOn2 = (
+      objectsOf((await s.store.get(s.f.id)) as ReplicaFile, page2)[s.card.id]!['selrect'] as Rec
+    )['y'] as number;
+    await s.write(
+      planPages(await s.store.get(s.f.id), [
+        { op: 'update-guide', pageId: page2, id: BG as Uuid, position: cardOn2 + 30 },
+      ]),
+    );
+    const u = await executeUndo({ ...s.common, writeId: w.writeId });
+    expect(s.cardAt()['y']).toBe(0);
+    expect((await guides2())[BG]).toBeUndefined();
+    expect(s.guides()[BG]).toMatchObject({ frameId: s.card.id, position: 30 });
+    expect([...(u.warnings ?? []), ...(u.plan?.warnings ?? [])].join('\n')).toMatch(
+      /moved with its board to page/,
+    );
+  });
+
+  it('undo of a write that made a board, after a guide was added to it: the guide goes with the board', async () => {
+    const s = await setup();
+    const dup = planEdit(await s.store.get(s.f.id), {
+      pageId: s.f.pageId,
+      ops: [{ op: 'duplicate', ids: [s.card.id] }],
+    });
+    const w = await s.write(dup);
+    const copy = dup.results[0]!.created[0]!;
+    const G = '00000000-0000-4000-8000-0000000000c1' as Uuid;
+    await s.write(
+      planPages(await s.store.get(s.f.id), [
+        { op: 'add-guide', pageId: s.f.pageId, axis: 'x', position: 10, board: copy, id: G },
+      ] as never),
+    );
+    expect(s.guides()[G]).toBeDefined();
+    const u = await executeUndo({ ...s.common, writeId: w.writeId });
+    expect(u.refused, (u.warnings ?? []).join('\n')).toEqual([]);
+    expect(s.guides()[G]).toBeUndefined();
+    expect([...(u.warnings ?? []), ...(u.plan?.warnings ?? [])].join('\n')).toMatch(
+      /removed with its board/,
+    );
   });
 });

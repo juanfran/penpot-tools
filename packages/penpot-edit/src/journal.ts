@@ -181,9 +181,14 @@ export class Journal {
         const r = c as unknown as Record<string, unknown>;
         return r['type'] === 'reorder-children' && !reordered.has(String(r['parentId']));
       });
-    const kept = onlyOrder ? [] : parts.kept;
+    const reverted = onlyOrder ? [] : parts.kept;
     for (const d of dropped) refused.push(`not undoing ${d.change.type} (${d.reason})`);
     warnings.push(...refused);
+    // board guides the undo would leave off their board (changed or added
+    // since): they follow it, or go with it, as in Penpot
+    const follow = guidesWithTheirBoards(file, reverted);
+    const kept = [...reverted, ...follow.changes];
+    warnings.push(...follow.notes);
 
     const failedSet = new Set(all.map((f) => entityKey(f)));
     const preconditions = entry.postconditions.filter((p) => !failedSet.has(entityKey(p)));
@@ -321,4 +326,69 @@ function pagesWithNewLayers(file: ReplicaFile, entry: JournalEntry): Preconditio
     });
   }
   return out;
+}
+
+/**
+ * The board guides a set of undo changes leaves behind: a guide (changed or
+ * added since, so not reverted itself) whose board the changes move or delete.
+ * As Penpot does, it moves with its board (by the board's offset on its axis,
+ * to the board's page) or is removed with it.
+ */
+function guidesWithTheirBoards(
+  file: ReplicaFile,
+  kept: readonly Change[],
+): { changes: Change[]; notes: string[] } {
+  const changes: Change[] = [];
+  const notes: string[] = [];
+  if (!kept.length) return { changes, notes };
+  const touched = new Set(
+    (kept as unknown as Array<Record<string, unknown>>)
+      .filter((c) => c['type'] === 'set-guide')
+      .map((c) => String(c['id'])),
+  );
+  type Rec = Record<string, unknown>;
+  const guided = Object.entries(file.data.pagesIndex).flatMap(([pageId, page]) =>
+    Object.values(((page as unknown as Rec)['guides'] ?? {}) as Record<string, Rec>)
+      .filter((g) => typeof g['frameId'] === 'string' && !touched.has(String(g['id'])))
+      .map((g) => ({ pageId, g })),
+  );
+  if (!guided.length) return { changes, notes };
+  const post = simulate(file, kept).post;
+  const boardIn = (f: ReplicaFile, id: string) => {
+    for (const [pageId, page] of Object.entries(f.data.pagesIndex)) {
+      const o = (page?.objects as unknown as Record<string, Rec> | undefined)?.[id];
+      if (o) return { pageId, o };
+    }
+    return undefined;
+  };
+  for (const { pageId, g } of guided) {
+    if (!post.data.pagesIndex[pageId]) continue; // its page goes: the guide with it
+    const fid = g['frameId'] as string;
+    const before = (file.data.pagesIndex[pageId]?.objects as unknown as Record<string, Rec>)?.[fid];
+    if (!before) continue; // already off its board before the undo
+    const label = `guide ${String(g['id'])} on board "${String(before['name'] ?? fid)}"`;
+    const after = boardIn(post, fid);
+    if (!after) {
+      changes.push({ type: 'set-guide', pageId, id: g['id'], params: null } as unknown as Change);
+      notes.push(`${label} removed with its board (Penpot removes a board's guides with it)`);
+      continue;
+    }
+    const k = g['axis'] === 'x' ? 'x' : 'y';
+    const at = (o: Rec) => Number((o['selrect'] as Rec | undefined)?.[k] ?? o[k] ?? 0);
+    const d = at(after.o) - at(before);
+    const params = { ...g, position: Number(g['position']) + d };
+    if (after.pageId === pageId) {
+      if (Math.abs(d) < 1e-9) continue;
+      changes.push({ type: 'set-guide', pageId, id: g['id'], params } as unknown as Change);
+      notes.push(`${label} moved with its board (${d > 0 ? '+' : ''}${d} on ${k})`);
+      continue;
+    }
+    const to = (post.data.pagesIndex[after.pageId] as unknown as Rec | undefined)?.['name'];
+    changes.push(
+      { type: 'set-guide', pageId, id: g['id'], params: null } as unknown as Change,
+      { type: 'set-guide', pageId: after.pageId, id: g['id'], params } as unknown as Change,
+    );
+    notes.push(`${label} moved with its board to page "${String(to ?? after.pageId)}"`);
+  }
+  return { changes, notes };
 }
