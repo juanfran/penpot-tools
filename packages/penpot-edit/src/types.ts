@@ -16,6 +16,8 @@ export interface ReplicaFile {
   features: string[];
   projectId?: Uuid;
   teamId?: Uuid;
+  /** Shared as a library (other files may use its components). */
+  isShared?: boolean;
   data: FileData;
   /**
    * Token library decoded from Transit (keeps set/theme/token ids, which the

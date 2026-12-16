@@ -158,4 +158,28 @@ describe('undo keeps a subtree whole when its root changed since', () => {
       /1 copy still uses it \("Card"\)/,
     );
   });
+
+  it('a shared library: undo of a component create keeps it (linked files may use it), said so', async () => {
+    const f = makeFile();
+    f.isShared = true;
+    const card = frame({ name: 'Card', x: 0, y: 0, width: 100, height: 40 });
+    seed(f, f.pageId, [card as Shape]);
+    const client = new FakePenpotClient([f]);
+    const store = new ReplicaStore(client);
+    const journal = new Journal({ dir: join(mkdtempSync(join(tmpdir(), 'undo-lib-')), 'j') });
+    const common = { client, store, fileId: f.id, journal, lock: false as const };
+    const cc = planCreateComponent(await store.get(f.id), {
+      pageId: f.pageId,
+      shapeIds: [card.id],
+    });
+    const w = await executeWrite({ ...common, plan: cc });
+    expect(w.status, JSON.stringify(w.warnings)).toBe('written');
+    const u = await executeUndo({ ...common, writeId: w.writeId });
+    const server = client.server(f.id);
+    expect(
+      (server.data.components as unknown as Record<string, unknown>)[cc.componentId],
+    ).toBeDefined();
+    expect(objectsOf(server, f.pageId)[card.id]!['mainInstance']).toBe(true);
+    expect((u.warnings ?? []).join('\n')).toMatch(/shared library/);
+  });
 });

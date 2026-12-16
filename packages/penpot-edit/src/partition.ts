@@ -174,6 +174,14 @@ export function partitionChanges(
   for (const k of failedKeys)
     if (k.startsWith('guide|')) blocked.set(`guide|${k.split('|')[1]}`, 'precondition failed');
   const deps = changes.map((c) => changeDeps(file, c));
+  // a page the batch deletes is kept whole or deleted whole: when its delete
+  // is dropped, so are the batch's other changes on it (no emptied page)
+  const delPages = new Set(changes.filter((c) => c.type === 'del-page').map((c) => c.id));
+  changes.forEach((c, i) => {
+    const pageId = (c as unknown as Rec)['pageId'];
+    if (typeof pageId === 'string' && delPages.has(pageId as Uuid))
+      deps[i]!.refs.push(`page-delete|${pageId}`);
+  });
   // del-obj → the del-objs of the same batch that delete one of its ancestors
   const delAt = new Map<string, number>();
   changes.forEach((c, i) => {
@@ -195,6 +203,15 @@ export function partitionChanges(
   // (made since, typically): kept, with its main
   for (const c of changes) {
     if (c.type !== 'del-component') continue;
+    const removes = c.skipUndelete || (c as unknown as Rec)['skipUndelete?'];
+    if (removes && file.isShared) {
+      // other files may hold copies this file cannot see
+      blocked.set(
+        `component|${c.id}`,
+        'this file is a shared library: files linking it may use the component, so it is kept with its main (delete it with edit delete: a soft delete, restorable)',
+      );
+      continue;
+    }
     const used = copiesLeft(file, c.id as Uuid, changes, delAt);
     if (!used.length) continue;
     const names = used
@@ -220,7 +237,7 @@ export function partitionChanges(
         const own = shapeKey((c as unknown as Rec)['pageId'], (c as unknown as Rec)['id']);
         if (!blocked.has(own)) blocked.set(own, 'its delete was dropped');
         for (const k of deps[i]!.creates)
-          if (!blocked.has(k)) blocked.set(k, `its change #${i} was dropped`);
+          if (!blocked.has(k)) blocked.set(k, `the ${c.type} that goes with it is not undone`);
         return;
       }
       const hit = deps[i]!.refs.find((r) => blocked.has(r));
@@ -235,13 +252,14 @@ export function partitionChanges(
         if (!blocked.has(k)) blocked.set(k, 'its delete was dropped');
       }
       // a kept page stays where it is (no reorder of a page the undo keeps)
-      if (c.type === 'del-page' && !blocked.has(`page|${c.id}`)) {
-        blocked.set(`page|${c.id}`, 'its delete was dropped');
+      if (c.type === 'del-page') {
+        if (!blocked.has(`page|${c.id}`)) blocked.set(`page|${c.id}`, 'its delete was dropped');
+        blocked.set(`page-delete|${c.id}`, 'its page is kept');
         changed = true;
       }
       for (const k of deps[i]!.creates) {
         if (!blocked.has(k)) {
-          blocked.set(k, `its change #${i} was dropped`);
+          blocked.set(k, `the ${c.type} that goes with it is not undone`);
           changed = true;
         }
       }

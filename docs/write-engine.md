@@ -111,8 +111,9 @@ internals live in each package's README / AGENTS.md; this file is the map.
    parts refused is `partial`.
    Later work an undo would take with it is kept (`partition.ts`,
    `journal.ts`): a page with layers added or changed since is not deleted
-   (nor moved), a subtree whose root changed keeps its children, a component
-   keeps its main and stays while copies use it. A board guide changed or
+   (nor moved, nor emptied: kept whole), a subtree whose root changed keeps
+   its children, a component keeps its main and stays while copies use it
+   (in a shared library always: linked files' copies are out of sight). A board guide changed or
    added since follows its board where the undo puts it, or is removed with
    it (as Penpot's own move and delete do); a guide's halves on two pages
    (an undone `move-to-page`) are undone together or not at all.

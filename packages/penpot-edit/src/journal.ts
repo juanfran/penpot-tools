@@ -354,10 +354,16 @@ function guidesWithTheirBoards(
   );
   if (!guided.length) return { changes, notes };
   const post = simulate(file, kept).post;
-  const boardIn = (f: ReplicaFile, id: string) => {
-    for (const [pageId, page] of Object.entries(f.data.pagesIndex)) {
-      const o = (page?.objects as unknown as Record<string, Rec> | undefined)?.[id];
-      if (o) return { pageId, o };
+  const objectsOf = (f: ReplicaFile, pageId: string) =>
+    f.data.pagesIndex[pageId]?.objects as unknown as Record<string, Rec> | undefined;
+  // where the board is after the undo: on its page still, or on a page the
+  // undo moves it to (not on that page before: a duplicated page keeps ids)
+  const boardIn = (pageId: string, id: string) => {
+    const here = objectsOf(post, pageId)?.[id];
+    if (here) return { pageId, o: here };
+    for (const other of Object.keys(post.data.pagesIndex)) {
+      const o = objectsOf(post, other)?.[id];
+      if (o && !objectsOf(file, other)?.[id]) return { pageId: other, o };
     }
     return undefined;
   };
@@ -367,7 +373,7 @@ function guidesWithTheirBoards(
     const before = (file.data.pagesIndex[pageId]?.objects as unknown as Record<string, Rec>)?.[fid];
     if (!before) continue; // already off its board before the undo
     const label = `guide ${String(g['id'])} on board "${String(before['name'] ?? fid)}"`;
-    const after = boardIn(post, fid);
+    const after = boardIn(pageId, fid);
     if (!after) {
       changes.push({ type: 'set-guide', pageId, id: g['id'], params: null } as unknown as Change);
       notes.push(`${label} removed with its board (Penpot removes a board's guides with it)`);

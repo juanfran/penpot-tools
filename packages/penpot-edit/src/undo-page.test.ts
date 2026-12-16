@@ -123,4 +123,33 @@ describe('undoing a page create / duplicate keeps work done on the page since', 
     await executeUndo({ ...common, writeId: w.writeId });
     expect(pagesOf(client, f.id)).toEqual(order);
   });
+
+  it('duplicate → a guide added on a board of the copy → undo: the copy is kept whole, its guide where it was', async () => {
+    const { f, client, store, common } = setup();
+    const dup = planPages(await store.get(f.id), [{ op: 'duplicate', pageId: f.pageId }]);
+    const w = await executeWrite({ ...common, plan: dup });
+    expect(w.status, JSON.stringify(w.warnings)).toBe('written');
+    const copy = dup.pages[0]!;
+    const layers = Object.keys(objectsOf(client.server(f.id), copy)).sort();
+    const card = Object.values(objectsOf(client.server(f.id), copy)).find(
+      (s) => s['name'] === 'Card',
+    )!;
+    const G = '00000000-0000-4000-8000-0000000000c2' as Uuid;
+    const add = planPages(await store.get(f.id), [
+      { op: 'add-guide', pageId: copy, axis: 'x', position: 10, board: card['id'], id: G },
+    ] as never);
+    expect((await executeWrite({ ...common, plan: add })).status).toBe('written');
+
+    await executeUndo({ ...common, writeId: w.writeId });
+    const server = client.server(f.id);
+    const guidesOf = (p: Uuid) =>
+      ((server.data.pagesIndex[p] as unknown as Record<string, unknown>)['guides'] ?? {}) as Record<
+        string,
+        unknown
+      >;
+    // never an emptied page, never the guide moved to the original's board (same ids)
+    expect(Object.keys(objectsOf(server, copy)).sort()).toEqual(layers);
+    expect(guidesOf(copy)[G]).toMatchObject({ frameId: card['id'], position: 10 });
+    expect(guidesOf(f.pageId)[G]).toBeUndefined();
+  });
 });
