@@ -513,6 +513,22 @@ describe('pages project and team ops', () => {
     }
   });
 
+  it('create-file and list_files refuse a projectId that is not an id too (no raw HTTP 400, no dry-run promise)', async () => {
+    await setup();
+    for (const dryRun of [true, false]) {
+      const res = await pages({
+        ops: [{ op: 'create-file', name: 'X', projectId: 'Design' }],
+        dryRun,
+      });
+      expect(res.isError, res.text).toBe(true);
+      expect(res.text).toMatch(/projectId "Design" is not a project id: list_files lists them/);
+    }
+    const list = await h!.callTool('list_files', { projectId: 'Design' });
+    expect(list.isError).toBe(true);
+    expect(list.text).toMatch(/projectId "Design" is not a project id/);
+    expect(list.text).not.toMatch(/HTTP 400|params-validation/);
+  });
+
   it('pin-project / unpin-project (Penpot update-project-pin)', async () => {
     await setup();
     const pin = await pages({ ops: [{ op: 'pin-project', projectId: DESIGN }] });

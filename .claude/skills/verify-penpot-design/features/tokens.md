@@ -301,7 +301,7 @@ link` R1's file id, `tokens create-set local` (own `bg` #7b2222, `ink`
   #00ff00), `write_markup` import of a `Screen` row with a `Panel` in
   `var(--bg)`, `components instantiate` `Card` (`libraryFileId` R1's file,
   `parent` Screen). The copy takes the consumer's own tokens (warning `3
-layer(s) of the copy take this file's token values`). `$P snapshot $R2 own`.
+layer(s) of copy "Card" <id> take this file's token values`). `$P snapshot $R2 own`.
 - **Switch.** `$P mcp $R2 tokens '{"ops":[{"op":"set-source","library":"<R1 file name or id>"}]}'`
   → `set-tokens-source`, `set-tokens-status`, `set-own-tokens-status` +
   `mod-obj` on Panel, Card, its texts; `get_page_tokens` starts with `tokens

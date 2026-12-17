@@ -172,6 +172,7 @@ async function createFile(op: Op, fileIdArg: string | undefined, dryRun: boolean
   const name = text(op['name']);
   if (!name) return fail('pages: create-file needs a non-empty name.');
   let projectId = typeof op['projectId'] === 'string' ? op['projectId'] : undefined;
+  if (projectId && !UUID_RE.test(projectId.trim())) return notProjectId(op, projectId);
   const ctx = await engine();
   if (!projectId) {
     // The file is gone (a stale viewer selection): never guess a project.

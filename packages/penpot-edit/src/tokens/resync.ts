@@ -149,6 +149,52 @@ export function withCopyTokens<P extends WritePlan>(
         .length > 0,
   );
   if (!bound) return plan;
+  return resolveRootTokens(file, plan, rootIds, {
+    cause: "not in this file's tokens: the copy keeps the value its component gave it",
+    failed: (m) =>
+      `the copy's tokens were not re-resolved against this file (${m}): tokens apply on its layers does it`,
+    label: (name, id) => `copy "${name}" ${id}`,
+    done: (layers, who) =>
+      `${layers} layer(s) of ${who} take this file's token values (Penpot re-resolves a new copy's tokens against the file it lands in)`,
+  });
+}
+
+/**
+ * `plan` plus the library's token values on the main update-main writes
+ * (`mainIds` and their layers): the copy showed its own file's token values
+ * (another active theme, say); a token-bound attribute of the main follows
+ * the library's tokens, not the copy. Penpot writes the copy's values as they
+ * are (docs/penpot-deviations.md). Never throws.
+ */
+export function withMainTokens<P extends WritePlan>(
+  library: ReplicaFile,
+  plan: P,
+  mainIds: readonly Uuid[],
+): P {
+  if (!mainIds.length || !plan.changes.length) return plan;
+  return resolveRootTokens(library, plan, mainIds, {
+    cause: "not in the library's tokens: the main keeps the copy's value",
+    failed: (m) =>
+      `the main's tokens were not re-resolved against the library (${m}): tokens apply on its layers there does it`,
+    label: (name, id) => `main "${name}" ${id}`,
+    done: (layers, who) =>
+      `${layers} layer(s) of ${who} take the library's token values (the copy showed its own file's; a token-bound attribute follows the library's tokens)`,
+  });
+}
+
+interface RootTokenWords {
+  cause: string;
+  failed: (message: string) => string;
+  label: (name: string, id: string) => string;
+  done: (layers: number, who: string) => string;
+}
+
+function resolveRootTokens<P extends WritePlan>(
+  file: ReplicaFile,
+  plan: P,
+  rootIds: readonly Uuid[],
+  words: RootTokenWords,
+): P {
   let extra: Change[];
   let notes: string[];
   let layers: number;
@@ -173,7 +219,7 @@ export function withCopyTokens<P extends WritePlan>(
         }
       }
     const pages = [...pageIds];
-    b.missingCause = "not in this file's tokens: the copy keeps the value its component gave it";
+    b.missingCause = words.cause;
     b.missingRemedy = tokensSourceId(b.work)
       ? `add it to the tokens source (tokens with fileId:"${tokensSourceId(b.work)}")`
       : 'create it in this file';
@@ -184,10 +230,7 @@ export function withCopyTokens<P extends WritePlan>(
   } catch (err) {
     return {
       ...plan,
-      warnings: [
-        ...plan.warnings,
-        `the copy's tokens were not re-resolved against this file (${(err as Error).message}): tokens apply on its layers does it`,
-      ],
+      warnings: [...plan.warnings, words.failed((err as Error).message)],
     };
   }
   const said = notes.filter((w) => !plan.warnings.includes(w));
@@ -195,16 +238,24 @@ export function withCopyTokens<P extends WritePlan>(
     return said.length ? { ...plan, warnings: [...plan.warnings, ...said] } : plan;
   const changes = [...plan.changes, ...extra];
   const sim = simulate(file, changes);
+  // the copy by name and id: several copies in one call each get their line
+  const copyLabel = rootIds
+    .map((id) => {
+      for (const pid of sim.post.data.pages) {
+        const s = (
+          sim.post.data.pagesIndex[pid]?.objects as Record<string, { name?: string }> | undefined
+        )?.[id];
+        if (s) return words.label(String(s.name), id);
+      }
+      return words.label('?', id);
+    })
+    .join(', ');
   return {
     ...plan,
     changes,
     inverse: sim.inverse,
     preconditions: [...plan.preconditions, ...shapeGuards(file, extra)],
     diff: diffOf(file, sim.post, changes),
-    warnings: [
-      ...plan.warnings,
-      ...said,
-      `${layers} layer(s) of the copy take this file's token values (Penpot re-resolves a new copy's tokens against the file it lands in)`,
-    ],
+    warnings: [...plan.warnings, ...said, words.done(layers, copyLabel)],
   };
 }

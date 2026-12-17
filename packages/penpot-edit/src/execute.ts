@@ -867,6 +867,10 @@ export async function executeUndo(
     plan,
     undoOf: args.writeId,
     layout: exact ? false : (args.layout ?? {}),
+    // an exact undo's inverse already puts the copies back as they were (the
+    // write's own sync is in it): syncing again would rebuild what was
+    // missing before the write (a copy child someone else removed)
+    ...(exact ? { componentSync: false } : {}),
   });
   const status = res.status === 'noop' && plan.refused.length ? 'refused' : res.status;
   return {

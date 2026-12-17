@@ -4,6 +4,7 @@
  * `pages create-file` use when the viewer selection points at a deleted
  * file.
  */
+import { UUID_RE } from '@penpot-tools/penpot-model';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { PenpotApiError } from '@penpot-tools/penpot-edit';
@@ -91,6 +92,10 @@ export async function listFiles(
   const rpc = rpcOf(ctx);
   if (!rpc) throw new Error('this client cannot list files.');
   const selected = (await readState()).selection?.fileId;
+  if (args.projectId && !UUID_RE.test(args.projectId.trim()))
+    throw new Error(
+      `list_files: projectId ${JSON.stringify(args.projectId)} is not a project id: list_files without it (or with teamId) lists the projects and their ids.`,
+    );
   if (args.projectId) {
     const [project, files] = await Promise.all([
       rpc<ProjectRow>('get-project', { id: args.projectId }),

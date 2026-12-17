@@ -55,6 +55,7 @@ import {
   withoutGuardFields,
 } from './bulk-guard.ts';
 import { runWrite } from './run.ts';
+import { updateLibraryMain } from './update-library-main.ts';
 import { selectorMatches, scopeLines, type SelectorMatch } from './scope.ts';
 import { assertOps, opNames } from './op-specs.ts';
 import { opSchema, WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
@@ -75,7 +76,14 @@ interface OpOut {
 /** Ops per call (as edit / tokens / library). */
 export const MAX_OPS = 200;
 
-const LIB_OPS = new Set(['instantiate', 'reset', 'detach', 'swap', 'switch-variant']);
+const LIB_OPS = new Set([
+  'instantiate',
+  'reset',
+  'detach',
+  'swap',
+  'switch-variant',
+  'update-main',
+]);
 
 function str(op: Op, key: string, required = true): string | undefined {
   const v = op[key];
@@ -110,11 +118,38 @@ export function registerComponentsTool(server: McpServer): void {
       const pageId = pageOf(file, ids.pageId) as Uuid;
       const ops = args.ops as Op[];
       const guardErrors: string[] = [];
-      const libraries = ops.some((o) => LIB_OPS.has(o.op)) ? await libsOf(ctx, file) : [];
+      // libraries: for the ops that take a library's component, and for any op naming one
+      const libraries = ops.some((o) => LIB_OPS.has(o.op) || typeof o['libraryFileId'] === 'string')
+        ? await libsOf(ctx, file)
+        : [];
       // an override's fontFamily can be one of the team's uploaded fonts
       const catalog = ops.some((o) => o.op === 'override' && /font/i.test(JSON.stringify(o)))
         ? await fontCatalog(ctx, file.teamId)
         : undefined;
+      // update-main of a library's main: two writes (library, then this file), alone in its call
+      const only = ops.length === 1 ? ops[0]! : undefined;
+      if (only?.op === 'update-main' && only['expect'] === undefined) {
+        const copyId = copyTarget(file, libraries, pageId, withoutGuardFields(only), [], true);
+        const head = (
+          file.data.pagesIndex[pageId]?.objects as unknown as
+            | Record<string, Record<string, unknown>>
+            | undefined
+        )?.[copyId];
+        const from = head?.['componentFile'];
+        if (typeof from === 'string' && from !== file.id)
+          return updateLibraryMain({
+            ctx,
+            file,
+            pageId,
+            libraries,
+            copyId,
+            libraryId: from as Uuid,
+            ids,
+            dryRun: args.dryRun,
+            screenshot: args.screenshot,
+            basedOn: args.basedOn,
+          });
+      }
       const outs: OpOut[] = [];
       const lines: string[] = [];
       const noops: NoopOp[] = [];
@@ -259,6 +294,23 @@ function componentOf(
   });
   resolveWarnings.push(...r.warnings);
   return { componentId: r.componentId, fileId: r.fileId, warnings: r.warnings };
+}
+
+/**
+ * Ops that edit a component record act on this file's components only (a
+ * library's is edited in the library): say where, instead of "not found".
+ */
+function ownComponentOnly(
+  file: ReplicaFile,
+  libraries: readonly ReplicaFile[],
+  op: Op,
+  c: { fileId: Uuid },
+): void {
+  if (!c.fileId || c.fileId === file.id) return;
+  const lib = libraries.find((l) => l.id === c.fileId);
+  throw new ComponentError(
+    `${op.op}: the component is in library ${lib ? `"${lib.name}" ` : ''}${c.fileId}: ${op.op} it there (fileId:"${c.fileId}"); copies here follow when this file syncs with the library`,
+  );
 }
 
 /** Ops that act on a whole variant set: any variant of it identifies the set. */
@@ -433,6 +485,7 @@ function planOne(
     }
     case 'rename': {
       const c = componentOf(file, libraries, op, outs);
+      ownComponentOnly(file, libraries, op, c);
       return {
         plan: planRenameComponent(file, c.componentId, str(op, 'name')!),
         out: { componentId: c.componentId, ids: [] },
@@ -467,6 +520,7 @@ function planOne(
     }
     case 'annotate': {
       const c = componentOf(file, libraries, op, outs);
+      ownComponentOnly(file, libraries, op, c);
       const text = op['annotation'];
       return {
         plan: planAnnotateComponent(file, c.componentId, typeof text === 'string' ? text : null),
@@ -475,6 +529,7 @@ function planOne(
     }
     case 'delete': {
       const c = componentOf(file, libraries, op, outs);
+      ownComponentOnly(file, libraries, op, c);
       return {
         plan: planDeleteComponent(file, c.componentId),
         out: { componentId: c.componentId, ids: [] },

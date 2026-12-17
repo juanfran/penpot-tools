@@ -2,9 +2,23 @@
 import { describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
-import { frame, makeFile, objectsOf as rawObjects, rect, seed } from '../testing/index.ts';
+import {
+  frame,
+  makeFile,
+  objectsOf as rawObjects,
+  rect,
+  seed,
+  withTokens,
+} from '../testing/index.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
-import { planCreateComponent, planInstantiate, planOverride, planUpdateMain } from './index.ts';
+import {
+  planCreateComponent,
+  planInstantiate,
+  planLibrarySync,
+  planOverride,
+  planUpdateLibraryMain,
+  planUpdateMain,
+} from './index.ts';
 import { syncPlan } from './sync.ts';
 import { invertChanges } from '../inverse.ts';
 
@@ -68,7 +82,52 @@ describe('update-main', () => {
     expect(() => planUpdateMain(k.f, k.main)).toThrow(/not the root of a component copy/);
     const lib = structuredClone(k.f);
     (objectsOf(lib, k.p)[k.a] as Rec)['componentFile'] = 'ffffffff-0000-4000-8000-000000000000';
-    expect(() => planUpdateMain(lib, k.a)).toThrow(/is in library .*would write that file too/);
+    expect(() => planUpdateMain(lib, k.a)).toThrow(
+      /is in library .*writes the library, then this file/,
+    );
+  });
+
+  it("a library main: the library's plan writes the main, the consumer's clears the copy's overrides, the sync of that component follows", () => {
+    const k = kit(); // k.f is the library: Card's main and two copies of its own
+    const lib = k.f;
+    let app: ReplicaFile = makeFile();
+    const ap = app.data.pages[0]!;
+    const c1 = planInstantiate(app, lib, k.comp, { pageId: ap, x: 0, y: 0 });
+    app = step(app, c1);
+    const c2 = planInstantiate(app, lib, k.comp, { pageId: ap, x: 300, y: 0 });
+    app = step(app, c2);
+    const kidOf = (f: ReplicaFile, head: Uuid) =>
+      objectsOf(f, ap)[(objectsOf(f, ap)[head]!['shapes'] as Uuid[])[0]!]!;
+    const red = [{ fillColor: '#ff0000', fillOpacity: 1 }];
+    app = step(app, planOverride(app, kidOf(app, c1.copyId)['id'] as Uuid, { fills: red }));
+    expect(() => planUpdateMain(app, c1.copyId)).toThrow(/in library/);
+    const p = planUpdateLibraryMain(app, lib, c1.copyId);
+    expect(p.libraryId).toBe(lib.id);
+    // the library: its main's layer takes the copy's fill; nothing in the consumer
+    const lib2 = step(lib, p.library);
+    expect(objectsOf(lib2, k.p)[k.bgId]!['fills'][0].fillColor).toBe('#ff0000');
+    expect(p.library.changes.every((c) => !('pageId' in c) || c.pageId === k.p)).toBe(true);
+    // the consumer: the copy loses its override, then syncs (that component only)
+    const app2 = step(app, p.consumer);
+    expect(kidOf(app2, c1.copyId)['touched'] ?? []).toEqual([]);
+    const sync = planLibrarySync(app2, [lib2], {
+      libraryIds: [lib.id],
+      assets: ['components'],
+      componentIds: [k.comp],
+    });
+    const app3 = step(app2, sync);
+    expect(kidOf(app3, c1.copyId)['fills'][0].fillColor).toBe('#ff0000');
+    expect(kidOf(app3, c2.copyId)['fills'][0].fillColor).toBe('#ff0000');
+    // a sync restricted to another component leaves these copies
+    const none = planLibrarySync(app2, [lib2], {
+      libraryIds: [lib.id],
+      componentIds: ['ffffffff-0000-4000-8000-000000000001' as Uuid],
+    });
+    expect(none.changes.filter((c) => c.type === 'mod-obj')).toEqual([]);
+    // nothing to push: an untouched copy plans no change in either file
+    const idle = planUpdateLibraryMain(app3, lib2, c2.copyId);
+    expect(idle.library.changes).toEqual([]);
+    expect(idle.consumer.changes).toEqual([]);
   });
 
   it("a copy's own name renames the component, and the answer says so", () => {
@@ -78,5 +137,45 @@ describe('update-main', () => {
     expect(p.warnings.join('\n')).toMatch(/renames component "Card" → "Card \/ Promo"/);
     const f2 = step(f1, p);
     expect((f2.data as Rec)['components'][k.comp]).toMatchObject({ name: 'Promo', path: 'Card' });
+  });
+
+  it("a library main keeps the library's token values: only the copy's real overrides go up", () => {
+    const k = kit();
+    const lib = k.f;
+    withTokens(
+      lib,
+      { light: { bg: ['color', '#eeeeee'], ink: ['color', '#222222'] } },
+      { activeSets: ['light'] },
+    );
+    // the main's two layers bound to tokens (Bg fill, a stroke on the board)
+    const mo = objectsOf(lib, k.p);
+    mo[k.bgId]!['appliedTokens'] = { fill: 'bg' };
+    mo[k.bgId]!['fills'] = [{ fillColor: '#eeeeee', fillOpacity: 1 }];
+    let app: ReplicaFile = makeFile();
+    withTokens(
+      app,
+      { dark: { bg: ['color', '#111111'], ink: ['color', '#dddddd'] } },
+      { activeSets: ['dark'] },
+    );
+    const ap = app.data.pages[0]!;
+    const c1 = planInstantiate(app, lib, k.comp, { pageId: ap, x: 0, y: 0 });
+    app = step(app, c1);
+    const kid = (f: ReplicaFile) =>
+      objectsOf(f, ap)[(objectsOf(f, ap)[c1.copyId]!['shapes'] as Uuid[])[0]!]!;
+    expect(kid(app)['fills'][0].fillColor).toBe('#111111'); // the consumer's Dark
+    // a real override: the copy's Bg gets a radius
+    app = step(
+      app,
+      planOverride(app, kid(app)['id'] as Uuid, { r1: 8, r2: 8, r3: 8, r4: 8 } as never),
+    );
+    const p = planUpdateLibraryMain(app, lib, c1.copyId);
+    const lib2 = step(lib, p.library);
+    const bg = objectsOf(lib2, k.p)[k.bgId]!;
+    expect(bg['r1']).toBe(8);
+    expect(bg['fills'][0].fillColor).toBe('#eeeeee'); // the library's Light, not Dark
+    expect(bg['appliedTokens']).toEqual({ fill: 'bg' });
+    expect(p.library.warnings.join('\n')).toMatch(
+      /layer\(s\) of main "Card" \S+ take the library's token values/,
+    );
   });
 });

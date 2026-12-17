@@ -141,7 +141,9 @@ describe('copies take the tokens of the file they land in', () => {
     // the propagation writes values only: the copy is not marked as overridden
     for (const l of layers) expect(l['touched'] ?? []).toEqual([]);
     expect(fillOf(objectsOf(post, k.file.pageId)[k.otherId]!)).toBe(LIGHT);
-    expect(p.warnings.join('\n')).toMatch(/layer\(s\) of the copy take this file's token values/);
+    expect(p.warnings.join('\n')).toMatch(
+      /layer\(s\) of copy "Card" \S+ take this file's token values/,
+    );
     expect(p.warnings.join('\n')).not.toMatch(
       /re-resolves them against this file when it is opened/,
     );

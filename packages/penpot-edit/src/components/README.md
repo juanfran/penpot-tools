@@ -29,6 +29,7 @@ planOverride(file, copyShapeId, attrs, { positionData?, catalog? }) // attrs: an
 planResetOverrides(file, libraries, copyHeadId)
 planDetach(file, libraries, copyHeadId)
 planUpdateMain(file, copyHeadId) → plan & { componentId, mainId }  // copy → main, same file (sync.ts)
+planUpdateLibraryMain(consumer, library, copyHeadId) → { library, consumer, libraryId }  // copy → a library's main: two plans
 planSwap(file, libraries, copyHeadId, newComponentId, { libraryFileId?, keepTouched?, recolored? }) // keepTouched: switch rules; recolored: the caller recolours the new copy (paint not carried)
 
 // variants (variants.ts)
@@ -80,10 +81,17 @@ through `shapeRef`; the copy's `touched` is reset and its `remoteSynced`
 cleared (from a component root, as Penpot); a main layer inside a nested copy
 takes the copy's touched groups (`copy-touched?`); a touched name renames the
 component (cleaned; not for a variant). The main's other copies follow
-through `executeWrite`'s component sync. Limits, refused or warned: the main
-must be in the same file (a library's would be a second file's write), the
-copy a component root, and structure is not pushed (Penpot adds, removes and
-reorders the main's children; here they are warned).
+through `executeWrite`'s component sync. Limits, refused or warned: the copy
+must be a component root, and structure is not pushed (Penpot adds, removes
+and reorders the main's children; here they are warned).
+`planUpdateLibraryMain` is the same for a copy whose main is in a linked
+library (Penpot `update-component`, local and non-local changes): one plan for
+the library (the main; `withMainTokens` re-resolves its token-bound
+attributes with the library's tokens, so a consumer on another theme pushes
+only its real overrides) and one for the consumer (the copy's touched
+cleared). The caller writes the library first, then the consumer with
+`planLibrarySync({componentIds})` of that component (Penpot `sync-file` with
+an `asset-id`).
 
 A new copy takes the file's tokens: `planInstantiate`, `planSwap` and
 `planSwitchVariant` (and markup `data-component`, which uses them) end with
