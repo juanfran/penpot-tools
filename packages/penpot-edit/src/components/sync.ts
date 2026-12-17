@@ -1327,7 +1327,7 @@ export function planUpdateMain(
   if (!b.changes.length) b.warn(`nothing to change: "${String(inst.name)}" already shows its main`);
   else
     b.warn(
-      `update-main: the main of "${componentFullName(comp)}" now shows "${String(inst.name)}"; its other copies follow (their own overrides kept)`,
+      `update-main: the main of "${componentFullName(comp)}" now has the values of copy ${String(inst.id)}; its other copies follow (their own overrides kept)`,
     );
   return { ...b.finish(), componentId: comp.id, mainId: cc.root.id as Uuid };
 }

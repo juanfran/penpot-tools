@@ -50,6 +50,8 @@ export const CLI_TOKEN_HINTS: TokenHints = {
   addToTheme:
     "in Penpot's Themes panel, or the MCP tokens tool's update-theme {theme, addSets}; the CLI has no theme command",
   activateTheme: "Penpot's Themes panel, or the MCP tokens tool's activate-theme",
+  editSource: (id) =>
+    `sync them into that file instead (--file ${id}), or make this file use its own tokens again in Penpot's Libraries dialog (or the MCP tokens tool's set-source {library: null}); the CLI has no source command`,
 };
 
 type Rec = Record<string, unknown>;

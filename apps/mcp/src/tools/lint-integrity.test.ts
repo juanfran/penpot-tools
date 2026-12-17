@@ -36,6 +36,7 @@ describe('lint integrity across pages', () => {
     expect(res.isError, res.text).toBe(false);
     expect(res.text).toMatch(/parent-not-found/);
     expect(res.text).toMatch(/page "Second"/);
+    expect(res.text).toMatch(/^lint: .* · 2 pages \(integrity/);
   });
 
   it('with pageId: that page only, and the note says so', async () => {

@@ -183,6 +183,23 @@ export function checkIntegrity(ctx: LintContext): void {
   for (const [id, s] of Object.entries(objects)) {
     if (!scoped(id) || s['mainInstance'] !== true) continue;
     const c = comps[s['componentId'] as string];
+    // the main's own variantId (Penpot checks the shape, then the component against it)
+    const own = s['variantId'] as string | undefined;
+    if (own) {
+      const set = objects[own];
+      if (!set || set['isVariantContainer'] !== true)
+        report(
+          s,
+          'main-instance-invalid-variant-id',
+          `its variantId ${own} is no variant set on this page`,
+        );
+      else if (c && c['variantId'] !== own)
+        report(
+          s,
+          'variant-component-bad-id',
+          `its variantId is ${own}, its component's ${String(c['variantId'] ?? '(none)')}`,
+        );
+    }
     if (!c?.['variantId']) continue;
     const container = objects[c['variantId'] as string];
     if (!container || container['isVariantContainer'] !== true || s['parentId'] !== c['variantId'])

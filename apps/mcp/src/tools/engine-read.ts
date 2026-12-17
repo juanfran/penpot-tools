@@ -418,8 +418,10 @@ export function registerEngineReadTools(server: McpServer): void {
         ...(args.checks ? { checks: args.checks as LintCheck[] } : {}),
       });
       // integrity is about the file: every other page too, unless the call narrowed it
+      let allPages = false;
       if (args.checks?.includes('integrity' as LintCheck)) {
         const narrowed = !!(rootIds || args.pageId);
+        allPages = !narrowed && file.data.pages.length > 1;
         if (narrowed)
           res.notes = [
             ...(res.notes ?? []),
@@ -440,7 +442,7 @@ export function registerEngineReadTools(server: McpServer): void {
       // issues name layers, they do not show them: not a read of any layer
       noteRead(ctx, file.id, file.revn, { file: true });
       const head = [
-        `lint: ${res.issues.length} issue(s) in ${res.checked} layer(s) · page "${pageName(file, pageId)}"${rootIds ? ` · ${rootIds.length} subtree(s)` : ''} · revn ${file.revn}`,
+        `lint: ${res.issues.length} issue(s) in ${res.checked} layer(s) · ${allPages ? `${file.data.pages.length} pages (integrity; the other checks: page "${pageName(file, pageId)}")` : `page "${pageName(file, pageId)}"`}${rootIds ? ` · ${rootIds.length} subtree(s)` : ''} · revn ${file.revn}`,
         ...(note ? [`note: ${note}`] : []),
         ...(res.notes ?? []).map((n) => `note: ${n}`),
       ];

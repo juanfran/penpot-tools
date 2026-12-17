@@ -169,12 +169,16 @@ export interface TokenHints {
   addToTheme: string;
   /** Turn a theme back on: `activate-theme`. */
   activateTheme: string;
+  /** Edit the tokens of library `id` (the tokens source), and use the file's own tokens again. */
+  editSource?: (id: string) => string;
 }
 
 export const MCP_TOKEN_HINTS: TokenHints = {
   activate: 'activate: true',
   addToTheme: 'update-theme {theme, addSets}',
   activateTheme: 'activate-theme',
+  editSource: (id) =>
+    `they are edited in that file (tokens with fileId:"${id}"), or the file uses its own tokens again with set-source {library: null}`,
 };
 
 export interface PlanTokensOptions {
@@ -267,13 +271,13 @@ const STATUS_OPS = new Set([
  * it can still switch its active themes and sets. A source that cannot be
  * read cannot be switched in either.
  */
-function checkEditable(b: PlanBuilder, op: TokenOp): void {
+function checkEditable(b: PlanBuilder, op: TokenOp, hints: TokenHints = MCP_TOKEN_HINTS): void {
   const sourceId = tokensSourceId(b.work);
   if (!sourceId || op.op === 'set-source') return;
   const where = tokenSourceLabel(b.work);
   if (!STATUS_OPS.has(op.op))
     b.fail(
-      `this file takes its tokens from ${where} (its tokens source): they are edited in that file (tokens with fileId:"${sourceId}"), or the file uses its own tokens again with set-source {library: null}. Here only the active themes and sets can change.`,
+      `this file takes its tokens from ${where} (its tokens source): ${(hints.editSource ?? MCP_TOKEN_HINTS.editSource!)(sourceId)}. Here only the active themes and sets can change.`,
     );
   const problem = tokenSourceProblem(b.work);
   if (problem) b.fail(`the file's tokens cannot be read: ${problem}`);
@@ -453,7 +457,7 @@ function runOp(
   hints: TokenHints,
   opts: PlanTokensOptions = {},
 ): boolean {
-  checkEditable(b, op);
+  checkEditable(b, op, hints);
   switch (op.op) {
     case 'set-source':
       return setSource(b, op.library, opts.linkedLibraries, opts.indirectLibraries);

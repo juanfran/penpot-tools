@@ -56,6 +56,7 @@ import { compareComponents, compareTrees, IdMap } from './twins.ts';
 import './sync.conformance.ts';
 import './library-sync.conformance.ts';
 import './placement.conformance.ts';
+import './new-ops.conformance.ts';
 import { sweepStale, trackFiles } from './cleanup.ts';
 
 const CONF = conformanceEnv();

@@ -80,6 +80,15 @@ describe('reading a file whose tokens source is a linked library', () => {
     expect(res.text).not.toContain('set "local"');
   });
 
+  it('get_page_tokens says when the source library is no longer linked', async () => {
+    const k = kit();
+    usingLibrary(k);
+    h = await createTestServer({ files: [k.file, k.lib] });
+    const res = await h.callTool('get_page_tokens', { fileId: k.file.id });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/is not linked to this file any more/);
+  });
+
   it('get_html resolves var(--bg) through the source library', async () => {
     const k = kit();
     usingLibrary(k);

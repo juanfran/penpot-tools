@@ -154,6 +154,10 @@ export async function trashReport(ctx: EngineContext, teamId: string): Promise<s
   const lines = [`# Trash of team "${team.name}" ${teamId}`];
   if (!rows.length) return [...lines, '(empty)'].join('\n');
   const when = (iso?: string) => (iso ? `${iso.slice(0, 10)}` : '?');
+  // bounded: a team's trash can hold thousands of files
+  const PER_PROJECT = 20;
+  const TOTAL = 200;
+  let shown = 0;
   const byProject = new Map<string, typeof rows>();
   for (const r of rows) byProject.set(r.projectId, [...(byProject.get(r.projectId) ?? []), r]);
   for (const [pid, files] of byProject) {
@@ -162,9 +166,15 @@ export async function trashReport(ctx: EngineContext, teamId: string): Promise<s
     lines.push(
       `  project "${p?.name ?? '?'}" ${pid}${deleted ? ` · deleted (purged ${when(p?.deletedAt ?? undefined)}): pages({ops:[{op:"restore-project", projectId:"${pid}"}]}) restores it with its ${files.length} file(s)` : ''}`,
     );
-    for (const f of files)
+    const room = Math.max(0, Math.min(PER_PROJECT, TOTAL - shown));
+    shown += Math.min(room, files.length);
+    for (const f of files.slice(0, room))
       lines.push(
         `    "${f.name}" ${f.id} · purged ${when(f.willBeDeletedAt ?? (deleted ? (p?.deletedAt ?? undefined) : undefined))}${deleted ? '' : ` · pages({fileId:"${f.id}", ops:[{op:"restore-file"}]})`}`,
+      );
+    if (files.length > room)
+      lines.push(
+        `    … ${files.length - room} more file(s) of this project in the trash${deleted ? ' (restore-project brings them all back)' : ''}`,
       );
   }
   return lines.join('\n');

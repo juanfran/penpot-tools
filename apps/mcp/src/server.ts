@@ -7,6 +7,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { Page } from '@penpot-tools/converter/types';
+import { fileLibraries, tokensSourceId } from '@penpot-tools/penpot-edit';
 import { convertPageToCode, convertShapeToCode, getPageTokens } from './convert.ts';
 import {
   commentsSection,
@@ -823,9 +824,20 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
       // tokens and library assets, not the page's layers
       noteRead(ctx, file.id, file.revn, { library: true });
       const firstPage = !ids.pageId && file.data.pages.length > 1;
+      // a source Penpot no longer reads: the file's library unlinked since
+      const sourceId = tokensSourceId(file);
+      let unlinked = '';
+      if (sourceId && ctx.client.getFileLibraries) {
+        const linked = await fileLibraries(
+          ctx.client as Parameters<typeof fileLibraries>[0],
+          file.id,
+        ).catch(() => undefined);
+        if (linked && !linked.some((l) => l.id === sourceId && !l.indirect))
+          unlinked = `\nnote: the tokens source, library ${sourceId}, is not linked to this file any more: library {op:"link", library:"${sourceId}"} links it back, or tokens {op:"set-source", library:null} makes the file use its own tokens`;
+      }
       const text = [
         `# Tokens — file "${file.name}" · page "${bundle.pageName}"${firstPage ? ' (first page; pageId for another)' : ''} · revn ${file.revn}`,
-        '\n## Library\n' + librarySummary(file),
+        '\n## Library\n' + librarySummary(file) + unlinked,
         css ? '\n## Applied on the page (CSS, resolved values)\n```css\n' + css + '\n```' : '',
         bundle.tokens.length
           ? '\n## Usages (token value — attribute ×layers)\n' +

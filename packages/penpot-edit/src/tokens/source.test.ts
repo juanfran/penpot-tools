@@ -279,4 +279,26 @@ describe('set-source', () => {
     expect(w).toContain(`fileId:"${k.lib.id}"`);
     expect(w).not.toMatch(/create the token again|import undone/);
   });
+
+  it("the refusal speaks the caller's interface (hints.editSource)", () => {
+    const k = kit();
+    const viaLib = applied(
+      k.file,
+      plan(k, k.file, { op: 'set-source', library: k.lib.id }).changes,
+    );
+    expect(() =>
+      planTokens(
+        viaLib,
+        { op: 'create-token', name: 'x', type: 'color', value: '#000' },
+        {
+          hints: {
+            activate: '--activate',
+            addToTheme: '-',
+            activateTheme: '-',
+            editSource: (id) => `sync into --file ${id}`,
+          },
+        },
+      ),
+    ).toThrow(new RegExp(`sync into --file ${k.lib.id}`));
+  });
 });

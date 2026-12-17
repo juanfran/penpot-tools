@@ -60,3 +60,16 @@ describe('inline style and a rule on the same svg', () => {
     expect(p['strokes']?.[0]?.strokeColor).toBe('#8f9da3');
   });
 });
+
+describe('a <style> inside the svg with a selector the svg parser does not read', () => {
+  it('the browser applied it: the value is kept and no "ignored" warning is given', async () => {
+    const built = await buildShapesFromHtml(
+      `<svg class="q" data-name="Icon" width="24" height="24" viewBox="0 0 24 24"><style>.q{stroke:#8f9da3;fill:none} .q path{stroke-width:3}</style>${PATH}</svg>`,
+      { pageId: PAGE },
+    );
+    const p = built.shapes.find((s) => s.type === 'path') as Record<string, any>;
+    expect(p['strokes']?.[0]?.strokeColor).toBe('#8f9da3');
+    expect(p['strokes']?.[0]?.strokeWidth).toBe(3);
+    expect(built.warnings.join('\n')).not.toMatch(/unsupported CSS selector/);
+  });
+});

@@ -355,6 +355,26 @@ export const WALKER_SOURCE = `
       dst[i].setAttribute('style', (base && base[base.length - 1] !== ';' ? base + ';' : base) + decls.join(';'));
       changed = true;
     });
+    // a rule of the svg's own <style> that only paints is now in every
+    // element it matched: left in, the builder's simpler selector support
+    // would report it as ignored though the browser applied it
+    const dstStyles = Array.from(clone.querySelectorAll('style'));
+    Array.from(svg.querySelectorAll('style')).forEach((st, i) => {
+      const sheet = st.sheet;
+      const dst = dstStyles[i];
+      if (!sheet || !dst) return;
+      const keep = [];
+      let dropped = false;
+      for (const r of Array.from(sheet.cssRules)) {
+        const props = r.type === 1 ? Array.from(r.style) : [];
+        if (props.length && props.every((p) => SVG_PAINT.indexOf(p) >= 0)) dropped = true;
+        else keep.push(r.cssText);
+      }
+      if (!dropped) return;
+      if (keep.length) dst.textContent = keep.join(' ');
+      else dst.remove();
+      changed = true;
+    });
     return changed ? clone.outerHTML : svg.outerHTML;
   }
   function authoredOf(el) {
