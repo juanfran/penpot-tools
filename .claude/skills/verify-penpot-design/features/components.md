@@ -374,3 +374,27 @@ Gotchas:
   texts too; tokens the file lacks keep the main's value and are warned with
   the layer. Only the new layers change (`objdiff`). Proof run 2026-12-16,
   `150ed71`: PASS.
+
+Independent verifier run (2026-12-17, `0928159`, evidence `tmp/verify/juan-token-management-fix/0928159/`, runs
+`20261217-110943-p1`, `20261217-111623-p1b` (fixtures `fx/p1-seed.json`,
+`fx/p1b-seed.json`, `fx/p1b-steps.json`) and `20261217-105916-app`):
+
+- PASS: annotate set / edit / remove (`null`) / unchanged, unicode kept,
+  `list_assets` shows it, a variant annotated, unknown component refused.
+- PASS: duplicate makes a new component (same name and annotation, main
+  50 px right); a variant becomes `Tone=Value 3` with the name-ignored
+  warning.
+- PASS: update-main pushes fills, radius and text to the main, clears the
+  copy's touched, the other copy follows; a copy renamed by `data-name`
+  renames the main and the component too (Penpot's
+  `generate-sync-shape-inverse` does, `rename?` on `:name-group`), so
+  a later `${shape:<name>}` is ambiguous. A library copy is refused with
+  where to edit; a non-copy is refused. `EDITOR PASS`.
+- PASS: library copies in a Dark consumer (instantiate, swap to Card B,
+  switch-variant Chip Info → Warn, write_markup `data-component` with a
+  nested copy) take the consumer's values, texts and nested copies too;
+  `objdiff` lists only the new layers; a token the file lacks keeps the
+  main's value, warned. Renders `render-markup-row.png`.
+- No editor-oracle conformance case pins update-main, duplicate or the copy
+  token values of swap / switch-variant (only the tokens-source suite's
+  instantiate).

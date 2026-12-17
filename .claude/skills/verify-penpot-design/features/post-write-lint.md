@@ -90,3 +90,12 @@ Gotchas:
 {checks:["integrity"]}` says `0 issue(s) … page "Page 1"` and its note
   does not say other pages were not checked; with `pageId` of `P2` it
   reports `parent-not-found`.
+- Independent verifier run (2026-12-17, `0928159`, run
+  `tmp/verify/juan-token-management-fix/0928159/20261217-110943-p1`, seed `npx tsx <evidence>/corrupt.mts <fileId>
+'<changes json>'`): a missing parent on page P2, a missing shapeRef and a
+  missing componentId on Page 1 are all reported by `checks:["integrity"]`
+  without `pageId`; with `pageId` it says "this page only": PASS. The
+  header still says `page "Page 1"` (low). A variant main whose own
+  `variantId` points nowhere is not reported (Penpot's
+  `main-instance-invalid-variant-id` checks the shape's `variantId`; ours
+  checks the component's) and the "not checked" note does not say so (low).

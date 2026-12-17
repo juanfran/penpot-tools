@@ -355,3 +355,41 @@ the editor's Tokens panel, as a designer would):
 - Low: undoing the token switch of `library unlink` makes the file's source
   a library it no longer links, without a warning; the missing-token warning
   ends with "or create the token again" when tokens cannot be created here.
+
+Independent verifier run (2026-12-17, `0928159`, Penpot 2.19.5, evidence
+`tmp/verify/juan-token-management-fix/0928159/`; fixtures `fx/lib-tokens.json`, `fx/lib-components.json`
+(Badge, Card with a nested Badge, Card B, variant set Chip), `fx/app-seed.json`
+(link, own set `local` + theme Brand/A, Screen, a Card copy, page Second);
+`node <evidence>/dump.cjs <snapshot>` prints source, status, own status and
+every layer's fills / text fills / font size / padding / geometry / tokens
+on every page; `node <evidence>/objdiff.cjs a.json b.json` the objects a
+write added / changed; `node <evidence>/concurrent.mjs <runDir> '<steps>'`
+two MCP sessions; `node <evidence>/editor-tokens.mjs <runDir> <png>` the
+editor's Tokens panel). Runs `20261217-105637-lib`, `20261217-105916-app`,
+`…-110544-notok`, `…-110544-chain`, `…-110545-unlinked`,
+`…-110545-transitive`, `…-111804-big`:
+
+- PASS: set-source by name (dryRun first: revn and journal unchanged), the
+  library's Light status copied, own status kept aside; both pages
+  re-applied (padding re-flows Screen / Card / P2 panel, 16 px re-wraps the
+  texts); `get_page_tokens` starts with `tokens source: library "…"`;
+  css / tailwind / dtcg exports and `get_html` `var(--…)` show the
+  source's values; lint `stale-token-value` compares with the source
+  (library `color.bg` edited → 3 layers flagged). Dark in the consumer:
+  render dark, `EDITOR PASS`, the editor's Tokens panel shows "Fuente:
+  <library>" with Mode / Dark, the editor changed nothing (revn), library
+  revn unchanged. 9 writes undone newest first: `objdiff own undone` empty.
+- PASS: token / set / theme / group edits and import refused (revn
+  unchanged), CLI `tokens sync` too; activate / deactivate set or theme
+  allowed; refusals for an unlinked, token-less or chained library; a
+  library linked only through another one names `library link`, which
+  then links it; a status change by session B refuses session A's
+  set-source (file precondition on `tokensStatus`); `library unlink` of
+  the source switches back first; undoing that switch warns that the
+  library is no longer linked; set-source to the current source writes
+  nothing.
+- 1000 token-bound layers: set-source in 16 s, answer 5 KB. Cells of a
+  wrapping auto-height row collapse to 0.01 px on that relayout, the same
+  as an own `update-token` does (not caused by the source).
+- Low: the CLI `tokens sync` refusal names MCP calls (`tokens with
+fileId`, `set-source {library: null}`), not CLI commands.

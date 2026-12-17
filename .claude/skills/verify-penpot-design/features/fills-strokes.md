@@ -204,3 +204,9 @@ fills` with a gradient and no `fillOpacity` stores none (renders fine on
   `.c path{…}`, a class on a `<circle>`): stored and rendered as the inline
   `style` equivalent (stroke, no fill, width scaled by the viewBox). Proof
   run 2026-12-16, `150ed71`, run `20261216-113323-svgclass`: PASS.
+- Independent verifier run (2026-12-17, `0928159`, run
+  `tmp/verify/juan-token-management-fix/0928159/20261217-111527-svgclass`): class on the `<svg>`, classes on its
+  path / rect, `<style>` inside the `<svg>`: stroke kept, no fill, render
+  matches the inline version, `EDITOR PASS`. `.q path{stroke-width:3}`
+  is applied (stored width 6 at 2x) although the answer warns it was
+  ignored (low).

@@ -133,3 +133,12 @@ Gotchas:
   warned (no effect outside a board); a string is refused; the editable
   markup does not show it.
 - Proof run 2026-12-16, `150ed71`: PASS.
+
+Independent verifier run (2026-12-17, `0928159`, run
+`tmp/verify/juan-token-management-fix/0928159/20261217-111252-p2`): align left / vcenter (box of the layers),
+distribute (equal gaps, outer kept), one layer to its parent, an absolute
+layer in a flex board aligned, flex items left in place (warned), a page-
+level layer alone refused, 2 layers for distribute refused, dryRun by
+selector, undo: PASS; `EDITOR PASS`. `fixedScroll` (run
+`20261217-110943-p1`): stored, the same call again writes nothing, not
+shown by `get_html`.

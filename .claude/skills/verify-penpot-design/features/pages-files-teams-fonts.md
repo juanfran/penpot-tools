@@ -212,3 +212,9 @@ Gotchas:
   `restore-project` call; `restore-project` brings back the project and both
   files (dryRun lists them); a second call says nothing to restore.
   `delete-project`'s answer still points at `restore-file` (low).
+- Independent verifier run (2026-12-17, `0928159`, run
+  `tmp/verify/juan-token-management-fix/0928159/20261217-110943-p1`): pin / pin again / unpin / unpin again / dryRun
+  all agree with `get-projects` `isPinned`: PASS (fixed). Trash listing,
+  restore-project (dryRun, real, again) and `delete-project` naming
+  `restore-project`: PASS. `list_files {trashOf}` has no size limit: 17.7 KB
+  for ~110 trashed files (low).
