@@ -218,3 +218,10 @@ Gotchas:
   restore-project (dryRun, real, again) and `delete-project` naming
   `restore-project`: PASS. `list_files {trashOf}` has no size limit: 17.7 KB
   for ~110 trashed files (low).
+- Independent verifier run (2026-12-17, `1331faa`, run
+  `tmp/verify/juan-token-management-fix/1331faa/20261217-125451-pages`): pin /
+  pin again / unpin agree with `get-projects` `isPinned`; delete-project →
+  `list_files {trashOf}` (20 files a project, "… N more", 15 KB) →
+  restore-project (project and file back) → again "nothing restored"; an
+  unknown project id explained: PASS. A non-uuid project id answers
+  `Penpot refused get-project (HTTP 400 params-validation)` (low).

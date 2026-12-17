@@ -99,3 +99,10 @@ Gotchas:
   `variantId` points nowhere is not reported (Penpot's
   `main-instance-invalid-variant-id` checks the shape's `variantId`; ours
   checks the component's) and the "not checked" note does not say so (low).
+- Independent verifier run (2026-12-17, `1331faa`, run
+  `tmp/verify/juan-token-management-fix/1331faa/20261217-124926-p1`): a parent
+  missing on page P2, a variant main's own `variantId` pointing nowhere
+  (`main-instance-invalid-variant-id`) and a copy of an unknown component
+  (`component-not-found`), stored by a second actor with `corrupt.mts`: all
+  three reported; header `2 pages (integrity; the other checks: page …)`;
+  with `pageId` "this page only"; revn unchanged: PASS.

@@ -398,3 +398,26 @@ Independent verifier run (2026-12-17, `0928159`, evidence `tmp/verify/juan-token
 - No editor-oracle conformance case pins update-main, duplicate or the copy
   token values of swap / switch-variant (only the tokens-source suite's
   instantiate).
+
+Independent verifier run (2026-12-17, `1331faa`, runs `20261217-124926-p1`
+(seed `fx/p1-seed.json`), `20261217-123854-app`, `20261217-124800-plain`, in
+`tmp/verify/juan-token-management-fix/1331faa/`):
+
+- PASS: annotate set / edit / unchanged / `null` / `""` (removed, warned),
+  unicode kept, `list_assets` shows it; a set name without `variant` takes the
+  default variant (warned). Duplicate: new component and main at +width+50
+  (Penpot's delta), annotation copied; a variant becomes `Tone=Value N` with
+  the name ignored (warned); a name shared by two components is refused with
+  both ids.
+- PASS: update-main (dryRun revn unchanged; fills, radius, name pushed; the
+  component renamed after a `data-name` copy, as Penpot; other copy follows;
+  undo restores everything but `modifiedAt`); library copy and non-copy
+  refused. A copy missing a child (deleted by a second actor through the API):
+  warned "not pushed", but the write re-creates the child in the copy and the
+  diff says `0 created` (low).
+- Low: duplicating a variant drops its annotation; Penpot's `add-new-variant`
+  goes through `generate-duplicate-component`, which copies it.
+- PASS: copies in a Dark consumer of a Light library (instantiate, swap Badge →
+  Card B on page Second, switch-variant Chip, `data-component` Card + Chip)
+  and in an own-Dark-theme file; `align-self:stretch` library copies inside
+  `data-variants` fill (bug 2 not reproduced at this head either).

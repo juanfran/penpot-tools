@@ -393,3 +393,41 @@ editor's Tokens panel). Runs `20261217-105637-lib`, `20261217-105916-app`,
   as an own `update-token` does (not caused by the source).
 - Low: the CLI `tokens sync` refusal names MCP calls (`tokens with
 fileId`, `set-source {library: null}`), not CLI commands.
+
+Independent verifier run (2026-12-17, `1331faa`, Penpot 2.19.5, evidence
+`tmp/verify/juan-token-management-fix/1331faa/`; fixtures `fx/lib-tokens.json`,
+`fx/lib-components.json` (Badge, Card with a nested Badge, Card B, variant set
+Chip; Swatch with `color.libonly` added later), `fx/app-seed.json` (link, own
+set `local` + theme Brand/A, Screen, a Card copy; page Second with a wrapping
+text and a Badge copy added by `ppv mcp`), `fx/plain-seed.json` (own Mode/Light
+
+- Mode/Dark with Dark active, no `color.libonly`); helpers copied from the
+  `0928159` run (`dump.cjs`, `objdiff.cjs`, `concurrent.mjs`, `editor-tokens.mjs`,
+  `editor-theme.mjs`, `rpc.mjs`, `corrupt.mts`) plus `revn.mjs <fileId>…` (stored
+  revn). Runs `20261217-123830-lib`, `…-123854-app`, `…-124510-notok`,
+  `…-124511-chain`, `…-124535-consumer2`, `…-124800-plain`, `…-125821-big`,
+  `…-125907-bigmcp`, `…-125910-bigeditor`:
+
+* PASS: the whole journey (dryRun → set-source by name → Dark in the consumer
+  → stored file, render, `EDITOR PASS` with the Tokens panel on "Fuente: <lib>"
+  / Mode / Dark, revn unchanged by the editor, library revn unchanged →
+  copies → undo newest first: `objdiff own undone` empty). Set-source by id and
+  by the file's own id; out-of-order undo of set-source re-flows texts too.
+* PASS: every token / set / theme edit and import refused (revn unchanged),
+  activation and `apply` of a source token allowed; refusals (unlinked, no own
+  tokens, chained, only through another library, ambiguous name lists ids);
+  CLI `tokens sync` refusal now names `--file`; session B's status change
+  refuses session A's set-source; `library unlink` of the source switches
+  back first; lint `stale-token-value` / `untokenized-value` and the css /
+  tailwind / dtcg exports follow the source.
+* Copies (instantiate, swap, switch-variant, `data-component`) take the file's
+  values under a source and with own Dark themes; a token the file lacks keeps
+  the main's value, warned; only new layers in `objdiff`.
+* Low: after undoing an unlink, the source is a library the file no longer
+  links; get_page_tokens notes it, but a later `activate-theme` re-applies the
+  unlinked library's values with no warning, while Penpot's editor shows no
+  themes or sets at all for that file (`editor-tokens-unlinked-source.png`).
+* Wrapping flex grid: switching to Dark collapses fill-height cells to
+  0.01 px; Penpot's own editor switching the same theme does the same
+  (`20261217-125910-bigeditor/editor-dark.png` vs the MCP's snapshot): not
+  caused by the source.

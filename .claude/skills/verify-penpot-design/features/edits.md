@@ -142,3 +142,12 @@ level layer alone refused, 2 layers for distribute refused, dryRun by
 selector, undo: PASS; `EDITOR PASS`. `fixedScroll` (run
 `20261217-110943-p1`): stored, the same call again writes nothing, not
 shown by `get_html`.
+
+Independent verifier run (2026-12-17, `1331faa`, run
+`tmp/verify/juan-token-management-fix/1331faa/20261217-124926-p1`): distribute
+horizontal (A2 to 926: equal 95 px gaps), align bottom (box of the three),
+one layer vcenter to its parent board, flex items left in place (warned), an
+absolute item aligned right inside its flex board, a page-level layer alone and
+2-layer distribute refused: PASS. `fixedScroll` stored, again = nothing to
+write, top-level warned, string refused, editable round trip writes nothing:
+PASS.

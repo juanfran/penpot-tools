@@ -210,3 +210,7 @@ fills` with a gradient and no `fillOpacity` stores none (renders fine on
   matches the inline version, `EDITOR PASS`. `.q path{stroke-width:3}`
   is applied (stored width 6 at 2x) although the answer warns it was
   ignored (low).
+- Independent verifier run (2026-12-17, `1331faa`, run
+  `tmp/verify/juan-token-management-fix/1331faa/20261217-125659-svgclass`,
+  `fx/svg-args.json`): stroke kept, no fill, width scaled; `.q path{stroke-width:3}`
+  applied with no "unsupported selector" warning; render and `EDITOR PASS`: PASS.
