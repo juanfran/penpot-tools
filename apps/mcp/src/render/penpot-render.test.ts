@@ -12,6 +12,8 @@ import {
   fitToMaxSize,
   isMeaningfulFailure,
   layoutObjects,
+  limitText,
+  renderLimit,
   paintOrder,
   parsePenpotLocation,
   parseViewBox,
@@ -258,6 +260,21 @@ describe('fitToMaxSize', () => {
     expect(r.effectiveScale).toBeCloseTo(0.625);
     const tall = fitToMaxSize(400, 3000, 1, { width: 1600, height: 2000 });
     expect([tall.pixelWidth, tall.pixelHeight]).toEqual([267, 2000]);
+  });
+
+  it('caps from the options: maxSize bounds both axes, the smaller cap wins per axis', () => {
+    expect(renderLimit({})).toBeUndefined();
+    expect(renderLimit({ maxSize: 200 })).toEqual({ width: 200, height: 200 });
+    expect(renderLimit({ maxWidth: 800, maxHeight: 2000 })).toEqual({ width: 800, height: 2000 });
+    expect(renderLimit({ maxSize: 500, maxWidth: 800 })).toEqual({ width: 500, height: 500 });
+    expect(renderLimit({ maxHeight: 300 })).toEqual({ height: 300 });
+  });
+
+  it('the shrink note names the options the caller set', () => {
+    expect(limitText({ maxSize: 200 })).toBe('maxSize 200');
+    expect(limitText({ maxWidth: 800, maxHeight: 2000 })).toBe('maxWidth 800 × maxHeight 2000');
+    expect(limitText({ maxSize: 500, maxHeight: 300 })).toBe('maxSize 500 × maxHeight 300');
+    expect(limitText({})).toBe('the size caps');
   });
 
   it('throws too-large past the PNG limits', () => {
