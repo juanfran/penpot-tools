@@ -382,6 +382,38 @@ export function fitToMaxSize(
   return { fit, effectiveScale: scale * fit, pixelWidth, pixelHeight };
 }
 
+/** The size caps a caller can set on a render, in device px. */
+export interface RenderCaps {
+  /** Largest side. */
+  maxSize?: number;
+  maxWidth?: number;
+  maxHeight?: number;
+}
+
+/** The PNG caps of `caps`: per axis, the smaller of `maxSize` and `maxWidth` / `maxHeight`. */
+export function renderLimit(caps: RenderCaps): RenderLimit | undefined {
+  const min = (a?: number, b?: number) =>
+    a === undefined ? b : b === undefined ? a : Math.min(a, b);
+  const width = min(caps.maxSize, caps.maxWidth);
+  const height = min(caps.maxSize, caps.maxHeight);
+  if (width === undefined && height === undefined) return undefined;
+  return {
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+  };
+}
+
+/**
+ * The caps the caller set, by option name (`maxSize 200`, `maxWidth 800 ×
+ * maxHeight 2000`), for the shrink warning: it names what to raise.
+ */
+export function limitText(caps: RenderCaps): string {
+  const set = (['maxSize', 'maxWidth', 'maxHeight'] as const)
+    .filter((k) => caps[k] !== undefined)
+    .map((k) => `${k} ${caps[k]}`);
+  return set.length ? set.join(' × ') : 'the size caps';
+}
+
 /** Width and height from a PNG's IHDR chunk. */
 export function readPngSize(png: Uint8Array): { width: number; height: number } {
   const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];

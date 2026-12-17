@@ -37,6 +37,7 @@ import {
   type Uuid,
 } from '@penpot-tools/penpot-edit';
 import { callTarget } from '../../call-notices.ts';
+import { UUID_RE } from '@penpot-tools/penpot-model';
 import { rpcEventStream } from '../../penpot-api.ts';
 import { engine, forgetFontCatalog, type EngineContext } from '../../runtime.ts';
 import { fileRestored, forgetFile, noteAgentWrite } from '../../session.ts';
@@ -64,6 +65,9 @@ export const FILE_OPS = new Set([
   'create-project',
   'rename-project',
   'delete-project',
+  'restore-project',
+  'pin-project',
+  'unpin-project',
   'create-team',
   'rename-team',
   'delete-team',
@@ -114,6 +118,12 @@ const when = (iso: unknown) =>
 
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
+/** A projectId that cannot be one: refused here, not by Penpot's HTTP 400. */
+const notProjectId = (op: Op, projectId: string) =>
+  fail(
+    `pages: ${op.op}: projectId ${JSON.stringify(projectId)} is not a project id: list_files lists them (list_files({trashOf: teamId}) the deleted ones).`,
+  );
+
 export async function runFileOp(
   op: Op,
   fileIdArg: string | undefined,
@@ -138,6 +148,11 @@ export async function runFileOp(
       return renameProject(op, dryRun);
     case 'delete-project':
       return deleteProject(op, dryRun);
+    case 'restore-project':
+      return restoreProject(op, dryRun);
+    case 'pin-project':
+    case 'unpin-project':
+      return pinProject(op, dryRun, op.op === 'pin-project');
     case 'create-team':
       return createTeam(op, dryRun);
     case 'rename-team':
@@ -157,6 +172,7 @@ async function createFile(op: Op, fileIdArg: string | undefined, dryRun: boolean
   const name = text(op['name']);
   if (!name) return fail('pages: create-file needs a non-empty name.');
   let projectId = typeof op['projectId'] === 'string' ? op['projectId'] : undefined;
+  if (projectId && !UUID_RE.test(projectId.trim())) return notProjectId(op, projectId);
   const ctx = await engine();
   if (!projectId) {
     // The file is gone (a stale viewer selection): never guess a project.
@@ -462,6 +478,7 @@ async function duplicateFile(op: Op, fileIdArg: string | undefined, dryRun: bool
 
 async function moveFile(op: Op, fileIdArg: string | undefined, dryRun: boolean | undefined) {
   const projectId = text(op['projectId']);
+  if (projectId && !UUID_RE.test(projectId)) return notProjectId(op, projectId);
   if (!projectId) return fail('pages: move-file needs projectId (list_files lists the projects).');
   const { ids, ctx, call } = await writeTarget(fileIdArg);
   const file = await ctx.store.get(ids.fileId as Uuid);
@@ -525,6 +542,8 @@ interface ProjectRow {
   name: string;
   teamId: string;
   isDefault?: boolean;
+  /** Pinned by the token's profile (`update-project-pin`). */
+  isPinned?: boolean;
   /** Set on a project in the trash (Penpot still lists it). */
   deletedAt?: string | null;
 }
@@ -601,6 +620,7 @@ async function createProject(op: Op, fileIdArg: string | undefined, dryRun: bool
 
 async function renameProject(op: Op, dryRun: boolean | undefined) {
   const projectId = text(op['projectId']);
+  if (projectId && !UUID_RE.test(projectId)) return notProjectId(op, projectId);
   const name = text(op['name']);
   if (!projectId || !name)
     return fail('pages: rename-project needs projectId and a non-empty name.');
@@ -617,6 +637,105 @@ async function renameProject(op: Op, dryRun: boolean | undefined) {
   await call('rename-project', { id: projectId, name });
   return ok(
     `pages: renamed project "${p.name}" ${projectId} to "${name}".${note} ${NOT_UNDOABLE}: rename-project with name ${JSON.stringify(p.name)} renames it back.`,
+  );
+}
+
+/**
+ * Pin / unpin a project in the dashboard's sidebar (Penpot
+ * `update-project-pin`): a setting of the token's profile, not of the
+ * project; anyone who can read the project may pin it.
+ */
+async function pinProject(op: Op, dryRun: boolean | undefined, pinned: boolean) {
+  const projectId = text(op['projectId']);
+  if (projectId && !UUID_RE.test(projectId)) return notProjectId(op, projectId);
+  if (!projectId) return fail(`pages: ${op.op} needs projectId.`);
+  const { call } = await account();
+  const p = await projectRow(call, projectId);
+  if (!p) return notListed(`project ${projectId}`);
+  const verb = pinned ? 'pin' : 'unpin';
+  // the pin is per profile: get-projects has it, get-project does not
+  const listed = (
+    await call<ProjectRow[]>('get-projects', { teamId: p.teamId }).catch(() => [] as ProjectRow[])
+  ).find((x) => x.id === projectId);
+  if (!!listed?.isPinned === pinned)
+    return ok(`pages: project "${p.name}" ${projectId} is already ${verb}ned; nothing changed.`);
+  if (dryRun) return ok(`pages: dry run: would ${verb} project "${p.name}" ${projectId}.`);
+  await call('update-project-pin', { teamId: p.teamId, id: projectId, isPinned: pinned });
+  return ok(
+    `pages: ${verb}ned project "${p.name}" ${projectId} (for the token's profile: the dashboard sidebar ${pinned ? 'lists it under Pinned' : 'no longer lists it under Pinned'}). ${NOT_UNDOABLE}: ${pinned ? 'unpin-project' : 'pin-project'} reverts it.`,
+  );
+}
+
+/**
+ * Restore a deleted project with its files (Penpot's dashboard "Restore
+ * project": `restore-deleted-team-files` with every trashed file of it,
+ * which also clears the project's deletion). Penpot restores projects only
+ * through their files: one with no file in the trash cannot be restored.
+ */
+async function restoreProject(op: Op, dryRun: boolean | undefined) {
+  const projectId = text(op['projectId']);
+  if (projectId && !UUID_RE.test(projectId)) return notProjectId(op, projectId);
+  if (!projectId)
+    return fail('pages: restore-project needs projectId (list_files({trashOf}) lists them).');
+  const token = await requireWriteToken();
+  const ctx = await engine(token);
+  const call = rpc(ctx);
+  const teams = await call<Array<{ id: string; name: string }>>('get-teams', {});
+  let found: { team: { id: string; name: string }; project: ProjectRow } | undefined;
+  for (const team of teams) {
+    const projects = await call<ProjectRow[]>('get-projects', { teamId: team.id }).catch(
+      () => [] as ProjectRow[],
+    );
+    const project = projects.find((x) => x.id === projectId);
+    if (project) {
+      found = { team, project };
+      break;
+    }
+  }
+  if (!found)
+    return fail(
+      `pages: restore-project: project ${projectId} is in none of the token's teams (purged, or another team's). list_files({trashOf: teamId}) lists a team's trash.`,
+    );
+  const { team, project } = found;
+  const rows = (await trashOf(call, team.id)).filter((r) => r.projectId === projectId);
+  if (!rows.length)
+    return project.deletedAt
+      ? fail(
+          `pages: restore-project: project "${project.name}" ${projectId} has no file in the trash, and Penpot restores a project only through its files (restore-deleted-team-files): it cannot be restored.`,
+        )
+      : ok(
+          `pages: project "${project.name}" ${projectId} is not deleted and none of its files is in the trash; nothing restored.`,
+        );
+  const what = `project "${project.name}" ${projectId}${project.deletedAt ? '' : ' (not deleted itself)'} and its ${rows.length} trashed file(s): ${names(rows.map((r) => ({ name: r.name ?? r.id })))}`;
+  if (dryRun) return ok(`pages: dry run: would restore ${what}.`);
+  const ids = rows.map((r) => r.id);
+  const restore = (list: string[]) =>
+    rpcEventStream(token, 'restore-deleted-team-files', { teamId: team.id, ids: list });
+  const settle = () => {
+    for (const id of ids) {
+      ctx.store.invalidate(id as Uuid);
+      fileRestored(id);
+      deletions.delete(id);
+    }
+  };
+  await restore(ids);
+  settle();
+  // Penpot's delete job of a recent deletion marks the files deleted again
+  // when it runs (as restore-file): check once and restore what it took back
+  const recent = rows.some((r) => (deletionAge(r) ?? Infinity) < RESTORE_WATCH.settleMs);
+  let again = '';
+  if (recent) {
+    await sleep(RESTORE_WATCH.confirmMs);
+    const back = new Set((await trashOf(call, team.id)).map((r) => r.id));
+    const lost = ids.filter((id) => back.has(id));
+    if (lost.length) {
+      await restore(lost);
+      settle();
+      again = ` Penpot's background delete job moved ${lost.length} of them back to the trash right after; they were restored again.`;
+    }
+  }
+  return ok(
+    `pages: restored ${what} (team "${team.name}").${again} ${NOT_UNDOABLE}: delete-project moves it back to the trash.`,
   );
 }
 
@@ -655,6 +774,7 @@ async function bulkDeleteRisks(
 
 async function deleteProject(op: Op, dryRun: boolean | undefined) {
   const projectId = text(op['projectId']);
+  if (projectId && !UUID_RE.test(projectId)) return notProjectId(op, projectId);
   if (!projectId) return fail('pages: delete-project needs projectId.');
   const { ctx, call } = await account();
   const p = await projectRow(call, projectId);
@@ -669,7 +789,7 @@ async function deleteProject(op: Op, dryRun: boolean | undefined) {
   const effect =
     `it moves ${what} and its ${files.length} file(s)${files.length ? ` (${names(files)})` : ''} to the team's trash, where Penpot purges them after the team's retention period` +
     (files.length
-      ? ' (restore-file on any of its files brings it back, with the project, until then)'
+      ? ' (restore-project brings it back with its files until then; restore-file one of them)'
       : ' (an empty project cannot be restored)');
   const confirmed = op['confirm'] === p.name;
   if (dryRun)
@@ -693,7 +813,7 @@ async function deleteProject(op: Op, dryRun: boolean | undefined) {
     `pages: deleted ${what}: it and its ${files.length} file(s) are in the team's trash until Penpot purges them.` +
       ` ${NOT_UNDOABLE}${
         files.length
-          ? `: pages({fileId:"${files[0]!.id}", ops:[{op:"restore-file"}]}) brings the project back with that file (its files: ${firstOfElided(
+          ? `: pages({ops:[{op:"restore-project", projectId:"${projectId}"}]}) brings it back with its files; pages({fileId:"${files[0]!.id}", ops:[{op:"restore-file"}]}) with that file only (its files: ${firstOfElided(
               files.map((f) => f.id),
               10,
             )})`

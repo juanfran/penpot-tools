@@ -23,12 +23,15 @@ export class LintContext {
   readonly inScope = new Set<string>();
   readonly issues: LintIssue[] = [];
   private readonly paths = new Map<string, string>();
+  /** Limited to subtrees (`rootIds`): checks of the whole page keep to them. */
+  readonly rootsGiven: boolean;
 
   constructor(
     readonly file: ReplicaFile,
     readonly pageId: Uuid,
     rootIds?: Uuid[],
   ) {
+    this.rootsGiven = !!rootIds?.length;
     const page = file.data.pagesIndex[pageId];
     if (!page) throw new Error(`lint: page ${pageId} not found in file ${file.id}`);
     this.objects = (page.objects ?? {}) as unknown as Record<string, Rec>;

@@ -346,3 +346,99 @@ libraryFileId`, unshared U, all in the run's project), `s2b-comp.mjs`,
   removed fully. Undo of `instantiate` after renaming the copy keeps it
   whole. The steer "delete it with edit delete" is refused once ("Pass
   force: true") then soft-deletes (`deleted: true`, validate clean).
+
+## Annotations, duplicates and library copies taking the file's tokens (ppv probe)
+
+Entry points: `components annotate {component, variant?, annotation|null}`,
+`components duplicate {component, variant?, name?}`, and the four ways a
+library copy lands (`instantiate`, `swap`, `switch-variant`,
+`write_markup` import `data-component`). Driven with `ppv mcp` (runs
+`20261216-112543-p1` and `20261216-111259-tsapp` in
+`tmp/verify/juan-token-management-fix/150ed71/`); stored file read with
+`node <evidence>/line.cjs` / `objdiff.cjs`, annotations with a one-line
+`node -e` over `snapshot-*.json` `data.components`.
+
+Gotchas:
+
+- Annotate: set / edit / remove (`null`) / unchanged (nothing to write);
+  > 300 chars stored whole and warned; `list_assets {kind:"components"}`
+  > shows it; a set name without variant annotates the default variant
+  > (warned).
+- Duplicate: a plain component becomes a new component with the same name
+  and annotation, its main next to the original (re-laid out inside a flex
+  parent); a variant becomes a new variant `Tone=Value 3` (Penpot's assets
+  panel offers no duplicate for variants). `name` is dropped silently for a
+  variant (low).
+- Copies of a library component in a consumer take the consumer's token
+  values (own tokens, or its tokens source in Dark), nested copies and
+  texts too; tokens the file lacks keep the main's value and are warned with
+  the layer. Only the new layers change (`objdiff`). Proof run 2026-12-16,
+  `150ed71`: PASS.
+
+Independent verifier run (2026-12-17, `0928159`, evidence `tmp/verify/juan-token-management-fix/0928159/`, runs
+`20261217-110943-p1`, `20261217-111623-p1b` (fixtures `fx/p1-seed.json`,
+`fx/p1b-seed.json`, `fx/p1b-steps.json`) and `20261217-105916-app`):
+
+- PASS: annotate set / edit / remove (`null`) / unchanged, unicode kept,
+  `list_assets` shows it, a variant annotated, unknown component refused.
+- PASS: duplicate makes a new component (same name and annotation, main
+  50 px right); a variant becomes `Tone=Value 3` with the name-ignored
+  warning.
+- PASS: update-main pushes fills, radius and text to the main, clears the
+  copy's touched, the other copy follows; a copy renamed by `data-name`
+  renames the main and the component too (Penpot's
+  `generate-sync-shape-inverse` does, `rename?` on `:name-group`), so
+  a later `${shape:<name>}` is ambiguous. A library copy is refused with
+  where to edit; a non-copy is refused. `EDITOR PASS`.
+- PASS: library copies in a Dark consumer (instantiate, swap to Card B,
+  switch-variant Chip Info → Warn, write_markup `data-component` with a
+  nested copy) take the consumer's values, texts and nested copies too;
+  `objdiff` lists only the new layers; a token the file lacks keeps the
+  main's value, warned. Renders `render-markup-row.png`.
+- No editor-oracle conformance case pins update-main, duplicate or the copy
+  token values of swap / switch-variant (only the tokens-source suite's
+  instantiate).
+
+Independent verifier run (2026-12-17, `1331faa`, runs `20261217-124926-p1`
+(seed `fx/p1-seed.json`), `20261217-123854-app`, `20261217-124800-plain`, in
+`tmp/verify/juan-token-management-fix/1331faa/`):
+
+- PASS: annotate set / edit / unchanged / `null` / `""` (removed, warned),
+  unicode kept, `list_assets` shows it; a set name without `variant` takes the
+  default variant (warned). Duplicate: new component and main at +width+50
+  (Penpot's delta), annotation copied; a variant becomes `Tone=Value N` with
+  the name ignored (warned); a name shared by two components is refused with
+  both ids.
+- PASS: update-main (dryRun revn unchanged; fills, radius, name pushed; the
+  component renamed after a `data-name` copy, as Penpot; other copy follows;
+  undo restores everything but `modifiedAt`); library copy and non-copy
+  refused. A copy missing a child (deleted by a second actor through the API):
+  warned "not pushed", but the write re-creates the child in the copy and the
+  diff says `0 created` (low).
+- Low: duplicating a variant drops its annotation; Penpot's `add-new-variant`
+  goes through `generate-duplicate-component`, which copies it.
+- PASS: copies in a Dark consumer of a Light library (instantiate, swap Badge →
+  Card B on page Second, switch-variant Chip, `data-component` Card + Chip)
+  and in an own-Dark-theme file; `align-self:stretch` library copies inside
+  `data-variants` fill (bug 2 not reproduced at this head either).
+
+Independent verifier run (2026-12-17, `ae3adb2`, run `20261217-173539-p1`
+(seed `fx/p1-seed.json`) in `tmp/verify/juan-token-management-fix/ae3adb2/`):
+
+- PASS: annotate (unicode) on a component and a variant, `list_assets
+{kind:"components"}` shows both; duplicating the annotated variant gives
+  `Tone=Value 3` with the annotation (fixed at this head), duplicate of
+  `Btn` a new main with the annotation.
+- PASS: update-main dryRun / real: fill pushed, the other copy follows, the
+  answer says the component is renamed to the copy's name (fixed at this
+  head; Penpot renames on a touched `name-group`). A copy whose child a
+  second actor deleted (`corrupt.mts` del-obj): warned "not pushed", the
+  diff now says `1 created` for the child the sync puts back (fixed).
+- Low: undoing that update-main does not bring back the childless copy: it
+  deletes the re-created child and creates another one (new id).
+- `annotate` with `libraryFileId` of a linked library answers `component
+"Card" not found … pass fileId for another` (the field is in the op's
+  schema).
+- Editor-oracle conformance cases (instantiate / swap copy tokens,
+  update-main, duplicate, annotate, align / distribute / fixedScroll) pass on
+  2.19.5 and 2.20.0 with `--require-oracle`.

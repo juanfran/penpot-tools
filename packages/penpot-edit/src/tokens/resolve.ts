@@ -13,6 +13,7 @@ import { camelCase } from './attributes.ts';
 import { colorToString, parseTokenColor } from './color.ts';
 import { evaluate, formatQuantity, MathError, type Quantity } from './math.ts';
 import { activeSets, effectiveStatus } from './status.ts';
+import { effectiveTokensLib } from './source.ts';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -106,7 +107,11 @@ export class TokenResolveError extends Error {
 
 /** Tokens of `file` in resolution order (see {@link ResolveOptions}). */
 export function tokensInScope(file: ReplicaFile, opts: ResolveOptions = {}): InputToken[] {
-  const lib: TokensLibModel = file.tokens ?? { sets: [], themes: [], activeThemes: [] };
+  const lib: TokensLibModel = effectiveTokensLib(file) ?? {
+    sets: [],
+    themes: [],
+    activeThemes: [],
+  };
   let sets = opts.scope === 'all' ? [...lib.sets] : activeSets(lib, effectiveStatus(file));
   if (opts.forceSetId && !sets.some((s) => s.id === opts.forceSetId)) {
     const forced = lib.sets.find((s) => s.id === opts.forceSetId);

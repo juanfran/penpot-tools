@@ -20,6 +20,9 @@ export {
 export {
   planCreateComponent,
   planRenameComponent,
+  planAnnotateComponent,
+  planDuplicateComponent,
+  ANNOTATION_MAX,
   planDeleteComponent,
   planRestoreComponent,
   layerRename,
@@ -36,6 +39,7 @@ export {
   type OverrideOptions,
 } from './overrides.ts';
 export { planSwap, type SwapOptions } from './swap.ts';
+export { planUpdateLibraryMain, planUpdateMain, type UpdateLibraryMainPlan } from './sync.ts';
 export {
   planCombineAsVariants,
   planCreateVariantSet,

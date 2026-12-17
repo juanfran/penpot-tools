@@ -31,6 +31,18 @@ export type Anchor =
   | 'bottom'
   | 'bottom-right';
 
+/** Penpot's align buttons (`align.cljc`): several layers to their bounds, one to its parent. */
+export interface AlignOp extends Target {
+  op: 'align';
+  to: 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom';
+}
+
+/** Penpot's distribute (`distribute-space`): equal space between 3+ layers. */
+export interface DistributeOp extends Target {
+  op: 'distribute';
+  axis: 'horizontal' | 'vertical';
+}
+
 export interface MoveOp extends Target {
   op: 'move';
   /** Relative move. */
@@ -260,6 +272,8 @@ export interface SetProps {
   r4?: number;
   constraintsH?: string;
   constraintsV?: string;
+  /** Penpot's "Fix when scrolling": stays put while its board scrolls in view mode. */
+  fixedScroll?: boolean;
   /** Replace a text's content, keeping the style of its first run. `\n` starts a paragraph. */
   text?: string;
   // text style, written into every paragraph and run of a text's content
@@ -378,6 +392,8 @@ export type EditOp =
   | CopyToPageOp
   | CopyToFileOp
   | MoveOp
+  | AlignOp
+  | DistributeOp
   | ResizeOp
   | RotateOp
   | FlipOp

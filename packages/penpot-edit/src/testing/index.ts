@@ -22,3 +22,4 @@ export {
   type ConformanceEnv,
 } from './conformance-env.ts';
 export { compareReplicas } from '../conformance/compare.ts';
+export { withTokens, textShape, type TokenSpec } from '../tokens/testing.ts';

@@ -283,3 +283,185 @@ file>` one MCP call with its answer, `npx tsx …/C/probes/tokstate.mts
   write undone after a later `edit set opacity` keeps the opacity. `undo`
   `dryRun` lists the revert, `revn` and journal unchanged. CLI `tokens sync`
   default / `--activate` / CLI `undo`: pass.
+
+## Tokens source: a linked library's tokens (ppv probe)
+
+A consumer file uses its library's tokens (`tokens set-source`): its active
+themes switch in the consumer, every layer of every page (library copies,
+their texts) follows, the library is never written, and undo brings the
+file's own tokens back exactly.
+
+- **Library run.** `R1=$($P new-run tokens-source-lib)`, then play: `tokens`
+  (`create-set` light / dark with `bg`, `ink`; `create-theme` Mode/Light,
+  Mode/Dark; `activate-theme` Mode/Light), `write_markup` import of a `Card`
+  with `background:var(--bg)` and two texts in `color:var(--ink)`,
+  `components create` on it, `library publish`.
+- **Consumer run.** `R2=$($P new-run tokens-source-app)`, then play: `library
+link` R1's file id, `tokens create-set local` (own `bg` #7b2222, `ink`
+  #00ff00), `write_markup` import of a `Screen` row with a `Panel` in
+  `var(--bg)`, `components instantiate` `Card` (`libraryFileId` R1's file,
+  `parent` Screen). The copy takes the consumer's own tokens (warning `3
+layer(s) of copy "Card" <id> take this file's token values`). `$P snapshot $R2 own`.
+- **Switch.** `$P mcp $R2 tokens '{"ops":[{"op":"set-source","library":"<R1 file name or id>"}]}'`
+  → `set-tokens-source`, `set-tokens-status`, `set-own-tokens-status` +
+  `mod-obj` on Panel, Card, its texts; `get_page_tokens` starts with `tokens
+source: library "…"`. Snapshot `source`, `$P render $R2 Screen source`
+  (white).
+- **Dark in the consumer.** `tokens activate-theme Mode/Dark` → snapshot
+  `dark`, render (dark), `$P editor $R2` (EDITOR PASS) and a snapshot after
+  it: the same revn (the editor changed nothing). R1's revn does not move.
+- **Undo** both writes (newest first): snapshot `undone` equals `own` in
+  `tokensSource`, `tokensStatus`, `ownTokensStatus` and every layer's fills,
+  content, applied tokens, geometry and touched.
+- **Copy in a Dark consumer of a Light library.** Switch again + Dark in one
+  call, then `components instantiate` Card: the new copy renders dark.
+
+Last run (2026-12-16, Penpot 2.19.5, uncommitted tree on fb8a794):
+`20261216-100829-tokens-source-lib` and `20261216-100908-tokens-source-app`
+in `tmp/verify/`: every step above as described (renders
+`render-source.png`, `render-dark.png`, `render-new-copy.png`; `editor.json`
+pass, 0 errors). Not an independent verifier run (nothing committed).
+
+Independent verifier run (2026-12-16, `150ed71`, evidence
+`tmp/verify/juan-token-management-fix/150ed71/`, runs `20261216-111142-tslib`
+and `20261216-111259-tsapp`; `node <evidence>/line.cjs <snapshot>` prints
+every layer's fills, text fills, font sizes, padding, geometry and applied
+tokens on every page; `node <evidence>/objdiff.cjs a.json b.json` lists the
+objects a write added / changed; `node <evidence>/concurrent.mjs <runDir>
+'<steps json>'` drives two MCP sessions A / B for concurrent-change probes;
+`node <evidence>/editor-theme.mjs <runDir> <out.png> Dark` picks a theme in
+the editor's Tokens panel, as a designer would):
+
+- PASS: set-source by name and by id, dryRun (revn, journal unchanged),
+  library status copied, own status kept aside and restored (by
+  `set-source null`, the file's own id, and `library unlink`), every layer
+  of both pages re-applied (padding re-flows the layouts, font-size the
+  texts), Dark in the consumer leaves the library's revn alone, render and
+  `EDITOR PASS`, undo of 9 writes newest first restores the stored file
+  object for object (`snapshot-own` vs `snapshot-undone`: 0 diffs).
+  Penpot's editor switching Light → Dark itself stores the same token
+  values as the MCP (its headless text layout leaves the 28 px title 20 px
+  high; the MCP's 35 px is the right one).
+- PASS: create / update / delete / rename-token, create / delete / rename /
+  move-set, create / update-theme and import-dtcg refused (`isError`, revn
+  unchanged), also from the CLI `tokens sync`; refusals for a not linked,
+  token-less or chained library; a status-only change by session B makes
+  session A's set-source fail its precondition on the file.
+- FAIL (medium): a library linked only through another linked library is
+  refused as "not linked … library {op:"link"} links it first", and
+  `library link` answers "already a library" without linking: the agent
+  cannot get out (after unlinking the source while a second linked library
+  links it).
+- Low: undoing the token switch of `library unlink` makes the file's source
+  a library it no longer links, without a warning; the missing-token warning
+  ends with "or create the token again" when tokens cannot be created here.
+
+Independent verifier run (2026-12-17, `0928159`, Penpot 2.19.5, evidence
+`tmp/verify/juan-token-management-fix/0928159/`; fixtures `fx/lib-tokens.json`, `fx/lib-components.json`
+(Badge, Card with a nested Badge, Card B, variant set Chip), `fx/app-seed.json`
+(link, own set `local` + theme Brand/A, Screen, a Card copy, page Second);
+`node <evidence>/dump.cjs <snapshot>` prints source, status, own status and
+every layer's fills / text fills / font size / padding / geometry / tokens
+on every page; `node <evidence>/objdiff.cjs a.json b.json` the objects a
+write added / changed; `node <evidence>/concurrent.mjs <runDir> '<steps>'`
+two MCP sessions; `node <evidence>/editor-tokens.mjs <runDir> <png>` the
+editor's Tokens panel). Runs `20261217-105637-lib`, `20261217-105916-app`,
+`…-110544-notok`, `…-110544-chain`, `…-110545-unlinked`,
+`…-110545-transitive`, `…-111804-big`:
+
+- PASS: set-source by name (dryRun first: revn and journal unchanged), the
+  library's Light status copied, own status kept aside; both pages
+  re-applied (padding re-flows Screen / Card / P2 panel, 16 px re-wraps the
+  texts); `get_page_tokens` starts with `tokens source: library "…"`;
+  css / tailwind / dtcg exports and `get_html` `var(--…)` show the
+  source's values; lint `stale-token-value` compares with the source
+  (library `color.bg` edited → 3 layers flagged). Dark in the consumer:
+  render dark, `EDITOR PASS`, the editor's Tokens panel shows "Fuente:
+  <library>" with Mode / Dark, the editor changed nothing (revn), library
+  revn unchanged. 9 writes undone newest first: `objdiff own undone` empty.
+- PASS: token / set / theme / group edits and import refused (revn
+  unchanged), CLI `tokens sync` too; activate / deactivate set or theme
+  allowed; refusals for an unlinked, token-less or chained library; a
+  library linked only through another one names `library link`, which
+  then links it; a status change by session B refuses session A's
+  set-source (file precondition on `tokensStatus`); `library unlink` of
+  the source switches back first; undoing that switch warns that the
+  library is no longer linked; set-source to the current source writes
+  nothing.
+- 1000 token-bound layers: set-source in 16 s, answer 5 KB. Cells of a
+  wrapping auto-height row collapse to 0.01 px on that relayout, the same
+  as an own `update-token` does (not caused by the source).
+- Low: the CLI `tokens sync` refusal names MCP calls (`tokens with
+fileId`, `set-source {library: null}`), not CLI commands.
+
+Independent verifier run (2026-12-17, `1331faa`, Penpot 2.19.5, evidence
+`tmp/verify/juan-token-management-fix/1331faa/`; fixtures `fx/lib-tokens.json`,
+`fx/lib-components.json` (Badge, Card with a nested Badge, Card B, variant set
+Chip; Swatch with `color.libonly` added later), `fx/app-seed.json` (link, own
+set `local` + theme Brand/A, Screen, a Card copy; page Second with a wrapping
+text and a Badge copy added by `ppv mcp`), `fx/plain-seed.json` (own Mode/Light
+
+- Mode/Dark with Dark active, no `color.libonly`); helpers copied from the
+  `0928159` run (`dump.cjs`, `objdiff.cjs`, `concurrent.mjs`, `editor-tokens.mjs`,
+  `editor-theme.mjs`, `rpc.mjs`, `corrupt.mts`) plus `revn.mjs <fileId>…` (stored
+  revn). Runs `20261217-123830-lib`, `…-123854-app`, `…-124510-notok`,
+  `…-124511-chain`, `…-124535-consumer2`, `…-124800-plain`, `…-125821-big`,
+  `…-125907-bigmcp`, `…-125910-bigeditor`:
+
+* PASS: the whole journey (dryRun → set-source by name → Dark in the consumer
+  → stored file, render, `EDITOR PASS` with the Tokens panel on "Fuente: <lib>"
+  / Mode / Dark, revn unchanged by the editor, library revn unchanged →
+  copies → undo newest first: `objdiff own undone` empty). Set-source by id and
+  by the file's own id; out-of-order undo of set-source re-flows texts too.
+* PASS: every token / set / theme edit and import refused (revn unchanged),
+  activation and `apply` of a source token allowed; refusals (unlinked, no own
+  tokens, chained, only through another library, ambiguous name lists ids);
+  CLI `tokens sync` refusal now names `--file`; session B's status change
+  refuses session A's set-source; `library unlink` of the source switches
+  back first; lint `stale-token-value` / `untokenized-value` and the css /
+  tailwind / dtcg exports follow the source.
+* Copies (instantiate, swap, switch-variant, `data-component`) take the file's
+  values under a source and with own Dark themes; a token the file lacks keeps
+  the main's value, warned; only new layers in `objdiff`.
+* Low: after undoing an unlink, the source is a library the file no longer
+  links; get_page_tokens notes it, but a later `activate-theme` re-applies the
+  unlinked library's values with no warning, while Penpot's editor shows no
+  themes or sets at all for that file (`editor-tokens-unlinked-source.png`).
+* Wrapping flex grid: switching to Dark collapses fill-height cells to
+  0.01 px; Penpot's own editor switching the same theme does the same
+  (`20261217-125910-bigeditor/editor-dark.png` vs the MCP's snapshot): not
+  caused by the source.
+
+Independent verifier run (2026-12-17, `ae3adb2`, Penpot 2.19.5 and 2.20.0,
+evidence `tmp/verify/juan-token-management-fix/ae3adb2/`; the `1331faa`
+fixtures and helpers copied there, `fx/app-seed.local.json` /
+`fx/plain-seed.local.json` with this run's library id; `latest-walk2.mjs
+<outDir>` is the 2.20.0 walk plus a Playwright editor check on :9102). Runs
+`20261217-172933-lib`, `…-172948-app` (page Second added with `pages
+create` + `write_markup` / `components instantiate` by `ppv mcp`),
+`…-173145-plain`, `…-173317-notok|chain|unlinked`, `…-173409-trans`:
+
+- PASS: the journey (dryRun: revn and journal unchanged → set-source by name
+  → status equals the library's ids → both pages re-applied, texts and
+  layouts re-flow → Dark → render dark, `EDITOR PASS`, Tokens panel "Fuente:
+  <lib>" / Mode / Dark, revn unchanged by the editor, library revn unchanged
+  → undo newest first: `objdiff own undone` empty). On 2.20.0 the same walk:
+  editor 0 errors, Tokens panel on the source / Mode / Dark, undo round trip
+  equal.
+- PASS: refusals (unlinked, by unknown name or id, no own tokens, chained,
+  only through another library then `library link` + set-source), every
+  token / set / theme edit and `import-dtcg` refused naming the library,
+  CLI `tokens sync` refused with `--file <lib>`; activate / deactivate set
+  allowed; session B's status change refuses session A's set-source.
+- PASS (new at this head): after undoing the switch of a `library unlink`,
+  the undo, a later `activate-theme` (and its dryRun) and `get_page_tokens`
+  all say the source is no longer linked and that Penpot's editor shows no
+  tokens for the file.
+- Copies in a Dark file (own themes) of a Light library: instantiate, swap,
+  switch-variant, `data-component` (nested Badge too) take the file's values;
+  a token the file lacks keeps the main's value, warned; only new layers in
+  `objdiff`. Two copies with the same layer count in one write (swap +
+  switch-variant, two `data-component` copies) give one "2 layer(s) of the
+  copy" warning: identical warnings are merged, so the total is understated
+  (low).
+- `set-source {library: ""}` is taken as `null` (back to own tokens).

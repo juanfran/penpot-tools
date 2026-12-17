@@ -62,8 +62,10 @@ internals live in each package's README / AGENTS.md; this file is the map.
    the mains, then layout again on what the sync changed, until stable. Both
    append ordinary `mod-obj`s (`ignoreTouched`, as the editor) that the
    inverse, preconditions and diff cover; the diff folds them per board
-   ("reflowed N layers") and per copy. An exact undo does not re-lay out
-   (its inverse restores the old geometry); a partial or out-of-order one does.
+   ("reflowed N layers") and per copy. An exact undo does not re-lay out nor
+   re-sync copies (its inverse restores the old geometry and the copies the
+   write's sync changed; a second sync would rebuild what was already missing,
+   a copy child someone else removed); a partial or out-of-order one does.
    Every write path passes the same text measurer (undo included): any text
    the changes leave without position-data, inside a layout or not, is
    measured; a copy text the sync moves keeps its glyphs on its box. The

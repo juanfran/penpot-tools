@@ -28,6 +28,7 @@ import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { PlanBuilder } from './builder.ts';
 import { movedShape, resizeWithConstraints, selrectXY } from './geometry.ts';
 import { cloneComponent, SWAP_KEEP_ATTRS } from './instantiate.ts';
+import { withCopyTokens } from '../tokens/resync.ts';
 import { recolorVectorsInto, VECTOR_TYPES, type Recolor } from './overrides.ts';
 import {
   childIds,
@@ -88,8 +89,9 @@ export function planSwap(
   opts: SwapOptions = {},
 ): WritePlan {
   const b = new PlanBuilder(file);
-  swapInto(b, libraryMap(file, libraries), copyHeadId, newComponentId, opts);
-  return b.finish();
+  const rootId = swapInto(b, libraryMap(file, libraries), copyHeadId, newComponentId, opts);
+  // the editor re-resolves the swapped-in copy's tokens against this file
+  return withCopyTokens(file, b.finish(), [rootId]);
 }
 
 export function swapInto(

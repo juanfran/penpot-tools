@@ -21,9 +21,34 @@ export interface ReplicaFile {
   data: FileData;
   /**
    * Token library decoded from Transit (keeps set/theme/token ids, which the
-   * JSON API drops). Null when the file has no tokens.
+   * JSON API drops). Null when the file has no tokens. This is the file's
+   * OWN library: when `data.tokensSource` names a linked library, the file
+   * uses that library's tokens instead (`effectiveTokensLib`).
    */
   tokens: TokensLibModel | null;
+  /**
+   * Token libraries of other files this replica knows, by file id: the one
+   * `data.tokensSource` names (kept current by `ReplicaStore.get`) and any a
+   * caller added before planning a source switch (`rememberTokenSource`).
+   * Derived from other files: never sent, diffed or journaled.
+   */
+  tokenSources?: Record<string, TokenSourceLib>;
+}
+
+/** The token library of a file another file uses as its tokens source. */
+export interface TokenSourceLib {
+  fileId: Uuid;
+  name?: string;
+  /** Its revision when it was read. */
+  revn?: number;
+  /** Its own token library; null when it has none (or could not be read: `error`). */
+  tokens: TokensLibModel | null;
+  /** Its own active themes / sets (`data.tokensStatus`), when it has them. */
+  status?: TokensStatusModel;
+  /** The library's own external tokens source, when it takes its tokens from yet another file. */
+  tokensSource?: Uuid;
+  /** Why it could not be read: its tokens are unknown. */
+  error?: string;
 }
 
 export interface TokenModel {

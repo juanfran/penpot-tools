@@ -8,7 +8,8 @@ export type LintCheck =
   | 'unnamed-layer'
   | 'outside-parent'
   | 'stale-token-value'
-  | 'collapsed-layer';
+  | 'collapsed-layer'
+  | 'integrity';
 
 export const LINT_CHECKS: readonly LintCheck[] = [
   'untokenized-value',
@@ -19,7 +20,13 @@ export const LINT_CHECKS: readonly LintCheck[] = [
   'outside-parent',
   'stale-token-value',
   'collapsed-layer',
+  'integrity',
 ];
+
+/** What `lintDesign` runs without `checks`: every check but `integrity` (opt-in). */
+export const LINT_DEFAULT_CHECKS: readonly LintCheck[] = LINT_CHECKS.filter(
+  (c) => c !== 'integrity',
+);
 
 /** Former check names, still accepted: `collapsed-board` became `collapsed-layer` (any layer). */
 export const LINT_CHECK_ALIASES: Readonly<Record<string, LintCheck>> = {
@@ -51,12 +58,14 @@ export interface LintOptions {
   pageId: Uuid;
   /** Limit to these subtrees; default the whole page. */
   rootIds?: Uuid[];
-  /** Default: every check. */
+  /** Default: every check but `integrity` (`LINT_DEFAULT_CHECKS`). */
   checks?: LintCheck[];
 }
 
 export interface LintResult {
   issues: LintIssue[];
+  /** What the checks that ran leave out (`integrity`: what it does not check). */
+  notes?: string[];
   /** Shapes inspected. */
   checked: number;
 }

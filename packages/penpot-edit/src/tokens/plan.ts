@@ -41,6 +41,8 @@ const LIB_CHANGES = new Set([
   'set-token-theme',
   'set-tokens-status',
   'move-token-set',
+  'set-tokens-source',
+  'set-own-tokens-status',
 ]);
 
 export class PlanBuilder {
@@ -53,6 +55,10 @@ export class PlanBuilder {
   private tokenIdx: TokenIndex | undefined;
   /** Prefix for warnings (`op #2 (apply)`). */
   label = '';
+  /** Why a token layers link may be missing from the library now (the propagation's warning). */
+  missingCause: string | undefined;
+  /** What to do about it, with `missingCause` (default: create the token again). */
+  missingRemedy: string | undefined;
   readonly noopOps: NoopOp[] = [];
 
   /**
@@ -256,7 +262,13 @@ export class PlanBuilder {
 
 /** What a library change can alter: the token library and the active themes / sets. */
 function libraryState(file: ReplicaFile): unknown {
-  return structuredClone({ tokens: file.tokens, status: getTokensStatus(file) ?? null });
+  const data = file.data as unknown as { tokensSource?: string; ownTokensStatus?: unknown };
+  return structuredClone({
+    tokens: file.tokens,
+    status: getTokensStatus(file) ?? null,
+    source: data.tokensSource ?? null,
+    own: data.ownTokensStatus ?? null,
+  });
 }
 
 function same(a: unknown, b: unknown): boolean {

@@ -66,6 +66,7 @@ import { attrsOf, syncShapeDirect, type SyncedCopy } from './sync.ts';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import { propagateInto } from '../tokens/apply.ts';
 import { PlanBuilder as TokenPlanBuilder } from '../tokens/plan.ts';
+import { effectiveTokensLib } from '../tokens/source.ts';
 
 export type LibraryAssetKind = 'components' | 'colors' | 'typographies';
 
@@ -77,6 +78,11 @@ export interface LibrarySyncOptions {
   libraryIds?: readonly Uuid[];
   /** Asset kinds to sync (default all three, as the editor's notice). */
   assets?: readonly LibraryAssetKind[];
+  /**
+   * Only the copies of these components (Penpot `sync-file` with an
+   * `asset-id`: what `update-component` runs after a library main changed).
+   */
+  componentIds?: readonly Uuid[];
   /**
    * Re-resolve the applied tokens of the layers the sync changed with this
    * file's own tokens (default true: the editor's notice runs
@@ -150,7 +156,15 @@ export function planLibrarySync(
     };
     const t: Tracked = { colors: new Set(), typographies: new Set(), copies: new Map() };
     tracked.set(r, t);
-    if (kinds.has('components')) syncComponents(b, libs, lib, r, t);
+    if (kinds.has('components'))
+      syncComponents(
+        b,
+        libs,
+        lib,
+        r,
+        t,
+        opts.componentIds ? new Set(opts.componentIds) : undefined,
+      );
     if (kinds.has('colors')) syncColors(b, lib, r, t);
     if (kinds.has('typographies')) syncTypographies(b, lib, r, t);
     warnDeletedContainers(b, libId, r);
@@ -265,13 +279,19 @@ function syncComponents(
   lib: ReplicaFile,
   r: LibrarySyncReport,
   t: Tracked,
+  only?: ReadonlySet<Uuid>,
 ): void {
   const missing = new Set<Uuid>();
   for (const pageId of b.scratch.data.pages) {
     const objects = b.objects(pageId);
     // Penpot `uses-library-components?`, deepest first.
     const heads = Object.values(objects)
-      .filter((s) => !!s.componentId && s.componentFile === lib.id)
+      .filter(
+        (s) =>
+          !!s.componentId &&
+          s.componentFile === lib.id &&
+          (!only || only.has(s.componentId as Uuid)),
+      )
       .map((s) => ({ id: s.id as Uuid, depth: getParentIds(objects, s.id as Uuid).length }))
       .sort((x, y) => y.depth - x.depth);
     for (const { id } of heads) {
@@ -499,7 +519,7 @@ function syncTypographies(
  * rest is the tokens tool's business), with `ignoreTouched` as Penpot.
  */
 function propagateSyncedTokens(b: PlanBuilder, catalog: FontCatalog | undefined): void {
-  if (!b.scratch.tokens?.sets?.length) return;
+  if (!effectiveTokensLib(b.scratch)?.sets?.length) return;
   const ids = new Set<string>();
   for (const c of b.changes as unknown as Rec[])
     if (c['type'] === 'mod-obj' || c['type'] === 'add-obj') ids.add(String(c['id']));

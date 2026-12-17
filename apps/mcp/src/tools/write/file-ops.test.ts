@@ -452,6 +452,7 @@ describe('pages project and team ops', () => {
     expect(done.isError, done.text).toBe(false);
     expect(h!.penpotClient.trash.has(work.id)).toBe(true);
     expect(done.text).toMatch(new RegExp(`fileId:"${work.id}", ops:\\[\\{op:"restore-file"\\}\\]`));
+    expect(done.text).toContain(`{op:"restore-project", projectId:"${p.id}"}`);
     // in the trash: not "a project with that name", not renamed again
     const again = await pages({ ops: [{ op: 'create-project', name: 'Launch' }] });
     expect(again.text).not.toMatch(/has that name already/);
@@ -463,6 +464,84 @@ describe('pages project and team ops', () => {
     });
     expect(def.isError).toBe(true);
     expect(def.text).toMatch(/default project \(Drafts\): Penpot cannot delete it/);
+  });
+
+  it('list_files trashOf lists a deleted project; restore-project brings it back with its files', async () => {
+    const { work, other } = await setup();
+    const made = await pages({ ops: [{ op: 'create-project', name: 'Old' }] });
+    expect(made.isError, made.text).toBe(false);
+    const p = h!.penpotClient.projects.find((x) => x.name === 'Old')!;
+    await pages({ ops: [{ op: 'move-file', projectId: p.id }], fileId: work.id });
+    await pages({ ops: [{ op: 'move-file', projectId: p.id }], fileId: other.id });
+    await pages({ ops: [{ op: 'delete-project', projectId: p.id, confirm: 'Old' }] });
+    const trash = await h!.callTool('list_files', { trashOf: TEAM });
+    expect(trash.isError, trash.text).toBe(false);
+    expect(trash.text).toMatch(
+      new RegExp(`project "Old" ${p.id} · deleted .*restore-project.*its 2 file\\(s\\)`),
+    );
+    expect(trash.text).toContain('"Scratch"');
+    const dry = await pages({ ops: [{ op: 'restore-project', projectId: p.id }], dryRun: true });
+    expect(dry.text).toMatch(/would restore project "Old" .* and its 2 trashed file\(s\)/);
+    expect(h!.penpotClient.trash.has(work.id)).toBe(true);
+    const done = await pages({ ops: [{ op: 'restore-project', projectId: p.id }] });
+    expect(done.isError, done.text).toBe(false);
+    expect(h!.penpotClient.trash.size).toBe(0);
+    expect(p.deletedAt).toBeUndefined();
+    const nothing = await pages({ ops: [{ op: 'restore-project', projectId: p.id }] });
+    expect(nothing.text).toMatch(/is not deleted and none of its files is in the trash/);
+    expect((await h!.callTool('list_files', { trashOf: TEAM })).text).toMatch(/\(empty\)/);
+  });
+
+  it('a projectId that is not an id is refused before Penpot is asked, with where to find one', async () => {
+    await setup();
+    const extra: Record<string, Record<string, string>> = {
+      'rename-project': { name: 'x' },
+      'delete-project': { confirm: 'x' },
+    };
+    for (const op of [
+      'pin-project',
+      'unpin-project',
+      'restore-project',
+      'rename-project',
+      'delete-project',
+      'move-file',
+    ]) {
+      const res = await pages({ ops: [{ op, projectId: 'Design', ...extra[op] }] });
+      expect(res.isError, `${op}: ${res.text}`).toBe(true);
+      expect(res.text, op).toMatch(/projectId "Design" is not a project id: list_files lists them/);
+      expect(res.text, op).not.toMatch(/HTTP 400|params-validation/);
+    }
+  });
+
+  it('create-file and list_files refuse a projectId that is not an id too (no raw HTTP 400, no dry-run promise)', async () => {
+    await setup();
+    for (const dryRun of [true, false]) {
+      const res = await pages({
+        ops: [{ op: 'create-file', name: 'X', projectId: 'Design' }],
+        dryRun,
+      });
+      expect(res.isError, res.text).toBe(true);
+      expect(res.text).toMatch(/projectId "Design" is not a project id: list_files lists them/);
+    }
+    const list = await h!.callTool('list_files', { projectId: 'Design' });
+    expect(list.isError).toBe(true);
+    expect(list.text).toMatch(/projectId "Design" is not a project id/);
+    expect(list.text).not.toMatch(/HTTP 400|params-validation/);
+  });
+
+  it('pin-project / unpin-project (Penpot update-project-pin)', async () => {
+    await setup();
+    const pin = await pages({ ops: [{ op: 'pin-project', projectId: DESIGN }] });
+    expect(pin.isError, pin.text).toBe(false);
+    expect(h!.penpotClient.projects.find((x) => x.id === DESIGN)!.isPinned).toBe(true);
+    expect((await h!.callTool('list_files', { teamId: TEAM })).text).toMatch(
+      /project "Design" \S+ · pinned/,
+    );
+    const twice = await pages({ ops: [{ op: 'pin-project', projectId: DESIGN }] });
+    expect(twice.text).toMatch(/already pinned/);
+    const unpin = await pages({ ops: [{ op: 'unpin-project', projectId: DESIGN }] });
+    expect(unpin.isError, unpin.text).toBe(false);
+    expect(h!.penpotClient.projects.find((x) => x.id === DESIGN)!.isPinned).toBe(false);
   });
 
   it('delete-project holding the viewer file needs force', async () => {

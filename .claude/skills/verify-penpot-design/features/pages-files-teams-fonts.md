@@ -193,3 +193,46 @@ set`, library typography, font-family token, typography token, markup
   later layers kept. FAIL (medium): after a page-level change on the
   duplicate (free guide, background), undo deletes its layers but keeps the
   page (an empty "Dup" page, "partly undone").
+
+## Pinned projects and the trash (ppv probe)
+
+Entry points: `pages` `pin-project` / `unpin-project` / `restore-project
+{projectId}`, `list_files {trashOf: teamId}`. Driven with `ppv mcp` (run
+`20261216-112543-p1` in `tmp/verify/juan-token-management-fix/150ed71/`);
+pin state read with `node <evidence>/rpc.mjs get-projects '{"teamId":…}'`
+(`isPinned`; `get-project` does not return it).
+
+Gotchas:
+
+- FAIL (high) at `150ed71`: `unpin-project` answers "already unpinned;
+  nothing changed" while `get-projects` says `isPinned: true`, and
+  `pin-project` / its dryRun on a pinned project say "pinned" / "would pin":
+  the MCP reads the state from `get-project`, which has no `isPinned`.
+- `list_files trashOf` lists a deleted project with its files and the
+  `restore-project` call; `restore-project` brings back the project and both
+  files (dryRun lists them); a second call says nothing to restore.
+  `delete-project`'s answer still points at `restore-file` (low).
+- Independent verifier run (2026-12-17, `0928159`, run
+  `tmp/verify/juan-token-management-fix/0928159/20261217-110943-p1`): pin / pin again / unpin / unpin again / dryRun
+  all agree with `get-projects` `isPinned`: PASS (fixed). Trash listing,
+  restore-project (dryRun, real, again) and `delete-project` naming
+  `restore-project`: PASS. `list_files {trashOf}` has no size limit: 17.7 KB
+  for ~110 trashed files (low).
+- Independent verifier run (2026-12-17, `1331faa`, run
+  `tmp/verify/juan-token-management-fix/1331faa/20261217-125451-pages`): pin /
+  pin again / unpin agree with `get-projects` `isPinned`; delete-project →
+  `list_files {trashOf}` (20 files a project, "… N more", 15 KB) →
+  restore-project (project and file back) → again "nothing restored"; an
+  unknown project id explained: PASS. A non-uuid project id answers
+  `Penpot refused get-project (HTTP 400 params-validation)` (low).
+- Independent verifier run (2026-12-17, `ae3adb2`, run
+  `tmp/verify/juan-token-management-fix/ae3adb2/20261217-173732-pages`): a
+  name as `projectId` is refused before Penpot for pin / unpin / restore /
+  rename / delete-project and move-file (fixed); `create-file {projectId:
+"My project"}` still answers `Penpot refused create-file (HTTP 400
+params-validation)` and its dryRun says "would create" (low), as does
+  `list_files {projectId:"My project"}`. Pin / pin again / unpin agree with
+  `get-projects` `isPinned`; delete-project → `list_files {trashOf}` → dryRun
+  and real restore-project (project and file back): PASS. A deleted project
+  with no file is not in the trash listing and restore-project explains it
+  cannot be restored.

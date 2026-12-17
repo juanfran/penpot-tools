@@ -16,6 +16,7 @@ import { resolveTokens } from '../tokens/resolve.ts';
 import { writeTokenValue } from '../tokens/write.ts';
 import type { Uuid } from '../types.ts';
 import type { LintContext, Rec } from './context.ts';
+import { effectiveTokensLib } from '../tokens/source.ts';
 
 const SHAPE_KEYS = [
   'fills',
@@ -190,7 +191,7 @@ export function checkStaleTokens(ctx: LintContext): void {
     const at = s['appliedTokens'] as Record<string, unknown> | undefined;
     return !!at && Object.keys(at).length > 0 && !ctx.hidden(s);
   });
-  if (!withTokens.length || !ctx.file.tokens) return;
+  if (!withTokens.length || !effectiveTokensLib(ctx.file)) return;
   const resolved = resolveTokens(ctx.file);
   const b = new PlanBuilder(ctx.file);
   const pageId = ctx.pageId as Uuid;

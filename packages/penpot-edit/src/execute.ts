@@ -55,6 +55,7 @@ import {
 } from './preconditions.ts';
 import { defaultWriteQueue, type KeyedQueue } from './queue.ts';
 import { stampsServerDates, touchedIds, type ReplicaStore } from './replica.ts';
+import { rememberTokenSource } from './tokens/source.ts';
 
 import { simulate } from './simulate.ts';
 import type {
@@ -566,6 +567,13 @@ async function executeLockedBody(
                   ),
                 ]),
                 ...(sync ? syncDiff(sim.post, sync) : []),
+                // layers the engine's sync / layout created or deleted (a copy
+                // child put back): counted as such, not folded into the copy
+                ...diffOf(replica, sim.post, engineAdded).filter(
+                  (d) =>
+                    (d.kind === 'created' || d.kind === 'deleted') &&
+                    !planned.some((c) => (c as { id?: string }).id === d.id),
+                ),
                 ...layoutDiff(sim.post, reflowedFinal),
               ])
             : diffOf(replica, sim.post, changes),
@@ -840,6 +848,13 @@ export async function executeUndo(
 ): Promise<WriteResult & { refused: string[]; tokenLevel?: string; partial?: boolean }> {
   const journal = args.journal ?? new Journal();
   const file = await args.store.get(args.fileId);
+  // undoing a switch back to the file's own tokens makes a library the
+  // source again: its token library must be known to re-resolve the layers
+  await rememberUndoTokenSources(
+    args.store,
+    file,
+    (await journal.list(args.fileId)).find((e) => e.writeId === args.writeId)?.inverse ?? [],
+  );
   const plan = await journal.planUndo(file, args.writeId);
   // An exact undo (nothing refused, nothing written since) restores the
   // geometry the layout had: no re-layout. A partial or out-of-order one
@@ -852,6 +867,10 @@ export async function executeUndo(
     plan,
     undoOf: args.writeId,
     layout: exact ? false : (args.layout ?? {}),
+    // an exact undo's inverse already puts the copies back as they were (the
+    // write's own sync is in it): syncing again would rebuild what was
+    // missing before the write (a copy child someone else removed)
+    ...(exact ? { componentSync: false } : {}),
   });
   const status = res.status === 'noop' && plan.refused.length ? 'refused' : res.status;
   return {
@@ -863,6 +882,26 @@ export async function executeUndo(
     ...(status === 'written' && plan.refused.length ? { partial: true } : {}),
     ...(plan.tokenLevel ? { tokenLevel: plan.tokenLevel } : {}),
   };
+}
+
+/** Read, and make `file` know, the libraries `changes` make its tokens source. */
+async function rememberUndoTokenSources(
+  store: ReplicaStore,
+  file: ReplicaFile,
+  changes: readonly Change[],
+): Promise<void> {
+  for (const c of changes) {
+    if (c.type !== 'set-tokens-source' || !c.libraryId || c.libraryId === file.id) continue;
+    try {
+      rememberTokenSource(file, await store.get(c.libraryId, { tokenSource: false }));
+    } catch (err) {
+      rememberTokenSource(file, {
+        fileId: c.libraryId,
+        tokens: null,
+        error: (err as Error).message,
+      });
+    }
+  }
 }
 
 /**

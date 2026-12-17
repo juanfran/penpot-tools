@@ -30,6 +30,7 @@ import {
   clampRegion,
   errorCodeForStatus,
   fitToMaxSize,
+  limitText,
   isMeaningfulFailure,
   layoutObjects,
   pageRegionIn,
@@ -38,6 +39,7 @@ import {
   parseViewBox,
   PenpotRenderError,
   readPngSize,
+  renderLimit,
   ROOT_ID,
   rootChildren,
   shortUrl,
@@ -47,7 +49,6 @@ import {
   type PenpotRenderer,
   type PlacedObject,
   type PlanShape,
-  type RenderLimit,
   type RenderRegion,
   type RendererChoice,
 } from './plan.ts';
@@ -99,7 +100,7 @@ export interface PenpotRenderResult {
   /** PNG size in device pixels. */
   width: number;
   height: number;
-  /** Device pixels per design px actually used (lower than `scale` when `maxSize` shrank it). */
+  /** Device pixels per design px actually used (lower than `scale` when `maxSize` / `maxWidth` / `maxHeight` shrank it). */
   scale: number;
   /** Canvas-space box the PNG covers, in design px, when known. */
   bounds?: Box;
@@ -339,31 +340,6 @@ function validate(opts: RenderWithPenpotOptions): void {
     if (v !== undefined && !(v >= 1))
       throw new PenpotRenderError('invalid-input', `${k} must be ≥ 1, got ${v}.`);
   }
-}
-
-/** The PNG caps of `opts`: per axis, the smaller of `maxSize` and `maxWidth` / `maxHeight`. */
-function renderLimit(opts: RenderWithPenpotOptions): RenderLimit | undefined {
-  const min = (a?: number, b?: number) =>
-    a === undefined ? b : b === undefined ? a : Math.min(a, b);
-  const width = min(opts.maxSize, opts.maxWidth);
-  const height = min(opts.maxSize, opts.maxHeight);
-  if (width === undefined && height === undefined) return undefined;
-  return {
-    ...(width !== undefined ? { width } : {}),
-    ...(height !== undefined ? { height } : {}),
-  };
-}
-
-/** `width 800 × height 2000`, for the shrink note. */
-function limitText(opts: RenderWithPenpotOptions): string {
-  const l = renderLimit(opts);
-  if (!l || typeof l === 'number') return 'the caps';
-  return [
-    l.width !== undefined ? `width ${l.width}` : '',
-    l.height !== undefined ? `height ${l.height}` : '',
-  ]
-    .filter(Boolean)
-    .join(' × ');
 }
 
 /** Start the render on `page`: trigger on a warm page, else navigate. */
