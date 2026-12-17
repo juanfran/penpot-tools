@@ -225,3 +225,14 @@ Gotchas:
   restore-project (project and file back) → again "nothing restored"; an
   unknown project id explained: PASS. A non-uuid project id answers
   `Penpot refused get-project (HTTP 400 params-validation)` (low).
+- Independent verifier run (2026-12-17, `ae3adb2`, run
+  `tmp/verify/juan-token-management-fix/ae3adb2/20261217-173732-pages`): a
+  name as `projectId` is refused before Penpot for pin / unpin / restore /
+  rename / delete-project and move-file (fixed); `create-file {projectId:
+"My project"}` still answers `Penpot refused create-file (HTTP 400
+params-validation)` and its dryRun says "would create" (low), as does
+  `list_files {projectId:"My project"}`. Pin / pin again / unpin agree with
+  `get-projects` `isPinned`; delete-project → `list_files {trashOf}` → dryRun
+  and real restore-project (project and file back): PASS. A deleted project
+  with no file is not in the trash listing and restore-project explains it
+  cannot be restored.

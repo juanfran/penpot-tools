@@ -106,3 +106,9 @@ Gotchas:
   (`component-not-found`), stored by a second actor with `corrupt.mts`: all
   three reported; header `2 pages (integrity; the other checks: page …)`;
   with `pageId` "this page only"; revn unchanged: PASS.
+- Independent verifier run (2026-12-17, `ae3adb2`, run
+  `tmp/verify/juan-token-management-fix/ae3adb2/20261217-173922-align`): a
+  clean file `0 issue(s)` with the "not checked" note; a missing shapeRef and
+  a missing parent stored by `corrupt.mts` are reported
+  (`ref-shape-not-found`, `parent-not-found`); default lint leaves them out;
+  read-only mode serves it: PASS.

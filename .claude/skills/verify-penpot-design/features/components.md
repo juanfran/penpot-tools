@@ -421,3 +421,24 @@ Independent verifier run (2026-12-17, `1331faa`, runs `20261217-124926-p1`
   Card B on page Second, switch-variant Chip, `data-component` Card + Chip)
   and in an own-Dark-theme file; `align-self:stretch` library copies inside
   `data-variants` fill (bug 2 not reproduced at this head either).
+
+Independent verifier run (2026-12-17, `ae3adb2`, run `20261217-173539-p1`
+(seed `fx/p1-seed.json`) in `tmp/verify/juan-token-management-fix/ae3adb2/`):
+
+- PASS: annotate (unicode) on a component and a variant, `list_assets
+{kind:"components"}` shows both; duplicating the annotated variant gives
+  `Tone=Value 3` with the annotation (fixed at this head), duplicate of
+  `Btn` a new main with the annotation.
+- PASS: update-main dryRun / real: fill pushed, the other copy follows, the
+  answer says the component is renamed to the copy's name (fixed at this
+  head; Penpot renames on a touched `name-group`). A copy whose child a
+  second actor deleted (`corrupt.mts` del-obj): warned "not pushed", the
+  diff now says `1 created` for the child the sync puts back (fixed).
+- Low: undoing that update-main does not bring back the childless copy: it
+  deletes the re-created child and creates another one (new id).
+- `annotate` with `libraryFileId` of a linked library answers `component
+"Card" not found … pass fileId for another` (the field is in the op's
+  schema).
+- Editor-oracle conformance cases (instantiate / swap copy tokens,
+  update-main, duplicate, annotate, align / distribute / fixedScroll) pass on
+  2.19.5 and 2.20.0 with `--require-oracle`.

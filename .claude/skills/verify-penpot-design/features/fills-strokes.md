@@ -214,3 +214,9 @@ fills` with a gradient and no `fillOpacity` stores none (renders fine on
   `tmp/verify/juan-token-management-fix/1331faa/20261217-125659-svgclass`,
   `fx/svg-args.json`): stroke kept, no fill, width scaled; `.q path{stroke-width:3}`
   applied with no "unsupported selector" warning; render and `EDITOR PASS`: PASS.
+- Independent verifier run (2026-12-17, `ae3adb2`, run
+  `tmp/verify/juan-token-management-fix/ae3adb2/20261217-174047-svgclass`,
+  `fx/svg2.json`: a page `<style>` with `.a{stroke:#8f9da3;fill:none}`, a
+  descendant `.ic path.c` and `svg .d` rule): stroke kept, no fill, width
+  scaled, the rect filled, same as the inline version, no warning; render and
+  `EDITOR PASS`: PASS.

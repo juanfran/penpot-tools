@@ -151,3 +151,11 @@ absolute item aligned right inside its flex board, a page-level layer alone and
 2-layer distribute refused: PASS. `fixedScroll` stored, again = nothing to
 write, top-level warned, string refused, editable round trip writes nothing:
 PASS.
+
+Independent verifier run (2026-12-17, `ae3adb2`, run
+`tmp/verify/juan-token-management-fix/ae3adb2/20261217-173922-align`): align
+left (box of three), distribute vertical on equal gaps = nothing to write,
+distribute horizontal (B 100 → 190: equal 130 px gaps), one layer hcenter /
+bottom to its parent board, flex items left in place (warned), 2-layer
+distribute refused; `fixedScroll` stored, a top-level board warned, a string
+refused; `EDITOR PASS`.

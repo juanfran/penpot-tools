@@ -431,3 +431,37 @@ text and a Badge copy added by `ppv mcp`), `fx/plain-seed.json` (own Mode/Light
   0.01 px; Penpot's own editor switching the same theme does the same
   (`20261217-125910-bigeditor/editor-dark.png` vs the MCP's snapshot): not
   caused by the source.
+
+Independent verifier run (2026-12-17, `ae3adb2`, Penpot 2.19.5 and 2.20.0,
+evidence `tmp/verify/juan-token-management-fix/ae3adb2/`; the `1331faa`
+fixtures and helpers copied there, `fx/app-seed.local.json` /
+`fx/plain-seed.local.json` with this run's library id; `latest-walk2.mjs
+<outDir>` is the 2.20.0 walk plus a Playwright editor check on :9102). Runs
+`20261217-172933-lib`, `…-172948-app` (page Second added with `pages
+create` + `write_markup` / `components instantiate` by `ppv mcp`),
+`…-173145-plain`, `…-173317-notok|chain|unlinked`, `…-173409-trans`:
+
+- PASS: the journey (dryRun: revn and journal unchanged → set-source by name
+  → status equals the library's ids → both pages re-applied, texts and
+  layouts re-flow → Dark → render dark, `EDITOR PASS`, Tokens panel "Fuente:
+  <lib>" / Mode / Dark, revn unchanged by the editor, library revn unchanged
+  → undo newest first: `objdiff own undone` empty). On 2.20.0 the same walk:
+  editor 0 errors, Tokens panel on the source / Mode / Dark, undo round trip
+  equal.
+- PASS: refusals (unlinked, by unknown name or id, no own tokens, chained,
+  only through another library then `library link` + set-source), every
+  token / set / theme edit and `import-dtcg` refused naming the library,
+  CLI `tokens sync` refused with `--file <lib>`; activate / deactivate set
+  allowed; session B's status change refuses session A's set-source.
+- PASS (new at this head): after undoing the switch of a `library unlink`,
+  the undo, a later `activate-theme` (and its dryRun) and `get_page_tokens`
+  all say the source is no longer linked and that Penpot's editor shows no
+  tokens for the file.
+- Copies in a Dark file (own themes) of a Light library: instantiate, swap,
+  switch-variant, `data-component` (nested Badge too) take the file's values;
+  a token the file lacks keeps the main's value, warned; only new layers in
+  `objdiff`. Two copies with the same layer count in one write (swap +
+  switch-variant, two `data-component` copies) give one "2 layer(s) of the
+  copy" warning: identical warnings are merged, so the total is understated
+  (low).
+- `set-source {library: ""}` is taken as `null` (back to own tokens).
