@@ -1105,7 +1105,8 @@ export function ownSyncDiff(
   const kept: DiffEntry[] = [];
   for (const d of diff) {
     const i = owner.get(d.id);
-    if (i === undefined) kept.push(d);
+    // a layer the sync created or deleted in a copy stays its own entry (the counts say it)
+    if (i === undefined || d.kind !== 'modified') kept.push(d);
     else for (const a of d.attrs ?? []) if (a !== 'positionData') extra[i]!.add(a);
   }
   const copies = own.copies.map((c, i) => ({
@@ -1316,6 +1317,9 @@ export function planUpdateMain(
       if (name !== comp.name || (path ?? '') !== (comp.path ?? '')) {
         b.emit(modComponent(comp, { name, path }));
         b.setAttrs(cc.pageId, cc.root.id as Uuid, { name: clean }, { ignoreTouched: true });
+        b.warn(
+          `update-main renames component "${componentFullName(comp)}" → "${clean}" (the copy's own name, as Penpot does); components rename puts another one`,
+        );
       }
     }
   }

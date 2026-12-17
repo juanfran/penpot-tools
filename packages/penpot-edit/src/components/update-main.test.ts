@@ -70,4 +70,13 @@ describe('update-main', () => {
     (objectsOf(lib, k.p)[k.a] as Rec)['componentFile'] = 'ffffffff-0000-4000-8000-000000000000';
     expect(() => planUpdateMain(lib, k.a)).toThrow(/is in library .*would write that file too/);
   });
+
+  it("a copy's own name renames the component, and the answer says so", () => {
+    const k = kit();
+    const f1 = step(k.f, planOverride(k.f, k.a, { name: 'Card / Promo' }));
+    const p = planUpdateMain(f1, k.a);
+    expect(p.warnings.join('\n')).toMatch(/renames component "Card" → "Card \/ Promo"/);
+    const f2 = step(f1, p);
+    expect((f2.data as Rec)['components'][k.comp]).toMatchObject({ name: 'Promo', path: 'Card' });
+  });
 });

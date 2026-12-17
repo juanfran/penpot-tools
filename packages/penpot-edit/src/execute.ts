@@ -567,6 +567,13 @@ async function executeLockedBody(
                   ),
                 ]),
                 ...(sync ? syncDiff(sim.post, sync) : []),
+                // layers the engine's sync / layout created or deleted (a copy
+                // child put back): counted as such, not folded into the copy
+                ...diffOf(replica, sim.post, engineAdded).filter(
+                  (d) =>
+                    (d.kind === 'created' || d.kind === 'deleted') &&
+                    !planned.some((c) => (c as { id?: string }).id === d.id),
+                ),
                 ...layoutDiff(sim.post, reflowedFinal),
               ])
             : diffOf(replica, sim.post, changes),

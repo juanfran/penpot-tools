@@ -492,6 +492,27 @@ describe('pages project and team ops', () => {
     expect((await h!.callTool('list_files', { trashOf: TEAM })).text).toMatch(/\(empty\)/);
   });
 
+  it('a projectId that is not an id is refused before Penpot is asked, with where to find one', async () => {
+    await setup();
+    const extra: Record<string, Record<string, string>> = {
+      'rename-project': { name: 'x' },
+      'delete-project': { confirm: 'x' },
+    };
+    for (const op of [
+      'pin-project',
+      'unpin-project',
+      'restore-project',
+      'rename-project',
+      'delete-project',
+      'move-file',
+    ]) {
+      const res = await pages({ ops: [{ op, projectId: 'Design', ...extra[op] }] });
+      expect(res.isError, `${op}: ${res.text}`).toBe(true);
+      expect(res.text, op).toMatch(/projectId "Design" is not a project id: list_files lists them/);
+      expect(res.text, op).not.toMatch(/HTTP 400|params-validation/);
+    }
+  });
+
   it('pin-project / unpin-project (Penpot update-project-pin)', async () => {
     await setup();
     const pin = await pages({ ops: [{ op: 'pin-project', projectId: DESIGN }] });

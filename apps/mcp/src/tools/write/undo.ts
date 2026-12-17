@@ -5,7 +5,6 @@ import {
   otherDiffOf,
   tokenLibraryDiff,
   tokensSourceId,
-  fileLibraries,
   UndoNotFoundError,
   type Uuid,
 } from '@penpot-tools/penpot-edit';
@@ -19,6 +18,7 @@ import {
   rememberWrite,
 } from '../../runtime.ts';
 import { requireWriteToken } from '../../state.ts';
+import { unlinkedSourceNote } from '../token-source-note.ts';
 import { fail, guard } from '../result.ts';
 import { sourceText } from '../../call-notices.ts';
 import { pageName, resolveIds } from '../target.ts';
@@ -198,15 +198,9 @@ export function registerUndoTool(server: McpServer): void {
       // an undo can make a library the tokens source again: one the file no longer links
       const restored =
         (status === 'written' || status === 'dry-run') && post ? tokensSourceId(post) : null;
-      if (restored && restored !== tokensSourceId(tokensBefore) && ctx.client.getFileLibraries) {
-        const linked = await fileLibraries(
-          ctx.client as Parameters<typeof fileLibraries>[0],
-          target as Uuid,
-        ).catch(() => undefined);
-        if (linked && !linked.some((l) => l.id === restored && !l.indirect))
-          warnings.push(
-            `the tokens source is again library ${restored}, which is not linked to this file any more: library {op:"link", library:"${restored}"} links it back (Penpot reads the source's tokens only from linked libraries), or tokens {op:"set-source", library:null} makes the file use its own tokens`,
-          );
+      if (restored && restored !== tokensSourceId(tokensBefore)) {
+        const note = await unlinkedSourceNote(ctx, post!);
+        if (note) warnings.push(note);
       }
       if (warnings.length) {
         lines.push(`warnings (${warnings.length}):`);

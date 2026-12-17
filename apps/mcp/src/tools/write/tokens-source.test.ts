@@ -229,7 +229,16 @@ describe('tokens set-source', () => {
     // undoing that switch makes an unlinked library the source again: said
     const u = await h!.callTool('undo', { writeId: writeIdOf(res.text) });
     expect(u.isError, u.text).toBe(false);
-    expect(u.text).toMatch(/is not linked to this file any more: library \{op:"link"/);
+    expect(u.text).toMatch(
+      /is not linked to this file any more: Penpot's editor shows no themes, sets or tokens .*library \{op:"link"/,
+    );
+    // a later token write on that file says it too: Penpot's editor shows no tokens for it
+    const act = await h!.callTool('tokens', {
+      fileId: k.file.id,
+      ops: [{ op: 'activate-theme', theme: 'Mode/Dark' }],
+    });
+    expect(act.isError, act.text).toBe(false);
+    expect(act.text).toMatch(/the tokens source, library .*, is not linked to this file any more/);
   });
 
   it('lint and the export read the library tokens', async () => {

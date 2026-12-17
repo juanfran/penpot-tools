@@ -14,6 +14,8 @@ import {
   planCreateComponent,
   planDuplicateComponent,
   planInstantiate,
+  planAddVariant,
+  planCombineAsVariants,
 } from './index.ts';
 
 type Rec = Record<string, any>;
@@ -127,5 +129,24 @@ describe('duplicate', () => {
     const post = step(k.file, p);
     expect(componentsOf(post)[p.componentId]).toMatchObject({ name: 'Card dark', path: 'UI' });
     expect(objectsOf(post, k.pageId)[p.mainId]!['name']).toBe('UI / Card dark');
+  });
+});
+
+describe('add-variant keeps the annotation (Penpot generate-duplicate-component)', () => {
+  it('the new variant has the duplicated variant annotation', () => {
+    let f: ReplicaFile = makeFile();
+    const p = f.data.pages[0]!;
+    const a = frame({ name: 'A', x: 0, width: 80, height: 30 });
+    const b = frame({ name: 'B', x: 200, width: 80, height: 30 });
+    seed(f, p, [a, b]);
+    const ca = planCreateComponent(f, { pageId: p, shapeIds: [a.id], name: 'Primary' });
+    f = step(f, ca);
+    const cb = planCreateComponent(f, { pageId: p, shapeIds: [b.id], name: 'Secondary' });
+    f = step(f, cb);
+    f = step(f, planCombineAsVariants(f, { pageId: p, mainIds: [ca.mainId, cb.mainId] }));
+    f = step(f, planAnnotateComponent(f, ca.componentId, 'Main action'));
+    const add = planAddVariant(f, ca.componentId);
+    const post = step(f, add);
+    expect(componentsOf(post)[add.componentId]!.annotation).toBe('Main action');
   });
 });

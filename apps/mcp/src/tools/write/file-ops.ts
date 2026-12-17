@@ -37,6 +37,7 @@ import {
   type Uuid,
 } from '@penpot-tools/penpot-edit';
 import { callTarget } from '../../call-notices.ts';
+import { UUID_RE } from '@penpot-tools/penpot-model';
 import { rpcEventStream } from '../../penpot-api.ts';
 import { engine, forgetFontCatalog, type EngineContext } from '../../runtime.ts';
 import { fileRestored, forgetFile, noteAgentWrite } from '../../session.ts';
@@ -116,6 +117,12 @@ const when = (iso: unknown) =>
   typeof iso === 'string' && iso.length >= 16 ? `${iso.slice(0, 16).replace('T', ' ')} UTC` : '?';
 
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+
+/** A projectId that cannot be one: refused here, not by Penpot's HTTP 400. */
+const notProjectId = (op: Op, projectId: string) =>
+  fail(
+    `pages: ${op.op}: projectId ${JSON.stringify(projectId)} is not a project id: list_files lists them (list_files({trashOf: teamId}) the deleted ones).`,
+  );
 
 export async function runFileOp(
   op: Op,
@@ -470,6 +477,7 @@ async function duplicateFile(op: Op, fileIdArg: string | undefined, dryRun: bool
 
 async function moveFile(op: Op, fileIdArg: string | undefined, dryRun: boolean | undefined) {
   const projectId = text(op['projectId']);
+  if (projectId && !UUID_RE.test(projectId)) return notProjectId(op, projectId);
   if (!projectId) return fail('pages: move-file needs projectId (list_files lists the projects).');
   const { ids, ctx, call } = await writeTarget(fileIdArg);
   const file = await ctx.store.get(ids.fileId as Uuid);
@@ -611,6 +619,7 @@ async function createProject(op: Op, fileIdArg: string | undefined, dryRun: bool
 
 async function renameProject(op: Op, dryRun: boolean | undefined) {
   const projectId = text(op['projectId']);
+  if (projectId && !UUID_RE.test(projectId)) return notProjectId(op, projectId);
   const name = text(op['name']);
   if (!projectId || !name)
     return fail('pages: rename-project needs projectId and a non-empty name.');
@@ -637,6 +646,7 @@ async function renameProject(op: Op, dryRun: boolean | undefined) {
  */
 async function pinProject(op: Op, dryRun: boolean | undefined, pinned: boolean) {
   const projectId = text(op['projectId']);
+  if (projectId && !UUID_RE.test(projectId)) return notProjectId(op, projectId);
   if (!projectId) return fail(`pages: ${op.op} needs projectId.`);
   const { call } = await account();
   const p = await projectRow(call, projectId);
@@ -663,6 +673,7 @@ async function pinProject(op: Op, dryRun: boolean | undefined, pinned: boolean) 
  */
 async function restoreProject(op: Op, dryRun: boolean | undefined) {
   const projectId = text(op['projectId']);
+  if (projectId && !UUID_RE.test(projectId)) return notProjectId(op, projectId);
   if (!projectId)
     return fail('pages: restore-project needs projectId (list_files({trashOf}) lists them).');
   const token = await requireWriteToken();
@@ -762,6 +773,7 @@ async function bulkDeleteRisks(
 
 async function deleteProject(op: Op, dryRun: boolean | undefined) {
   const projectId = text(op['projectId']);
+  if (projectId && !UUID_RE.test(projectId)) return notProjectId(op, projectId);
   if (!projectId) return fail('pages: delete-project needs projectId.');
   const { ctx, call } = await account();
   const p = await projectRow(call, projectId);

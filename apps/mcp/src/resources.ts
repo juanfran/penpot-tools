@@ -925,6 +925,8 @@ the file's own. get_page_tokens says \`tokens source: library "…"\`; reads
   how many layers link them.
 - \`library unlink\` of the source library switches the file back to its own
   tokens first (undoable), then unlinks.
+- A source the file no longer links (an undone unlink): Penpot's editor shows
+  no tokens for the file; get_page_tokens, tokens and undo say so.
 
 ## library
 

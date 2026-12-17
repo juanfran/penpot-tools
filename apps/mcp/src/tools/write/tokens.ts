@@ -27,6 +27,7 @@ import { requireWriteToken } from '../../state.ts';
 import { guard } from '../result.ts';
 import { pageOf, resolveIds, targetLine } from '../target.ts';
 import { runWrite } from './run.ts';
+import { unlinkedSourceNote } from '../token-source-note.ts';
 import { selectorMatches, scopeLines, type SelectorMatch } from './scope.ts';
 import { assertOps, opNames } from './op-specs.ts';
 import { opSchema, WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
@@ -128,6 +129,11 @@ export function registerTokensTool(server: McpServer): void {
       });
       const plan = steps.length === 1 ? steps[0]!(file) : composePlans(file, steps);
       if (noops.length) plan.warnings.push(noopOpsWarning(noops, total));
+      // still a source after these ops, and one Penpot can no longer read
+      if (plan.changes.length && !(args.ops as Op[]).some((o) => o.op === 'set-source')) {
+        const note = await unlinkedSourceNote(ctx, file);
+        if (note) plan.warnings.push(note);
+      }
       return runWrite({
         tool: 'tokens',
         ctx,

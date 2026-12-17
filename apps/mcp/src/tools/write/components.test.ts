@@ -468,3 +468,49 @@ describe('update-main', () => {
     expect(back[b['id']]!['fills'][0].fillColor).not.toBe('#ff0000');
   });
 });
+
+describe('update-main on a copy missing a child', () => {
+  it('the sync puts the child back in the copy and the diff counts it as created', async () => {
+    const s = scene();
+    const kid = rect({
+      name: 'Kid',
+      parentId: s.ids.card,
+      frameId: s.ids.card,
+      x: 10,
+      y: 210,
+      width: 20,
+      height: 20,
+    });
+    seed(s.file, s.file.pageId, [kid]);
+    const made = await run(s.file, [
+      { op: 'create', ids: s.ids.card, name: 'Card' },
+      { op: 'instantiate', component: '$0', x: 600, y: 0 },
+    ]);
+    expect(made.res.isError, made.res.text).toBe(false);
+    const copy = Object.values(made.objs).find(
+      (o: Rec) => o['componentRoot'] && !o['mainInstance'],
+    ) as Rec;
+    // someone else removed the copy's child (Penpot stores what it is sent)
+    const server = h!.penpotClient.server(s.file.id);
+    const child = (copy['shapes'] as string[])[0]!;
+    h!.penpotClient.externalEdit(s.file.id, [
+      { type: 'del-obj', pageId: s.file.pageId, id: child, ignoreTouched: true },
+    ] as never);
+    void server;
+    const over = await h!.callTool('components', {
+      ops: [
+        {
+          op: 'override',
+          id: copy['id'],
+          props: { fills: [{ fillColor: '#ff0000', fillOpacity: 1 }] },
+        },
+      ],
+    });
+    expect(over.isError, over.text).toBe(false);
+    const up = await h!.callTool('components', { ops: [{ op: 'update-main', id: copy['id'] }] });
+    expect(up.isError, up.text).toBe(false);
+    const o = objectsOf(h!.penpotClient.server(s.file.id), s.file.pageId) as Record<string, Rec>;
+    expect((o[copy['id']]!['shapes'] as string[]).length).toBe(1);
+    expect(up.text).toMatch(/diff: 1 created/);
+  });
+});

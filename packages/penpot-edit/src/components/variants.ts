@@ -835,6 +835,8 @@ function addVariantInto(
     path: comp.path ?? '',
     mainInstanceId: newRootId,
     mainInstancePage: pageId,
+    // Penpot's add-new-variant goes through generate-duplicate-component: the annotation stays
+    ...(comp.annotation ? { annotation: comp.annotation } : {}),
     variantId,
     ...(props.length ? { variantProperties: structuredClone(props) } : {}),
   });
