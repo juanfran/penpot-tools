@@ -220,3 +220,9 @@ fills` with a gradient and no `fillOpacity` stores none (renders fine on
   descendant `.ic path.c` and `svg .d` rule): stroke kept, no fill, width
   scaled, the rect filled, same as the inline version, no warning; render and
   `EDITOR PASS`: PASS.
+- Independent verifier run (2026-12-20, `0801e51`, run
+  `tmp/verify/juan-token-management-fix/0801e51/20261220-093647-svgclass`,
+  `fx/svg-args.json` and `fx/svg2.json`): class-styled `<svg>` and inner
+  paths keep their stroke with no fill, `.b` / `svg .d` rects filled, same as
+  the inline version, no warning; `render-icons.png`, `render-wrap.png`,
+  `EDITOR PASS`: PASS.

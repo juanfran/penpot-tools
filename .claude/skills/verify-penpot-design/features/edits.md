@@ -159,3 +159,13 @@ distribute horizontal (B 100 → 190: equal 130 px gaps), one layer hcenter /
 bottom to its parent board, flex items left in place (warned), 2-layer
 distribute refused; `fixedScroll` stored, a top-level board warned, a string
 refused; `EDITOR PASS`.
+
+Independent verifier run (2026-12-20, `0801e51`, run
+`tmp/verify/juan-token-management-fix/0801e51/20261220-093603-align`,
+`fx/align-seed.json` + `fx/align-steps.json` played with `ppv play`): align
+left (B, C to x 10), one layer hcenter / bottom to its 600×400 parent
+(280,360), distribute vertical on equal gaps writes nothing, flex items left
+in place (warned), align top across a flex item and a free layer moves only
+the free one, 2-layer distribute and `to:"middle"` refused with the valid
+values; `fixedScroll` stored, a top-level board warned, a string refused:
+PASS.

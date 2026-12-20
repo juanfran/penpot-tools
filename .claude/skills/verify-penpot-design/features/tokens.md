@@ -465,3 +465,35 @@ create` + `write_markup` / `components instantiate` by `ppv mcp`),
   copy" warning: identical warnings are merged, so the total is understated
   (low).
 - `set-source {library: ""}` is taken as `null` (back to own tokens).
+
+Independent verifier run (2026-12-20, `0801e51`, Penpot 2.19.5 and 2.20.0,
+evidence `tmp/verify/juan-token-management-fix/0801e51/`; fixtures from
+`ae3adb2` copied to `fx/`, `*.now.json` carry this run's library id). Runs
+`20261220-092200-lib`, `…-092231-app` (page Second added with `pages create`
+and `write_markup` + `pageId`), `…-092638-notok|chain`, `…-092741-plain`,
+`…-093903-big`, `…-094011-bigth`:
+
+- PASS: dryRun set-source (revn 5, journal 5 lines unchanged) → set-source by
+  name (status = the library's ids, own status kept aside, both pages
+  re-applied, P2 text 2 → 3 lines) → get_page_tokens "tokens source: library
+  …", css / tailwind / dtcg name the source, get_html `var(--x, <source
+value>)` → Dark: `render-dark.png`, `EDITOR PASS`, Tokens panel "Fuente:
+  <lib>" / Mode / Dark, library revn unchanged → undo every write newest
+  first: `objdiff own undone` empty.
+- PASS: token / set / theme edits and import-dtcg refused naming the library;
+  apply and activate / deactivate set or theme written; CLI `tokens sync`
+  exits 1 with `--file <lib>`. Refusals: unlinked (linked: none), no own
+  tokens, a library on another source, one linked only through another
+  (then `library link` + set-source works), unknown name with the linked
+  list, missing `library`; set-source of the file's own id = nothing to
+  write. Session B's deactivate-theme refuses session A's set-source
+  (`concurrent-1.log`, precondition `tokensStatus`).
+- PASS: `library unlink` of the source returns to the own tokens and status
+  (`snapshot-unlinked` = `snapshot-undone`); undoing that switch, a later
+  dryRun and get_page_tokens say the source is no longer linked. A library
+  token edit makes lint report `stale-token-value`.
+- 800-layer wrapping grid: set-source re-applies 801 layers in 5.8 s with a
+  5.3 KB answer; fill-height cells collapse to 0.01 px and the answer warns;
+  Penpot's own editor switching a theme on the same grid
+  (`20261220-094011-bigth/snapshot-editor-dark.json`, `editor-theme2.mjs`)
+  collapses them too: Penpot behaviour.

@@ -442,3 +442,51 @@ Independent verifier run (2026-12-17, `ae3adb2`, run `20261217-173539-p1`
 - Editor-oracle conformance cases (instantiate / swap copy tokens,
   update-main, duplicate, annotate, align / distribute / fixedScroll) pass on
   2.19.5 and 2.20.0 with `--require-oracle`.
+
+Independent verifier run (2026-12-20, `0801e51`, runs `20261220-092822-p1`
+(seed `fx/p1-seed.json`), `20261220-092741-plain` (`fx/plain-seed.now.json`:
+own Dark theme, Light library `20261220-092200-lib`) in
+`tmp/verify/juan-token-management-fix/0801e51/`):
+
+- PASS: annotate set (unicode, RTL) / edit / `null` / unchanged, a variant
+  annotated, `list_assets {kind:"components"}` shows them; annotate / rename
+  / delete with a linked library's `libraryFileId` now say where to edit it
+  (fixed). Without `libraryFileId` they still answer `component "Card" not
+found` although `instantiate {component:"Card"}` finds the same library
+  component in that file (low).
+- PASS: duplicate of a variant → `Tone=Value 3` with its annotation, name
+  ignored (warned); of `Btn` → a new main with the annotation.
+- PASS: update-main same file (rename said, other copy follows); a copy
+  whose child a second actor deleted (`corrupt.mts` del-obj), override,
+  update-main (1 created), undo → `objdiff` with the state before is empty,
+  components differ only in `modifiedAt` (fixed).
+- update-main on a library's main (new): dryRun leaves both revns and both
+  journals alone; mixed with another op refused; real: the library's main
+  takes opacity / text, its token-bound padding stays the library's 8 (the
+  consumer's 12 not pushed), the library's own nested copy (Card / Card
+  badge) syncs, then this file clears the copy's overrides and syncs the
+  other copy; undo this file's then the library's write → both `objdiff`
+  empty. A linked file shows "Hay actualizaciones en bibliotecas
+  compartidas" in the editor (`20261220-092231-app/editor-notice.png`);
+  `EDITOR PASS` on the library and the consumer.
+- Medium: a fill set with `override {props:{fills}}` on a token-bound copy
+  layer keeps `appliedTokens.fill` (Penpot, and `edit set`, unapply it), so
+  update-main re-resolves it with the library's token: the orange override
+  reaches neither the library nor the copy (both back to the token colour).
+- Medium: update-main has no precondition on the copy values it pushes: a
+  second session's `override {opacity}` between the agent's read and its
+  update-main is pushed to the main without refusal (same file:
+  `concurrent-4.log`; library: `concurrent-2.log`); when the second session
+  changed what this file's write clears (`concurrent-5.log`), the library is
+  written first and only this file's write is refused ("the library WAS
+  written").
+- PASS: copies (instantiate ×3, swap, switch-variant, `data-component` ×4)
+  take the file's values, nested and text layers too; each copy has its own
+  "N layer(s) of copy "<name>" <id>" warning (fixed); `color.libonly`
+  missing in the file keeps `#ff00ff`, warned with the layer; `objdiff`
+  lists only the new or swapped layers. `align-self:stretch` library copies
+  in `data-variants` fill (bug 2 not reproduced).
+- 2.20.0 (penpot-latest, `pnpm penpot:docker exec -- node
+tmp/verify/juan-token-management-fix/0801e51/latest-walk3.mjs <outDir>`):
+  update-main on a library copy sets the library main's opacity 0.5; undo
+  this file's then the library's write restores it.

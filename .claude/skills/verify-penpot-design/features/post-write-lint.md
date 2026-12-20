@@ -112,3 +112,12 @@ Gotchas:
   a missing parent stored by `corrupt.mts` are reported
   (`ref-shape-not-found`, `parent-not-found`); default lint leaves them out;
   read-only mode serves it: PASS.
+- Independent verifier run (2026-12-20, `0801e51`, run
+  `tmp/verify/juan-token-management-fix/0801e51/20261220-092822-p1`): clean
+  file `0 issue(s)` with the "not checked" note; a copy's shapeRef and a
+  main's `variantId` pointing nowhere, stored by a second actor
+  (`corrupt.mts`), reported as `ref-shape-not-found` and
+  `main-instance-invalid-variant-id` with layer paths; default lint leaves
+  them out: PASS. Under a library tokens source (run `…-092231-app`), a
+  library token edit makes lint report `stale-token-value` on the layers
+  that use it.

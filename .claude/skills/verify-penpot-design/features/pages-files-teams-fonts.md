@@ -236,3 +236,13 @@ params-validation)` and its dryRun says "would create" (low), as does
   and real restore-project (project and file back): PASS. A deleted project
   with no file is not in the trash listing and restore-project explains it
   cannot be restored.
+- Independent verifier run (2026-12-20, `0801e51`, run
+  `tmp/verify/juan-token-management-fix/0801e51/20261220-093435-pages`): a
+  name as `projectId` is now refused before Penpot by `create-file` (dryRun
+  too, no "would create"), `list_files {projectId}` and pin-project (fixed);
+  pin / pin again / unpin agree with `get-projects` `isPinned`;
+  delete-project (confirm) → `list_files {trashOf}` → dryRun and real
+  restore-project → `list_files {projectId}` shows the file again: PASS. The
+  trash listing caps files (20 a project, 200 in all) but not deleted
+  projects: 58 deleted projects of earlier runs already give 24.7 KB, and
+  every project past the cap still adds two lines (low).
