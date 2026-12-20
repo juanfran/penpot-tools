@@ -52,6 +52,31 @@ export async function updateLibraryMain(call: LibraryMainCall): Promise<ToolResu
   if (!p.library.changes.length) return ok(`${head}\n${p.library.warnings.join('\n')}`);
   const comp = p.library.componentId;
   const mainPage = pageOfShape(lib, p.library.mainId) ?? lib.data.pages[0]!;
+  // this file's write is checked first (its preconditions: the copy as read):
+  // a copy someone else changed since refuses the call before the library is written
+  if (!call.dryRun) {
+    const pre = await runWrite({
+      tool: 'components update-main',
+      ctx,
+      fileId: file.id,
+      pageId,
+      base: file,
+      plan: p.consumer,
+      dryRun: true,
+      basedOn: call.basedOn,
+      targetLine: targetLine(file, pageId, call.ids),
+    });
+    if (pre.isError)
+      return {
+        ...pre,
+        content: [
+          {
+            type: 'text',
+            text: `${head}\nnothing written (neither file): this file's write would be refused:\n${textOf(pre)}`,
+          },
+        ],
+      };
+  }
   const libRes = await runWrite({
     tool: 'components update-main (library)',
     ctx,

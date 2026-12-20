@@ -119,7 +119,14 @@ export function registerComponentsTool(server: McpServer): void {
       const ops = args.ops as Op[];
       const guardErrors: string[] = [];
       // libraries: for the ops that take a library's component, and for any op naming one
-      const libraries = ops.some((o) => LIB_OPS.has(o.op) || typeof o['libraryFileId'] === 'string')
+      // and for an op on a component record whose name is not this file's (a
+      // library's says where to edit it)
+      const libraries = ops.some(
+        (o) =>
+          LIB_OPS.has(o.op) ||
+          typeof o['libraryFileId'] === 'string' ||
+          (OWN_OPS.has(o.op) && !resolvesHere(file, o)),
+      )
         ? await libsOf(ctx, file)
         : [];
       // an override's fontFamily can be one of the team's uploaded fonts
@@ -296,6 +303,25 @@ function componentOf(
   return { componentId: r.componentId, fileId: r.fileId, warnings: r.warnings };
 }
 
+/** Ops that edit a component record: this file's components only. */
+const OWN_OPS = new Set(['annotate', 'rename', 'delete']);
+
+/** Whether `op`'s component (a name or id, not `$N`) resolves in `file` itself. */
+function resolvesHere(file: ReplicaFile, op: Op): boolean {
+  const c = op['component'];
+  if (typeof c !== 'string' || c.startsWith('$')) return true;
+  try {
+    resolveComponentRef(file, [], {
+      component: c,
+      ...(typeof op['variant'] === 'string' ? { variant: op['variant'] } : {}),
+      ...(SET_LEVEL_OPS.has(op.op) ? { scope: 'set' as const } : {}),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Ops that edit a component record act on this file's components only (a
  * library's is edited in the library): say where, instead of "not found".
@@ -464,7 +490,7 @@ function planOne(
     }
     case 'update-main': {
       const id = copyTarget(file, libraries, pageId, op, outs, true);
-      const p = planUpdateMain(file, id);
+      const p = planUpdateMain(file, id, libraries);
       return { plan: p, out: { componentId: p.componentId, ids: [id, p.mainId] } };
     }
     case 'swap': {

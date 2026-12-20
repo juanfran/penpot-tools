@@ -178,4 +178,53 @@ describe('update-main', () => {
       /layer\(s\) of main "Card" \S+ take the library's token values/,
     );
   });
+
+  it("a fill override on a token-bound copy layer unapplies the token (as Penpot) and update-main takes it to the library's main", () => {
+    const k = kit();
+    const lib = k.f;
+    withTokens(lib, { light: { bg: ['color', '#eeeeee'] } }, { activeSets: ['light'] });
+    const mo = objectsOf(lib, k.p);
+    mo[k.bgId]!['appliedTokens'] = { fill: 'bg' };
+    mo[k.bgId]!['fills'] = [{ fillColor: '#eeeeee', fillOpacity: 1 }];
+    let app: ReplicaFile = makeFile();
+    withTokens(app, { dark: { bg: ['color', '#111111'] } }, { activeSets: ['dark'] });
+    const ap = app.data.pages[0]!;
+    const c1 = planInstantiate(app, lib, k.comp, { pageId: ap, x: 0, y: 0 });
+    app = step(app, c1);
+    const kid = (f: ReplicaFile) =>
+      objectsOf(f, ap)[(objectsOf(f, ap)[c1.copyId]!['shapes'] as Uuid[])[0]!]!;
+    const ov = planOverride(app, kid(app)['id'] as Uuid, {
+      fills: [{ fillColor: '#ff8800', fillOpacity: 1 }],
+    });
+    expect(ov.warnings.join('\n')).toMatch(
+      /token on fill unapplied because fills was set by value/,
+    );
+    app = step(app, ov);
+    expect(kid(app)['appliedTokens'] ?? {}).toEqual({});
+    const p = planUpdateLibraryMain(app, lib, c1.copyId);
+    const bg = objectsOf(step(lib, p.library), k.p)[k.bgId]!;
+    expect(bg['fills'][0].fillColor).toBe('#ff8800');
+    expect(bg['appliedTokens'] ?? {}).toEqual({});
+  });
+
+  it("guards the copy it reads: another actor's change to the copy since the plan refuses it", async () => {
+    const { checkPreconditions } = await import('../preconditions.ts');
+    const k = kit();
+    const aBg = k.kid(k.f, k.a)['id'] as Uuid;
+    const f1 = step(
+      k.f,
+      planOverride(k.f, aBg, { fills: [{ fillColor: '#ff0000', fillOpacity: 1 }] }),
+    );
+    const plan = planUpdateMain(f1, k.a);
+    expect(checkPreconditions(f1, plan.preconditions)).toEqual([]);
+    // someone else recolours the copy layer again (its touched stays fill-group):
+    // without a guard on the fills read, update-main would push green unseen
+    const f2 = step(
+      f1,
+      planOverride(f1, aBg, { fills: [{ fillColor: '#00ff00', fillOpacity: 1 }] }),
+    );
+    expect(k.kid(f2, k.a)['touched']).toEqual(k.kid(f1, k.a)['touched']);
+    const failed = checkPreconditions(f2, plan.preconditions);
+    expect(failed.map((f) => f.shapeId)).toContain(aBg);
+  });
 });

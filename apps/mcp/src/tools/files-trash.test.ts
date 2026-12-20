@@ -35,4 +35,20 @@ describe('trashReport', () => {
     const listed = text.split('\n').filter((l) => /^ {4}"/.test(l)).length;
     expect(listed).toBe(200);
   });
+
+  it('caps the projects listed too: many deleted projects stay a short answer', async () => {
+    const projects = Array.from({ length: 60 }, (_, i) => ({
+      id: `d${i}`,
+      name: `D${i}`,
+      teamId: TEAM,
+      deletedAt: '2026-12-24T00:00:00Z',
+    }));
+    const rows = projects.map((p, i) => ({ id: `h${i}`, name: `H${i}`, projectId: p.id }));
+    const text = await trashReport(ctxWith(rows, projects), TEAM);
+    expect(text.split('\n').filter((l) => /^ {2}project /.test(l))).toHaveLength(25);
+    expect(text).toMatch(
+      /… 35 more project\(s\) with 35 file\(s\) in the trash \(35 of them deleted projects\)/,
+    );
+    expect(text.length).toBeLessThan(6000);
+  });
 });

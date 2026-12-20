@@ -5,7 +5,7 @@
  * takes `component`.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ReplicaFile } from '@penpot-tools/penpot-edit';
+import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
 import {
   frame,
   makeFile,
@@ -476,6 +476,44 @@ describe('update-main', () => {
   });
 });
 
+describe('update-main and a change since the read', () => {
+  it("someone else's change to the copy since the read refuses it (not pushed unseen)", async () => {
+    const s = scene();
+    const made = await run(s.file, [
+      { op: 'create', ids: s.ids.card, name: 'Card' },
+      { op: 'instantiate', component: '$0', x: 600, y: 0 },
+    ]);
+    expect(made.res.isError, made.res.text).toBe(false);
+    const copy = Object.values(made.objs).find(
+      (o: Rec) => o['componentRoot'] && !o['mainInstance'],
+    ) as Rec;
+    const ov = await h!.callTool('components', {
+      fileId: s.file.id,
+      ops: [{ op: 'override', id: copy['id'], props: { opacity: 0.5 } }],
+    });
+    expect(ov.isError, ov.text).toBe(false);
+    await h!.callTool('get_page_overview', { fileId: s.file.id });
+    // the same group again: the copy's touched does not change, only its value
+    h!.penpotClient.externalEdit(
+      s.file.id as Uuid,
+      [
+        {
+          type: 'mod-obj',
+          pageId: s.file.pageId,
+          id: copy['id'],
+          operations: [{ type: 'set', attr: 'opacity', val: 0.6 }],
+        },
+      ] as never,
+    );
+    const up = await h!.callTool('components', {
+      fileId: s.file.id,
+      ops: [{ op: 'update-main', id: copy['id'] }],
+    });
+    expect(up.isError, up.text).toBe(true);
+    expect(up.text).toMatch(/changed by someone else since your read/);
+  });
+});
+
 describe('update-main on a copy missing a child', () => {
   it('the sync puts the child back in the copy and the diff counts it as created', async () => {
     const s = scene();
@@ -560,6 +598,15 @@ describe("ops on a library's component from a consumer", () => {
       expect(res.isError, `${op.op}: ${res.text}`).toBe(true);
       expect(res.text, op.op).toMatch(
         new RegExp(`is in library "Kit" ${lib.id}: ${op.op} it there \\(fileId:"${lib.id}"\\)`),
+      );
+      // by name alone too (as instantiate finds it)
+      const bare = await h.callTool('components', {
+        fileId: app.id,
+        ops: [{ ...op, component: 'Box' }],
+      });
+      expect(bare.isError, `${op.op}: ${bare.text}`).toBe(true);
+      expect(bare.text, op.op).toMatch(
+        new RegExp(`is in library "Kit" ${lib.id}: ${op.op} it there`),
       );
     }
   });
@@ -683,6 +730,35 @@ describe('update-main on a copy of a library component', () => {
     void appBefore;
   });
 
+  it("someone else's change to the copy since the read refuses it before the library is written", async () => {
+    const k = await libKit();
+    await h!.callTool('get_page_overview', { fileId: k.app.id });
+    const libRevn = h!.penpotClient.server(k.lib.id).revn;
+    const pageId = k.app.pageId;
+    const bgId = k.kid(k.a)['id'] as Uuid;
+    h!.penpotClient.externalEdit(
+      k.app.id as Uuid,
+      [
+        {
+          type: 'mod-obj',
+          pageId,
+          id: bgId,
+          operations: [
+            { type: 'set', attr: 'fills', val: [{ fillColor: '#00ff00', fillOpacity: 1 }] },
+          ],
+        },
+      ] as never,
+    );
+    const up = await h!.callTool('components', {
+      fileId: k.app.id,
+      ops: [{ op: 'update-main', id: k.a }],
+    });
+    expect(up.isError, up.text).toBe(true);
+    expect(up.text).toMatch(/nothing written \(neither file\)/);
+    expect(h!.penpotClient.server(k.lib.id).revn).toBe(libRevn);
+    expect(k.libBg()['fills'][0].fillColor).toBe('#ffffff');
+  });
+
   it('with other ops in the call it is refused, saying to send it alone', async () => {
     const k = await libKit();
     const res = await h!.callTool('components', {
@@ -693,6 +769,9 @@ describe('update-main on a copy of a library component', () => {
       ],
     });
     expect(res.isError).toBe(true);
-    expect(res.text).toMatch(/alone in the call/);
+    expect(res.text).toMatch(
+      /the main of component "Card" \(copy "Card"\) is in library "Kit" \S+: send that update-main alone in its call/,
+    );
+    expect(res.text).not.toMatch(/planUpdateLibraryMain/);
   });
 });

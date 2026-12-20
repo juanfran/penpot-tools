@@ -114,7 +114,8 @@ export const SET_KEYS: readonly string[] = [
 const RADIUS_TYPES = new Set(['rect', 'frame', 'image']);
 
 /** Applied-token keys whose value an attribute overrides (Penpot unapplies them on a manual change). */
-const TOKEN_KEYS_OF: Record<string, string[]> = {
+/** The applied-token keys an attribute set by value unapplies (Penpot `shape-attr->token-attrs`). */
+export const TOKEN_KEYS_OF: Record<string, string[]> = {
   fills: ['fill'],
   strokes: ['strokeColor', 'strokeWidth'],
   r1: ['r1'],

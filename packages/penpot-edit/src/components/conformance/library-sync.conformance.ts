@@ -10,7 +10,9 @@
  * own copy, layers using L's colours / typography). L is edited once; one
  * consumer is synced by us, the other by the editor, and every layer is
  * compared attribute by attribute. Then the editor, opened on our consumer,
- * must find nothing left to sync, and its sync date must have moved.
+ * must find nothing left to sync, and its sync date must have moved. Last,
+ * update-main of a library's main from a consumer (two writes) against the
+ * editor's "Update main component" on the twin copy.
  */
 import { randomUUID } from 'node:crypto';
 import type { Change } from '@penpot-tools/penpot-model';
@@ -23,6 +25,7 @@ import { conformanceEnv, frontendInfo, resolveTeamId } from '../../testing/confo
 import { frame, rect } from '../../testing/fixtures.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../../types.ts';
 import {
+  composePlans,
   fileLibraries,
   linkLibrary,
   markLibrarySynced,
@@ -32,6 +35,7 @@ import {
   planLibrarySync,
   planOverride,
   planSwap,
+  planUpdateLibraryMain,
   setFileShared,
   type LibrarySyncPlan,
 } from '../index.ts';
@@ -578,5 +582,119 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     // component pass, writes Primary back over it, as an override
     expect((bg(b, roots.theirs['b1']!)['fills'] as Rec[])[0]!['fillColorRefId']).toBe(K['primary']);
     expect(bg(b, roots.theirs['b1']!)['touched']).toEqual(['fill-group']);
+  }, 300_000);
+
+  it("update-main of a library's main from a consumer: ours (two writes) = the editor's update-component", async () => {
+    const mint = [{ fillColor: '#00ff88', fillOpacity: 1 }];
+    const bgOf = async (f: Uuid, p: Uuid, head: Uuid) => {
+      const o = await objs(f, p);
+      return (o[head]!['shapes'] as Uuid[]).find((x) => o[x]!['name'] === 'Bg')!;
+    };
+    const dO = await bgOf(C.ours, page.ours, roots.ours['b1']!);
+    const dT = await bgOf(C.theirs, page.theirs, roots.theirs['b1']!);
+    // the same override on both twins
+    await write(C.ours, (f) => planOverride(f, dO, { fills: mint, r1: 4 }));
+    await write(C.theirs, (f) => planOverride(f, dT, { fills: mint, r1: 4 }));
+    const comps = async () =>
+      (await client.getFile(L)).data as unknown as { components: Record<string, Rec> };
+    const cardMain = (await comps()).components[K['card']!]!['mainInstanceId'] as Uuid;
+    // ours: the library's write, then the consumer's (copy cleared + that component synced)
+    const app = await store.get(C.ours, { force: true });
+    const p = planUpdateLibraryMain(app, await libFile(), roots.ours['b1']!);
+    const libRes = await executeWrite({
+      client,
+      store,
+      fileId: L,
+      plan: p.library,
+      journal: null,
+      lock: false,
+    });
+    expect(libRes.status, JSON.stringify(libRes.warnings)).toBe('written');
+    const lib1 = await libFile();
+    const appRes = await executeWrite({
+      client,
+      store,
+      fileId: C.ours,
+      plan: composePlans(app, [
+        () => p.consumer,
+        (cur) =>
+          planLibrarySync(cur, [lib1], {
+            libraryIds: [L],
+            assets: ['components'],
+            componentIds: [K['button']!],
+          }),
+      ]),
+      journal: null,
+      lock: false,
+    });
+    expect(appRes.status, JSON.stringify(appRes.warnings)).toBe('written');
+    const oursLib = await objs(L, lp);
+    const oursApp = await objs(C.ours, page.ours);
+    // undone, the consumer first: the library is as it was for the editor
+    await write(C.ours, () => raw(appRes.plan.inverse));
+    await write(L, () => raw(libRes.plan.inverse));
+    expect(((await objs(L, lp))[K['bg']!]!['fills'] as Rec[])[0]!['fillColor']).not.toBe('#00ff88');
+    const revn0 = (await client.getFile(L)).revn;
+    // theirs: the editor's "Update main component" on the twin copy
+    await oracle.open(C.theirs, page.theirs);
+    // the library's data loads after the workspace: update-component needs it
+    for (let t = 0; t < 40; t++) {
+      const ready = await oracle.eval<boolean>(`
+        const lib = P.c.get(P.c.get(P.state(), P.kw('files')), P.uuid('${L}'));
+        return !!(lib && P.c.get(P.c.get(lib, P.kw('data')), P.kw('components')));
+      `);
+      if (ready) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    const saves0 = oracle.saves.length;
+    await oracle.emit(
+      `${LIBS}.update_component_sync(P.uuid('${roots.theirs['b1']}'), P.uuid('${L}'))`,
+    );
+    await oracle.waitIdle(4500);
+    expect(oracle.errors).toEqual([]);
+    expect(oracle.saves.length, 'the editor saved something').toBeGreaterThan(saves0);
+    // the editor commits the library's part on its own persist: wait for it
+    for (let t = 0; t < 40 && (await client.getFile(L)).revn === revn0; t++)
+      await new Promise((r) => setTimeout(r, 500));
+    const theirsLib = await objs(L, lp);
+    const theirsApp = await objs(C.theirs, page.theirs);
+    expect((theirsLib[K['bg']!]!['fills'] as Rec[])[0]!['fillColor']).toBe('#00ff88');
+    // the library: the main and the library's own copy of it (in Card's main)
+    const mainIds = new IdMap();
+    mainIds.pairTrees(oursLib, K['btn']!, theirsLib, K['btn']!);
+    expect(compareTrees(oursLib, K['btn']!, theirsLib, K['btn']!, mainIds), 'library main').toEqual(
+      [],
+    );
+    // Deliberate difference (docs/penpot-deviations.md): the library's own copy
+    // of that main (in Card's main) follows it in our write; Penpot's
+    // update-component from a consumer leaves it as it was, also once the
+    // library is opened
+    const ownCopyBg = (o: Objects) => {
+      const btnCopy = (o[cardMain]!['shapes'] as Uuid[]).find(
+        (x) => o[x]!['componentId'] === K['button'],
+      )!;
+      return o[(o[btnCopy]!['shapes'] as Uuid[]).find((x) => o[x]!['name'] === 'Bg')!]!;
+    };
+    expect((ownCopyBg(oursLib)['fills'] as Rec[])[0]!['fillColor']).toBe('#00ff88');
+    expect(ownCopyBg(oursLib)['r1']).toBe(4);
+    await oracle.open(L, lp);
+    await oracle.waitIdle(4500);
+    const opened = await objs(L, lp);
+    expect((ownCopyBg(opened)['fills'] as Rec[])[0]!['fillColor']).not.toBe('#00ff88');
+    expect(ownCopyBg(opened)['r1'] ?? 0).toBe(0);
+    // the consumer copy
+    const ids = new IdMap();
+    ids.pairTrees(oursApp, roots.ours['b1']!, theirsApp, roots.theirs['b1']!);
+    ids.set(page.ours, page.theirs);
+    ids.set(C.ours, C.theirs);
+    expect(
+      withoutTypographyTouch(
+        compareTrees(oursApp, roots.ours['b1']!, theirsApp, roots.theirs['b1']!, ids),
+      ),
+    ).toEqual([]);
+    // the library validates in the editor
+    await oracle.open(L, lp);
+    expect(await oracle.validate()).toEqual({});
+    expect(oracle.errors).toEqual([]);
   }, 300_000);
 });

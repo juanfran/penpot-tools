@@ -28,7 +28,8 @@ import { resizeShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
 import { closeAttrs, resolveSyncGroup, SYNC_ATTRS } from '../apply/touched.ts';
 import { deepEqual } from '../apply/util.ts';
 import { layerPath } from '../diff.ts';
-import type { DiffEntry, ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import type { DiffEntry, Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import { capturePreconditions } from '../preconditions.ts';
 import { PlanBuilder, preconditionsFor } from './builder.ts';
 import { followParent, movedShape, selrectXY } from './geometry.ts';
 import { SWAP_KEEP_ATTRS } from './instantiate.ts';
@@ -1272,18 +1273,35 @@ export function touchComponents(
 export function planUpdateMain(
   file: ReplicaFile,
   copyHeadId: Uuid,
+  /** The file's libraries: only to name a library's component in the refusal. */
+  libraries: readonly ReplicaFile[] = [],
 ): WritePlan & { componentId: Uuid; mainId: Uuid } {
   const { inst, pageId } = copyHead(file, copyHeadId);
-  if (inst.componentFile && inst.componentFile !== file.id)
+  if (inst.componentFile && inst.componentFile !== file.id) {
+    const lib = libraries.find((l) => l.id === inst.componentFile);
+    const comp = lib ? getComponent(lib, inst.componentId as Uuid) : undefined;
     throw new ComponentError(
-      `the main of "${String(inst.name)}" is in library ${String(inst.componentFile)}: components update-main with that op alone in the call writes the library, then this file (planUpdateLibraryMain)`,
+      `the main of component ${comp ? `"${componentFullName(comp)}"` : String(inst.componentId)} (copy "${String(inst.name)}") is in library ${lib ? `"${lib.name}" ` : ''}${String(inst.componentFile)}: send that update-main alone in its call (it writes the library, then this file)`,
     );
+  }
   const b = new PlanBuilder(file);
   const r = inverseInto(b, b, file, inst, pageId);
   if (!b.changes.length) b.warn(`nothing to change: "${String(inst.name)}" already shows its main`);
   else b.warn(r.followNote);
-  return { ...b.finish(), componentId: r.componentId, mainId: r.mainId };
+  return { ...b.finish(r.guards), componentId: r.componentId, mainId: r.mainId };
 }
+
+/** The copy attributes update-main reads: what it pushes and how it matches layers. */
+const COPY_GUARD_ATTRS = [
+  ...new Set([
+    ...UPDATABLE_ATTRS,
+    'touched',
+    'shapes',
+    'shapeRef',
+    'appliedTokens',
+    'remoteSynced',
+  ]),
+];
 
 /** What `planUpdateLibraryMain` writes: the library first, then the consumer. */
 export interface UpdateLibraryMainPlan {
@@ -1329,7 +1347,7 @@ export function planUpdateLibraryMain(
       componentId: r.componentId,
       mainId: r.mainId,
     },
-    consumer: cb.finish(),
+    consumer: cb.finish(r.guards),
     libraryId: library.id,
   };
 }
@@ -1361,7 +1379,7 @@ function inverseInto(
   mainFile: ReplicaFile,
   inst: ShapeRecord,
   pageId: Uuid,
-): { componentId: Uuid; mainId: Uuid; followNote: string } {
+): { componentId: Uuid; mainId: Uuid; guards: Precondition[]; followNote: string } {
   const file = mainFile;
   const comp = getComponent(file, inst.componentId as Uuid);
   if (!comp)
@@ -1379,7 +1397,8 @@ function inverseInto(
     reset: true,
   };
   const left: string[] = [];
-  inverseRec(ctx, cb, pageId, inst, cc.root, left);
+  const read: Uuid[] = [];
+  inverseRec(ctx, cb, pageId, inst, cc.root, left, read);
   // the copy's own name renames the component, cleaned as Penpot does
   if (touchedOf(inst).includes('name-group')) {
     if (comp.variantId)
@@ -1404,6 +1423,9 @@ function inverseInto(
   return {
     componentId: comp.id,
     mainId: cc.root.id as Uuid,
+    // what update-main relies on: the copy's layers as read (another actor's
+    // change to them since the read refuses the write, not pushed unseen)
+    guards: capturePreconditions(cb.file, pageId, read, COPY_GUARD_ATTRS),
     followNote: `update-main: the main of "${componentFullName(comp)}" now has the values of copy ${String(inst.id)}; its other copies follow (their own overrides kept)`,
   };
 }
@@ -1420,9 +1442,11 @@ function inverseRec(
   inst: ShapeRecord,
   main: ShapeRecord,
   left: string[],
+  read: Uuid[],
 ): void {
   const { b } = ctx;
   const copyNow = cb.shape(copyPage, inst.id as Uuid)!;
+  read.push(inst.id as Uuid);
   const mainNow = b.shape(ctx.pageId, main.id as Uuid)!;
   // origin = the copy, dest = the main (update-attrs with omit-touched? false)
   updateAttrs(ctx, mainNow, copyNow);
@@ -1459,7 +1483,7 @@ function inverseRec(
     }
     matched.add(m.id as string);
     order.push(m.id as string);
-    inverseRec(ctx, cb, copyPage, k, m, left);
+    inverseRec(ctx, cb, copyPage, k, m, left, read);
   }
   for (const m of mainKids)
     if (!matched.has(m.id as string) && !kids.some((k) => getSwapSlot(k) && k.shapeRef === m.id))

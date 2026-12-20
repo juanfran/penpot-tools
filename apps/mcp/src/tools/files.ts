@@ -159,28 +159,46 @@ export async function trashReport(ctx: EngineContext, teamId: string): Promise<s
   const lines = [`# Trash of team "${team.name}" ${teamId}`];
   if (!rows.length) return [...lines, '(empty)'].join('\n');
   const when = (iso?: string) => (iso ? `${iso.slice(0, 10)}` : '?');
-  // bounded: a team's trash can hold thousands of files
+  // bounded: a team's trash can hold thousands of files and many projects
   const PER_PROJECT = 20;
   const TOTAL = 200;
+  const MAX_PROJECTS = 25;
   let shown = 0;
   const byProject = new Map<string, typeof rows>();
   for (const r of rows) byProject.set(r.projectId, [...(byProject.get(r.projectId) ?? []), r]);
-  for (const [pid, files] of byProject) {
+  const groups = [...byProject];
+  if (groups.some(([pid]) => projects.find((x) => x.id === pid)?.deletedAt))
+    lines.push(
+      'a deleted project comes back with all its files: pages({ops:[{op:"restore-project", projectId}]}); a file of a live project: pages({fileId, ops:[{op:"restore-file"}]})',
+    );
+  let listed = 0;
+  for (const [pid, files] of groups) {
+    if (listed >= MAX_PROJECTS || shown >= TOTAL) break;
+    listed++;
     const p = projects.find((x) => x.id === pid);
     const deleted = !!p?.deletedAt;
     lines.push(
-      `  project "${p?.name ?? '?'}" ${pid}${deleted ? ` · deleted (purged ${when(p?.deletedAt ?? undefined)}): pages({ops:[{op:"restore-project", projectId:"${pid}"}]}) restores it with its ${files.length} file(s)` : ''}`,
+      `  project "${p?.name ?? '?'}" ${pid}${deleted ? ` · deleted (purged ${when(p?.deletedAt ?? undefined)}) · ${files.length} file(s)` : ''}`,
     );
     const room = Math.max(0, Math.min(PER_PROJECT, TOTAL - shown));
     shown += Math.min(room, files.length);
     for (const f of files.slice(0, room))
       lines.push(
-        `    "${f.name}" ${f.id} · purged ${when(f.willBeDeletedAt ?? (deleted ? (p?.deletedAt ?? undefined) : undefined))}${deleted ? '' : ` · pages({fileId:"${f.id}", ops:[{op:"restore-file"}]})`}`,
+        `    "${f.name}" ${f.id} · purged ${when(f.willBeDeletedAt ?? (deleted ? (p?.deletedAt ?? undefined) : undefined))}`,
       );
     if (files.length > room)
       lines.push(
         `    … ${files.length - room} more file(s) of this project in the trash${deleted ? ' (restore-project brings them all back)' : ''}`,
       );
+  }
+  const rest = groups.slice(listed);
+  if (rest.length) {
+    const deletedRest = rest.filter(
+      ([pid]) => projects.find((x) => x.id === pid)?.deletedAt,
+    ).length;
+    lines.push(
+      `  … ${rest.length} more project(s) with ${rest.reduce((n, [, f]) => n + f.length, 0)} file(s) in the trash (${deletedRest} of them deleted projects): list_files({projectId}) or restore-project by id once you know it`,
+    );
   }
   return lines.join('\n');
 }

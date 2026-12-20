@@ -10,6 +10,7 @@
  * `generate-advance-nesting-level` (same file). Confirmed in the editor
  * (README "Oracle").
  */
+import { TOKEN_KEYS_OF } from '../ops/props.ts';
 import { LEGACY_SHAPE_ATTRS, shapeAttrSchemas } from '@penpot-tools/penpot-model';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import { deepEqual } from '../apply/util.ts';
@@ -259,6 +260,26 @@ export function planOverride(
       if (!styled)
         b.warn(
           `text "${String(shape.name)}": position data cleared; Penpot lays the text out again when the file is opened (pass positionData from penpot-text to avoid it)`,
+        );
+    }
+  }
+  // a value set by hand unapplies the token on that attribute (Penpot
+  // `generate-unapply-tokens`, as edit set): else the next token resolve, or
+  // an update-main into a library, puts the token's value back over it
+  if (!('appliedTokens' in rest)) {
+    const tokens = { ...(shape['appliedTokens'] as Record<string, string> | undefined) };
+    const dropped: Array<[key: string, attr: string]> = [];
+    for (const attr of [...Object.keys(rest), ...Object.keys(style), ...Object.keys(geo)])
+      for (const key of TOKEN_KEYS_OF[attr] ?? [])
+        if (key in tokens) {
+          delete tokens[key];
+          dropped.push([key, attr]);
+        }
+    if (dropped.length) {
+      rest['appliedTokens'] = Object.keys(tokens).length ? tokens : null;
+      for (const [key, attr] of dropped)
+        b.warn(
+          `"${String(shape.name)}": token on ${key} unapplied because ${attr} was set by value`,
         );
     }
   }

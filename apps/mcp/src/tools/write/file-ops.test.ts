@@ -477,8 +477,9 @@ describe('pages project and team ops', () => {
     const trash = await h!.callTool('list_files', { trashOf: TEAM });
     expect(trash.isError, trash.text).toBe(false);
     expect(trash.text).toMatch(
-      new RegExp(`project "Old" ${p.id} · deleted .*restore-project.*its 2 file\\(s\\)`),
+      new RegExp(`project "Old" ${p.id} · deleted \\(purged [^)]+\\) · 2 file\\(s\\)`),
     );
+    expect(trash.text).toMatch(/restore-project", projectId\}\]\}\)/);
     expect(trash.text).toContain('"Scratch"');
     const dry = await pages({ ops: [{ op: 'restore-project', projectId: p.id }], dryRun: true });
     expect(dry.text).toMatch(/would restore project "Old" .* and its 2 trashed file\(s\)/);
