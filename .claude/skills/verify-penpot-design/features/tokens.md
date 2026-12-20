@@ -521,3 +521,17 @@ Independent verifier run (2026-12-20, `1c1349e`, runs `20261220-122805-lib`,
   set-source and activate-theme (`concurrent-5.log`, `concurrent-6.log`: the
   file-level `tokensStatus` precondition). Its diff text is cut to
   `{"activeSetIds":["…"],"a… → …` on both sides (cosmetic).
+
+Independent verifier run (2026-12-20, `e7c369b`, runs `20261220-140300-lib`,
+`20261220-140750-app` (two pages), `20261220-140337-plain`,
+`20261220-141209-notok`, `20261220-141209-chain` in
+`tmp/verify/juan-token-management-fix/e7c369b/`): same results as `1c1349e`.
+set-source dryRun (revn, journal unchanged) then by run name; Dark re-applies
+both pages (Screen hug 62 → 202, P2 box 23 → 83, P2 text auto-width 233);
+`EDITOR PASS`; exports and `get_html` use the source; a library token edit →
+`stale-token-value`; edits refused (MCP and CLI), set toggles allowed;
+refusals not linked / no tokens / other source / indirect (then `library
+link` it directly and set-source works); unlink of the source → own tokens,
+`objdiff` empty on both pages; undo warns not linked (get_page_tokens note);
+two sessions refuse activate-theme and set-source; full undo → `objdiff`
+empty with `snapshot-own2.json`.

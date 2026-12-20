@@ -255,3 +255,11 @@ its file, restore-project dryRun then real brings both back. `trashOf` on a
 team with 72 deleted projects: 25 projects listed, 7.5 KB, then "… 47 more
 project(s) … list_files({projectId}) or restore-project by id once you know
 it" (fixed cap); those 47 ids cannot be reached from the MCP (low).
+
+Independent verifier run (2026-12-20, `e7c369b`, runs `20261220-140337-plain`,
+`20261220-141539-pages`): `trashOf` with 82 projects → 25 in detail then one
+line with the other 57 by name, id, (deleted) and file count (12.2 KB);
+`restore-project` dryRun on one of those ids names it and its file (fixed).
+pin / already pinned / unpin (`get-projects isPinned` true / false), names as
+projectId refused (pin-project, create-file dryRun, list_files),
+delete-project (confirm + force) → listed in the trash → restore-project.

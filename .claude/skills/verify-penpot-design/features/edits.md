@@ -175,3 +175,9 @@ Independent verifier run (2026-12-20, `1c1349e`, run `20261220-123751-align`,
 equal-gap distribute = nothing to write, flex items left in place (warned),
 2-layer distribute and `to:"middle"` refused, `fixedScroll` stored (warned on
 a top-level board, a string refused); `EDITOR PASS`. Same results as `0801e51`.
+
+Independent verifier run (2026-12-20, `e7c369b`, run `20261220-141452-align`):
+same results as `1c1349e` (shape names through `${shape:<name>}`);
+`EDITOR PASS`; lint `checks:["integrity"]` clean with the "not checked" note,
+and a second actor's broken `shapeRef` (`corrupt.mts`) reported as
+`ref-shape-not-found` (run `20261220-141324-p1`).

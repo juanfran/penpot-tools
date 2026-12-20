@@ -524,3 +524,39 @@ Independent verifier run (2026-12-20, `1c1349e`, runs `20261220-122805-lib`
   penpot-latest env): fill override → update-main puts `#ff8800` on the
   library main; a second session's opacity override after the read refuses
   update-main, both revns unchanged.
+
+Independent verifier run (2026-12-20, `e7c369b`, runs `20261220-140300-lib`,
+`20261220-140337-plain` (own Dark, Light library), `20261220-141324-p1` in
+`tmp/verify/juan-token-management-fix/e7c369b/`; drive with `. env.sh` then
+`m <run> <tool> '<json>'`):
+
+- PASS (fixed): `override {id:<DC b2>, layer:"Badge label", props:{fills}}`
+  writes the text's content runs and positionData (`#123123`), unapplies the
+  fill token, touched `content-group, text-content-attribute, fill-group`
+  (Penpot `get-token-groups`); `get_html` shows it. update-main (dryRun, then
+  real) puts `#123123` (no token) on the library main label and its nested
+  copy in Card's main; the main root keeps the library's `#111111` / pad 8
+  (contrast warning "#123123 on #111111"). Undo this file's then the
+  library's → both `objdiff` empty (components differ only in `modifiedAt`).
+  A multi-run text copy (`Multi`: "A red word" with a red run): override fills
+  recolours every run, same-file update-main pushes it, exact undo.
+  `text` + `fills` in one override: new text in the new colour.
+- PASS (fixed): data-component warnings name each copy by its data-name
+  ("DC card", "DC b1", "DC b2"; `&quot;`, emoji and RTL in data-name kept).
+- PASS: instantiate / swap / switch-variant / data-component copies take the
+  file's Dark values (#000033 / #ffff00 / pad 12 / 20 px), nested Card badge
+  too; `Swatch` keeps `#ff00ff` for `color.libonly`, warned; `objdiff` shows
+  only new / swapped layers.
+- PASS: annotate (unicode + RTL + emoji, again = nothing to write, null
+  removes the key, a variant by `component` + `variant`), duplicate (main →
+  new component; variant → `Tone=Value 3` with its annotation, `name`
+  ignored, warned); library component annotate / rename / delete say where to
+  edit it. A second session's override (opacity; a copy text's fills) after
+  the read refuses update-main, same file and library ("nothing written
+  (neither file)", both revns unchanged; `concurrent-3.log`, `-4.log`).
+- Gotcha: `component:"Tag/Tone=Info"` or `"Tone=Warn"` does not name a variant
+  in this file; use `component:"Tag", variant:"Tone=Info"` or its id.
+- 2.20.0 (`latest-walk4.mjs`, `pnpm penpot:docker exec` with the
+  penpot-latest env): text fills override on a copy's title → content
+  `#123123`; update-main → library main title `#123123`, colour token
+  unapplied, main root keeps `#ffffff` and `color.bg`; undo both.

@@ -231,3 +231,7 @@ Independent verifier run (2026-12-20, `1c1349e`, run `20261220-124017-svgclass`,
 `fx/svg-args.json`): class-styled `<svg>` and inner `path` take no fill and the
 `#8f9da3` stroke (scaled to 4), `.b` rect filled `#e11d48`, same as inline, no
 warning; render-icons.png shows outlines.
+
+Independent verifier run (2026-12-20, `e7c369b`, run `20261220-141612-svgclass`):
+class-styled `<svg>` and inner paths import with no fill, stroke `#8f9da3`,
+`.b` rect filled, same as inline, no warning; render checked.
