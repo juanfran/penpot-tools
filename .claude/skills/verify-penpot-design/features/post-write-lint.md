@@ -121,3 +121,9 @@ Gotchas:
   them out: PASS. Under a library tokens source (run `…-092231-app`), a
   library token edit makes lint report `stale-token-value` on the layers
   that use it.
+
+Independent verifier run (2026-12-20, `1c1349e`): `lint {checks:["integrity"]}`
+on a clean file → 0 issues + the "not checked" note; after `corrupt.mts`
+(second actor: a copy's shapeRef and a variant main's variantId set to
+unknown ids) → `ref-shape-not-found` and `main-instance-invalid-variant-id`
+with layer paths; the default lint leaves them out (run `20261220-123137-p1`).

@@ -246,3 +246,12 @@ params-validation)` and its dryRun says "would create" (low), as does
   trash listing caps files (20 a project, 200 in all) but not deleted
   projects: 58 deleted projects of earlier runs already give 24.7 KB, and
   every project past the cap still adds two lines (low).
+
+Independent verifier run (2026-12-20, `1c1349e`, run `20261220-123845-pages`):
+pin / already pinned / unpin (`get-projects isPinned` true / false); a name as
+projectId refused in pin-project, create-file (dryRun) and list_files;
+delete-project (confirm name + force) → `list_files {trashOf}` lists it with
+its file, restore-project dryRun then real brings both back. `trashOf` on a
+team with 72 deleted projects: 25 projects listed, 7.5 KB, then "… 47 more
+project(s) … list_files({projectId}) or restore-project by id once you know
+it" (fixed cap); those 47 ids cannot be reached from the MCP (low).

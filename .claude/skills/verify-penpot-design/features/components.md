@@ -490,3 +490,37 @@ found` although `instantiate {component:"Card"}` finds the same library
 tmp/verify/juan-token-management-fix/0801e51/latest-walk3.mjs <outDir>`):
   update-main on a library copy sets the library main's opacity 0.5; undo
   this file's then the library's write restores it.
+
+Independent verifier run (2026-12-20, `1c1349e`, runs `20261220-122805-lib`
+(`fx/lib-tokens.json` + `fx/lib-components.json` + a `Swatch` main on
+`color.libonly`), `20261220-122818-plain` (`fx/plain-seed.now.json`, own Dark),
+`20261220-123137-p1` (`fx/p1-seed.json`) in
+`tmp/verify/juan-token-management-fix/1c1349e/`):
+
+- PASS (fixed): `override {props:{fills}}` on a token-bound copy board
+  unapplies `appliedTokens.fill` (warned "token on fill unapplied"); update-main
+  then puts `#ff8800` (no token) on the library's main, its nested copy in
+  Card's main and the consumer's other copy; undo this file's then the
+  library's write → both `objdiff` empty.
+- PASS (fixed): update-main guards the copy layers it reads. Two sessions
+  (`node concurrent.mjs conc '<steps>'`): a second override after the read
+  (opacity; a second fills change that leaves `touched` as it was; a text
+  change in a child) refuses it, same file (`concurrent-1.log`,
+  `concurrent-2.log`) and library (`concurrent-3.log`: "nothing written
+  (neither file)", library revn unchanged); an unrelated change by the other
+  session does not (`concurrent-4.log`).
+- PASS (fixed): annotate / rename / delete of a linked library's component by
+  name or id without `libraryFileId` say where to edit it; the mixed-op
+  refusal names the component and the copy, no internal function.
+- Medium (new): `override {layer:"<text>", props:{fills:[…]}}` on a copy's
+  text writes only the shape-level `fills` (the text content keeps its
+  colour, so nothing visible changes) and now also unapplies the text's fill
+  token; `edit set {fills}` on a text writes the content. A later update-main
+  pushes the consumer's resolved colour (`#000033`) into the Light library's
+  main label. Probe: run `20261220-122818-plain`, steps in the verdict.
+- Low: a `data-component` copy's warning names the component ("Badge"), not
+  the layer name given with `data-name` ("DC b1"); the id is right.
+- 2.20.0 (`latest-walk4.mjs`, through `pnpm penpot:docker exec` with the
+  penpot-latest env): fill override → update-main puts `#ff8800` on the
+  library main; a second session's opacity override after the read refuses
+  update-main, both revns unchanged.

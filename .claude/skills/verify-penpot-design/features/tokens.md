@@ -497,3 +497,27 @@ value>)` → Dark: `render-dark.png`, `EDITOR PASS`, Tokens panel "Fuente:
   Penpot's own editor switching a theme on the same grid
   (`20261220-094011-bigth/snapshot-editor-dark.json`, `editor-theme2.mjs`)
   collapses them too: Penpot behaviour.
+
+Independent verifier run (2026-12-20, `1c1349e`, runs `20261220-122805-lib`,
+`20261220-122816-app` (`fx/app-seed.now.json`), `20261220-122818-plain`,
+`20261220-123509-notok`, `20261220-123510-chain` in
+`tmp/verify/juan-token-management-fix/1c1349e/`):
+
+- PASS: the spec journey on 2.19.5: set-source by run name (dryRun leaves revn
+  and journal), Light copied, own status kept aside; activate Mode/Dark
+  re-applies Screen and the Card copy (pads 24, `#101828`, hug 62 → 202 px);
+  render-dark.png matches; `EDITOR PASS`; undo Dark then set-source →
+  `objdiff` with `snapshot-own.json` empty. css / tailwind / dtcg name the
+  source; `get_html` var() values are the source's; a library token edit →
+  `stale-token-value` in the consumer's lint.
+- PASS: refusals (create/update/delete-token, create-set, import-dtcg; CLI
+  `tokens sync` exit 1 naming `--file <library>`), activate/deactivate-set
+  allowed; set-source refused for a file not linked, a library without
+  tokens, a library on another source, one linked only through another
+  library (says to link it); `library unlink` of the source returns to the
+  own tokens (`objdiff` empty) and an undo of that switch is warned as not
+  linked.
+- PASS: two sessions: a status change by the other session refuses
+  set-source and activate-theme (`concurrent-5.log`, `concurrent-6.log`: the
+  file-level `tokensStatus` precondition). Its diff text is cut to
+  `{"activeSetIds":["…"],"a… → …` on both sides (cosmetic).

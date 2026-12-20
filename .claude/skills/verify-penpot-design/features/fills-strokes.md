@@ -226,3 +226,8 @@ fills` with a gradient and no `fillOpacity` stores none (renders fine on
   paths keep their stroke with no fill, `.b` / `svg .d` rects filled, same as
   the inline version, no warning; `render-icons.png`, `render-wrap.png`,
   `EDITOR PASS`: PASS.
+
+Independent verifier run (2026-12-20, `1c1349e`, run `20261220-124017-svgclass`,
+`fx/svg-args.json`): class-styled `<svg>` and inner `path` take no fill and the
+`#8f9da3` stroke (scaled to 4), `.b` rect filled `#e11d48`, same as inline, no
+warning; render-icons.png shows outlines.
