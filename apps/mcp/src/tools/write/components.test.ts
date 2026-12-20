@@ -775,3 +775,36 @@ describe('update-main on a copy of a library component', () => {
     expect(res.text).not.toMatch(/planUpdateLibraryMain/);
   });
 });
+
+describe('write_markup data-component: the copy-token warning names the copy as the markup does', () => {
+  it('says data-name, not the component name', async () => {
+    const lib = makeFile();
+    lib.name = 'Kit';
+    withTokens(lib, { light: { bg: ['color', '#eeeeee'] } }, { activeSets: ['light'] });
+    const box = frame({
+      name: 'Badge',
+      width: 50,
+      height: 20,
+      fills: [{ fillColor: '#eeeeee', fillOpacity: 1 }],
+    });
+    (box as unknown as Rec)['appliedTokens'] = { fill: 'bg' };
+    seed(lib, lib.pageId, [box]);
+    const app = makeFile();
+    withTokens(app, { dark: { bg: ['color', '#111111'] } }, { activeSets: ['dark'] });
+    h = await createTestServer({ files: [app, lib] });
+    h.penpotClient.link(app.id, lib.id);
+    const made = await h.callTool('components', {
+      fileId: lib.id,
+      ops: [{ op: 'create', ids: box.id, name: 'Badge' }],
+    });
+    expect(made.isError, made.text).toBe(false);
+    const res = await h.callTool('write_markup', {
+      fileId: app.id,
+      mode: 'import',
+      markup: '<div data-component="Badge" data-name="DC b1"></div>',
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/layer\(s\) of copy "DC b1" \S+ take this file's token values/);
+    expect(res.text).not.toMatch(/of copy "Badge"/);
+  });
+});

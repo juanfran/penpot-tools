@@ -532,6 +532,9 @@ export async function planInstanceSlots(
       y: box.y,
       id,
     });
+    // the copy takes the markup's name (data-name): its warnings say that one
+    const named = `copy ${JSON.stringify(spec.label)} ${id}`;
+    p.warnings = p.warnings.map((w) => w.split(new RegExp(`copy "[^"]*" ${id}`)).join(named));
     const root = p.changes[0] as unknown as Rec;
     if (typeof cc['index'] === 'number') root['index'] = cc['index'];
     else delete root['index'];

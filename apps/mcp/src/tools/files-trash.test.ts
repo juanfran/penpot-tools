@@ -46,9 +46,11 @@ describe('trashReport', () => {
     const rows = projects.map((p, i) => ({ id: `h${i}`, name: `H${i}`, projectId: p.id }));
     const text = await trashReport(ctxWith(rows, projects), TEAM);
     expect(text.split('\n').filter((l) => /^ {2}project /.test(l))).toHaveLength(25);
+    // the rest by name and id, so restore-project can reach any of them
     expect(text).toMatch(
-      /… 35 more project\(s\) with 35 file\(s\) in the trash \(35 of them deleted projects\)/,
+      /35 more project\(s\) in the trash \(name, id, files\): "D25" d25 \(deleted\) · 1; /,
     );
-    expect(text.length).toBeLessThan(6000);
+    expect(text).toMatch(/"D59" d59 \(deleted\) · 1$/m);
+    expect(text.length).toBeLessThan(9000);
   });
 });

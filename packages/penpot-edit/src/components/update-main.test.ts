@@ -8,6 +8,7 @@ import {
   objectsOf as rawObjects,
   rect,
   seed,
+  textShape,
   withTokens,
 } from '../testing/index.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
@@ -226,5 +227,45 @@ describe('update-main', () => {
     expect(k.kid(f2, k.a)['touched']).toEqual(k.kid(f1, k.a)['touched']);
     const failed = checkPreconditions(f2, plan.preconditions);
     expect(failed.map((f) => f.shapeId)).toContain(aBg);
+  });
+
+  it("a fills override on a copy's text recolours its runs (as edit set) and update-main takes that colour to the library", () => {
+    let lib: ReplicaFile = makeFile();
+    const lp = lib.data.pages[0]!;
+    withTokens(lib, { light: { ink: ['color', '#222222'] } }, { activeSets: ['light'] });
+    const card = frame({ name: 'Card', width: 200, height: 60 });
+    const label = textShape({
+      name: 'Label',
+      parentId: card.id,
+      frameId: card.id,
+      leaf: { fills: [{ fillColor: '#222222', fillOpacity: 1 }] },
+    });
+    (label as unknown as Rec)['appliedTokens'] = { fill: 'ink' };
+    seed(lib, lp, [card, label]);
+    const c = planCreateComponent(lib, { pageId: lp, shapeIds: [card.id], name: 'Card' });
+    lib = step(lib, c);
+    let app: ReplicaFile = makeFile();
+    withTokens(app, { dark: { ink: ['color', '#000033'] } }, { activeSets: ['dark'] });
+    const ap = app.data.pages[0]!;
+    const c1 = planInstantiate(app, lib, c.componentId, { pageId: ap, x: 0, y: 0 });
+    app = step(app, c1);
+    const kid = (f: ReplicaFile) =>
+      objectsOf(f, ap)[(objectsOf(f, ap)[c1.copyId]!['shapes'] as Uuid[])[0]!]!;
+    const runFill = (t: Rec) =>
+      JSON.stringify(t['content'])
+        .match(/"fillColor":"(#[0-9a-f]+)"/g)
+        ?.map((m) => m.slice(13, -1));
+    expect(runFill(kid(app))).toEqual(['#000033', '#000033']);
+    const ov = planOverride(app, kid(app)['id'] as Uuid, {
+      fills: [{ fillColor: '#ff8800', fillOpacity: 1 }],
+    });
+    app = step(app, ov);
+    // what shows changes: every run of the text, not only the shape-level fills
+    expect(new Set(runFill(kid(app)))).toEqual(new Set(['#ff8800']));
+    expect(kid(app)['fills'] ?? null).toBeNull();
+    expect(kid(app)['appliedTokens'] ?? {}).toEqual({});
+    const p = planUpdateLibraryMain(app, lib, c1.copyId);
+    const main = objectsOf(step(lib, p.library), lp)[label.id]!;
+    expect(new Set(runFill(main))).toEqual(new Set(['#ff8800']));
   });
 });

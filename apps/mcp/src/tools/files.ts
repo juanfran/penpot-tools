@@ -191,13 +191,17 @@ export async function trashReport(ctx: EngineContext, teamId: string): Promise<s
         `    … ${files.length - room} more file(s) of this project in the trash${deleted ? ' (restore-project brings them all back)' : ''}`,
       );
   }
+  // past the detailed ones: each project by name and id (what restore-project
+  // takes), in one line, still bounded
   const rest = groups.slice(listed);
   if (rest.length) {
-    const deletedRest = rest.filter(
-      ([pid]) => projects.find((x) => x.id === pid)?.deletedAt,
-    ).length;
+    const MORE = 100;
+    const brief = rest.slice(0, MORE).map(([pid, f]) => {
+      const p = projects.find((x) => x.id === pid);
+      return `"${p?.name ?? '?'}" ${pid}${p?.deletedAt ? ' (deleted)' : ''} · ${f.length}`;
+    });
     lines.push(
-      `  … ${rest.length} more project(s) with ${rest.reduce((n, [, f]) => n + f.length, 0)} file(s) in the trash (${deletedRest} of them deleted projects): list_files({projectId}) or restore-project by id once you know it`,
+      `  ${rest.length} more project(s) in the trash (name, id, files): ${brief.join('; ')}${rest.length > MORE ? `; … ${rest.length - MORE} more` : ''}`,
     );
   }
   return lines.join('\n');
