@@ -391,9 +391,22 @@ export function lookupEntity(
       return t ? { ...(strip(t) as Rec), sets: [...t.sets].sort() } : undefined;
     }
     case 'file': {
-      // the file's own attributes a write can set: its plugin data
-      const pd = (file.data as unknown as Rec)[PLUGIN_DATA];
-      return pd === undefined ? {} : { [PLUGIN_DATA]: pd };
+      // the file's own attributes a write can set: its plugin data, and
+      // where its tokens come from and which themes / sets are active
+      // (id lists sorted: their order means nothing)
+      const data = file.data as unknown as Rec;
+      const out: Rec = {};
+      if (data[PLUGIN_DATA] !== undefined) out[PLUGIN_DATA] = data[PLUGIN_DATA];
+      if (data['tokensSource'] !== undefined) out['tokensSource'] = data['tokensSource'];
+      for (const k of ['tokensStatus', 'ownTokensStatus']) {
+        const st = data[k] as { activeThemeIds?: string[]; activeSetIds?: string[] } | undefined;
+        if (st)
+          out[k] = {
+            activeThemeIds: [...(st.activeThemeIds ?? [])].sort(),
+            activeSetIds: [...(st.activeSetIds ?? [])].sort(),
+          };
+      }
+      return out;
     }
   }
 }

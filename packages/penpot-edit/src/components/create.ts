@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { makeSelrect, rectToPoints } from '@penpot-tools/penpot-geom';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { PlanBuilder } from './builder.ts';
-import { boundsOf } from './geometry.ts';
+import { boundsOf, movedShape } from './geometry.ts';
 import {
   childIds,
   ComponentError,
@@ -388,6 +388,159 @@ export function planRenameComponent(
     'copies in other files that use this library get the new name when Penpot syncs them (on open, after accepting the library update)',
   );
   return b.finish();
+}
+
+/** The editor's annotation field holds this many characters (`component.cljs`, `:max-length 300`). */
+export const ANNOTATION_MAX = 300;
+
+/**
+ * Create, edit or remove (`null`) a component's annotation, as the
+ * editor's `update-component-annotation` (`workspace.cljs`): one
+ * `mod-component` carrying the component's other fields. The component
+ * must be this file's (a library's is annotated in the library). A blank
+ * text is a removal, as the editor never keeps one; past the editor's 300
+ * characters it is stored and warned.
+ */
+export function planAnnotateComponent(
+  file: ReplicaFile,
+  componentId: Uuid,
+  annotation: string | null,
+): WritePlan {
+  const c = getComponent(file, componentId);
+  if (!c) {
+    const deleted = getComponent(file, componentId, true);
+    throw new ComponentError(
+      deleted
+        ? `component "${deleted.name}" is deleted; restore it before annotating it`
+        : `component ${componentId} not found in this file (a library's component is annotated in the library: fileId of that library)`,
+    );
+  }
+  const b = new PlanBuilder(file);
+  const label = c.path ? `${c.path} / ${c.name}` : c.name;
+  let text = annotation;
+  if (text !== null && text.trim() === '') {
+    b.warn('an empty annotation removes it (the editor never keeps a blank one)');
+    text = null;
+  }
+  const before = c.annotation ?? null;
+  if ((before ?? null) === text) {
+    b.warn(
+      `nothing to change: component "${label}" ${text === null ? 'has no annotation' : 'already has that annotation'}`,
+    );
+    return b.finish();
+  }
+  if (text !== null && text.length > ANNOTATION_MAX)
+    b.warn(
+      `the annotation of "${label}" is ${text.length} characters; stored whole, but the editor's field holds ${ANNOTATION_MAX}`,
+    );
+  if (text === null)
+    b.intend({ kind: 'drop-component-fields', componentId: c.id, fields: ['annotation'] });
+  b.emit(modComponent(c, { annotation: text ?? undefined }));
+  const short = (v: string) => JSON.stringify(v.length > 60 ? `${v.slice(0, 57)}…` : v);
+  b.warn(
+    `annotation of component "${label}": ${before === null ? '(none)' : short(before)} → ${text === null ? '(none)' : short(text)}`,
+  );
+  return b.finish();
+}
+
+/**
+ * Duplicate a component as a NEW component (Penpot assets panel
+ * "Duplicate", `generate-duplicate-component` in logic/libraries.cljc): its
+ * main tree cloned with new ids, `width + 50` to the right of the main, in
+ * the same parent; a new component record with the same path, name and
+ * annotation (Penpot keeps the name; `name` gives another). Mains of other
+ * components nested inside become copies of them (Penpot
+ * `convert-nested-main`). A variant is not duplicated here: Penpot's
+ * "Add new variant" (`planAddVariant`) makes a new variant of its set.
+ */
+export function planDuplicateComponent(
+  file: ReplicaFile,
+  componentId: Uuid,
+  opts: { name?: string; newComponentId?: Uuid } = {},
+): WritePlan & { componentId: Uuid; mainId: Uuid } {
+  const c = getComponent(file, componentId);
+  if (!c) {
+    const deleted = getComponent(file, componentId, true);
+    throw new ComponentError(
+      deleted
+        ? `component "${deleted.name}" is deleted; restore it before duplicating it`
+        : `component ${componentId} not found in this file (a library's component is duplicated in the library)`,
+    );
+  }
+  if (c.variantId)
+    throw new ComponentError(
+      `"${componentFullName(c)}" is a variant: add-variant duplicates it into its set`,
+    );
+  const pageId = c.mainInstancePage;
+  const objects = pageObjects(file, pageId);
+  const main = objects[c.mainInstanceId];
+  if (!main) throw new ComponentError(`the main of "${c.name}" is not on its page`);
+  const b = new PlanBuilder(file);
+  const newCompId = opts.newComponentId ?? (randomUUID() as Uuid);
+  const order = subtreePreorder(objects, main.id as Uuid);
+  const ids = new Map(order.map((id) => [id, randomUUID() as Uuid]));
+  const inverted = new Map([...ids].map(([a, n]) => [n, a]));
+  // mains of other components inside this one (legacy files)
+  const nestedMains = new Set(
+    order.filter(
+      (id) => id !== main.id && isMainInstance(objects[id]) && objects[id]!.componentId !== c.id,
+    ),
+  );
+  const dx = Number(main.width) + 50;
+  const shapes: ShapeRecord[] = order.map((id) => {
+    const n = movedShape(objects[id]!, dx, 0);
+    n.id = ids.get(id)!;
+    if (id === main.id) n.componentId = newCompId;
+    else n.parentId = ids.get(objects[id]!.parentId as Uuid) ?? (objects[id]!.parentId as Uuid);
+    n.frameId = ids.get(objects[id]!.frameId as Uuid) ?? (objects[id]!.frameId as Uuid);
+    if (Array.isArray(n['shapes']))
+      n['shapes'] = (n['shapes'] as Uuid[]).map((x) => ids.get(x) ?? x);
+    const origin = inverted.get(n.id as Uuid)!;
+    if (nestedMains.has(origin)) delete n['mainInstance'];
+    if (
+      [...parentsOf(objects, origin), objects[origin]].some(
+        (p) => p && nestedMains.has(p.id as Uuid),
+      )
+    )
+      n['shapeRef'] = origin;
+    return n;
+  });
+  for (const s of shapes)
+    b.emit({
+      type: 'add-obj',
+      pageId,
+      id: s.id,
+      obj: s,
+      parentId: s.parentId,
+      frameId: s.frameId,
+      ignoreTouched: true,
+    });
+  const clean = opts.name !== undefined ? normalizePathName(opts.name) : undefined;
+  if (opts.name !== undefined && !clean)
+    throw new ComponentError(`invalid component name "${opts.name}"`);
+  const [path, name] = clean ? splitGroupName(clean) : [c.path ?? '', c.name];
+  const newRootId = ids.get(main.id as Uuid)!;
+  b.emit({
+    type: 'add-component',
+    id: newCompId,
+    name,
+    path: path ?? '',
+    mainInstanceId: newRootId,
+    mainInstancePage: pageId,
+    ...(c.annotation ? { annotation: c.annotation } : {}),
+  });
+  if (clean) b.setAttrs(pageId, newRootId, { name: clean });
+  const parent = objects[main.parentId as Uuid];
+  if (parent && hasLayout(parent) === 'grid')
+    b.warn(
+      `the duplicate is in grid "${String(parent.name)}": Penpot assigns it a cell when the editor lays the grid out`,
+    );
+  if (!clean)
+    b.warn(
+      `the duplicate is named "${componentFullName(c)}" like the original (as Penpot does): components rename gives it its own name`,
+    );
+  b.rootIds.push(newRootId);
+  return { ...b.finish(), componentId: newCompId, mainId: newRootId };
 }
 
 /** Shared with variants.ts: rename the container, every variant main and every component of the set. */

@@ -20,6 +20,7 @@ import {
   type PathSegment,
 } from '@penpot-tools/penpot-model';
 import type { Uuid } from '@penpot-tools/converter/types';
+import { applyChanges } from '../apply/index.ts';
 import type { ReplicaFile } from '../types.ts';
 import { PenpotClient, type CreatedFile, type UploadedMedia } from './client.ts';
 
@@ -1327,6 +1328,26 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
     const f = await read();
     expect(data(f)['options']['baseFontSize']).toBe('18px');
     expect(data(f)['tokensSource']).toBeUndefined();
+  });
+
+  it('set-tokens-source to a library, then to the file itself (the editor sends its own id)', async () => {
+    const lib = await client.createFile(PROJECT, `pt-wire-conformance-lib-${Date.now()}`);
+    try {
+      const before = await read();
+      await send([{ type: 'set-tokens-source', fileId: file.id, libraryId: lib.id }] as Change[]);
+      const f = await read();
+      expect(data(f)['tokensSource']).toBe(lib.id);
+      // the own library stays, unused
+      expect(f.tokens).toEqual(before.tokens);
+      // the local applier stores the same
+      const local = structuredClone(before);
+      applyChanges(local, [{ type: 'set-tokens-source', fileId: file.id, libraryId: lib.id }]);
+      expect(data(local)['tokensSource']).toBe(lib.id);
+      await send([{ type: 'set-tokens-source', fileId: file.id, libraryId: file.id }] as Change[]);
+      expect(data(await read())['tokensSource']).toBeUndefined();
+    } finally {
+      await client.deleteFile(lib.id);
+    }
   });
 
   // -------------------------------------------------------------------------

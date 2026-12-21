@@ -23,6 +23,9 @@ import {
   planOverride,
   planRemoveVariantProperty,
   planRenameComponent,
+  planAnnotateComponent,
+  planDuplicateComponent,
+  planUpdateMain,
   planRenameVariantProperty,
   planRenameVariantSet,
   planResetOverrides,
@@ -52,6 +55,7 @@ import {
   withoutGuardFields,
 } from './bulk-guard.ts';
 import { runWrite } from './run.ts';
+import { updateLibraryMain } from './update-library-main.ts';
 import { selectorMatches, scopeLines, type SelectorMatch } from './scope.ts';
 import { assertOps, opNames } from './op-specs.ts';
 import { opSchema, WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
@@ -72,7 +76,14 @@ interface OpOut {
 /** Ops per call (as edit / tokens / library). */
 export const MAX_OPS = 200;
 
-const LIB_OPS = new Set(['instantiate', 'reset', 'detach', 'swap', 'switch-variant']);
+const LIB_OPS = new Set([
+  'instantiate',
+  'reset',
+  'detach',
+  'swap',
+  'switch-variant',
+  'update-main',
+]);
 
 function str(op: Op, key: string, required = true): string | undefined {
   const v = op[key];
@@ -90,7 +101,7 @@ export function registerComponentsTool(server: McpServer): void {
     {
       title: 'Components and variants',
       description:
-        'Ops in order. component = name ("Path / Name"), id or "$N" (made by op N). override/reset/swap/switch-variant take `layer` (name or "A / B" path inside the copy `id`) for a nested copy. Fields: penpot://ops/components; rules: penpot://guide/components.',
+        'Ops in order. component = name ("Path / Name"), id or "$N" (op N). override/reset/swap/switch-variant take `layer` (name or "A / B" path inside the copy `id`) for a nested copy. Fields: penpot://ops/components; rules: penpot://guide/components.',
       inputSchema: {
         ops: z.array(opSchema(COMPONENT_OPS)).min(1).max(MAX_OPS),
         ...writeCommon,
@@ -107,11 +118,45 @@ export function registerComponentsTool(server: McpServer): void {
       const pageId = pageOf(file, ids.pageId) as Uuid;
       const ops = args.ops as Op[];
       const guardErrors: string[] = [];
-      const libraries = ops.some((o) => LIB_OPS.has(o.op)) ? await libsOf(ctx, file) : [];
+      // libraries: for the ops that take a library's component, and for any op naming one
+      // and for an op on a component record whose name is not this file's (a
+      // library's says where to edit it)
+      const libraries = ops.some(
+        (o) =>
+          LIB_OPS.has(o.op) ||
+          typeof o['libraryFileId'] === 'string' ||
+          (OWN_OPS.has(o.op) && !resolvesHere(file, o)),
+      )
+        ? await libsOf(ctx, file)
+        : [];
       // an override's fontFamily can be one of the team's uploaded fonts
       const catalog = ops.some((o) => o.op === 'override' && /font/i.test(JSON.stringify(o)))
         ? await fontCatalog(ctx, file.teamId)
         : undefined;
+      // update-main of a library's main: two writes (library, then this file), alone in its call
+      const only = ops.length === 1 ? ops[0]! : undefined;
+      if (only?.op === 'update-main' && only['expect'] === undefined) {
+        const copyId = copyTarget(file, libraries, pageId, withoutGuardFields(only), [], true);
+        const head = (
+          file.data.pagesIndex[pageId]?.objects as unknown as
+            | Record<string, Record<string, unknown>>
+            | undefined
+        )?.[copyId];
+        const from = head?.['componentFile'];
+        if (typeof from === 'string' && from !== file.id)
+          return updateLibraryMain({
+            ctx,
+            file,
+            pageId,
+            libraries,
+            copyId,
+            libraryId: from as Uuid,
+            ids,
+            dryRun: args.dryRun,
+            screenshot: args.screenshot,
+            basedOn: args.basedOn,
+          });
+      }
       const outs: OpOut[] = [];
       const lines: string[] = [];
       const noops: NoopOp[] = [];
@@ -256,6 +301,42 @@ function componentOf(
   });
   resolveWarnings.push(...r.warnings);
   return { componentId: r.componentId, fileId: r.fileId, warnings: r.warnings };
+}
+
+/** Ops that edit a component record: this file's components only. */
+const OWN_OPS = new Set(['annotate', 'rename', 'delete']);
+
+/** Whether `op`'s component (a name or id, not `$N`) resolves in `file` itself. */
+function resolvesHere(file: ReplicaFile, op: Op): boolean {
+  const c = op['component'];
+  if (typeof c !== 'string' || c.startsWith('$')) return true;
+  try {
+    resolveComponentRef(file, [], {
+      component: c,
+      ...(typeof op['variant'] === 'string' ? { variant: op['variant'] } : {}),
+      ...(SET_LEVEL_OPS.has(op.op) ? { scope: 'set' as const } : {}),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ops that edit a component record act on this file's components only (a
+ * library's is edited in the library): say where, instead of "not found".
+ */
+function ownComponentOnly(
+  file: ReplicaFile,
+  libraries: readonly ReplicaFile[],
+  op: Op,
+  c: { fileId: Uuid },
+): void {
+  if (!c.fileId || c.fileId === file.id) return;
+  const lib = libraries.find((l) => l.id === c.fileId);
+  throw new ComponentError(
+    `${op.op}: the component is in library ${lib ? `"${lib.name}" ` : ''}${c.fileId}: ${op.op} it there (fileId:"${c.fileId}"); copies here follow when this file syncs with the library`,
+  );
 }
 
 /** Ops that act on a whole variant set: any variant of it identifies the set. */
@@ -407,6 +488,11 @@ function planOne(
           : planDetach(file, libraries, id);
       return { plan: p, out: { ids: [id] } };
     }
+    case 'update-main': {
+      const id = copyTarget(file, libraries, pageId, op, outs, true);
+      const p = planUpdateMain(file, id, libraries);
+      return { plan: p, out: { componentId: p.componentId, ids: [id, p.mainId] } };
+    }
     case 'swap': {
       const id = copyTarget(file, libraries, pageId, op, outs, true);
       const c = componentOf(file, libraries, op, outs);
@@ -425,13 +511,51 @@ function planOne(
     }
     case 'rename': {
       const c = componentOf(file, libraries, op, outs);
+      ownComponentOnly(file, libraries, op, c);
       return {
         plan: planRenameComponent(file, c.componentId, str(op, 'name')!),
         out: { componentId: c.componentId, ids: [] },
       };
     }
+    case 'duplicate': {
+      const c = componentOf(file, libraries, op, outs);
+      if (c.fileId && c.fileId !== file.id)
+        throw new ComponentError(
+          `duplicate: the component is in library ${c.fileId}; duplicate it there (fileId of the library), or instantiate it here`,
+        );
+      // a variant: Penpot's "Add new variant" (a new variant of its set)
+      if (getComponent(file, c.componentId)?.variantId) {
+        const p = planAddVariant(file, c.componentId);
+        p.warnings.push('a variant is duplicated as a new variant of its set (add-variant)');
+        if (str(op, 'name', false) !== undefined)
+          p.warnings.push(
+            "name ignored: the new variant takes its set's name (set-variant-property gives it its own values)",
+          );
+        return {
+          plan: p,
+          out: {
+            componentId: p.componentId,
+            ids: p.rootIds,
+            summary: `${p.summary} · ${variantsLine(p.variants)}`,
+          },
+        };
+      }
+      const name = str(op, 'name', false);
+      const p = planDuplicateComponent(file, c.componentId, name !== undefined ? { name } : {});
+      return { plan: p, out: { componentId: p.componentId, ids: [p.mainId] } };
+    }
+    case 'annotate': {
+      const c = componentOf(file, libraries, op, outs);
+      ownComponentOnly(file, libraries, op, c);
+      const text = op['annotation'];
+      return {
+        plan: planAnnotateComponent(file, c.componentId, typeof text === 'string' ? text : null),
+        out: { componentId: c.componentId, ids: [] },
+      };
+    }
     case 'delete': {
       const c = componentOf(file, libraries, op, outs);
+      ownComponentOnly(file, libraries, op, c);
       return {
         plan: planDeleteComponent(file, c.componentId),
         out: { componentId: c.componentId, ids: [] },

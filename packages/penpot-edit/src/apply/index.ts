@@ -47,6 +47,8 @@ import {
   applySetToken,
   applySetTokenSet,
   applySetTokensStatus,
+  applySetTokensSource,
+  applySetOwnTokensStatus,
   applySetTokenTheme,
 } from './tokens.ts';
 
@@ -147,6 +149,10 @@ function applyOne(file: ReplicaFile, c: AnyChange, ctx: ApplyContext): void {
       return applySetTokenTheme(file, ch, ctx);
     case 'set-tokens-status':
       return applySetTokensStatus(file, ch, ctx);
+    case 'set-tokens-source':
+      return applySetTokensSource(file, ch);
+    case 'set-own-tokens-status':
+      return applySetOwnTokensStatus(file, ch);
     case 'move-token-set':
       return applyMoveTokenSet(file, ch, ctx);
     case 'move-token-set-group':

@@ -20,6 +20,7 @@
  * the engine adds it to every write (`withComponentSync`, used by
  * `executeWrite`). Recorded editor output: see README "Component sync".
  */
+import { withMainTokens } from '../tokens/resync.ts';
 import { randomUUID } from 'node:crypto';
 import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
 import { toCamel } from '@penpot-tools/penpot-model';
@@ -27,12 +28,15 @@ import { resizeShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
 import { closeAttrs, resolveSyncGroup, SYNC_ATTRS } from '../apply/touched.ts';
 import { deepEqual } from '../apply/util.ts';
 import { layerPath } from '../diff.ts';
-import type { DiffEntry, ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import type { DiffEntry, Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
+import { capturePreconditions } from '../preconditions.ts';
 import { PlanBuilder, preconditionsFor } from './builder.ts';
 import { followParent, movedShape, selrectXY } from './geometry.ts';
 import { SWAP_KEEP_ATTRS } from './instantiate.ts';
+import { modComponent } from './create.ts';
 import {
   childIds,
+  cleanPath,
   ComponentError,
   componentContainer,
   componentFullName,
@@ -51,6 +55,7 @@ import {
   libraryMap,
   parentsOf,
   ROOT_ID,
+  splitGroupName,
   touchedOf,
   type ComponentContainer,
   type ComponentRecord,
@@ -1102,7 +1107,8 @@ export function ownSyncDiff(
   const kept: DiffEntry[] = [];
   for (const d of diff) {
     const i = owner.get(d.id);
-    if (i === undefined) kept.push(d);
+    // a layer the sync created or deleted in a copy stays its own entry (the counts say it)
+    if (i === undefined || d.kind !== 'modified') kept.push(d);
     else for (const a of d.attrs ?? []) if (a !== 'positionData') extra[i]!.add(a);
   }
   const copies = own.copies.map((c, i) => ({
@@ -1239,4 +1245,250 @@ export function touchComponents(
     out.push(touch as unknown as Change);
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Copy → main: generate-sync-shape-inverse ("Update main component")
+// ---------------------------------------------------------------------------
+
+/**
+ * Penpot `generate-sync-shape-inverse` (logic/libraries.cljc), the editor's
+ * "Update main component" (`update-component`): the copy's values (every
+ * synced attribute and token binding, geometry relative to the roots, not
+ * only what it overrode) go into its main, layer by layer through
+ * `shapeRef`; the copy's overrides are cleared (`touched` reset,
+ * `remoteSynced` cleared, as Penpot does from a component root); a main
+ * layer inside a nested copy takes the copy's overrides as its own (Penpot
+ * `copy-touched?`). `executeWrite`'s component sync then brings the main's
+ * other copies along.
+ *
+ * Same file only: a copy whose main is in a library would be a write to
+ * the library file too (its own revision, permissions and undo), refused
+ * with where to edit it. Structure is not pushed: a child the copy has and
+ * the main lacks (or the reverse, or another order) is warned and left;
+ * swapped nested copies are left as Penpot leaves them (`swapped`: no
+ * sync). The copy must be a component root (a nested copy pushes through
+ * the copy that contains it).
+ */
+export function planUpdateMain(
+  file: ReplicaFile,
+  copyHeadId: Uuid,
+  /** The file's libraries: only to name a library's component in the refusal. */
+  libraries: readonly ReplicaFile[] = [],
+): WritePlan & { componentId: Uuid; mainId: Uuid } {
+  const { inst, pageId } = copyHead(file, copyHeadId);
+  if (inst.componentFile && inst.componentFile !== file.id) {
+    const lib = libraries.find((l) => l.id === inst.componentFile);
+    const comp = lib ? getComponent(lib, inst.componentId as Uuid) : undefined;
+    throw new ComponentError(
+      `the main of component ${comp ? `"${componentFullName(comp)}"` : String(inst.componentId)} (copy "${String(inst.name)}") is in library ${lib ? `"${lib.name}" ` : ''}${String(inst.componentFile)}: send that update-main alone in its call (it writes the library, then this file)`,
+    );
+  }
+  const b = new PlanBuilder(file);
+  const r = inverseInto(b, b, file, inst, pageId);
+  if (!b.changes.length) b.warn(`nothing to change: "${String(inst.name)}" already shows its main`);
+  else b.warn(r.followNote);
+  return { ...b.finish(r.guards), componentId: r.componentId, mainId: r.mainId };
+}
+
+/** The copy attributes update-main reads: what it pushes and how it matches layers. */
+const COPY_GUARD_ATTRS = [
+  ...new Set([
+    ...UPDATABLE_ATTRS,
+    'touched',
+    'shapes',
+    'shapeRef',
+    'appliedTokens',
+    'remoteSynced',
+  ]),
+];
+
+/** What `planUpdateLibraryMain` writes: the library first, then the consumer. */
+export interface UpdateLibraryMainPlan {
+  /** The library's write: its main takes the copy's values. */
+  library: WritePlan & { componentId: Uuid; mainId: Uuid };
+  /** The consumer's write: the copy loses its overrides (it shows the main again once synced). */
+  consumer: WritePlan;
+  libraryId: Uuid;
+}
+
+/**
+ * update-main for a copy whose main is in a linked library (Penpot
+ * `update-component`: the local changes, the copy's touched flags, commit to
+ * the file; the rest to the library; then `sync-file` of that component).
+ * Two plans for two writes, library first; the caller syncs the consumer's
+ * copies of the component from the library once it is written.
+ */
+export function planUpdateLibraryMain(
+  consumer: ReplicaFile,
+  library: ReplicaFile,
+  copyHeadId: Uuid,
+): UpdateLibraryMainPlan {
+  const { inst, pageId } = copyHead(consumer, copyHeadId);
+  if (inst.componentFile !== library.id)
+    throw new ComponentError(
+      `the main of "${String(inst.name)}" is ${inst.componentFile && inst.componentFile !== consumer.id ? `in library ${String(inst.componentFile)}` : 'in this file'}, not in library ${library.id}`,
+    );
+  const lb = new PlanBuilder(library);
+  const cb = new PlanBuilder(consumer);
+  const r = inverseInto(lb, cb, library, inst, pageId);
+  if (!lb.changes.length) {
+    lb.warn(`nothing to change: "${String(inst.name)}" already shows its main`);
+    return {
+      library: { ...lb.finish(), componentId: r.componentId, mainId: r.mainId },
+      consumer: { ...cb.finish(), changes: [], diff: [] } as WritePlan,
+      libraryId: library.id,
+    };
+  }
+  lb.warn(r.followNote);
+  return {
+    library: {
+      ...withMainTokens(library, lb.finish(), [r.mainId]),
+      componentId: r.componentId,
+      mainId: r.mainId,
+    },
+    consumer: cb.finish(r.guards),
+    libraryId: library.id,
+  };
+}
+
+function copyHead(file: ReplicaFile, copyHeadId: Uuid): { inst: ShapeRecord; pageId: Uuid } {
+  let pageId: Uuid | undefined;
+  for (const pid of file.data.pages)
+    if ((file.data.pagesIndex[pid]?.objects as unknown as Objects | undefined)?.[copyHeadId])
+      pageId = pid;
+  if (!pageId) throw new ComponentError(`shape ${copyHeadId} not found`);
+  const objects = file.data.pagesIndex[pageId]!.objects as unknown as Objects;
+  const inst = objects[copyHeadId]!;
+  if (!inCopy(inst) || !isInstanceHead(inst) || isMainInstance(inst))
+    throw new ComponentError(`"${String(inst.name)}" is not the root of a component copy`);
+  if (inst.componentRoot !== true)
+    throw new ComponentError(
+      `"${String(inst.name)}" is a copy nested in another copy: update-main on the copy that contains it pushes its overrides into that component's main`,
+    );
+  return { inst, pageId };
+}
+
+/**
+ * The inverse sync of copy `inst` (page `copyPage`, held by `cb`) into its
+ * main in `mainFile` (written by `b`).
+ */
+function inverseInto(
+  b: PlanBuilder,
+  cb: PlanBuilder,
+  mainFile: ReplicaFile,
+  inst: ShapeRecord,
+  pageId: Uuid,
+): { componentId: Uuid; mainId: Uuid; guards: Precondition[]; followNote: string } {
+  const file = mainFile;
+  const comp = getComponent(file, inst.componentId as Uuid);
+  if (!comp)
+    throw new ComponentError(`the component of "${String(inst.name)}" is deleted or missing`);
+  const cc = componentContainer(file, comp);
+  if (!cc.root || !cc.pageId)
+    throw new ComponentError(`the main of "${comp.name}" is not on a page`);
+  const ctx: SyncCtx = {
+    b,
+    pageId: cc.pageId,
+    libs: libraryMap(file, []),
+    rootInst: cc.root,
+    rootMain: inst,
+    initialRoot: true,
+    reset: true,
+  };
+  const left: string[] = [];
+  const read: Uuid[] = [];
+  inverseRec(ctx, cb, pageId, inst, cc.root, left, read);
+  // the copy's own name renames the component, cleaned as Penpot does
+  if (touchedOf(inst).includes('name-group')) {
+    if (comp.variantId)
+      left.push(`its name "${String(inst.name)}" (a variant's name is its set's)`);
+    else {
+      const clean = cleanPath(String(inst.name));
+      const [path, name] = splitGroupName(clean);
+      if (name !== comp.name || (path ?? '') !== (comp.path ?? '')) {
+        b.emit(modComponent(comp, { name, path }));
+        b.setAttrs(cc.pageId, cc.root.id as Uuid, { name: clean }, { ignoreTouched: true });
+        b.warn(
+          `update-main renames component "${componentFullName(comp)}" → "${clean}" (the copy's own name, as Penpot does); components rename puts another one`,
+        );
+      }
+    }
+  }
+  if (left.length)
+    b.warn(
+      `update-main: not pushed into the main of "${componentFullName(comp)}": ${left.slice(0, 6).join('; ')}${left.length > 6 ? ` and ${left.length - 6} more` : ''} (structure stays as the main has it)`,
+    );
+  b.rootIds.push(cc.root.id as Uuid);
+  return {
+    componentId: comp.id,
+    mainId: cc.root.id as Uuid,
+    // what update-main relies on: the copy's layers as read (another actor's
+    // change to them since the read refuses the write, not pushed unseen)
+    guards: capturePreconditions(cb.file, pageId, read, COPY_GUARD_ATTRS),
+    followNote: `update-main: the main of "${componentFullName(comp)}" now has the values of copy ${String(inst.id)}; its other copies follow (their own overrides kept)`,
+  };
+}
+
+/**
+ * `cb` holds the copy: `ctx.b` itself when the main is in the same file, the
+ * consumer's builder when the main is a library's (the copy's touched flags
+ * are cleared there, the main written in the library).
+ */
+function inverseRec(
+  ctx: SyncCtx,
+  cb: PlanBuilder,
+  copyPage: Uuid,
+  inst: ShapeRecord,
+  main: ShapeRecord,
+  left: string[],
+  read: Uuid[],
+): void {
+  const { b } = ctx;
+  const copyNow = cb.shape(copyPage, inst.id as Uuid)!;
+  read.push(inst.id as Uuid);
+  const mainNow = b.shape(ctx.pageId, main.id as Uuid)!;
+  // origin = the copy, dest = the main (update-attrs with omit-touched? false)
+  updateAttrs(ctx, mainNow, copyNow);
+  // change-touched: the copy loses its overrides, a nested main layer takes them
+  const copyOps: ObjOperation[] = [];
+  if (touchedOf(copyNow).length) copyOps.push({ type: 'set-touched', touched: null });
+  if (copyNow.shapeRef && (copyNow.remoteSynced ?? null) !== null)
+    copyOps.push({ type: 'set-remote-synced', remoteSynced: null });
+  if (copyOps.length) cb.ops(copyPage, inst.id as Uuid, copyOps);
+  if (mainNow.shapeRef) {
+    const union = copyNow.remoteSynced
+      ? []
+      : [...new Set([...touchedOf(mainNow), ...touchedOf(copyNow)])];
+    if (union.sort().join('|') !== [...touchedOf(mainNow)].sort().join('|'))
+      b.ops(ctx.pageId, main.id as Uuid, [
+        { type: 'set-touched', touched: union.length ? union : null },
+      ]);
+  }
+  // compare-children: by shapeRef; structure differences are left (warned)
+  const kids = childIds(copyNow)
+    .map((id) => cb.shape(copyPage, id))
+    .filter((x): x is ShapeRecord => !!x);
+  const mainKids = childIds(mainNow)
+    .map((id) => b.shape(ctx.pageId, id))
+    .filter((x): x is ShapeRecord => !!x);
+  const matched = new Set<string>();
+  const order: string[] = [];
+  for (const k of kids) {
+    const m = mainKids.find((x) => x.id === k.shapeRef);
+    if (!m) {
+      if (getSwapSlot(k)) continue; // swapped: Penpot does not sync it
+      left.push(`layer "${String(k.name)}" (the main has no such layer)`);
+      continue;
+    }
+    matched.add(m.id as string);
+    order.push(m.id as string);
+    inverseRec(ctx, cb, copyPage, k, m, left, read);
+  }
+  for (const m of mainKids)
+    if (!matched.has(m.id as string) && !kids.some((k) => getSwapSlot(k) && k.shapeRef === m.id))
+      left.push(`the main's layer "${String(m.name)}" (the copy has none)`);
+  const mainOrder = mainKids.map((m) => m.id as string).filter((id) => matched.has(id));
+  if (order.join('|') !== mainOrder.join('|'))
+    left.push(`the order of the layers in "${String(inst.name)}"`);
 }

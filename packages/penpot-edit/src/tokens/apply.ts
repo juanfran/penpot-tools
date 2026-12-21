@@ -35,6 +35,7 @@ import {
 import { PlanBuilder, PlanError, type TokenWritePlan } from './plan.ts';
 import { resolveTokens, type ResolvedToken } from './resolve.ts';
 import { writeTokenValue } from './write.ts';
+import { effectiveTokensLib, tokenSourceLabel, tokensSourceId } from './source.ts';
 
 type Rec = Record<string, unknown>;
 
@@ -199,7 +200,9 @@ export function resolveForApply(b: PlanBuilder, name: string): ResolvedToken {
   const active = resolveTokens(b.work);
   let r = active.get(name);
   if (!r) {
-    const owner = b.work.tokens?.sets.find((s) => s.tokens.some((t) => t.name === name));
+    const owner = effectiveTokensLib(b.work)?.sets.find((s) =>
+      s.tokens.some((t) => t.name === name),
+    );
     if (!owner) b.fail(`token "${name}" does not exist in any set${tokenHint(b.work, name)}`);
     const forced = resolveTokens(b.work, { forceSetId: owner.id });
     r = forced.get(name)!;
@@ -342,7 +345,9 @@ export function unapplyTokenInto(b: PlanBuilder, op: UnapplyTokenOp): void {
     if (n.unknown.length) b.fail(`unknown token attribute(s): ${n.unknown.join(', ')}`);
     attrs = n.attrs;
   } else if (op.token) {
-    const owner = b.work.tokens?.sets.flatMap((s) => s.tokens).find((t) => t.name === op.token);
+    const owner = effectiveTokensLib(b.work)
+      ?.sets.flatMap((s) => s.tokens)
+      .find((t) => t.name === op.token);
     attrs = owner ? [...(TOKEN_TYPE_INFO[owner.type as TokenType]?.all ?? [])] : null;
   } else b.fail('unapply needs a token name or attributes');
   for (const t of resolveTargets(b, op)) {
@@ -378,7 +383,7 @@ export function propagateInto(
   // tokens the library does not have at all (deleted, an undone import):
   // the layers still linking them, for one warning per token at the end
   const inLibrary = new Set(
-    (b.work.tokens?.sets ?? []).flatMap((x) => x.tokens.map((t) => t.name)),
+    (effectiveTokensLib(b.work)?.sets ?? []).flatMap((x) => x.tokens.map((t) => t.name)),
   );
   const missing = new Map<string, Array<{ id: Uuid; name: string }>>();
   for (const pageId of opts.pageIds ?? b.work.data.pages) {
@@ -427,7 +432,17 @@ export function propagateInto(
   for (const [name, layers] of missing) {
     // said once per plan (a delete-token says it for the layers it leaves)
     if (b.warnings.some((w) => w.includes(missingTokenLead(name)))) continue;
-    b.warn(missingTokenWarning(name, layers));
+    const sourceId = tokensSourceId(b.work);
+    b.warn(
+      sourceId && !b.missingCause
+        ? missingTokenWarning(
+            name,
+            layers,
+            `not in ${tokenSourceLabel(b.work)}, the tokens source`,
+            `add it to the source library (tokens with fileId:"${sourceId}")`,
+          )
+        : missingTokenWarning(name, layers, b.missingCause, b.missingRemedy),
+    );
   }
 }
 
@@ -444,6 +459,8 @@ const UNAPPLY_IDS = 20;
 export function missingTokenWarning(
   name: string,
   layers: ReadonlyArray<{ id: Uuid; name: string }>,
+  cause = 'deleted, or its import undone',
+  remedy = 'create the token again',
 ): string {
   const n = layers.length;
   const shown = layers
@@ -454,7 +471,7 @@ export function missingTokenWarning(
     n <= UNAPPLY_IDS
       ? `ids:${JSON.stringify(layers.map((l) => l.id))}`
       : `selector:${JSON.stringify({ token: name })}`;
-  return `${missingTokenLead(name)} (deleted, or its import undone): ${n} layer${n === 1 ? '' : 's'} still link${n === 1 ? 's' : ''} it and keep${n === 1 ? 's' : ''} the value it gave (${shown}${n > 3 ? ` and ${n - 3} more` : ''}); unlink: tokens {ops:[{op:"unapply", token:"${name}", ${target}}]}, or create the token again`;
+  return `${missingTokenLead(name)} (${cause}): ${n} layer${n === 1 ? '' : 's'} still link${n === 1 ? 's' : ''} it and keep${n === 1 ? 's' : ''} the value it gave (${shown}${n > 3 ? ` and ${n - 3} more` : ''}); unlink: tokens {ops:[{op:"unapply", token:"${name}", ${target}}]}, or ${remedy}`;
 }
 
 export { PlanError };

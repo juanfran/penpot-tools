@@ -5,8 +5,15 @@
  * takes `component`.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ReplicaFile } from '@penpot-tools/penpot-edit';
-import { frame, makeFile, objectsOf, rect, seed } from '@penpot-tools/penpot-edit/testing';
+import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
+import {
+  frame,
+  makeFile,
+  objectsOf,
+  rect,
+  seed,
+  withTokens,
+} from '@penpot-tools/penpot-edit/testing';
 import { createTestServer, type TestServer } from '../../testing/test-server.ts';
 
 type Rec = Record<string, any>;
@@ -369,5 +376,435 @@ describe('components tool: op cap', () => {
     ]);
     expect(res.isError).toBe(true);
     expect(res.text).toMatch(/200/);
+  });
+});
+
+describe('annotate and duplicate', () => {
+  it('annotate sets and removes the annotation; list_assets reads it back', async () => {
+    const s = scene();
+    const { res, server } = await run(s.file, [
+      { op: 'create', ids: s.ids.card, name: 'Card' },
+      { op: 'annotate', component: '$0', annotation: 'Use on light surfaces' },
+    ]);
+    expect(res.isError, res.text).toBe(false);
+    const comp = Object.values(server.data.components as Rec).find(
+      (c: Rec) => c.name === 'Card',
+    ) as Rec;
+    expect(comp.annotation).toBe('Use on light surfaces');
+    const assets = await h!.callTool('list_assets', { kind: 'components' });
+    expect(assets.text).toContain('Use on light surfaces');
+    const del = await h!.callTool('components', {
+      ops: [{ op: 'annotate', component: comp.id, annotation: null }],
+    });
+    expect(del.isError, del.text).toBe(false);
+    expect(
+      (h!.penpotClient.server(s.file.id).data.components as Rec)[comp.id].annotation,
+    ).toBeUndefined();
+  });
+
+  it('duplicate makes a new component; on a variant it adds a variant', async () => {
+    const s = scene();
+    const { res, server } = await run(s.file, [
+      ...SET_OPS(s),
+      { op: 'create', ids: s.ids.card, name: 'Card' },
+      { op: 'duplicate', component: '$4', name: 'Card copy' },
+      { op: 'duplicate', component: '$1', name: 'Ignored' },
+    ]);
+    expect(res.isError, res.text).toBe(false);
+    const names = Object.values(server.data.components as Rec).map((c: Rec) => c.name);
+    expect(names).toContain('Card');
+    expect(names).toContain('Card copy');
+    expect(res.text).toMatch(/duplicated as a new variant of its set/);
+    expect(res.text).toMatch(/name ignored: the new variant takes its set's name/);
+    // Button had 3 variants (2 + add-variant): the duplicate makes 4
+    expect(names.filter((n) => n === 'Button')).toHaveLength(4);
+  });
+});
+
+describe('edit set fixedScroll', () => {
+  it('stores Fix when scrolling on a layer of a board', async () => {
+    const s = scene();
+    h = await createTestServer({ files: [s.file] });
+    const res = await h.callTool('edit', {
+      ops: [{ op: 'set', ids: s.ids.r1, props: { fixedScroll: true } }],
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(
+      objectsOf(h.penpotClient.server(s.file.id), s.file.pageId)[s.ids.r1]!['fixedScroll'],
+    ).toBe(true);
+  });
+});
+
+describe('update-main', () => {
+  it("a copy's override goes into its main; the other copy follows; undo restores all", async () => {
+    const s = scene();
+    const made = await run(s.file, [
+      { op: 'create', ids: s.ids.card, name: 'Card' },
+      { op: 'instantiate', component: '$0', x: 600, y: 0 },
+      { op: 'instantiate', component: '$0', x: 900, y: 0 },
+    ]);
+    expect(made.res.isError, made.res.text).toBe(false);
+    const copies = Object.values(made.objs).filter(
+      (o: Rec) => o['componentRoot'] && !o['mainInstance'],
+    ) as Rec[];
+    expect(copies).toHaveLength(2);
+    const [a, b] = copies as [Rec, Rec];
+    const over = await h!.callTool('components', {
+      ops: [
+        {
+          op: 'override',
+          id: a['id'],
+          props: { fills: [{ fillColor: '#ff0000', fillOpacity: 1 }] },
+        },
+      ],
+    });
+    expect(over.isError, over.text).toBe(false);
+    const up = await h!.callTool('components', { ops: [{ op: 'update-main', id: a['id'] }] });
+    expect(up.isError, up.text).toBe(false);
+    const o = objectsOf(h!.penpotClient.server(s.file.id), s.file.pageId) as Record<string, Rec>;
+    const main = Object.values(o).find((x) => x['mainInstance'] && x['name'] === 'Card')!;
+    expect(main['fills'][0].fillColor).toBe('#ff0000');
+    expect(o[b['id']]!['fills'][0].fillColor).toBe('#ff0000');
+    expect(o[a['id']]!['touched'] ?? []).toEqual([]);
+    const writeId = /writeId ([0-9a-f-]{36})/.exec(up.text)![1];
+    const u = await h!.callTool('undo', { writeId });
+    expect(u.isError, u.text).toBe(false);
+    const back = objectsOf(h!.penpotClient.server(s.file.id), s.file.pageId) as Record<string, Rec>;
+    expect(back[main['id']]!['fills'][0].fillColor).not.toBe('#ff0000');
+    expect(back[a['id']]!['fills'][0].fillColor).toBe('#ff0000');
+    expect(back[b['id']]!['fills'][0].fillColor).not.toBe('#ff0000');
+  });
+});
+
+describe('update-main and a change since the read', () => {
+  it("someone else's change to the copy since the read refuses it (not pushed unseen)", async () => {
+    const s = scene();
+    const made = await run(s.file, [
+      { op: 'create', ids: s.ids.card, name: 'Card' },
+      { op: 'instantiate', component: '$0', x: 600, y: 0 },
+    ]);
+    expect(made.res.isError, made.res.text).toBe(false);
+    const copy = Object.values(made.objs).find(
+      (o: Rec) => o['componentRoot'] && !o['mainInstance'],
+    ) as Rec;
+    const ov = await h!.callTool('components', {
+      fileId: s.file.id,
+      ops: [{ op: 'override', id: copy['id'], props: { opacity: 0.5 } }],
+    });
+    expect(ov.isError, ov.text).toBe(false);
+    await h!.callTool('get_page_overview', { fileId: s.file.id });
+    // the same group again: the copy's touched does not change, only its value
+    h!.penpotClient.externalEdit(
+      s.file.id as Uuid,
+      [
+        {
+          type: 'mod-obj',
+          pageId: s.file.pageId,
+          id: copy['id'],
+          operations: [{ type: 'set', attr: 'opacity', val: 0.6 }],
+        },
+      ] as never,
+    );
+    const up = await h!.callTool('components', {
+      fileId: s.file.id,
+      ops: [{ op: 'update-main', id: copy['id'] }],
+    });
+    expect(up.isError, up.text).toBe(true);
+    expect(up.text).toMatch(/changed by someone else since your read/);
+  });
+});
+
+describe('update-main on a copy missing a child', () => {
+  it('the sync puts the child back in the copy and the diff counts it as created', async () => {
+    const s = scene();
+    const kid = rect({
+      name: 'Kid',
+      parentId: s.ids.card,
+      frameId: s.ids.card,
+      x: 10,
+      y: 210,
+      width: 20,
+      height: 20,
+    });
+    seed(s.file, s.file.pageId, [kid]);
+    const made = await run(s.file, [
+      { op: 'create', ids: s.ids.card, name: 'Card' },
+      { op: 'instantiate', component: '$0', x: 600, y: 0 },
+    ]);
+    expect(made.res.isError, made.res.text).toBe(false);
+    const copy = Object.values(made.objs).find(
+      (o: Rec) => o['componentRoot'] && !o['mainInstance'],
+    ) as Rec;
+    // someone else removed the copy's child (Penpot stores what it is sent)
+    const server = h!.penpotClient.server(s.file.id);
+    const child = (copy['shapes'] as string[])[0]!;
+    h!.penpotClient.externalEdit(s.file.id, [
+      { type: 'del-obj', pageId: s.file.pageId, id: child, ignoreTouched: true },
+    ] as never);
+    void server;
+    const over = await h!.callTool('components', {
+      ops: [
+        {
+          op: 'override',
+          id: copy['id'],
+          props: { fills: [{ fillColor: '#ff0000', fillOpacity: 1 }] },
+        },
+      ],
+    });
+    expect(over.isError, over.text).toBe(false);
+    const beforeUp = structuredClone(
+      objectsOf(h!.penpotClient.server(s.file.id), s.file.pageId),
+    ) as Record<string, Rec>;
+    const up = await h!.callTool('components', { ops: [{ op: 'update-main', id: copy['id'] }] });
+    expect(up.isError, up.text).toBe(false);
+    const o = objectsOf(h!.penpotClient.server(s.file.id), s.file.pageId) as Record<string, Rec>;
+    expect((o[copy['id']]!['shapes'] as string[]).length).toBe(1);
+    expect(up.text).toMatch(/diff: 1 created/);
+    // an exact undo gives back the file as it was: the copy without its child again
+    const u = await h!.callTool('undo', { writeId: /writeId ([0-9a-f-]{36})/.exec(up.text)![1] });
+    expect(u.isError, u.text).toBe(false);
+    const after = objectsOf(h!.penpotClient.server(s.file.id), s.file.pageId) as Record<
+      string,
+      Rec
+    >;
+    expect(Object.keys(after).sort()).toEqual(Object.keys(beforeUp).sort());
+    expect(after[copy['id']]!['shapes']).toEqual(beforeUp[copy['id']]!['shapes']);
+  });
+});
+
+describe("ops on a library's component from a consumer", () => {
+  it("annotate / rename / delete say the component is the library's and where to edit it", async () => {
+    const lib = makeFile();
+    lib.name = 'Kit';
+    const box = frame({ name: 'Box', width: 50, height: 50 });
+    seed(lib, lib.pageId, [box]);
+    const app = makeFile();
+    h = await createTestServer({ files: [app, lib] });
+    h.penpotClient.link(app.id, lib.id);
+    const made = await h.callTool('components', {
+      fileId: lib.id,
+      ops: [{ op: 'create', ids: box.id, name: 'Box' }],
+    });
+    expect(made.isError, made.text).toBe(false);
+    for (const op of [
+      { op: 'annotate', annotation: 'x' },
+      { op: 'rename', name: 'Other' },
+      { op: 'delete' },
+    ]) {
+      const res = await h.callTool('components', {
+        fileId: app.id,
+        ops: [{ ...op, component: 'Box', libraryFileId: lib.id }],
+      });
+      expect(res.isError, `${op.op}: ${res.text}`).toBe(true);
+      expect(res.text, op.op).toMatch(
+        new RegExp(`is in library "Kit" ${lib.id}: ${op.op} it there \\(fileId:"${lib.id}"\\)`),
+      );
+      // by name alone too (as instantiate finds it)
+      const bare = await h.callTool('components', {
+        fileId: app.id,
+        ops: [{ ...op, component: 'Box' }],
+      });
+      expect(bare.isError, `${op.op}: ${bare.text}`).toBe(true);
+      expect(bare.text, op.op).toMatch(
+        new RegExp(`is in library "Kit" ${lib.id}: ${op.op} it there`),
+      );
+    }
+  });
+});
+
+describe('copy token values on several copies in one call', () => {
+  it('each copy gets its own line (not merged into one)', async () => {
+    const f = makeFile();
+    withTokens(f, { base: { bg: ['color', '#111111'] } }, { activeSets: ['base'] });
+    const box = frame({
+      name: 'Box',
+      width: 50,
+      height: 50,
+      fills: [{ fillColor: '#ffffff', fillOpacity: 1 }],
+    });
+    (box as unknown as Rec)['appliedTokens'] = { fill: 'bg' };
+    seed(f, f.pageId, [box]);
+    h = await createTestServer({ files: [f] });
+    const res = await h.callTool('components', {
+      ops: [
+        { op: 'create', ids: box.id, name: 'Box' },
+        { op: 'instantiate', component: '$0', x: 100, y: 0 },
+        { op: 'instantiate', component: '$0', x: 200, y: 0 },
+      ],
+    });
+    expect(res.isError, res.text).toBe(false);
+    const lines = res.text
+      .split('\n')
+      .filter((l) => /of copy .* take this file's token values/.test(l));
+    expect(lines).toHaveLength(2);
+  });
+});
+
+describe('update-main on a copy of a library component', () => {
+  async function libKit() {
+    const lib = makeFile();
+    lib.name = 'Kit';
+    const card = frame({ name: 'Card', width: 100, height: 50 });
+    const bg = rect({
+      name: 'Bg',
+      parentId: card.id,
+      frameId: card.id,
+      width: 100,
+      height: 50,
+      fills: [{ fillColor: '#ffffff', fillOpacity: 1 }],
+    });
+    seed(lib, lib.pageId, [card, bg]);
+    const app = makeFile();
+    h = await createTestServer({ files: [app, lib] });
+    h.penpotClient.link(app.id, lib.id);
+    const made = await h.callTool('components', {
+      fileId: lib.id,
+      ops: [{ op: 'create', ids: card.id, name: 'Card' }],
+    });
+    expect(made.isError, made.text).toBe(false);
+    const inst = await h.callTool('components', {
+      fileId: app.id,
+      ops: [
+        { op: 'instantiate', component: 'Card', libraryFileId: lib.id, x: 0, y: 0 },
+        { op: 'instantiate', component: 'Card', libraryFileId: lib.id, x: 200, y: 0 },
+      ],
+    });
+    expect(inst.isError, inst.text).toBe(false);
+    const objs = () => objectsOf(h!.penpotClient.server(app.id), app.pageId) as Record<string, Rec>;
+    const copies = Object.values(objs()).filter(
+      (o) => o['componentRoot'] && o['componentFile'] === lib.id,
+    );
+    const kid = (headId: string) => objs()[(objs()[headId]!['shapes'] as string[])[0]!]!;
+    const [a, b] = copies.map((c) => c['id'] as string);
+    const ov = await h.callTool('components', {
+      fileId: app.id,
+      ops: [
+        {
+          op: 'override',
+          id: a,
+          layer: 'Bg',
+          props: { fills: [{ fillColor: '#ff0000', fillOpacity: 1 }] },
+        },
+      ],
+    });
+    expect(ov.isError, ov.text).toBe(false);
+    const libBg = () =>
+      (objectsOf(h!.penpotClient.server(lib.id), lib.pageId) as Record<string, Rec>)[bg.id]!;
+    return { lib, app, a: a!, b: b!, kid, libBg };
+  }
+
+  it('writes the main in the library, then clears the copy and syncs this file; undo both in order restores both', async () => {
+    const k = await libKit();
+    const libBefore = structuredClone(h!.penpotClient.server(k.lib.id).data);
+    const appBefore = structuredClone(h!.penpotClient.server(k.app.id).data);
+    // dry run: nothing written anywhere
+    const dry = await h!.callTool('components', {
+      fileId: k.app.id,
+      ops: [{ op: 'update-main', id: k.a }],
+      dryRun: true,
+    });
+    expect(dry.isError, dry.text).toBe(false);
+    expect(dry.text).toMatch(/the main is in library "Kit" .*two writes, the library's first/);
+    expect(h!.penpotClient.server(k.lib.id).data).toEqual(libBefore);
+    const up = await h!.callTool('components', {
+      fileId: k.app.id,
+      ops: [{ op: 'update-main', id: k.a }],
+    });
+    expect(up.isError, up.text).toBe(false);
+    expect(k.libBg()['fills'][0].fillColor).toBe('#ff0000');
+    expect(k.kid(k.a)['fills'][0].fillColor).toBe('#ff0000');
+    expect(k.kid(k.a)['touched'] ?? []).toEqual([]);
+    expect(k.kid(k.b)['fills'][0].fillColor).toBe('#ff0000');
+    expect(up.text).toMatch(/get its library-update notice/);
+    const writeIds = [...up.text.matchAll(/writeId ([0-9a-f-]{36})/g)].map((m) => m[1]!);
+    expect(new Set(writeIds).size).toBe(2);
+    // undo: this file's first, then the library's
+    for (const id of [writeIds[1]!, writeIds[0]!]) {
+      const u = await h!.callTool('undo', { writeId: id });
+      expect(u.isError, u.text).toBe(false);
+    }
+    expect(k.libBg()['fills'][0].fillColor).toBe('#ffffff');
+    expect(k.kid(k.a)['fills'][0].fillColor).toBe('#ff0000');
+    expect(k.kid(k.a)['touched']).toContain('fill-group');
+    expect(k.kid(k.b)['fills'][0].fillColor).toBe('#ffffff');
+    void appBefore;
+  });
+
+  it("someone else's change to the copy since the read refuses it before the library is written", async () => {
+    const k = await libKit();
+    await h!.callTool('get_page_overview', { fileId: k.app.id });
+    const libRevn = h!.penpotClient.server(k.lib.id).revn;
+    const pageId = k.app.pageId;
+    const bgId = k.kid(k.a)['id'] as Uuid;
+    h!.penpotClient.externalEdit(
+      k.app.id as Uuid,
+      [
+        {
+          type: 'mod-obj',
+          pageId,
+          id: bgId,
+          operations: [
+            { type: 'set', attr: 'fills', val: [{ fillColor: '#00ff00', fillOpacity: 1 }] },
+          ],
+        },
+      ] as never,
+    );
+    const up = await h!.callTool('components', {
+      fileId: k.app.id,
+      ops: [{ op: 'update-main', id: k.a }],
+    });
+    expect(up.isError, up.text).toBe(true);
+    expect(up.text).toMatch(/nothing written \(neither file\)/);
+    expect(h!.penpotClient.server(k.lib.id).revn).toBe(libRevn);
+    expect(k.libBg()['fills'][0].fillColor).toBe('#ffffff');
+  });
+
+  it('with other ops in the call it is refused, saying to send it alone', async () => {
+    const k = await libKit();
+    const res = await h!.callTool('components', {
+      fileId: k.app.id,
+      ops: [
+        { op: 'update-main', id: k.a },
+        { op: 'reset', id: k.b },
+      ],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(
+      /the main of component "Card" \(copy "Card"\) is in library "Kit" \S+: send that update-main alone in its call/,
+    );
+    expect(res.text).not.toMatch(/planUpdateLibraryMain/);
+  });
+});
+
+describe('write_markup data-component: the copy-token warning names the copy as the markup does', () => {
+  it('says data-name, not the component name', async () => {
+    const lib = makeFile();
+    lib.name = 'Kit';
+    withTokens(lib, { light: { bg: ['color', '#eeeeee'] } }, { activeSets: ['light'] });
+    const box = frame({
+      name: 'Badge',
+      width: 50,
+      height: 20,
+      fills: [{ fillColor: '#eeeeee', fillOpacity: 1 }],
+    });
+    (box as unknown as Rec)['appliedTokens'] = { fill: 'bg' };
+    seed(lib, lib.pageId, [box]);
+    const app = makeFile();
+    withTokens(app, { dark: { bg: ['color', '#111111'] } }, { activeSets: ['dark'] });
+    h = await createTestServer({ files: [app, lib] });
+    h.penpotClient.link(app.id, lib.id);
+    const made = await h.callTool('components', {
+      fileId: lib.id,
+      ops: [{ op: 'create', ids: box.id, name: 'Badge' }],
+    });
+    expect(made.isError, made.text).toBe(false);
+    const res = await h.callTool('write_markup', {
+      fileId: app.id,
+      mode: 'import',
+      markup: '<div data-component="Badge" data-name="DC b1"></div>',
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).toMatch(/layer\(s\) of copy "DC b1" \S+ take this file's token values/);
+    expect(res.text).not.toMatch(/of copy "Badge"/);
   });
 });

@@ -74,3 +74,56 @@ Preconditions: `ppv doctor` prints `DOCTOR OK`; `R=$($P new-run lint)`.
   `9369d72`).
 - 700 identical clips fold into one line naming the first board
   (`text cut by board "BC699" (+699 more)`).
+
+## File integrity (`lint checks:["integrity"]`, ppv probe)
+
+Read-only. Driven with `ppv mcp` (run `20261216-112543-p1`); a broken
+parent reference stored by a second actor with
+`npx tsx <evidence>/corrupt.mts <fileId> <pageId> <shapeId> [parentId]`
+(PenpotClient `updateFile`; the last argument puts it back).
+
+Gotchas:
+
+- Sound files: 0 issues and the note of what is not checked; revn unchanged.
+- FAIL (medium) at `150ed71`: the check covers one page only (the default
+  or `pageId`). With the broken shape on page `P2`, `lint
+{checks:["integrity"]}` says `0 issue(s) … page "Page 1"` and its note
+  does not say other pages were not checked; with `pageId` of `P2` it
+  reports `parent-not-found`.
+- Independent verifier run (2026-12-17, `0928159`, run
+  `tmp/verify/juan-token-management-fix/0928159/20261217-110943-p1`, seed `npx tsx <evidence>/corrupt.mts <fileId>
+'<changes json>'`): a missing parent on page P2, a missing shapeRef and a
+  missing componentId on Page 1 are all reported by `checks:["integrity"]`
+  without `pageId`; with `pageId` it says "this page only": PASS. The
+  header still says `page "Page 1"` (low). A variant main whose own
+  `variantId` points nowhere is not reported (Penpot's
+  `main-instance-invalid-variant-id` checks the shape's `variantId`; ours
+  checks the component's) and the "not checked" note does not say so (low).
+- Independent verifier run (2026-12-17, `1331faa`, run
+  `tmp/verify/juan-token-management-fix/1331faa/20261217-124926-p1`): a parent
+  missing on page P2, a variant main's own `variantId` pointing nowhere
+  (`main-instance-invalid-variant-id`) and a copy of an unknown component
+  (`component-not-found`), stored by a second actor with `corrupt.mts`: all
+  three reported; header `2 pages (integrity; the other checks: page …)`;
+  with `pageId` "this page only"; revn unchanged: PASS.
+- Independent verifier run (2026-12-17, `ae3adb2`, run
+  `tmp/verify/juan-token-management-fix/ae3adb2/20261217-173922-align`): a
+  clean file `0 issue(s)` with the "not checked" note; a missing shapeRef and
+  a missing parent stored by `corrupt.mts` are reported
+  (`ref-shape-not-found`, `parent-not-found`); default lint leaves them out;
+  read-only mode serves it: PASS.
+- Independent verifier run (2026-12-20, `0801e51`, run
+  `tmp/verify/juan-token-management-fix/0801e51/20261220-092822-p1`): clean
+  file `0 issue(s)` with the "not checked" note; a copy's shapeRef and a
+  main's `variantId` pointing nowhere, stored by a second actor
+  (`corrupt.mts`), reported as `ref-shape-not-found` and
+  `main-instance-invalid-variant-id` with layer paths; default lint leaves
+  them out: PASS. Under a library tokens source (run `…-092231-app`), a
+  library token edit makes lint report `stale-token-value` on the layers
+  that use it.
+
+Independent verifier run (2026-12-20, `1c1349e`): `lint {checks:["integrity"]}`
+on a clean file → 0 issues + the "not checked" note; after `corrupt.mts`
+(second actor: a copy's shapeRef and a variant main's variantId set to
+unknown ids) → `ref-shape-not-found` and `main-instance-invalid-variant-id`
+with layer paths; the default lint leaves them out (run `20261220-123137-p1`).

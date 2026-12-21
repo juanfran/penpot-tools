@@ -113,3 +113,71 @@ Preconditions:
 (precondition failed))`.
 - `pages` takes no top-level `pageId` (Zod refuses it): put it on each op.
   Address layers on a duplicated page with its `pageId` (ids are shared).
+
+## Align, distribute and fixed scroll (ppv probe)
+
+Entry points: `edit` `align {to}`, `distribute {axis}`, `set
+{props:{fixedScroll}}`. Driven with `ppv mcp` (run `20261216-112543-p1` in
+`tmp/verify/juan-token-management-fix/150ed71/`, board `AlignBoard` with
+absolute `A1`–`A4`); positions read from `snapshot-*.json` with a one-line
+`node -e`.
+
+Gotchas:
+
+- Several layers align to their bounding box, one to its parent board
+  (A4 `right` → parent's right edge); distribute keeps the outermost and
+  spaces the rest evenly (fractional x kept); fewer than 3 layers refused.
+- Flex / grid items stay where the layout puts them (warned); in a mixed
+  selection the free layers still move to the box that includes them.
+- `fixedScroll` true / false stores the attribute; a top-level layer is
+  warned (no effect outside a board); a string is refused; the editable
+  markup does not show it.
+- Proof run 2026-12-16, `150ed71`: PASS.
+
+Independent verifier run (2026-12-17, `0928159`, run
+`tmp/verify/juan-token-management-fix/0928159/20261217-111252-p2`): align left / vcenter (box of the layers),
+distribute (equal gaps, outer kept), one layer to its parent, an absolute
+layer in a flex board aligned, flex items left in place (warned), a page-
+level layer alone refused, 2 layers for distribute refused, dryRun by
+selector, undo: PASS; `EDITOR PASS`. `fixedScroll` (run
+`20261217-110943-p1`): stored, the same call again writes nothing, not
+shown by `get_html`.
+
+Independent verifier run (2026-12-17, `1331faa`, run
+`tmp/verify/juan-token-management-fix/1331faa/20261217-124926-p1`): distribute
+horizontal (A2 to 926: equal 95 px gaps), align bottom (box of the three),
+one layer vcenter to its parent board, flex items left in place (warned), an
+absolute item aligned right inside its flex board, a page-level layer alone and
+2-layer distribute refused: PASS. `fixedScroll` stored, again = nothing to
+write, top-level warned, string refused, editable round trip writes nothing:
+PASS.
+
+Independent verifier run (2026-12-17, `ae3adb2`, run
+`tmp/verify/juan-token-management-fix/ae3adb2/20261217-173922-align`): align
+left (box of three), distribute vertical on equal gaps = nothing to write,
+distribute horizontal (B 100 → 190: equal 130 px gaps), one layer hcenter /
+bottom to its parent board, flex items left in place (warned), 2-layer
+distribute refused; `fixedScroll` stored, a top-level board warned, a string
+refused; `EDITOR PASS`.
+
+Independent verifier run (2026-12-20, `0801e51`, run
+`tmp/verify/juan-token-management-fix/0801e51/20261220-093603-align`,
+`fx/align-seed.json` + `fx/align-steps.json` played with `ppv play`): align
+left (B, C to x 10), one layer hcenter / bottom to its 600×400 parent
+(280,360), distribute vertical on equal gaps writes nothing, flex items left
+in place (warned), align top across a flex item and a free layer moves only
+the free one, 2-layer distribute and `to:"middle"` refused with the valid
+values; `fixedScroll` stored, a top-level board warned, a string refused:
+PASS.
+
+Independent verifier run (2026-12-20, `1c1349e`, run `20261220-123751-align`,
+`fx/align-seed.json` + `fx/align-steps.json`): align left / hcenter+bottom,
+equal-gap distribute = nothing to write, flex items left in place (warned),
+2-layer distribute and `to:"middle"` refused, `fixedScroll` stored (warned on
+a top-level board, a string refused); `EDITOR PASS`. Same results as `0801e51`.
+
+Independent verifier run (2026-12-20, `e7c369b`, run `20261220-141452-align`):
+same results as `1c1349e` (shape names through `${shape:<name>}`);
+`EDITOR PASS`; lint `checks:["integrity"]` clean with the "not checked" note,
+and a second actor's broken `shapeRef` (`corrupt.mts`) reported as
+`ref-shape-not-found` (run `20261220-141324-p1`).

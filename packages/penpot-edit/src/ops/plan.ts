@@ -49,6 +49,8 @@ const OP_KINDS = new Set([
   'copy-to-page',
   'copy-to-file',
   'move',
+  'align',
+  'distribute',
   'resize',
   'rotate',
   'flip',
@@ -320,6 +322,12 @@ function runOp(
       return ctx.fail('copy-to-file goes alone in its call (it writes another file)');
     case 'move':
       moveOp(ctx, ids, op);
+      return [];
+    case 'align':
+      alignOp(ctx, ids, op.to);
+      return [];
+    case 'distribute':
+      distributeOp(ctx, ids, op.axis);
       return [];
     case 'resize': {
       const w = num(ctx, op.width, 'width');
@@ -618,6 +626,153 @@ function moveOp(ctx: PlanContext, ids: Uuid[], op: Extract<EditOp, { op: 'move' 
       continue;
     }
     geo.transformTree(id, translation(dx, dy));
+  }
+  geo.commit();
+}
+
+type Box = { x: number; y: number; width: number; height: number };
+
+/** The rectangle wrapping a shape's points (Penpot `shapes->rect`: rotation included). */
+function wrapOf(s: { points?: unknown }): Box {
+  const pts = (s.points as Array<{ x: number; y: number }> | undefined) ?? [];
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+
+function unionOf(boxes: readonly Box[]): Box {
+  const x = Math.min(...boxes.map((b) => b.x));
+  const y = Math.min(...boxes.map((b) => b.y));
+  const x2 = Math.max(...boxes.map((b) => b.x + b.width));
+  const y2 = Math.max(...boxes.map((b) => b.y + b.height));
+  return { x, y, width: x2 - x, height: y2 - y };
+}
+
+/** Penpot `calc-align-pos`: where `w` goes to align with `r` on `to`. */
+function alignDelta(w: Box, r: Box, to: AlignTo): { dx: number; dy: number } {
+  switch (to) {
+    case 'left':
+      return { dx: r.x - w.x, dy: 0 };
+    case 'hcenter':
+      return { dx: r.x + r.width / 2 - w.width / 2 - w.x, dy: 0 };
+    case 'right':
+      return { dx: r.x + r.width - w.width - w.x, dy: 0 };
+    case 'top':
+      return { dx: 0, dy: r.y - w.y };
+    case 'vcenter':
+      return { dx: 0, dy: r.y + r.height / 2 - w.height / 2 - w.y };
+    case 'bottom':
+      return { dx: 0, dy: r.y + r.height - w.height - w.y };
+  }
+}
+type AlignTo = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom';
+const ALIGN_TO: readonly AlignTo[] = ['left', 'hcenter', 'right', 'top', 'vcenter', 'bottom'];
+
+/**
+ * Layers a flex / grid layout places (not absolute): Penpot moves them and
+ * its layout puts them back, so align / distribute leave them, warned.
+ */
+function laidOut(ctx: PlanContext, ids: readonly Uuid[], what: string): Set<Uuid> {
+  const out = new Set<Uuid>();
+  for (const id of ids) {
+    const parent = ctx.parentOf(id);
+    if (
+      !parent ||
+      !(isFlex(parent) || isGrid(parent)) ||
+      ctx.need(id)['layoutItemAbsolute'] === true
+    )
+      continue;
+    out.add(id);
+  }
+  if (out.size)
+    ctx.warn(
+      `${what}: ${[...out].map((id) => ctx.describe(id)).join(', ')} ${out.size === 1 ? 'is' : 'are'} placed by a ${'flex / grid'} layout and stay${out.size === 1 ? 's' : ''} where it puts ${out.size === 1 ? 'it' : 'them'} (Penpot lays the board out again after aligning): its align-items / justify-content / align-self (edit set) or layoutItemAbsolute: true place ${out.size === 1 ? 'it' : 'them'}`,
+    );
+  return out;
+}
+
+/**
+ * Penpot's align (`align-objects`): two or more layers align to the
+ * rectangle wrapping them all; one layer aligns to its parent (in the
+ * parent's own axes when it is rotated). Groups move with their children.
+ */
+function alignOp(ctx: PlanContext, ids: Uuid[], to: AlignTo): void {
+  if (!ALIGN_TO.includes(to)) ctx.fail(`to: expected one of ${ALIGN_TO.join(', ')}`);
+  const list = cleanLoops(ctx, ids);
+  const skip = laidOut(ctx, list, 'align');
+  const geo = new GeometryEdit(ctx);
+  if (list.length === 1) {
+    const id = list[0]!;
+    const s = ctx.need(id);
+    const parent = ctx.parentOf(id);
+    if (!parent || parent.id === ROOT_ID)
+      ctx.fail(
+        `${ctx.describe(id)} is on the page, not in a board or group: one layer aligns to its parent (as in Penpot); give two or more layers to align them to each other`,
+      );
+    if (skip.has(id)) return;
+    // in the parent's own axes (Penpot `align-to-parent`)
+    const t = parent.transform as { a: number; b: number; c: number; d: number } | undefined;
+    const sr = parent.selrect as unknown as Box;
+    const c = { x: sr.x + sr.width / 2, y: sr.y + sr.height / 2 };
+    const inv = parent.transformInverse as
+      | { a: number; b: number; c: number; d: number }
+      | undefined;
+    const local = (p: { x: number; y: number }) =>
+      inv
+        ? {
+            x: c.x + inv.a * (p.x - c.x) + inv.c * (p.y - c.y),
+            y: c.y + inv.b * (p.x - c.x) + inv.d * (p.y - c.y),
+          }
+        : p;
+    const pts = ((s.points as Array<{ x: number; y: number }> | undefined) ?? []).map(local);
+    const d = alignDelta(wrapOf({ points: pts }), sr, to);
+    const dx = t ? t.a * d.dx + t.c * d.dy : d.dx;
+    const dy = t ? t.b * d.dx + t.d * d.dy : d.dy;
+    if (Math.abs(dx) > 1e-9 || Math.abs(dy) > 1e-9) geo.transformTree(id, translation(dx, dy));
+    geo.commit();
+    return;
+  }
+  const rect = unionOf(list.map((id) => wrapOf(ctx.need(id))));
+  for (const id of list) {
+    if (skip.has(id)) continue;
+    const { dx, dy } = alignDelta(wrapOf(ctx.need(id)), rect, to);
+    if (Math.abs(dx) > 1e-9 || Math.abs(dy) > 1e-9) geo.transformTree(id, translation(dx, dy));
+  }
+  geo.commit();
+}
+
+/**
+ * Penpot's distribute (`distribute-space`): three or more layers, sorted by
+ * their centre on the axis, get equal space between their wrapping
+ * rectangles inside the rectangle wrapping them all (the first and last stay).
+ */
+function distributeOp(ctx: PlanContext, ids: Uuid[], axis: 'horizontal' | 'vertical'): void {
+  if (axis !== 'horizontal' && axis !== 'vertical')
+    ctx.fail('axis: expected "horizontal" or "vertical"');
+  const list = cleanLoops(ctx, ids);
+  if (list.length < 3)
+    ctx.fail(`distribute needs at least 3 layers (got ${list.length}), as in Penpot`);
+  const skip = laidOut(ctx, list, 'distribute');
+  const h = axis === 'horizontal';
+  const boxes = list.map((id) => ({ id, box: wrapOf(ctx.need(id)), c: centerOf(ctx.need(id)) }));
+  const wrapper = unionOf(boxes.map((b) => b.box));
+  boxes.sort((a, b) => (h ? a.c.x - b.c.x : a.c.y - b.c.y));
+  const size = (b: Box) => (h ? b.width : b.height);
+  const space = (h ? wrapper.width : wrapper.height) - boxes.reduce((n, b) => n + size(b.box), 0);
+  const unit = space / (boxes.length - 1);
+  if (unit < 0)
+    ctx.warn(
+      `distribute: the layers overlap along the ${axis} axis: they are spread with ${Math.round(-unit * 100) / 100}px of overlap each, as in Penpot`,
+    );
+  const geo = new GeometryEdit(ctx);
+  let pos = h ? wrapper.x : wrapper.y;
+  for (const b of boxes) {
+    const delta = pos - (h ? b.box.x : b.box.y);
+    pos += size(b.box) + unit;
+    if (skip.has(b.id) || Math.abs(delta) < 1e-9) continue;
+    geo.transformTree(b.id, h ? translation(delta, 0) : translation(0, delta));
   }
   geo.commit();
 }

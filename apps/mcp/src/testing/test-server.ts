@@ -48,6 +48,7 @@ export interface FakeProject {
   teamId: string;
   isDefault?: boolean;
   deletedAt?: string;
+  isPinned?: boolean;
 }
 
 /**
@@ -120,6 +121,9 @@ export class TestPenpotClient extends FakePenpotClient {
     this.trash.delete(fileId);
     this.trashedAt.delete(fileId);
     this.addFile(f);
+    // Penpot's restore also clears the deletion of the file's project
+    const p = this.projects.find((x) => x.id === f.projectId);
+    if (p) delete p.deletedAt;
   }
 
   private trashFile(id: string): void {
@@ -152,20 +156,35 @@ export class TestPenpotClient extends FakePenpotClient {
     m.set(libraryId, syncedAt);
   }
 
+  /** Consumer file id → libraries it uses only through another linked library (Penpot `isIndirect`). */
+  readonly indirectLinks = new Map<string, Set<string>>();
+
   async getFileLibraries(fileId: Uuid): Promise<Array<Record<string, unknown>>> {
     if (!this.has(fileId)) throw notFound('get-file-libraries', fileId);
-    return [...(this.libraryLinks.get(fileId) ?? [])].map(([id, syncedAt]) => {
-      const f = this.server(id as Uuid);
-      return {
+    const indirect = [...(this.indirectLinks.get(fileId) ?? [])]
+      .filter((id) => !this.libraryLinks.get(fileId)?.has(id))
+      .map((id) => ({
         id,
-        name: f.name,
-        revn: f.revn,
+        name: this.server(id as Uuid).name,
+        revn: this.server(id as Uuid).revn,
         isShared: true,
-        isIndirect: false,
-        modifiedAt: '2026-11-20T10:30:00.000Z',
-        syncedAt,
-      };
-    });
+        isIndirect: true,
+      }));
+    return [
+      ...indirect,
+      ...[...(this.libraryLinks.get(fileId) ?? [])].map(([id, syncedAt]) => {
+        const f = this.server(id as Uuid);
+        return {
+          id,
+          name: f.name,
+          revn: f.revn,
+          isShared: true,
+          isIndirect: false,
+          modifiedAt: '2026-11-20T10:30:00.000Z',
+          syncedAt,
+        };
+      }),
+    ];
   }
 
   unknownFeatures(fileId: Uuid): string[] {
@@ -268,7 +287,10 @@ export class TestPenpotClient extends FakePenpotClient {
         case 'get-project': {
           const p = this.projects.find((x) => x.id === body['id']);
           if (!p) throw notFound(method);
-          return { ...p, count: projectFiles(p.id).length };
+          // Penpot's get-project reads the project row: no per-profile pin
+          const { isPinned: _pin, ...row } = p;
+          void _pin;
+          return { ...row, count: projectFiles(p.id).length };
         }
         case 'get-project-files':
           return projectFiles(body['projectId']);
@@ -418,6 +440,12 @@ export class TestPenpotClient extends FakePenpotClient {
           const row = list.find((x) => x.id === body['id']);
           if (!row) throw notFound(method);
           row.name = String(body['name']);
+          return null;
+        }
+        case 'update-project-pin': {
+          const p = this.projects.find((x) => x.id === body['id']);
+          if (!p || p.teamId !== body['teamId']) throw notFound(method);
+          p.isPinned = body['isPinned'] === true;
           return null;
         }
         case 'delete-project': {

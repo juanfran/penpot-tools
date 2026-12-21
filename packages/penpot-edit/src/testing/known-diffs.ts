@@ -89,6 +89,18 @@ export const KNOWN_DIFFS: KnownDiff[] = [
     reason:
       'Penpot <2.20 editor writes default constraints (left/top) on the synced copy of a child moved inside a main; develop leaves them unset',
   },
+  {
+    // the same editor gap as the WASM entry below: under the SVG renderer
+    // (CLJS layout) Penpot <2.20 does not regrow the text either, on the edit
+    // check only (its parity check matches)
+    suite: 'layout',
+    case: 'text grows in a hug button',
+    check: 'edit',
+    penpot: '<2.20',
+    renderer: 'svg',
+    match: /^Button(\/label)?\.(width|points\[\d\])/,
+    reason: AUTOGROW,
+  },
   ...[
     'variants: duplicate a variant set (edit duplicate = the editor duplicate-shapes)',
     'variants: duplicate a set with a name = the editor duplicate-shapes, then rename-variant on the new set',

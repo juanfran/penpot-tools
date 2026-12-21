@@ -10,6 +10,7 @@
  * `generate-advance-nesting-level` (same file). Confirmed in the editor
  * (README "Oracle").
  */
+import { TOKEN_KEYS_OF } from '../ops/props.ts';
 import { LEGACY_SHAPE_ATTRS, shapeAttrSchemas } from '@penpot-tools/penpot-model';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import { deepEqual } from '../apply/util.ts';
@@ -17,6 +18,7 @@ import { PlanContext } from '../ops/context.ts';
 import { applySetProps, checkSetProps, FONT_KEYS } from '../ops/props.ts';
 import { expandSetAliases } from '../ops/set-aliases.ts';
 import { parseTokenColor } from '../tokens/color.ts';
+import { mapTextNodes } from '../tokens/text.ts';
 import { resolveTokens } from '../tokens/resolve.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { PlanBuilder } from './builder.ts';
@@ -259,6 +261,43 @@ export function planOverride(
       if (!styled)
         b.warn(
           `text "${String(shape.name)}": position data cleared; Penpot lays the text out again when the file is opened (pass positionData from penpot-text to avoid it)`,
+        );
+    }
+  }
+  const byValue = [...Object.keys(rest), ...Object.keys(style), ...Object.keys(geo)];
+  // a text is painted by the fills of its runs (as edit set): the shape-level
+  // fills alone would change nothing that shows (Penpot's
+  // `update-text-with-function` drops them)
+  if (shape.type === 'text' && 'fills' in rest) {
+    const fills = (rest['fills'] as Rec[] | null) ?? [];
+    delete rest['fills'];
+    rest['content'] = mapTextNodes(rest['content'] ?? shape['content'], (node) => ({
+      ...node,
+      fills: structuredClone(fills),
+    }));
+    if (shape['fills'] !== undefined && shape['fills'] !== null) rest['fills'] = null;
+    // a text change above cleared it (relaid out): only kept glyphs are recoloured
+    const pd = 'positionData' in rest ? rest['positionData'] : shape['positionData'];
+    if (Array.isArray(pd))
+      rest['positionData'] = (pd as Rec[]).map((e) => ({ ...e, fills: structuredClone(fills) }));
+  }
+  // a value set by hand unapplies the token on that attribute (Penpot
+  // `generate-unapply-tokens`, as edit set): else the next token resolve, or
+  // an update-main into a library, puts the token's value back over it
+  if (!('appliedTokens' in rest)) {
+    const tokens = { ...(shape['appliedTokens'] as Record<string, string> | undefined) };
+    const dropped: Array<[key: string, attr: string]> = [];
+    for (const attr of byValue)
+      for (const key of TOKEN_KEYS_OF[attr] ?? [])
+        if (key in tokens) {
+          delete tokens[key];
+          dropped.push([key, attr]);
+        }
+    if (dropped.length) {
+      rest['appliedTokens'] = Object.keys(tokens).length ? tokens : null;
+      for (const [key, attr] of dropped)
+        b.warn(
+          `"${String(shape.name)}": token on ${key} unapplied because ${attr} was set by value`,
         );
     }
   }

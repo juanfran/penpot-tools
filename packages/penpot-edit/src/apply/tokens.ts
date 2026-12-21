@@ -455,6 +455,46 @@ export function applySetTokensStatus(
 }
 
 /**
+ * Penpot `set-tokens-source`: the file takes its tokens from `libraryId`
+ * (its own library stays, unused); null or the file's own id removes the
+ * attribute. What the source's token library holds is not file data: the
+ * replica keeps it in `tokenSources` (see `tokens/source.ts`).
+ */
+export function applySetTokensSource(file: ReplicaFile, c: { libraryId: Uuid | null }): void {
+  const data = file.data as unknown as { tokensSource?: string };
+  if (c.libraryId === null || c.libraryId === undefined || c.libraryId === file.id)
+    delete data.tokensSource;
+  else data.tokensSource = c.libraryId;
+}
+
+/**
+ * Penpot `set-own-tokens-status`: the active themes / sets of the file's own
+ * library, kept aside while another file is its tokens source. Both null
+ * removes it.
+ */
+export function applySetOwnTokensStatus(
+  file: ReplicaFile,
+  c: { themeIds: Uuid[] | null; setIds: Uuid[] | null },
+): void {
+  const data = file.data as unknown as { ownTokensStatus?: TokensStatusModel };
+  if (
+    (c.themeIds === null || c.themeIds === undefined) &&
+    (c.setIds === null || c.setIds === undefined)
+  )
+    delete data.ownTokensStatus;
+  else
+    data.ownTokensStatus = {
+      activeThemeIds: [...new Set(c.themeIds ?? [])],
+      activeSetIds: [...new Set(c.setIds ?? [])],
+    };
+}
+
+/** `data.ownTokensStatus` (see {@link applySetOwnTokensStatus}). */
+export function getOwnTokensStatus(file: ReplicaFile): TokensStatusModel | undefined {
+  return (file.data as unknown as { ownTokensStatus?: TokensStatusModel }).ownTokensStatus;
+}
+
+/**
  * Wire shape of Penpot's `move-token-set` (not in the `Change` union). The
  * backend requires `beforePath` and `beforeGroup` to be present (null when
  * unused). Also the only JSON-safe way to rename a set that has tokens.

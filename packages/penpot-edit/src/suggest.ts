@@ -1,6 +1,7 @@
 /** "Did you mean" helpers (`@penpot-tools/penpot-model`) over a file's names. */
 import { didYouMeanNames } from '@penpot-tools/penpot-model';
 import type { ReplicaFile } from './types.ts';
+import { effectiveTokensLib } from './tokens/source.ts';
 
 export { didYouMeanNames, suggestNames } from '@penpot-tools/penpot-model';
 
@@ -8,6 +9,6 @@ export { didYouMeanNames, suggestNames } from '@penpot-tools/penpot-model';
 export function tokenHint(file: ReplicaFile, name: string): string {
   return didYouMeanNames(
     name,
-    (file.tokens?.sets ?? []).flatMap((s) => s.tokens.map((t) => t.name)),
+    (effectiveTokensLib(file)?.sets ?? []).flatMap((s) => s.tokens.map((t) => t.name)),
   );
 }

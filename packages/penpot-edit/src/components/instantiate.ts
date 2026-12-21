@@ -23,6 +23,7 @@
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { randomUUID } from 'node:crypto';
 import { noteStoredShapeAttrs } from '@penpot-tools/penpot-model';
+import { withCopyTokens } from '../tokens/resync.ts';
 import { PlanBuilder } from './builder.ts';
 import { movedShape, selrectXY } from './geometry.ts';
 import {
@@ -289,11 +290,6 @@ export function cloneComponent(
       `parent "${String(parent.name)}" is a grid layout: the copy was not assigned to a grid cell (Penpot assigns cells in the editor)`,
     );
   }
-  if (library.id !== b.file.id && order.some((id) => cc.objects[id]?.['appliedTokens'])) {
-    b.warn(
-      'the component applies tokens from its library; the copy keeps the library values (Penpot re-resolves them against this file when it is opened)',
-    );
-  }
   return { rootId: root!.id as Uuid, ids };
 }
 
@@ -322,7 +318,8 @@ export function planInstantiate(
   const b = new PlanBuilder(file);
   const { rootId } = cloneComponent(b, library, component, opts);
   b.rootIds.push(rootId);
-  return { ...b.finish(), copyId: rootId };
+  // the editor re-resolves the new copy's tokens against this file
+  return { ...withCopyTokens(file, b.finish(), [rootId]), copyId: rootId };
 }
 
 export { libraryMap, type Libraries };

@@ -10,7 +10,7 @@ import {
   penpotFontCatalog,
   type FontCatalog,
 } from '@penpot-tools/penpot-text';
-import type { ShapeRecord } from '../apply/util.ts';
+import { ROOT_ID, type ShapeRecord } from '../apply/util.ts';
 import { layerRename } from '../components/create.ts';
 import { ComponentError } from '../components/model.ts';
 import { resizeGridTracks } from '../layout/grid-cells.ts';
@@ -79,6 +79,7 @@ const PLAIN_KEYS = [
   'constraintsH',
   'constraintsV',
   'proportionLock',
+  'fixedScroll',
 ] as const;
 
 /** Text style keys: written into the paragraphs and runs of a text's content. */
@@ -113,7 +114,8 @@ export const SET_KEYS: readonly string[] = [
 const RADIUS_TYPES = new Set(['rect', 'frame', 'image']);
 
 /** Applied-token keys whose value an attribute overrides (Penpot unapplies them on a manual change). */
-const TOKEN_KEYS_OF: Record<string, string[]> = {
+/** The applied-token keys an attribute set by value unapplies (Penpot `shape-attr->token-attrs`). */
+export const TOKEN_KEYS_OF: Record<string, string[]> = {
   fills: ['fill'],
   strokes: ['strokeColor', 'strokeWidth'],
   r1: ['r1'],
@@ -288,6 +290,12 @@ export function applySetProps(
         : st,
     );
   if ('fills' in attrs || 'strokes' in attrs) warnSvgWrapper(ctx, id, s, attrs);
+  // Penpot `fixed-scroll?`: only a layer directly in a board (not on the
+  // canvas, not inside a group) stays put while its board scrolls in view mode
+  if (props['fixedScroll'] === true && (s.frameId === ROOT_ID || s.parentId !== s.frameId))
+    ctx.warn(
+      `fixedScroll set on ${ctx.describe(id)}, but it only takes effect on a layer directly inside a board (Penpot's "Fix when scrolling"); this one is ${s.frameId === ROOT_ID ? 'not in a board' : 'inside a group'}`,
+    );
   if ('exports' in props) attrs['exports'] = props['exports'] ?? [];
   if ('grids' in props) {
     // Penpot's board options: layout grids are a board's (`frame_grid.cljs`)

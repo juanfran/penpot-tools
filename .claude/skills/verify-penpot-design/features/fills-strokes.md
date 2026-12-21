@@ -200,3 +200,38 @@ fills` with a gradient and no `fillOpacity` stores none (renders fine on
 - The reference render in `ppv reference` is `border-box`; the import keeps
   the browser default `content-box` (warned): give fixtures
   `box-sizing:border-box` before comparing sizes.
+- SVG class styles (`<style>.a{stroke:…;fill:none}` + `<svg class="a">`,
+  `.c path{…}`, a class on a `<circle>`): stored and rendered as the inline
+  `style` equivalent (stroke, no fill, width scaled by the viewBox). Proof
+  run 2026-12-16, `150ed71`, run `20261216-113323-svgclass`: PASS.
+- Independent verifier run (2026-12-17, `0928159`, run
+  `tmp/verify/juan-token-management-fix/0928159/20261217-111527-svgclass`): class on the `<svg>`, classes on its
+  path / rect, `<style>` inside the `<svg>`: stroke kept, no fill, render
+  matches the inline version, `EDITOR PASS`. `.q path{stroke-width:3}`
+  is applied (stored width 6 at 2x) although the answer warns it was
+  ignored (low).
+- Independent verifier run (2026-12-17, `1331faa`, run
+  `tmp/verify/juan-token-management-fix/1331faa/20261217-125659-svgclass`,
+  `fx/svg-args.json`): stroke kept, no fill, width scaled; `.q path{stroke-width:3}`
+  applied with no "unsupported selector" warning; render and `EDITOR PASS`: PASS.
+- Independent verifier run (2026-12-17, `ae3adb2`, run
+  `tmp/verify/juan-token-management-fix/ae3adb2/20261217-174047-svgclass`,
+  `fx/svg2.json`: a page `<style>` with `.a{stroke:#8f9da3;fill:none}`, a
+  descendant `.ic path.c` and `svg .d` rule): stroke kept, no fill, width
+  scaled, the rect filled, same as the inline version, no warning; render and
+  `EDITOR PASS`: PASS.
+- Independent verifier run (2026-12-20, `0801e51`, run
+  `tmp/verify/juan-token-management-fix/0801e51/20261220-093647-svgclass`,
+  `fx/svg-args.json` and `fx/svg2.json`): class-styled `<svg>` and inner
+  paths keep their stroke with no fill, `.b` / `svg .d` rects filled, same as
+  the inline version, no warning; `render-icons.png`, `render-wrap.png`,
+  `EDITOR PASS`: PASS.
+
+Independent verifier run (2026-12-20, `1c1349e`, run `20261220-124017-svgclass`,
+`fx/svg-args.json`): class-styled `<svg>` and inner `path` take no fill and the
+`#8f9da3` stroke (scaled to 4), `.b` rect filled `#e11d48`, same as inline, no
+warning; render-icons.png shows outlines.
+
+Independent verifier run (2026-12-20, `e7c369b`, run `20261220-141612-svgclass`):
+class-styled `<svg>` and inner paths import with no fill, stroke `#8f9da3`,
+`.b` rect filled, same as inline, no warning; render checked.

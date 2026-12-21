@@ -16,9 +16,13 @@
 import { joinPath, slug } from '@penpot-tools/converter/shape-code';
 import { cssVarIdent } from '@penpot-tools/converter/tokens';
 import {
-  dtcgFromFile,
   effectiveStatus,
+  effectiveTokensLib,
+  getTokensStatus,
   resolveTokens,
+  tokenSourceLabel,
+  tokensLibToDtcg,
+  tokensSourceId,
   type ReplicaFile,
   type ResolvedToken,
 } from '@penpot-tools/penpot-edit';
@@ -232,14 +236,15 @@ const TAILWIND_NS: Record<string, string> = {
 
 /** The active theme(s) and sets, for the export's header comment. */
 function activeLine(file: ReplicaFile): string {
-  const lib = file.tokens;
-  if (!lib) return 'no token library';
+  const lib = effectiveTokensLib(file);
+  const from = tokensSourceId(file) ? `tokens from ${tokenSourceLabel(file)} · ` : '';
+  if (!lib) return `${from}no token library`;
   const status = effectiveStatus(file);
   const themes = lib.themes
     .filter((t) => status.activeThemeIds.includes(t.id) && !t.name.startsWith('__PENPOT__'))
     .map((t) => (t.group ? `${t.group}/${t.name}` : t.name));
   const sets = lib.sets.filter((s) => status.activeSetIds.includes(s.id)).map((s) => s.name);
-  return `active theme ${themes.join(', ') || '(none)'} · sets ${sets.join(', ') || '(none)'}`;
+  return `${from}active theme ${themes.join(', ') || '(none)'} · sets ${sets.join(', ') || '(none)'}`;
 }
 
 export interface TokenExport {
@@ -250,11 +255,14 @@ export interface TokenExport {
 
 export function exportTokens(file: ReplicaFile, format: TokenExportFormat): TokenExport {
   if (format === 'dtcg') {
-    const doc = dtcgFromFile(file) ?? {};
-    const n = file.tokens?.sets.reduce((a, s) => a + s.tokens.length, 0) ?? 0;
+    // the tokens the file uses (its tokens source's), with its own active themes / sets
+    const lib = effectiveTokensLib(file);
+    const doc = tokensLibToDtcg(lib, getTokensStatus(file) ?? null) ?? {};
+    const n = lib?.sets.reduce((a, s) => a + s.tokens.length, 0) ?? 0;
+    const from = tokensSourceId(file) ? ` (from its tokens source, ${tokenSourceLabel(file)})` : '';
     return {
       text: `${JSON.stringify(doc, null, 2)}\n`,
-      summary: `DTCG: ${n} token(s) in ${file.tokens?.sets.length ?? 0} set(s) and the themes (tokens import-dtcg reads it back); library colours / typographies are not tokens: format css or tailwind has them`,
+      summary: `DTCG: ${n} token(s)${from} in ${lib?.sets.length ?? 0} set(s) and the themes (tokens import-dtcg reads it back); library colours / typographies are not tokens: format css or tailwind has them`,
     };
   }
   const { tokens, colors, typos, skipped } = collect(file);

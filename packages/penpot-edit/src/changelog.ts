@@ -178,8 +178,9 @@ export function diffReplicas(prev: ReplicaFile, next: ReplicaFile): Map<string, 
 /**
  * The entities one change may alter, read on the file before it applies
  * (`null`: a change we cannot attribute; the caller refetches to know).
- * Changes that no precondition can name (media, token status, base font
- * size, `reg-objects`) name nothing.
+ * Changes that no precondition can name (media, base font size,
+ * `reg-objects`) name nothing; the tokens source and status are attributes
+ * of the file entity.
  */
 function candidates(file: ReplicaFile, change: Change): Ref[] | null {
   const c = change as unknown as Rec;
@@ -262,8 +263,10 @@ function candidates(file: ReplicaFile, change: Change): Ref[] | null {
       return tokenRefs(file).filter((r) => r.kind !== 'token');
     case 'set-tokens-status':
     case 'set-own-tokens-status':
-    case 'set-base-font-size':
     case 'set-tokens-source':
+      // file attributes (`lookupEntity` 'file'): where the tokens come from, what is active
+      return [{ kind: 'file', container: none, id: file.id }];
+    case 'set-base-font-size':
     case 'add-media':
     case 'mod-media':
     case 'del-media':

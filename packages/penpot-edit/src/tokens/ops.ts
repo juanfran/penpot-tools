@@ -20,6 +20,8 @@ import { TOKEN_NAME_RE } from '@penpot-tools/penpot-model';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
 import {
   emptyTokensLib,
+  getOwnTokensStatus,
+  getTokensStatus,
   HIDDEN_THEME_ID,
   HIDDEN_THEME_NAME,
   isHiddenTheme,
@@ -30,6 +32,7 @@ import type {
   TokenModel,
   TokenSetModel,
   TokensLibModel,
+  TokenSourceLib,
   TokensStatusModel,
   TokenThemeModel,
   Uuid,
@@ -39,6 +42,13 @@ import { readDtcg, type DtcgReadOptions } from './dtcg.ts';
 import { missingTokenWarning, propagateInto } from './apply.ts';
 import { changesTokenLibrary } from './resync.ts';
 import { PlanBuilder, type TokenWritePlan } from './plan.ts';
+import {
+  effectiveTokensLib,
+  hasOwnTokens,
+  tokenSourceLabel,
+  tokenSourceProblem,
+  tokensSourceId,
+} from './source.ts';
 import { ALL_NOOP } from '../noop.ts';
 import { didYouMeanNames, tokenHint } from '../suggest.ts';
 import {
@@ -56,6 +66,7 @@ import {
   findTheme,
   sameStatus,
   setSetActive,
+  statusFromLegacyLib,
   syncStatusWithLib,
   themePathOf,
 } from './status.ts';
@@ -127,6 +138,14 @@ export type TokenOp =
   | { op: 'deactivate-theme'; theme: ThemeRef }
   | { op: 'activate-set'; set: SetRef }
   | { op: 'deactivate-set'; set: SetRef }
+  | {
+      op: 'set-source';
+      /**
+       * A linked library (id or name) whose tokens this file uses from now
+       * on, or null: the file's own tokens again.
+       */
+      library: string | null;
+    }
   | ({
       op: 'import-dtcg';
       json: unknown;
@@ -150,12 +169,16 @@ export interface TokenHints {
   addToTheme: string;
   /** Turn a theme back on: `activate-theme`. */
   activateTheme: string;
+  /** Edit the tokens of library `id` (the tokens source), and use the file's own tokens again. */
+  editSource?: (id: string) => string;
 }
 
 export const MCP_TOKEN_HINTS: TokenHints = {
   activate: 'activate: true',
   addToTheme: 'update-theme {theme, addSets}',
   activateTheme: 'activate-theme',
+  editSource: (id) =>
+    `they are edited in that file (tokens with fileId:"${id}"), or the file uses its own tokens again with set-source {library: null}`,
 };
 
 export interface PlanTokensOptions {
@@ -169,6 +192,14 @@ export interface PlanTokensOptions {
    * 0-based like `$N`). Given, every message is labelled even for one op.
    */
   firstOpIndex?: number;
+  /**
+   * The libraries linked to the file (`set-source` picks one by id or name).
+   * The token library of the one it names must be known to the file
+   * (`rememberTokenSource`) before planning.
+   */
+  linkedLibraries?: ReadonlyArray<{ id: Uuid; name: string }>;
+  /** Libraries the file uses only through another linked one (not a source until linked directly). */
+  indirectLibraries?: ReadonlyArray<{ id: Uuid; name: string }>;
 }
 
 export function planTokens(
@@ -184,7 +215,7 @@ export function planTokens(
     b.label = base !== undefined || list.length > 1 ? `op #${(base ?? 0) + i} (${op.op})` : '';
     let may = false;
     const noop = b.track((base ?? 0) + i, opLabel(op), () => {
-      may = runOp(b, op, opts.hints ?? MCP_TOKEN_HINTS);
+      may = runOp(b, op, opts.hints ?? MCP_TOKEN_HINTS, opts);
     });
     if (may && !noop) valuesMayChange = true;
   });
@@ -207,7 +238,9 @@ export function planTokens(
 /** `update-token color.bg`, `activate-theme Light`: the op and what it names. */
 function opLabel(op: TokenOp): string {
   const o = op as unknown as Record<string, unknown>;
-  const what = [o['name'], o['set'], o['theme'], o['path']].find((x) => typeof x === 'string');
+  const what = [o['name'], o['set'], o['theme'], o['path'], o['library']].find(
+    (x) => typeof x === 'string',
+  );
   return what ? `${op.op} ${String(what)}` : op.op;
 }
 
@@ -215,8 +248,39 @@ function opLabel(op: TokenOp): string {
 // Library access on the working copy
 // ---------------------------------------------------------------------------
 
+/**
+ * The token library the ops read: the file's own, or its tokens source's
+ * (only the active themes / sets can change then: {@link checkEditable}).
+ */
 function lib(b: PlanBuilder): TokensLibModel {
-  return b.work.tokens ?? emptyTokensLib();
+  return effectiveTokensLib(b.work) ?? emptyTokensLib();
+}
+
+/** Ops that only change which themes / sets are active, or the source itself. */
+const STATUS_OPS = new Set([
+  'activate-theme',
+  'deactivate-theme',
+  'activate-set',
+  'deactivate-set',
+  'set-source',
+]);
+
+/**
+ * Penpot `check-editable-tokens!`: a file whose tokens come from a linked
+ * library cannot create, edit, delete or import tokens, sets or themes;
+ * it can still switch its active themes and sets. A source that cannot be
+ * read cannot be switched in either.
+ */
+function checkEditable(b: PlanBuilder, op: TokenOp, hints: TokenHints = MCP_TOKEN_HINTS): void {
+  const sourceId = tokensSourceId(b.work);
+  if (!sourceId || op.op === 'set-source') return;
+  const where = tokenSourceLabel(b.work);
+  if (!STATUS_OPS.has(op.op))
+    b.fail(
+      `this file takes its tokens from ${where} (its tokens source): ${(hints.editSource ?? MCP_TOKEN_HINTS.editSource!)(sourceId)}. Here only the active themes and sets can change.`,
+    );
+  const problem = tokenSourceProblem(b.work);
+  if (problem) b.fail(`the file's tokens cannot be read: ${problem}`);
 }
 
 function findSet(b: PlanBuilder, ref: SetRef): TokenSetModel | undefined {
@@ -387,8 +451,16 @@ function warnIfInactive(b: PlanBuilder, set: TokenSetModel, what: string): void 
 // Op runners. Return true when resolved values may have changed.
 // ---------------------------------------------------------------------------
 
-function runOp(b: PlanBuilder, op: TokenOp, hints: TokenHints): boolean {
+function runOp(
+  b: PlanBuilder,
+  op: TokenOp,
+  hints: TokenHints,
+  opts: PlanTokensOptions = {},
+): boolean {
+  checkEditable(b, op, hints);
   switch (op.op) {
+    case 'set-source':
+      return setSource(b, op.library, opts.linkedLibraries, opts.indirectLibraries);
     case 'create-token':
       createToken(b, op, op.set);
       return true;
@@ -467,6 +539,132 @@ function runOp(b: PlanBuilder, op: TokenOp, hints: TokenHints): boolean {
       // not plan nothing silently.
       return b.fail(`unknown token op "${String((op as { op?: unknown }).op)}"`);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Tokens source (Penpot `generate-set-tokens-source`, logic/tokens.cljc)
+// ---------------------------------------------------------------------------
+
+const EMPTY_STATUS: TokensStatusModel = { activeThemeIds: [], activeSetIds: [] };
+
+/** Penpot `own-tokens-status`: `status` keeping only what the file's own library has. */
+function ownStatus(b: PlanBuilder, st: TokensStatusModel | undefined): TokensStatusModel {
+  const own = b.work.tokens;
+  return st && own ? syncStatusWithLib(st, own) : { ...EMPTY_STATUS };
+}
+
+function libLabel(l: { id: string; name: string }): string {
+  return `"${l.name}" ${l.id}`;
+}
+
+/**
+ * Make `library` (a linked library, by id or name) the file's tokens
+ * source, or the file itself again (null). The file gets the library's
+ * active themes / sets; its own are kept aside (`ownTokensStatus`) and come
+ * back when it returns to its own tokens.
+ */
+function setSource(
+  b: PlanBuilder,
+  want: string | null,
+  linked: ReadonlyArray<{ id: Uuid; name: string }> | undefined,
+  indirect: ReadonlyArray<{ id: Uuid; name: string }> = [],
+): boolean {
+  const file = b.work;
+  let targetId: Uuid | null = null;
+  if (want !== null && want !== undefined && want !== '' && want !== file.id) {
+    const list = linked ?? [];
+    const byId = list.find((l) => l.id === want);
+    const byName = byId ? [] : list.filter((l) => l.name === want);
+    if (byName.length > 1)
+      b.fail(
+        `library "${want}" names ${byName.length} linked libraries: pass its id (${byName.map(libLabel).join(', ')})`,
+      );
+    const hit = byId ?? byName[0];
+    const through = hit ? undefined : indirect.find((l) => l.id === want || l.name === want);
+    if (through)
+      b.fail(
+        `library ${libLabel(through)} is used by this file only through another linked library: library {op:"link", library:"${through.id}"} links it directly, then it can be the tokens source (Penpot offers only directly linked libraries)`,
+      );
+    if (!hit)
+      b.fail(
+        `library "${want}" is not linked to this file (linked: ${list.map(libLabel).join(', ') || 'none'}): library {op:"link"} links it first`,
+      );
+    targetId = hit.id;
+  }
+  const current = tokensSourceId(file);
+  // already there: nothing to change (recorded as a no-op)
+  if (targetId === current) return false;
+  const toOwn = targetId === null;
+  const fromOwn = current === null;
+  let target: TokenSourceLib | undefined;
+  if (!toOwn) {
+    target = file.tokenSources?.[targetId!];
+    const name = linked?.find((l) => l.id === targetId)?.name ?? target?.name ?? targetId!;
+    if (!target) b.fail(`internal: the tokens of library "${name}" were not read`);
+    if (target.error) b.fail(`library "${name}" cannot be read: ${target.error}`);
+    if (target.tokensSource)
+      b.fail(
+        `library "${name}" takes its tokens from another library (${target.tokensSource}), so it cannot be a tokens source: use that library, or make "${name}" use its own tokens first`,
+      );
+    if (!hasOwnTokens(target.tokens))
+      b.fail(`library "${name}" has no tokens of its own to use as the tokens source`);
+  }
+  // where the tokens come from and what is active, as read: a switch made
+  // meanwhile by someone else refuses this one
+  b.guard('file', '' as Uuid, file.id, ['tokensSource', 'tokensStatus', 'ownTokensStatus']);
+  const current_ = getTokensStatus(file);
+  const kept = getOwnTokensStatus(file);
+  const status: TokensStatusModel = toOwn
+    ? ownStatus(b, kept ?? current_)
+    : (target!.status ?? (target!.tokens ? statusFromLegacyLib(target!.tokens) : EMPTY_STATUS));
+  const kept2: TokensStatusModel | undefined = toOwn
+    ? undefined
+    : fromOwn
+      ? ownStatus(b, current_)
+      : kept;
+  b.missingCause = toOwn
+    ? "not in this file's own tokens, its tokens source again"
+    : `not in library "${target!.name ?? targetId}", the new tokens source`;
+  b.missingRemedy = toOwn
+    ? 'create the token in this file'
+    : `add it to the library (tokens with fileId:"${targetId}")`;
+  b.emit({ type: 'set-tokens-source', fileId: file.id, libraryId: targetId } as unknown as Change);
+  b.emit({
+    type: 'set-tokens-status',
+    themeIds: [...status.activeThemeIds],
+    setIds: [...status.activeSetIds],
+  } as unknown as Change);
+  if (kept2 !== kept)
+    b.emit({
+      type: 'set-own-tokens-status',
+      themeIds: kept2 ? [...kept2.activeThemeIds] : null,
+      setIds: kept2 ? [...kept2.activeSetIds] : null,
+    } as unknown as Change);
+  const label = (id: Uuid | null) => {
+    if (id === null) return 'this file';
+    const name = linked?.find((l) => l.id === id)?.name ?? file.tokenSources?.[id]?.name;
+    return name ? `library "${name}" ${id}` : `library ${id}`;
+  };
+  const libNow = toOwn ? (file.tokens ?? emptyTokensLib()) : target!.tokens!;
+  b.warn(
+    `tokens source: ${label(current)} → ${label(targetId)}; active now: ${statusNames(libNow, status)} (${
+      toOwn
+        ? kept
+          ? "the file's own, kept aside while a library was the source"
+          : "the file's own"
+        : "copied from the library; the file's own are kept aside and come back with set-source {library: null}"
+    })`,
+  );
+  return true;
+}
+
+/** `theme Mode/Light · sets light` for messages. */
+function statusNames(l: TokensLibModel, st: TokensStatusModel): string {
+  const themes = l.themes
+    .filter((t) => !isHiddenTheme(t) && st.activeThemeIds.includes(t.id))
+    .map((t) => (t.group ? `${t.group}/${t.name}` : t.name));
+  const sets = l.sets.filter((x) => st.activeSetIds.includes(x.id)).map((x) => x.name);
+  return `theme ${themes.join(', ') || '(none)'} · sets ${sets.join(', ') || '(none)'}`;
 }
 
 function createToken(b: PlanBuilder, input: TokenInput, setRef?: SetRef): void {

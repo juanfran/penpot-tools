@@ -193,3 +193,73 @@ set`, library typography, font-family token, typography token, markup
   later layers kept. FAIL (medium): after a page-level change on the
   duplicate (free guide, background), undo deletes its layers but keeps the
   page (an empty "Dup" page, "partly undone").
+
+## Pinned projects and the trash (ppv probe)
+
+Entry points: `pages` `pin-project` / `unpin-project` / `restore-project
+{projectId}`, `list_files {trashOf: teamId}`. Driven with `ppv mcp` (run
+`20261216-112543-p1` in `tmp/verify/juan-token-management-fix/150ed71/`);
+pin state read with `node <evidence>/rpc.mjs get-projects '{"teamId":…}'`
+(`isPinned`; `get-project` does not return it).
+
+Gotchas:
+
+- FAIL (high) at `150ed71`: `unpin-project` answers "already unpinned;
+  nothing changed" while `get-projects` says `isPinned: true`, and
+  `pin-project` / its dryRun on a pinned project say "pinned" / "would pin":
+  the MCP reads the state from `get-project`, which has no `isPinned`.
+- `list_files trashOf` lists a deleted project with its files and the
+  `restore-project` call; `restore-project` brings back the project and both
+  files (dryRun lists them); a second call says nothing to restore.
+  `delete-project`'s answer still points at `restore-file` (low).
+- Independent verifier run (2026-12-17, `0928159`, run
+  `tmp/verify/juan-token-management-fix/0928159/20261217-110943-p1`): pin / pin again / unpin / unpin again / dryRun
+  all agree with `get-projects` `isPinned`: PASS (fixed). Trash listing,
+  restore-project (dryRun, real, again) and `delete-project` naming
+  `restore-project`: PASS. `list_files {trashOf}` has no size limit: 17.7 KB
+  for ~110 trashed files (low).
+- Independent verifier run (2026-12-17, `1331faa`, run
+  `tmp/verify/juan-token-management-fix/1331faa/20261217-125451-pages`): pin /
+  pin again / unpin agree with `get-projects` `isPinned`; delete-project →
+  `list_files {trashOf}` (20 files a project, "… N more", 15 KB) →
+  restore-project (project and file back) → again "nothing restored"; an
+  unknown project id explained: PASS. A non-uuid project id answers
+  `Penpot refused get-project (HTTP 400 params-validation)` (low).
+- Independent verifier run (2026-12-17, `ae3adb2`, run
+  `tmp/verify/juan-token-management-fix/ae3adb2/20261217-173732-pages`): a
+  name as `projectId` is refused before Penpot for pin / unpin / restore /
+  rename / delete-project and move-file (fixed); `create-file {projectId:
+"My project"}` still answers `Penpot refused create-file (HTTP 400
+params-validation)` and its dryRun says "would create" (low), as does
+  `list_files {projectId:"My project"}`. Pin / pin again / unpin agree with
+  `get-projects` `isPinned`; delete-project → `list_files {trashOf}` → dryRun
+  and real restore-project (project and file back): PASS. A deleted project
+  with no file is not in the trash listing and restore-project explains it
+  cannot be restored.
+- Independent verifier run (2026-12-20, `0801e51`, run
+  `tmp/verify/juan-token-management-fix/0801e51/20261220-093435-pages`): a
+  name as `projectId` is now refused before Penpot by `create-file` (dryRun
+  too, no "would create"), `list_files {projectId}` and pin-project (fixed);
+  pin / pin again / unpin agree with `get-projects` `isPinned`;
+  delete-project (confirm) → `list_files {trashOf}` → dryRun and real
+  restore-project → `list_files {projectId}` shows the file again: PASS. The
+  trash listing caps files (20 a project, 200 in all) but not deleted
+  projects: 58 deleted projects of earlier runs already give 24.7 KB, and
+  every project past the cap still adds two lines (low).
+
+Independent verifier run (2026-12-20, `1c1349e`, run `20261220-123845-pages`):
+pin / already pinned / unpin (`get-projects isPinned` true / false); a name as
+projectId refused in pin-project, create-file (dryRun) and list_files;
+delete-project (confirm name + force) → `list_files {trashOf}` lists it with
+its file, restore-project dryRun then real brings both back. `trashOf` on a
+team with 72 deleted projects: 25 projects listed, 7.5 KB, then "… 47 more
+project(s) … list_files({projectId}) or restore-project by id once you know
+it" (fixed cap); those 47 ids cannot be reached from the MCP (low).
+
+Independent verifier run (2026-12-20, `e7c369b`, runs `20261220-140337-plain`,
+`20261220-141539-pages`): `trashOf` with 82 projects → 25 in detail then one
+line with the other 57 by name, id, (deleted) and file count (12.2 KB);
+`restore-project` dryRun on one of those ids names it and its file (fixed).
+pin / already pinned / unpin (`get-projects isPinned` true / false), names as
+projectId refused (pin-project, create-file dryRun, list_files),
+delete-project (confirm + force) → listed in the trash → restore-project.

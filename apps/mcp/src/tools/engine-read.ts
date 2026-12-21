@@ -304,7 +304,7 @@ export function registerEngineReadTools(server: McpServer): void {
     {
       title: 'Find layers by selector',
       description:
-        'Layers matching a selector (keys ANDed): id(s), name (exact, glob, /regex/, list), path ("Card / * / Title", ** any depth), type, text, token, tokenAttr, fill, stroke, color, component, within, childOf, has, hidden, locked, any (ORed), limit. Returns id, type, path. Same selector in edit/tokens/library ops: penpot://guide/selectors.',
+        'Layers matching a selector (keys ANDed: id(s), name, path, type, text, token, tokenAttr, fill, stroke, color, component, within, childOf, has, hidden, locked, any, limit). Returns id, type, path. Same selector in edit/tokens/library ops; syntax: penpot://guide/selectors.',
       inputSchema: {
         selector: z.record(z.string(), z.unknown()),
         allPages: z.boolean().optional(),
@@ -363,7 +363,7 @@ export function registerEngineReadTools(server: McpServer): void {
     {
       title: 'Design lint',
       description:
-        'Check a page or subtrees (default: every check). Returns issues with layer paths and fixes.',
+        'Check a page or subtrees (default: all but integrity, the file structure). Returns issues with layer paths and fixes.',
       inputSchema: {
         shapeId: z.string().optional(),
         shapeIds: z
@@ -417,11 +417,34 @@ export function registerEngineReadTools(server: McpServer): void {
         ...(rootIds ? { rootIds: rootIds as Uuid[] } : {}),
         ...(args.checks ? { checks: args.checks as LintCheck[] } : {}),
       });
+      // integrity is about the file: every other page too, unless the call narrowed it
+      let allPages = false;
+      if (args.checks?.includes('integrity' as LintCheck)) {
+        const narrowed = !!(rootIds || args.pageId);
+        allPages = !narrowed && file.data.pages.length > 1;
+        if (narrowed)
+          res.notes = [
+            ...(res.notes ?? []),
+            `integrity: this page only${rootIds ? ' (these subtrees)' : ''}; without pageId / shapeIds it checks every page`,
+          ];
+        else
+          for (const other of file.data.pages) {
+            if (other === pageId) continue;
+            const more = lintDesign(file, {
+              pageId: other as Uuid,
+              checks: ['integrity' as LintCheck],
+            });
+            const label = `page "${pageName(file, other as string)}"`;
+            res.issues.push(...more.issues.map((i) => ({ ...i, path: `${label}: ${i.path}` })));
+            res.checked += more.checked;
+          }
+      }
       // issues name layers, they do not show them: not a read of any layer
       noteRead(ctx, file.id, file.revn, { file: true });
       const head = [
-        `lint: ${res.issues.length} issue(s) in ${res.checked} layer(s) · page "${pageName(file, pageId)}"${rootIds ? ` · ${rootIds.length} subtree(s)` : ''} · revn ${file.revn}`,
+        `lint: ${res.issues.length} issue(s) in ${res.checked} layer(s) · ${allPages ? `${file.data.pages.length} pages (integrity; the other checks: page "${pageName(file, pageId)}")` : `page "${pageName(file, pageId)}"`}${rootIds ? ` · ${rootIds.length} subtree(s)` : ''} · revn ${file.revn}`,
         ...(note ? [`note: ${note}`] : []),
+        ...(res.notes ?? []).map((n) => `note: ${n}`),
       ];
       const lines = formatLintIssues(res.issues, {
         includeInfo: args.includeInfo,

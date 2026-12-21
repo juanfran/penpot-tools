@@ -476,6 +476,10 @@ running into a fixed copy's padding is warned (Penpot does not wrap it).
 Text directly on the element fills a copy with one text.
 Unknown components (made as plain layers) and layers are warned. One write;
 the response lists \`copies: "Day" ×7 (Day cell / State=Default) · 9 overrides\`.
+A new copy (here, \`components instantiate\`, \`swap\`, \`switch\`) takes this
+file's token values on its layers, nested copies and texts, as the editor does
+(a library main shows the library's active theme; the copy shows the file's).
+A token the file does not have keeps the component's value (warned).
 
 \`\`\`html
 <div style="display:flex;gap:8px">
@@ -527,11 +531,14 @@ Placement: \`penpot://guide/layout\`.
 | --- | --- |
 | create | \`ids\` or \`selector\` (one board becomes the main; several get wrapped), \`name\` |
 | instantiate | \`component\`, \`variant\` ("Prop=Value, …"), \`parent\` (default: the \`above\`/\`below\` sibling's), \`x\`, \`y\`, \`index\` \\| \`above\` \\| \`below\` (see Placement), \`libraryFileId\`. Many copies: \`data-component\` in \`write_markup\` |
-| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr or the CSS names edit set reads, \`radius\`, edit set's text style on a text (\`fontFamily\` incl. the team's uploaded fonts, \`fontSize\`, \`fontWeight\`, \`fontStyle\`, \`lineHeight\`, \`letterSpacing\`), or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (px: 260 or "260px"; children follow constraints; a hugging / fill axis becomes fix, warned), \`color\` (hex or colour token name: recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)) |
+| override | \`id\` (copy), \`layer\` (layer id, name or path inside the copy; an ambiguous name is refused), \`props\` (any shape attr or the CSS names edit set reads, \`radius\`, edit set's text style on a text (\`fontFamily\` incl. the team's uploaded fonts, \`fontSize\`, \`fontWeight\`, \`fontStyle\`, \`lineHeight\`, \`letterSpacing\`), or \`text\`, \`x\`, \`y\`, \`width\`, \`height\` (px: 260 or "260px"; children follow constraints; a hugging / fill axis becomes fix, warned), \`color\` (hex or colour token name: recolours the vector layers inside, token bound; a translucent paint keeps its opacity, not linked, warned)); a value set by hand unapplies the token on that attribute, as Penpot and edit set (warned); \`fills\` on a text recolours its runs, as edit set |
 | reset / detach | \`id\` (copy root), \`layer\` (reset: a nested copy inside it) |
+| update-main | \`id\` (copy root): its values go into its main and its overrides are cleared; the main's other copies follow (Penpot's "Update main component"). A library's main (the copy's component is a linked library's): send the op alone in its call; it writes the library first (the main; token-bound attributes keep the library's token values), then this file (the copy's overrides cleared, the copies of that component synced): two writeIds, undo this file's first, then the library's; if this file's write is refused the library's stays written (said, with how to revert it); the library's other users get its update notice. Someone else's change to the copy since your read refuses it (nothing written in either file). Structure (layers added, missing or reordered) is not pushed, warned; swapped nested copies are left, as Penpot |
 | swap | \`id\` (copy), \`layer\` (nested copy inside it, as override), \`component\`, \`variant\`, \`keepOverrides\` (default true; false = plain swap) |
 | switch-variant | \`id\`, \`layer\`, \`property\` (name), \`value\` (several: \`data-variant\` in write_markup) |
 | rename / delete / restore | \`component\` (+ \`name\`) |
+| duplicate | \`component\`, \`name\` (default: the same, as Penpot): a NEW component, its main cloned 50 px right of the original's (assets panel Duplicate; \`edit duplicate\` of a main makes a copy instead). A variant: a new variant of its set (as add-variant). A library's component: in that library (fileId) |
+| annotate | \`component\`, \`annotation\` (text; \`null\` or blank removes it). The component's note in Penpot's design tab (editor field: 300 chars); list_assets shows it. This file's components only |
 | combine-as-variants | \`ids\` (mains), \`name\` (set name; default: the mains' common path, else "Component"), \`properties\` (names for the value columns the mains' paths make: \`Nav / Active / Row\` + \`["State","Layout"]\`; default \`Property N\`). The op line lists the set: \`Nav: State=Active\\|Inactive, …\`. As Penpot, the set wraps the mains where they are (+30 px, no layout): layers it overlaps are warned (\`data-variants\` in write_markup lays a set out instead) |
 | create-variant-set / add-variant | \`component\`; create-variant-set \`duplicate\` (default true: like Penpot, a second variant is added). The op line lists each variant made (properties, ids) |
 | add-variant-property | \`component\`, \`name\`, \`value\` |
@@ -585,6 +592,8 @@ than 50 takes \`confirm: true\` on the call.
 | op | input |
 | --- | --- |
 | move | \`dx/dy\` or \`x/y\` (\`relativeTo: 'parent' \\| 'page'\`); inside flex = reorder |
+| align | \`to\`: left hcenter right top vcenter bottom. Two or more layers: to the box around them all; one: to its parent (board or group, in its own axes), as Penpot's align buttons. Flex / grid items the layout places are left (warned) |
+| distribute | \`axis\`: horizontal / vertical; 3+ layers, equal space between them, the outermost stay (Penpot). Layout items as align |
 | resize | \`width\`, \`height\`, \`anchor\` (top-left…bottom-right), \`keepAspect\`, \`scale\` (true = scale the content, Penpot's K: whole subtree, strokes, radii, fonts, gaps; default: children follow constraints; the layers that won't follow are listed) |
 | rotate | \`by\` or \`to\` (degrees clockwise) |
 | flip | \`axis: horizontal\\|vertical\` (Penpot's Shift+H / Shift+V): the targets mirrored together across the centre of the box around them, children with them; toggles \`flipX\` / \`flipY\` (a rotation is negated). Per layer across its own centre: \`set\` \`flipX\` / \`flipY\` |
@@ -604,7 +613,7 @@ than 50 takes \`confirm: true\` on the call.
 | add-flow / rename-flow / remove-flow | a prototype flow starting at the target board (\`name\`, default \`Flow N\`); one per board |
 | add-export / remove-export | export preset \`type: png\\|jpeg\\|webp\\|svg\\|pdf\`, \`scale\`, \`suffix\` (added first, as Penpot); remove by \`index\` or all |
 | remeasure | — re-measures every text in the targets (fresh line layout, auto sizes) and re-lays out their boards; a fallback when a text looks stale |
-| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock exports hideInViewer flipX flipY grids pluginData |
+| set | \`props\` (exact keys): name hidden blocked opacity blendMode fills strokes shadow blur radius r1..r4 constraintsH constraintsV text fontFamily fontSize fontWeight fontStyle lineHeight letterSpacing appliedTokens layout layoutFlexDir layoutGap layoutGapType layoutPadding layoutPaddingType layoutJustifyContent layoutJustifyItems layoutAlignItems layoutAlignContent layoutWrapType layoutGridDir layoutGridRows layoutGridColumns layoutItemHSizing layoutItemVSizing layoutItemMinW layoutItemMaxW layoutItemMinH layoutItemMaxH layoutItemAlignSelf layoutItemAbsolute layoutItemZIndex layoutItemMargin layoutItemMarginType proportionLock fixedScroll exports hideInViewer flipX flipY grids pluginData |
 
 Example: \`{op:'set', selector:{type:'text', fill:'#333', within:'<board id>'}, props:{fills:[{fillColor:'#111111', fillOpacity:1}]}}\`.
 CSS names that map onto one attribute are read as it (said in a warning):
@@ -735,8 +744,12 @@ result says how to take it back.
 - Projects and teams (ids: \`list_files\`): create-project {name,
   teamId?} (default: the current file's team), rename-project {projectId,
   name}, delete-project {projectId, confirm: "<its exact name>", force?}
-  (to the trash with its files; restore-file on one of them brings it
-  back; not the team's Drafts), create-team {name} (you its owner, with
+  (to the trash with its files; restore-project {projectId} brings it back
+  with every file of it in the trash, restore-file one of them; not the
+  team's Drafts; \`list_files({trashOf: teamId})\` lists the trash; a deleted
+  project with no file there cannot be restored: Penpot restores projects
+  through their files), pin-project / unpin-project {projectId} (the
+  dashboard sidebar's Pinned, for the token's profile), create-team {name} (you its owner, with
   its Drafts project), rename-team {teamId, name}, delete-team {teamId,
   confirm: "<its exact name>", force?} (projects, files, fonts and the
   members' access; Penpot cannot restore a team; not your default team).
@@ -880,6 +893,7 @@ In markup a token is \`var(--name)\` with every \`.\` of its name turned into
 | apply | \`ids\` or \`selector\`, \`token\`, \`attributes\` (default per type: fill, r1..r4, …) |
 | unapply | \`ids\` or \`selector\`, \`token\` and/or \`attributes\` |
 | link-matching | \`ids\`/\`selector\` (subtrees; default the page), \`kinds\` (color radius spacing stroke-width typography font-size), \`library\` (default true): links each hand-set value lint reports with a single fix — exactly one token, same value in every theme; else one library colour / typography whose values every run has. Nothing visible changes. Mixed sides (padding 32/40) link side by side. Ambiguous, theme-specific, mixed and translucent values (a colour token sets opacity too) are listed, not linked. \`lint\` ends with the exact call (\`fix: tokens(…)\`) |
+| set-source | \`library\`: a linked library (id or name) whose tokens this file uses from now on, or \`null\`: the file's own tokens again (below) |
 
 Types: color, dimension, sizing, spacing, border-radius, stroke-width,
 opacity, rotation, number, font-size, font-family, font-weight,
@@ -889,6 +903,30 @@ token also writes its resolved value; editing a token re-writes the shapes
 that use it. Attributes: fill, strokeColor, r1..r4 (radius), width, height,
 p1..p4 (padding), rowGap/columnGap (gap), m1..m4, opacity, strokeWidth,
 fontSize, fontFamily, fontWeight, lineHeight, letterSpacing, typography, shadow.
+
+## Tokens source (a linked library's tokens)
+
+A file can use the tokens of a library it links instead of its own (Penpot's
+"tokens source", Libraries dialog). Then its sets, themes and values are the
+library's, edited only in the library; which themes / sets are active stays
+the file's own. get_page_tokens says \`tokens source: library "…"\`; reads
+(get_html \`var(--token)\`, lint, exports) resolve through it.
+- \`set-source {library}\` copies the library's active themes / sets, keeps
+  the file's own aside, and re-applies every token-bound layer of every page
+  (layouts and texts re-flow). \`set-source {library: null}\` brings the own
+  tokens and the active themes / sets kept aside back. Undo reverts either.
+- Refused: a library not linked (\`library link\` first), one with no tokens of
+  its own, or one that takes its tokens from yet another library.
+- While a library is the source, activate-theme / deactivate-theme /
+  activate-set / deactivate-set work in the file (the library is not
+  touched); creating, editing, deleting or importing tokens, sets or themes
+  is refused: edit them in the library (\`tokens\` with its fileId).
+- Applied tokens the new source lacks keep their value and are listed with
+  how many layers link them.
+- \`library unlink\` of the source library switches the file back to its own
+  tokens first (undoable), then unlinks.
+- A source the file no longer links (an undone unlink): Penpot's editor shows
+  no tokens for the file; get_page_tokens, tokens and undo say so.
 
 ## library
 

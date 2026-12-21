@@ -23,6 +23,7 @@ import { loadPageThreads, resolveDesignComments, type DesignCommentsResult } fro
 import { threadsInScope } from '@penpot-tools/converter/comments';
 import { prepareOutputPath, saveBytes, saveScreenshot } from './screenshot.ts';
 import { exportTokens, pageTokensCss } from './tokens-export.ts';
+import { unlinkedSourceNote } from './tools/token-source-note.ts';
 import { encodeRaster, RASTER_MIME, rasterFormatOf, type RasterFormat } from './render/encode.ts';
 import { requireSelection, requireToken, type McpSelection } from './state.ts';
 import { sessionWhy } from './call-notices.ts';
@@ -768,7 +769,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
     {
       title: 'Design tokens and library',
       description:
-        "Token sets/themes (name, CSS var, type, resolved value), library colours and typographies, and the page's applied tokens as :root CSS. format: export the active tokens + library (css, tailwind v4, dtcg), inline or to outputPath (absolute).",
+        "Token sets/themes (CSS var, type, resolved value; the tokens source), library colours / typographies, the page's applied tokens as :root CSS. format: export css / tailwind v4 / dtcg, inline or to outputPath (absolute).",
       inputSchema: {
         fileId,
         pageId: pageId.describe('Page for the applied tokens (default: viewer page, else first).'),
@@ -823,9 +824,12 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
       // tokens and library assets, not the page's layers
       noteRead(ctx, file.id, file.revn, { library: true });
       const firstPage = !ids.pageId && file.data.pages.length > 1;
+      // a source Penpot no longer reads: the file's library unlinked since
+      const note = await unlinkedSourceNote(ctx, file);
+      const unlinked = note ? `\nnote: ${note}` : '';
       const text = [
         `# Tokens — file "${file.name}" · page "${bundle.pageName}"${firstPage ? ' (first page; pageId for another)' : ''} · revn ${file.revn}`,
-        '\n## Library\n' + librarySummary(file),
+        '\n## Library\n' + librarySummary(file) + unlinked,
         css ? '\n## Applied on the page (CSS, resolved values)\n```css\n' + css + '\n```' : '',
         bundle.tokens.length
           ? '\n## Usages (token value — attribute ×layers)\n' +

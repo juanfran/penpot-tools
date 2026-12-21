@@ -4,6 +4,7 @@ import {
   executeUndo,
   otherDiffOf,
   tokenLibraryDiff,
+  tokensSourceId,
   UndoNotFoundError,
   type Uuid,
 } from '@penpot-tools/penpot-edit';
@@ -17,6 +18,7 @@ import {
   rememberWrite,
 } from '../../runtime.ts';
 import { requireWriteToken } from '../../state.ts';
+import { unlinkedSourceNote } from '../token-source-note.ts';
 import { fail, guard } from '../result.ts';
 import { sourceText } from '../../call-notices.ts';
 import { pageName, resolveIds } from '../target.ts';
@@ -193,6 +195,13 @@ export function registerUndoTool(server: McpServer): void {
           ...library,
         );
       const warnings = [...new Set([...(res.warnings ?? []), ...res.plan.warnings])];
+      // an undo can make a library the tokens source again: one the file no longer links
+      const restored =
+        (status === 'written' || status === 'dry-run') && post ? tokensSourceId(post) : null;
+      if (restored && restored !== tokensSourceId(tokensBefore)) {
+        const note = await unlinkedSourceNote(ctx, post!);
+        if (note) warnings.push(note);
+      }
       if (warnings.length) {
         lines.push(`warnings (${warnings.length}):`);
         for (const w of warnings) lines.push(`- ${w}`);

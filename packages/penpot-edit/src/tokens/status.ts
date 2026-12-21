@@ -14,6 +14,7 @@ import type {
   TokenThemeModel,
   Uuid,
 } from '../types.ts';
+import { effectiveTokensLib } from './source.ts';
 
 export function themePathOf(t: { group?: string; name: string }): string {
   return `${t.group ?? ''}/${t.name}`;
@@ -36,7 +37,8 @@ export function statusFromLegacyLib(lib: TokensLibModel): TokensStatusModel {
 export function effectiveStatus(file: ReplicaFile): TokensStatusModel {
   const st = getTokensStatus(file);
   if (st) return { activeThemeIds: [...st.activeThemeIds], activeSetIds: [...st.activeSetIds] };
-  return file.tokens ? statusFromLegacyLib(file.tokens) : { activeThemeIds: [], activeSetIds: [] };
+  const lib = effectiveTokensLib(file);
+  return lib ? statusFromLegacyLib(lib) : { activeThemeIds: [], activeSetIds: [] };
 }
 
 /** Active sets, in library order (later sets override earlier ones). */
