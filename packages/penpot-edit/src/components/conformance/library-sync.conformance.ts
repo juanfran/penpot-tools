@@ -697,4 +697,122 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     expect(await oracle.validate()).toEqual({});
     expect(oracle.errors).toEqual([]);
   }, 300_000);
+  it("update-main of a consumer's Card copy with a swapped nested copy: the swap goes up into the library's main (the editor's update-component)", async () => {
+    const comps = async () =>
+      (await client.getFile(L)).data as unknown as { components: Record<string, Rec> };
+    const cardMain = (await comps()).components[K['card']!]!['mainInstanceId'] as Uuid;
+    const kidIds = (o: Objects, head: Uuid) => o[head]!['shapes'] as Uuid[];
+    const before = { ours: kidIds(await objs(C.ours, page.ours), roots.ours['c2']!) };
+    const app = await store.get(C.ours, { force: true });
+    const p = planUpdateLibraryMain(app, await libFile(), roots.ours['c2']!);
+    expect(p.library.warnings.join('\n')).toMatch(
+      /added to the main of "Card".*removed from the main/s,
+    );
+    const libRes = await executeWrite({
+      client,
+      store,
+      fileId: L,
+      plan: p.library,
+      journal: null,
+      lock: false,
+    });
+    expect(libRes.status, JSON.stringify(libRes.warnings)).toBe('written');
+    const lib1 = await libFile();
+    const appRes = await executeWrite({
+      client,
+      store,
+      fileId: C.ours,
+      plan: composePlans(app, [
+        () => p.consumer,
+        (cur) =>
+          planLibrarySync(cur, [lib1], {
+            libraryIds: [L],
+            assets: ['components'],
+            componentIds: [K['card']!],
+          }),
+      ]),
+      journal: null,
+      lock: false,
+    });
+    expect(appRes.status, JSON.stringify(appRes.warnings)).toBe('written');
+    const oursLib = await objs(L, lp);
+    const oursApp = await objs(C.ours, page.ours);
+    expect(
+      kidIds(oursLib, cardMain).map((x) => oursLib[x]!['componentId'] ?? null),
+      "our library's Card main",
+    ).toEqual([K['icon']]);
+    // the copy keeps its own layers (now pointing at the new main layers)
+    expect(kidIds(oursApp, roots.ours['c2']!)).toEqual(before.ours);
+    // both files are valid in the editor as we wrote them
+    for (const [f, pg] of [
+      [C.ours, page.ours],
+      [L, lp],
+    ] as const) {
+      await oracle.open(f, pg);
+      expect(await oracle.validate()).toEqual({});
+      expect(oracle.errors).toEqual([]);
+    }
+    // undone, the consumer first: the library is as it was for the editor
+    await write(C.ours, () => raw(appRes.plan.inverse));
+    await write(L, () => raw(libRes.plan.inverse));
+    const revn0 = (await client.getFile(L)).revn;
+    await oracle.open(C.theirs, page.theirs);
+    for (let t = 0; t < 40; t++) {
+      const ready = await oracle.eval<boolean>(`
+        const lib = P.c.get(P.c.get(P.state(), P.kw('files')), P.uuid('${L}'));
+        return !!(lib && P.c.get(P.c.get(lib, P.kw('data')), P.kw('components')));
+      `);
+      if (ready) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    const theirsBefore = kidIds(await objs(C.theirs, page.theirs), roots.theirs['c2']!);
+    await oracle.emit(
+      `${LIBS}.update_component_sync(P.uuid('${roots.theirs['c2']}'), P.uuid('${L}'))`,
+    );
+    await oracle.waitIdle(4500);
+    expect(oracle.errors).toEqual([]);
+    for (let t = 0; t < 40 && (await client.getFile(L)).revn === revn0; t++)
+      await new Promise((r) => setTimeout(r, 500));
+    await oracle.waitIdle(2000);
+    const theirsLib = await objs(L, lp);
+    const theirsApp = await objs(C.theirs, page.theirs);
+    const mainIds = new IdMap();
+    mainIds.pairTrees(oursLib, cardMain, theirsLib, cardMain);
+    expect(
+      compareTrees(oursLib, cardMain, theirsLib, cardMain, mainIds),
+      "the library's Card main",
+    ).toEqual([]);
+    const ids = new IdMap();
+    ids.pairTrees(oursApp, roots.ours['c2']!, theirsApp, roots.theirs['c2']!);
+    ids.set(page.ours, page.theirs);
+    ids.set(C.ours, C.theirs);
+    for (const [a, b] of mainIds.map) ids.set(a, b);
+    // Deliberate difference (docs/penpot-deviations.md): Penpot sends the
+    // copy's new shape-refs with the library's changes (to a page the library
+    // lacks), so its swapped copy keeps pointing at Icon's main (a swap slot);
+    // ours points at the new layer of Card's main, as Penpot does in one file
+    const iconMain = (await comps()).components[K['icon']!]!['mainInstanceId'] as Uuid;
+    const oursIcon = oursApp[kidIds(oursApp, roots.ours['c2']!)[0]!]!;
+    const theirsIcon = theirsApp[kidIds(theirsApp, roots.theirs['c2']!)[0]!]!;
+    expect(theirsIcon['shapeRef']).toBe(iconMain);
+    expect(oursIcon['shapeRef']).toBe(kidIds(oursLib, cardMain)[0]);
+    expect(kidIds(theirsApp, roots.theirs['c2']!)).toEqual(theirsBefore);
+    expect(
+      withoutTypographyTouch(
+        compareTrees(oursApp, roots.ours['c2']!, theirsApp, roots.theirs['c2']!, ids),
+      ).filter((d) => !/^(Icon|Glyph)\.shapeRef: /.test(d)),
+      'the consumer copy',
+    ).toEqual([]);
+    // the consumer's other copy of Card follows in both
+    ids.pairTrees(oursApp, roots.ours['c1']!, theirsApp, roots.theirs['c1']!);
+    expect(
+      withoutTypographyTouch(
+        compareTrees(oursApp, roots.ours['c1']!, theirsApp, roots.theirs['c1']!, ids),
+      ),
+      "the consumer's other copy",
+    ).toEqual([]);
+    await oracle.open(L, lp);
+    expect(await oracle.validate()).toEqual({});
+    expect(oracle.errors).toEqual([]);
+  }, 300_000);
 });

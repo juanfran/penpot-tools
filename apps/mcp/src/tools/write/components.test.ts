@@ -515,7 +515,7 @@ describe('update-main and a change since the read', () => {
 });
 
 describe('update-main on a copy missing a child', () => {
-  it('the sync puts the child back in the copy and the diff counts it as created', async () => {
+  it("the main loses that child too (Penpot's inverse sync), and an exact undo gives it back", async () => {
     const s = scene();
     const kid = rect({
       name: 'Kid',
@@ -558,8 +558,12 @@ describe('update-main on a copy missing a child', () => {
     const up = await h!.callTool('components', { ops: [{ op: 'update-main', id: copy['id'] }] });
     expect(up.isError, up.text).toBe(false);
     const o = objectsOf(h!.penpotClient.server(s.file.id), s.file.pageId) as Record<string, Rec>;
-    expect((o[copy['id']]!['shapes'] as string[]).length).toBe(1);
-    expect(up.text).toMatch(/diff: 1 created/);
+    expect(o[copy['id']]!['shapes'] ?? []).toEqual([]);
+    expect(o[kid.id]).toBeUndefined();
+    expect(up.text).toMatch(
+      /removed from the main of "Card" \(layers the copy no longer has\): "Kid"/,
+    );
+    expect(up.text).toMatch(/diff: .*1 deleted/);
     // an exact undo gives back the file as it was: the copy without its child again
     const u = await h!.callTool('undo', { writeId: /writeId ([0-9a-f-]{36})/.exec(up.text)![1] });
     expect(u.isError, u.text).toBe(false);
@@ -728,6 +732,51 @@ describe('update-main on a copy of a library component', () => {
     expect(k.kid(k.a)['touched']).toContain('fill-group');
     expect(k.kid(k.b)['fills'][0].fillColor).toBe('#ffffff');
     void appBefore;
+  });
+
+  it('a layer the library gained and this file has not pulled is not removed without confirm', async () => {
+    const k = await libKit();
+    const extra = rect({
+      name: 'New in Kit',
+      parentId: k.libBg()['parentId'],
+      frameId: k.libBg()['parentId'],
+      width: 10,
+      height: 10,
+    });
+    h!.penpotClient.externalEdit(
+      k.lib.id as Uuid,
+      [
+        {
+          type: 'add-obj',
+          pageId: k.lib.pageId,
+          id: extra.id,
+          obj: extra,
+          parentId: extra.parentId,
+          frameId: extra.frameId,
+        },
+      ] as never,
+    );
+    const inLib = () =>
+      (objectsOf(h!.penpotClient.server(k.lib.id), k.lib.pageId) as Record<string, Rec>)[extra.id];
+    const revns = () => [k.lib.id, k.app.id].map((f) => h!.penpotClient.server(f).revn);
+    const before = revns();
+    const send = (more: Rec = {}, opts: Rec = {}) =>
+      h!.callTool('components', {
+        fileId: k.app.id,
+        ops: [{ op: 'update-main', id: k.a, ...more }],
+        ...opts,
+      });
+    const dry = await send({}, { dryRun: true });
+    expect(dry.isError, dry.text).toBe(false);
+    expect(dry.text).toMatch(/refused without confirm:true/);
+    const up = await send();
+    expect(up.isError, up.text).toBe(true);
+    expect(up.text).toMatch(/nothing written \(neither file\).*"New in Kit".*pull-updates first/s);
+    expect(revns()).toEqual(before);
+    expect(inLib()).toBeTruthy();
+    const sure = await send({ confirm: true });
+    expect(sure.isError, sure.text).toBe(false);
+    expect(inLib()).toBeUndefined();
   });
 
   it("someone else's change to the copy since the read refuses it before the library is written", async () => {

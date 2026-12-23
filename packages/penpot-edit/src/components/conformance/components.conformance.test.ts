@@ -46,6 +46,7 @@ import {
   planSetVariantPropertyValue,
   planSwap,
   planSwitchVariant,
+  planUpdateMain,
 } from '../index.ts';
 import type { Objects, Rec } from '../model.ts';
 import { planEdit } from '../../ops/plan.ts';
@@ -889,6 +890,56 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     const libs = await loadLinkedLibraries(client, F);
     expect(libs.map((l) => l.id)).toEqual([L]);
   }, 120_000);
+
+  it("update-main of a copy with a swapped nested copy: the swap goes up into the main (the editor's update-component)", async () => {
+    const before = new Set(Object.keys((await objs(F, page)).o));
+    const mine = (await ours(F, (f) =>
+      planInstantiate(f, null, K['cardComp']!, { pageId: page, x: 2400, y: 0 }),
+    )) as WritePlan & { copyId: Uuid };
+    await editor(
+      F,
+      page,
+      `${LIB}.instantiate_component(${u(F)}, ${u(ids.get(K['cardComp']!)!)}, P.pt(2400, 0))`,
+    );
+    let r = await objs(F, page);
+    const theirs = Object.values(r.o).find(
+      (s) =>
+        !before.has(String(s.id)) &&
+        s.id !== mine.copyId &&
+        s.componentRoot === true &&
+        s.componentId === ids.get(K['cardComp']!),
+    )!;
+    expect(theirs, "the editor's copy").toBeTruthy();
+    ids.pairTrees(r.o, mine.copyId, r.o, theirs.id as Uuid);
+    const a = copyParts(r.o, mine.copyId);
+    const t = copyParts(r.o, theirs.id as Uuid);
+    await ours(F, (f) => planSwap(f, [], a.nested, K['otherComp']!));
+    await editor(
+      F,
+      page,
+      `${LIB}.component_swap(P.c.get(P.objects(), ${u(t.nested)}), ${u(F)}, ${u(ids.get(K['otherComp']!)!)}, false)`,
+    );
+    r = await objs(F, page);
+    const swappedOurs = (r.o[mine.copyId]!['shapes'] as Uuid[])[1]!;
+    const swappedTheirs = (r.o[theirs.id as Uuid]!['shapes'] as Uuid[])[1]!;
+    ids.pairTrees(r.o, swappedOurs, r.o, swappedTheirs);
+    expectSame(r.file, r.o, mine.copyId, theirs.id as Uuid);
+
+    const um = await ours(F, (f) => planUpdateMain(f, mine.copyId));
+    expect(um.warnings.join('\n')).toMatch(/added to the main of .*removed from the main/s);
+    await editor(F, page, `${LIB}.update_component_sync(${u(String(theirs.id))}, ${u(F)})`);
+    r = await objs(F, page);
+    const mainKids = (id: Uuid) => (r.o[id]!['shapes'] as Uuid[]).map((x) => r.o[x]!);
+    // the main's slot occupant (the nested Button copy) gave way to a clone of the swapped-in copy
+    expect(mainKids(K['card']!).map((s) => s['componentId'] ?? null)).toEqual([
+      null,
+      K['otherComp'],
+    ]);
+    ids.pairTrees(r.o, K['card']!, r.o, ids.get(K['card']!) as Uuid);
+    expectSame(r.file, r.o, K['card']!, ids.get(K['card']!) as Uuid);
+    expectSame(r.file, r.o, mine.copyId, theirs.id as Uuid);
+    pairComponent(r.file, K['card']!);
+  }, 300_000);
 
   it('the inverse of a component plan undoes it on the real backend', async () => {
     const before = await client.getFile(F);

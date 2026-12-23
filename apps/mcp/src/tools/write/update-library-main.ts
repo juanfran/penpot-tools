@@ -18,6 +18,7 @@ import {
 import { fontCatalog, type EngineContext } from '../../runtime.ts';
 import { fail, ok, type ToolResult } from '../result.ts';
 import { targetLine, type Target } from '../target.ts';
+import { removalCheck, removedLayers } from './bulk-guard.ts';
 import { runWrite } from './run.ts';
 
 export interface LibraryMainCall {
@@ -29,6 +30,8 @@ export interface LibraryMainCall {
   copyId: Uuid;
   libraryId: Uuid;
   ids: Pick<Target, 'from' | 'selection' | 'why'>;
+  /** The op as sent: its `confirm` lets a push that removes many main layers through. */
+  op: { op: string; confirm?: unknown };
   dryRun?: boolean;
   screenshot?: boolean;
   basedOn?: number;
@@ -52,6 +55,30 @@ export async function updateLibraryMain(call: LibraryMainCall): Promise<ToolResu
   if (!p.library.changes.length) return ok(`${head}\n${p.library.warnings.join('\n')}`);
   const comp = p.library.componentId;
   const mainPage = pageOfShape(lib, p.library.mainId) ?? lib.data.pages[0]!;
+  // a structural push can remove main layers (every copy then loses them)
+  const removal = removalCheck(
+    removedLayers(
+      p.library.diff,
+      lib.data.pagesIndex[mainPage]!.objects as unknown as Record<string, Record<string, unknown>>,
+      mainPage,
+    ),
+    [call.op],
+    call.dryRun,
+  );
+  if (removal.error) return fail(`${head}\nnothing written (neither file): ${removal.error}`);
+  if (removal.warning) p.library.warnings.push(removal.warning);
+  // a layer the library gained and this file has not pulled yet looks like
+  // one the copy dropped: never removed from the library without consent
+  if (p.unswapped.length && call.op.confirm !== true) {
+    const names = p.unswapped.slice(0, 6).map((n) => JSON.stringify(n));
+    const more = p.unswapped.length > 6 ? ` and ${p.unswapped.length - 6} more` : '';
+    const what = `the library's main has layers this copy lacks (${names.join(', ')}${more}) and update-main would remove them from the library. The copy is probably behind it: library pull-updates first`;
+    if (!call.dryRun)
+      return fail(
+        `${head}\nnothing written (neither file): ${what}, or resend with confirm:true to remove them`,
+      );
+    p.library.warnings.push(`${what}; the real write is refused without confirm:true`);
+  }
   // this file's write is checked first (its preconditions: the copy as read):
   // a copy someone else changed since refuses the call before the library is written
   if (!call.dryRun) {
