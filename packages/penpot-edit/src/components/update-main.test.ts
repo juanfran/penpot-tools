@@ -17,6 +17,7 @@ import {
   planInstantiate,
   planLibrarySync,
   planOverride,
+  planSwap,
   planUpdateLibraryMain,
   planUpdateMain,
 } from './index.ts';
@@ -267,5 +268,267 @@ describe('update-main', () => {
     const p = planUpdateLibraryMain(app, lib, c1.copyId);
     const main = objectsOf(step(lib, p.library), lp)[label.id]!;
     expect(new Set(runFill(main))).toEqual(new Set(['#ff8800']));
+  });
+});
+
+/**
+ * A Card main holding Bg and a nested copy of Btn; copies a and b of Card; an
+ * Icon component to swap in. In Penpot 2 (and here) a copy's structure only
+ * differs from its main's through a swap, or in files from older clients.
+ */
+function nestedKit() {
+  let f: ReplicaFile = makeFile();
+  const p = f.data.pages[0]!;
+  const btn = frame({ name: 'Btn', x: 0, y: 0, width: 80, height: 30 });
+  const icon = frame({ name: 'Icon', x: 100, y: 0, width: 30, height: 30 });
+  const card = frame({ name: 'Card', x: 0, y: 200, width: 200, height: 100 });
+  const bg = rect({
+    name: 'Bg',
+    parentId: card.id,
+    frameId: card.id,
+    x: 0,
+    y: 200,
+    width: 200,
+    height: 100,
+    fills: [{ fillColor: '#ffffff', fillOpacity: 1 }],
+  });
+  seed(f, p, [btn, icon, card, bg]);
+  const cb = planCreateComponent(f, { pageId: p, shapeIds: [btn.id], name: 'Btn' });
+  f = step(f, cb);
+  const ci = planCreateComponent(f, { pageId: p, shapeIds: [icon.id], name: 'Icon' });
+  f = step(f, ci);
+  const nb = planInstantiate(f, null, cb.componentId, {
+    pageId: p,
+    parentId: card.id,
+    x: 10,
+    y: 210,
+  });
+  f = step(f, nb);
+  const cc = planCreateComponent(f, { pageId: p, shapeIds: [card.id], name: 'Card' });
+  f = step(f, cc);
+  const a = planInstantiate(f, null, cc.componentId, { pageId: p, x: 400, y: 200 });
+  f = step(f, a);
+  const b = planInstantiate(f, null, cc.componentId, { pageId: p, x: 800, y: 200 });
+  f = step(f, b);
+  const kids = (f2: ReplicaFile, head: Uuid) =>
+    ((objectsOf(f2, p)[head]?.['shapes'] as Uuid[] | undefined) ?? []).map(
+      (id) => objectsOf(f2, p)[id]!,
+    );
+  return {
+    f,
+    p,
+    btnComp: cb.componentId,
+    iconComp: ci.componentId,
+    cardComp: cc.componentId,
+    main: cc.mainId,
+    nested: nb.copyId,
+    a: a.copyId,
+    b: b.copyId,
+    kids,
+  };
+}
+
+const undo = (before: ReplicaFile, after: ReplicaFile, changes: Change[]) =>
+  step(after, { changes: invertChanges(before, changes) });
+
+describe('update-main: structure (Penpot inverse compare-children)', () => {
+  it("a swapped nested copy goes up: the main's slot occupant is replaced, the copy keeps its layers, the other copies follow, undo restores", () => {
+    const k = nestedKit();
+    const aBtn = k.kids(k.f, k.a).find((s) => s['componentId'] === k.btnComp)!;
+    const f1 = step(k.f, planSwap(k.f, [], aBtn['id'] as Uuid, k.iconComp));
+    const aIcon = k.kids(f1, k.a)[1]!;
+    expect(aIcon['componentId']).toBe(k.iconComp);
+    const um = planUpdateMain(f1, k.a);
+    expect(um.warnings.join('\n')).toMatch(/added to the main of "Card".*"Icon"/);
+    expect(um.warnings.join('\n')).toMatch(/removed from the main of "Card".*"Btn"/);
+    const plan = syncPlan(f1, um);
+    const f2 = step(f1, plan);
+    const mainKids = k.kids(f2, k.main);
+    expect(mainKids.map((s) => s['name'])).toEqual(['Bg', 'Icon']);
+    expect(mainKids[1]!['componentId']).toBe(k.iconComp);
+    expect(objectsOf(f2, k.p)[k.nested]).toBeUndefined();
+    // the copy keeps its own layer ids, now pointing at the new main layer
+    const aNow = k.kids(f2, k.a);
+    expect(aNow.map((s) => s['id'])).toEqual(k.kids(f1, k.a).map((s) => s['id']));
+    expect(aNow[1]!['shapeRef']).toBe(mainKids[1]!['id']);
+    // the main's new nested copy sits where the copy's does, relative to the roots
+    expect(mainKids[1]!['x'] as number).toBe((aIcon['x'] as number) - 400);
+    expect(mainKids[1]!['y']).toBe(aIcon['y']);
+    // the other copy swaps too
+    const bNow = k.kids(f2, k.b);
+    expect(bNow.map((s) => s['componentId'] ?? null)).toEqual([null, k.iconComp]);
+    expect(bNow[1]!['shapeRef']).toBe(mainKids[1]!['id']);
+    // undo: the main, the copy and the other copy as they were
+    const back = undo(f1, f2, plan.changes);
+    expect(k.kids(back, k.main).map((s) => s['id'])).toEqual(
+      k.kids(f1, k.main).map((s) => s['id']),
+    );
+    expect(k.kids(back, k.a)).toEqual(k.kids(f1, k.a));
+    expect(k.kids(back, k.b)).toEqual(k.kids(f1, k.b));
+  });
+
+  it('a layer the copy has and the main lacks (an older client) is cloned into the main, with its subtree', () => {
+    const k = nestedKit();
+    const head = objectsOf(k.f, k.p)[k.a]!;
+    const badge = frame({
+      name: 'Badge',
+      parentId: k.a,
+      frameId: k.a,
+      x: 560,
+      y: 210,
+      width: 30,
+      height: 20,
+    });
+    const dot = rect({
+      name: 'Dot',
+      parentId: badge.id,
+      frameId: badge.id,
+      x: 565,
+      y: 215,
+      width: 4,
+      height: 4,
+    });
+    const f1 = step(k.f, {
+      changes: [
+        {
+          type: 'add-obj',
+          pageId: k.p,
+          id: badge.id,
+          obj: badge,
+          parentId: k.a,
+          frameId: k.a,
+          index: 2,
+        },
+        {
+          type: 'add-obj',
+          pageId: k.p,
+          id: dot.id,
+          obj: dot,
+          parentId: badge.id,
+          frameId: badge.id,
+        },
+        {
+          type: 'mod-obj',
+          pageId: k.p,
+          id: k.a,
+          operations: [{ type: 'set-touched', touched: ['shapes-group'] }],
+        },
+      ] as Change[],
+    });
+    expect(head['shapes']).toHaveLength(2);
+    const plan = syncPlan(f1, planUpdateMain(f1, k.a));
+    const f2 = step(f1, plan);
+    const mBadge = k.kids(f2, k.main)[2]!;
+    expect(mBadge['name']).toBe('Badge');
+    expect(mBadge['id']).not.toBe(badge.id);
+    expect(mBadge['x']).toBe(160);
+    const mDot = objectsOf(f2, k.p)[(mBadge['shapes'] as Uuid[])[0]!]!;
+    expect(mDot['parentId']).toBe(mBadge['id']);
+    expect(mDot['frameId']).toBe(mBadge['id']);
+    expect(mDot['x']).toBe(165);
+    expect(objectsOf(f2, k.p)[badge.id]!['shapeRef']).toBe(mBadge['id']);
+    expect(objectsOf(f2, k.p)[dot.id]!['shapeRef']).toBe(mDot['id']);
+    expect(objectsOf(f2, k.p)[k.a]!['touched'] ?? []).toEqual([]);
+    // b gets a copy of the new layer
+    const bBadge = k.kids(f2, k.b)[2]!;
+    expect(bBadge['shapeRef']).toBe(mBadge['id']);
+    expect(bBadge['x']).toBe(960);
+    const back = undo(f1, f2, plan.changes);
+    expect(k.kids(back, k.main)).toHaveLength(2);
+    expect(k.kids(back, k.b)).toHaveLength(2);
+    expect(objectsOf(back, k.p)[badge.id]!['shapeRef']).toBeUndefined();
+  });
+
+  it('a main layer the copy lacks is removed from the main and the other copies; a reordered one is moved, its overrides left for another pass', () => {
+    const k = nestedKit();
+    const [aBg, aBtn] = k.kids(k.f, k.a);
+    // the copy lost Bg (an older client) ...
+    let f1 = step(k.f, {
+      changes: [
+        { type: 'del-obj', pageId: k.p, id: aBg!['id'] },
+        {
+          type: 'mod-obj',
+          pageId: k.p,
+          id: k.a,
+          operations: [{ type: 'set-touched', touched: ['shapes-group'] }],
+        },
+      ] as Change[],
+    });
+    let plan = syncPlan(f1, planUpdateMain(f1, k.a));
+    expect(plan.warnings.join('\n')).toMatch(/removed from the main of "Card".*"Bg"/);
+    let f2 = step(f1, plan);
+    expect(k.kids(f2, k.main).map((s) => s['name'])).toEqual(['Btn']);
+    expect(k.kids(f2, k.b).map((s) => s['name'])).toEqual(['Btn']);
+    expect(k.kids(undo(f1, f2, plan.changes), k.b).map((s) => s['name'])).toEqual(['Bg', 'Btn']);
+    // ... or has its children the other way round, the moved one overridden
+    f1 = step(k.f, {
+      changes: [
+        {
+          type: 'mov-objects',
+          pageId: k.p,
+          parentId: k.a,
+          shapes: [aBtn!['id']],
+          index: 0,
+          allowAlteringCopies: true,
+        },
+        {
+          type: 'mod-obj',
+          pageId: k.p,
+          id: k.a,
+          operations: [{ type: 'set-touched', touched: ['shapes-group'] }],
+        },
+      ] as Change[],
+    });
+    f1 = step(f1, planOverride(f1, aBtn!['id'] as Uuid, { opacity: 0.5 }));
+    plan = syncPlan(f1, planUpdateMain(f1, k.a));
+    const w = plan.warnings.join('\n');
+    expect(w).toMatch(/reordered in the main of "Card" as in the copy: "Btn"/);
+    expect(w).toMatch(
+      /"Btn" moved in the main but their own overrides are not pushed in this pass/,
+    );
+    f2 = step(f1, plan);
+    expect(k.kids(f2, k.main).map((s) => s['name'])).toEqual(['Btn', 'Bg']);
+    expect(k.kids(f2, k.b).map((s) => s['name'])).toEqual(['Btn', 'Bg']);
+    expect(k.kids(f2, k.main)[0]!['opacity'] ?? 1).toBe(1);
+    // the second pass pushes the moved layer's override
+    const f3 = step(f2, syncPlan(f2, planUpdateMain(f2, k.a)));
+    expect(k.kids(f3, k.main)[0]!['opacity']).toBe(0.5);
+  });
+
+  it("a library main: the clone is the library's write, the shape-refs this file's, and the sync keeps the copy's own layers", () => {
+    const k = nestedKit(); // k.f is the library
+    const lib = k.f;
+    let app: ReplicaFile = makeFile();
+    const ap = app.data.pages[0]!;
+    const c1 = planInstantiate(app, lib, k.cardComp, { pageId: ap, x: 0, y: 0 });
+    app = step(app, c1);
+    const c2 = planInstantiate(app, lib, k.cardComp, { pageId: ap, x: 300, y: 0 });
+    app = step(app, c2);
+    const kidsOf = (f: ReplicaFile, head: Uuid) =>
+      (objectsOf(f, ap)[head]!['shapes'] as Uuid[]).map((id) => objectsOf(f, ap)[id]!);
+    const c1Btn = kidsOf(app, c1.copyId)[1]!;
+    app = step(app, planSwap(app, [lib], c1Btn['id'] as Uuid, k.iconComp));
+    const before = kidsOf(app, c1.copyId).map((s) => s['id']);
+    const p = planUpdateLibraryMain(app, lib, c1.copyId);
+    expect(p.library.changes.every((c) => !('pageId' in c) || c.pageId === k.p)).toBe(true);
+    expect(p.unswapped).toEqual([]); // the swap replaced it: no consent needed
+    const lib2 = step(lib, p.library);
+    const mIcon = k.kids(lib2, k.main)[1]!;
+    expect(mIcon['componentId']).toBe(k.iconComp);
+    const app2 = step(app, p.consumer);
+    expect(kidsOf(app2, c1.copyId)[1]!['shapeRef']).toBe(mIcon['id']);
+    const app3 = step(
+      app2,
+      planLibrarySync(app2, [lib2], {
+        libraryIds: [lib.id],
+        assets: ['components'],
+        componentIds: [k.cardComp],
+      }),
+    );
+    expect(kidsOf(app3, c1.copyId).map((s) => s['id'])).toEqual(before);
+    expect(kidsOf(app3, c2.copyId).map((s) => s['componentId'] ?? null)).toEqual([
+      null,
+      k.iconComp,
+    ]);
   });
 });

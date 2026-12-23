@@ -81,9 +81,13 @@ through `shapeRef`; the copy's `touched` is reset and its `remoteSynced`
 cleared (from a component root, as Penpot); a main layer inside a nested copy
 takes the copy's touched groups (`copy-touched?`); a touched name renames the
 component (cleaned; not for a variant). The main's other copies follow
-through `executeWrite`'s component sync. Limits, refused or warned: the copy
-must be a component root, and structure is not pushed (Penpot adds, removes
-and reorders the main's children; here they are warned).
+through `executeWrite`'s component sync. Structure goes up as Penpot's
+inverse `compare-children` (reset: swap slots never match): a layer only the
+copy has (in practice a swapped nested copy; a copy's structure cannot be
+edited otherwise) is cloned into the main (`add-shape-to-main`, the copy's
+layers then point at the clones), a main layer the copy lacks is removed, a
+reordered one is moved (its own values not pushed in that pass, as Penpot).
+The copy must be a component root.
 `planUpdateLibraryMain` is the same for a copy whose main is in a linked
 library (Penpot `update-component`, local and non-local changes): one plan for
 the library (the main; `withMainTokens` re-resolves its token-bound

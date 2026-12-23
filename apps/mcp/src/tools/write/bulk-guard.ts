@@ -102,6 +102,7 @@ export function removalCheck(
         'detach',
         'reparent',
         'group',
+        'update-main',
       ].includes(o.op),
     )
     .map(({ o, i }) => `#${i} ${o.op}`);

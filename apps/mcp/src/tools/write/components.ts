@@ -152,6 +152,7 @@ export function registerComponentsTool(server: McpServer): void {
             copyId,
             libraryId: from as Uuid,
             ids,
+            op: only,
             dryRun: args.dryRun,
             screenshot: args.screenshot,
             basedOn: args.basedOn,
