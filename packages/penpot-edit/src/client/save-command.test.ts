@@ -296,6 +296,12 @@ describe('an instance that changes version while in use', () => {
       'has no command we know',
       (method: string) => (method === 'update-file' ? { code: 'update-file-v2-required' } : {}),
     ],
+    [
+      'wants another envelope',
+      (method: string) => ({
+        code: method === 'update-file' ? 'update-file-v2-required' : 'params-validation',
+      }),
+    ],
   ])('too new, %s: says penpot-tools needs an update', async (_name, answer) => {
     const { c, server } = v221();
     server.handle = (method) => {

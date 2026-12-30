@@ -45,7 +45,7 @@ import { fetchCommand } from './routes.ts';
 import { featuresFromError, isKnownFeature, KNOWN_FEATURES, NEVER_DECLARE } from './features.ts';
 import {
   commandAfter,
-  isCommandRefusal,
+  isContractRefusal,
   OVERRIDES_MIGRATION,
   PenpotTooNewError,
   PenpotUpgradedError,
@@ -836,10 +836,10 @@ export class PenpotClient implements PenpotWriteClient {
       return await send(command);
     } catch (e) {
       const next = commandAfter(command, e);
-      if (!next) throw isCommandRefusal(command, e) ? new PenpotTooNewError(this.baseUrl, e) : e;
+      if (!next) throw isContractRefusal(command, e) ? new PenpotTooNewError(this.baseUrl, e) : e;
       this.saveCommand = next;
       return await send(next).catch((again: unknown) => {
-        throw isCommandRefusal(next, again) ? new PenpotTooNewError(this.baseUrl, again) : again;
+        throw isContractRefusal(next, again) ? new PenpotTooNewError(this.baseUrl, again) : again;
       });
     }
   }

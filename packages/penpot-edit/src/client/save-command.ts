@@ -37,20 +37,27 @@ export function commandAfter(refused: SaveCommand, e: unknown): SaveCommand | un
   return e.status === 404 && !e.code ? 'update-file' : undefined;
 }
 
-/** `command` is refused as a command, whatever it asks for instead. */
-export function isCommandRefusal(command: SaveCommand, e: unknown): boolean {
+/**
+ * Penpot does not take what we send with `command`, whatever the changes: the
+ * command itself, or its envelope (`update-file-v2`'s schema is closed, and
+ * the changes were validated before sending).
+ */
+export function isContractRefusal(command: SaveCommand, e: unknown): boolean {
+  if (commandAfter(command, e)) return true;
+  if (!(e instanceof PenpotApiError) || !e.code) return false;
   return (
-    commandAfter(command, e) !== undefined ||
-    (e instanceof PenpotApiError && /^update-file-.*required$/.test(e.code ?? ''))
+    /^update-file-.*required$/.test(e.code) ||
+    (command === 'update-file-v2' && e.code === 'params-validation')
   );
 }
 
-/** The instance is newer than this penpot-tools: it no longer takes our saves. */
+/** The instance does not take our saves: it is newer than this penpot-tools knows. */
 export class PenpotTooNewError extends Error {
   constructor(baseUrl: string, cause: unknown) {
     super(
-      `nothing was saved: the Penpot at ${baseUrl} is newer than this version of penpot-tools ` +
-        'and refuses its saves. penpot-tools needs an update; trying again will not help.',
+      `nothing was saved: the Penpot at ${baseUrl} does not accept the saves of this version of ` +
+        'penpot-tools, most likely because it is newer. penpot-tools needs an update (tell the user); ' +
+        `sending the same again will not help. (${(cause as Error).message})`,
       { cause },
     );
     this.name = 'PenpotTooNewError';
