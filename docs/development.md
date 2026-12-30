@@ -10,6 +10,10 @@ Agents: [`local-ci`](../.claude/skills/local-ci/SKILL.md) picks the checks for a
 pnpm install
 ```
 
+`pnpm mcp:install` is the user's install: only the MCP's production dependencies and the headless browser. In a checkout installed that way, `pnpm install` asks to rebuild `node_modules`.
+
+`node apps/mcp/bin/mcp.mjs` bundles the MCP into `apps/mcp/dist` when a source changed since the last start, so there is nothing to build by hand.
+
 The converter's integration tests use Vitest browser mode with Playwright. The first time you run them you also need:
 
 ```bash

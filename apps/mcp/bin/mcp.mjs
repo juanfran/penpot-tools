@@ -11,7 +11,7 @@ try {
 } catch (err) {
   // stdout belongs to the protocol
   console.error(
-    `penpot-tools MCP: could not bundle the server. Run \`pnpm install\` in the penpot-tools folder and start it again.\n${err instanceof Error ? err.message : String(err)}`,
+    `penpot-tools MCP: could not bundle the server. In the penpot-tools folder run \`pnpm mcp:install\` (or \`pnpm install\` if you develop it) and start it again.\n${err instanceof Error ? err.message : String(err)}`,
   );
   process.exit(1);
 }
