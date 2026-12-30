@@ -49,6 +49,15 @@ describe('page mode keeps top-level positions the markup does not give', () => {
     expect(post[ids.card]).toMatchObject({ x: 100, y: 100, rotation: 90 });
   });
 
+  it('a new empty element on the page is a board, as when imported', async () => {
+    const { file } = cardFile();
+    const markup = `<!-- penpot page=${file.pageId} target=page --><div data-name="Screen" style="position:absolute;transform:translate(900px, 0px);width:390px;height:844px"><div data-name="Dot" style="width:9px;height:9px;background:#000"></div></div><div data-name="Empty" style="position:absolute;transform:translate(1400px, 0px);width:390px;height:844px"></div>`;
+    const p = await pagePlan(file, markup);
+    const made = Object.values(pageObjects(simulate(file, p.changes).post, file.pageId));
+    const typeOf = (name: string) => made.find((s) => s.name === name)?.type;
+    expect(['Screen', 'Dot', 'Empty'].map(typeOf)).toEqual(['frame', 'rect', 'frame']);
+  });
+
   it('page markup still moves a board through its translate()', async () => {
     const { file, ids } = cardFile();
     const page = await toEditableMarkup(file, [], { pageId: file.pageId });

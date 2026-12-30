@@ -266,7 +266,8 @@ function hasBoxStyle(el: MElement): boolean {
   return [...parseStyle(el.attrs.get('style')).keys()].some((p) => BOX_PROPS.test(p));
 }
 
-function inferNewType(el: MElement): string {
+/** `top`: on the page, where an element is a board even when empty (as the import's). */
+function inferNewType(el: MElement, top: boolean): string {
   const tag = el.tag.toLowerCase();
   // a new <svg> is built as import builds it; its data-type (path / bool /
   // group, as the read-back prints a path) picks the bare drawing
@@ -278,7 +279,7 @@ function inferNewType(el: MElement): string {
   if (/^(inline-)?(flex|grid)$/.test(parseStyle(el.attrs.get('style')).get('display') ?? ''))
     return 'frame';
   if (looksLikeText(el) && !hasBoxStyle(el)) return 'text';
-  if (el.children.some((c) => c.type === 'element')) return 'frame';
+  if (top || el.children.some((c) => c.type === 'element')) return 'frame';
   return 'rect';
 }
 
@@ -414,7 +415,7 @@ function buildTree(
     }
     const id = n.attrs.get(ATTR.id) as Uuid | undefined;
     const existing = !!id && !!objects[id];
-    const type = existing ? objects[id!]!.type : inferNewType(n);
+    const type = existing ? objects[id!]!.type : inferNewType(n, !parent);
     if (id && !existing) {
       errors.push(
         `data-id="${id}" is not a layer of this page; remove data-id to create a new layer`,

@@ -315,7 +315,13 @@ export function buildTree(input: BuildTreeInput): BuildTreeResult {
     nodeWarnings.set(n.index, list);
   };
   for (const [i, w] of autoMargins.notes) warnFor(nodes[i]!)(w);
-  const kinds = nodes.map((n) => kindOf(n, warnFor(n)));
+  // on the page an element is a board even when empty: a screen to fill later
+  const isScreen = (n: MeasuredNode) =>
+    !!input.pageCoordinates && n.parentIndex === null && !n.dataAttrs['data-type'];
+  const kinds = nodes.map((n) => {
+    const kind = kindOf(n, warnFor(n));
+    return kind === 'rect' && isScreen(n) ? 'frame' : kind;
+  });
   // `data-typography`: the nearest element naming a typography of the file.
   const typographyTexts = new Set<Uuid>();
   const typographyOf = (n: MeasuredNode): { ref: string; typography: Typography } | undefined => {

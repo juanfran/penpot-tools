@@ -45,6 +45,24 @@ describe("topLevel: 'page': artboards", () => {
     expect(built.warnings.join('\n')).not.toMatch(/page width|viewport|one document/);
   });
 
+  it('an empty sized element is a board too; data-type and what is inside a board stay', async () => {
+    const built = await page(
+      `<div data-name="Screen" style="width:390px;height:844px;background:#fff"></div><div data-name="Bar" data-type="rect" style="width:90px;height:4px;background:#000"></div><div data-name="Box" style="width:90px;padding:8px"><div data-name="Dot" style="height:9px;background:#000"></div></div>`,
+    );
+    expect(['Screen', 'Bar', 'Box', 'Dot'].map((n) => named(built, n)['type'])).toEqual([
+      'frame',
+      'rect',
+      'frame',
+      'rect',
+    ]);
+    expect(named(built, 'Screen')).toMatchObject({
+      width: 390,
+      height: 844,
+      fills: [{ fillColor: '#ffffff', fillOpacity: 1 }],
+      shapes: [],
+    });
+  });
+
   it('content-box widening is warned once per import, with box-sizing:border-box as the fix', async () => {
     const built = await page(
       `<div data-name="Desktop" data-viewport="1440" style="width:1440px;padding:0 80px;height:100px"><div data-name="Card" style="width:200px;padding:10px;border:1px solid #000"></div></div>`,
