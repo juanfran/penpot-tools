@@ -110,6 +110,9 @@ export interface PenpotRenderResult {
   region?: Box;
   renderer: PenpotRenderer;
   objectIds: string[];
+  /** Said when the size caps shrank the render (not a warning: it is the same every time). */
+  fitNote?: string;
+  /** What may be missing or differ from Penpot; another render may not have it. */
   warnings: string[];
   timings: {
     totalMs: number;
@@ -607,10 +610,9 @@ async function renderWith(
     });
     const size = readPngSize(png);
     lap('capture');
+    let fitNote: string | undefined;
     if (fit.fit < 1) {
-      warnings.push(
-        `Shrunk to ${size.width}×${size.height} px (${fit.effectiveScale.toFixed(3)}x) to fit ${limitText(opts)}.`,
-      );
+      fitNote = `Shrunk to ${size.width}×${size.height} px (${fit.effectiveScale.toFixed(3)}x) to fit ${limitText(opts)}.`;
     }
     for (const w of run.tracker.warnings) warnings.push(w);
     if (run.tracker.blockedHosts.size) {
@@ -627,6 +629,7 @@ async function renderWith(
         ? { ...view, x: layout.bounds.x + view.x, y: layout.bounds.y + view.y }
         : undefined,
       content,
+      ...(fitNote ? { fitNote } : {}),
       ...(region ? { region } : {}),
       renderer,
       objectIds: ids,

@@ -201,7 +201,7 @@ describe.skipIf(!ENABLED)('renderWithPenpot against a live Penpot', () => {
     });
     expect([small.width, small.height]).toEqual([200, 150]);
     expect(small.scale).toBeCloseTo(0.5);
-    expect(small.warnings.some((w) => /maxSize/.test(w))).toBe(true);
+    expect(small.fitNote).toMatch(/maxSize/);
   }, 120_000);
 
   it('fails with a typed error for a missing shape or a bad token', async () => {

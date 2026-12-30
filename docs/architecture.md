@@ -206,9 +206,11 @@ Full lifecycle, concurrency rules and backend quirks:
   (`PENPOT_JOURNAL_DIR`), one inverse per `writeId`; lock files in
   `~/.config/penpot-tools/locks`. Shared by the MCP and the CLI.
 - **In-process caches** (MCP): one `PenpotClient` + `ReplicaStore` per
-  instance and token (refetch only when the revn moves, foreign change log for
-  `basedOn`), read snapshots and read bases per layer (`runtime.ts`), renders
-  per revn/page/layers/size (`shots.ts`), the editor-renderer choice (one minute).
+  instance and token (refetch only when the revn moves, asked once per tool call
+  and again under a write's lock; foreign change log for `basedOn`), read
+  snapshots and read bases per layer (`runtime.ts`), page and layer code per
+  state of what it was built from (`code-cache.ts`), renders per
+  revn/page/layers/size (`shots.ts`), the editor-renderer choice (one minute).
 - **Semantic tags** chosen in the viewer:
   `~/.config/penpot-tools/semantics/<fileId>.json` (`converter/semantics-store`).
 

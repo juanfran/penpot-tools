@@ -2099,6 +2099,78 @@ describe('read tools', () => {
     );
   }, 60_000);
 
+  it('a call checks the revision once; a write checks it again under its lock', async () => {
+    await setup();
+    const checks = () => h!.penpotClient.calls.filter((c) => c.method === 'getRevision').length;
+    const during = async (tool: string, args: Record<string, unknown>) => {
+      const before = checks();
+      const res = await h!.callTool(tool, args);
+      expect(res.isError, res.text).toBe(false);
+      return checks() - before;
+    };
+    await h!.callTool('get_page_overview', {});
+    // an outline that measures its parts: many builds, one check
+    expect(await during('get_html', { maxChars: 1500 })).toBe(1);
+    expect(await during('get_html', { shapeId: fx.ids.card })).toBe(1);
+    expect(await during('find', { selector: { type: 'rect' } })).toBe(1);
+    expect(
+      await during('edit', { ops: [{ op: 'rename', ids: [fx.ids.card], name: 'Card A' }] }),
+    ).toBe(2);
+  }, 60_000);
+
+  it('a change made between the plan and the lock is still seen by the write', async () => {
+    await setup();
+    await h!.callTool('get_html', { shapeId: fx.ids.card });
+    const client = h!.penpotClient;
+    const real = client.getRevision.bind(client);
+    let n = 0;
+    client.getRevision = async (fileId) => {
+      // someone else writes after the call planned, before the check under the lock
+      if (++n === 2)
+        client.externalEdit(fx.file.id, [
+          {
+            type: 'mod-obj',
+            pageId: fx.file.pageId,
+            id: fx.ids.card,
+            operations: [{ type: 'set', attr: 'name', val: 'Theirs' }],
+          } as unknown as Change,
+        ]);
+      return real(fileId);
+    };
+    const res = await h!.callTool('edit', {
+      ops: [{ op: 'rename', ids: [fx.ids.card], name: 'Ours' }],
+    });
+    expect(n).toBe(2);
+    expect(res.isError, res.text).toBe(true);
+    expect(res.text).toMatch(/changed by someone else/);
+    expect(shape(fx.ids.card).name).toBe('Theirs');
+  }, 60_000);
+
+  it('get_html reuses a build only while nothing changed', async () => {
+    await setup();
+    const code = async () => (await h!.callTool('get_html', { shapeId: fx.ids.card })).text;
+    await code(); // the first answer also carries the session's notes
+    const before = await code();
+    expect(await code()).toBe(before);
+    await h!.callTool('edit', {
+      ops: [{ op: 'set', ids: [fx.ids.card], props: { fills: [{ fillColor: '#123456' }] } }],
+    });
+    expect(updates()).toHaveLength(1);
+    const ours = await code();
+    expect(ours).toMatch(/#123456/i);
+    h!.penpotClient.externalEdit(fx.file.id, [
+      {
+        type: 'mod-obj',
+        pageId: fx.file.pageId,
+        id: fx.ids.card,
+        operations: [
+          { type: 'set', attr: 'fills', val: [{ fillColor: '#654321', fillOpacity: 1 }] },
+        ],
+      } as unknown as Change,
+    ]);
+    expect(await code()).toMatch(/#654321/i);
+  }, 60_000);
+
   it('get_html default output is the class-based code with comments', async () => {
     await setup();
     const res = await h!.callTool('get_html', { shapeId: fx.ids.card });

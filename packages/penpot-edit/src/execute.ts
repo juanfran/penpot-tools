@@ -251,7 +251,8 @@ async function executeLockedBody(
   let lock: FileLock | null = null;
   if (!dryRun && args.lock !== false) lock = await acquireFileLock(fileId, args.lock || {});
   try {
-    const replica = await store.get(fileId);
+    // Under the lock: the revision the plan is checked against is the backend's now.
+    const replica = await store.get(fileId, { revalidate: true });
     const warnings: string[] = [];
 
     // 1. preconditions ----------------------------------------------------

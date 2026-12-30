@@ -197,6 +197,7 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
           ...(req.crop && !req.region ? { pageRegion: req.crop } : {}),
         });
         const { width, height } = pngSize(r.png);
+        const notes = [...(r.fitNote ? [r.fitNote] : []), ...r.warnings];
         const shrunk = r.scale < (req.scale ?? 1) - 1e-6;
         const output: ScreenshotOutput = {
           base64: r.png.toString('base64'),
@@ -221,8 +222,8 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
             (cropped ? ', cropped to the changed boards' : '') +
             (shrunk ? `, scaled to ${r.scale.toFixed(2)}x to fit` : '') +
             (hint ? `; ${hint}` : '') +
-            (r.warnings.length
-              ? ` — ${r.warnings.map((w) => (w.length > 160 ? `${w.slice(0, 157)}…` : w)).join('; ')}`
+            (notes.length
+              ? ` — ${notes.map((w) => (w.length > 160 ? `${w.slice(0, 157)}…` : w)).join('; ')}`
               : ''),
         };
         // a render with warnings (blocked requests, missing fonts…) may differ next time
