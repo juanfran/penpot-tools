@@ -264,13 +264,16 @@ export interface SetProps {
   fills?: unknown[];
   strokes?: unknown[];
   /** Penpot `shadow` (alias `shadows`). */
-  shadow?: unknown[] | string;
+  shadow?: unknown;
   shadows?: unknown[];
   /** px, `"blur(8px)"` or Penpot's `{type, value}`; `null` removes it. */
   blur?: unknown;
   backgroundBlur?: unknown;
   opacity?: number;
   blendMode?: string;
+  /** px, as the `resize` op. */
+  width?: number | string;
+  height?: number | string;
   /** All four corners, or [top-left, top-right, bottom-right, bottom-left]. */
   radius?: number | [number, number, number, number];
   r1?: number;
@@ -283,6 +286,8 @@ export interface SetProps {
   fixedScroll?: boolean;
   /** Replace a text's content, keeping the style of its first run. `\n` starts a paragraph. */
   text?: string;
+  /** A text's colour (its fill). */
+  color?: string;
   // text style, written into every paragraph and run of a text's content
   /** Family name or Penpot font id (`Inter`, `gfont-inter`); the variant closest to the weight/style. */
   fontFamily?: string;
@@ -307,6 +312,9 @@ export interface SetProps {
   layout?: 'flex' | 'grid' | null;
   layoutFlexDir?: string;
   layoutGap?: { rowGap?: number; columnGap?: number };
+  /** One side of the gap; the other stays. */
+  rowGap?: number | string;
+  columnGap?: number | string;
   layoutGapType?: string;
   layoutWrapType?: string;
   layoutPadding?: { p1: number; p2: number; p3: number; p4: number };

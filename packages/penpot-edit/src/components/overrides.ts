@@ -10,12 +10,18 @@
  * `generate-advance-nesting-level` (same file). Confirmed in the editor
  * (README "Oracle").
  */
-import { TOKEN_KEYS_OF } from '../ops/props.ts';
 import { LEGACY_SHAPE_ATTRS, shapeAttrSchemas } from '@penpot-tools/penpot-model';
 import type { FontCatalog } from '@penpot-tools/penpot-text';
-import { deepEqual } from '../apply/util.ts';
+import { deepEqual, type ShapeRecord } from '../apply/util.ts';
 import { PlanContext } from '../ops/context.ts';
-import { applySetProps, checkSetProps, FONT_KEYS } from '../ops/props.ts';
+import {
+  applySetProps,
+  checkSetProps,
+  FONT_KEYS,
+  TOKEN_KEYS_OF,
+  warnLost,
+  withGaps,
+} from '../ops/props.ts';
 import { expandSetAliases } from '../ops/set-aliases.ts';
 import { parseTokenColor } from '../tokens/color.ts';
 import { mapTextNodes } from '../tokens/text.ts';
@@ -203,7 +209,7 @@ export function recolorVectorsInto(
  * font ids and styles), `x`/`y` (move the shape and its children),
  * `width`/`height` (resize the shape; its children follow their
  * constraints) and `color` (a colour, or a colour token's name, recolouring
- * the strokes and fills of the shape's vector layers, `recolorVectorsInto`;
+ * a text's fill, else the strokes and fills of the vector layers inside, `recolorVectorsInto`;
  * `colorToken` binds a token to the given colour) and the text style keys of
  * `edit set` (`fontFamily`, `fontSize`, `fontWeight`, `fontStyle`,
  * `lineHeight`, `letterSpacing`), written by `set`'s own code into the
@@ -226,7 +232,21 @@ export function planOverride(
     );
   }
   const b = new PlanBuilder(file);
-  const rest = overrideAttrs(b, attrs);
+  const { props, fillKey } = overrideAttrs(b, attrs);
+  const gaps = ['rowGap', 'columnGap'].filter((k) => k in props);
+  const rest = gaps.length ? withGaps(shape, props) : props;
+  // of a text `color` is its fill (else: the vector layers inside)
+  let textColor: Recolor | undefined;
+  if (shape.type === 'text' && ('color' in rest || 'colorToken' in rest)) {
+    if ('fills' in rest) throw new ComponentError('props: give either color or fill, not both');
+    textColor = colorArg(file, rest['color'], rest['colorToken']);
+    rest['fills'] = [{ fillColor: textColor.hex, fillOpacity: textColor.opacity }];
+    delete rest['color'];
+    delete rest['colorToken'];
+  }
+  const before = new PlanContext(b.scratch, pageId);
+  warnLost(before, copyShapeId, shape as ShapeRecord, rest, textColor ? 'color' : fillKey);
+  for (const w of before.warnings) b.warn(w);
   const style: Rec = {};
   for (const k of FONT_KEYS)
     if (k in rest) {
@@ -264,7 +284,9 @@ export function planOverride(
         );
     }
   }
-  const byValue = [...Object.keys(rest), ...Object.keys(style), ...Object.keys(geo)];
+  const byValue = [...Object.keys(rest), ...Object.keys(style), ...Object.keys(geo)]
+    .flatMap((k) => (k === 'layoutGap' && gaps.length ? gaps : [k]))
+    .filter((k) => !(k === 'fills' && textColor?.token));
   // a text is painted by the fills of its runs (as edit set): the shape-level
   // fills alone would change nothing that shows (Penpot's
   // `update-text-with-function` drops them)
@@ -302,6 +324,13 @@ export function planOverride(
     }
   }
   b.setAttrs(pageId, copyShapeId, rest);
+  if (textColor?.token)
+    b.setAttrs(pageId, copyShapeId, {
+      appliedTokens: {
+        ...(b.shape(pageId, copyShapeId)!['appliedTokens'] as Rec | undefined),
+        fill: textColor.token,
+      },
+    });
   if (styled) setTextStyle(b, pageId, copyShapeId, style, opts.catalog);
   if (recolor) recolorVectorsInto(b, pageId, copyShapeId, recolor, `"${String(shape.name)}"`);
   if ('width' in geo || 'height' in geo) {
@@ -375,15 +404,26 @@ function setTextStyle(
 }
 
 /** The conveniences of `planOverride` besides the shape attributes. */
-const OVERRIDE_EXTRAS = ['text', 'color', 'colorToken', 'x', 'y', 'width', 'height', 'radius'];
+const OVERRIDE_EXTRAS = [
+  'text',
+  'color',
+  'colorToken',
+  'x',
+  'y',
+  'width',
+  'height',
+  'radius',
+  'rowGap',
+  'columnGap',
+];
 
 /**
  * `attrs` with the CSS names `edit set` reads translated (`borderRadius`,
  * `background`, `padding`…, `set-aliases.ts`) and `radius` (a number or
  * [r1, r2, r3, r4]) spread to the corners; an unknown key is refused with a
- * did-you-mean.
+ * did-you-mean. `fillKey`: the short name `fills` was given by.
  */
-function overrideAttrs(b: PlanBuilder, attrs: Rec): Rec {
+function overrideAttrs(b: PlanBuilder, attrs: Rec): { props: Rec; fillKey?: string } {
   const x = expandSetAliases(attrs, [
     ...OVERRIDE_EXTRAS,
     ...FONT_KEYS,
@@ -421,7 +461,8 @@ function overrideAttrs(b: PlanBuilder, attrs: Rec): Rec {
     (four as number[]).forEach((v, i) => (out[`r${i + 1}`] ??= v));
     delete out['radius'];
   }
-  return out;
+  const fillKey = x.aliased.get('fills');
+  return { props: out, ...(fillKey ? { fillKey } : {}) };
 }
 
 /** `color` (+ `colorToken`) of an override: a CSS colour, or the name of a colour token. */

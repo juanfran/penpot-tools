@@ -15,7 +15,7 @@ type Rec = Record<string, unknown>;
 const camel = (k: string) => k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
 
 /** `8`, `"8px"`, `"8"` → 8; anything else undefined. */
-function px(v: unknown): number | undefined {
+export function px(v: unknown): number | undefined {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
   if (typeof v !== 'string') return undefined;
   const m = /^\s*(-?\d+(?:\.\d+)?)(px)?\s*$/.exec(v);
@@ -129,7 +129,7 @@ function length(target: string): Alias {
   };
 }
 
-function fill(v: unknown): Rec | string {
+export function fill(v: unknown): Rec | string {
   if (v === null || v === 'none' || v === 'transparent') return { fills: [] };
   const c = typeof v === 'string' ? parseCssColor(v) : null;
   if (!c)
@@ -202,9 +202,28 @@ function blur(target: 'blur' | 'backgroundBlur'): Alias {
   };
 }
 
-/** A CSS `box-shadow` list (`"0 4px 12px rgba(0,0,0,.1), inset 0 1px #fff"`); Penpot's list passes as given. */
+/** A Penpot shadow with what it leaves out filled in (`id`, drop shadow, 0 offsets), its colour as CSS too. */
+function shadowEntry(v: unknown): unknown {
+  if (!v || typeof v !== 'object') return v;
+  const { color, ...rest } = v as Rec;
+  const c = typeof color === 'string' ? parseCssColor(color) : null;
+  return {
+    id: randomUUID(),
+    style: 'drop-shadow',
+    offsetX: 0,
+    offsetY: 0,
+    blur: 0,
+    spread: 0,
+    hidden: false,
+    ...rest,
+    color: c ? { color: c.hex, opacity: alphaOf(c.alpha) } : (color ?? { color: '#000000' }),
+  };
+}
+
+/** A CSS `box-shadow` list (`"0 4px 12px rgba(0,0,0,.1), inset 0 1px #fff"`), or Penpot's list or one of its shadows. */
 function shadow(v: unknown): Rec | string {
-  if (typeof v !== 'string') return { shadow: v };
+  if (Array.isArray(v)) return { shadow: v.map(shadowEntry) };
+  if (typeof v !== 'string') return { shadow: v ? [shadowEntry(v)] : v };
   if (v.trim() === 'none') return { shadow: [] };
   const out: Rec[] = [];
   for (const entry of parts(v, /,/)) {
@@ -276,7 +295,10 @@ const ALIASES: Record<string, Alias> = {
   background: fill,
   backgroundColor: fill,
   shadow,
+  shadows: shadow,
   boxShadow: shadow,
+  rowGap: length('rowGap'),
+  columnGap: length('columnGap'),
   blur: blur('blur'),
   filter: blur('blur'),
   backgroundBlur: blur('backgroundBlur'),
@@ -359,8 +381,6 @@ const ALIASES: Record<string, Alias> = {
 
 /** CSS names that are not a `set` prop: what to use instead. */
 const ELSEWHERE: Record<string, string> = {
-  width: "the resize op ({op:'resize', width, height})",
-  height: "the resize op ({op:'resize', width, height})",
   x: "the move op ({op:'move', x, y})",
   y: "the move op ({op:'move', x, y})",
   left: "the move op ({op:'move', x, y})",
@@ -372,13 +392,10 @@ const ELSEWHERE: Record<string, string> = {
   flip: "flipX / flipY (true / false), or the flip op ({op:'flip', axis:'horizontal' | 'vertical'})",
   flipH: "flipX: true, or the flip op ({op:'flip', axis:'horizontal'})",
   flipV: "flipY: true, or the flip op ({op:'flip', axis:'vertical'})",
-  color: "fill (fill:'#333'; a text is painted by its fill)",
   stroke: "border:'1px solid #ddd' (inside the box), or strokes",
   borderColor: "border:'1px solid #ddd', or strokes",
   borderWidth: "border:'1px solid #ddd', or strokes",
   outline: "strokes (strokeAlignment:'outer')",
-  rowGap: 'gap: [row, column] or layoutGap {rowGap, columnGap}',
-  columnGap: 'gap: [row, column] or layoutGap {rowGap, columnGap}',
   flex: 'layoutItemHSizing / layoutItemVSizing: fill',
   flexGrow: 'layoutItemHSizing / layoutItemVSizing: fill',
   position: 'layoutItemAbsolute: true (in a flex/grid board)',

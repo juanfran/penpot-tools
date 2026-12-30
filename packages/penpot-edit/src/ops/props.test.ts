@@ -108,9 +108,9 @@ describe('set', () => {
     expect(() =>
       planEdit(s.f, {
         pageId: s.p,
-        ops: [{ op: 'set', ids: s.box.id, props: { colour: '#fff' } as never }],
+        ops: [{ op: 'set', ids: s.box.id, props: { flavour: '#fff' } as never }],
       }),
-    ).toThrow(/unknown key colour \(accepted: name, hidden/);
+    ).toThrow(/unknown key flavour \(accepted: name, hidden/);
     expect(() =>
       planEdit(s.f, {
         pageId: s.p,
@@ -220,8 +220,9 @@ describe('set', () => {
       }
       return '';
     };
-    expect(err({ width: 200 })).toMatch(/props.width is not a set prop: use the resize op/);
-    expect(err({ color: '#fff' })).toMatch(/use fill /);
+    expect(err({ x: 200 })).toMatch(/props.x is not a set prop: use the move op/);
+    expect(err({ width: 0 })).toMatch(/props.width: expected a size > 0 px/);
+    expect(err({ color: '#fff' })).toMatch(/color is the colour of a text; its paint is fill/);
     expect(err({ layoutPading: { p1: 1 } })).toMatch(
       /unknown key layoutPading; did you mean layoutPadding/,
     );

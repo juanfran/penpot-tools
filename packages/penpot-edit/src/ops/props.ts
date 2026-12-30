@@ -27,7 +27,8 @@ import {
 import type { ReplicaFile, Uuid } from '../types.ts';
 import { PlanContext } from './context.ts';
 import { buildExport, type ExportInput } from './prototype.ts';
-import { expandSetAliases } from './set-aliases.ts';
+import { resizeLayer } from './resize.ts';
+import { expandSetAliases, fill, px } from './set-aliases.ts';
 import {
   fixFlexSizing,
   flowsReversed,
@@ -125,7 +126,14 @@ export const SET_KEYS: readonly string[] = [
   ...ITEM_KEYS,
   'exports',
   'hideInViewer',
-  // geometry: mirrored by the planner (`setFlips`), not written as plain attributes
+  // of a text: its fills
+  'color',
+  // one side of `layoutGap`
+  'rowGap',
+  'columnGap',
+  // geometry: resized (`resizeLayer`) / mirrored by the planner (`setFlips`), not plain attributes
+  'width',
+  'height',
   'flipX',
   'flipY',
   'grids',
@@ -146,6 +154,8 @@ export const TOKEN_KEYS_OF: Record<string, string[]> = {
   opacity: ['opacity'],
   shadow: ['shadow'],
   layoutGap: ['rowGap', 'columnGap'],
+  rowGap: ['rowGap'],
+  columnGap: ['columnGap'],
   layoutPadding: ['p1', 'p2', 'p3', 'p4'],
   layoutItemMargin: ['m1', 'm2', 'm3', 'm4'],
   layoutItemMinW: ['layoutItemMinW'],
@@ -208,6 +218,18 @@ export function checkSetProps(ctx: PlanContext, props: unknown): Rec {
     if (p['shadow'] !== undefined) ctx.fail('props: give either shadow or shadows, not both');
     p['shadow'] = p['shadows'];
     delete p['shadows'];
+  }
+  for (const k of ['width', 'height']) {
+    if (p[k] === undefined) continue;
+    const n = px(p[k]);
+    if (n === undefined || n <= 0) ctx.fail(`props.${k}: expected a size > 0 px`);
+    p[k] = n;
+  }
+  if (p['color'] !== undefined) {
+    if (p['fills'] !== undefined) ctx.fail('props: give either color or fill, not both');
+    const f = fill(p['color']);
+    if (typeof f === 'string') ctx.fail(`props.color: ${f}`);
+    p['color'] = (f as Rec)['fills'];
   }
   if (p['radius'] !== undefined) {
     const r = p['radius'];
@@ -272,6 +294,17 @@ export function applySetProps(
   opts: { catalog?: FontCatalog } = {},
 ): void {
   const s = ctx.need(id);
+  if ('color' in props) {
+    if (s.type !== 'text')
+      ctx.fail(
+        `props.color: ${ctx.describe(id)} is a ${typeName(s)}, and color is the colour of a text; its paint is fill`,
+      );
+    const { color, ...rest } = props;
+    props = { ...rest, fills: color };
+    ALIASED.set(props, new Map([['fills', 'color']]));
+  }
+  const gaps = (['rowGap', 'columnGap'] as const).filter((k) => k in props);
+  if (gaps.length) props = withGaps(s, props);
   // A CSS `background` colour stands for a solid fill: on a layer painted by
   // an image or a gradient it would silently drop that paint.
   const bg = ALIASED.get(props)?.get('fills');
@@ -282,7 +315,7 @@ export function applySetProps(
         `props.${bg}: ${ctx.describe(id)} is painted by an image or gradient fill, which ${bg} would replace; give fills (the whole list) to replace it`,
       );
   }
-  warnLost(ctx, id, s, props);
+  warnLost(ctx, id, s, props, bg);
   const attrs: Rec = {};
   /** Props set by value (they unapply the tokens on those attributes). */
   const byValue = new Set<string>();
@@ -362,7 +395,7 @@ export function applySetProps(
         }
         for (const k of containerKeys) {
           attrs[k] = props[k];
-          byValue.add(k);
+          for (const g of k === 'layoutGap' && gaps.length ? gaps : [k]) byValue.add(g);
         }
         if (layout === 'flex' && !hasLayout(s)) startFlex(ctx, id, s, props, attrs);
         if (layout === 'grid' && s['layout'] !== 'grid') startGrid(ctx, id, s, props, attrs);
@@ -443,6 +476,23 @@ export function applySetProps(
   ctx.mod(id, attrs);
   if (typeof name === 'string') renameLayer(ctx, id, name);
   if (itemKeys.length) fixLayoutSizing(ctx, id);
+  const { width, height } = props as { width?: number; height?: number };
+  if (width !== undefined || height !== undefined) resizeLayer(ctx, id, { width, height }, props);
+}
+
+const typeName = (s: ShapeRecord) => (s.type === 'frame' ? 'board' : String(s.type));
+
+/** `rowGap` / `columnGap` put in `layoutGap`, the other side as `s` has it. */
+export function withGaps(s: Rec, props: Rec): Rec {
+  const { rowGap, columnGap, ...rest } = props;
+  return {
+    ...rest,
+    layoutGap: {
+      ...((props['layoutGap'] ?? s['layoutGap'] ?? { rowGap: 0, columnGap: 0 }) as Rec),
+      ...(rowGap !== undefined ? { rowGap } : {}),
+      ...(columnGap !== undefined ? { columnGap } : {}),
+    },
+  };
 }
 
 const VECTOR_TYPES = new Set(['path', 'bool', 'rect', 'circle']);
@@ -730,7 +780,14 @@ const RUN_KEYS = [
  * One warning when the new `text` or fill drops what the layer has: styles
  * of its runs, or all its fills but one (a `fills` list is the caller's own).
  */
-function warnLost(ctx: PlanContext, id: Uuid, s: ShapeRecord, props: Rec): void {
+export function warnLost(
+  ctx: PlanContext,
+  id: Uuid,
+  s: ShapeRecord,
+  props: Rec,
+  /** The short name `fills` was given by (`fill`, `color`). */
+  key?: string,
+): void {
   const runs: Rec[] = [];
   if (s.type === 'text')
     mapTextNodes(s['content'], (node, kind) => {
@@ -759,7 +816,6 @@ function warnLost(ctx: PlanContext, id: Uuid, s: ShapeRecord, props: Rec): void 
     );
     return;
   }
-  const key = ALIASED.get(props)?.get('fills');
   const had = ((s.type === 'text' ? runs[0]?.['fills'] : s['fills']) as Rec[] | undefined) ?? [];
   if (key && had.length > 1)
     ctx.warn(

@@ -72,6 +72,78 @@ describe('set: blurs and shadows', () => {
   });
 });
 
+describe('set: shadow objects', () => {
+  it('what one leaves out is filled in; one alone is a list of one', () => {
+    const { dot, set } = scene();
+    const one = { offsetY: 4, blur: 12, color: 'rgba(0,0,0,.1)' };
+    for (const shadow of [one, [one]])
+      expect(set(dot.id, { shadow }).shape['shadow']).toEqual([
+        {
+          id: expect.any(String),
+          style: 'drop-shadow',
+          offsetX: 0,
+          offsetY: 4,
+          blur: 12,
+          spread: 0,
+          hidden: false,
+          color: { color: '#000000', opacity: 0.1 },
+        },
+      ]);
+    const id = dot.id;
+    expect(set(dot.id, { shadows: [{ ...one, id }] }).shape['shadow'][0].id).toBe(id);
+  });
+});
+
+describe('set: size, colour and one gap', () => {
+  it('width / height resize as the resize op, after the other props', () => {
+    const { card, title, set } = scene();
+    const r = set(card.id, { width: '320px', height: 90, fill: '#ff0000' });
+    expect(r.shape).toMatchObject({ width: 320, height: 90, fills: red });
+    expect(r.shape['selrect']).toMatchObject({ x: 0, y: 0, width: 320, height: 90 });
+    // the new text does not undo the size, nor the size the text
+    const t = set(title.id, { width: 220, text: 'A longer one', growType: 'auto-height' });
+    expect(t.shape).toMatchObject({ width: 220, height: 20, growType: 'auto-height' });
+    expect(paragraph(t.shape).children[0].text).toBe('A longer one');
+  });
+
+  it('a set size fixes the axis, unless the op says its sizing', () => {
+    const sizing = { layoutItemHSizing: 'auto', layoutItemVSizing: 'auto' };
+    const { card, set } = scene({}, { layout: 'flex', ...sizing });
+    expect(set(card.id, { width: 320 }).shape).toMatchObject({ layoutItemHSizing: 'fix' });
+    const kept = set(card.id, { width: 320, layoutItemHSizing: 'auto' });
+    expect(kept.shape).toMatchObject({ layoutItemHSizing: 'auto' });
+    expect(kept.plan.warnings.join()).not.toContain('sizing switched');
+  });
+
+  it('color is a text’s fill, with its loss warning; elsewhere the refusal says fill', () => {
+    const { card, title, set } = scene({ content: twoRuns({ fills: red }) });
+    const r = set(title.id, { color: '#00ff00' });
+    for (const run of paragraph(r.shape).children)
+      expect(run.fills).toEqual([{ fillColor: '#00ff00', fillOpacity: 1 }]);
+    expect(r.plan.warnings.join()).toContain('its runs had different fills');
+    expect(() => set(card.id, { color: '#00ff00' })).toThrow(/"Card".*its paint is fill/);
+    expect(() => set(title.id, { color: '#00ff00', fill: '#fff' })).toThrow(/either color or fill/);
+  });
+
+  it('rowGap / columnGap change that side only, and unapply only its token', () => {
+    const { card, set } = scene(
+      {},
+      {
+        layout: 'flex',
+        layoutGap: { rowGap: 4, columnGap: 8 },
+        appliedTokens: { rowGap: 's', columnGap: 'm' },
+      },
+    );
+    const r = set(card.id, { rowGap: '16px' }).shape;
+    expect(r['layoutGap']).toEqual({ rowGap: 16, columnGap: 8 });
+    expect(r['appliedTokens']).toEqual({ columnGap: 'm' });
+    expect(set(card.id, { 'row-gap': 1, columnGap: 2 }).shape['layoutGap']).toEqual({
+      rowGap: 1,
+      columnGap: 2,
+    });
+  });
+});
+
 describe('set: text keys', () => {
   it('align and direction go to the paragraphs, the vertical align to the root', () => {
     const { title, set } = scene();

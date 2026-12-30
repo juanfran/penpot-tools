@@ -112,8 +112,10 @@ with a warning, so a selector can mix types.
 - `fixedScroll` (Penpot's "Fix when scrolling"): kept in place while its
   board scrolls in view mode. Penpot honours it only on a layer directly in
   a board (`fixed-scroll?`); set anywhere else it is stored and warned.
+- `width`, `height` (px): the `resize` op, after the other props; a sizing
+  given in the same op is kept.
 - `fills`, `strokes`, `shadow` (alias `shadows`; a CSS `box-shadow` string is
-  read), `blur`, `backgroundBlur` (px, `"blur(8px)"` or Penpot's object). A
+  read, a shadow may leave out all but its colour), `blur`, `backgroundBlur` (px, `"blur(8px)"` or Penpot's object). A
   single colour (`fill`, `background`) over several fills is warned. A gradient or
   image fill / stroke given without `fillOpacity` / `strokeOpacity` is
   stored at 1, as the editor, import and patch store it. Fills / strokes on
@@ -135,6 +137,7 @@ with a warning, so a selector can mix types.
   grow type — `GeometryEdit.resize(…, { fitText: true })`). Families and
   weights resolve through penpot-text's catalog (`PlanEditOptions.fontCatalog`
   for team fonts). A fill over runs of different colours is warned.
+  `color` is a text's `fill`; on another layer it is refused.
 - `textAlign`, `textDirection` (paragraphs) and `verticalAlign` (root) of a
   text; `growType` (one that hugs an axis the text fills is warned: the fill
   has no effect).
@@ -160,8 +163,8 @@ params}`; missing params come from the page's default grid of that type,
 - `appliedTokens`: merged key by key (`null` removes a key); names only — the
   shape keeps its values until resolved by the tokens tool (warned).
 - Layout container (boards): `layout` (`flex` | `grid` | `null` to remove —
-  children lose their layout-item data), `layoutFlexDir`, `layoutGap`,
-  `layoutGapType`, `layoutWrapType`, `layoutPadding`, `layoutPaddingType`,
+  children lose their layout-item data), `layoutFlexDir`, `layoutGap`
+  (or one side: `rowGap`, `columnGap`), `layoutGapType`, `layoutWrapType`, `layoutPadding`, `layoutPaddingType`,
   `layoutJustifyContent`, `layoutJustifyItems`, `layoutAlignContent`,
   `layoutAlignItems`, `layoutGridDir`, `layoutGridRows`, `layoutGridColumns`.
   Turning a layout on fills Penpot's defaults (`initial-flex-layout` /
