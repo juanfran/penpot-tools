@@ -870,10 +870,8 @@ result says how to take it back.
   rename-version {id, label}, lock-version / unlock-version {id} (a locked
   saved version only its creator can delete), delete-version {id} (saved
   ones only), restore-version {id, confirm: true}: replaces the whole file
-  with that version for everyone. Penpot stores the state before it as an
-  automatic version (the result names it, to go back); nothing else is
-  saved for you:
-  save-version first to keep a named one. \`id\` may be the exact label.
+  with that version for everyone. The state before it is kept as a version
+  (the result names it, to go back); save-version first to name it yourself. \`id\` may be the exact label.
   Read the file again after a restore.
 `;
 

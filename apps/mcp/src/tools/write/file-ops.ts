@@ -19,7 +19,7 @@
  * - move-file to another team of a library other files use: `force` (their
  *   links are dropped, and moving it back does not relink them);
  * - restore-version: `confirm: true`. Penpot stores the current state as an
- *   automatic version first; nothing is saved implicitly by us;
+ *   automatic version first; from 2.21 on it does not, and we save one;
  * - delete-project / delete-team: `confirm` = the exact name (`force` too
  *   when they hold the viewer's file or a library files elsewhere use). A
  *   project goes to the trash with its files (restore-file on one of them
@@ -31,6 +31,7 @@
  */
 import {
   defaultWriteQueue,
+  isPenpot221File,
   libraryFileReferences,
   PenpotApiError,
   type ReplicaFile,
@@ -1122,11 +1123,14 @@ async function versionOp(op: Op, fileIdArg: string | undefined, dryRun: boolean 
     await call('delete-file-snapshot', { fileId, id: v.id });
     return ok(`pages: deleted version ${versionLine(v)}. ${NOT_UNDOABLE}.`);
   }
-  // restore-version
-  const file = await ctx.store.get(fileId as Uuid);
+  // restore-version (read again: Penpot may have been upgraded since)
+  const file = await ctx.store.get(fileId as Uuid, { force: true });
   const effect = `replaces the whole content of file "${file.name}" ${fileId} (now revn ${file.revn}) with version ${versionLine(v)}: every change made since leaves the file, for everyone who has it open`;
-  const keep =
-    "Penpot first keeps the current state as an automatic version (restorable for the team's retention period); to keep a named one, run save-version first";
+  // Penpot ≥ 2.21 restores over the current state without keeping it
+  const unkept = isPenpot221File(file);
+  const keep = unkept
+    ? 'This Penpot does not keep the current state itself, so it is saved as a version first'
+    : "Penpot first keeps the current state as an automatic version (restorable for the team's retention period); to keep a named one, run save-version first";
   if (dryRun)
     return ok(
       `pages: dry run: restore-version ${effect}. ${keep}.${op['confirm'] === true ? '' : ' Needs confirm: true.'}`,
@@ -1135,17 +1139,26 @@ async function versionOp(op: Op, fileIdArg: string | undefined, dryRun: boolean 
     return fail(
       `pages: restore-version refused: it ${effect}. ${keep}. ${NOT_UNDOABLE}. Send confirm: true to restore.`,
     );
-  await defaultWriteQueue.run(fileId, () => call('restore-file-snapshot', { fileId, id: v.id }));
+  const kept = await defaultWriteQueue.run(fileId, async () => {
+    const saved = unkept
+      ? await call<VersionRow>('create-file-snapshot', {
+          fileId,
+          label: `Before restoring ${v.label}`,
+        })
+      : undefined;
+    await call('restore-file-snapshot', { fileId, id: v.id });
+    return saved;
+  });
   ctx.store.invalidate(fileId as Uuid);
   noteAgentWrite(fileId, undefined, 'written', callTarget()?.at);
-  // the automatic version Penpot made of the state before the restore
-  const backup = (await versionsOf(ctx, fileId).catch(() => [] as VersionRow[])).find(
-    (x) => x.createdBy !== 'user' && !list.some((o) => o.id === x.id),
+  // the version of the state before the restore: ours, or the automatic one Penpot made
+  const backup = (await versionsOf(ctx, fileId).catch(() => [] as VersionRow[])).find((x) =>
+    kept ? x.id === kept.id : x.createdBy !== 'user' && !list.some((o) => o.id === x.id),
   );
   return ok(
     `pages: restored file "${file.name}" ${fileId} to version "${v.label}" ${v.id}. ` +
       (backup
-        ? `The state before it is the automatic version ${versionLine(backup)}: restore-version {id:"${backup.id}", confirm:true} goes back. `
+        ? `The state before it is the ${kept ? 'saved' : 'automatic'} version ${versionLine(backup)}: restore-version {id:"${backup.id}", confirm:true} goes back. `
         : '') +
       `${NOT_UNDOABLE}; read the file again before editing (earlier reads are of the replaced content).`,
   );

@@ -18,6 +18,8 @@ export interface ReplicaFile {
   teamId?: Uuid;
   /** Shared as a library (other files may use its components). */
   isShared?: boolean;
+  /** Data migrations Penpot applied to it: they name the format of its data (`isPenpot221File`). */
+  migrations?: string[];
   data: FileData;
   /**
    * Token library decoded from Transit (keeps set/theme/token ids, which the

@@ -562,9 +562,8 @@ export class PenpotClient implements PenpotWriteClient {
     if (typeof raw['teamId'] === 'string') file.teamId = raw['teamId'] as Uuid;
     if (raw['isShared'] === true) file.isShared = true;
     info.fileFeatures = Array.isArray(raw['features']) ? (raw['features'] as string[]) : undefined;
-    info.migrations = Array.isArray(raw['migrations'])
-      ? (raw['migrations'] as string[])
-      : undefined;
+    if (Array.isArray(raw['migrations'])) file.migrations = raw['migrations'] as string[];
+    info.migrations = file.migrations;
     info.projectId = file.projectId ?? info.projectId;
     info.teamId = file.teamId ?? info.teamId;
     if (info.teamId && info.demanded?.size) {

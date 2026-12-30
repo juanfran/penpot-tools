@@ -8,6 +8,7 @@
  */
 import type { Change } from '@penpot-tools/penpot-model';
 import type { Uuid } from '@penpot-tools/converter/types';
+import type { ReplicaFile } from '../types.ts';
 import { PenpotApiError } from './errors.ts';
 
 export type SaveCommand = 'update-file' | 'update-file-v2';
@@ -17,6 +18,15 @@ export type SaveCommand = 'update-file' | 'update-file-v2';
  * whose `migrations` name it comes from a server that has `update-file-v2`.
  */
 export const OVERRIDES_MIGRATION = '0045-convert-component-overrides';
+
+/**
+ * The file is in the 2.21 format, so its Penpot is ≥ 2.21 (or was, before it
+ * was rolled back): component overrides are groups (`swap-group`, one per
+ * text style, `flip-group`; `components/README.md`).
+ */
+export function isPenpot221File(file: Pick<ReplicaFile, 'migrations'>): boolean {
+  return !!file.migrations?.includes(OVERRIDES_MIGRATION);
+}
 
 /** The command to resend a refused save with, when the refusal is about the command itself. */
 export function commandAfter(refused: SaveCommand, e: unknown): SaveCommand | undefined {
