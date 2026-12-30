@@ -2,9 +2,11 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { closeAllChromium } from '@penpot-tools/chromium';
 import { closeTextMeasurer } from '@penpot-tools/penpot-text';
+import { keepConnections } from './keep-alive.ts';
 import { closePenpotRenderer } from './render/penpot-render.ts';
 import { createServer, resolveMode } from './server.ts';
 
+keepConnections();
 const server = createServer({ mode: resolveMode() });
 await server.connect(new StdioServerTransport());
 
@@ -31,3 +33,5 @@ process.stdin.on('end', () => void shutdown());
 process.stdin.on('close', () => void shutdown());
 process.on('SIGTERM', () => void shutdown(143));
 process.on('SIGINT', () => void shutdown(130));
+// Playwright handles it while a browser runs, and then Node no longer exits by itself.
+process.on('SIGHUP', () => void shutdown(129));

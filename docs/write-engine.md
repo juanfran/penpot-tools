@@ -351,7 +351,7 @@ trip writes nothing ([deviations](penpot-deviations.md#writes)).
 
 - Unit: `pnpm test:unit` (every package, live suites forced off).
 - Live: `pnpm test:conformance` against `PENPOT_BASE_URL` (default the
-  devenv); `pnpm penpot:docker up` runs a released Penpot in Docker. CI runs
+  devenv); `pnpm penpot:docker up` runs a released Penpot in Docker. On demand, CI runs
   both a pinned release and `latest` (`.github/workflows/conformance.yml`).
 - End to end through the MCP: `apps/mcp/scripts/e2e-live.mts`, and the
   `verify-penpot-design` skill for LLM-authored designs.

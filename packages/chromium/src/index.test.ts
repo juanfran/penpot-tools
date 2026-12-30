@@ -114,6 +114,27 @@ describe('ChromiumPool', () => {
     expect(seen).toEqual(['a', 'b', 'a']);
   });
 
+  it('a browser on the GPU is its own, and after a crash the next draws on the CPU', async () => {
+    const launches: boolean[] = [];
+    const launched: FakeBrowser[] = [];
+    const p = new ChromiumPool(async (args, gpu) => {
+      launches.push(gpu);
+      launched.push(new FakeBrowser(args));
+      return launched.at(-1) as unknown as Browser;
+    });
+    const measure = p.user({ name: 'measure' });
+    const render = p.user({ name: 'render', gpu: true });
+    expect(await measure.browser()).not.toBe(await render.browser());
+    expect(launches).toEqual([false, true]);
+    // Closing it is not a crash.
+    await render.close();
+    await render.browser();
+    expect(launches).toEqual([false, true, true]);
+    launched.at(-1)!.crash();
+    await render.browser();
+    expect(launches).toEqual([false, true, true, false]);
+  });
+
   it('a failed launch is retried on the next use', async () => {
     let fail = true;
     const p = new ChromiumPool(async (args) => {

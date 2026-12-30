@@ -80,9 +80,12 @@ You need Node 24, pnpm 10 and a Penpot account.
 ```bash
 git clone https://github.com/juanfran/penpot-tools.git
 cd penpot-tools
-pnpm install
-pnpm --filter @penpot-tools/mcp exec playwright install chromium   # for screenshots and HTML import
+pnpm mcp:install   # the MCP's dependencies and a headless browser for screenshots and HTML import
 ```
+
+To update later, run `git pull` and `pnpm mcp:install` there. To work on
+penpot-tools or use the viewer or the CLI, run `pnpm install` instead
+([development](docs/development.md)).
 
 **2. Create a Penpot access token**
 
@@ -136,6 +139,7 @@ your token for the MCP, so with the viewer you can leave out the `env`
 settings in step 3.
 
 ```bash
+pnpm install      # once: the viewer needs more than `pnpm mcp:install`
 pnpm viewer-dev   # http://localhost:3000: sign in with your Penpot URL and token
 ```
 

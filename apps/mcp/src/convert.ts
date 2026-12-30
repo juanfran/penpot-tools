@@ -17,8 +17,9 @@ import {
   resolveTokens,
   type ReplicaFile,
 } from '@penpot-tools/penpot-edit';
-import { readSemanticsFromDisk } from '@penpot-tools/converter/semantics-store';
+import { readSemanticsFromDisk, type SemanticRule } from '@penpot-tools/converter/semantics-store';
 import type { Page, Shape, ShapeType } from '@penpot-tools/converter/types';
+import { CodeCache, stateOf } from './code-cache.ts';
 import { getPenpotBase, imageUrlFor } from './penpot-api.ts';
 import {
   engine,
@@ -197,50 +198,52 @@ export async function convertShapeToCode(
   if (!shape) {
     throw new Error(`Shape ${shapeId} not found in page ${pageId}`);
   }
-  const tokens = extractTokens(page.objects);
-  const ctx: ConverterContext = {
-    resolveImageUrl: imageUrlFor,
-    tokens,
-    renderer: await fileRenderer(token, fileId),
-  };
-  const [rules, library] = await Promise.all([
-    readSemanticsFromDisk(fileId),
-    codeLibrary(token, fileId, page),
-  ]);
+  const inputs = await codeInputs(token, fileId, page);
   const format = options.format ?? 'html';
   const styling = options.styling ?? 'css';
-  const out = await shapeToCode(shape, page.objects, ctx, {
-    format,
-    styling,
-    includeDataAttrs: options.includeDataAttrs,
-    components: options.components,
-    formatWithin: options.formatWithin,
-    rules,
-    library,
+  const at = { scope: `${fileId}|${pageId}`, state: stateOf(page, revn) };
+  const key = JSON.stringify([shapeId, format, styling, options, inputs.key]);
+  return codeCache.get(at, key, async () => {
+    const { renderer, rules } = inputs;
+    const ctx: ConverterContext = {
+      resolveImageUrl: imageUrlFor,
+      tokens: extractTokens(page.objects),
+      renderer,
+    };
+    const library = codeLibrary(inputs.files);
+    const out = await shapeToCode(shape, page.objects, ctx, {
+      format,
+      styling,
+      includeDataAttrs: options.includeDataAttrs,
+      components: options.components,
+      formatWithin: options.formatWithin,
+      rules,
+      library,
+    });
+    const { code, css, fonts, classByShapeId } = out;
+    return {
+      pageName: page.name,
+      shapeId,
+      shapeName: shape.name,
+      shapeType: shape.type,
+      code,
+      formatted: out.formatted,
+      css,
+      fontsUsed: summariseFonts(fonts),
+      buildFontsCss: () => buildPenpotFontsCss(fonts, { baseUrl: getPenpotBase() }),
+      format,
+      styling,
+      classByShapeId,
+      page,
+      revn,
+      shown,
+      designCss: out.designCss,
+      components: out.components,
+      componentDefs: out.componentDefs,
+      iconDefs: out.iconDefs,
+      sizeByShapeId: out.sizeByShapeId,
+    };
   });
-  const { code, css, fonts, classByShapeId } = out;
-  return {
-    pageName: page.name,
-    shapeId,
-    shapeName: shape.name,
-    shapeType: shape.type,
-    code,
-    formatted: out.formatted,
-    css,
-    fontsUsed: summariseFonts(fonts),
-    buildFontsCss: () => buildPenpotFontsCss(fonts, { baseUrl: getPenpotBase() }),
-    format,
-    styling,
-    classByShapeId,
-    page,
-    revn,
-    shown,
-    designCss: out.designCss,
-    components: out.components,
-    componentDefs: out.componentDefs,
-    iconDefs: out.iconDefs,
-    sizeByShapeId: out.sizeByShapeId,
-  };
 }
 
 export interface PageCodeBundle {
@@ -282,46 +285,48 @@ export async function convertPageToCode(
   options: ShapeCodeOptions = {},
 ): Promise<PageCodeBundle> {
   const { page, revn } = await loadPageAt(token, fileId, pageId);
-  const tokens = extractTokens(page.objects);
-  const ctx: ConverterContext = {
-    resolveImageUrl: imageUrlFor,
-    tokens,
-    renderer: await fileRenderer(token, fileId),
-  };
-  const [rules, library] = await Promise.all([
-    readSemanticsFromDisk(fileId),
-    codeLibrary(token, fileId, page),
-  ]);
+  const inputs = await codeInputs(token, fileId, page);
   const format = options.format ?? 'html';
   const styling = options.styling ?? 'css';
-  const out = await pageToCode(page, ctx, {
-    format,
-    styling,
-    includeDataAttrs: options.includeDataAttrs,
-    components: options.components,
-    formatWithin: options.formatWithin,
-    rules,
-    library,
+  const at = { scope: `${fileId}|${pageId}`, state: stateOf(page, revn) };
+  const key = JSON.stringify([null, format, styling, options, inputs.key]);
+  return codeCache.get(at, key, async () => {
+    const { renderer, rules } = inputs;
+    const ctx: ConverterContext = {
+      resolveImageUrl: imageUrlFor,
+      tokens: extractTokens(page.objects),
+      renderer,
+    };
+    const library = codeLibrary(inputs.files);
+    const out = await pageToCode(page, ctx, {
+      format,
+      styling,
+      includeDataAttrs: options.includeDataAttrs,
+      components: options.components,
+      formatWithin: options.formatWithin,
+      rules,
+      library,
+    });
+    const { code, css, fonts, classByShapeId } = out;
+    return {
+      pageName: page.name,
+      code,
+      formatted: out.formatted,
+      css,
+      fontsUsed: summariseFonts(fonts),
+      buildFontsCss: () => buildPenpotFontsCss(fonts, { baseUrl: getPenpotBase() }),
+      format,
+      styling,
+      classByShapeId,
+      page,
+      revn,
+      designCss: out.designCss,
+      components: out.components,
+      componentDefs: out.componentDefs,
+      iconDefs: out.iconDefs,
+      sizeByShapeId: out.sizeByShapeId,
+    };
   });
-  const { code, css, fonts, classByShapeId } = out;
-  return {
-    pageName: page.name,
-    code,
-    formatted: out.formatted,
-    css,
-    fontsUsed: summariseFonts(fonts),
-    buildFontsCss: () => buildPenpotFontsCss(fonts, { baseUrl: getPenpotBase() }),
-    format,
-    styling,
-    classByShapeId,
-    page,
-    revn,
-    designCss: out.designCss,
-    components: out.components,
-    componentDefs: out.componentDefs,
-    iconDefs: out.iconDefs,
-    sizeByShapeId: out.sizeByShapeId,
-  };
 }
 
 /**
@@ -345,12 +350,48 @@ function externalRefs(page: Page, fileId: string): boolean {
   return Object.values(page.objects).some(visit);
 }
 
+/** Builds of a page or layer, reused while nothing they read changed. */
+const codeCache = new CodeCache();
+
+/** What a build of `page` reads besides the page, and the key of its state. */
+async function codeInputs(
+  token: string,
+  fileId: string,
+  page: Page,
+): Promise<{
+  renderer: 'wasm' | 'svg';
+  rules: SemanticRule[];
+  files: ReplicaFile[];
+  key: string;
+}> {
+  const [renderer, rules, files] = await Promise.all([
+    fileRenderer(token, fileId),
+    readSemanticsFromDisk(fileId),
+    codeFiles(token, fileId, page),
+  ]);
+  return {
+    renderer,
+    rules,
+    files,
+    key: JSON.stringify([
+      getPenpotBase(),
+      renderer,
+      rules,
+      // a file's tokens source is attached to it without a new revision
+      files.map((f) => [
+        stateOf(f, f.revn),
+        ...Object.values(f.tokenSources ?? {}).map((t) => stateOf(t)),
+      ]),
+    ]),
+  };
+}
+
 /**
- * Library colours, typographies and components the code names things
- * after: the file's own, plus its linked libraries' when the page uses them
- * (best effort: a library that cannot be read is skipped).
+ * The files the code takes names from: the linked libraries when the page
+ * uses them (best effort: a library that cannot be read is skipped), then
+ * the file itself, whose own assets win.
  */
-async function codeLibrary(token: string, fileId: string, page: Page): Promise<CodeLibrary> {
+async function codeFiles(token: string, fileId: string, page: Page): Promise<ReplicaFile[]> {
   const ctx = await engine(token);
   const file = await ctx.store.get(fileId as never);
   let libs: ReplicaFile[] = [];
@@ -367,8 +408,14 @@ async function codeLibrary(token: string, fileId: string, page: Page): Promise<C
     }
     libs = await hit.libs;
   }
+  return [...libs, file];
+}
+
+/** Library colours, typographies and components the code names things after ({@link codeFiles}). */
+function codeLibrary(files: readonly ReplicaFile[]): CodeLibrary {
+  const file = files.at(-1)!;
   const out: Required<CodeLibrary> = { colors: {}, typographies: {}, components: {}, tokens: {} };
-  for (const f of [...libs, file]) {
+  for (const f of files) {
     const data = f.data as unknown as CodeLibrary;
     Object.assign(out.colors, data.colors ?? {});
     Object.assign(out.typographies, data.typographies ?? {});

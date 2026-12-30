@@ -5,6 +5,7 @@
  * `frontend/src/app/main/data/workspace/pages.cljs`, `generate-unique-name`
  * in `common/files/helpers.cljc`.
  */
+import { cloneFile } from '../clone-file.ts';
 import { randomUUID } from 'node:crypto';
 import type { Change } from '@penpot-tools/penpot-model';
 import {
@@ -99,7 +100,7 @@ export function planPages(
   if (!Array.isArray(ops) || ops.length === 0)
     throw new PlanError(['ops: expected a non-empty array of page ops']);
   const newId = opts.newId ?? (() => randomUUID() as Uuid);
-  const work = structuredClone(file);
+  const work = cloneFile(file);
   const changes: Change[] = [];
   const warnings: string[] = [];
   const pages: Uuid[] = [];

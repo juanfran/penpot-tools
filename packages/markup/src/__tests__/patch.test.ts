@@ -8,7 +8,7 @@ import {
   type Change,
   type Uuid,
 } from '@penpot-tools/penpot-edit';
-import { FakePenpotClient } from '@penpot-tools/penpot-edit/testing';
+import { FakePenpotClient, objectsOf } from '@penpot-tools/penpot-edit/testing';
 import { MarkupError, planMarkupPatch, type MarkupPatchInput } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { previewMarkup } from '../preview.ts';
@@ -543,7 +543,7 @@ describe('more edits', () => {
         ],
       }).changes,
     );
-    pageObjects(file, file.pageId)[ids.dot]!['appliedTokens'] = {
+    objectsOf(file, file.pageId)[ids.dot]!['appliedTokens'] = {
       opacity: 'op-half',
       strokeWidth: 'sw-1',
     };

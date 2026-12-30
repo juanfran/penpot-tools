@@ -33,8 +33,8 @@ export const READ_WRITE_INSTRUCTIONS = `${COMMON}
 
 Write (read penpot://write-guide first; it indexes penpot://guide/<topic>):
 - write_markup: import = plain HTML → new layers; patch = send back
-  get_html({editable:true}) markup with your edits (keep its first line and
-  data-id; new elements have none). Unchanged markup writes nothing.
+  get_html({editable:true}) markup with your edits: its first line + only the
+  elements you change, whole, with data-id (new ones have none).
 - edit: move/resize/rotate/reparent/delete/duplicate/group/boolean/mask/set…,
   by ids or selector (bulk). components, tokens, library, pages, comments:
   typed ops (fields: penpot://ops/<tool>); comments: people read them.

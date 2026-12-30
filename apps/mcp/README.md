@@ -222,8 +222,10 @@ claude mcp add penpot-viewer --env PENPOT_MCP_MODE=read-only -- node /absolute/p
 ```
 
 Claude Desktop / Cursor / any client: `command: "node"`, `args:
-["…/apps/mcp/bin/mcp.mjs"]`, optional `env`. The bin shim runs `src/index.ts`
-through the bundled `tsx` (no build step).
+["…/apps/mcp/bin/mcp.mjs"]`, optional `env`. Install with `pnpm mcp:install`
+in the repo root. There is no build step: `bin/mcp.mjs` bundles `src/index.ts`
+into `dist/` (`bin/bundle.mjs`, ~0.2 s) when a source changed since the last
+start, and reuses the bundle and V8's compile cache otherwise.
 
 ### Environment
 
@@ -234,8 +236,10 @@ through the bundled `tsx` (no build step).
 | `PENPOT_TOKEN`                          | Access token; else `token` from the state file.                                                                                                                                                                                                                       |
 | `PENPOT_TOKEN_KIND`                     | `auto` (default), `personal`, `read-only` (writes refused before anything is sent) or `mcp` (Penpot MCP tokens cannot read files: refused with an explanation).                                                                                                       |
 | `PENPOT_RANDOM_STATE_FILE`              | Another state file (tests, sandboxes).                                                                                                                                                                                                                                |
+| `PENPOT_CACHE_DIR`                      | Files of Penpot's render page kept between sessions (no designs, nothing behind the token; safe to delete). Default `~/.cache/penpot-tools`.                                                                                                                          |
 | `PENPOT_JOURNAL_DIR`, `PENPOT_LOCK_DIR` | Undo journal and lock files. Default `~/.config/penpot-tools/{journal,locks}`.                                                                                                                                                                                        |
 | `PENPOT_EDITOR_RENDERER`                | `wasm` or `svg`: lay out, measure texts and store / read angled gradients as the editor with that renderer does. Default: what the token's profile and the instance say the editor runs ([write-engine.md](../../docs/write-engine.md#which-layout-the-editor-runs)). |
+| `PENPOT_RENDER_GPU`                     | `auto` (default: on Linux with a render device), `on` (also try on macOS and Windows, untested) or `off`: draw renders on the GPU.                                                                                                                                    |
 
 ### Permissions
 
@@ -267,7 +271,7 @@ capped at 8 MB each, 40 MB and 200 in all); its caption names what it does
 not draw as Penpot does (images it could not fetch, masks whose mask layer is
 an image, gradient, text or translucent: drawn as the mask's outline) and
 says a blank area is not proof a layer is empty.
-Install Chromium once: `pnpm exec playwright install chromium`.
+`pnpm mcp:install` installs that Chromium.
 `screenshot: true` on a write renders the boards it touched, cropped to them
 (16px margin) when they are a part of the page.
 
@@ -284,6 +288,12 @@ They cannot be one: the hinting flag is browser wide and changes glyph
 advances (Penpot's exporter renders with it; every measurement is taken
 without it). Each closes after 5 minutes without use and starts again on the
 next call.
+
+GPU: Penpot's wasm renderer draws with WebGL, which headless Chromium runs on
+the CPU by default. On Linux with a render device (`/dev/dri/renderD*`) the
+render browser asks for the GPU, checks that WebGL2 got it, and otherwise
+starts again without it. Pixels differ slightly from a CPU render
+(antialiasing). `PENPOT_RENDER_GPU` changes when it tries.
 
 Prewarm: the first call of a session that will likely want a picture (any
 write tool, `get_screenshot`, `get_html({includeScreenshot:true})`) starts

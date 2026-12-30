@@ -8,8 +8,8 @@ description: Pick and run penpot-tools' local checks for a change, and tell a re
 What each command does and how the live suites are configured:
 [docs/development.md](../../../docs/development.md). CI runs lint, format,
 typecheck, `test:unit` and `test:screenshots` on every PR
-(`.github/workflows/ci.yml`), and the conformance suites when engine paths
-change (`.github/workflows/conformance.yml` lists the paths).
+(`.github/workflows/ci.yml`). The conformance suites against a real Penpot
+run only when someone asks for them (`.github/workflows/conformance.yml`).
 
 ## Pick
 
@@ -37,7 +37,8 @@ Add by what the change touches:
   `pnpm --filter @penpot-tools/mcp exec vitest run src/listing-budget.test.ts`.
   Raise a budget only for a new tool or argument, after moving detail into a
   resource.
-- **Engine paths** (the `paths` of `conformance.yml`):
+- **Conformance, only when the user asks for it** (for a change to the write
+  engine, say in the report that it was not run):
   `pnpm test:conformance --only <suites>` for the touched packages (`--list`
   maps suites to files); the whole set for `penpot-model`, the client, the
   wire or the applier. `components` and `layout` need the dev frontend.

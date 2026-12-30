@@ -208,10 +208,10 @@ ${topicIndex}
 ### patch (edit what you read)
 
 1. \`get_html({ shapeId, editable: true })\` (or no shapeId: the page).
-2. Edit the markup and send it back **with its first line**
-   (\`<!-- penpot file=… page=… target=… rev=… -->\`): it pins the target and the
-   revision you read, so concurrent edits are detected instead of reverted.
-   Anything before that header is ignored (elements there are warned).
+2. Send **its first line** (\`<!-- penpot file=… rev=… -->\`: concurrent edits are
+   detected instead of reverted) and **only the elements you change** below
+   it, each whole with its data-id; the rest stays. New elements go inside
+   their parent; to reparent, send both parents or use \`edit\`.
 3. Unchanged markup = "nothing to write". Only what you changed is written;
    ids, components, comments and prototypes are kept.
 4. After a write, re-read before patching again (new layers get ids, layouts

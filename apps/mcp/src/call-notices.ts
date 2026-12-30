@@ -70,6 +70,11 @@ export function withCallNotices<T>(fn: () => Promise<T>): Promise<T> {
   return scope.run(new CallNotes(), fn);
 }
 
+/** Identity of the current tool call (undefined outside one), to keep per-call state by. */
+export function currentCall(): object | undefined {
+  return scope.getStore();
+}
+
 /** The current call acts on this file (set when its target is resolved). */
 export function noteCallTarget(t: CallTarget): void {
   const notes = scope.getStore();

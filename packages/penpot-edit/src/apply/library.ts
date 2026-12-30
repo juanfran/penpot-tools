@@ -18,6 +18,7 @@ import type {
   MovPageChange,
   RestoreComponentChange,
 } from '@penpot-tools/penpot-model';
+import { cloneFile, writable } from '../clone-file.ts';
 import type { Page, ReplicaFile, Uuid } from '../types.ts';
 import { getChildrenIds, insertAtIndex, ROOT_ID, type Objects } from './util.ts';
 import type { ApplyContext } from './context.ts';
@@ -303,8 +304,14 @@ export function pluginDataTarget(file: ReplicaFile, c: Rec, ctx?: ApplyContext):
 
 /** Penpot: a value assoc-in's `[:plugin-data ns key]`; nil dissoc's the key (the ns map stays). */
 export function applySetPluginData(file: ReplicaFile, c: Rec, ctx: ApplyContext): void {
-  const target = pluginDataTarget(file, c, ctx);
+  let target = pluginDataTarget(file, c, ctx);
   if (!target) return;
+  if (Object.isFrozen(target)) {
+    // a layer other files share: write on a copy, its plugin data too
+    const objects = file.data.pagesIndex[c['pageId'] as string]!.objects as Objects;
+    target = writable(objects, c['objectId'] as string) as Rec;
+    if (target['pluginData']) target['pluginData'] = cloneFile(target['pluginData']);
+  }
   const ns = c['namespace'] as string;
   const key = c['key'] as string;
   if (c['value'] !== null && c['value'] !== undefined) {

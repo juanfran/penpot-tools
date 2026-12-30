@@ -9,6 +9,7 @@
  * `activeThemes` list). Those are reported by `invertChangesWithReport` in
  * `inexact`; `executeWrite` surfaces them as warnings.
  */
+import { shareFile } from './clone-file.ts';
 import type {
   AddObjChange,
   Change,
@@ -70,7 +71,7 @@ export function invertChangesWithReport(
   file: ReplicaFile,
   changes: readonly Change[],
 ): InverseReport {
-  const scratch = structuredClone(file);
+  const scratch = shareFile(file);
   const builder = new InverseBuilder(file);
   for (const c of changes) {
     const finish = builder.prepare(scratch, c);

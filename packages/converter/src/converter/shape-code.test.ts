@@ -97,6 +97,23 @@ describe('stylesToCssClasses', () => {
     expect(css).toBe(`.card { color: red; }\n.card-2 { color: blue; }`);
   });
 
+  it('names each orphan style after the nearest class before it', () => {
+    const html =
+      `<p style="color: gray"></p>` +
+      `<div data-id="a" style="color: red"><p style="margin: 1px"></p><p style="margin: 2px"></p></div>` +
+      `<div data-id="b" style="color: blue"><p style="margin: 3px"></p></div>`;
+    const names = new Map([
+      ['a', 'Card'],
+      ['b', 'Footer'],
+    ]);
+    const { html: out } = stylesToCssClasses(html, 'class', names);
+    expect(out).toBe(
+      `<p class="s-1"></p>` +
+        `<div data-id="a" class="card"><p class="card-text"></p><p class="card-text-2"></p></div>` +
+        `<div data-id="b" class="footer"><p class="footer-text"></p></div>`,
+    );
+  });
+
   it('emits className when targeting JSX', () => {
     const html = `<div data-id="a" style="color: red"></div>`;
     const names = new Map([['a', 'Card']]);

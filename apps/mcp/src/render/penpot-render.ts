@@ -93,6 +93,8 @@ export interface RenderWithPenpotOptions {
   background?: string;
   /** Whole-render deadline. Default 45 s (a cold dev build needs several seconds). */
   timeoutMs?: number;
+  /** The page's layers by id, when the caller has them current: not read again. */
+  pageObjects?: Record<string, PlanShape>;
 }
 
 export interface PenpotRenderResult {
@@ -110,6 +112,9 @@ export interface PenpotRenderResult {
   region?: Box;
   renderer: PenpotRenderer;
   objectIds: string[];
+  /** Said when the size caps shrank the render (not a warning: it is the same every time). */
+  fitNote?: string;
+  /** What may be missing or differ from Penpot; another render may not have it. */
   warnings: string[];
   timings: {
     totalMs: number;
@@ -280,13 +285,16 @@ async function prepareTarget(
 ): Promise<PreparedTarget> {
   const single = opts.objectId ?? (opts.objectIds?.length === 1 ? opts.objectIds[0] : undefined);
   if (single) {
-    const { objects } = await fetchPageObjects(loc, opts.token, opts.fileId, opts.pageId, single);
+    const objects =
+      opts.pageObjects ??
+      (await fetchPageObjects(loc, opts.token, opts.fileId, opts.pageId, single)).objects;
     if (!objects?.[single]) {
       throw new PenpotRenderError('not-found', `Shape ${single} not found on page ${opts.pageId}.`);
     }
     return { objectIds: [single], objects };
   }
-  const { objects } = await fetchPageObjects(loc, opts.token, opts.fileId, opts.pageId);
+  const objects =
+    opts.pageObjects ?? (await fetchPageObjects(loc, opts.token, opts.fileId, opts.pageId)).objects;
   if (!objects?.[ROOT_ID]) {
     throw new PenpotRenderError(
       'not-found',
@@ -501,6 +509,7 @@ async function renderWith(
   const dpr = renderer === 'svg' ? scale : 1;
   const renderScale = renderer === 'wasm' ? wasmRenderScale(scale, ids.length) : 1;
   const rc = await renderBrowser.context(loc, opts.token, dpr);
+  rc.wasm = renderer === 'wasm';
   const query = buildRenderQuery({
     fileId: opts.fileId,
     pageId: opts.pageId,
@@ -512,6 +521,9 @@ async function renderWith(
   // or overflowing children pushed its box past the selrect. With several
   // objects to place, draw them with the SVG renderer first on the same
   // page (same data, ~50 ms), read the viewBoxes, then redraw with wasm.
+  // Not only for the ones that need it: this pass also loads the fonts and
+  // images, and without it Penpot's wasm page left a board blank, or never
+  // finished one, on a page of 8.
   const svgFirst = renderer === 'wasm' && ids.length > 1;
   const svgOffsets = new Map<string, { x: number; y: number }>();
   const firstQuery = svgFirst
@@ -607,10 +619,9 @@ async function renderWith(
     });
     const size = readPngSize(png);
     lap('capture');
+    let fitNote: string | undefined;
     if (fit.fit < 1) {
-      warnings.push(
-        `Shrunk to ${size.width}×${size.height} px (${fit.effectiveScale.toFixed(3)}x) to fit ${limitText(opts)}.`,
-      );
+      fitNote = `Shrunk to ${size.width}×${size.height} px (${fit.effectiveScale.toFixed(3)}x) to fit ${limitText(opts)}.`;
     }
     for (const w of run.tracker.warnings) warnings.push(w);
     if (run.tracker.blockedHosts.size) {
@@ -627,6 +638,7 @@ async function renderWith(
         ? { ...view, x: layout.bounds.x + view.x, y: layout.bounds.y + view.y }
         : undefined,
       content,
+      ...(fitNote ? { fitNote } : {}),
       ...(region ? { region } : {}),
       renderer,
       objectIds: ids,
@@ -972,6 +984,7 @@ async function renderChunk(
   const dpr = renderer === 'svg' ? scale : 1;
   const renderScale = renderer === 'wasm' ? wasmRenderScale(scale, ids.length) : 1;
   const rc = await renderBrowser.context(loc, opts.token, dpr);
+  rc.wasm = renderer === 'wasm';
   const query = buildRenderQuery({
     fileId: opts.fileId,
     pageId: opts.pageId,

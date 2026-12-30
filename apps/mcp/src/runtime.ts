@@ -3,7 +3,7 @@
  *
  * - one `PenpotClient` + `ReplicaStore` per (instance, token): reads and
  *   writes share the decoded file, and a read only refetches when the
- *   file's revision moved (cheap `getRevision` check);
+ *   file's revision moved (cheap `getRevision` check, once per tool call);
  * - one `Journal` (undo) and the lock directory;
  * - read snapshots: the file as `get_html({editable:true})` served it, so a
  *   later `write_markup` patch is planned against what the agent read and
@@ -21,6 +21,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
   applyChanges,
+  shareFile,
   fileLibraries,
   Journal,
   PenpotClient,
@@ -43,6 +44,7 @@ import {
 } from '@penpot-tools/penpot-text';
 import type { Page } from '@penpot-tools/converter/types';
 import {
+  currentCall,
   noteClientUsed,
   noteClientWarning,
   noteFileRead,
@@ -190,13 +192,45 @@ export async function engine(token?: string): Promise<EngineContext> {
   return ctx;
 }
 
-/** A replica store that notes every file read on the current tool call. */
+/**
+ * A replica store that notes every file read on the current tool call, and
+ * asks the backend for a file's revision once per call: a call that reads
+ * the file many times (`get_html` measuring parts) works on one state of it
+ * and pays one round trip. A copy marked stale is still refetched, and a
+ * write asks again under its lock (`revalidate`).
+ */
 class NoticingStore extends ReplicaStore {
   source: ((fileId: string) => FileNoticeSource) | undefined;
 
-  override get(fileId: Uuid, opts?: Parameters<ReplicaStore['get']>[1]): Promise<ReplicaFile> {
+  /** Tool call → file (with or without its tokens source) → its checked read. */
+  private readonly checked = new WeakMap<object, Map<string, Promise<ReplicaFile>>>();
+
+  override async get(
+    fileId: Uuid,
+    opts: Parameters<ReplicaStore['get']>[1] = {},
+  ): Promise<ReplicaFile> {
     if (this.source) noteFileRead(fileId, this.source(fileId));
-    return super.get(fileId, opts);
+    const call = currentCall();
+    if (!call) return super.get(fileId, opts);
+    let reads = this.checked.get(call);
+    if (!reads) this.checked.set(call, (reads = new Map()));
+    const whole = fileId;
+    const own = `${fileId}|own`;
+    const key = opts.tokenSource === false ? own : whole;
+    if (!opts.force && !opts.revalidate) {
+      // a read that also checked the tokens source covers one that skips it
+      const earlier = reads.get(whole) ?? reads.get(key);
+      if (earlier) {
+        await earlier;
+        return super.get(fileId, { ...opts, skipRevisionCheck: true });
+      }
+    }
+    const read = super.get(fileId, opts);
+    reads.set(key, read);
+    read.catch(() => {
+      if (reads.get(key) === read) reads.delete(key);
+    });
+    return read;
   }
 }
 
@@ -504,7 +538,7 @@ function touch<V>(map: Map<string, V>, key: string, value: V): void {
  */
 export function rememberRead(file: ReplicaFile): string {
   const key = snapKey(file.id, file.revn);
-  touch(snapshots, key, snapshots.get(key) ?? structuredClone(file));
+  touch(snapshots, key, snapshots.get(key) ?? shareFile(file));
   return randomBytes(4).toString('hex');
 }
 
@@ -538,7 +572,7 @@ export function advanceMarkupSnapshot(
   changes: readonly Change[],
 ): void {
   const from = readSnapshot(fileId, revn, readId) ?? base;
-  const next = structuredClone(from);
+  const next = shareFile(from);
   try {
     applyChanges(next, structuredClone(changes as Change[]));
     touch(patched, readId, next);

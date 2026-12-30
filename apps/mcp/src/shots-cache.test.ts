@@ -6,7 +6,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineContext } from './runtime.ts';
 
-const renders = vi.hoisted(() => ({ count: 0 }));
+const renders = vi.hoisted(() => ({
+  count: 0,
+  extra: {} as { fitNote?: string; warnings?: string[] },
+}));
 
 vi.mock('./render/capabilities.ts', () => ({
   canRenderWithPenpot: async () => ({ ok: true }),
@@ -31,6 +34,7 @@ vi.mock('./render/penpot-render.ts', () => ({
       objectIds: [],
       warnings: [],
       timings: { totalMs: 1234, warm: true, phases: {} },
+      ...renders.extra,
     };
   },
 }));
@@ -52,6 +56,7 @@ function ctx(revn: { n: number }): EngineContext {
 beforeEach(() => {
   clearShotCache();
   renders.count = 0;
+  renders.extra = {};
 });
 
 describe('render cache', () => {
@@ -77,5 +82,20 @@ describe('render cache', () => {
     // and is cached at that revision in turn
     await takeShot(req);
     expect(renders.count).toBe(5);
+  });
+
+  it('keeps a render shrunk to fit, not one with warnings', async () => {
+    const req = { ctx: ctx({ n: 1 }), fileId: 'f', pageId: 'p', ids: ['a'] };
+    renders.extra = { fitNote: 'Shrunk to 1×1 px (0.500x) to fit maxWidth 1.' };
+    const first = await takeShot(req);
+    expect(first.caption).toContain('Shrunk to 1×1 px');
+    expect((await takeShot(req)).caption).toContain('same render as before');
+    expect(renders.count).toBe(1);
+
+    renders.extra = { warnings: ['Font "X" failed to load in the Penpot render.'] };
+    const other = { ...req, ids: ['b'] };
+    expect((await takeShot(other)).caption).toContain('Font "X" failed');
+    await takeShot(other);
+    expect(renders.count).toBe(3);
   });
 });

@@ -28,11 +28,26 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function transport(token: string): CommentTransport {
+function transport(token: string, threads?: FileThreads): CommentTransport {
   return {
-    getThreads: (fileId) => fetchCommentThreads(token, fileId),
+    getThreads: (fileId) => threads ?? fetchCommentThreads(token, fileId),
     getComments: (threadId) => fetchComments(token, threadId),
   };
+}
+
+/** Every thread of a file, asked for before the page is known. */
+export type FileThreads = Promise<CommentThread[]>;
+
+/**
+ * Ask for the threads of `fileId` beside the read that finds the call's page.
+ * Undefined without a `fileId` argument: that read says which file it is.
+ */
+export function startFileThreads(token: string, fileId?: string): FileThreads | undefined {
+  if (!fileId) return undefined;
+  const threads = fetchCommentThreads(token, fileId);
+  // a failure is told by `loadPageThreads`, which may never be reached
+  threads.catch(() => undefined);
+  return threads;
 }
 
 export type ThreadsResult = { threads: CommentThread[] } | { error: string };
@@ -45,10 +60,10 @@ export function loadPageThreads(
   token: string,
   fileId: string,
   pageId: string,
-  options: { includeResolved?: boolean } = {},
+  options: { includeResolved?: boolean; threads?: FileThreads | undefined } = {},
 ): Promise<ThreadsResult> {
   return withTimeout(
-    fetchPageThreads(transport(token), fileId, pageId, options),
+    fetchPageThreads(transport(token, options.threads), fileId, pageId, options),
     THREADS_TIMEOUT_MS,
     'Loading comment threads',
   ).then(

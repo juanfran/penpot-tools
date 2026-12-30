@@ -14,11 +14,13 @@
  * Speed: one pre-loaded ("warm") `render.html?route=none` page per context,
  * so a render only pays for the page data, fonts and drawing; and an
  * in-memory cache of immutable responses (font files, stored assets,
- * versioned build files, the wasm binary after revalidation).
+ * versioned build files, the wasm binary after revalidation), the files of
+ * the page itself also on disk between sessions (`disk-cache.ts`).
  */
 import { createHash } from 'node:crypto';
 import type { BrowserContext, Page, Route } from 'playwright';
-import { sharedChromium, type Browser } from '@penpot-tools/chromium';
+import { sharedChromium, type Browser, type SharedChromium } from '@penpot-tools/chromium';
+import { DiskCache } from './disk-cache.ts';
 import {
   cachePolicyFor,
   classifyRequest,
@@ -26,7 +28,7 @@ import {
   type CachePolicy,
   type PenpotLocation,
 } from './plan.ts';
-import { callInPage, MODULE_READY_SOURCE } from './page-scripts.ts';
+import { callInPage, COMPILE_WASM_SOURCE, MODULE_READY_SOURCE } from './page-scripts.ts';
 
 /**
  * Same flag Penpot's exporter launches Chromium with: fractional glyph
@@ -34,6 +36,14 @@ import { callInPage, MODULE_READY_SOURCE } from './page-scripts.ts';
  * html-to-penpot's measurement (default flags).
  */
 export const CHROMIUM_ARGS = ['--font-render-hinting=none'];
+
+/**
+ * The browser renders, previews and image work share, on the GPU when the
+ * machine has one that works: Penpot's wasm renderer draws with WebGL.
+ */
+export function renderChromium(name: string): SharedChromium {
+  return sharedChromium({ name, args: CHROMIUM_ARGS, gpu: true });
+}
 const VIEWPORT = { width: 1920, height: 1080 };
 const MAX_CONTEXTS = 4;
 const MAX_CACHE_BYTES = 256 * 1024 * 1024;
@@ -98,6 +108,9 @@ function validatorOf(headers: Record<string, string>): string {
   ].join('|');
 }
 
+/** The render page's own files, the same for every instance version, token and context. */
+const pageFiles = new DiskCache();
+
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const STRIP_ON_REDIRECT = new Set(['authorization', 'cookie', 'x-client']);
 
@@ -112,6 +125,8 @@ export class RenderContext {
   private warmPage: Promise<Page> | null = null;
   private readonly cache = new ResponseCache();
   private closed = false;
+  /** Whether the next page will likely draw with Penpot's wasm renderer: as the last one did. */
+  wasm = true;
 
   constructor(
     readonly context: BrowserContext,
@@ -159,6 +174,14 @@ export class RenderContext {
           return;
         }
       }
+      // never what the token gives access to
+      const onDisk = cachePolicy === 'immutable' && policy !== 'auth' && !this.isAssetUrl(url);
+      const kept = onDisk ? await pageFiles.get(url) : undefined;
+      if (kept) {
+        this.cache.set(url, { status: 200, ...kept, validator: validatorOf(kept.headers) });
+        await route.fulfill({ status: 200, ...kept });
+        return;
+      }
       if (cachePolicy === 'none' && !this.isAssetUrl(url)) {
         await route.continue(policy === 'auth' ? { headers } : undefined);
         return;
@@ -191,6 +214,7 @@ export class RenderContext {
           body,
           validator: validatorOf(response.headers()),
         });
+        if (onDisk) pageFiles.put(url, { headers: resHeaders, body });
       }
       await route.fulfill({ status: response.status(), headers: resHeaders, body });
     } catch {
@@ -247,6 +271,7 @@ export class RenderContext {
       if (!res || !res.ok()) throw new Error(`render.html → HTTP ${res?.status() ?? '?'}`);
       const ready = await callInPage(page, MODULE_READY_SOURCE);
       if (!ready) throw new Error('render module not ready');
+      if (this.wasm) await callInPage(page, COMPILE_WASM_SOURCE).catch(() => undefined);
       return page;
     } catch (err) {
       await page.close().catch(() => undefined);
@@ -275,7 +300,7 @@ function tokenKey(token: string): string {
  * (5 min); the contexts, warm pages and response caches go with it.
  */
 class RenderBrowser {
-  private readonly chromium = sharedChromium({ name: 'penpot render', args: CHROMIUM_ARGS });
+  private readonly chromium = renderChromium('penpot render');
   private contexts = new Map<string, Promise<RenderContext>>();
 
   constructor() {
@@ -293,7 +318,7 @@ class RenderBrowser {
     } catch (err) {
       throw new PenpotRenderError(
         'browser-unavailable',
-        `Could not start headless Chromium (run \`pnpm exec playwright install chromium\`): ${
+        `Could not start headless Chromium (run \`pnpm --filter @penpot-tools/mcp exec playwright install --only-shell chromium\` in the penpot-tools folder): ${
           err instanceof Error ? err.message : String(err)
         }`,
         { cause: err },

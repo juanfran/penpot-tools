@@ -39,6 +39,34 @@ export const MODULE_READY_SOURCE = `async () => {
 }`;
 
 /**
+ * Compile Penpot's wasm renderer on a waiting page, so the render that takes
+ * the page only instantiates it. Penpot's module fetches the binary and calls
+ * \`WebAssembly.instantiateStreaming\`: for that URL both are answered from the
+ * compiled module, everything else goes through. Resolves to false when the
+ * page has no such module; the render then compiles it as always.
+ */
+export const COMPILE_WASM_SOURCE = `async () => {
+  const map = document.querySelector('script[type=importmap]');
+  const js = map && (JSON.parse(map.textContent).imports || {})['./js/render-wasm.js'];
+  if (!js || !js.includes('render-wasm.js')) return false;
+  const abs = (u) => new URL(typeof u === 'string' ? u : u.url || String(u), location.href).href;
+  const wasm = abs(js.replace('render-wasm.js', 'render-wasm.wasm'));
+  await import('./js/render-wasm.js');
+  const module = await WebAssembly.compileStreaming(fetch(wasm));
+  const fetched = new Response(null);
+  const realFetch = window.fetch;
+  const realInstantiate = WebAssembly.instantiateStreaming;
+  window.fetch = function (input, init) {
+    return abs(input) === wasm ? Promise.resolve(fetched) : realFetch.call(window, input, init);
+  };
+  WebAssembly.instantiateStreaming = async (source, imports) =>
+    (await source) === fetched
+      ? { module, instance: await WebAssembly.instantiate(module, imports) }
+      : realInstantiate.call(WebAssembly, source, imports);
+  return true;
+}`;
+
+/**
  * Progress of the render: how many of the requested objects are in the DOM
  * as `tag` (\`svg\`, or \`canvas\` whose id the wasm renderer only sets
  * after drawing), and Penpot's own error text when its render route failed.

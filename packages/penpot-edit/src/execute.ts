@@ -10,6 +10,7 @@
  * With `dryRun` the plan is applied to a copy only and the resulting file is
  * returned in `preview`; nothing is locked, sent or journaled.
  */
+import { shareFile } from './clone-file.ts';
 import { randomUUID } from 'node:crypto';
 import * as model from '@penpot-tools/penpot-model';
 import type { Change } from '@penpot-tools/penpot-model';
@@ -251,7 +252,8 @@ async function executeLockedBody(
   let lock: FileLock | null = null;
   if (!dryRun && args.lock !== false) lock = await acquireFileLock(fileId, args.lock || {});
   try {
-    const replica = await store.get(fileId);
+    // Under the lock: the revision the plan is checked against is the backend's now.
+    const replica = await store.get(fileId, { revalidate: true });
     const warnings: string[] = [];
 
     // 1. preconditions ----------------------------------------------------
@@ -395,7 +397,7 @@ async function executeLockedBody(
         for (const w of lay.warnings) if (!engineWarnings.includes(w)) engineWarnings.push(w);
         if (lay.added.length) {
           if (round > 0) {
-            syncBase = structuredClone(replica);
+            syncBase = shareFile(replica);
             applyChanges(syncBase, changes);
             syncInput = lay.added;
           }
@@ -775,7 +777,7 @@ async function remeasureSubtrees(
     );
     return { ...out, texts };
   }
-  const post = structuredClone(file);
+  const post = shareFile(file);
   applyChanges(post, changes);
   for (const t of targets) {
     const r = await reflowBoards(post, t.pageId, t.ids, {

@@ -20,6 +20,7 @@
  * layout board are returned as they are without copying the file (fast
  * path).
  */
+import { cloneFile, shareFile } from '../clone-file.ts';
 import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
 import {
   deepEqual,
@@ -348,7 +349,7 @@ export async function withLayout(
   // State before the seed changes (for deletions / moves out of a board).
   const seedStart = changes.length - seedChanges.length;
   b.emit(...changes.slice(0, seedStart));
-  const pre = seedStart > 0 ? structuredClone(b.scratch) : file;
+  const pre = seedStart > 0 ? cloneFile(b.scratch) : file;
   if (!preForSeeds && skip(pre)) return unchanged();
   b.emit(...changes.slice(seedStart));
   const post = b.scratch;
@@ -402,7 +403,7 @@ export async function reflowBoards(
   boardIds: readonly Uuid[],
   opts: LayoutPassOptions = {},
 ): Promise<LayoutPassResult> {
-  const post = structuredClone(file);
+  const post = cloneFile(file);
   const objects = objectsOf(post, pageId);
   const work = new LayoutWork(objects, reflowOptions(opts, file));
   const seeds: Uuid[] = [];
@@ -582,7 +583,7 @@ export function pruneNoopChanges(
   engine: ReadonlySet<Change>,
   apply: (f: ReplicaFile, cs: readonly Change[]) => void,
 ): PruneResult {
-  const post = structuredClone(file);
+  const post = shareFile(file);
   apply(post, changes);
   const planned = new Set<string>();
   // Shapes the plan adds under an id that already existed (a swap keeps the

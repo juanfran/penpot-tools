@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { makeRootFrame } from '../apply/library.ts';
 import { ROOT_ID } from '../apply/util.ts';
+import { cloneFile } from '../clone-file.ts';
 import type { ReplicaFile, Shape, Uuid } from '../types.ts';
 
 export { ROOT_ID };
@@ -125,10 +126,7 @@ export function makeFile(opts: FileOpts = {}): ReplicaFile & { pageId: Uuid } {
 
 /** Put `shapes` straight into the page (parents first), wiring parent `shapes` lists. */
 export function seed(file: ReplicaFile, pageId: Uuid, shapes: Shape[]): void {
-  const objects = file.data.pagesIndex[pageId]!.objects as unknown as Record<
-    string,
-    Record<string, unknown>
-  >;
+  const objects = objectsOf(file, pageId);
   for (const s of shapes) {
     objects[s.id] = structuredClone(s) as unknown as Record<string, unknown>;
     const parent = objects[s.parentId];
@@ -139,12 +137,15 @@ export function seed(file: ReplicaFile, pageId: Uuid, shapes: Shape[]): void {
   }
 }
 
+/** The page's layers, for a test to read or write on: ones a plan left shared are copied. */
 export function objectsOf(
   file: ReplicaFile,
   pageId: Uuid,
 ): Record<string, Record<string, unknown>> {
-  return file.data.pagesIndex[pageId]!.objects as unknown as Record<
+  const objects = file.data.pagesIndex[pageId]!.objects as unknown as Record<
     string,
     Record<string, unknown>
   >;
+  for (const [id, o] of Object.entries(objects)) if (Object.isFrozen(o)) objects[id] = cloneFile(o);
+  return objects;
 }

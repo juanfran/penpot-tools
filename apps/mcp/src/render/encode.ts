@@ -3,8 +3,7 @@
  * the canvas encoder of the render browser (no image dependency). JPEG has
  * no alpha: transparent pixels go on white. Quality 0.9.
  */
-import { sharedChromium } from '@penpot-tools/chromium';
-import { CHROMIUM_ARGS } from './browser.ts';
+import { renderChromium } from './browser.ts';
 import { callInPage } from './page-scripts.ts';
 
 export type RasterFormat = 'png' | 'jpeg' | 'webp';
@@ -27,7 +26,7 @@ export function rasterFormatOf(path: string): RasterFormat | undefined {
   return undefined;
 }
 
-const chromium = sharedChromium({ name: 'image encoder', args: CHROMIUM_ARGS });
+const chromium = renderChromium('image encoder');
 
 const ENCODE_SOURCE = `async ([b64, type, quality]) => {
   const img = new Image();

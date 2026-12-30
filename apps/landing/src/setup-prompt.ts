@@ -96,9 +96,8 @@ export function setupPrompt(client: Client): string {
 2. Download and install penpot-tools in my home folder:
    git clone ${REPO} ~/penpot-tools
    cd ~/penpot-tools
-   pnpm install
-   pnpm --filter @penpot-tools/mcp exec playwright install chromium
-   If ~/penpot-tools already exists, run git pull and pnpm install in it instead.
+   pnpm mcp:install
+   The last command installs only what the server needs, plus a headless browser for screenshots. If ~/penpot-tools already exists, run git pull and pnpm mcp:install in it instead.
 
 3. Ask me which Penpot I use: design.penpot.app (the usual one) or my company's own. If it's my company's, ask me for the address I open it at and keep only the start of it (for example https://penpot.mycompany.com).
 

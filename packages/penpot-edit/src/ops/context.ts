@@ -4,6 +4,7 @@
  * an op) sees the result of the previous ones. `finalizePlan` then turns the
  * collected changes into a {@link WritePlan} against the untouched original.
  */
+import { cloneFile } from '../clone-file.ts';
 import { randomUUID } from 'node:crypto';
 import {
   noteStoredShapeAttrs,
@@ -99,7 +100,7 @@ export class PlanContext {
     readonly pageId: Uuid,
     opts: { newId?: () => Uuid } = {},
   ) {
-    this.work = structuredClone(original);
+    this.work = cloneFile(original);
     this.newId = opts.newId ?? (() => randomUUID() as Uuid);
     if (pageId && !original.data.pagesIndex[pageId]) {
       throw new PlanError([`page ${pageId} not found in file "${original.name}"`]);

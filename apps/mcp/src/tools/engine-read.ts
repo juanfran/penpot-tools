@@ -250,7 +250,7 @@ export async function editableMarkup(args: {
   // Header first and the prose in a comment: the whole text is the markup
   // write_markup takes back, as is.
   const about = [
-    `Editable markup of ${what} · revn ${file.revn}. Edit and send all of it to write_markup (keep the header and data-id; new elements have none). Dialect: penpot://write-guide.`,
+    `Editable markup of ${what} · revn ${file.revn}. Send write_markup the header line and only the elements you change, each whole with its data-id (new elements have none, inside their parent); all of it works too. One text or style: edit set is shorter. Dialect: penpot://write-guide.`,
     ...(note ? [`note: ${note}`] : []),
   ]
     .join(' ')

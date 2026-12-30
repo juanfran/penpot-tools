@@ -20,6 +20,7 @@ import {
   type ReplicaFile,
   type Uuid,
   type WritePlan,
+  shareFile,
   writeRenderer,
 } from '@penpot-tools/penpot-edit';
 import {
@@ -460,7 +461,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
       let base = current;
       if (header.rev !== undefined) {
         const snap = readSnapshot(ids.fileId, header.rev, header.read);
-        if (snap) base = withUploads(structuredClone(snap));
+        if (snap) base = withUploads(shareFile(snap));
         else if (header.rev !== current.revn)
           return fail(
             `write_markup: markup is stale: it was read at revn ${header.rev}, the file is at ${current.revn}, and that read is not kept by this server (another session, a restart, or too old). Planning it against the current file could revert changes made since, so nothing was written. Re-read with get_html({editable:true}) and redo the edits on the fresh markup.`,

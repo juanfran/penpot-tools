@@ -734,10 +734,11 @@ export function stylesToCssClasses(
   // preceding `class="…"` (the wrapping shape's class), e.g. `<p>` inside
   // `<div class="cancel">` becomes `class="cancel-text"`. Falls through to
   // `s-N` only when there's no parent class to anchor on.
+  const precedingClass = precedingClassFinder(next);
   next = next.replace(STYLE_ATTR_RE, (_match, declarations: string, offset: number) => {
     const decoded = compactDeclarations(decodeEntities(declarations), tagAt(next, offset));
     if (!decoded) return '';
-    const parent = findPrecedingClass(next, offset);
+    const parent = precedingClass(offset);
     const cls = take(decoded, parent ? `${parent}-text` : null);
     return ` ${classAttr}="${cls}"`;
   });
@@ -745,27 +746,23 @@ export function stylesToCssClasses(
   return { html: next, css: rules.join('\n'), classByShapeId };
 }
 
-const CLASS_ATTR_RE = /class(?:Name)?="([^"]+)"/g;
-
 /**
- * Walk backwards from `offset` to find the most recent `class="…"` /
- * `className="…"` attribute — used by the orphan-style pass to derive a
- * `${parent}-text` class for `<p>` / `<span>` leaves.
- *
- * `String.matchAll` would fully scan the prefix on every leaf; for our
- * input sizes (a single shape's HTML, a few KB) that's fine. Switch to a
- * single sweep with offset-aware bookkeeping if profiling ever points
- * here.
+ * Finds the most recent `class="…"` / `className="…"` before an offset of
+ * `html`: the orphan-style pass derives a `${parent}-text` class from it for
+ * `<p>` / `<span>` leaves. Offsets must not go backwards (they come from one
+ * `replace`): the markup is swept once, not once per leaf.
  */
-function findPrecedingClass(html: string, offset: number): string | null {
+function precedingClassFinder(html: string): (offset: number) => string | null {
+  const re = /class(?:Name)?="([^"]+)"/g;
   let last: string | null = null;
-  CLASS_ATTR_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = CLASS_ATTR_RE.exec(html)) !== null) {
-    if (m.index >= offset) break;
-    last = m[1] ?? null;
-  }
-  return last;
+  let ahead = re.exec(html);
+  return (offset) => {
+    while (ahead && ahead.index < offset) {
+      last = ahead[1] ?? null;
+      ahead = re.exec(html);
+    }
+    return last;
+  };
 }
 
 /**

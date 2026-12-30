@@ -708,14 +708,14 @@ export interface StdioTestServer {
 }
 
 /**
- * Run the real entry point (`src/index.ts` through tsx) as a child process
- * over stdio, with `env` on top of a minimal environment. Slower (~1-2 s to
- * boot) but exercises `index.ts` exactly as an MCP client would.
+ * Run the real entry point (`bin/mcp.mjs`) as a child process
+ * over stdio, with `env` on top of a minimal environment. Slower to
+ * boot, but exercises the bundle and `index.ts` exactly as an MCP client would.
  */
 export async function spawnStdioServer(env: Record<string, string>): Promise<StdioTestServer> {
   const transport = new StdioClientTransport({
-    command: join(MCP_ROOT, 'node_modules', '.bin', 'tsx'),
-    args: [join(MCP_ROOT, 'src', 'index.ts')],
+    command: process.execPath,
+    args: [join(MCP_ROOT, 'bin', 'mcp.mjs')],
     cwd: MCP_ROOT,
     env: {
       PATH: process.env['PATH'] ?? '',

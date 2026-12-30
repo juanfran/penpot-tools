@@ -12,6 +12,7 @@
     "test:conformance": "node scripts/test-conformance.mjs",
     "test:screenshots": "node scripts/test-screenshots.mjs",
     "penpot:docker": "node scripts/penpot-docker.mjs",
+    "mcp:install": "pnpm install --prod --filter @penpot-tools/mcp... --config.confirmModulesPurge=false && pnpm --filter @penpot-tools/mcp exec playwright install --only-shell chromium",
     "viewer-dev": "pnpm --filter viewer dev",
     "penpot-to-html": "pnpm --filter @penpot-tools/converter penpot-to-html",
     "lint": "oxlint .",

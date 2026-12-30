@@ -14,6 +14,7 @@
  *   keep contexts or pages around drop them in `onClose`.
  */
 import { chromium, type Browser } from 'playwright';
+import { gpuLauncher, type Launch } from './gpu.ts';
 
 export type { Browser } from 'playwright';
 
@@ -21,15 +22,19 @@ export type { Browser } from 'playwright';
 export const DEFAULT_IDLE_CLOSE_MS = 5 * 60_000;
 
 /** Starts Chromium with these flags (headless). Injectable for tests. */
-export type ChromiumLauncher = (args: string[]) => Promise<Browser>;
+export type ChromiumLauncher = (args: string[], gpu: boolean) => Promise<Browser>;
 
-const defaultLauncher: ChromiumLauncher = (args) => chromium.launch({ headless: true, args });
+const launchPlain: Launch = (args) => chromium.launch({ headless: true, args });
+const launchOnGpu = gpuLauncher(launchPlain);
+const defaultLauncher: ChromiumLauncher = (args, gpu) => (gpu ? launchOnGpu : launchPlain)(args);
 
 export interface SharedChromiumOptions {
   /** Who uses it (diagnostics only). */
   name: string;
   /** Chromium command-line flags. Different flags, different browser. */
   args?: readonly string[];
+  /** Draw on the machine's GPU if it has one that works (`gpu.ts`). */
+  gpu?: boolean;
 }
 
 /** One running (or launchable) browser for one set of flags. */
@@ -41,6 +46,7 @@ class Host {
 
   constructor(
     readonly args: readonly string[],
+    private gpu: boolean,
     private readonly pool: ChromiumPool,
   ) {}
 
@@ -50,9 +56,12 @@ class Host {
 
   launch(): Promise<Browser> {
     if (!this.browser) {
-      const launching = this.pool.launcher([...this.args]).then((b) => {
+      const launching = this.pool.launcher([...this.args], this.gpu).then((b) => {
         b.on('disconnected', () => {
-          if (this.browser === launching) this.dropped();
+          if (this.browser !== launching) return;
+          // It crashed; a driver may be why, so the next one draws on the CPU.
+          this.gpu = false;
+          this.dropped();
         });
         return b;
       });
@@ -207,11 +216,11 @@ export class ChromiumPool {
     public idleCloseMs = DEFAULT_IDLE_CLOSE_MS,
   ) {}
 
-  user({ name, args = [] }: SharedChromiumOptions): SharedChromium {
-    const key = JSON.stringify([...args].sort());
+  user({ name, args = [], gpu = false }: SharedChromiumOptions): SharedChromium {
+    const key = JSON.stringify([gpu, ...[...args].sort()]);
     let host = this.hosts.get(key);
     if (!host) {
-      host = new Host([...args], this);
+      host = new Host([...args], gpu, this);
       this.hosts.set(key, host);
     }
     return new SharedChromium(host, name);

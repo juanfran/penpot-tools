@@ -55,6 +55,13 @@ export interface ReplicaStoreOptions {
   maxAgeMs?: number;
 }
 
+export interface ReplicaGetOptions {
+  force?: boolean;
+  skipRevisionCheck?: boolean;
+  revalidate?: boolean;
+  tokenSource?: boolean;
+}
+
 export type LaggedEntry = UpdateFileResponse['lagged'][number];
 
 export interface IngestResult {
@@ -94,23 +101,22 @@ export class ReplicaStore {
    * Current replica: revision check, refetch only if the revn moved. A file
    * whose tokens come from a linked library (`data.tokensSource`) gets that
    * library's token library attached (`tokenSources`), checked the same way;
-   * `tokenSource: false` skips it.
+   * `tokenSource: false` skips it. `revalidate`: ask the backend even where
+   * a recent check would do (`maxAgeMs`, or a subclass that remembers them).
    */
-  async get(
-    fileId: Uuid,
-    opts: { force?: boolean; skipRevisionCheck?: boolean; tokenSource?: boolean } = {},
-  ): Promise<ReplicaFile> {
+  async get(fileId: Uuid, opts: ReplicaGetOptions = {}): Promise<ReplicaFile> {
     const file = await this.getOwn(fileId, opts);
     return opts.tokenSource === false ? file : this.attachTokenSource(file, opts);
   }
 
   private async getOwn(
     fileId: Uuid,
-    opts: { force?: boolean; skipRevisionCheck?: boolean },
+    opts: Pick<ReplicaGetOptions, 'force' | 'skipRevisionCheck' | 'revalidate'>,
   ): Promise<ReplicaFile> {
     const entry = this.entries.get(fileId);
     if (entry && !entry.stale && !opts.force) {
-      const fresh = this.opts.maxAgeMs && Date.now() - entry.fetchedAt < this.opts.maxAgeMs;
+      const fresh =
+        !opts.revalidate && this.opts.maxAgeMs && Date.now() - entry.fetchedAt < this.opts.maxAgeMs;
       if (opts.skipRevisionCheck || fresh) return entry.file;
       const { revn } = await this.client.getRevision(fileId);
       if (revn === entry.file.revn) {
@@ -129,13 +135,16 @@ export class ReplicaStore {
    */
   private async attachTokenSource(
     file: ReplicaFile,
-    opts: { skipRevisionCheck?: boolean },
+    opts: Pick<ReplicaGetOptions, 'skipRevisionCheck' | 'revalidate'>,
   ): Promise<ReplicaFile> {
     const id = tokensSourceId(file);
     if (!id) return file;
     const known = file.tokenSources?.[id];
     try {
-      const lib = await this.getOwn(id, { skipRevisionCheck: opts.skipRevisionCheck });
+      const lib = await this.getOwn(id, {
+        skipRevisionCheck: opts.skipRevisionCheck,
+        revalidate: opts.revalidate,
+      });
       if (!known || known.error || known.revn !== lib.revn) rememberTokenSource(file, lib);
     } catch (err) {
       rememberTokenSource(file, {

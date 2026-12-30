@@ -4,6 +4,7 @@
  * the inverse (journal / undo), what Penpot would skip, data-loss hazards and
  * structural problems of the result.
  */
+import { shareFile } from './clone-file.ts';
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges, type ApplyReport } from './apply/index.ts';
 import { containerObjects } from './apply/shapes.ts';
@@ -37,7 +38,7 @@ export function simulate(
   changes: readonly Change[],
   opts: SimulateOptions = {},
 ): Simulation {
-  const post = structuredClone(file);
+  const post = shareFile(file);
   const builder = new InverseBuilder(file);
   const hazards: string[] = [];
   const report: ApplyReport = { skipped: [], approximate: [] };
