@@ -296,7 +296,7 @@ function hasVisibleShadow(s: Shape): boolean {
 }
 
 function hasVisibleBlur(s: Shape): boolean {
-  return !!s.blur && !s.blur.hidden && !!s.blur.value;
+  return [s.blur, s.backgroundBlur].some((b) => !!b && !b.hidden && !!b.value);
 }
 
 /** Every visible descendant (stroke included) inside `box`, so clipping it changes nothing. */

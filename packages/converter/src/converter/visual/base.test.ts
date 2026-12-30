@@ -53,6 +53,15 @@ describe('baseStyles', () => {
     ).toContain('filter: blur(8px);');
   });
 
+  it('includes the background blur, with a layer blur or alone', () => {
+    const backgroundBlur = { type: 'background-blur', value: 12, hidden: false } as const;
+    const blur = { type: 'layer-blur', value: 2, hidden: false } as const;
+    expect(baseStyles(makeShape({ backgroundBlur }), ctx)).toBe('backdrop-filter: blur(12px);');
+    const both = baseStyles(makeShape({ blur, backgroundBlur }), ctx);
+    expect(both).toContain('filter: blur(2px);');
+    expect(both).toContain('backdrop-filter: blur(12px);');
+  });
+
   it('includes shadow as box-shadow style', () => {
     const result = baseStyles(
       makeShape({

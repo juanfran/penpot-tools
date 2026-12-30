@@ -296,7 +296,7 @@ function standalone(objects: Record<string, Shape>, id: string): string | undefi
     (s['opacity'] !== undefined && s['opacity'] !== 1) ||
     (s['blendMode'] && s['blendMode'] !== 'normal') ||
     !hidden(s['shadow']) ||
-    (s['blur'] && !(s['blur'] as Record<string, unknown>)['hidden'])
+    ['blur', 'backgroundBlur'].some((k) => s[k] && !(s[k] as Record<string, unknown>)['hidden'])
   )
     return undefined;
   const pick = (keys: string[]) =>
@@ -650,8 +650,10 @@ function inexact(s: Record<string, unknown>, root: boolean): string | undefined 
   const on = (list: unknown) =>
     ((list as Array<Record<string, unknown>> | undefined) ?? []).some((x) => !x['hidden']);
   if (on(s['shadow'])) return 'a shadow';
-  const blur = s['blur'] as Record<string, unknown> | undefined;
-  if (blur && !blur['hidden'] && Number(blur['value'] ?? 0) > 0) return 'a blur';
+  for (const k of ['blur', 'backgroundBlur']) {
+    const blur = s[k] as Record<string, unknown> | undefined;
+    if (blur && !blur['hidden'] && Number(blur['value'] ?? 0) > 0) return 'a blur';
+  }
   if (s['blendMode'] && s['blendMode'] !== 'normal') return 'a blend mode';
   if (type === 'group' && s['maskedGroup']) return 'a mask';
   const fills = (s['fills'] as Array<Record<string, unknown>> | undefined) ?? [];

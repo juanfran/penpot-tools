@@ -280,6 +280,7 @@ export function renderPath(shape: PathShape, ctx: ConverterContext): string {
     blendModeToStyle(shape.blendMode),
     hiddenToStyle(shape.hidden),
     blurToStyle(shape.blur),
+    blurToStyle(shape.backgroundBlur),
     radiusToStyle(shape),
     shadowsToStyle(shape.shadow),
   );

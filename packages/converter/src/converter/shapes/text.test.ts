@@ -187,6 +187,11 @@ describe('renderParagraph', () => {
     expect(html).toContain('<span');
   });
 
+  it('right-to-left paragraphs carry their direction', () => {
+    expect(renderParagraph(makeParagraph({ textDirection: 'rtl' }))).toContain('direction: rtl;');
+    expect(renderParagraph(makeParagraph({ textDirection: 'ltr' }))).not.toContain('direction');
+  });
+
   it('applies paragraph-level font size as style', () => {
     const html = renderParagraph(makeParagraph({ fontSize: '20' }));
     expect(html).toContain('font-size: 20px;');

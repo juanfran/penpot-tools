@@ -13,6 +13,7 @@ export function baseStyles(shape: ShapeCommon, ctx: ConverterContext): string {
     blendModeToStyle(shape.blendMode),
     hiddenToStyle(shape.hidden),
     blurToStyle(shape.blur),
+    blurToStyle(shape.backgroundBlur),
     radiusToStyle(shape),
     shadowsToStyle(shape.shadow),
     combinedTransformStyle(shape, ctx),
@@ -30,6 +31,7 @@ export function baseStylesNoTransform(shape: ShapeCommon, _ctx: ConverterContext
     blendModeToStyle(shape.blendMode),
     hiddenToStyle(shape.hidden),
     blurToStyle(shape.blur),
+    blurToStyle(shape.backgroundBlur),
     radiusToStyle(shape),
     shadowsToStyle(shape.shadow),
   );
