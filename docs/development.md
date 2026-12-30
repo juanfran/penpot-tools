@@ -49,6 +49,8 @@ There is no npm token anywhere: npm trusts this repository's `ci.yml` ([trusted 
 npx -y npm@latest trust github penpot-tools-mcp --repo juanfran/penpot-tools --file ci.yml --allow-publish
 ```
 
+npm drops that permission if nothing is published with it in 2 days: raise `version` in `apps/mcp/package.json` to publish at once.
+
 To take back a bad version: `npm deprecate penpot-tools-mcp@<version> "<why>"` and `npm dist-tag add penpot-tools-mcp@<good version> latest`, then fix it on `main`.
 
 ## Verifying MCP writes in Penpot

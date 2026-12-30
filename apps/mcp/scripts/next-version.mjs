@@ -1,8 +1,9 @@
 /**
  * The version `dist-npm` is to be published as, written into its
  * `package.json` and to `$GITHUB_OUTPUT` (`version=`). Nothing is written when
- * there is nothing to publish: npm has the same files already, or no version
- * at all (the first one is published by hand: docs/development.md).
+ * there is nothing to publish: npm has the same files already (and
+ * `package.json` starts no later series), or no version at all (the first one
+ * is published by hand: docs/development.md).
  *
  * The last published version decides, so releasing needs no commit: its patch
  * number goes up by one, unless `package.json` starts a later series.
@@ -52,6 +53,7 @@ async function main() {
   if (res.status === 404) return console.log(`${pkg.name} is not on npm yet: publish it by hand.`);
   if (!res.ok) throw new Error(`npm answered HTTP ${res.status}`);
   const latest = await res.json();
+  const version = nextVersion(latest.version, pkg.version);
 
   const tmp = mkdtempSync(join(tmpdir(), 'published-'));
   try {
@@ -60,13 +62,13 @@ async function main() {
     writeFileSync(join(tmp, 'p.tgz'), Buffer.from(await tarball.arrayBuffer()));
     mkdirSync(join(tmp, 'out'));
     execFileSync('tar', ['-xzf', join(tmp, 'p.tgz'), '-C', join(tmp, 'out')]);
-    if (contentsOf(join(tmp, 'out', 'package')) === contentsOf(dist))
+    const same = contentsOf(join(tmp, 'out', 'package')) === contentsOf(dist);
+    if (same && version !== pkg.version)
       return console.log(`${pkg.name} ${latest.version} is up to date.`);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
 
-  const version = nextVersion(latest.version, pkg.version);
   writeFileSync(file, `${JSON.stringify({ ...pkg, version }, null, 2)}\n`);
   console.log(`${pkg.name} ${latest.version} → ${version}`);
   if (process.env['GITHUB_OUTPUT'])
