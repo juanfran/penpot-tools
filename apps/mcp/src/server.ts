@@ -4,7 +4,7 @@
  * build the same server in memory.
  */
 import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { Page } from '@penpot-tools/converter/types';
 import { convertPageToCode, convertShapeToCode, getPageTokens } from './convert.ts';
@@ -69,6 +69,7 @@ import { editingAllowedSync, followEditing, type Mode } from './editing.ts';
 import { SERVER_VERSION } from './client-name.ts';
 import { registerConnectTool } from './tools/connect.ts';
 import { agentWrite, once, wasTold, type AgentWrite } from './session.ts';
+import { normalizeArgs } from './arg-aliases.ts';
 import { recordToolArgs, URL_BOARDS } from './penpot-url.ts';
 
 export const READ_TOOLS = [
@@ -256,24 +257,37 @@ export function compactSchema(node: unknown, root = true): unknown {
   return out;
 }
 
-function compactToolListing(server: McpServer): void {
+/** The listing goes out through {@link compactSchema}, the arguments come in through `normalizeArgs`. */
+function wrapToolRequests(server: McpServer): void {
   const low = server.server;
   const set = low.setRequestHandler.bind(low) as (s: unknown, h: unknown) => void;
   (low as { setRequestHandler: unknown }).setRequestHandler = (
     schema: unknown,
-    handler: (...a: unknown[]) => Promise<{ tools: Array<{ inputSchema: unknown }> }>,
+    handler: (...a: any[]) => Promise<any>,
   ) =>
     set(
       schema,
       schema === ListToolsRequestSchema
         ? async (...a: unknown[]) => {
-            const res = await handler(...a);
+            const res = (await handler(...a)) as { tools: Array<{ inputSchema: unknown }> };
             return {
               ...res,
               tools: res.tools.map((t) => ({ ...t, inputSchema: compactSchema(t.inputSchema) })),
             };
           }
-        : handler,
+        : schema === CallToolRequestSchema
+          ? (req: { params: { name: string; arguments?: unknown } }, ...a: unknown[]) =>
+              handler(
+                {
+                  ...req,
+                  params: {
+                    ...req.params,
+                    arguments: normalizeArgs(req.params.name, req.params.arguments),
+                  },
+                },
+                ...a,
+              )
+          : handler,
     );
 }
 
@@ -307,7 +321,7 @@ export function createServer(opts: CreateServerOptions): McpServer {
     server,
     WRITE_TOOLS.filter((t) => t !== 'comments'),
   );
-  compactToolListing(server);
+  wrapToolRequests(server);
   const writeTools = new Map<string, RegisteredTool>();
   const syncEditing = opts.mode === 'user' ? followEditing(server, writeTools) : () => {};
   requireGuard(server);

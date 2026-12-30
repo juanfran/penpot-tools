@@ -88,6 +88,9 @@ export function recordToolArgs(tool: string, keys: Iterable<string>): void {
   toolArgs.set(tool, new Set(keys));
 }
 
+/** The argument names `tool` takes. */
+export const argsOf = (tool: string): ReadonlySet<string> => toolArgs.get(tool) ?? new Set();
+
 /** The boards of the call's link, when it named several and the tool reads one shape. */
 export const URL_BOARDS = Symbol('url boards');
 
@@ -106,7 +109,7 @@ export function applyPenpotUrl(tool: string, args: unknown): void {
   for (const k of ['consumersOf', 'versionsOf'])
     if (looksLikeUrl(a[k])) a[k] = parsePenpotUrl(a[k]).fileId;
   if (!looksLikeUrl(a['fileId'])) return;
-  const keys = toolArgs.get(tool) ?? new Set<string>();
+  const keys = argsOf(tool);
   const ids = parsePenpotUrl(a['fileId']);
   a['fileId'] = ids.fileId;
   const notes: string[] = [];
