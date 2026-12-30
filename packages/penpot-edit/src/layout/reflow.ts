@@ -31,6 +31,7 @@
  *   can change a hugging board again, so measuring and laying out alternate
  *   until nothing moves.
  */
+import { cloneFile } from '../clone-file.ts';
 import {
   applyToPoint,
   identity,
@@ -330,7 +331,7 @@ export class LayoutWork {
   // --------------------------------------------------------------- mutations
 
   private snapshot(id: Uuid): void {
-    if (!this.before.has(id)) this.before.set(id, structuredClone(this.objects[id]!));
+    if (!this.before.has(id)) this.before.set(id, cloneFile(this.objects[id]!));
   }
 
   private patch(id: Uuid, p: Rec): void {

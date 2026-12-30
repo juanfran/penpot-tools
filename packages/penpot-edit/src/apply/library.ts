@@ -310,8 +310,9 @@ export function applySetPluginData(file: ReplicaFile, c: Rec, ctx: ApplyContext)
     // a layer other files share: write on a copy, its plugin data too
     const objects = file.data.pagesIndex[c['pageId'] as string]!.objects as Objects;
     target = writable(objects, c['objectId'] as string) as Rec;
-    if (target['pluginData']) target['pluginData'] = cloneFile(target['pluginData']);
   }
+  const data = target['pluginData'];
+  if (data && Object.isFrozen(data)) target['pluginData'] = cloneFile(data);
   const ns = c['namespace'] as string;
   const key = c['key'] as string;
   if (c['value'] !== null && c['value'] !== undefined) {

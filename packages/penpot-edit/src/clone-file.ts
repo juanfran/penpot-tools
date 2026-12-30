@@ -38,6 +38,23 @@ export function writable<T extends object>(objects: Record<string, T>, id: strin
   return shape && Object.isFrozen(shape) ? (objects[id] = { ...shape }) : shape;
 }
 
+/**
+ * The layers of a {@link shareFile} copy for code that keeps a layer while it
+ * emits changes (the planners): a layer still shared is replaced by its own
+ * copy when it is read, so a later change shows on the one the caller holds.
+ * Read from the plain map, it would stay as it was before the change.
+ */
+export function liveObjects<T extends object>(objects: Record<string, T>): Record<string, T> {
+  return new Proxy(objects, LIVE) as Record<string, T>;
+}
+
+const LIVE: ProxyHandler<Record<string, object>> = {
+  get: (objects, id) =>
+    typeof id === 'string' && Object.hasOwn(objects, id)
+      ? writable(objects, id)
+      : Reflect.get(objects, id),
+};
+
 /** What is frozen already is frozen all the way down: only this function freezes. */
 function freeze(v: unknown): void {
   if (v === null || typeof v !== 'object' || Object.isFrozen(v)) return;

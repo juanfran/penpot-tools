@@ -74,8 +74,10 @@ export function simulate(
   // Only problems this write introduces: a file already damaged elsewhere
   // must not block unrelated edits.
   const structure = [...pages].flatMap((p) => {
+    const after = validateTree(post, p);
+    if (!after.length) return [];
     const before = new Set(validateTree(file, p));
-    return validateTree(post, p).filter((e) => !before.has(e));
+    return after.filter((e) => !before.has(e));
   });
   // what a later change of the batch deletes on purpose is not lost (an
   // undo of "add tokens, then edit the set" restores the set, then deletes them)

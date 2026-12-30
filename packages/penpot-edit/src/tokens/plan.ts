@@ -4,7 +4,7 @@
  * call compose), and the final {@link WritePlan} (validation, inverse via
  * `simulate`, diff, preconditions) computed against the untouched original.
  */
-import { cloneFile } from '../clone-file.ts';
+import { liveObjects, shareFile } from '../clone-file.ts';
 import { randomUUID } from 'node:crypto';
 import { validateChanges, type Change, type ShapeType } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
@@ -89,7 +89,7 @@ export class PlanBuilder {
     readonly original: ReplicaFile,
     opts: { newId?: () => Uuid } = {},
   ) {
-    this.work = cloneFile(original);
+    this.work = shareFile(original);
     this.newId = opts.newId ?? (() => randomUUID() as Uuid);
   }
 
@@ -154,6 +154,15 @@ export class PlanBuilder {
   }
 
   objects(pageId: Uuid): Objects {
+    return liveObjects((this.work.data.pagesIndex[pageId]?.objects ?? {}) as Objects);
+  }
+
+  /**
+   * The page's layers to look through (every layer, for the few that use a
+   * token). Read what you need before the next `emit`: a layer held across it
+   * keeps its old values (see `liveObjects`).
+   */
+  scan(pageId: Uuid): Readonly<Objects> {
     return (this.work.data.pagesIndex[pageId]?.objects ?? {}) as Objects;
   }
 

@@ -6,8 +6,13 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { MAX_FOREIGN_ENTRIES, type Change, type ReplicaFile } from '@penpot-tools/penpot-edit';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  MAX_FOREIGN_ENTRIES,
+  ReplicaStore,
+  type Change,
+  type ReplicaFile,
+} from '@penpot-tools/penpot-edit';
 import { makeFile, objectsOf } from '@penpot-tools/penpot-edit/testing';
 import { READ_TOOLS, WRITE_TOOLS } from '../server.ts';
 import { recipeFile, type RecipeFixture } from './fixture.ts';
@@ -2098,6 +2103,23 @@ describe('read tools', () => {
       0,
     );
   }, 60_000);
+
+  it('a copy a write leaves stale is read again right away, not by the next call', async () => {
+    await setup();
+    const gets = () => h!.penpotClient.calls.filter((c) => c.method === 'getFile').length;
+    const write = (opacity: number) =>
+      h!.callTool('edit', { ops: [{ op: 'set', ids: fx.ids.card, props: { opacity } }] });
+    await write(0.5);
+    const before = gets();
+    await write(0.6);
+    expect(gets()).toBe(before);
+    const stale = vi.spyOn(ReplicaStore.prototype, 'isStale').mockReturnValueOnce(true);
+    await write(0.7);
+    stale.mockRestore();
+    expect(gets()).toBe(before + 1);
+    await h!.callTool('find', { selector: { type: 'rect' } });
+    expect(gets()).toBe(before + 1);
+  });
 
   it('a call checks the revision once; a write checks it again under its lock', async () => {
     await setup();

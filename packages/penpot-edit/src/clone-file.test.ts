@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from './apply/index.ts';
-import { cloneFile, shareFile } from './clone-file.ts';
+import { cloneFile, liveObjects, shareFile } from './clone-file.ts';
 import { frame, group, makeFile, rect, seed } from './testing/fixtures.ts';
 import type { Uuid } from './types.ts';
 
@@ -136,6 +136,21 @@ describe('shareFile', () => {
     expect(first).toStrictEqual(at0);
     expect(second).not.toStrictEqual(at1);
     expect(f.data).not.toStrictEqual(at1.data);
+  });
+
+  it('a layer read through liveObjects shows the changes made after', () => {
+    const { f, steps } = setup();
+    const before = structuredClone(f);
+    const shared = shareFile(f);
+    const plain = shared.data.pagesIndex[f.pageId]!.objects;
+    const live = liveObjects(plain);
+    const held = Object.fromEntries(Object.keys(live).map((id) => [id, live[id as Uuid]!]));
+    applyChanges(shared, steps['set']!);
+    applyChanges(shared, steps['move']!);
+    expect(held).toStrictEqual({ ...plain });
+    expect(Object.keys(live)).toEqual(Object.keys(plain));
+    expect(live['nope' as Uuid]).toBeUndefined();
+    expect(f).toStrictEqual(before);
   });
 
   it('copies no layer, and one written in place throws', () => {

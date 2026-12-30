@@ -157,6 +157,11 @@ export class ReplicaStore {
     return file;
   }
 
+  /** The cached copy may differ from the backend: the next `get` refetches it. */
+  isStale(fileId: Uuid): boolean {
+    return !!this.entries.get(fileId)?.stale;
+  }
+
   /** Fetch the whole file (deduplicating concurrent requests). */
   async refetch(fileId: Uuid): Promise<ReplicaFile> {
     const running = this.inflight.get(fileId);

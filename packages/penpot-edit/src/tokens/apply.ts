@@ -387,10 +387,10 @@ export function propagateInto(
   );
   const missing = new Map<string, Array<{ id: Uuid; name: string }>>();
   for (const pageId of opts.pageIds ?? b.work.data.pages) {
-    const ids = Object.keys(b.objects(pageId)) as Uuid[];
-    for (const id of ids) {
+    const layers = b.scan(pageId);
+    for (const id of Object.keys(layers) as Uuid[]) {
       if (opts.shapeIds && !opts.shapeIds.has(id)) continue;
-      const s = b.shape(pageId, id);
+      const s = layers[id];
       const applied = s?.['appliedTokens'] as Record<string, string> | undefined;
       if (!applied) continue;
       const byToken = new Map<string, TokenAttr[]>();

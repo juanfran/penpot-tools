@@ -20,7 +20,7 @@
  * layout board are returned as they are without copying the file (fast
  * path).
  */
-import { cloneFile, shareFile } from '../clone-file.ts';
+import { liveObjects, shareFile } from '../clone-file.ts';
 import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
 import {
   deepEqual,
@@ -349,7 +349,7 @@ export async function withLayout(
   // State before the seed changes (for deletions / moves out of a board).
   const seedStart = changes.length - seedChanges.length;
   b.emit(...changes.slice(0, seedStart));
-  const pre = seedStart > 0 ? cloneFile(b.scratch) : file;
+  const pre = seedStart > 0 ? shareFile(b.scratch) : file;
   if (!preForSeeds && skip(pre)) return unchanged();
   b.emit(...changes.slice(seedStart));
   const post = b.scratch;
@@ -359,7 +359,7 @@ export async function withLayout(
   const warnings: string[] = [];
   const reflowOpts = reflowOptions(opts, file);
   for (const [pageId, seeds] of seedsOf(pre, post, seedChanges)) {
-    const objects = objectsOf(post, pageId);
+    const objects = liveObjects(objectsOf(post, pageId));
     const work = new LayoutWork(objects, reflowOpts);
     for (const id of seeds.items) work.markItemChanged(id);
     for (const id of seeds.texts) work.queueText(id);
@@ -403,8 +403,8 @@ export async function reflowBoards(
   boardIds: readonly Uuid[],
   opts: LayoutPassOptions = {},
 ): Promise<LayoutPassResult> {
-  const post = cloneFile(file);
-  const objects = objectsOf(post, pageId);
+  const post = shareFile(file);
+  const objects = liveObjects(objectsOf(post, pageId));
   const work = new LayoutWork(objects, reflowOptions(opts, file));
   const seeds: Uuid[] = [];
   const visit = (id: Uuid) => {

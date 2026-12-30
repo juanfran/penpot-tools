@@ -737,7 +737,7 @@ function renameToken(
   // Applications on shapes (attributes that had the old name keep their place).
   let shapes = 0;
   for (const pageId of b.work.data.pages) {
-    for (const [id, s] of Object.entries(b.objects(pageId))) {
+    for (const [id, s] of Object.entries(b.scan(pageId))) {
       const applied = s['appliedTokens'] as Record<string, string> | undefined;
       if (!applied || !Object.values(applied).includes(from)) continue;
       const next = Object.fromEntries(
@@ -773,7 +773,7 @@ function deleteToken(
   let users = 0;
   const layers: Array<{ id: Uuid; name: string }> = [];
   for (const pageId of b.work.data.pages) {
-    for (const [id, s] of Object.entries(b.objects(pageId))) {
+    for (const [id, s] of Object.entries(b.scan(pageId))) {
       const applied = s['appliedTokens'] as Record<string, string> | undefined;
       if (!applied || !Object.values(applied).includes(name)) continue;
       users++;

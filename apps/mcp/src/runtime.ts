@@ -205,6 +205,21 @@ class NoticingStore extends ReplicaStore {
   /** Tool call → file (with or without its tokens source) → its checked read. */
   private readonly checked = new WeakMap<object, Map<string, Promise<ReplicaFile>>>();
 
+  /**
+   * A write that leaves the copy to be read again (a path or a component
+   * Penpot computes itself) has it read now, while the agent thinks, instead
+   * of in its next call, which waits for this read if it is still running.
+   */
+  override commitWrite(
+    ...args: Parameters<ReplicaStore['commitWrite']>
+  ): ReturnType<ReplicaStore['commitWrite']> {
+    const result = super.commitWrite(...args);
+    const { fileId } = args[0];
+    // the next call reads it again if this one fails
+    if (this.isStale(fileId)) void this.refetch(fileId).catch(() => undefined);
+    return result;
+  }
+
   override async get(
     fileId: Uuid,
     opts: Parameters<ReplicaStore['get']>[1] = {},

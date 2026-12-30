@@ -4,7 +4,7 @@
  * an op) sees the result of the previous ones. `finalizePlan` then turns the
  * collected changes into a {@link WritePlan} against the untouched original.
  */
-import { cloneFile } from '../clone-file.ts';
+import { liveObjects, shareFile } from '../clone-file.ts';
 import { randomUUID } from 'node:crypto';
 import {
   noteStoredShapeAttrs,
@@ -100,7 +100,7 @@ export class PlanContext {
     readonly pageId: Uuid,
     opts: { newId?: () => Uuid } = {},
   ) {
-    this.work = cloneFile(original);
+    this.work = shareFile(original);
     this.newId = opts.newId ?? (() => randomUUID() as Uuid);
     if (pageId && !original.data.pagesIndex[pageId]) {
       throw new PlanError([`page ${pageId} not found in file "${original.name}"`]);
@@ -129,7 +129,7 @@ export class PlanContext {
   }
 
   objects(): Objects {
-    return (this.work.data.pagesIndex[this.pageId]?.objects ?? {}) as Objects;
+    return liveObjects((this.work.data.pagesIndex[this.pageId]?.objects ?? {}) as Objects);
   }
 
   shape(id: Uuid): ShapeRecord | undefined {
@@ -208,7 +208,9 @@ export class PlanContext {
   }
 
   children(id: Uuid): Uuid[] {
-    return [...((this.shape(id)?.['shapes'] as Uuid[] | undefined) ?? [])];
+    // the plain map: the list is copied here, and callers walk whole pages
+    const layers = this.work.data.pagesIndex[this.pageId]?.objects as Objects | undefined;
+    return [...((layers?.[id]?.['shapes'] as Uuid[] | undefined) ?? [])];
   }
 
   descendants(id: Uuid): Uuid[] {
