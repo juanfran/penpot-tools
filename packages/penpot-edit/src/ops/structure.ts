@@ -99,6 +99,52 @@ function refuseMainIntoComponent(ctx: PlanContext, id: Uuid, parentId: Uuid): vo
 // reparent
 // ---------------------------------------------------------------------------
 
+/**
+ * The same layer as a board, in its place with its id. Taken out and put
+ * back: no editor action changes a layer's type to a board's.
+ */
+function rectToBoard(ctx: PlanContext, s: ShapeRecord): void {
+  const { id, parentId, frameId } = s as unknown as Record<'id' | 'parentId' | 'frameId', Uuid>;
+  const index = ctx.children(parentId).indexOf(id);
+  const board = {
+    ...structuredClone(s),
+    type: 'frame',
+    shapes: [],
+    // what reaches past it showed before
+    showContent: true,
+    ...(frameId === ROOT_ID ? {} : { hideInViewer: true }),
+  };
+  ctx.emit(
+    { type: 'del-obj', pageId: ctx.pageId, id } as Change,
+    {
+      type: 'add-obj',
+      pageId: ctx.pageId,
+      id,
+      obj: board,
+      parentId,
+      frameId,
+      index,
+    } as unknown as Change,
+  );
+}
+
+/**
+ * A rectangle that can become a board with nothing lost (an empty `<div>`
+ * imports as one): not in a component, whose copies have its type, nor the
+ * mask of a group or an operand of a boolean.
+ */
+function canBeBoard(ctx: PlanContext, s: ShapeRecord): boolean {
+  const group = ctx.parentOf(s.id as Uuid);
+  return (
+    s.type === 'rect' &&
+    !s['rx'] &&
+    !s['ry'] &&
+    !inAnyComponent(ctx, s.id as Uuid) &&
+    group?.type !== 'bool' &&
+    !(group?.['maskedGroup'] === true && ctx.children(group.id as Uuid)[0] === s.id)
+  );
+}
+
 export function reparent(
   ctx: PlanContext,
   ids: Uuid[],
@@ -106,11 +152,17 @@ export function reparent(
   placement: Placement,
   pos?: { x?: number; y?: number },
 ): void {
-  const parent = ctx.need0(parentId);
+  let parent = ctx.need0(parentId);
   if (parentId !== ROOT_ID && parent.type !== 'frame' && !isGroupLike(parent)) {
-    ctx.fail(
-      `${ctx.describe(parentId)} is a ${String(parent.type)}: only boards, groups and the page root take children`,
+    if (!canBeBoard(ctx, parent))
+      ctx.fail(
+        `${ctx.describe(parentId)} is a ${String(parent.type)}: only boards, groups and the page root take children. Put it in a board first: {op:"wrap-in-board", ids:"${parentId}"}, then reparent with parent:"$N" (N: that op)`,
+      );
+    rectToBoard(ctx, parent);
+    ctx.warn(
+      `${ctx.describe(parentId)} was a rectangle, which holds no layers: it is now a board, same id and look`,
     );
+    parent = ctx.need0(parentId);
   }
   if (parent['isVariantContainer'] === true) {
     const foreign = ids.filter((id) => ctx.need(id).parentId !== parentId);
