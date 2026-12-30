@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
   fileLibraries,
+  placeInLayout,
   planEdit,
   type DiffEntry,
   type EditOp,
@@ -32,7 +33,8 @@ const EDIT_OPS = opNames('edit');
 
 /**
  * One line per op. `written`: the file as written (the preview on a dry
- * run): a duplicate's copies then say where they landed (`at x,y w×h`).
+ * run): a duplicate's copies then say where they landed (`at x,y w×h`, and
+ * their place among the items of a layout).
  */
 export function formatOpResults(
   plan: EditPlan,
@@ -48,7 +50,10 @@ export function formatOpResults(
     for (const p of pages) {
       const o = (written.data.pagesIndex[p]?.objects as Record<string, Record<string, any>>)?.[id];
       const b = o?.['selrect'] as { x: number; y: number; width: number; height: number };
-      if (b) return ` at ${r2(b.x)},${r2(b.y)} ${r2(b.width)}×${r2(b.height)}`;
+      if (b) {
+        const place = placeInLayout(written, p as Uuid, id as Uuid);
+        return ` at ${r2(b.x)},${r2(b.y)} ${r2(b.width)}×${r2(b.height)}${place ? `, ${place}` : ''}`;
+      }
     }
     return '';
   };

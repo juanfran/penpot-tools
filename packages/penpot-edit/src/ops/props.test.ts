@@ -676,11 +676,11 @@ describe('rename {index} in reading order', () => {
     });
     const k = (name: string, x: number) =>
       rect({ name, parentId: row.id, frameId: row.id, x, y: 0, width: 40, height: 40 });
-    // flex: `shapes` is back-to-front; visually (left-to-right) it is reversed
+    // a reverse direction shows `shapes` in order, seen from the left
     const k1 = k('k1', 0);
     const k2 = k('k2', 50);
     const k3 = k('k3', 100);
-    seed(f, p, [row, k3, k2, k1]);
+    seed(f, p, [row, k1, k2, k3]);
     const grid = frame({ name: 'Grid', x: 0, y: 100, width: 200, height: 200, layout: 'grid' });
     const g = (name: string) =>
       rect({ name, parentId: grid.id, frameId: grid.id, x: 0, y: 100, width: 10, height: 10 });

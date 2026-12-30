@@ -36,6 +36,7 @@ import {
   deleteShapes,
   duplicate,
   groupShapes,
+  originOf,
   reorder,
   reparent,
   ungroup,
@@ -448,14 +449,17 @@ function runOp(
     case 'delete':
       deleteShapes(ctx, ids, op.force === true);
       return [];
-    case 'duplicate':
+    case 'duplicate': {
+      const place = placement(ctx, op, results);
       return duplicate(ctx, ids, {
-        dx: num(ctx, op.dx, 'dx'),
-        dy: num(ctx, op.dy, 'dy'),
+        ...offsets(ctx, op),
+        relativeTo: op.relativeTo,
+        ...(Object.keys(place).length ? { place } : {}),
         inPlace: op.inPlace,
         count: op.count,
         name: op.name,
       });
+    }
     case 'rename':
       renameShapes(ctx, ids, op.name, op.selector !== undefined);
       return [];
@@ -590,27 +594,27 @@ function placement(
   };
 }
 
-function moveOp(ctx: PlanContext, ids: Uuid[], op: Extract<EditOp, { op: 'move' }>): void {
-  const dx0 = num(ctx, op.dx, 'dx');
-  const dy0 = num(ctx, op.dy, 'dy');
+/** `dx` / `dy` or `x` / `y`, one per axis at most. */
+function offsets(ctx: PlanContext, op: { dx?: number; dy?: number; x?: number; y?: number }) {
+  const dx = num(ctx, op.dx, 'dx');
+  const dy = num(ctx, op.dy, 'dy');
   const x = num(ctx, op.x, 'x');
   const y = num(ctx, op.y, 'y');
-  if (dx0 === undefined && dy0 === undefined && x === undefined && y === undefined)
-    ctx.fail('give dx/dy or x/y');
-  if ((dx0 !== undefined && x !== undefined) || (dy0 !== undefined && y !== undefined)) {
+  if ((dx !== undefined && x !== undefined) || (dy !== undefined && y !== undefined)) {
     ctx.fail('give either dx or x (and either dy or y), not both');
   }
+  return { dx, dy, x, y };
+}
+
+function moveOp(ctx: PlanContext, ids: Uuid[], op: Extract<EditOp, { op: 'move' }>): void {
+  const { dx: dx0, dy: dy0, x, y } = offsets(ctx, op);
+  if (dx0 === undefined && dy0 === undefined && x === undefined && y === undefined)
+    ctx.fail('give dx/dy or x/y');
   const geo = new GeometryEdit(ctx);
   for (const id of cleanLoops(ctx, ids)) {
     const s = ctx.need(id);
     const sr = s.selrect as unknown as { x: number; y: number };
-    let origin = { x: 0, y: 0 };
-    if (op.relativeTo !== 'page') {
-      // Penpot's X/Y fields are relative to the parent board
-      const frame = ctx.shape(s.frameId as Uuid);
-      if (frame && s.frameId !== ROOT_ID)
-        origin = frame.selrect as unknown as { x: number; y: number };
-    }
+    const origin = originOf(ctx, s, op.relativeTo);
     const dx = dx0 ?? (x !== undefined ? origin.x + x - sr.x : 0);
     const dy = dy0 ?? (y !== undefined ? origin.y + y - sr.y : 0);
     if (dx === 0 && dy === 0) continue;

@@ -24,11 +24,18 @@ import {
   writeTextAttrs,
   type TextWriteResult,
 } from '../tokens/text.ts';
-import type { Uuid } from '../types.ts';
-import type { PlanContext } from './context.ts';
+import type { ReplicaFile, Uuid } from '../types.ts';
+import { PlanContext } from './context.ts';
 import { buildExport, type ExportInput } from './prototype.ts';
 import { expandSetAliases } from './set-aliases.ts';
-import { fixFlexSizing, hasLayout, isFlex, isGrid, layoutItemCleanup } from './tree.ts';
+import {
+  fixFlexSizing,
+  flowsReversed,
+  hasLayout,
+  isFlex,
+  isGrid,
+  layoutItemCleanup,
+} from './tree.ts';
 import { checkPluginData, pluginDataEdits, type PluginDataInput } from '../plugin-data.ts';
 
 type Rec = Record<string, unknown>;
@@ -1080,6 +1087,16 @@ export function readingOrder(ctx: PlanContext, ids: readonly Uuid[]): Uuid[] {
   });
 }
 
+/** `item 4 of 4 in "Nav"`: where a layer its parent's flex / grid layout places shows, else undefined. */
+export function placeInLayout(file: ReplicaFile, pageId: Uuid, id: Uuid): string | undefined {
+  const ctx = new PlanContext(file, pageId);
+  const parent = ctx.parentOf(id);
+  const absolute = (k: Uuid) => ctx.shape(k)?.['layoutItemAbsolute'] === true;
+  if (!parent || !hasLayout(parent) || absolute(id)) return undefined;
+  const items = childrenInReadingOrder(ctx, parent.id as Uuid).filter((k) => !absolute(k));
+  return `item ${items.indexOf(id) + 1} of ${items.length} in "${String(parent.name)}"`;
+}
+
 function childrenInReadingOrder(ctx: PlanContext, parentId: Uuid): Uuid[] {
   const parent = ctx.shape(parentId);
   const kids = ctx.children(parentId);
@@ -1103,10 +1120,10 @@ function childrenInReadingOrder(ctx: PlanContext, parentId: Uuid): Uuid[] {
   };
   const absolute = (id: Uuid) => ctx.shape(id)?.['layoutItemAbsolute'] === true;
   if (parent && parent['layout'] === 'flex') {
-    // Penpot's flow is `shapes` from the end (front layer first); a reverse
-    // direction flows `shapes` in order from the end edge (layout_data.cljc).
-    // Either way, read left-to-right / top-to-bottom it is `shapes` reversed.
-    const inFlow = kids.filter((k) => !absolute(k)).reverse();
+    // Penpot lays `shapes` out from its end; a reverse direction, seen from
+    // the left / top, from its start (as `placementIndex`)
+    const inFlow = kids.filter((k) => !absolute(k));
+    if (!flowsReversed(parent)) inFlow.reverse();
     return [...inFlow, ...byGeometry(kids.filter(absolute))];
   }
   if (parent && parent['layout'] === 'grid') {

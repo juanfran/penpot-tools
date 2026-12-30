@@ -130,11 +130,16 @@ export interface DeleteOp extends Target {
   force?: boolean;
 }
 
-export interface DuplicateOp extends Target {
+/** `index` / `above` / `below` / `cell`: where the (first) copy goes; default right after the original. */
+export interface DuplicateOp extends Target, Placement {
   op: 'duplicate';
   /** Offset of each copy from the previous one. Default: boards at the root level go 50px to the right of the original (Penpot), everything else stays in place. */
   dx?: number;
   dy?: number;
+  /** Place of the first copy, as in `move`; further copies step by the same distance. */
+  x?: number;
+  y?: number;
+  relativeTo?: 'parent' | 'page';
   /** Same place as the original (overrides the default board offset). */
   inPlace?: boolean;
   /** How many copies (default 1). */

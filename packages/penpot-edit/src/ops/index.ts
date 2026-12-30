@@ -8,7 +8,7 @@ export {
   runLabelled,
   type FinalizeOptions,
 } from './context.ts';
-export { SET_KEYS, replaceText } from './props.ts';
+export { placeInLayout, SET_KEYS, replaceText } from './props.ts';
 export {
   ACTION_TYPES,
   EVENT_TYPES,
