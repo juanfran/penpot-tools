@@ -6,14 +6,23 @@
  * attached to its result as `warning:` lines.
  */
 import { PenpotApiError, PenpotNetworkError } from '@penpot-tools/penpot-edit';
-import { callTarget, sourceText, takeCallNotices, withCallNotices } from '../call-notices.ts';
+import {
+  callFiles,
+  callTarget,
+  sourceText,
+  takeCallNotices,
+  withCallNotices,
+} from '../call-notices.ts';
 import type { McpContentBlock } from '../screenshot.ts';
 import { dropOldConnections } from '../keep-alive.ts';
 import { applyPenpotUrl } from '../penpot-url.ts';
 import { OPS_TOPIC } from './write/op-specs.ts';
 import { seeLine } from '../resources.ts';
+import { shortIdsEnabled } from '../runtime.ts';
 import { fileNotFound } from '../session.ts';
+import { expandShortIds, hasShortIds, shortenIds } from '../short-ids.ts';
 import { explainPenpotError, noteTokenAnswer, PenpotAccessError } from '../state.ts';
+import { fileOfIds } from './target.ts';
 
 export interface ToolResult {
   [key: string]: unknown;
@@ -134,6 +143,10 @@ export function guard<A>(
       try {
         // a Penpot link passed as fileId: its file, page and boards
         applyPenpotUrl(tool, args);
+        if (hasShortIds(args)) {
+          const file = await fileOfIds(args as Record<string, never>);
+          if (file) expandShortIds(args, file);
+        }
         result = await handler(args);
       } catch (err) {
         if (err instanceof PenpotApiError) {
@@ -144,10 +157,22 @@ export function guard<A>(
         }
         result = fail(withTarget(errorText(err, tool)));
       }
-      return withNotices(result, takeCallNotices());
+      return withShortIds(withNotices(result, takeCallNotices()));
     });
   GUARDED.add(guarded);
   return guarded;
+}
+
+/** The answer's layer ids cut (see `short-ids.ts`). */
+function withShortIds(result: ToolResult): ToolResult {
+  const files = shortIdsEnabled() ? callFiles() : [];
+  if (!files.length) return result;
+  return {
+    ...result,
+    content: result.content.map((c) =>
+      c.type === 'text' ? { ...c, text: shortenIds(c.text, files) } : c,
+    ),
+  };
 }
 
 /**

@@ -57,20 +57,26 @@ Write (not registered in `read-only` mode, hidden while the user has editing off
 
 Resources (all in `src/resources.ts`; each rule lives in exactly one):
 
-| URI                         | Read when                                                                                        |
-| --------------------------- | ------------------------------------------------------------------------------------------------ |
-| `penpot://write-guide`      | First, once per writing session: responses, choosing a tool, patch/import basics, topic index.   |
-| `penpot://guide/markup`     | Texts, borders, paths/SVG, rotation, inheritance, what patch refuses, import details.            |
-| `penpot://guide/layout`     | Fill/hug/fixed sizing, absolute positions and constraints, `index`/`above`/`below`, grid tracks. |
-| `penpot://guide/components` | Copies in markup (`data-component`, overrides), mains and variant sets, the components ops.      |
-| `penpot://guide/tokens`     | `var(--token)` / `data-typography` in markup, `tokenize`, the tokens and library ops.            |
-| `penpot://guide/edit`       | edit ops and `set` props (fills, strokes, gradients), pages and file ops.                        |
-| `penpot://guide/prototype`  | Interactions, flows and export presets: the edit ops' fields and what the reads show.            |
-| `penpot://guide/selectors`  | Every selector key (find, edit, tokens, library, get_html), `op #N scope:` lines.                |
-| `penpot://guide/comments`   | The comments ops: pins, thread/comment refs, mentions, undo.                                     |
-| `penpot://ops/<tool>`       | The fields of each op of edit, components, tokens, library, pages, comments (validating table).  |
-| `penpot://supported-css`    | The CSS write_markup accepts, patch vs import (generated from the writer's own tables).          |
-| `penpot://convert-guide`    | Design → framework code (get_html output).                                                       |
+| URI                           | Read when                                                                                                |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `penpot://write-guide`        | First, once per writing session, and enough for most work: which tool, examples to copy, topic index.    |
+| `penpot://guide/writes`       | What a write answers and checks: `basedOn`, undo, dry runs, which file a call uses.                      |
+| `penpot://guide/markup`       | The patch dialect, texts, borders, paths/SVG, rotation, inheritance, what patch refuses, import details. |
+| `penpot://guide/layout`       | Fill/hug/fixed sizing, absolute positions and constraints, `index`/`above`/`below`, grid tracks.         |
+| `penpot://guide/components`   | Finding, making and overriding components, swaps and variants, by example.                               |
+| `penpot://guide/tokens`       | Tokens and themes, library colours and typographies, by example.                                         |
+| `penpot://guide/edit`         | The edit ops and `set` props, by example.                                                                |
+| `penpot://guide/<topic>-full` | Every rule of components, tokens or edit; only the short page of the topic names it.                     |
+| `penpot://guide/pages`        | Pages, ruler guides, files, versions, projects, teams, fonts.                                            |
+| `penpot://guide/prototype`    | Interactions, flows and export presets: the edit ops' fields and what the reads show.                    |
+| `penpot://guide/selectors`    | Every selector key (find, edit, tokens, library, get_html), `op #N scope:` lines.                        |
+| `penpot://guide/comments`     | The comments ops: pins, thread/comment refs, mentions, undo.                                             |
+| `penpot://ops/<tool>`         | The fields of each op of edit, components, tokens, library, pages, comments (validating table).          |
+| `penpot://supported-css`      | The CSS write_markup accepts, patch vs import (generated from the writer's own tables).                  |
+| `penpot://convert-guide`      | Design → framework code (get_html output).                                                               |
+
+Each guide is held to a size and its examples are run as dry runs
+(`src/resources.test.ts`): an agent reads one before most tasks.
 
 In read-only mode only the convert guide and the selectors guide are listed.
 The `guide` tool serves the same texts to clients that cannot read
@@ -104,6 +110,14 @@ Each is told at most once per call:
   process) and is told only on the call that raised it; one raised outside
   any call goes to the next call that uses the same instance and token.
 
+### Short ids
+
+Answers write a layer or component id as its last 8 characters (a whole id is
+about 26 tokens), when no other id of the file ends the same; tools take
+either. They are looked up in the file itself, so they work after a restart
+(`src/short-ids.ts`). File, page, media and write ids, and ids inside links and
+paths, stay whole.
+
 ### Every write answers the same way
 
 ```
@@ -128,7 +142,7 @@ screenshot: Rendered by Penpot (wasm renderer, 3911 ms) (390×844 px)
   editor does; its result names the `pageId` / `fileId` of the new layers), dated when its call resolved the
   target, when it came after the viewer selection's last change; otherwise
   the viewer selection, read once per call (refused when its file no longer
-  exists). The viewer dates that change in `selectionChangedAt`, moved only
+  exists); with neither, the last file a call named. The viewer dates that change in `selectionChangedAt`, moved only
   when the user opens another file or page (a login, a token, a layer click
   or a reload leave it; the layer recorded is the one the UI shows, none
   after a reload or on another page). From an older viewer without it: when

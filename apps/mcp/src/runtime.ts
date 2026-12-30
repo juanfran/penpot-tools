@@ -124,6 +124,11 @@ export interface RuntimeConfig {
    * instance to render with).
    */
   prewarmRender?: boolean;
+  /**
+   * Cut the layer ids in answers (`short-ids.ts`). Default true. The test
+   * server turns it off, so its tests compare ids as the file has them.
+   */
+  shortIds?: boolean;
 }
 
 let config: RuntimeConfig = {};
@@ -181,6 +186,7 @@ export async function engine(token?: string): Promise<EngineContext> {
     source = (fileId) => ({
       unknownFeatures: () => listUnknown?.(fileId as Uuid),
       name: () => store.peek(fileId as Uuid)?.name,
+      file: () => store.peek(fileId as Uuid),
     });
     store.source = source;
     ctx = { baseUrl, token: tk, client, store, reads: new Map() };
@@ -252,6 +258,11 @@ class NoticingStore extends ReplicaStore {
 /** Whether tool calls may warm the render browser ({@link RuntimeConfig.prewarmRender}). */
 export function renderPrewarmEnabled(): boolean {
   return config.prewarmRender ?? !config.createClient;
+}
+
+/** Whether answers show layer ids cut ({@link RuntimeConfig.shortIds}). */
+export function shortIdsEnabled(): boolean {
+  return config.shortIds ?? true;
 }
 
 export function getJournal(): Journal {

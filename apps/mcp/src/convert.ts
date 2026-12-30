@@ -479,7 +479,6 @@ export interface PageOverview {
   totalShapes: number;
   typeCounts: Partial<Record<ShapeType, number>>;
   commonNames: { name: string; count: number }[];
-  fontsUsed: string[];
   tokenSummary: { name: string; category: string; usageCount: number }[];
   /** Prototype flows of the page: name and starting board. */
   flows?: { name: string; startId: string; start: string }[];
@@ -667,7 +666,8 @@ export interface OverviewOptions {
   comments?: DesignCommentThread[];
 }
 
-function normaliseFontFamily(value: string): string {
+/** A font family as Penpot stores it, without quotes around it. */
+export function normaliseFontFamily(value: string): string {
   return value.trim().replace(/^(["'])(.*)\1$/, '$2');
 }
 
@@ -775,21 +775,6 @@ export function buildPageOverview(
     .sort((a, b) => b.usageCount - a.usageCount || a.name.localeCompare(b.name))
     .slice(0, 30);
 
-  const fontSet = new Set<string>();
-  for (const shape of Object.values(page.objects)) {
-    if (shape.type !== 'text') continue;
-    const content = (shape as Shape & { content?: { children?: unknown[] } }).content;
-    const walk = (node: unknown): void => {
-      if (!node || typeof node !== 'object') return;
-      const n = node as { fontFamily?: string; children?: unknown[] };
-      if (typeof n.fontFamily === 'string' && n.fontFamily) {
-        fontSet.add(normaliseFontFamily(n.fontFamily));
-      }
-      if (Array.isArray(n.children)) n.children.forEach(walk);
-    };
-    walk(content);
-  }
-
   const result: PageOverview = {
     pageName: page.name,
     pageId,
@@ -797,7 +782,6 @@ export function buildPageOverview(
     totalShapes: Math.max(0, Object.keys(page.objects).length - (root ? 1 : 0)),
     typeCounts,
     commonNames,
-    fontsUsed: Array.from(fontSet).filter(Boolean).sort(),
     tokenSummary,
   };
   const flows = flowsOf(page);

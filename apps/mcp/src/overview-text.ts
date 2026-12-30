@@ -10,6 +10,7 @@ import type { Page, Shape } from '@penpot-tools/converter/types';
 import { commentCountsBySubtree } from '@penpot-tools/converter/comments';
 import { loadPageThreads, resolveDesignComments, type FileThreads } from './comments.ts';
 import { flowsOf, type Flow } from './prototype.ts';
+import { pageStyleLines } from './page-styles.ts';
 import { loadPageAt } from './runtime.ts';
 import {
   ancestorNames,
@@ -200,7 +201,7 @@ export function pageOverviewText(
     .sort(([, a], [, b]) => b - a)
     .map(([t, n]) => `${t} ${n}`);
   if (types.length) head.push(`Types: ${types.join(', ')}`);
-  if (meta.fontsUsed.length) head.push(`Fonts: ${meta.fontsUsed.join(', ')}`);
+  head.push(...pageStyleLines(page));
   if (meta.tokenSummary.length)
     head.push(
       `Tokens (most used): ${meta.tokenSummary

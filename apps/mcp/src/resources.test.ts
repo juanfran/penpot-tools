@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { SET_KEYS } from '@penpot-tools/penpot-edit';
-import { _guides, GUIDE_TOPICS } from './resources.ts';
+import { _guides, FULL_TOPICS, GUIDE_TOPICS } from './resources.ts';
+import { recipeFile } from './testing/fixture.ts';
 import { OP_SPECS, opNames, type OpsTool } from './tools/write/op-specs.ts';
 
 const { CONVERT_GUIDE: _convert, WRITE_GUIDE, ...topics } = _guides;
 
 describe('write guide', () => {
   it('the edit set row lists exactly the keys `set` accepts', () => {
-    const row = _guides.edit.split('\n').find((l) => l.startsWith('| set |'))!;
+    const row = _guides['edit-full'].split('\n').find((l) => l.startsWith('| set |'))!;
     const listed = row
       .replace(/^\| set \| `props` \(exact keys\): /, '')
       .replace(/ \|$/, '')
@@ -18,14 +19,22 @@ describe('write guide', () => {
     for (const k of SET_KEYS.filter((x) => x !== 'shadows')) expect(listed, k).toContain(k);
   });
 
-  it('the core indexes every topic resource and stays short', () => {
+  it('the core indexes every topic; a full one is named by its short page only', () => {
     for (const t of Object.keys(GUIDE_TOPICS)) {
       expect(WRITE_GUIDE, t).toContain(`\`penpot://guide/${t}\`: `);
       expect(topics, t).toHaveProperty(t);
     }
-    expect(Object.keys(topics).sort()).toEqual(Object.keys(GUIDE_TOPICS).sort());
-    // read once per writing session: detail goes to a topic
-    expect(WRITE_GUIDE.length).toBeLessThanOrEqual(8000);
+    const full = FULL_TOPICS.map((t) => `${t}-full`);
+    expect(Object.keys(topics).sort()).toEqual([...Object.keys(GUIDE_TOPICS), ...full].sort());
+    expect(WRITE_GUIDE).not.toMatch(/-full/);
+    for (const t of FULL_TOPICS) expect(_guides[t], t).toContain(`penpot://guide/${t}-full`);
+  });
+
+  // Agents read the core and the topics it lists before they write, needed or
+  // not: detail goes to a `-full` page, or to one read on a refusal.
+  it('what agents read first stays short', () => {
+    expect(WRITE_GUIDE.length).toBeLessThanOrEqual(5_300);
+    for (const t of FULL_TOPICS) expect(_guides[t].length, t).toBeLessThanOrEqual(1_900);
   });
 
   it('every penpot:// uri the guides name exists', () => {
@@ -33,13 +42,67 @@ describe('write guide', () => {
       'penpot://write-guide',
       'penpot://supported-css',
       'penpot://convert-guide',
-      ...Object.keys(GUIDE_TOPICS).map((t) => `penpot://guide/${t}`),
+      ...Object.keys(topics).map((t) => `penpot://guide/${t}`),
       ...Object.keys(OP_SPECS).map((t) => `penpot://ops/${t}`),
       'penpot://ops/<tool>',
     ]);
     const named = Object.values(_guides).flatMap((g) => g.match(/penpot:\/\/[\w/<>-]+/g) ?? []);
     expect(named.filter((u) => !known.has(u))).toEqual([]);
   });
+});
+
+describe('examples', () => {
+  /** The code of a guide's ```lang blocks. */
+  const blocks = (guide: string, lang: string) =>
+    [...guide.matchAll(new RegExp(`\`\`\`${lang}\\n([\\s\\S]*?)\`\`\``, 'g'))].map((m) => m[1]!);
+
+  it('the ops of the core are accepted as written', async () => {
+    const { createTestServer } = await import('./testing/test-server.ts');
+    const fx = recipeFile();
+    const h = await createTestServer({ files: [fx.file] });
+    const layers: Record<string, string> = {
+      '<text>': fx.ids.title,
+      '<board>': fx.ids.card,
+      '<layer>': fx.ids.chips,
+      '<item>': fx.ids.chipA,
+      'Buy button': 'Cook button',
+    };
+    try {
+      const [edit, tokens] = blocks(WRITE_GUIDE, 'js');
+      for (const [tool, block] of [
+        ['edit', edit!],
+        ['tokens', tokens!],
+      ] as const) {
+        const code = Object.entries(layers).reduce((c, [k, id]) => c.replaceAll(k, id), block);
+        const lines = code.split('\n').filter((l) => l.startsWith('{'));
+        // eslint-disable-next-line no-new-func -- our own guide, as an agent reads it
+        const ops = lines.map((l) => new Function(`return (${l.replace(/ {3}\/\/.*/, '')})`)());
+        expect(ops.length).toBeGreaterThan(2);
+        const res = await h.callTool(tool, { ops, dryRun: true });
+        expect(res.isError, res.text).toBe(false);
+        expect(res.text).not.toMatch(/ignored|changed nothing/);
+      }
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('the markup of the core and of the components page imports', async () => {
+    const { createTestServer } = await import('./testing/test-server.ts');
+    const h = await createTestServer({ files: [recipeFile().file] });
+    try {
+      for (const guide of [WRITE_GUIDE, _guides.components]) {
+        const [markup] = blocks(guide, 'html');
+        const res = await h.callTool('write_markup', { markup, dryRun: true });
+        expect(res.isError, res.text).toBe(false);
+        expect(res.text).not.toMatch(/content-box/);
+        expect(res.text).toMatch(/created variant set .*Type=Primary/);
+        expect(res.text).toMatch(/copies: "Button" \(Button \/ Type=Primary/);
+      }
+    } finally {
+      await h.close();
+    }
+  }, 60_000);
 });
 
 describe('write guide vs op specs', () => {

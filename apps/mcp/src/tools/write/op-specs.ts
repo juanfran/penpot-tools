@@ -714,7 +714,7 @@ export function signature(tool: OpsTool, name: string): string {
 /** The `penpot://guide/<topic>` that explains each tool's ops. */
 export const OPS_TOPIC: Record<OpsTool, string> = {
   edit: 'edit',
-  pages: 'edit',
+  pages: 'pages',
   components: 'components',
   tokens: 'tokens',
   library: 'tokens',

@@ -50,7 +50,7 @@ export function registerTokensTool(server: McpServer): void {
     {
       title: 'Design tokens',
       description:
-        'Ops in order; never replaces the whole library. apply/unapply: ids or selector + token; link-matching binds hand-set values to tokens. Fields: penpot://ops/tokens; rules: penpot://guide/tokens.',
+        'Ops in order. apply/unapply: ids or selector + token; link-matching binds hand-set values to tokens. Fields: penpot://ops/tokens; rules: penpot://guide/tokens.',
       inputSchema: {
         ops: z.array(opSchema(TOKEN_OPS)).min(1).max(200),
         ...writeCommon,

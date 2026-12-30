@@ -136,6 +136,55 @@ function fill(v: unknown): Rec | string {
   return { fills: [{ fillColor: c.hex, fillOpacity: Math.round(c.alpha * 1000) / 1000 }] };
 }
 
+const alphaOf = (alpha: number) => Math.round(alpha * 1000) / 1000;
+
+/** `list` with each entry read by `one`; an entry it does not know stays for the prop's own check. */
+function entries(target: string, one: (v: unknown) => Rec | undefined): Alias {
+  return (v) => ({
+    [target]: Array.isArray(v) ? v.map((x) => one(x) ?? x) : v,
+  });
+}
+
+/** A fill as an agent writes it: `"#1f7a4d"`, `{color, opacity?}`. */
+function shortFill(v: unknown): Rec | undefined {
+  if (typeof v === 'string') {
+    const c = parseCssColor(v);
+    return c ? { fillColor: c.hex, fillOpacity: alphaOf(c.alpha) } : undefined;
+  }
+  if (!v || typeof v !== 'object') return undefined;
+  const { color, opacity, ...rest } = v as Rec;
+  const c = typeof color === 'string' ? parseCssColor(color) : null;
+  if (!c || Object.keys(rest).length) return undefined;
+  return { fillColor: c.hex, fillOpacity: opacity ?? alphaOf(c.alpha) };
+}
+
+const STROKE_STYLES = ['solid', 'dashed', 'dotted'];
+
+/** A stroke as an agent writes it: `"1px solid #ddd"` (inside the box, as a CSS border), `{color, width?, …}`. */
+function shortStroke(v: unknown): Rec | undefined {
+  const made = (color: unknown, width: unknown, rest: Rec) => {
+    const c = typeof color === 'string' ? parseCssColor(color) : null;
+    const w = px(width);
+    if (!c || w === undefined || w < 0) return undefined;
+    return {
+      strokeColor: c.hex,
+      strokeOpacity: rest['opacity'] ?? alphaOf(c.alpha),
+      strokeWidth: w,
+      strokeAlignment: rest['alignment'] ?? 'inner',
+      strokeStyle: rest['style'] ?? 'solid',
+    };
+  };
+  if (typeof v === 'string') {
+    const m = /^\s*(\S+)\s+([a-z]+)\s+(.+)$/.exec(v);
+    return m && STROKE_STYLES.includes(m[2]!) ? made(m[3], m[1], { style: m[2] }) : undefined;
+  }
+  if (!v || typeof v !== 'object') return undefined;
+  const { color, width, ...rest } = v as Rec;
+  if (Object.keys(rest).some((k) => !['opacity', 'alignment', 'style'].includes(k)))
+    return undefined;
+  return made(color, width ?? 1, rest);
+}
+
 /** CSS name (camel-cased) → the Penpot props it sets, or why the value does not fit. */
 const ALIASES: Record<string, Alias> = {
   padding: (v) => {
@@ -169,6 +218,16 @@ const ALIASES: Record<string, Alias> = {
   borderTopRightRadius: length('r2'),
   borderBottomRightRadius: length('r3'),
   borderBottomLeftRadius: length('r4'),
+  fill,
+  fills: (v) => (typeof v === 'string' ? fill(v) : entries('fills', shortFill)(v)),
+  strokes: entries('strokes', shortStroke),
+  border: (v) => {
+    if (v === null || v === 'none' || v === 0) return { strokes: [] };
+    const s = shortStroke(v);
+    return s
+      ? { strokes: [s] }
+      : 'expected "1px solid #ddd" (px, solid | dashed | dotted, a colour)';
+  },
   background: fill,
   backgroundColor: fill,
   display: (v) =>
@@ -233,10 +292,10 @@ const ELSEWHERE: Record<string, string> = {
   flip: "flipX / flipY (true / false), or the flip op ({op:'flip', axis:'horizontal' | 'vertical'})",
   flipH: "flipX: true, or the flip op ({op:'flip', axis:'horizontal'})",
   flipV: "flipY: true, or the flip op ({op:'flip', axis:'vertical'})",
-  color: 'fills (a text is painted by its fills)',
-  border: "strokes ([{strokeColor, strokeWidth, strokeAlignment:'inner'}])",
-  borderColor: 'strokes',
-  borderWidth: 'strokes',
+  color: "fill (fill:'#333'; a text is painted by its fill)",
+  stroke: "border:'1px solid #ddd' (inside the box), or strokes",
+  borderColor: "border:'1px solid #ddd', or strokes",
+  borderWidth: "border:'1px solid #ddd', or strokes",
   outline: "strokes (strokeAlignment:'outer')",
   boxShadow: 'shadow',
   filter: 'blur / shadow',
@@ -258,6 +317,9 @@ const ELSEWHERE: Record<string, string> = {
   typography: "library apply-typography ({op:'apply-typography', typography, ids})",
   font: 'fontFamily, fontSize, fontWeight, fontStyle, lineHeight (one key each)',
 };
+
+/** The short forms the guides teach: nothing to say when one is used. */
+const TAUGHT = new Set(['fill', 'border']);
 
 export interface ExpandedProps {
   props: Rec;
@@ -309,7 +371,8 @@ export function expandSetAliases(props: Rec, accepted: readonly string[]): Expan
           );
       const set = Object.entries(r).filter(([k]) => !(SOFT.has(k) && k in props));
       for (const [k, v] of set) put(k, v, key);
-      if (set.some(([k]) => k !== key)) read.push(`${key} → ${set.map(([k]) => k).join(' + ')}`);
+      if (!TAUGHT.has(key) && set.some(([k]) => k !== key))
+        read.push(`${key} → ${set.map(([k]) => k).join(' + ')}`);
       continue;
     }
     if (accepted.includes(c)) {

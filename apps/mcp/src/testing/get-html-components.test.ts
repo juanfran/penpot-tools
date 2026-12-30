@@ -70,14 +70,16 @@ describe('get_html components', () => {
     const { h, page } = await setup();
     const res = await h.callTool('get_html', { ...page, maxChars: 8000, components: 'reference' });
     expect(res.text).toMatch(/## Outline/);
-    const calls = [...res.text.matchAll(/^get_html\((\{.*\})\)  \/\//gm)].map(
-      (m) => JSON.parse(m[1]!) as Record<string, unknown>,
-    );
-    expect(calls.length).toBeGreaterThan(0);
-    for (const args of calls) {
-      expect(args['components']).toBe('reference');
-      const part = await h.callTool('get_html', args);
-      expect(part.text, String(args['shapeId'])).not.toMatch(/## Outline/);
+    const example = JSON.parse(/^`get_html\((\{.*?\})\)` = /m.exec(res.text)![1]!) as Record<
+      string,
+      unknown
+    >;
+    expect(example['components']).toBe('reference');
+    const ids = [...res.text.matchAll(/^ *- .* · id (\S+)$/gm)].map((m) => m[1]!);
+    expect(ids.length).toBeGreaterThan(0);
+    for (const shapeId of ids) {
+      const part = await h.callTool('get_html', { ...example, shapeId });
+      expect(part.text, shapeId).not.toMatch(/## Outline/);
       expect(part.text.length).toBeLessThanOrEqual(8000);
     }
   });

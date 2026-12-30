@@ -40,17 +40,16 @@ describe('get_html maxChars', () => {
     );
     expect(res.text).toContain(
       // a budget other than the default goes with the part's call
-      `get_html(${JSON.stringify({ fileId: fx.file.id, pageId: fx.file.pageId, shapeId: fx.ids.chips, maxChars: 1500 })})`,
+      `get_html(${JSON.stringify({ fileId: fx.file.id, pageId: fx.file.pageId, shapeId: fx.ids.title, maxChars: 1500 })})`,
     );
     expect(res.text).toContain('"maxChars":0');
     // every part the outline calls fetchable comes back as code within the budget
-    const calls = [...res.text.matchAll(/^get_html\((\{.*\})\)  \/\//gm)].map(
-      (m) => JSON.parse(m[1]!) as Record<string, unknown>,
-    );
-    expect(calls.length).toBeGreaterThan(1);
-    for (const args of calls) {
-      const part = await h!.callTool('get_html', { ...args, maxChars: 1500 });
-      expect(part.text, String(args['shapeId'])).toMatch(/## HTML/);
+    const example = JSON.parse(/^`get_html\((\{.*?\})\)` = /m.exec(res.text)![1]!) as object;
+    const ids = [...res.text.matchAll(/^ *- .* · id (\S+)$/gm)].map((m) => m[1]!);
+    expect(ids.length).toBeGreaterThan(1);
+    for (const shapeId of ids) {
+      const part = await h!.callTool('get_html', { ...example, shapeId });
+      expect(part.text, shapeId).toMatch(/## HTML/);
       expect(part.text.length).toBeLessThanOrEqual(1500);
     }
 

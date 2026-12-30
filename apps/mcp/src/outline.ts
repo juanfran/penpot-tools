@@ -33,8 +33,6 @@ const MIN_MEASURE_MS = 250;
 const MAX_MEASURE = 48;
 const MAX_LINES = 60;
 const MIN_LINES = 6;
-const MAX_CALLS = 12;
-const MIN_CALLS = 3;
 /** Levels that split into several parts; a level with one listed part does not count. */
 const MAX_DEPTH = 4;
 /** Indentation stops here (a long chain of single parts). */
@@ -226,7 +224,7 @@ export async function outline(input: OutlineInput): Promise<string> {
     level = next.slice(0, MAX_LINES * 4);
   }
 
-  const render = (maxLines: number, maxCalls: number): string => {
+  const render = (maxLines: number): string => {
     const capped = maxLines >= MAX_LINES;
     const shown = new Set([...verdicts.keys()].slice(0, maxLines));
     const lines: string[] = [];
@@ -271,9 +269,8 @@ export async function outline(input: OutlineInput): Promise<string> {
         `- … ${omitted} more part(s) not listed (${capped ? `the outline shows at most ${MAX_LINES} lines` : `to keep this answer within maxChars ${maxChars}`}): get_html a part above for its own outline; get_page_overview lists the layers left out`,
       );
 
-    const calls = fetchable.slice(0, maxCalls).map((s) => `${call(s.id)}  // ${s.name}`);
-    if (fetchable.length > maxCalls)
-      calls.push(`// … ${fetchable.length - maxCalls} more: same call with the part's id`);
+    // one call: the others differ in the id alone, and that is in their line
+    const example = fetchable[0];
     // (those parts are flagged in their lines above)
     const big = [
       onePiece.length
@@ -291,34 +288,31 @@ export async function outline(input: OutlineInput): Promise<string> {
     return [
       `\n## Outline (the code is ${about}${k(input.total)} chars ≈ ${k(Math.round(input.total / 4))} tokens, over maxChars ${maxChars}: nothing was cut, fetch the parts you need)`,
       lines.length ? lines.join('\n') : '_No visible parts._',
-      calls.length
-        ? `\n## Fetch\n\`\`\`\n${calls.join('\n')}\n\`\`\`\nEverything at once: \`${whole}\`.${big}${note}`
+      example
+        ? `\n## Fetch\n\`${call(example.id)}\` = "${example.name}"; the same with the id of any other part.\nEverything at once: \`${whole}\`.${big}${note}`
         : `\nNo part fits maxChars ${maxChars} for sure: raise it, or everything at once: \`${whole}\`.${big}${open ? note : ''}`,
     ].join('\n');
   };
 
-  // As many lines and calls as fit the budget: fewer lines down to a
+  // As many lines as fit the budget: fewer lines down to a
   // readable minimum, then the shorter head, then fewer lines still; past
   // that, one line saying so.
   const heads = input.head?.length ? input.head : [''];
   let lines = MAX_LINES;
-  let calls = MAX_CALLS;
   let head = heads[0]!;
-  let text = head + render(lines, calls);
+  let text = head + render(lines);
   while (text.length > room && lines > MIN_LINES) {
     lines = Math.max(MIN_LINES, Math.floor(lines * 0.75));
-    calls = Math.max(MIN_CALLS, Math.floor(calls * 0.75));
-    text = head + render(lines, calls);
+    text = head + render(lines);
   }
   for (const h of heads.slice(1)) {
     if (text.length <= room) break;
     head = h;
-    text = head + render(lines, calls);
+    text = head + render(lines);
   }
   while (text.length > room && lines > 1) {
     lines--;
-    calls = Math.min(calls, lines);
-    text = head + render(lines, calls);
+    text = head + render(lines);
   }
   if (text.length <= room) return text;
   const overview = `get_page_overview(${JSON.stringify({ fileId: input.fileId, pageId: input.pageId })})`;

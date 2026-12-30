@@ -9,6 +9,7 @@
  *   selection's last change, else the viewer selection (refused when its
  *   file no longer exists). A call whose implicit file is not the viewer's
  *   says so, once per change of either side.
+ * - Neither a write nor a selection: the last file a call named.
  * - No `pageId`: the more recent of the last write's page (dropped, with a
  *   note, when it no longer exists) and the viewer's page of that file; else
  *   none (the caller picks the first page). A `pageId` without `fileId` that
@@ -25,6 +26,8 @@ import {
   noteExists,
   intentNow,
   lastSeenViewer,
+  namedFile,
+  noteNamed,
   observeViewer,
   once,
   takeGoneFile,
@@ -32,6 +35,7 @@ import {
 } from '../session.ts';
 import { readStateChecked, type McpSelection } from '../state.ts';
 import { fileStatus } from './files.ts';
+import { parseMarkupHeader } from './markup-header.ts';
 
 export interface Target {
   fileId: string;
@@ -43,7 +47,7 @@ export interface Target {
   /** Where fileId came from. */
   from: 'args' | 'selection' | 'markup' | 'session';
   /** `session`: how the file became the session's (last written to, or created). */
-  why?: AgentWrite['why'];
+  why?: AgentWrite['why'] | 'read';
   /** Notes for the agent: the implicit file is not the viewer's, a fallback, … */
   note?: string;
 }
@@ -161,6 +165,7 @@ async function resolve(args: { fileId?: string; pageId?: string; shapeId?: strin
     return { ...t, ...(note ? { note } : { note: undefined }) };
   };
   if (args.fileId) {
+    noteNamed(args.fileId, args.pageId);
     const p = args.pageId
       ? { pageId: args.pageId }
       : await implicitPage(args.fileId, sel, viewerAt);
@@ -176,6 +181,17 @@ async function resolve(args: { fileId?: string; pageId?: string; shapeId?: strin
   const w = agentWrite();
   const session = writeWins(w, sel, viewerAt);
   const mine = session ? w : undefined;
+  const named = namedFile();
+  if (!session && !sel && named) {
+    const pageId = args.pageId ?? named.pageId;
+    return done({
+      fileId: named.fileId,
+      from: 'session',
+      why: 'read',
+      ...(pageId ? { pageId } : {}),
+      shapeId: args.shapeId,
+    });
+  }
   if (!session && !sel) {
     throw new Error(
       'No file given and no viewer selection. Pass fileId (pageId optional: default the first page; list_files lists files).',
@@ -227,6 +243,31 @@ async function resolve(args: { fileId?: string; pageId?: string; shapeId?: strin
     ...(shapeId ? { shapeId } : {}),
     selection: sel,
   });
+}
+
+/**
+ * The file a call's layer ids belong to (short ones are looked up in it
+ * before the tool runs, `short-ids.ts`): the one the call will act on, or
+ * undefined when it cannot be told or read (the tool then says why).
+ */
+export async function fileOfIds(args: {
+  fileId?: string;
+  pageId?: string;
+  markup?: string;
+}): Promise<ReplicaFile | undefined> {
+  const read = (id: string | undefined) =>
+    id ? readFile(id).catch(() => undefined) : Promise.resolve(undefined);
+  const given = args.fileId ?? parseMarkupHeader(args.markup ?? '').fileId;
+  if (given) return read(given);
+  const { selection, at } = await viewerNow();
+  const w = agentWrite();
+  const sides = writeWins(w, selection, at)
+    ? [w!.fileId, selection?.fileId]
+    : [selection?.fileId ?? namedFile()?.fileId, w?.fileId];
+  const file = await read(sides[0]);
+  if (!args.pageId || !file || hasPage(file, args.pageId)) return file;
+  const other = await read(sides[1]);
+  return other && hasPage(other, args.pageId) ? other : file;
 }
 
 const sideName = (s: Side, file?: ReplicaFile) =>

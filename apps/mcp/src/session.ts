@@ -11,7 +11,10 @@
  *   page); from an older viewer without it, when a call saw the file/page
  *   change (dated by `updatedAt` when that is newer). A login, a token, a
  *   shape click or an unreadable state file is not a change.
- * Whichever is more recent wins. An explicit `fileId` is for that call only.
+ * Whichever is more recent wins. An explicit `fileId` is for that call only,
+ * except in a session with neither: there the last file a call named is the
+ * implicit one (`noteNamed`; nothing else to go by, and it saves the agent
+ * its ids on every call).
  * The write is dated when its call resolved its target (`intentNow`), so a
  * viewer change while it is in flight is the newer one. Counted writes:
  * every write tool's (edit, write_markup, components, tokens, library ops
@@ -34,6 +37,8 @@ export interface AgentWrite {
 }
 
 let lastWrite: AgentWrite | undefined;
+/** The last file a call named, and the page it named there. */
+let lastNamed: { fileId: string; pageId?: string } | undefined;
 
 /** The selection as read: its layer and team too (an unreadable state file keeps them). */
 export interface SeenSelection {
@@ -95,6 +100,16 @@ export function noteAgentWrite(
   };
 }
 
+/** A call named this file (and page): see the module comment. */
+export function noteNamed(fileId: string, pageId: string | undefined): void {
+  const page = pageId ?? (lastNamed?.fileId === fileId ? lastNamed.pageId : undefined);
+  lastNamed = { fileId, ...(page ? { pageId: page } : {}) };
+}
+
+export function namedFile(): { fileId: string; pageId?: string } | undefined {
+  return lastNamed;
+}
+
 const stampOf = (iso: string | undefined): number | undefined => {
   const t = iso ? Date.parse(iso) : Number.NaN;
   return Number.isFinite(t) ? t : undefined;
@@ -143,6 +158,7 @@ export function lastSeenViewer(): { selection: SeenSelection | undefined; at: nu
 /** The last write's page is gone (deleted): forget the page. */
 export function forgetPage(fileId: string, pageId: string): void {
   if (lastWrite?.fileId === fileId && lastWrite.pageId === pageId) delete lastWrite.pageId;
+  if (lastNamed?.fileId === fileId && lastNamed.pageId === pageId) delete lastNamed.pageId;
 }
 
 /** The last write's file is gone (deleted): forget it; the next call says so. */
@@ -154,7 +170,9 @@ export function forgetFile(fileId: string): void {
 
 /** A 404 for `fileId`: forget the session file when that is the file not found. */
 export function fileNotFound(fileId: string | undefined): void {
-  if (fileId) forgetFile(fileId);
+  if (!fileId) return;
+  if (lastNamed?.fileId === fileId) lastNamed = undefined;
+  forgetFile(fileId);
 }
 
 /** `fileId` is back (restore-file): no "no longer exists" warning for it. */
@@ -196,6 +214,7 @@ export function changedSince(slot: string, key: string | undefined): boolean {
 }
 
 export function resetSession(): void {
+  lastNamed = undefined;
   lastWrite = undefined;
   viewerSeen = undefined;
   goneFile = undefined;

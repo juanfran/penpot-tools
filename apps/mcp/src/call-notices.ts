@@ -13,7 +13,7 @@
  * (instance + token; see {@link noteClientUsed}).
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { ClientWarning } from '@penpot-tools/penpot-edit';
+import type { ClientWarning, ReplicaFile } from '@penpot-tools/penpot-edit';
 
 /** How to ask about one file the call read. */
 export interface FileNoticeSource {
@@ -25,10 +25,14 @@ export interface FileNoticeSource {
   unknownFeatures(): string[] | undefined;
   /** The file's name, when known. */
   name(): string | undefined;
+  /** The file as this server holds it now (after the call's write too), when it does. */
+  file?(): ReplicaFile | undefined;
 }
 
 class CallNotes {
   readonly files = new Map<string, FileNoticeSource>();
+  /** The same, kept once the notices are taken (see {@link callFiles}). */
+  readonly read = new Map<string, FileNoticeSource>();
   readonly warnings = new Set<string>();
   /** Lines already taken: never told twice in one call. */
   readonly told = new Set<string>();
@@ -42,7 +46,7 @@ class CallNotes {
 export interface CallTarget {
   fileId: string;
   from: 'args' | 'selection' | 'markup' | 'session';
-  why?: 'written' | 'created';
+  why?: 'written' | 'created' | 'read';
   /** The viewer selection as read by the call. */
   selection?: { fileId: string; pageId?: string };
   /** When the call resolved its target: its write is dated then (`session.ts`). */
@@ -51,7 +55,11 @@ export interface CallTarget {
 
 /** Why calls without fileId use the session's file. */
 export const sessionWhy = (why: CallTarget['why']) =>
-  why === 'created' ? 'created by create-file' : 'the file this session last wrote to';
+  why === 'created'
+    ? 'created by create-file'
+    : why === 'read'
+      ? 'the last file this session named'
+      : 'the file this session last wrote to';
 
 /** `(fileId given)`, `(session file: …)`, `(viewer selection)`, `(markup header)`. */
 export function sourceText(t: Pick<CallTarget, 'from' | 'why'>): string {
@@ -92,7 +100,14 @@ export function noteCallWarning(message: string): void {
 
 /** The current call read `fileId`. */
 export function noteFileRead(fileId: string, source: FileNoticeSource): void {
-  scope.getStore()?.files.set(fileId, source);
+  const notes = scope.getStore();
+  notes?.files.set(fileId, source);
+  notes?.read.set(fileId, source);
+}
+
+/** The files the current call read, as this server holds them now. */
+export function callFiles(): ReplicaFile[] {
+  return [...(scope.getStore()?.read.values() ?? [])].flatMap((s) => s.file?.() ?? []);
 }
 
 /**

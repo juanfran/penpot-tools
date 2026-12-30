@@ -588,6 +588,8 @@ export interface TestServerOptions {
   selection?: Partial<McpSelection> | null;
   tokenVia?: 'env' | 'state-file';
   env?: Record<string, string | undefined>;
+  /** Cut layer ids in answers, as the real server does (default: whole, to compare them). */
+  shortIds?: boolean;
 }
 
 const MANAGED_ENV = [
@@ -670,6 +672,7 @@ export async function createTestServer(opts: TestServerOptions = {}): Promise<Te
       journalDir,
       lockDir: join(dir, 'locks'),
       textMeasurement: false,
+      shortIds: opts.shortIds ?? false,
     },
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();

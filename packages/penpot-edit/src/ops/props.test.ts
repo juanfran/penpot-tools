@@ -131,6 +131,47 @@ describe('set', () => {
     ).toThrow(/radius/);
   });
 
+  it('a colour or a border the short way: what an agent writes first', () => {
+    const s = scene();
+    const after = (props: Record<string, unknown>) => {
+      const plan = planEdit(s.f, {
+        pageId: s.p,
+        ops: [{ op: 'set', ids: s.box.id, props: props as never }],
+      });
+      expect(plan.warnings.join('\n')).not.toMatch(/props read as/);
+      return obj(roundTrip(s.f, plan), s.p, s.box.id);
+    };
+    const green = { fills: [{ fillColor: '#1f7a4d', fillOpacity: 1 }] };
+    for (const props of [
+      { fill: '#1f7a4d' },
+      { fills: '#1f7a4d' },
+      { fills: ['#1f7a4d'] },
+      { fills: [{ color: '#1f7a4d' }] },
+      { fills: [{ fillColor: '#1f7a4d', fillOpacity: 1 }] },
+    ])
+      expect(after(props), JSON.stringify(props)).toMatchObject(green);
+    expect(after({ fills: [{ color: '#1f7a4d', opacity: 0.5 }] })).toMatchObject({
+      fills: [{ fillColor: '#1f7a4d', fillOpacity: 0.5 }],
+    });
+    expect(after({ fill: 'none' })['fills'] ?? []).toEqual([]);
+    const line = {
+      strokeColor: '#dddddd',
+      strokeOpacity: 1,
+      strokeWidth: 2,
+      strokeAlignment: 'inner',
+      strokeStyle: 'dashed',
+    };
+    for (const props of [
+      { border: '2px dashed #ddd' },
+      { strokes: ['2px dashed #ddd'] },
+      { strokes: [{ color: '#ddd', width: 2, style: 'dashed' }] },
+    ])
+      expect(after(props), JSON.stringify(props)).toMatchObject({ strokes: [line] });
+    // what is not one of these still gets the prop's own check
+    expect(() => after({ fills: [{ color: 'nope' }] })).toThrow(/props.fills: \[0\]/);
+    expect(() => after({ border: '2px wavy #ddd' })).toThrow(/props.border: expected "1px solid/);
+  });
+
   it('CSS names: translated when they map onto one attribute, else refused with the way to do it', () => {
     const s = scene();
     const plan = planEdit(s.f, {
@@ -180,7 +221,7 @@ describe('set', () => {
       return '';
     };
     expect(err({ width: 200 })).toMatch(/props.width is not a set prop: use the resize op/);
-    expect(err({ color: '#fff' })).toMatch(/use fills/);
+    expect(err({ color: '#fff' })).toMatch(/use fill /);
     expect(err({ layoutPading: { p1: 1 } })).toMatch(
       /unknown key layoutPading; did you mean layoutPadding/,
     );
