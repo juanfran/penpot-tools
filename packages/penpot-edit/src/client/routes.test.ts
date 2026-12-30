@@ -41,6 +41,30 @@ describe('fetchCommand', () => {
     ]);
   });
 
+  it('sends a read once more when its connection broke, never a write nor a call out of time', async () => {
+    let broken = 1;
+    let calls = 0;
+    const f = (async () => {
+      calls++;
+      if (broken-- > 0) throw new TypeError('fetch failed');
+      return json({ ok: true });
+    }) as typeof fetch;
+    const res = await fetchCommand(f, 'https://penpot.test', 'get-file', {});
+    expect(await res.json()).toEqual({ ok: true });
+    expect(calls).toBe(2);
+
+    broken = 2;
+    await expect(fetchCommand(f, 'https://penpot.test', 'get-file', {})).rejects.toThrow();
+    expect(calls).toBe(4);
+    broken = 1;
+    await expect(fetchCommand(f, 'https://penpot.test', 'update-file', {})).rejects.toThrow();
+    expect(calls).toBe(5);
+    broken = 1;
+    const signal = AbortSignal.abort();
+    await expect(fetchCommand(f, 'https://penpot.test', 'get-file', { signal })).rejects.toThrow();
+    expect(calls).toBe(6);
+  });
+
   it("does not retry Penpot's own 403s (x-client check: empty body; typed errors)", async () => {
     const { f, calls } = fakeFetch(() => new Response('', { status: 403 }));
     const res = await fetchCommand(f, 'https://penpot.test', 'get-file', {});

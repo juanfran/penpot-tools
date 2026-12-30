@@ -149,7 +149,8 @@ describe('the connect page', () => {
 
   it('closes by itself when nobody uses it', async () => {
     const url = await open({}, 30);
-    await vi.waitFor(() => expect(fetch(url)).rejects.toThrow());
+    // asked less often than it closes: each request counts as use
+    await vi.waitFor(() => expect(fetch(url)).rejects.toThrow(), { interval: 300, timeout: 5_000 });
   });
 });
 

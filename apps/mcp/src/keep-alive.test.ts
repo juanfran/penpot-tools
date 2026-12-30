@@ -1,10 +1,11 @@
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, expect, it } from 'vitest';
-import { keepConnections } from './keep-alive.ts';
+import { dropOldConnections, keepConnections } from './keep-alive.ts';
 
 const KEYS = [1, 2].map((v) => Symbol.for(`undici.globalDispatcher.${v}`));
 const globals = globalThis as Record<symbol, unknown>;
+void new Headers(); // Node makes its agent on first use
 const own = KEYS.map((k) => globals[k]);
 let server: Server | undefined;
 
@@ -36,6 +37,15 @@ it("sets how long Node's own fetch keeps an idle connection", async () => {
   expect(await connections(1_500)).toBe(2);
   expect(keepConnections()).toBe(true);
   expect(await connections(1_500)).toBe(1);
+});
+
+it('opens new connections when the clock says they are old, though timers stood still (sleep)', async () => {
+  keepConnections();
+  const kept = globals[KEYS[0]!];
+  dropOldConnections(Date.now() + 40_000);
+  expect(globals[KEYS[0]!]).toBe(kept);
+  dropOldConnections(Date.now() + 200_000);
+  expect(globals[KEYS[0]!]).not.toBe(kept);
 });
 
 it('leaves a dispatcher it does not know alone', () => {

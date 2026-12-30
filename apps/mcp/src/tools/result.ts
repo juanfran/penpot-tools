@@ -8,6 +8,7 @@
 import { PenpotApiError, PenpotNetworkError } from '@penpot-tools/penpot-edit';
 import { callTarget, sourceText, takeCallNotices, withCallNotices } from '../call-notices.ts';
 import type { McpContentBlock } from '../screenshot.ts';
+import { dropOldConnections } from '../keep-alive.ts';
 import { applyPenpotUrl } from '../penpot-url.ts';
 import { OPS_TOPIC } from './write/op-specs.ts';
 import { seeLine } from '../resources.ts';
@@ -128,6 +129,7 @@ export function guard<A>(
 ): (args: A) => Promise<ToolResult> {
   const guarded = (args: A) =>
     withCallNotices(async () => {
+      dropOldConnections();
       let result: ToolResult;
       try {
         // a Penpot link passed as fileId: its file, page and boards

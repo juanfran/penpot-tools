@@ -11,6 +11,10 @@
  * same request once to the methods route and keeps using that route for the
  * method on that instance. A 403 from a proxy never reached Penpot, so the
  * retry cannot apply a write twice.
+ *
+ * A read (`get-*`) whose connection breaks is sent once more: a connection
+ * kept open may have died since (the computer slept, the network changed).
+ * A write is not: Penpot may have applied it.
  */
 
 export const RPC_ROUTE = 'api/rpc/command/';
@@ -69,10 +73,20 @@ export async function fetchCommand(
   init: RequestInit,
 ): Promise<Response> {
   const key = `${base}|${method}`;
-  if (viaMethods.has(key)) return fetchImpl(`${base}/${METHODS_ROUTE}${method}`, init);
-  const res = await fetchImpl(`${base}/${RPC_ROUTE}${method}`, init);
+  const send = (route: string) => {
+    const go = () => fetchImpl(`${base}/${route}${method}`, init);
+    return method.startsWith('get-')
+      ? go().catch((err: unknown) => {
+          // not a timeout nor a cancelled call: that waited long enough
+          if (init.signal?.aborted) throw err;
+          return go();
+        })
+      : go();
+  };
+  if (viaMethods.has(key)) return send(METHODS_ROUTE);
+  const res = await send(RPC_ROUTE);
   if (!isProxyRefusal(res)) return res;
-  const alt = await fetchImpl(`${base}/${METHODS_ROUTE}${method}`, init);
+  const alt = await send(METHODS_ROUTE);
   // Penpot before 2.12 has no methods route: keep the first (proxy) answer.
   if (alt.status === 404 && !(alt.headers.get('content-type') ?? '').includes('json')) {
     await alt.body?.cancel().catch(() => {});
