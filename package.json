@@ -18,6 +18,7 @@
     "lint": "oxlint .",
     "format": "oxfmt --check",
     "check": "oxlint --fix-dangerously && oxfmt",
+    "check:changed": "node scripts/check-changed.mjs",
     "knip": "pnpm --filter @penpot-tools/converter knip",
     "typecheck": "pnpm -r --parallel typecheck"
   },
