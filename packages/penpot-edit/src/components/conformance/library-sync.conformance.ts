@@ -303,10 +303,14 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
 
   async function syncTheirs(): Promise<void> {
     await oracle.open(C.theirs, page.theirs);
-    await oracle.emit(`${LIBS}.sync_file(P.uuid('${C.theirs}'), P.uuid('${L}'))`);
-    // the editor marks the library synced once the save is flushed (3 s)
-    await oracle.waitIdle(4500);
+    const saves = oracle.saves.length;
+    // the editor marks the library synced last, 3 s after the sync
+    await oracle.emitUntilCalled(
+      `${LIBS}.sync_file(P.uuid('${C.theirs}'), P.uuid('${L}'))`,
+      'update-file-library-sync-status',
+    );
     expect(oracle.errors).toEqual([]);
+    expect(oracle.saves.length, 'the editor saved something').toBeGreaterThan(saves);
   }
 
   /**
@@ -638,15 +642,6 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     const revn0 = (await client.getFile(L)).revn;
     // theirs: the editor's "Update main component" on the twin copy
     await oracle.open(C.theirs, page.theirs);
-    // the library's data loads after the workspace: update-component needs it
-    for (let t = 0; t < 40; t++) {
-      const ready = await oracle.eval<boolean>(`
-        const lib = P.c.get(P.c.get(P.state(), P.kw('files')), P.uuid('${L}'));
-        return !!(lib && P.c.get(P.c.get(lib, P.kw('data')), P.kw('components')));
-      `);
-      if (ready) break;
-      await new Promise((r) => setTimeout(r, 500));
-    }
     const saves0 = oracle.saves.length;
     await oracle.emit(
       `${LIBS}.update_component_sync(P.uuid('${roots.theirs['b1']}'), P.uuid('${L}'))`,
@@ -655,8 +650,9 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     expect(oracle.errors).toEqual([]);
     expect(oracle.saves.length, 'the editor saved something').toBeGreaterThan(saves0);
     // the editor commits the library's part on its own persist: wait for it
-    for (let t = 0; t < 40 && (await client.getFile(L)).revn === revn0; t++)
-      await new Promise((r) => setTimeout(r, 500));
+    await expect
+      .poll(async () => (await client.getFile(L)).revn, { timeout: 20_000, interval: 500 })
+      .toBeGreaterThan(revn0);
     const theirsLib = await objs(L, lp);
     const theirsApp = await objs(C.theirs, page.theirs);
     expect((theirsLib[K['bg']!]!['fills'] as Rec[])[0]!['fillColor']).toBe('#00ff88');
@@ -758,22 +754,15 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     await write(L, () => raw(libRes.plan.inverse));
     const revn0 = (await client.getFile(L)).revn;
     await oracle.open(C.theirs, page.theirs);
-    for (let t = 0; t < 40; t++) {
-      const ready = await oracle.eval<boolean>(`
-        const lib = P.c.get(P.c.get(P.state(), P.kw('files')), P.uuid('${L}'));
-        return !!(lib && P.c.get(P.c.get(lib, P.kw('data')), P.kw('components')));
-      `);
-      if (ready) break;
-      await new Promise((r) => setTimeout(r, 500));
-    }
     const theirsBefore = kidIds(await objs(C.theirs, page.theirs), roots.theirs['c2']!);
     await oracle.emit(
       `${LIBS}.update_component_sync(P.uuid('${roots.theirs['c2']}'), P.uuid('${L}'))`,
     );
     await oracle.waitIdle(4500);
     expect(oracle.errors).toEqual([]);
-    for (let t = 0; t < 40 && (await client.getFile(L)).revn === revn0; t++)
-      await new Promise((r) => setTimeout(r, 500));
+    await expect
+      .poll(async () => (await client.getFile(L)).revn, { timeout: 20_000, interval: 500 })
+      .toBeGreaterThan(revn0);
     await oracle.waitIdle(2000);
     const theirsLib = await objs(L, lp);
     const theirsApp = await objs(C.theirs, page.theirs);

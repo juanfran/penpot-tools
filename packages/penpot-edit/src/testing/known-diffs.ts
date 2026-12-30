@@ -7,7 +7,8 @@
  *   summary via PENPOT_KNOWN_DIFFS_OUT);
  * - any other diff line still fails the case;
  * - an entry that applies to the instance but sees no matching line fails the
- *   case: the difference is gone, so the entry must go too (the list cannot rot).
+ *   case: the difference is gone, so the entry must go too (the list cannot
+ *   rot), unless Penpot itself gives either result (`intermittent`).
  *
  * An entry applies when the instance's frontend version is in `penpot`
  * (space-separated comparators, e.g. `<2.20` or `>=2.19 <2.20`; a non-release
@@ -30,6 +31,8 @@ export interface KnownDiff {
   renderer?: Renderer;
   /** Diff lines it covers. */
   match: RegExp;
+  /** That release does not always differ: seeing no matching line is fine too. */
+  intermittent?: true;
   /** One line: why Penpot differs there. */
   reason: string;
 }
@@ -99,6 +102,8 @@ export const KNOWN_DIFFS: KnownDiff[] = [
     penpot: '<2.20',
     renderer: 'svg',
     match: /^Button(\/label)?\.(width|points\[\d\])/,
+    // absent in 3 of 14 runs: there the text is measured in time
+    intermittent: true,
     reason: AUTOGROW,
   },
   ...[
@@ -296,7 +301,7 @@ export function knownDiffs(opts: {
     },
     gone(name, check) {
       return of(name, check)
-        .filter((k) => !seen.has(k))
+        .filter((k) => !seen.has(k) && !k.intermittent)
         .map(
           (k) =>
             `known diff gone on Penpot ${opts.version ?? '?'} (remove it from testing/known-diffs.ts): ${k.reason}`,

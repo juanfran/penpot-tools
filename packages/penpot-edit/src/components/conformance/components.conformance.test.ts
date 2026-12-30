@@ -237,16 +237,6 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
   async function editor(fileId: Uuid, pageId: Uuid, ...events: string[]): Promise<void> {
     const before = await client.getFile(fileId);
     await oracle.open(fileId, pageId);
-    if (fileId === F) {
-      // linked libraries load after workspace-ready
-      for (let i = 0; i < 60; i++) {
-        const ok = await oracle.eval<boolean>(
-          `return P.c.contains_QMARK_(P.c.get(P.state(), P.kw('files')), ${u(L)});`,
-        );
-        if (ok) break;
-        await new Promise((r) => setTimeout(r, 250));
-      }
-    }
     // Opening must not rewrite what we wrote (at most it lays out texts).
     const opened = await client.getFile(fileId);
     expect(changedShapes(before, opened), 'the editor changed shapes on open').toEqual([]);
