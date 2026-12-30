@@ -31,3 +31,5 @@ process.stdin.on('end', () => void shutdown());
 process.stdin.on('close', () => void shutdown());
 process.on('SIGTERM', () => void shutdown(143));
 process.on('SIGINT', () => void shutdown(130));
+// Playwright handles it while a browser runs, and then Node no longer exits by itself.
+process.on('SIGHUP', () => void shutdown(129));
