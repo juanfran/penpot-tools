@@ -1,6 +1,6 @@
 /**
  * Live checks against the Penpot editor for two component details
- * (imported by components.conformance.test.ts):
+ * (imported by components-sync.conformance.test.ts):
  *
  *   - where a new copy goes in a flex parent: our default ("visually last")
  *     and `index: 0` ("visually first") must equal the index the editor

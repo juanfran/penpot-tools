@@ -1,6 +1,6 @@
 /**
  * Known differences between our planners and a given Penpot release's
- * editor, for the oracle suites (`components`, `layout`). Strict both ways:
+ * editor, for the oracle suites (`components`, `components-sync`, `layout`). Strict both ways:
  *
  * - a diff line of a listed case that its entry's `match` covers is not a
  *   failure; it is reported as a "known diff" (console, and the conformance
@@ -19,8 +19,8 @@ import { appendFileSync } from 'node:fs';
 export type Renderer = 'wasm' | 'svg' | 'profile';
 
 export interface KnownDiff {
-  suite: 'components' | 'layout';
-  /** Test name (components) or case name (layout). */
+  suite: 'components' | 'components-sync' | 'layout';
+  /** Test name (components, components-sync) or case name (layout). */
   case: string;
   /** Layout only: which comparison of the case (`parity` or `edit`). */
   check?: string;
@@ -41,7 +41,7 @@ const NESTED_HUG =
 
 export const KNOWN_DIFFS: KnownDiff[] = [
   {
-    suite: 'components',
+    suite: 'components-sync',
     case: 'a copy text overridden with a longer text keeps its size when the main changes (nothing re-measures it)',
     penpot: '<2.20',
     match: /^(Pill|Label)\.(width|points\[[12]\]\.x|selrect\.(width|x2))(:|$)/,
@@ -81,7 +81,7 @@ export const KNOWN_DIFFS: KnownDiff[] = [
     }),
   ),
   {
-    suite: 'components',
+    suite: 'components-sync',
     case: 'a move inside the main (the editor syncs it on its next sync)',
     penpot: '<2.20',
     renderer: 'wasm',

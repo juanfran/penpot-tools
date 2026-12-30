@@ -63,6 +63,12 @@ export const SUITES = [
     oracle: true,
   },
   {
+    name: 'components-sync',
+    dir: 'packages/penpot-edit',
+    file: 'src/components/conformance/components-sync.conformance.test.ts',
+    oracle: true,
+  },
+  {
     name: 'layout',
     dir: 'packages/penpot-edit',
     file: 'src/layout/conformance.test.ts',

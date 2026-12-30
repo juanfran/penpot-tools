@@ -1,7 +1,8 @@
 /**
  * Live conformance of the library sync (`planLibrarySync` + `executeWrite`)
  * against the Penpot editor's own `sync-file` (what its "library updated,
- * update?" notice runs). Imported by components.conformance.test.ts.
+ * update?" notice runs). Imported by
+ * components-sync.conformance.test.ts.
  *
  * Twins in two files: a shared library L (colours, a typography, Button /
  * Icon / Card / Tag variant mains) and two consumer files built identically

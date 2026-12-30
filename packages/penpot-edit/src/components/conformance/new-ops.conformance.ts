@@ -1,7 +1,7 @@
 /**
  * Live conformance of the component and edit ops added with the tokens
  * source work, against the Penpot editor. Imported by
- * components.conformance.test.ts (`pnpm test:conformance --only components`).
+ * components-sync.conformance.test.ts.
  *
  * Twins in one file, built the same way: a Tile main (a board and a text
  * bound to tokens, stored with the Light values while the file shows Dark),
@@ -38,13 +38,15 @@ import {
 } from '../index.ts';
 import type { Objects, Rec } from '../model.ts';
 import { sweepStale, trackFiles } from './cleanup.ts';
-import { failGoneKnownDiffs, unknownDiffs } from './known.ts';
+import { componentKnownDiffs } from './known.ts';
 import { PenpotOracle } from './oracle.ts';
 import { compareComponents, compareTrees, IdMap } from './twins.ts';
 
 const CONF = conformanceEnv();
 const enabled = CONF.enabled;
 const devBuild = enabled && (await frontendInfo(CONF.baseUrl)).devBuild;
+
+const { failGoneKnownDiffs, unknownDiffs } = componentKnownDiffs('components-sync');
 
 const id = () => randomUUID() as Uuid;
 const u = (x: string) => `P.uuid('${x}')`;

@@ -13,10 +13,12 @@
 # `penpot:docker dev-frontend` compiles one for the image's exact frontend
 # version (shadow-cljs `compile`, ~1 min cold; cached per version) and copies
 # it over the image's JS; `--require-oracle` fails those suites if it is missing.
-# The editor lays out with render-wasm (`?wasm=true`) for the whole set, then
-# the layout suite runs again against the SVG renderer's CLJS layout (the
-# default for a profile), the engine following it (PENPOT_ORACLE_RENDERER=svg;
-# docs/development.md). ~8 min on a dev laptop.
+# The editor lays out with render-wasm (`?wasm=true`) everywhere but in the
+# `layout, SVG` job: the SVG renderer's CLJS layout (the default for a
+# profile), the engine following it (docs/development.md).
+#
+# Each version runs in parallel jobs, one Penpot each (~12 min, not 45). A new
+# suite runs in the first one.
 name: Conformance
 
 on:
@@ -57,14 +59,31 @@ jobs:
           echo "matrix=$(jq -cn '$ARGS.positional' --args "$OLDEST" "$newest" ${EXTRA:+"$EXTRA"})" >> "$GITHUB_OUTPUT"
 
   conformance:
-    name: Penpot ${{ matrix.penpot }}
+    name: Penpot ${{ matrix.penpot }}, ${{ matrix.part.name }}
     needs: versions
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         penpot: ${{ fromJSON(needs.versions.outputs.matrix) }}
+        part:
+          - name: all but components and layout
+            id: rest
+            suites: --skip components,components-sync,layout
+          - name: components
+            id: components
+            suites: --only components
+          - name: components sync
+            id: components-sync
+            suites: --only components-sync
+          - name: layout
+            id: layout
+            suites: --only layout
+          - name: layout, SVG
+            id: layout-svg
+            suites: --only layout
+            renderer: svg
     env:
       PPV_PENPOT_VERSION: ${{ matrix.penpot }}
       PPV_PORT: '9101'
@@ -95,44 +114,36 @@ jobs:
         run: |
           v=$(node scripts/penpot-dev-frontend.mjs version "http://localhost:$PPV_PORT")
           echo "version=$v" >> "$GITHUB_OUTPUT"
-      # Restore/save split so a build is kept even when the suites fail. The key
-      # carries the matrix tag (two jobs saving one key collide); restore-keys
-      # share a build across tags.
+      # Restore/save split so a build is kept even when the suites fail. The
+      # jobs of one version save the same key: the first wins, the others warn.
       - name: Restore the development frontend build
         id: devfront
         uses: actions/cache/restore@v4
         with:
           path: tmp/penpot-dev-frontend/${{ steps.front.outputs.version }}
-          key: penpot-dev-frontend-${{ steps.front.outputs.version }}-${{ hashFiles('scripts/penpot-dev-frontend.mjs') }}-${{ matrix.penpot }}
-          restore-keys: penpot-dev-frontend-${{ steps.front.outputs.version }}-${{ hashFiles('scripts/penpot-dev-frontend.mjs') }}-
+          key: penpot-dev-frontend-${{ steps.front.outputs.version }}-${{ hashFiles('scripts/penpot-dev-frontend.mjs') }}
       # Penpot's deps.edn passes JVM options that need JDK >= 23.
-      - if: steps.devfront.outputs.cache-matched-key == ''
+      - if: steps.devfront.outputs.cache-hit != 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '25'
       - name: Install the Clojure CLI
-        if: steps.devfront.outputs.cache-matched-key == ''
+        if: steps.devfront.outputs.cache-hit != 'true'
         run: curl -fsSL --retry 3 https://github.com/clojure/brew-install/releases/download/1.12.8.1686/linux-install.sh | sudo bash
       - name: Development frontend for the editor oracle
         run: pnpm penpot:docker dev-frontend
       - name: Save the development frontend build
-        if: steps.devfront.outputs.cache-matched-key == ''
+        if: steps.devfront.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: tmp/penpot-dev-frontend/${{ steps.front.outputs.version }}
           key: ${{ steps.devfront.outputs.cache-primary-key }}
 
       - name: Conformance suites
-        id: suites
-        run: pnpm test:conformance --require-oracle --json tmp/conformance-summary.json
-
-      - name: Layout against the SVG renderer (CLJS layout)
-        # also when the main run failed, not when the instance never came up
-        if: ${{ !cancelled() && steps.suites.outcome != 'skipped' }}
         env:
-          PENPOT_ORACLE_RENDERER: svg
-        run: pnpm test:conformance --only layout --require-oracle --json tmp/conformance-summary-svg.json
+          PENPOT_ORACLE_RENDERER: ${{ matrix.part.renderer || 'wasm' }}
+        run: pnpm test:conformance ${{ matrix.part.suites }} --require-oracle --json tmp/conformance-summary.json
 
       - name: Penpot logs
         if: failure()
@@ -144,11 +155,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: conformance-${{ matrix.penpot }}
+          name: conformance-${{ matrix.penpot }}-${{ matrix.part.id }}
           # Renders and diffs the suites write; never tmp/verify/.instance*.json (token).
           path: |
             tmp/conformance-summary.json
-            tmp/conformance-summary-svg.json
             tmp/verify/builder/
             tmp/verify/markup/
             tmp/verify/layout/

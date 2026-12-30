@@ -51,13 +51,8 @@ import {
 import type { Objects, Rec } from '../model.ts';
 import { planEdit } from '../../ops/plan.ts';
 import { PenpotOracle } from './oracle.ts';
-import { failGoneKnownDiffs, unknownDiffs } from './known.ts';
+import { componentKnownDiffs } from './known.ts';
 import { compareComponents, compareTrees, IdMap } from './twins.ts';
-// Main → copy sync cases (same suite: `pnpm test:conformance --only components`).
-import './sync.conformance.ts';
-import './library-sync.conformance.ts';
-import './placement.conformance.ts';
-import './new-ops.conformance.ts';
 import { sweepStale, trackFiles } from './cleanup.ts';
 
 const CONF = conformanceEnv();
@@ -78,6 +73,8 @@ if (enabled && !devBuild) {
     `[components conformance] skipped: ${BASE} serves a release frontend build; the editor oracle needs a development build (devenv).`,
   );
 }
+
+const { failGoneKnownDiffs, unknownDiffs } = componentKnownDiffs('components');
 
 const id = () => randomUUID() as Uuid;
 const u = (x: string) => `P.uuid('${x}')`;
