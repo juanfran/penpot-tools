@@ -2,6 +2,7 @@
   "name": "@penpot-tools/cli",
   "version": "0.1.0",
   "private": true,
+  "license": "MPL-2.0",
   "bin": {
     "penpot-tools": "./bin/penpot-tools.mjs"
   },
