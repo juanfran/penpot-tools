@@ -259,9 +259,11 @@ export interface SetProps {
   fills?: unknown[];
   strokes?: unknown[];
   /** Penpot `shadow` (alias `shadows`). */
-  shadow?: unknown[];
+  shadow?: unknown[] | string;
   shadows?: unknown[];
+  /** px, `"blur(8px)"` or Penpot's `{type, value}`; `null` removes it. */
   blur?: unknown;
+  backgroundBlur?: unknown;
   opacity?: number;
   blendMode?: string;
   /** All four corners, or [top-left, top-right, bottom-right, bottom-left]. */
@@ -287,6 +289,13 @@ export interface SetProps {
   lineHeight?: number | string;
   /** px. */
   letterSpacing?: number | string;
+  textTransform?: 'none' | 'uppercase' | 'lowercase' | 'capitalize';
+  textDecoration?: 'none' | 'underline' | 'line-through';
+  textAlign?: 'left' | 'center' | 'right' | 'justify';
+  textDirection?: 'ltr' | 'rtl';
+  verticalAlign?: 'top' | 'center' | 'bottom';
+  /** Texts: how the box follows the content. */
+  growType?: 'auto-width' | 'auto-height' | 'fixed';
   /** Merged key by key into the shape's applied tokens; `null` removes a key. */
   appliedTokens?: Record<string, string | null>;
   // layout container (boards)
@@ -317,6 +326,10 @@ export interface SetProps {
   layoutItemMargin?: { m1?: number; m2?: number; m3?: number; m4?: number };
   layoutItemMarginType?: string;
   proportionLock?: boolean;
+  /** Boards: show what overflows them (CSS `overflow: visible`). */
+  showContent?: boolean;
+  /** Boards: leave their fill out of exports. */
+  hideFillOnExport?: boolean;
   /** Export presets, replacing the list (each `{type, scale?, suffix?}`). */
   exports?: ExportInput[];
   /** Boards: left out of view mode's board list (Penpot's "Show in view mode" off). */

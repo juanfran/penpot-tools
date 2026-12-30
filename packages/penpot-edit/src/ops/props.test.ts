@@ -272,13 +272,11 @@ describe('set', () => {
       /props.gridTemplateRows: more than 1000 tracks/,
     );
     expect(err({ gridColumn: '1 / 3' })).toMatch(/gridColumn is not a set prop: use write_markup/);
-    // text styling set does not do: pointed to what does it, not "did you mean text, x?"
-    expect(err({ textDecoration: 'underline' })).toMatch(
-      /textDecoration is not a set prop: use write_markup \(text-decoration\)/,
-    );
-    expect(err({ textTransform: 'uppercase' })).toMatch(
-      /textTransform is not a set prop: use write_markup \(text-transform\)/,
-    );
+    expect(err({ textTransform: 'small-caps' })).toMatch(/textTransform: expected none | upper/);
+    expect(err({ verticalAlign: 'baseline' })).toMatch(/verticalAlign: expected top | center/);
+    expect(err({ overflow: 'scroll' })).toMatch(/overflow: expected hidden | visible/);
+    expect(err({ filter: 'grayscale(1)' })).toMatch(/filter: expected 8 or "blur\(8px\)"/);
+    expect(err({ boxShadow: '4px red' })).toMatch(/boxShadow: cannot read "4px red"/);
     expect(err({ typography: 'Body' })).toMatch(
       /typography is not a set prop: use library apply-typography/,
     );

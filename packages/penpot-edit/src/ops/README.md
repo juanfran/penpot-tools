@@ -111,7 +111,9 @@ with a warning, so a selector can mix types.
 - `fixedScroll` (Penpot's "Fix when scrolling"): kept in place while its
   board scrolls in view mode. Penpot honours it only on a layer directly in
   a board (`fixed-scroll?`); set anywhere else it is stored and warned.
-- `fills`, `strokes`, `shadow` (alias `shadows`), `blur`. A gradient or
+- `fills`, `strokes`, `shadow` (alias `shadows`; a CSS `box-shadow` string is
+  read), `blur`, `backgroundBlur` (px, `"blur(8px)"` or Penpot's object). A
+  single colour (`fill`, `background`) over several fills is warned. A gradient or
   image fill / stroke given without `fillOpacity` / `strokeOpacity` is
   stored at 1, as the editor, import and patch store it. Fills / strokes on
   a paint-less board around vector layers only (an imported `<svg>`'s
@@ -119,9 +121,11 @@ with a warning, so a selector can mix types.
 - `radius` (number or `[r1, r2, r3, r4]`), `r1`…`r4` — rects, boards, images
 - `constraintsH`, `constraintsV`
 - `text`: replaces a text's content keeping the first run's and paragraph's
-  style; `\n` starts a paragraph; position-data is cleared (Penpot recomputes).
+  style (warned when the runs differ); `\n` starts a paragraph; position-data is
+  cleared (Penpot recomputes).
 - On texts, `fills` and the text style (`fontFamily`, `fontSize`,
-  `fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`) go into every
+  `fontWeight`, `fontStyle`, `lineHeight`, `letterSpacing`, `textTransform`,
+  `textDecoration`) go into every
   paragraph and run of the content, as the editor's `change-fill` /
   `update-attrs` do (pinned by `text.conformance.ts` against the editor):
   shape-level fills are dropped, the position-data fills are patched in
@@ -129,7 +133,11 @@ with a warning, so a selector can mix types.
   position-data (the MCP re-measures the text before sending, keeping its
   grow type — `GeometryEdit.resize(…, { fitText: true })`). Families and
   weights resolve through penpot-text's catalog (`PlanEditOptions.fontCatalog`
-  for team fonts).
+  for team fonts). A fill over runs of different colours is warned.
+- `textAlign`, `textDirection` (paragraphs) and `verticalAlign` (root) of a
+  text; `growType` (one that hugs an axis the text fills is warned: the fill
+  has no effect).
+- `showContent` (CSS `overflow`), `hideFillOnExport` — boards.
 - `flipX`, `flipY` (booleans): mirror the layer in place, around its own
   centre, when the value differs from the current one (its subtree with it);
   `flip` mirrors around the selection instead.
@@ -156,7 +164,10 @@ params}`; missing params come from the page's default grid of that type,
   `layoutJustifyContent`, `layoutJustifyItems`, `layoutAlignContent`,
   `layoutAlignItems`, `layoutGridDir`, `layoutGridRows`, `layoutGridColumns`.
   Turning a layout on fills Penpot's defaults (`initial-flex-layout` /
-  `initial-grid-layout`). A new grid track count moves the cells as
+  `initial-grid-layout`), except what is not given and the children already
+  show: direction (or grid tracks), gap and padding (`layout/params.ts`, Penpot's
+  `calculate-params`). The children keep the order they show in (`shapes` is
+  sorted; not in a copy) and a grid places them in cells at once. A new grid track count moves the cells as
   Penpot's add/remove track (`resizeGridTracks`, `layout/grid-cells.ts`):
   tracks change at the end; children of cut cells go to free cells, with
   tracks added on the other axis for them (warned). An empty track list on
@@ -178,7 +189,8 @@ stretch`, warned): on a flex child it also sets the cross-axis sizing to
 
 Setting by value an attribute that has a token applied (`fills` ↔ `fill`,
 `strokes`, `r1`…, `opacity`, `layoutGap`, `layoutPadding`, margins, min/max,
-font props ↔ their token and `typography`) unapplies that token, as Penpot
+font props, `textTransform` ↔ `textCase`, `textDecoration` ↔ their token and
+`typography`) unapplies that token, as Penpot
 does on a manual change.
 
 ### Prototype (`prototype.ts`)
