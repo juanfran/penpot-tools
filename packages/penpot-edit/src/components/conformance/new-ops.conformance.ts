@@ -138,10 +138,7 @@ describe.skipIf(!enabled || !devBuild)('new component and edit ops vs the Penpot
 
   async function editor(...events: string[]): Promise<void> {
     await oracle.open(F, page);
-    for (const e of events) {
-      await oracle.emit(e);
-      await oracle.waitIdle(1200);
-    }
+    for (const e of events) await oracle.emit(e);
     expect(oracle.errors).toEqual([]);
   }
 

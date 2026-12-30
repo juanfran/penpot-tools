@@ -145,7 +145,6 @@ describe.skipIf(!enabled || !devBuild)(
           `P.ns('app.main.data.workspace.shape_layout').update_layout_positions(P.map({ ids: P.c.vector(${u(b.id)}) }))`,
         );
       }
-      await oracle.waitIdle(1000);
       const file = await store.get(F, { force: true });
       for (const { b, y, dir } of boards) {
         const row = dir.startsWith('row');
@@ -212,16 +211,13 @@ describe.skipIf(!enabled || !devBuild)(
       await oracle.emit(
         `${VAR}.combine_as_variants(P.c.vector(${u(plainTwin.a)}, ${u(plainTwin.b)}), P.map({ trigger: 'test' }))`,
       );
-      await oracle.waitIdle(1500);
       await oracle.emit(
         `${VAR}.combine_as_variants(P.c.vector(${u(namedTwin.a)}, ${u(namedTwin.b)}), P.map({ trigger: 'test' }))`,
       );
-      await oracle.waitIdle(1500);
       let o = (await client.getFile(F)).data.pagesIndex[page]!.objects as unknown as Objects;
       const theirNamed = o[namedTwin.a]!.parentId as Uuid;
       await oracle.open(F, page);
       await oracle.emit(`${VAR}.rename_variant(${u(theirNamed)}, 'Forms / Button')`);
-      await oracle.waitIdle(1000);
       const f = await client.getFile(F);
       o = f.data.pagesIndex[page]!.objects as unknown as Objects;
       expect(o[ourPlain.variantId]!['name']).toBe('Component');

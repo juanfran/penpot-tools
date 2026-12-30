@@ -643,10 +643,10 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     // theirs: the editor's "Update main component" on the twin copy
     await oracle.open(C.theirs, page.theirs);
     const saves0 = oracle.saves.length;
-    await oracle.emit(
+    await oracle.emitUntilCalled(
       `${LIBS}.update_component_sync(P.uuid('${roots.theirs['b1']}'), P.uuid('${L}'))`,
+      'update-file-library-sync-status',
     );
-    await oracle.waitIdle(4500);
     expect(oracle.errors).toEqual([]);
     expect(oracle.saves.length, 'the editor saved something').toBeGreaterThan(saves0);
     // the editor commits the library's part on its own persist: wait for it
@@ -755,15 +755,14 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     const revn0 = (await client.getFile(L)).revn;
     await oracle.open(C.theirs, page.theirs);
     const theirsBefore = kidIds(await objs(C.theirs, page.theirs), roots.theirs['c2']!);
-    await oracle.emit(
+    await oracle.emitUntilCalled(
       `${LIBS}.update_component_sync(P.uuid('${roots.theirs['c2']}'), P.uuid('${L}'))`,
+      'update-file-library-sync-status',
     );
-    await oracle.waitIdle(4500);
     expect(oracle.errors).toEqual([]);
     await expect
       .poll(async () => (await client.getFile(L)).revn, { timeout: 20_000, interval: 500 })
       .toBeGreaterThan(revn0);
-    await oracle.waitIdle(2000);
     const theirsLib = await objs(L, lp);
     const theirsApp = await objs(C.theirs, page.theirs);
     const mainIds = new IdMap();

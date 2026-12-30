@@ -151,8 +151,36 @@ const PAGE_HELPERS = String.raw`
     reflow.settled(null).subscribe(() => { done = true; }).unsubscribe();
     return done;
   };
+  const commits = { n: 0, at: 0 };
+  globalThis.beicon.v2.core.subs_BANG_((ev) => {
+    if (globalThis.app.main.data.changes.commit_QMARK_(ev)) { commits.n++; commits.at = Date.now(); }
+  }, globalThis.app.main.store.stream);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Penpot saves 3 s after the last commit, or at once on force-persist. That
+  // also makes the editor commit the texts' position data: save until no
+  // commit comes.
+  const saveNow = async (timeout) => {
+    const deadline = Date.now() + timeout;
+    const until = async (done) => {
+      while (!done()) {
+        const st = { ...persistence(), settled: settled() };
+        if (st.crashed) throw new Error('Penpot workspace crashed: ' + JSON.stringify(st));
+        if (Date.now() > deadline) throw new Error('oracle: workspace never got clean: ' + JSON.stringify(st));
+        await sleep(20);
+      }
+    };
+    commits.at = Date.now();
+    for (;;) {
+      await until(() => settled() && Date.now() - commits.at >= 300);
+      const { n } = commits;
+      emit(kw('app.main.data.persistence/force-persist'));
+      await sleep(50);
+      await until(() => commits.n !== n || (persistence().clean && settled()));
+      if (commits.n === n) return;
+    }
+  };
   const validate = () => globalThis.debug.validate();
-  globalThis.__pt = { c, kw, uuid, set, oset, map, pt, ns, state, emit, toJs, objects, shape, ready, persistence, hasData, settled, validate };
+  globalThis.__pt = { c, kw, uuid, set, oset, map, pt, ns, state, emit, toJs, objects, shape, ready, persistence, hasData, saveNow, validate };
 })();
 `;
 
@@ -304,7 +332,7 @@ export class PenpotOracle {
       { timeout: this.timeout },
     );
     await Promise.all([answered, this.emit(build)]);
-    await this.waitIdle(0);
+    await this.waitIdle();
   }
 
   /** Evaluate `js` (an expression or IIFE body using `__pt`) in the workspace page. */
@@ -313,23 +341,14 @@ export class PenpotOracle {
     return this.page.evaluate<T>(`(async () => { const P = globalThis.__pt; ${js} })()`);
   }
 
-  /** Wait until the editor has nothing to lay out, measure or sync, nor pending to save. */
-  async waitIdle(minMs = 400): Promise<void> {
+  /**
+   * Save, and wait until the editor has nothing left to lay out, measure, sync
+   * or save. `minMs`: time to give first to what the editor may start by itself.
+   */
+  async waitIdle(minMs = 0): Promise<void> {
     if (!this.page) return;
     await this.page.waitForTimeout(minMs);
-    const deadline = Date.now() + this.timeout;
-    let stable = 0;
-    for (;;) {
-      const st = await this.page.evaluate<Rec>(
-        '({ ...globalThis.__pt.persistence(), settled: globalThis.__pt.settled() })',
-      );
-      if (st['crashed']) throw new Error(`Penpot workspace crashed: ${JSON.stringify(st)}`);
-      stable = st['clean'] && st['settled'] ? stable + 1 : 0;
-      if (stable >= 3) return;
-      if (Date.now() > deadline)
-        throw new Error(`oracle: workspace never got clean: ${JSON.stringify(st)}`);
-      await this.page.waitForTimeout(200);
-    }
+    await this.page.evaluate(`globalThis.__pt.saveNow(${this.timeout})`);
   }
 
   /** Dispatch an editor event built by `build` (JS returning the event) and wait for the save. */

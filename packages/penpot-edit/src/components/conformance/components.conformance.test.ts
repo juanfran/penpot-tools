@@ -240,10 +240,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     // Opening must not rewrite what we wrote (at most it lays out texts).
     const opened = await client.getFile(fileId);
     expect(changedShapes(before, opened), 'the editor changed shapes on open').toEqual([]);
-    for (const e of events) {
-      await oracle.emit(e);
-      await oracle.waitIdle(600);
-    }
+    for (const e of events) await oracle.emit(e);
     expect(oracle.errors).toEqual([]);
   }
 
@@ -659,7 +656,6 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       page,
       `${VAR}.combine_as_variants(P.c.vector(${u(ids.get(K['primary']!)!)}, ${u(ids.get(K['secondary']!)!)}), P.map({ trigger: 'test' }))`,
     );
-    await oracle.waitIdle(1500);
     r = await objs(F, page);
     const theirVariant = r.o[ids.get(K['primary']!) as Uuid]!.parentId as Uuid;
     ids.set(K['variant'], theirVariant);
@@ -685,7 +681,6 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       `${VAR}.update_property_value(${u(ids.get(K['primaryComp']!)!)}, 1, 'Hover')`,
       `${VAR}.add_new_variant(${u(ids.get(K['secondary']!)!)})`,
     );
-    await oracle.waitIdle(1500);
     r = await objs(F, page);
     const ourNew = compOf(r.file, (r.o[K['variant']]!['shapes'] as Uuid[])[0]!)!;
     const theirNew = compOf(r.file, (r.o[theirVariant]!['shapes'] as Uuid[])[0]!)!;
@@ -727,7 +722,6 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       `${SH}.update_shapes(P.c.vector(${u(tlb!)}), (s) => { const js = P.c.clj__GT_js(P.c.get(s, P.kw('content'))); js.children[0].children[0].children[0].text = 'Buy'; return P.c.assoc(s, P.kw('content'), P.c.js__GT_clj(js, P.kw('keywordize-keys'), true)); })`,
       `${VAR}.variants_switch(P.map({ shapes: P.c.vector(P.c.get(P.objects(), ${u(theirCopy)})), pos: 0, val: 'Secondary' }))`,
     );
-    await oracle.waitIdle(1500);
     r = await objs(F, page);
     const leaf = (
       (r.o[(r.o[p.copyId]!['shapes'] as Uuid[])[1]!]!['content'] as Rec)['children'] as Rec[]
@@ -749,7 +743,6 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       `${VAR}.rename_variant(${u(ids.get(K['variant']!)!)}, 'Controls / Btn')`,
       `${VAR}.transform_in_variant(${u(ids.get(K['tag']!)!)})`,
     );
-    await oracle.waitIdle(1500);
     const r = await objs(F, page);
     expectSame(r.file, r.o, K['variant']!, ids.get(K['variant']!) as Uuid);
     expectSame(r.file, r.o, K['vcopy']!, ids.get(K['vcopy']!) as Uuid);
@@ -779,7 +772,6 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       page,
       `${SEL}.duplicate_shapes(P.set([${u(theirSet)}]), P.kw('move-delta?'), true)`,
     );
-    await oracle.waitIdle(1500);
     const r = await objs(F, page);
     const theirDup = Object.values(r.o).find(
       (s) => s['isVariantContainer'] && !known.has(s.id) && s.id !== ourDup,
@@ -826,13 +818,11 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       page,
       `${SEL}.duplicate_shapes(P.set([${u(theirSet)}]), P.kw('move-delta?'), true)`,
     );
-    await oracle.waitIdle(1500);
     const dupd = await objs(F, page);
     const theirDup = Object.values(dupd.o).find(
       (s) => s['isVariantContainer'] && !known.has(s.id) && s.id !== ourDup,
     )!.id as Uuid;
     await editor(F, page, `${VAR}.rename_variant(${u(theirDup)}, ${JSON.stringify(name)})`);
-    await oracle.waitIdle(1500);
     const r = await objs(F, page);
     expect(r.o[ourDup]!['name']).toBe(name);
     expect(r.o[theirDup]!['name']).toBe(name);

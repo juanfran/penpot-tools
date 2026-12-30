@@ -156,10 +156,7 @@ describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', ()
 
   async function editor(...events: string[]): Promise<void> {
     await oracle.open(F, page);
-    for (const e of events) {
-      await oracle.emit(e);
-      await oracle.waitIdle(1200);
-    }
+    for (const e of events) await oracle.emit(e);
     expect(oracle.errors).toEqual([]);
   }
 
@@ -655,7 +652,6 @@ describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', ()
     await editor(
       `${VAR}.variants_switch(P.map({ shapes: P.c.vector(P.c.get(P.objects(), ${u(theirs.copy)})), pos: 0, val: 'Ghost' }))`,
     );
-    await oracle.waitIdle(1500);
     o = await objs();
     const label = (copy: Uuid) => {
       const tagCopy = (o[copy]!['shapes'] as Uuid[])[0]!;
@@ -765,7 +761,6 @@ describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', ()
       ]),
     );
     await editor(update(theirs.main, assocJs('layout-padding', padding)));
-    await oracle.waitIdle(1500);
     o = await objs();
     expect(Number(o[ours.label]!['width'])).toBeCloseTo(wide, 3);
     expect(Number(o[ours.copy]!['width'])).toBeCloseTo(wide + 40, 3);

@@ -1644,11 +1644,7 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
 
   async function editor(file: Uuid, page: Uuid, events: string[]): Promise<void> {
     await oracle.open(file, page);
-    for (const e of events) {
-      await oracle.emit(e);
-      await oracle.waitIdle(900);
-    }
-    await oracle.waitIdle(1500);
+    for (const e of events) await oracle.emit(e);
   }
 
   beforeAll(async () => {
