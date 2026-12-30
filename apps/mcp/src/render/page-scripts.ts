@@ -18,6 +18,19 @@ export function callInPage<T>(page: Page, source: string, arg?: unknown): Promis
 }
 
 /**
+ * Where the page loads its build from, read off its own `import … from
+ * "./js/render.js"`: `./js/`, or `./js/<version>/` on Penpot ≥ 2.21
+ * (`frontend/scripts/asset-paths.js`).
+ */
+const JS_DIR = `(() => {
+  for (const s of document.querySelectorAll('script[type=module]')) {
+    const m = /from\\s*["'](\\.\\/js\\/(?:[^"'/]+\\/)?)render\\.js/.exec(s.textContent);
+    if (m) return m[1];
+  }
+  return './js/';
+})()`;
+
+/**
  * Start a render on a page pre-loaded at `render.html?route=none`: swap the
  * query string and call the module's exported `init` again (the same call
  * the page's own inline `<script type="module">` makes on load). Resolves to
@@ -26,7 +39,7 @@ export function callInPage<T>(page: Page, source: string, arg?: unknown): Promis
  */
 export const TRIGGER_SOURCE = `async (query) => {
   history.replaceState(null, '', 'render.html?' + query);
-  const mod = await import('./js/render.js');
+  const mod = await import(${JS_DIR} + 'render.js');
   if (!mod || typeof mod.init !== 'function') throw new Error('render.js has no init export');
   mod.init();
   return true;
@@ -34,7 +47,7 @@ export const TRIGGER_SOURCE = `async (query) => {
 
 /** Resolves once the render module graph has been evaluated. */
 export const MODULE_READY_SOURCE = `async () => {
-  const mod = await import('./js/render.js');
+  const mod = await import(${JS_DIR} + 'render.js');
   return !!mod && typeof mod.init === 'function';
 }`;
 
@@ -47,11 +60,14 @@ export const MODULE_READY_SOURCE = `async () => {
  */
 export const COMPILE_WASM_SOURCE = `async () => {
   const map = document.querySelector('script[type=importmap]');
-  const js = map && (JSON.parse(map.textContent).imports || {})['./js/render-wasm.js'];
+  const dir = ${JS_DIR};
+  const name = dir + 'render-wasm.js';
+  // a versioned directory needs no import map entry
+  const js = dir !== './js/' ? name : map && (JSON.parse(map.textContent).imports || {})[name];
   if (!js || !js.includes('render-wasm.js')) return false;
   const abs = (u) => new URL(typeof u === 'string' ? u : u.url || String(u), location.href).href;
   const wasm = abs(js.replace('render-wasm.js', 'render-wasm.wasm'));
-  await import('./js/render-wasm.js');
+  await import(name);
   const module = await WebAssembly.compileStreaming(fetch(wasm));
   const fetched = new Response(null);
   const realFetch = window.fetch;

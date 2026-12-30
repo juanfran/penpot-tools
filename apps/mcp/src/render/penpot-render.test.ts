@@ -84,6 +84,14 @@ describe('cachePolicyFor', () => {
     );
   });
 
+  it('a version in the path (Penpot 2.21) is one in the query; a folder of a dev build is not', () => {
+    const policy = (path: string) => cachePolicyFor(`http://localhost:3450/${path}`, local);
+    expect(policy('js/2.21.0-1766620800/render.js')).toBe('immutable');
+    expect(policy('js/2.21.0-RC1-1766620800/render-wasm.wasm')).toBe('immutable');
+    expect(policy('js/worker/main.js')).toBe('none');
+    expect(policy('js/cljs-runtime/cljs.core.js')).toBe('none');
+  });
+
   it('revalidates dev wasm and never caches the API or the page', () => {
     expect(cachePolicyFor('http://localhost:3450/js/render-wasm.wasm?version=develop', local)).toBe(
       'revalidate',
@@ -334,6 +342,7 @@ describe('parseRenderHtml', () => {
     const html = `<script>globalThis.penpotVersion = "2.12.0";</script>
       <script type="module">import { init } from "./js/render.js"; init();</script>`;
     expect(parseRenderHtml(html)).toEqual({ isRenderPage: true, version: '2.12.0' });
+    expect(parseRenderHtml(html.replace('./js/', './js/2.12.0-1/')).isRenderPage).toBe(true);
     expect(parseRenderHtml('<html>login</html>').isRenderPage).toBe(false);
   });
 });
