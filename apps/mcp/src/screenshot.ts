@@ -417,10 +417,6 @@ const MEASURE_SOURCE = `(() => {
  */
 export async function renderScreenshot(input: ScreenshotInput): Promise<ScreenshotOutput> {
   const scale = input.scale ?? 1;
-  if (scale !== 1 && !input.fullSize) {
-    // Caps are in CSS px; scaling an inline image would blow past them.
-    throw new Error('`scale` needs a fullSize render (get_screenshot with outputPath).');
-  }
   hookSignals();
   return chromium.use((browser) => renderIn(browser, input, scale));
 }
@@ -544,8 +540,10 @@ async function renderIn(
     const maxH = input.fullSize
       ? view.height
       : Math.max(1, input.maxHeight ?? DEFAULT_SCREENSHOT_MAX_HEIGHT);
-    // Scaled down to fit both caps (each axis on its own), never cropped.
-    const fit = Math.min(1, maxW / view.width, maxH / view.height);
+    // Scaled down to fit both caps (each axis on its own, in pixels of the
+    // image), never cropped.
+    const dpr = input.fullSize ? 1 : scale;
+    const fit = Math.min(1, maxW / (view.width * dpr), maxH / (view.height * dpr));
     const width = Math.max(1, Math.round(view.width * fit));
     const height = Math.max(1, Math.round(view.height * fit));
 

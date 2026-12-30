@@ -969,7 +969,7 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
     {
       title: 'Image of a shape or page',
       description:
-        "Penpot's render (fallback: APPROXIMATE) of the selected shape, else the page. outputPath (absolute) + scale: a full-size file. region: one slice at full scale (caption: the next).",
+        "Penpot's render (fallback: APPROXIMATE) of the selected shape, else the page. outputPath (absolute): full size. region: one slice (caption: the next). scale: 2-4x for detail.",
       inputSchema: {
         target: z.enum(['auto', 'page', 'shape']).optional(),
         shapeId: z.string().optional(),
@@ -1002,9 +1002,6 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
     },
     guard('get_screenshot', async (args) => {
       const { target = 'auto', scale, outputPath, overwrite } = args;
-      if (scale !== undefined && outputPath === undefined) {
-        throw new Error('`scale` needs `outputPath`; inline images are always 1x.');
-      }
       const format: RasterFormat =
         args.format ?? (outputPath ? rasterFormatOf(outputPath) : undefined) ?? 'png';
       // no format: any raster extension says it (an unknown one lists them)

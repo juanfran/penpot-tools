@@ -90,10 +90,12 @@ describe('renderScreenshot', () => {
     expect(pngSize(shot.base64)).toEqual({ width: 400, height: 200 });
   }, 30_000);
 
-  it('only scales full-size renders, so inline images stay under the cap', async () => {
-    await expect(
-      render('<div style="width: 200px; height: 100px; background: red"></div>', { scale: 2 }),
-    ).rejects.toThrow(/fullSize/);
+  it('an inline render takes a scale too, lowered to stay under the caps', async () => {
+    const box = '<div style="width: 200px; height: 100px; background: red"></div>';
+    const twice = await render(box, { scale: 2 });
+    expect(twice).toMatchObject({ width: 200, scale: 2, pixelWidth: 400, pixelHeight: 200 });
+    const capped = await render(box, { scale: 4, maxWidth: 400 });
+    expect(capped).toMatchObject({ width: 200, scale: 2, pixelWidth: 400, pixelHeight: 200 });
   }, 30_000);
 
   it('refuses a render smaller than one device pixel instead of hanging', async () => {
