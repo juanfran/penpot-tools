@@ -25,8 +25,15 @@ import { randomUUID } from 'node:crypto';
 import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
 import { toCamel } from '@penpot-tools/penpot-model';
 import { resizeShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
-import { closeAttrs, resolveSyncGroup, SYNC_ATTRS } from '../apply/touched.ts';
+import { closeAttrs, resolveSyncGroup, syncAttrs, SYNC_ATTRS } from '../apply/touched.ts';
+import {
+  mergeOverrides,
+  textOverrides,
+  TOKEN_TEXT_GROUPS,
+  tokenStyles,
+} from '../apply/text-overrides.ts';
 import { deepEqual } from '../apply/util.ts';
+import { isPenpot221File } from '../client/save-command.ts';
 import { layerPath } from '../diff.ts';
 import type { DiffEntry, Precondition, ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { capturePreconditions } from '../preconditions.ts';
@@ -42,6 +49,7 @@ import {
   componentFullName,
   componentShape,
   componentShapeById,
+  findContentRef,
   findRefShape,
   findSwapSlot,
   getChildrenIds,
@@ -49,6 +57,7 @@ import {
   getParentIds,
   getSwapSlot,
   hasLayout,
+  hasSwapGroup,
   inCopy,
   isInstanceHead,
   isMainInstance,
@@ -62,14 +71,23 @@ import {
   type Libraries,
   type Objects,
   type Rec,
+  type RefShape,
   type ShapeRecord,
 } from './model.ts';
+import { setSwapRef, takePosition } from './swap-position.ts';
 import { textChangeValue } from './text.ts';
 
 /** Penpot `updatable-attrs`: synced attrs minus swap-keep ones and grid cells. */
 export const UPDATABLE_ATTRS: readonly string[] = Object.keys(SYNC_ATTRS).filter(
   (a) => !(SWAP_KEEP_ATTRS as readonly string[]).includes(a) && a !== 'layoutGridCells',
 );
+const UPDATABLE_ATTRS_221: readonly string[] = Object.keys(syncAttrs(true)).filter(
+  (a) => !(SWAP_KEEP_ATTRS as readonly string[]).includes(a) && a !== 'layoutGridCells',
+);
+export const updatableAttrs = (v221: boolean): readonly string[] =>
+  v221 ? UPDATABLE_ATTRS_221 : UPDATABLE_ATTRS;
+/** The constraints a swapped head takes from its position, not from its own component's main. */
+const CONSTRAINT_ATTRS = new Set(['constraintsH', 'constraintsV', 'fixedScroll']);
 export const FLEX_CHILD_ATTRS = SWAP_KEEP_ATTRS.filter((a) => a !== 'interactions');
 const DRIFTING = new Set(['x', 'y', 'width', 'height', 'selrect', 'points']);
 
@@ -123,6 +141,7 @@ export function attrEqual(attr: string, origin: Rec, dest: Rec): boolean {
     return samePathData(a, b);
   if (attr === 'constraintsH') return (a ?? 'left') === (b ?? 'left');
   if (attr === 'constraintsV') return (a ?? 'top') === (b ?? 'top');
+  if (attr === 'flipX' || attr === 'flipY') return !!a === !!b;
   return false;
 }
 
@@ -231,6 +250,8 @@ function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
   const omit = !ctx.reset;
   const dest = inst as Rec;
   const touched = touchedOf(inst);
+  const table = syncAttrs(b.v221);
+  const swappedHead = hasSwapGroup(inst) && inst.id === ctx.rootInst.id;
   const origin = omit
     ? withOwnTextSize(reposition(ctx, main) as Rec, dest, touched)
     : (reposition(ctx, main) as Rec);
@@ -239,9 +260,11 @@ function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
   // moved changes nothing) has nothing to take, whatever the copy shows.
   const prior = omit ? priorOrigin(ctx, main, dest, touched) : undefined;
   const ops: ObjOperation[] = [];
-  for (const attr of UPDATABLE_ATTRS) {
+  for (const attr of updatableAttrs(b.v221)) {
+    if (omit && swappedHead && CONSTRAINT_ATTRS.has(attr)) continue;
     const group =
-      resolveSyncGroup(origin['type'] as string, attr) ?? resolveSyncGroup(inst.type, attr);
+      resolveSyncGroup(origin['type'] as string, attr, table) ??
+      resolveSyncGroup(inst.type, attr, table);
     const isTouched = !!group && touched.includes(group);
     const equal = attrEqual(attr, origin, dest);
     const resetPos =
@@ -259,10 +282,12 @@ function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
     const val = resetPos
       ? null
       : textChange
-        ? keepOwnLeafAttrs(
-            textChangeValue(dest['content'] as Rec, origin['content'] as Rec, touched),
-            dest['content'] as Rec,
-          )
+        ? b.v221
+          ? mergeOverrides(dest['content'] as Rec, origin['content'] as Rec, textOverrides(touched))
+          : keepOwnLeafAttrs(
+              textChangeValue(dest['content'] as Rec, origin['content'] as Rec, touched),
+              dest['content'] as Rec,
+            )
         : origin[attr];
     if (deepEqual(val ?? null, dest[attr] ?? null)) continue;
     // `text-change-value` drops the editor's draft `key`s: the same content
@@ -296,6 +321,7 @@ function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
       { componentRoot: null, componentFile: null, componentId: null, mainInstance: null },
       { ignoreTouched: true },
     );
+    if (hasSwapGroup(inst)) setSwapRef(b, pageId, inst.id as Uuid, main.id as Uuid, false);
   } else if (
     inst.shapeRef === main.id &&
     isInstanceHead(inst) &&
@@ -311,11 +337,20 @@ function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
   }
   // generate-update-tokens: token attrs of every synced attr whose group is not touched
   const tokenAttrs = new Set<string>();
-  for (const attr of Object.keys(SYNC_ATTRS)) {
+  for (const attr of Object.keys(table)) {
     if (attr === 'layoutGridCells') continue;
-    const group = resolveSyncGroup(main.type, attr) ?? resolveSyncGroup(inst.type, attr);
+    const group =
+      resolveSyncGroup(main.type, attr, table) ?? resolveSyncGroup(inst.type, attr, table);
     if (omit && group && touched.includes(group)) continue;
     for (const t of tokenAttrsOf(attr)) tokenAttrs.add(t);
+  }
+  if (b.v221 && inst.type === 'text') {
+    // the styles of a text live in its content: their tokens follow its groups
+    const own = omit ? textOverrides(touched) : new Set<string>();
+    for (const t of Object.keys(TOKEN_TEXT_GROUPS)) {
+      if (tokenStyles(t).some((g) => own.has(g))) tokenAttrs.delete(t);
+      else tokenAttrs.add(t);
+    }
   }
   const cur = b.shape(pageId, inst.id as Uuid)!;
   const orig = (main['appliedTokens'] ?? {}) as Rec;
@@ -527,7 +562,7 @@ function addShapeToInstance(
   walk(cm.id as Uuid);
   const ids = new Map<Uuid, Uuid>(order.map((id) => [id, randomUUID() as Uuid]));
   const created = new Map<Uuid, ShapeRecord>();
-  const setRemote = ctx.reset && !ctx.initialRoot;
+  const setRemote = ctx.reset && !ctx.initialRoot && !b.v221;
   order.forEach((mid, i) => {
     const src = mainCC.objects[mid]!;
     const n = movedShape(src, d.x - a.x, d.y - a.y) as ShapeRecord;
@@ -584,6 +619,7 @@ function matchSwapSlot(
   ci: ShapeRecord,
 ): boolean {
   if (ctx.reset) return false;
+  if (hasSwapGroup(ci)) return ci.shapeRef === cm.id;
   const slotInst = findSwapSlot(ctx.libs, ctx.b.objects(ctx.pageId), ci);
   if (!slotInst) return false;
   const slotMain = findSwapSlot(ctx.libs, mainCC.objects, cm);
@@ -625,7 +661,7 @@ function syncRec(
     const cur = b.shape(pageId, inst.id as Uuid)!;
     const ops: ObjOperation[] = [];
     if (touchedOf(cur).length) ops.push({ type: 'set-touched', touched: null });
-    const want = ctx.initialRoot ? null : true;
+    const want = ctx.initialRoot || b.v221 ? null : true;
     if ((cur.remoteSynced ?? null) !== want)
       ops.push({ type: 'set-remote-synced', remoteSynced: want });
     b.ops(pageId, inst.id as Uuid, ops);
@@ -640,7 +676,9 @@ function syncRec(
     .map((id) => mainCC.objects[id])
     .filter((x): x is ShapeRecord => !!x);
   const mainOrder = [...cmList];
-  const isMainOf = (m: ShapeRecord, a: ShapeRecord) => a.shapeRef === m.id;
+  // a reset un-swaps: the swapped child is its position's copy again
+  const isMainOf = (m: ShapeRecord, a: ShapeRecord) =>
+    a.shapeRef === m.id && !(omit && hasSwapGroup(a) && isInstanceHead(m));
   const matches = (m: ShapeRecord, a: ShapeRecord) =>
     isMainOf(m, a) || matchSwapSlot(ctx, m, mainCC, a);
   const both = (a: ShapeRecord, m: ShapeRecord) => {
@@ -754,7 +792,7 @@ export function syncShapeDirect(
   const objects = b.objects(pageId);
   const inst = objects[headId];
   if (!inst || !inCopy(inst) || !isInstanceHead(inst)) return false;
-  const ref = findRefShape(libs, objects, inst, includeDeleted);
+  const ref = (reset ? findRefShape : findContentRef)(libs, objects, inst, includeDeleted);
   if (!ref) return false;
   const ctx: SyncCtx = {
     b,
@@ -865,6 +903,8 @@ function propagatedDeletions(
   file: ReplicaFile,
   change: Change,
   batch: ReadonlySet<string> = new Set(),
+  /** Ids the same write adds again: a swap keeps the id, and in 2.21 what copies it too. */
+  readded: ReadonlySet<string> = new Set(),
 ): Array<{ pageId: Uuid; id: Uuid }> {
   const c = change as unknown as Rec;
   if (c['type'] !== 'del-obj' || !c['pageId']) return [];
@@ -885,12 +925,14 @@ function propagatedDeletions(
     );
   let dangling = [...deleted].filter(mutilates);
   if (!dangling.length) return [];
+  const v221 = isPenpot221File(file);
   const refIndex = new Map<Uuid, Array<{ pageId: Uuid; id: Uuid }>>();
   for (const pid of file.data.pages) {
     for (const s of Object.values(
       (file.data.pagesIndex[pid]?.objects ?? {}) as unknown as Objects,
     )) {
       if (s.shapeRef) {
+        if (v221 && readded.has(s.shapeRef as string)) continue;
         const list = refIndex.get(s.shapeRef as Uuid) ?? [];
         list.push({ pageId: pid, id: s.id as Uuid });
         refIndex.set(s.shapeRef as Uuid, list);
@@ -1003,11 +1045,13 @@ export function withComponentSync(
   b.beforeEmit = (c, state) => enqueue(componentsChanged(state, c));
   const inputs = new Set<Change>(changes);
   const batch = new Set<string>();
+  const readded = new Set<string>();
   for (const c of changes as unknown as Rec[]) {
     if (c['type'] === 'del-obj') batch.add(`${String(c['pageId'])}|${String(c['id'])}`);
+    else if (c['type'] === 'add-obj') readded.add(String(c['id']));
   }
   for (const c of changes) {
-    const extra = propagatedDeletions(b.scratch, c, batch);
+    const extra = propagatedDeletions(b.scratch, c, batch, readded);
     b.emit(c);
     for (const d of extra) {
       if (!b.objects(d.pageId)[d.id]) continue;
@@ -1037,7 +1081,7 @@ export function withComponentSync(
       for (const { id } of heads) {
         const head = b.objects(pageId)[id];
         if (!head) continue;
-        const ref = findRefShape(libs, b.objects(pageId), head, false);
+        const ref = findContentRef(libs, b.objects(pageId), head, false);
         if (!ref || ref.container.component.id !== compId) continue; // not a direct copy
         const start = b.changes.length;
         syncShapeDirect(b, libs, pageId, id, false, false, file);
@@ -1275,7 +1319,7 @@ export function touchComponents(
 export function planUpdateMain(
   file: ReplicaFile,
   copyHeadId: Uuid,
-  /** The file's libraries: only to name a library's component in the refusal. */
+  /** The file's libraries. */
   libraries: readonly ReplicaFile[] = [],
 ): WritePlan & { componentId: Uuid; mainId: Uuid } {
   const { inst, pageId } = copyHead(file, copyHeadId);
@@ -1287,7 +1331,7 @@ export function planUpdateMain(
     );
   }
   const b = new PlanBuilder(file);
-  const r = inverseInto(b, b, file, inst, pageId);
+  const r = inverseInto(b, b, file, inst, pageId, libraries);
   if (!b.changes.length) b.warn(`nothing to change: "${String(inst.name)}" already shows its main`);
   else b.warn(r.followNote);
   return { ...b.finish(r.guards), componentId: r.componentId, mainId: r.mainId };
@@ -1331,6 +1375,8 @@ export function planUpdateLibraryMain(
   consumer: ReplicaFile,
   library: ReplicaFile,
   copyHeadId: Uuid,
+  /** The other files either one may take components from. */
+  libraries: readonly ReplicaFile[] = [],
 ): UpdateLibraryMainPlan {
   const { inst, pageId } = copyHead(consumer, copyHeadId);
   if (inst.componentFile !== library.id)
@@ -1339,7 +1385,7 @@ export function planUpdateLibraryMain(
     );
   const lb = new PlanBuilder(library);
   const cb = new PlanBuilder(consumer);
-  const r = inverseInto(lb, cb, library, inst, pageId);
+  const r = inverseInto(lb, cb, library, inst, pageId, libraries);
   if (!lb.changes.length) {
     lb.warn(`nothing to change: "${String(inst.name)}" already shows its main`);
     return {
@@ -1389,6 +1435,7 @@ function inverseInto(
   mainFile: ReplicaFile,
   inst: ShapeRecord,
   pageId: Uuid,
+  libraries: readonly ReplicaFile[],
 ): {
   componentId: Uuid;
   mainId: Uuid;
@@ -1406,7 +1453,7 @@ function inverseInto(
   const ctx: SyncCtx = {
     b,
     pageId: cc.pageId,
-    libs: libraryMap(file, []),
+    libs: libraryMap(file, b.v221 ? libraries : []),
     rootInst: cc.root,
     rootMain: inst,
     initialRoot: true,
@@ -1518,12 +1565,27 @@ function inverseRec(
   const mainKids = childIds(mainNow)
     .map((id) => b.shape(ctx.pageId, id))
     .filter((x): x is ShapeRecord => !!x);
-  const isMainOf = (m: ShapeRecord, a: ShapeRecord) => a.shapeRef === m.id;
-  const onlyInst = (a: ShapeRecord) =>
-    addShapeToMain(ctx, cb, copyPage, a, kids.indexOf(a), main.id as Uuid, notes, read);
+  const isMainOf = (m: ShapeRecord, a: ShapeRecord) => a.shapeRef === m.id && !hasSwapGroup(a);
+  // read before the main's children go: what a swapped child replaces there
+  const replaced = new Map(
+    kids.filter(hasSwapGroup).map((k) => {
+      const m = mainKids.find((x) => x.id === k.shapeRef);
+      return [k.id, m && { m, at: findRefShape(ctx.libs, b.objects(ctx.pageId), m) }];
+    }),
+  );
+  const onlyInst = (a: ShapeRecord) => {
+    const r = replaced.get(a.id);
+    // it takes the id of the child it replaces, which must go first
+    if (r && cm.includes(r.m)) {
+      onlyMain(r.m);
+      cm = cm.filter((x) => x !== r.m);
+    }
+    addShapeToMain(ctx, cb, copyPage, a, kids.indexOf(a), main.id as Uuid, notes, read, r);
+  };
   const onlyMain = (m: ShapeRecord) => {
     notes.removed.push(String(m.name));
     const swapped = kids.some((k) => {
+      if (hasSwapGroup(k)) return k.shapeRef === m.id;
       const slot = getSwapSlot(k);
       return !!slot && (slot === m.id || slot === findSwapSlot(ctx.libs, b.objects(ctx.pageId), m));
     });
@@ -1609,9 +1671,20 @@ function addShapeToMain(
   parentId: Uuid,
   notes: StructureNotes,
   read: Uuid[],
+  /** The main's child a swapped `a` (2.21) replaces, and the shape that one copies. */
+  replaced?: { m: ShapeRecord; at: RefShape | undefined },
 ): void {
   const { b, pageId } = ctx;
   const copyObjects = cb.objects(copyPage);
+  let own: Uuid | undefined;
+  if (hasSwapGroup(a)) {
+    own = findContentRef(new Map([...ctx.libs, [cb.file.id, cb.scratch]]), copyObjects, a)?.shape
+      .id as Uuid | undefined;
+    if (!own)
+      throw new ComponentError(
+        `the component of swapped copy "${String(a.name)}" was not found (its library ${String(a.componentFile)} is not linked)`,
+      );
+  }
   const from = selrectXY(ctx.rootMain);
   const to = selrectXY(ctx.rootInst);
   const order: Uuid[] = [];
@@ -1621,6 +1694,8 @@ function addShapeToMain(
   };
   walk(a.id as Uuid);
   const ids = new Map<Uuid, Uuid>(order.map((id) => [id, randomUUID() as Uuid]));
+  // as a swap does: what refers to the replaced child refers to the new one
+  if (replaced) ids.set(a.id as Uuid, replaced.m.id as Uuid);
   const parent = b.shape(pageId, parentId)!;
   const created = new Map<Uuid, ShapeRecord>();
   order.forEach((cid, i) => {
@@ -1665,7 +1740,16 @@ function addShapeToMain(
       ignoreTouched: true,
     });
     cb.setAttrs(copyPage, cid, { shapeRef: n.id }, { ignoreTouched: true });
+    // the main has the copy's swaps and overrides now
+    if (b.v221 && touchedOf(cb.shape(copyPage, cid)).length)
+      cb.ops(copyPage, cid, [{ type: 'set-touched', touched: null }]);
   });
+  if (own) {
+    const head = ids.get(a.id as Uuid)!;
+    if (replaced && inCopy(parent))
+      takePosition(b, ctx.libs, pageId, head, replaced.m.shapeRef as Uuid, replaced.at);
+    else setSwapRef(b, pageId, head, own, false);
+  }
   const groups = [parent, ...parentsOf(b.objects(pageId), parentId)].filter(
     (p) => p.type === 'group' || p.type === 'bool',
   );

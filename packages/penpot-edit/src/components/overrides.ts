@@ -27,22 +27,28 @@ import { movedShape, resizeWithConstraints, selrectXY } from './geometry.ts';
 import {
   childIds,
   ComponentError,
+  findContentRef,
   findRefShape,
   getChildrenIds,
   getSwapSlot,
   hasCopyParent,
+  hasSwapGroup,
   inCopy,
   isInstanceHead,
   isMainInstance,
+  isSwapped,
   libraryMap,
   locateShape,
   normalTouched,
+  SWAP_GROUP,
   SWAP_SLOT_PREFIX,
   touchedOf,
   type Libraries,
   type Objects,
   type Rec,
 } from './model.ts';
+
+import { setSwapRef } from './swap-position.ts';
 
 export { UPDATABLE_ATTRS, attrEqual } from './sync.ts';
 
@@ -500,7 +506,7 @@ function advanceNestingLevel(
   // container is not updated while the detach changes are built).
   const swappedHead = (id: Uuid) => {
     const s = objects[id];
-    return isInstanceHead(s) && getSwapSlot(s) !== undefined;
+    return isInstanceHead(s) && isSwapped(s);
   };
   const ids: Uuid[] = [headId];
   const walk = (id: Uuid) => {
@@ -528,6 +534,7 @@ function advanceNestingLevel(
     const patch: Rec = {};
     if (ref.shape.shapeRef) patch['shapeRef'] = ref.shape.shapeRef;
     const touched = new Set([...touchedOf(s), ...normalTouched(ref.shape)]);
+    if (hasSwapGroup(ref.shape) && id !== headId) touched.add(SWAP_GROUP);
     const refSlot = getSwapSlot(ref.shape);
     if (refSlot && !getSwapSlot(s) && id !== headId) touched.add(`${SWAP_SLOT_PREFIX}${refSlot}`);
     // Penpot assocs the union (an empty set when there is nothing), so `touched` is always written.
@@ -557,8 +564,14 @@ function detachRec(
   const s = b.shape(pageId, id)!;
   if (isInstanceHead(s) && !first) {
     if (componentRoot) b.setAttrs(pageId, id, { componentRoot: true });
-    const slot = getSwapSlot(s);
-    if (slot) {
+    if (hasSwapGroup(s)) {
+      // no copy around it any more: a plain copy of its own component
+      const main = findContentRef(libs, pre, s);
+      if (main) setSwapRef(b, pageId, id, main.shape.id as Uuid, false);
+      else
+        for (const d of [id, ...getChildrenIds(b.objects(pageId), id)])
+          detachShapeAttrs(b, pageId, d);
+    } else if (getSwapSlot(s)) {
       b.setAttrs(pageId, id, {
         touched: touchedOf(s).filter((t) => !t.startsWith(SWAP_SLOT_PREFIX)),
       });

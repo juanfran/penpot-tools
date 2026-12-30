@@ -9,7 +9,7 @@ import {
   ComponentError,
   componentFullName,
   componentsOf,
-  findRefShape,
+  findContentRef,
   libraryMap,
   locateShape,
   splitPath,
@@ -263,7 +263,7 @@ function layerEntries(file: ReplicaFile, libraries: Libraries, copyRootId: Uuid)
     for (const c of childIds(objects[id])) {
       const s = objects[c] as ShapeRecord | undefined;
       if (!s) continue;
-      const ref = findRefShape(libs, objects as Objects, s, true);
+      const ref = findContentRef(libs, objects as Objects, s, true);
       const mainName = String(ref?.shape.name ?? s.name ?? '');
       const ownName = String(s.name ?? '');
       const p = [...path, norm(mainName)];

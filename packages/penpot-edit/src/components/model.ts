@@ -114,7 +114,14 @@ export const isMainInstance = (s: ShapeRecord | undefined): boolean => s?.mainIn
 export const isVariantContainer = (s: ShapeRecord | undefined): boolean =>
   s?.['isVariantContainer'] === true;
 
+/**
+ * How a file marks a swapped nested copy (README "Two override formats").
+ * Before 2.21: a slot group naming the main's child it replaces, `shapeRef` →
+ * its own component's main. In 2.21: `swap-group`, `shapeRef` → the child it
+ * replaces (its position).
+ */
 export const SWAP_SLOT_PREFIX = 'swap-slot-';
+export const SWAP_GROUP = 'swap-group';
 
 export function touchedOf(s: ShapeRecord | undefined): string[] {
   return Array.isArray(s?.touched) ? [...(s!.touched as string[])] : [];
@@ -125,8 +132,18 @@ export function getSwapSlot(s: ShapeRecord | undefined): Uuid | undefined {
   return g ? (g.slice(SWAP_SLOT_PREFIX.length) as Uuid) : undefined;
 }
 
+export const isSwapMark = (group: string): boolean =>
+  group === SWAP_GROUP || group.startsWith(SWAP_SLOT_PREFIX);
+
+/** Swapped in the 2.21 format: `shapeRef` names its position. */
+export const hasSwapGroup = (s: ShapeRecord | undefined): boolean =>
+  touchedOf(s).includes(SWAP_GROUP);
+
+/** Swapped, in either format. */
+export const isSwapped = (s: ShapeRecord | undefined): boolean => touchedOf(s).some(isSwapMark);
+
 export function normalTouched(s: ShapeRecord | undefined): string[] {
-  return touchedOf(s).filter((t) => !t.startsWith(SWAP_SLOT_PREFIX));
+  return touchedOf(s).filter((t) => !isSwapMark(t));
 }
 
 /** Ancestors of `id` (nearest first), without the root frame. */
@@ -302,6 +319,25 @@ export function findRefShape(
     if (found) return { shape: found, container: cc };
   }
   return undefined;
+}
+
+/**
+ * The shape whose content `shape` copies: its own component's main for a head
+ * swapped in the 2.21 format (its `shapeRef` is the position it takes), else
+ * `findRefShape` (Penpot 2.21 `find-content-ref-shape`).
+ */
+export function findContentRef(
+  libs: Map<Uuid, ReplicaFile>,
+  objects: Objects,
+  shape: ShapeRecord,
+  includeDeleted = true,
+): RefShape | undefined {
+  if (!hasSwapGroup(shape)) return findRefShape(libs, objects, shape, includeDeleted);
+  const lib = libs.get(shape.componentFile as Uuid);
+  const comp = getComponent(lib, shape.componentId as Uuid, includeDeleted);
+  if (!lib || !comp) return undefined;
+  const cc = componentContainer(lib, comp);
+  return cc.root && { shape: cc.root, container: cc };
 }
 
 /**

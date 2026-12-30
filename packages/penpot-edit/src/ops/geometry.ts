@@ -60,7 +60,7 @@ import type { Anchor } from './types.ts';
  */
 export type GeometryHost = Pick<
   PlanContext,
-  'pageId' | 'need' | 'shape' | 'children' | 'ancestors' | 'warn' | 'describe' | 'emit'
+  'pageId' | 'need' | 'shape' | 'children' | 'ancestors' | 'warn' | 'describe' | 'emit' | 'v221'
 > & {
   /** The page's ruler guides, so board guides follow their board (omit: they stay). */
   pageGuides?: () => Record<string, Guide> | undefined;
@@ -444,6 +444,8 @@ export class GeometryEdit {
       const ignoreGeom = inComponentCopy(before) && this.keepsPlaceInCopy(id);
       const ops = Object.entries(patch)
         .filter(([k, v]) => JSON.stringify(before[k] ?? null) !== JSON.stringify(v ?? null))
+        // 2.21 reads "no flip" said another way as a flip override on a copy
+        .filter(([k, v]) => !(ctx.v221 && (k === 'flipX' || k === 'flipY') && !v && !before[k]))
         .map(([attr, val]) => ({
           type: 'set' as const,
           attr,
@@ -507,6 +509,7 @@ export class GeometryEdit {
     const a = this.current(id);
     const rb = ctx.need(rootId);
     const ra = this.current(rootId);
+    if (ctx.v221) return samePlace221(b, a, rb, ra);
     const sel = (s: ShapeRecord) =>
       s.selrect as unknown as { x: number; y: number; width: number; height: number };
     const dx = sel(a).x - sel(ra).x - (sel(b).x - sel(rb).x);
@@ -520,6 +523,41 @@ export class GeometryEdit {
       Math.abs(rot(a) - rot(ra) - (rot(b) - rot(rb))) < 1e-6
     );
   }
+}
+
+/**
+ * `keepsPlaceInCopy` in 2.21: position and orientation are read on the copy
+ * root's own axes, so a copy turned or flipped whole leaves its layers alone;
+ * the turn or flip of the root itself is an override (Penpot 2.21
+ * `check-delta`, logic/placement.cljc).
+ */
+function samePlace221(
+  before: ShapeRecord,
+  after: ShapeRecord,
+  rootBefore: ShapeRecord,
+  rootAfter: ShapeRecord,
+): boolean {
+  const none = matrix(1, 0, 0, 1, 0, 0);
+  const place = (s: ShapeRecord, root: ShapeRecord) => {
+    const back = (root['transformInverse'] as Matrix | undefined) ?? none;
+    const own = (s['transform'] as Matrix | undefined) ?? none;
+    const c = centerOf(s);
+    const r = centerOf(root);
+    const [x, y] = [c.x - r.x, c.y - r.y];
+    const at = { x: back.a * x + back.c * y, y: back.b * x + back.d * y };
+    return { at, turn: s.id === root.id ? own : multiply(back, own) };
+  };
+  const p = place(before, rootBefore);
+  const q = place(after, rootAfter);
+  const size = (s: ShapeRecord) => s.selrect as unknown as { width: number; height: number };
+  const close = (x: number, y: number) => Math.abs(x - y) <= 1e-3;
+  return (
+    Math.abs(p.at.x - q.at.x) < 1 &&
+    Math.abs(p.at.y - q.at.y) < 1 &&
+    close(size(before).width, size(after).width) &&
+    close(size(before).height, size(after).height) &&
+    (['a', 'b', 'c', 'd'] as const).every((k) => close(p.turn[k], q.turn[k]))
+  );
 }
 
 type AxisMap = (

@@ -134,11 +134,30 @@ attribute of every shape and component record).
 ## Touched groups in short
 
 `touched` is a set of sync groups (`fill-group`, `name-group`,
-`content-group`, `text-content-text`, `geometry-group`, …) plus swap slots
-(`swap-slot-<uuid>`). The backend computes it for `set` / `assign` without
+`content-group`, `text-content-text`, `geometry-group`, …) plus swaps
+(below). The backend computes it for `set` / `assign` without
 `ignoreTouched` (verified live); planners use `ignoreTouched` exactly where
 Penpot does (instantiate, sync/reset, variant switch, swap bookkeeping) and
 `set-touched` / `set-remote-synced` where Penpot does.
+
+### Two override formats
+
+Penpot 2.21 converts every file it reads (migration
+`0045-convert-component-overrides`), once: overrides written the old way
+afterwards stay as they are, its validation refuses them and its sync does
+not see them. So `isPenpot221File` (the migration in the file's own
+`migrations`; `PlanBuilder.v221`) decides what the planners and the applier
+write, per file. Layers are read by what they hold, in either format.
+
+|                | 2.19 / 2.20                                             | 2.21                                                                                                                                              |
+| -------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| swapped copy   | `swap-slot-<id>`, `shapeRef` → its own component's main | `swap-group`, `shapeRef` → the main's child it replaces, its position (`swap-position.ts`, `findContentRef`); its component's own again: no group |
+| swap in a main | a slot too                                              | no group: only a nested copy inside a copy is swapped                                                                                             |
+| text override  | `text-content-text` / `-attribute` / `-structure`       | `text-content-text` and one group per style (`text-content-size`, `-fills`, …), always with `content-group` (`apply/text-overrides.ts`)           |
+| flip           | not synced                                              | `flip-group`; a flip in place overrides nothing else                                                                                              |
+| reset a swap   | resets the copy that holds it                           | the swapped copy alone takes its position's component back, same id                                                                               |
+
+A switch or keep-touched swap carries no flip override (warned; 2.21 does).
 
 ## Component sync (main → copies)
 

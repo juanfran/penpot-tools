@@ -22,7 +22,19 @@
  * on the copy; what could not be kept is in `warnings`.
  */
 import type { ObjOperation } from '@penpot-tools/penpot-model';
-import { resolveSyncGroup, textContentDiffType } from '../apply/touched.ts';
+import {
+  dropsTypography,
+  hasTypography,
+  mergeOverrides,
+  overrideGroups,
+  TEXT_GROUP,
+  textOverrides,
+  TOKEN_TEXT_GROUPS,
+  tokenStyles,
+  TYPOGRAPHY_GROUP,
+  TYPOGRAPHY_UNITS,
+} from '../apply/text-overrides.ts';
+import { resolveSyncGroup, syncAttrs, textContentDiffType } from '../apply/touched.ts';
 import { deepEqual } from '../apply/util.ts';
 import type { ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import { PlanBuilder } from './builder.ts';
@@ -35,16 +47,20 @@ import {
   ComponentError,
   componentContainer,
   componentFullName,
+  findContentRef,
   findRefShape,
   findSwapSlot,
   getChildrenIds,
   getComponent,
   getSwapSlot,
   hasLayout,
+  hasSwapGroup,
   headShape,
   inAnyComponent,
   inCopy,
   isInstanceHead,
+  isSwapMark,
+  isSwapped,
   libraryMap,
   locateShape,
   nestingLoop,
@@ -60,7 +76,8 @@ import {
   type Rec,
   type ShapeRecord,
 } from './model.ts';
-import { tokenAttrsOf, UPDATABLE_ATTRS } from './sync.ts';
+import { takePosition } from './swap-position.ts';
+import { tokenAttrsOf, updatableAttrs } from './sync.ts';
 import { copyAttrsKeys, copyTextKeys, equalAttrs, firstParagraphAttrs } from './text.ts';
 
 export interface SwapOptions {
@@ -131,7 +148,9 @@ export function swapInto(
   for (const k of SWAP_KEEP_ATTRS) if (shape[k] !== undefined) keepProps[k] = shape[k];
   const insideComp = inAnyComponent(pre, parent);
   const cellBefore = gridCellOf(parent, shape.id as Uuid);
-  const slot = insideComp ? findSwapSlot(libs, pre, shape) : undefined;
+  const slot = insideComp && !b.v221 ? findSwapSlot(libs, pre, shape) : undefined;
+  // 2.21: only inside a copy is a nested copy swapped; in a main it is a plain one
+  const position = b.v221 && inCopy(parent) ? findRefShape(libs, pre, shape) : undefined;
 
   // Keep-touched (variant switch): what to carry over, read before anything
   // changes; swapped nested copies are moved out of the old copy first so
@@ -173,7 +192,7 @@ export function swapInto(
   const newTouched = new Set(touchedOf(created));
   if (slot && !getSwapSlot(created)) newTouched.add(`${SWAP_SLOT_PREFIX}${slot}`);
   for (const k of Object.keys(keepProps)) {
-    const g = resolveSyncGroup(created.type, k);
+    const g = resolveSyncGroup(created.type, k, syncAttrs(b.v221));
     if (g && touchedOf(shape).includes(g)) newTouched.add(g);
   }
   b.setAttrs(pageId, rootId, keepProps, { ignoreTouched: true });
@@ -189,6 +208,8 @@ export function swapInto(
     });
   }
   if (newTouched.size) b.ops(pageId, rootId, [{ type: 'set-touched', touched: [...newTouched] }]);
+  if (b.v221 && inCopy(parent))
+    takePosition(b, libs, pageId, rootId, shape.shapeRef as Uuid, position);
   gridPlacement(b, pageId, parent.id as Uuid, rootId, cellBefore);
 
   // Deliberate difference (keepTouched only): a copy resized from its main
@@ -406,6 +427,38 @@ function switchTextValue(
   return { value };
 }
 
+/**
+ * `switchTextValue` in the 2.21 format (Penpot `carried-text-overrides`): each
+ * text group the copy overrides is kept where the two mains agree on it, the
+ * copy's own letters always (the same deliberate difference). `groups`: what
+ * the new copy then overrides.
+ */
+function switchTextOverrides(
+  prev: Rec,
+  current: Rec,
+  ref: Rec,
+  touched: string[],
+  ownTouched: Iterable<string>,
+): { value: Rec; groups: Set<string>; restyled: boolean; lostStyle: boolean } {
+  const own = textOverrides(ownTouched);
+  const mains = overrideGroups(ref, current, 'before');
+  const differs = overrideGroups(prev, current, 'before');
+  const agreed = [...textOverrides(touched)].filter((g) => !mains.has(g));
+  const carried = new Set(agreed.filter((g) => differs.has(g)));
+  if (carried.has(TYPOGRAPHY_GROUP))
+    for (const g of agreed) if (TYPOGRAPHY_UNITS.includes(g)) carried.add(g);
+  const lostStyle = [...own].some((g) => g !== TEXT_GROUP && differs.has(g) && !carried.has(g));
+  const keepLetters = own.has(TEXT_GROUP) && differs.has(TEXT_GROUP) && !carried.has(TEXT_GROUP);
+  const restyled = keepLetters && carried.size === 0;
+  if (keepLetters) carried.add(TEXT_GROUP);
+  const value = mergeOverrides(prev, current, carried);
+  const groups = overrideGroups(current, value);
+  if (dropsTypography(carried)) groups.delete(TYPOGRAPHY_GROUP);
+  if (groups.has(TYPOGRAPHY_GROUP) && hasTypography(value))
+    for (const g of TYPOGRAPHY_UNITS) groups.add(g);
+  return { value, groups, restyled, lostStyle };
+}
+
 function penpotSwitchText(prev: Rec, current: Rec, ref: Rec, touched: string[]): Rec {
   const diff = textContentDiffType(ref, current);
   const canKeepText = !diff.has('text-content-text');
@@ -532,15 +585,17 @@ function updateAttrsOnSwitch(
   /** Paint attrs carried as a recolour only (their other tokens stay the new main's). */
   const colorOnly = new Set<string>();
   const isOwn = (g: string) => !filter.own || filter.own.has(g);
+  const groupOfAttr = (attr: string) => resolveSyncGroup(previousRaw.type, attr, syncAttrs(b.v221));
+  let textGroups: Set<string> | undefined;
   const loss = (attr: string, why: string) => {
     if (DERIVED.has(attr) || (textAuto && (attr === 'width' || attr === 'height'))) return;
-    const g = resolveSyncGroup(previousRaw.type, attr);
+    const g = groupOfAttr(attr);
     if (g && !isOwn(g)) return;
     if (!overridden(attr)) return;
     lost.push(`${attr === 'content' && current.type === 'text' ? 'text' : attr} (${why})`);
   };
-  for (const attr of UPDATABLE_ATTRS) {
-    const group = resolveSyncGroup(previousRaw.type, attr);
+  for (const attr of updatableAttrs(b.v221)) {
+    const group = groupOfAttr(attr);
     if (!group || !touched.includes(group)) continue;
     if (filter.skip?.has(group) || (filter.only && !filter.only.has(attr))) continue;
     if (textAuto && ['points', 'selrect', 'width', 'height', 'positionData'].includes(attr))
@@ -557,7 +612,10 @@ function updateAttrsOnSwitch(
     }
     if (equalGeometry(previous, ref, attr)) continue;
     if (!allowed) {
-      loss(attr, `not kept on a ${current.type}`);
+      loss(
+        attr,
+        group === 'flip-group' ? 'a swap carries no flip' : `not kept on a ${current.type}`,
+      );
       continue;
     }
     if (disagree) {
@@ -588,7 +646,19 @@ function updateAttrsOnSwitch(
       if (!fix && (ref['width'] !== cur['width'] || ref['height'] !== cur['height'])) continue;
     }
     let val: unknown;
-    if (textChange) {
+    if (textChange && b.v221) {
+      const t = switchTextOverrides(
+        previous['content'] as Rec,
+        cur['content'] as Rec,
+        ref['content'] as Rec,
+        touched,
+        filter.own ?? new Set(touched),
+      );
+      val = t.groups.size ? t.value : cur['content'];
+      textGroups = t.groups;
+      restyled = t.restyled;
+      if (t.lostStyle) lost.push('text styles (the two components differ in them)');
+    } else if (textChange) {
       const t = switchTextValue(
         previous['content'] as Rec,
         cur['content'] as Rec,
@@ -664,10 +734,12 @@ function updateAttrsOnSwitch(
   const nextTokens: Rec = { ...curTokens };
   const carried: string[] = [];
   const tokenGroups = new Set<string>();
+  const styled = b.v221 && current.type === 'text' && previousRaw.type === 'text';
   const carry = (attr: string, removeMissing: boolean) => {
     // a text kept restyled has the new main's styles: their tokens stay the new main's
     if (attr === 'content' && restyled) return;
     for (const t of tokenAttrsOf(attr)) {
+      if (styled && t in TOKEN_TEXT_GROUPS) continue;
       if (colorOnly.has(attr) && t !== 'fill' && t !== 'strokeColor') continue;
       const p = prevTokens[t];
       if (deepEqual(p ?? null, curTokens[t] ?? null)) continue;
@@ -678,13 +750,30 @@ function updateAttrsOnSwitch(
       nextTokens[t] = p;
       if (!carried.includes(t)) carried.push(t);
       if (!updated.has(attr)) {
-        const g = resolveSyncGroup(previousRaw.type, attr);
+        const g = groupOfAttr(attr);
         if (g) tokenGroups.add(g);
       }
     }
   };
   for (const attr of updated) carry(attr, true);
   for (const attr of sameValue) carry(attr, false);
+  if (styled) {
+    // 2.21: the token of a style goes with it, where the two mains agree on it
+    const own = textOverrides(filter.own ?? touched);
+    const mains = overrideGroups(ref['content'], cur['content'], 'before');
+    const kept = (g: string) => own.has(g) && !mains.has(g);
+    for (const t of Object.keys(TOKEN_TEXT_GROUPS)) {
+      const p = prevTokens[t] ?? null;
+      if (deepEqual(p, curTokens[t] ?? null)) continue;
+      if (p === null) {
+        if (tokenStyles(t).some(kept)) delete nextTokens[t];
+      } else if (tokenStyles(t).every(kept)) {
+        nextTokens[t] = p;
+        carried.push(t);
+        for (const g of [...TOKEN_TEXT_GROUPS[t]!, 'content-group']) tokenGroups.add(g);
+      }
+    }
+  }
   const tokensChanged = !deepEqual(nextTokens, curTokens);
 
   const kept = [
@@ -698,11 +787,10 @@ function updateAttrsOnSwitch(
   if (!kept.length && updated.size) kept.push('size');
   if (ops.length === 0 && !tokensChanged) return { kept, lost };
 
-  const groups = new Set(
-    [...updated].map((a) => resolveSyncGroup(previousRaw.type, a)).filter((g): g is string => !!g),
-  );
+  const groups = new Set([...updated].map(groupOfAttr).filter((g): g is string => !!g));
   const newTouched = new Set([...touchedOf(current), ...groups, ...tokenGroups]);
-  if (groups.has('content-group')) {
+  if (textGroups) for (const t of textGroups) newTouched.add(t);
+  else if (groups.has('content-group')) {
     for (const t of ['text-content-text', 'text-content-attribute', 'text-content-structure']) {
       if (touched.includes(t)) newTouched.add(t);
     }
@@ -760,7 +848,7 @@ function collectTouched(
   const outer = new Set<Uuid>();
   for (const id of tree.slice(1)) {
     const s = objects[id]!;
-    if (isInstanceHead(s) && !getSwapSlot(s) && outerSwap(libs, objects, s, base.root.id as Uuid))
+    if (isInstanceHead(s) && !isSwapped(s) && outerSwap(libs, objects, s, base.root.id as Uuid))
       outer.add(id);
   }
   const out: KeepSet = { base, touched: [], swapped: [] };
@@ -775,7 +863,7 @@ function collectTouched(
     }
     const t = chainTouched(libs, objects, s);
     if (!t.length) continue;
-    if (id !== original.id && getSwapSlot(s)) out.swapped.push(s);
+    if (id !== original.id && isSwapped(s)) out.swapped.push(s);
     else
       out.touched.push({
         shape: s,
@@ -802,10 +890,10 @@ function chainTouched(
   const out = new Set(touchedOf(shape));
   let cur: { objects: Objects; shape: ShapeRecord } = { objects, shape };
   for (let i = 0; i < 16; i++) {
-    const ref = findRefShape(libs, cur.objects, cur.shape, true);
+    const ref = findContentRef(libs, cur.objects, cur.shape);
     if (!ref) break;
     if (stopAt && inTree(ref.container.objects, ref.shape.id as Uuid, stopAt)) break;
-    for (const t of touchedOf(ref.shape)) if (!t.startsWith(SWAP_SLOT_PREFIX)) out.add(t);
+    for (const t of touchedOf(ref.shape)) if (!isSwapMark(t)) out.add(t);
     cur = { objects: ref.container.objects, shape: ref.shape };
   }
   return [...out];
@@ -822,7 +910,7 @@ function underSwapped(
   const seen = new Set<string>();
   while (cur && cur.id !== baseId && cur.id !== ROOT_ID && !seen.has(cur.id)) {
     seen.add(cur.id);
-    if (getSwapSlot(cur) || outer.has(cur.id as Uuid)) return true;
+    if (isSwapped(cur) || outer.has(cur.id as Uuid)) return true;
     cur = objects[cur.parentId as Uuid];
   }
   return false;
@@ -837,11 +925,11 @@ function outerSwap(
 ): boolean {
   let cur: { objects: Objects; shape: ShapeRecord } = { objects, shape };
   for (let i = 0; i < 16; i++) {
-    const ref = findRefShape(libs, cur.objects, cur.shape, true);
+    const ref = findContentRef(libs, cur.objects, cur.shape);
     if (!ref) return false;
     const objs = ref.container.objects;
     if (inTree(objs, ref.shape.id as Uuid, baseId)) return false;
-    if (getSwapSlot(ref.shape)) return true;
+    if (isSwapped(ref.shape)) return true;
     cur = { objects: objs, shape: ref.shape };
   }
   return false;
@@ -1031,7 +1119,7 @@ function keepTouched(
   const notKept = (s: ShapeRecord, groups: string[], own: Set<string>) => {
     const normal = groups.filter(
       (t) =>
-        !t.startsWith(SWAP_SLOT_PREFIX) &&
+        !isSwapMark(t) &&
         (!skip.has(t) || (t === 'geometry-group' && geometryLost(s, own))) &&
         own.has(t) &&
         !(quietPaint(s) && PAINT_GROUPS.has(t)),
@@ -1096,14 +1184,19 @@ function keepTouched(
   }
 
   for (const s of keep.swapped) {
-    const slot = getSwapSlot(s)!;
     const parentHead = headShape(before, s.parentId as Uuid);
-    const parentRef = parentHead
-      ? refChildOf(libs, before, parentHead, base.root.id as Uuid)
+    // 2.21: the old main's layer at the end of its positions' chain
+    const place = hasSwapGroup(s)
+      ? refChildOf(libs, before, s, base.root.id as Uuid, findRefShape)
       : undefined;
-    const origRefId = parentRef
-      ? nextRelatedSwapShapeId(libs, parentRef.objects, parentRef.shape, slot)
-      : undefined;
+    const parentRef =
+      place ??
+      (parentHead ? refChildOf(libs, before, parentHead, base.root.id as Uuid) : undefined);
+    const origRefId =
+      (place?.shape.id as Uuid | undefined) ??
+      (parentRef && !hasSwapGroup(s)
+        ? nextRelatedSwapShapeId(libs, parentRef.objects, parentRef.shape, getSwapSlot(s)!)
+        : undefined);
     const path = origRefId ? refPaths.get(origRefId) : undefined;
     let relatedId = path ? byPath.get(path) : undefined;
     if (!relatedId && origRefId) {
@@ -1126,7 +1219,7 @@ function keepTouched(
     // the slot's colour in each variant, read before `related` goes
     const oldSlot = parentRef ? uniformPaint(parentRef.objects, origRefId!) : undefined;
     const newSlot = uniformPaint(b.objects(pageId), related.id as Uuid);
-    keepSwappedItem(b, pageId, before, s, related, origRefId!);
+    keepSwappedItem(b, libs, pageId, before, s, related, origRefId!);
     const recolor = swappedSlotColor(b, libs, pageId, before, s, oldSlot, newSlot, target);
     kept.push(`"${String(s.name)}" (swapped copy${recolor ? `, ${recolor}` : ''})`);
   }
@@ -1233,7 +1326,7 @@ function swappedSlotColor(
     );
     return undefined;
   }
-  const main = findRefShape(libs, before, s, true);
+  const main = findContentRef(libs, before, s);
   const mainPaint = main ? uniformPaint(main.container.objects, main.shape.id as Uuid) : undefined;
   if (mainPaint && samePaint(mainPaint, newSlot)) {
     // the icon's own colour: its paint back to its main's, no override left
@@ -1420,6 +1513,7 @@ function reshapedInside(
  */
 function keepSwappedItem(
   b: PlanBuilder,
+  libs: Map<Uuid, ReplicaFile>,
   pageId: Uuid,
   before: Objects,
   s: ShapeRecord,
@@ -1466,7 +1560,10 @@ function keepSwappedItem(
       b.setAttrs(pageId, id, patch, { ignoreTouched: true });
     }
   }
-  if (getSwapSlot(s) === origRefId && related.shapeRef) {
+  if (b.v221 && related.shapeRef) {
+    const at = findRefShape(libs, b.objects(pageId), related);
+    takePosition(b, libs, pageId, s.id as Uuid, related.shapeRef as Uuid, at);
+  } else if (getSwapSlot(s) === origRefId && related.shapeRef) {
     const t = touchedOf(now).filter((x) => !x.startsWith(SWAP_SLOT_PREFIX));
     t.push(`${SWAP_SLOT_PREFIX}${String(related.shapeRef)}`);
     b.ops(pageId, s.id as Uuid, [{ type: 'set-touched', touched: t }]);
@@ -1482,10 +1579,11 @@ function refChildOf(
   objects: Objects,
   shape: ShapeRecord,
   baseId: Uuid,
+  next: typeof findContentRef = findContentRef,
 ): { shape: ShapeRecord; objects: Objects } | undefined {
   let cur: { objects: Objects; shape: ShapeRecord } = { objects, shape };
   for (let i = 0; i < 16; i++) {
-    const ref = findRefShape(libs, cur.objects, cur.shape, true);
+    const ref = next(libs, cur.objects, cur.shape, true);
     if (!ref) return undefined;
     const objs = ref.container.objects;
     if (inTree(objs, ref.shape.id as Uuid, baseId)) return { shape: ref.shape, objects: objs };
@@ -1502,7 +1600,7 @@ function findRemoteRoot(
 ): { root: ShapeRecord; objects: Objects } | undefined {
   let cur: { objects: Objects; shape: ShapeRecord } = { objects, shape };
   for (let i = 0; i < 16; i++) {
-    const ref = findRefShape(libs, cur.objects, cur.shape, true);
+    const ref = findContentRef(libs, cur.objects, cur.shape);
     if (!ref) return undefined;
     if (!ref.shape.shapeRef) return { root: ref.shape, objects: ref.container.objects };
     cur = { objects: ref.container.objects, shape: ref.shape };

@@ -50,7 +50,7 @@ export async function updateLibraryMain(call: LibraryMainCall): Promise<ToolResu
     return fail(
       `components update-main: the main is in library ${libraryId}, which is not linked to this file (or this token cannot open it): library link it, or edit the main where it is (fileId:"${libraryId}").`,
     );
-  const p = planUpdateLibraryMain(file, lib, copyId);
+  const p = planUpdateLibraryMain(file, lib, copyId, libraries);
   const head = `components update-main: the main is in library "${lib.name}" ${lib.id}: two writes, the library's first, then this file's (undo: this file's writeId first, then the library's)`;
   if (!p.library.changes.length) return ok(`${head}\n${p.library.warnings.join('\n')}`);
   const comp = p.library.componentId;

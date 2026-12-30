@@ -50,7 +50,7 @@ import { PlanBuilder } from './builder.ts';
 import {
   ComponentError,
   componentsOf,
-  findRefShape,
+  findContentRef,
   getChildrenIds,
   componentFullName,
   getComponent,
@@ -304,7 +304,7 @@ function syncComponents(
       }
       // Penpot `direct-copy?`: the shape it copies is in that component's
       // main (a nested copy follows its outer copy's sync instead).
-      const ref = findRefShape(libs, b.objects(pageId), cur, true);
+      const ref = findContentRef(libs, b.objects(pageId), cur, true);
       if (!ref || ref.container.component.id !== comp.id) continue;
       const start = b.changes.length;
       syncShapeDirect(b, libs, pageId, id, false, true);

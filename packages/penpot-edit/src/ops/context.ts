@@ -29,6 +29,7 @@ import {
   lookupEntity,
   pluginDataEntity,
 } from '../preconditions.ts';
+import { isPenpot221File } from '../client/save-command.ts';
 import { simulate } from '../simulate.ts';
 import type { Precondition, PreconditionKind, ReplicaFile, Uuid, WritePlan } from '../types.ts';
 import type { Guide } from './geometry.ts';
@@ -105,6 +106,11 @@ export class PlanContext {
     if (pageId && !original.data.pagesIndex[pageId]) {
       throw new PlanError([`page ${pageId} not found in file "${original.name}"`]);
     }
+  }
+
+  /** The file is in the 2.21 format (`isPenpot221File`). */
+  get v221(): boolean {
+    return isPenpot221File(this.work);
   }
 
   /** The layers a later op moves or deletes (their grid cells may be taken now). */
