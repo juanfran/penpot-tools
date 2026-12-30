@@ -1,8 +1,8 @@
 import { constants } from 'node:fs';
 import { lstat, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
-import { sharedChromium, type Browser } from '@penpot-tools/chromium';
-import { CHROMIUM_ARGS } from './render/browser.ts';
+import type { Browser } from '@penpot-tools/chromium';
+import { CHROMIUM_ARGS, renderChromium } from './render/browser.ts';
 import { clampRegion, pageRegionIn, type Box, type RenderRegion } from './render/plan.ts';
 
 /**
@@ -51,7 +51,7 @@ img, video { max-width: 100%; height: auto; }
 // (`@penpot-tools/chromium`), in a context of its own.
 export { CHROMIUM_ARGS };
 
-const chromium = sharedChromium({ name: 'converter preview', args: CHROMIUM_ARGS });
+const chromium = renderChromium('converter preview');
 
 let signalsHooked = false;
 function hookSignals(): void {

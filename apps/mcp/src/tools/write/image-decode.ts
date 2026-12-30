@@ -7,13 +7,12 @@
  * browser (`@penpot-tools/chromium`, no image dependency). Also lays markup
  * out to list the image markers its rendered elements draw (`drawnMarkers`).
  */
-import { sharedChromium } from '@penpot-tools/chromium';
-import { CHROMIUM_ARGS } from '../../render/browser.ts';
+import { renderChromium } from '../../render/browser.ts';
 import { callInPage } from '../../render/page-scripts.ts';
 
 export type DecodeResult = { width: number; height: number } | { error: string };
 
-const chromium = sharedChromium({ name: 'image decoder', args: CHROMIUM_ARGS });
+const chromium = renderChromium('image decoder');
 
 const DECODE_SOURCE = `async ([b64, type]) => {
   try {
