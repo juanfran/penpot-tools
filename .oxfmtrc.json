@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
-  "ignorePatterns": ["apps/viewer/src/routeTree.gen.ts"],
+  "ignorePatterns": ["apps/viewer/src/routeTree.gen.ts", "scripts/penpot-contract.snapshot.json"],
   "singleQuote": true,
   "sortTailwindcss": true
 }
