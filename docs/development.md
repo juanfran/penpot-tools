@@ -181,7 +181,11 @@ summary instead of failing, and a listed difference that no longer shows fails
 the run, so the list cannot rot; so does an entry whose case never ran its
 comparison (a renamed case).
 
-CI runs the whole set, with the development build and `--require-oracle`, on
-every engine PR and push to main (no cron) and on demand, against Penpot
-`2.19.5` and `latest` (`.github/workflows/conformance.yml`), then the
-`layout` suite again with `PENPOT_ORACLE_RENDERER=svg` (about 8 min locally).
+They are slow (about 8 min locally), so no PR or push runs them. On demand,
+GitHub runs the whole set, with the development build and `--require-oracle`,
+against Penpot `2.19.5` and `latest`, then the `layout` suite again with
+`PENPOT_ORACLE_RENDERER=svg` (`.github/workflows/conformance.yml`):
+
+```bash
+gh workflow run conformance.yml --ref <branch>
+```
