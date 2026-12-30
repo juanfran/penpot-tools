@@ -28,10 +28,11 @@ export interface FlexParams {
   layoutPadding?: { p1: number; p2: number; p3: number; p4: number };
 }
 
-/** `shapes` front to back; `board` the new board's selrect. */
+/** `shapes` front to back; `board` the new board's selrect; `given` a direction already chosen. */
 export function calculateFlexParams(
   shapes: readonly ParamShape[],
   board?: { x: number; y: number },
+  given?: FlexParams['layoutFlexDir'],
 ): FlexParams | undefined {
   const vis = shapes.filter((s) => !s.hidden);
   if (!vis.length) return undefined;
@@ -59,13 +60,15 @@ export function calculateFlexParams(
   const t4 = Math.abs(angle - 270);
   const tmin = Math.min(t1, t2, t3, t4);
   const close = (a: number, b: number) => Math.abs(a - b) < 1e-6;
-  const dir = close(tmin, t1)
-    ? 'row'
-    : close(tmin, t2)
-      ? 'column-reverse'
-      : close(tmin, t3)
-        ? 'row-reverse'
-        : 'column';
+  const dir =
+    given ??
+    (close(tmin, t1)
+      ? 'row'
+      : close(tmin, t2)
+        ? 'column-reverse'
+        : close(tmin, t3)
+          ? 'row-reverse'
+          : 'column');
   const xs = vis.flatMap((s) => [s.selrect.x, s.selrect.x + s.selrect.width]);
   const ys = vis.flatMap((s) => [s.selrect.y, s.selrect.y + s.selrect.height]);
   const minX = Math.min(...xs);
@@ -88,4 +91,56 @@ export function calculateFlexParams(
     out.layoutPadding = { p1, p2, p3: p1, p4: p2 };
   }
   return out;
+}
+
+export interface GridParams {
+  /** Layers of each column / row, in order. */
+  columns: Uuid[][];
+  rows: Uuid[][];
+  layoutGridDir: 'row' | 'column';
+  layoutGap: { rowGap: number; columnGap: number };
+  layoutPadding: { p1: number; p2: number; p3: number; p4: number };
+}
+
+/**
+ * The grid the shapes already form in `board`, as Penpot's "add grid layout"
+ * finds it (`common/geom/shapes/grid_layout/params.cljc`): layers that
+ * overlap along an axis share a track.
+ */
+export function calculateGridParams(
+  shapes: readonly ParamShape[],
+  board: { x: number; y: number },
+): GridParams | undefined {
+  const vis = shapes.filter((s) => !s.hidden);
+  if (!vis.length) return undefined;
+  const close = (a: number, b: number) => Math.abs(a - b) < 1e-3;
+  const axis = (at: 'x' | 'y', size: 'width' | 'height') => {
+    const tracks: Array<{ ids: Uuid[]; start: number; end: number }> = [];
+    for (const s of [...vis].sort((a, b) => a.selrect[at] - b.selrect[at])) {
+      const start = s.selrect[at];
+      const end = start + s.selrect[size];
+      const t = tracks[tracks.length - 1];
+      if (t && (start < t.end || close(start, t.start) || close(end, t.end))) {
+        t.ids.push(s.id);
+        t.end = Math.max(t.end, end);
+      } else tracks.push({ ids: [s.id], start, end });
+    }
+    const first = tracks[0]!.start;
+    const taken = tracks.reduce((a, t) => a + t.end - t.start, 0);
+    const extent = tracks[tracks.length - 1]!.end - first;
+    return {
+      ids: tracks.map((t) => t.ids),
+      gap: tracks.length > 1 ? (extent - taken) / (tracks.length - 1) : 0,
+      pad: Math.max(0, first - board[at]),
+    };
+  };
+  const c = axis('x', 'width');
+  const r = axis('y', 'height');
+  return {
+    columns: c.ids,
+    rows: r.ids,
+    layoutGridDir: c.ids.length > r.ids.length ? 'row' : 'column',
+    layoutGap: { rowGap: r.gap, columnGap: c.gap },
+    layoutPadding: { p1: r.pad, p2: c.pad, p3: r.pad, p4: c.pad },
+  };
 }

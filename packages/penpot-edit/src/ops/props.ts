@@ -10,10 +10,11 @@ import {
   penpotFontCatalog,
   type FontCatalog,
 } from '@penpot-tools/penpot-text';
-import { ROOT_ID, type ShapeRecord } from '../apply/util.ts';
+import { deepEqual, inComponentCopy, ROOT_ID, type ShapeRecord } from '../apply/util.ts';
 import { layerRename } from '../components/create.ts';
 import { ComponentError } from '../components/model.ts';
-import { resizeGridTracks } from '../layout/grid-cells.ts';
+import { newGridCells, reorderGridChildren, resizeGridTracks } from '../layout/grid-cells.ts';
+import { calculateFlexParams, calculateGridParams, type ParamShape } from '../layout/params.ts';
 import { PageQuery, shapeText } from '../find/find.ts';
 import {
   mapTextNodes,
@@ -331,14 +332,6 @@ export function applySetProps(
           for (const [k, v] of Object.entries(LAYOUT_DEFAULTS[layout as 'flex' | 'grid'])) {
             if (s[k] === undefined) attrs[k] = structuredClone(v);
           }
-          if (layout === 'grid' && ctx.children(id).length) {
-            const tracks = props['layoutGridRows'] || props['layoutGridColumns'];
-            ctx.warn(
-              tracks
-                ? `${ctx.describe(id)} became a grid: Penpot places its children in cells on the next edit`
-                : `${ctx.describe(id)} became a grid with no tracks: Penpot creates rows/columns for its children on the next edit (or set layoutGridRows/layoutGridColumns)`,
-            );
-          }
         }
         for (const k of containerKeys) {
           attrs[k] = props[k];
@@ -364,6 +357,8 @@ export function applySetProps(
       attrs[k] = props[k];
       byValue.add(k);
     }
+        if (layout === 'flex' && !hasLayout(s)) startFlex(ctx, id, s, props, attrs);
+        if (layout === 'grid' && s['layout'] !== 'grid') startGrid(ctx, id, s, props, attrs);
     if (props['layoutItemAlignSelf'] === 'stretch') stretchSelf(ctx, id, s, props, attrs);
   }
   // text: content, fills of the runs, text style
@@ -518,6 +513,101 @@ function regrid(ctx: PlanContext, id: Uuid, s: ShapeRecord, props: Rec, attrs: R
  * `layoutItemAlignSelf: stretch` resizes nothing in Penpot: its flex layout
  * treats it as no align-self (the board's align-items applies) and the
  * editor only offers start/center/end; a child spans the cross axis by
+/** Board attributes the caller leaves to where the children are. */
+const inferred = (s: ShapeRecord, props: Rec, params: Rec | undefined): Rec =>
+  Object.fromEntries(
+    Object.entries(params ?? {}).filter(([k]) => !(k in props) && s[k] === undefined),
+  );
+
+function setChildren(ctx: PlanContext, id: Uuid, s: ShapeRecord, shapes: Uuid[]): void {
+  // a copy keeps its main's order
+  if (inComponentCopy(s) || deepEqual(shapes, ctx.children(id))) return;
+  ctx.emit({ type: 'reorder-children', pageId: ctx.pageId, parentId: id, shapes } as Change);
+}
+
+/**
+ * A plain board becomes flex: direction, gap and padding from where its
+ * children are (Penpot's "add flex layout"), and the children sorted by
+ * position along the direction, so the layout keeps the order they show in.
+ */
+function startFlex(ctx: PlanContext, id: Uuid, s: ShapeRecord, props: Rec, attrs: Rec): void {
+  const shape = (k: Uuid) => ctx.need(k) as unknown as ParamShape;
+  const inFlow = (k: Uuid) => ctx.need(k)['layoutItemAbsolute'] !== true;
+  const kids = childrenInReadingOrder(ctx, id).filter(inFlow);
+  const board = s.selrect as unknown as Box;
+  type Dir = Parameters<typeof calculateFlexParams>[2];
+  const given = (props['layoutFlexDir'] ?? s['layoutFlexDir']) as Dir;
+  const front = inComponentCopy(s) ? ctx.children(id).filter(inFlow).reverse() : kids;
+  const params = calculateFlexParams(front.map(shape), board, given);
+  if (!params) return;
+  Object.assign(attrs, inferred(s, props, params as unknown as Rec));
+  const dir = params.layoutFlexDir;
+  if (attrs['layoutWrapType'] !== 'wrap') {
+    const [a, b] = dir.startsWith('row') ? (['x', 'y'] as const) : (['y', 'x'] as const);
+    const at = (k: Uuid) => shape(k).selrect;
+    kids.sort((p, q) => at(p)[a] - at(q)[a] || at(p)[b] - at(q)[b]);
+  }
+  // Penpot lays `shapes` out from its end; a reverse direction, seen from the
+  // left / top, from its start
+  if (!dir.endsWith('reverse')) kids.reverse();
+  let i = 0;
+  setChildren(
+    ctx,
+    id,
+    s,
+    ctx.children(id).map((k) => (inFlow(k) ? kids[i++]! : k)),
+  );
+}
+
+/**
+ * A board becomes a grid with its children in cells: the tracks given,
+ * filled in reading order, else the ones the children already form
+ * (Penpot's "add grid layout"; 2 × 2 for an empty board).
+ */
+function startGrid(ctx: PlanContext, id: Uuid, s: ShapeRecord, props: Rec, attrs: Rec): void {
+  const kids = childrenInReadingOrder(ctx, id).filter((k) => {
+    const c = ctx.need(k);
+    return c['layoutItemAbsolute'] !== true && c['hidden'] !== true;
+  });
+  const params = calculateGridParams(
+    kids.map((k) => ctx.need(k) as unknown as ParamShape),
+    s.selrect as unknown as Box,
+  );
+  const tracks = {
+    columns: attrs['layoutGridColumns'] as Rec[] | undefined,
+    rows: attrs['layoutGridRows'] as Rec[] | undefined,
+  };
+  const own = !tracks.columns?.length && !tracks.rows?.length;
+  if (params)
+    Object.assign(
+      attrs,
+      inferred(s, props, {
+        layoutGap: params.layoutGap,
+        layoutPadding: params.layoutPadding,
+        ...(own ? { layoutGridDir: params.layoutGridDir } : {}),
+      }),
+    );
+  if (own) {
+    const fr = (n: number) => Array.from({ length: n }, () => ({ type: 'flex', value: 1 }));
+    tracks.columns = fr(params?.columns.length ?? 2);
+    tracks.rows = fr(params?.rows.length ?? 2);
+  }
+  const at = (list: Uuid[][] | undefined, k: Uuid) =>
+    (list ?? []).findIndex((t) => t.includes(k)) + 1;
+  const board = { ...s, ...attrs, shapes: ctx.children(id) } as unknown as ShapeRecord;
+  const grid = newGridCells(
+    board,
+    ctx.objects(),
+    tracks,
+    kids.map((k) =>
+      own ? { id: k, row: at(params?.rows, k), column: at(params?.columns, k) } : { id: k },
+    ),
+    ctx.newId,
+  );
+  Object.assign(attrs, grid);
+  setChildren(ctx, id, s, reorderGridChildren(board, grid.layoutGridCells));
+}
+
  * `fill` sizing. So the cross-axis sizing becomes `fill` too (as the markup
  * dialect reads `align-self: stretch`), unless the caller set it; noted
  * either way. In a grid a child's alignment is its cell's.

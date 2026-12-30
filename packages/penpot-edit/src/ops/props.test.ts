@@ -348,7 +348,8 @@ describe('set', () => {
       layoutFlexDir: 'column',
       layoutGap: { rowGap: 12 },
       layoutJustifyContent: 'start',
-      layoutPadding: { p1: 0, p2: 0, p3: 0, p4: 0 },
+      // from where its children are
+      layoutPadding: { p1: 10, p2: 10, p3: 10, p4: 10 },
     });
     expect(obj(post, s.p, s.box.id)).toMatchObject({
       layoutItemHSizing: 'fill',
@@ -401,7 +402,11 @@ describe('set', () => {
     const row = planEdit(s.f, {
       pageId: s.p,
       ops: [
-        { op: 'set', ids: s.card.id, props: { layout: 'flex', layoutAlignItems: 'stretch' } },
+        {
+          op: 'set',
+          ids: s.card.id,
+          props: { layout: 'flex', flexDirection: 'row', layoutAlignItems: 'stretch' } as never,
+        },
         { op: 'set', ids: s.box.id, props: { layoutItemAlignSelf: 'stretch' } },
       ],
     });

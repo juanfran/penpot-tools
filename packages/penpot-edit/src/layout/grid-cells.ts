@@ -85,6 +85,49 @@ export function assignCellPositions(board: ShapeRecord, objects: Objects): Recor
   return cells;
 }
 
+/**
+ * Cells for a board that becomes a grid, `kids` in them: each in the cell it
+ * names while that one is free, else in the next free one along the flow
+ * (`assign-cells`). 1fr tracks are added while they do not fit: rows when
+ * only columns are given (and the other way round), else across the flow.
+ */
+export function newGridCells(
+  board: ShapeRecord,
+  objects: Objects,
+  tracks: { columns?: readonly Rec[]; rows?: readonly Rec[] },
+  kids: ReadonlyArray<{ id: Uuid; row?: number; column?: number }>,
+  newId: () => Uuid,
+): Omit<GridTracksResult, 'warnings'> {
+  const fr = { type: 'flex', value: 1 };
+  const columns = tracks.columns?.length ? [...tracks.columns] : [fr];
+  const rows = tracks.rows?.length ? [...tracks.rows] : [fr];
+  const addRows = tracks.rows?.length
+    ? !!tracks.columns?.length && (board['layoutGridDir'] ?? 'row') === 'row'
+    : true;
+  while (columns.length * rows.length < kids.length) (addRows ? rows : columns).push(fr);
+  const cells: Record<string, ReturnType<typeof autoCell>> = {};
+  for (let row = 1; row <= rows.length; row++)
+    for (let column = 1; column <= columns.length; column++) {
+      const id = newId();
+      cells[id] = autoCell(id, row, column);
+    }
+  const flow = sortedCells(board, cells);
+  const homeless = kids.filter((k) => {
+    const c = flow.find((x) => x.row === k.row && x.column === k.column && !x.shapes.length);
+    c?.shapes.push(k.id);
+    return !c;
+  });
+  for (const k of homeless) flow.find((c) => !c.shapes.length)?.shapes.push(k.id);
+  return {
+    layoutGridColumns: columns,
+    layoutGridRows: rows,
+    layoutGridCells: assignCellPositions(
+      { ...board, layoutGridCells: cells } as unknown as ShapeRecord,
+      objects,
+    ),
+  };
+}
+
 type Axis = 'columns' | 'rows';
 
 const AXIS = {
