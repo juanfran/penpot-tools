@@ -27,59 +27,9 @@ import {
   readConformanceEnv,
   frontendInfo,
 } from '../packages/penpot-edit/src/testing/conformance-env.ts';
+import { SUITES } from './lib/conformance-suites.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-
-/** Every live suite. `file` is relative to `dir`; `node` suites are plain scripts. */
-export const SUITES = [
-  { name: 'client', dir: 'packages/penpot-edit', file: 'src/client/conformance.test.ts' },
-  { name: 'wire', dir: 'packages/penpot-edit', file: 'src/client/wire.conformance.test.ts' },
-  {
-    name: 'applier',
-    dir: 'packages/penpot-edit',
-    file: 'src/conformance/applier.conformance.test.ts',
-  },
-  { name: 'ops', dir: 'packages/penpot-edit', file: 'src/ops/conformance.test.ts' },
-  {
-    name: 'concurrency',
-    dir: 'packages/penpot-edit',
-    file: 'src/conformance/concurrency.conformance.test.ts',
-  },
-  { name: 'tokens', dir: 'packages/penpot-edit', file: 'src/tokens/conformance.test.ts' },
-  {
-    name: 'tokens-source',
-    dir: 'packages/penpot-edit',
-    file: 'src/tokens/source.conformance.test.ts',
-  },
-  {
-    name: 'legacy-attrs',
-    dir: 'packages/penpot-edit',
-    file: 'src/conformance/legacy-attrs.conformance.test.ts',
-  },
-  {
-    name: 'components',
-    dir: 'packages/penpot-edit',
-    file: 'src/components/conformance/components.conformance.test.ts',
-    oracle: true,
-  },
-  {
-    name: 'components-sync',
-    dir: 'packages/penpot-edit',
-    file: 'src/components/conformance/components-sync.conformance.test.ts',
-    oracle: true,
-  },
-  {
-    name: 'layout',
-    dir: 'packages/penpot-edit',
-    file: 'src/layout/conformance.test.ts',
-    oracle: true,
-  },
-  { name: 'text', dir: 'packages/penpot-text', file: 'src/conformance.test.ts' },
-  { name: 'html-to-penpot', dir: 'packages/html-to-penpot', file: 'src/conformance.test.ts' },
-  { name: 'markup', dir: 'packages/markup', file: 'src/conformance.test.ts' },
-  { name: 'render', dir: 'apps/mcp', file: 'src/render/penpot-render.integration.test.ts' },
-  { name: 'geom', dir: 'packages/penpot-geom', file: 'scripts/conformance.mts', node: true },
-];
 
 function parseArgs(argv) {
   const out = {
@@ -146,7 +96,11 @@ function runSuite(suite, tmp) {
   const env = { ...process.env, PENPOT_CONFORMANCE: '1', PENPOT_KNOWN_DIFFS_OUT: knownOut };
   const started = Date.now();
   if (suite.node) {
-    const r = spawnSync(process.execPath, [suite.file], { cwd, env, stdio: 'inherit' });
+    const r = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), suite.file], {
+      cwd,
+      env,
+      stdio: 'inherit',
+    });
     return { status: r.status === 0 ? 'pass' : 'fail', ms: Date.now() - started, counts: null };
   }
   const report = path.join(tmp, `${suite.name}.json`);

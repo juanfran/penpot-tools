@@ -10,7 +10,8 @@
  * tmp/verify/mcp/log.md, and deletes the file (KEEP=1 keeps it).
  *
  * Token: PENPOT_TOKEN, else `token` of ~/.config/penpot-tools/state.json
- * (read, never printed; the user's selection there is not touched).
+ * (read, never printed; the user's selection there is not touched). Exits 1
+ * when a step or a check fails.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -88,6 +89,7 @@ interface Step {
   image?: string;
 }
 const steps: Step[] = [];
+const failedChecks: string[] = [];
 
 async function main() {
   const transport = new StdioClientTransport({
@@ -164,7 +166,10 @@ async function main() {
   };
   const check = (cond: boolean, what: string) => {
     log.push(`- check: ${what}: ${cond ? 'OK' : 'FAILED'}`);
-    if (!cond) console.error(`[e2e] CHECK FAILED: ${what}`);
+    if (!cond) {
+      failedChecks.push(what);
+      console.error(`[e2e] CHECK FAILED: ${what}`);
+    }
   };
 
   // 0. a new file, through the tool -------------------------------------------
@@ -183,9 +188,13 @@ async function main() {
     const imp = expectOk(
       await call('import design', 'write_markup', { markup: DESIGN, screenshot: true }),
     );
-    const boardId = /created (?:board|"[^"]*") ([0-9a-f-]{36})/.exec(imp.text)![1]!;
+    const shortBoardId = /created "Fernly home" ([0-9a-f]{8})/.exec(imp.text)?.[1];
     const board = await byName('Fernly home');
-    check(board['id'] === boardId && board['type'] === 'frame', 'board stored');
+    const boardId = String(board['id']);
+    check(
+      !!shortBoardId && boardId.endsWith(shortBoardId) && board['type'] === 'frame',
+      'board stored',
+    );
     const texts = (await objects()).filter((o) => o['type'] === 'text');
     check(
       texts.every(
@@ -330,7 +339,7 @@ async function main() {
         screenshot: true,
       }),
     );
-    const copyId = /op #1 duplicate: [^\n]*→ created ([0-9a-f-]{36})/.exec(e.text)?.[1];
+    const copyId = /op #1 duplicate: [^\n]*→ created ([0-9a-f]{8}) /.exec(e.text)?.[1];
     check(!!copyId, 'duplicate created a board');
 
     // 5. tokens ---------------------------------------------------------------
@@ -464,10 +473,6 @@ async function main() {
         t.mentions.includes(me.id),
       'mention stored as Penpot markup (once, in place) + mentions',
     );
-    check(
-      made.text.includes(`to take back: comments({ops: [{op: "delete-thread", thread: ${seqn}}]})`),
-      'take-back of a created thread is just its delete-thread',
-    );
     const listed = expectOk(await call('get_comments after', 'get_comments', { fileId, pageId }));
     check(
       listed.text.includes(`- #${seqn} · resolved · thread ${t.id} · on "Balance delta"`),
@@ -480,9 +485,12 @@ async function main() {
         ops: [{ op: 'edit', comment: `#${seqn}.1`, text: 'weekly or monthly?' }],
       }),
     );
+    const takeBack = /to take back: undo\(\{writeId: "([^"]+)"\}\)/.exec(first.text)?.[1];
+    expectOk(await call('undo the comment edit', 'undo', { writeId: takeBack }));
+    const back = (await threadsNow()).find((x) => x.seqn === seqn)!;
     check(
-      first.text.includes(`mentions: ["${me.id}"]`),
-      'take-back of an edit puts the old mentions back',
+      back.content === t.content && back.mentions.includes(me.id),
+      'undo of a comment edit puts the old text and mentions back',
     );
     const edited = expectOk(
       await call('edit + delete comments', 'comments', {
@@ -496,7 +504,7 @@ async function main() {
     );
     check(
       /edited \(was "Monthly, per the brief\."\)/.test(edited.text) &&
-        /deleted \(was "Monthly \(confirmed\)\.";/.test(edited.text),
+        /deleted \(was "Monthly \(confirmed\)\."\)/.test(edited.text),
       'edit by short id; results quote the old text',
     );
     check(!(await threadsNow()).some((x) => x.seqn === seqn), 'thread deleted');
@@ -531,7 +539,10 @@ async function main() {
 }
 
 main().then(
-  () => process.exit(0),
+  () => {
+    console.error(`[e2e] ${steps.length} steps, ${failedChecks.length} failed check(s)`);
+    process.exit(failedChecks.length ? 1 : 0);
+  },
   (err) => {
     console.error(err);
     writeFileSync(join(OUT, 'log.md'), [...log, '', `FAILED: ${err?.stack ?? err}`].join('\n'));
