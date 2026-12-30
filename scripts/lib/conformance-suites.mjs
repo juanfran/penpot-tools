@@ -9,6 +9,11 @@ export const SUITES = [
   },
   { name: 'ops', dir: 'packages/penpot-edit', file: 'src/ops/conformance.test.ts' },
   {
+    name: 'set-keys',
+    dir: 'packages/penpot-edit',
+    file: 'src/ops/set-keys.conformance.test.ts',
+  },
+  {
     name: 'concurrency',
     dir: 'packages/penpot-edit',
     file: 'src/conformance/concurrency.conformance.test.ts',
