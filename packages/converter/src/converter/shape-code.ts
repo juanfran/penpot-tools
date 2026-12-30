@@ -268,6 +268,7 @@ export function exportPasses(
   const { typographyClasses, components } = applyExportPasses(nodes, allObjects, {
     library: options.library,
     format: options.format,
+    styling: options.styling,
   });
   const names = components.flatMap((c) => [c.name, c.name.split('/').pop()!]);
   // icons first: a copy that swaps an icon then differs by a `<use>` (or an
@@ -310,7 +311,9 @@ export async function codeExportInline(
 ): Promise<{ html: string; css: string; fonts: FontInfo[] }> {
   const innerCtx = withTagOverrides(ctx, [], allObjects);
   const { html, fonts } = await convertShape(shape, allObjects, innerCtx);
-  const out = exportPasses(html, allObjects, { format: 'html', library, components });
+  // as for utilities, every text of one paragraph is joined: the most the passes change
+  const styling = components === 'inline' ? 'tailwind' : 'css';
+  const out = exportPasses(html, allObjects, { format: 'html', library, components, styling });
   return {
     html: compactStyleAttrs(mergeDesignClasses(out.iconDefs + out.html, 'class')),
     css: typographyCss(out.typographyClasses),

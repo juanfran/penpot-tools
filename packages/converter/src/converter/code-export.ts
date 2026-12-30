@@ -157,7 +157,7 @@ const isLen = (v: string | undefined) => !!v && /^-?[\d.]+(px)?$/.test(v);
 export function applyExportPasses(
   nodes: HNode[],
   objects: Objects,
-  opts: { library?: CodeLibrary; format: 'html' | 'jsx' },
+  opts: { library?: CodeLibrary; format: 'html' | 'jsx'; styling?: 'css' | 'tailwind' },
 ): ExportPassResult {
   const library = opts.library ?? {};
   const state: PassState = {
@@ -168,6 +168,7 @@ export function applyExportPasses(
     typographySlugs: new Map(),
     components: new Map(),
   };
+  const texts: HElement[] = [];
   for (const el of elements(nodes)) {
     const id = el.attrs.get('data-id');
     const shape = id ? objects[id] : undefined;
@@ -176,8 +177,13 @@ export function applyExportPasses(
     relaxLayoutSize(el, shape, objects);
     tokenizeOwnStyle(el, shape);
     libraryColorsOwnStyle(el, shape, state);
-    if (shape.type === 'text') textPass(el, shape as TextShape, state);
+    if (shape.type === 'text') {
+      textPass(el, shape as TextShape, state);
+      dropTextDefaults(el, shape as TextShape);
+      texts.push(el);
+    }
   }
+  joinTextBoxes(texts, opts.styling === 'tailwind');
   for (const el of elements(nodes))
     if (el.name === 'svg' && !insideSvg(el)) currentColorSvg(el, state);
   return {
@@ -792,6 +798,77 @@ function textPass(el: HElement, shape: TextShape, state: PassState): void {
     const color = style.get('color');
     if (color !== undefined && paints.has(color)) style.set('color', paints.get(color)!);
     style.commit();
+  }
+}
+
+/** Tags a browser gives no `font-weight` of their own. */
+const PLAIN_TAGS = new Set([
+  ...['div', 'nav', 'header', 'footer', 'main', 'section', 'article', 'aside'],
+  ...['ul', 'ol', 'li', 'a', 'label', 'span', 'p'],
+]);
+
+/**
+ * Without what a text has anyway: the normal weight, and the measured
+ * size of an auto-width text placed by its top left corner. In a
+ * layout that size stays: Penpot's is a pixel or two off the browser's, and
+ * places the layers next to it.
+ */
+function dropTextDefaults(el: HElement, shape: TextShape): void {
+  const own = new StyleMap(el);
+  const styles = el.children
+    .filter((c): c is HElement => c.type === 'element' && c.name === 'p')
+    .map((p) => new StyleMap(p));
+  if (
+    shape.growType === 'auto-width' &&
+    own.get('position') === 'absolute' &&
+    own.has('left') &&
+    own.has('top') &&
+    !['right', 'bottom', 'transform', 'display'].some((p) => own.has(p)) &&
+    styles.every((s) => (s.get('text-align') ?? 'left') === 'left')
+  ) {
+    own.delete('width');
+    own.delete('height');
+    own.commit();
+  }
+  for (let p: HElement | null = el; p; p = p.parent) if (!PLAIN_TAGS.has(p.name)) return;
+  for (const s of styles) {
+    if (s.get('font-weight') === '400') s.delete('font-weight');
+    s.commit();
+  }
+}
+
+/** The one paragraph of a text whose box can be the paragraph itself. */
+function loneParagraph(el: HElement): HElement | undefined {
+  const p = el.children.length === 1 ? el.children[0] : undefined;
+  if (el.name !== 'div' || p?.type !== 'element' || p.name !== 'p') return undefined;
+  // spans of a flex box would each be an item of their own
+  if (p.children.some((c) => c.type !== 'text')) return undefined;
+  const own = new StyleMap(el);
+  if (new StyleMap(p).decls.some(([prop]) => own.has(prop))) return undefined;
+  for (const k of p.attrs.keys()) if (k !== 'style' && el.attrs.has(k)) return undefined;
+  return p;
+}
+
+/**
+ * A text of one paragraph is one `<p>`, not a box around it. With CSS
+ * classes a paragraph style several texts share stays apart: it is one rule
+ * for all of them, whatever the size of each box.
+ */
+function joinTextBoxes(texts: readonly HElement[], utilities: boolean): void {
+  const pairs = texts.flatMap((el) => {
+    const p = loneParagraph(el);
+    return p ? [{ el, p, style: p.attrs.get('style') ?? '' }] : [];
+  });
+  const uses = new Map<string, number>();
+  for (const { style } of pairs) uses.set(style, (uses.get(style) ?? 0) + 1);
+  for (const { el, p, style } of pairs) {
+    if (!utilities && style && uses.get(style)! > 1) continue;
+    const own = new StyleMap(el);
+    for (const [prop, v] of new StyleMap(p).decls) own.set(prop, v);
+    for (const [k, v] of p.attrs) if (k !== 'style') el.attrs.set(k, v);
+    own.commit();
+    el.name = 'p';
+    el.children = p.children;
   }
 }
 

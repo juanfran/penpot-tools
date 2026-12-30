@@ -180,7 +180,7 @@ describe('library colours and typographies', () => {
     expect(r.code).toMatch(/<p class="typo-body-14-regular [\w-]+">Hi<\/p>/);
     expect(r.designCss).toMatch(/\.typo-body-14-regular \{[^}]*font-size: 14px;[^}]*\}/);
     expect(r.designCss).toContain('line-height: 1.4286');
-    const pRule = /\.t-text \{[^}]*\}/.exec(r.css)?.[0] ?? '';
+    const pRule = /\.t \{[^}]*\}/.exec(r.css)?.[0] ?? '';
     expect(pRule).not.toContain('font-size');
     expect(pRule).toContain('color: var(--color-black-20, rgba(0, 0, 0, 0.2))');
   });
@@ -486,8 +486,8 @@ describe('design-system block = the design system, never a layer’s stale value
     expect(r.css.match(/border: 2px solid var\(--color-line, #000000\)/g)).toHaveLength(1);
     expect(r.css).toContain('border: 2px solid #ff0000');
     expect(r.css).toContain('border: 2px solid rgba(0, 0, 0, 0.3)');
-    expect(/\.now-text \{[^}]*\}/.exec(r.css)?.[0]).toContain('var(--color-text, #111111)');
-    expect(/\.old-text \{[^}]*\}/.exec(r.css)?.[0]).toContain('color: #ff00ff');
+    expect(/\.now \{[^}]*\}/.exec(r.css)?.[0]).toContain('var(--color-text, #111111)');
+    expect(/\.old \{[^}]*\}/.exec(r.css)?.[0]).toContain('color: #ff00ff');
   });
 
   it('two library colours of one name get distinct vars', async () => {
@@ -553,7 +553,7 @@ describe('typography class = the library typography, only on texts that match it
     const cls = /\.typo-caps \{[^}]*\}/.exec(r.designCss)?.[0] ?? '';
     expect(cls).toContain('letter-spacing: 2px');
     expect(cls).toContain('text-transform: uppercase');
-    const twoRule = /\.two-text \{[^}]*\}/.exec(r.css)?.[0] ?? '';
+    const twoRule = /\.two \{[^}]*\}/.exec(r.css)?.[0] ?? '';
     expect(twoRule).toContain('font-size: 14px');
     expect(twoRule).not.toContain('uppercase');
   });
@@ -580,10 +580,56 @@ describe('typography class = the library typography, only on texts that match it
       },
     };
     const r = await code(page(w, [now, old]), 'w', { library: { tokens } });
-    expect(r.code).toMatch(/<p class="typo-type-body">Now<\/p>/);
-    expect(r.code).toMatch(/<p class="old-text">Old<\/p>/);
-    expect(/\.old-text \{[^}]*\}/.exec(r.css)?.[0]).toContain('font-weight: 700');
+    expect(r.code).toMatch(/<p class="typo-type-body now">Now<\/p>/);
+    expect(r.code).toMatch(/<p class="old">Old<\/p>/);
+    expect(/\.old \{[^}]*\}/.exec(r.css)?.[0]).toContain('font-weight: 700');
     expect(r.designCss).toMatch(/\.typo-type-body \{[^}]*font-size: 16px/);
+  });
+});
+
+describe('a text is written once, as one paragraph', () => {
+  const plain = { fontFamily: 'Inter', fontSize: '14', fontWeight: '400', textAlign: 'left' };
+  const child = { parentId: 'w', frameId: 'w' };
+  const two = (over = {}) => {
+    const w = frame('w', { ...box(0, 0, 200, 60), shapes: ['one', 'two'] });
+    const one = text('one', 'One', plain, { ...child, ...over });
+    return page(w, [one, text('two', 'Two', plain, { ...child, ...box(0, 30, 80, 20), ...over })]);
+  };
+
+  it('no box around it with utilities; with classes a style two texts share stays one rule', async () => {
+    const tw = await code(two(), 'w', { styling: 'tailwind' });
+    expect(tw.code).toMatch(/<div class="[^"]*">\s*<p class="[^"]*">One<\/p>\s*<p/);
+    const css = await code(two(), 'w');
+    expect(css.code).toMatch(/<div class="one"><p class="one-text">One<\/p><\/div>/);
+    expect(css.code).toMatch(/<div class="two"><p class="one-text">Two<\/p><\/div>/);
+  });
+
+  it('spans keep their paragraph: in a box centred by flex each would be an item', async () => {
+    const rich = text('t', 'x', plain);
+    const para = (
+      rich as unknown as { content: { children: { children: { children: object[] }[] }[] } }
+    ).content.children[0]!.children[0]!;
+    para.children = [
+      { text: 'a ', ...plain },
+      { text: 'b', ...plain, fontWeight: '700' },
+    ];
+    const r = await code(page(rich), 't', { styling: 'tailwind' });
+    expect(r.code).toMatch(/<div[^>]*>\s*<p[^>]*>\s*a\s+<span class="font-bold">b<\/span>/);
+  });
+
+  it('the normal weight goes, the alignment stays (a host page may centre)', async () => {
+    const r = await code(page(text('t', 'T', plain)), 't');
+    expect(r.css).not.toContain('font-weight');
+    expect(r.css).toContain('text-align: left');
+  });
+
+  it('the measured size goes only from an auto-width text its corner places', async () => {
+    const auto = { growType: 'auto-width' };
+    expect((await code(two(auto), 'w')).css).not.toMatch(/\.one \{[^}]*width: 60px/);
+    expect((await code(two(), 'w')).css).toMatch(/\.one \{[^}]*width: 60px/);
+    const objects = two(auto);
+    Object.assign(objects['w']!, { layout: 'flex', layoutFlexDir: 'row' });
+    expect((await code(objects, 'w')).css).toMatch(/\.one \{[^}]*width: 60px/);
   });
 });
 
