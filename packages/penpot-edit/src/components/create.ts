@@ -211,6 +211,10 @@ export function planCreateComponent(
     rootId = first.id as Uuid;
     oldRootChildren = childIds(first);
   } else {
+    if (shapes.length > 1 && shapes.every(isFrame))
+      b.warn(
+        `${shapes.length} boards wrapped in ONE component; for a component each, undo and give one create op per board`,
+      );
     rootId = opts.boardId ?? (randomUUID() as Uuid);
     const siblings = childIds(objects[parentId]);
     const ordered = [...shapes].sort((a, b2) => siblings.indexOf(a.id) - siblings.indexOf(b2.id));

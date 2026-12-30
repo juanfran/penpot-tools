@@ -235,6 +235,20 @@ describe('create component', () => {
     });
   });
 
+  it('several boards in one create: one component, warned', () => {
+    const file = makeFile();
+    const boards = [0, 1, 2].map((i) =>
+      frame({ name: `Board ${i}`, x: i * 100, y: 0, width: 80, height: 80 }),
+    );
+    seed(file, file.pageId, boards);
+    const create = (shapeIds: Uuid[]) =>
+      planCreateComponent(file, { pageId: file.pageId, shapeIds }).warnings;
+    expect(create(boards.map((b) => b.id))).toEqual([
+      expect.stringMatching(/3 boards wrapped in ONE component; .*one create op per board/),
+    ]);
+    expect(create([boards[0]!.id])).toEqual([]);
+  });
+
   it('refuses mains inside mains and shapes inside copies', () => {
     const { file, pageId, ids } = kit();
     expect(() => planCreateComponent(file, { pageId, shapeIds: [ids['bg']!] })).toThrow(/main/);
