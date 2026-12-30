@@ -202,3 +202,7 @@ HTML), which is why designs map cleanly to code.
   how the two differ and when to use which.
 - [Development](docs/development.md): commands, tests and the live suites
   that check every write against a real Penpot and its editor.
+
+## License
+
+[MIT](LICENSE)

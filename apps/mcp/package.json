@@ -2,6 +2,7 @@
   "name": "@penpot-tools/mcp",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "bin": {
     "penpot-tools-mcp": "./bin/mcp.mjs"
   },

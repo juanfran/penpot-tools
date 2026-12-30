@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "Electron wrapper that serves the Penpot viewer app",
+  "license": "MIT",
   "main": "main.cjs",
   "scripts": {
     "build:viewer": "pnpm --filter viewer build",
