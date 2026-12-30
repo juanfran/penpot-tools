@@ -21,3 +21,4 @@ storybook-static
 **/tmp/*
 **/info.md
 .vitest-attachments/
+.claude/worktrees/
