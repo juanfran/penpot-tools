@@ -5,7 +5,8 @@ the converter's own output (inline styles + `data-id`/`data-type`/`data-name`)
 plus a few `data-*` attributes for what CSS cannot say. **The markup
 `get_html({ editable: true })` returns is the markup `write_markup` accepts.**
 
-- `patch` mode: edit what was read. Minimal changes, ids preserved.
+- `patch` mode: edit what was read, sending all of it or only the elements that
+  change (`src/fragment.ts`). Minimal changes, ids preserved.
 - `import` mode: plain web HTML → new layers (html-to-penpot's builder).
 
 ```ts

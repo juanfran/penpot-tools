@@ -504,3 +504,22 @@ describe('write_markup images', () => {
     expect(JSON.stringify(pic)).toContain(ids[0]);
   });
 });
+
+describe('write_markup patch with only the changed elements', () => {
+  it('takes the header and one element of the target: patched where it is', async () => {
+    const s = scene();
+    h = await createTestServer({ files: [s.file] });
+    const read = await h.callTool('get_html', { shapeId: s.row, editable: true });
+    const lines = read.text.split('\n');
+    const header = lines.find((l) => l.startsWith('<!-- penpot '))!;
+    const item = lines.find((l) => l.includes(`data-id="${s.r1}"`))!.trim();
+    const res = await h.callTool('write_markup', {
+      markup: `${header}\n${item.replace(/width: ?20px/, 'width:30px')}`,
+    });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.text).not.toMatch(/not in markup|warning/);
+    const objs = objectsOf(h.penpotClient.server(s.file.id), s.file.pageId);
+    expect(objs[s.r1]).toMatchObject({ width: 30, parentId: s.row });
+    expect(objs[s.row]!['shapes']).toEqual([s.r1]);
+  });
+});

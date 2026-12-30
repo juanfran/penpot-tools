@@ -78,6 +78,7 @@ import {
   parseTokenList,
   type Sizing,
 } from './dialect.ts';
+import { fillFragments } from './fragment.ts';
 import {
   cloneNode,
   parseHtml,
@@ -656,11 +657,18 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
   const baseAst = parseHtml(printNodes(baseNodes, -1)).nodes;
   const parsed = parseHtml(input.markup);
   for (const e of parsed.errors) errors.push(`HTML: ${e}`);
+  // only the changed layers sent: the rest of the target as it was read
+  const fragments = fillFragments(parsed.nodes, baseAst, { pageMode, prune: !!input.prune });
+  const nodes = fragments.nodes;
+  for (const id of fragments.inPlace)
+    warnings.push(
+      `"${String(objects[id]?.['name'])}" ${id}: its parent is not in the markup, so it was patched where it is, not moved (to move it: edit reparent)`,
+    );
   const baseTree = buildTree(baseAst, objects, []);
   // new `data-component` elements → slots (instances.ts)
   const specs: InstanceSpec[] = /data-(component|variant)/i.test(input.markup)
     ? extractInstances(
-        parsed.nodes,
+        nodes,
         {
           file,
           ...(input.libraries ? { libraries: input.libraries } : {}),
@@ -676,8 +684,8 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       )
     : [];
   const switches: CopySwitch[] = [];
-  splitBoxedText(parsed.nodes, warnings);
-  const newTree = buildTree(parsed.nodes, objects, errors);
+  splitBoxedText(nodes, warnings);
+  const newTree = buildTree(nodes, objects, errors);
   const baseById = index(baseTree);
   const dupes = new Set<Uuid>();
   const newById = index(newTree, new Map(), dupes);
@@ -691,7 +699,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
     const tops = newTree.filter((t) => t);
     if (tops.length !== 1 || tops[0]!.key !== targetId) {
       errors.push(
-        `the markup must have exactly one top-level element, the target (data-id="${targetId}"); found ${tops.length}`,
+        `the markup must have exactly one top-level element, the target (data-id="${targetId}"), or only layers inside it, each whole with its data-id; found ${tops.length}. A new element goes inside its parent`,
       );
     }
   }
