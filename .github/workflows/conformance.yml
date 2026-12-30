@@ -1,7 +1,6 @@
-# Live conformance: the engine against a real Penpot started in Docker, one
-# job per Penpot image tag. A new Penpot release that changes its model or
-# API breaks a test here (the `latest` job), not a user's file. Too slow for
-# every PR, so only on demand: `gh workflow run conformance.yml --ref <branch>`.
+# Live conformance: the engine against a real Penpot started in Docker, the
+# oldest release we support and the newest one. Too slow for every PR, so only
+# on demand: `gh workflow run conformance.yml --ref <branch>`.
 #
 # Instance: the verify-penpot-design compose file
 # (.claude/skills/verify-penpot-design/scripts/compose.yaml), started and
@@ -45,11 +44,17 @@ jobs:
       - id: m
         env:
           EXTRA: ${{ github.event.inputs.penpot_version }}
+          OLDEST: '2.19.5' # the oldest release we support
         run: |
-          # Oldest supported release + whatever Docker Hub calls latest.
-          versions='"2.19.5","latest"'
-          if [ -n "$EXTRA" ]; then versions="$versions,\"$EXTRA\""; fi
-          echo "matrix=[$versions]" >> "$GITHUB_OUTPUT"
+          # Not Docker Hub's `latest`: every release moves it, an old line's too.
+          newest=$(curl -fsSL --retry 3 'https://hub.docker.com/v2/repositories/penpotapp/backend/tags?page_size=100' |
+            jq -r '.results[].name' | grep -xE '[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -1)
+          echo "Penpot $OLDEST and $newest${EXTRA:+ and $EXTRA}" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "${OLDEST%.*}" = "${newest%.*}" ]; then
+            echo "::error::both jobs would test Penpot ${newest%.*}"
+            exit 1
+          fi
+          echo "matrix=$(jq -cn '$ARGS.positional' --args "$OLDEST" "$newest" ${EXTRA:+"$EXTRA"})" >> "$GITHUB_OUTPUT"
 
   conformance:
     name: Penpot ${{ matrix.penpot }}
@@ -91,8 +96,8 @@ jobs:
           v=$(node scripts/penpot-dev-frontend.mjs version "http://localhost:$PPV_PORT")
           echo "version=$v" >> "$GITHUB_OUTPUT"
       # Restore/save split so a build is kept even when the suites fail. The key
-      # carries the matrix tag (2.19.5 and latest may be the same version: two
-      # jobs saving one key collide); restore-keys share a build across tags.
+      # carries the matrix tag (two jobs saving one key collide); restore-keys
+      # share a build across tags.
       - name: Restore the development frontend build
         id: devfront
         uses: actions/cache/restore@v4
