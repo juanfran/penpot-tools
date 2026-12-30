@@ -943,13 +943,13 @@ exported by writing them.
 
 const SELECTORS_GUIDE = `# Selectors (find / edit / tokens / library / get_html)
 
-Keys are ANDed: \`id\` / \`ids\` (exact layer ids), \`name\` (whole layer name, exact: \`Forecast\` ≠ \`Nav / Forecast\`; glob \`Icon/*\`, \`/regex/i\`, or a list: any), \`path\`
+Keys are ANDed: \`id\` / \`ids\` (exact layer ids), \`name\` (whole layer name, exact: \`Forecast\` ≠ \`Nav / Forecast\`, unless no layer is \`Forecast\` and that is the only one ending so: taken, and said; glob \`Icon/*\`, \`/regex/i\`, or a list: any), \`path\`
 (\`Card / * / Title\`, \`**\` = any depth, leading \`/\` anchors at the page; a
 layer named \`Cards / Desk card\` matches its parts too),
 \`type\` (board, group, rect, ellipse, path, text, image, bool, svg-raw; or a
-list), \`text\`, \`token\`, \`tokenAttr\`, \`fill\`/\`stroke\`/\`color\` (hex or
+list), \`text\` (a part of it, any case; with \`*\` the whole text), \`token\`, \`tokenAttr\`, \`fill\`/\`stroke\`/\`color\` (hex or
 \`{color, tolerance}\`), \`component\` (true, main, copy, \`{name}\`; false = not a main/copy head nor
-inside a copy), \`within\` / \`childOf\` (id or selector), \`has\` (a descendant
+inside a copy), \`within\` / \`childOf\` (id, \`"$N"\` in edit and components, or selector), \`has\` (a descendant
 matches: \`{component:{name:'Row'}, has:{text:'Sun 6'}}\`), \`hidden\`, \`locked\`,
 \`any\` (list, ORed: alternatives for the same layer), \`limit\` (top level only, max 500: only the first N matches).
 \`find\` pages through the matches with its own \`limit\` / \`offset\` (a cut list ends with \`next: offset N\`).

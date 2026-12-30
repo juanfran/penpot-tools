@@ -64,7 +64,7 @@ export interface Selector {
   path?: string;
   /** Shape type(s). Aliases: board=frame, ellipse=circle, boolean=bool, svg=svg-raw, rectangle=rect. */
   type?: ShapeKind | ShapeKind[];
-  /** Text content: substring (case-insensitive) or `/regex/`. Only text shapes match. */
+  /** Text content, case-insensitive: a substring, a glob of the whole text (`*`) or `/regex/`. Only text shapes match. */
   text?: string;
   /** Applied token name pattern (any attribute, or only `tokenAttr`). */
   token?: string;
@@ -314,15 +314,51 @@ export function compileNamePattern(p: string | readonly string[]): Pattern {
   return (s) => ps.some((f) => f(s));
 }
 
-/** Text queries: substring (case-insensitive) unless written as `/regex/`. */
+/**
+ * Text queries, case-insensitive: a substring, or with `*` the whole text
+ * (`*buy*`, `Buy*`; a literal `*` still matches as a substring). `/regex/`
+ * as written.
+ */
 export function compileTextPattern(p: string): Pattern {
   if (/^\/(.*)\/([a-z]*)$/s.test(p) && p.length > 1) return compilePattern(p);
   const needle = p.toLowerCase();
-  return (s) => s.toLowerCase().includes(needle);
+  const glob = needle.includes('*')
+    ? new RegExp(`^${needle.split('*').map(escapeRegExp).join('.*')}$`, 's')
+    : undefined;
+  return (s) => {
+    const t = s.toLowerCase();
+    return t.includes(needle) || !!glob?.test(t);
+  };
+}
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+
+/**
+ * `sel` with every `$N` / `$N.k` it names as a layer (`id`, `ids`, `within`,
+ * `childOf`, at any depth) replaced by what `resolve` gives for it.
+ */
+export function resolveSelectorRefs(sel: Selector, resolve: (ref: string) => Uuid[]): Selector {
+  const isRef = (v: unknown): v is string => typeof v === 'string' && v.startsWith('$');
+  const out: Selector = { ...sel };
+  if (isRef(out.id)) {
+    const found = resolve(out.id);
+    delete out.id;
+    out.ids = out.ids ? out.ids.filter((x) => found.includes(x)) : found;
+  } else if (Array.isArray(out.ids))
+    out.ids = out.ids.flatMap((x) => (isRef(x) ? resolve(x) : [x]));
+  const deep = <T>(v: T): T | Selector =>
+    v && typeof v === 'object' ? resolveSelectorRefs(v as Selector, resolve) : v;
+  for (const k of ['within', 'childOf'] as const) {
+    const v = out[k];
+    if (v !== undefined) out[k] = isRef(v) ? { ids: resolve(v) } : deep(v);
+  }
+  if (out.has) out.has = deep(out.has);
+  if (Array.isArray(out.any)) out.any = out.any.map(deep);
+  return out;
 }
 
 /** ` / ` (with spaces) separates path segments; a bare `/` is part of a name. */
-const SEG_SEP = /\s+\/\s+/;
+export const SEG_SEP = /\s+\/\s+/;
 
 /**
  * Path pattern → matcher over the list of layer names from the page root.

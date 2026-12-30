@@ -21,6 +21,7 @@ Every edit op takes `ids` (one id or a list) **or** `selector`. Ops run in
 order on a working copy; a selector sees what earlier ops did. `$N` is every
 shape op #N created (or targeted, if it created none), `$N.k` the k-th one:
 `{ op: 'duplicate', ids: X, count: 3 }, { op: 'set', ids: '$0.2', props: … }`.
+`$N` works inside a selector too (`within: '$0'`, at any depth).
 A selector that matches nothing, or an unknown id, is an error (with up to 3
 layers of a close name: `did you mean: <id> "<path>"`).
 
@@ -31,10 +32,10 @@ parents before children).
 
 | key                       | matches                                                                                                                                                                                                        |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`                    | the whole layer name: exact (case-sensitive; `Forecast` ≠ `Nav / Forecast`), glob `Icon/*`, or `/regex/flags`                                                                                                  |
+| `name`                    | the whole layer name: exact (case-sensitive; `Forecast` ≠ `Nav / Forecast`, unless nothing is called `Forecast` and one layer ends in ` / Forecast`: taken, warned), glob `Icon/*`, or `/regex/flags`          |
 | `path`                    | `Card / Header / *`: segments split on `/` (spaces), `*` one layer, `**` any; suffix match, leading `/` anchors at the page root; a name with `/` (`Cards / Desk card`) matches as one segment or one per part |
 | `type`                    | `board`/`frame`, `group`, `bool`, `rect`, `ellipse`/`circle`, `path`, `text`, `image`, `svg-raw` (one or a list)                                                                                               |
-| `text`                    | text content, substring (case-insensitive) or `/regex/`                                                                                                                                                        |
+| `text`                    | text content (case-insensitive): a substring, a glob of the whole text with `*`, or `/regex/`                                                                                                                  |
 | `token`, `tokenAttr`      | applied token name pattern, optionally only on one attribute (`fill`, `r1`…)                                                                                                                                   |
 | `fill`, `stroke`, `color` | hex (`#333`), or `{ color, tolerance }` (RGB distance); `fill` includes the text fills                                                                                                                         |
 | `component`               | `true` / `'main'` / `'copy'` / `{ kind, componentId, name }` (name or `Path / Name`); `false` = not a main/copy head and not inside a copy (layers inside a main match)                                        |

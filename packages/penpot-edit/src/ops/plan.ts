@@ -3,8 +3,8 @@
  * {@link WritePlan}. Ops run in order on a working copy, so each sees what
  * the previous ones did (ids created by op N are reachable as `$N`).
  */
-import { checkSelector } from '../find/selector.ts';
-import { didYouMean, PageQuery, suggestShapes } from '../find/find.ts';
+import { checkSelector, resolveSelectorRefs } from '../find/selector.ts';
+import { byLastSegment, didYouMean, PageQuery, suggestShapes } from '../find/find.ts';
 import { ROOT_ID } from '../apply/util.ts';
 import { ALL_NOOP, noopOpsWarning, targetsLabel, type NoopOp } from '../noop.ts';
 import type { GridCellPlace } from './tree.ts';
@@ -286,9 +286,15 @@ function resolveTargets(
   }
   const errors = checkSelector(op.selector, 'selector');
   if (errors.length) ctx.fail(errors.join('; '));
-  const ids = new PageQuery(ctx.work, ctx.pageId).select(op.selector!);
+  const selector = resolveSelectorRefs(op.selector!, (r) => resolveRef(ctx, r, results));
+  let ids = new PageQuery(ctx.work, ctx.pageId).select(selector);
+  const alt = ids.length ? undefined : byLastSegment(ctx.work, selector, [ctx.pageId]);
+  if (alt) {
+    ids = new PageQuery(ctx.work, ctx.pageId).select(alt.selector);
+    if (ids.length) for (const note of alt.notes) ctx.warn(note);
+  }
   if (ids.length === 0) {
-    const hint = didYouMean(suggestShapes(ctx.work, op.selector!, ctx.pageId));
+    const hint = didYouMean(suggestShapes(ctx.work, selector, ctx.pageId));
     ctx.fail(
       `selector ${JSON.stringify(op.selector)} matched no shape on page "${ctx.pageName()}"${hint ? `; ${hint}` : ''}`,
     );

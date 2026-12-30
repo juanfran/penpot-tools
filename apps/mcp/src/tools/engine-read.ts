@@ -352,6 +352,7 @@ export function registerEngineReadTools(server: McpServer): void {
             (pageId ? '' : ` @${m.page}`),
         );
       }
+      lines.push(...(res.notes ?? []));
       if (res.suggestions) lines.push(didYouMean(res.suggestions));
       if (res.truncated) lines.push(`next: offset ${from + res.matches.length}`);
       return ok(lines.join('\n'));
