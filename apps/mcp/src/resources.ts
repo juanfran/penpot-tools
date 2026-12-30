@@ -210,9 +210,8 @@ ${topicIndex}
 1. \`get_html({ shapeId, editable: true })\` (or no shapeId: the page).
 2. Send **its first line** (\`<!-- penpot file=… rev=… -->\`: concurrent edits are
    detected instead of reverted) and **only the elements you change** below
-   it, each whole with its data-id. The rest stays (all of it works, slower).
-   New elements go inside their parent; to reparent, send both parents or use
-   \`edit\`. Text before that line is ignored.
+   it, each whole with its data-id; the rest stays. New elements go inside
+   their parent; to reparent, send both parents or use \`edit\`.
 3. Unchanged markup = "nothing to write". Only what you changed is written;
    ids, components, comments and prototypes are kept.
 4. After a write, re-read before patching again (new layers get ids, layouts

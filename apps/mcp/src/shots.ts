@@ -17,7 +17,7 @@ import {
   prewarmPenpotRenderer,
   renderWithPenpot,
 } from './render/penpot-render.ts';
-import type { RenderRegion } from './render/plan.ts';
+import type { PlanShape, RenderRegion } from './render/plan.ts';
 import type { EngineContext } from './runtime.ts';
 import {
   DEFAULT_SCREENSHOT_MAX_HEIGHT,
@@ -160,9 +160,10 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
   const maxH = req.maxHeight ?? DEFAULT_SCREENSHOT_MAX_HEIGHT;
   let reason = req.approximateOnly;
   // the revision Penpot will render (the store checks it is current)
-  const revn = reason
+  const file = reason
     ? undefined
-    : (req.file ?? (await req.ctx.store.get(req.fileId as never).catch(() => undefined)))?.revn;
+    : (req.file ?? (await req.ctx.store.get(req.fileId as never).catch(() => undefined)));
+  const revn = file?.revn;
   const key = revn === undefined ? undefined : shotKey(req, revn, maxW, maxH);
   const cached = key ? cacheGet(key) : undefined;
   if (cached)
@@ -176,11 +177,14 @@ export async function takeShot(req: ShotRequest): Promise<Shot> {
           req.ids.length === 1
             ? undefined
             : shotBackground(
-                req.file ?? (await req.ctx.store.get(req.fileId as never)),
+                file ?? (await req.ctx.store.get(req.fileId as never)),
                 req.pageId,
                 req.ids,
               );
+        // as they are now: a write replaces layers in the replica
+        const pageObjects = file?.data.pagesIndex[req.pageId as never]?.objects;
         const r = await renderWithPenpot({
+          ...(pageObjects ? { pageObjects: { ...pageObjects } as Record<string, PlanShape> } : {}),
           ...(background ? { background } : {}),
           baseUrl: req.ctx.baseUrl,
           token: req.ctx.token,

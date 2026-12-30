@@ -210,7 +210,11 @@ Full lifecycle, concurrency rules and backend quirks:
   and again under a write's lock; foreign change log for `basedOn`), read
   snapshots and read bases per layer (`runtime.ts`), page and layer code per
   state of what it was built from (`code-cache.ts`), renders per
-  revn/page/layers/size (`shots.ts`), the editor-renderer choice (one minute).
+  revn/page/layers/size (`shots.ts`), the editor-renderer choice (one minute, then
+  read again beside the call that uses it).
+- **Render page files**: `~/.cache/penpot-tools/render` (`PENPOT_CACHE_DIR`,
+  `render/disk-cache.ts`): Penpot's versioned scripts, wasm and fonts between
+  sessions, never designs or anything behind the token.
 - **Semantic tags** chosen in the viewer:
   `~/.config/penpot-tools/semantics/<fileId>.json` (`converter/semantics-store`).
 
