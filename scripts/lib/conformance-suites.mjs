@@ -55,6 +55,7 @@ export const SUITES = [
   { name: 'text', dir: 'packages/penpot-text', file: 'src/conformance.test.ts' },
   { name: 'html-to-penpot', dir: 'packages/html-to-penpot', file: 'src/conformance.test.ts' },
   { name: 'markup', dir: 'packages/markup', file: 'src/conformance.test.ts' },
+  { name: 'api', dir: 'apps/mcp', file: 'src/api.conformance.test.ts' },
   { name: 'render', dir: 'apps/mcp', file: 'src/render/penpot-render.integration.test.ts' },
   { name: 'cli', dir: 'apps/cli', file: 'src/live.conformance.test.ts' },
   { name: 'mcp-e2e', dir: 'apps/mcp', file: 'scripts/e2e-live.mts', node: true },
