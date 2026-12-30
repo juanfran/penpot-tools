@@ -267,6 +267,13 @@ export interface UpdateFileResponse {
   revn: number;
   /** Changes other sessions saved between our `revn` and theirs (Penpot `lagged`). */
   lagged: Array<{ revn: number; changes: Change[]; sessionId?: string }>;
+  /**
+   * Revisions (first, last) other sessions saved between our `revn` and
+   * theirs that `lagged` cannot list: Penpot ≥ 2.21 does not send them.
+   */
+  unlisted?: [number, number];
+  /** The backend gave images new media ids while saving: our copy has the old ones. */
+  relinked?: boolean;
   /** Changes the backend refused, if any (Penpot `rejected`). */
   rejected?: unknown;
 }

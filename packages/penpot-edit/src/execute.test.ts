@@ -252,6 +252,48 @@ describe('executeWrite', () => {
     expect(local.revn).toBe(2);
   });
 
+  it('others saved during the write and the answer does not say what (Penpot 2.21): warns, re-reads', async () => {
+    const { common, client, store, journal, p, a, b, f } = setup();
+    await store.get(f.id);
+    const realUpdate = client.updateFile.bind(client);
+    client.updateFile = async (args) => {
+      client.externalEdit(f.id, [rename(p, b.id, 'theirs')]);
+      const res = await realUpdate(args);
+      return { revn: res.revn, lagged: [], unlisted: [args.revn + 1, res.revn - 1] };
+    };
+    const res = await executeWrite({ ...common, plan: plan([rename(p, a.id, 'ours')]) });
+    expect(res).toMatchObject({ status: 'written', revn: 2 });
+    expect(res.warnings!.join()).toMatch(/another session saved revision 1 while this write/);
+    const local = await store.get(f.id);
+    expect(store.fetches).toBe(2);
+    expect(objectsOf(local, p)[b.id]!['name']).toBe('theirs');
+    // what they changed is known to be theirs from the re-read on
+    const since = store.changesSince(f.id, 0);
+    expect(since.ok && [...since.touches.keys()].join()).toContain(b.id);
+    client.updateFile = realUpdate;
+    const undone = await executeUndo({ ...common, journal, writeId: res.writeId });
+    expect(undone.status).toBe('written');
+    expect(objectsOf(client.server(f.id), p)[a.id]!['name']).toBe('A');
+    expect(objectsOf(client.server(f.id), p)[b.id]!['name']).toBe('theirs');
+  });
+
+  it('a repair in the revision of our own write is applied before it', async () => {
+    const { common, client, store, p, a, b, f } = setup();
+    await store.get(f.id);
+    const realUpdate = client.updateFile.bind(client);
+    client.updateFile = async (args) => {
+      const { revn } = await realUpdate(args);
+      const changes = [rename(p, b.id, 'repaired'), rename(p, a.id, 'repaired')];
+      return { revn, lagged: [{ revn, changes, sessionId: 'repair' }] };
+    };
+    const res = await executeWrite({ ...common, plan: plan([rename(p, a.id, 'ours')]) });
+    expect(res.revn).toBe(1);
+    const local = store.peek(f.id)!;
+    expect(local.revn).toBe(1);
+    expect(objectsOf(local, p)[a.id]!['name']).toBe('ours');
+    expect(objectsOf(local, p)[b.id]!['name']).toBe('repaired');
+  });
+
   it('ingests foreign lagged rows that carry no session id; ours is applied once', async () => {
     const { common, client, store, p, a, b, f } = setup();
     await store.get(f.id);

@@ -17,6 +17,7 @@ import {
 import type { Change } from '@penpot-tools/penpot-model';
 import { tokensLibFromTransit } from '../client/tokens.ts';
 import { conformanceEnv } from '../testing/conformance-env.ts';
+import { rawSave } from '../testing/raw-save.ts';
 import type { FileData, ReplicaFile, Uuid } from '../types.ts';
 
 const CONF = conformanceEnv();
@@ -114,12 +115,19 @@ export function toJsonWire(c: Change): Change {
   };
 }
 
+/** `lagged`: only Penpot < 2.21. */
+interface SaveAnswer {
+  revn: number;
+  lagged?: unknown[];
+  rejected?: unknown;
+}
+
 export async function updateFile(
   file: { id: Uuid; revn: number; vern: number; features: string[] },
   changes: Change[],
-): Promise<{ revn: number; lagged: unknown[]; rejected?: unknown }> {
+): Promise<SaveAnswer> {
   changes = changes.map(toJsonWire);
-  return rpc('update-file', {
+  return rawSave(rpc<SaveAnswer>, {
     id: file.id,
     revn: file.revn,
     vern: file.vern,
@@ -155,35 +163,41 @@ function toTransitChange(c: Change): unknown {
 export async function updateFileTransit(
   file: { id: Uuid; revn: number; vern: number; features: string[] },
   changes: Change[],
-): Promise<{ revn: number; lagged: unknown[]; rejected?: unknown }> {
-  const body = stringify({
-    id: tuuid(file.id),
-    revn: file.revn,
-    vern: file.vern,
-    sessionId: tuuid(randomUUID()),
-    features: new Set(file.features),
-    changes: changes.map(toTransitChange),
-  });
-  const res = await fetch(`${BASE}/api/rpc/command/update-file`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Token ${token()}`,
-      'Content-Type': 'application/transit+json',
-      Accept: 'application/json',
+): Promise<SaveAnswer> {
+  const send = async (method: string, body: unknown): Promise<SaveAnswer> => {
+    const res = await fetch(`${BASE}/api/rpc/command/${method}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Token ${token()}`,
+        'Content-Type': 'application/transit+json',
+        Accept: 'application/json',
+      },
+      body: stringify(body),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`${method} (transit) ${res.status}: ${text.slice(0, 1500)}`);
+    return JSON.parse(text) as SaveAnswer;
+  };
+  return rawSave(
+    send,
+    {
+      id: tuuid(file.id),
+      revn: file.revn,
+      vern: file.vern,
+      sessionId: tuuid(randomUUID()),
+      features: new Set(file.features),
+      changes: changes.map(toTransitChange),
     },
-    body,
-  });
-  const text = await res.text();
-  if (!res.ok) throw new Error(`update-file (transit) ${res.status}: ${text.slice(0, 1500)}`);
-  return JSON.parse(text) as { revn: number; lagged: unknown[]; rejected?: unknown };
+    tuuid,
+  );
 }
 
 /** JSON for everything except mov-objects / reorder-children, which need Transit (see above). */
 export async function sendChanges(
   file: { id: Uuid; revn: number; vern: number; features: string[] },
   changes: Change[],
-): Promise<Array<{ revn: number; lagged: unknown[]; rejected?: unknown }>> {
-  const out: Array<{ revn: number; lagged: unknown[]; rejected?: unknown }> = [];
+): Promise<SaveAnswer[]> {
+  const out: SaveAnswer[] = [];
   let rev = file.revn;
   let batch: Change[] = [];
   let mode: 'json' | 'transit' | null = null;

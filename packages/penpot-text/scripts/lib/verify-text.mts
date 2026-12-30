@@ -12,6 +12,7 @@ import {
   type PenpotTextContent,
   type TextModel,
 } from '../../src/index.ts';
+import { rawSave } from '../../../penpot-edit/src/testing/raw-save.ts';
 import { BASE_URL, DEFAULT_FEATURES, readToken, rpc, withFeatures } from './penpot-rpc.mts';
 
 export interface VerifyCase {
@@ -269,7 +270,7 @@ export async function verifyTextRoundTrip(opts: {
       };
     });
 
-    await rpc('update-file', {
+    await rawSave((method, body) => rpc<{ rejected?: unknown }>(method, body), {
       id: fileId,
       revn: file.revn,
       vern: file.vern,
