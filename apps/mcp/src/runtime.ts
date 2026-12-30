@@ -21,6 +21,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
   applyChanges,
+  shareFile,
   fileLibraries,
   Journal,
   PenpotClient,
@@ -537,7 +538,7 @@ function touch<V>(map: Map<string, V>, key: string, value: V): void {
  */
 export function rememberRead(file: ReplicaFile): string {
   const key = snapKey(file.id, file.revn);
-  touch(snapshots, key, snapshots.get(key) ?? structuredClone(file));
+  touch(snapshots, key, snapshots.get(key) ?? shareFile(file));
   return randomBytes(4).toString('hex');
 }
 
@@ -571,7 +572,7 @@ export function advanceMarkupSnapshot(
   changes: readonly Change[],
 ): void {
   const from = readSnapshot(fileId, revn, readId) ?? base;
-  const next = structuredClone(from);
+  const next = shareFile(from);
   try {
     applyChanges(next, structuredClone(changes as Change[]));
     touch(patched, readId, next);

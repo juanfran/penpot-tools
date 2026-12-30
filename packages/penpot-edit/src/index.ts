@@ -121,3 +121,4 @@ export * from './lint/index.ts';
 
 // Flex / grid layout (the editor's reflow, run by executeWrite).
 export * from './layout/index.ts';
+export { cloneFile, shareFile } from './clone-file.ts';

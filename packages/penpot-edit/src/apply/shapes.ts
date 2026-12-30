@@ -19,6 +19,7 @@ import {
   toCamel,
   type PathSegment,
 } from '@penpot-tools/penpot-model';
+import { writable } from '../clone-file.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import { setMaskSelrect, updateBoolShape, updateGroupSelrect } from './geometry.ts';
 import { setShapeAttr } from './touched.ts';
@@ -73,7 +74,7 @@ export function applyAddObj(file: ReplicaFile, c: AddObjChange, ctx: ApplyContex
   if ('content' in shape) shape['content'] = readFormContent(shape.type, shape['content']);
   objects[c.id] = shape;
 
-  const parent = objects[parentId];
+  const parent = writable(objects, parentId);
   if (!parent) return;
   let list = [...children(parent)];
   if (!list.includes(c.id)) {
@@ -91,7 +92,7 @@ export function applyAddObj(file: ReplicaFile, c: AddObjChange, ctx: ApplyContex
 export function applyModObj(file: ReplicaFile, c: ModObjChange, ctx: ApplyContext): void {
   const objects = containerObjects(file, c);
   if (!objects) return ctx.skip(c, 'container not found');
-  const shape = objects[c.id];
+  const shape = writable(objects, c.id);
   if (!shape) return ctx.skip(c, `shape ${c.id} not found`);
   for (const op of c.operations) {
     switch (op.type) {
@@ -175,7 +176,7 @@ export function applyDelObj(file: ReplicaFile, c: DelObjChange, ctx: ApplyContex
   if (!target) return;
   const parentId = (target.parentId ?? target.frameId) as Uuid | undefined;
   for (const id of [c.id, ...getChildrenIds(objects, c.id)]) delete objects[id];
-  const parent = parentId ? objects[parentId] : undefined;
+  const parent = parentId ? writable(objects, parentId) : undefined;
   if (parent) {
     parent['shapes'] = children(parent).filter((id) => id !== c.id);
     if (parent.shapeRef && !c.ignoreTouched) delete parent.remoteSynced;
@@ -206,7 +207,7 @@ export function applyReorderChildren(
     .map((id, i) => ({ id, i, k: idx.get(id) ?? -1 }))
     .sort((a, b) => a.k - b.k || a.i - b.i)
     .map((x) => x.id);
-  parent['shapes'] = sorted;
+  writable(objects, c.parentId)!['shapes'] = sorted;
 }
 
 // --- mov-objects ------------------------------------------------------------
@@ -248,7 +249,7 @@ export function movObjectsInvalidReason(objects: Objects, c: MovObjectsChange): 
 }
 
 function updateFrameId(objects: Objects, frameId: Uuid, id: Uuid): void {
-  const obj = objects[id];
+  const obj = writable(objects, id);
   if (!obj) return;
   obj.frameId = frameId;
   if (isFrame(obj)) return;
@@ -260,7 +261,7 @@ export function applyMovObjects(file: ReplicaFile, c: MovObjectsChange, ctx: App
   if (!objects) return ctx.skip(c, 'container not found');
   const reason = movObjectsInvalidReason(objects, c);
   if (reason) return ctx.skip(c, reason);
-  const parent = objects[c.parentId]!;
+  const parent = writable(objects, c.parentId)!;
   const prevParents = new Map(c.shapes.map((id) => [id, objects[id]!.parentId as Uuid]));
 
   let index = c.index ?? null;
@@ -276,12 +277,12 @@ export function applyMovObjects(file: ReplicaFile, c: MovObjectsChange, ctx: App
     index === null ? appendAtTheEnd(prev, c.shapes) : insertAtIndex(prev, index, c.shapes);
   parent['shapes'] = withoutNils(next);
   // 2. relink
-  for (const id of c.shapes) objects[id]!.parentId = c.parentId;
+  for (const id of c.shapes) writable(objects, id)!.parentId = c.parentId;
   // 3. remove from old parents (only when it changed)
   for (const id of c.shapes) {
     const pp = prevParents.get(id);
     if (!pp || pp === c.parentId) continue;
-    const old = objects[pp];
+    const old = writable(objects, pp);
     if (old && Array.isArray(old['shapes'])) {
       old['shapes'] = (old['shapes'] as Uuid[]).filter((x) => x !== id);
     }
@@ -313,7 +314,7 @@ export function applyRegObjects(file: ReplicaFile, c: RegObjectsChange, ctx: App
     .sort((a, b) => depth.get(b.id)! - depth.get(a.id)! || a.i - b.i)
     .map((x) => x.id);
   for (const id of ordered) {
-    const group = objects[id]!;
+    const group = writable(objects, id)!;
     const kids = children(group);
     if (kids.length === 0) continue;
     if (group.type === 'bool') {
@@ -336,7 +337,7 @@ export function applyFixObj(
   const objects = containerObjects(file, c);
   if (!objects) return ctx.skip(c, 'container not found');
   if (c.fix && c.fix !== 'broken-children') return ctx.unsupported(`fix-obj ${c.fix}`);
-  const shape = objects[c.id];
+  const shape = writable(objects, c.id);
   if (shape && Array.isArray(shape['shapes'])) {
     shape['shapes'] = (shape['shapes'] as Uuid[]).filter((id) => objects[id] !== undefined);
   }

@@ -20,6 +20,7 @@
  * again: it is restored, with the rest of the box so the geometry stays
  * coherent (the layout pass then places it if it is still a flow child).
  */
+import { shareFile } from './clone-file.ts';
 import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
 import { applyChanges } from './apply/index.ts';
 import type { Objects, ShapeRecord } from './apply/util.ts';
@@ -116,7 +117,7 @@ export function relaxDerived(
 ): Change[] {
   if (!failures.length) return [...inverse];
   // the file the full inverse leaves
-  const after = structuredClone(file);
+  const after = shareFile(file);
   applyChanges(after, inverse);
   const drop = new Map<string, Set<string>>();
   for (const f of failures) {

@@ -5,6 +5,7 @@
  * of one operation see the state the earlier ones leave. `finish()` turns
  * the result into a {@link WritePlan}: inverse, preconditions, diff.
  */
+import { cloneFile } from '../clone-file.ts';
 import type { Change, ObjOperation } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
 import { diffOf, withDiffNotes } from '../diff.ts';
@@ -24,7 +25,7 @@ export class PlanBuilder {
   readonly notes: DiffNote[] = [];
 
   constructor(readonly file: ReplicaFile) {
-    this.scratch = structuredClone(file);
+    this.scratch = cloneFile(file);
   }
 
   objects(pageId: Uuid): Objects {

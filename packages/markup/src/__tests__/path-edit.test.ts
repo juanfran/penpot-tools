@@ -7,6 +7,7 @@ import {
   type Change,
   type Uuid,
 } from '@penpot-tools/penpot-edit';
+import { objectsOf } from '@penpot-tools/penpot-edit/testing';
 import type { Box } from '../measure.ts';
 import { MarkupError, planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
@@ -253,7 +254,7 @@ describe('path edits: tokens, viewBox, rotated ancestors', () => {
         { op: 'activate-theme', theme: 'M/A' },
       ]).changes,
     );
-    delete objects[line]!['appliedTokens'];
+    delete objectsOf(file, file.pageId)[line]!['appliedTokens'];
     const m = await read(file);
     const p = await patch(
       file,

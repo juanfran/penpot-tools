@@ -4,6 +4,7 @@
  * call compose), and the final {@link WritePlan} (validation, inverse via
  * `simulate`, diff, preconditions) computed against the untouched original.
  */
+import { cloneFile } from '../clone-file.ts';
 import { randomUUID } from 'node:crypto';
 import { validateChanges, type Change, type ShapeType } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
@@ -88,7 +89,7 @@ export class PlanBuilder {
     readonly original: ReplicaFile,
     opts: { newId?: () => Uuid } = {},
   ) {
-    this.work = structuredClone(original);
+    this.work = cloneFile(original);
     this.newId = opts.newId ?? (() => randomUUID() as Uuid);
   }
 
