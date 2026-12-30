@@ -22,7 +22,7 @@ import { shortIdsEnabled } from '../runtime.ts';
 import { fileNotFound } from '../session.ts';
 import { expandShortIds, hasShortIds, shortenIds } from '../short-ids.ts';
 import { explainPenpotError, noteTokenAnswer, PenpotAccessError } from '../state.ts';
-import { fileOfIds } from './target.ts';
+import { fileOfIds, namingPages, resolvePageNames } from './target.ts';
 
 export interface ToolResult {
   [key: string]: unknown;
@@ -143,9 +143,13 @@ export function guard<A>(
       try {
         // a Penpot link passed as fileId: its file, page and boards
         applyPenpotUrl(tool, args);
-        if (hasShortIds(args)) {
+        const pages = namingPages(args);
+        if (pages.length || hasShortIds(args)) {
           const file = await fileOfIds(args as Record<string, never>);
-          if (file) expandShortIds(args, file);
+          if (file) {
+            resolvePageNames(pages, file);
+            expandShortIds(args, file);
+          }
         }
         result = await handler(args);
       } catch (err) {
