@@ -200,7 +200,7 @@ export function buildSvgShapes(input: SvgBuildInput): SvgBuildResult {
       name,
       type: 'group',
       parentId,
-      frameId: input.frameId,
+      frameId,
       fills: [],
       strokes: [],
       proportionLock: false,

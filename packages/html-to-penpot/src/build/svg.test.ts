@@ -70,6 +70,23 @@ describe('buildSvgShapes', () => {
     });
   });
 
+  it('a <g> belongs to the board of its svg, not to the board outside (Penpot refuses the file)', () => {
+    const res = buildSvgShapes({
+      svg: '<svg viewBox="0 0 24 24"><rect width="4" height="4"/><g fill="red"><circle cx="9" cy="9" r="2"/><g><path d="M1 1L5 5"/></g></g></svg>',
+      box: { x: 0, y: 0, width: 24, height: 24 },
+      matrix: null,
+      id: ID,
+      name: 'Icon',
+      parentId: ROOT,
+      frameId: ROOT,
+      currentColor: '#000',
+    });
+    const [board, ...inside] = res.shapes;
+    expect(board).toMatchObject({ type: 'frame', frameId: ROOT });
+    expect(inside.map((s) => s['type'])).toEqual(['rect', 'group', 'circle', 'group', 'path']);
+    expect(inside.map((s) => s['frameId'])).toEqual(inside.map(() => ID));
+  });
+
   it('says which svg and viewBox crops what, and what a group does not crop', () => {
     const base = {
       svg: '<svg viewBox="12 0 100 50"><rect x="0" y="0" width="120" height="40"/><circle cx="60" cy="25" r="5"/></svg>',
