@@ -1,10 +1,6 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
-  "ignorePatterns": [
-    ".claude/worktrees",
-    "**/routeTree.gen.ts",
-    "packages/penpot-text/src/fonts/data"
-  ],
+  "ignorePatterns": [".claude/worktrees", "**/routeTree.gen.ts"],
   "singleQuote": true,
   "sortTailwindcss": true
 }

@@ -2,7 +2,7 @@
 // Checks what changed against the merge base with main, uncommitted and
 // untracked files included: format, lint, types of the touched packages and
 // of those that use them, and the unit tests of the touched packages. A
-// change to only *.md or skills runs only the format check.
+// change to only *.md runs only the format check.
 //
 // Usage: pnpm check:changed [--fix]   (--fix formats the changed files first)
 //
@@ -29,11 +29,15 @@ function git(...args) {
 }
 const lines = (text, sep = '\n') => text.split(sep).filter(Boolean);
 
-// Whichever main is ahead: the local one is often behind.
+// Whichever main is ahead: the local one is often behind. On main itself, only what is not pushed.
 const mains = lines(
   git('for-each-ref', '--format=%(refname)', 'refs/heads/main', 'refs/remotes/origin/main'),
-);
-const base = git('merge-base', 'HEAD', ...mains).trim();
+).filter((ref) => ref !== git('rev-parse', '--symbolic-full-name', 'HEAD').trim());
+const base = mains.length ? git('merge-base', 'HEAD', ...mains).trim() : '';
+if (!base) {
+  console.error('no merge base with main: run `git fetch origin main`');
+  process.exit(2);
+}
 const changed = [
   ...lines(git('diff', '--name-only', '--no-renames', '-z', base), '\0'),
   ...lines(git('ls-files', '--others', '--exclude-standard', '-z'), '\0'),
@@ -44,7 +48,11 @@ if (!changed.length) {
 }
 const LOGS = fs.mkdtempSync(path.join(os.tmpdir(), 'check-changed-'));
 const files = changed.filter((f) => fs.existsSync(path.join(REPO, f)));
-const code = changed.filter((f) => !f.endsWith('.md') && !f.startsWith('.claude/skills/'));
+const code = changed.filter((f) => !f.endsWith('.md'));
+// these change what the formatter says of every file
+const formatAll = ['.oxfmtrc.json', '.gitignore', 'pnpm-lock.yaml'].some((f) =>
+  changed.includes(f),
+);
 
 const packages = ['apps', 'packages']
   .flatMap((group) => fs.readdirSync(path.join(REPO, group)).map((d) => `${group}/${d}`))
@@ -130,13 +138,18 @@ const firstPerFile = (text) =>
 const failedTests = (text) =>
   [...text.matchAll(/^ FAIL {2}.*\n(?:(?! FAIL |\s*$| ❯ ).*\n){0,6}/gm)].map((m) => m[0].trim());
 
-const oxfmt = (mode) => [bin('oxfmt'), [mode, '--no-error-on-unmatched-pattern', ...files]];
+const oxfmt = (mode) => [
+  bin('oxfmt'),
+  [mode, '--no-error-on-unmatched-pattern', ...(formatAll ? [] : files)],
+];
 
-if (fix && files.length) await run(path.join(LOGS, 'fix.log'), ...oxfmt('--write'));
+if (fix && (formatAll || files.length)) await run(path.join(LOGS, 'fix.log'), ...oxfmt('--write'));
 
 const light = [];
-if (files.length)
-  light.push(check(`format ${files.length} files`, [oxfmt('--list-different')], lines));
+if (formatAll || files.length)
+  light.push(
+    check(`format ${formatAll ? 'all' : files.length} files`, [oxfmt('--list-different')], lines),
+  );
 if (code.length)
   light.push(check('lint', [[bin('oxlint'), ['--quiet', '-f', 'unix', '.']]], firstPerFile));
 const typed = withDependents(touched).filter((p) => p.scripts?.typecheck);
@@ -149,6 +162,8 @@ if (typed.length)
     ),
   );
 await Promise.all(light);
+const untested = touched.filter((p) => !p.scripts?.test);
+if (untested.length) console.log(`none  test ${untested.map((p) => p.dir).join(', ')}`);
 for (const p of touched.filter((t) => t.scripts?.test))
   await check(
     `test ${p.dir}`,
