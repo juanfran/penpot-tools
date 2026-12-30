@@ -1,23 +1,22 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+/** Starts the server from its bundle (`bundle.mjs`), in this process. */
+import { enableCompileCache, flushCompileCache } from 'node:module';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { bundledServer } from './bundle.mjs';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const tsxBin = resolve(here, '..', 'node_modules', '.bin', 'tsx');
-const entry = resolve(here, '..', 'src', 'index.ts');
-
-const child = spawn(tsxBin, [entry], {
-  stdio: 'inherit',
-  env: process.env,
-});
-
-// Pass termination on, so the server (and its headless browsers) never outlive the client.
-for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
-  process.on(sig, () => child.kill(sig));
+let bundle;
+try {
+  bundle = await bundledServer();
+} catch (err) {
+  // stdout belongs to the protocol
+  console.error(
+    `penpot-tools MCP: could not bundle the server. Run \`pnpm install\` in the penpot-tools folder and start it again.\n${err instanceof Error ? err.message : String(err)}`,
+  );
+  process.exit(1);
 }
-
-child.on('exit', (code, signal) => {
-  if (signal) process.kill(process.pid, signal);
-  else process.exit(code ?? 0);
-});
+// V8's compiled code, kept between starts; a folder it cannot write is ignored.
+enableCompileCache(join(dirname(bundle.file), 'compile-cache'));
+await import(pathToFileURL(bundle.file).href);
+// Clients often kill the server, and then Node does not save it on exit.
+if (bundle.built) flushCompileCache();
