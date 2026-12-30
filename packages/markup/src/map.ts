@@ -294,7 +294,7 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
         break;
       }
       case 'blur':
-        mapBlur(decls, ctx, res);
+        mapBlur(decls, ctx, res, changed);
         break;
       case 'overflow': {
         if (t !== 'frame') {
@@ -1241,40 +1241,41 @@ function mapRadius(decls: DeclMap, ctx: MapContext, res: MapResult): void {
   slots.forEach((s, i) => (res.attrs[s] = round(vals[i]!, 2)));
 }
 
-function mapBlur(decls: DeclMap, ctx: MapContext, res: MapResult): void {
-  const read = (prop: string): number | null | undefined => {
+/**
+ * `filter` → `blur`, `backdrop-filter` → `backgroundBlur`. A file older than
+ * Penpot 2.19 keeps the second as a `blur` of type `background-blur`: it moves
+ * to its own attribute, as Penpot's migration does.
+ */
+function mapBlur(
+  decls: DeclMap,
+  ctx: MapContext,
+  res: MapResult,
+  changed: ReadonlySet<string>,
+): void {
+  const stored = ctx.shape?.['blur'] as Rec | undefined;
+  const old = stored?.['type'] === 'background-blur' ? stored : undefined;
+  const one = (prop: string, attr: string, type: string, cur: Rec | undefined) => {
+    if (!changed.has(prop) && !old) return;
     const v = decls.get(prop);
-    if (v === undefined || v === 'none') return undefined;
-    const m = /^blur\(\s*([^)]+)\)$/.exec(resolveVars(v, ctx).trim());
-    const n = m ? parsePx(m[1]) : null;
-    if (n === null) {
-      ctx.errors.push(`${ctx.label}: ${prop} "${v}" — only blur(Npx) has a Penpot equivalent`);
-      return null;
+    if (v === undefined || v === 'none') {
+      if (ctx.shape?.[attr] && !cur?.['hidden']) res.attrs[attr] = null;
+      return;
     }
-    return n;
+    const m = /^blur\(\s*([^)]+)\)$/.exec(resolveVars(v, ctx).trim());
+    const value = m ? parsePx(m[1]) : null;
+    if (value === null) {
+      ctx.errors.push(`${ctx.label}: ${prop} "${v}" — only blur(Npx) has a Penpot equivalent`);
+      return;
+    }
+    res.attrs[attr] = { ...cur, id: cur?.['id'] ?? randomUUID(), type, value, hidden: false };
   };
-  const layer = read('filter');
-  const back = read('backdrop-filter');
-  if (layer === null || back === null) return;
-  const cur = ctx.shape?.['blur'] as Rec | undefined;
-  if (layer !== undefined && back !== undefined) {
-    ctx.errors.push(
-      `${ctx.label}: Penpot keeps one blur per layer (filter or backdrop-filter, not both)`,
-    );
-    return;
-  }
-  const value = layer ?? back;
-  if (value === undefined) {
-    if (cur && !cur['hidden']) res.attrs['blur'] = null;
-    return;
-  }
-  res.attrs['blur'] = {
-    ...cur,
-    id: (cur?.['id'] as string | undefined) ?? randomUUID(),
-    type: back !== undefined ? 'background-blur' : 'layer-blur',
-    value,
-    hidden: false,
-  };
+  one('filter', 'blur', 'layer-blur', old ? undefined : stored);
+  one(
+    'backdrop-filter',
+    'backgroundBlur',
+    'background-blur',
+    (ctx.shape?.['backgroundBlur'] as Rec | undefined) ?? old,
+  );
 }
 
 // ---------------------------------------------------------------------------

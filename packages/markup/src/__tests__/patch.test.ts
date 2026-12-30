@@ -378,6 +378,63 @@ describe('CSS-space diff → minimal changes', () => {
     expect(ops['blur']).toMatchObject({ type: 'layer-blur', value: 3 });
   });
 
+  it('backdrop-filter is the background blur, beside a layer blur', async () => {
+    const { file, ids, markup, plan } = await setup();
+    const p = await plan(
+      withStyle(markup, ids.free, (s) => `${s};filter:blur(3px);backdrop-filter:blur(12px)`),
+    );
+    const post = simulate(file, p.changes).post;
+    const free = pageObjects(post, file.pageId)[ids.free]!;
+    expect(free['blur']).toMatchObject({ type: 'layer-blur', value: 3 });
+    expect(free['backgroundBlur']).toMatchObject({ type: 'background-blur', value: 12 });
+    // read back: the same markup plans nothing, and each goes on its own
+    const again = await toEditableMarkup(post, [], { pageId: file.pageId });
+    expect(tagOf(again, ids.free)).toMatch(/;filter:blur\(3px\);backdrop-filter:blur\(12px\)/);
+    const replan = (m: string) =>
+      planMarkupPatch({
+        file: post,
+        pageId: file.pageId,
+        target: 'page',
+        markup: m,
+        measureText: sameSizeText,
+      });
+    expect((await replan(again)).changes).toEqual([]);
+    const off = await replan(again.replace(';filter:blur(3px)', ''));
+    expect(modsOf(off.changes, ids.free)).toEqual(['blur']);
+  });
+
+  it("a background blur stored in Penpot's old form moves to its own attribute", async () => {
+    const { file, ids, plan } = await setup();
+    const old = { id: ids.free, type: 'background-blur', value: 5, hidden: false };
+    pageObjects(file, file.pageId)[ids.free]!['blur'] = old;
+    const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
+    expect(tagOf(markup, ids.free)).toContain('backdrop-filter:blur(5px)');
+    expect((await plan(markup)).changes).toEqual([]);
+    const p = await plan(markup.replace('backdrop-filter:blur(5px)', 'backdrop-filter:blur(9px)'));
+    const free = pageObjects(simulate(file, p.changes).post, file.pageId)[ids.free]!;
+    expect(free['blur'] ?? null).toBeNull();
+    expect(free['backgroundBlur']).toMatchObject({ type: 'background-blur', value: 9 });
+  });
+
+  it('direction: rtl is the paragraph direction, aligned right as CSS does', async () => {
+    const { file, ids, markup, plan } = await setup();
+    const p = await plan(withStyle(markup, ids.title, (s) => `${s};direction:rtl`));
+    const post = simulate(file, p.changes).post;
+    const content = pageObjects(post, file.pageId)[ids.title]!['content'];
+    expect(JSON.stringify(content)).toMatch(/"textDirection":"rtl"/);
+    expect(JSON.stringify(content)).toMatch(/"textAlign":"right"/);
+    const again = await toEditableMarkup(post, [], { pageId: file.pageId });
+    expect(again).toMatch(/direction:rtl/);
+    const same = await planMarkupPatch({
+      file: post,
+      pageId: file.pageId,
+      target: 'page',
+      markup: again,
+      measureText: sameSizeText,
+    });
+    expect(same.changes).toEqual([]);
+  });
+
   it('margin on a flex child is the layout item margin', async () => {
     const { ids, markup, plan } = await setup();
     const p = await plan(withStyle(markup, ids.b, (s) => `${s};margin:4px 0px`));

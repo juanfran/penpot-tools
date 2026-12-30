@@ -264,7 +264,10 @@ class Decorator {
       );
       // CSS defaults on the paragraph (after the spans were compared to it:
       // a span that differs keeps its own value)
-      for (const [k, v] of TEXT_DEFAULTS) if (pStyle.get(k) === v) pStyle.delete(k);
+      // (right to left, an absent text-align is right)
+      for (const [k, v] of TEXT_DEFAULTS)
+        if (pStyle.get(k) === v && !(k === 'text-align' && pStyle.get('direction') === 'rtl'))
+          pStyle.delete(k);
       compactStyle(pStyle);
       setStyle(p, pStyle);
     }
