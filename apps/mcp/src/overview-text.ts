@@ -8,7 +8,7 @@
 import type { DesignCommentThread } from '@penpot-tools/converter/comments';
 import type { Page, Shape } from '@penpot-tools/converter/types';
 import { commentCountsBySubtree } from '@penpot-tools/converter/comments';
-import { loadPageThreads, resolveDesignComments } from './comments.ts';
+import { loadPageThreads, resolveDesignComments, type FileThreads } from './comments.ts';
 import { flowsOf, type Flow } from './prototype.ts';
 import { loadPageAt } from './runtime.ts';
 import {
@@ -304,10 +304,11 @@ export async function getPageOverviewText(
   fileId: string,
   pageId: string,
   options: Omit<OverviewTextOptions, 'revn' | 'comments' | 'commentsError'> = {},
+  threads?: FileThreads,
 ): Promise<{ text: string; revn: number }> {
   const [{ page, revn }, loaded] = await Promise.all([
     loadPageAt(token, fileId, pageId),
-    loadPageThreads(token, fileId, pageId),
+    loadPageThreads(token, fileId, pageId, { threads }),
   ]);
   const comments = await resolveDesignComments(token, page, loaded, { withReplies: false });
   const text = pageOverviewText(page, fileId, pageId, {

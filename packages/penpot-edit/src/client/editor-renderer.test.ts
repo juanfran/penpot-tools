@@ -73,7 +73,8 @@ describe('PenpotClient.editorRenderer', () => {
     const { c, calls } = client({ props: { renderer: 'wasm' } }, 'enable-mcp');
     expect((await c.editorRenderer('team' as never)).renderer).toBe('wasm');
     await c.editorRenderer('team' as never);
-    expect(calls).toEqual(['/js/config.js', '/api/rpc/command/get-profile']);
+    // both asked at once
+    expect([...calls].sort()).toEqual(['/api/rpc/command/get-profile', '/js/config.js']);
 
     const off = client({ props: {} }, 'disable-render-switch disable-feature-render-wasm', {
       features: ['render-wasm/v1'],
@@ -120,16 +121,34 @@ describe('PenpotClient.editorRenderer', () => {
     expect((await flaky.editorRenderer()).renderer).toBe('wasm');
   });
 
-  it('without the switch but with the instance flag: neither the profile nor the team is read', async () => {
+  it('without the switch but with the instance flag: the profile does not decide and the team is not read', async () => {
     const { c, calls } = client({}, 'disable-render-switch enable-feature-render-wasm');
     expect((await c.editorRenderer('team' as never)).renderer).toBe('wasm');
-    expect(calls).toEqual(['/js/config.js']);
+    expect(calls).not.toContain('/api/rpc/command/get-team');
   });
 
   it('with the renderer switch the team does not decide: one cached answer for every team', async () => {
     const { c, calls } = client({ props: { renderer: 'wasm' } }, '');
     await c.editorRenderer('a' as never);
     await c.editorRenderer('b' as never);
-    expect(calls).toEqual(['/js/config.js', '/api/rpc/command/get-profile']);
+    expect([...calls].sort()).toEqual(['/api/rpc/command/get-profile', '/js/config.js']);
+  });
+
+  it('past a minute the last answer is served while the setting is read again for the next call', async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const profile = { props: { renderer: 'wasm' } };
+    const { c, calls } = client(profile, '');
+    const reads = () => calls.filter((u) => u.endsWith('/get-profile')).length;
+    expect((await c.editorRenderer()).renderer).toBe('wasm');
+    profile.props.renderer = 'svg';
+    now += 61_000;
+    expect((await c.editorRenderer()).renderer).toBe('wasm');
+    expect(reads()).toBe(2);
+    expect((await c.editorRenderer()).renderer).toBe('svg');
+    // too old to serve: read first
+    profile.props.renderer = 'wasm';
+    now += 11 * 60_000;
+    expect((await c.editorRenderer()).renderer).toBe('wasm');
   });
 });

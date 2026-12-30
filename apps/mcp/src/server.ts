@@ -19,7 +19,12 @@ import {
 } from './format.ts';
 import { editableSizes, outline, SizeCache } from './outline.ts';
 import { getPageOverviewText, OVERVIEW_MAX_CHARS } from './overview-text.ts';
-import { loadPageThreads, resolveDesignComments, type DesignCommentsResult } from './comments.ts';
+import {
+  loadPageThreads,
+  resolveDesignComments,
+  startFileThreads,
+  type DesignCommentsResult,
+} from './comments.ts';
 import { threadsInScope } from '@penpot-tools/converter/comments';
 import { prepareOutputPath, saveBytes, saveScreenshot } from './screenshot.ts';
 import { exportTokens, pageTokensCss } from './tokens-export.ts';
@@ -509,13 +514,14 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
       }
       // A layer id without pageId: the page that has it (a duplicated page
       // keeps the ids, so several may: refused unless the viewer shows one).
+      const threads = startFileThreads(token, args.fileId);
       const target = await resolveReadTarget(token, {
         fileId: args.fileId,
         pageId: args.pageId,
         shapeId: args.shapeId,
       });
       const pageNote = target.note ? `note: ${target.note}\n` : '';
-      const commentThreads = loadPageThreads(token, target.fileId, target.pageId);
+      const commentThreads = loadPageThreads(token, target.fileId, target.pageId, { threads });
       // the target's threads with their replies, resolved once for every
       // build and measured part (a part's threads are among them)
       let resolvedComments: Promise<DesignCommentsResult> | undefined;
@@ -742,10 +748,11 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
     },
     guard('get_comments', async ({ fileId, pageId, shapeId, includeResolved }) => {
       const token = await requireToken();
+      const threads = startFileThreads(token, fileId);
       const target = await resolveReadTarget(token, { fileId, pageId, shapeId });
       const [page, loaded] = await Promise.all([
         loadPage(token, target.fileId, target.pageId),
-        loadPageThreads(token, target.fileId, target.pageId, { includeResolved }),
+        loadPageThreads(token, target.fileId, target.pageId, { includeResolved, threads }),
       ]);
       let scopeLabel = `page "${page.name}"`;
       let title = `# Page "${page.name}"`;
@@ -893,19 +900,26 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
     },
     guard('get_page_overview', async (args) => {
       const token = await requireToken();
+      const threads = startFileThreads(token, args.fileId);
       const page = await resolveReadTarget(token, { fileId: args.fileId, pageId: args.pageId });
-      const { text, revn } = await getPageOverviewText(token, page.fileId, page.pageId, {
-        maxChars: args.maxChars,
-        maxDepth: args.maxDepth,
-        maxNodes: args.maxNodes,
-        includeTree: args.includeTree,
-        query: args.query,
-        queryFields: args.queryFields,
-        types: args.types,
-        scopeId: args.scopeId,
-        maxResults: args.maxResults,
-        note: page.note,
-      });
+      const { text, revn } = await getPageOverviewText(
+        token,
+        page.fileId,
+        page.pageId,
+        {
+          maxChars: args.maxChars,
+          maxDepth: args.maxDepth,
+          maxNodes: args.maxNodes,
+          includeTree: args.includeTree,
+          query: args.query,
+          queryFields: args.queryFields,
+          types: args.types,
+          scopeId: args.scopeId,
+          maxResults: args.maxResults,
+          note: page.note,
+        },
+        threads,
+      );
       // names, bounds, layout and texts, never fills, strokes or opacity: it
       // vouches for no layer's state (a write over a fill it never showed
       // is still checked from the read that showed it)

@@ -2,9 +2,11 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { closeAllChromium } from '@penpot-tools/chromium';
 import { closeTextMeasurer } from '@penpot-tools/penpot-text';
+import { keepConnections } from './keep-alive.ts';
 import { closePenpotRenderer } from './render/penpot-render.ts';
 import { createServer, resolveMode } from './server.ts';
 
+keepConnections();
 const server = createServer({ mode: resolveMode() });
 await server.connect(new StdioServerTransport());
 

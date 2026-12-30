@@ -56,6 +56,8 @@ export const DEFAULT_CLIENT_NAME = `penpot-tools/${CLIENT_VERSION}`;
 export const REPAIR_SESSION_ID = 'a11c0de5-0000-4000-8000-000000000001';
 /** How long a failed read behind `editorRenderer` (config.js, profile, team) is trusted before it is retried. */
 const RENDERER_RETRY_MS = 10_000;
+/** An older answer of `editorRenderer` is not served while it is read again. */
+const RENDERER_STALE_MS = 10 * 60_000;
 
 /** What a {@link PenpotClientOptions.onWarning} notice is about. */
 export type ClientWarning =
@@ -269,6 +271,10 @@ interface FileInfo {
   demanded?: Set<string>;
 }
 
+interface EditorProfile {
+  props?: Record<string, unknown>;
+}
+
 export class PenpotClient implements PenpotWriteClient {
   readonly baseUrl: string;
   readonly clientName: string;
@@ -301,6 +307,8 @@ export class PenpotClient implements PenpotWriteClient {
     string,
     { at: number; ttl: number; p: Promise<ResolvedRenderer> }
   >();
+  /** `get-profile` sent beside the first `/js/config.js`, for the read that follows it. */
+  private profileAhead: Promise<EditorProfile | undefined> | undefined;
 
   constructor(opts: PenpotClientOptions) {
     if (!opts.baseUrl) throw new Error('PenpotClient: baseUrl is required');
@@ -676,28 +684,30 @@ export class PenpotClient implements PenpotWriteClient {
    * `teamId` (`editor-renderer.ts`): the instance flags, the profile's
    * renderer setting and, only when they leave it to the team (no renderer
    * switch, no instance-wide `feature-render-wasm`), the team's
-   * `render-wasm/v1`. Cached for a minute (the setting can change), per team
-   * only when the team decides; the instance flags are read once per client
+   * `render-wasm/v1`. Cached for a minute (the setting can change; the call
+   * that finds it older gets it at once and reads it again for the next, up
+   * to {@link RENDERER_STALE_MS}), per team only when the team decides; the instance flags are read once per client
    * (they change only with a redeploy). A read that fails counts as Penpot's
    * default for what it lacks and is cached for {@link RENDERER_RETRY_MS}
    * only, so it is retried soon without one per write.
    */
   async editorRenderer(teamId?: Uuid): Promise<ResolvedRenderer> {
+    // with the default flags the profile decides: ask for both at once
+    if (!this.flagsProbe) this.profileAhead = this.editorProfile();
     const flags = await this.instanceFlags();
     const switchOn = flagOn(flags.value, 'render-switch');
     const teamDecides = !switchOn && !flagOn(flags.value, 'feature-render-wasm');
     const key = teamDecides ? (teamId ?? '') : '';
     const hit = this.rendererCache.get(key);
-    if (hit && Date.now() - hit.at < hit.ttl) return hit.p;
+    const age = hit ? Date.now() - hit.at : Infinity;
+    if (hit && age < hit.ttl) return hit.p;
     let failed = !flags.ok;
     const entry = { at: Date.now(), ttl: 60_000, p: Promise.resolve(resolveEditorRenderer({})) };
     entry.p = (async () => {
-      const profile = switchOn
-        ? await this.rpc<{ props?: Record<string, unknown> }>('get-profile').catch(() => {
-            failed = true;
-            return undefined;
-          })
-        : undefined;
+      const ahead = this.profileAhead;
+      this.profileAhead = undefined;
+      const profile = switchOn ? await (ahead ?? this.editorProfile()) : undefined;
+      if (switchOn && !profile) failed = true;
       let teamFeatures: string[] | undefined;
       if (teamId && teamDecides) {
         const team = await this.rpc<{ features?: string[] }>('get-team', { id: teamId }).catch(
@@ -716,7 +726,12 @@ export class PenpotClient implements PenpotWriteClient {
       });
     })();
     this.rendererCache.set(key, entry);
-    return entry.p;
+    return hit && hit.ttl > RENDERER_RETRY_MS && age < RENDERER_STALE_MS ? hit.p : entry.p;
+  }
+
+  /** The profile behind the token, or undefined when it cannot be read. */
+  private editorProfile(): Promise<EditorProfile | undefined> {
+    return this.rpc<EditorProfile>('get-profile').catch(() => undefined);
   }
 
   /** The instance's `penpotFlags` from `/js/config.js`, kept once read (a failed read is retried after {@link RENDERER_RETRY_MS}). */
