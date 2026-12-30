@@ -430,6 +430,11 @@ export async function startFakePenpot(opts: FakePenpotOptions = {}): Promise<Fak
           },
         };
       }
+      case 'get-project-files': {
+        if (String(params['projectId'] ?? params['project-id']) !== file.projectId) return notFound;
+        const { id, name, revn, vern, projectId } = file;
+        return { status: 200, body: [{ id, name, revn, vern, projectId, modifiedAt: now() }] };
+      }
       case 'get-page': {
         if (fileParam !== file.id) return notFound;
         const pageId = String(params['pageId'] ?? params['page-id'] ?? file.pages[0]);

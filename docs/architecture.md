@@ -190,14 +190,17 @@ Full lifecycle, concurrency rules and backend quirks:
 | `packages/penpot-model`   | Change and shape types, schemas, Transit codec and wire encoder              | `src/changes.ts`, `src/schemas.ts` (`validateChanges`), `src/transit.ts`, `src/wire.ts`                                                      |
 | `packages/penpot-geom`    | Geometry: matrices, selrect/transform, path parse, SVG to shapes             | `src/shape-geometry.ts`, `src/path/`, `src/svg/to-specs.ts`                                                                                  |
 | `packages/penpot-text`    | Text content model, fonts, position-data matching Penpot's renderers         | `src/content.ts`, `src/measure.ts`, `src/fonts/`                                                                                             |
+| `packages/local-state`    | The Penpot login and selection saved on this computer                        | `src/state-file.ts`, `src/login.ts`                                                                                                          |
 | `packages/chromium`       | One shared headless Chromium per set of launch flags, idle close             | `src/index.ts` (`sharedChromium`)                                                                                                            |
 
 ## Where state lives
 
-- **`~/.config/penpot-tools/state.json`** (0600): written by the viewer
-  (`mcp-state.ts`): token, instance URL and the selected file/page/shape with
-  `selectionChangedAt`. The MCP re-reads it on every call
-  (`apps/mcp/src/state.ts`). Without the viewer, env vars and `fileId` replace it.
+- **`~/.config/penpot-tools/state.json`** (0600; shape and
+  writing in `packages/local-state`): token, instance URL, whether the agent
+  may edit (the MCP's connect page, `apps/mcp/src/connect`) and the selected
+  file/page/shape with `selectionChangedAt` (the viewer). The MCP re-reads it
+  on every call (`apps/mcp/src/state.ts`). Env vars win over it, and `fileId`
+  over the selection.
 - **Session target** (`apps/mcp/src/session.ts`): a call without `fileId`
   acts on the most recent intent, the agent's last real write or the viewer
   selection's last change, whichever came later. Every result prints its
@@ -252,6 +255,12 @@ from our layout.
   checked, undoable write. Comment writes are journaled too: `undo` sends
   the inverse comment calls (a deleted comment comes back as a new one).
 - **Read-only mode**: `PENPOT_MCP_MODE=read-only` registers no write tool.
+  Without it the user chooses on the connect page; while editing is off the
+  write tools are hidden and refused (`apps/mcp/src/editing.ts`).
+- **The token never goes through the agent**: the connect page takes it from
+  the user's browser to the state file. It listens on 127.0.0.1 at a random
+  port and path, and checks `Host` and `Origin`
+  (`apps/mcp/src/connect/connect-server.ts`).
 
 ## Further reading
 

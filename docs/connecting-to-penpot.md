@@ -8,20 +8,35 @@ Every tool here needs two things: **which Penpot instance** to talk to and an
 | Instance URL | The address you open Penpot at in the browser, nothing after it | `https://design.penpot.app` (the default) |
 | Access token | A personal token created in that instance's account settings    | `eyJhbGciOiJBMjU2S1ciLCJlbmMiOi…`         |
 
+### The MCP: its connect page
+
+```bash
+npx -y penpot-tools-mcp@latest connect      # from a checkout: node apps/mcp/bin/mcp.mjs connect
+```
+
+or ask your agent to connect Penpot (the `connect` tool). A page served from
+your own computer asks for the instance, the token and whether the agent may
+edit, checks the pair with Penpot, and saves it in
+`~/.config/penpot-tools/state.json`, readable only by you. A running MCP uses
+it from the next call: no restart. The rest of this page is for the other
+tools, and for setting the MCP up without the page.
+
 ### 1. Create an access token
 
 1. Open Penpot at the instance you want to use and sign in.
-2. Open your profile menu (bottom left) → **Your account** → **Access tokens**.
-3. **Generate new token**, give it a name and copy it. Penpot shows it only once.
+2. Open your profile menu (bottom left) → **Your account** → **Integrations**
+   (**Access tokens** before Penpot 2.15).
+3. **Create new access token**, give it a name and copy it. Penpot shows it only
+   once. Not the MCP key on the same page: that one is for Penpot's own MCP.
 
 A token only works on the instance that created it: a design.penpot.app token
 is rejected by `https://penpot.example.com`, and the other way round.
 
 Self-hosted instances must have access tokens turned on: add
 `enable-access-tokens` to `PENPOT_FLAGS` on the frontend and backend. Without
-it the **Access tokens** tab is missing.
+it there is nowhere to create one.
 
-### 2. Sign in to the viewer (the normal way)
+### 2. Sign in to the viewer
 
 ```bash
 pnpm viewer-dev   # http://localhost:3000 → redirects to /login
@@ -52,10 +67,10 @@ in with the new pair; both places are overwritten. Switching instance also
 clears the MCP's current selection, since those file ids belong to the old
 instance.
 
-### 3. Environment variables (no viewer, or a different default)
+### 3. Environment variables
 
-Use these when you run the MCP or the CLI without the viewer, or to change what
-the login screen offers by default. All three tools take the same values.
+Use these for the CLI, for an MCP nobody can open a page for (CI, a server), or to
+change what the login screen offers by default. All three tools take the same values.
 
 | Variable          | Value                                                            | Read by                                                                                           |
 | ----------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
@@ -86,9 +101,9 @@ PENPOT_BASE_URL=https://penpot.example.com pnpm viewer-dev
 PENPOT_BASE_URL=https://penpot.example.com PENPOT_TOKEN=<token> \
   pnpm penpot-to-html --file-id <uuid> --output page.html
 
-# MCP without the viewer (Claude Code)
-claude mcp add penpot-viewer \
+# MCP set up in the client's own settings: these win over the connect page (Claude Code)
+claude mcp add penpot \
   --env PENPOT_BASE_URL=https://penpot.example.com \
   --env PENPOT_TOKEN=<token> \
-  -- node /absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs
+  -- npx -y penpot-tools-mcp@latest
 ```

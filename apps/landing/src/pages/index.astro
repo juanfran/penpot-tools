@@ -69,7 +69,7 @@ const faqs = [
   },
   {
     q: 'What is the access token for, and is it safe?',
-    a: 'The token lets penpot-tools use Penpot on your behalf, with the same access you have. Treat it like a password: enter it yourself in your local MCP settings or secret manager, never in the agent chat. If you shared it in chat, delete it in Penpot under Your account → Access tokens and create a new one.',
+    a: 'The token lets penpot-tools use Penpot on your behalf, with the same access you have. Treat it like a password: you enter it on a page that runs on your own computer, which saves it there and sends it only to your Penpot. Never paste it in the agent chat. If you shared it in chat, delete it in Penpot under Your account → Integrations and create a new one.',
   },
   {
     q: 'Does Penpot need to be open?',
@@ -77,11 +77,15 @@ const faqs = [
   },
   {
     q: 'Can the agent break my design?',
-    a: 'Every change can be simulated first and undone by its id, it refuses to overwrite work someone else changed in the meantime, and in read-only mode it can’t edit anything at all.',
+    a: 'You decide whether it may edit when you connect Penpot, and can change your mind later. Every change can be simulated first and undone by its id, and it refuses to overwrite work someone else changed in the meantime.',
   },
   {
     q: 'Does it work with self-hosted Penpot?',
-    a: 'Yes. Give the agent your Penpot address when it asks. Your administrator needs to have access tokens turned on (enable-access-tokens in PENPOT_FLAGS).',
+    a: 'Yes. Type your Penpot’s address on the page that connects it. Your administrator needs to have access tokens turned on (enable-access-tokens in PENPOT_FLAGS).',
+  },
+  {
+    q: 'How do I update it?',
+    a: 'You don’t have to. Your app takes the newest version each time it starts penpot-tools.',
   },
   {
     q: 'How is it different from Penpot’s official MCP server?',
@@ -121,10 +125,10 @@ const faqs = [
             <h2>Set it up by asking your agent</h2>
             <ol class="steps">
               <li>Pick your app below and copy the prompt.</li>
-              <li>Paste it into your agent. It installs penpot-tools and configures it for you.</li>
+              <li>Paste it into your agent. It installs penpot-tools and adds it to your app.</li>
               <li>
-                Create a Penpot access token and enter it in your local MCP settings, not in the agent
-                chat. The agent shows you where. The first connection check is read-only.
+                A page opens on your computer to connect your Penpot. Follow it, and decide there whether
+                the agent may edit your designs or only read them.
               </li>
             </ol>
           </div>
@@ -217,52 +221,34 @@ const faqs = [
     <section class="manual" id="manual" aria-labelledby="manual-title">
       <div class="wrap narrow">
         <h2 id="manual-title" class="section-title">Manual setup</h2>
-        <p class="section-lede">For when you’d rather run the commands yourself. You need Node 24, pnpm 10 and git.</p>
+        <p class="section-lede">For when you’d rather run the commands yourself. You need Node.js 22.12 or newer.</p>
 
-        <h3>1. Install</h3>
-        <pre><code>git clone https://github.com/juanfran/penpot-tools.git
-cd penpot-tools
-pnpm mcp:install</code></pre>
-        <p>To update later, run <code>git pull</code> and <code>pnpm mcp:install</code> in that folder.</p>
-
-        <h3>2. Create a Penpot access token</h3>
+        <h3>1. Connect your Penpot</h3>
+        <pre><code>npx -y penpot-tools-mcp@latest connect</code></pre>
         <p>
-          In Penpot, open your profile menu → <strong>Your account</strong> → <strong>Access tokens</strong>{' '}
-          →{' '}<strong>Generate new token</strong>, and copy it. On a self-hosted Penpot, the tab only appears
-          with{' '}<code>enable-access-tokens</code> in <code>PENPOT_FLAGS</code>. Never paste the token
-          into an agent chat.
+          A page on your computer asks which Penpot you use, for an access token, and whether the agent
+          may edit. The token is under <strong>Your account</strong> → <strong>Integrations</strong> →{' '}
+          <strong>Create new access token</strong> (<strong>Access tokens</strong> in versions before
+          2.15). On a self-hosted Penpot, tokens need <code>enable-access-tokens</code> in{' '}
+          <code>PENPOT_FLAGS</code>.
         </p>
 
-        <h3>3. Add the server to your app</h3>
+        <h3>2. Add the server to your app</h3>
         <p>Claude Code:</p>
-        <pre><code>claude mcp add penpot --scope user \
-  --env PENPOT_TOKEN=REPLACE_WITH_PENPOT_TOKEN \
-  --env PENPOT_MCP_MODE=read-only \
-  --env PENPOT_BASE_URL=https://design.penpot.app \
-  -- node /absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs</code></pre>
-        <p>
-          In <code>~/.claude.json</code>, replace the placeholder in the user-scoped MCP entry
-          yourself. Keep the real token out of the terminal command.
-        </p>
+        <pre><code>claude mcp add penpot --scope user -- npx -y penpot-tools-mcp@latest</code></pre>
         <p>Claude Desktop, Cursor, Windsurf or another client with an <code>mcpServers</code> config:</p>
         <pre><code>{`{
   "mcpServers": {
     "penpot": {
-      "command": "node",
-      "args": ["/absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs"],
-      "env": {
-        "PENPOT_TOKEN": "REPLACE_WITH_PENPOT_TOKEN",
-        "PENPOT_BASE_URL": "https://design.penpot.app",
-        "PENPOT_MCP_MODE": "read-only"
-      }
+      "command": "npx",
+      "args": ["-y", "penpot-tools-mcp@latest"]
     }
   }
 }`}</code></pre>
         <p>
-          Replace the placeholder yourself in your local settings. For a self-hosted Penpot, set
-          <code>PENPOT_BASE_URL</code> to its address. Restart the client and try <code>list_files</code>
-          before enabling edits. More in <a href={`${blob}/docs/connecting-to-penpot.md`}
-            >Connecting to Penpot</a
+          On Windows, the command is <code>cmd</code> and the arguments start with <code>/c</code>,{' '}
+          <code>npx</code>. Restart the app and ask the agent to list your Penpot files. More in <a
+            href={`${blob}/docs/connecting-to-penpot.md`}>Connecting to Penpot</a
           >.
         </p>
       </div>

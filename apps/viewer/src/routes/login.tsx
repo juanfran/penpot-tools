@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
 import { getPenpotBaseUrlFn, saveApiKeyFn } from '#/lib/auth';
-import { normalizePenpotUrl } from '#/lib/penpot-instance';
+import { normalizePenpotUrl } from '@penpot-tools/local-state/instance';
 import { Input } from '#/components/ui/input';
 import { Button } from '#/components/ui/button';
 
@@ -140,7 +140,7 @@ function LoginPage() {
         </form>
 
         <p className="text-center text-xs text-gray-400">
-          Create the token in Penpot under Your account → Access tokens, on the same instance as the
+          Create the token in Penpot under Your account → Integrations, on the same instance as the
           URL above.{' '}
           <a
             href="https://help.penpot.app/technical-guide/integration/"

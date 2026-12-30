@@ -18,7 +18,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { PenpotApiError, type ReplicaFile, type Uuid } from '@penpot-tools/penpot-edit';
 import { FakePenpotClient, makeFile } from '@penpot-tools/penpot-edit/testing';
 import { startFakePenpot, type FakePenpot, type FakePenpotOptions } from './fake-penpot.ts';
-import { createServer, type Mode } from '../server.ts';
+import { createServer, type CreateServerOptions } from '../server.ts';
 import { configureRuntime, type ClientHooks } from '../runtime.ts';
 import type { McpSelection, McpState } from '../state.ts';
 
@@ -579,7 +579,7 @@ export interface TestServer {
 }
 
 export interface TestServerOptions {
-  mode?: Mode;
+  mode?: CreateServerOptions['mode'];
   /** Files served by the engine client. The first one is selected by default. */
   files?: ReplicaFile[];
   /** Options for the fake HTTP Penpot (its file id defaults to the first file's). */

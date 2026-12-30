@@ -15,8 +15,10 @@
  */
 import { chromium, type Browser } from 'playwright';
 import { gpuLauncher, type Launch } from './gpu.ts';
+import { awaitChromium, installChromium } from './install.ts';
 
 export type { Browser } from 'playwright';
+export { installChromium } from './install.ts';
 
 /** Close a browser after this long without any user holding it. */
 export const DEFAULT_IDLE_CLOSE_MS = 5 * 60_000;
@@ -24,7 +26,17 @@ export const DEFAULT_IDLE_CLOSE_MS = 5 * 60_000;
 /** Starts Chromium with these flags (headless). Injectable for tests. */
 export type ChromiumLauncher = (args: string[], gpu: boolean) => Promise<Browser>;
 
-const launchPlain: Launch = (args) => chromium.launch({ headless: true, args });
+let autoInstall = false;
+
+const launchPlain: Launch = async (args) => {
+  try {
+    return await chromium.launch({ headless: true, args });
+  } catch (err) {
+    if (!autoInstall || !/Executable doesn't exist/.test(String(err))) throw err;
+    await awaitChromium();
+    return chromium.launch({ headless: true, args });
+  }
+};
 const launchOnGpu = gpuLauncher(launchPlain);
 const defaultLauncher: ChromiumLauncher = (args, gpu) => (gpu ? launchOnGpu : launchPlain)(args);
 
@@ -249,6 +261,16 @@ const defaultPool = new ChromiumPool();
 /** A handle on the process-wide browser for `args`. */
 export function sharedChromium(options: SharedChromiumOptions): SharedChromium {
   return defaultPool.user(options);
+}
+
+/**
+ * From now on Chromium is downloaded when it is missing: right away, in the
+ * background, and by a launch that finds it gone.
+ */
+export function autoInstallChromium(): void {
+  autoInstall = true;
+  // a launch that needs it tries again, and reports what fails
+  installChromium().catch(() => undefined);
 }
 
 /** Close every shared browser of the process (shutdown). */

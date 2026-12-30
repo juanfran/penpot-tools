@@ -318,9 +318,7 @@ class RenderBrowser {
     } catch (err) {
       throw new PenpotRenderError(
         'browser-unavailable',
-        `Could not start headless Chromium (run \`pnpm --filter @penpot-tools/mcp exec playwright install --only-shell chromium\` in the penpot-tools folder): ${
-          err instanceof Error ? err.message : String(err)
-        }`,
+        `Could not start headless Chromium: ${err instanceof Error ? err.message : String(err)}`,
         { cause: err },
       );
     }

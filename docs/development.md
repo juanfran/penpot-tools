@@ -10,7 +10,7 @@ Agents: [`local-ci`](../.claude/skills/local-ci/SKILL.md) picks the checks for a
 pnpm install
 ```
 
-`pnpm mcp:install` is the user's install: only the MCP's production dependencies and the headless browser. In a checkout installed that way, `pnpm install` asks to rebuild `node_modules`.
+Users get the MCP from npm ([Releases](#releases)). To use the one in this checkout, give your client `node` and the absolute path of `apps/mcp/bin/mcp.mjs`; `pnpm mcp:install` installs only what that needs (in a checkout installed that way, `pnpm install` asks to rebuild `node_modules`).
 
 `node apps/mcp/bin/mcp.mjs` bundles the MCP into `apps/mcp/dist` when a source changed since the last start, so there is nothing to build by hand.
 
@@ -36,6 +36,20 @@ pnpm knip         # detect unused code in converter
 pnpm viewer-dev   # start the viewer app (http://localhost:3000)
 pnpm penpot-to-html ...   # shortcut to the converter CLI (see its README)
 ```
+
+## Releases
+
+The MCP is published on npm as [`penpot-tools-mcp`](https://www.npmjs.com/package/penpot-tools-mcp), and nobody has to do it: on every push to `main` that passes CI, the `publish` job of [`ci.yml`](../.github/workflows/ci.yml) builds the package and, if its files differ from the last published ones, publishes them with the patch number raised by one (`apps/mcp/scripts/next-version.mjs`). Users run `@latest`, so they have it at their next start. For a new minor or major version, change `version` in `apps/mcp/package.json`.
+
+The package is `apps/mcp/bin`'s bundle plus the files in `apps/mcp/npm` (`pnpm --filter @penpot-tools/mcp package` → `apps/mcp/dist-npm`). `pnpm --filter @penpot-tools/mcp test:package` installs it into an empty home and uses it as a new user would; CI does it on Linux, macOS and Windows.
+
+There is no npm token anywhere: npm trusts this repository's `ci.yml` ([trusted publishing](https://docs.npmjs.com/trusted-publishers)). To set it up again, with an npm account that owns the package:
+
+```bash
+npx -y npm@latest trust github penpot-tools-mcp --repo juanfran/penpot-tools --file ci.yml --allow-publish
+```
+
+To take back a bad version: `npm deprecate penpot-tools-mcp@<version> "<why>"` and `npm dist-tag add penpot-tools-mcp@<good version> latest`, then fix it on `main`.
 
 ## Verifying MCP writes in Penpot
 
