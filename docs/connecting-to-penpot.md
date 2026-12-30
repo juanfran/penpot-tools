@@ -105,5 +105,5 @@ PENPOT_BASE_URL=https://penpot.example.com PENPOT_TOKEN=<token> \
 claude mcp add penpot \
   --env PENPOT_BASE_URL=https://penpot.example.com \
   --env PENPOT_TOKEN=<token> \
-  -- npx -y penpot-tools-mcp@latest
+  -- npx -y --fetch-retries=0 --fetch-timeout=5000 penpot-tools-mcp@latest
 ```

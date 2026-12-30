@@ -14,17 +14,25 @@ export interface Client {
 /** The package published by CI from this repo (`apps/mcp/npm`). */
 const RUN = 'npx -y penpot-tools-mcp@latest';
 
+/**
+ * The same as the server an app starts: without the options npx retries for
+ * over a minute when npm cannot be reached, and only then runs its own copy.
+ */
+const ARGS = ['-y', '--fetch-retries=0', '--fetch-timeout=5000', 'penpot-tools-mcp@latest'];
+const START = `npx ${ARGS.join(' ')}`;
+const ARGS_TEXT = ARGS.map((a) => JSON.stringify(a)).join(', ');
+
 const jsonEntry = (rootKey: 'mcpServers' | 'servers', extra = '') => `{
      "${rootKey}": {
        "penpot": {${extra}
          "command": "npx",
-         "args": ["-y", "penpot-tools-mcp@latest"]
+         "args": [${ARGS_TEXT}]
        }
      }
    }`;
 
 /** Apps opened from an icon do not get the PATH a terminal has. */
-const ON_WINDOWS = `On Windows use "command": "cmd" and "args": ["/c", "npx", "-y", "penpot-tools-mcp@latest"].`;
+const ON_WINDOWS = `On Windows use "command": "cmd" and "args": ["/c", "npx", ${ARGS_TEXT}].`;
 const DESKTOP_PATH = `${ON_WINDOWS}
    If Node.js comes from Homebrew or a version manager (nvm, fnm, volta, asdf…), the app may not find it: use the absolute path of npx as "command" and add "env": { "PATH": "<the folder npx is in>:/usr/bin:/bin" }.`;
 
@@ -32,8 +40,8 @@ export const clients: Client[] = [
   {
     id: 'claude-code',
     name: 'Claude Code',
-    register: `Run: claude mcp add penpot --scope user -- ${RUN}
-   On Windows: claude mcp add penpot --scope user -- cmd /c ${RUN}`,
+    register: `Run: claude mcp add penpot --scope user -- ${START}
+   On Windows: claude mcp add penpot --scope user -- cmd /c ${START}`,
     reload: 'restart Claude Code (or run /mcp) so it loads the new server',
   },
   {
@@ -63,12 +71,12 @@ export const clients: Client[] = [
   {
     id: 'codex',
     name: 'Codex',
-    register: `Run: codex mcp add penpot -- ${RUN}
-   On Windows: codex mcp add penpot -- cmd /c ${RUN}
+    register: `Run: codex mcp add penpot -- ${START}
+   On Windows: codex mcp add penpot -- cmd /c ${START}
    If that command isn't available, merge this into the user config (~/.codex/config.toml by default) instead:
    [mcp_servers.penpot]
    command = "npx"
-   args = ["-y", "penpot-tools-mcp@latest"]
+   args = [${ARGS_TEXT}]
    startup_timeout_sec = 60`,
     reload: 'start a new Codex session so it loads the new server',
   },
@@ -83,7 +91,7 @@ export const clients: Client[] = [
   {
     id: 'other',
     name: 'Other',
-    register: `Add it to the MCP settings of the app I'm using as a local (stdio) server named "penpot": command = npx, args = ["-y", "penpot-tools-mcp@latest"]. If you don't know where this app keeps its MCP settings, ask me which app it is and look it up.
+    register: `Add it to the MCP settings of the app I'm using as a local (stdio) server named "penpot": command = npx, args = [${ARGS_TEXT}]. If you don't know where this app keeps its MCP settings, ask me which app it is and look it up.
    ${DESKTOP_PATH}`,
     reload: 'restart the app so it loads the new server',
   },

@@ -74,8 +74,8 @@ no plugin and no open browser tab.
 ## Quick start
 
 The easiest way is to let your agent do it: copy the prompt for your app from
-<https://juanfran.github.io/penpot-tools/>. By hand, you need Node.js 22.12 or
-newer and a Penpot account:
+<https://juanfran.github.io/penpot-tools/>. By hand, you need Node.js 24 or
+newer (22.12 works too) and a Penpot account:
 
 **1. Connect your Penpot**
 
@@ -93,7 +93,7 @@ to connect Penpot. Other ways: [connecting to Penpot](docs/connecting-to-penpot.
 Claude Code:
 
 ```bash
-claude mcp add penpot --scope user -- npx -y penpot-tools-mcp@latest
+claude mcp add penpot --scope user -- npx -y --fetch-retries=0 --fetch-timeout=5000 penpot-tools-mcp@latest
 ```
 
 Claude Desktop, Cursor or any other MCP client:
@@ -103,15 +103,17 @@ Claude Desktop, Cursor or any other MCP client:
   "mcpServers": {
     "penpot": {
       "command": "npx",
-      "args": ["-y", "penpot-tools-mcp@latest"]
+      "args": ["-y", "--fetch-retries=0", "--fetch-timeout=5000", "penpot-tools-mcp@latest"]
     }
   }
 }
 ```
 
 On Windows, use `"command": "cmd"` and
-`"args": ["/c", "npx", "-y", "penpot-tools-mcp@latest"]`. It takes the newest
-version on each start. To run it from a checkout of this repo instead, see
+put `"/c", "npx"` before the other `args`. It takes the newest version on each
+start; the two `--fetch` options make it start with the copy it has when npm
+cannot be reached, instead of retrying for over a minute. To run it from a
+checkout of this repo instead, see
 [development](docs/development.md#setup).
 
 **3. Try it**

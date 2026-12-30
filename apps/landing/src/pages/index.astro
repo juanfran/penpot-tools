@@ -221,7 +221,7 @@ const faqs = [
     <section class="manual" id="manual" aria-labelledby="manual-title">
       <div class="wrap narrow">
         <h2 id="manual-title" class="section-title">Manual setup</h2>
-        <p class="section-lede">For when you’d rather run the commands yourself. You need Node.js 22.12 or newer.</p>
+        <p class="section-lede">For when you’d rather run the commands yourself. You need Node.js 24 or newer (22.12 works too).</p>
 
         <h3>1. Connect your Penpot</h3>
         <pre><code>npx -y penpot-tools-mcp@latest connect</code></pre>
@@ -235,13 +235,13 @@ const faqs = [
 
         <h3>2. Add the server to your app</h3>
         <p>Claude Code:</p>
-        <pre><code>claude mcp add penpot --scope user -- npx -y penpot-tools-mcp@latest</code></pre>
+        <pre><code>claude mcp add penpot --scope user -- npx -y --fetch-retries=0 --fetch-timeout=5000 penpot-tools-mcp@latest</code></pre>
         <p>Claude Desktop, Cursor, Windsurf or another client with an <code>mcpServers</code> config:</p>
         <pre><code>{`{
   "mcpServers": {
     "penpot": {
       "command": "npx",
-      "args": ["-y", "penpot-tools-mcp@latest"]
+      "args": ["-y", "--fetch-retries=0", "--fetch-timeout=5000", "penpot-tools-mcp@latest"]
     }
   }
 }`}</code></pre>

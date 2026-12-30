@@ -230,13 +230,15 @@ link named. Explicit `pageId` / `shapeId` win. A link counts as an explicit
 ### Adding it to a client
 
 ```bash
-claude mcp add penpot --scope user -- npx -y penpot-tools-mcp@latest
+claude mcp add penpot --scope user -- npx -y --fetch-retries=0 --fetch-timeout=5000 penpot-tools-mcp@latest
 ```
 
 Claude Desktop / Cursor / any client: `command: "npx"`, `args: ["-y",
-"penpot-tools-mcp@latest"]`, optional `env`; on Windows `command: "cmd"`,
-`args: ["/c", "npx", …]`. An app opened from an icon may not find a Node.js
-installed by a version manager: give it the absolute path of `npx` and a
+"--fetch-retries=0", "--fetch-timeout=5000", "penpot-tools-mcp@latest"]`,
+optional `env`; on Windows `command: "cmd"`, `args: ["/c", "npx", …]`. The two
+`--fetch` options: `@latest` asks npm on every start, and when npm cannot be
+reached npx retries for ~70 s before it runs the copy it has (1–6 s with
+them). An app opened from an icon may not find a Node.js installed by a version manager: give it the absolute path of `npx` and a
 `PATH` with that folder in `env`. How the package is built and published:
 [development](../../docs/development.md#releases).
 

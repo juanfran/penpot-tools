@@ -11,12 +11,12 @@ Penpot's own renderer. No plugin and no open browser tab.
 
 ## By hand
 
-You need [Node.js](https://nodejs.org) 22.12 or newer and a Penpot account.
+You need [Node.js](https://nodejs.org) 24 or newer (22.12 works too) and a Penpot account.
 
 1. Add the server to your app. Claude Code:
 
    ```bash
-   claude mcp add penpot --scope user -- npx -y penpot-tools-mcp@latest
+   claude mcp add penpot --scope user -- npx -y --fetch-retries=0 --fetch-timeout=5000 penpot-tools-mcp@latest
    ```
 
    Claude Desktop, Cursor, Windsurf and others:
@@ -26,14 +26,14 @@ You need [Node.js](https://nodejs.org) 22.12 or newer and a Penpot account.
      "mcpServers": {
        "penpot": {
          "command": "npx",
-         "args": ["-y", "penpot-tools-mcp@latest"]
+         "args": ["-y", "--fetch-retries=0", "--fetch-timeout=5000", "penpot-tools-mcp@latest"]
        }
      }
    }
    ```
 
-   On Windows, use `"command": "cmd"` and
-   `"args": ["/c", "npx", "-y", "penpot-tools-mcp@latest"]`.
+   On Windows, use `"command": "cmd"` and put `"/c", "npx"` before the other
+   `args`.
 
 2. Connect Penpot: ask your agent to "connect Penpot", or run
 
@@ -45,8 +45,10 @@ You need [Node.js](https://nodejs.org) 22.12 or newer and a Penpot account.
    your own), for an access token, and whether the agent may edit. The token is
    saved on your computer and only sent to your Penpot.
 
-It updates itself: `@latest` takes the newest version on each start. The
-browser it draws screenshots with (~100 MB) downloads the first time.
+It updates itself: `@latest` takes the newest version on each start
+(without a connection, the `--fetch` options make it start at once with the
+copy it has). The browser it draws screenshots with (~100 MB) downloads the
+first time.
 
 Tools, settings and how it works:
 [documentation](https://github.com/juanfran/penpot-tools/blob/main/apps/mcp/README.md).
