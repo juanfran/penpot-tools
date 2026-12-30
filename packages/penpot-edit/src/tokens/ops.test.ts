@@ -175,7 +175,18 @@ describe('planTokens: tokens', () => {
         type: 'spacing',
         value: '2',
       }),
-    ).toThrow(/collides/);
+    ).toThrow(/"space" collides with token .*: name it "space.default"$/);
+    expect(() =>
+      planTokens(file, {
+        op: 'create-token',
+        set: 'core',
+        name: 'space.base.wide',
+        type: 'spacing',
+        value: '2',
+      }),
+    ).toThrow(
+      /name it "space.base-wide", or first \{op:"rename-token", set:"core", name:"space.base", newName:"space.base.default"\}$/,
+    );
     expect(() =>
       planTokens(file, {
         op: 'create-token',
