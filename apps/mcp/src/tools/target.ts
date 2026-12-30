@@ -178,7 +178,7 @@ async function resolve(args: { fileId?: string; pageId?: string; shapeId?: strin
   const mine = session ? w : undefined;
   if (!session && !sel) {
     throw new Error(
-      'No file given and no viewer selection. Pass fileId (pageId optional: default the first page; list_files lists files), or open a file in the viewer (http://localhost:3000).',
+      'No file given and no viewer selection. Pass fileId (pageId optional: default the first page; list_files lists files).',
     );
   }
   const primary: Side = session

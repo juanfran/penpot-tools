@@ -73,36 +73,27 @@ no plugin and no open browser tab.
 
 ## Quick start
 
-You need Node 24, pnpm 10 and a Penpot account.
+The easiest way is to let your agent do it: copy the prompt for your app from
+<https://juanfran.github.io/penpot-tools/>. By hand, you need Node.js 22.12 or
+newer and a Penpot account:
 
-**1. Install**
+**1. Connect your Penpot**
 
 ```bash
-git clone https://github.com/juanfran/penpot-tools.git
-cd penpot-tools
-pnpm mcp:install   # the MCP's dependencies and a headless browser for screenshots and HTML import
+npx -y penpot-tools-mcp@latest connect
 ```
 
-To update later, run `git pull` and `pnpm mcp:install` there. To work on
-penpot-tools or use the viewer or the CLI, run `pnpm install` instead
-([development](docs/development.md)).
+A page on your computer asks which Penpot you use (design.penpot.app or your
+own), for an access token (it links to where Penpot makes them) and whether
+the agent may edit. To change any of it later, run it again or ask your agent
+to connect Penpot. Other ways: [connecting to Penpot](docs/connecting-to-penpot.md).
 
-**2. Create a Penpot access token**
-
-In Penpot, open your profile menu → **Your account** → **Access tokens** →
-**Generate new token**, and copy it. On a self-hosted instance, the
-**Access tokens** tab only appears with `enable-access-tokens` in
-`PENPOT_FLAGS`.
-
-**3. Add the MCP to your agent**
+**2. Add the MCP to your agent**
 
 Claude Code:
 
 ```bash
-claude mcp add penpot \
-  --env PENPOT_TOKEN=<your-token> \
-  --env PENPOT_BASE_URL=https://design.penpot.app \
-  -- node /absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs
+claude mcp add penpot --scope user -- npx -y penpot-tools-mcp@latest
 ```
 
 Claude Desktop, Cursor or any other MCP client:
@@ -111,21 +102,19 @@ Claude Desktop, Cursor or any other MCP client:
 {
   "mcpServers": {
     "penpot": {
-      "command": "node",
-      "args": ["/absolute/path/to/penpot-tools/apps/mcp/bin/mcp.mjs"],
-      "env": {
-        "PENPOT_TOKEN": "<your-token>",
-        "PENPOT_BASE_URL": "https://design.penpot.app"
-      }
+      "command": "npx",
+      "args": ["-y", "penpot-tools-mcp@latest"]
     }
   }
 }
 ```
 
-For a self-hosted instance, change `PENPOT_BASE_URL` to its address. Add
-`PENPOT_MCP_MODE=read-only` if the agent should only read.
+On Windows, use `"command": "cmd"` and
+`"args": ["/c", "npx", "-y", "penpot-tools-mcp@latest"]`. It takes the newest
+version on each start. To run it from a checkout of this repo instead, see
+[development](docs/development.md#setup).
 
-**4. Try it**
+**3. Try it**
 
 Ask your agent: _"List my Penpot files"_, then _"Show me a screenshot of the
 first page of &lt;file&gt;"_.
@@ -134,12 +123,11 @@ first page of &lt;file&gt;"_.
 
 The viewer is a small local web app that renders your Penpot files as HTML
 and exports a board as code. The board or layer you select in it is what the agent works
-on, so you can say _"implement this"_ without copying ids. It also stores
-your token for the MCP, so with the viewer you can leave out the `env`
-settings in step 3.
+on, so you can say _"implement this"_ without copying ids. Signing in to it
+also connects the MCP. It runs from a checkout of this repo:
 
 ```bash
-pnpm install      # once: the viewer needs more than `pnpm mcp:install`
+pnpm install      # once
 pnpm viewer-dev   # http://localhost:3000: sign in with your Penpot URL and token
 ```
 
@@ -177,8 +165,8 @@ penpot-tools is one; Penpot also ships an official one. See the
 API with an access token. Headless Chromium is used only for screenshots and
 HTML import.
 
-**Does it work with self-hosted Penpot?** Yes. Set `PENPOT_BASE_URL` to your
-instance; self-hosted needs `enable-access-tokens` in `PENPOT_FLAGS`.
+**Does it work with self-hosted Penpot?** Yes. Type its address on the connect
+page; self-hosted needs `enable-access-tokens` in `PENPOT_FLAGS`.
 
 **Which AI agents and editors work with it?** Any MCP client that runs a
 local (stdio) server: Claude Code, Claude Desktop, Cursor, Windsurf, VS Code,
@@ -186,8 +174,8 @@ Codex and others.
 
 **Can the agent break my design?** Every write can be previewed with
 `dryRun` and undone by its id, it refuses to overwrite layers someone else
-changed since the agent read them, and `PENPOT_MCP_MODE=read-only` removes
-every write tool.
+changed since the agent read them, and it only gets editing tools if you allow
+it when you connect Penpot.
 
 **Is Penpot a Figma alternative?** Yes: Penpot is an open-source design and
 prototyping tool, cloud or self-hosted, built on web standards (SVG, CSS,

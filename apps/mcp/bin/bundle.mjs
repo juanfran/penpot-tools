@@ -50,8 +50,8 @@ function replaceFile(file, write) {
   }
 }
 
-async function build(out, manifest, dist) {
-  const started = Date.now();
+/** The bundle and the font data it reads, written to `dist`. Also what npm gets (`scripts/build-package.mjs`). */
+export async function writeBundle(dist, out = join(dist, 'mcp.mjs')) {
   const { buildSync } = await import('esbuild');
   const { metafile, outputFiles } = buildSync({
     absWorkingDir: root,
@@ -62,7 +62,7 @@ async function build(out, manifest, dist) {
     metafile: true,
     platform: 'node',
     format: 'esm',
-    target: 'node24',
+    target: 'node22',
     // they load files of their own (browsers, a native binding)
     external: ['playwright', 'oxfmt'],
     // CommonJS dependencies call `require`
@@ -77,9 +77,14 @@ async function build(out, manifest, dist) {
     replaceFile(join(dist, 'data', name), (tmp) => copyFileSync(join(fontData, name), tmp));
   }
   replaceFile(out, (tmp) => writeFileSync(tmp, outputFiles[0].contents));
+  return { inputs: Object.keys(metafile.inputs), data };
+}
 
+async function build(out, manifest, dist) {
+  const started = Date.now();
+  const { inputs: sources, data } = await writeBundle(dist, out);
   const files = [
-    ...Object.keys(metafile.inputs),
+    ...sources,
     ...data.map((name) => relative(root, join(fontData, name))),
     'pnpm-lock.yaml',
     'apps/mcp/package.json',

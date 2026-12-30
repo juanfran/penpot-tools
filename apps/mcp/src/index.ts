@@ -1,14 +1,28 @@
-/** stdio entry: `PENPOT_MCP_MODE` (read-write | read-only) → `createServer`. */
+/**
+ * stdio entry: `PENPOT_MCP_MODE` (read-write | read-only, else what the user
+ * chose) → `createServer`. `connect`: only the page to connect Penpot.
+ */
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { closeAllChromium } from '@penpot-tools/chromium';
+import { autoInstallChromium, closeAllChromium } from '@penpot-tools/chromium';
 import { closeTextMeasurer } from '@penpot-tools/penpot-text';
+import { connectCommand } from './connect/connect-command.ts';
+import { fixedMode } from './editing.ts';
 import { keepConnections } from './keep-alive.ts';
 import { closePenpotRenderer } from './render/penpot-render.ts';
-import { createServer, resolveMode } from './server.ts';
+import { createServer } from './server.ts';
+
+if (process.argv[2] === 'connect') process.exit(await connectCommand());
+if (process.stdin.isTTY) {
+  process.stderr.write(
+    'This is an MCP server: your AI app starts it, there is nothing to type here.\n' +
+      'To connect it to Penpot, run it again with the word "connect" at the end.\n',
+  );
+}
 
 keepConnections();
-const server = createServer({ mode: resolveMode() });
+const server = createServer({ mode: fixedMode() ?? 'user' });
 await server.connect(new StdioServerTransport());
+autoInstallChromium();
 
 // The headless browsers (Penpot render and preview; text and HTML measurement)
 // keep the event loop alive: exit when the client goes away instead of lingering.

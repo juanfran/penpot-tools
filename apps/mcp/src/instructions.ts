@@ -29,6 +29,11 @@ export const READ_ONLY_INSTRUCTIONS = `${COMMON}
 
 This server is READ-ONLY: it has no write tools, so do not offer to modify the design.`;
 
+export const EDITING_OFF_INSTRUCTIONS = `${COMMON}
+
+The user has editing turned off, so the write tools are hidden. If they ask for a change to the
+design, call connect: they can turn it on there. Then read penpot://write-guide.`;
+
 export const READ_WRITE_INSTRUCTIONS = `${COMMON}
 
 Write (read penpot://write-guide first; it indexes penpot://guide/<topic>):

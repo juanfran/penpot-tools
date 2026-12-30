@@ -1,6 +1,6 @@
 {
   "name": "@penpot-tools/mcp",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "license": "MPL-2.0",
   "bin": {
@@ -9,6 +9,8 @@
   "type": "module",
   "scripts": {
     "start": "node bin/mcp.mjs",
+    "package": "node scripts/build-package.mjs",
+    "test:package": "node scripts/build-package.mjs && node scripts/test-package.mts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
@@ -17,6 +19,7 @@
     "@penpot-tools/chromium": "workspace:*",
     "@penpot-tools/converter": "workspace:*",
     "@penpot-tools/html-to-penpot": "workspace:*",
+    "@penpot-tools/local-state": "workspace:*",
     "@penpot-tools/markup": "workspace:*",
     "@penpot-tools/penpot-edit": "workspace:*",
     "@penpot-tools/penpot-model": "workspace:*",

@@ -1,36 +1,16 @@
 import { readFileSync, statSync, type Stats } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import {
+  getStateFilePath,
+  type PenpotSelection as McpSelection,
+  type PenpotState,
+} from '@penpot-tools/local-state';
 import { proxyPage, proxyRefusal } from '@penpot-tools/penpot-edit';
 import { CLIENT_NAME } from './client-name.ts';
 
-export interface McpSelection {
-  fileId: string;
-  pageId: string;
-  shapeId?: string;
-  teamId?: string;
-}
-
-export interface McpState {
-  token?: string;
-  /** Penpot instance the viewer logged into, e.g. `https://design.penpot.app`. */
-  baseUrl?: string;
-  /** Optional declaration of what `token` may do (see `TokenKind`). */
-  tokenKind?: string;
-  selection?: McpSelection;
-  /** Any change of the file (login, token, selection, shape click). */
-  updatedAt?: string;
-  /** When the user last opened another file or page (the viewer writes it; older viewers do not). */
-  selectionChangedAt?: string;
-}
-
-export function getStateFilePath(): string {
-  return (
-    process.env['PENPOT_RANDOM_STATE_FILE'] ??
-    join(homedir(), '.config', 'penpot-tools', 'state.json')
-  );
-}
+export type { McpSelection };
+export { getStateFilePath };
+export type McpState = PenpotState;
 
 // ---------------------------------------------------------------------------
 // State file
@@ -39,9 +19,9 @@ export function getStateFilePath(): string {
 let warnedLoosePath: string | null = null;
 
 /**
- * The state file holds a Penpot access token. The viewer writes it 0600; an
+ * The state file holds a Penpot access token. The viewer and the connect page write it 0600; an
  * older viewer (or a hand-made file) may have left it readable by other
- * users. The MCP only reads, so it warns once on stderr (stdout is the MCP
+ * users. Reading, the MCP only warns once on stderr (stdout is the MCP
  * protocol channel) instead of changing someone else's file.
  */
 function warnIfShared(path: string, st: Stats): void {
@@ -52,7 +32,7 @@ function warnIfShared(path: string, st: Stats): void {
   process.stderr.write(
     `[penpot-tools-mcp] Warning: ${path} has mode ${mode.toString(8).padStart(4, '0')}, so ` +
       `other users on this machine can read the Penpot access token in it. Run ` +
-      `\`chmod 600 ${path}\` (the viewer also fixes it the next time it saves).\n`,
+      `\`chmod 600 ${path}\` (connecting again fixes it too).\n`,
   );
 }
 
@@ -219,20 +199,19 @@ function effectiveKind(resolved: ResolvedToken): TokenKind | undefined {
 }
 
 function tokenOrigin(resolved: ResolvedToken): string {
-  return resolved.source === 'env' ? 'PENPOT_TOKEN' : `the viewer login (${getStateFilePath()})`;
+  return resolved.source === 'env' ? 'PENPOT_TOKEN' : `the saved login (${getStateFilePath()})`;
 }
 
 const MCP_TOKEN_HELP =
   "it is a Penpot MCP token (issued by Penpot's own MCP integration). Penpot only accepts " +
   'those on its MCP-specific commands, so it cannot read or write files through this server. ' +
-  'Create a personal access token in Penpot (Your account → Access tokens) and use that instead.';
+  'The user needs a personal access token instead: call connect.';
 
 export async function requireToken(): Promise<string> {
   const resolved = await resolveToken();
   if (!resolved) {
     throw new Error(
-      'No Penpot token available. Open the viewer at http://localhost:3000 and log in, ' +
-        'or set PENPOT_TOKEN in the MCP environment.',
+      'Penpot is not connected yet. Call connect: it opens a page where the user does it.',
     );
   }
   if (effectiveKind(resolved) === 'mcp') {
@@ -279,7 +258,7 @@ export async function requireWriteToken(fileId?: string): Promise<string> {
   return token;
 }
 
-/** Penpot base URL: `PENPOT_BASE_URL`, else the viewer login, else design.penpot.app. */
+/** Penpot base URL: `PENPOT_BASE_URL`, else the saved login, else design.penpot.app. */
 export function getStateBaseUrl(): string {
   const base =
     process.env['PENPOT_BASE_URL'] ?? readStateSync().baseUrl ?? 'https://design.penpot.app';
@@ -548,8 +527,7 @@ export function explainPenpotError(args: { method: string; status: number; body:
       reason: 'invalid-token',
       message:
         `${prefix}: the access token is not accepted (unknown, expired or revoked, or access ` +
-        'tokens are disabled on this instance). Create a new personal access token and log in ' +
-        'again in the viewer, or update PENPOT_TOKEN.',
+        'tokens are disabled on this instance). The user has to enter a new one: call connect.',
     };
   }
   if (status === 404 && code === 'object-not-found' && write) {
@@ -597,9 +575,7 @@ export async function requireSelection(): Promise<McpSelection> {
   const state = await readState();
   if (!state.selection) {
     throw new Error(
-      'No active selection. Open a page in the viewer (http://localhost:3000) — ' +
-        'the file/page you have open in dev mode is what these tools operate on — ' +
-        'or pass fileId/pageId (list_files lists the files).',
+      'No active selection: nothing is open in the penpot-tools viewer. Pass fileId/pageId (list_files lists the files).',
     );
   }
   return state.selection;

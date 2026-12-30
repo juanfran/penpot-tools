@@ -84,3 +84,55 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:screenshots
+
+  package:
+    name: npm package (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+        node: [24]
+        include:
+          - os: ubuntu-24.04
+            node: 22.12 # the oldest one the package takes
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter "@penpot-tools/mcp..."
+      - run: pnpm --filter @penpot-tools/mcp package
+      - uses: actions/setup-node@v4
+        if: matrix.node != 24
+        with:
+          node-version: ${{ matrix.node }}
+      - run: node --experimental-strip-types apps/mcp/scripts/test-package.mts
+
+  # Every push to main that changes what users get becomes a version on npm,
+  # with no secret: npm trusts this workflow (docs/development.md, "Releases").
+  publish:
+    name: Publish to npm
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [lint, typecheck, unit, screenshots, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile --filter "@penpot-tools/mcp..."
+      - run: pnpm --filter @penpot-tools/mcp package
+      - id: next
+        run: node apps/mcp/scripts/next-version.mjs
+      - if: steps.next.outputs.version
+        run: npm publish --access public
+        working-directory: apps/mcp/dist-npm

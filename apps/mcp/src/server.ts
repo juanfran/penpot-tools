@@ -1,9 +1,9 @@
 /**
- * The MCP server: `createServer({ mode })` registers the read tools, and in
- * `read-write` mode the write tools. `index.ts` is the stdio entry; tests
+ * The MCP server: `createServer({ mode })` registers the read tools, and unless
+ * the mode is `read-only` the write tools. `index.ts` is the stdio entry; tests
  * build the same server in memory.
  */
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import type { Page } from '@penpot-tools/converter/types';
@@ -60,13 +60,19 @@ import { registerTokensTool } from './tools/write/tokens.ts';
 import { registerUndoTool } from './tools/write/undo.ts';
 import { registerUploadMediaTool } from './tools/write/upload-media.ts';
 import { registerWriteMarkupTool } from './tools/write/write-markup.ts';
-import { READ_ONLY_INSTRUCTIONS, READ_WRITE_INSTRUCTIONS } from './instructions.ts';
+import {
+  EDITING_OFF_INSTRUCTIONS,
+  READ_ONLY_INSTRUCTIONS,
+  READ_WRITE_INSTRUCTIONS,
+} from './instructions.ts';
+import { editingAllowedSync, followEditing, type Mode } from './editing.ts';
+import { SERVER_VERSION } from './client-name.ts';
+import { registerConnectTool } from './tools/connect.ts';
 import { agentWrite, once, wasTold, type AgentWrite } from './session.ts';
 import { recordToolArgs, URL_BOARDS } from './penpot-url.ts';
 
-export type Mode = 'read-only' | 'read-write';
-
 export const READ_TOOLS = [
+  'connect',
   'download_asset',
   'find',
   'get_comments',
@@ -93,15 +99,9 @@ export const WRITE_TOOLS = [
   'write_markup',
 ] as const;
 
-export function resolveMode(raw = process.env['PENPOT_MCP_MODE']): Mode {
-  const v = raw?.trim().toLowerCase();
-  if (!v || v === 'read-write') return 'read-write';
-  if (v === 'read-only') return 'read-only';
-  throw new Error(`Invalid PENPOT_MCP_MODE="${raw}". Expected "read-only" or "read-write".`);
-}
-
 export interface CreateServerOptions {
-  mode: Mode;
+  /** `user`: read-write unless the user turned editing off on the connect page. */
+  mode: Mode | 'user';
   /** Replace the engine runtime (tests: a fake client, temp journal/lock dirs). */
   runtime?: RuntimeConfig;
 }
@@ -277,12 +277,29 @@ function compactToolListing(server: McpServer): void {
     );
 }
 
+/** Every tool registered on `server` from now on is also put in `tools`. */
+function collectTools(server: McpServer, tools: Map<string, RegisteredTool>): void {
+  const register = server.registerTool.bind(server) as (...a: unknown[]) => RegisteredTool;
+  (server as { registerTool: unknown }).registerTool = (name: string, ...rest: unknown[]) => {
+    const tool = register(name, ...rest);
+    tools.set(name, tool);
+    return tool;
+  };
+}
+
+function instructionsFor(mode: CreateServerOptions['mode']): string {
+  if (mode === 'read-only') return READ_ONLY_INSTRUCTIONS;
+  return mode === 'user' && !editingAllowedSync()
+    ? EDITING_OFF_INSTRUCTIONS
+    : READ_WRITE_INSTRUCTIONS;
+}
+
 export function createServer(opts: CreateServerOptions): McpServer {
   if (opts.runtime) configureRuntime(opts.runtime);
-  const writable = opts.mode === 'read-write';
+  const writable = opts.mode !== 'read-only';
   const server = new McpServer(
-    { name: 'penpot-viewer', version: '0.2.0' },
-    { instructions: writable ? READ_WRITE_INSTRUCTIONS : READ_ONLY_INSTRUCTIONS },
+    { name: 'penpot-viewer', version: SERVER_VERSION },
+    { instructions: instructionsFor(opts.mode) },
   );
   withStrictArgs(server);
   // comments change no layer: nothing to screenshot after them
@@ -291,13 +308,17 @@ export function createServer(opts: CreateServerOptions): McpServer {
     WRITE_TOOLS.filter((t) => t !== 'comments'),
   );
   compactToolListing(server);
+  const writeTools = new Map<string, RegisteredTool>();
+  const syncEditing = opts.mode === 'user' ? followEditing(server, writeTools) : () => {};
   requireGuard(server);
+  registerConnectTool(server, syncEditing);
   registerReadTools(server);
   registerAssetTools(server);
   registerFilesTool(server);
   registerEngineReadTools(server);
   registerGuideResources(server, { writable });
   if (writable) {
+    collectTools(server, writeTools);
     registerWriteMarkupTool(server);
     registerEditTool(server);
     registerComponentsTool(server);
@@ -308,6 +329,7 @@ export function createServer(opts: CreateServerOptions): McpServer {
     registerUndoTool(server);
     registerCommentsTool(server);
   }
+  syncEditing();
   return server;
 }
 

@@ -1,12 +1,12 @@
 import { createServerFn, createServerOnlyFn } from '@tanstack/react-start';
 import { getRequest, setCookie } from '@tanstack/react-start/server';
 import { updateMcpLogin } from './server/mcp-state';
-import { DEFAULT_PENPOT_URL, normalizePenpotUrl } from './penpot-instance';
+import { checkLogin } from '@penpot-tools/local-state';
+import { DEFAULT_PENPOT_URL, normalizePenpotUrl } from '@penpot-tools/local-state/instance';
 
 const TOKEN_COOKIE = 'penpot_token';
 const BASE_URL_COOKIE = 'penpot_base_url';
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 30; // 30 days
-const ANONYMOUS_PROFILE_ID = '00000000-0000-0000-0000-000000000000';
 
 function readCookie(name: string): string | null {
   const cookieHeader = getRequest().headers.get('cookie');
@@ -49,39 +49,13 @@ export const getPenpotBaseUrlFn = createServerFn({ method: 'GET' }).handler(() =
   getPenpotBaseUrl(),
 );
 
-async function assertTokenWorks(baseUrl: string, token: string): Promise<void> {
-  let res: Response;
-  try {
-    res = await fetch(`${baseUrl}/api/main/methods/get-profile`, {
-      headers: { Authorization: `Token ${token}`, Accept: 'application/json' },
-      signal: AbortSignal.timeout(10_000),
-    });
-  } catch {
-    throw new Error(`Could not reach a Penpot instance at ${baseUrl}`);
-  }
-  if (res.status === 401 || res.status === 403) {
-    throw new Error(`${baseUrl} rejected the access token`);
-  }
-  if (!res.ok) {
-    throw new Error(`${baseUrl} answered HTTP ${res.status}. Is this a Penpot instance?`);
-  }
-  const profile = (await res.json().catch(() => null)) as { id?: string } | null;
-  if (!profile?.id) {
-    throw new Error(`${baseUrl} does not look like a Penpot instance`);
-  }
-  // Penpot answers an unknown token with the anonymous profile, not a 401.
-  if (profile.id === ANONYMOUS_PROFILE_ID) {
-    throw new Error(`${baseUrl} rejected the access token`);
-  }
-}
-
 export const saveApiKeyFn = createServerFn({ method: 'POST' })
   .inputValidator((data: { token: string; baseUrl: string }) => ({
     token: data.token.trim(),
     baseUrl: normalizePenpotUrl(data.baseUrl),
   }))
   .handler(async ({ data }) => {
-    await assertTokenWorks(data.baseUrl, data.token);
+    await checkLogin(data.baseUrl, data.token);
     const cookieOptions = {
       path: '/',
       httpOnly: true,

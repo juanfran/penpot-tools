@@ -27,6 +27,9 @@ await closeAllChromium(); // shutdown
 ```
 
 - **Lazy.** Nothing launches until a user asks for the browser.
+- **Downloaded when missing.** After `autoInstallChromium()` (the MCP) it is
+  downloaded in the background, and a launch that needs it waits
+  (`src/install.ts`). Without it, a missing browser is Playwright's error.
 - **Contexts are never shared.** Each user opens its own BrowserContext
   (routing, JS on/off, viewport, cookies, storage and HTTP cache are per
   context), so sharing the browser keeps each user's isolation.
