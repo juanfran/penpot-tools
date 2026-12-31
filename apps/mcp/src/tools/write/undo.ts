@@ -140,7 +140,7 @@ export function registerUndoTool(server: McpServer): void {
       )?.pageId;
       // undoing a write is writing to that file: the session goes on there
       if (res.status === 'written') noteAgentWrite(target, shotPage, 'written');
-      const status = res.status ?? 'written';
+      const status = res.status;
       const lines = [
         `undo ${writeId}: ${
           status === 'written'

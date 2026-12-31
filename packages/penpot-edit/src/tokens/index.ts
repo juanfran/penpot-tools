@@ -95,6 +95,7 @@ export {
   type ThemeRef,
 } from './ops.ts';
 export {
+  isMultiSet,
   readDtcg,
   type DtcgDocument,
   type DtcgReadOptions,

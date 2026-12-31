@@ -224,7 +224,7 @@ function result(
   writeId: string,
   revn: number,
   plan: WritePlan,
-  extra: Partial<WriteResult>,
+  extra: Partial<WriteResult> & Pick<WriteResult, 'status'>,
 ): WriteResult {
   return {
     writeId,

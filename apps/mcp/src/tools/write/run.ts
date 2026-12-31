@@ -677,7 +677,7 @@ export async function runWrite(call: WriteCall): Promise<ToolResult> {
     rememberWrite(res.writeId, fileId);
     noteOwnWrite(ctx, fileId, res.revn, res.plan.changes);
   }
-  const status = res.status ?? 'written';
+  const status = res.status;
   const failed = status === 'refused' || status === 'rejected';
   if (status === 'written' && !call.fanOut) {
     // the agent's last write: calls without fileId go on there until the viewer changes

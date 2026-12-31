@@ -1,8 +1,8 @@
 /** Run the CLI in-process against a {@link FakePenpotClient}. */
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ReplicaFile } from '@penpot-tools/penpot-edit';
+import { componentFullName, componentsOf, type ReplicaFile } from '@penpot-tools/penpot-edit';
 import { FakePenpotClient } from '@penpot-tools/penpot-edit/testing';
 import { main } from './main.ts';
 import type { Runtime } from './runtime.ts';
@@ -52,6 +52,36 @@ export function harness(files: ReplicaFile[], extra: Partial<Runtime> = {}): Har
   };
 }
 
-export function fixture(name: string): string {
-  return readFileSync(join(FIXTURES, name), 'utf8');
+/** A runtime whose markup measurers fail the test when they are called. */
+export const noLayout = {
+  markup: {
+    measure: async () => {
+      throw new Error('layout measurement not expected');
+    },
+    measureText: async () => {
+      throw new Error('text measurement not expected');
+    },
+  },
+};
+
+/** The live components of a file, sorted by full name. */
+export function components(f: ReplicaFile) {
+  return Object.values(componentsOf(f))
+    .filter((c) => !c.deleted)
+    .map((c) => ({
+      id: c.id,
+      name: componentFullName(c),
+      main: c.mainInstanceId,
+      page: c.mainInstancePage,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+type Rec = Record<string, any>;
+
+/** A layer and everything inside it, parents first. */
+export function subtree(f: ReplicaFile, pageId: string, id: string): Rec[] {
+  const objects = f.data.pagesIndex[pageId]!.objects as unknown as Record<string, Rec>;
+  const s = objects[id]!;
+  return [s, ...(s['shapes'] ?? []).flatMap((c: string) => subtree(f, pageId, c))];
 }
