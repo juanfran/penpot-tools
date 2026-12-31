@@ -623,7 +623,11 @@ const CASES: Case[] = [
     },
     edit: {
       ours: (f, page, b) =>
-        planEdit(f, { pageId: page, ops: [{ op: 'duplicate', ids: [b.ids['dot']!] } as EditOp] }),
+        // where the editor puts it: ours goes after its original (docs/penpot-deviations.md)
+        planEdit(f, {
+          pageId: page,
+          ops: [{ op: 'duplicate', ids: [b.ids['dot']!], above: b.ids['dot']! } as EditOp],
+        }),
       editor: (b) => [`${SEL}.duplicate_shapes(P.set([${u(b.ids['dot']!)}]))`],
     },
   },
