@@ -3,7 +3,9 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { PenpotApiError } from '@penpot-tools/penpot-edit';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { MediaInfo } from '../../runtime.ts';
 import {
   blockedAddress,
   fetchPublic,
@@ -12,7 +14,6 @@ import {
   readImageFile,
   uploadMarkupImages,
   type MarkupImagesOptions,
-  type UploadedImage,
 } from './markup-images.ts';
 
 // 1×1 PNG
@@ -22,11 +23,14 @@ const PNG = Buffer.from(
 );
 const DATA = `data:image/png;base64,${PNG.toString('base64')}`;
 const SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"></svg>`;
+/** An svg data: URL told apart by its width (40 + n). */
+const svg = (n: number) =>
+  `data:image/svg+xml;base64,${Buffer.from(SVG.replace('40', String(40 + n))).toString('base64')}`;
 
 function uploader() {
   const calls: string[] = [];
   let n = 0;
-  const upload = async (bytes: Uint8Array, name: string, type: string): Promise<UploadedImage> => {
+  const upload = async (bytes: Uint8Array, name: string, type: string): Promise<MediaInfo> => {
     calls.push(`${name}:${type}:${bytes.length}`);
     n++;
     return {
@@ -91,11 +95,12 @@ describe('every image is decoded before any upload', () => {
 
   it('an upload Penpot refuses: the error names what this call already uploaded', async () => {
     let n = 0;
-    const upload = async (_b: Uint8Array, name: string, type: string): Promise<UploadedImage> => {
+    const upload = async (_b: Uint8Array, name: string, type: string): Promise<MediaInfo> => {
       if (++n === 2)
-        throw new Error(
-          'Penpot refused upload-file-media-object (HTTP 400 invalid-image): ImageMagick said things',
-        );
+        throw new PenpotApiError('upload-file-media-object', 400, {
+          code: 'invalid-image',
+          hint: 'ImageMagick said things',
+        });
       return { id: '00000000-0000-0000-0000-000000000001', name, width: 1, height: 1, mtype: type };
     };
     const svg = `data:image/svg+xml;base64,${Buffer.from(SVG).toString('base64')}`;
@@ -130,8 +135,6 @@ describe('an image written as text is never read nor rewritten; a rule that styl
   });
 
   it('a style rule that matches no element (or only prints, or styles a pseudo-element) uploads nothing', async () => {
-    const svg = (n: number) =>
-      `data:image/svg+xml;base64,${Buffer.from(SVG.replace('40', String(40 + n))).toString('base64')}`;
     const { calls, upload } = uploader();
     const r = await images(
       `<style>.nomatch{background:url(${svg(1)})} @media print{.pr{background-image:url(${svg(2)})}}` +
@@ -148,9 +151,6 @@ describe('an image written as text is never read nor rewritten; a rule that styl
 });
 
 describe('a source is read only when a rendered element draws it', () => {
-  /** An svg data: URL told apart by its width (40 + n). */
-  const svg = (n: number) =>
-    `data:image/svg+xml;base64,${Buffer.from(SVG.replace('40', String(40 + n))).toString('base64')}`;
   function widths() {
     const got: number[] = [];
     let k = 0;
@@ -295,7 +295,7 @@ describe('imageSources', () => {
 describe('uploadMarkupImages', () => {
   it('uploads data: URLs once per bytes and rewrites img src and url()', async () => {
     const { calls, upload } = uploader();
-    const known = new Map<string, UploadedImage>();
+    const known = new Map<string, MediaInfo>();
     const r = await images(
       `<img src="${DATA}"><img src='${DATA}'><div style="background:url(${DATA}) center/cover"></div>`,
       { upload, known },
@@ -309,6 +309,37 @@ describe('uploadMarkupImages', () => {
     const again = await images(`<img src="${DATA}">`, { upload, known });
     expect(calls).toHaveLength(1);
     expect(again.summary).toMatch(/uploaded 0 images \(\+1 already uploaded\)/);
+  });
+
+  it('rewrites a url() whatever entities its quotes and address are written with', async () => {
+    const quotes = ['&#x27;', '&#X0027;', '&#39;', '&#34;', '&#x22;', '&apos;', '&quot;'];
+    const spelled = (n: number) => svg(n).replaceAll('/', '&#x2F;');
+    const { calls, upload } = uploader();
+    const r = await images(
+      quotes
+        .map((q, i) => `<div style="height:9px;background-image:url(${q}${spelled(i)}${q})"></div>`)
+        .join('') +
+        `<div style="height:9px;background:url(${spelled(7)})"></div>` +
+        `<img src="${spelled(8)}">`,
+      { upload },
+    );
+    expect(r.failures).toEqual([]);
+    expect(calls).toHaveLength(9);
+    expect(r.markup.match(/url\(penpot-media:[^)]+\)/g)).toHaveLength(8);
+    expect(r.markup).toMatch(/<img src="penpot-media:/);
+    expect(r.markup).not.toContain('data:');
+  });
+
+  it('an entity in the text of a <style> is part of the address, as the browser reads it', async () => {
+    const address = `data:image/svg+xml;charset=utf-8,${SVG.replace('></svg>', '><text>&#8226;</text></svg>')}`;
+    const { calls, upload } = uploader();
+    const r = await images(
+      `<style>.a{height:9px;background-image:url('${address}')}</style><div class="a"></div>`,
+      { upload },
+    );
+    expect(r.failures).toEqual([]);
+    expect(calls).toHaveLength(1);
+    expect(r.markup).toContain('background-image:url(penpot-media:');
   });
 
   it('reads absolute paths and file:// URLs; refuses special files and non-images', async () => {
@@ -512,14 +543,13 @@ describe('http(s) sources (a server on 127.0.0.1)', () => {
     ).toEqual([
       'to-mapped: ::ffff:7f00:1 is a local or private address',
       'to-metadata: ::ffff:a9fe:a9fe is a local or private address',
-      'intranet.test resolves to 10.0.0.5, a local or private address'.replace(/^/, 'to-name: '),
+      'to-name: intranet.test resolves to 10.0.0.5, a local or private address',
       'big.png: larger than 1 KB',
       'stream.png: larger than 1 KB',
       'missing.png: HTTP 404',
     ]);
     // the redirect targets were never requested; names resolved only through the checked lookup
     expect(hits.filter((h) => h === '/ok.png')).toHaveLength(1);
-    expect(resolved).toContain('intranet.test');
     expect(new Set(resolved)).toEqual(new Set(['cdn.test', 'intranet.test']));
   });
 });

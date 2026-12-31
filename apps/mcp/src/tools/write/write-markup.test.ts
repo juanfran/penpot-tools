@@ -282,6 +282,9 @@ describe('write_markup: data-component copies', () => {
 describe('write_markup images', () => {
   const PNG =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const svg = (w: number) =>
+    `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="20"></svg>`).toString('base64')}`;
+
   it('uploads only when the write is sent: a refused call uploads nothing', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });
@@ -304,37 +307,9 @@ describe('write_markup images', () => {
     expect(h.penpotClient.uploads).toHaveLength(1);
   });
 
-  it('a client that cannot upload media: an image to upload refuses the write, as upload_media does', async () => {
-    const s = scene();
-    h = await createTestServer({ files: [s.file] });
-    (h.penpotClient as { uploadMedia?: unknown }).uploadMedia = undefined;
-    const before = objectsOf(h.penpotClient.server(s.file.id), s.file.pageId);
-    const img = `<img data-name="Pic" src="${PNG}" style="width:20px;height:20px">`;
-    const res = await h.callTool('write_markup', { mode: 'import', target: s.row, markup: img });
-    expect(res.isError, res.text).toBe(true);
-    expect(res.text).toContain('write_markup: this client cannot upload media.');
-    expect(objectsOf(h.penpotClient.server(s.file.id), s.file.pageId)).toEqual(before);
-    // a dry run still plans with made-up ids, and markup without images writes
-    const dry = await h.callTool('write_markup', {
-      mode: 'import',
-      target: s.row,
-      markup: img,
-      dryRun: true,
-    });
-    expect(dry.isError, dry.text).toBe(false);
-    const plain = await h.callTool('write_markup', {
-      mode: 'import',
-      target: s.row,
-      markup: '<div data-name="Box" style="width:20px;height:20px"></div>',
-    });
-    expect(plain.isError, plain.text).toBe(false);
-  });
-
   it('a responsive background: only the one the layout takes is uploaded and counted', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });
-    const svg = (w: number) =>
-      `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="20"></svg>`).toString('base64')}`;
     const markup =
       `<style>.hero{background-image:url(${svg(41)})}` +
       ` @media (max-width:768px){.hero{background-image:url(${svg(42)})}}</style>` +
@@ -356,8 +331,6 @@ describe('write_markup images', () => {
   it('a page without a width takes the background of its 1440 px layout', async () => {
     const s = scene();
     h = await createTestServer({ files: [s.file] });
-    const svg = (w: number) =>
-      `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="20"></svg>`).toString('base64')}`;
     const markup =
       `<style>.hero{background-image:url(${svg(32)})}` +
       ` @media (min-width:1024px){.hero{background-image:url(${svg(33)})}}` +
@@ -478,7 +451,6 @@ describe('write_markup images', () => {
     expect(moved.isError, moved.text).toBe(false);
     const stale = row.text
       .replace(/(data-id="[^"]+"[^>]*data-name="R1"[^>]*style=")/, '$1opacity:0.8;')
-      .replace(/(<div[^>]*data-name="R1"[^>]*>)/, `$1`)
       .replace(/(<\/div>\s*)$/, `${img}$1`);
     expect(stale).toContain('data-name="Pic"');
     expect(stale).toContain('opacity:0.8');

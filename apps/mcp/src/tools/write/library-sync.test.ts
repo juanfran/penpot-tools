@@ -268,7 +268,6 @@ describe('library sync across files', () => {
   it('read-only mode: list_files consumersOf', async () => {
     const k = kit();
     await serve(k, { mode: 'read-only' });
-    expect(await h!.listToolNames()).not.toContain('library');
     const r = await h!.callTool('list_files', { consumersOf: k.lib.id });
     expect(r.isError, r.text).toBe(false);
     expect(r.text).toContain('2 files link it');

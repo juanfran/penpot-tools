@@ -3,8 +3,7 @@
  * in-memory MCP client. Files are served by `TestPenpotClient` (penpot-edit's
  * `FakePenpotClient`, backed by the real local applier); a fake Penpot HTTP
  * server answers the side calls (profile, team permissions, comments).
- * Journal and lock files go to a temp dir. `spawnStdioServer` runs
- * `src/index.ts` as a child process to test the entry point as shipped.
+ * Journal and lock files go to a temp dir.
  */
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -721,19 +720,14 @@ export async function createTestServer(opts: TestServerOptions = {}): Promise<Te
 
 const MCP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-export interface StdioTestServer {
-  client: Client;
-  callTool(name: string, args?: Record<string, unknown>): Promise<ToolResult>;
-  listToolNames(): Promise<string[]>;
-  close(): Promise<void>;
-}
-
 /**
  * Run the real entry point (`bin/mcp.mjs`) as a child process
  * over stdio, with `env` on top of a minimal environment. Slower to
  * boot, but exercises the bundle and `index.ts` exactly as an MCP client would.
  */
-export async function spawnStdioServer(env: Record<string, string>): Promise<StdioTestServer> {
+export async function spawnStdioServer(
+  env: Record<string, string>,
+): Promise<Pick<TestServer, 'listToolNames' | 'close'>> {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [join(MCP_ROOT, 'bin', 'mcp.mjs')],
@@ -748,8 +742,6 @@ export async function spawnStdioServer(env: Record<string, string>): Promise<Std
   const client = new Client({ name: 'penpot-tools-test-client', version: '0.0.0' });
   await client.connect(transport);
   return {
-    client,
-    callTool: async (name, args = {}) => toResult(await client.callTool({ name, arguments: args })),
     listToolNames: async () => (await client.listTools()).tools.map((t) => t.name).sort(),
     close: () => client.close(),
   };

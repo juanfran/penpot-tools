@@ -109,18 +109,19 @@ describe('get_page_overview compatibility', () => {
   });
 });
 
+const shape = (id: string, parentId: string, type: string, shapes: string[] = [], name = id) =>
+  ({
+    id,
+    parentId,
+    frameId: parentId,
+    type,
+    name,
+    shapes,
+    selrect: { x: 0, y: 0, width: 100, height: 50 },
+  }) as unknown as Shape;
+const ROOT = '00000000-0000-0000-0000-000000000000';
+
 describe('outline', () => {
-  const shape = (id: string, parentId: string, type: string, shapes: string[] = []) =>
-    ({
-      id,
-      parentId,
-      frameId: parentId,
-      type,
-      name: id,
-      shapes,
-      selrect: { x: 0, y: 0, width: 100, height: 50 },
-    }) as unknown as Shape;
-  const ROOT = '00000000-0000-0000-0000-000000000000';
   const page = {
     id: 'p',
     name: 'Page',
@@ -430,22 +431,11 @@ describe('SizeCache', () => {
 });
 
 describe('outline below the smallest readable size', () => {
-  const shape = (id: string, parentId: string, type: string, shapes: string[] = []) =>
-    ({
-      id,
-      parentId,
-      frameId: parentId,
-      type,
-      name: `Layer ${id}`,
-      shapes,
-      selrect: { x: 0, y: 0, width: 100, height: 50 },
-    }) as unknown as Shape;
-  const ROOT = '00000000-0000-0000-0000-000000000000';
   const kids = Array.from({ length: 30 }, (_, i) => `p${i}`);
   const objects: Record<string, Shape> = { [ROOT]: shape(ROOT, ROOT, 'frame', kids) };
   const sizes: Record<string, number> = {};
   for (const id of kids) {
-    objects[id] = shape(id, ROOT, 'rect');
+    objects[id] = shape(id, ROOT, 'rect', [], `Layer ${id}`);
     sizes[id] = 9000;
   }
   const base = {

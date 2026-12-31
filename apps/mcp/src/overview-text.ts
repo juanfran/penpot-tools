@@ -5,11 +5,10 @@
  * the comment threads. A layer whose children did not fit says how many
  * layers it holds; `scopeId` on it lists them.
  */
-import type { DesignCommentThread } from '@penpot-tools/converter/comments';
 import type { Page, Shape } from '@penpot-tools/converter/types';
 import { commentCountsBySubtree } from '@penpot-tools/converter/comments';
 import { loadPageThreads, resolveDesignComments, type FileThreads } from './comments.ts';
-import { flowsOf, type Flow } from './prototype.ts';
+import { flowsOf, overviewPrototype, type Flow } from './prototype.ts';
 import { pageStyleLines } from './page-styles.ts';
 import { loadPageAt } from './runtime.ts';
 import {
@@ -20,7 +19,6 @@ import {
   listedChildIds,
   shapeFlags,
   shapeLayout,
-  shapePrototype,
   type OverviewOptions,
 } from './convert.ts';
 
@@ -32,7 +30,7 @@ const TEXT_CHARS = 60;
 /** Budget per layer line when a deprecated `maxNodes` stands in for `maxChars`. */
 const NODE_CHARS = 120;
 
-export interface OverviewTextOptions extends Omit<OverviewOptions, 'comments'> {
+export interface OverviewTextOptions extends OverviewOptions {
   /** Character budget of the whole response (default {@link OVERVIEW_MAX_CHARS}); 0 = none. */
   maxChars?: number;
   /** Layer levels listed (from the scope layer's children, or the page's boards). */
@@ -46,7 +44,6 @@ export interface OverviewTextOptions extends Omit<OverviewOptions, 'comments'> {
   maxNodes?: number;
   revn?: number;
   note?: string;
-  comments?: DesignCommentThread[];
   commentsError?: string;
 }
 
@@ -71,10 +68,10 @@ function layerLine(
   if (layout) parts.push(layout);
   const text = collectText(s, Infinity);
   if (text) parts.push(JSON.stringify(clip(text, TEXT_CHARS)));
-  const proto = shapePrototype(s, page, flows);
+  const proto = overviewPrototype(page, s as never, flows);
   const flags = shapeFlags(s, proto);
   if (flags) parts.push(flags.join(' '));
-  if (proto?.interactions) parts.push(proto.interactions.join('; '));
+  if (proto.interactions) parts.push(proto.interactions.join('; '));
   const n = comments?.get(s.id);
   if (n) parts.push(`${n} comment thread${n === 1 ? '' : 's'}`);
   parts.push(s.id);
@@ -176,7 +173,7 @@ export function pageOverviewText(
   }
   const scope = options.scopeId && options.scopeId !== root?.id ? options.scopeId : undefined;
   const search = !!options.query || !!options.types?.length || options.includeTree === false;
-  const meta = buildPageOverview(page, fileId, pageId, {
+  const meta = buildPageOverview(page, {
     query: options.query,
     queryFields: options.queryFields,
     types: options.types,

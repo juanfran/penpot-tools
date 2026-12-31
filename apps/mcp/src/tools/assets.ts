@@ -5,8 +5,6 @@ import type { Page, Shape } from '@penpot-tools/converter/types';
 import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
 import { noteCallWarning } from '../call-notices.ts';
 import { fetchMediaBytes } from '../penpot-api.ts';
-
-export { assetMime } from '../penpot-api.ts';
 import {
   engine,
   linkedLibraries,
@@ -41,7 +39,7 @@ interface AssetEntry {
   references: AssetReference[];
 }
 
-export function collectPageAssets(page: Page): AssetEntry[] {
+function collectPageAssets(page: Page): AssetEntry[] {
   const byId = new Map<string, AssetEntry>();
 
   const record = (
@@ -163,7 +161,7 @@ async function fontsText(
     fontStyle: unknown;
   }> = [];
   let error = '';
-  if (teamId && ctx.client.rpc)
+  if (teamId)
     custom = await ctx.client
       .rpc<typeof custom>('get-font-variants', { teamId })
       .catch((err: unknown) => {

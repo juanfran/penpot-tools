@@ -15,14 +15,14 @@ import { versionsReport } from './write/file-ops.ts';
 import { consumersReport } from './write/library-sync.ts';
 import { READ_ANNOTATIONS } from './write/schemas.ts';
 
-interface TeamRow {
+export interface TeamRow {
   id: string;
   name: string;
   isDefault?: boolean;
   permissions?: { canEdit?: boolean };
 }
 
-interface ProjectRow {
+export interface ProjectRow {
   id: string;
   name: string;
   teamId: string;
@@ -30,6 +30,7 @@ interface ProjectRow {
   /** Pinned by this profile (Penpot's dashboard sidebar, `update-project-pin`). */
   isPinned?: boolean;
   count?: number;
+  /** Set on a project in the trash (Penpot still lists it). */
   deletedAt?: string | null;
 }
 
@@ -43,10 +44,8 @@ interface FileRow {
 
 type Rpc = <T>(method: string, body: unknown) => Promise<T>;
 
-export function rpcOf(ctx: EngineContext): Rpc | undefined {
-  const rpc = ctx.client.rpc;
-  if (!rpc) return undefined;
-  return <T>(method: string, body: unknown) => rpc.call(ctx.client, method, body) as Promise<T>;
+export function rpcOf(ctx: EngineContext): Rpc {
+  return <T>(method: string, body: unknown) => ctx.client.rpc<T>(method, body);
 }
 
 /** Files shown per project: few across every team, the endpoint's 10 for one team. */
@@ -90,7 +89,6 @@ export async function listFiles(
   args: { teamId?: string; projectId?: string },
 ): Promise<string> {
   const rpc = rpcOf(ctx);
-  if (!rpc) throw new Error('this client cannot list files.');
   const selected = (await readState()).selection?.fileId;
   if (args.projectId && !UUID_RE.test(args.projectId.trim()))
     throw new Error(
@@ -145,7 +143,6 @@ export async function listFiles(
  */
 export async function trashReport(ctx: EngineContext, teamId: string): Promise<string> {
   const rpc = rpcOf(ctx);
-  if (!rpc) throw new Error('this Penpot client cannot list files.');
   const [teams, projects, rows] = await Promise.all([
     rpc<TeamRow[]>('get-teams', {}),
     rpc<ProjectRow[]>('get-projects', { teamId }),
@@ -216,7 +213,6 @@ export async function fileStatus(
   fileId: string,
 ): Promise<'ok' | 'missing' | 'unknown'> {
   const rpc = rpcOf(ctx);
-  if (!rpc) return 'unknown';
   try {
     const info = await rpc<{ deletedAt?: string | null } | null>('get-file-info', { id: fileId });
     return info && !info.deletedAt ? 'ok' : 'missing';
@@ -231,7 +227,6 @@ export async function draftsProject(
   teamId: string,
 ): Promise<string | undefined> {
   const rpc = rpcOf(ctx);
-  if (!rpc) return undefined;
   try {
     const projects = await rpc<ProjectRow[]>('get-projects', { teamId });
     return projects.find((p) => p.isDefault && !p.deletedAt)?.id;

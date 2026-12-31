@@ -97,13 +97,12 @@ async function probe(baseUrl: string, token: string): Promise<PenpotRenderCapabi
 export function canRenderWithPenpot(
   baseUrl: string,
   token: string,
-  { refresh = false }: { refresh?: boolean } = {},
 ): Promise<PenpotRenderCapability> {
   const base = baseUrl.replace(/\/+$/, '');
   const key = `${base}|${createHash('sha256').update(token).digest('hex').slice(0, 16)}`;
   const hit = cache.get(key);
   const now = Date.now();
-  if (hit && !refresh) {
+  if (hit) {
     return hit.result.then((r) => {
       const ttl = r.ok ? OK_TTL_MS : FAIL_TTL_MS;
       if (Date.now() - hit.at < ttl) return r;
@@ -111,24 +110,12 @@ export function canRenderWithPenpot(
       return canRenderWithPenpot(baseUrl, token);
     });
   }
-  const result = probe(base, token).catch(
-    (err: unknown): PenpotRenderCapability => ({
-      ok: false,
-      baseUrl: base,
-      code: 'unavailable',
-      reason: err instanceof Error ? err.message : String(err),
-    }),
-  );
+  const result = probe(base, token);
   cache.set(key, { at: now, result });
   return result;
 }
 
-/** Forget cached probes (all, or one base URL). */
-export function clearRenderCapabilityCache(baseUrl?: string): void {
-  if (!baseUrl) {
-    cache.clear();
-    return;
-  }
-  const base = baseUrl.replace(/\/+$/, '');
-  for (const key of cache.keys()) if (key.startsWith(`${base}|`)) cache.delete(key);
+/** Forget cached probes. */
+export function clearRenderCapabilityCache(): void {
+  cache.clear();
 }

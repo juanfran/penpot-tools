@@ -11,7 +11,14 @@ import {
   type LintIssue,
   type Uuid,
 } from '@penpot-tools/penpot-edit';
-import { pageOfShape, requireOpt, resolvePage, UsageError, type Context } from '../runtime.ts';
+import {
+  pageOfShape,
+  requireOpt,
+  resolvePage,
+  UsageError,
+  type Context,
+  type OptionValues,
+} from '../runtime.ts';
 
 export const LINT_OPTIONS = {
   file: { type: 'string' },
@@ -23,20 +30,14 @@ export const LINT_OPTIONS = {
   measure: { type: 'boolean' },
 } as const;
 
-export interface LintValues {
-  file?: string;
-  page?: string;
-  shape?: string[];
-  checks?: string;
-  format?: string;
-  'fail-on'?: string;
-  measure?: boolean;
-}
-
 const RANK: Record<LintIssue['severity'], number> = { error: 3, warning: 2, info: 1 };
 const FAIL_ON: Record<string, number> = { error: 3, warning: 2, info: 1, none: Infinity };
 
-export async function lint(ctx: Context, _pos: string[], v: LintValues): Promise<number> {
+export async function lint(
+  ctx: Context,
+  _pos: string[],
+  v: OptionValues<typeof LINT_OPTIONS>,
+): Promise<number> {
   const fileId = requireOpt(v.file, '--file <fileId>');
   const format = v.format ?? (ctx.json ? 'json' : 'text');
   if (format !== 'text' && format !== 'json') throw new UsageError('--format must be text or json');

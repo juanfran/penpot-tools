@@ -15,7 +15,7 @@ export {
   type MarkupImportInput,
   type MarkupImportPlan,
 } from './import.ts';
-export { parseHtml, type MElement, type MNode } from './html.ts';
-export { parseStyle } from './css.ts';
+export { decodeEntities, parseHtml, type MElement, type MNode } from './html.ts';
+export { parseStyle, splitTopLevel } from './css.ts';
 export { PATCH_VIEWPORT_WIDTH, type MeasureFn } from './measure.ts';
 export { supportedCssMarkdown } from './supported-css.ts';

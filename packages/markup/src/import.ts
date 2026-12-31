@@ -24,6 +24,7 @@ import {
 } from '@penpot-tools/html-to-penpot';
 import { cssVarIdent } from '@penpot-tools/converter/tokens';
 import {
+  PX_TYPES,
   appliableAttrs,
   assignGridCell,
   type GridCellPlace,
@@ -172,16 +173,6 @@ export function tokenCatalogOf(file: ReplicaFile): TokenCatalog {
       appliableAttrs(attrs as TokenAttr[], shape, parentHasLayout),
   };
 }
-
-const PX_TYPES = new Set([
-  'spacing',
-  'sizing',
-  'dimensions',
-  'border-radius',
-  'stroke-width',
-  'font-size',
-  'letter-spacing',
-]);
 
 /**
  * A resolved typography token as the CSS declarations it stands for (what

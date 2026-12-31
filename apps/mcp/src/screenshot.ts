@@ -2,8 +2,15 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import type { Browser } from '@penpot-tools/chromium';
-import { CHROMIUM_ARGS, renderChromium } from './render/browser.ts';
-import { clampRegion, pageRegionIn, type Box, type RenderRegion } from './render/plan.ts';
+import { renderChromium } from './render/browser.ts';
+import {
+  clampRegion,
+  MAX_RENDER_PIXELS,
+  MAX_RENDER_SIDE_PX,
+  pageRegionIn,
+  type Box,
+  type RenderRegion,
+} from './render/plan.ts';
 
 /**
  * Tailwind v3 preflight reset, copied from the converter's `intengration/mount.ts`.
@@ -43,14 +50,6 @@ img, video { max-width: 100%; height: auto; }
 [hidden] { display: none; }
 `.trim();
 
-// Headless Chromium hints fonts by default, which rounds every glyph advance to
-// a whole pixel. Penpot lays text out with fractional advances, so a line that
-// fits its box in Penpot (e.g. 291.1px in 294px) measures 298px here and wraps.
-// Disabling hinting keeps advances fractional and line breaks match Penpot.
-// The same flags as Penpot's renders, so the preview runs in that browser
-// (`@penpot-tools/chromium`), in a context of its own.
-export { CHROMIUM_ARGS };
-
 const chromium = renderChromium('converter preview');
 
 let signalsHooked = false;
@@ -75,16 +74,10 @@ function hookSignals(): void {
 export const DEFAULT_SCREENSHOT_MAX_WIDTH = 1600;
 export const DEFAULT_SCREENSHOT_MAX_HEIGHT = 2000;
 
-/** Largest side, in device pixels, of a `fullSize` render (PNG/Skia limit). */
-export const MAX_EXPORT_SIDE_PX = 32767;
-/** Largest area, in device pixels, of a `fullSize` render (~256 MB as RGBA). */
-export const MAX_EXPORT_PIXELS = 64_000_000;
-
 export interface ScreenshotInput {
   html: string;
   fontsCss: string;
   tokensCss: string;
-  background?: string;
   /** Caps on the image (CSS px): the content is scaled down to fit both, never cropped. */
   maxWidth?: number;
   maxHeight?: number;
@@ -110,7 +103,6 @@ export interface ScreenshotOutput {
   /** Size of the whole content, when the image shows less of it (cap or region). */
   fullWidth: number;
   fullHeight: number;
-  trimmed: boolean;
   /** The window shown (with `region`), clamped, in px from the content's top-left. */
   region?: Box;
   /** Device pixels per CSS px. */
@@ -163,18 +155,10 @@ export async function prepareOutputPath(
 }
 
 /**
- * Write a rendered PNG to `outputPath`, creating missing folders. Refuses
- * symbolic links, and existing files unless `overwrite` is set.
+ * Write a rendered image to `outputPath`, creating missing folders. Refuses
+ * symbolic links, and existing files unless `overwrite` is set; `extensions`
+ * decides what the path may end in.
  */
-export async function saveScreenshot(
-  shot: ScreenshotOutput,
-  outputPath: string,
-  options: OutputPathOptions = {},
-): Promise<{ path: string; bytes: number }> {
-  return saveBytes(Buffer.from(shot.base64, 'base64'), outputPath, options);
-}
-
-/** `saveScreenshot` for any bytes (`extensions` decides what the path may end in). */
 export async function saveBytes(
   data: Buffer,
   outputPath: string,
@@ -215,28 +199,12 @@ export interface McpImageBlock {
 }
 export type McpContentBlock = McpTextBlock | McpImageBlock;
 
-/**
- * Two-block MCP content for an image tool result: a `caption (WxH px)` text
- * line followed by the PNG. Shared by the read-mode `get_screenshot` tool and
- * the optional `includeScreenshot` path on the write tools so they format the
- * same way.
- */
-export function buildScreenshotContent(shot: ScreenshotOutput, caption: string): McpContentBlock[] {
-  const sizeNote = shot.trimmed
-    ? `${caption} (${shot.width}×${shot.height} px — trimmed from ${shot.fullWidth}×${shot.fullHeight}; pass maxWidth/maxHeight to see more, or call get_screenshot with outputPath for the full-size PNG)`
-    : `${caption} (${shot.width}×${shot.height} px)`;
-  return [
-    { type: 'text', text: sizeNote },
-    { type: 'image', data: shot.base64, mimeType: 'image/png' },
-  ];
-}
-
 const fmtRegion = (b: Box) =>
   `{x:${Math.round(b.x)},y:${Math.round(b.y)},width:${Math.round(b.width)},height:${Math.round(b.height)}}`;
 
 /**
  * Caption tail for an image that shows less than the whole content at full
- * scale (shrunk to the caps, trimmed, or a `region`): the content size and
+ * scale (shrunk to the caps, or a `region`): the content size and
  * the `region` of the next full-scale slice. '' when everything is shown.
  * `shrunk`: drawn below the requested scale to fit the caps.
  */
@@ -266,8 +234,7 @@ export function sliceHint(
   return `region ${fmtRegion(shown)} ${of}; ${next ? `next: region ${fmtRegion(next)}` : 'last slice'}`;
 }
 
-function buildDocument({ html, fontsCss, tokensCss, background }: ScreenshotInput): string {
-  const bg = background ?? '#ffffff';
+function buildDocument({ html, fontsCss, tokensCss }: ScreenshotInput): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -276,7 +243,7 @@ function buildDocument({ html, fontsCss, tokensCss, background }: ScreenshotInpu
 ${tokensCss ? `<style data-penpot-tokens>${tokensCss}</style>` : ''}
 ${fontsCss ? `<style data-penpot-fonts>${fontsCss}</style>` : ''}
 <style>
-  html, body { background: ${bg}; }
+  html, body { background: #ffffff; }
   #penpot-root { position: relative; }
   #penpot-inner { position: relative; }
 </style>
@@ -298,7 +265,7 @@ ${fontsCss ? `<style data-penpot-fonts>${fontsCss}</style>` : ''}
  *   not grow the box, so a board exports at its own size.
  * - Outer box-shadows grow the box, as they do in a Penpot export.
  *
- * Plain JS in a string on purpose: the MCP runs through tsx, whose esbuild
+ * Plain JS in a string on purpose: the CLI and the scripts run through tsx, whose esbuild
  * transform wraps named functions in `__name(...)`, a helper that does not
  * exist in the page. Same approach as html-to-penpot's `WALKER_SOURCE`.
  */
@@ -494,12 +461,7 @@ async function renderIn(
       );
     });
 
-    const box = (await page.evaluate(MEASURE_SOURCE)) as {
-      width: number;
-      height: number;
-      x: number;
-      y: number;
-    } | null;
+    const box = (await page.evaluate(MEASURE_SOURCE)) as Box | null;
 
     if (!box) {
       throw new Error('Could not measure rendered content (empty bounding box).');
@@ -507,25 +469,17 @@ async function renderIn(
 
     // the content's top-left is (box.x, box.y) on the page: a page box is a window of it
     const wanted =
-      input.region ??
-      (input.pageRegion
-        ? pageRegionIn(input.pageRegion, {
-            x: box.x,
-            y: box.y,
-            width: box.width,
-            height: box.height,
-          })
-        : undefined);
+      input.region ?? (input.pageRegion ? pageRegionIn(input.pageRegion, box) : undefined);
     const region = wanted ? clampRegion(wanted, box.width, box.height) : undefined;
     const view = region ?? { x: 0, y: 0, width: box.width, height: box.height };
     if (input.fullSize) {
       const devW = Math.ceil(view.width * scale);
       const devH = Math.ceil(view.height * scale);
-      if (Math.max(devW, devH) > MAX_EXPORT_SIDE_PX || devW * devH > MAX_EXPORT_PIXELS) {
+      if (Math.max(devW, devH) > MAX_RENDER_SIDE_PX || devW * devH > MAX_RENDER_PIXELS) {
         throw new Error(
           `Content is too large to render in one PNG: ${view.width}×${view.height} px at ${scale}x ` +
-            `is ${devW}×${devH} device px (limits: ${MAX_EXPORT_SIDE_PX} px per side, ` +
-            `${MAX_EXPORT_PIXELS / 1e6} MP). Use a lower scale, a region, or a smaller shape.`,
+            `is ${devW}×${devH} device px (limits: ${MAX_RENDER_SIDE_PX} px per side, ` +
+            `${MAX_RENDER_PIXELS / 1e6} MP). Use a lower scale, a region, or a smaller shape.`,
         );
       }
     }
@@ -574,7 +528,6 @@ async function renderIn(
       height: Math.round(view.height),
       fullWidth: box.width,
       fullHeight: box.height,
-      trimmed: false,
       ...(region ? { region } : {}),
       scale: scale * fit,
     };

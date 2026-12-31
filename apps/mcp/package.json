@@ -18,7 +18,6 @@
     "@modelcontextprotocol/sdk": "^1.21.0",
     "@penpot-tools/chromium": "workspace:*",
     "@penpot-tools/converter": "workspace:*",
-    "@penpot-tools/html-to-penpot": "workspace:*",
     "@penpot-tools/local-state": "workspace:*",
     "@penpot-tools/markup": "workspace:*",
     "@penpot-tools/penpot-edit": "workspace:*",

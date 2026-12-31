@@ -184,7 +184,7 @@ describe('pageOverviewText', () => {
   });
 
   it('filters by type and scope, including media IDs for image results', () => {
-    const images = buildPageOverview(page, 'file-1', 'page-1', { types: ['image'] });
+    const images = buildPageOverview(page, { types: ['image'] });
     expect(images.matches).toEqual([
       expect.objectContaining({ id: 'photo', type: 'image', mediaId: 'media-1' }),
     ]);
@@ -192,7 +192,7 @@ describe('pageOverviewText', () => {
       'media media-1 · photo',
     );
 
-    const scoped = buildPageOverview(page, 'file-1', 'page-1', {
+    const scoped = buildPageOverview(page, {
       scopeId: 'sidebar',
       types: ['rect'],
     });
@@ -219,7 +219,7 @@ describe('pageOverviewText', () => {
   });
 
   it('caps matches and reports truncation', () => {
-    const out = buildPageOverview(page, 'file-1', 'page-1', {
+    const out = buildPageOverview(page, {
       types: ['rect'],
       maxResults: 1,
     });

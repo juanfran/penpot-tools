@@ -1,7 +1,9 @@
 /** Opens a link in the user's browser. */
 import { spawn } from 'node:child_process';
 
-function opener(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string[] | null {
+function opener(): string[] | null {
+  const { env, platform } = process;
+  if (env['PENPOT_MCP_BROWSER'] === 'none') return null;
   if (platform === 'darwin') return ['open'];
   // not `start`: it is part of cmd.exe, which would read the link's characters
   if (platform === 'win32') return ['rundll32', 'url.dll,FileProtocolHandler'];
@@ -13,12 +15,8 @@ function opener(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string[] | n
  * Whether the system was asked to open `url` (it does not say if a window
  * showed up, so give the user the link too). `PENPOT_MCP_BROWSER=none`: never.
  */
-export function openBrowser(
-  url: string,
-  platform: NodeJS.Platform = process.platform,
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<boolean> {
-  const command = env['PENPOT_MCP_BROWSER'] === 'none' ? null : opener(platform, env);
+export function openBrowser(url: string): Promise<boolean> {
+  const command = opener();
   if (!command) return Promise.resolve(false);
   return new Promise((resolve) => {
     const child = spawn(command[0]!, [...command.slice(1), url], {

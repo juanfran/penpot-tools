@@ -9,7 +9,14 @@
  */
 import { writeFileSync } from 'node:fs';
 import type { RenderFn } from '../runtime.ts';
-import { pageOfShape, requireOpt, resolvePage, UsageError, type Context } from '../runtime.ts';
+import {
+  pageOfShape,
+  requireOpt,
+  resolvePage,
+  UsageError,
+  type Context,
+  type OptionValues,
+} from '../runtime.ts';
 
 export const RENDER_OPTIONS = {
   file: { type: 'string' },
@@ -19,20 +26,16 @@ export const RENDER_OPTIONS = {
   scale: { type: 'string' },
 } as const;
 
-export interface RenderValues {
-  file?: string;
-  page?: string;
-  shape?: string;
-  output?: string;
-  scale?: string;
-}
-
 async function defaultRender(): Promise<{ render: RenderFn; close: () => Promise<void> }> {
   const mod = await import('../../../mcp/src/render/penpot-render.ts');
-  return { render: mod.renderWithPenpot as unknown as RenderFn, close: mod.closePenpotRenderer };
+  return { render: mod.renderWithPenpot, close: mod.closePenpotRenderer };
 }
 
-export async function render(ctx: Context, _pos: string[], v: RenderValues): Promise<number> {
+export async function render(
+  ctx: Context,
+  _pos: string[],
+  v: OptionValues<typeof RENDER_OPTIONS>,
+): Promise<number> {
   const fileId = requireOpt(v.file, '--file <fileId>');
   const out = requireOpt(v.output, '-o <out.png>');
   const scale = v.scale !== undefined ? Number(v.scale) : 1;
@@ -40,11 +43,7 @@ export async function render(ctx: Context, _pos: string[], v: RenderValues): Pro
   const file = await ctx.file(fileId);
   const pageId = v.page
     ? resolvePage(file, v.page)
-    : v.shape
-      ? pageOfShape(file, v.shape)
-      : (() => {
-          throw new UsageError('missing --page (or --shape)');
-        })();
+    : pageOfShape(file, requireOpt(v.shape, '--page (or --shape)'));
   const impl = ctx.rt.render
     ? { render: ctx.rt.render, close: async () => {} }
     : await defaultRender();
