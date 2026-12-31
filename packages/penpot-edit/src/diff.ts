@@ -101,6 +101,8 @@ export function diffOf(
         break;
       case 'del-obj':
         if (before[c.id]) put(entry('deleted', c.id));
+        // created by this plan: a layer created again (a swapped copy) is listed where it is now
+        else out.delete(`${pageId ?? ''}|${c.id}|life`);
         break;
       case 'mod-obj':
         put(entry('modified', c.id, opAttrs(c.operations)));
