@@ -10,6 +10,11 @@ describe('mergeStyles', () => {
     expect(mergeStyles('left: 10px; ', ' top: 20px;')).toBe('left: 10px; top: 20px;');
   });
 
+  it('keeps a value that contains a semicolon (a data: URL)', () => {
+    const image = "background-image: url('data:image/png;base64,AAAA');";
+    expect(mergeStyles('left: 0px;', image)).toBe(`left: 0px; ${image}`);
+  });
+
   it('skips empty parts', () => {
     expect(mergeStyles('left: 10px;', '', 'top: 20px;')).toBe('left: 10px; top: 20px;');
   });
