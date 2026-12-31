@@ -106,9 +106,9 @@ read-only mode.
 
 A fixture is a folder in `fixtures/`:
 
-- `design.html`: what the LLM wrote. It may carry intent the MCP does not
-  support yet (`data-component`, `data-variant`, `data-typography`); the spec
-  decides whether that intent must show up in Penpot.
+- `design.html`: what the LLM wrote, with its intent (`data-component`,
+  `data-variant`, `data-typography`); the spec decides whether that intent must
+  show up in Penpot.
 - `seed.json` (optional) and `steps.json`: lists of
   `{"tool", "args", "continueOnError"?, "save"?}`. In args, `{"$file": "x.html"}`
   inlines a file from the fixture folder; `${fileId}`, `${pageId}`, `${teamId}`
