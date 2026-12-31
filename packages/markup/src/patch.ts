@@ -851,6 +851,7 @@ async function planPatch(input: MarkupPatchInput): Promise<MarkupPatchPlan> {
       shape,
       type: t.type,
       parentLayout: pLayout,
+      keepsPlace: !t.parent || b.style.get('position') === 'relative',
       parentRow: rowOf(parentT, parentKeyOf(t)),
       ownLayout: finalLayout(t),
       size: { ...boxOf(shape), ...(renderer ? { renderer } : {}) },

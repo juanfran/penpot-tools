@@ -46,6 +46,8 @@ export interface MapContext {
   type: string;
   /** Parent's (final) layout. */
   parentLayout: 'flex' | 'grid' | null;
+  /** The markup never said where the layer is: `position` left out changes nothing. */
+  keepsPlace?: boolean;
   /** Parent flex direction is a row (main axis = x). */
   parentRow: boolean;
   /** Final own layout (after display changes). */
@@ -359,6 +361,8 @@ export function mapDecls(changed: ReadonlySet<string>, decls: DeclMap, ctx: MapC
         const v = decls.get('position') ?? 'static';
         if (ctx.parentLayout) {
           res.attrs['layoutItemAbsolute'] = v === 'absolute' || v === 'fixed';
+        } else if (v === 'static' && ctx.keepsPlace) {
+          // nothing to place: it stays where it is
         } else if (ctx.shape && v !== 'absolute' && v !== 'relative' && v !== 'fixed') {
           // (a new element is placed where the flow puts it: patch.ts)
           ctx.errors.push(

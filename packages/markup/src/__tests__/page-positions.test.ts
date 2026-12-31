@@ -58,6 +58,35 @@ describe('page mode keeps top-level positions the markup does not give', () => {
     expect(['Screen', 'Dot', 'Empty'].map(typeOf)).toEqual(['frame', 'rect', 'frame']);
   });
 
+  it('display:flex added and position:relative left out: the top board stays, no error', async () => {
+    const { file, ids } = cardFile();
+    const own = await toEditableMarkup(file, [ids.list!], { pageId: file.pageId });
+    const board = pageObjects(file, file.pageId);
+    // the target is itself in a board without layout
+    delete board[ids.card!]!['layout'];
+    delete board[ids.list!]!['layout'];
+    const read = await toEditableMarkup(file, [ids.list!], { pageId: file.pageId });
+    expect(read).toMatch(/data-name="List"[^>]*position:relative/);
+    expect(own).toContain('position:relative');
+    const markup = read.replace('position:relative;', 'display:flex;flex-direction:column;');
+    for (const target of [ids.list!, 'page', ids.card!] as const) {
+      const p = await planMarkupPatch({
+        file,
+        pageId: file.pageId,
+        target,
+        markup,
+        measureText: sameSizeText,
+      });
+      const { x, y } = board[ids.list!]!;
+      expect(pageObjects(simulate(file, p.changes).post, file.pageId)[ids.list!]).toMatchObject({
+        layout: 'flex',
+        layoutFlexDir: 'column',
+        x,
+        y,
+      });
+    }
+  });
+
   it('page markup still moves a board through its translate()', async () => {
     const { file, ids } = cardFile();
     const page = await toEditableMarkup(file, [], { pageId: file.pageId });

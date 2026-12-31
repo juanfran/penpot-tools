@@ -75,6 +75,8 @@ function rebase(
 export function keepPlaceInParent(el: MElement, alone: MElement, base: MElement): void {
   const style = styleOf(el);
   if (changed(styleOf(alone), style).length >= changed(styleOf(base), style).length) return;
+  // `position:relative` is only how a layer read alone is printed
+  if (!style.has('position')) style.set('position', 'relative');
   const attrs = rebase(el.attrs, alone.attrs, base.attrs);
   attrs.set('style', serializeStyle(rebase(style, styleOf(alone), styleOf(base))));
   el.attrs = attrs;
