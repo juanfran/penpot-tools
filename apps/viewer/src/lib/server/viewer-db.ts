@@ -3,8 +3,6 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const DB_VERSION = 1;
-
 let db: DatabaseSync | null = null;
 
 function getDb(): DatabaseSync {
@@ -13,33 +11,14 @@ function getDb(): DatabaseSync {
   const path = join(homedir(), '.config', 'penpot-tools', 'viewer.db');
   mkdirSync(dirname(path), { recursive: true });
   db = new DatabaseSync(path);
-  db.exec('PRAGMA foreign_keys = ON');
-  runMigrations(db);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS file_accesses (
+      file_id TEXT PRIMARY KEY NOT NULL,
+      team_id TEXT,
+      last_accessed_at TEXT NOT NULL
+    );
+  `);
   return db;
-}
-
-function runMigrations(database: DatabaseSync): void {
-  const version = database.prepare('PRAGMA user_version').get() as { user_version: number };
-  if (version.user_version >= DB_VERSION) return;
-
-  database.exec('BEGIN');
-  try {
-    if (version.user_version < 1) {
-      database.exec(`
-        CREATE TABLE IF NOT EXISTS file_accesses (
-          file_id TEXT PRIMARY KEY NOT NULL,
-          team_id TEXT,
-          last_accessed_at TEXT NOT NULL
-        );
-      `);
-    }
-
-    database.exec(`PRAGMA user_version = ${DB_VERSION}`);
-    database.exec('COMMIT');
-  } catch (err) {
-    database.exec('ROLLBACK');
-    throw err;
-  }
 }
 
 export function markFileAccessed(fileId: string): void {

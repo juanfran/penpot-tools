@@ -20,7 +20,8 @@
     "check": "oxlint --fix-dangerously && oxfmt",
     "check:changed": "node scripts/check-changed.mjs",
     "knip": "pnpm --filter @penpot-tools/converter knip",
-    "typecheck": "pnpm -r --parallel typecheck"
+    "typecheck": "pnpm -r --parallel typecheck",
+    "evals": "pnpm --silent --filter @penpot-tools/evals evals"
   },
   "devDependencies": {
     "@types/node": "^25.5.2",

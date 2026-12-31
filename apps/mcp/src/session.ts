@@ -26,6 +26,8 @@
  * exist. Reset with the runtime (`configureRuntime`, tests).
  */
 
+import type { PenpotSelection } from '@penpot-tools/local-state';
+
 export interface AgentWrite {
   fileId: string;
   /** The page of that write (it existed then). */
@@ -40,16 +42,8 @@ let lastWrite: AgentWrite | undefined;
 /** The last file a call named, and the page it named there. */
 let lastNamed: { fileId: string; pageId?: string } | undefined;
 
-/** The selection as read: its layer and team too (an unreadable state file keeps them). */
-export interface SeenSelection {
-  fileId: string;
-  pageId: string;
-  shapeId?: string;
-  teamId?: string;
-}
-
 /** The viewer selection as last seen, and when it last changed. */
-let viewerSeen: { key: string; at: number; selection: SeenSelection | undefined } | undefined;
+let viewerSeen: { key: string; at: number; selection: PenpotSelection | undefined } | undefined;
 /** A session file found gone (404), said once by the next call. */
 let goneFile: string | undefined;
 let clock = 0;
@@ -60,10 +54,6 @@ const exists = new Set<string>();
 
 /** Now, strictly after every earlier tick (two events in one ms stay ordered). */
 export function intentNow(): number {
-  return tick();
-}
-
-function tick(): number {
   clock = Math.max(Date.now(), clock + 0.001);
   return clock;
 }
@@ -88,7 +78,7 @@ export function noteAgentWrite(
   fileId: string,
   pageId: string | undefined,
   why: AgentWrite['why'],
-  at: number = tick(),
+  at: number = intentNow(),
 ): void {
   // two writes in flight: the one issued last stays the last
   if (lastWrite && lastWrite.fileId !== fileId && lastWrite.at > at) return;
@@ -123,7 +113,7 @@ const stampOf = (iso: string | undefined): number | undefined => {
  * stamps (0 without).
  */
 export function observeViewer(
-  sel: SeenSelection | undefined,
+  sel: PenpotSelection | undefined,
   stamps: { selectionChangedAt?: string; updatedAt?: string } = {},
 ): number {
   const key = sel ? `${sel.fileId}|${sel.pageId}` : '';
@@ -143,7 +133,7 @@ export function observeViewer(
     const stamp = chosen ?? updated;
     viewerSeen = {
       key,
-      at: stamp !== undefined && stamp > viewerSeen.at ? stamp : tick(),
+      at: stamp !== undefined && stamp > viewerSeen.at ? stamp : intentNow(),
       selection,
     };
   }
@@ -151,7 +141,9 @@ export function observeViewer(
 }
 
 /** The viewer selection as last seen, and when it changed (an unreadable state file keeps it). */
-export function lastSeenViewer(): { selection: SeenSelection | undefined; at: number } | undefined {
+export function lastSeenViewer():
+  | { selection: PenpotSelection | undefined; at: number }
+  | undefined {
   return viewerSeen && { selection: viewerSeen.selection, at: viewerSeen.at };
 }
 

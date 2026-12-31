@@ -162,8 +162,8 @@ const topicIndex = (Object.keys(GUIDE_TOPICS) as GuideTopic[])
 
 const WRITE_GUIDE = `# Writing to Penpot (essentials)
 
-This page is enough for most work: write now, and read a topic only for
-something it does not show, or when a refusal names it.
+Enough for most work: write now; read a topic only for what this page does
+not show, or when a refusal names it.
 
 | Intent | Do |
 | --- | --- |
@@ -182,33 +182,33 @@ something it does not show, or when a refusal names it.
 \`\`\`js
 {op:'set', selector:{name:'Buy button'}, props:{fill:'#1f7a4d'}}
 {op:'set', ids:'<text>', props:{text:'New title', fontSize:32, fontWeight:'700', fill:'#111'}}
-{op:'set', ids:'<board>', props:{padding:'16px 24px', gap:'12px', radius:12, opacity:0.9}}
-{op:'set', ids:'<layer>', props:{border:'1px solid #ddd'}}
+{op:'set', ids:'<board>', props:{padding:'16px 24px', gap:'12px', radius:12, border:'1px solid #ddd'}}
 {op:'duplicate', ids:'<item>', name:'Contact'}   // $N = the layers of op N, from 0
-{op:'reorder', ids:'$4', index:-1}               // in a flex board: 0 first, -1 last
+{op:'reorder', ids:'$3', index:-1}               // in a flex board: 0 first, -1 last
 {op:'resize', ids:'<layer>', width:320, height:200}
 {op:'move', ids:'<layer>', x:40, y:80}
 {op:'reparent', ids:'<layer>', parent:'<board>', index:0}
-{op:'rename', ids:'<layer>', name:'Hero'}
-{op:'delete', ids:'<layer>'}
 \`\`\`
 
 ## write_markup import
 
-Inline styles or a \`<style>\` block; no Tailwind, scripts or external CSS. On the page each top-level element with a px width becomes a board; \`target:'<board id>'\` adds them inside one. Flex/grid for structure (\`flex:1\`, \`gap\`, \`padding\`), \`position:absolute\` for overlaps. \`data-name\` on every element. Icons: inline \`<svg>\`. Images: \`<img src>\` (path, URL or data:). Google fonts load.
+Inline styles or a \`<style>\` block; no Tailwind, scripts or external CSS. On the page each top-level element with a px width becomes a board; \`target:'<board id>'\` adds them inside one. Flex/grid for structure, \`position:absolute\` for overlaps. \`data-name\` on every element. Icons: inline \`<svg>\`. Images: \`<img src>\` (path, URL or data:). Google fonts load.
 
 \`\`\`html
 <style>*{box-sizing:border-box}</style>
-<div data-main="Icon / Save" style="display:flex;width:24px;height:24px"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M4 4h16v16H4z" fill="#0af"/></svg></div>
+<div data-main="Icon / Save" style="display:flex;width:24px;height:24px"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M4 4h16v16H4z" fill="var(--color-brand, #0af)"/></svg></div>
 <div data-variants="Button" style="display:flex;gap:16px;padding:16px">
   <div data-main data-variant="Type=Primary, Size=Large" style="display:flex;padding:12px 24px;background:var(--color-brand, #0af)"><span data-name="Label">Save</span></div>
   <div data-main data-variant="Type=Secondary, Size=Large" style="display:flex;padding:12px 24px;border:1px solid #0af"><span data-name="Label">Save</span></div>
 </div>
 <div data-name="Card" style="width:320px;padding:24px;display:flex;flex-direction:column;gap:12px">
+  <h2 data-name="Title" data-typography="Title / M">Coffee</h2>
   <div data-component="Button" data-variant="Type=Primary, Size=Large"><span data-name="Label">Buy</span></div>
 </div>
 \`\`\`
-\`data-main\` makes a component, \`data-variants\` a set, \`data-component\` a copy (its children, by \`data-name\`, override texts and colours).
+\`data-main\` makes a component, \`data-variants\` a set, \`data-component\` a copy: its children, by \`data-name\`, override texts and colours, and a nested \`data-component\` swaps that part.
+
+A design people will edit has colour tokens (icons too), a text style per kind of text (first \`library\` {op:'add-typography', name:'Title / M', fontFamily, fontWeight, fontSize, lineHeight}), and a component for what repeats, with variants for its states (nav item: Active / Inactive).
 
 ## write_markup patch
 
@@ -224,7 +224,7 @@ Send the first line of what you read (\`<!-- penpot … -->\`) and only the elem
 
 ## Every write
 
-Answers \`writeId\` (\`undo({writeId})\` reverts it), a diff and warnings: read them. All its ops or none: a refused one (\`isError\`) wrote nothing and says what to fix. \`dryRun:true\` only plans. Refused because someone else changed what you touch: read it again. Layer ids are shown as their last 8 characters.
+Answers \`writeId\` (\`undo({writeId})\` reverts it), a diff and warnings: read them. All its ops or none: a refused one (\`isError\`) wrote nothing and says what to fix. \`dryRun:true\` only plans. Layer ids are shown as their last 8 characters.
 
 ## Topics, only if needed (\`guide({topic})\`)
 
@@ -1181,11 +1181,20 @@ export function seeLine(uris: readonly string[]): string {
 
 export function registerGuideResources(server: McpServer, options: { writable: boolean }): void {
   const served = new Map<string, () => string>();
-  const text = (uri: string, body: () => string) => {
+  const resource = (
+    name: string,
+    uri: string,
+    title: string,
+    description: string,
+    body: () => string,
+  ) => {
     served.set(uri, body);
-    return async () => ({
-      contents: [{ uri, mimeType: 'text/markdown', text: body() }],
-    });
+    server.registerResource(
+      name,
+      uri,
+      { title, description, mimeType: 'text/markdown' },
+      async () => ({ contents: [{ uri, mimeType: 'text/markdown', text: body() }] }),
+    );
   };
   // the same texts as a tool, for clients that cannot read resources
   server.registerTool(
@@ -1205,78 +1214,49 @@ export function registerGuideResources(server: McpServer, options: { writable: b
       return ok(served.get(uri)!());
     }),
   );
-  server.registerResource(
+  resource(
     'convert-guide',
     'penpot://convert-guide',
-    {
-      title: 'Converting Penpot designs to code',
-      description: 'Framework detection, semantic tags, tokens, images — for get_html output.',
-      mimeType: 'text/markdown',
-    },
-    text('penpot://convert-guide', () => CONVERT_GUIDE),
+    'Converting Penpot designs to code',
+    'Framework detection, semantic tags, tokens, images — for get_html output.',
+    () => CONVERT_GUIDE,
   );
   const topic = (t: GuideTopic) => {
     const uri = `penpot://guide/${t}`;
-    server.registerResource(
-      `guide-${t}`,
-      uri,
-      {
-        title: GUIDE_TOPICS[t].title,
-        description: GUIDE_TOPICS[t].when,
-        mimeType: 'text/markdown',
-      },
-      text(uri, () => GUIDES[t]),
-    );
+    resource(`guide-${t}`, uri, GUIDE_TOPICS[t].title, GUIDE_TOPICS[t].when, () => GUIDES[t]);
   };
   // find and get_html take selectors in read-only mode too
   topic('selectors');
   if (!options.writable) return;
-  server.registerResource(
+  resource(
     'write-guide',
     'penpot://write-guide',
-    {
-      title: 'Writing to Penpot',
-      description:
-        'Read first, and enough for most work: which tool, examples to copy, the topic index.',
-      mimeType: 'text/markdown',
-    },
-    text('penpot://write-guide', () => WRITE_GUIDE),
+    'Writing to Penpot',
+    'Read first, and enough for most work: which tool, examples to copy, the topic index.',
+    () => WRITE_GUIDE,
   );
   for (const t of Object.keys(GUIDES) as GuideTopic[]) if (t !== 'selectors') topic(t);
   for (const t of FULL_TOPICS) {
     const uri = `penpot://guide/${t}-full`;
-    server.registerResource(
+    resource(
       `guide-${t}-full`,
       uri,
-      {
-        title: `${GUIDE_TOPICS[t].title}: every rule`,
-        description: `Only when penpot://guide/${t} is not enough.`,
-        mimeType: 'text/markdown',
-      },
-      text(uri, () => FULL_GUIDES[`${t}-full`]),
+      `${GUIDE_TOPICS[t].title}: every rule`,
+      `Only when penpot://guide/${t} is not enough.`,
+      () => FULL_GUIDES[`${t}-full`],
     );
   }
-  server.registerResource(
+  resource(
     'supported-css',
     'penpot://supported-css',
-    {
-      title: 'CSS accepted by write_markup',
-      description: "Patch vs import, generated from the writer's own tables.",
-      mimeType: 'text/markdown',
-    },
-    text('penpot://supported-css', supportedCssMarkdown),
+    'CSS accepted by write_markup',
+    "Patch vs import, generated from the writer's own tables.",
+    supportedCssMarkdown,
   );
   for (const tool of Object.keys(OP_SPECS) as OpsTool[]) {
     const uri = `penpot://ops/${tool}`;
-    server.registerResource(
-      `ops-${tool}`,
-      uri,
-      {
-        title: `${tool} op fields`,
-        description: `Fields of every ${tool} op.`,
-        mimeType: 'text/markdown',
-      },
-      text(uri, () => opsHelp(tool)),
+    resource(`ops-${tool}`, uri, `${tool} op fields`, `Fields of every ${tool} op.`, () =>
+      opsHelp(tool),
     );
   }
 }

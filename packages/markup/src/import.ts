@@ -24,6 +24,7 @@ import {
 } from '@penpot-tools/html-to-penpot';
 import { cssVarIdent } from '@penpot-tools/converter/tokens';
 import {
+  PX_TYPES,
   appliableAttrs,
   assignGridCell,
   type GridCellPlace,
@@ -40,6 +41,7 @@ import {
   tokensInScope,
   TOKEN_TYPE_INFO,
   type Change,
+  type LinkReport,
   type LinkMatchingOptions,
   type ReplicaFile,
   type TokenAttr,
@@ -171,16 +173,6 @@ export function tokenCatalogOf(file: ReplicaFile): TokenCatalog {
       appliableAttrs(attrs as TokenAttr[], shape, parentHasLayout),
   };
 }
-
-const PX_TYPES = new Set([
-  'spacing',
-  'sizing',
-  'dimensions',
-  'border-radius',
-  'stroke-width',
-  'font-size',
-  'letter-spacing',
-]);
 
 /**
  * A resolved typography token as the CSS declarations it stands for (what
@@ -978,46 +970,57 @@ async function importWithInstances(
   };
 }
 
-const KIND_LABEL: Record<string, string> = {
-  color: 'colour',
-  radius: 'radius',
-  spacing: 'spacing',
-  'stroke-width': 'stroke width',
-  typography: 'typography',
-  'font-size': 'font size',
-};
+const MAX_UNLINKED = 6;
 
 /**
- * One line for an import written without `tokenize`: how many literal values
- * of the new layers equal a token of the file (or a library colour /
- * typography), by kind: what `tokenize: true` would have linked
+ * One line on the token links of an import written without `tokenize`: how
+ * many properties of the new layers are linked, and which literal values equal
+ * a token of the file (or a library colour / typography) and are not
  * (link-matching on the planned result, nothing written). Undefined when
- * none would be.
+ * there is neither.
  */
-export function tokenizeHint(
+export function tokenLinksLine(
   file: ReplicaFile,
   pageId: Uuid,
   plan: Pick<WritePlan, 'changes' | 'intents' | 'rootIds'>,
   opts: LinkMatchingOptions = {},
 ): string | undefined {
   if (!plan.rootIds.length) return undefined;
-  let linked;
+  let link: LinkReport;
+  let bound = 0;
   try {
     const post = simulate(file, plan.changes, plan.intents ? { intents: plan.intents } : {}).post;
-    linked = planLinkMatching(post, { pageId, shapeIds: [...plan.rootIds] }, opts).link.linked;
+    link = planLinkMatching(post, { pageId, shapeIds: [...plan.rootIds] }, opts).link;
+    const objects = pageObjects(post, pageId);
+    const count = (id: Uuid): void => {
+      const s = objects[id];
+      if (!s) return;
+      bound += Object.keys(s.appliedTokens ?? {}).length;
+      s.shapes?.forEach(count);
+    };
+    plan.rootIds.forEach(count);
   } catch {
     return undefined;
   }
-  if (!linked.length) return undefined;
-  const by = new Map<string, number>();
-  for (const l of linked) {
-    const k = KIND_LABEL[l.kind ?? ''] ?? 'other';
-    by.set(k, (by.get(k) ?? 0) + 1);
+  const unlinked = link.linked;
+  const unsure = link.skipped.length
+    ? `; ${link.skipped.length} more match in part or match several`
+    : '';
+  if (!unlinked.length) {
+    return bound || unsure
+      ? `tokens: ${bound} properties linked${unsure || ', no other value equals a token'}`
+      : undefined;
   }
-  const parts = [...by]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([k, n]) => `${k} ×${n}`);
-  const lib = linked.some((l) => !l.to.startsWith('{'));
-  const n = linked.length;
-  return `${n} value${n === 1 ? '' : 's'} equal${n === 1 ? 's' : ''} ${lib ? 'tokens or library styles' : 'tokens'} of the file (${parts.join(', ')}): tokenize:true would link them`;
+  // the same value on several layers is one thing to fix
+  const by = new Map<string, Set<string>>();
+  for (const l of unlinked) {
+    const k = `${l.what} = ${l.to}`;
+    by.set(k, (by.get(k) ?? new Set()).add(`"${l.name}"`));
+  }
+  const rows = [...by].map(([k, names]) => {
+    const n = [...names];
+    return `${k} on ${n.slice(0, 3).join(', ')}${n.length > 3 ? ` +${n.length - 3}` : ''}`;
+  });
+  const more = rows.length > MAX_UNLINKED ? `; +${rows.length - MAX_UNLINKED} more` : '';
+  return `tokens: ${bound} properties linked; not linked though equal to a token or library style: ${rows.slice(0, MAX_UNLINKED).join('; ')}${more} (tokens {op:'link-matching', ids} links them)${unsure}`;
 }

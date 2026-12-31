@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getPenpotBase } from './penpot-api.ts';
+import { getPenpotBase } from './state.ts';
 
 describe('getPenpotBase', () => {
   let dir: string;

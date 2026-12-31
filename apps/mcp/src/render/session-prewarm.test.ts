@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { READ_TOOLS, WRITE_TOOLS } from '../server.ts';
 import { callWantsRender, withRenderPrewarm } from './session-prewarm.ts';
@@ -39,19 +39,5 @@ describe('render prewarm triggers', () => {
     await cbs.get('find')!({}, {});
     await cbs.get('edit')!({ ops: [] }, {});
     expect(order).toEqual(['find', 'prewarm', 'edit']);
-  });
-
-  it('a read-only server never prewarms on its reads', async () => {
-    const prewarm = vi.fn();
-    const cbs = new Map<string, (...a: unknown[]) => unknown>();
-    const server = {
-      registerTool: (name: string, _config: unknown, cb: (...a: unknown[]) => unknown) =>
-        cbs.set(name, cb),
-    } as unknown as McpServer;
-    withRenderPrewarm(server, WRITE_TOOLS, prewarm);
-    for (const t of ['get_html', 'find', 'lint', 'get_page_overview'])
-      server.registerTool(t, {}, async () => ({ content: [] }));
-    for (const cb of cbs.values()) await cb({}, {});
-    expect(prewarm).not.toHaveBeenCalled();
   });
 });

@@ -11,18 +11,12 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  componentFullName,
-  componentsOf,
-  PenpotClient,
-  type ReplicaFile,
-  type Uuid,
-} from '@penpot-tools/penpot-edit';
+import { PenpotClient, type ReplicaFile, type Uuid } from '@penpot-tools/penpot-edit';
 import { conformanceEnv } from '@penpot-tools/penpot-edit/testing';
 import { closeTextMeasurer } from '@penpot-tools/penpot-text';
 import { main } from './main.ts';
 import type { Runtime } from './runtime.ts';
-import { FIXTURES } from './test-helpers.ts';
+import { components, FIXTURES, subtree } from './test-helpers.ts';
 
 type Rec = Record<string, any>;
 const cfg = conformanceEnv();
@@ -116,17 +110,7 @@ describe.skipIf(!cfg.enabled)('penpot-tools CLI (live)', () => {
     expect(r1.code, r1.out + r1.err).toBe(0);
     expect(r1.json.icons.created).toEqual(['Icons / circle-check', 'Icons / home', 'Icons / star']);
     const f1 = await fresh();
-    const comps = (f: ReplicaFile) =>
-      Object.values(componentsOf(f))
-        .filter((c) => !c.deleted)
-        .map((c) => ({
-          id: c.id,
-          name: componentFullName(c),
-          main: c.mainInstanceId,
-          page: c.mainInstancePage,
-        }))
-        .sort((a, b) => a.name.localeCompare(b.name));
-    const before = comps(f1);
+    const before = components(f1);
     expect(before.map((c) => c.name)).toEqual([
       'Icons / circle-check',
       'Icons / home',
@@ -160,19 +144,18 @@ describe.skipIf(!cfg.enabled)('penpot-tools CLI (live)', () => {
       unchanged: ['Icons / circle-check', 'Icons / star'],
     });
     const f3 = await fresh();
-    expect(comps(f3)).toEqual(before);
+    expect(components(f3)).toEqual(before);
     const pageId = before[0]!.page;
-    const objs = (f: ReplicaFile) =>
-      f.data.pagesIndex[pageId]!.objects as unknown as Record<string, Rec>;
-    const tree = (f: ReplicaFile, id: string): Rec[] => {
-      const s = objs(f)[id]!;
-      return [s, ...((s['shapes'] as string[]) ?? []).flatMap((c) => tree(f, c))];
-    };
     for (const c of before) {
       if (c.name === 'Icons / home') {
-        expect(tree(f3, c.main).map((s) => s['type'])).toEqual(['frame', 'path', 'rect', 'rect']);
+        expect(subtree(f3, pageId, c.main).map((s) => s['type'])).toEqual([
+          'frame',
+          'path',
+          'rect',
+          'rect',
+        ]);
       } else {
-        expect(tree(f3, c.main)).toEqual(tree(f1, c.main));
+        expect(subtree(f3, pageId, c.main)).toEqual(subtree(f1, pageId, c.main));
       }
     }
     // and one more run is a no-op again (what is stored compares equal to the source)

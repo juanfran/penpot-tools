@@ -16,7 +16,7 @@ import {
   type WritePlan,
 } from '@penpot-tools/penpot-edit';
 import { fontCatalog, type EngineContext } from '../../runtime.ts';
-import { fail, ok, type ToolResult } from '../result.ts';
+import { fail, ok, textOf, type ToolResult } from '../result.ts';
 import { targetLine, type Target } from '../target.ts';
 import { removalCheck, removedLayers } from './bulk-guard.ts';
 import { runWrite } from './run.ts';
@@ -36,12 +36,6 @@ export interface LibraryMainCall {
   screenshot?: boolean;
   basedOn?: number;
 }
-
-const textOf = (r: ToolResult) =>
-  r.content
-    .filter((c) => c.type === 'text')
-    .map((c) => (c as { text: string }).text)
-    .join('\n');
 
 export async function updateLibraryMain(call: LibraryMainCall): Promise<ToolResult> {
   const { ctx, file, pageId, libraries, copyId, libraryId } = call;

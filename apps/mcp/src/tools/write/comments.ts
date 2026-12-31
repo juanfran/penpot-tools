@@ -54,7 +54,14 @@ import {
 } from '../target.ts';
 import { assertOps, opNames, OpsInputError } from './op-specs.ts';
 import { opSchema, WRITE_ANNOTATIONS, writeCommon } from './schemas.ts';
-import { excerpt, journalComments, sortByDate, type CommentStep } from './comments-undo.ts';
+import {
+  excerpt,
+  journalComments,
+  restoreThreadStep,
+  sortByDate,
+  state,
+  type CommentStep,
+} from './comments-undo.ts';
 
 const COMMENT_OPS = opNames('comments');
 /** Penpot's limit on a comment's content (`comment-max-length`). */
@@ -148,7 +155,7 @@ export function registerCommentsTool(server: McpServer): void {
   );
 }
 
-export function footer(writeId: string): string {
+function footer(writeId: string): string {
   return `writeId ${writeId} · to take back: undo({writeId: "${writeId}"}) (a deleted comment comes back as a new one)`;
 }
 
@@ -489,7 +496,7 @@ class CommentSession {
         const body = await this.body(op['text'], op['mentions'], i, base.warnings);
         const ref = `#${c.thread.seqn}.${c.n}`;
         const prevContent = this.contents.get(c.comment.id) ?? c.comment.content;
-        const was = excerpt(previousBody(prevContent).text);
+        const was = excerpt(prevContent);
         this.contents.set(c.comment.id, body.content);
         return {
           ...base,
@@ -521,7 +528,7 @@ class CommentSession {
         await this.mine(c.comment.ownerId, `comment ${ref}`, i);
         this.count(c.thread.id, c.thread, -1);
         const content = this.contents.get(c.comment.id) ?? c.comment.content;
-        const was = excerpt(previousBody(content).text);
+        const was = excerpt(content);
         return {
           ...base,
           pageId: c.thread.pageId,
@@ -562,23 +569,7 @@ class CommentSession {
             await deleteCommentThread(token, thread.id);
             return {
               line: `thread ${t.name()} deleted with its ${many}`,
-              ...(row && {
-                inverse: {
-                  op: 'restore-thread' as const,
-                  threadId: thread.id,
-                  seqn: row.seqn,
-                  pageId: row.pageId,
-                  position: row.position,
-                  frameId: row.frameId ?? ROOT_ID,
-                  resolved: row.isResolved,
-                  comments: sortByDate(list).map((c) => ({
-                    id: c.id,
-                    content: c.content,
-                    ownerId: c.ownerId,
-                    ...(c.ownerFullname ? { ownerName: c.ownerFullname } : {}),
-                  })),
-                },
-              }),
+              ...(row && { inverse: restoreThreadStep(row, sortByDate(list)) }),
             };
           },
         };
@@ -680,19 +671,8 @@ class CommentSession {
   }
 }
 
-const state = (resolved: boolean) => (resolved ? 'resolved' : 'open');
-
 const mentionTag = (names: string[]) =>
   names.length ? ` · mentions ${names.map((n) => `@${n}`).join(' ')}` : '';
-
-/** A comment's content as `edit` fields that write it back: `@Name` in text + `mentions` ids. */
-export function previousBody(content: string): { text: string; mentions: string[] } {
-  const mentions = [...content.matchAll(/@\[[^\]]*\]\(([^)]*)\)/g)].map((m) => m[1]!);
-  return {
-    text: content.replace(/@\[([^\]]*)\]\([^)]*\)/g, '@$1'),
-    mentions: [...new Set(mentions)],
-  };
-}
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

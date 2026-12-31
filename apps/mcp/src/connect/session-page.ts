@@ -6,7 +6,7 @@ let current: Promise<ConnectServer> | null = null;
 
 /** Open the page in the user's browser. `opened`: the system was asked to. */
 export async function openConnectPage(
-  onConnected: (c: Connected) => void = () => {},
+  onConnected: (c: Connected) => void,
 ): Promise<{ url: string; opened: boolean }> {
   current ??= startConnectServer({
     onConnected,

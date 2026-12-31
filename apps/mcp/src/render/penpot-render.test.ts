@@ -13,7 +13,6 @@ import {
   isMeaningfulFailure,
   layoutObjects,
   limitText,
-  renderLimit,
   paintOrder,
   parsePenpotLocation,
   parseViewBox,
@@ -255,7 +254,7 @@ describe('fitToMaxSize', () => {
   });
 
   it('shrinks to the largest side', () => {
-    const r = fitToMaxSize(400, 300, 1, 200);
+    const r = fitToMaxSize(400, 300, 1, { width: 200, height: 200 });
     expect(r.pixelWidth).toBe(200);
     expect(r.pixelHeight).toBe(150);
     expect(r.effectiveScale).toBeCloseTo(0.5);
@@ -270,18 +269,9 @@ describe('fitToMaxSize', () => {
     expect([tall.pixelWidth, tall.pixelHeight]).toEqual([267, 2000]);
   });
 
-  it('caps from the options: maxSize bounds both axes, the smaller cap wins per axis', () => {
-    expect(renderLimit({})).toBeUndefined();
-    expect(renderLimit({ maxSize: 200 })).toEqual({ width: 200, height: 200 });
-    expect(renderLimit({ maxWidth: 800, maxHeight: 2000 })).toEqual({ width: 800, height: 2000 });
-    expect(renderLimit({ maxSize: 500, maxWidth: 800 })).toEqual({ width: 500, height: 500 });
-    expect(renderLimit({ maxHeight: 300 })).toEqual({ height: 300 });
-  });
-
   it('the shrink note names the options the caller set', () => {
-    expect(limitText({ maxSize: 200 })).toBe('maxSize 200');
     expect(limitText({ maxWidth: 800, maxHeight: 2000 })).toBe('maxWidth 800 × maxHeight 2000');
-    expect(limitText({ maxSize: 500, maxHeight: 300 })).toBe('maxSize 500 × maxHeight 300');
+    expect(limitText({ maxHeight: 300 })).toBe('maxHeight 300');
     expect(limitText({})).toBe('the size caps');
   });
 

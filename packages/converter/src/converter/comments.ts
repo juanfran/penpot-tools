@@ -140,7 +140,7 @@ export interface CommentTransport {
   getComments(threadId: string): Promise<Comment[]>;
 }
 
-/** Reject with an error/** Reject with `CommentsTimeoutError` when `promise` takes longer than `ms`. */
+/** Reject when `promise` takes longer than `ms`. */
 export function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {

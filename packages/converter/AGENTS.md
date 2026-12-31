@@ -54,7 +54,7 @@ All styling is emitted as inline `style=` attributes.
 | Flag                      | Meaning                                                                                                                                                                                                                   |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `_parentIsLayout`         | Parent is flex/grid; child emits `width/height: 100%` (or injected px via `_parentLayoutItemStyles`)                                                                                                                      |
-| `_parentLayoutItemStyles` | Layout-item / grid-cell styles merged onto the child directly (replaces the old wrapper div)                                                                                                                              |
+| `_parentLayoutItemStyles` | Layout-item / grid-cell styles merged onto the child directly                                                                                                                              |
 | `_parentIsLayoutAutoW/H`  | Child emits explicit `width/height: Npx` instead of 100% (auto sizing, absolute items)                                                                                                                                    |
 | `_forceRelative`          | Emit `position: relative` (grid children, export root)                                                                                                                                                                    |
 | `_isCanvasTopLevel`       | Direct child of root frame; use `translate()` for position                                                                                                                                                                |
@@ -90,13 +90,7 @@ Read a shape's position and size through `shapeBox` (`utils/geometry.ts`), never
 
 Penpot stores flex children in Z-order (back-to-front). For `row` and `column` directions the array is reversed before rendering. For `row-reverse` and `column-reverse` the array is used as-is (Penpot already stores them in visual order), and the CSS `flex-direction` emitted is `row` / `column` (not `-reverse`).
 
-## Flex / grid child sizing pattern
-
-Layout-item / grid-cell styles (sizing, margin, `align-self`, `z-index`, `grid-row/column-start`, `layoutItemAbsolute`) are merged directly onto the child's own `data-id` div via `ctx._parentLayoutItemStyles`. No wrapper div is emitted.
-
-```html
-<div data-id="…" data-type="frame" style="width: 240px; height: 50px; display: flex; …">…</div>
-```
+## Flex / grid child sizing
 
 `resolvePositionOutput` reads `_parentLayoutItemStyles` and skips emitting its own `width: 100%` / `height: 100%` when the layout-item styles already declare `width:` / `height:`. For `layoutItemAbsolute` items, `layoutItemSizingStyle` is skipped entirely and the child emits its own explicit px via the `autoW`/`autoH` path.
 

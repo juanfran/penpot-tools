@@ -36,13 +36,9 @@ const EDIT_OPS = opNames('edit');
  * run): a duplicate's copies then say where they landed (`at x,y w×h`, and
  * their place among the items of a layout).
  */
-export function formatOpResults(
-  plan: EditPlan,
-  file?: ReplicaFile,
-  written?: ReplicaFile,
-): string[] {
+function formatOpResults(plan: EditPlan, file: ReplicaFile, written?: ReplicaFile): string[] {
   const out: string[] = [];
-  const page = (id: string) => (file ? `"${pageName(file, id)}" ${id}` : id);
+  const page = (id: string) => `"${pageName(file, id)}" ${id}`;
   const r2 = (n: number) => Math.round(n * 100) / 100;
   const at = (id: string, pageId: string | undefined) => {
     if (!written) return '';
@@ -84,7 +80,7 @@ export function formatOpResults(
  * deleted on one page and created on the other: one `↕` line per moved
  * root instead (`+N inside`).
  */
-export function foldPageMoves(plan: EditPlan): (diff: readonly DiffEntry[]) => DiffEntry[] {
+function foldPageMoves(plan: EditPlan): (diff: readonly DiffEntry[]) => DiffEntry[] {
   const roots = new Set(
     plan.results.flatMap((r) => (r.op === 'move-to-page' ? r.created : []) as string[]),
   );
@@ -142,7 +138,6 @@ async function cloneMedia(
   media: Readonly<Record<string, string>>,
 ): Promise<Record<string, string>> {
   const call = rpcOf(ctx);
-  if (!call) throw new Error('this Penpot client cannot clone media between files');
   const out: Record<string, string> = {};
   for (const [placeholder, id] of Object.entries(media)) {
     const m = await call<{ id: string }>('clone-file-media-object', {
@@ -287,9 +282,7 @@ async function copyToFile(
   const token = await requireWriteToken(t.fileId);
   const tctx = await engine(token);
   const target = await tctx.store.get(t.fileId as never);
-  const libraries = tctx.client.getFileLibraries
-    ? (await fileLibraries(tctx.client as never, t.fileId as Uuid)).map((l) => l.id as string)
-    : [];
+  const libraries = (await fileLibraries(tctx.client, t.fileId as Uuid)).map((l) => l.id as string);
   const sameTeam = !!source.teamId && source.teamId === target.teamId;
   const catalog = sameTeam ? undefined : await fontCatalog(tctx, target.teamId);
   const planOp = withoutGuardFields(op);

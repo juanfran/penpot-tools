@@ -64,9 +64,18 @@ export interface Runtime {
   render?: RenderFn;
   /** Lock options for writes (tests point them to a temp dir). */
   lock?: LockOptions;
-  /** Layout pass options for writes (tests: a fake text measurer, or `false`). Default: penpot-text against the instance. */
-  layout?: LayoutPassOptions | false;
 }
+
+/** The values of a command, from its option table (as `parseArgs` gives them). */
+export type OptionValues<
+  O extends Record<string, { type: 'string' | 'boolean'; multiple?: boolean }>,
+> = {
+  -readonly [K in keyof O]?: O[K]['type'] extends 'boolean'
+    ? boolean
+    : O[K] extends { multiple: true }
+      ? string[]
+      : string;
+};
 
 /** Bad invocation: exit code 2, usage hint. */
 export class UsageError extends Error {
@@ -78,10 +87,7 @@ export class UsageError extends Error {
 
 /** Expected failure with a readable message: exit code 1. */
 export class CliError extends Error {
-  constructor(
-    message: string,
-    readonly exitCode = 1,
-  ) {
+  constructor(message: string) {
     super(message);
     this.name = 'CliError';
   }
@@ -167,8 +173,7 @@ export class Context {
   }
 
   /** What `executeWrite` re-lays out with: texts the layout resizes are measured with penpot-text. */
-  get layout(): LayoutPassOptions | false {
-    if (this.rt.layout !== undefined) return this.rt.layout;
+  get layout(): LayoutPassOptions {
     const baseUrl = this.baseUrl;
     const token = this.getToken();
     // a text in the file's team font is measured with it (not the fallback)
@@ -197,6 +202,18 @@ export class Context {
       this.journalInstance = new Journal(dir ? { dir: this.path(dir) } : {});
     }
     return this.journalInstance;
+  }
+
+  /** What every command that writes passes to the engine. */
+  writeArgs(v: { 'dry-run'?: boolean }) {
+    return {
+      client: this.client,
+      store: this.store,
+      journal: this.journal,
+      layout: this.layout,
+      dryRun: !!v['dry-run'],
+      ...(this.rt.lock ? { lock: this.rt.lock } : {}),
+    };
   }
 
   async file(fileId: string): Promise<ReplicaFile> {

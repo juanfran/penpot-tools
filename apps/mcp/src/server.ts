@@ -26,11 +26,11 @@ import {
   type DesignCommentsResult,
 } from './comments.ts';
 import { threadsInScope } from '@penpot-tools/converter/comments';
-import { prepareOutputPath, saveBytes, saveScreenshot } from './screenshot.ts';
+import { prepareOutputPath, saveBytes } from './screenshot.ts';
 import { exportTokens, pageTokensCss } from './tokens-export.ts';
 import { unlinkedSourceNote } from './tools/token-source-note.ts';
 import { encodeRaster, RASTER_MIME, rasterFormatOf, type RasterFormat } from './render/encode.ts';
-import { requireSelection, requireToken, type McpSelection } from './state.ts';
+import { requireToken, type McpSelection } from './state.ts';
 import { sessionWhy } from './call-notices.ts';
 import { registerGuideResources } from './resources.ts';
 import { withRenderPrewarm } from './render/session-prewarm.ts';
@@ -175,15 +175,6 @@ function opsHint(keys: readonly PropertyKey[], accepted: readonly string[]): str
   return onOps.length ? ` (put ${onOps.join(', ')} on each op)` : '';
 }
 
-function isRawShape(v: unknown): v is z.ZodRawShape {
-  return (
-    !!v &&
-    typeof v === 'object' &&
-    !(v instanceof z.ZodType) &&
-    Object.values(v).every((x) => x instanceof z.ZodType)
-  );
-}
-
 /**
  * Every tool handler must be wrapped in `guard` (error mapping, engine
  * notices): registering one that is not throws, so a new tool cannot skip it.
@@ -208,17 +199,11 @@ function withStrictArgs(server: McpServer): void {
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
   (server as { registerTool: unknown }).registerTool = (
     name: string,
-    config: { inputSchema?: unknown },
+    config: { inputSchema: z.ZodRawShape },
     cb: unknown,
   ) => {
-    if (isRawShape(config.inputSchema)) recordToolArgs(name, Object.keys(config.inputSchema));
-    return register(
-      name,
-      isRawShape(config.inputSchema)
-        ? { ...config, inputSchema: strictArgs(config.inputSchema) }
-        : config,
-      cb,
-    );
+    recordToolArgs(name, Object.keys(config.inputSchema));
+    return register(name, { ...config, inputSchema: strictArgs(config.inputSchema) }, cb);
   };
 }
 
@@ -348,10 +333,6 @@ export function createServer(opts: CreateServerOptions): McpServer {
 }
 
 /**
- * An outlined get_html keeps the design comments' header (counts) only:
- * each part's code carries the threads on it.
- */
-/**
  * The whole answer's size for the outline. Code over maxChars is left
  * unformatted, so its length is a lower bound (formatting adds 3–35 %): for a
  * layer, its unformatted code is swapped for the export's own model of the
@@ -376,6 +357,10 @@ function wholeSize(
   return { total: Math.max(length, length - raw + modelled) };
 }
 
+/**
+ * An outlined get_html keeps the design comments' header (counts) only:
+ * each part's code carries the threads on it.
+ */
 function commentCount(comments: string): string {
   const head = /\n## Design comments[^\n]*(\n_[^\n]*_)?/.exec(comments)?.[0] ?? '';
   return head && !head.includes('_') ? `${head}\n_With each part's code, or get_comments._` : head;
@@ -416,9 +401,14 @@ function registerReadTools(server: McpServer): void {
       const viewer = await viewerNow();
       const session = w ? sessionLine(w, viewer.selection, viewer.at) : '';
       // (an unreadable state file: the selection last seen, as every call)
-      if (!w && !viewer.selection) await requireSelection();
       const sel = viewer.selection;
-      if (!sel) return ok(`no viewer selection${session}`);
+      if (!sel) {
+        if (!w)
+          throw new Error(
+            'No active selection: nothing is open in the penpot-tools viewer. Pass fileId/pageId (list_files lists the files).',
+          );
+        return ok(`no viewer selection${session}`);
+      }
       // No token yet: the selection is still worth returning.
       const status = await engine().then(
         (ctx) => fileStatus(ctx, sel.fileId),
@@ -696,7 +686,6 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
         text =
           (inlineChars ? switched(inlineChars, inlineAtLeast) : '') +
           code.describe({
-            includeFontsCss: needFontsCss,
             fontsCss,
             notes: !notesSent,
             comments: around,
@@ -1061,14 +1050,10 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
           : shapeId
             ? `shape ${shapeId}`
             : `page ${resolved.pageId}`;
-      const bytes =
-        format === 'png'
-          ? undefined
-          : await encodeRaster(Buffer.from(shot.output.base64, 'base64'), format);
+      const png = Buffer.from(shot.output.base64, 'base64');
+      const bytes = format === 'png' ? undefined : await encodeRaster(png, format);
       if (savePath !== undefined) {
-        const saved = bytes
-          ? await saveBytes(bytes, savePath, { overwrite, extensions })
-          : await saveScreenshot(shot.output, savePath, { overwrite });
+        const saved = await saveBytes(bytes ?? png, savePath, { overwrite, extensions });
         return ok(
           `${resolved.note ? `note: ${resolved.note}\n` : ''}${what} saved to ${saved.path}: ${shot.output.pixelWidth}×${shot.output.pixelHeight} px ${format}, ${saved.bytes} bytes. ${shot.caption}`,
         );

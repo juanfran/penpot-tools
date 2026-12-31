@@ -130,7 +130,7 @@ describe('pageOverviewText', () => {
     expect(lines(out)[0]).toBe('# Page "Page 1" page-1 · file file-1 · revn 7 · 6 layers');
     expect(out).toContain('Types: frame 2, rect 2, text 1, image 1');
     expect(out).toContain('Repeated names: Button ×2');
-    expect(out).toContain('Text styles (font size/weight ×texts): Work Sans ×1');
+    expect(out).toMatch(/Text styles .*: Work Sans ×1 \(Heading\)/);
     expect(out).toContain('Tokens (most used): radius.m (radius) ×1');
     expect(out).toContain('## Layers: 6 of 6');
     expect(lines(out).filter((l) => /^ *- /.test(l))).toEqual([
@@ -184,7 +184,7 @@ describe('pageOverviewText', () => {
   });
 
   it('filters by type and scope, including media IDs for image results', () => {
-    const images = buildPageOverview(page, 'file-1', 'page-1', { types: ['image'] });
+    const images = buildPageOverview(page, { types: ['image'] });
     expect(images.matches).toEqual([
       expect.objectContaining({ id: 'photo', type: 'image', mediaId: 'media-1' }),
     ]);
@@ -192,7 +192,7 @@ describe('pageOverviewText', () => {
       'media media-1 · photo',
     );
 
-    const scoped = buildPageOverview(page, 'file-1', 'page-1', {
+    const scoped = buildPageOverview(page, {
       scopeId: 'sidebar',
       types: ['rect'],
     });
@@ -219,7 +219,7 @@ describe('pageOverviewText', () => {
   });
 
   it('caps matches and reports truncation', () => {
-    const out = buildPageOverview(page, 'file-1', 'page-1', {
+    const out = buildPageOverview(page, {
       types: ['rect'],
       maxResults: 1,
     });

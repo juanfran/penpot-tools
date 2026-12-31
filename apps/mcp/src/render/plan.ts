@@ -339,7 +339,7 @@ export function pageRegionIn(page: Box, bounds: Box): Box | undefined {
 }
 
 export interface FitResult {
-  /** Factor applied on top of `scale` so the PNG fits `maxSize` (≤ 1). */
+  /** Factor applied on top of `scale` so the PNG fits its caps (≤ 1). */
   fit: number;
   /** Device pixels per design px of the output. */
   effectiveScale: number;
@@ -347,13 +347,15 @@ export interface FitResult {
   pixelHeight: number;
 }
 
-/** Caps on the PNG, in device px: one for both sides, or one per axis. */
-export type RenderLimit = number | { width?: number; height?: number };
+/** Caps on the PNG, in device px: each axis on its own. */
+export interface RenderLimit {
+  width?: number;
+  height?: number;
+}
 
 /**
  * Output size for a `width`×`height` design-px box at `scale`, shrunk to fit
- * `limit` (a number: the largest side; `{width, height}`: each axis on its
- * own; device px). Throws `too-large` past the PNG limits.
+ * `limit`. Throws `too-large` past the PNG limits.
  */
 export function fitToMaxSize(
   width: number,
@@ -366,8 +368,7 @@ export function fitToMaxSize(
   }
   const fullW = width * scale;
   const fullH = height * scale;
-  const capW = typeof limit === 'number' ? limit : limit?.width;
-  const capH = typeof limit === 'number' ? limit : limit?.height;
+  const { width: capW, height: capH } = limit ?? {};
   const fit = Math.min(1, capW && capW > 0 ? capW / fullW : 1, capH && capH > 0 ? capH / fullH : 1);
   const pixelWidth = Math.max(1, Math.round(fullW * fit));
   const pixelHeight = Math.max(1, Math.round(fullH * fit));
@@ -386,31 +387,16 @@ export function fitToMaxSize(
 
 /** The size caps a caller can set on a render, in device px. */
 export interface RenderCaps {
-  /** Largest side. */
-  maxSize?: number;
   maxWidth?: number;
   maxHeight?: number;
 }
 
-/** The PNG caps of `caps`: per axis, the smaller of `maxSize` and `maxWidth` / `maxHeight`. */
-export function renderLimit(caps: RenderCaps): RenderLimit | undefined {
-  const min = (a?: number, b?: number) =>
-    a === undefined ? b : b === undefined ? a : Math.min(a, b);
-  const width = min(caps.maxSize, caps.maxWidth);
-  const height = min(caps.maxSize, caps.maxHeight);
-  if (width === undefined && height === undefined) return undefined;
-  return {
-    ...(width !== undefined ? { width } : {}),
-    ...(height !== undefined ? { height } : {}),
-  };
-}
-
 /**
- * The caps the caller set, by option name (`maxSize 200`, `maxWidth 800 ×
- * maxHeight 2000`), for the shrink warning: it names what to raise.
+ * The caps the caller set, by option name (`maxWidth 800 × maxHeight
+ * 2000`), for the shrink warning: it names what to raise.
  */
 export function limitText(caps: RenderCaps): string {
-  const set = (['maxSize', 'maxWidth', 'maxHeight'] as const)
+  const set = (['maxWidth', 'maxHeight'] as const)
     .filter((k) => caps[k] !== undefined)
     .map((k) => `${k} ${caps[k]}`);
   return set.length ? set.join(' × ') : 'the size caps';

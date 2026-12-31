@@ -2,13 +2,6 @@ import { z } from 'zod';
 import { otherTool } from './op-specs.ts';
 
 /**
- * The revision the agent's decision is based on. Explained once, in the
- * server instructions and `penpot://write-guide`; the default (its last read
- * of the page) is what an agent wants almost always.
- */
-export const basedOn = z.number().int().min(0).optional();
-
-/**
  * Arguments every write tool takes. `dryRun` / `screenshot` / `basedOn` are
  * explained once, in the server instructions and `penpot://write-guide`, not
  * per tool.
@@ -18,7 +11,7 @@ export const writeCommon = {
   pageId: z.string().optional(),
   dryRun: z.boolean().optional(),
   screenshot: z.boolean().optional(),
-  basedOn,
+  basedOn: z.number().int().min(0).optional(),
 };
 
 export const WRITE_ANNOTATIONS = {

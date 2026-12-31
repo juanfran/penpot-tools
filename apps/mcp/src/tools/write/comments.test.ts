@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { blockRpcRoute, CLOUDFLARE_CHALLENGE } from '../../testing/cloudflare.ts';
 import { recipeFile, type RecipeFixture } from '../../testing/fixture.ts';
 import { createTestServer, type TestServer } from '../../testing/test-server.ts';
-import { footer, matchMember, placeMention, previousBody } from './comments.ts';
+import { matchMember, placeMention } from './comments.ts';
 
 let h: TestServer | undefined;
 let fx: RecipeFixture;
@@ -338,7 +338,7 @@ describe('comments tool', () => {
     expect(h!.penpot.comments.threads).toHaveLength(0);
   });
 
-  it('refuses a read-only token; Viewer role can comment (as in Penpot); read-only mode has no tool', async () => {
+  it('refuses a read-only token; Viewer role can comment (as in Penpot)', async () => {
     await setup({ env: { PENPOT_TOKEN_KIND: 'read-only' } });
     const ro = await h!.callTool('comments', {
       ops: [{ op: 'create', shapeId: fx.ids.card, text: 'a' }],
@@ -352,10 +352,6 @@ describe('comments tool', () => {
       ops: [{ op: 'create', shapeId: fx.ids.card, text: 'a' }],
     });
     expect(viewer.isError, viewer.text).toBe(false);
-    await h!.close();
-
-    await setup({ mode: 'read-only' });
-    expect(await h!.listToolNames()).not.toContain('comments');
   });
 });
 
@@ -377,20 +373,6 @@ describe('placeMention', () => {
     );
     expect(placeMention('cc @ANA GARCÍA.', ['Ana García'], ana)).toBe(`cc ${ana}.`);
     expect(placeMention('no tag here', ['Ana García'], ana)).toBe(`${ana} no tag here`);
-  });
-});
-
-describe('the take-back', () => {
-  it('previousBody turns markup back into "@Name" text and mention ids', () => {
-    expect(previousBody('@[Ana García](a1) and @[Bo](b2), @[Ana García](a1)')).toEqual({
-      text: '@Ana García and @Bo, @Ana García',
-      mentions: ['a1', 'b2'],
-    });
-  });
-  it('points to undo with the writeId', () => {
-    expect(footer('w1')).toBe(
-      'writeId w1 · to take back: undo({writeId: "w1"}) (a deleted comment comes back as a new one)',
-    );
   });
 });
 

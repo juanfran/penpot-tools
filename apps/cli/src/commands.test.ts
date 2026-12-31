@@ -1,9 +1,16 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { frame, makeFile, objectsOf, rect, seed } from '@penpot-tools/penpot-edit/testing';
+import {
+  frame,
+  makeFile,
+  objectsOf,
+  rect,
+  seed,
+  textShape,
+} from '@penpot-tools/penpot-edit/testing';
 import { HELP } from './main.ts';
-import { harness, SECRET } from './test-helpers.ts';
+import { harness, noLayout, SECRET } from './test-helpers.ts';
 
 type Rec = Record<string, any>;
 
@@ -41,17 +48,6 @@ function design() {
   seed(file, file.pageId, [card, bg, hidden, cover]);
   return { file, card, bg, hidden, cover };
 }
-
-const noLayout = {
-  markup: {
-    measure: async () => {
-      throw new Error('layout measurement not expected');
-    },
-    measureText: async () => {
-      throw new Error('text measurement not expected');
-    },
-  },
-};
 
 describe('markup', () => {
   it('get prints the editable markup; apply (patch) writes only what changed', async () => {
@@ -180,7 +176,9 @@ describe('lint', () => {
   });
 
   it('--measure measures texts without position data', async () => {
-    const { file } = design();
+    const { file, card } = design();
+    const text = textShape({ parentId: card.id, frameId: card.id });
+    seed(file, file.pageId, [{ ...text, positionData: undefined } as typeof text]);
     let called = 0;
     const h = harness([file], {
       lintMeasure: async (inputs) => {
@@ -188,8 +186,10 @@ describe('lint', () => {
         return [];
       },
     });
+    expect((await h.run('lint', '--file', file.id)).code).toBe(0);
+    expect(called).toBe(0);
     expect((await h.run('lint', '--file', file.id, '--measure')).code).toBe(0);
-    expect(called).toBe(0); // no texts in this design
+    expect(called).toBe(1);
   });
 });
 

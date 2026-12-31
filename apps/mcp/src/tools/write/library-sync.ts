@@ -11,7 +11,6 @@
  */
 import { UUID_RE } from '@penpot-tools/penpot-model';
 import {
-  ComponentError,
   fileLibraries,
   libraryFileReferences,
   linkLibrary,
@@ -22,7 +21,6 @@ import {
   setFileShared,
   tokensSourceId,
   unlinkLibrary,
-  type LibraryClient,
   type LibrarySyncReport,
   type LinkedLibrary,
   type ReplicaFile,
@@ -31,7 +29,7 @@ import {
 } from '@penpot-tools/penpot-edit';
 import { engine, fontCatalog, type EngineContext } from '../../runtime.ts';
 import { requireWriteToken } from '../../state.ts';
-import { fail, firstOf, ok, type ToolResult } from '../result.ts';
+import { fail, firstOf, ok, textOf, type ToolResult } from '../result.ts';
 import { resolveIds, targetLine } from '../target.ts';
 import { runWrite } from './run.ts';
 import { callTarget } from '../../call-notices.ts';
@@ -62,16 +60,7 @@ interface SyncArgs {
 }
 
 /** A library as loaded for a sync: its revision then, checked before marking. */
-type LoadedLib = { id: string; name: string; revn?: number };
-
-type Client = LibraryClient & EngineContext['client'];
-
-function clientOf(ctx: EngineContext): Client {
-  const c = ctx.client;
-  if (!c.getFileLibraries || !c.rpc)
-    throw new ComponentError('this Penpot client cannot list file libraries');
-  return c as Client;
-}
+type LoadedLib = { id: string; name: string; revn: number };
 
 /**
  * Library replicas loaded once per call: every consumer links the same
@@ -152,14 +141,14 @@ async function planFor(
 ) {
   const [file, linked] = await Promise.all([
     ctx.store.get(fileId as Uuid),
-    known ?? fileLibraries(clientOf(ctx), fileId as Uuid),
+    known ?? fileLibraries(ctx.client, fileId as Uuid),
   ]);
   const libs = await Promise.all(linked.map((l) => load(l.id)));
   const plan = planLibrarySync(file, libs, {
     libraryIds: libraryIds as Uuid[],
     catalog: await fontCatalog(ctx, file.teamId),
   });
-  return { file, linked, plan };
+  return { file, plan };
 }
 
 /** The page a diff is mostly on (for the target line and the screenshot). */
@@ -181,16 +170,14 @@ async function markSynced(
   const out: string[] = [];
   for (const l of libs) {
     try {
-      if (l.revn !== undefined) {
-        const now = (await ctx.client.getRevision(l.id as Uuid)).revn;
-        if (now !== l.revn) {
-          out.push(
-            `not marked synced with "${l.name}": it changed while this ran (revn ${l.revn} → ${now}), so Penpot keeps offering its update; sync again to take it`,
-          );
-          continue;
-        }
+      const now = (await ctx.client.getRevision(l.id as Uuid)).revn;
+      if (now !== l.revn) {
+        out.push(
+          `not marked synced with "${l.name}": it changed while this ran (revn ${l.revn} → ${now}), so Penpot keeps offering its update; sync again to take it`,
+        );
+        continue;
       }
-      await markLibrarySynced(clientOf(ctx), fileId as Uuid, l.id as Uuid);
+      await markLibrarySynced(ctx.client, fileId as Uuid, l.id as Uuid);
     } catch (err) {
       out.push(
         `could not mark the file synced with "${l.name}" (${(err as Error).message}): Penpot may still offer that update`,
@@ -201,15 +188,8 @@ async function markSynced(
 }
 
 /** The "marked synced" line, when every library was. */
-const marked = (libs: readonly LoadedLib[], marks: readonly string[]) =>
-  marks.length ? [] : libs.length ? ['marked synced: its library-update notice is gone'] : [];
-
-function textOf(r: ToolResult): string {
-  return r.content
-    .filter((c) => c.type === 'text')
-    .map((c) => (c as { text: string }).text)
-    .join('\n');
-}
+const marked = (marks: readonly string[]) =>
+  marks.length ? [] : ['marked synced: its library-update notice is gone'];
 
 export async function runSyncOp(op: Op, args: SyncArgs): Promise<ToolResult> {
   switch (op.op) {
@@ -240,7 +220,7 @@ export async function consumersReport(
   libraryId: string,
   check: boolean,
 ): Promise<string> {
-  const client = clientOf(ctx);
+  const client = ctx.client;
   const load = libraryLoader(ctx);
   // Fetched, not the replica: the server's `modifiedAt` stamps are what
   // Penpot's notice compares.
@@ -288,7 +268,7 @@ async function syncConsumers(op: Op, args: SyncArgs): Promise<ToolResult> {
   const ids = await resolveIds({ fileId: args.fileId });
   // marking a file synced needs edit rights on the library too: checked once, here
   const ctx = await engine(await requireWriteToken(ids.fileId));
-  const client = clientOf(ctx);
+  const client = ctx.client;
   const load = libraryLoader(ctx);
   const lib = await load(ids.fileId);
   const libAt: LoadedLib = { id: lib.id, name: lib.name, revn: lib.revn };
@@ -337,11 +317,7 @@ async function syncConsumers(op: Op, args: SyncArgs): Promise<ToolResult> {
           res = r;
           if (r.status === 'written') marks = await markSynced(ctx, ref.id, [libAt]);
         },
-        extra: () => [
-          report,
-          ...(res?.status === 'written' ? marked([libAt], marks) : []),
-          ...marks,
-        ],
+        extra: () => [report, ...(res?.status === 'written' ? marked(marks) : []), ...marks],
       });
       if (out.isError) failed++;
       else if (res?.status === 'written') written++;
@@ -379,7 +355,7 @@ async function libraryConsumersOf(
 ): Promise<string[]> {
   const used = await mapLimit(files, PARALLEL, async (f) => {
     try {
-      return (await libraryFileReferences(clientOf(ctx), f.id)).length ? f.name : undefined;
+      return (await libraryFileReferences(ctx.client, f.id)).length ? f.name : undefined;
     } catch {
       return undefined;
     }
@@ -394,7 +370,7 @@ async function pullUpdates(op: Op, args: SyncArgs): Promise<ToolResult> {
   const ctx = await engine(await requireWriteToken(ids.fileId));
   const load = libraryLoader(ctx);
   const file = await ctx.store.get(ids.fileId as Uuid);
-  const linked = await fileLibraries(clientOf(ctx), file.id);
+  const linked = await fileLibraries(ctx.client, file.id);
   if (!linked.length) return fail(`library pull-updates: file ${libLabel(file)} uses no library.`);
   let targets: LinkedLibrary[] = linked;
   const want = op['library'];
@@ -410,7 +386,7 @@ async function pullUpdates(op: Op, args: SyncArgs): Promise<ToolResult> {
   const at: LoadedLib[] = targets.map((t) => ({
     id: t.id,
     name: t.name,
-    revn: libs.find((l) => l.id === t.id)?.revn,
+    revn: libs.find((l) => l.id === t.id)!.revn,
   }));
   const plan = planLibrarySync(file, libs, {
     libraryIds: targets.map((l) => l.id),
@@ -423,12 +399,12 @@ async function pullUpdates(op: Op, args: SyncArgs): Promise<ToolResult> {
       [
         `library pull-updates: nothing to update in ${libLabel(file)}${args.dryRun ? ' (dry run)' : ''}`,
         ...reports,
-        ...(args.dryRun ? [] : marked(at, marks)),
+        ...(args.dryRun ? [] : marked(marks)),
         ...marks,
       ].join('\n'),
     );
   }
-  let status: WriteResult['status'];
+  let status: WriteResult['status'] | undefined;
   let marks: string[] = [];
   const pageId =
     ids.pageId && file.data.pagesIndex[ids.pageId as Uuid]
@@ -449,7 +425,7 @@ async function pullUpdates(op: Op, args: SyncArgs): Promise<ToolResult> {
       status = r.status;
       if (r.status === 'written') marks = await markSynced(ctx, file.id, at);
     },
-    extra: () => [...reports, ...(status === 'written' ? marked(at, marks) : []), ...marks],
+    extra: () => [...reports, ...(status === 'written' ? marked(marks) : []), ...marks],
   });
 }
 
@@ -459,7 +435,7 @@ async function pullUpdates(op: Op, args: SyncArgs): Promise<ToolResult> {
 async function publish(op: Op, args: SyncArgs): Promise<ToolResult> {
   const ids = await resolveIds({ fileId: args.fileId });
   const ctx = await engine(await requireWriteToken(ids.fileId));
-  const client = clientOf(ctx);
+  const client = ctx.client;
   const file = await ctx.store.get(ids.fileId as Uuid);
   const label = `library ${op.op}`;
   if (op.op === 'publish') {
@@ -492,7 +468,7 @@ async function publish(op: Op, args: SyncArgs): Promise<ToolResult> {
 
 /** The team's shared libraries (`get-team-shared-files`). */
 async function sharedFiles(
-  client: ReturnType<typeof clientOf>,
+  client: EngineContext['client'],
   teamId: string | undefined,
 ): Promise<Array<{ id: string; name: string }>> {
   const rows =
@@ -552,7 +528,7 @@ function libraryUses(file: ReplicaFile, libId: string): { copies: number; layers
 async function linkOp(op: Op, args: SyncArgs): Promise<ToolResult> {
   const ids = await resolveIds({ fileId: args.fileId });
   const ctx = await engine(await requireWriteToken(ids.fileId));
-  const client = clientOf(ctx);
+  const client = ctx.client;
   const file = await ctx.store.get(ids.fileId as Uuid);
   const label = `library ${op.op}`;
   const want = String(op['library'] ?? '');

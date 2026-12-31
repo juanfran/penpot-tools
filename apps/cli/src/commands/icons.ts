@@ -36,7 +36,7 @@ import {
   type ShapeSpec,
 } from '@penpot-tools/penpot-geom';
 import { reportWrite, summarize } from '../report.ts';
-import { CliError, requireOpt, UsageError, type Context } from '../runtime.ts';
+import { CliError, requireOpt, UsageError, type Context, type OptionValues } from '../runtime.ts';
 
 export const ICONS_OPTIONS = {
   file: { type: 'string' },
@@ -48,17 +48,6 @@ export const ICONS_OPTIONS = {
   'dry-run': { type: 'boolean' },
   prune: { type: 'boolean' },
 } as const;
-
-export interface IconsValues {
-  file?: string;
-  page?: string;
-  path?: string;
-  size?: string;
-  color?: string;
-  columns?: string;
-  'dry-run'?: boolean;
-  prune?: boolean;
-}
 
 type Rec = Record<string, unknown>;
 
@@ -415,15 +404,14 @@ export function planIcons(input: IconsPlanInput): IconsPlan {
       continue;
     }
     // new icon
-    const built0 = buildIcon(icon, { x: 0, y: 0 }, opts);
-    const w = Number(built0.board['width']);
-    const h = Number(built0.board['height']);
     if (slot > 0 && slot % columns === 0) {
       cursorX = originX;
       cursorY += rowHeight + gap;
       rowHeight = 0;
     }
     const built = buildIcon(icon, { x: cursorX, y: cursorY }, opts);
+    const w = Number(built.board['width']);
+    const h = Number(built.board['height']);
     out.warnings.push(...built.warnings);
     cursorX += w + gap;
     rowHeight = Math.max(rowHeight, h);
@@ -463,7 +451,7 @@ export function readIconDir(dir: string): IconSource[] {
 export async function iconsSync(
   ctx: Context,
   positionals: string[],
-  v: IconsValues,
+  v: OptionValues<typeof ICONS_OPTIONS>,
 ): Promise<number> {
   const dir = positionals[0];
   if (!dir) throw new UsageError('icons sync: missing <dir-of-svgs>');
@@ -514,14 +502,9 @@ export async function iconsSync(
   }
   res.plan.warnings.push(...res.warnings.filter((w) => !res.plan!.warnings.includes(w)));
   const result = await executeWrite({
-    client: ctx.client,
-    store: ctx.store,
+    ...ctx.writeArgs(v),
     fileId: before.id,
     plan: res.plan,
-    dryRun: !!v['dry-run'],
-    journal: ctx.journal,
-    ...(ctx.rt.lock ? { lock: ctx.rt.lock } : {}),
-    layout: ctx.layout,
     label: `cli icons sync ${dir}`,
   });
   const summary = summarize('icons sync', before, result);

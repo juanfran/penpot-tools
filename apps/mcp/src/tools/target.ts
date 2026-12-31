@@ -128,16 +128,6 @@ export async function resolveIds(args: {
   pageId?: string;
   shapeId?: string;
 }): Promise<Target> {
-  const t = await resolveTarget(args);
-  if (t.note) noteCallWarning(t.note);
-  return t;
-}
-
-async function resolveTarget(args: {
-  fileId?: string;
-  pageId?: string;
-  shapeId?: string;
-}): Promise<Target> {
   const t = await resolve(args);
   noteCallTarget({
     // after the viewer was seen: a write of this call is newer than what it saw
@@ -147,6 +137,7 @@ async function resolveTarget(args: {
     ...(t.why ? { why: t.why } : {}),
     ...(t.selection ? { selection: t.selection } : {}),
   });
+  if (t.note) noteCallWarning(t.note);
   return t;
 }
 
@@ -335,14 +326,6 @@ export async function resolveReadTarget(
 ): Promise<{ fileId: string; pageId: string; shapeId?: string; note?: string }> {
   // the target note goes with the call's warnings: told even when the read then fails
   const t = await resolveIds(args);
-  return readPage(token, args, t);
-}
-
-async function readPage(
-  token: string,
-  args: { fileId?: string; pageId?: string; shapeId?: string },
-  t: Target,
-): Promise<{ fileId: string; pageId: string; shapeId?: string; note?: string }> {
   const base = { fileId: t.fileId, ...(t.shapeId ? { shapeId: t.shapeId } : {}) };
   if (t.pageId && (args.pageId || !args.shapeId)) return { ...base, pageId: t.pageId };
   const file = await readFile(t.fileId, token);
@@ -441,13 +424,6 @@ export function pagesList(file: ReplicaFile): string {
   return `Pages: ${file.data.pages.map((p) => `"${pageName(file, p)}" ${p}`).join(', ')}.`;
 }
 
-const SOURCE: Record<Target['from'], string> = {
-  args: '',
-  markup: ' (markup header)',
-  selection: ' (viewer selection)',
-  session: '',
-};
-
 /**
  * One line echoing what the call acted on and where that came from: nothing
  * added for ids the call passed, `(viewer selection)`, `(markup header)`, or
@@ -460,8 +436,10 @@ export function targetLine(
   extra = '',
 ): string {
   const head = `target: file "${file.name}" ${file.id} · page "${pageName(file, pageId)}" ${pageId}${extra}`;
-  if (t.from !== 'session') return head + SOURCE[t.from];
+  if (t.from === 'args') return head;
   const viewer =
-    t.selection && t.selection.fileId !== file.id ? '; the viewer shows another file' : '';
+    t.from === 'session' && t.selection && t.selection.fileId !== file.id
+      ? '; the viewer shows another file'
+      : '';
   return `${head} (${sourceText(t)}${viewer})`;
 }

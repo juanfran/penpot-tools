@@ -18,14 +18,21 @@ export {
   describeLanded,
   importViewportWidth,
   planMarkupImport,
-  tokenizeHint,
+  tokenLinksLine,
   type MarkupImportInput,
   type MarkupImportPlan,
 } from './import.ts';
 export { previewMarkup, type PreviewOptions } from './preview.ts';
 export { ATTR, LEGEND, ELIDED } from './dialect.ts';
-export { parseHtml, serializeNodes, type MElement, type MNode, type MText } from './html.ts';
-export { parseStyle, serializeStyle, normalizeValue } from './css.ts';
+export {
+  decodeEntities,
+  parseHtml,
+  serializeNodes,
+  type MElement,
+  type MNode,
+  type MText,
+} from './html.ts';
+export { parseStyle, serializeStyle, normalizeValue, splitTopLevel } from './css.ts';
 export { defaultMeasure, PATCH_VIEWPORT_WIDTH, type MeasureFn } from './measure.ts';
 export { fileFromPage } from './fixture.ts';
 export {

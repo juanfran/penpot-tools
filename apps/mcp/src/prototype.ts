@@ -10,6 +10,7 @@ import {
   type InteractionInput,
   ROOT_ID,
 } from '@penpot-tools/penpot-edit';
+import { layersUnder } from './runtime.ts';
 
 type Rec = Record<string, unknown>;
 type Objects = Record<string, Rec | undefined>;
@@ -99,19 +100,6 @@ export function describeInteraction(
   return `${parts.join(' ')}${extra.length ? ` · ${extra.join(', ')}` : ''}`;
 }
 
-function under(objects: Objects, rootId: string | undefined): Set<string> | undefined {
-  if (!rootId) return undefined;
-  const out = new Set<string>();
-  const stack = [rootId];
-  while (stack.length) {
-    const id = stack.pop()!;
-    if (out.has(id)) continue;
-    out.add(id);
-    for (const c of (objects[id]?.['shapes'] as string[] | undefined) ?? []) stack.push(c);
-  }
-  return out;
-}
-
 /** Layer order of the page (parents first), for stable output. */
 function documentOrder(objects: Objects): string[] {
   const out: string[] = [];
@@ -135,7 +123,7 @@ export function prototypeSection(
   opts: { scopeId?: string; classByShapeId?: Record<string, string> } = {},
 ): string {
   const objects = ((page as Rec | undefined)?.['objects'] ?? {}) as Objects;
-  const scope = under(objects, opts.scopeId);
+  const scope = opts.scopeId ? new Set(layersUnder(objects as never, [opts.scopeId])) : undefined;
   const inScope = (id: string) => !scope || scope.has(id);
   const cls = opts.classByShapeId ?? {};
   const who = (id: string) => {
@@ -184,12 +172,12 @@ export function prototypeSection(
 
 /**
  * Overview fields of one layer: its interactions (compact, no ids) and flags
- * (`flows`: the page's {@link flowsOf}, when the caller has them).
+ * (`flows`: the page's {@link flowsOf}).
  */
 export function overviewPrototype(
   page: unknown,
   shape: Rec,
-  flows: readonly Flow[] = flowsOf(page),
+  flows: readonly Flow[],
 ): { interactions?: string[]; flags: string[] } {
   const objects = ((page as Rec | undefined)?.['objects'] ?? {}) as Objects;
   const id = String(shape['id']);

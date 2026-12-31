@@ -40,47 +40,47 @@ const COMMANDS: Command[] = [
     usage:
       'tokens sync <dtcg.json> --file <fileId> [--set-prefix <p>] [--set-name <n>] [--format auto|single|multi] [--activate | --no-activate] [--prune] [--dry-run]',
     options: TOKENS_OPTIONS,
-    run: tokensSync as Handler,
+    run: tokensSync,
   },
   {
     path: ['icons', 'sync'],
     usage:
       'icons sync <dir-of-svgs> --file <fileId> --page <name> [--path Icons] [--size <px>] [--color <css>] [--columns 10] [--prune] [--dry-run]',
     options: ICONS_OPTIONS,
-    run: iconsSync as Handler,
+    run: iconsSync,
   },
   {
     path: ['markup', 'apply'],
     usage:
       'markup apply <file.html|-> --file <fileId> --page <pageId|name> [--target <shapeId>] [--mode patch|import] [--name <n>] [--prune] [--dry-run]',
     options: MARKUP_OPTIONS,
-    run: markupApply as Handler,
+    run: markupApply,
   },
   {
     path: ['markup', 'get'],
     usage: 'markup get --file <fileId> --shape <shapeId> [--page <pageId|name>]   (> file.html)',
     options: MARKUP_OPTIONS,
-    run: markupGet as Handler,
+    run: markupGet,
   },
   {
     path: ['lint'],
     usage:
       'lint --file <fileId> [--page <pageId|name>] [--shape <id>]… [--checks a,b] [--format text|json] [--fail-on error|warning|info|none] [--measure]',
     options: LINT_OPTIONS,
-    run: lint as Handler,
+    run: lint,
   },
   {
     path: ['undo'],
     usage: 'undo <writeId> [--file <fileId>] [--dry-run]',
     options: UNDO_OPTIONS,
-    run: undo as Handler,
+    run: undo,
   },
   {
     path: ['render'],
     usage:
       'render --file <fileId> --page <pageId|name> [--shape <shapeId>] -o <out.png> [--scale 1]',
     options: RENDER_OPTIONS,
-    run: render as Handler,
+    run: render,
   },
 ];
 
@@ -141,10 +141,8 @@ export async function main(argv: string[], rt: Runtime): Promise<number> {
     const msg = err instanceof Error ? err.message : String(err);
     const name = err instanceof CliError ? '' : `${(err as Error)?.name ?? 'Error'}: `;
     if (ctx.json)
-      ctx.out(
-        `${JSON.stringify({ command: cmd.path.join(' '), status: 'error', error: `${name}${msg}` }, null, 2)}\n`,
-      );
+      ctx.emitJson({ command: cmd.path.join(' '), status: 'error', error: `${name}${msg}` });
     else ctx.err(`penpot-tools ${cmd.path.join(' ')}: ${name}${msg}\n`);
-    return err instanceof CliError ? err.exitCode : 1;
+    return 1;
   }
 }

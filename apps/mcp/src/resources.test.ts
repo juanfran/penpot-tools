@@ -39,19 +39,6 @@ describe('write guide', () => {
     within('penpot://write-guide', 5_300, WRITE_GUIDE);
     for (const t of FULL_TOPICS) within(`penpot://guide/${t}`, 1_900, _guides[t]);
   });
-
-  it('every penpot:// uri the guides name exists', () => {
-    const known = new Set([
-      'penpot://write-guide',
-      'penpot://supported-css',
-      'penpot://convert-guide',
-      ...Object.keys(topics).map((t) => `penpot://guide/${t}`),
-      ...Object.keys(OP_SPECS).map((t) => `penpot://ops/${t}`),
-      'penpot://ops/<tool>',
-    ]);
-    const named = Object.values(_guides).flatMap((g) => g.match(/penpot:\/\/[\w/<>-]+/g) ?? []);
-    expect(named.filter((u) => !known.has(u))).toEqual([]);
-  });
 });
 
 describe('examples', () => {

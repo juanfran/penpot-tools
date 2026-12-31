@@ -4,15 +4,7 @@
  * of this repo. `next-version.mjs` gives each release its
  * version; the one in `package.json` is where a new series starts.
  */
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { writeBundle } from '../bin/bundle.mjs';
@@ -75,7 +67,7 @@ function thirdPartyLicenses(files) {
     const dir = join(root, folder);
     const pkg = readJson(join(dir, 'package.json'));
     const file = readdirSync(dir).find((f) => /^(licen[sc]e|copying)/i.test(f));
-    const text = file && existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : '';
+    const text = file ? readFileSync(join(dir, file), 'utf8') : '';
     texts.set(`${pkg.name} ${pkg.version} (${pkg.license ?? 'see below'})`, text.trim());
   }
   return [...texts]

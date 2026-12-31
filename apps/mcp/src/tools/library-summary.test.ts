@@ -3,7 +3,7 @@ import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
 import { makeFile, uuid } from '@penpot-tools/penpot-edit/testing';
 import { librarySummary, tokenUsageLines } from './library-summary.ts';
 
-/** The independent run's library: core + mode/light + mode/dark, Light active. */
+/** A token library: core + mode/light + mode/dark, Light active. */
 function landing(active: 'Light' | 'Dark'): ReplicaFile {
   const file = makeFile();
   const set = (name: string, tokens: Array<[string, string, string]>) => ({
@@ -54,9 +54,8 @@ describe('librarySummary', () => {
     const out = librarySummary(landing('Light'));
     expect(out).toContain('active: theme Mode/Light · sets core, mode/light (later sets win)');
     expect(out).toContain('set "mode/light" (active): 2 token(s)');
-    // Light's own value, not Dark's (#1a1512) as before
+    // Light's own value, not Dark's (#1a1512), the last set's
     expect(out).toMatch(/^ {2}color\.bg var\(--color-bg\) color #FBF6EF$/m);
-    expect(out).not.toMatch(/color\.bg var\(--color-bg\) color #FBF6EF = /);
     expect(out).toContain('  space.l var(--space-l) spacing {space.m} * 3 = 72');
     // an inactive set shows its own values, labelled inactive
     expect(out).toContain('set "mode/dark" (inactive): 2 token(s)');

@@ -39,7 +39,6 @@ import {
   parseViewBox,
   PenpotRenderError,
   readPngSize,
-  renderLimit,
   ROOT_ID,
   rootChildren,
   shortUrl,
@@ -53,9 +52,6 @@ import {
   type RendererChoice,
 } from './plan.ts';
 import { fetchPageObjects, fetchTeamFeatures } from './rpc.ts';
-
-export { PenpotRenderError, isPenpotRenderError } from './plan.ts';
-export type { PenpotRenderErrorCode, PenpotRenderer, RendererChoice } from './plan.ts';
 
 export interface RenderWithPenpotOptions {
   /** Penpot instance, e.g. `http://localhost:3450` or `https://design.penpot.app`. */
@@ -74,9 +70,7 @@ export interface RenderWithPenpotOptions {
   objectIds?: string[];
   /** Device pixels per design px. Default 1. */
   scale?: number;
-  /** Largest side of the PNG in device px; the render is shrunk to fit. */
-  maxSize?: number;
-  /** Width / height caps of the PNG in device px, each on its own (with `maxSize`, the smaller wins). */
+  /** Width / height caps of the PNG in device px, each on its own; the render is shrunk to fit. */
   maxWidth?: number;
   maxHeight?: number;
   /** Only this window of the content (design px from its top-left), clipped in the page. */
@@ -91,8 +85,6 @@ export interface RenderWithPenpotOptions {
   renderer?: RendererChoice;
   /** CSS colour under the render. Default transparent, like a Penpot PNG export. */
   background?: string;
-  /** Whole-render deadline. Default 45 s (a cold dev build needs several seconds). */
-  timeoutMs?: number;
   /** The page's layers by id, when the caller has them current: not read again. */
   pageObjects?: Record<string, PlanShape>;
 }
@@ -102,7 +94,7 @@ export interface PenpotRenderResult {
   /** PNG size in device pixels. */
   width: number;
   height: number;
-  /** Device pixels per design px actually used (lower than `scale` when `maxSize` / `maxWidth` / `maxHeight` shrank it). */
+  /** Device pixels per design px actually used (lower than `scale` when `maxWidth` / `maxHeight` shrank it). */
   scale: number;
   /** Canvas-space box the PNG covers, in design px, when known. */
   bounds?: Box;
@@ -120,12 +112,11 @@ export interface PenpotRenderResult {
     totalMs: number;
     /** Whether a pre-loaded render page was used. */
     warm: boolean;
-    /** Milliseconds per phase: api, draw (until Penpot drew every object), settle, capture. */
-    phases: Record<string, number>;
   };
 }
 
-const DEFAULT_TIMEOUT_MS = 45_000;
+/** Whole-render deadline (a cold dev build needs several seconds). */
+const RENDER_TIMEOUT_MS = 45_000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 class Deadline {
@@ -145,6 +136,9 @@ class Deadline {
 
 /** Errors raised because the wasm renderer could not start (WebGL missing, …). */
 const wasmInitErrors = new WeakSet<Error>();
+
+const wasmUnavailable = (err: Error) =>
+  `Penpot's wasm renderer is not available in headless Chromium here (${err.message}); used its SVG renderer instead.`;
 
 /** Network bookkeeping for one page: in-flight requests and failures. */
 class NetTracker {
@@ -343,7 +337,7 @@ function validate(opts: RenderWithPenpotOptions): void {
       `background must be a CSS colour, got "${opts.background}".`,
     );
   }
-  for (const k of ['maxSize', 'maxWidth', 'maxHeight'] as const) {
+  for (const k of ['maxWidth', 'maxHeight'] as const) {
     const v = opts[k];
     if (v !== undefined && !(v >= 1))
       throw new PenpotRenderError('invalid-input', `${k} must be ≥ 1, got ${v}.`);
@@ -496,14 +490,7 @@ async function renderWith(
   targetP: Promise<PreparedTarget>,
   deadline: Deadline,
   warnings: string[],
-  phases: Record<string, number>,
 ): Promise<Omit<PenpotRenderResult, 'timings' | 'warnings'> & { warm: boolean }> {
-  let mark = performance.now();
-  const lap = (name: string) => {
-    const now = performance.now();
-    phases[name] = Math.round((phases[name] ?? 0) + now - mark);
-    mark = now;
-  };
   const scale = opts.scale ?? 1;
   // SVG scales with the device pixel ratio; wasm draws its canvas at `scale` itself.
   const dpr = renderer === 'svg' ? scale : 1;
@@ -553,9 +540,7 @@ async function renderWith(
       await waitForObjects(run.page, ids, 'canvas', run.tracker, deadline);
     }
     const target = await targetP;
-    lap('draw');
     const { failedFonts } = await settle(run.page, ids, run.tracker, deadline);
-    lap('settle');
     for (const f of failedFonts) warnings.push(`Font "${f}" failed to load in the Penpot render.`);
 
     const measured = (await callInPage(run.page, MEASURE_SOURCE, ids)) as Measured[];
@@ -596,7 +581,10 @@ async function renderWith(
         ? pageRegionIn(opts.pageRegion, layout.bounds)
         : undefined;
     const view = region ?? { x: 0, y: 0, ...content };
-    const fit = fitToMaxSize(view.width, view.height, scale, renderLimit(opts));
+    const fit = fitToMaxSize(view.width, view.height, scale, {
+      width: opts.maxWidth,
+      height: opts.maxHeight,
+    });
     // CSS px per design px inside the page.
     const k = renderer === 'svg' ? fit.fit : fit.effectiveScale;
     // A region shifts the objects; the composite's overflow clips the rest.
@@ -618,7 +606,6 @@ async function renderWith(
       timeout: deadline.left(),
     });
     const size = readPngSize(png);
-    lap('capture');
     let fitNote: string | undefined;
     if (fit.fit < 1) {
       fitNote = `Shrunk to ${size.width}×${size.height} px (${fit.effectiveScale.toFixed(3)}x) to fit ${limitText(opts)}.`;
@@ -657,7 +644,7 @@ export async function renderWithPenpot(opts: RenderWithPenpotOptions): Promise<P
   const t0 = performance.now();
   validate(opts);
   const loc = parsePenpotLocation(opts.baseUrl);
-  const deadline = new Deadline(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const deadline = new Deadline(RENDER_TIMEOUT_MS);
   const warnings: string[] = [];
 
   renderBrowser.begin();
@@ -673,16 +660,13 @@ export async function renderWithPenpot(opts: RenderWithPenpotOptions): Promise<P
     const single = opts.objectId ?? (opts.objectIds?.length === 1 ? opts.objectIds[0] : undefined);
     const ids = single ? [single] : (await targetP).objectIds;
     const renderer = chooseRenderer(opts.renderer, await featuresP);
-    const phases: Record<string, number> = { api: Math.round(performance.now() - t0) };
     let result;
     try {
-      result = await renderWith(renderer, loc, opts, ids, targetP, deadline, warnings, phases);
+      result = await renderWith(renderer, loc, opts, ids, targetP, deadline, warnings);
     } catch (err) {
       if (renderer === 'wasm' && wasmInitErrors.has(err as Error) && opts.renderer !== 'wasm') {
-        warnings.push(
-          `Penpot's wasm renderer is not available in headless Chromium here (${(err as Error).message}); used its SVG renderer instead.`,
-        );
-        result = await renderWith('svg', loc, opts, ids, targetP, deadline, warnings, phases);
+        warnings.push(wasmUnavailable(err as Error));
+        result = await renderWith('svg', loc, opts, ids, targetP, deadline, warnings);
       } else {
         throw err;
       }
@@ -691,7 +675,7 @@ export async function renderWithPenpot(opts: RenderWithPenpotOptions): Promise<P
     return {
       ...rest,
       warnings,
-      timings: { totalMs: Math.round(performance.now() - t0), warm, phases },
+      timings: { totalMs: Math.round(performance.now() - t0), warm },
     };
   } catch (err) {
     if (err instanceof PenpotRenderError) throw err;
@@ -718,22 +702,11 @@ export interface RenderEachOptions {
   format: 'png' | 'svg';
   /** Device pixels per design px (png). Default 1. */
   scale?: number;
-  renderer?: RendererChoice;
-  /** Objects per page load. Default 24. */
-  chunk?: number;
-  /** Deadline per page load. Default 45 s. */
-  timeoutMs?: number;
   /**
-   * Deadline of a layer rendered alone, after its chunk failed (one layer
-   * Penpot cannot render must not take the others down). Default 15 s.
-   */
-  layerTimeoutMs?: number;
-  /**
-   * When the whole call must be done (epoch ms; default 60 s from its
-   * start): layers not tried by then come back with an `error` starting
+   * When the whole call must be done (epoch ms): layers not tried by then come back with an `error` starting
    * "not tried". A caller rendering several pages passes one shared value.
    */
-  endAt?: number;
+  endAt: number;
 }
 
 export interface RenderEachItem {
@@ -758,7 +731,6 @@ export interface RenderEachResult {
   renderer: PenpotRenderer;
   items: RenderEachItem[];
   warnings: string[];
-  totalMs: number;
 }
 
 /** Capturing the objects drawn when their chunk's wait timed out. */
@@ -771,12 +743,15 @@ const LAYER_TIMEOUT_MS = 15_000;
 export const RENDER_BUDGET_MS = 60_000;
 
 /** A chunk's try (the page load): well under the budget, the rest is for retries. */
-export const CHUNK_TRY_MS = 20_000;
+const CHUNK_TRY_MS = 20_000;
+
+/** Objects per page load. */
+const CHUNK_SIZE = 24;
 
 /** Less time than this left: the rest is not tried. */
 const MIN_TRY_MS = 2_000;
 
-export interface IsolateOptions {
+interface IsolateOptions {
   /** Deadline of a layer rendered alone. */
   layerMs: number;
   /** Deadline of a chunk (the page load) when the budget allows it. */
@@ -801,7 +776,7 @@ export interface IsolateOptions {
 export async function renderIsolated(
   ids: string[],
   size: number,
-  render: (chunk: string[], timeoutMs?: number) => Promise<RenderEachItem[]>,
+  render: (chunk: string[], timeoutMs: number) => Promise<RenderEachItem[]>,
   o: IsolateOptions,
   warnings: string[],
 ): Promise<RenderEachItem[]> {
@@ -899,58 +874,44 @@ export async function renderIsolated(
 
 /**
  * Render each object on its own — the files an export writes — loading the
- * render page once per `chunk` objects instead of once per object. PNG with
+ * render page once per `CHUNK_SIZE` objects instead of once per object. PNG with
  * the team's renderer (wasm falls back to SVG as in `renderWithPenpot`);
  * SVG: the cleaned `<svg>` Penpot's SVG renderer drew (what its exporter
  * serialises). Throws `PenpotRenderError` when the page cannot render at all;
  * a single object that fails is an item with `error`.
  */
 export async function renderEachWithPenpot(opts: RenderEachOptions): Promise<RenderEachResult> {
-  const t0 = performance.now();
   validate({ ...opts, objectId: undefined });
   const loc = parsePenpotLocation(opts.baseUrl);
   const warnings: string[] = [];
   renderBrowser.begin();
   try {
     const features =
-      opts.format === 'png' && (!opts.renderer || opts.renderer === 'auto')
-        ? await fetchTeamFeatures(loc, opts.token, opts.fileId)
-        : undefined;
+      opts.format === 'png' ? await fetchTeamFeatures(loc, opts.token, opts.fileId) : undefined;
     let renderer: PenpotRenderer =
-      opts.format === 'svg' ? 'svg' : chooseRenderer(opts.renderer, features);
+      opts.format === 'svg' ? 'svg' : chooseRenderer(undefined, features);
     const target = await prepareTarget(loc, { ...opts, objectId: undefined });
-    const items: RenderEachItem[] = [];
-    const size = opts.chunk ?? 24;
     const ids = [...new Set(opts.objectIds)];
-    const render = async (chunk: string[], timeoutMs?: number) => {
-      const o = timeoutMs ? { ...opts, timeoutMs } : opts;
+    const render = async (chunk: string[], timeoutMs: number) => {
       try {
-        return await renderChunk(renderer, loc, o, chunk, target, warnings);
+        return await renderChunk(renderer, loc, opts, chunk, target, timeoutMs, warnings);
       } catch (err) {
-        if (renderer === 'wasm' && wasmInitErrors.has(err as Error) && opts.renderer !== 'wasm') {
-          warnings.push(
-            `Penpot's wasm renderer is not available in headless Chromium here (${(err as Error).message}); used its SVG renderer instead.`,
-          );
+        if (renderer === 'wasm' && wasmInitErrors.has(err as Error)) {
+          warnings.push(wasmUnavailable(err as Error));
           renderer = 'svg';
-          return renderChunk(renderer, loc, o, chunk, target, warnings);
+          return renderChunk(renderer, loc, opts, chunk, target, timeoutMs, warnings);
         }
         throw err;
       }
     };
-    items.push(
-      ...(await renderIsolated(
-        ids,
-        size,
-        render,
-        {
-          layerMs: opts.layerTimeoutMs ?? LAYER_TIMEOUT_MS,
-          chunkMs: Math.min(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, CHUNK_TRY_MS),
-          endAt: opts.endAt ?? Date.now() + RENDER_BUDGET_MS,
-        },
-        warnings,
-      )),
+    const items = await renderIsolated(
+      ids,
+      CHUNK_SIZE,
+      render,
+      { layerMs: LAYER_TIMEOUT_MS, chunkMs: CHUNK_TRY_MS, endAt: opts.endAt },
+      warnings,
     );
-    return { renderer, items, warnings, totalMs: Math.round(performance.now() - t0) };
+    return { renderer, items, warnings };
   } catch (err) {
     if (err instanceof PenpotRenderError) throw err;
     throw new PenpotRenderError(
@@ -977,9 +938,10 @@ async function renderChunk(
   opts: RenderEachOptions,
   ids: string[],
   target: PreparedTarget,
+  timeoutMs: number,
   warnings: string[],
 ): Promise<RenderEachItem[]> {
-  const deadline = new Deadline(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const deadline = new Deadline(timeoutMs);
   const scale = opts.format === 'png' ? (opts.scale ?? 1) : 1;
   const dpr = renderer === 'svg' ? scale : 1;
   const renderScale = renderer === 'wasm' ? wasmRenderScale(scale, ids.length) : 1;
@@ -1010,7 +972,7 @@ async function renderChunk(
       id,
       width: 0,
       height: 0,
-      error: `Penpot did not draw it within ${Math.round((opts.timeoutMs ?? DEFAULT_TIMEOUT_MS) / 1000)} s`,
+      error: `Penpot did not draw it within ${Math.round(timeoutMs / 1000)} s`,
       timedOut: true,
     }));
   const ready = ids.filter((id) => drawn.has(id));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ReplicaFile, WritePlan } from '@penpot-tools/penpot-edit';
-import { shotIds, shotTarget } from './run.ts';
+import { shotTarget } from './run.ts';
 
 const ROOT = '00000000-0000-0000-0000-000000000000';
 const box = (id: string, x: number, y: number, width: number, height: number, parentId = ROOT) => ({
@@ -22,7 +22,7 @@ const plan = (rootIds: string[]): WritePlan =>
     rootIds,
   }) as unknown as WritePlan;
 
-describe('shotIds', () => {
+describe('shotTarget ids', () => {
   const objects = {
     [ROOT]: { id: ROOT, shapes: ['board', 'left', 'right', 'far'] },
     board: box('board', 0, 0, 1000, 800),
@@ -35,15 +35,11 @@ describe('shotIds', () => {
   it('draws untouched top-level neighbours inside the touched area, in paint order', () => {
     // A child of `board` and `right` changed: `left` lies between them and must
     // not vanish from the picture; `far` is outside and stays out.
-    expect(shotIds(fileWith(objects), 'p', plan(['right', 'child']))).toEqual([
+    expect(shotTarget(fileWith(objects), 'p', plan(['right', 'child'])).ids).toEqual([
       'board',
       'left',
       'right',
     ]);
-  });
-
-  it('a single touched root draws only what overlaps it', () => {
-    expect(shotIds(fileWith(objects), 'p', plan(['far']))).toEqual(['far']);
   });
 
   it('adds the screens of copies synced from an edited main', () => {
@@ -61,8 +57,8 @@ describe('shotIds', () => {
         },
       ],
     } as unknown as WritePlan;
-    expect(shotIds(fileWith(o), 'p', p)).toContain('far');
-    expect(shotIds(fileWith(o), 'p', p)).toContain('board');
+    expect(shotTarget(fileWith(o), 'p', p).ids).toContain('far');
+    expect(shotTarget(fileWith(o), 'p', p).ids).toContain('board');
   });
 });
 

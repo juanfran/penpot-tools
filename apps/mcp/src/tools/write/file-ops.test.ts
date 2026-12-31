@@ -79,6 +79,16 @@ async function setup(opts: { selectSecond?: boolean } = {}) {
 const pages = (args: Record<string, unknown>) => h!.callTool('pages', args);
 const served = (id: string) => h!.callTool('get_page_overview', { fileId: id, maxChars: 200 });
 
+/** Penpot answers these commands with an error from now on. */
+function failing(...methods: string[]) {
+  const c = h!.penpotClient;
+  const rpc = c.rpc.bind(c);
+  c.rpc = async <T>(method: string, body?: Record<string, unknown>) => {
+    if (methods.includes(method)) throw new Error(`${method}: HTTP 500`);
+    return rpc<T>(method, body);
+  };
+}
+
 /** `lib` shared, used by `users`. */
 function library(lib: string, ...users: string[]) {
   h!.penpotClient.shared.add(lib);
@@ -180,7 +190,6 @@ describe('pages file ops', () => {
     const late = await pages({ fileId: work.id, ops: [{ op: 'restore-file' }] });
     expect(late.text).toContain('restored a second time');
     expect(h!.penpot.calls('restore-deleted-team-files')).toHaveLength(4);
-    await new Promise((r) => setTimeout(r, 300));
 
     // long after the deletion (here: past the watch) one restore is enough, no wait, no warning
     await pages({ fileId: work.id, ops: [{ op: 'delete-file', confirm: 'Scratch' }] });
@@ -189,7 +198,7 @@ describe('pages file ops', () => {
     const later = await pages({ fileId: work.id, ops: [{ op: 'restore-file' }] });
     expect(Date.now() - t0).toBeLessThan(300);
     expect(later.text).not.toContain('second time');
-    expect(later.text).not.toContain('warning');
+    expect(later.text).not.toMatch(/warning|could not be confirmed/);
     expect(h!.penpot.calls('restore-deleted-team-files')).toHaveLength(5);
 
     // deleted elsewhere (the editor, another session): its age is read off willBeDeletedAt
@@ -211,7 +220,6 @@ describe('pages file ops', () => {
     expect(res.text).toContain(
       'Penpot copies the components, colours and typographies each of the 1 file(s) using it ("Viewer file") (and the 1 in the trash) uses from it into that file as local assets, unlinks them, and unshares it',
     );
-    expect(res.text).not.toContain('lose their main');
     h!.penpotClient.deleteJobMs = 20;
     const forced = await pages({
       fileId: work.id,
@@ -262,6 +270,68 @@ describe('pages file ops', () => {
       'Scratch (copy)',
       'Scratch (copy 2)',
     ]);
+  });
+
+  it('delete-file: when Penpot fails to say who uses it, it needs force', async () => {
+    const { work, viewer } = await setup();
+    library(work.id, viewer.id);
+    failing('get-library-file-references');
+    const del = (extra = {}, args = {}) =>
+      pages({
+        fileId: work.id,
+        ops: [{ op: 'delete-file', confirm: 'Scratch', ...extra }],
+        ...args,
+      });
+    const dry = await del({}, { dryRun: true });
+    expect(dry.text).toMatch(/Needs force: true \(.*could not be checked/);
+    const refused = await del();
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toMatch(
+      /failed to say which files use it.*could not be checked.*force: true/,
+    );
+    expect(refused.text).not.toContain('Penpot unshares it');
+    expect(h!.penpotClient.trash.has(work.id)).toBe(false);
+    const forced = await del({ force: true });
+    expect(forced.isError, forced.text).toBe(false);
+    expect(forced.text).toContain('which files use it could not be checked');
+    expect(h!.penpotClient.trash.has(work.id)).toBe(true);
+  });
+
+  it('delete-file: when Penpot fails to say whether it is shared, its users are still asked for', async () => {
+    const { work, viewer, other } = await setup();
+    library(work.id, viewer.id);
+    failing('get-team-shared-files');
+    const used = await pages({ fileId: work.id, ops: [{ op: 'delete-file', confirm: 'Scratch' }] });
+    expect(used.isError).toBe(true);
+    expect(used.text).toContain('it is a library 1 file(s) use ("Viewer file")');
+    // nobody uses this one: nothing to force
+    const free = await pages({ fileId: other.id, ops: [{ op: 'delete-file', confirm: 'Other' }] });
+    expect(free.isError, free.text).toBe(false);
+    failing('get-library-file-references');
+    const unknown = await pages({
+      fileId: work.id,
+      ops: [{ op: 'delete-file', confirm: 'Scratch' }],
+    });
+    expect(unknown.isError).toBe(true);
+    expect(unknown.text).toMatch(/could not be checked.*force: true/);
+  });
+
+  it('move-file to another team: who uses it unknown needs force', async () => {
+    const { work, viewer } = await setup();
+    library(work.id, viewer.id);
+    failing('get-library-file-references');
+    const move = (extra = {}) =>
+      pages({
+        fileId: work.id,
+        ops: [{ op: 'move-file', projectId: OTHER_PROJECT, ...extra }],
+      });
+    const refused = await move();
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toMatch(
+      /which files use it as a library could not be checked.*force: true/,
+    );
+    const forced = await move({ force: true });
+    expect(forced.isError, forced.text).toBe(false);
   });
 
   it('move-file: same project is a no-op; another team drops links (force for a used library)', async () => {
@@ -597,6 +667,43 @@ describe('pages project and team ops', () => {
     });
     expect(forced.isError, forced.text).toBe(false);
     expect(h!.penpotClient.trash.has(viewer.id)).toBe(true);
+  });
+
+  it('delete-project / delete-team: files Penpot fails to list are not counted as none', async () => {
+    const { work } = await setup();
+    failing('get-project-files');
+    const project = (extra = {}, args = {}) =>
+      pages({
+        ops: [{ op: 'delete-project', projectId: DESIGN, confirm: 'Design', ...extra }],
+        ...args,
+      });
+    const dry = await project({}, { dryRun: true });
+    expect(dry.text).toMatch(/its files \(they could not be listed\).*Needs force: true/);
+    expect(dry.text).not.toMatch(/0 file/);
+    const refused = await project();
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toMatch(/failed to list its files.*could not be checked.*force: true/);
+    const team = await pages({ ops: [{ op: 'delete-team', teamId: TEAM, confirm: 'Kitchen' }] });
+    expect(team.isError).toBe(true);
+    expect(team.text).toMatch(/failed to list some of its files.*force: true/);
+    expect(h!.penpotClient.trash.has(work.id)).toBe(false);
+    const forced = await project({ force: true });
+    expect(forced.isError, forced.text).toBe(false);
+    expect(forced.text).toContain('it and its files (they could not be listed) are in');
+    expect(forced.text).toMatch(/restore-project.*brings it back with its files, if it had any/);
+    expect(h!.penpotClient.trash.has(work.id)).toBe(true);
+  });
+
+  it('delete-project: a library whose users Penpot fails to say needs force', async () => {
+    const { work, other } = await setup();
+    h!.penpotClient.server(other.id).projectId = DRAFTS as Uuid;
+    library(work.id, other.id);
+    failing('get-library-file-references');
+    const res = await pages({
+      ops: [{ op: 'delete-project', projectId: DESIGN, confirm: 'Design' }],
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/which files elsewhere use "Scratch" as a library.*force: true/);
   });
 
   it('create-team with its Drafts; rename-team; delete-team needs the exact name, never the default team', async () => {

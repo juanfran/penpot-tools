@@ -15,7 +15,7 @@
  */
 import { UUID_RE } from '@penpot-tools/penpot-model';
 import { noteCallWarning } from './call-notices.ts';
-import { getPenpotBase } from './penpot-api.ts';
+import { getPenpotBase } from './state.ts';
 
 export interface PenpotUrlIds {
   fileId: string;
