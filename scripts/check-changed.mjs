@@ -163,6 +163,12 @@ if (typed.length)
     ),
   );
 await Promise.all(light);
+// they also look at the packages (every live test is in the runner), and take 0.2 s
+await check(
+  'test scripts',
+  [[bin('vitest'), ['run', '--dir', 'scripts', '--reporter=default']]],
+  failedTests,
+);
 const untested = touched.filter((p) => !p.scripts?.test);
 if (untested.length) console.log(`none  test ${untested.map((p) => p.dir).join(', ')}`);
 for (const p of touched.filter((t) => t.scripts?.test))

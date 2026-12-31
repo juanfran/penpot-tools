@@ -45,6 +45,23 @@ const WATCHED = {
     `${COMMON}types/shape/layout.cljc`,
     'render-wasm/src/shapes/modifiers',
   ],
+  // the specs of penpot-edit, penpot-geom and penpot-text
+  'components, tokens and texts': [
+    `${COMMON}files/changes.cljc`,
+    `${COMMON}files/shapes_helpers.cljc`,
+    `${COMMON}files/tokens.cljc`,
+    `${COMMON}files/variant.cljc`,
+    `${COMMON}logic`,
+    `${COMMON}types/component.cljc`,
+    `${COMMON}types/container.cljc`,
+    `${COMMON}types/modifiers.cljc`,
+    `${COMMON}types/path`,
+    `${COMMON}types/path.cljc`,
+    `${COMMON}types/text.cljc`,
+    `${COMMON}types/token.cljc`,
+    `${COMMON}types/tokens_lib.cljc`,
+    `${COMMON}types/variant.cljc`,
+  ],
   'text measuring': [
     'frontend/src/app/main/ui/shapes/text',
     'frontend/src/app/util/text_svg_position.cljs',
@@ -262,29 +279,7 @@ export function renderReport(diffs, { since }) {
   return [
     ...sections,
     'When each one is handled, or does not matter: `node scripts/penpot-contract.mjs --update` and commit the snapshot (docs/development.md).',
-  ]
-    .join('\n\n')
-    .slice(0, 60_000);
-}
-
-/** Each `- **name**` line of a report with the lines under it. */
-const entries = (body) => body.match(/^- \*\*.*(?:\n {2}- .*)*/gm) ?? [];
-
-/**
- * One issue at a time: what to do with the `last` one given today's report.
- * `closedByBot`: this check closed it, so the same differences are back; a
- * person who closes it has seen them.
- */
-export function issueAction(last, body) {
-  const open = last?.state === 'OPEN';
-  if (!body) return { type: open ? 'close' : 'nothing' };
-  const before = last?.body.replaceAll('\r\n', '\n').trim();
-  if (before === body.trim() && !last.closedByBot) return { type: 'nothing' };
-  if (!open) return { type: 'create' };
-  // Editing an issue notifies nobody: say what is new, except files that change every week.
-  const known = new Set(entries(before));
-  const news = entries(body).filter((entry) => !known.has(entry));
-  return { type: 'update', comment: news.length ? `New:\n\n${news.join('\n')}` : undefined };
+  ].join('\n\n');
 }
 
 /** The highest version of a `git ls-remote --tags`; a release beats its candidates. */

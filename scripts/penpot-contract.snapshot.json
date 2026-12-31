@@ -519,6 +519,123 @@
   "feature supported-features": [
    "#{binfile-compact-feature \"fdata/objects-map\" \"fdata/pointer-map\" \"fdata/shape-data-type\" \"fdata/path-data\" \"components/v2\" \"styles/v2\" \"layout/grid\" \"plugins/runtime\" \"tokens/numeric-input\" \"design-tokens/v1\" \"text-editor/v2-html-paste\" \"text-editor/v2\" \"text-editor-wasm/v1\" \"text-editor-wasm/v1-html-paste\" \"render-wasm/v1\" \"variants/v1\" \"token-values/v1\"}"
   ],
+  "file (components, tokens and texts) common/src/app/common/files/changes.cljc": [
+   "01674c087a2e98021e693bbaeb2b4c115659586b"
+  ],
+  "file (components, tokens and texts) common/src/app/common/files/shapes_helpers.cljc": [
+   "fa80bb84e4a3bb42e045f6023e1ea17e8e7d71e2"
+  ],
+  "file (components, tokens and texts) common/src/app/common/files/tokens.cljc": [
+   "2b08f7dcdbb47f5fe081bbda6d2ed65b4d041e27"
+  ],
+  "file (components, tokens and texts) common/src/app/common/files/variant.cljc": [
+   "f72ce5665e1714fc44ba6e808083ebc6b5eb3999"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/bool.cljc": [
+   "047c7867515974101c53863c9c9de6bb0451673b"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/collapsed_layout.cljc": [
+   "069188c22cf2126a933218c04f0d640352eaf8da"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/duplicate.cljc": [
+   "d1fbe24d4b97cd07fee928bae10fc87918f15530",
+   "c0fc07a438e114a62d4d91bd52fcff56fdb4a62d"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/groups.cljc": [
+   "539aa673e6cff574714ff7738e004816e0ef508e"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/instances.cljc": [
+   "c8c894192620ad7627463ef86d6b0313cfdf3e3c",
+   "6ae686e70402a3c9f172c2e13174ea381dbb9911"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/libraries.cljc": [
+   "f77885838ecfea6de73069db057d06d43b2a41a5",
+   "9bb72b875be92fac8a7e45f9d6771eeebbd630da"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/library_assets.cljc": [
+   "6974fe909814586c050ed4ded1c2468a5143b53e"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/override_scan.cljc": [
+   "e35c912b82c8519fa078f6957ddd8605371df24c",
+   "ad68ed22fdc43930ecb8c76de7d61c831b8cba86"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/placement.cljc": [
+   "dc29220480f8c804bf520c05860043eeb4e8a61f"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/shapes.cljc": [
+   "2902635c729051a8ee804dc993167d509a29baab",
+   "0a062884a02635df21c6065e9317f7cd0ed48d30"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/swap.cljc": [
+   "a120c5545a6a0464ccca655f9aa992507bc6b58b"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/tokens.cljc": [
+   "7c1107c67835536ebee3d4c8a7320fb32680632d"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/tokens_propagation.cljc": [
+   "fa20034d8fcc42d4655f0dcdaa1e4397103d9512"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/tokens_resolution.cljs": [
+   "95a42b3c2430e88e9925143218f2865eea895cbd"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/tokenscript.cljs": [
+   "d66c3675d9f88157ea4815cbb66f921389c4b171"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/variant_properties.cljc": [
+   "0948e54905a7bb498d3e9dd42b220c434e6ae044"
+  ],
+  "file (components, tokens and texts) common/src/app/common/logic/variants.cljc": [
+   "a9b6470cf74595575020146126870441efc07c10",
+   "a47a6150e318ea4e604e3cc248d3caa1bafad76d"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/component.cljc": [
+   "d51f5ff57934e7e374c2e99c5f043680b8de4fbc"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/container.cljc": [
+   "b7b4cd3ec94567e0976eb861a4558b76fe0f34cd"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/modifiers.cljc": [
+   "c86f384589d9fdf90142ff462909d227b2fd375a"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/path.cljc": [
+   "4581e481ef3f74514d7c87d0adef8470293ffc0d"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/path/bool.cljc": [
+   "219379852902e4499e6b12a19cf02a72eebed2bb"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/path/fit.cljc": [
+   "7c31359f7d4f5680fd98cdec44970da7b60028ec"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/path/helpers.cljc": [
+   "5d19f5aece516f3591f314ca727ee82d9ddcb994"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/path/impl.cljc": [
+   "89bdfe2f476ec2312e48ccd205f4939f61947dac"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/path/segment.cljc": [
+   "dbfc1a44bc646cb8e88975537ff46a80853907d1"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/path/selection.cljc": [
+   "203ed0e11dec2ced3aa4aeabfe6955bcd2c28e20"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/path/shape_to_path.cljc": [
+   "62cf231479107fce17b2768b225cbf20aed89998"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/path/subpath.cljc": [
+   "309ee8a45053fec90d738be273cc1cf483b01962"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/text.cljc": [
+   "08487d929a6fa6f9bef05be6ac79acad495b6200"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/token.cljc": [
+   "704fc55083c4b8345f7fd2630421ab6c075a6726"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/tokens_lib.cljc": [
+   "7869ceb1ae4ebfac6669e67f4beef04bf95ebb4c"
+  ],
+  "file (components, tokens and texts) common/src/app/common/types/variant.cljc": [
+   "78fd7365629222cbb5a63ed983bf9ed84a86dea9"
+  ],
   "file (layout) common/src/app/common/geom/modifiers.cljc": [
    "b6d71e9fa5e891f27ac8729c7af9fa8c139a2282"
   ],

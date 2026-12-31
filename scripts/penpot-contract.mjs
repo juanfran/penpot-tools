@@ -1,15 +1,14 @@
 #!/usr/bin/env node
 // What penpot-tools depends on in Penpot, read from Penpot's source (nothing
-// runs) and compared with a committed snapshot, so a change shows days before
-// a release. `.github/workflows/penpot-contract.yml` runs it every day.
+// runs) and compared with a committed snapshot, or between two versions. Run by
+// hand and by the /new-penpot-version skill.
 //
 //   node scripts/penpot-contract.mjs            develop and the newest tag vs the snapshot
 //   node scripts/penpot-contract.mjs <a> <b>    what changed from one ref to another
 //   --update        accept what develop and the newest tag have now
-//   --issue         report the differences in one GitHub issue (needs `gh`)
 //   --repo <dir>    read a local clone (never written to) instead of downloading
 //
-// Exits 1 when there are differences, except with --issue or --update.
+// Exits 1 when there are differences, except with --update.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,7 +17,6 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import {
   acceptedValues,
   diffContracts,
-  issueAction,
   newestTag,
   readContract,
   renderReport,
@@ -28,14 +26,12 @@ import {
 const REPO = path.resolve(import.meta.dirname, '..');
 const SNAPSHOT = path.join(REPO, 'scripts/penpot-contract.snapshot.json');
 const PENPOT = 'https://github.com/penpot/penpot';
-const LABEL = 'penpot-contract';
 /** What a contract is read from; of everything else only the hashes are needed. */
 const SPARSE = ['common/src/app/common', 'backend/src/app/rpc/commands'];
 
 const { values: args, positionals } = parseArgs({
   options: {
     update: { type: 'boolean' },
-    issue: { type: 'boolean' },
     repo: { type: 'string' },
   },
   allowPositionals: true,
@@ -47,7 +43,6 @@ const git = (dir, ...argv) =>
     maxBuffer: 1 << 28,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-const gh = (...argv) => execFileSync('gh', argv, { encoding: 'utf8' });
 
 /** The files of `ref` a contract reads, as `{list, read}`. */
 function source(dir, ref) {
@@ -75,46 +70,6 @@ function download(dir, refs) {
     git(dir, 'fetch', '-q', '--depth=1', '--filter=blob:none', 'origin', ref);
     git(dir, 'checkout', '-q', '-B', ref, 'FETCH_HEAD');
   }
-}
-
-function reportIssue(body) {
-  gh('label', 'create', LABEL, '--force', '--description', 'Penpot changed something we depend on');
-  const [last] = JSON.parse(
-    gh(
-      'issue',
-      'list',
-      '--label',
-      LABEL,
-      '--state',
-      'all',
-      '--limit',
-      '1',
-      '--json',
-      'number,state,body',
-    ),
-  );
-  if (last?.state === 'CLOSED')
-    last.closedByBot =
-      JSON.parse(gh('api', `repos/{owner}/{repo}/issues/${last.number}`)).closed_by?.type === 'Bot';
-  const action = issueAction(last, body);
-  console.log(`issue: ${action.type}${last ? ` (#${last.number})` : ''}`);
-  if (action.type === 'create')
-    gh(
-      'issue',
-      'create',
-      '--label',
-      LABEL,
-      '--title',
-      'Penpot changed something we depend on',
-      '--body',
-      body,
-    );
-  if (action.type === 'update') {
-    gh('issue', 'edit', String(last.number), '--body', body);
-    if (action.comment) gh('issue', 'comment', String(last.number), '--body', action.comment);
-  }
-  if (action.type === 'close')
-    gh('issue', 'close', String(last.number), '--comment', 'The snapshot matches Penpot again.');
 }
 
 const tmp = args.repo ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'penpot-contract-'));
@@ -162,8 +117,7 @@ try {
       );
     }
     console.log(report || 'no differences');
-    if (args.issue) reportIssue(report);
-    else if (report) process.exitCode = 1;
+    if (report) process.exitCode = 1;
   }
 } finally {
   if (tmp) fs.rmSync(tmp, { recursive: true, force: true });

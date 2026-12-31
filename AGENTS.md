@@ -26,11 +26,11 @@ Each rule comes from a failure that agents repeated ([`evals`](evals/README.md))
 - **Throwaway scripts** go in the `tmp/` (git-ignored) of the package whose dependencies they import, as `.mts`, and run with `pnpm exec tsx tmp/x.mts` from that package. Plain `node` cannot run the sources, and nothing resolves from `/tmp`. Give `page.evaluate` a string.
 - **Servers:** keep the PID (`node server.mjs & echo $!`) and `kill` it. `pkill -f` also kills the shell that runs it, and the rest of the command never happens.
 - **Memory:** one test suite or Penpot-rendering process at a time across all agents; each Chromium with a Penpot page takes about 1 GB.
-- **Conformance and screenshot suites are costly:** only when the owner asks, once, after everything is merged, and locally ([`local-ci`](.claude/skills/local-ci/SKILL.md)). To look into a failure run only its suite (`pnpm test:conformance --only <suite>`), and the same on main before blaming the change. Never the GitHub workflow for that.
+- **Conformance and screenshot suites are costly:** only when the owner asks, once, after everything is merged, and locally (`/new-penpot-version` sets its own order; [`local-ci`](.claude/skills/local-ci/SKILL.md)). To look into a failure run only its suite (`pnpm test:conformance --only <suite>`), and the same on main before blaming the change. Never the GitHub workflow for that.
 - **Penpot is the spec,** for reads and UI too: find how Penpot does it in its source before you build it (`git show origin/develop:<path>` in a clone; the checkout may be old).
 - **"Fixed" means** you saw the reported case fail before and work after, in the real page or call. Otherwise say "not verified".
 - **A check that was already red** gets fixed if it is small, or an issue; not only a mention.
-- **Shipping:** one PR for a request, reviewed by another agent. Merge only when the owner asked for it in that request: a push to main publishes the MCP on npm. Do not split it or stop to ask before a step already approved.
+- **Shipping:** one PR for a request (`/new-penpot-version` says how it splits its own), reviewed by another agent. Merge only when the owner asked for it in that request: a push to main publishes the MCP on npm. Do not split it or stop to ask before a step already approved.
 - **Reports to the owner:** in their language, one line for each thing they asked (done / in progress / blocked), then the decision you need from them. No internal names (batch codes, commit hashes, tool or suite names) without saying what they are.
 
 ## Where to look
@@ -42,4 +42,5 @@ Don't duplicate these here — link instead.
 - **Converter internals (Penpot → HTML)** → [`packages/converter/AGENTS.md`](packages/converter/AGENTS.md).
 - **html-to-penpot internals (HTML → Penpot, wire schema gotchas, supported CSS subset)** → [`packages/html-to-penpot/AGENTS.md`](packages/html-to-penpot/AGENTS.md).
 - **Any write to Penpot (rules, package map, write lifecycle, backend quirks)** → [`docs/write-engine.md`](docs/write-engine.md).
+- **Which Penpot versions we support, and what is postponed for each** → [`docs/penpot-versions.md`](docs/penpot-versions.md). A new version is out: the owner runs `/new-penpot-version`.
 - **Where the engine deliberately differs from Penpot (add a row for each new one)** → [`docs/penpot-deviations.md`](docs/penpot-deviations.md).

@@ -23,12 +23,16 @@ const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const REPO = path.resolve(SKILL_DIR, '../../..');
 const MCP_DIR = path.join(REPO, 'apps/mcp');
 const MCP_BIN = path.join(MCP_DIR, 'bin/mcp.mjs');
-const PROJECT = 'penpot-verify';
+const PROJECT = process.env.PENPOT_DOCKER_PROJECT ?? 'penpot-verify';
 const PORT = process.env.PPV_PORT ?? '9101';
 const VERSION = process.env.PPV_PENPOT_VERSION ?? '2.19.5';
 const BASE = `http://localhost:${PORT}`;
 const VERIFY_DIR = path.resolve(process.env.PPV_DIR ?? path.join(REPO, 'tmp/verify'));
-const INSTANCE_FILE = path.join(VERIFY_DIR, '.instance.json');
+// as scripts/penpot-docker.mjs: another Compose project has its own seed
+const INSTANCE_FILE = path.join(
+  VERIFY_DIR,
+  PROJECT === 'penpot-verify' ? '.instance.json' : `.instance-${PROJECT}.json`,
+);
 
 const req = createRequire(path.join(MCP_DIR, 'package.json'));
 

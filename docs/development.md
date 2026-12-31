@@ -160,18 +160,20 @@ minor), the `layout` suite also with `PENPOT_ORACLE_RENDERER=svg`
 gh workflow run conformance.yml --ref <branch>
 ```
 
-## Daily check of Penpot's source
+## What changed in Penpot's source
 
-`.github/workflows/penpot-contract.yml` compares, every day and without running
-Penpot, the parts of its source we depend on (`develop` and the newest tag)
-with [`penpot-contract.snapshot.json`](../scripts/penpot-contract.snapshot.json):
-the commands we call and their parameters, change types, shape schemas,
-validation codes, touched groups, migrations, and the layout, text and render
-files. A difference opens one GitHub issue, or updates the open one. It is a
-hint to look, not a failure of ours: check what changed, run the suites it
-touches, then accept it. An accepted value can carry its reason in the snapshot
-(`{values, why}`): each run prints it, and `--update` keeps it while the value
-is the same.
+`scripts/penpot-contract.mjs` compares, without running Penpot, the parts of its
+source we depend on: the commands we call and their parameters, change types,
+shape schemas, validation codes, touched groups, migrations, and the layout,
+text and render files. Against `develop` and the newest tag it uses
+[`penpot-contract.snapshot.json`](../scripts/penpot-contract.snapshot.json), what
+we have already seen; or it compares two versions. Nothing runs it on a schedule:
+use it when you want to look ahead, and the
+[`/new-penpot-version`](../.claude/skills/new-penpot-version/SKILL.md) skill uses
+it for each new version. A difference is a hint to look, not a failure of ours:
+check what changed, run the suites it touches, then accept it. An accepted value
+can carry its reason in the snapshot (`{values, why}`): each run prints it, and
+`--update` keeps it while the value is the same.
 
 ```bash
 node scripts/penpot-contract.mjs                       # against the snapshot

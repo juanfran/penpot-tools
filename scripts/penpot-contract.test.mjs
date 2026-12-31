@@ -2,7 +2,6 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   diffContracts,
-  issueAction,
   newestTag,
   readContract,
   renderReport,
@@ -93,35 +92,6 @@ describe('penpot contract', () => {
   it('finds the commands our code calls', () => {
     const contract = { 'command update-file': '', 'command get-teams': '', 'command no-such': '' };
     expect([...usedCommands(REPO, [contract])].sort()).toEqual(['get-teams', 'update-file']);
-  });
-
-  it('keeps one issue', () => {
-    const open = { state: 'OPEN', body: '- **a**: gone\r\n' };
-    expect(issueAction(undefined, '- **a**: gone')).toEqual({ type: 'create' });
-    expect(issueAction(open, '- **a**: gone')).toEqual({ type: 'nothing' });
-    expect(issueAction({ ...open, state: 'CLOSED' }, '- **a**: gone')).toEqual({ type: 'nothing' });
-    expect(issueAction({ ...open, state: 'CLOSED' }, '- **b**: gone')).toEqual({ type: 'create' });
-    expect(issueAction(open, '- **a**: gone\n- **b**: gone\n- (layout) x')).toEqual({
-      type: 'update',
-      comment: 'New:\n\n- **b**: gone',
-    });
-    const closed = { ...open, state: 'CLOSED', closedByBot: true };
-    expect(issueAction(closed, '- **a**: gone')).toEqual({ type: 'create' });
-    expect(issueAction(open, '')).toEqual({ type: 'close' });
-    expect(issueAction(undefined, '')).toEqual({ type: 'nothing' });
-  });
-
-  it('comments a further change of something already listed', () => {
-    const report = (after) =>
-      renderReport([['develop', [{ key: 'schema x', before: ':a', after }]]], { since: '1.0.0' });
-    const last = { state: 'OPEN', body: report(':a :b').replaceAll('\n', '\r\n') };
-    expect(issueAction(last, report(':a :b :c')).comment).toBe(
-      'New:\n\n- **schema x**\n  - added `:b :c`',
-    );
-    const long = ':b '.repeat(200);
-    expect(
-      issueAction({ ...last, body: report(`:a ${long}:c`) }, report(`:a ${long}:d`)).comment,
-    ).toContain('**schema x**');
   });
 
   it('takes the highest version, not the last one tagged', () => {
