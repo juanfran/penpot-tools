@@ -34,6 +34,30 @@ export function fixturePage(name: string): {
   return JSON.parse(readFileSync(new URL(`${name}.json`, FIXTURES), 'utf8'));
 }
 
+/** A file around a bare page. */
+export function fileFromPage(page: {
+  id?: string;
+  name?: string;
+  objects: Record<string, unknown>;
+}): ReplicaFile & { pageId: Uuid } {
+  const pageId = (page.id ?? 'page') as Uuid;
+  return {
+    id: 'file' as Uuid,
+    name: 'fixture',
+    revn: 0,
+    vern: 0,
+    features: [],
+    data: {
+      pages: [pageId],
+      pagesIndex: {
+        [pageId]: { id: pageId, name: page.name ?? 'Page', objects: structuredClone(page.objects) },
+      },
+    } as unknown as ReplicaFile['data'],
+    tokens: null,
+    pageId,
+  };
+}
+
 export function text(opts: {
   id?: Uuid;
   name?: string;

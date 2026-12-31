@@ -5,11 +5,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import { simulate, type Change } from '@penpot-tools/penpot-edit';
-import { fileFromPage } from '../fixture.ts';
 import { planMarkupPatch } from '../patch.ts';
 import { toEditableMarkup } from '../serialize.ts';
 import { pageObjects } from '../shapes.ts';
-import { fixtureNames, fixturePage, modsOf, sameSizeText } from './helpers.ts';
+import { fileFromPage, fixtureNames, fixturePage, modsOf, sameSizeText } from './helpers.ts';
 
 const names = fixtureNames();
 

@@ -309,8 +309,7 @@ describe('authored sizes of leaves', () => {
   });
 
   it('an auto-width text in a plain board takes its new content width', async () => {
-    const { file, ids } = dashboard();
-    const objects = pageObjects(file, file.pageId);
+    const { file } = dashboard();
     const free = frame({ id: uuid(), name: 'Free', x: 1200, y: 0, width: 300, height: 100 });
     const label = text({
       id: uuid(),
@@ -324,7 +323,6 @@ describe('authored sizes of leaves', () => {
       text: 'Hello',
     });
     seed(file, file.pageId, [free, label]);
-    void objects;
     const markup = await toEditableMarkup(file, [], { pageId: file.pageId });
     const p = await planMarkupPatch({
       file,
@@ -335,6 +333,5 @@ describe('authored sizes of leaves', () => {
     });
     const post = pageObjects(simulate(file, p.changes).post, file.pageId);
     expect(post[label.id]).toMatchObject({ x: 1210, y: 10, width: 110, height: 20 });
-    void ids;
   });
 });

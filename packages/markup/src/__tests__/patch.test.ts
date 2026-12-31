@@ -591,7 +591,7 @@ describe('more edits', () => {
 
 describe('tokens', () => {
   it('var() applies the token key by key and the shape takes the value', async () => {
-    const { file, ids, markup, plan } = await setup();
+    const { ids, markup, plan } = await setup();
     expect(tagOf(markup, ids.card)).toContain('border-radius:var(--radius-m, 12px)');
     const p = await plan(
       withStyle(markup, ids.card, (s) =>
@@ -613,7 +613,6 @@ describe('tokens', () => {
       fill: 'surface',
     });
     expect(p.warnings.join('\n')).toMatch(/--surface is not defined/);
-    void file;
   });
 
   it('replacing a tokenised value with a literal detaches only that token', async () => {
