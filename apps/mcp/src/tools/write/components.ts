@@ -9,6 +9,9 @@ import {
   didYouMean,
   resolveSelectorRefs,
   findShapes,
+  formulaToProperties,
+  propertiesToFormula,
+  variantComponents,
   getComponent,
   isNoopWarning,
   labelError,
@@ -358,17 +361,33 @@ function ownComponentOnly(
 }
 
 /**
- * A delete takes an id or the whole `path / name`. By its last part alone, the
- * same call sent again after deleting "Icon" would delete "Old / Icon".
+ * A delete takes what names one component only: its id, its whole `path /
+ * name`, or the values of one variant. Anything looser, sent again, finds and
+ * deletes the next one: "Icon", then "Old / Icon"; a set, then each variant.
  */
-function namedWhole(file: ReplicaFile, given: string, id: Uuid): void {
+function oneByName(file: ReplicaFile, op: Op, given: string, id: Uuid): void {
   const c = getComponent(file, id)!;
-  if (given === c.id || given === c.variantId) return;
+  const formula = typeof op['variant'] === 'string' ? op['variant'] : '';
+  if (given === c.id && !formula) return;
   const whole = componentFullName(c);
   const parts = given.split('/').map((p) => p.trim());
-  if (parts.filter(Boolean).join(' / ').toLowerCase() === whole.toLowerCase()) return;
+  if (
+    given !== c.id &&
+    given !== c.variantId &&
+    parts.filter(Boolean).join(' / ').toLowerCase() !== whole.toLowerCase()
+  )
+    throw new ComponentError(
+      `delete: no component is named "${given}"; the closest is "${whole}" ${c.id}: pass that name or id to delete it`,
+    );
+  if (!c.variantId) return;
+  const asked = formulaToProperties(formula);
+  const fits = variantComponents(file, c.variantId).filter((v) =>
+    asked.every((a) => v.variantProperties?.some((p) => p.name === a.name && p.value === a.value)),
+  );
+  if (asked.length && fits.length === 1) return;
+  const list = fits.map((v) => `${propertiesToFormula(v.variantProperties ?? [])} ${v.id}`);
   throw new ComponentError(
-    `delete: no component is named "${given}"; the closest is "${whole}" ${c.id}: pass that name or id to delete it`,
+    `delete: ${asked.length ? `${fits.length} variants of "${whole}" are ${formula}` : `"${whole}" is a variant set`}: pass the id of the one to delete: ${list.join('; ')} (the whole set: edit {op:"delete", ids:"${c.variantId}", force:true})`,
   );
 }
 
@@ -587,7 +606,7 @@ function planOne(
     case 'delete': {
       const c = componentOf(file, libraries, op, outs);
       ownComponentOnly(file, libraries, op, c);
-      namedWhole(file, ref(str(op, 'component')!, outs, 'component'), c.componentId);
+      oneByName(file, op, ref(str(op, 'component')!, outs, 'component'), c.componentId);
       return {
         plan: planDeleteComponent(file, c.componentId),
         out: { componentId: c.componentId, ids: [] },
