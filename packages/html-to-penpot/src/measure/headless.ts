@@ -81,7 +81,7 @@ export const DEFAULT_VIEWPORT_WIDTH = 2400;
  * been taken (`--font-render-hinting=none` changes glyph advances, which is
  * why the MCP's renders run in another browser).
  */
-const chromium = sharedChromium({ name: 'html-to-penpot measure' });
+const chromium = sharedChromium();
 
 let signalsHooked = false;
 function hookSignals(): void {

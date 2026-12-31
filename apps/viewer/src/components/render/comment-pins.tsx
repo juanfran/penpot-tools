@@ -1,5 +1,5 @@
 import type { DesignCommentThread } from '@penpot-tools/converter/comments';
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { useTransformContext } from 'react-zoom-pan-pinch';
 
 import { type CommentVisibility } from '#/components/comments/comments-prefs';
@@ -54,7 +54,7 @@ export function CommentPins({
   onActiveThreadChange: (id: string | undefined) => void;
   onSelectShape: (shapeId: string) => void;
   /** Pan the canvas so a page point is in view (keyboard focus on an off-screen pin). */
-  onRevealPoint?: (x: number, y: number) => void;
+  onRevealPoint: (x: number, y: number) => void;
 }) {
   const layerRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -102,11 +102,6 @@ export function CommentPins({
     };
   }, [activeThreadId, zoom]);
 
-  const setPinRef = useCallback((id: string, el: HTMLButtonElement | null) => {
-    if (el) pinRefs.current.set(id, el);
-    else pinRefs.current.delete(id);
-  }, []);
-
   /** Close from inside the card (X / Escape) and hand focus back to its pin. */
   const closeCard = (threadId: string) => {
     onActiveThreadChange(undefined);
@@ -129,7 +124,10 @@ export function CommentPins({
           >
             <div className="origin-top-left" style={{ transform: 'scale(var(--inv-scale, 1))' }}>
               <button
-                ref={(el) => setPinRef(thread.id, el)}
+                ref={(el) => {
+                  if (el) pinRefs.current.set(thread.id, el);
+                  else pinRefs.current.delete(thread.id);
+                }}
                 type="button"
                 className="pointer-events-auto absolute bottom-0 left-0 cursor-pointer rounded-full rounded-bl-none shadow-md transition-transform hover:scale-110"
                 style={{ transformOrigin: '0 100%' }}
@@ -143,7 +141,7 @@ export function CommentPins({
                 onDoubleClick={(e) => e.stopPropagation()}
                 onFocus={(e) => {
                   const canvas = layerRef.current?.closest('[role="application"]');
-                  if (!canvas || !onRevealPoint) return;
+                  if (!canvas) return;
                   const p = e.currentTarget.getBoundingClientRect();
                   const c = canvas.getBoundingClientRect();
                   const visible =

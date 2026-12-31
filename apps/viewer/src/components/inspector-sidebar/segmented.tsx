@@ -3,11 +3,14 @@ export function Segmented<T extends string>({
   onChange,
   options,
   label,
+  optionLabels,
 }: {
   value: T;
   onChange: (v: T) => void;
   options: readonly T[];
   label: string;
+  /** Shown instead of the option's value. */
+  optionLabels?: Record<T, string>;
 }) {
   return (
     <div className="flex items-center gap-1.5">
@@ -24,7 +27,7 @@ export function Segmented<T extends string>({
                 : 'px-1.5 py-0.5 font-mono text-[10px] text-gray-400 hover:text-gray-600'
             }
           >
-            {opt}
+            {optionLabels?.[opt] ?? opt}
           </button>
         ))}
       </div>

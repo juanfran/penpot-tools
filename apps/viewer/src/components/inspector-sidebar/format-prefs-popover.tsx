@@ -5,7 +5,7 @@ import { COLOR_FORMATS, UNIT_FORMATS } from './format-prefs';
 import { STYLE_SYNTAXES, useInspectorPrefs } from './prefs-store';
 import { Segmented } from './segmented';
 
-export function FormatPrefsPopover({ className }: { className?: string }) {
+export function FormatPrefsPopover() {
   const colorFormat = useInspectorPrefs((s) => s.colorFormat);
   const setColorFormat = useInspectorPrefs((s) => s.setColorFormat);
   const unitFormat = useInspectorPrefs((s) => s.unitFormat);
@@ -21,10 +21,7 @@ export function FormatPrefsPopover({ className }: { className?: string }) {
             type="button"
             aria-label="Format preferences"
             title={`Syntax: ${styleSyntax} · Color: ${colorFormat} · Unit: ${unitFormat}`}
-            className={
-              'flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 ' +
-              (className ?? '')
-            }
+            className="flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700"
           >
             <SlidersHorizontal size={11} />
             <span className="font-mono text-[10px] tracking-wider uppercase">

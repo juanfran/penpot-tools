@@ -9,14 +9,14 @@ import {
   resolvePositionOutput,
 } from '../visual/position';
 import { IDENTITY_MATRIX } from '../utils/transform';
-import { baseStylesNoTransform } from '../visual/base';
+import { baseStyles, baseStylesNoTransform } from '../visual/base';
 import { hexOpacityToCss } from '../utils/color';
 import { num } from '../utils/css';
 import { renderShape } from './dispatch';
 import { svgSizeAttrs, vectorContainerSvg } from './vector-svg';
 import { shapeBox } from '../utils/geometry';
 import { compactPathD, pathContentToD, svgNum } from '../utils/path-content';
-import { svgGradient } from '../utils/svg-gradient';
+import { gradientFrame, svgGradient } from '../utils/svg-gradient';
 
 function isSvgOnlyGroup(children: Shape[]): boolean {
   const visible = children.filter((c) => !c.hidden);
@@ -42,18 +42,8 @@ interface Frame {
 
 const PAGE: Frame = { ox: 0, oy: 0, n: String };
 
-/** The gradient frame of `shape`, moved by the frame's origin. */
-function gradFrame(shape: Shape, f: Frame) {
-  if (f.ox === 0 && f.oy === 0) return shape;
-  const b = shapeBox(shape);
-  return {
-    selrect: { ...b, x: b.x - f.ox, y: b.y - f.oy },
-    transform: shape.transform,
-  } as Parameters<typeof svgGradient>[1];
-}
-
 /** A path of an svg-drawn group: its `<path>` and the gradients it paints with. */
-function renderPathElement(shape: PathShape, f: Frame = PAGE): { el: string; defs: string } {
+function renderPathElement(shape: PathShape, f: Frame): { el: string; defs: string } {
   const fills = shape.fills ?? [];
   const strokes = shape.strokes ?? [];
   const firstFill = fills[0];
@@ -64,7 +54,12 @@ function renderPathElement(shape: PathShape, f: Frame = PAGE): { el: string; def
   let fillOpacityAttr: string | undefined;
   if (firstFill?.fillColorGradient) {
     const id = `fill-grad-${shape.id}`;
-    defs += svgGradient(firstFill.fillColorGradient, gradFrame(shape, f), id, f.renderer);
+    defs += svgGradient(
+      firstFill.fillColorGradient,
+      gradientFrame(shape, f.ox, f.oy),
+      id,
+      f.renderer,
+    );
     fillAttr = `url(#${id})`;
     if ((firstFill.fillOpacity ?? 1) < 1) fillOpacityAttr = num(firstFill.fillOpacity ?? 1);
   } else if (firstFill?.fillColor) {
@@ -75,7 +70,12 @@ function renderPathElement(shape: PathShape, f: Frame = PAGE): { el: string; def
   let strokeOpacityAttr: string | undefined;
   if (firstStroke?.strokeColorGradient) {
     const id = `stroke-grad-${shape.id}`;
-    defs += svgGradient(firstStroke.strokeColorGradient, gradFrame(shape, f), id, f.renderer);
+    defs += svgGradient(
+      firstStroke.strokeColorGradient,
+      gradientFrame(shape, f.ox, f.oy),
+      id,
+      f.renderer,
+    );
     strokeAttr = `url(#${id})`;
     if ((firstStroke.strokeOpacity ?? 1) < 1)
       strokeOpacityAttr = num(firstStroke.strokeOpacity ?? 1);
@@ -85,11 +85,6 @@ function renderPathElement(shape: PathShape, f: Frame = PAGE): { el: string; def
 
   const strokeWidthAttr = firstStroke?.strokeWidth ? f.n(firstStroke.strokeWidth) : undefined;
 
-  const svgAttrs =
-    ((shape as unknown as Record<string, unknown>).svgAttrs as
-      | Record<string, string>
-      | undefined) ?? {};
-
   const el = tag('path', {
     d: f.d?.get(shape.id) ?? pathContentToD(shape.content),
     fill: fillAttr,
@@ -97,13 +92,13 @@ function renderPathElement(shape: PathShape, f: Frame = PAGE): { el: string; def
     stroke: strokeAttr,
     'stroke-opacity': strokeOpacityAttr,
     'stroke-width': strokeWidthAttr,
-    'fill-rule': svgAttrs['fillRule'],
-    'clip-rule': svgAttrs['clipRule'],
+    'fill-rule': shape.svgAttrs?.fillRule,
+    'clip-rule': shape.svgAttrs?.clipRule,
   });
   return { el, defs };
 }
 
-function renderCircleElement(shape: CircleShape, f: Frame = PAGE): string {
+function renderCircleElement(shape: CircleShape, f: Frame): string {
   const fills = shape.fills ?? [];
   const strokes = shape.strokes ?? [];
   const firstFill = fills[0];
@@ -166,7 +161,7 @@ function renderGroupAsSvg(shape: GroupShape, children: Shape[], ctx: ConverterCo
   // The paths inside are drawn in world coordinates: no own transform, only
   // the counter-transform of a transformed parent.
   const base = mergeStyles(
-    baseStylesNoTransform(shape, ctx),
+    baseStylesNoTransform(shape),
     combinedTransformStyle(shape, ctx, IDENTITY_MATRIX),
   );
   const posStyle = resolvePositionOutput(shape, ctx);
@@ -199,15 +194,12 @@ function renderGroupAsSvg(shape: GroupShape, children: Shape[], ctx: ConverterCo
   let defs = '';
   const inner = visible
     .map((c) => {
-      if (c.type === 'path') {
-        const p = renderPathElement(c as PathShape, f);
-        defs += p.defs;
-        return p.el;
-      }
-      if (c.type === 'circle') return renderCircleElement(c as CircleShape, f);
-      return '';
+      if (c.type === 'circle') return renderCircleElement(c, f);
+      if (c.type !== 'path') return '';
+      const p = renderPathElement(c, f);
+      defs += p.defs;
+      return p.el;
     })
-    .filter(Boolean)
     .join('');
 
   return tag(
@@ -240,7 +232,7 @@ export function renderGroup(
 
   // Like a board: a rotated group draws rotated and lays its children out in
   // its unrotated frame.
-  const base = mergeStyles(baseStylesNoTransform(shape, ctx), combinedTransformStyle(shape, ctx));
+  const base = baseStyles(shape, ctx);
   const posStyle = resolvePositionOutput(shape, ctx);
   const mask = shape.maskedGroup ? children[0] : undefined;
   const maskStyle = shape.maskedGroup

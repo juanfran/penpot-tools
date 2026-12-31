@@ -6,7 +6,6 @@
     "module": "ESNext",
     "paths": {
       "#/*": ["./src/*"],
-      "@/*": ["./src/*"],
       "@penpot-tools/converter": ["../../packages/converter/src/converter/index.ts"],
       "@penpot-tools/converter/tokens": ["../../packages/converter/src/converter/tokens.ts"],
       "@penpot-tools/converter/shape-code": [

@@ -17,11 +17,12 @@
  *     didn't dedupe — see `utils/style.ts`).
  *   - Tailwind preflight cascading `line-height: 1.5` into every text leaf
  *     (see `text-content.ts:lineHeightOf`).
- *   - `data-name` lost on read-back (see `converter/render.ts`).
+ *   - `data-name` lost on read-back (see `converter/shapes/dispatch.ts`).
  */
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Shape, Uuid } from '@penpot-tools/converter/types';
 import { convertShape } from '@penpot-tools/converter';
+import type { Change } from '@penpot-tools/penpot-model';
 import { htmlToChanges, measureHtml } from './index';
 
 const PAGE_ID = '00000000-0000-0000-0000-000000000001' as Uuid;
@@ -30,19 +31,9 @@ afterAll(() => {
   // Headless browser cleanup is registered in measure/headless.ts via beforeExit.
 });
 
-interface AddObjChange {
-  type: 'add-obj';
-  obj: Shape;
-}
-
-function objectsFromChanges(changes: unknown[]): Record<string, Shape> {
+function objectsFromChanges(changes: Change[]): Record<string, Shape> {
   const out: Record<string, Shape> = {};
-  for (const c of changes) {
-    const change = c as { type?: string };
-    if (change.type !== 'add-obj') continue;
-    const obj = (c as AddObjChange).obj;
-    out[obj.id] = obj;
-  }
+  for (const c of changes) if (c.type === 'add-obj') out[c.obj.id] = c.obj;
   return out;
 }
 

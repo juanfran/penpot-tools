@@ -7,12 +7,11 @@ export const recordFileAccessFn = createServerFn({ method: 'POST' })
   .inputValidator(
     z.object({
       fileId: z.uuid(),
-      teamId: z.string().optional(),
     }),
   )
   .middleware([authMiddleware])
   .handler(async ({ data }) => {
-    return markFileAccessed(data.fileId, data.teamId);
+    markFileAccessed(data.fileId);
   });
 
 export const getFileAccessesFn = createServerFn({ method: 'GET' })

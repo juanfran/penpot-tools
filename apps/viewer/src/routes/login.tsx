@@ -2,15 +2,10 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useForm } from '@tanstack/react-form';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { z } from 'zod';
 import { getPenpotBaseUrlFn, saveApiKeyFn } from '#/lib/auth';
 import { normalizePenpotUrl } from '@penpot-tools/local-state/instance';
 import { Input } from '#/components/ui/input';
 import { Button } from '#/components/ui/button';
-
-const loginSchema = z.object({
-  apiKey: z.string().min(1, 'Access token is required'),
-});
 
 export const Route = createFileRoute('/login')({
   loader: () => getPenpotBaseUrlFn(),
@@ -101,10 +96,7 @@ function LoginPage() {
           <form.Field
             name="apiKey"
             validators={{
-              onSubmit: ({ value }) => {
-                const result = loginSchema.shape.apiKey.safeParse(value.trim());
-                return result.success ? undefined : result.error.issues[0]?.message;
-              },
+              onSubmit: ({ value }) => (value.trim() ? undefined : 'Access token is required'),
             }}
           >
             {(field) => (

@@ -6,7 +6,6 @@ import {
   useImperativeHandle,
   useCallback,
   useMemo,
-  useReducer,
 } from 'react';
 import { Debouncer } from '@tanstack/pacer';
 import { getPageShapesFn, type FileTokenSet } from '#/lib/server/penpot-api';
@@ -58,6 +57,21 @@ export const getPageShapesOptions = (fileId: string, pageId: string) =>
     queryKey: ['get-page-shapes', fileId, pageId],
     queryFn: () => getPageShapesFn({ data: { fileId, pageId } }),
   });
+
+/** Centres `node` in a `W`×`H` canvas, zoomed to fit with some margin. */
+function fitTransform(
+  node: { x: number; y: number; width: number; height: number },
+  W: number,
+  H: number,
+): SavedTransform {
+  const scaleFit = Math.min(W / node.width, H / node.height) * 0.9;
+  const scale = Math.min(Math.max(scaleFit, 0.05), 2);
+  return {
+    positionX: W / 2 - scale * (node.x + node.width / 2),
+    positionY: H / 2 - scale * (node.y + node.height / 2),
+    scale,
+  };
+}
 
 function tokenSetStorageKey(fileId: string): string {
   return `penpot-tools:token-set:${fileId}`;
@@ -155,10 +169,7 @@ export const Render = ({
   const justPannedRef = useRef(false);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const [selectedTokenSetId, setSelectedTokenSetId] = useState(() => loadSelectedTokenSet(fileId));
-  const [isSpacePressed, dispatchSpace] = useReducer(
-    (_state: boolean, next: boolean) => next,
-    false,
-  );
+  const [isSpacePressed, setIsSpacePressed] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
   const [hoveredShapeId, setHoveredShapeId] = useState<string | undefined>(undefined);
   const unitFormat = useInspectorPrefs((s) => s.unitFormat);
@@ -167,10 +178,7 @@ export const Render = ({
     () => visibleThreads(data.comments.threads, commentVisibility, activeThreadId),
     [data.comments.threads, commentVisibility, activeThreadId],
   );
-  const selectedTokenSet = useMemo(
-    () => tokenSets.find((set) => set.id === selectedTokenSetId),
-    [selectedTokenSetId, tokenSets],
-  );
+  const selectedTokenSet = tokenSets.find((set) => set.id === selectedTokenSetId);
 
   useEffect(() => {
     setSelectedTokenSetId(loadSelectedTokenSet(fileId));
@@ -214,13 +222,13 @@ export const Render = ({
       if (e.code !== 'Space' || e.repeat) return;
       if (isTextInput(e.target) || isControl(e.target)) return;
       e.preventDefault();
-      dispatchSpace(true);
+      setIsSpacePressed(true);
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code !== 'Space') return;
-      dispatchSpace(false);
+      setIsSpacePressed(false);
     };
-    const onBlur = () => dispatchSpace(false);
+    const onBlur = () => setIsSpacePressed(false);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
@@ -239,13 +247,7 @@ export const Render = ({
       const W = containerSize.width;
       const H = containerSize.height;
       if (!W || !H || !node.width || !node.height) return;
-      const margin = 0.9;
-      const scaleFit = Math.min(W / node.width, H / node.height) * margin;
-      const scale = Math.min(Math.max(scaleFit, 0.05), 2);
-      const cx = node.x + node.width / 2;
-      const cy = node.y + node.height / 2;
-      const positionX = W / 2 - scale * cx;
-      const positionY = H / 2 - scale * cy;
+      const { positionX, positionY, scale } = fitTransform(node, W, H);
       api.setTransform(positionX, positionY, scale, 300);
     },
     [data.tree, containerSize],
@@ -271,38 +273,23 @@ export const Render = ({
   useImperativeHandle(ref, () => ({ goToShape, goToPoint }), [goToShape, goToPoint]);
 
   // Any click on the canvas (empty area or a shape) closes the open thread card.
-  const handleShapeSelect = useCallback(
-    (id: string | undefined) => {
-      onActiveThreadChange?.(undefined);
-      onShapeSelect?.(id);
-    },
-    [onActiveThreadChange, onShapeSelect],
-  );
+  const handleShapeSelect = (id: string | undefined) => {
+    onActiveThreadChange?.(undefined);
+    onShapeSelect?.(id);
+  };
 
   const initialTransform = useMemo<SavedTransform | null | undefined>(() => {
     if (!containerSize.width || !containerSize.height) return undefined;
     const W = containerSize.width;
     const H = containerSize.height;
-    const fitTransform = (node: { x: number; y: number; width: number; height: number }) => {
-      const margin = 0.9;
-      const scaleFit = Math.min(W / node.width, H / node.height) * margin;
-      const scale = Math.min(Math.max(scaleFit, 0.05), 2);
-      const cx = node.x + node.width / 2;
-      const cy = node.y + node.height / 2;
-      return {
-        positionX: W / 2 - scale * cx,
-        positionY: H / 2 - scale * cy,
-        scale,
-      };
-    };
     if (initialShapeId) {
       const node = findNodeById(data.tree, initialShapeId);
-      if (node && node.width && node.height) return fitTransform(node);
+      if (node && node.width && node.height) return fitTransform(node, W, H);
     }
     const saved = loadTransform(fileId, pageId);
     if (saved) return saved;
     const firstBoard = findFirstBoard(data.tree);
-    if (firstBoard && firstBoard.width && firstBoard.height) return fitTransform(firstBoard);
+    if (firstBoard && firstBoard.width && firstBoard.height) return fitTransform(firstBoard, W, H);
     return null;
   }, [containerSize.width, containerSize.height, data.tree, fileId, pageId, initialShapeId]);
 

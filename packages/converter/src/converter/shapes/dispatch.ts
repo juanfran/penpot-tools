@@ -16,18 +16,15 @@ import { renderText } from './text';
  * Injects attributes (`data-name`, editor-only locked/blocked flags) into the
  * first opening tag of a rendered shape. Lives here so it applies to EVERY
  * call to `renderShape`, including the recursive ones from `frame.ts` and
- * `group.ts` — the public `../render.ts:renderShape` wrapper used to do it
- * but only for the entry call, so child layers lost their `data-name` on
- * read-back. (See `roundtrip.integration.test.ts` for the regression.)
+ * `group.ts`.
  */
 function injectShapeAttrs(html: string, shape: Shape): string {
   if (!html) return html;
   const attrs: Array<[string, string]> = [];
   const name = (shape.name ?? '').trim();
   if (name) attrs.push(['data-name', name]);
-  const extended = shape as Shape & { locked?: boolean; blocked?: boolean };
-  if (extended.locked) attrs.push(['data-penpot-locked', 'true']);
-  if (extended.blocked) attrs.push(['data-penpot-blocked', 'true']);
+  if (shape.locked) attrs.push(['data-penpot-locked', 'true']);
+  if (shape.blocked) attrs.push(['data-penpot-blocked', 'true']);
   if (attrs.length === 0) return html;
   const attrStr = attrs.map(([k, v]) => `${k}="${escapeHtml(v)}"`).join(' ');
   return html.replace(/^(<\w[\w-]*)/, `$1 ${attrStr}`);
@@ -45,10 +42,10 @@ export function renderShape(
   let html: string;
   switch (shape.type) {
     case 'rect':
-      html = renderRect(shape, null, ctx);
+      html = renderRect(shape, ctx);
       break;
     case 'circle':
-      html = renderCircle(shape, null, ctx);
+      html = renderCircle(shape, ctx);
       break;
     case 'image':
       html = renderImage(shape, ctx);

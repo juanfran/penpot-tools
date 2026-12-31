@@ -1,46 +1,29 @@
 import { redirect } from '@tanstack/react-router';
 import { createServerOnlyFn } from '@tanstack/react-start';
-import { Readable } from 'node:stream';
-import { chain } from 'stream-chain';
-import { parser } from 'stream-json';
-import { pick } from 'stream-json/filters/pick.js';
-import { streamValues } from 'stream-json/streamers/stream-values.js';
 import transit from 'transit-js';
 import { getPenpotBaseUrl } from '../auth';
 import { extractTokenSetsFromTokensLib, type FileTokenSet } from './token-sets';
 
 const reader = transit.reader('json');
 
-export async function rpc<T>(
+interface RpcOptions {
+  params?: Record<string, string | string[]>;
+}
+
+async function rpcResponse(
   token: string,
   command: string,
-  options?: { params?: Record<string, string | string[]> },
-): Promise<T> {
-  let searchParams: URLSearchParams | undefined;
-  if (options?.params) {
-    searchParams = new URLSearchParams();
-    for (const [key, value] of Object.entries(options.params)) {
-      if (Array.isArray(value)) {
-        for (const v of value) searchParams.append(key, v);
-      } else {
-        searchParams.set(key, value);
-      }
-    }
-  }
+  options: RpcOptions | undefined,
+  accept: string,
+): Promise<Response> {
   const url = new URL(`${getPenpotBaseUrl()}/api/main/methods/${command}`);
-  if (searchParams) {
-    url.search = searchParams.toString();
+  for (const [key, value] of Object.entries(options?.params ?? {})) {
+    for (const v of Array.isArray(value) ? value : [value]) url.searchParams.append(key, v);
   }
 
-  const id = crypto.randomUUID();
-  console.time(`RPC ${command} (${id})`);
-  const response = await fetch(url.toString(), {
-    headers: {
-      Authorization: `Token ${token}`,
-      Accept: 'application/json',
-    },
+  const response = await fetch(url, {
+    headers: { Authorization: `Token ${token}`, Accept: accept },
   });
-  console.timeEnd(`RPC ${command} (${id})`);
 
   if (response.status === 401) {
     throw redirect({ to: '/login' });
@@ -50,167 +33,32 @@ export async function rpc<T>(
     throw new Error(`HTTP error ${response.status}`);
   }
 
-  console.time(`Parse response ${command} (${id})`);
-  const result = (await response.json()) as Promise<T>;
-  console.timeEnd(`Parse response ${command} (${id})`);
-
-  return result;
+  return response;
 }
 
-function createPickFilter(
-  filters: string | string[],
-): (stack: (string | number | null)[], chunk: any) => boolean {
-  const filterList = Array.isArray(filters) ? filters : [filters];
-  const filterPaths = filterList.map((f) => f.split('.'));
-
-  return (stack: (string | number | null)[]): boolean => {
-    for (const filterPath of filterPaths) {
-      if (stack.length === filterPath.length) {
-        if (stack.every((s, i) => s === filterPath[i])) {
-          return true;
-        }
-      }
-
-      if (stack.length < filterPath.length) {
-        if (stack.every((s, i) => s === filterPath[i])) {
-          return true;
-        }
-      }
-    }
-    return false;
-  };
+export async function rpc<T>(token: string, command: string, options?: RpcOptions): Promise<T> {
+  const response = await rpcResponse(token, command, options, 'application/json');
+  return (await response.json()) as T;
 }
 
-export async function rpcPick<T>(
-  token: string,
-  command: string,
-  filter: string | string[],
-  options?: { params?: Record<string, string | string[]> },
-): Promise<T> {
-  let searchParams: URLSearchParams | undefined;
-  if (options?.params) {
-    searchParams = new URLSearchParams();
-    for (const [key, value] of Object.entries(options.params)) {
-      if (Array.isArray(value)) {
-        for (const v of value) searchParams.append(key, v);
-      } else {
-        searchParams.set(key, value);
-      }
-    }
-  }
-  const url = new URL(`${getPenpotBaseUrl()}/api/main/methods/${command}`);
-  if (searchParams) {
-    url.search = searchParams.toString();
-  }
-
-  const id = crypto.randomUUID();
-  console.time(`RPC Pick ${command} (${id})`);
-  const response = await fetch(url.toString(), {
-    headers: {
-      Authorization: `Token ${token}`,
-      Accept: 'application/json',
-    },
-  });
-  console.timeEnd(`RPC Pick ${command} (${id})`);
-
-  if (response.status === 401) {
-    throw redirect({ to: '/login' });
-  }
-
-  if (!response.ok) {
-    throw new Error(`HTTP error ${response.status}`);
-  }
-
-  const source = Readable.fromWeb(response.body as any);
-
-  console.time(`Parse and pick response ${command} (${id})`);
-
-  return await new Promise((resolve, reject) => {
-    let done = false;
-
-    const filterFn = createPickFilter(filter);
-    const pipeline = chain([source, parser(), pick({ filter: filterFn }), streamValues()]);
-
-    pipeline.on('data', ({ value }) => {
-      if (done) {
-        return;
-      }
-
-      done = true;
-
-      console.timeEnd(`Parse and pick response ${command} (${id})`);
-      resolve(value);
-
-      pipeline.destroy();
-      source.destroy();
-    });
-
-    pipeline.on('error', (error) => {
-      if (!done) {
-        done = true;
-        reject(error);
-      }
-    });
-
-    pipeline.on('end', () => {
-      if (!done) {
-        done = true;
-        const filterStr = Array.isArray(filter) ? filter.join(', ') : filter;
-        reject(new Error(`Path not found: ${filterStr}`));
-      }
-    });
-  });
-}
-
-export const rpcTransit = createServerOnlyFn(
-  async (
-    token: string,
-    command: string,
-    options?: { params?: Record<string, string | string[]> },
-  ): Promise<transit.TransitMap> => {
-    let searchParams: URLSearchParams | undefined;
-    if (options?.params) {
-      searchParams = new URLSearchParams();
-      for (const [key, value] of Object.entries(options.params)) {
-        if (Array.isArray(value)) {
-          for (const v of value) searchParams.append(key, v);
-        } else {
-          searchParams.set(key, value);
-        }
-      }
-    }
-    const url = new URL(`${getPenpotBaseUrl()}/api/main/methods/${command}`);
-    if (searchParams) {
-      url.search = searchParams.toString();
-    }
-
-    const id = crypto.randomUUID();
-    console.time(`RPC ${command} (${id})`);
-    const response = await fetch(url.toString(), {
-      method: 'GET',
-      headers: {
-        Authorization: `Token ${token}`,
-        'Content-Type': 'application/transit+json',
-        Accept: 'application/transit+json',
-      },
-    });
-    console.timeEnd(`RPC ${command} (${id})`);
-
-    if (response.status === 401) {
-      throw redirect({ to: '/login' });
-    }
-
-    if (!response.ok) {
-      throw new Error(`HTTP error ${response.status}`);
-    }
-
-    console.time(`Parse response ${command} (${id})`);
-    const result = reader.read(await response.text()) as transit.TransitMap;
-    console.timeEnd(`Parse response ${command} (${id})`);
-
-    return result;
+const rpcTransit = createServerOnlyFn(
+  async (token: string, command: string, options?: RpcOptions): Promise<transit.TransitMap> => {
+    const response = await rpcResponse(token, command, options, 'application/transit+json');
+    return reader.read(await response.text()) as transit.TransitMap;
   },
 );
+
+/** Features sent with `get-file`. */
+export const GET_FILE_FEATURES = [
+  'fdata/path-data',
+  'design-tokens/v1',
+  'variants/v1',
+  'layout/grid',
+  'styles/v2',
+  'fdata/objects-map',
+  'components/v2',
+  'fdata/shape-data-type',
+];
 
 export interface FileSummary {
   name: string;
@@ -226,35 +74,18 @@ export const getFileSummary = createServerOnlyFn(
     const result = await rpcTransit(token, 'get-file', {
       params: {
         id: fileId,
-        features: [
-          'fdata/path-data',
-          'design-tokens/v1',
-          'variants/v1',
-          'layout/grid',
-          'styles/v2',
-          'fdata/objects-map',
-          'components/v2',
-          'fdata/shape-data-type',
-        ],
+        features: GET_FILE_FEATURES,
       },
     });
 
     const fileData = result.get(transit.keyword('data'));
     const pages = fileData?.get<unknown[]>(transit.keyword('pages'));
     const pagesIndex = fileData?.get(transit.keyword('pages-index'));
-    const tokensLib =
-      fileData?.get(transit.keyword('tokens-lib')) ?? fileData?.get(transit.keyword('tokensLib'));
+    const tokensLib = fileData?.get(transit.keyword('tokens-lib'));
     let tokenSets: FileTokenSet[] = [];
 
     try {
-      tokenSets = extractTokenSetsFromTokensLib(tokensLib).map((set) => ({
-        id: set.id,
-        name: set.name,
-        css: set.css,
-        tokenCount: set.tokenCount,
-        kind: set.kind,
-        active: set.active,
-      }));
+      tokenSets = extractTokenSetsFromTokensLib(tokensLib);
     } catch (err) {
       console.warn('Could not read Penpot token sets', err);
     }

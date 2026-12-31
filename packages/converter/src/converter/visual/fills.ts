@@ -1,19 +1,14 @@
 import type { Fill, Gradient, GradientStop } from '../../penpot.types';
 import type { ConverterContext } from '../types';
 import { hexOpacityToCss } from '../utils/color';
+import { num } from '../utils/css';
 import { tokenToCssVar } from '../tokens';
 import { decl } from '../decl';
 import { gradientInPixels, type GradientRenderer } from '../utils/gradient-space';
 
 function gradientStopToCss(stop: GradientStop, offset = stop.offset): string {
   const color = hexOpacityToCss(stop.color, stop.opacity);
-  return `${color} ${fmt2(offset * 100)}%`;
-}
-
-/** Up to 2 decimals, no trailing zeros, no -0. */
-function fmt2(n: number): string {
-  const r = Math.round(n * 100) / 100;
-  return String(r === 0 ? 0 : r);
+  return `${color} ${num(offset * 100, 2)}%`;
 }
 
 /** Size of the box a gradient paints (its start/end are fractions of it). */
@@ -61,29 +56,8 @@ export function linearGradientCss(stored: Gradient, box?: GradientBox): string {
   const stops = gradient.stops
     .map((st) => gradientStopToCss(st, (base + st.offset * len) / L))
     .join(', ');
-  const deg = fmt2(angle) === '360' ? '0' : fmt2(angle);
+  const deg = num(angle, 2) === '360' ? '0' : num(angle, 2);
   return `linear-gradient(${deg}deg, ${stops})`;
-}
-
-export function linearGradientToStyle(gradient: Gradient, box?: GradientBox): string {
-  return decl.background(linearGradientCss(gradient, box));
-}
-
-export function radialGradientToStyle(gradient: Gradient): string {
-  const dx = gradient.endX - gradient.startX;
-  const dy = gradient.endY - gradient.startY;
-  const radius = Math.sqrt(dx * dx + dy * dy);
-
-  const centerX = Math.round(gradient.startX * 100);
-  const centerY = Math.round(gradient.startY * 100);
-
-  const stops = gradient.stops.map((st) => gradientStopToCss(st)).join(', ');
-
-  if (radius === 0) {
-    return decl.background(`radial-gradient(circle at 50% 50%, ${stops})`);
-  }
-
-  return decl.background(`radial-gradient(circle at ${centerX}% ${centerY}%, ${stops})`);
 }
 
 export function solidFillToStyle(fill: Fill): string {
@@ -99,18 +73,6 @@ export function solidFillToStyle(fill: Fill): string {
  */
 export function imageFillSize(fill: Fill): string {
   return fill.fillImage?.keepAspectRatio ? 'cover' : '100% 100%';
-}
-
-export function imageFillToStyle(fill: Fill, ctx: ConverterContext): string {
-  if (!fill.fillImage) return '';
-  const url = ctx.resolveImageUrl(fill.fillImage.id);
-  const safeUrl = url.replace(/'/g, '%27');
-  return [
-    decl.backgroundImage(`url('${safeUrl}')`),
-    decl.backgroundSize(imageFillSize(fill)),
-    decl.backgroundPosition('center'),
-    decl.backgroundRepeat('no-repeat'),
-  ].join(' ');
 }
 
 /** CSS image value for a Penpot gradient fill (`box`: see {@link linearGradientCss}). */
@@ -201,19 +163,11 @@ export function fillsToOutput(
     }
   }
 
-  if (fills.length === 1) {
-    const fill = fills[0];
-    if (fill.fillColorGradient) {
-      return fill.fillColorGradient.type === 'linear'
-        ? linearGradientToStyle(fill.fillColorGradient, box)
-        : radialGradientToStyle(fill.fillColorGradient);
-    }
-    if (fill.fillImage) return imageFillToStyle(fill, ctx);
-    if (fill.fillColor) return solidFillToStyle(fill);
-    return '';
-  }
+  if (fills.length === 1 && fills[0].fillColorGradient)
+    return decl.background(gradientToImageValue(fills[0].fillColorGradient, box));
+  if (fills.length === 1 && !fills[0].fillImage) return solidFillToStyle(fills[0]);
 
-  // Multiple fills: build CSS layered background-image.
+  // An image or multiple fills: build CSS layered background-image.
   // Penpot paints `fills[0]` on top (its renderer draws the list reversed),
   // as CSS paints the first background-image layer on top: same order.
   const layers: BgLayer[] = [];

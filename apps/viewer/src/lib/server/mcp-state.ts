@@ -8,7 +8,7 @@ import {
 
 /** The viewer session the selection was made in: its token and instance. */
 export interface McpSession {
-  token: string | null;
+  token: string;
   baseUrl: string;
 }
 
@@ -37,11 +37,10 @@ function sameSelection(a: PenpotSelection | undefined, b: PenpotSelection): bool
 export function withSelection(
   state: PenpotState,
   requested: PenpotSelection,
-  session: McpSession | undefined,
+  session: McpSession,
   now: Date,
 ): PenpotState | null {
-  const token = session?.token ?? state.token;
-  const baseUrl = session?.baseUrl ?? state.baseUrl;
+  const { token, baseUrl } = session;
   const sessionChanged = token !== state.token || baseUrl !== state.baseUrl;
   const prev = state.selection;
   const samePlace = !!prev && prev.fileId === requested.fileId && prev.pageId === requested.pageId;
@@ -56,8 +55,8 @@ export function withSelection(
     selection,
     updatedAt: now.toISOString(),
     ...(changedAt ? { selectionChangedAt: changedAt } : {}),
-    ...(token !== undefined ? { token } : {}),
-    ...(baseUrl !== undefined ? { baseUrl } : {}),
+    token,
+    baseUrl,
   };
 }
 
@@ -66,7 +65,7 @@ export const updateMcpLogin = createServerOnlyFn(async (token: string, baseUrl: 
 });
 
 export const updateMcpSelection = createServerOnlyFn(
-  async (selection: PenpotSelection, session?: McpSession) => {
+  async (selection: PenpotSelection, session: McpSession) => {
     await updateStateFile((state) => withSelection(state, selection, session, new Date()));
   },
 );

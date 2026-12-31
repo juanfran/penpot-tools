@@ -50,7 +50,7 @@ img, video { max-width: 100%; height: auto; }
 [hidden] { display: none; }
 `.trim();
 
-const chromium = renderChromium('converter preview');
+const chromium = renderChromium();
 
 let signalsHooked = false;
 function hookSignals(): void {

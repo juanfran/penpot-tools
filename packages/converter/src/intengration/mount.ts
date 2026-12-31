@@ -36,53 +36,24 @@ img, video { max-width: 100%; height: auto; }
 [hidden] { display: none; }
 `;
 
-function injectPreflight(): void {
-  if (document.head.querySelector('style[data-penpot-preflight]')) return;
-  const style = document.createElement('style');
-  style.dataset.penpotPreflight = '';
-  style.textContent = PREFLIGHT_CSS;
-  document.head.appendChild(style);
+/** The text of the page's `name` stylesheet (created on first use). */
+function setStyle(name: string, css: string): void {
+  let style = document.querySelector<HTMLStyleElement>(`style[data-${name}]`);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute(`data-${name}`, '');
+    document.head.appendChild(style);
+  }
+  style.textContent = css;
 }
 
 let fontStyleInjected = false;
 
 async function injectPenpotFonts(fonts: readonly FontInfo[]): Promise<void> {
-  if (fonts.length === 0) return;
   const css = await buildPenpotFontsCss(fonts);
   if (!css) return;
-  let style = document.querySelector<HTMLStyleElement>('style[data-penpot-fonts]');
-  if (!style) {
-    style = document.createElement('style');
-    style.dataset.penpotFonts = '';
-    document.head.appendChild(style);
-  }
-  style.textContent = css;
+  setStyle('penpot-fonts', css);
   fontStyleInjected = true;
-}
-
-function applyTokens(tokens?: Map<string, string>): void {
-  const existing = document.querySelector<HTMLStyleElement>('style[data-penpot-tokens]');
-  if (!tokens || tokens.size === 0) {
-    existing?.remove();
-    return;
-  }
-  const css = tokensToCss(tokens);
-  const style = existing ?? document.createElement('style');
-  style.dataset.penpotTokens = '';
-  style.textContent = css;
-  if (!existing) document.head.appendChild(style);
-}
-
-function applyCss(css?: string): void {
-  const existing = document.querySelector<HTMLStyleElement>('style[data-penpot-code-css]');
-  if (!css) {
-    existing?.remove();
-    return;
-  }
-  const style = existing ?? document.createElement('style');
-  style.dataset.penpotCodeCss = '';
-  style.textContent = css;
-  if (!existing) document.head.appendChild(style);
 }
 
 async function waitForImages(root: HTMLElement): Promise<void> {
@@ -116,9 +87,9 @@ export async function mount({ html, fonts, tokens, css }: MountOptions): Promise
   const prev = document.getElementById('penpot-root');
   prev?.remove();
 
-  injectPreflight();
-  applyTokens(tokens);
-  applyCss(css);
+  setStyle('penpot-preflight', PREFLIGHT_CSS);
+  setStyle('penpot-tokens', tokens ? tokensToCss(tokens) : '');
+  setStyle('penpot-code-css', css ?? '');
 
   if (fonts && fonts.length > 0) await injectPenpotFonts(fonts);
 

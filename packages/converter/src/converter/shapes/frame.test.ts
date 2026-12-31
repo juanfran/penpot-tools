@@ -1,29 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { renderFrame } from './frame';
 import type { FrameShape, Shape, Uuid, HexColor } from '../../penpot.types';
+import { makeBoard as makeFrame } from '../test-shapes';
 import type { ConverterContext } from '../types';
 
 const ctx: ConverterContext = {
   resolveImageUrl: (id) => `https://assets.example.com/${id}`,
 };
-
-const makeFrame = (overrides: Partial<FrameShape> = {}): FrameShape => ({
-  id: 'frame-1' as Uuid,
-  name: 'Frame',
-  type: 'frame',
-  x: 0,
-  y: 0,
-  width: 400,
-  height: 300,
-  shapes: [],
-  selrect: { x: 0, y: 0, width: 400, height: 300 },
-  points: [],
-  transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
-  transformInverse: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
-  parentId: 'frame-1' as Uuid, // root frame: parentId === id
-  frameId: 'frame-1' as Uuid,
-  ...overrides,
-});
 
 const makeChild = (id: string): Shape => ({
   id: id as Uuid,
@@ -122,11 +105,6 @@ describe('renderFrame', () => {
   it('includes corner radius style', () => {
     const html = renderFrame(makeFrame({ r1: 8, r2: 8, r3: 8, r4: 8 }), [], {}, ctx);
     expect(html).toContain('border-radius: 8px;');
-  });
-
-  it('has no class attribute', () => {
-    const html = renderFrame(makeFrame(), [], {}, ctx);
-    expect(html).not.toContain('class=');
   });
 
   describe('flex layout mode', () => {
@@ -318,19 +296,20 @@ describe('renderFrame', () => {
   });
 
   describe('layoutItemAbsolute flex child', () => {
+    const absoluteCtx: ConverterContext = {
+      ...ctx,
+      _parentIsLayout: true,
+      _parentIsLayoutAutoW: true,
+      _parentIsLayoutAutoH: true,
+      _parentLayoutItemStyles: 'position: absolute; left: 464px; top: 157.5px;',
+    };
+
     it('does not override its own position: absolute with position: relative', () => {
       const frame = makeFrame({
         parentId: 'parent-frame' as Uuid,
         id: 'frame-1' as Uuid,
         layoutItemAbsolute: true,
       });
-      const absoluteCtx: ConverterContext = {
-        ...ctx,
-        _parentIsLayout: true,
-        _parentIsLayoutAutoW: true,
-        _parentIsLayoutAutoH: true,
-        _parentLayoutItemStyles: 'position: absolute; left: 464px; top: 157.5px;',
-      };
       const html = renderFrame(frame, [], {}, absoluteCtx);
       expect(html).toContain('position: absolute;');
       expect(html).not.toContain('position: relative;');
@@ -350,13 +329,6 @@ describe('renderFrame', () => {
       });
       const absoluteChild = { ...makeChild('abs-child'), layoutItemAbsolute: true };
       const objects: Record<string, Shape> = { 'abs-child': absoluteChild };
-      const absoluteCtx: ConverterContext = {
-        ...ctx,
-        _parentIsLayout: true,
-        _parentIsLayoutAutoW: true,
-        _parentIsLayoutAutoH: true,
-        _parentLayoutItemStyles: 'position: absolute; left: 464px; top: 157.5px;',
-      };
       const html = renderFrame(frame, [absoluteChild], objects, absoluteCtx);
       expect(html).toContain('position: absolute;');
       expect(html).not.toContain('position: relative;');
@@ -370,31 +342,17 @@ describe('renderFrame', () => {
       });
       const child = makeChild('child-1');
       const objects: Record<string, Shape> = { 'child-1': child };
-      const absoluteCtx: ConverterContext = {
-        ...ctx,
-        _parentIsLayout: true,
-        _parentIsLayoutAutoW: true,
-        _parentIsLayoutAutoH: true,
-        _parentLayoutItemStyles: 'position: absolute; left: 50px; top: 80px;',
-      };
       const html = renderFrame(frame, [child], objects, absoluteCtx);
       expect(html).toContain('position: absolute;');
       expect(html).not.toContain('position: relative;');
     });
   });
 
-  // Regression — anonymised from a real bug report on a file where a Board
-  // frame stored `flipY: true` and the converter emitted
-  // `transform: matrix(1, 0, 0, -1, 0, 0)` on the frame div. The frame's
-  // children already sit at their post-flip world coordinates (their
-  // selrects encode the flip), so the extra CSS transform doubled it and
-  // the icons inside rendered visibly mirrored.
   // Penpot's `transform` is the world matrix: a rotated / flipped board
   // draws rotated, and its children carry the same matrix. The board emits
   // its matrix; each child emits `P⁻¹ · own` and sits in the board's
   // unrotated frame, so the CSS chain composes back to the stored world
-  // matrix. (An earlier model skipped the board's transform altogether,
-  // which left a rotated board's fill/border unrotated.)
+  // matrix.
   describe('rotated / flipped frames draw like Penpot', () => {
     const flipYMatrix = { a: 1, b: 0, c: 0, d: -1, e: 0, f: 0 } as const;
     const rot = (deg: number) => {
@@ -518,6 +476,19 @@ describe('renderFrame', () => {
   });
 
   describe('shadow border-radius propagation', () => {
+    const shadow: NonNullable<FrameShape['shadow']> = [
+      {
+        id: null,
+        color: { color: '#000000' as HexColor, opacity: 0.2 },
+        offsetX: 0,
+        offsetY: 4,
+        blur: 8,
+        spread: 0,
+        style: 'drop-shadow',
+        hidden: false,
+      },
+    ];
+
     const makeRoundedRect = (overrides: Partial<Shape> = {}): Shape =>
       ({
         ...makeChild('rect-1'),
@@ -533,18 +504,7 @@ describe('renderFrame', () => {
     it('propagates a filling rect child radius to a shadowed transparent frame', () => {
       const frame = makeFrame({
         parentId: 'parent-1' as Uuid,
-        shadow: [
-          {
-            id: null,
-            color: { color: '#000000' as HexColor, opacity: 0.2 },
-            offsetX: 0,
-            offsetY: 4,
-            blur: 8,
-            spread: 0,
-            style: 'drop-shadow',
-            hidden: false,
-          },
-        ],
+        shadow,
       });
       const rect = makeRoundedRect();
       const html = renderFrame(frame, [rect], { 'rect-1': rect }, ctx);
@@ -560,18 +520,7 @@ describe('renderFrame', () => {
         r2: 8,
         r3: 8,
         r4: 8,
-        shadow: [
-          {
-            id: null,
-            color: { color: '#000000' as HexColor, opacity: 0.2 },
-            offsetX: 0,
-            offsetY: 4,
-            blur: 8,
-            spread: 0,
-            style: 'drop-shadow',
-            hidden: false,
-          },
-        ],
+        shadow,
       });
       const rect = makeRoundedRect();
       const html = renderFrame(frame, [rect], { 'rect-1': rect }, ctx);
@@ -584,18 +533,7 @@ describe('renderFrame', () => {
       const frame = makeFrame({
         parentId: 'parent-1' as Uuid,
         fills: [{ fillColor: '#ffffff' as HexColor }],
-        shadow: [
-          {
-            id: null,
-            color: { color: '#000000' as HexColor, opacity: 0.2 },
-            offsetX: 0,
-            offsetY: 4,
-            blur: 8,
-            spread: 0,
-            style: 'drop-shadow',
-            hidden: false,
-          },
-        ],
+        shadow,
       });
       const rect = makeRoundedRect();
       const html = renderFrame(frame, [rect], { 'rect-1': rect }, ctx);
@@ -606,18 +544,7 @@ describe('renderFrame', () => {
     it('skips hidden rect children when looking for a radius to propagate', () => {
       const frame = makeFrame({
         parentId: 'parent-1' as Uuid,
-        shadow: [
-          {
-            id: null,
-            color: { color: '#000000' as HexColor, opacity: 0.2 },
-            offsetX: 0,
-            offsetY: 4,
-            blur: 8,
-            spread: 0,
-            style: 'drop-shadow',
-            hidden: false,
-          },
-        ],
+        shadow,
       });
       const hiddenRect = makeRoundedRect({ id: 'rect-hidden' as Uuid, hidden: true, r1: 28 });
       const html = renderFrame(frame, [hiddenRect], { 'rect-hidden': hiddenRect }, ctx);

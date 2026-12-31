@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '#/components/ui/tabs';
 import type { TokenCategory, TokenInfo } from '@penpot-tools/converter/tokens';
 import { cssVarIdent } from '@penpot-tools/converter/tokens';
 import { queryOptions, useSuspenseQuery } from '@tanstack/react-query';
-import { createFileRoute, redirect } from '@tanstack/react-router';
+import { createFileRoute } from '@tanstack/react-router';
 import { Check, Copy, Loader2, Search } from 'lucide-react';
 import { Suspense, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
@@ -31,20 +31,6 @@ export const Route = createFileRoute('/tokens/$fileId/$pageId')({
   component: RouteComponent,
   pendingComponent: PageSkeleton,
   pendingMs: 0,
-  beforeLoad: async ({ params, search, context }) => {
-    if (params.pageId !== '0000-0000-0000-0000') return;
-    const file = await context.queryClient.ensureQueryData(
-      getFileSummaryQueryOptions(params.fileId),
-    );
-    const firstPageId = file.data.pages[0];
-    if (!firstPageId) throw new Error('File has no pages');
-    throw redirect({
-      to: '/tokens/$fileId/$pageId',
-      params: { fileId: params.fileId, pageId: firstPageId },
-      search: { teamId: search.teamId },
-      replace: true,
-    });
-  },
   loader: ({ params, context }) => {
     context.queryClient.prefetchQuery(getFileSummaryQueryOptions(params.fileId));
     context.queryClient.prefetchQuery(pageTokensOptions(params.fileId, params.pageId));

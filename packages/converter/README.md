@@ -18,12 +18,9 @@ PENPOT_TOKEN=<token> pnpm penpot-to-html \
   [--base-url https://penpot.example.com]
 ```
 
-### Authentication (pick one)
+### Authentication
 
-| Env var                            | Description                               |
-| ---------------------------------- | ----------------------------------------- |
-| `PENPOT_TOKEN`                     | Access token from Penpot profile settings |
-| `PENPOT_EMAIL` + `PENPOT_PASSWORD` | Username/password login                   |
+Set `PENPOT_TOKEN` to an access token from your Penpot profile settings.
 
 The token must come from the instance you call. `PENPOT_BASE_URL` (or
 `--base-url`) picks that instance; see
@@ -37,12 +34,12 @@ The token must come from the instance you call. `PENPOT_BASE_URL` (or
 | `--page-id`  | no       | UUID of the page (defaults to first page)                                                                                                                   |
 | `--shape-id` | no       | UUID of a specific shape to render (renders full page if omitted)                                                                                           |
 | `--output`   | no       | Path to write the HTML file (prints to stdout if omitted)                                                                                                   |
-| `--cache`    | no       | Use cached response from `cache/<file-id>.json` if available                                                                                                |
+| `--cache`    | no       | With `--page-id`, use the cached response from `cache/<file-id>-<page-id>.json` if available                                                                |
 | `--base-url` | no       | Penpot instance, e.g. `https://penpot.example.com`. Overrides `PENPOT_BASE_URL`; default `https://design.penpot.app`. The old `…/api/main` form still works |
 
 ### Cache
 
-Every API response is saved to `cache/<file-id>.json`. Pass `--cache` to reuse it and skip the network request.
+Every API response is saved to `cache/<file-id>-<page-id>.json`. Pass `--cache` (and `--page-id`) to reuse it and skip the network request.
 
 ### Examples
 
@@ -57,7 +54,7 @@ PENPOT_TOKEN=xxx pnpm penpot-to-html --file-id <uuid> --output page.html
 PENPOT_TOKEN=xxx pnpm penpot-to-html --file-id <uuid> --page-id <uuid> --shape-id <uuid> --output shape.html
 
 # Use cached response (no network request if cache exists)
-PENPOT_TOKEN=xxx pnpm penpot-to-html --file-id <uuid> --cache --output page.html
+PENPOT_TOKEN=xxx pnpm penpot-to-html --file-id <uuid> --page-id <uuid> --cache --output page.html
 
 # Self-hosted instance
 PENPOT_TOKEN=xxx pnpm penpot-to-html --file-id <uuid> --base-url https://penpot.example.com --output page.html
@@ -93,17 +90,13 @@ Prerequisite: Docker. The image tag follows the `playwright` version in the lock
 
 ### Preview an integration fixture
 
-`preview.mts` wraps a committed `<name>.expected.html` fragment in a full HTML page with Tailwind, the fixture's tokens, and any referenced Google Fonts, then opens it in your browser:
+`preview.mts` converts the fixture as the code is now, wraps it in a full HTML page with Tailwind and the fixture's tokens, then opens it in your browser:
 
 ```bash
-pnpm preview <name>
+pnpm preview <name> [shape-id]
 ```
 
-Run without arguments to list available fixtures. The `.expected.html` files are written by `add-test-case.mts` and `regen-expected.mts` — if you change converter logic, regenerate them before previewing, otherwise you'll see stale output:
-
-```bash
-pnpm exec tsx scripts/regen-expected.mts
-```
+It draws the whole page, or one shape with `shape-id`. Run without arguments to list available fixtures.
 
 ### Add a new integration test
 
@@ -111,10 +104,10 @@ pnpm exec tsx scripts/regen-expected.mts
 # 1. Fetch and cache the page
 pnpm penpot-to-html --file-id <uuid> --page-id <uuid> --cache
 
-# 2. Copy the page into the fixtures folder and write the initial expected HTML
-pnpm exec tsx scripts/add-test-case.mts --name <test-name> --file-id <uuid> --board-id <uuid>
+# 2. Copy the page into the fixtures folder
+cp cache/<file-id>-<page-id>.json src/intengration/<name>.json
 
-# 3. Paste the printed snippet into src/intengration/integration.test.ts
+# 3. Add a row to `cases` in src/intengration/integration.test.ts
 # 4. Run tests to generate the screenshot baseline
 pnpm test --run
 pnpm test --run
@@ -124,7 +117,5 @@ pnpm test --run
 
 | Script                         | What it does                                                                     |
 | ------------------------------ | -------------------------------------------------------------------------------- |
-| `scripts/add-test-case.mts`    | Creates an integration fixture from a cached page + prints a test snippet        |
-| `scripts/regen-expected.mts`   | Regenerates every `.expected.html` file from the current converter output        |
 | `scripts/inspect-shape.mts`    | Prints a shape and its parent chain from a cached page (add `--html` for output) |
-| `src/intengration/preview.mts` | Opens an `.expected.html` fragment as a full page in the browser                 |
+| `src/intengration/preview.mts` | Opens an integration fixture as a full page in the browser                       |

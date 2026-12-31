@@ -6,7 +6,7 @@ export const INSPECTOR_MIN_WIDTH = 240;
 export const INSPECTOR_MAX_WIDTH = 800;
 export const INSPECTOR_DEFAULT_WIDTH = 320;
 
-export type StyleSyntax = 'css' | 'tailwind';
+export type StyleSyntax = (typeof STYLE_SYNTAXES)[number];
 export const STYLE_SYNTAXES = ['css', 'tailwind'] as const;
 
 interface InspectorPrefsState {

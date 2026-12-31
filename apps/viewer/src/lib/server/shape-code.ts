@@ -2,9 +2,8 @@ import { createServerFn } from '@tanstack/react-start';
 import z from 'zod';
 import { authMiddleware } from '../middlewares/auth.middleware';
 import { getPenpotBaseUrl } from '../auth';
-import { buildViewerFontsCss } from './fonts.server';
 import type { ConverterContext } from '@penpot-tools/converter';
-import { extractTokens, tokensToCss } from '@penpot-tools/converter/tokens';
+import { extractTokens } from '@penpot-tools/converter/tokens';
 import {
   shapeToCode,
   type ShapeCodeFormat,
@@ -19,8 +18,6 @@ export type { ShapeCodeFormat, ShapeCodeStyling };
 export interface ShapeCodeResult {
   code: string;
   css: string;
-  fontsCss: string;
-  tokensCss: string;
 }
 
 export const getShapeCodeFn = createServerFn({ method: 'GET' })
@@ -45,24 +42,17 @@ export const getShapeCodeFn = createServerFn({ method: 'GET' })
     }
 
     const tokens = extractTokens(page.objects);
-    // Rules are read fresh server-side so another team member's edits land
-    // immediately without client-cache lag.
     const rules = await readSemanticsFromDisk(data.fileId);
     const ctx: ConverterContext = {
       resolveImageUrl: (id: Uuid) => `${getPenpotBaseUrl()}/assets/by-file-media-id/${id}`,
       tokens,
     };
-    const { code, css, fonts } = await shapeToCode(shape, page.objects, ctx, {
+    const { code, css } = await shapeToCode(shape, page.objects, ctx, {
       format: data.format,
       styling: data.styling,
       includeDataAttrs: data.includeDataAttrs,
       rules,
     });
 
-    return {
-      code,
-      css,
-      fontsCss: await buildViewerFontsCss(fonts),
-      tokensCss: tokensToCss(tokens),
-    };
+    return { code, css };
   });

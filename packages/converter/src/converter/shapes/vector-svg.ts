@@ -31,7 +31,7 @@ import { hexOpacityToCss } from '../utils/color';
 import { num } from '../utils/css';
 import { shapeBox, type ShapeBox } from '../utils/geometry';
 import { compactPathD, svgNum } from '../utils/path-content';
-import { svgGradient } from '../utils/svg-gradient';
+import { gradientFrame, svgGradient } from '../utils/svg-gradient';
 import { getChildren } from '../tree';
 
 type Attrs = Record<string, string | undefined>;
@@ -69,7 +69,7 @@ export function vectorContainerSvg(
     resolvePositionOutput(shape, ctx),
     // content is in world coordinates: only a transformed parent's
     // counter-transform applies (as for paths)
-    baseStylesNoTransform(shape, ctx),
+    baseStylesNoTransform(shape),
     combinedTransformStyle(shape, ctx, IDENTITY_MATRIX),
     // svg clips to its box by default, like a clipping board
     clips ? '' : decl.overflow('visible'),
@@ -120,11 +120,7 @@ export function vectorPaint(
   if (fills.length > 1 || strokes.length > 1) return null;
   const attrs: Attrs = {};
   let defs = '';
-  const box = shapeBox(s);
-  const frame = {
-    selrect: { x: box.x - origin.ox, y: box.y - origin.oy, width: box.width, height: box.height },
-    transform: s.transform,
-  } as Parameters<typeof svgGradient>[1];
+  const frame = gradientFrame(s, origin.ox, origin.oy);
 
   const f = fills[0];
   if (f) {
@@ -214,15 +210,11 @@ function drawShape(
     if (!paint) return null;
     out.defs += paint.defs;
     out.count++;
-    const svgAttrs =
-      ((s as unknown as Record<string, unknown>)['svgAttrs'] as
-        | Record<string, string>
-        | undefined) ?? {};
     return tag('path', {
       d,
       ...paint.attrs,
-      'fill-rule': svgAttrs['fillRule'],
-      'clip-rule': svgAttrs['clipRule'],
+      'fill-rule': s.svgAttrs?.fillRule,
+      'clip-rule': s.svgAttrs?.clipRule,
     });
   }
 

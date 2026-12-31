@@ -5,7 +5,7 @@ import { declToTailwind } from '@penpot-tools/converter/shape-code';
 import type { DesignCommentThread } from '@penpot-tools/converter/comments';
 import { useSuspenseQuery } from '@tanstack/react-query';
 import { Check, ChevronRight, Copy } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { AssetItem } from './asset-item';
 import { type Asset, buildNodeIndex, collectAssetsFromDom } from './assets';
@@ -20,14 +20,6 @@ import { INSPECTOR_MAX_WIDTH, INSPECTOR_MIN_WIDTH, useInspectorPrefs } from './p
 import { shapeIcon } from './shape-icon';
 import { StyleDecl, TailwindDecl } from './style-decl';
 import { type ExtractedText, extractStyles, extractText, groupStyles } from './styles';
-
-// Returns the top-level tree node that contains (or is) the given id
-function findRootContaining(roots: ShapeTreeNode[], id: string): ShapeTreeNode | null {
-  for (const root of roots) {
-    if (root.id === id || findNodeById(root.children, id)) return root;
-  }
-  return null;
-}
 
 // Walks up from `node` (inclusive) to find the innermost component instance.
 // A nested component instance carries `componentId` without `componentRoot`; its
@@ -71,12 +63,11 @@ export function InspectorSidebar({
   const setWidth = useInspectorPrefs((s) => s.setWidth);
   const asideRef = useRef<HTMLElement>(null);
 
-  const nodeIndex = useMemo(() => buildNodeIndex(data.tree), [data.tree]);
   const [assetsOpen, setAssetsOpen] = useState(false);
   const [assets, setAssets] = useState<Asset[]>([]);
 
   const node = findNodeById(data.tree, selectedShapeId);
-  const rootNode = findRootContaining(data.tree, selectedShapeId);
+  const rootNode = data.tree.find((root) => findNodeById([root], selectedShapeId));
   const rootShape = data.shapes.find((s) => s.id === rootNode?.id);
 
   useEffect(() => {
@@ -86,7 +77,7 @@ export function InspectorSidebar({
   }, [selectedShapeId, data]);
 
   const handleToggleAssets = () => {
-    if (!assetsOpen) setAssets(collectAssetsFromDom(selectedShapeId, nodeIndex));
+    if (!assetsOpen) setAssets(collectAssetsFromDom(selectedShapeId, buildNodeIndex(data.tree)));
     setAssetsOpen((o) => !o);
   };
 
@@ -100,7 +91,6 @@ export function InspectorSidebar({
           componentFile: componentContext.componentFile,
           fallbackName: componentContext.instance.name,
           isExternal: componentContext.componentFile !== fileId,
-          isNested: componentContext.instance.id !== node.id,
           nestedShapeName: componentContext.instance.id !== node.id ? node.name : undefined,
         }
       : null;

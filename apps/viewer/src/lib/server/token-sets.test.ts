@@ -32,27 +32,6 @@ describe('extractTokenSetsFromTokensLib', () => {
         id: 'set:Light',
         name: 'Light',
         css: ':root {\n    --colors-background: #ffffff;\n  }',
-        kind: 'set',
-        tokenCount: 1,
-      },
-    ]);
-  });
-
-  it('reads flat DTCG maps accepted by create_token_set', () => {
-    const sets = extractTokenSetsFromTokensLib({
-      dark: {
-        bg: { $type: 'color', $value: '#111111' },
-        fg: { $type: 'color', $value: '#eeeeee' },
-      },
-    });
-
-    expect(sets).toEqual([
-      {
-        id: 'set:dark',
-        name: 'dark',
-        css: ':root {\n    --bg: #111111;\n    --fg: #eeeeee;\n  }',
-        kind: 'set',
-        tokenCount: 2,
       },
     ]);
   });
@@ -171,8 +150,6 @@ describe('extractTokenSetsFromTokensLib', () => {
           '    --teal-600: #008080;\n' +
           '  }',
         active: true,
-        kind: 'theme',
-        tokenCount: 2,
       },
     ]);
   });

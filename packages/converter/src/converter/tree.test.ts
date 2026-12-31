@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildTree, getChildren } from './tree';
+import { findRoot, getChildren } from './tree';
 import type { FrameShape, GroupShape, RectShape } from '../penpot.types';
 import type { Uuid } from '../penpot.types';
 
@@ -68,14 +68,14 @@ describe('getChildren', () => {
   it('returns children of a frame in shapes-array order', () => {
     const rect1 = makeRect('r1', 'frame-root');
     const rect2 = makeRect('r2', 'frame-root');
-    const root = makeFrame('frame-root', 'frame-root', ['r1', 'r2']);
+    const root = makeFrame('frame-root', 'frame-root', ['r2', 'r1']);
     const objects = { 'frame-root': root, r1: rect1, r2: rect2 };
 
     const children = getChildren(root, objects);
 
     expect(children).toHaveLength(2);
-    expect(children[0].id).toBe('r1');
-    expect(children[1].id).toBe('r2');
+    expect(children[0].id).toBe('r2');
+    expect(children[1].id).toBe('r1');
   });
 
   it('returns empty array for a leaf shape (no shapes field)', () => {
@@ -108,81 +108,16 @@ describe('getChildren', () => {
   });
 });
 
-// ── buildTree ────────────────────────────────────────────────────────────────
+// ── findRoot ─────────────────────────────────────────────────────────────────
 
-describe('buildTree', () => {
+describe('findRoot', () => {
   it('throws when no root shape is found', () => {
     const rect = makeRect('r1', 'other');
-    expect(() => buildTree({ r1: rect })).toThrow('No root shape found');
+    expect(() => findRoot({ r1: rect })).toThrow('No root shape found');
   });
 
-  it('returns root shape for a single-node tree', () => {
-    const root = makeFrame('root', 'root', []);
-    const tree = buildTree({ root });
-
-    expect(tree.id).toBe('root');
-    expect(tree._children).toEqual([]);
-  });
-
-  it('attaches direct children to the root', () => {
-    const root = makeFrame('root', 'root', ['r1', 'r2']);
-    const r1 = makeRect('r1', 'root');
-    const r2 = makeRect('r2', 'root');
-    const objects = { root, r1, r2 };
-
-    const tree = buildTree(objects);
-
-    expect(tree._children).toHaveLength(2);
-    expect(tree._children[0].id).toBe('r1');
-    expect(tree._children[1].id).toBe('r2');
-  });
-
-  it('preserves z-order from the shapes array', () => {
-    const root = makeFrame('root', 'root', ['r2', 'r1']); // r2 first
-    const r1 = makeRect('r1', 'root');
-    const r2 = makeRect('r2', 'root');
-    const objects = { root, r1, r2 };
-
-    const tree = buildTree(objects);
-
-    expect(tree._children[0].id).toBe('r2');
-    expect(tree._children[1].id).toBe('r1');
-  });
-
-  it('builds a nested tree recursively', () => {
-    const root = makeFrame('root', 'root', ['group-1']);
-    const group = makeGroup('group-1', 'root', ['r1']);
-    const r1 = makeRect('r1', 'group-1');
-    const objects = { root, 'group-1': group, r1 };
-
-    const tree = buildTree(objects);
-
-    expect(tree._children).toHaveLength(1);
-    const groupNode = tree._children[0];
-    expect(groupNode.id).toBe('group-1');
-    expect(groupNode._children).toHaveLength(1);
-    expect(groupNode._children[0].id).toBe('r1');
-    expect(groupNode._children[0]._children).toEqual([]);
-  });
-
-  it('does not mutate the original objects', () => {
+  it('returns the shape that is its own parent', () => {
     const root = makeFrame('root', 'root', ['r1']);
-    const r1 = makeRect('r1', 'root');
-    const objects = { root, r1 };
-    const originalRoot = { ...root };
-
-    buildTree(objects);
-
-    expect(objects.root).toEqual(originalRoot);
-    expect('_children' in objects.root).toBe(false);
-  });
-
-  it('returns a new object (not the same reference) for the root', () => {
-    const root = makeFrame('root', 'root', []);
-    const objects = { root };
-
-    const tree = buildTree(objects);
-
-    expect(tree).not.toBe(root);
+    expect(findRoot({ r1: makeRect('r1', 'root'), root })).toBe(root);
   });
 });

@@ -54,11 +54,6 @@ describe('shadowToStyle', () => {
     });
     expect(shadowToStyle(shadow)).toBe('0px 4px 8px 0px rgba(0, 0, 0, 0.5)');
   });
-
-  it('includes spread in the output', () => {
-    const shadow = makeShadow({ spread: 5 });
-    expect(shadowToStyle(shadow)).toContain('5px');
-  });
 });
 
 describe('shadowsToStyle', () => {

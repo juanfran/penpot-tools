@@ -14,7 +14,7 @@
  * is 0.83–1.11 on five real pages in every mode; callers that promise a
  * size measure the ones that matter (see apps/mcp outline.ts).
  */
-import { type HElement, type HNode, parseFragment, splitTopLevel } from './utils/html-tree';
+import { type HElement, parseFragment, splitTopLevel } from './utils/html-tree';
 import { cssVarKey } from './tokens';
 import type { IconSize } from './code-export';
 
@@ -82,9 +82,7 @@ interface Agg {
 }
 
 function ruleSize(selector: string, decls: string): { len: number; vars: string[] } {
-  const parts = splitTopLevel(decls.replace(/;\s*$/, ''), ';')
-    .map((d) => d.trim())
-    .filter(Boolean);
+  const parts = splitTopLevel(decls.replace(/;\s*$/, ''), ';');
   let len = `${selector} {\n}\n`.length;
   for (const d of parts) {
     len += `  ${d};\n`.length;
@@ -249,7 +247,7 @@ export function partSizes(input: PartSizeInput): Record<string, number> {
   // the component definitions first (innermost first: a definition may use an earlier one)
   const defs = new Map<string, Agg & { code: number }>();
   let inDef = false;
-  for (const n of nodes as HNode[]) {
+  for (const n of nodes) {
     if (n.type !== 'element' || n.name !== 'template' || !n.attrs.has('data-define')) continue;
     inDef = true;
     const a = walk(n, 0);
@@ -257,7 +255,7 @@ export function partSizes(input: PartSizeInput): Record<string, number> {
     const code = a.raw + a.lines + 2 * a.lineDepths + a.wraps + 2 * a.wrapDepths;
     defs.set(`${n.attrs.get('data-define')}|${n.attrs.get('data-variant') ?? ''}`, { ...a, code });
   }
-  for (const n of nodes as HNode[])
+  for (const n of nodes)
     if (n.type === 'element' && !(n.name === 'template' && n.attrs.has('data-define'))) walk(n, 0);
   return out;
 }

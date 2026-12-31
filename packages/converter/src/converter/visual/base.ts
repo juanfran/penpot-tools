@@ -8,24 +8,15 @@ import { radiusToStyle } from './radius';
 import { combinedTransformStyle } from './position';
 
 export function baseStyles(shape: ShapeCommon, ctx: ConverterContext): string {
-  return mergeStyles(
-    opacityToStyle(shape.opacity),
-    blendModeToStyle(shape.blendMode),
-    hiddenToStyle(shape.hidden),
-    blurToStyle(shape.blur),
-    blurToStyle(shape.backgroundBlur),
-    radiusToStyle(shape),
-    shadowsToStyle(shape.shadow),
-    combinedTransformStyle(shape, ctx),
-  );
+  return mergeStyles(baseStylesNoTransform(shape), combinedTransformStyle(shape, ctx));
 }
 
 /**
- * Same as `baseStyles` but without the transform: callers that need a
- * different one (containers, world-coordinate paths) add
- * `combinedTransformStyle` themselves.
+ * Same as `baseStyles` but without the transform: for content already in
+ * world coordinates (paths, svg-drawn containers), which adds its own
+ * `combinedTransformStyle`.
  */
-export function baseStylesNoTransform(shape: ShapeCommon, _ctx: ConverterContext): string {
+export function baseStylesNoTransform(shape: ShapeCommon): string {
   return mergeStyles(
     opacityToStyle(shape.opacity),
     blendModeToStyle(shape.blendMode),

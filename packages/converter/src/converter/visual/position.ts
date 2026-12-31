@@ -75,16 +75,10 @@ export function parentFrameShift(
   return { dx: p.cx + local.x - cx, dy: p.cy + local.y - cy };
 }
 
-export function absolutePositionStyle(
-  shape: ShapeCommon,
-  isChildOfRoot = false,
-  offsetX = 0,
-  offsetY = 0,
-): string {
-  const position = isChildOfRoot && shape.fixedScroll ? 'fixed' : 'absolute';
+export function absolutePositionStyle(shape: ShapeCommon, offsetX = 0, offsetY = 0): string {
   const box = shapeBox(shape);
   return [
-    decl.position(position),
+    decl.position('absolute'),
     decl.left(box.x - offsetX),
     decl.top(box.y - offsetY),
     decl.width(box.width),
@@ -97,11 +91,10 @@ function relativePositionStyle(shape: ShapeCommon): string {
   return [decl.position('relative'), decl.width(box.width), decl.height(box.height)].join(' ');
 }
 
-export function topLevelPositionStyle(shape: ShapeCommon, isChildOfRoot = false): string {
-  const position = isChildOfRoot && shape.fixedScroll ? 'fixed' : 'absolute';
+export function topLevelPositionStyle(shape: ShapeCommon): string {
   const box = shapeBox(shape);
   return mergeStyles(
-    decl.position(position),
+    decl.position('absolute'),
     decl.top(0),
     decl.left(0),
     decl.width(box.width),
@@ -130,12 +123,11 @@ export function resolvePositionOutput(shape: ShapeCommon, ctx: ConverterContext)
   } else if (ctx._forceRelative) {
     positionStyle = relativePositionStyle(shape);
   } else if (ctx._isCanvasTopLevel) {
-    positionStyle = topLevelPositionStyle(shape, ctx._isChildOfRoot);
+    positionStyle = topLevelPositionStyle(shape);
   } else {
     const { dx, dy } = parentFrameShift(shape, ctx);
     positionStyle = absolutePositionStyle(
       shape,
-      ctx._isChildOfRoot,
       (ctx._offsetX ?? 0) - dx,
       (ctx._offsetY ?? 0) - dy,
     );

@@ -1,4 +1,5 @@
-import { type ShapeTreeNode } from '#/lib/server/penpot-api';
+import { type FileSummary, type ShapeTreeNode } from '#/lib/server/penpot-api';
+import { shapeIcon } from '#/components/inspector-sidebar/shape-icon';
 import { getPageShapesOptions } from '#/components/render';
 import {
   ContextMenu,
@@ -9,47 +10,8 @@ import {
 import { commentCountsBySubtree } from '@penpot-tools/converter/comments';
 import { useSuspenseQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useState, useEffect, useRef, useMemo } from 'react';
-import {
-  ChevronRight,
-  Square,
-  Circle,
-  Type,
-  Image,
-  Layers,
-  Frame,
-  Minus,
-  Star,
-  GitMerge,
-  Crosshair,
-  MessageSquare,
-} from 'lucide-react';
-
-function shapeIcon(type: string) {
-  const cls = 'shrink-0 text-gray-400';
-  switch (type) {
-    case 'frame':
-      return <Frame size={12} className={cls} />;
-    case 'group':
-      return <Layers size={12} className={cls} />;
-    case 'rect':
-      return <Square size={12} className={cls} />;
-    case 'circle':
-      return <Circle size={12} className={cls} />;
-    case 'text':
-      return <Type size={12} className={cls} />;
-    case 'image':
-      return <Image size={12} className={cls} />;
-    case 'path':
-      return <Minus size={12} className={cls} />;
-    case 'bool':
-      return <GitMerge size={12} className={cls} />;
-    case 'svg-raw':
-      return <Star size={12} className={cls} />;
-    default:
-      return <Square size={12} className={cls} />;
-  }
-}
+import { useState, useEffect, useRef } from 'react';
+import { ChevronRight, Crosshair, MessageSquare } from 'lucide-react';
 
 function findAncestorIds(
   nodes: ShapeTreeNode[],
@@ -124,7 +86,7 @@ function ShapeTreeItem({
           ) : (
             <span className="flex w-3 shrink-0 items-center justify-center" />
           )}
-          {shapeIcon(node.type)}
+          {shapeIcon(node.type, 12)}
           <span className="truncate text-sm text-gray-700">{node.name}</span>
           {commentCount > 0 && (
             <span
@@ -178,14 +140,10 @@ function ShapeTree({
 }) {
   const { data } = useSuspenseQuery(getPageShapesOptions(fileId, pageId));
 
-  const ancestorIds = useMemo(() => {
-    if (!selectedShapeId) return new Set<string>();
-    return new Set(findAncestorIds(data.tree, selectedShapeId) ?? []);
-  }, [selectedShapeId, data.tree]);
-  const commentCounts = useMemo(
-    () => commentCountsBySubtree(data.comments.threads),
-    [data.comments.threads],
+  const ancestorIds = new Set(
+    selectedShapeId ? findAncestorIds(data.tree, selectedShapeId) : undefined,
   );
+  const commentCounts = commentCountsBySubtree(data.comments.threads);
 
   return (
     <ul className="overflow-auto px-1">
@@ -208,12 +166,7 @@ function ShapeTree({
 interface PagesSidebarProps {
   fileId: string;
   pageId: string;
-  fileSummary: {
-    data: {
-      pages: string[];
-      pagesIndex: Record<string, { id: string; name: string }>;
-    };
-  };
+  fileSummary: Pick<FileSummary, 'data'>;
   teamId?: string;
   selectedShapeId?: string;
   onShapeSelect: (id: string) => void;
@@ -239,7 +192,7 @@ export function PagesSidebar({
               key={pid}
               to="/workspace/$fileId/$pageId"
               params={{ fileId, pageId: pid }}
-              search={{ teamId: teamId ?? undefined }}
+              search={{ teamId }}
               className="rounded px-2 py-1 text-sm hover:bg-gray-100"
               activeProps={{ className: 'rounded px-2 py-1 text-sm bg-gray-200 font-medium' }}
             >

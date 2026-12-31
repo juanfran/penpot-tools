@@ -5,8 +5,6 @@ export interface FileTokenSet {
   id: string;
   name: string;
   css: string;
-  tokenCount: number;
-  kind?: 'theme' | 'set';
   active?: boolean;
 }
 
@@ -17,18 +15,17 @@ function transitValue(value: unknown): unknown {
 }
 
 function transitGet(value: unknown, key: string): unknown {
-  value = transitValue(value);
-  if (!value) return undefined;
-  if (typeof (value as { get?: unknown }).get !== 'function') {
-    if (typeof value !== 'object' || Array.isArray(value)) return undefined;
-    const object = value as Record<string, unknown>;
-    return object[key] ?? object[key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)];
-  }
-  const map = value as { get: (k: unknown) => unknown };
+  const map = transitValue(value) as { get?: (k: unknown) => unknown } | null | undefined;
+  if (typeof map?.get !== 'function') return undefined;
+  return map.get(transit.keyword(key)) ?? map.get(key);
+}
+
+function isTransitMap(
+  value: unknown,
+): value is { forEach: (visit: (value: unknown, key: unknown) => void) => void } {
   return (
-    map.get(transit.keyword(key)) ??
-    map.get(transit.keyword(key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`))) ??
-    map.get(key)
+    typeof (value as { get?: unknown } | null | undefined)?.get === 'function' &&
+    typeof (value as { forEach?: unknown }).forEach === 'function'
   );
 }
 
@@ -39,34 +36,12 @@ function mapEntries(value: unknown): [unknown, unknown][] {
       (entry): entry is [unknown, unknown] => Array.isArray(entry) && entry.length >= 2,
     );
   }
-  const hasMapApi =
-    !!value &&
-    typeof (value as { keys?: unknown }).keys === 'function' &&
-    typeof (value as { get?: unknown }).get === 'function';
-  if (!value || !hasMapApi) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
-    const object = value as Record<string, unknown>;
-    const wrappedMap = object['map'];
-    if (wrappedMap && typeof wrappedMap === 'object') {
-      const hashMap = wrappedMap as { map?: unknown; _keys?: unknown[] };
-      if (hashMap.map && typeof hashMap.map === 'object' && Array.isArray(hashMap._keys)) {
-        return hashMap._keys.flatMap((hash): [unknown, unknown][] => {
-          const entry = (hashMap.map as Record<string, unknown>)[String(hash)];
-          return Array.isArray(entry) && entry.length >= 2 ? [[entry[0], entry[1]]] : [];
-        });
-      }
-      if (
-        typeof (wrappedMap as { keys?: unknown }).keys === 'function' &&
-        typeof (wrappedMap as { get?: unknown }).get === 'function'
-      ) {
-        return mapEntries(wrappedMap);
-      }
-      return Object.entries(wrappedMap as Record<string, unknown>);
-    }
-    return Object.entries(value as Record<string, unknown>);
-  }
-  const map = value as { keys: () => Iterable<unknown>; get: (key: unknown) => unknown };
-  return [...map.keys()].map((key) => [key, map.get(key)]);
+  // A Transit set keeps its items in an inner map.
+  const map = isTransitMap(value) ? value : (value as { map?: unknown } | null | undefined)?.map;
+  if (!isTransitMap(map)) return [];
+  const out: [unknown, unknown][] = [];
+  map.forEach((v, k) => out.push([k, v]));
+  return out;
 }
 
 function keyName(key: unknown): string {
@@ -109,22 +84,16 @@ function collectTokenCssLines(tokens: unknown, prefix = ''): [string, string][] 
   return entries;
 }
 
-function entriesToCss(
-  entries: [string, string][],
-): { css: string; tokenCount: number } | undefined {
+function entriesToCss(entries: [string, string][]): string | undefined {
   if (entries.length === 0) return undefined;
   const lines = entries.map(([name, value]) => `    --${cssVarIdent(name)}: ${value};`).sort();
-  return { css: `:root {\n${lines.join('\n')}\n  }`, tokenCount: lines.length };
+  return `:root {\n${lines.join('\n')}\n  }`;
 }
 
 interface TokenSetDefinition {
   id: string;
   name: string;
   entries: [string, string][];
-}
-
-function hasDirectTokenEntries(value: unknown): boolean {
-  return mapEntries(value).some(([, child]) => tokenValue(child) !== undefined);
 }
 
 function collectTokenSetDefinitions(value: unknown, path: string[] = []): TokenSetDefinition[] {
@@ -138,11 +107,6 @@ function collectTokenSetDefinitions(value: unknown, path: string[] = []): TokenS
         entries: collectTokenCssLines(tokens),
       },
     ];
-  }
-
-  if (path.length > 0 && hasDirectTokenEntries(value)) {
-    const name = path.join('/');
-    return [{ id: name, name, entries: collectTokenCssLines(value) }];
   }
 
   return mapEntries(value).flatMap(([rawKey, child]) =>
@@ -187,7 +151,7 @@ function collectThemes(
 }
 
 export function extractTokenSetsFromTokensLib(tokensLib: unknown): FileTokenSet[] {
-  const definitions = collectTokenSetDefinitions(transitGet(tokensLib, 'sets') ?? tokensLib);
+  const definitions = collectTokenSetDefinitions(transitGet(tokensLib, 'sets'));
   const byName = new Map(definitions.map((set) => [set.name, set]));
   const activeThemePaths = collectActiveThemePaths(transitGet(tokensLib, 'active-themes'));
 
@@ -199,9 +163,7 @@ export function extractTokenSetsFromTokensLib(tokensLib: unknown): FileTokenSet[
           {
             id: theme.id,
             name: theme.name,
-            css: css.css,
-            tokenCount: css.tokenCount,
-            kind: 'theme' as const,
+            css,
             active: activeThemePaths.has(theme.path),
           },
         ]
@@ -210,17 +172,7 @@ export function extractTokenSetsFromTokensLib(tokensLib: unknown): FileTokenSet[
 
   const sets = definitions.flatMap((set) => {
     const css = entriesToCss(set.entries);
-    return css
-      ? [
-          {
-            id: `set:${set.id}`,
-            name: set.name,
-            css: css.css,
-            tokenCount: css.tokenCount,
-            kind: 'set' as const,
-          },
-        ]
-      : [];
+    return css ? [{ id: `set:${set.id}`, name: set.name, css }] : [];
   });
 
   if (themes.length > 0) {

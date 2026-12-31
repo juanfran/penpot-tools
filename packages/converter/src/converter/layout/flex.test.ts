@@ -1,25 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { flexContainerStyle, flexSpacingStyle } from './flex';
 import type { FrameShape, RectShape, Shape, Uuid } from '../../penpot.types';
+import { makeBoard } from '../test-shapes';
 
-const makeFrame = (overrides: Partial<FrameShape> = {}): FrameShape => ({
-  id: 'frame-1' as Uuid,
-  name: 'Frame',
-  type: 'frame',
-  x: 0,
-  y: 0,
-  width: 400,
-  height: 300,
-  shapes: [],
-  selrect: { x: 0, y: 0, width: 400, height: 300 },
-  points: [],
-  transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
-  transformInverse: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
-  parentId: 'frame-1' as Uuid,
-  frameId: 'frame-1' as Uuid,
-  layoutType: 'flex',
-  ...overrides,
-});
+const makeFrame = (overrides: Partial<FrameShape> = {}): FrameShape =>
+  makeBoard({ layoutType: 'flex', ...overrides });
 
 const makeRect = (overrides: Partial<RectShape>): Shape =>
   ({
@@ -219,23 +204,7 @@ describe('flexContainerStyle', () => {
   it('does not wrap a single child', () => {
     const frame = makeFrame({ layoutFlexDir: 'row', layoutWrapType: 'nowrap' });
     const children: Shape[] = [makeRect({ id: 'a' as Uuid, x: 0, y: 0, width: 100, height: 24 })];
-    expect(flexContainerStyle(frame, children)).not.toContain('flex-wrap');
-  });
-
-  it('combines multiple layout properties', () => {
-    const result = flexContainerStyle(
-      makeFrame({
-        layoutFlexDir: 'column',
-        layoutAlignItems: 'center',
-        layoutJustifyContent: 'space-between',
-        layoutWrapType: 'wrap',
-      }),
-    );
-    expect(result).toContain('display: flex;');
-    expect(result).toContain('flex-direction: column;');
-    expect(result).toContain('align-items: center;');
-    expect(result).toContain('justify-content: space-between;');
-    expect(result).toContain('flex-wrap: wrap;');
+    expect(flexContainerStyle(frame, children, true)).not.toContain('flex-wrap');
   });
 });
 

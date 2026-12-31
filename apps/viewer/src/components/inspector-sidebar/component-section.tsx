@@ -16,7 +16,6 @@ export interface ComponentRef {
   componentFile: string;
   fallbackName: string;
   isExternal: boolean;
-  isNested: boolean;
   nestedShapeName?: string;
 }
 
@@ -56,7 +55,7 @@ export function ComponentSection({ info }: { info: ComponentRef }) {
           {name}
         </p>
 
-        {info.isNested && info.nestedShapeName && (
+        {info.nestedShapeName && (
           <p className="mt-0.5 truncate text-[11px] text-gray-500" title={info.nestedShapeName}>
             Child: <span className="font-medium text-gray-700">{info.nestedShapeName}</span>
           </p>

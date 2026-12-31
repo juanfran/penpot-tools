@@ -1,7 +1,21 @@
-import type { Gradient, GeomMatrix, GeomRect } from '../../penpot.types';
+import type { Gradient, GeomMatrix, GeomRect, ShapeCommon } from '../../penpot.types';
 import { hexOpacityToCss } from './color';
+import { num } from './css';
+import { shapeBox } from './geometry';
 import { tag } from './html';
 import { gradientInPixels, type GradientRenderer } from './gradient-space';
+import { IDENTITY_MATRIX, multiplyMatrix } from './transform';
+
+interface GradientFrame {
+  selrect: GeomRect;
+  transform?: GeomMatrix | null;
+}
+
+/** The frame of `shape`'s gradients, drawn from (`ox`, `oy`) instead of the page's origin. */
+export function gradientFrame(shape: ShapeCommon, ox: number, oy: number): GradientFrame {
+  const b = shapeBox(shape);
+  return { selrect: { ...b, x: b.x - ox, y: b.y - oy }, transform: shape.transform };
+}
 
 /**
  * A Penpot gradient (`fillColorGradient` / `strokeColorGradient`) as an SVG
@@ -18,7 +32,7 @@ import { gradientInPixels, type GradientRenderer } from './gradient-space';
  */
 export function svgGradient(
   stored: Gradient,
-  frame: { selrect: GeomRect; transform?: GeomMatrix | null },
+  frame: GradientFrame,
   id: string,
   /** The renderer the stored points are drawn by (`gradient-space.ts`; default `wasm`). */
   renderer?: GradientRenderer,
@@ -32,20 +46,20 @@ export function svgGradient(
   const local = { a: v.x, b: v.y, c: -v.y * k, d: v.x * k, e: s.x, f: s.y };
   const cx = x + W / 2;
   const cy = y + H / 2;
-  const t = frame.transform ?? { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+  const t = frame.transform ?? IDENTITY_MATRIX;
   // frame pixels → page: translate to the selrect, then the shape's linear
   // transform around its centre.
-  const toPage = mul(
+  const toPage = multiplyMatrix(
     { a: t.a, b: t.b, c: t.c, d: t.d, e: cx - t.a * cx - t.c * cy, f: cy - t.b * cx - t.d * cy },
     { a: 1, b: 0, c: 0, d: 1, e: x, f: y },
   );
-  const m = mul(toPage, local);
+  const m = multiplyMatrix(toPage, local);
   const stops = g.stops
     .map((st) =>
-      tag('stop', { offset: fmt(st.offset), 'stop-color': hexOpacityToCss(st.color, st.opacity) }),
+      tag('stop', { offset: num(st.offset), 'stop-color': hexOpacityToCss(st.color, st.opacity) }),
     )
     .join('');
-  const transform = `matrix(${[m.a, m.b, m.c, m.d, m.e, m.f].map(fmt).join(' ')})`;
+  const transform = `matrix(${[m.a, m.b, m.c, m.d, m.e, m.f].map((v) => num(v)).join(' ')})`;
   return g.type === 'linear'
     ? tag(
         'linearGradient',
@@ -72,22 +86,4 @@ export function svgGradient(
         },
         stops,
       );
-}
-
-type M = { a: number; b: number; c: number; d: number; e: number; f: number };
-
-function mul(p: M, q: M): M {
-  return {
-    a: p.a * q.a + p.c * q.b,
-    b: p.b * q.a + p.d * q.b,
-    c: p.a * q.c + p.c * q.d,
-    d: p.b * q.c + p.d * q.d,
-    e: p.a * q.e + p.c * q.f + p.e,
-    f: p.b * q.e + p.d * q.f + p.f,
-  };
-}
-
-function fmt(n: number): string {
-  const r = Math.round(n * 1e4) / 1e4;
-  return String(Object.is(r, -0) ? 0 : r);
 }

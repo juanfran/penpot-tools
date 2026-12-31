@@ -36,7 +36,7 @@ const PAGES: Record<string, string> = {
   ),
   '/v/render.html': page('./js/2.21.0-1/', ''),
 };
-const chromium = renderChromium('compile wasm test');
+const chromium = renderChromium();
 let browser: Browser;
 let server: Server;
 let base = '';

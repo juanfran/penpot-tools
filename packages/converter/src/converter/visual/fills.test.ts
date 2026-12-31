@@ -1,12 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {
-  solidFillToStyle,
-  linearGradientToStyle,
-  linearGradientCss,
-  radialGradientToStyle,
-  imageFillToStyle,
-  fillsToOutput,
-} from './fills';
+import { solidFillToStyle, linearGradientCss, fillsToOutput } from './fills';
 import type { Fill, Gradient, HexColor, Uuid } from '../../penpot.types';
 import type { ConverterContext } from '../types';
 
@@ -15,6 +8,9 @@ const makeCtx = (
 ): ConverterContext => ({
   resolveImageUrl,
 });
+
+const gradientStyle = (fillColorGradient: Gradient) =>
+  fillsToOutput([{ fillColorGradient }], makeCtx());
 
 describe('solidFillToStyle', () => {
   it('returns empty string when fillColor is absent', () => {
@@ -43,7 +39,7 @@ describe('solidFillToStyle', () => {
   });
 });
 
-describe('linearGradientToStyle', () => {
+describe('fillsToOutput: one linear gradient', () => {
   const twoStopGradient: Gradient = {
     type: 'linear',
     startX: 0,
@@ -58,22 +54,22 @@ describe('linearGradientToStyle', () => {
   };
 
   it('emits background: linear-gradient(...) property string', () => {
-    const result = linearGradientToStyle(twoStopGradient);
+    const result = gradientStyle(twoStopGradient);
     expect(result).toMatch(/^background:\s*linear-gradient\(/);
     expect(result).toMatch(/;$/);
   });
 
   it('computes 90deg angle for left-to-right gradient', () => {
-    expect(linearGradientToStyle(twoStopGradient)).toContain('90deg');
+    expect(gradientStyle(twoStopGradient)).toContain('90deg');
   });
 
   it('computes 180deg angle for top-to-bottom gradient', () => {
     const gradient: Gradient = { ...twoStopGradient, startX: 0, startY: 0, endX: 0, endY: 1 };
-    expect(linearGradientToStyle(gradient)).toContain('180deg');
+    expect(gradientStyle(gradient)).toContain('180deg');
   });
 
   it('includes stop colors and offsets', () => {
-    const result = linearGradientToStyle(twoStopGradient);
+    const result = gradientStyle(twoStopGradient);
     expect(result).toContain('#ff0000 0%');
     expect(result).toContain('#0000ff 100%');
   });
@@ -86,7 +82,7 @@ describe('linearGradientToStyle', () => {
         { color: '#0000ff' as HexColor, opacity: 1, offset: 1 },
       ],
     };
-    const result = linearGradientToStyle(gradient);
+    const result = gradientStyle(gradient);
     expect(result).toContain('rgba(255, 0, 0, 0.5) 0%');
     expect(result).toContain('#0000ff 100%');
   });
@@ -170,7 +166,7 @@ describe('linearGradientCss (box-aware, exact)', () => {
   });
 });
 
-describe('radialGradientToStyle', () => {
+describe('fillsToOutput: one radial gradient', () => {
   const baseGradient: Gradient = {
     type: 'radial',
     startX: 0.5,
@@ -185,43 +181,29 @@ describe('radialGradientToStyle', () => {
   };
 
   it('emits background: radial-gradient(...) property string', () => {
-    const result = radialGradientToStyle(baseGradient);
+    const result = gradientStyle(baseGradient);
     expect(result).toMatch(/^background:\s*radial-gradient\(/);
     expect(result).toMatch(/;$/);
   });
 
   it('places center at startX%, startY%', () => {
-    expect(radialGradientToStyle(baseGradient)).toContain('at 50% 50%');
+    expect(gradientStyle(baseGradient)).toContain('at 50% 50%');
   });
 
   it('includes circle keyword', () => {
-    expect(radialGradientToStyle(baseGradient)).toContain('circle');
+    expect(gradientStyle(baseGradient)).toContain('circle');
   });
 });
 
-describe('imageFillToStyle', () => {
+describe('fillsToOutput: one image', () => {
   it('returns background-image style with resolved URL', () => {
     const fill: Fill = {
       fillImage: { id: 'abc-123' as Uuid, width: 100, height: 100, mtype: 'image/png' },
     };
-    const result = imageFillToStyle(fill, makeCtx());
-    expect(result).toContain("url('https://assets.example.com/abc-123')");
     // no keepAspectRatio: Penpot stretches the image over the box
-    expect(result).toContain('background-size: 100% 100%');
-  });
-
-  it('includes background-position: center', () => {
-    const fill: Fill = {
-      fillImage: { id: 'abc-123' as Uuid, width: 100, height: 100, mtype: 'image/png' },
-    };
-    expect(imageFillToStyle(fill, makeCtx())).toContain('background-position: center');
-  });
-
-  it('includes background-repeat: no-repeat', () => {
-    const fill: Fill = {
-      fillImage: { id: 'abc-123' as Uuid, width: 100, height: 100, mtype: 'image/png' },
-    };
-    expect(imageFillToStyle(fill, makeCtx())).toContain('background-repeat: no-repeat');
+    expect(fillsToOutput([fill], makeCtx())).toBe(
+      "background-image: url('https://assets.example.com/abc-123'); background-size: 100% 100%; background-position: center; background-repeat: no-repeat;",
+    );
   });
 
   it('stretches the image when keepAspectRatio is false (Penpot: preserveAspectRatio none)', () => {
@@ -234,7 +216,7 @@ describe('imageFillToStyle', () => {
         keepAspectRatio: false,
       },
     };
-    const result = imageFillToStyle(fill, makeCtx());
+    const result = fillsToOutput([fill], makeCtx());
     expect(result).toContain('background-size: 100% 100%');
     expect(result).not.toContain('cover');
   });
@@ -249,26 +231,9 @@ describe('imageFillToStyle', () => {
         keepAspectRatio: true,
       },
     };
-    const result = imageFillToStyle(fill, makeCtx());
+    const result = fillsToOutput([fill], makeCtx());
     expect(result).toContain('cover');
     expect(result).not.toContain('contain');
-  });
-
-  it('returns empty string when fillImage is absent', () => {
-    expect(imageFillToStyle({}, makeCtx())).toBe('');
-  });
-
-  it('calls resolveImageUrl with the fillImage id', () => {
-    let capturedId = '';
-    const ctx = makeCtx((id) => {
-      capturedId = id;
-      return `url-for-${id}`;
-    });
-    imageFillToStyle(
-      { fillImage: { id: 'img-456' as Uuid, width: 200, height: 150, mtype: 'image/jpeg' } },
-      ctx,
-    );
-    expect(capturedId).toBe('img-456');
   });
 
   it('escapes single quotes in the URL', () => {
@@ -276,8 +241,8 @@ describe('imageFillToStyle', () => {
       fillImage: { id: "id-with'-quote" as Uuid, width: 10, height: 10, mtype: 'image/png' },
     };
     const ctx = makeCtx((id) => `https://example.com/${id}`);
-    const result = imageFillToStyle(fill, ctx);
-    expect(result).not.toMatch(/url\('[^']*'[^']*'\)/);
+    const result = fillsToOutput([fill], ctx);
+    expect(result).toContain("url('https://example.com/id-with%27-quote')");
   });
 });
 
@@ -364,7 +329,7 @@ describe('fillsToOutput', () => {
     expect(imgValue.indexOf('img-1')).toBeLessThan(imgValue.indexOf('img-2'));
   });
 
-  it('multiple fills: background-size has same count as background-image layers', () => {
+  it('multiple fills: each layer has its own background-size', () => {
     const imageFill2: Fill = {
       fillImage: {
         id: 'img-2' as Uuid,
@@ -375,9 +340,7 @@ describe('fillsToOutput', () => {
       },
     };
     const result = fillsToOutput([imageFill, imageFill2], makeCtx());
-    const bgImage = result.match(/background-image:\s*([^;]+)/)?.[1] ?? '';
-    const bgSize = result.match(/background-size:\s*([^;]+)/)?.[1] ?? '';
-    expect(bgImage.split(',').length).toBe(bgSize.split(',').length);
+    expect(result).toContain('background-size: 100% 100%, cover;');
   });
 
   it('single fully-transparent fill emits nothing', () => {
@@ -453,7 +416,6 @@ describe('fillsToOutput', () => {
     };
     const result = fillsToOutput([overriddenFill], ctx, 'surface.deep');
     expect(result).toBe('background-color: #7c3aed;');
-    expect(result).not.toContain('var(--surface-deep');
   });
 
   it('solid fill whose opacity was overridden away from 1 ignores the token', () => {
@@ -466,7 +428,6 @@ describe('fillsToOutput', () => {
     };
     const result = fillsToOutput([fadedFill], ctx, 'surface.deep');
     expect(result).toBe('background-color: rgba(10, 37, 64, 0.4);');
-    expect(result).not.toContain('var(--surface-deep');
   });
 
   it('solid fill matching the token colour but written in different case still emits the token', () => {

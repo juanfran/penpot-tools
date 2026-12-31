@@ -56,57 +56,40 @@ function GapLine({
   const borderStyle = noLabel ? 'dotted' : 'dashed';
   const lineColor = noLabel ? `${COLOR}99` : COLOR;
 
-  if (orientation === 'h') {
-    return (
-      <>
-        <div
-          className="pointer-events-none absolute"
-          style={{
-            left: lineStart,
-            top: cross,
-            width: lineEnd - lineStart,
-            height: 0,
-            borderTop: `1px ${borderStyle} ${lineColor}`,
-            zIndex: 4,
-          }}
-        />
-        {!noLabel && (
-          <div
-            className="pointer-events-none absolute"
-            style={{
-              left: (start + end) / 2,
-              top: cross,
-              transform: 'translate(-50%, calc(-100% - 2px))',
-              zIndex: 5,
-            }}
-          >
-            <span style={labelStyle}>{label}</span>
-          </div>
-        )}
-      </>
-    );
-  }
+  const horizontal = orientation === 'h';
+  const border = `1px ${borderStyle} ${lineColor}`;
 
   return (
     <>
       <div
         className="pointer-events-none absolute"
-        style={{
-          left: cross,
-          top: lineStart,
-          width: 0,
-          height: lineEnd - lineStart,
-          borderLeft: `1px ${borderStyle} ${lineColor}`,
-          zIndex: 4,
-        }}
+        style={
+          horizontal
+            ? {
+                left: lineStart,
+                top: cross,
+                width: lineEnd - lineStart,
+                height: 0,
+                borderTop: border,
+                zIndex: 4,
+              }
+            : {
+                left: cross,
+                top: lineStart,
+                width: 0,
+                height: lineEnd - lineStart,
+                borderLeft: border,
+                zIndex: 4,
+              }
+        }
       />
       {!noLabel && (
         <div
           className="pointer-events-none absolute"
           style={{
-            left: cross,
-            top: (start + end) / 2,
-            transform: 'translate(4px, -50%)',
+            left: horizontal ? (start + end) / 2 : cross,
+            top: horizontal ? cross : (start + end) / 2,
+            transform: horizontal ? 'translate(-50%, calc(-100% - 2px))' : 'translate(4px, -50%)',
             zIndex: 5,
           }}
         >
