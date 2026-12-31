@@ -454,6 +454,37 @@ export class PenpotClient implements PenpotWriteClient {
     return file;
   }
 
+  /** Historical data has the live file's id. Never register its revision, features or shape types. */
+  async getFileSnapshot(fileId: Uuid, id: Uuid): Promise<ReplicaFile> {
+    const raw = await this.rpc<Record<string, unknown>>(
+      'get-file-snapshot',
+      { fileId, id },
+      { accept: 'transit' },
+    );
+    return this.decodeFile(fileId, raw);
+  }
+
+  private decodeFile(fileId: Uuid, raw: Record<string, unknown>): ReplicaFile {
+    const data = (raw['data'] ?? {}) as Record<string, unknown>;
+    assertDecodedFileData(fileId, data);
+    const tokens = tokensLibFromTransit(data['tokensLib']);
+    delete data['tokensLib'];
+    const file: ReplicaFile = {
+      id: String(raw['id']) as Uuid,
+      name: String(raw['name'] ?? ''),
+      revn: Number(raw['revn'] ?? 0),
+      vern: Number(raw['vern'] ?? 0),
+      features: this.featuresFor(fileId),
+      data: data as unknown as FileData,
+      tokens,
+    };
+    if (typeof raw['projectId'] === 'string') file.projectId = raw['projectId'] as Uuid;
+    if (typeof raw['teamId'] === 'string') file.teamId = raw['teamId'] as Uuid;
+    if (raw['isShared'] === true) file.isShared = true;
+    if (Array.isArray(raw['migrations'])) file.migrations = raw['migrations'] as string[];
+    return file;
+  }
+
   /**
    * Like {@link getFile}, but sends the ETag of the last read: returns
    * `null` (in a few ms, nothing downloaded) when the file has not changed
@@ -479,26 +510,10 @@ export class PenpotClient implements PenpotWriteClient {
     const info = this.info(fileId);
     if (res.status === 304) return null;
     const raw = res.data;
-    const data = (raw['data'] ?? {}) as Record<string, unknown>;
-    assertDecodedFileData(fileId, data);
+    const file = this.decodeFile(fileId, raw);
     // undeclared attributes old files carry: copies of these shapes keep them
-    noteStoredShapeAttrs(data);
-    const tokens = tokensLibFromTransit(data['tokensLib']);
-    delete data['tokensLib'];
-    const file: ReplicaFile = {
-      id: String(raw['id']) as Uuid,
-      name: String(raw['name'] ?? ''),
-      revn: Number(raw['revn'] ?? 0),
-      vern: Number(raw['vern'] ?? 0),
-      features: this.featuresFor(fileId),
-      data: data as unknown as FileData,
-      tokens,
-    };
-    if (typeof raw['projectId'] === 'string') file.projectId = raw['projectId'] as Uuid;
-    if (typeof raw['teamId'] === 'string') file.teamId = raw['teamId'] as Uuid;
-    if (raw['isShared'] === true) file.isShared = true;
+    noteStoredShapeAttrs(file.data);
     info.fileFeatures = Array.isArray(raw['features']) ? (raw['features'] as string[]) : undefined;
-    if (Array.isArray(raw['migrations'])) file.migrations = raw['migrations'] as string[];
     info.migrations = file.migrations;
     info.projectId = file.projectId ?? info.projectId;
     info.teamId = file.teamId ?? info.teamId;

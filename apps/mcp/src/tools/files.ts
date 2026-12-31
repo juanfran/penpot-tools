@@ -241,12 +241,18 @@ export function registerFilesTool(server: McpServer): void {
     {
       title: 'Teams, projects and files',
       description:
-        "Teams → projects → files the token can open (id, name, modified), newest first; marks Drafts, libraries, the viewer's file. teamId / projectId narrow it; consumersOf: a library's users; versionsOf: a file's versions; trashOf: a team's trash.",
+        'Teams → projects → files. consumersOf for library users, versionsOf to list or compare versions, trashOf for team trash.',
       inputSchema: {
         teamId: z.string().optional(),
         projectId: z.string().optional(),
         consumersOf: z.string().optional(),
         versionsOf: z.string().optional(),
+        compare: z
+          .string()
+          .optional()
+          .describe('versionsOf file id or link required. Version id or exact label vs now'),
+        with: z.string().optional().describe('Target version id or exact label'),
+        pageId: z.string().optional().describe('Compare one page'),
         trashOf: z.string().optional(),
       },
       annotations: READ_ANNOTATIONS,
@@ -258,8 +264,12 @@ export function registerFilesTool(server: McpServer): void {
         ).length > 1
       )
         return fail('list_files: pass one of teamId, projectId, consumersOf, versionsOf, trashOf.');
+      if (args.compare !== undefined && !args.versionsOf)
+        return fail('list_files: compare needs versionsOf (file id or link).');
+      if (args.compare === undefined && (args.with !== undefined || args.pageId !== undefined))
+        return fail('list_files: with and pageId need compare and versionsOf.');
       if (args.trashOf) return ok(await trashReport(await engine(), args.trashOf));
-      if (args.versionsOf) return ok(await versionsReport(await engine(), args.versionsOf));
+      if (args.versionsOf) return ok(await versionsReport(await engine(), args.versionsOf, args));
       if (args.consumersOf)
         return ok(await consumersReport(await engine(), args.consumersOf, false));
       return ok(await listFiles(await engine(), args));

@@ -146,7 +146,8 @@ export function guard<A>(
       try {
         // a Penpot link passed as fileId: its file, page and boards
         applyPenpotUrl(tool, args);
-        const pages = namingPages(args);
+        // list_files resolves page names against the compared versions, never the viewer selection.
+        const pages = tool === 'list_files' ? [] : namingPages(args);
         if (pages.length || hasShortIds(args)) {
           const file = await fileOfIds(args as Record<string, never>);
           if (file) {

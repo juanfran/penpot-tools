@@ -10,7 +10,7 @@ import { recipeFile } from './testing/fixture.ts';
 import { createTestServer, type TestServer } from './testing/test-server.ts';
 import { expectWithinBudget, textBlocks } from './testing/text-budget.ts';
 
-const TOOLS_BUDGET = 16_360;
+const TOOLS_BUDGET = 16_457;
 const INSTRUCTIONS_BUDGET = 2_050;
 
 let h: TestServer | undefined;

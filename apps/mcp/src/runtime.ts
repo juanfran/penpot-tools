@@ -64,6 +64,7 @@ export type EngineClient = PenpotWriteClient &
     | 'getFontVariants'
     | 'createFile'
     | 'renameFile'
+    | 'getFileSnapshot'
     | 'getFileLibraries'
     | 'rpc'
     | 'unknownFeatures'
