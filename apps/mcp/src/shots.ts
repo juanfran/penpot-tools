@@ -9,7 +9,7 @@ import type { ConverterContext } from '@penpot-tools/converter';
 import { extractTokens, tokensToCss } from '@penpot-tools/converter/tokens';
 import type { Page, Shape } from '@penpot-tools/converter/types';
 import { writeRenderer, type ReplicaFile } from '@penpot-tools/penpot-edit';
-import { approximateCaveats, imageIdsOf, inlineImages, layersUnder } from './approx-images.ts';
+import { approximateCaveats, imageIdsOf, inlineImages, shapesUnder } from './approx-images.ts';
 import { imageUrlFor } from './penpot-api.ts';
 import { canRenderWithPenpot } from './render/capabilities.ts';
 import {
@@ -275,7 +275,7 @@ async function converterShot(
   if (!page) throw new Error(`page ${req.pageId} not found`);
   const tokens = extractTokens(page.objects);
   // the preview page has no token: it is served the images fetched with it
-  const drawn = layersUnder(page.objects, req.ids.length === 1 ? req.ids : undefined);
+  const drawn = shapesUnder(page.objects, req.ids.length === 1 ? req.ids : undefined);
   const images = await inlineImages(req.ctx.token, imageIdsOf(drawn));
   const cctx: ConverterContext = {
     resolveImageUrl: imageUrlFor,

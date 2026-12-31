@@ -15,6 +15,7 @@
  */
 import type { Shape } from '@penpot-tools/converter/types';
 import { fetchMediaBytes } from './penpot-api.ts';
+import { layersUnder } from './runtime.ts';
 
 type Objects = Record<string, Shape>;
 
@@ -30,21 +31,9 @@ function childIds(s: Shape): string[] {
 }
 
 /** The layers under `rootIds` (themselves included), or every layer of the page. */
-export function layersUnder(objects: Objects, rootIds?: readonly string[]): Shape[] {
+export function shapesUnder(objects: Objects, rootIds?: readonly string[]): Shape[] {
   if (!rootIds?.length) return Object.values(objects);
-  const out: Shape[] = [];
-  const seen = new Set<string>();
-  const stack = [...rootIds];
-  while (stack.length) {
-    const id = stack.pop()!;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const s = objects[id];
-    if (!s) continue;
-    out.push(s);
-    for (const c of childIds(s)) stack.push(c);
-  }
-  return out;
+  return layersUnder(objects as never, rootIds).flatMap((id) => objects[id] ?? []);
 }
 
 /** Ids of the file media objects `shapes` paint: image layers, image fills and strokes. */

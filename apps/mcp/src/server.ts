@@ -696,7 +696,6 @@ Each part's editable markup is a write_markup patch of its own: fetch and patch 
         text =
           (inlineChars ? switched(inlineChars, inlineAtLeast) : '') +
           code.describe({
-            includeFontsCss: needFontsCss,
             fontsCss,
             notes: !notesSent,
             comments: around,

@@ -178,7 +178,7 @@ describe('lint', () => {
   it('--measure measures texts without position data', async () => {
     const { file, card } = design();
     const text = textShape({ parentId: card.id, frameId: card.id });
-    seed(file, file.pageId, [{ ...text, positionData: undefined }]);
+    seed(file, file.pageId, [{ ...text, positionData: undefined } as typeof text]);
     let called = 0;
     const h = harness([file], {
       lintMeasure: async (inputs) => {

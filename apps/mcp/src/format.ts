@@ -1,30 +1,14 @@
-import type {
-  FontUsage,
-  PageCodeBundle,
-  PageHtmlBundle,
-  ShapeCodeBundle,
-  ShapeHtmlBundle,
-} from './convert.ts';
+import type { FontUsage, PageCodeBundle, ShapeCodeBundle } from './convert.ts';
 import type { DesignCommentThread } from '@penpot-tools/converter/comments';
 import type { ComponentUse } from '@penpot-tools/converter/shape-code';
 
-/**
- * The "do not paste verbatim, convert to the user's framework" guidance lives
- * in the server-level instructions and the `penpot://convert-guide` resource —
- * we don't repeat it on every call. Each block is omitted when empty so the
- * response stays minimal.
- */
+/** A titled code block; empty when the body is, so the answer stays small. */
 function section(title: string, lang: string, body: string): string {
   if (!body) return '';
   return `\n## ${title}\n\`\`\`${lang}\n${body}\n\`\`\``;
 }
 
-/**
- * One-line per font: `Inter — 400, 500, 700i`. Saves ~35 KB per response over
- * inlining the full `@font-face` block (the previous default). Callers that
- * actually need the CSS opt in via `includeFontsCss` and the bundle's
- * `buildFontsCss()` is materialised on demand.
- */
+/** One line per family (`Inter — 400, 500, 700i`), not the ~35 KB @font-face block. */
 function fontsUsedSection(fonts: readonly FontUsage[]): string {
   if (fonts.length === 0) return '';
   const byFamily = new Map<string, string[]>();
@@ -41,39 +25,12 @@ function fontsUsedSection(fonts: readonly FontUsage[]): string {
 }
 
 export interface DescribeOptions {
-  /** Inline the full @font-face CSS block. Defaults to false because it's
-   *  ~35 KB of unicode-range payload the LLM rarely needs. */
-  includeFontsCss?: boolean;
-  /** Pre-computed CSS, when the caller already had to materialise it (e.g. for
-   *  rendering a screenshot). Avoids a second fetch. Required if
-   *  `includeFontsCss` is true. */
+  /** The full @font-face CSS block (~35 KB), when the caller asked for it. */
   fontsCss?: string;
   /** Pre-rendered `commentsSection(...)` block, placed right under the title. */
   comments?: string;
   /** Append the cleanup notes (the server sends them once per session). */
   notes?: boolean;
-}
-
-export function describePageBundle(
-  bundle: PageHtmlBundle,
-  sourceLabel: string,
-  opts: DescribeOptions = {},
-): string {
-  return (
-    `# ${sourceLabel} — page "${bundle.pageName}"` +
-    section('tokensCss', 'css', bundle.tokensCss) +
-    fontsUsedSection(bundle.fontsUsed) +
-    (opts.includeFontsCss ? section('fontsCss', 'css', opts.fontsCss ?? '') : '') +
-    section('html', 'html', bundle.html)
-  );
-}
-
-export function describeShapeBundle(bundle: ShapeHtmlBundle, opts: DescribeOptions = {}): string {
-  return describePageBundle(
-    bundle,
-    `Shape "${bundle.shapeName}" (${bundle.shapeType}, id ${bundle.shapeId})`,
-    opts,
-  );
 }
 
 /**
@@ -146,7 +103,6 @@ function designSection(css: string, styling: string): string {
 }
 
 function codeBody(bundle: ShapeCodeBundle | PageCodeBundle, opts: DescribeOptions): string {
-  const codeLang = bundle.format === 'jsx' ? 'jsx' : 'html';
   const icons = bundle.iconDefs
     ? `\n_${bundle.iconDefs} repeated icon(s) defined once at the top (${bundle.format === 'jsx' ? 'components' : '`<symbol>` + `<use>`'})._`
     : '';
@@ -154,9 +110,9 @@ function codeBody(bundle: ShapeCodeBundle | PageCodeBundle, opts: DescribeOption
     (opts.comments ?? '') +
     designSection(bundle.designCss, bundle.styling) +
     fontsUsedSection(bundle.fontsUsed) +
-    (opts.includeFontsCss ? section('fontsCss', 'css', opts.fontsCss ?? '') : '') +
+    section('fontsCss', 'css', opts.fontsCss ?? '') +
     icons +
-    section(bundle.format.toUpperCase(), codeLang, bundle.code) +
+    section(bundle.format.toUpperCase(), bundle.format, bundle.code) +
     (bundle.styling === 'css' ? section('css', 'css', bundle.css) : '') +
     componentsSection(bundle.components, bundle.format) +
     (opts.notes ? `\n${CLEANUP_NOTES}` : '')
