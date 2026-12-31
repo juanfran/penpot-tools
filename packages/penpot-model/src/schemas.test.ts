@@ -167,9 +167,6 @@ describe('validateChanges', () => {
       "change #0 (add-obj 'Card'): obj.fillColour: unknown attribute for a rect shape",
       "change #1 (mod-obj 'Card'): attr layoutFlexDirection: unknown shape attribute for a rect",
     ]);
-    expect(errorsOf([addRect(rect({ fillColour: '#fff' }))], { allowUnknownAttrs: true })).toEqual(
-      [],
-    );
     // Legacy attributes real files carry are fine.
     expect(errorsOf([addRect(rect({ fillStyleId: null }))])).toEqual([]);
   });

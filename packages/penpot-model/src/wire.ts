@@ -32,6 +32,7 @@ import {
   type WireAnnotation,
 } from './schemas.ts';
 import {
+  isPlainObject,
   kw,
   stringify,
   tagged,
@@ -118,12 +119,6 @@ type AnyDef = {
 };
 
 const defOf = (s: z.ZodType): AnyDef => (s as unknown as { _zod: { def: AnyDef } })._zod.def;
-
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  if (v === null || typeof v !== 'object') return false;
-  const proto = Object.getPrototypeOf(v);
-  return proto === Object.prototype || proto === null;
-}
 
 const WRAPPERS = new Set([
   'optional',
@@ -621,15 +616,4 @@ export function encodeUpdateFileV2Body(body: UpdateFileV2Body, opts: WireOptions
       ),
     })),
   });
-}
-
-/** One shape (as in add-obj `obj`) as a tagged `shape` record. */
-export function shapeToTransit(shapeValue: unknown): unknown {
-  return shape(shapeValue, RAW, 'shape');
-}
-
-/** One attribute value typed as `mod-obj` `set` sends it. */
-export function attrToTransit(attr: string, val: unknown, shapeType?: ShapeType): unknown {
-  const a = toCamel(attr);
-  return attrValue(a, val, shapeType, RAW, a);
 }

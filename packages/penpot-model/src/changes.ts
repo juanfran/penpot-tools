@@ -468,8 +468,6 @@ export type Change =
   | SetPluginDataChange
   | FixObjChange;
 
-export type ChangeType = Change['type'];
-
 export type { Component, LibraryColor, Page, Shape, Typography, Uuid };
 
 /** Root frame id of every page. */

@@ -37,7 +37,6 @@ import {
   changeSchemas,
   // Types
   type Change,
-  type ChangeType,
   ROOT_ID,
 } from '@penpot-tools/penpot-model';
 ```
@@ -55,8 +54,7 @@ import {
   zero differences except `data.tokensLib` (see below).
 - `stringify(value, opts?)` / `encode`: compact with cache by default
   (`verbose: true` for objects). Plain-object keys → keywords, camelCase →
-  kebab (`kebabKeys: false` to keep them; a `:`-prefixed key is a raw
-  keyword). JS `Map` keeps keys as given (string keys stay strings;
+  kebab (a `:`-prefixed key is a raw keyword). JS `Map` keeps keys as given (string keys stay strings;
   composite keys → `~#cmap`). Values: `kw('rect')`, `uuid('…')`, `Set` →
   `~#set`, `Date` → `~m`, `bigint` → `~n`, `Uint8Array` → `~b`, unsafe ints
   → `~i`, NaN/±Infinity → `~z`. Strings starting with `~ ^ \`` are escaped.
@@ -92,7 +90,7 @@ either an SVG path string or `[{command, params}]`.
 
 ## Validation (`schemas.ts`)
 
-`validateChanges(changes, {shapeType?, shapeName?, allowUnknownAttrs?})` →
+`validateChanges(changes, {shapeType?, shapeName?})` →
 `{ok: true} | {ok: false, errors}`; `assertValidChanges` throws
 `InvalidChangesError`. Messages look like:
 
@@ -139,7 +137,7 @@ On purpose stricter than Penpot:
 `encodeUpdateFileBody({ id, sessionId, revn, vern, features?, changes,
 skipValidate? }, { shapeType?, verbose? })` → Transit
 text for `update-file`. Also `updateFileBodyToTransit` / `changeToTransit`
-(typed trees), `shapeToTransit`, `attrToTransit`, `parseSvgPath`,
+(typed trees), `parseSvgPath`,
 `WireEncodeError`. `encodeUpdateFileV2Body({ id, sessionId, revn, vern,
 features?, commits: [{ commitId, baseRevn, changes }] })` is the same for
 `update-file-v2` (Penpot ≥ 2.21).

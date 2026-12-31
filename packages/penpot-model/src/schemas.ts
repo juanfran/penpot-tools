@@ -26,7 +26,6 @@
  *     changes.ts).
  */
 import { z } from 'zod';
-import type { Change } from './changes.ts';
 
 // ---------------------------------------------------------------------------
 // Wire annotations: how a value is typed on Penpot's side. Read by wire.ts
@@ -1223,11 +1222,6 @@ export interface ValidateOptions {
   /** Name of an existing shape, used in messages. */
   shapeName?: (id: string) => string | undefined;
   /**
-   * Accept every attribute no schema declares (default false: they are
-   * errors, except those stored data carries, see {@link isStoredShapeAttr}).
-   */
-  allowUnknownAttrs?: boolean;
-  /**
    * Wire the changes will travel on (default `transit`). Over `json` a few
    * things cannot be expressed and are reported (e.g. `del-component`
    * `skipUndelete`, whose Penpot key is `:skip-undelete?`).
@@ -1258,17 +1252,14 @@ function show(v: unknown): string {
 }
 
 /** One readable line per zod issue (`fills[0].fillColor: expected a hex color…`). */
-export function formatIssues(error: z.ZodError, prefix: ReadonlyArray<PropertyKey> = []): string[] {
-  return describeIssues(error, prefix).map(({ path, msg }) => (path ? `${path}: ${msg}` : msg));
+export function formatIssues(error: z.ZodError): string[] {
+  return describeIssues(error).map(({ path, msg }) => (path ? `${path}: ${msg}` : msg));
 }
 
-function describeIssues(
-  error: z.ZodError,
-  prefix: ReadonlyArray<PropertyKey> = [],
-): Array<{ path: string; msg: string }> {
+function describeIssues(error: z.ZodError): Array<{ path: string; msg: string }> {
   const out: Array<{ path: string; msg: string }> = [];
   for (const issue of error.issues) {
-    const path = fmtPath([...prefix, ...issue.path]);
+    const path = fmtPath(issue.path);
     let msg: string;
     switch (issue.code) {
       case 'invalid_value':
@@ -1304,10 +1295,7 @@ export interface ShapeCheck {
 }
 
 /** Validate a full shape object (as sent in `add-obj`). */
-export function validateShape(
-  obj: unknown,
-  opts: Pick<ValidateOptions, 'allowUnknownAttrs'> = {},
-): ShapeCheck {
+export function validateShape(obj: unknown): ShapeCheck {
   if (obj === null || typeof obj !== 'object')
     return { ok: false, errors: ['expected a shape object'] };
   const type = (obj as { type?: unknown }).type;
@@ -1321,11 +1309,9 @@ export function validateShape(
   const errors: string[] = [];
   const res = schema.safeParse(obj, { reportInput: true });
   if (!res.success) errors.push(...formatIssues(res.error));
-  if (!opts.allowUnknownAttrs) {
-    for (const k of Object.keys(obj)) {
-      if (!(k in schema.shape) && !acceptedUndeclared(k)) {
-        errors.push(`${k}: unknown attribute for a ${type} shape`);
-      }
+  for (const k of Object.keys(obj)) {
+    if (!(k in schema.shape) && !acceptedUndeclared(k)) {
+      errors.push(`${k}: unknown attribute for a ${type} shape`);
     }
   }
   return { ok: errors.length === 0, errors };
@@ -1496,7 +1482,7 @@ export function validateChanges(
     if (type === 'add-obj') {
       const obj = change['obj'] as Record<string, unknown> | undefined;
       if (obj && typeof obj === 'object') {
-        const shape = validateShape(obj, opts);
+        const shape = validateShape(obj);
         for (const m of shape.errors) errors.push(`${label}: obj.${m}`);
         if (obj['id'] !== change['id']) errors.push(`${label}: obj.id must equal id`);
         if (change['frameId'] !== undefined && obj['frameId'] !== change['frameId']) {
@@ -1538,7 +1524,7 @@ export function validateChanges(
         }
         const s = attrSchemaFor(attr, shapeType);
         if (!s) {
-          if (!opts.allowUnknownAttrs && !acceptedUndeclared(attr)) {
+          if (!acceptedUndeclared(attr)) {
             errors.push(
               `${label}: attr ${attr}: unknown shape attribute${shapeType ? ` for a ${shapeType}` : ''}`,
             );
@@ -1577,7 +1563,7 @@ export function validateChanges(
       const objects = (change['page'] as { objects?: unknown }).objects;
       if (objects && typeof objects === 'object') {
         for (const [oid, obj] of Object.entries(objects as Record<string, unknown>)) {
-          for (const m of validateShape(obj, opts).errors)
+          for (const m of validateShape(obj).errors)
             errors.push(`${label}: page.objects.${oid}.${m}`);
         }
       }
@@ -1616,7 +1602,6 @@ export function validateChanges(
   return errors.length ? { ok: false, errors } : { ok: true };
 }
 
-/** Throwing variant of {@link validateChanges}. */
 export class InvalidChangesError extends Error {
   readonly errors: string[];
   constructor(errors: string[]) {
@@ -1626,10 +1611,8 @@ export class InvalidChangesError extends Error {
   }
 }
 
-export function assertValidChanges(
-  changes: readonly Change[] | readonly unknown[],
-  opts?: ValidateOptions,
-): void {
+/** Throwing variant of {@link validateChanges}. */
+export function assertValidChanges(changes: readonly unknown[], opts?: ValidateOptions): void {
   const r = validateChanges(changes, opts);
   if (!r.ok) throw new InvalidChangesError(r.errors);
 }

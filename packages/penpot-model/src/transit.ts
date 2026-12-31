@@ -31,7 +31,7 @@
  *
  * Writing: compact mode with the key cache by default (`verbose: true` for
  * the verbose form). Plain-object keys become keywords (camelCase →
- * kebab-case unless `kebabKeys: false`); use a JS `Map` for string keys.
+ * kebab-case); use a JS `Map` for string keys.
  * Plain strings stay strings, escaped when they start with `~`, `^` or `` ` ``;
  * wrap with {@link kw} / {@link uuid} to send keywords and uuids.
  */
@@ -256,16 +256,11 @@ function setHandler(value: unknown, tag: string, opts: ResolvedDecodeOptions): u
   return tag === 'set' ? s : withTag(tag, s);
 }
 
-function pairsToMap(pairs: unknown[], opts: ResolvedDecodeOptions, flat: boolean): unknown {
-  const entries: Array<[unknown, unknown]> = [];
-  if (flat) {
-    for (let i = 0; i + 1 < pairs.length; i += 2) entries.push([pairs[i], pairs[i + 1]]);
-  } else {
-    for (const p of pairs) {
-      if (Array.isArray(p) && p.length === 2) entries.push([p[0], p[1]]);
-    }
-  }
-  return buildMap(entries, opts);
+/** The `[k, v]` pairs of a flat `[k v k v]` payload. */
+function toPairs(flat: unknown[]): Array<[unknown, unknown]> {
+  const pairs: Array<[unknown, unknown]> = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) pairs.push([flat[i], flat[i + 1]]);
+  return pairs;
 }
 
 function orderedMapHandler(value: unknown, tag: string, opts: ResolvedDecodeOptions): unknown {
@@ -275,19 +270,14 @@ function orderedMapHandler(value: unknown, tag: string, opts: ResolvedDecodeOpti
   }
   // Penpot writes `(vec linked-map)`: a vector of [k v] pairs. Accept the
   // flat [k v k v] form too.
-  const flat = value.length > 0 && !value.every((p) => Array.isArray(p) && p.length === 2);
-  const out = withTag(tag, pairsToMap(value, opts, flat) as object);
+  const pairs = value.every((p) => Array.isArray(p) && p.length === 2)
+    ? (value as Array<[unknown, unknown]>)
+    : toPairs(value);
+  const out = withTag(tag, buildMap(pairs, opts) as object);
   if (!(out instanceof Map)) {
     // A plain object reorders integer-like keys ("1", "20"); keep the real order.
-    const entries: Array<[string, unknown]> = [];
-    if (flat)
-      for (let i = 0; i + 1 < value.length; i += 2)
-        entries.push([keyToString(value[i]) ?? '', value[i + 1]]);
-    else
-      for (const [k, v] of value as Array<[unknown, unknown]>)
-        entries.push([keyToString(k) ?? '', v]);
     Object.defineProperty(out, ORDERED_ENTRIES, {
-      value: entries,
+      value: pairs.map(([k, v]) => [keyToString(k) ?? '', v]),
       enumerable: false,
       configurable: true,
     });
@@ -310,7 +300,7 @@ export const OBJECTS_MAP_TAG = 'penpot/objects-map/v2';
 function objectsMapHandler(
   value: unknown,
   tag: string,
-  opts: ResolvedDecodeOptions,
+  _opts: ResolvedDecodeOptions,
   ctx: TagContext,
 ): unknown {
   const nested = (v: unknown): unknown => (typeof v === 'string' ? ctx.decodeNested(v) : v);
@@ -323,11 +313,6 @@ function objectsMapHandler(
     return new TaggedValue(tag, value);
   }
   const obj = value as Record<string, unknown>;
-  if (opts.maps === 'map') {
-    const out = new Map<unknown, unknown>();
-    for (const k of Object.keys(obj)) out.set(k, nested(obj[k]));
-    return out;
-  }
   for (const k of Object.keys(obj)) obj[k] = nested(obj[k]);
   return obj;
 }
@@ -337,12 +322,7 @@ export const DEFAULT_HANDLERS: Readonly<Record<string, TagHandler>> = {
   set: setHandler,
   'ordered-set': setHandler,
   list: (v) => v,
-  cmap: (v, _t, opts) => {
-    const entries: Array<[unknown, unknown]> = [];
-    const arr = Array.isArray(v) ? v : [];
-    for (let i = 0; i + 1 < arr.length; i += 2) entries.push([arr[i], arr[i + 1]]);
-    return opts.maps === 'map' ? new Map(entries) : buildMap(entries, opts);
-  },
+  cmap: (v, _t, opts) => buildMap(toPairs(Array.isArray(v) ? v : []), opts),
   'ordered-map': orderedMapHandler,
   shape: recordHandler,
   matrix: recordHandler,
@@ -428,16 +408,18 @@ class Decoder {
   private decodeString(s: string, asMapKey: boolean): unknown {
     // The cache keeps the raw string: how it parses depends on where it is
     // read (a keyword is camelCased only as a map key).
-    if (isCacheable(s, asMapKey)) {
-      this.cacheWrite(s);
-      return this.parseString(s, asMapKey);
-    }
-    if (isCacheCode(s)) {
+    return this.parseString(this.uncache(s, asMapKey), asMapKey);
+  }
+
+  /** The string on the wire: noted in the cache, or read from it for a `^` code. */
+  private uncache(s: string, asMapKey: boolean): string {
+    if (isCacheable(s, asMapKey)) this.cacheWrite(s);
+    else if (isCacheCode(s)) {
       const raw = this.cache[codeToIndex(s)];
       if (typeof raw !== 'string') throw new Error(`transit: unknown cache code ${s}`);
-      return this.parseString(raw, asMapKey);
+      return raw;
     }
-    return this.parseString(s, asMapKey);
+    return s;
   }
 
   private parseString(s: string, asMapKey: boolean): unknown {
@@ -515,12 +497,7 @@ class Decoder {
   }
 
   private decodeArray(node: unknown[], asMapKey: boolean, tagValue: boolean): unknown {
-    if (tagValue) {
-      const out: unknown[] = Array.from({ length: node.length });
-      for (let i = 0; i < node.length; i++) out[i] = this.decode(node[i], asMapKey, false);
-      return out;
-    }
-    if (node.length === 2 && typeof node[0] === 'string') {
+    if (!tagValue && node.length === 2 && typeof node[0] === 'string') {
       const mark = this.idx;
       const head = this.decode(node[0], false, false);
       if (head instanceof Tag) return this.applyTag(head.name, node[1], asMapKey);
@@ -532,11 +509,6 @@ class Decoder {
     return out;
   }
 
-  /**
-   * Object key for a wire map key, honouring the cache exactly like
-   * `decodeString(raw, true)` would. Keys that decode to an exotic scalar
-   * (`~f`, `~$`…) keep their wire text.
-   */
   /**
    * Set right before decoding the value of a `plugin-data` key: the next map
    * keeps its keys as written. They are plugin namespaces (`:my-plugin`),
@@ -560,15 +532,14 @@ class Decoder {
     return v;
   }
 
+  /**
+   * Object key for a wire map key, honouring the cache exactly like
+   * `decodeString(raw, true)` would. Keys that decode to an exotic scalar
+   * (`~f`, `~$`…) keep their wire text.
+   */
   private objectKey(raw: unknown, verbatim = false): string {
     if (typeof raw !== 'string') return keyToString(this.decode(raw, true, false)) ?? String(raw);
-    let wire = raw;
-    if (isCacheable(raw, true)) this.cacheWrite(raw);
-    else if (isCacheCode(raw)) {
-      const hit = this.cache[codeToIndex(raw)];
-      if (typeof hit !== 'string') throw new Error(`transit: unknown cache code ${raw}`);
-      wire = hit;
-    }
+    const wire = this.uncache(raw, true);
     if (verbatim)
       return wire.startsWith('~:')
         ? wire.slice(2)
@@ -655,10 +626,6 @@ export function parse(text: string, opts?: DecodeOptions): unknown {
 export interface EncodeOptions {
   /** Verbose mode: maps as JSON objects, `{"~#tag": v}`, no cache. Default false (compact). */
   verbose?: boolean;
-  /** Plain-object keys are written as keywords (default true). False: as strings. */
-  keywordKeys?: boolean;
-  /** Convert camelCase plain-object keys to kebab-case keywords (default true). */
-  kebabKeys?: boolean;
 }
 
 class WriteCache {
@@ -685,7 +652,8 @@ function escapeString(s: string): string {
   return s;
 }
 
-function isPlainObject(v: object): boolean {
+export function isPlainObject(v: unknown): v is Record<string, unknown> {
+  if (v === null || typeof v !== 'object') return false;
   const proto = Object.getPrototypeOf(v);
   return proto === Object.prototype || proto === null;
 }
@@ -693,14 +661,10 @@ function isPlainObject(v: object): boolean {
 class Encoder {
   private readonly cache: WriteCache | null;
   private readonly verbose: boolean;
-  private readonly keywordKeys: boolean;
-  private readonly kebabKeys: boolean;
 
   constructor(opts: EncodeOptions) {
     this.verbose = opts.verbose ?? false;
     this.cache = this.verbose ? null : new WriteCache();
-    this.keywordKeys = opts.keywordKeys ?? true;
-    this.kebabKeys = opts.kebabKeys ?? true;
   }
 
   private str(s: string, asMapKey: boolean): string {
@@ -732,8 +696,7 @@ class Encoder {
 
   private objectKey(k: string): string {
     if (k.startsWith(':')) return this.str('~:' + k.slice(1), true);
-    if (!this.keywordKeys) return this.str(escapeString(k), true);
-    return this.str('~:' + (this.kebabKeys ? toKebab(k) : k), true);
+    return this.str('~:' + toKebab(k), true);
   }
 
   /**

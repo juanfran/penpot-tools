@@ -125,7 +125,9 @@ describe('transit decode: cache', () => {
 
   it('uses two-char cache codes past index 43', () => {
     const obj = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`key-${i}`, i]));
-    const wire = encode([obj, obj], { keywordKeys: false }) as unknown[][];
+    // a Map: plain string keys, as written
+    const m = new Map(Object.entries(obj));
+    const wire = encode([m, m]) as unknown[][];
     expect(wire[1]![1]).toBe('^0');
     expect(wire[1]![1 + 2 * 44]).toBe('^10');
     expect(decode(wire)).toEqual([obj, obj]);
@@ -133,7 +135,8 @@ describe('transit decode: cache', () => {
 
   it('wraps the cache at 44*44 entries exactly like the writer', () => {
     const obj = Object.fromEntries(Array.from({ length: 2100 }, (_, i) => [`key-${i}`, i]));
-    const wire = encode([obj, obj, obj], { keywordKeys: false }) as unknown[][];
+    const m = new Map(Object.entries(obj));
+    const wire = encode([m, m, m]) as unknown[][];
     // The cache was reset during the first map, so the second one starts raw.
     expect(wire[1]![1]).toBe('key-0');
     expect(decode(wire)).toEqual([obj, obj, obj]);
@@ -311,7 +314,7 @@ describe('transit decode: penpot/objects-map/v2 (fdata/objects-map)', () => {
 
   it('maps: map gives a Map keyed like the payload', () => {
     const file = parse(raw, LOSSLESS) as Map<unknown, any>;
-    const data = file.get(kw('data')) ?? [...file].find(([k]) => String(k) === ':data')![1];
+    const data = [...file].find(([k]) => String(k) === ':data')![1];
     const pages = [...data].find(([k]: [unknown]) => String(k) === ':pages-index')[1];
     const page = [...pages.values()][0];
     const objects = [...page].find(([k]: [unknown]) => String(k) === ':objects')[1];
@@ -414,7 +417,6 @@ describe('transit encode', () => {
   it('uses Map for string keys and cmap for composite keys', () => {
     expect(encode(new Map([['S-Core', 1]]))).toEqual(['^ ', 'S-Core', 1]);
     expect(encode(new Map([[[1], 'v']]))).toEqual(['~#cmap', [[1], 'v']]);
-    expect(encode({ a: 1 }, { keywordKeys: false, verbose: true })).toEqual({ a: 1 });
   });
 
   it('writes records with their tag', () => {
