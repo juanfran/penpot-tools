@@ -1175,7 +1175,7 @@ function tagAt(html: string, offset: number): string {
 
 function parseDeclarations(style: string): [string, string][] {
   const out: [string, string][] = [];
-  for (const d of style.split(';')) {
+  for (const d of splitTopLevel(style, ';')) {
     const idx = d.indexOf(':');
     if (idx < 0) continue;
     const prop = d.slice(0, idx).trim().toLowerCase();

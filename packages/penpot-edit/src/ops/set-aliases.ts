@@ -186,6 +186,28 @@ function shortStroke(v: unknown): Rec | undefined {
   return made(color, width ?? 1, rest);
 }
 
+/**
+ * `stroke` of `set`: a colour alone recolours the strokes a layer has (one of
+ * 1px inside when it has none); anything else is a whole `border`.
+ */
+export function stroke(v: unknown): { color: Rec } | { strokes: Rec[] } | string {
+  const c = typeof v === 'string' && v !== 'none' ? parseCssColor(v) : null;
+  if (c) return { color: { strokeColor: c.hex, strokeOpacity: alphaOf(c.alpha) } };
+  const whole = border(v);
+  return typeof whole === 'string'
+    ? 'expected a colour ("#ddd": recolours the strokes it has, else 1px inside), "1px solid #ddd" or none'
+    : (whole as { strokes: Rec[] });
+}
+
+/** The strokes of a layer with none that `stroke` gives a colour. */
+export const DEFAULT_STROKE = { strokeWidth: 1, strokeAlignment: 'inner', strokeStyle: 'solid' };
+
+function border(v: unknown): Rec | string {
+  if (v === null || v === 'none' || v === 0) return { strokes: [] };
+  const s = shortStroke(v);
+  return s ? { strokes: [s] } : 'expected "1px solid #ddd" (px, solid | dashed | dotted, a colour)';
+}
+
 /** `8`, `"8px"`, `"blur(8px)"` → the blur; 0 / none removes it. */
 function blur(target: 'blur' | 'backgroundBlur'): Alias {
   const type = target === 'blur' ? 'layer-blur' : 'background-blur';
@@ -285,13 +307,7 @@ const ALIASES: Record<string, Alias> = {
   fill,
   fills: (v) => (typeof v === 'string' ? fill(v) : entries('fills', shortFill)(v)),
   strokes: entries('strokes', shortStroke),
-  border: (v) => {
-    if (v === null || v === 'none' || v === 0) return { strokes: [] };
-    const s = shortStroke(v);
-    return s
-      ? { strokes: [s] }
-      : 'expected "1px solid #ddd" (px, solid | dashed | dotted, a colour)';
-  },
+  border,
   background: fill,
   backgroundColor: fill,
   shadow,
@@ -393,7 +409,7 @@ const ELSEWHERE: Record<string, string> = {
   flipH: "flipX: true, or the flip op ({op:'flip', axis:'horizontal'})",
   flipV: "flipY: true, or the flip op ({op:'flip', axis:'vertical'})",
   stroke: "border:'1px solid #ddd' (inside the box), or strokes",
-  borderColor: "border:'1px solid #ddd', or strokes",
+  borderColor: "stroke:'#ddd' (recolours the strokes it has), or border:'1px solid #ddd'",
   borderWidth: "border:'1px solid #ddd', or strokes",
   outline: "strokes (strokeAlignment:'outer')",
   flex: 'layoutItemHSizing / layoutItemVSizing: fill',

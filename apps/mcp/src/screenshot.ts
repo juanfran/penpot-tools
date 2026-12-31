@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { lstat, mkdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
-import type { Browser } from '@penpot-tools/chromium';
+import { captureWithRetry, type Browser } from '@penpot-tools/chromium';
 import { renderChromium } from './render/browser.ts';
 import {
   clampRegion,
@@ -514,11 +514,13 @@ async function renderIn(
     }
     await page.setViewportSize({ width, height });
 
-    const buffer = await page.screenshot({
-      type: 'png',
-      clip: { x: 0, y: 0, width, height },
-      omitBackground: false,
-    });
+    const buffer = await captureWithRetry(() =>
+      page.screenshot({
+        type: 'png',
+        clip: { x: 0, y: 0, width, height },
+        omitBackground: false,
+      }),
+    );
 
     return {
       base64: buffer.toString('base64'),

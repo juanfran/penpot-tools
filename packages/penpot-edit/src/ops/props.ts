@@ -34,7 +34,7 @@ import type { ReplicaFile, Uuid } from '../types.ts';
 import { PlanContext } from './context.ts';
 import { buildExport, type ExportInput } from './prototype.ts';
 import { resizeLayer } from './resize.ts';
-import { expandSetAliases, fill, px } from './set-aliases.ts';
+import { DEFAULT_STROKE, expandSetAliases, fill, px, stroke } from './set-aliases.ts';
 import {
   fixFlexSizing,
   flowsReversed,
@@ -135,6 +135,8 @@ export const SET_KEYS: readonly string[] = [
   'hideInViewer',
   // of a text: its fills
   'color',
+  // the colour of its strokes, the rest of them kept
+  'stroke',
   // one side of `layoutGap`
   'rowGap',
   'columnGap',
@@ -153,6 +155,7 @@ const RADIUS_TYPES = new Set(['rect', 'frame', 'image']);
 export const TOKEN_KEYS_OF: Record<string, string[]> = {
   fills: ['fill'],
   strokes: ['strokeColor', 'strokeWidth'],
+  stroke: ['strokeColor'],
   r1: ['r1'],
   r2: ['r2'],
   r3: ['r3'],
@@ -237,6 +240,16 @@ export function checkSetProps(ctx: PlanContext, props: unknown): Rec {
     if (typeof f === 'string') ctx.fail(`props.color: ${f}`);
     p['color'] = (f as Rec)['fills'];
   }
+  if (p['stroke'] !== undefined) {
+    if (p['strokes'] !== undefined) ctx.fail('props: give either stroke or border / strokes');
+    const st = stroke(p['stroke']);
+    if (typeof st === 'string') ctx.fail(`props.stroke: ${st}`);
+    if ('color' in st) p['stroke'] = st.color;
+    else {
+      p['strokes'] = st.strokes;
+      delete p['stroke'];
+    }
+  }
   if (p['radius'] !== undefined) {
     const r = p['radius'];
     const four = typeof r === 'number' ? [r, r, r, r] : r;
@@ -311,6 +324,28 @@ export function applySetProps(
   }
   const gaps = (['rowGap', 'columnGap'] as const).filter((k) => k in props);
   if (gaps.length) props = withGaps(s, props);
+  const recolour = 'stroke' in props;
+  if (recolour) {
+    const { stroke: color, ...rest } = props;
+    const had = (s['strokes'] as Rec[] | undefined) ?? [];
+    if (had.some((st) => st['strokeColorGradient'] || st['strokeImage']))
+      ctx.warn(`${ctx.describe(id)}: stroke replaced a gradient or image stroke by the colour`);
+    const names = ALIASED.get(props);
+    props = {
+      ...rest,
+      strokes: (had.length ? had : [DEFAULT_STROKE]).map((st: Rec) => {
+        const {
+          strokeColorGradient: _g,
+          strokeImage: _i,
+          strokeColorRefId: _r,
+          strokeColorRefFile: _f,
+          ...kept
+        } = st;
+        return { ...kept, ...(color as Rec) };
+      }),
+    };
+    if (names) ALIASED.set(props, names);
+  }
   // A CSS `background` colour stands for a solid fill: on a layer painted by
   // an image or a gradient it would silently drop that paint.
   const bg = ALIASED.get(props)?.get('fills');
@@ -340,7 +375,7 @@ export function applySetProps(
       continue;
     }
     attrs[k] = props[k];
-    byValue.add(k);
+    byValue.add(k === 'strokes' && recolour ? 'stroke' : k);
   }
   // Penpot's editor stores a gradient / image paint at opacity 1 (import and
   // patch do too); without it the opacity is left to each renderer's default.

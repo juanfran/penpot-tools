@@ -3,6 +3,7 @@
  * values the way the diff needs (insensitive to formatting), and read the
  * value shapes the converter emits (px lengths, colours, `var()`).
  */
+import { parseCssColor } from '@penpot-tools/penpot-geom';
 
 /** Ordered map prop → value. Last declaration of a property wins (CSS cascade). */
 export type DeclMap = Map<string, string>;
@@ -274,52 +275,6 @@ export interface ParsedColor {
   alpha: number;
 }
 
-const NAMED_COLORS: Record<string, string> = {
-  black: '#000000',
-  white: '#ffffff',
-  red: '#ff0000',
-  green: '#008000',
-  blue: '#0000ff',
-  yellow: '#ffff00',
-  orange: '#ffa500',
-  purple: '#800080',
-  gray: '#808080',
-  grey: '#808080',
-  silver: '#c0c0c0',
-  navy: '#000080',
-  teal: '#008080',
-  maroon: '#800000',
-  olive: '#808000',
-  lime: '#00ff00',
-  aqua: '#00ffff',
-  cyan: '#00ffff',
-  fuchsia: '#ff00ff',
-  magenta: '#ff00ff',
-  pink: '#ffc0cb',
-  brown: '#a52a2a',
-  gold: '#ffd700',
-  indigo: '#4b0082',
-  violet: '#ee82ee',
-  coral: '#ff7f50',
-  salmon: '#fa8072',
-  tomato: '#ff6347',
-  crimson: '#dc143c',
-  khaki: '#f0e68c',
-  beige: '#f5f5dc',
-  ivory: '#fffff0',
-  lavender: '#e6e6fa',
-  tan: '#d2b48c',
-  turquoise: '#40e0d0',
-  whitesmoke: '#f5f5f5',
-  gainsboro: '#dcdcdc',
-  lightgray: '#d3d3d3',
-  lightgrey: '#d3d3d3',
-  darkgray: '#a9a9a9',
-  darkgrey: '#a9a9a9',
-  dimgray: '#696969',
-  slategray: '#708090',
-};
-
 /** Two lower-case hex digits of a 0–255 channel (rounded, clamped). */
 export const hex2 = (n: number) =>
   Math.round(Math.max(0, Math.min(255, n)))
@@ -375,7 +330,7 @@ function hueDeg(v: string): number {
 export function parseColor(input: string): ParsedColor | null {
   const s = input.trim().toLowerCase();
   if (s === 'transparent') return { hex: '#000000', alpha: 0 };
-  if (NAMED_COLORS[s]) return { hex: NAMED_COLORS[s]!, alpha: 1 };
+  if (/^[a-z]+$/.test(s)) return parseCssColor(s);
   let m = /^#([0-9a-f]{3,4})$/.exec(s);
   if (m) {
     const [r, g, b, a] = m[1]!.split('').map((c) => parseInt(c + c, 16));

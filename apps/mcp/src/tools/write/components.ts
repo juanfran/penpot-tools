@@ -357,6 +357,21 @@ function ownComponentOnly(
   );
 }
 
+/**
+ * A delete takes an id or the whole `path / name`. By its last part alone, the
+ * same call sent again after deleting "Icon" would delete "Old / Icon".
+ */
+function namedWhole(file: ReplicaFile, given: string, id: Uuid): void {
+  const c = getComponent(file, id)!;
+  if (given === c.id || given === c.variantId) return;
+  const whole = componentFullName(c);
+  const parts = given.split('/').map((p) => p.trim());
+  if (parts.filter(Boolean).join(' / ').toLowerCase() === whole.toLowerCase()) return;
+  throw new ComponentError(
+    `delete: no component is named "${given}"; the closest is "${whole}" ${c.id}: pass that name or id to delete it`,
+  );
+}
+
 /** Ops that act on a whole variant set: any variant of it identifies the set. */
 const SET_LEVEL_OPS = new Set([
   'rename',
@@ -572,6 +587,7 @@ function planOne(
     case 'delete': {
       const c = componentOf(file, libraries, op, outs);
       ownComponentOnly(file, libraries, op, c);
+      namedWhole(file, ref(str(op, 'component')!, outs, 'component'), c.componentId);
       return {
         plan: planDeleteComponent(file, c.componentId),
         out: { componentId: c.componentId, ids: [] },

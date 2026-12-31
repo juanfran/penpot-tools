@@ -9,6 +9,7 @@
  * italic?") and as a cheap preview. Gradient fills are drawn with their first
  * stop; strokes, shadows and blurs are not drawn.
  */
+import { captureWithRetry } from '@penpot-tools/chromium';
 import type { Fill } from '@penpot-tools/converter/types';
 import {
   attr,
@@ -136,6 +137,6 @@ export async function renderTextsToPng(
       },
       [vw * SCALE, vh * SCALE] as [number, number],
     );
-    return svg.screenshot({ type: 'png' });
+    return captureWithRetry(() => svg.screenshot({ type: 'png' }));
   });
 }

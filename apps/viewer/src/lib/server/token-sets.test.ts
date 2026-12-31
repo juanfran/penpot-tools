@@ -153,4 +153,39 @@ describe('extractTokenSetsFromTokensLib', () => {
       },
     ]);
   });
+
+  it('a later set of the library wins over an earlier one, whatever the values or the theme order', () => {
+    const set = (name: string, value: string) => [
+      `S-${name}`,
+      [
+        '~#penpot/token-set',
+        [
+          '^ ',
+          '~:name',
+          name,
+          '~:tokens',
+          ['~#ordered-map', [['bg', ['^ ', '~:type', '~:color', '~:value', value]]]],
+        ],
+      ],
+    ];
+    const themes = [
+      'Light',
+      ['~#penpot/token-theme', ['^ ', '~:name', 'Light', '~:sets', ['~#set', ['over', 'base']]]],
+    ];
+    const tokensLib = reader.read(
+      JSON.stringify([
+        '~#penpot/tokens-lib',
+        [
+          '^ ',
+          '~:sets',
+          ['~#ordered-map', [set('base', '#ffffff'), set('over', '#000000')]],
+          '~:themes',
+          ['~#ordered-map', [['', ['~#ordered-map', [themes]]]]],
+        ],
+      ]),
+    );
+    expect(extractTokenSetsFromTokensLib(tokensLib).map((s) => s.css)).toEqual([
+      ':root {\n    --bg: #000000;\n  }',
+    ]);
+  });
 });

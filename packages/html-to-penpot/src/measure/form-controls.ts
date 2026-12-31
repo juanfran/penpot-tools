@@ -16,6 +16,8 @@
  * `hidden`, `file`, `range`, `color` and `image` inputs are left alone.
  * Returns how many controls were replaced. A string, like `WALKER_SOURCE`.
  */
+import { SPECIFICITY_SOURCE } from './specificity';
+
 export const FORM_CONTROLS_SOURCE = String.raw`(() => {
   const BOX = ['margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
     'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width', 'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
@@ -41,12 +43,7 @@ export const FORM_CONTROLS_SOURCE = String.raw`(() => {
     if (owner && owner.hasAttribute && owner.hasAttribute('data-penpot-preflight')) continue;
     try { collect(sheet.cssRules); } catch (e) {}
   }
-  const specificity = (sel) => {
-    const ids = (sel.match(/#[\w-]+/g) || []).length;
-    const cls = (sel.match(/(\.[\w-]+|\[[^\]]*\]|:[\w-]+)/g) || []).length;
-    const tags = (sel.replace(/#[\w-]+|\.[\w-]+|\[[^\]]*\]|:[\w-]+/g, ' ').match(/[a-zA-Z][\w-]*/g) || []).length;
-    return ids * 10000 + cls * 100 + tags;
-  };
+  ${SPECIFICITY_SOURCE}
   const authored = (el, prop) => {
     const inline = el.style.getPropertyValue(prop);
     let best = null;
@@ -54,8 +51,8 @@ export const FORM_CONTROLS_SOURCE = String.raw`(() => {
       const v = rule.style.getPropertyValue(prop);
       if (!v) return;
       let spec = -1;
-      for (const sel of (rule.selectorText || '').split(',')) {
-        try { if (el.matches(sel.trim())) spec = Math.max(spec, specificity(sel)); } catch (e) {}
+      for (const sel of splitSelectors(rule.selectorText || '')) {
+        try { if (el.matches(sel)) spec = Math.max(spec, specificity(sel)); } catch (e) {}
       }
       if (spec < 0) return;
       const rank = (rule.style.getPropertyPriority(prop) === 'important' ? 1e9 : 0) + spec * 1e4 + order;

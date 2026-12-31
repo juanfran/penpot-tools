@@ -25,6 +25,8 @@ const GENERIC_FAMILIES = new Set([
   'ui-sans-serif',
   'ui-monospace',
   'ui-rounded',
+  '-apple-system',
+  'blinkmacsystemfont',
   'math',
   'emoji',
   'inherit',

@@ -252,6 +252,15 @@ describe('stylesToTailwind', () => {
   });
 });
 
+describe('a data: URL in a style', () => {
+  const html = `<div style="background-image: url('data:image/png;base64,AA=='); color: red"></div>`;
+
+  it('stays whole in both stylings', () => {
+    expect(compactStyleAttrs(html)).toBe(html);
+    expect(stylesToTailwind(html, 'class')).toContain('data:image/png;base64,AA==');
+  });
+});
+
 describe('declToTailwind — known mappings', () => {
   it.each([
     ['display', 'flex', 'flex'],

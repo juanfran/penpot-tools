@@ -21,6 +21,14 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { Renderer } from '../../testing/known-diffs.ts';
 
+/** The instance refused a save of the editor (which then takes the edit back). */
+export class EditorSaveRefused extends Error {
+  constructor(details: string) {
+    super(`the instance refused the editor's save: ${details}`);
+    this.name = 'EditorSaveRefused';
+  }
+}
+
 export class OracleUnavailable extends Error {
   constructor(msg: string) {
     super(msg);
@@ -42,7 +50,11 @@ interface PwPage {
   waitForTimeout(ms: number): Promise<void>;
   on(ev: string, cb: (x: never) => void): void;
   waitForResponse(
-    match: (res: { url(): string; ok(): boolean }) => boolean,
+    match: (res: {
+      url(): string;
+      ok(): boolean;
+      text(): Promise<string>;
+    }) => boolean | Promise<boolean>,
     o?: { timeout?: number },
   ): Promise<unknown>;
   close(): Promise<void>;
@@ -306,15 +318,29 @@ export class PenpotOracle {
     }
   }
 
-  /** Dispatch an event and wait until the editor has called `command` for it and saved. */
+  /**
+   * Dispatch an event and wait until the editor has called `command` for it
+   * and saved. A save the instance refuses throws `EditorSaveRefused`: the
+   * editor takes that edit back and never gets to `command`.
+   */
   async emitUntilCalled(build: string, command: string): Promise<void> {
     if (!this.page) throw new Error('oracle: no page open');
+    let refused: string | undefined;
     const answered = this.page.waitForResponse(
-      (res) => res.url().includes(`/${command}`) && res.ok(),
+      async (res) => {
+        if (!res.ok()) return false;
+        if (res.url().includes(`/${command}`)) return true;
+        if (!/\/update-file(\?|$)/.test(res.url())) return false;
+        const body = await res.text();
+        const at = body.indexOf('"~:rejected"');
+        if (at >= 0) refused = body.slice(at, at + 1500);
+        return at >= 0;
+      },
       { timeout: this.timeout },
     );
     await Promise.all([answered, this.emit(build)]);
     await this.waitIdle();
+    if (refused !== undefined) throw new EditorSaveRefused(refused);
   }
 
   /** Evaluate `js` (an expression or IIFE body using `__pt`) in the workspace page. */

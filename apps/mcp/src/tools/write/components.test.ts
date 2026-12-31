@@ -153,6 +153,29 @@ describe('components tool: component references', () => {
     );
   });
 
+  it('delete takes the whole name or an id: sent again, it does not delete another component', async () => {
+    const s = scene();
+    const made = await run(s.file, [
+      { op: 'create', ids: s.ids.card, name: 'Old / Icon' },
+      { op: 'create', ids: s.ids.a, name: 'Icon' },
+    ]);
+    expect(made.res.isError, made.res.text).toBe(false);
+    const [old, icon] = [compOfOp(made.res.text, 0)!, compOfOp(made.res.text, 1)!];
+    const del = (component: string) =>
+      h!.callTool('components', { fileId: s.file.id, ops: [{ op: 'delete', component }] });
+    const deleted = (id: string) =>
+      (h!.penpotClient.server(s.file.id).data as unknown as { components: Record<string, Rec> })
+        .components[id]!['deleted'];
+    expect((await del('Icon')).isError).toBe(false);
+    expect(deleted(icon)).toBe(true);
+    const again = await del('Icon');
+    expect(again.isError, again.text).toBe(true);
+    expect(again.text).toContain(`"Old / Icon" ${old}`);
+    expect(deleted(old)).toBeUndefined();
+    expect((await del('Old/Icon')).isError).toBe(false);
+    expect(deleted(old)).toBe(true);
+  });
+
   it('rename, delete, variant-property ops and rename-variant-set take the component given', async () => {
     const s = scene();
     const { res, comps } = await run(s.file, [
@@ -705,8 +728,9 @@ describe('update-main on a copy of a library component', () => {
     expect(up.text).toMatch(/get its library-update notice/);
     const writeIds = [...up.text.matchAll(/writeId ([0-9a-f-]{36})/g)].map((m) => m[1]!);
     expect(new Set(writeIds).size).toBe(2);
-    // undo: this file's first, then the library's
-    for (const id of [writeIds[1]!, writeIds[0]!]) {
+    // undo, in the order the answer gives: the library's first, then this file's
+    expect(up.text).toMatch(/undo: the library's writeId first, then this file's/);
+    for (const id of [writeIds[0]!, writeIds[1]!]) {
       const u = await h!.callTool('undo', { writeId: id });
       expect(u.isError, u.text).toBe(false);
     }

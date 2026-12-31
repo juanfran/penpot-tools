@@ -4,6 +4,7 @@
  * strokes as `style="fill: url(&quot;#id&quot;)"` — drops the unreferenced
  * ones, and the exported file draws what the page drew.
  */
+import { captureWithRetry } from '@penpot-tools/chromium';
 import { chromium, type Page } from 'playwright';
 import { describe, expect, it } from 'vitest';
 import { CHROMIUM_ARGS } from './browser.ts';
@@ -37,7 +38,9 @@ interface SvgExport {
 async function shot(page: Page, html: string): Promise<DecodedPng> {
   await page.setContent(`<body style="margin:0;background:#fff">${html}</body>`);
   await page.waitForLoadState('load');
-  return decodePng(await page.screenshot({ clip: { x: 0, y: 0, width: 90, height: 40 } }));
+  return decodePng(
+    await captureWithRetry(() => page.screenshot({ clip: { x: 0, y: 0, width: 90, height: 40 } })),
+  );
 }
 
 /** The exported file as an <img>: same pixels as the page's render. */

@@ -137,6 +137,8 @@ with a warning, so a selector can mix types.
   weights resolve through penpot-text's catalog (`PlanEditOptions.fontCatalog`
   for team fonts). A fill over runs of different colours is warned.
   `color` is a text's `fill`; on another layer it is refused.
+- `stroke` (a colour): recolours the strokes the layer has, keeping their
+  width, style and alignment; without strokes, one of 1px inside.
 - `textAlign`, `textDirection` (paragraphs) and `verticalAlign` (root) of a
   text; `growType` (one that hugs an axis the text fills is warned: the fill
   has no effect).

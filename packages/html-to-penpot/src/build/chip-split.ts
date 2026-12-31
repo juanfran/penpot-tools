@@ -91,7 +91,8 @@ function flexCentering(cs: PickedComputedStyle): {
   const result: { textAlign?: string; verticalAlign?: 'top' | 'center' | 'bottom' } = {};
 
   if (horizontalProp === 'center') result.textAlign = 'center';
-  else if (horizontalProp === 'flex-end' || horizontalProp === 'end') result.textAlign = 'right';
+  else if (horizontalProp === 'flex-end' || horizontalProp === 'end' || horizontalProp === 'right')
+    result.textAlign = 'right';
 
   if (verticalProp === 'center') result.verticalAlign = 'center';
   else if (verticalProp === 'flex-end' || verticalProp === 'end') result.verticalAlign = 'bottom';

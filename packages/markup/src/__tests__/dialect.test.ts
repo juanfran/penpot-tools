@@ -79,6 +79,9 @@ describe('CSS helpers', () => {
     expect(parseColor('rgba(255, 0, 0, 0.5)')).toEqual({ hex: '#ff0000', alpha: 0.5 });
     expect(parseColor('#abc')).toEqual({ hex: '#aabbcc', alpha: 1 });
     expect(parseColor('hsl(0, 100%, 50%)')).toEqual({ hex: '#ff0000', alpha: 1 });
+    expect(parseColor('SteelBlue')).toEqual({ hex: '#4682b4', alpha: 1 });
+    expect(parseColor('rebeccapurple')).toEqual({ hex: '#663399', alpha: 1 });
+    expect(parseColor('nocolour')).toBeNull();
     expect(expandBox('1px 2px 3px')).toEqual(['1px', '2px', '3px', '2px']);
   });
 });
