@@ -574,7 +574,6 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
 
   it('mod-obj on a component copy: touched groups, set vs assign, ignoreTouched', async () => {
     ids['main'] = id();
-    ids['mainChild'] = id();
     ids['component'] = id();
     ids['copy'] = id();
     const copyChildren = {
@@ -584,7 +583,6 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       assignIgnore: id(),
       same: id(),
     };
-    ids['copyChildSet'] = copyChildren.set;
     const main = shape('frame', ids['main'], 'Button', geometry(0, 800, 100, 40), {
       shapes: [],
       componentId: ids['component'],
@@ -593,14 +591,17 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
       mainInstance: true,
       fills: [{ fillColor: '#ffffff', fillOpacity: 1 }],
     });
-    const mainChild = shape(
-      'rect',
-      ids['mainChild'],
-      'Bg',
-      geometry(0, 800, 100, 40),
-      { fills: [{ fillColor: '#3366ff', fillOpacity: 1 }] },
-      ids['main'],
-      ids['main'],
+    // one each: Penpot ≥ 2.21 refuses two layers of a copy with the same main one
+    const mainChildren = Object.keys(copyChildren).map((k, i) =>
+      shape(
+        'rect',
+        id(),
+        `Bg ${k}`,
+        geometry(0, 800 + i, 100, 40),
+        { fills: [{ fillColor: '#3366ff', fillOpacity: 1 }] },
+        ids['main'],
+        ids['main'],
+      ),
     );
     const copy = shape('frame', ids['copy'], 'Button', geometry(200, 800, 100, 40), {
       shapes: [],
@@ -616,14 +617,14 @@ describe.skipIf(!enabled)('Transit wire conformance (real Penpot)', () => {
         cid,
         `Bg ${k}`,
         geometry(200, 800 + i, 100, 40),
-        { shapeRef: ids['mainChild'], fills: [{ fillColor: '#3366ff', fillOpacity: 1 }] },
+        { shapeRef: mainChildren[i]!['id'], fills: [{ fillColor: '#3366ff', fillOpacity: 1 }] },
         ids['copy'],
         ids['copy'],
       ),
     );
     await send([
       addObj(pageId, main),
-      addObj(pageId, mainChild),
+      ...mainChildren.map((c) => addObj(pageId, c)),
       {
         type: 'add-component',
         id: ids['component'],

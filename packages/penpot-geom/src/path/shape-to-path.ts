@@ -146,7 +146,8 @@ function roundedRectPath(
   if (!same(p5, p6)) out.push(cornerArc(p5, p6, 'bottom-right', r3));
   out.push(lineTo(p7));
   if (!same(p7, p8)) out.push(cornerArc(p7, p8, 'bottom-left', r4));
-  out.push(lineTo(p1));
+  // closed, so a stroke joins at the first corner too (Penpot >= 2.21; older ones end with a line)
+  out.push({ command: 'close-path' });
   return out;
 }
 
@@ -282,7 +283,9 @@ export interface PathShapeGeometry {
 
 /**
  * `update-geometry`: selrect and points of a path-like shape from its
- * content, keeping its transform (rotation) around its current centre.
+ * content, keeping its transform (rotation) around its current centre. Empty
+ * content (a boolean whose shapes do not meet) keeps that centre too: Penpot
+ * < 2.21 sent it to the page's origin.
  */
 export function pathShapeGeometry(
   s: PathSourceShape,
@@ -296,7 +299,8 @@ export function pathShapeGeometry(
   const c = rectCenter(s.selrect ?? pathSelrect(content));
   const base = transformPathContent(content, around(inverse, c));
   const tIn = around(transform, c);
-  const points = rectToPoints(pathSelrect(base)).map((p) => applyToPoint(tIn, p)) as Points;
+  const box = base.length ? pathSelrect(base) : makeSelrect(c.x - 0.005, c.y - 0.005, 0.01, 0.01);
+  const points = rectToPoints(box).map((p) => applyToPoint(tIn, p)) as Points;
   const pc = pointsCenter(points);
   const back = around(inverse, pc);
   const selrect =

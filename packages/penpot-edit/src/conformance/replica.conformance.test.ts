@@ -11,7 +11,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
-import { PenpotClient } from '../client/client.ts';
+import { isPenpot221File, PenpotClient } from '../client/index.ts';
 import { executeWrite } from '../execute.ts';
 import { planEdit } from '../ops/plan.ts';
 import { frame, path, rect, rotatedRect, text } from '../ops/test-helpers.ts';
@@ -215,7 +215,7 @@ describe.skipIf(!CONF.enabled)('replica after our writes vs fresh get-file (real
     await check('after planEdit');
   }, 120_000);
 
-  it('ingests another session’s lagged changes without refetching or double-applying ours', async () => {
+  it('ingests what another session saved without double-applying ours, nor refetching when Penpot sends it (< 2.21)', async () => {
     const before = await store.get(fileId);
     const fetches = store.fetches;
     // Another session saves between our revision check and our update-file.
@@ -273,9 +273,9 @@ describe.skipIf(!CONF.enabled)('replica after our writes vs fresh get-file (real
       ] as Change[]),
     });
     expect(res.status, JSON.stringify(res.warnings)).toBe('written');
-    const local = store.peek(fileId)!;
+    const local = await store.get(fileId);
     const server = await client.getFile(fileId);
-    expect(store.fetches).toBe(fetches);
+    expect(store.fetches - fetches).toBe(isPenpot221File(server) ? 1 : 0);
     expect(local.revn).toBe(server.revn);
     expect(res.revn).toBe(server.revn);
     // ours once, theirs once

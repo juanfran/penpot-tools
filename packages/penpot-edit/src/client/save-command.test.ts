@@ -175,6 +175,28 @@ describe('Penpot 2.21 (update-file-v2)', () => {
     expect(server.revn).toBe(0);
   });
 
+  it('a refused save says which rule and which layer', async () => {
+    const problem = {
+      code: 'duplicate-ref',
+      hint: 'Two children refer to the same',
+      shapeId: SHAPE,
+    };
+    const { c } = v221({
+      reject: () =>
+        ({
+          type: 'validation',
+          code: 'referential-integrity',
+          hint: 'error on validating file referential integrity',
+          details: [problem, problem, problem, problem],
+        }) as never,
+    });
+    await c.getFile(FILE);
+    await expect(c.updateFile({ ...args, changes: [mov] })).rejects.toThrow(
+      `referential integrity: duplicate-ref at layer ${SHAPE} (Two children refer to the same); `,
+    );
+    await expect(c.updateFile({ ...args, changes: [mov] })).rejects.toThrow('; and 1 more');
+  });
+
   it('an answer that says nothing was written is not a success', async () => {
     const { c, server } = v221();
     await c.getFile(FILE);

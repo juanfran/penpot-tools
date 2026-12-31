@@ -13,7 +13,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
-import { PenpotClient } from '../client/client.ts';
+import { isPenpot221File, PenpotClient } from '../client/index.ts';
 import { executeWrite } from '../execute.ts';
 import { planEdit } from '../ops/plan.ts';
 import { frame, rect } from '../ops/test-helpers.ts';
@@ -202,7 +202,8 @@ describe.skipIf(!CONF.enabled)('concurrent edits (real backend)', () => {
     const recolour = await edit([
       { op: 'set', ids: [b.id], props: { fills: [{ fillColor: '#00ff00' }] } },
     ]);
-    expect(store.fetches).toBe(fetches); // the lagged row was replayed, not refetched
+    // the lagged row was replayed, not refetched; Penpot ≥ 2.21 does not send it
+    expect(store.fetches - fetches).toBe(isPenpot221File(await store.get(fileId)) ? 1 : 0);
     const res = await write(recolour, readRevn);
     expect(res.status).toBe('refused');
     expect(res.failedPreconditions[0]!.reason).toMatch(/\(B\) .*fills: #bbbbbb → #0000ff/);

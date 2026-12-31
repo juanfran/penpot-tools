@@ -56,7 +56,7 @@ describe('shapes as paths', () => {
   const lookup = (id: string) => objects[id] as never;
 
   it('rect (radius clamped) and ellipse outlines', () => {
-    expect(serializePathData(shapePathContent(rect, lookup)!)).toBe('M0,0L100,0L100,100L0,100L0,0');
+    expect(serializePathData(shapePathContent(rect, lookup)!)).toBe('M0,0L100,0L100,100L0,100Z');
     const rounded = shapePathContent({ ...rect, r1: 80, r2: 80, r3: 80, r4: 80 }, lookup)!;
     // two 80px radii on a 100px side are scaled down to 50
     expect(rounded[1]).toMatchObject({ command: 'curve-to', params: { x: 50, y: 0 } });
@@ -77,5 +77,14 @@ describe('shapes as paths', () => {
     const g = pathShapeGeometry(bool, content);
     expect(g.selrect).toMatchObject({ x: 0, y: 0, width: 150, height: 150 });
     expect(shapePathContent({ ...bool }, lookup)).not.toEqual(content); // nested: hidden kept (Penpot)
+  });
+
+  it('a bool whose shapes do not meet stays at its centre', () => {
+    const at = { x: 300, y: 400, width: 20, height: 40 };
+    const turned = { transform: { a: -1, b: 0, c: 0, d: -1, e: 0, f: 0 } };
+    const g = pathShapeGeometry({ id: 'b', type: 'bool', selrect: at, ...turned } as never, []);
+    expect(g.selrect.x).toBeCloseTo(310, 1);
+    expect(g.selrect.y).toBeCloseTo(420, 1);
+    expect(g.selrect.width).toBeCloseTo(0.01);
   });
 });

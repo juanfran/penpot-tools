@@ -31,7 +31,7 @@ import {
   pathShapeGeometry,
 } from '@penpot-tools/penpot-geom';
 import { applyChanges } from '../apply/index.ts';
-import { PenpotClient } from '../client/client.ts';
+import { isPenpot221File, PenpotClient } from '../client/index.ts';
 import { PenpotOracle } from '../components/conformance/oracle.ts';
 import { compareReplicas } from '../conformance/compare.ts';
 import { executeUndo, executeWrite } from '../execute.ts';
@@ -222,6 +222,7 @@ describe.skipIf(!CONF.enabled)('bool content: penpot-geom vs the backend (reg-ob
     const server = await client.getFile(fileId);
     const objs = server.data.pagesIndex[pageId]!.objects as unknown as Record<string, Rec>;
     const lookup = (id: string) => objs[id] as never;
+    const v221 = isPenpot221File(server);
     const problems: string[] = [];
     const inexact: string[] = [];
     for (const id of bools) {
@@ -240,6 +241,8 @@ describe.skipIf(!CONF.enabled)('bool content: penpot-geom vs the backend (reg-ob
         problems.push(`${String(b['name'])} #${bools.indexOf(id)}: content\n  ${a}\n  ${l}`);
       const out: string[] = [];
       const sr = b['selrect'] as Rec;
+      // empty: Penpot < 2.21 sends it to the page's origin
+      if (!local.length && !v221) continue;
       for (const k of ['x', 'y', 'width', 'height'] as const)
         if (Math.abs((sr[k] as number) - geo.selrect[k]) > 1e-3) out.push(`selrect.${k}`);
       if (out.length) problems.push(`${String(b['name'])}: ${out.join(', ')}`);
