@@ -273,7 +273,7 @@ describe('anchor text in reading order', () => {
 
   it('a flex column reads top to bottom (Penpot stores it back to front)', () => {
     const card = shape('card', 'Card', 'frame', ROOT, [0, 0, 300, 300], {
-      layoutType: 'flex',
+      layout: 'flex',
       layoutFlexDir: 'column',
       shapes: ['Create', 'Password', 'Email'],
     });
@@ -316,9 +316,9 @@ describe('childrenInPaintOrder', () => {
 
   it('reverses flex/grid children (first in the array paints on top), like Penpot', () => {
     for (const extra of [
-      { layoutType: 'flex', layoutFlexDir: 'row' },
-      { layoutType: 'flex', layoutFlexDir: 'column' },
-      { layoutType: 'grid' },
+      { layout: 'flex', layoutFlexDir: 'row' },
+      { layout: 'flex', layoutFlexDir: 'column' },
+      { layout: 'grid' },
     ]) {
       const objs = pageOf(board(extra), x, y);
       expect(childrenInPaintOrder(objs, objs['b']!)).toEqual(['y', 'x']);
@@ -326,13 +326,13 @@ describe('childrenInPaintOrder', () => {
   });
 
   it('keeps array order for reverse flex directions', () => {
-    const objs = pageOf(board({ layoutType: 'flex', layoutFlexDir: 'row-reverse' }), x, y);
+    const objs = pageOf(board({ layout: 'flex', layoutFlexDir: 'row-reverse' }), x, y);
     expect(childrenInPaintOrder(objs, objs['b']!)).toEqual(['x', 'y']);
   });
 
   it('sorts layout children by z-index first', () => {
     const lifted = { ...y, layoutItemZIndex: 5 } as Shape;
-    const objs = pageOf(board({ layoutType: 'flex', layoutFlexDir: 'row' }), x, lifted);
+    const objs = pageOf(board({ layout: 'flex', layoutFlexDir: 'row' }), x, lifted);
     expect(childrenInPaintOrder(objs, objs['b']!)).toEqual(['x', 'y']);
   });
 });
@@ -341,7 +341,7 @@ describe('findAnchorShape — visibility and outlines', () => {
   it('anchors overlapping flex children in Penpot paint order and z-index', () => {
     const flex = shape('list', 'List', 'frame', ROOT, [0, 0, 200, 100], {
       shapes: ['badge', 'card'],
-      layoutType: 'flex',
+      layout: 'flex',
       layoutFlexDir: 'row',
     });
     const badge = shape('badge', 'Badge', 'rect', 'list', [90, 0, 20, 20]);

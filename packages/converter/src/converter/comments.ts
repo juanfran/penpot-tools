@@ -223,9 +223,9 @@ function isFinitePoint(p: unknown): p is GeomPoint {
  */
 export function childrenInPaintOrder(objects: Record<string, Shape>, shape: Shape): string[] {
   const ids = childIds(shape);
-  if (shape.type !== 'frame' || !shape.layoutType) return ids;
+  if (shape.type !== 'frame' || !shape.layout) return ids;
   const keepArrayOrder =
-    shape.layoutType === 'flex' &&
+    shape.layout === 'flex' &&
     (shape.layoutFlexDir === 'row-reverse' || shape.layoutFlexDir === 'column-reverse');
   return ids
     .map((id, idx) => ({ id, idx, z: objects[id]?.layoutItemZIndex ?? 0 }))
@@ -378,7 +378,7 @@ export function findNearBoards(objects: Record<string, Shape>, point: GeomPoint)
  */
 export function childrenInReadingOrder(objects: Record<string, Shape>, shape: Shape): string[] {
   const ids = childIds(shape);
-  if (shape.type === 'frame' && shape.layoutType === 'flex') {
+  if (shape.type === 'frame' && shape.layout === 'flex') {
     const reverse =
       shape.layoutFlexDir === 'row-reverse' || shape.layoutFlexDir === 'column-reverse';
     return reverse ? [...ids] : [...ids].reverse();
