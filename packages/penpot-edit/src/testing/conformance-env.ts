@@ -176,6 +176,8 @@ export async function resolveTeamId(cfg: ConformanceEnv = conformanceEnv()): Pro
 export interface FrontendInfo {
   /** Build version the frontend announces (`2.19.5-…`, `develop` on the devenv), if found. */
   version: string | undefined;
+  /** Where its pages load the editor from: `js`, or `js/<version>` (release builds from 2.21). */
+  jsPath: string;
   /**
    * shadow-cljs development build: every namespace is on `globalThis`, which
    * the component oracle (driving the real editor) needs. Release images
@@ -191,9 +193,12 @@ export async function frontendInfo(baseUrl: string): Promise<FrontendInfo> {
     () => '',
   );
   const version = /config\.js\?version=([^"'&]+)/.exec(index)?.[1];
-  const runtime = await fetch(`${baseUrl}/js/cljs-runtime/cljs.core.js`, { method: 'HEAD' }).then(
+  const jsPath = /["']\.\/(js(?:\/[\w.-]+)?)\/main\.js/.exec(index)?.[1] ?? 'js';
+  const runtime = await fetch(`${baseUrl}/${jsPath}/cljs-runtime/cljs.core.js`, {
+    method: 'HEAD',
+  }).then(
     (r) => r.ok,
     () => false,
   );
-  return { version, devBuild: runtime };
+  return { version, jsPath, devBuild: runtime };
 }

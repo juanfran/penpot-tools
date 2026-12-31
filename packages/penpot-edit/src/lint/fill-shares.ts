@@ -22,6 +22,7 @@
 import type { Change } from '@penpot-tools/penpot-model';
 import { cssFillShares, FILL_SHARES_NOTE } from '@penpot-tools/penpot-geom';
 import type { EditorRenderer } from '../client/editor-renderer.ts';
+import { isPenpot221File } from '../client/save-command.ts';
 import type { ShapeRecord } from '../apply/util.ts';
 import { flexOrder, MIN_SIZE } from '../layout/flex.ts';
 import { containerProps, itemProps, layoutKind } from '../layout/props.ts';
@@ -49,9 +50,14 @@ function box(s: ShapeRecord, axis: 'h' | 'v'): { pos: number; size: number } {
 }
 
 /** Each `fill` item of a line with a min / max whose stored size differs from CSS's. */
-function boardGaps(board: ShapeRecord, objects: Objects, renderer: EditorRenderer): Gap[] {
+function boardGaps(
+  board: ShapeRecord,
+  objects: Objects,
+  renderer: EditorRenderer,
+  v221: boolean,
+): Gap[] {
   if (layoutKind(board) !== 'flex') return [];
-  const c = containerProps(board, renderer);
+  const c = containerProps(board, renderer, v221);
   const row = c.dir.startsWith('row');
   const a = row ? 'h' : 'v';
   if (board[row ? 'layoutItemHSizing' : 'layoutItemVSizing'] === 'auto') return [];
@@ -61,7 +67,7 @@ function boardGaps(board: ShapeRecord, objects: Objects, renderer: EditorRendere
   const items = flow
     .map((id) => objects[id]!)
     .filter((s) => s['layoutItemAbsolute'] !== true && s['hidden'] !== true);
-  const ip = new Map(items.map((s) => [s, itemProps(s, renderer)]));
+  const ip = new Map(items.map((s) => [s, itemProps(s, renderer, v221)]));
   const fill = (s: ShapeRecord) => (row ? ip.get(s)!.hSizing : ip.get(s)!.vSizing) === 'fill';
   const min = (s: ShapeRecord) => (row ? ip.get(s)!.minW : ip.get(s)!.minH);
   const max = (s: ShapeRecord) => (row ? ip.get(s)!.maxW : ip.get(s)!.maxH);
@@ -173,7 +179,7 @@ export function fillShareWarnings(
     for (const id of boards) {
       const board = after[id];
       if (!board || !before[id] || layoutKind(board) !== 'flex') continue;
-      const gaps = boardGaps(board, after, renderer);
+      const gaps = boardGaps(board, after, renderer, isPenpot221File(post));
       if (!gaps.length) continue;
       const name = String(board['name']);
       if (
@@ -186,7 +192,9 @@ export function fillShareWarnings(
         continue;
       // the same gap before the write: not this write's doing
       const old = new Map(
-        boardGaps(before[id]!, before, renderer).map((g) => [g.item['id'], g] as const),
+        boardGaps(before[id]!, before, renderer, isPenpot221File(pre)).map(
+          (g) => [g.item['id'], g] as const,
+        ),
       );
       const same = gaps.every((g) => {
         const o = old.get(g.item['id']);

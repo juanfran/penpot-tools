@@ -263,6 +263,8 @@ describe('a data: URL in a style', () => {
 
 describe('declToTailwind — known mappings', () => {
   it.each([
+    ['display', 'list-item', 'list-item'],
+    ['list-style-type', 'disc', 'list-disc'],
     ['display', 'flex', 'flex'],
     ['display', 'grid', 'grid'],
     ['display', 'inline-block', 'inline-block'],

@@ -8,8 +8,9 @@ import { describe, expect, it } from 'vitest';
 import { executeWrite } from '../execute.ts';
 import { planEdit } from '../ops/plan.ts';
 import { ReplicaStore } from '../replica.ts';
-import { FakePenpotClient, frame, makeFile, rect, seed } from '../testing/index.ts';
-import type { Uuid } from '../types.ts';
+import { FakePenpotClient, frame, makeFile, objectsOf, rect, seed } from '../testing/index.ts';
+import { as221 } from '../testing/overrides-221.ts';
+import type { ReplicaFile, Uuid } from '../types.ts';
 
 type Rec = Record<string, any>;
 
@@ -63,13 +64,21 @@ function scene() {
   return { file, p, btn: btn.id as Uuid };
 }
 
-async function write(props: Rec) {
+async function write(props: Rec, format: (f: ReplicaFile) => ReplicaFile = (f) => f) {
   const s = scene();
-  const client = new FakePenpotClient([s.file]);
+  const file = format(s.file);
+  const client = new FakePenpotClient([file]);
   const store = new ReplicaStore(client);
-  const plan = planEdit(s.file, { pageId: s.p, ops: [{ op: 'set', ids: s.btn, props }] });
-  const res = await executeWrite({ client, store, fileId: s.file.id, plan, dryRun: true });
-  return { res, s };
+  const plan = planEdit(file, { pageId: s.p, ops: [{ op: 'set', ids: s.btn, props }] });
+  const res = await executeWrite({
+    client,
+    store,
+    fileId: file.id,
+    plan,
+    journal: null,
+    lock: false,
+  });
+  return { res, s, file: () => client.server(file.id) };
 }
 
 describe('min / max on an axis that fits its content', () => {
@@ -86,6 +95,12 @@ describe('min / max on an axis that fits its content', () => {
     expect((res.warnings ?? []).join('\n')).toMatch(
       /fits its content \(49 high\): its max-height 30/,
     );
+  });
+
+  it('a file of Penpot 2.21 applies it: the board takes the size, no warning', async () => {
+    const { res, s, file } = await write({ layoutItemMinW: 260, layoutItemMaxH: 30 }, as221);
+    expect((res.warnings ?? []).join('\n')).not.toMatch(/fits its content/);
+    expect(objectsOf(file(), s.p)[s.btn]).toMatchObject({ width: 260, height: 30 });
   });
 
   it('a bound already met, or on a fixed axis, says nothing', async () => {

@@ -14,13 +14,13 @@ import { randomUUID } from 'node:crypto';
 import { resizeShape, type StoredGeometry } from '@penpot-tools/penpot-geom';
 import type { Change } from '@penpot-tools/penpot-model';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PenpotClient } from '../../client/index.ts';
+import { isPenpot221File, PenpotClient } from '../../client/index.ts';
 import { penpotTextMeasurer } from '../../layout/measure.ts';
 import { planEdit } from '../../ops/plan.ts';
 import { executeWrite } from '../../execute.ts';
 import { ReplicaStore } from '../../replica.ts';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../../testing/conformance-env.ts';
-import { barePlan, frame, rect } from '../../testing/fixtures.ts';
+import { barePlan, frame, group, rect } from '../../testing/fixtures.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../../types.ts';
 import {
   planCombineAsVariants,
@@ -45,6 +45,7 @@ const id = () => randomUUID() as Uuid;
 const u = (x: string) => `P.uuid('${x}')`;
 const SH = `P.ns('app.main.data.workspace.shapes')`;
 const TR = `P.ns('app.main.data.workspace.transforms')`;
+const TEXTS = `P.ns('app.main.data.workspace.texts')`;
 const VAR = `P.ns('app.main.data.workspace.variants')`;
 
 function content(text: string, fontSize = '14') {
@@ -262,10 +263,10 @@ describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', ()
     }
   }
 
-  it('setup: twin mains and copies', async () => {
-    const ours = await build('ours', 0);
-    const theirs = await build('theirs', 0);
-    Object.assign(K, ours);
+  /** Our side and the editor's, alike and paired in `ids`. */
+  async function buildPair(dx: number): Promise<[Record<string, Uuid>, Record<string, Uuid>]> {
+    const ours = await build('ours', dx);
+    const theirs = await build('theirs', dx);
     const o = await objs();
     for (const k of Object.keys(ours)) ids.pairTrees(o, ours[k]!, o, theirs[k]!);
     // component ids
@@ -279,6 +280,11 @@ describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', ()
       ).find((x) => x['mainInstanceId'] === twin);
       if (other) ids.set(String(c['id']), String(other['id']));
     }
+    return [ours, theirs];
+  }
+
+  it('setup: twin mains and copies', async () => {
+    Object.assign(K, (await buildPair(0))[0]);
     await expectCopiesSame();
   }, 240_000);
 
@@ -759,6 +765,209 @@ describe.skipIf(!enabled || !devBuild)('component sync vs the Penpot editor', ()
     expect(Number(o[ours.copy]!['width'])).toBeCloseTo(wide + 40, 3);
     expect(unknownDiffs(compareTrees(o, ours.copy, o, theirs.copy, ids))).toEqual([]);
   }, 300_000);
+
+  it('2.21: bullets of a main text reach its copies', async (ctx) => {
+    if (!isPenpot221File(await client.getFile(F))) return ctx.skip();
+    await write((x) =>
+      planEdit(x, {
+        pageId: page,
+        ops: [{ op: 'set', ids: K['lb']!, props: { listStyleType: 'disc' } }],
+      }),
+    );
+    await editor(
+      `${TEXTS}.update_attrs(${u(ids.get(K['lb']!)!)}, P.map({ 'list-style-type': 'disc' }))`,
+    );
+    const o = await objs();
+    expect(JSON.stringify(o[ids.get(K['lb']!)!]!['content'])).toContain('"listStyleType":"disc"');
+    expect(unknownDiffs(compareTrees(o, K['btn']!, o, ids.get(K['btn']!) as Uuid, ids))).toEqual(
+      [],
+    );
+    await expectCopiesSame();
+  }, 120_000);
+
+  it('2.21: a copy scaled with its content keeps the factor and follows its main at it', async (ctx) => {
+    if (!isPenpot221File(await client.getFile(F))) return ctx.skip();
+    const scaled = async (mine: Uuid, twin: Uuid) => {
+      await write((x) =>
+        planEdit(x, {
+          pageId: page,
+          ops: [{ op: 'resize', ids: mine, width: 180, scale: true }],
+        }),
+      );
+      await editor(
+        `P.ns('app.main.data.workspace.selection').select_shape(${u(twin)})`,
+        `${TR}.scale_selected(1.5, P.c.vector(P.kw('left'), P.kw('top')))`,
+      );
+    };
+    const twin = ids.get(K['b1']!) as Uuid;
+    await scaled(K['b1'] as Uuid, twin);
+    let o = await objs();
+    expect(o[twin]!['contentScale']).toBe(1.5);
+    // Penpot writes the defaults it scales on a text (radii, spacing, the paragraph's size)
+    const defaults = /^Label\.(r[1-4]: null ≠ 0$|content\..*\.(letterSpacing|fontSize): null ≠ )/;
+    expect(
+      unknownDiffs(compareTrees(o, K['b1']!, o, twin, ids)).filter((d) => !defaults.test(d)),
+      'scaled',
+    ).toEqual([]);
+    // a child of the main resized (the first mains lost theirs in the cases above)
+    const [ours, theirs] = await buildPair(6000);
+    await scaled(ours['b1']!, theirs['b1']!);
+    await write((x) =>
+      planEdit(x, { pageId: page, ops: [{ op: 'resize', ids: ours['dot']!, width: 24 }] }),
+    );
+    await editor(`${TR}.update_dimensions(P.c.vector(${u(theirs['dot']!)}), P.kw('width'), 24)`);
+    o = await objs();
+    // Penpot puts the layers of the scaled copy back at their main's size (docs/penpot-deviations.md)
+    const widths = (root: Uuid) =>
+      (o[root]!['shapes'] as Uuid[]).map((x) => [
+        o[x]!['name'],
+        Math.round(Number(o[x]!['width'])),
+      ]);
+    expect(widths(ours['b1']!)).toEqual([
+      ['Bg', 180],
+      ['Label', 120],
+      ['Dot', 36],
+    ]);
+    expect(widths(theirs['b1']!)).toEqual([
+      ['Bg', 120],
+      ['Label', 80],
+      ['Dot', 24],
+    ]);
+  }, 240_000);
+
+  it('2.21: the layers of a copy resized by hand follow their main, resized the same way', async (ctx) => {
+    if (!isPenpot221File(await client.getFile(F))) return ctx.skip();
+    const [ours, theirs] = await buildPair(3000);
+    const resize = async (k: string, n: number, what: string) => {
+      await write((x) =>
+        planEdit(x, { pageId: page, ops: [{ op: 'resize', ids: ours[k]!, width: n }] }),
+      );
+      await editor(`${TR}.update_dimensions(P.c.vector(${u(theirs[k]!)}), P.kw('width'), ${n})`);
+      const o = await objs();
+      for (const c of ['btn', 'b2', 'card', 'c1'])
+        expect(
+          unknownDiffs(compareTrees(o, ours[c]!, o, theirs[c]!, ids)),
+          `${what}: ${c}`,
+        ).toEqual([]);
+    };
+    const constrain = (k: string, constraintsH: string) => ({
+      op: 'set' as const,
+      ids: [ours[k]!, theirs[k]!],
+      props: { constraintsH },
+    });
+    await write((x) =>
+      planEdit(x, {
+        pageId: page,
+        ops: [
+          constrain('bg', 'leftright'),
+          constrain('dot', 'right'),
+          constrain('nested', 'leftright'),
+        ],
+      }),
+    );
+    await resize('b2', 170, 'a copy resized');
+    await resize('c1', 360, 'a copy with a copy in it resized');
+    await resize('card', 330, 'a main with a copy in it resized');
+    await resize('bg', 100, 'a layer of the main resized');
+    await resize('btn', 140, 'the main resized');
+  }, 240_000);
+
+  it('the layers a copy’s flex layout moved or resized follow their main where they are', async () => {
+    const at = 0;
+    // Penpot < 2.21 marks what the layout of a copy moves as an override of it; ours never is
+    const v221 = isPenpot221File(await client.getFile(F));
+    const copies = v221 ? ['wide', 'pushed'] : ['wide'];
+    /** A flex row: Label, a holder (group or board, fixed or filling) with a layer and one kept to its right. */
+    const buildRow = async (y: number, type: 'group' | 'frame', fill: boolean) => {
+      const row = frame({ id: id(), name: 'Row', x: at, y, width: 260, height: 100 });
+      Object.assign(row, {
+        layout: 'flex',
+        layoutFlexDir: 'row',
+        layoutWrapType: 'nowrap',
+        layoutAlignItems: 'start',
+        layoutJustifyContent: 'start',
+        layoutGap: { rowGap: 10, columnGap: 10 },
+        layoutGapType: 'multiple',
+        layoutPadding: { p1: 10, p2: 10, p3: 10, p4: 10 },
+        layoutPaddingType: 'simple',
+      });
+      const inRow = { parentId: row.id, frameId: row.id };
+      const box = { id: id(), name: 'Holder', x: at + 50, y: y + 10, width: 60, height: 40 };
+      const holder = type === 'group' ? group({ ...box, ...inRow }) : frame({ ...box, ...inRow });
+      if (fill) Object.assign(holder, { layoutItemHSizing: 'fill' });
+      const inHolder = { parentId: holder.id, frameId: type === 'group' ? row.id : holder.id };
+      const kids = [
+        rect({ id: id(), name: 'A', x: at + 50, y: y + 10, width: 20, height: 40, ...inHolder }),
+        Object.assign(
+          rect({ id: id(), name: 'B', x: at + 90, y: y + 10, width: 20, height: 40, ...inHolder }),
+          fill ? { constraintsH: 'right' } : {},
+        ),
+      ];
+      const lead = { id: id(), name: 'Lead', x: at + 10, y: y + 10, width: 30, height: 40 };
+      const shapes = [row, holder, ...kids, rect({ ...lead, ...inRow })];
+      await write(() =>
+        raw(
+          shapes.map(
+            (s) =>
+              ({
+                type: 'add-obj',
+                pageId: page,
+                id: s.id,
+                obj: s,
+                parentId: s.parentId,
+                frameId: s.frameId,
+              }) as unknown as Change,
+          ),
+        ),
+      );
+      const c = (await write((x) =>
+        planCreateComponent(x, { pageId: page, shapeIds: [row.id] }),
+      )) as WritePlan & { componentId: Uuid };
+      const copy = async (x: number) =>
+        (
+          (await write((f) =>
+            planInstantiate(f, null, c.componentId, { pageId: page, x, y }),
+          )) as WritePlan & { copyId: Uuid }
+        ).copyId;
+      const [wide, pushed] = [await copy(at + 500), await copy(at + 1000)];
+      const lead2 = ((await objs())[pushed]!['shapes'] as Uuid[]).at(-1)!;
+      return { row: row.id, a: kids[0]!.id, holder: holder.id, wide, pushed, lead2 };
+    };
+    for (const [i, [type, fill]] of (
+      [
+        ['group', false],
+        ['frame', false],
+        ['frame', true],
+      ] as const
+    ).entries()) {
+      if (fill && !v221) continue;
+      const [ours, theirs] = [
+        await buildRow(2000 + i * 200, type, fill),
+        await buildRow(2000 + i * 200, type, fill),
+      ];
+      const o = await objs();
+      for (const k of ['row', 'wide', 'pushed'] as const) ids.pairTrees(o, ours[k], o, theirs[k]);
+      const resize = async (k: keyof typeof ours, attr: 'width' | 'height', n: number) => {
+        await write((x) =>
+          planEdit(x, { pageId: page, ops: [{ op: 'resize', ids: ours[k], [attr]: n }] }),
+        );
+        await editor(`${TR}.update_dimensions(P.c.vector(${u(theirs[k])}), P.kw('${attr}'), ${n})`);
+        const now = await objs();
+        for (const c of ['row', ...copies] as Array<keyof typeof ours>)
+          expect(
+            unknownDiffs(compareTrees(now, ours[c], now, theirs[c], ids)).filter(
+              (d) => !/component(Id|File)/.test(d),
+            ),
+            `${type}${fill ? ' that fills' : ''}, ${k} ${attr} ${n}: ${c}`,
+          ).toEqual([]);
+      };
+      await resize('wide', 'width', 360);
+      if (v221) await resize('lead2', 'width', 70);
+      await resize('a', 'height', 36);
+      await resize('a', 'height', 40);
+      if (type === 'frame') await resize('holder', 'height', 50);
+    }
+  }, 600_000);
 
   it('the file opens in the editor: valid, nothing re-synced on open', async () => {
     const before = await client.getFile(F);

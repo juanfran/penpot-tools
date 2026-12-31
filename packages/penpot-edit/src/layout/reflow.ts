@@ -53,7 +53,13 @@ import type { Uuid } from '../types.ts';
 import type { EditorRenderer } from '../client/editor-renderer.ts';
 import { flexOrder, MIN_SIZE, solveFlex, type Box, type LayoutResult } from './flex.ts';
 import { cljsFlexContentBounds, solveFlexCljs } from './flex-cljs.ts';
-import { solveGrid, type GridCell, type GridInput, type GridTrack } from './grid.ts';
+import {
+  gridContentSize,
+  solveGrid,
+  type GridCell,
+  type GridInput,
+  type GridTrack,
+} from './grid.ts';
 import { cljsGridContentSize, solveGridCljs } from './grid-cljs.ts';
 import { containerProps, itemProps, layoutAbove, layoutKind, storedPadding } from './props.ts';
 
@@ -93,6 +99,8 @@ export interface ReflowOptions {
    * the same renderer.
    */
   renderer?: EditorRenderer;
+  /** The file is in the 2.21 format (`isPenpot221File`): lay out as that version. */
+  v221?: boolean;
   /** Rounds of layout + text measurement before giving up. Default 24. */
   maxRounds?: number;
   /** The file's team, passed to `measureText` (its team fonts). */
@@ -178,6 +186,7 @@ function constrainAxis(
   q1: number,
   c0: number,
   c1: number,
+  v221 = false,
 ): [number, number] {
   const w = c1 - c0;
   switch (kind) {
@@ -191,7 +200,9 @@ function constrainAxis(
     case 'leftright':
     case 'topbottom': {
       const n0 = q0 + (c0 - p0);
-      return [n0, Math.max(q1 - (p1 - c1), n0 + MIN_SIZE)];
+      const n1 = q1 - (p1 - c1);
+      // 2.21: sides that crossed leave the length between them, not a flip
+      return [n0, v221 ? n0 + Math.max(Math.abs(n1 - n0), MIN_SIZE) : Math.max(n1, n0 + MIN_SIZE)];
     }
     case 'scale': {
       const s = (q1 - q0) / Math.max(p1 - p0, 1e-9);
@@ -404,6 +415,7 @@ export class LayoutWork {
         after.x + after.width,
         cb.x,
         cb.x + cb.width,
+        this.opts.v221,
       );
       const [y0, y1] = constrainAxis(
         cv,
@@ -413,6 +425,7 @@ export class LayoutWork {
         after.y + after.height,
         cb.y,
         cb.y + cb.height,
+        this.opts.v221,
       );
       const target = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
       const cm = multiply(r1, boxMap(cb, target), r0inv);
@@ -439,12 +452,26 @@ export class LayoutWork {
 
   private layoutInput(id: Uuid) {
     const s = this.objects[id]!;
-    const props = containerProps(s, this.renderer);
-    const it = itemProps(s, this.renderer);
+    const props = containerProps(s, this.renderer, this.opts.v221);
+    const it = itemProps(s, this.renderer, this.opts.v221);
     const kids = this.children(id);
     const visible = kids.filter((k) => this.objects[k]!['hidden'] !== true);
     const box = selrectOf(s);
-    return { s, props, it, kids, visible, box };
+    // 2.21: a board that fits its content keeps its own min / max
+    const format = this.opts.v221
+      ? {
+          v221: true,
+          own: {
+            ...(it.minW !== undefined ? { minW: it.minW } : {}),
+            ...(it.maxW !== undefined ? { maxW: it.maxW } : {}),
+            ...(it.minH !== undefined ? { minH: it.minH } : {}),
+            ...(it.maxH !== undefined ? { maxH: it.maxH } : {}),
+          },
+        }
+      : {};
+    // the paddings the CLJS hug adds: as stored, by type in 2.21
+    const hugPadding = this.opts.v221 ? props.padding : storedPadding(s);
+    return { s, props, it, kids, visible, box, format, hugPadding };
   }
 
   /** In-flow children of a flex board, in layout order. */
@@ -456,7 +483,7 @@ export class LayoutWork {
   }
 
   private gridInput(id: Uuid, rinv: Matrix): GridInput {
-    const { s, props, it, kids, box } = this.layoutInput(id);
+    const { s, props, it, kids, box, format } = this.layoutInput(id);
     const cljs = this.renderer === 'svg';
     const cells = Object.values(
       (s['layoutGridCells'] as Record<string, Rec> | undefined) ?? {},
@@ -489,6 +516,7 @@ export class LayoutWork {
     return {
       box,
       props,
+      ...format,
       autoW: it.hSizing === 'auto',
       autoH: it.vSizing === 'auto',
       columns: tracks(s['layoutGridColumns']),
@@ -513,6 +541,7 @@ export class LayoutWork {
   /**
    * CLJS (`min-size-layout`): the size a fill flex / grid board's own
    * content needs, in its own frame (its children where they are now).
+   * WASM in 2.21 (`grid_content_size`): the same, of grid boards only.
    */
   private contentOf(
     id: Uuid,
@@ -521,8 +550,11 @@ export class LayoutWork {
     const kind = layoutKind(s);
     if (!s || !kind || !isRigid(s.transform)) return undefined;
     const rinv = invOrId(renderOf(s));
-    const { props, box } = this.layoutInput(id);
-    const stored = storedPadding(s);
+    const { props, box, format, hugPadding: stored } = this.layoutInput(id);
+    if (this.renderer !== 'svg')
+      return this.opts.v221 && kind === 'grid'
+        ? { kind, ...gridContentSize(this.gridInput(id, rinv)) }
+        : undefined;
     if (kind === 'grid') {
       const size = cljsGridContentSize({ ...this.gridInput(id, rinv), storedPadding: stored });
       return { kind, ...size };
@@ -531,7 +563,7 @@ export class LayoutWork {
       this.flexChild(k, rinv),
     );
     const b = cljsFlexContentBounds(
-      { box, props, autoW: false, autoH: false, children: items },
+      { box, props, ...format, autoW: false, autoH: false, children: items },
       new Map(items.map((c) => [c.id, c.box])),
       stored,
       true,
@@ -549,7 +581,7 @@ export class LayoutWork {
       return false;
     }
     this.laidOut.add(id);
-    const { props, it, visible, box } = this.layoutInput(id);
+    const { props, it, visible, box, format, hugPadding } = this.layoutInput(id);
     const cljs = this.renderer === 'svg';
     // Lay out in the board's own frame (rotated / flipped boards included),
     // then map every move and resize back through it.
@@ -562,17 +594,18 @@ export class LayoutWork {
       const input = {
         box,
         props,
+        ...format,
         autoW: visible.length > 0 && it.hSizing === 'auto',
         autoH: visible.length > 0 && it.vSizing === 'auto',
         children: inFlow.map((k) => this.flexChild(k, rinv)),
       };
-      res = cljs ? solveFlexCljs({ ...input, storedPadding: storedPadding(s) }) : solveFlex(input);
+      res = cljs ? solveFlexCljs({ ...input, storedPadding: hugPadding }) : solveFlex(input);
       if (inFlow.length === 0) {
         res = { ...res, width: box.width, height: box.height };
       }
     } else {
       const input = this.gridInput(id, rinv);
-      res = cljs ? solveGridCljs({ ...input, storedPadding: storedPadding(s) }) : solveGrid(input);
+      res = cljs ? solveGridCljs({ ...input, storedPadding: hugPadding }) : solveGrid(input);
       const placed = this.children(id).filter(
         (k) => this.objects[k]!['layoutItemAbsolute'] !== true,
       );
@@ -623,8 +656,10 @@ export class LayoutWork {
     // compared is how far the content passes the board along its fill axes:
     // content that follows the board's own size (fill children) does not
     // move that, so the parent is not laid out again for it (no ping-pong).
-    const parent = cljs ? this.layoutParentOf(id) : undefined;
-    if (parent && (kind === 'grid' || layoutKind(this.objects[parent]) === 'grid')) {
+    // WASM in 2.21 has that floor for a grid board in a grid.
+    const parent = cljs || this.opts.v221 ? this.layoutParentOf(id) : undefined;
+    const inGrid = !!parent && layoutKind(this.objects[parent]) === 'grid';
+    if (parent && (cljs ? kind === 'grid' || inGrid : kind === 'grid' && inGrid)) {
       const hFill = it.hSizing === 'fill';
       const vFill = it.vSizing === 'fill';
       const c = hFill || vFill ? this.minContent(id) : undefined;
@@ -662,7 +697,7 @@ export class LayoutWork {
 
   private flexChild(k: Uuid, inv: Matrix) {
     const c = this.objects[k]!;
-    const it = itemProps(c, this.renderer);
+    const it = itemProps(c, this.renderer, this.opts.v221);
     // An auto-sized text keeps its content size along its grow axes: the
     // editor's layout snaps it back right after a fill resize and does not
     // lay it out again (render-wasm `propagate_transform`), so `fill` has no
@@ -680,7 +715,7 @@ export class LayoutWork {
       ...(it.maxH !== undefined ? { maxH: it.maxH } : {}),
       ...(it.alignSelf ? { alignSelf: it.alignSelf } : {}),
     };
-    if (this.renderer === 'svg' && (out.hFill || out.vFill)) {
+    if ((this.renderer === 'svg' || this.opts.v221) && (out.hFill || out.vFill)) {
       const content = this.minContent(k);
       if (content) return { ...out, content };
     }

@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Change } from '@penpot-tools/penpot-model';
 import { applyChanges } from '../apply/index.ts';
-import { PenpotClient } from '../client/client.ts';
+import { isPenpot221File, PenpotClient } from '../client/index.ts';
 import { compareReplicas } from '../conformance/compare.ts';
 import { executeUndo, executeWrite } from '../execute.ts';
 import { Journal } from '../journal.ts';
@@ -107,6 +107,7 @@ const SAMPLES: Record<string, [{ id: Uuid }, unknown]> = {
   color: [label, '#3366ff'],
   textAlign: [label, 'center'],
   textDirection: [label, 'rtl'],
+  listStyleType: [label, 'disc'],
   textTransform: [label, 'uppercase'],
   textDecoration: [label, 'underline'],
   verticalAlign: [label, 'bottom'],
@@ -207,7 +208,8 @@ describe.skipIf(!CONF.enabled)('set, one property at a time (real backend)', () 
     if (fileId) await client.deleteFile(fileId);
   }, 60_000);
 
-  it.each(Object.entries(SAMPLES))('%s', async (key, [layer, value]) => {
+  it.for(Object.entries(SAMPLES))('%s', async ([key, [layer, value]], ctx) => {
+    if (key === 'listStyleType' && !isPenpot221File(before)) return ctx.skip();
     const plan = planEdit(await store.get(fileId, { force: true }), {
       pageId,
       ops: [{ op: 'set', ids: layer.id, props: { [key]: value } }],

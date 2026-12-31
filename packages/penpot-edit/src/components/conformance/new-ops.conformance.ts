@@ -19,7 +19,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Change } from '@penpot-tools/penpot-model';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PenpotClient } from '../../client/index.ts';
+import { isPenpot221File, PenpotClient } from '../../client/index.ts';
 import { executeWrite } from '../../execute.ts';
 import { planEdit } from '../../ops/plan.ts';
 import { ReplicaStore } from '../../replica.ts';
@@ -88,6 +88,11 @@ function label(o: Rec): Shape {
   for (const k of ['r1', 'r2', 'r3', 'r4', 'proportion', 'proportionLock', 'text']) delete t[k];
   return t as unknown as Shape;
 }
+
+/** Our copy keeps the active theme's ink, the editor's shows the main's stored one. */
+const isStaleInk = (d: string) =>
+  /^Title\.fills: null /.test(d) ||
+  (/^Title\.content\..*fillColor: /.test(d) && d.endsWith(`"${INK_DARK}" ≠ "${INK_LIGHT}"`));
 
 describe.skipIf(!enabled || !devBuild)('new component and edit ops vs the Penpot editor', () => {
   failGoneKnownDiffs();
@@ -339,8 +344,17 @@ describe.skipIf(!enabled || !devBuild)('new component and edit ops vs the Penpot
     await editor(`${LIB}.update_component_sync(${u(ids.get(K['c2']!)!)}, ${u(F)})`);
     const { file, o } = await read();
     expect((o[K['tile']!]!['fills'] as Rec[])[0]!['fillColor']).toBe('#ff0000');
-    for (const k of ['tile', 'c2', 'c3', 'c4'])
-      same(o, K[k]!, ids.get(K[k]!) as Uuid, `update-main: ${k}`);
+    for (const k of ['tile', 'c2', 'c3', 'c4']) {
+      const diffs = compareTrees(o, K[k]!, o, ids.get(K[k]!) as Uuid, ids);
+      // Deliberate difference (docs/penpot-deviations.md, "Sync: what the main
+      // did not change"): 2.21 pushes only the override, then its sync writes
+      // the main's stored light ink on every copy; ours stays the dark one the
+      // token gives
+      const stale = k !== 'tile' && isPenpot221File(file) ? diffs.filter(isStaleInk) : [];
+      expect(unknownDiffs(diffs.filter((d) => !stale.includes(d))), `update-main: ${k}`).toEqual(
+        [],
+      );
+    }
     expect(
       compareComponents(file, K['tileComp']!, file, ids.get(K['tileComp']!) as Uuid, ids),
     ).toEqual([]);

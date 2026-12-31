@@ -100,7 +100,7 @@ export function patchCssTable(): CssSupportRow[] {
     props: [...TEXT_PROPS].sort(),
     penpot: 'text content (paragraph / leaf attributes)',
     notes:
-      'on the <p>/<span> inside a data-type="text" element; white-space:nowrap = auto-width; fonts resolved against Penpot fonts (substitutions warned); a <span> background, vertical-align or box property is dropped (warned)',
+      'on the <p>/<span> inside a data-type="text" element; white-space:nowrap = auto-width; list-style-type disc / none (bullets, Penpot ≥ 2.21); fonts resolved against Penpot fonts (substitutions warned); a <span> background, vertical-align or box property is dropped (warned)',
   });
   return rows;
 }

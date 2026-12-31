@@ -2,11 +2,11 @@
  * Min / max sizes a write stores that Penpot does not apply: up to Penpot
  * 2.20, a board sized by its content (`layoutItemHSizing` / `VSizing`
  * `auto`, "fit content") ignores its `layoutItemMin*` / `Max*` on that axis
- * (both layouts; the fields are not even shown for fit content). Penpot
- * develop (2.21, commit 033a5859 "Apply min and max sizes to boards that fit
- * their content") clamps them. The engine lays out as the released versions
- * do (`docs/penpot-deviations.md`, Layout), so such a bound is stored and
- * has no effect: warned, with the fixed size that gives what was asked.
+ * (both layouts; the fields are not even shown for fit content), and so does
+ * the engine on their files: such a bound is stored and has no effect, warned
+ * with the fixed size that gives what was asked. Penpot 2.21 (commit 033a5859
+ * "Apply min and max sizes to boards that fit their content") clamps them, and
+ * the engine on its files too: nothing to warn.
  *
  * Only the layers the write creates or whose bounds / sizing it sets, and
  * only a bound that would change the size now (a min above it, a max below
@@ -15,6 +15,7 @@
 import type { Change } from '@penpot-tools/penpot-model';
 import { toCamel } from '@penpot-tools/penpot-model';
 import { round2 } from '../apply/util.ts';
+import { isPenpot221File } from '../client/save-command.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 
 const BOUND_ATTRS = new Set([
@@ -30,6 +31,7 @@ type Rec = Record<string, unknown>;
 
 /** Warning lines for min / max sizes the write left on an axis that fits its content. */
 export function ignoredBoundWarnings(post: ReplicaFile, changes: readonly Change[]): string[] {
+  if (isPenpot221File(post)) return [];
   const asked = new Map<Uuid, Set<Uuid>>(); // page → layers
   for (const c of changes as unknown as Rec[]) {
     const pageId = c['pageId'];

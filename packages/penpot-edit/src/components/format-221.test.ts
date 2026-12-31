@@ -345,8 +345,57 @@ function variants(opts: { label?: [string, string]; sizes?: boolean } = {}) {
   const run = (f: ReplicaFile) => layer(f, 'Label')['content'].children[0].children[0].children[0];
   const toL = (f: ReplicaFile) =>
     planSwitchVariant(f, [], inst.copyId, { property: 'Property 1', value: 'L' }) as WritePlan;
-  return { file, comps, slots, layer, run, toL };
+  return { file, pageId, copyId: inst.copyId, comps, slots, layer, run, toL };
 }
+
+describe('2.21 format: update-main', () => {
+  it('of a renamed copy of a variant keeps the names of both', () => {
+    const v = variants();
+    const main = mainOf(v.file, v.comps['Tag / S']!);
+    const at = (f: ReplicaFile, id: Uuid) => objectsOf(f, v.pageId)[id] as unknown as Rec;
+    const name = at(v.file, main)['name'];
+    let f = step(v.file, planOverride(v.file, v.copyId, { name: 'Mine', fills: paint('#123456') }));
+    const plan = planUpdateMain(f, v.copyId);
+    expect(plan.warnings.join('\n')).toMatch(/its name "Mine".*the copy keeps it/);
+    f = step(f, plan);
+    expect(at(f, main)).toMatchObject({ name, fills: paint('#123456') });
+    expect(at(f, v.copyId)).toMatchObject({ name: 'Mine', touched: ['name-group'] });
+  });
+
+  it('a layout the copy adds goes up first, what its children set on it in the next one', () => {
+    const k = kit();
+    const child = nested(k, k.file, k.cardCopy)['id'];
+    let f = step(k.file, setAll(k, k.file, k.cardCopy, { layout: 'flex' }));
+    const margin = { m1: 3, m2: 3, m3: 3, m4: 3 };
+    f = step(f, setAll(k, f, child, { layoutItemMargin: margin }));
+    const own = all(k, f)[child]!['touched'];
+    f = step(f, planUpdateMain(f, k.cardCopy));
+    expect(all(k, f)[k.main['Card']!]!['layout']).toBe('flex');
+    expect(all(k, f)[k.mainBtn]!['layoutItemMargin'] ?? null).toBeNull();
+    expect(all(k, f)[child]).toMatchObject({ layoutItemMargin: margin, touched: own });
+    f = step(f, planUpdateMain(f, k.cardCopy));
+    expect(all(k, f)[k.mainBtn]!['layoutItemMargin']).toEqual(margin);
+  });
+
+  it('a reset drops the glyphs of the text it takes back', () => {
+    const v = variants();
+    let f = v.file;
+    const id = v.layer(f, 'Label')['id'];
+    f = step(
+      f,
+      planEdit(f, {
+        pageId: v.pageId,
+        ops: [{ op: 'set', ids: id, props: { text: 'Other' } }],
+      }) as WritePlan,
+    );
+    const main = objectsOf(f, v.pageId)[v.layer(f, 'Label')['shapeRef']] as unknown as Rec;
+    delete main['positionData'];
+    v.layer(f, 'Label')['positionData'] = [{ x: 0, y: 0, width: 1, height: 1, text: 'Other' }];
+    f = step(f, planResetOverrides(f, [], v.copyId));
+    expect(v.run(f).text).toBe('Tag');
+    expect(v.layer(f, 'Label')['positionData'] ?? null).toBeNull();
+  });
+});
 
 describe('2.21 format: variant switch', () => {
   it('a swapped child takes the place of the new variant’s one', () => {
@@ -474,5 +523,38 @@ describe('2.21 format: what an edit overrides', () => {
       fills: paint('#ff0000'),
     });
     expect(c.at(f)['appliedTokens']).toEqual({ fill: 'color.red' });
+  });
+});
+
+describe('switch between equally near variants', () => {
+  it('2.21 takes the first of them among the children of the set, 2.20 the last', () => {
+    for (const v221 of [true, false]) {
+      const base = makeFile();
+      let file: ReplicaFile = v221 ? as221(base) : base;
+      const pageId = file.data.pages[0]!;
+      const apply = (plan: WritePlan) => {
+        const post = structuredClone(file);
+        applyChanges(post, syncPlan(file, plan).changes);
+        file = post;
+      };
+      const mains = ['Set / One / x', 'Set / Two / y', 'Set / Two / z'].map((name, i) => {
+        const b = frame({ name, x: i * 200, y: 0, width: 100, height: 40 });
+        seed(file, pageId, [b]);
+        const p = planCreateComponent(file, { pageId, shapeIds: [b.id], name });
+        apply(p);
+        return p;
+      });
+      const set = planCombineAsVariants(file, {
+        pageId,
+        mainIds: mains.map((m) => m.mainId),
+        properties: ['Kind', 'State'],
+      });
+      apply(set);
+      const copy = planInstantiate(file, null, mains[0]!.componentId, { pageId, x: 0, y: 400 });
+      apply(copy);
+      const plan = planSwitchVariant(file, [], copy.copyId, { property: 'Kind', value: 'Two' });
+      // combining lists the last main first
+      expect(plan.componentId, v221 ? '2.21' : '2.20').toBe(mains[v221 ? 2 : 1]!.componentId);
+    }
   });
 });

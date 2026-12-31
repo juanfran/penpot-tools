@@ -1061,14 +1061,13 @@ export function planSwitchVariant(
   const exact = others.filter(has);
   const valid = (exact.length ? exact : others).slice().reverse();
   if (!valid.length) throw new ComponentError(`no other variant in "${comp.name}"`);
-  // clojure min-key: the last of the minima
+  // Equally near ones: the first on the set from 2.21, the last before
+  // (clojure's min-key).
+  const distance = (c: ComponentRecord) => propertiesDistance(target, c.variantProperties ?? []);
   let nearest = valid[0]!;
   for (const c of valid) {
-    if (
-      propertiesDistance(target, c.variantProperties ?? []) <=
-      propertiesDistance(target, nearest.variantProperties ?? [])
-    )
-      nearest = c;
+    const d = distance(c) - distance(nearest);
+    if (d < 0 || (d === 0 && !b.v221)) nearest = c;
   }
   const rootId = swapInto(b, libs, copyHeadId, nearest.id, {
     libraryFileId: lib.id,

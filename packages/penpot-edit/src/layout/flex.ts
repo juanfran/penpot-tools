@@ -21,6 +21,11 @@
  *   past the main space by more than 0.01;
  * - a hugging board sums its children (fill ones at their min size), gaps
  *   and paddings, and keeps its top-left corner.
+ *
+ * Penpot 2.21 (`v221`): a hugging board keeps its own min / max, and when they
+ * change its size its children are laid out in that size (main axis first: a
+ * max width can wrap them); a child wider than the board opens no line while
+ * the current one is empty.
  */
 import type {
   AlignContent,
@@ -59,8 +64,20 @@ export interface FlexChild {
   content?: { kind: 'flex' | 'grid'; width: number; height: number };
 }
 
+/** A board's own min / max sizes. */
+export interface SizeBounds {
+  minW?: number;
+  maxW?: number;
+  minH?: number;
+  maxH?: number;
+}
+
 export interface FlexInput {
   box: Box;
+  /** The file is in the 2.21 format (`isPenpot221File`): lay out as that version. */
+  v221?: boolean;
+  /** 2.21: the board's own min / max, kept on the axes it hugs. */
+  own?: SizeBounds;
   props: ContainerProps;
   /** Hug width / height (sizing `auto`, and the board has children). */
   autoW: boolean;
@@ -83,6 +100,16 @@ export interface LayoutResult {
   /** The board's size after hugging (unchanged axes keep the input size). */
   width: number;
   height: number;
+}
+
+/**
+ * 2.21: the size of a board that fits its content once its own min / max
+ * apply, as in CSS: the min wins over a smaller max, which never goes below
+ * the min size.
+ */
+export function clampOwn(size: number, min: number | undefined, max: number | undefined): number {
+  const s = max === undefined ? size : Math.min(size, Math.max(max, MIN_SIZE));
+  return min === undefined ? s : Math.max(s, min);
 }
 
 /** Layout order: last of `shapes` first, unless the direction is reversed. */
@@ -210,7 +237,7 @@ function itemOf(c: FlexChild, row: boolean): Item {
   return it;
 }
 
-function initTracks(axis: Axis, items: Item[]): Track[] {
+function initTracks(axis: Axis, items: Item[], v221: boolean): Track[] {
   const tracks: Track[] = [];
   let cur: Track = {
     mainSize: MIN_SIZE,
@@ -226,7 +253,7 @@ function initTracks(axis: Axis, items: Item[]): Track[] {
     const childMaxAcross = it.fillAcross ? it.maxAcross : it.acrossSize;
     const next = cur.items.length === 0 ? childMain : cur.mainSize + childMain + axis.gapMain;
     const exceeds = next > mainSpace(axis) + MIN_SIZE;
-    if (!axis.autoMain && axis.wrap && exceeds) {
+    if (!axis.autoMain && axis.wrap && exceeds && !(v221 && cur.items.length === 0)) {
       tracks.push(cur);
       cur = {
         mainSize: childMain,
@@ -418,11 +445,11 @@ function acrossPosition(alignItems: AlignItems, c: Item, t: Track): number {
   return c.mAcrossStart;
 }
 
-export function solveFlex(input: FlexInput): LayoutResult {
-  const axis = axisOf(input);
+/** The lines of the board's children, sized and placed across (`calculate_track_data`). */
+function layTracks(axis: Axis, input: FlexInput): Track[] {
   const p = input.props;
   const items = input.children.map((c) => itemOf(c, axis.row));
-  const tracks = initTracks(axis, items);
+  const tracks = initTracks(axis, items, !!input.v221);
   distributeFillMain(axis, tracks);
   distributeFillAcross(axis, tracks);
   const totalAcross = tracks.reduce((s, t) => s + t.acrossSize, 0);
@@ -434,6 +461,62 @@ export function solveFlex(input: FlexInput): LayoutResult {
     for (const t of tracks) t.acrossSize += delta;
   }
   trackPositions(axis, p.alignContent, tracks, totalAcross);
+  return tracks;
+}
+
+/** The board's size (main, across) around its content, paddings included. */
+function contentSizes(axis: Axis, tracks: Track[]): { main: number; across: number } {
+  const across =
+    tracks.reduce((s, t) => s + t.acrossSize, 0) +
+    (tracks.length - 1) * axis.gapAcross +
+    axis.padAcrossStart +
+    axis.padAcrossEnd;
+  const main =
+    tracks
+      .map(
+        (t) =>
+          t.items.reduce((s, c) => s + c.mMainStart + c.mMainEnd + c.mainSize, 0) +
+          (Math.max(t.items.length, 1) - 1) * axis.gapMain,
+      )
+      .reduce((a, b) => Math.max(a, b), MIN_SIZE) +
+    axis.padMainStart +
+    axis.padMainEnd;
+  return { main, across };
+}
+
+export function solveFlex(input: FlexInput): LayoutResult {
+  const axis = axisOf(input);
+  const p = input.props;
+  const { autoMain, autoAcross } = axis;
+  let tracks = layTracks(axis, input);
+  let size = contentSizes(axis, tracks);
+  if (input.v221) {
+    const own = input.own ?? {};
+    const mainBounds = axis.row ? [own.minW, own.maxW] : [own.minH, own.maxH];
+    const acrossBounds = axis.row ? [own.minH, own.maxH] : [own.minW, own.maxW];
+    // the main size first: a constrained one can wrap the children into more lines
+    let main = size.main;
+    if (autoMain) {
+      const c = clampOwn(main, mainBounds[0], mainBounds[1]);
+      if (Math.abs(c - main) > MIN_SIZE) {
+        main = c;
+        axis.mainSize = c;
+        axis.autoMain = false;
+        tracks = layTracks(axis, input);
+      }
+    }
+    let { across } = contentSizes(axis, tracks);
+    if (autoAcross) {
+      const c = clampOwn(across, acrossBounds[0], acrossBounds[1]);
+      if (Math.abs(c - across) > MIN_SIZE) {
+        across = c;
+        axis.acrossSize = c;
+        axis.autoAcross = false;
+        tracks = layTracks(axis, input);
+      }
+    }
+    size = { main, across };
+  }
 
   const { x: bx, y: by } = input.box;
   const out: Placed[] = [];
@@ -454,29 +537,9 @@ export function solveFlex(input: FlexInput): LayoutResult {
 
   let width = input.box.width;
   let height = input.box.height;
-  if ((axis.autoAcross || axis.autoMain) && input.children.length > 0) {
-    const autoAcross =
-      tracks.reduce((s, t) => s + t.acrossSize, 0) +
-      (tracks.length - 1) * axis.gapAcross +
-      axis.padAcrossStart +
-      axis.padAcrossEnd;
-    const autoMain =
-      tracks
-        .map(
-          (t) =>
-            t.items.reduce((s, c) => s + c.mMainStart + c.mMainEnd + c.mainSize, 0) +
-            (Math.max(t.items.length, 1) - 1) * axis.gapMain,
-        )
-        .reduce((a, b) => Math.max(a, b), MIN_SIZE) +
-      axis.padMainStart +
-      axis.padMainEnd;
-    if (axis.row) {
-      if (axis.autoMain) width = autoMain;
-      if (axis.autoAcross) height = autoAcross;
-    } else {
-      if (axis.autoAcross) width = autoAcross;
-      if (axis.autoMain) height = autoMain;
-    }
+  if (input.children.length > 0) {
+    if (axis.row ? autoMain : autoAcross) width = axis.row ? size.main : size.across;
+    if (axis.row ? autoAcross : autoMain) height = axis.row ? size.across : size.main;
   }
   return { children: out, width, height };
 }

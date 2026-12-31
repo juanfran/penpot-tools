@@ -14,6 +14,7 @@ import {
   type StoredGeometry,
 } from '@penpot-tools/penpot-geom';
 import { centerOf, ownMirror } from '../ops/geometry.ts';
+import { scaleContent, scaledContentScale } from '../ops/scale-content.ts';
 import { movedShape, selrectXY } from './geometry.ts';
 import { isSwapped, touchedOf, type Rec, type ShapeRecord } from './model.ts';
 
@@ -64,6 +65,8 @@ export const mirrored = (shape: ShapeRecord, d: Flips): ShapeRecord =>
 
 /** How a copy's root carries its main: moved to `at`, then turned. */
 export interface Frame {
+  /** The main's layer it carries, when it is not the copy's root (`frameOn`). */
+  main?: ShapeRecord;
   at: { x: number; y: number };
   turn?: Matrix;
   /** The flips the root ends with, against its main's. */
@@ -105,6 +108,43 @@ export function frameOf(inst: ShapeRecord, main: ShapeRecord, v221: boolean): Fr
   return { at, ...(turn ? { turn } : {}), flips: flipDifference(flipsOf(root), flipsOf(main)) };
 }
 
+/** The frame that puts `main` exactly on `inst`, a copy's layer of its size that keeps its geometry. */
+export function frameOn(inst: ShapeRecord, main: ShapeRecord): Frame {
+  const turn = turnTo(main, inst, centerOf(inst));
+  return {
+    main,
+    at: selrectXY(inst),
+    ...(turn ? { turn } : {}),
+    flips: flipDifference(flipsOf(inst), flipsOf(main)),
+  };
+}
+
+/**
+ * 2.21 (`main-in-parent-orientation`): a copy in a plain board or group takes
+ * its main turned and flipped as that parent is against the main's, so a
+ * parent turned or flipped whole is no override of the copies in it.
+ */
+export function frameInParent(
+  inst: ShapeRecord,
+  main: ShapeRecord,
+  parent: ShapeRecord | undefined,
+  mainParent: ShapeRecord | undefined,
+): Frame {
+  const own = !parent || parent.shapeRef || isSwapped(inst);
+  const turn = own ? undefined : turnTo(mainParent, parent, centerOf(main));
+  if (!turn) return frameOf(inst, main, true);
+  const there = turned(main, turn);
+  const frame = frameOf(inst, there, true);
+  const from = selrectXY(main);
+  const [dx, dy] = [frame.at.x - from.x, frame.at.y - from.y];
+  const moved = multiply(translate(dx, dy), turn, translate(-dx, -dy));
+  return {
+    at: frame.at,
+    turn: frame.turn ? multiply(frame.turn, moved) : moved,
+    flips: flipDifference(frame.flips, flipDifference(flipsOf(there), flipsOf(main))),
+  };
+}
+
 /** A nested copy back to its main (a reset), in the orientation of the copy around it. */
 export function resetFrame(
   inst: ShapeRecord,
@@ -122,4 +162,24 @@ export function inFrame(shape: ShapeRecord, main: ShapeRecord, frame: Frame): Sh
   const from = selrectXY(main);
   const moved = movedShape(shape, frame.at.x - from.x, frame.at.y - from.y);
   return frame.turn ? turned(moved, frame.turn) : moved;
+}
+
+/**
+ * How many times bigger a copy that keeps its geometry shows the content of
+ * `main` (2.21, `placed-like`): the scale tool's factor, kept in both layers.
+ */
+export function contentFactor(inst: ShapeRecord, main: ShapeRecord): number {
+  const f = Number(inst['contentScale'] ?? 1) / Number(main['contentScale'] ?? 1);
+  return Math.abs(f - 1) < 1e-3 ? 1 : f;
+}
+
+/** `shape`, a main's layer in its place in the copy, with its content `f` times bigger. */
+export function withContentScale(shape: ShapeRecord, f: number): ShapeRecord {
+  if (f === 1) return shape;
+  const { patch } = scaleContent(shape as Rec, f, selrectXY(shape), true);
+  return {
+    ...shape,
+    ...patch,
+    contentScale: scaledContentScale(shape as Rec, f) ?? undefined,
+  } as ShapeRecord;
 }

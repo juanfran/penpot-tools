@@ -20,7 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../../testing/conformance-env.ts';
 import type { Change } from '@penpot-tools/penpot-model';
-import { PenpotClient } from '../../client/index.ts';
+import { isPenpot221File, PenpotClient } from '../../client/index.ts';
 import { executeWrite } from '../../execute.ts';
 import { ReplicaStore } from '../../replica.ts';
 import { frame, rect, ROOT_ID } from '../../testing/fixtures.ts';
@@ -484,11 +484,11 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     );
     const r = await objs(F, page);
     o = r.o;
-    expect(o[a.title]!['touched']?.sort()).toEqual([
-      'content-group',
-      'text-content-attribute',
-      'text-content-text',
-    ]);
+    expect(o[a.title]!['touched']?.sort()).toEqual(
+      isPenpot221File(r.file)
+        ? ['content-group', 'text-content-size', 'text-content-spacing', 'text-content-text']
+        : ['content-group', 'text-content-attribute', 'text-content-text'],
+    );
     expect(o[t.title]!['touched']?.sort()).toEqual(o[a.title]!['touched']?.sort());
     expectSame(o, K['copy']!, ids.get(K['copy']!) as Uuid);
   }, 120_000);
@@ -509,7 +509,9 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       `${LIB}.component_swap(P.c.get(P.objects(), ${u(t.nested)}), ${u(F)}, ${u(ids.get(K['otherComp']!)!)}, false)`,
     );
     r = await objs(F, page);
-    expect(r.o[a.nested]!['touched']).toEqual([`swap-slot-${K['nested']}`]);
+    expect(r.o[a.nested]!['touched']).toEqual([
+      isPenpot221File(r.file) ? 'swap-group' : `swap-slot-${K['nested']}`,
+    ]);
     expectSame(r.o, K['copy']!, ids.get(K['copy']!) as Uuid);
 
     await ours(F, (f) => planResetOverrides(f, [], K['copy']!));
@@ -669,7 +671,10 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       page,
       `${VAR}.add_new_property(${u(theirVariant)}, P.map({ 'property-name': 'State' }))`,
       `${VAR}.update_property_name(${u(theirVariant)}, 0, 'Type', P.map({ trigger: 'test' }))`,
-      `${VAR}.update_property_value(${u(ids.get(K['primaryComp']!)!)}, 1, 'Hover')`,
+      // 2.21 takes several components
+      isPenpot221File(r.file)
+        ? `${VAR}.update_property_value(P.c.vector(${u(ids.get(K['primaryComp']!)!)}), 1, 'Hover')`
+        : `${VAR}.update_property_value(${u(ids.get(K['primaryComp']!)!)}, 1, 'Hover')`,
       `${VAR}.add_new_variant(${u(ids.get(K['secondary']!)!)})`,
     );
     r = await objs(F, page);

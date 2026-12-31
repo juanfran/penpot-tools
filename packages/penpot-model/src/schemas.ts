@@ -605,6 +605,8 @@ const genericAttrs = {
   mainInstance: z.boolean().optional(),
   remoteSynced: z.boolean().optional(),
   shapeRef: uuid.optional(),
+  // 2.21: what the scale tool multiplied the layer by
+  contentScale: positive.optional(),
   touched: kwSet(kwString()).nullable().optional(),
   blocked: z.boolean().optional(),
   collapsed: z.boolean().optional(),

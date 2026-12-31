@@ -33,6 +33,7 @@ import {
   valuesEqual,
   type DeclMap,
 } from './css.ts';
+import { COPY_BULLETS_NOTE, isBullet, listMarker, losesBullets } from '@penpot-tools/penpot-edit';
 import { INHERITED_TEXT_PROPS, PARAGRAPH_PROPS, TEXT_PROPS } from './dialect.ts';
 import type { MElement, MNode } from './html.ts';
 import { resolveVars, type TokenResolver } from './map.ts';
@@ -69,6 +70,9 @@ const INLINE_TAGS = new Set([
   'font',
 ]);
 const PARA_TAGS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'div', 'blockquote']);
+const LIST_TAGS = new Set(['ul', 'ol']);
+const isBlock = (n: MNode): n is MElement => n.type === 'element' && PARA_TAGS.has(n.tag);
+const isList = (n: MNode): n is MElement => n.type === 'element' && LIST_TAGS.has(n.tag);
 /** Block tags that read as paragraphs of a new text (not div: a div of divs is a board). */
 const TEXT_BLOCK_TAGS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote']);
 
@@ -103,7 +107,20 @@ function textDecls(style: DeclMap, only: ReadonlySet<string> = TEXT_PROPS): Decl
   const out: DeclMap = new Map();
   for (const [k, v] of style)
     if (only.has(k)) out.set(k === 'text-decoration-line' ? 'text-decoration' : k, v);
+  if (only.has(LIST)) {
+    out.delete(LIST);
+    const list = listStyle(style);
+    if (list) out.set(LIST, list);
+  }
   return out;
+}
+
+const LIST = 'list-style-type';
+
+/** The list marker a style asks for (`list-style-type`, or in `list-style`). */
+function listStyle(style: DeclMap): string | undefined {
+  const own = style.get(LIST) ?? style.get('list-style');
+  return own === undefined ? undefined : listMarker(own);
 }
 
 const TAG_STYLE: Record<string, Array<[string, string]>> = {
@@ -126,30 +143,80 @@ export function readTextParagraphs(el: MElement, inherited: DeclMap = new Map())
     ...inherited,
     ...textDecls(parseStyle(el.attrs.get('style')), INHERITED_TEXT_PROPS),
   ]);
+  const marker = listStyle(parseStyle(el.attrs.get('style')));
+  const hasBlocks = el.children.some((c) => isBlock(c) || isList(c));
+  if (!hasBlocks) return inlineParagraphs(el.children, withMarker(base, marker));
   const paras: TextParaM[] = [];
-  const hasBlocks = el.children.some((c) => c.type === 'element' && PARA_TAGS.has(c.tag));
-  if (!hasBlocks) {
-    paras.push(...inlineParagraphs(el.children, base));
-    return paras;
-  }
-  let loose: MNode[] = [];
-  const flush = () => {
-    if (loose.some((n) => n.type === 'element' || n.text.trim()))
-      paras.push(...inlineParagraphs(loose, base));
-    loose = [];
+  /**
+   * What a block holds, in order: its text, blocks and lists are paragraphs
+   * one after another. `bullet` goes on the first one.
+   */
+  const contents = (
+    nodes: readonly MNode[],
+    decls: DeclMap,
+    item: string | undefined,
+    bullet?: { marker?: string },
+  ) => {
+    let loose: MNode[] = [];
+    const take = () => {
+      const own = bullet?.marker;
+      delete bullet?.marker;
+      return own;
+    };
+    const flush = () => {
+      if (loose.some((n) => n.type === 'element' || n.text.trim()))
+        paras.push(...inlineParagraphs(loose, withMarker(decls, take())));
+      loose = [];
+    };
+    for (const c of nodes) {
+      if (isList(c)) {
+        flush();
+        take();
+        list(c, decls);
+      } else if (isBlock(c)) {
+        flush();
+        block(c, decls, item, bullet);
+      } else loose.push(c);
+    }
+    flush();
   };
-  for (const c of el.children) {
-    if (c.type === 'element' && PARA_TAGS.has(c.tag)) {
-      flush();
-      const pd = new Map([...base, ...textDecls(parseStyle(c.attrs.get('style')))]);
-      paras.push(...inlineParagraphs(c.children, pd));
-    } else loose.push(c);
-  }
-  flush();
+  const list = (el: MElement, decls: DeclMap, given?: string) => {
+    const own = textDecls(parseStyle(el.attrs.get('style')));
+    const kind = own.get(LIST) ?? given ?? (el.tag === 'ol' ? 'decimal' : 'disc');
+    own.delete(LIST);
+    contents(el.children, new Map([...decls, ...own]), kind);
+  };
+  /** `item`: the marker of the list a `<li>` is in; `bullet`: the one of the item `c` opens. */
+  const block = (
+    c: MElement,
+    decls: DeclMap,
+    item: string | undefined,
+    bullet?: { marker?: string },
+  ) => {
+    const pd = new Map([...decls, ...textDecls(parseStyle(c.attrs.get('style')))]);
+    const own = pd.get(LIST) ?? (c.tag === 'li' ? (item ?? 'disc') : undefined);
+    pd.delete(LIST);
+    const marks = own === undefined ? bullet : { marker: own };
+    if (c.children.some((n) => isList(n) || isBlock(n))) {
+      contents(c.children, pd, item, marks);
+      return;
+    }
+    paras.push(...inlineParagraphs(c.children, withMarker(pd, marks?.marker)));
+    if (bullet) delete bullet.marker;
+  };
+  contents(el.children, base, marker ?? (el.tag === 'ol' ? 'decimal' : undefined));
   return paras;
 }
 
+/** The declarations of a paragraph with its list marker (`none` = no declaration). */
+function withMarker(decls: DeclMap, marker: string | undefined): DeclMap {
+  if (marker === undefined || marker === 'none') return decls;
+  return new Map([...decls, [LIST, marker]]);
+}
+
 function inlineParagraphs(nodes: readonly MNode[], pDecls: DeclMap): TextParaM[] {
+  // A <br> inside a list item goes on under it: the next line has no bullet.
+  const nextDecls = new Map([...pDecls].filter(([k]) => k !== LIST));
   const paras: TextParaM[] = [{ decls: pDecls, leaves: [] }];
   const walk = (list: readonly MNode[], decls: DeclMap) => {
     list.forEach((n, i) => {
@@ -161,7 +228,7 @@ function inlineParagraphs(nodes: readonly MNode[], pDecls: DeclMap): TextParaM[]
       if (tag === 'br') {
         // A trailing <br> does not open a new line (HTML semantics).
         const trailing = list.slice(i + 1).every((x) => x.type === 'text' && !x.text.trim());
-        if (!trailing) paras.push({ decls: pDecls, leaves: [] });
+        if (!trailing) paras.push({ decls: nextDecls, leaves: [] });
         return;
       }
       const own = new Map(decls);
@@ -276,6 +343,33 @@ export interface TextMapContext {
    * `explicit`: `line-height: normal` was written.
    */
   normalLineHeights?: Array<{ para: Rec; explicit: boolean }>;
+  /** The file is of Penpot ≥ 2.21, whose texts have bullets. */
+  bullets?: boolean;
+  /** The text belongs to a component copy, with these overrides. */
+  copyTouched?: readonly string[];
+}
+
+/** Whether a paragraph takes Penpot's bullet for the list marker it asks for; warns what differs. */
+function bulletOf(marker: string | undefined, ctx: TextMapContext): boolean {
+  if (marker === undefined || marker === 'none') return false;
+  const warn = (w: string) => {
+    const line = `${ctx.label}: ${w}`;
+    if (!ctx.warnings.includes(line)) ctx.warnings.push(line);
+  };
+  if (!isBullet(marker)) {
+    warn(
+      `list-style-type "${marker}": Penpot has no numbered lists; written without numbers (put them in the text)`,
+    );
+    return false;
+  }
+  if (!ctx.bullets) {
+    warn(
+      'bullets not written: the texts of this Penpot have none (they need 2.21); put "• " in the text',
+    );
+    return false;
+  }
+  if (marker !== 'disc') warn(`list-style-type "${marker}" drawn as disc, Penpot's only bullet`);
+  return true;
 }
 
 function px(v: string, ctx: TextMapContext, prop: string, fontSize?: number): number | null {
@@ -395,6 +489,7 @@ export function buildNewTextContent(
       return {
         ...(paragraphAlign(p.decls) ? { align: paragraphAlign(p.decls) } : {}),
         ...(p.decls.get('direction') === 'rtl' ? { direction: 'rtl' as const } : {}),
+        ...(bulletOf(p.decls.get(LIST), ctx) ? { bullet: true } : {}),
         style: pStyle,
         leaves: leaves.length
           ? leaves.map((l) => ({ text: l.text, style: declsToTextStyle(l.decls, ctx) }))
@@ -588,6 +683,8 @@ export function editTextContent(
     set.children = outParas.map((p) => p.para);
     root.children = [set];
   }
+  if (ctx.copyTouched && losesBullets(ctx.copyTouched, content, root))
+    ctx.warnings.push(`${ctx.label}: ${COPY_BULLETS_NOTE}`);
   return { content: root, ...(fillToken !== undefined ? { fillToken } : {}) };
 }
 
@@ -613,6 +710,9 @@ function applyParagraphProp(
   if (prop === 'text-align' || prop === 'direction') {
     para['textAlign'] = paragraphAlign(np.decls) ?? 'left';
     if (prop === 'direction') para['textDirection'] = value === 'rtl' ? 'rtl' : 'ltr';
+  } else if (prop === LIST) {
+    if (bulletOf(value, ctx)) para['listStyleType'] = 'disc';
+    else if (para['listStyleType'] === 'disc') para['listStyleType'] = 'none';
   } else if (prop === 'line-height') {
     const size =
       Number(

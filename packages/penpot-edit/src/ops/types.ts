@@ -305,6 +305,8 @@ export interface SetProps {
   textDecoration?: 'none' | 'underline' | 'line-through';
   textAlign?: 'left' | 'center' | 'right' | 'justify';
   textDirection?: 'ltr' | 'rtl';
+  /** A bullet on every paragraph (Penpot ≥ 2.21). */
+  listStyleType?: 'none' | 'disc';
   verticalAlign?: 'top' | 'center' | 'bottom';
   /** Texts: how the box follows the content. */
   growType?: 'auto-width' | 'auto-height' | 'fixed';

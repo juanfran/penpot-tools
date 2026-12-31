@@ -132,8 +132,8 @@ oracle (`?wasm=true`, so it lays out with render-wasm) and need a development
 frontend build: the devenv has one; release images do not, and the suites skip
 there. `pnpm penpot:docker dev-frontend` (or `up --dev-frontend`) compiles one
 for the instance's exact frontend version (`scripts/penpot-dev-frontend.mjs`:
-the tag's sources, shadow-cljs `compile`, ~1 min; needs the Clojure CLI and
-JDK ≥ 23; cached in `tmp/penpot-dev-frontend/<version>`) and copies it into
+the tag's sources, shadow-cljs `compile` inside Penpot's devenv image, ~1 min;
+cached in `tmp/penpot-dev-frontend/<version>`) and copies it into
 the frontend container (gone after `down`). `--require-oracle` turns their
 skip into a failure. `PENPOT_ORACLE_RENDERER=wasm|svg|profile` picks how the
 oracle's editor lays out (default `wasm`, i.e. `?wasm=true`; `svg` is the

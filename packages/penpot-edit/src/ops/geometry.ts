@@ -6,12 +6,11 @@
  *   - move: translate selrect/points (and path content, text
  *     position-data) of the shape and all its descendants;
  *   - rotate: every shape of the subtree turns around the target's centre;
- *   - resize of a group/bool: its descendants are scaled with it;
- *   - resize of a board: each descendant follows its constraints relative to
- *     that board (`constraintsH/V`, default left/top for direct children and
- *     scale for shapes inside groups — `default-constraints-h/v` in
- *     `geom/shapes/constraints.cljc`), recursively for nested boards. Flex /
- *     grid children are kept relative to the top-left; `executeWrite`'s
+ *   - resize of a board, group or bool: each child follows its constraints
+ *     relative to that parent (`constraintsH/V`, default left/top in a board
+ *     and scale in a group — `default-constraints-h/v` in
+ *     `geom/shapes/constraints.cljc`), and its own children follow it the same
+ *     way. Flex / grid children are kept relative to the top-left; `executeWrite`'s
  *     layout pass places them.
  *   - flip: a mirror matrix (Penpot's resize modifier of -1 on one axis
  *     around the selection's centre, `flip-horizontal-selected`); a
@@ -26,7 +25,8 @@
  *   - copies: geometric attrs of a shape whose position relative to its
  *     copy root does not change are sent with `ignoreGeometry` so the copy is
  *     not marked as overridden (`calculate-ignore-tree` / `check-delta` in
- *     `data/workspace/modifiers.cljs`).
+ *     `data/workspace/modifiers.cljs`); on 2.21 the layers that only follow
+ *     the one edited are never marked (`logic/placement.cljc`).
  */
 import type { Change } from '@penpot-tools/penpot-model';
 import {
@@ -52,8 +52,9 @@ import {
 import { inComponentCopy, round2, type ShapeRecord } from '../apply/util.ts';
 import type { Uuid } from '../types.ts';
 import type { PlanContext } from './context.ts';
-import { scaleContent } from './scale-content.ts';
+import { scaleContent, scaledContentScale } from './scale-content.ts';
 import { hasLayout } from './tree.ts';
+import { isSwapped } from '../components/model.ts';
 import type { Anchor } from './types.ts';
 
 /**
@@ -188,11 +189,8 @@ export class GeometryEdit {
     this.set(id, this.withText(s, patch));
     if (!isContainer(s)) return;
     // A rigid motion (move, turn, mirror) carries the whole subtree as is; a
-    // board that is scaled passes it on through its children's constraints.
-    if (s.type === 'frame' && !isRigid(m)) {
-      this.propagateFrame(id, s, this.current(id));
-      return;
-    }
+    // scaled container passes it on through its children's constraints.
+    if (!isRigid(m)) return this.propagateResize(id, s, this.current(id));
     for (const child of this.ctx.children(id)) this.transformTree(child, m);
   }
 
@@ -232,11 +230,7 @@ export class GeometryEdit {
     }
     this.set(id, this.withText(s, patch, opts.fitText === true));
     const next = this.current(id);
-    if (s.type === 'frame') this.propagateFrame(id, s, next);
-    else if (s.type === 'group' || s.type === 'bool') {
-      const m = localMap(s, next);
-      for (const child of this.ctx.children(id)) this.transformTree(child, m);
-    }
+    if (isContainer(s)) this.propagateResize(id, s, next);
   }
 
   /**
@@ -270,7 +264,12 @@ export class GeometryEdit {
       const c = this.current(sid);
       const geo = transformShape(asStored(c), m);
       const sc = scaleContent(c as unknown as Rec, factor, origin);
-      this.set(sid, { ...geo, ...sc.patch });
+      const kept = this.ctx.v221 ? scaledContentScale(c as unknown as Rec, factor) : null;
+      this.set(sid, {
+        ...geo,
+        ...sc.patch,
+        ...(kept !== null || c['contentScale'] !== undefined ? { contentScale: kept } : {}),
+      });
       unbound.push(...sc.unbound.map((u) => `${this.ctx.describe(sid)} ${u}`));
       if (sc.unlinkedTypography) unlinked++;
       if (isContainer(c)) for (const k of this.ctx.children(sid)) visit(k);
@@ -291,21 +290,11 @@ export class GeometryEdit {
     const rOld = shapeRenderMatrix(asStored(oldParent));
     const rNew = shapeRenderMatrix(asStored(newParent));
     const rInv = invert(rOld) ?? matrix(1, 0, 0, 1, 0, 0);
-    const os = oldParent.selrect as unknown as { width: number; height: number };
-    const ns = newParent.selrect as unknown as { width: number; height: number };
-    const sameSize = Math.abs(os.width - ns.width) < 1e-9 && Math.abs(os.height - ns.height) < 1e-9;
     const c = this.current(id);
     // A move (or turn) needs no constraints: the child goes with the parent.
-    let ch = 'left';
-    let cv = 'top';
-    if (!sameSize) {
-      const inGroup = oldParent.type === 'group' || oldParent.type === 'bool';
-      const inFlow = hasLayout(oldParent) && c['layoutItemAbsolute'] !== true;
-      if (!inFlow) {
-        ch = (c['constraintsH'] as string | undefined) ?? (inGroup ? 'scale' : 'left');
-        cv = (c['constraintsV'] as string | undefined) ?? (inGroup ? 'scale' : 'top');
-      }
-    }
+    const [ch, cv] = closeSize(oldParent, newParent)
+      ? ['left', 'top']
+      : constraintsIn(oldParent, c);
     const m = multiply(rNew, constraintLocal(oldParent, newParent, c, rInv, ch, cv), rInv);
     if (subtree) return this.transformTree(id, m);
     const patch = isTranslation(m)
@@ -315,38 +304,24 @@ export class GeometryEdit {
   }
 
   /**
-   * Children of a board whose geometry went from `oldF` to `newF`. Walks
-   * through groups (their selrect is recomputed by reg-objects) down to the
-   * leaves and nested boards, each following its own constraints.
+   * The children of a container whose geometry went from `oldP` to `newP`,
+   * each through its own constraints (Penpot `calc-child-modifiers`; by
+   * default left/top in a board, scale in a group). A group's box is computed
+   * again from them by reg-objects.
    */
-  private propagateFrame(frameId: Uuid, oldF: ShapeRecord, newF: ShapeRecord): void {
-    const rOld = shapeRenderMatrix(asStored(oldF));
-    const rNew = shapeRenderMatrix(asStored(newF));
+  private propagateResize(id: Uuid, oldP: ShapeRecord, newP: ShapeRecord): void {
+    const rOld = shapeRenderMatrix(asStored(oldP));
+    const rNew = shapeRenderMatrix(asStored(newP));
     const rInv = invert(rOld) ?? matrix(1, 0, 0, 1, 0, 0);
-    const pure = multiply(rNew, rInv);
-    const os = oldF.selrect as unknown as { width: number; height: number };
-    const ns = newF.selrect as unknown as { width: number; height: number };
     // Same size: a rigid motion (move, or a turn from a parent), children follow exactly.
-    const sameSize = Math.abs(os.width - ns.width) < 1e-9 && Math.abs(os.height - ns.height) < 1e-9;
-    const layout = hasLayout(oldF);
-    const visit = (id: Uuid, viaGroup: boolean) => {
-      const c = this.current(id);
-      if (sameSize) return this.transformTree(id, pure);
-      if (c.type === 'group' || c.type === 'bool') {
-        for (const k of this.ctx.children(id)) visit(k, true);
-        return;
-      }
-      const inFlow = layout && !viaGroup && c['layoutItemAbsolute'] !== true;
-      const ch = inFlow
-        ? 'left'
-        : ((c['constraintsH'] as string | undefined) ?? (viaGroup ? 'scale' : 'left'));
-      const cv = inFlow
-        ? 'top'
-        : ((c['constraintsV'] as string | undefined) ?? (viaGroup ? 'scale' : 'top'));
-      const local = constraintLocal(oldF, newF, c, rInv, ch, cv);
-      this.transformTree(id, multiply(rNew, local, rInv));
-    };
-    for (const child of this.ctx.children(frameId)) visit(child, false);
+    const rigid = closeSize(oldP, newP) ? multiply(rNew, rInv) : undefined;
+    for (const child of this.ctx.children(id)) {
+      const [ch, cv] = constraintsIn(oldP, this.current(child));
+      const m =
+        rigid ??
+        multiply(rNew, constraintLocal(oldP, newP, this.current(child), rInv, ch, cv), rInv);
+      this.transformTree(child, m);
+    }
   }
 
   /**
@@ -369,47 +344,43 @@ export class GeometryEdit {
     const layout = hasLayout(before);
     const out: string[] = [];
     const STRETCH = new Set(['leftright', 'topbottom', 'scale', 'fill']);
-    const isVector = (s: ShapeRecord) => s.type === 'path' || s.type === 'bool';
+    /** A path, or a group of nothing else. */
+    const isVector = (s: ShapeRecord): boolean =>
+      s.type === 'path' ||
+      s.type === 'bool' ||
+      (s.type === 'group' &&
+        this.ctx.children(s.id as Uuid).every((k) => isVector(this.ctx.need(k))));
     /** A board drawn only with vectors (an imported svg). */
     const vectorBoard = (s: ShapeRecord): ShapeRecord[] | null => {
       if (s.type !== 'frame') return null;
       const kids = this.ctx.children(s.id as Uuid).map((k) => this.ctx.need(k));
-      return kids.length && kids.every((k) => isVector(k) || k.type === 'group') ? kids : null;
+      return kids.length && kids.every(isVector) ? kids : null;
     };
     const axes = [
       ['h', 'x', 'width', 'right', 'constraintsH', 'layoutItemHSizing', 'left'],
       ['v', 'y', 'height', 'bottom', 'constraintsV', 'layoutItemVSizing', 'top'],
     ] as const;
-    const visit = (cid: Uuid, viaGroup: boolean) => {
+    for (const cid of this.ctx.children(id)) {
       const c = this.ctx.need(cid);
-      if (c.type === 'group') {
-        for (const k of this.ctx.children(cid)) visit(k, true);
-        return;
-      }
-      const inFlow = layout && !viaGroup && c['layoutItemAbsolute'] !== true;
+      const inFlow = layout && c['layoutItemAbsolute'] !== true;
       const b0 = box(c);
       const b1 = box(this.current(cid));
       const why: string[] = [];
       for (const [, pos, dim, edge, cKey, sKey, start] of axes) {
         if (Math.abs(n[dim] - o[dim]) < 0.5) continue;
-        const mode = inFlow
-          ? String(c[sKey] ?? 'fix')
-          : String(c[cKey] ?? (viaGroup ? 'scale' : start));
+        const mode = inFlow ? String(c[sKey] ?? 'fix') : String(c[cKey] ?? start);
         const past = b1[pos] + b1[dim] - (n[pos] + n[dim]);
         const wasIn = b0[pos] + b0[dim] <= o[pos] + o[dim] + 0.5;
         const paths = vectorBoard(c);
         const stretches =
-          STRETCH.has(mode) &&
-          (!paths ||
-            paths.some((p) => STRETCH.has(String(p[cKey] ?? (p.type === 'group' ? '' : start)))));
+          STRETCH.has(mode) && (!paths || paths.some((p) => STRETCH.has(String(p[cKey] ?? start))));
         if (!inFlow && !STRETCH.has(mode) && mode !== edge && wasIn && past > 0.5)
           why.push(`constraint ${mode}: ${round2(past)}px past the ${edge} edge`);
         else if ((isVector(c) || paths) && !stretches && b0[dim] >= o[dim] / 2)
           why.push(`vector, keeps its ${round2(b0[dim])}px ${dim}`);
       }
       if (why.length) out.push(`${this.ctx.describe(cid)} (${why.join('; ')})`);
-    };
-    for (const k of this.ctx.children(id)) visit(k, false);
+    }
     return out;
   }
 
@@ -423,7 +394,15 @@ export class GeometryEdit {
     for (const id of ids) {
       const before = ctx.need(id);
       const patch = this.patches.get(id)!;
-      const ignoreGeom = inComponentCopy(before) && this.keepsPlaceInCopy(id);
+      const copy = inComponentCopy(before);
+      // 2.21 (`calculate-ignore-tree`): only the layer edited is an override,
+      // the ones that follow it keep following their main
+      const follows =
+        copy &&
+        ctx.v221 &&
+        ctx.ancestors(id).some((a) => this.patches.has(a)) &&
+        !this.resizesSwapped(id);
+      const ignoreGeom = copy && !follows && this.keepsPlaceInCopy(id);
       const ops = Object.entries(patch)
         .filter(([k, v]) => JSON.stringify(before[k] ?? null) !== JSON.stringify(v ?? null))
         // 2.21 reads "no flip" said another way as a flip override on a copy
@@ -432,6 +411,8 @@ export class GeometryEdit {
           type: 'set' as const,
           attr,
           val: val === undefined ? null : val,
+          // a token the scale unapplies is an override wherever it was
+          ...(follows && attr !== 'appliedTokens' ? { ignoreTouched: true } : {}),
           ...(ignoreGeom && isGeometricAttr(before, attr) ? { ignoreGeometry: true } : {}),
         }));
       if (ops.length)
@@ -473,6 +454,22 @@ export class GeometryEdit {
       } as Change);
     }
     return out;
+  }
+
+  /**
+   * 2.21 `author-resized-swapped-heads`: a swapped copy its board resizes has
+   * that size as its own (its component would give it its own again), unless a
+   * layout sizes it.
+   */
+  private resizesSwapped(id: Uuid): boolean {
+    const s = this.ctx.need(id);
+    if (!isSwapped(s)) return false;
+    const parent = this.ctx.shape(s.parentId as Uuid);
+    if (parent && hasLayout(parent) && s['layoutItemAbsolute'] !== true) return false;
+    const [a, b] = [s, this.current(id)].map(
+      (x) => x.selrect as unknown as { width: number; height: number },
+    );
+    return Math.abs(a!.width - b!.width) >= 0.01 || Math.abs(a!.height - b!.height) >= 0.01;
   }
 
   /** Penpot `check-delta` (2.19 to 2.21): same position (±1px), size and orientation in the copy. */
@@ -546,6 +543,21 @@ function scaleAxis(
   return [s, q0 - s * p0];
 }
 
+const closeSize = (a: ShapeRecord, b: ShapeRecord): boolean => {
+  const [p, q] = [a.selrect, b.selrect] as unknown as Array<{ width: number; height: number }>;
+  return Math.abs(p!.width - q!.width) < 1e-9 && Math.abs(p!.height - q!.height) < 1e-9;
+};
+
+/** The constraints `child` of `parent` resizes through, horizontal and vertical. */
+function constraintsIn(parent: ShapeRecord, child: ShapeRecord): [string, string] {
+  if (hasLayout(parent) && child['layoutItemAbsolute'] !== true) return ['left', 'top'];
+  const inGroup = parent.type !== 'frame';
+  return [
+    (child['constraintsH'] as string | undefined) ?? (inGroup ? 'scale' : 'left'),
+    (child['constraintsV'] as string | undefined) ?? (inGroup ? 'scale' : 'top'),
+  ];
+}
+
 function constraintAxis(kind: string): AxisMap {
   switch (kind) {
     case 'right':
@@ -557,8 +569,10 @@ function constraintAxis(kind: string): AxisMap {
     case 'topbottom':
       return (c0, c1, p0, p1, q0, q1) => {
         const n0 = c0 + (q0 - p0);
-        const n1 = Math.max(c1 + (q1 - p1), n0 + 0.01);
-        const s = (n1 - n0) / Math.max(c1 - c0, 1e-9);
+        const n1 = c1 + (q1 - p1);
+        // sides that crossed leave the length between them (2.20's WASM renderer mirrors it)
+        const length = Math.max(Math.abs(n1 - n0), 0.01);
+        const s = length / Math.max(c1 - c0, 1e-9);
         return [s, n0 - s * c0];
       };
     case 'scale':
@@ -646,18 +660,6 @@ export function selectionCenter(shapes: readonly ShapeRecord[]): { x: number; y:
     }
   }
   return { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
-}
-
-/** Page-space matrix taking shape `a` (old) to `b` (new) scaled per local axis. */
-function localMap(a: ShapeRecord, b: ShapeRecord): Matrix {
-  const rOld = shapeRenderMatrix(asStored(a));
-  const rNew = shapeRenderMatrix(asStored(b));
-  const rInv = invert(rOld) ?? matrix(1, 0, 0, 1, 0, 0);
-  const o = a.selrect as unknown as { x: number; y: number; width: number; height: number };
-  const n = b.selrect as unknown as { x: number; y: number; width: number; height: number };
-  const [sx, tx] = scaleAxis(o.x, o.x + o.width, o.x, o.x + o.width, n.x, n.x + n.width);
-  const [sy, ty] = scaleAxis(o.y, o.y + o.height, o.y, o.y + o.height, n.y, n.y + n.height);
-  return multiply(rNew, matrix(sx, 0, 0, sy, tx, ty), rInv);
 }
 
 export function centerOf(s: ShapeRecord): { x: number; y: number } {

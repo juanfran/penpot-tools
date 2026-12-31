@@ -82,18 +82,23 @@ import {
   type ShapeRecord,
 } from './model.ts';
 import {
+  contentFactor,
   flipDifference,
   flipsOf,
+  frameInParent,
   frameOf,
+  frameOn,
   inFrame,
   mirrored,
   mirrorOf,
   ownTurnDifference,
   resetFrame,
   turned,
+  withContentScale,
   type Flips,
   type Frame,
 } from './placement.ts';
+import { authoredConstraints, constraintKept, constraintSize, sizedLike, sizeOf } from './sized.ts';
 import { CONSTRAINT_ATTRS, setSwapRef, takeConstraints, takePosition } from './swap-position.ts';
 import { textChangeValue } from './text.ts';
 import { remapGridCells } from '../layout/grid-cells.ts';
@@ -157,6 +162,7 @@ export function attrEqual(attr: string, origin: Rec, dest: Rec): boolean {
   if (attr === 'constraintsH') return (a ?? 'left') === (b ?? 'left');
   if (attr === 'constraintsV') return (a ?? 'top') === (b ?? 'top');
   if (attr === 'flipX' || attr === 'flipY') return !!a === !!b;
+  if (attr === 'contentScale') return closeNum(a ?? 1, b ?? 1);
   return false;
 }
 
@@ -231,17 +237,24 @@ interface SyncCtx {
   rootMain: ShapeRecord;
   initialRoot: boolean;
   reset: boolean;
+  /** update-main: the main takes the copy's values. */
+  toMain?: boolean;
+  /** Mains that take their layout in this update-main: it pushes nothing of their children yet (2.21). */
+  newLayouts?: Set<Uuid>;
   /**
    * The main's shape as it was before the write (in-file sync only): a copy
    * text whose content the copy overrode is rewritten only when its main's
    * text changed.
    */
-  before?: (mainId: Uuid) => ShapeRecord | undefined;
+  before?: Objects;
   /** How the copy's root carries the main, and carried it before the write. */
   frame: Frame;
   frameBefore?: Frame;
   /** What the layers above add, outermost first: a flip of their own, or the main's in a layer that keeps its place. */
   turns: readonly Turn[];
+  /** How many times bigger the copy shows the main's content (2.21), now and before the write. */
+  content: number;
+  contentBefore: number;
 }
 
 interface Turn {
@@ -253,12 +266,13 @@ interface Turn {
 
 /** `main` where it goes in the copy (`before`: where it went before the write). */
 function reposition(ctx: SyncCtx, main: ShapeRecord, before = false): ShapeRecord {
-  const root = before ? ctx.before!(ctx.rootMain.id as Uuid)! : ctx.rootMain;
   const frame = before ? ctx.frameBefore! : ctx.frame;
-  return ctx.turns.reduce(
+  const root = frame.main ?? (before ? ctx.before![ctx.rootMain.id as Uuid]! : ctx.rootMain);
+  const placed = ctx.turns.reduce(
     (s, t) => turned(s, before ? t.before : t.now),
     inFrame(main, root, frame),
   );
+  return withContentScale(placed, before ? ctx.contentBefore : ctx.content);
 }
 
 /** The flips of `main` there. */
@@ -272,7 +286,7 @@ function expectedFlips(ctx: SyncCtx, main: ShapeRecord, before = false): Flips {
 
 /** `main` before the write, when it can be placed as it was. */
 const mainBefore = (ctx: SyncCtx, main: ShapeRecord): ShapeRecord | undefined =>
-  ctx.frameBefore && ctx.before?.(main.id as Uuid);
+  ctx.frameBefore && ctx.before?.[main.id as Uuid];
 
 function groupParents(objects: Objects, id: Uuid): Uuid[] {
   return parentsOf(objects, id)
@@ -297,6 +311,18 @@ function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
   const prior = omit ? priorOrigin(ctx, main, dest, touched) : undefined;
   const ops: ObjOperation[] = [];
   for (const attr of updatableAttrs(b.v221)) {
+    // the main keeps its letters: its glyphs move with its box (`withMainValues`)
+    if (ctx.toMain && b.v221 && attr === 'positionData' && !('positionData' in origin)) continue;
+    // a text resized with its board was measured in no main: its own glyphs hold in the same box
+    if (
+      b.v221 &&
+      omit &&
+      attr === 'positionData' &&
+      !origin[attr] &&
+      attrEqual('selrect', origin, dest) &&
+      deepEqual(origin['content'], dest['content'])
+    )
+      continue;
     // a swapped copy takes them from its position (`takeConstraints`)
     if (omit && swappedHead && CONSTRAINT_ATTRS.includes(attr)) continue;
     // the main's flip mirrors a geometry of its own (`syncRec`), flags included
@@ -318,16 +344,22 @@ function updateAttrs(ctx: SyncCtx, inst: ShapeRecord, main: ShapeRecord): void {
     // own editing stored), a hugging copy reset to its main's size for the
     // layout to put back, and the copy listed as synced for nothing.
     if (prior && attrEqual(attr, origin, prior)) continue;
-    const val = resetPos
-      ? null
-      : textChange
-        ? b.v221
-          ? mergeOverrides(dest['content'] as Rec, origin['content'] as Rec, textOverrides(touched))
-          : keepOwnLeafAttrs(
-              textChangeValue(dest['content'] as Rec, origin['content'] as Rec, touched),
-              dest['content'] as Rec,
-            )
-        : origin[attr];
+    // glyphs scaled by a factor are only close: measured again
+    const val =
+      resetPos || (attr === 'positionData' && ctx.content !== 1)
+        ? null
+        : textChange
+          ? b.v221
+            ? mergeOverrides(
+                dest['content'] as Rec,
+                origin['content'] as Rec,
+                textOverrides(touched),
+              )
+            : keepOwnLeafAttrs(
+                textChangeValue(dest['content'] as Rec, origin['content'] as Rec, touched),
+                dest['content'] as Rec,
+              )
+          : origin[attr];
     if (deepEqual(val ?? null, dest[attr] ?? null)) continue;
     // `text-change-value` drops the editor's draft `key`s: the same content
     // without them is no change (Penpot rewrites it and resets the text's
@@ -701,11 +733,11 @@ const MIRRORED_ATTRS = [
  * main's flip in place; the layers under it keep to its corner, as they keep
  * to the main's.
  */
-function takeFlip(ctx: SyncCtx, main: ShapeRecord, before: ShapeRecord, isRoot: boolean): SyncCtx {
+function takeFlip(ctx: SyncCtx, main: ShapeRecord, before: ShapeRecord): SyncCtx {
   const { b, pageId } = ctx;
   const id = before.id as Uuid;
   const cur = b.shape(pageId, id)!;
-  const flips = isRoot ? flipsOf(main) : expectedFlips(ctx, main);
+  const flips = expectedFlips(ctx, main);
   const diff = ownTurnDifference(flipDifference(flipsOf(cur), flips));
   if (anyFlip(diff)) {
     const next = mirrored(cur, diff);
@@ -731,6 +763,61 @@ function takeFlip(ctx: SyncCtx, main: ShapeRecord, before: ShapeRecord, isRoot: 
   return { ...ctx, turns: [...ctx.turns, turn] };
 }
 
+const sameSize = (a: ShapeRecord, b: ShapeRecord): boolean =>
+  closeNum(sizeOf(a).width, sizeOf(b).width) && closeNum(sizeOf(a).height, sizeOf(b).height);
+
+/** How far `at` is from where its main goes. */
+const apart = (at: ShapeRecord, placed: ShapeRecord) => {
+  const [p, q] = [selrectXY(placed), selrectXY(at)];
+  return { x: q.x - p.x, y: q.y - p.y };
+};
+
+/**
+ * How far the layout of the copy moved `group`: its box also follows what the
+ * copy did to a layer in it, so one that keeps to its main tells.
+ */
+function groupShift(
+  ctx: SyncCtx,
+  group: ShapeRecord,
+  mains: Objects,
+): { x: number; y: number } | undefined {
+  for (const id of childIds(group)) {
+    const s = ctx.b.shape(ctx.pageId, id);
+    const main = s?.shapeRef ? mains[s.shapeRef as Uuid] : undefined;
+    const was = main && mainBefore(ctx, main);
+    if (!s || !was || hasSwapGroup(s) || touchedOf(s).includes('geometry-group')) continue;
+    const shift =
+      s.type === 'group' || s.type === 'bool'
+        ? groupShift(ctx, s, mains)
+        : apart(s, reposition(ctx, was, true));
+    if (shift) return shift;
+  }
+  return undefined;
+}
+
+/** The layers under one that is not where its main puts it (`before`: was not), as far from theirs. */
+function shifted(
+  ctx: SyncCtx,
+  main: ShapeRecord,
+  before: ShapeRecord,
+  after: ShapeRecord,
+  mains: Objects,
+): SyncCtx {
+  const was = mainBefore(ctx, main);
+  let now = apart(after, reposition(ctx, main));
+  let then = was ? apart(before, reposition(ctx, was, true)) : now;
+  if (after.type === 'group' || after.type === 'bool')
+    now = then = groupShift(ctx, after, mains) ?? { x: 0, y: 0 };
+  if ([now.x, now.y, then.x, then.y].every((v) => closeNum(v, 0))) return ctx;
+  const turn: Turn = {
+    now: translate(now.x, now.y),
+    before: translate(then.x, then.y),
+    flips: NO_FLIP,
+    flipsBefore: NO_FLIP,
+  };
+  return { ...ctx, turns: [...ctx.turns, turn] };
+}
+
 /**
  * Penpot `generate-sync-shape-direct-recursive`. `parentChange`: the parent
  * of `inst` before and after this sync (absent for the head).
@@ -738,8 +825,8 @@ function takeFlip(ctx: SyncCtx, main: ShapeRecord, before: ShapeRecord, isRoot: 
 function syncRec(
   above: SyncCtx,
   inst: ShapeRecord,
-  main: ShapeRecord,
-  mainCC: ComponentContainer,
+  mainShape: ShapeRecord,
+  mainContainer: ComponentContainer,
   parentChange?: readonly [ShapeRecord, ShapeRecord],
 ): void {
   const { b, pageId } = above;
@@ -749,13 +836,59 @@ function syncRec(
   const ownFlip = b.v221 && omit && touchedOf(inst).includes('flip-group');
   const isRoot = inst.id === above.rootInst.id;
   let ctx = above;
-  if (ownFlip && !geometryKept && !isRoot) {
+  let main = mainShape;
+  let mainCC = mainContainer;
+  /** From here on `main` is the one that `like` shows, as large and as turned. */
+  const takePlace = (like: ShapeRecord) => {
+    const authored = authoredConstraints(b.objects(pageId), before);
+    const was = mainBefore(ctx, main);
+    const objects = sizedLike(
+      mainCC.objects,
+      main,
+      sizeOf(like),
+      authored,
+      // the mains are already as big as the layer above shows them
+      contentFactor(like, main) / above.content,
+    );
+    main = objects[main.id as Uuid]!;
+    mainCC = { ...mainCC, objects };
+    ctx = { ...ctx, frame: frameOn(like, main), turns: [] };
+    if (!was) return;
+    ctx.before = sizedLike(
+      ctx.before!,
+      was,
+      sizeOf(before),
+      authored,
+      contentFactor(before, was) / above.contentBefore,
+    );
+    ctx.frameBefore = frameOn(before, ctx.before[was.id as Uuid]!);
+  };
+  const boundSize =
+    b.v221 &&
+    omit &&
+    !geometryKept &&
+    !isRoot &&
+    constraintKept(inst, main, b.shape(pageId, inst.parentId as Uuid));
+  if (boundSize) {
+    if (parentChange)
+      followParent(b, pageId, inst.id as Uuid, parentChange[0], parentChange[1], {
+        subtree: false,
+      });
+    const cur = structuredClone(b.shape(pageId, inst.id as Uuid)!);
+    const flips = ownTurnDifference(flipDifference(flipsOf(cur), expectedFlips(ctx, main)));
+    takePlace(ownFlip ? cur : mirrored(cur, flips));
+  } else if (ownFlip && !geometryKept && !isRoot) {
     // its flip is on top of its parent's
     if (parentChange && anyFlip(flipDifference(flipsOf(parentChange[0]), flipsOf(parentChange[1]))))
       followParent(b, pageId, inst.id as Uuid, parentChange[0], parentChange[1], {
         subtree: false,
       });
     ctx = withOwnFlip(above, main, before, b.shape(pageId, inst.id as Uuid)!);
+  }
+  if (b.v221 && geometryKept) {
+    const was = mainBefore(ctx, main);
+    const content = contentFactor(before, main);
+    ctx = { ...ctx, content, contentBefore: was ? contentFactor(before, was) : content };
   }
   updateAttrs(ctx, b.shape(pageId, inst.id as Uuid)!, main);
   // A kept geometry override follows what the sync does to its parent:
@@ -768,8 +901,19 @@ function syncRec(
     followParent(b, pageId, inst.id as Uuid, parentChange[0], parentChange[1], { subtree: false });
   }
   if (b.v221 && geometryKept && !ownFlip && !(isRoot && isSwapped(inst)))
-    ctx = takeFlip(above, main, before, isRoot);
+    ctx = takeFlip(ctx, main, before);
   const after = structuredClone(b.shape(pageId, inst.id as Uuid)!);
+  if (b.v221 && geometryKept) takePlace(after);
+  else if (omit && !geometryKept && !boundSize && !isRoot) {
+    // The layout of the copy may have moved or resized this layer, which takes
+    // nothing when its main did not change: what it holds goes where it is.
+    const was = mainBefore(ctx, main);
+    const resized =
+      !sameSize(after, reposition(ctx, main)) ||
+      (!!was && !sameSize(before, reposition(ctx, was, true)));
+    if (inst.type === 'frame' && resized) takePlace(after);
+    else ctx = shifted(ctx, main, before, after, mainCC.objects);
+  }
   // Where the sync leaves `inst` relative to where the main puts it.
   const mainAt = selrectXY(reposition(ctx, main));
   const gap = { x: selrectXY(after).x - mainAt.x, y: selrectXY(after).y - mainAt.y };
@@ -911,8 +1055,22 @@ export function syncShapeDirect(
   const objects = b.objects(pageId);
   const inst = objects[headId];
   if (!inst || !inCopy(inst) || !isInstanceHead(inst)) return false;
-  const ref = (reset ? findRefShape : findContentRef)(libs, objects, inst, includeDeleted);
-  if (!ref) return false;
+  const found = (reset ? findRefShape : findContentRef)(libs, objects, inst, includeDeleted);
+  if (!found) return false;
+  const inSize = (main: ShapeRecord, mains: Objects): Objects => {
+    if (!b.v221 || reset || touchedOf(inst).includes('geometry-group')) return mains;
+    const size = constraintSize(inst, main, objects[inst.parentId as Uuid]);
+    return size ? sizedLike(mains, main, size, authoredConstraints(objects, inst)) : mains;
+  };
+  const mains = inSize(found.shape, found.container.objects);
+  const ref = {
+    shape: mains[found.shape.id as Uuid]!,
+    container: { ...found.container, objects: mains },
+  };
+  const frameFor = (main: ShapeRecord, mains: Objects) =>
+    b.v221
+      ? frameInParent(inst, main, objects[inst.parentId as Uuid], mains[main.parentId as Uuid])
+      : frameOf(inst, main, false);
   const ctx: SyncCtx = {
     b,
     pageId,
@@ -930,15 +1088,20 @@ export function syncShapeDirect(
             ? undefined
             : ref.container.objects[ref.shape.parentId as Uuid],
         )
-      : frameOf(inst, ref.shape, b.v221),
+      : frameFor(ref.shape, ref.container.objects),
     turns: [],
+    content: 1,
+    contentBefore: 1,
   };
   const mainPage = ref.container.pageId;
   if (before && mainPage && ref.container.file.id === before.id) {
     const objects = before.data.pagesIndex[mainPage]?.objects as unknown as Objects | undefined;
-    ctx.before = (id) => objects?.[id];
-    const root = ctx.before(ref.shape.id as Uuid);
-    if (root) ctx.frameBefore = frameOf(structuredClone(inst), root, b.v221);
+    if (objects) ctx.before = objects;
+    const root = objects?.[ref.shape.id as Uuid];
+    if (root) {
+      ctx.before = inSize(root, objects!);
+      ctx.frameBefore = frameFor(ctx.before[root.id as Uuid]!, objects!);
+    }
   }
   syncRec(ctx, inst, ref.shape, ref.container);
   return true;
@@ -1428,7 +1591,8 @@ export function touchComponents(
  * Penpot `generate-sync-shape-inverse` (logic/libraries.cljc), the editor's
  * "Update main component" (`update-component`): the copy's values (every
  * synced attribute and token binding, geometry relative to the roots, not
- * only what it overrode) go into its main, layer by layer through
+ * only what it overrode; from 2.21 only what it overrode, and where its layers
+ * are: `withMainValues`) go into its main, layer by layer through
  * `shapeRef`; the copy's overrides are cleared (`touched` reset,
  * `remoteSynced` cleared, as Penpot does from a component root); a main
  * layer inside a nested copy takes the copy's overrides as its own (Penpot
@@ -1577,8 +1741,12 @@ function inverseInto(
     rootMain: inst,
     initialRoot: true,
     reset: true,
+    toMain: true,
+    newLayouts: new Set(),
     frame: { at: selrectXY(cc.root), flips: NO_FLIP },
     turns: [],
+    content: 1,
+    contentBefore: 1,
   };
   const notes: StructureNotes = {
     added: [],
@@ -1594,7 +1762,9 @@ function inverseInto(
   // the copy's own name renames the component, cleaned as Penpot does
   if (touchedOf(inst).includes('name-group')) {
     if (comp.variantId)
-      notes.left.push(`its name "${String(inst.name)}" (a variant's name is its set's)`);
+      notes.left.push(
+        `its name "${String(inst.name)}" (a variant's name is its set's; the copy keeps it)`,
+      );
     else {
       const clean = cleanPath(String(inst.name));
       const [path, name] = splitGroupName(clean);
@@ -1661,17 +1831,26 @@ function inverseRec(
   read.push(inst.id as Uuid);
   const mainNow = b.shape(ctx.pageId, main.id as Uuid)!;
   // origin = the copy, dest = the main (update-attrs with omit-touched? false)
-  updateAttrs(ctx, mainNow, copyNow);
+  const from = b.v221 ? withMainValues(copyNow, mainNow) : copyNow;
+  // a variant is named as its set: the copy keeps the name it has as its own
+  const keepsName = inst.id === ctx.rootMain.id && mainNow['variantId'] !== undefined;
+  if (b.v221 && copyNow['layout'] && !mainNow['layout']) ctx.newLayouts!.add(main.id as Uuid);
+  updateAttrs(ctx, mainNow, keepsName ? { ...from, name: mainNow.name } : from);
+  pushLayoutChildren(ctx, cb, copyPage, mainNow, copyNow);
   // change-touched: the copy loses its overrides, a nested main layer takes them
   const copyOps: ObjOperation[] = [];
-  if (touchedOf(copyNow).length) copyOps.push({ type: 'set-touched', touched: null });
+  const kept = keepsName
+    ? touchedOf(copyNow).filter((g) => g === 'name-group')
+    : b.v221 && inst.id !== ctx.rootMain.id
+      ? unpushedGroups(ctx, mainNow, copyNow)
+      : [];
+  const pushed = touchedOf(copyNow).filter((g) => !kept.includes(g));
+  if (pushed.length) copyOps.push({ type: 'set-touched', touched: kept.length ? kept : null });
   if (copyNow.shapeRef && (copyNow.remoteSynced ?? null) !== null)
     copyOps.push({ type: 'set-remote-synced', remoteSynced: null });
   if (copyOps.length) cb.ops(copyPage, inst.id as Uuid, copyOps);
   if (mainNow.shapeRef) {
-    const union = copyNow.remoteSynced
-      ? []
-      : [...new Set([...touchedOf(mainNow), ...touchedOf(copyNow)])];
+    const union = copyNow.remoteSynced ? [] : [...new Set([...touchedOf(mainNow), ...pushed])];
     if (union.sort().join('|') !== [...touchedOf(mainNow)].sort().join('|'))
       b.ops(ctx.pageId, main.id as Uuid, [
         { type: 'set-touched', touched: union.length ? union : null },
@@ -1758,6 +1937,99 @@ function inverseRec(
       cm = cm.filter((x) => x.id !== m2.id);
     }
   }
+}
+
+/** Groups that place a layer in its parent: a copy's own placement always goes up. */
+const PLACEMENT_GROUPS: ReadonlySet<string> = new Set([
+  'geometry-group',
+  'flip-group',
+  'constraints-group',
+  ...LAYOUT_CHILD_ATTRS.map((a) => resolveSyncGroup('rect', a)!),
+]);
+
+/**
+ * 2.21 `with-main-values`: the copy with its main's values in the groups it
+ * does not override (its placement aside). It only shows those, maybe from an
+ * older main or with this file's token values, so they are not pushed.
+ */
+function withMainValues(inst: ShapeRecord, main: ShapeRecord): ShapeRecord {
+  const table = syncAttrs(true);
+  const touched = touchedOf(inst);
+  const out: Rec = { ...inst };
+  const tokens = new Set<string>();
+  for (const attr of Object.keys(table)) {
+    const group = resolveSyncGroup(inst.type, attr, table);
+    if (!group || touched.includes(group) || PLACEMENT_GROUPS.has(group)) continue;
+    if (main[attr] === undefined) delete out[attr];
+    else out[attr] = main[attr];
+    for (const t of tokenAttrsOf(attr)) tokens.add(t);
+  }
+  if (inst.type === 'text') {
+    const own = textOverrides(touched);
+    if (touched.includes('content-group') && inst['content'] && main['content'])
+      out['content'] = mergeOverrides(
+        inst['content'] as unknown as Rec,
+        main['content'] as unknown as Rec,
+        own,
+      );
+    for (const t of Object.keys(TOKEN_TEXT_GROUPS)) {
+      if (tokenStyles(t).some((g) => own.has(g))) tokens.delete(t);
+      else tokens.add(t);
+    }
+    // glyphs laid out with the letters pushed, or none: measured again
+    if (deepEqual(out['content'], main['content'])) delete out['positionData'];
+    else
+      out['positionData'] = deepEqual(out['content'], inst['content'])
+        ? (inst['positionData'] ?? null)
+        : null;
+  }
+  const applied = { ...((inst['appliedTokens'] as Rec | undefined) ?? {}) };
+  const theirs = (main['appliedTokens'] as Rec | undefined) ?? {};
+  for (const t of tokens) {
+    if (theirs[t] === undefined) delete applied[t];
+    else applied[t] = theirs[t];
+  }
+  out['appliedTokens'] = applied;
+  return out as ShapeRecord;
+}
+
+/**
+ * The layout attributes of the children of a layout go up with it (Penpot
+ * `update-flex-child-main-attrs`; every layout in 2.21, `update-layout-children`):
+ * its own sizing when it hugs or is fixed, then each child's sizing, limits,
+ * margins and alignment.
+ */
+function pushLayoutChildren(
+  ctx: SyncCtx,
+  cb: PlanBuilder,
+  copyPage: Uuid,
+  main: ShapeRecord,
+  copy: ShapeRecord,
+): void {
+  const { b, pageId } = ctx;
+  if (main['layout'] !== 'flex' && !(b.v221 && main['layout'])) return;
+  if (ctx.newLayouts!.has(main.id as Uuid)) return;
+  const sizing = ['layoutItemHSizing', 'layoutItemVSizing'].filter(
+    (k) => copy[k] === 'auto' || copy[k] === 'fix',
+  );
+  propagate(ctx, b.shape(pageId, main.id as Uuid)!, copy, sizing);
+  for (const id of childIds(copy)) {
+    const child = cb.shape(copyPage, id);
+    if (!child || hasSwapGroup(child) || getSwapSlot(child)) continue;
+    if (!childIds(main).includes(child.shapeRef as Uuid)) continue;
+    propagate(ctx, b.shape(pageId, child.shapeRef as Uuid)!, child, LAYOUT_CHILD_ATTRS);
+  }
+}
+
+/**
+ * 2.21: the layout child groups a copy layer overrides whose main has no
+ * layout around it: nothing pushes them, so the copy keeps them as its own.
+ */
+function unpushedGroups(ctx: SyncCtx, main: ShapeRecord, copy: ShapeRecord): string[] {
+  const parent = main.parentId as Uuid;
+  if (ctx.b.shape(ctx.pageId, parent)?.['layout'] && !ctx.newLayouts!.has(parent)) return [];
+  const items = new Set<string>(LAYOUT_CHILD_ATTRS.map((a) => resolveSyncGroup('rect', a)!));
+  return touchedOf(copy).filter((g) => items.has(g));
 }
 
 /** What update-main did to the main's structure, for its warning. */

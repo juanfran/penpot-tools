@@ -77,7 +77,8 @@ value…) and list in `warnings` what they could not reproduce.
 `planUpdateMain` is Penpot's "Update main component"
 (`generate-sync-shape-inverse`): every synced attribute and token binding of
 the copy (geometry relative to the roots) goes into the main, layer by layer
-through `shapeRef`; the copy's `touched` is reset and its `remoteSynced`
+through `shapeRef` (from 2.21 only what the copy overrides, plus where its
+layers are: `withMainValues`); the copy's `touched` is reset and its `remoteSynced`
 cleared (from a component root, as Penpot); a main layer inside a nested copy
 takes the copy's touched groups (`copy-touched?`); a touched name renames the
 component (cleaned; not for a variant). The main's other copies follow
@@ -150,14 +151,19 @@ not see them. So `isPenpot221File` (the migration in the file's own
 `migrations`; `PlanBuilder.v221`) decides what the planners and the applier
 write, per file. Layers are read by what they hold, in either format.
 
-|                               | 2.19 / 2.20                                             | 2.21                                                                                                                                              |
-| ----------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| swapped copy                  | `swap-slot-<id>`, `shapeRef` → its own component's main | `swap-group`, `shapeRef` → the main's child it replaces, its position (`swap-position.ts`, `findContentRef`); its component's own again: no group |
-| constraints of a swapped copy | its own component's                                     | its position's, unless it overrides them (`takeConstraints`)                                                                                      |
-| swap in a main                | a slot too                                              | no group: only a nested copy inside a copy is swapped                                                                                             |
-| text override                 | `text-content-text` / `-attribute` / `-structure`       | `text-content-text` and one group per style (`text-content-size`, `-fills`, …), always with `content-group` (`apply/text-overrides.ts`)           |
-| flip                          | not synced                                              | `flip-group`; a flip in place overrides nothing else                                                                                              |
-| reset a swap                  | resets the copy that holds it                           | the swapped copy alone takes its position's component back, same id                                                                               |
+|                               | 2.19 / 2.20                                              | 2.21                                                                                                                                                                                           |
+| ----------------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| swapped copy                  | `swap-slot-<id>`, `shapeRef` → its own component's main  | `swap-group`, `shapeRef` → the main's child it replaces, its position (`swap-position.ts`, `findContentRef`); its component's own again: no group                                              |
+| constraints of a swapped copy | its own component's                                      | its position's, unless it overrides them (`takeConstraints`)                                                                                                                                   |
+| swap in a main                | a slot too                                               | no group: only a nested copy inside a copy is swapped                                                                                                                                          |
+| text override                 | `text-content-text` / `-attribute` / `-structure`        | `text-content-text` and one group per style (`text-content-size`, `-fills`, …), always with `content-group` (`apply/text-overrides.ts`)                                                        |
+| flip                          | not synced                                               | `flip-group`; a flip in place overrides nothing else                                                                                                                                           |
+| update-main                   | everything the copy shows                                | what the copy overrides; not ported: a size it overrides also fixes the main's fill / hug sizing there (`pushed-size-sizing`)                                                                  |
+| a colour or typography sync   | an override of the copy                                  | no override                                                                                                                                                                                    |
+| equally near variants         | a switch takes the last of the set                       | the first                                                                                                                                                                                      |
+| reset a swap                  | resets the copy that holds it                            | the swapped copy alone takes its position's component back, same id                                                                                                                            |
+| copy moved, resized or turned | every layer that changes against its root is an override | only the layer edited (`GeometryEdit.commit`); a sync puts the others where the main's would be, resized the same way (`sized.ts`), a nested copy turned as its plain parent (`frameInParent`) |
+| scaled with its content       | the factor is not kept                                   | `contentScale` in each layer (geometry group): what the main changes later reaches the copy at its scale (`contentFactor`, `placement.ts`)                                                     |
 
 The turn or flip of a layer, or of a whole copy, is an override in every
 version (Penpot `check-delta`, on the copy root's own axes). A sync places what
@@ -197,6 +203,9 @@ backend leaves the copies stale, revn unchanged after opening). So
   layout pass puts it back, children included: without this, every sync
   (any main edit, a theme switch) pushed kept shapes away by the gap between
   copy and main;
+- a layer that takes nothing (its main did not change) stays where the copy's
+  layout put it, at the size it gave it: what changes inside it is placed from
+  there (`shifted`, `takePlace` in sync.ts), not from the copy's root;
 - applied tokens follow the attr they bind (Penpot `generate-update-tokens`,
   `shape-attr->token-attrs`): a main's new, changed or removed binding
   reaches every copy whose group for that attr is untouched;
@@ -323,7 +332,7 @@ PENPOT_CONFORMANCE=1 npx vitest run src/components/conformance
   [`docs/penpot-deviations.md`](../../../../docs/penpot-deviations.md). A plain
   `planSwap` (no `keepTouched`) stays the editor's swap panel.
 - `planOverride` `width` / `height` resize through the engine's
-  `GeometryEdit`: children follow their constraints (groups scale, flex /
+  `GeometryEdit`: children follow their constraints (a group's scale by default, flex /
   grid items are laid out again by the layout pass). `color` (CSS colour or
   colour token name) recolours every visible stroke and solid fill of the
   vector layers (path, bool, rect, ellipse; hidden ones too) of the layer

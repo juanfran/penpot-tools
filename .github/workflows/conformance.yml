@@ -120,7 +120,10 @@ jobs:
       - name: Install the Clojure CLI
         if: steps.devfront.outputs.cache-hit != 'true'
         run: curl -fsSL --retry 3 https://github.com/clojure/brew-install/releases/download/1.12.8.1686/linux-install.sh | sudo bash
+      # The runner's own CLI: the devenv image (the default) is over 5 GB.
       - name: Development frontend for the editor oracle
+        env:
+          PENPOT_DEV_FRONTEND_CLOJURE: clojure
         run: pnpm penpot:docker dev-frontend
       - name: Save the development frontend build
         if: steps.devfront.outputs.cache-hit != 'true'

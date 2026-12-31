@@ -960,7 +960,10 @@ export function declToTailwind(prop: string, value: string): string | null {
       if (v === 'inline') return 'inline';
       if (v === 'inline-flex') return 'inline-flex';
       if (v === 'none') return 'hidden';
+      if (v === 'list-item') return 'list-item';
       return arb(prop, v);
+    case 'list-style-type':
+      return v === 'disc' || v === 'none' ? `list-${v}` : arb(prop, v);
     case 'position':
       return ['static', 'relative', 'absolute', 'fixed', 'sticky'].includes(v) ? v : arb(prop, v);
     case 'top':

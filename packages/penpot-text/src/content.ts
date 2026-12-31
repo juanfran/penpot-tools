@@ -264,6 +264,7 @@ export function buildTextContent(model: TextModel, opts: BuildTextOptions = {}):
       key: key(),
       textAlign: p.align ?? 'left',
       textDirection: p.direction === 'rtl' ? 'rtl' : 'ltr',
+      ...(p.bullet ? { listStyleType: 'disc' as const } : {}),
       lineHeight: lineHeight === undefined ? PENPOT_TEXT_DEFAULTS.lineHeight : num(lineHeight),
       ...textAttrs(first, catalog, []),
       children: leaves,

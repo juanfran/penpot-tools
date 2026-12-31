@@ -344,6 +344,13 @@ texts; the SVG renderer does neither. Propagation is the engine's for both
 (until nothing moves); either editor can stop one update short of that
 when a fill board's hugging parent grows ([deviations](penpot-deviations.md#layout)).
 
+Penpot 2.21 changed rules of both layouts: min / max on a board that fits its
+content, `%` and `0fr` tracks, a grid that fills a grid cell, `space-between`
+with one track or line, `simple` paddings and margins (the first two values in
+WASM too) and children pinned to both sides of a board narrower than them. A
+file in its format is laid out by them (`ReflowOptions.v221`), an older one by
+the old ones; `limitCases` of the oracle suite runs on both.
+
 Gradients follow the same choice: the two renderers draw an angled linear
 gradient differently on a non-square box (SVG in the unit box, WASM in
 pixels), so markup import / patch store it for the user's renderer

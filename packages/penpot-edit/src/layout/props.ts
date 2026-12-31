@@ -6,7 +6,8 @@
  * `common/render_wasm/serializers.cljs`):
  *
  * - paddings and margins are read side by side (`p1..p4`, `m1..m4`), the
- *   `simple`/`multiple` type is not consulted;
+ *   `simple`/`multiple` type is not consulted (2.21 reads them by type, as
+ *   the CLJS layout below: `v221`);
  * - nil `justify-content` / `align-content` are `stretch`, nil
  *   `align-items` / `justify-items` are `start`, nil sizing is `fix`,
  *   nil wrap is `nowrap`;
@@ -110,12 +111,17 @@ export function storedPadding(s: ShapeRecord): Sides {
   };
 }
 
-export function containerProps(s: ShapeRecord, renderer: EditorRenderer = 'wasm'): ContainerProps {
+/** `v221`: the file is in the 2.21 format (`isPenpot221File`), laid out as that version does. */
+export function containerProps(
+  s: ShapeRecord,
+  renderer: EditorRenderer = 'wasm',
+  v221 = false,
+): ContainerProps {
   const gap = (s['layoutGap'] as Rec | undefined) ?? {};
   const kind = layoutKind(s) ?? 'flex';
   const cljs = renderer === 'svg';
   const padding = storedPadding(s);
-  if (cljs && s['layoutPaddingType'] === 'simple') {
+  if ((cljs || v221) && s['layoutPaddingType'] === 'simple') {
     padding.bottom = padding.top;
     padding.left = padding.right;
   }
@@ -135,12 +141,17 @@ export function containerProps(s: ShapeRecord, renderer: EditorRenderer = 'wasm'
   };
 }
 
-export function itemProps(s: ShapeRecord, renderer: EditorRenderer = 'wasm'): ItemProps {
+export function itemProps(
+  s: ShapeRecord,
+  renderer: EditorRenderer = 'wasm',
+  v221 = false,
+): ItemProps {
   const m = (s['layoutItemMargin'] as Rec | undefined) ?? {};
   const sizing = (v: unknown): Sizing => (v === 'fill' || v === 'auto' ? v : 'fix');
-  // WASM (`set-layout-data`): m1..m4 as stored, `simple` or not; CLJS
-  // (`child-margins`): anything but `multiple` is [m1 m2 m1 m2]
-  const halves = renderer === 'svg' && s['layoutItemMarginType'] !== 'multiple';
+  // WASM up to 2.20 (`set-layout-data`): m1..m4 as stored, `simple` or not;
+  // CLJS, and WASM in 2.21 (`child-margins`): anything but `multiple` is
+  // [m1 m2 m1 m2]
+  const halves = (renderer === 'svg' || v221) && s['layoutItemMarginType'] !== 'multiple';
   const p: ItemProps = {
     hSizing: sizing(s['layoutItemHSizing']),
     vSizing: sizing(s['layoutItemVSizing']),

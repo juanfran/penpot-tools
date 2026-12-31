@@ -136,6 +136,13 @@ describe('renderParagraph', () => {
     expect(renderParagraph(makeParagraph({ textDirection: 'ltr' }))).not.toContain('direction');
   });
 
+  it('a bulleted paragraph is a CSS list item', () => {
+    expect(renderParagraph(makeParagraph({ listStyleType: 'disc' }))).toContain(
+      'display: list-item; list-style-type: disc;',
+    );
+    expect(renderParagraph(makeParagraph({ listStyleType: 'none' }))).not.toContain('list');
+  });
+
   it('applies paragraph-level font size as style', () => {
     const html = renderParagraph(makeParagraph({ fontSize: '20' }));
     expect(html).toContain('font-size: 20px;');

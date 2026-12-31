@@ -23,6 +23,7 @@ import {
   componentFullName,
   composePlans,
   formulaToProperties,
+  isPenpot221File,
   mapOverrides,
   planInstantiate,
   planOverride,
@@ -1136,6 +1137,8 @@ async function textOverride(
       label: `"${label}"`,
       errors: run.errors,
       warnings: run.warnings,
+      bullets: isPenpot221File(run.scratch),
+      copyTouched: (shape['touched'] as string[] | undefined) ?? [],
       ...(run.catalog ? { catalog: run.catalog } : {}),
     };
     const r = editTextContent(shape['content'] as Rec, base, next, ctx);

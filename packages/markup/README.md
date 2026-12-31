@@ -128,7 +128,9 @@ Conventions:
   inner stroke takes no room (the import stores the authored padding).
 - Texts: `<div data-type="text">` with one `<p>` per paragraph. `<span>`s
   carry only what differs from their paragraph. `<b>/<strong>/<i>/<em>/<u>/<s>`
-  are accepted, `<br>` splits paragraphs.
+  are accepted, `<br>` splits paragraphs. A bulleted paragraph (Penpot ≥ 2.21)
+  reads as `<p style="display:list-item;list-style-type:disc">`; `<ul><li>` in a
+  text writes one per item, `<ol>` plain paragraphs (Penpot has no numbers, warned).
 - **Sizes the layout decides are not pinned in px.** Inside a flex/grid
   board, `fill` is `flex:1` on the main axis and `align-self:stretch` across
   (no length); `auto` (hug) has no length on the main axis and `fit-content`

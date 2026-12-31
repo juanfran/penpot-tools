@@ -18,7 +18,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Change } from '@penpot-tools/penpot-model';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PenpotClient } from '../../client/index.ts';
+import { isPenpot221File, PenpotClient } from '../../client/index.ts';
 import { executeWrite } from '../../execute.ts';
 import { planLibrary } from '../../library/index.ts';
 import { ReplicaStore } from '../../replica.ts';
@@ -95,6 +95,8 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
   let files: ReturnType<typeof trackFiles> | undefined;
   let L: Uuid;
   let lp: Uuid;
+  /** The instance stores files in the 2.21 format. */
+  let v221 = false;
   /** Our consumer and the editor's. */
   const C: { ours: Uuid; theirs: Uuid } = { ours: '' as Uuid, theirs: '' as Uuid };
   const page: { ours: Uuid; theirs: Uuid } = { ours: '' as Uuid, theirs: '' as Uuid };
@@ -124,7 +126,9 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     files.add(C.ours);
     C.theirs = (await client.createFile(CONF.projectId as Uuid, stamp())).id;
     files.add(C.theirs);
-    lp = (await client.getFile(L)).data.pages[0]!;
+    const lib = await client.getFile(L);
+    v221 = isPenpot221File(lib);
+    lp = lib.data.pages[0]!;
     page.ours = (await client.getFile(C.ours)).data.pages[0]!;
     page.theirs = (await client.getFile(C.theirs)).data.pages[0]!;
     await setFileShared(client, L);
@@ -559,7 +563,7 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     expect((o[roots.ours['loose']!]!['fills'] as Rec[])[0]!['fillColorRefId']).toBeUndefined();
     await editorHasNothingToSync();
   }, 300_000);
-  it('a main switching library colours while the old one changes: Penpot gives copies the old one back (deviation)', async () => {
+  it('a main switching library colours while the old one changes: Penpot before 2.21 gives copies the old one back (deviation)', async () => {
     await write(L, (f) =>
       planLibrary(f, [
         { op: 'apply-color', color: 'Brand', shapeIds: [K['bg']!], pageId: lp },
@@ -574,6 +578,11 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     // ours: the main's new colour, not an override
     expect((bg(a, roots.ours['b1']!)['fills'] as Rec[])[0]!['fillColorRefId']).toBe(K['brand']);
     expect(bg(a, roots.ours['b1']!)['touched']).toBeUndefined();
+    if (v221) {
+      // 2.21: each pass reads what the one before wrote
+      expect(withoutTypographyTouch(await compareConsumers())).toEqual([]);
+      return;
+    }
     // Penpot's colour pass, computed on the copy as it was before the
     // component pass, writes Primary back over it, as an override
     expect((bg(b, roots.theirs['b1']!)['fills'] as Rec[])[0]!['fillColorRefId']).toBe(K['primary']);
@@ -636,7 +645,7 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     const saves0 = oracle.saves.length;
     await oracle.emitUntilCalled(
       `${LIBS}.update_component_sync(P.uuid('${roots.theirs['b1']}'), P.uuid('${L}'))`,
-      'update-file-library-sync-status',
+      v221 ? null : 'update-file-library-sync-status',
     );
     expect(oracle.errors).toEqual([]);
     expect(oracle.saves.length, 'the editor saved something').toBeGreaterThan(saves0);
@@ -653,10 +662,10 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     expect(compareTrees(oursLib, K['btn']!, theirsLib, K['btn']!, mainIds), 'library main').toEqual(
       [],
     );
-    // Deliberate difference (docs/penpot-deviations.md): the library's own copy
-    // of that main (in Card's main) follows it in our write; Penpot's
-    // update-component from a consumer leaves it as it was, also once the
-    // library is opened
+    // The library's own copy of that main (in Card's main) follows it in our
+    // write, as in Penpot from 2.21; before, Penpot's update-component from a
+    // consumer left it as it was, also once the library is opened (a
+    // deliberate difference, docs/penpot-deviations.md)
     const ownCopyBg = (o: Objects) => {
       const btnCopy = (o[cardMain]!['shapes'] as Uuid[]).find(
         (x) => o[x]!['componentId'] === K['button'],
@@ -668,8 +677,9 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     await oracle.open(L, lp);
     await oracle.waitIdle(4500);
     const opened = await objs(L, lp);
-    expect((ownCopyBg(opened)['fills'] as Rec[])[0]!['fillColor']).not.toBe('#00ff88');
-    expect(ownCopyBg(opened)['r1'] ?? 0).toBe(0);
+    const theirsFollows = (ownCopyBg(opened)['fills'] as Rec[])[0]!['fillColor'] === '#00ff88';
+    expect(theirsFollows).toBe(v221);
+    expect(ownCopyBg(opened)['r1'] ?? 0).toBe(v221 ? 4 : 0);
     // the consumer copy
     const ids = new IdMap();
     ids.pairTrees(oursApp, roots.ours['b1']!, theirsApp, roots.theirs['b1']!);
@@ -756,7 +766,7 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     await oracle
       .emitUntilCalled(
         `${LIBS}.update_component_sync(P.uuid('${roots.theirs['c2']}'), P.uuid('${L}'))`,
-        'update-file-library-sync-status',
+        v221 ? null : 'update-file-library-sync-status',
       )
       .catch((e: unknown) => {
         if (!(e instanceof EditorSaveRefused)) throw e;
@@ -788,14 +798,15 @@ describe.skipIf(!enabled || !devBuild)('library sync vs the Penpot editor', () =
     ids.set(page.ours, page.theirs);
     ids.set(C.ours, C.theirs);
     for (const [a, b] of mainIds.map) ids.set(a, b);
-    // Deliberate difference (docs/penpot-deviations.md): Penpot sends the
-    // copy's new shape-refs with the library's changes (to a page the library
-    // lacks), so its swapped copy keeps pointing at Icon's main (a swap slot);
-    // ours points at the new layer of Card's main, as Penpot does in one file
+    // Deliberate difference (docs/penpot-deviations.md): Penpot before 2.21
+    // sends the copy's new shape-refs with the library's changes (to a page
+    // the library lacks), so its swapped copy keeps pointing at Icon's main (a
+    // swap slot); ours points at the new layer of Card's main, as Penpot does
+    // in one file and from 2.21 here
     const iconMain = (await comps()).components[K['icon']!]!['mainInstanceId'] as Uuid;
     const oursIcon = oursApp[kidIds(oursApp, roots.ours['c2']!)[0]!]!;
     const theirsIcon = theirsApp[kidIds(theirsApp, roots.theirs['c2']!)[0]!]!;
-    expect(theirsIcon['shapeRef']).toBe(iconMain);
+    expect(theirsIcon['shapeRef']).toBe(v221 ? kidIds(theirsLib, cardMain)[0] : iconMain);
     expect(oursIcon['shapeRef']).toBe(kidIds(oursLib, cardMain)[0]);
     expect(kidIds(theirsApp, roots.theirs['c2']!)).toEqual(theirsBefore);
     expect(

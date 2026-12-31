@@ -320,6 +320,7 @@ const ALLOWED_SHAPE = new Set([
   'mainInstance',
   'remoteSynced',
   'shapeRef',
+  'contentScale',
   'touched',
   'blocked',
   'collapsed',
