@@ -73,6 +73,25 @@ c.featuresFor(fileId) / c.fileFeatures(fileId) / c.lastEtag(fileId)
 details}}` instead of failing. Plain `changes` fail as a whole. If the
   first commit fails nothing is written (`saved: false`). Confirmed with
   Penpot's `debug-save-faults` marker.
+- **2.21 saves with another command** (`save-command.ts`). There
+  `update-file` always answers `update-file-v2-required` (400) before saving
+  anything. Which one is used costs no request: a file read with migration
+  `0045-convert-component-overrides` in its `migrations` comes from 2.21 and
+  goes to `update-file-v2`, any other to `update-file`; a refusal of the
+  command (that code, or a 404 with no code for a missing command) resends
+  the same save with the other one and is remembered by the client.
+  `update-file-v2` takes only `commits`: plain `changes` go as one commit, so
+  they stay all or nothing, and its `rejected` (HTTP 200) is thrown as the
+  `PenpotApiError` older versions answer. Its answer has no `lagged`: a
+  `repair` is reported as the repair row above (same revision as ours), and
+  the revisions others saved since the `revn` sent come as `unlisted: [first,
+last]`. `get-file-changes` is meant to give them, but no 2.21 writes the
+  `catch-up-vern` its rows need, so it only ever answers `reload`: we do not
+  call it, the engine reads the file again. A file read before the instance
+  was upgraded is not saved (`PenpotUpgradedError`: its component overrides
+  are in the old format), and a Penpot that takes neither command is
+  `PenpotTooNewError`. Followed from the source; not yet run against a live
+  2.21.
 - **Referential validation is a flag.** Without `file-validation` (Docker
   images, 2.19.5 default) a dangling parent/frame/page, `mov-objects` to a
   missing parent, `del-page` of a missing page… are all stored without
@@ -120,7 +139,8 @@ details}}` instead of failing. Plain `changes` fail as a whole. If the
 ## Penpot versions
 
 The client works against Penpot 2.19 (latest stable, Docker images,
-probably design.penpot.app) and main / 2.20 (the devenv). It detects
+probably design.penpot.app), main / 2.20 (the devenv) and 2.21 (saves, see
+"2.21 saves with another command" above). It detects
 capabilities by probing, never by version number (the backend's
 `/api/main/doc/openapi.json` says `2.17` on the devenv). Differences found by
 running every live suite against both (`pnpm test:conformance`):

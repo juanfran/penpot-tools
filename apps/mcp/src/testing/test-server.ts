@@ -15,7 +15,12 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { PenpotApiError, type ReplicaFile, type Uuid } from '@penpot-tools/penpot-edit';
+import {
+  isPenpot221File,
+  PenpotApiError,
+  type ReplicaFile,
+  type Uuid,
+} from '@penpot-tools/penpot-edit';
 import { FakePenpotClient, makeFile } from '@penpot-tools/penpot-edit/testing';
 import { startFakePenpot, type FakePenpot, type FakePenpotOptions } from './fake-penpot.ts';
 import { createServer, type CreateServerOptions } from '../server.ts';
@@ -397,8 +402,9 @@ export class TestPenpotClient extends FakePenpotClient {
               type: 'not-found',
               code: 'snapshot-not-found',
             });
-          this.snapshot(fileId, 'Automatic backup', 'system');
           const live = this.server(fileId as Uuid);
+          // 2.21 keeps no copy (files_snapshot.clj `::restore-file-snapshot`)
+          if (!isPenpot221File(live)) this.snapshot(fileId, 'Automatic backup', 'system');
           live.data = structuredClone(v.file.data);
           live.revn += 1;
           return null;

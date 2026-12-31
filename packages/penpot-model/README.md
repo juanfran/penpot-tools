@@ -140,7 +140,9 @@ On purpose stricter than Penpot:
 changesWithMetadata, skipValidate? }, { shapeType?, verbose? })` → Transit
 text for `update-file`. Also `updateFileBodyToTransit` / `changeToTransit`
 (typed trees), `shapeToTransit`, `attrToTransit`, `parseSvgPath`,
-`WireEncodeError`.
+`WireEncodeError`. `encodeUpdateFileV2Body({ id, sessionId, revn, vern,
+features?, commits: [{ commitId, baseRevn, changes }] })` is the same for
+`update-file-v2` (Penpot ≥ 2.21).
 
 Penpot decodes every body (JSON or Transit) with its schemas, but
 `mod-obj` `set` values, `add-page` `page` and mov/reorder `shapes` are

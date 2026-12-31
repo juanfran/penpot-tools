@@ -129,6 +129,8 @@ export function cachePolicyFor(url: string, loc: PenpotLocation): CachePolicy {
   }
   if (rel.startsWith('api/') || rel.endsWith('.html') || rel === '') return 'none';
   const version = u.searchParams.get('version');
+  // `js/<version>/…` (Penpot ≥ 2.21); `js/worker/`, `js/cljs-runtime/` are not versions
+  if (/^js\/(?=[^/]*\d)[\w.-]+\//.test(rel)) return 'immutable';
   const isWasm = rel.endsWith('.wasm');
   if (version && version !== 'develop') return 'immutable';
   return isWasm ? 'revalidate' : 'none';

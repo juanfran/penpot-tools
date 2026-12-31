@@ -81,6 +81,26 @@ export interface UpdateFileBody {
   skipValidate?: boolean;
 }
 
+/**
+ * `update-file-v2` params (Penpot 2.21+), camelCase. Its schemas are closed
+ * and want every key of a commit: `undoGroup` and `tags` are sent empty
+ * (nothing in our writes is the editor's undo or a derived change).
+ */
+export interface UpdateFileV2Body {
+  id: string;
+  sessionId: string;
+  revn: number;
+  vern: number;
+  features?: readonly string[];
+  /** Penpot keeps the longest valid prefix. */
+  commits: ReadonlyArray<{
+    commitId: string;
+    /** Revision the changes were computed on. */
+    baseRevn: number;
+    changes: readonly Change[];
+  }>;
+}
+
 // ---------------------------------------------------------------------------
 // Schema-driven walker
 // ---------------------------------------------------------------------------
@@ -599,6 +619,27 @@ export function encodeUpdateFileBody(
   opts: WireOptions & Pick<EncodeOptions, 'verbose'> = {},
 ): string {
   return stringify(updateFileBodyToTransit(body, opts), { verbose: opts.verbose });
+}
+
+/** The `update-file-v2` request body as Transit JSON text (see {@link encodeUpdateFileBody}). */
+export function encodeUpdateFileV2Body(body: UpdateFileV2Body, opts: WireOptions = {}): string {
+  const types = new Map<string, ShapeType>();
+  return stringify({
+    id: tuuid(body.id),
+    sessionId: tuuid(body.sessionId),
+    revn: body.revn,
+    vern: body.vern,
+    ...(body.features ? { features: new Set(body.features) } : {}),
+    commits: body.commits.map((c, i) => ({
+      commitId: tuuid(c.commitId),
+      baseRevn: c.baseRevn,
+      undoGroup: null,
+      tags: [],
+      changes: c.changes.map((change, j) =>
+        changeToTransit(change, opts, types, `commit[${i}].changes[${j}]`),
+      ),
+    })),
+  });
 }
 
 /** One shape (as in add-obj `obj`) as a tagged `shape` record. */

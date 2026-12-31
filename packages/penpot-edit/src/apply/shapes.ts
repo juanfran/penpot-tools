@@ -19,6 +19,7 @@ import {
   toCamel,
   type PathSegment,
 } from '@penpot-tools/penpot-model';
+import { isPenpot221File } from '../client/save-command.ts';
 import { writable } from '../clone-file.ts';
 import type { ReplicaFile, Uuid } from '../types.ts';
 import { setMaskSelrect, updateBoolShape, updateGroupSelrect } from './geometry.ts';
@@ -94,6 +95,8 @@ export function applyModObj(file: ReplicaFile, c: ModObjChange, ctx: ApplyContex
   if (!objects) return ctx.skip(c, 'container not found');
   const shape = writable(objects, c.id);
   if (!shape) return ctx.skip(c, `shape ${c.id} not found`);
+  const v221 = isPenpot221File(file);
+  const flipOnly = v221 && mirrorsInPlace(shape, c.operations);
   for (const op of c.operations) {
     switch (op.type) {
       case 'set':
@@ -102,7 +105,8 @@ export function applyModObj(file: ReplicaFile, c: ModObjChange, ctx: ApplyContex
         flagUnparsedPath(shape, toCamel(op.attr), op.val, ctx);
         setShapeAttr(shape, toCamel(op.attr), attrReadForm(shape, toCamel(op.attr), op.val), {
           ignoreTouched: op.ignoreTouched,
-          ignoreGeometry: op.ignoreGeometry,
+          ignoreGeometry: op.ignoreGeometry || (flipOnly && !FLIPS.has(toCamel(op.attr))),
+          v221,
         });
         break;
       case 'assign': {
@@ -118,6 +122,7 @@ export function applyModObj(file: ReplicaFile, c: ModObjChange, ctx: ApplyContex
           setShapeAttr(shape, attr, v, {
             ignoreTouched: op.ignoreTouched,
             ignoreGeometry: op.ignoreGeometry,
+            v221,
           });
         }
         break;
@@ -136,6 +141,39 @@ export function applyModObj(file: ReplicaFile, c: ModObjChange, ctx: ApplyContex
         ctx.unsupported(`mod-obj operation ${(op as { type: string }).type}`);
     }
   }
+}
+
+const FLIPS = new Set(['flipX', 'flipY']);
+
+/**
+ * Penpot 2.21 `flip-only-operations`: the `set`s of a copy's layer only mirror
+ * it on its own axes (same corners, size and turn), so they override its flip
+ * and not its geometry.
+ */
+function mirrorsInPlace(shape: ShapeRecord, ops: ModObjChange['operations']): boolean {
+  const next: Record<string, unknown> = { ...shape };
+  let flips = false;
+  for (const op of ops) {
+    if (op.type !== 'set' || op.ignoreTouched) continue;
+    const attr = toCamel(op.attr);
+    next[attr] = op.val;
+    flips ||= FLIPS.has(attr);
+  }
+  if (!flips || !inComponentCopy(shape)) return false;
+  type Box = { width: number; height: number };
+  type Points = Array<{ x: number; y: number }>;
+  const [a, b] = [shape.selrect, next['selrect']] as unknown as [Box | null, Box | null];
+  const [p, q] = [shape.points, next['points']] as unknown as [Points | null, Points | null];
+  if (!a || !b || p?.length !== 4 || q?.length !== 4) return false;
+  const close = (x: number, y: number, by = 0.01) => Math.abs(x - y) <= by;
+  const turn = (v: unknown) => (((Number(v) || 0) % 360) + 360) % 360;
+  return (
+    [...FLIPS].some((k) => !!shape[k] !== !!next[k]) &&
+    close(a.width, b.width) &&
+    close(a.height, b.height) &&
+    close(turn(shape.rotation), turn(next['rotation'])) &&
+    p.every((x) => q.some((y) => close(x.x, y.x, 0.001) && close(x.y, y.y, 0.001)))
+  );
 }
 
 /**

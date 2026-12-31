@@ -18,6 +18,8 @@ export interface ReplicaFile {
   teamId?: Uuid;
   /** Shared as a library (other files may use its components). */
   isShared?: boolean;
+  /** Data migrations Penpot applied to it: they name the format of its data (`isPenpot221File`). */
+  migrations?: string[];
   data: FileData;
   /**
    * Token library decoded from Transit (keeps set/theme/token ids, which the
@@ -269,6 +271,13 @@ export interface UpdateFileResponse {
   revn: number;
   /** Changes other sessions saved between our `revn` and theirs (Penpot `lagged`). */
   lagged: Array<{ revn: number; changes: Change[]; sessionId?: string }>;
+  /**
+   * Revisions (first, last) other sessions saved between our `revn` and
+   * theirs that `lagged` cannot list: Penpot ≥ 2.21 does not send them.
+   */
+  unlisted?: [number, number];
+  /** The backend gave images new media ids while saving: our copy has the old ones. */
+  relinked?: boolean;
   /** Changes the backend refused, if any (Penpot `rejected`). */
   rejected?: unknown;
 }

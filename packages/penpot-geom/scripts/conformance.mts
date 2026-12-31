@@ -16,6 +16,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { conformanceEnv } from '../../penpot-edit/src/testing/conformance-env.ts';
+import { rawSave } from '../../penpot-edit/src/testing/raw-save.ts';
 import {
   computeShapeGeometry,
   decomposeShapeGeometry,
@@ -293,7 +294,7 @@ try {
   }
 
   changes.push({ type: 'reg-objects', pageId, shapes: [groupId, boolId] });
-  await rpc('update-file', {
+  await rawSave(rpc, {
     id: file.id,
     revn: file.revn ?? 0,
     vern: file.vern ?? 0,
@@ -387,7 +388,7 @@ try {
     storedPath.selrect.width * 2,
     storedPath.selrect.height,
   );
-  await rpc('update-file', {
+  await rawSave(rpc, {
     id: file.id,
     revn: after.revn,
     vern: after.vern ?? 0,

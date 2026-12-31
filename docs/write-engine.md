@@ -87,7 +87,8 @@ internals live in each package's README / AGENTS.md; this file is the map.
    lock across processes), re-checks preconditions against the latest
    revision (a shape changed by someone else since the read is refused with
    old → new values; unrelated edits are kept), encodes the changes as
-   Transit and calls `update-file`. With `basedOn` (the revision the caller
+   Transit and calls `update-file` (`update-file-v2` on Penpot ≥ 2.21, chosen
+   by the client). With `basedOn` (the revision the caller
    read; see [Concurrent edits](#concurrent-edits)) the preconditions are
    also checked against what others changed since then. Work that must not
    happen for a refused write runs in `beforeSend`, after every check: its
@@ -95,7 +96,8 @@ internals live in each package's README / AGENTS.md; this file is the map.
    images uploaded only then) reach the changes, journal and result, and the
    replica is refetched.
 6. **Commit.** Other sessions' `lagged` changes are replayed into the replica,
-   ours applied once; the inverse goes to the undo journal under a `writeId`.
+   ours applied once (Penpot ≥ 2.21 does not send them: the write warns and
+   the next read refetches); the inverse goes to the undo journal under a `writeId`.
    `undo({writeId})` is another `executeWrite` of the inverse, itself undoable.
    Derived attributes changed since (a text's position-data, a layout's
    positions and fill/hug/auto sizes) are not conflicts: the inverse skips
@@ -231,6 +233,10 @@ These are not visible in any config; each is pinned by a conformance test.
 - `update-file` accepts a stale `revn` (rejects one ahead of the server with
   `revn-conflict`, a different `vern` with `vern-conflict`). The response
   `revn` is the pre-save revision, and `lagged` includes our own row.
+- Penpot 2.21 retired `update-file` for `update-file-v2`, which saves the
+  longest valid prefix of its `commits` and answers no `lagged`. We send one
+  commit, so a write is still all or nothing
+  (`packages/penpot-edit/src/client/README.md`).
 - One `update-file` with plain `changes` is all or nothing: a change the
   backend fails on saves none of the request (`concurrency` suite).
 - The JSON body breaks several change types (uuids in `mov-objects` left as

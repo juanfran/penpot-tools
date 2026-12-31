@@ -398,11 +398,11 @@ export class ReplicaStore {
     const foreign = lagged.filter((l) => !isOwn(l));
     const entry = this.entries.get(fileId);
 
-    if (foreign.length === 0 || !entry || entry.file.revn !== baseRevn) {
+    if (foreign.length === 0 || response.unlisted || !entry || entry.file.revn !== baseRevn) {
       const file = args.post;
       file.revn = newRevn;
       // Others' rows we do not replay here: the refetch logs them.
-      const missed = foreign.length > 0;
+      const missed = foreign.length > 0 || !!response.unlisted;
       this.entries.set(fileId, {
         file,
         stale: !!args.approximate || missed,

@@ -677,7 +677,11 @@ async function executeLockedBody(
       // other files merges into their texts, and what Penpot's notice
       // compares): the next read refetches instead of trusting our copy
       // (and a write whose values were swapped at send time: the local copy holds the placeholders)
-      approximate: sim.report.approximate.length > 0 || stampsServerDates(changes) || swapped,
+      approximate:
+        sim.report.approximate.length > 0 ||
+        stampsServerDates(changes) ||
+        swapped ||
+        !!response.relinked,
     });
     let finalConditions: Precondition[] = postconditions;
     if (ingest.foreignTouched.size) {
@@ -697,12 +701,21 @@ async function executeLockedBody(
       }
     }
 
+    if (response.unlisted) {
+      const [first, last] = response.unlisted;
+      warnings.push(
+        `another session saved revision ${first === last ? first : `${first}-${last}`} while this write was in flight, ` +
+          'and Penpot does not say what it changed: read the layers written here again before relying on them',
+      );
+    }
+
     // 7. journal --------------------------------------------------------------
     const journal = args.journal === undefined ? new Journal() : args.journal;
     // An approximate local result (a boolean whose operands' curves run
     // along each other, path content only Penpot parses): Penpot stored its
     // own values, so the undo baseline is the file re-read from the server.
-    if (journal && sim.report.approximate.length) {
+    // The same when others saved something we cannot see.
+    if (journal && (sim.report.approximate.length || response.unlisted)) {
       finalConditions = await serverPostconditions(
         store,
         fileId,

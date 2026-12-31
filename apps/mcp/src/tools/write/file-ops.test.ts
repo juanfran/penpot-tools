@@ -322,6 +322,27 @@ describe('pages file ops', () => {
 });
 
 describe('saved versions', () => {
+  it('restore-version on Penpot 2.21, which keeps no copy, saves the current state first', async () => {
+    const { work } = await setup();
+    h!.penpotClient.server(work.id).migrations = ['0045-convert-component-overrides'];
+    await pages({ fileId: work.id, ops: [{ op: 'save-version', label: 'Good' }] });
+    await h!.callTool('edit', {
+      fileId: work.id,
+      ops: [{ op: 'duplicate', selector: { name: 'Hero' }, name: 'Hero copy' }],
+    });
+    const restore = (id: string) =>
+      pages({ fileId: work.id, ops: [{ op: 'restore-version', id, confirm: true }] });
+    const restored = await restore('Good');
+    expect(restored.isError, restored.text).toBe(false);
+    const kept = /The state before it is the saved version "Before restoring Good" (\S+)/.exec(
+      restored.text,
+    )![1]!;
+    const names = () => JSON.stringify(h!.penpotClient.server(work.id).data);
+    expect(names()).not.toContain('Hero copy');
+    await restore(kept);
+    expect(names()).toContain('Hero copy');
+  });
+
   it('save, list, restore (confirm), rename, lock and delete', async () => {
     const { work } = await setup();
     const saved = await pages({
