@@ -494,7 +494,7 @@ export function shapeText(s: ShapeRecord | undefined): string {
 }
 
 /** The font (every name it goes by) and size of each run of a text; an empty run only when all are. */
-function runFonts(s: ShapeRecord): Array<{ names: string[]; size: number }> {
+export function runFonts(s: ShapeRecord): Array<{ names: string[]; size: number }> {
   if (s.type !== 'text') return [];
   const root = s['content'] as AnyNode | null | undefined;
   const runs = (root?.children ?? [])
@@ -527,7 +527,7 @@ function colorsOf(list: unknown, key: 'fillColor' | 'strokeColor'): string[] {
 }
 
 /** Fill colors of a shape; for texts also the fills of every paragraph and leaf. */
-function fillColors(s: ShapeRecord): string[] {
+export function fillColors(s: ShapeRecord): string[] {
   const out = colorsOf(s['fills'], 'fillColor');
   if (s.type === 'text') {
     const walk = (n: AnyNode | null | undefined) => {
@@ -540,6 +540,6 @@ function fillColors(s: ShapeRecord): string[] {
   return out;
 }
 
-function strokeColors(s: ShapeRecord): string[] {
+export function strokeColors(s: ShapeRecord): string[] {
   return colorsOf(s['strokes'], 'strokeColor');
 }

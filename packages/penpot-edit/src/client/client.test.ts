@@ -273,6 +273,23 @@ describe('PenpotClient.getFile: storage encodings (fdata/objects-map, pointer-ma
   });
 });
 
+describe('PenpotClient.getFileSnapshot', () => {
+  it('decodes Transit like getFile without replacing the live revision or ETag', async () => {
+    const { c, calls } = client({
+      'get-file': [{ transit: transitFile(9), headers: { etag: 'live' } }, { status: 304 }],
+      'get-file-snapshot': [{ transit: transitFile(2), headers: { etag: 'old' } }],
+    });
+    const live = await c.getFile(FILE);
+    const old = await c.getFileSnapshot(FILE, SHAPE);
+    expect(old).toEqual({ ...live, revn: 2 });
+    expect(old.tokens?.sets[0]?.tokens[0]?.name).toBe('radius.m');
+    expect(calls[1]!.body).toEqual({ fileId: FILE, id: SHAPE });
+    expect(calls[1]!.headers.get('accept')).toContain('transit');
+    expect(await c.getFileIfChanged(FILE)).toBeNull();
+    expect(calls[2]!.headers.get('if-none-match')).toBe('live');
+  });
+});
+
 describe('PenpotClient.getFile', () => {
   it('reads Transit once and returns JSON-shaped data + tokens with ids', async () => {
     const { c, calls } = client({
