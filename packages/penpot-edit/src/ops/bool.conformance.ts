@@ -41,13 +41,12 @@ import { ReplicaStore } from '../replica.ts';
 import { conformanceEnv, frontendInfo, resolveTeamId } from '../testing/conformance-env.ts';
 import type { ReplicaFile, Shape, Uuid, WritePlan } from '../types.ts';
 import { planEdit } from './plan.ts';
-import { circle, frame, groupOf, path, rect, rotatedRect } from './test-helpers.ts';
+import { circle, frame, groupOf, path, rect, rotatedRect, ROOT_ID } from './test-helpers.ts';
 
 type Rec = Record<string, unknown>;
 
 const CONF = conformanceEnv();
 const devBuild = CONF.enabled && (await frontendInfo(CONF.baseUrl)).devBuild;
-const ROOT = '00000000-0000-0000-0000-000000000000' as Uuid;
 
 function addAll(pageId: Uuid, shapes: Shape[]): Change[] {
   return shapes.map((sh) => {
@@ -204,8 +203,8 @@ describe.skipIf(!CONF.enabled)('bool content: penpot-geom vs the backend (reg-ob
           type: 'bool',
           name: boolType,
           boolType,
-          parentId: ROOT,
-          frameId: ROOT,
+          parentId: ROOT_ID,
+          frameId: ROOT_ID,
           shapes: [],
           content: [],
           fills: [{ fillColor: '#000000', fillOpacity: 1 }],
@@ -378,9 +377,9 @@ describe.skipIf(!CONF.enabled)('undo of an approximate boolean', () => {
       expect(u1.status).toBe('written');
       const after = objsOf(await client.getFile(fileId));
       expect(after[boolId]).toBeUndefined();
-      expect(after[pill.id]!['parentId']).toBe(ROOT);
-      expect(after[knob.id]!['parentId']).toBe(ROOT);
-      expect(after[ROOT]!['shapes']).toEqual(objsOf(before)[ROOT]!['shapes']);
+      expect(after[pill.id]!['parentId']).toBe(ROOT_ID);
+      expect(after[knob.id]!['parentId']).toBe(ROOT_ID);
+      expect(after[ROOT_ID]!['shapes']).toEqual(objsOf(before)[ROOT_ID]!['shapes']);
     } finally {
       await client.deleteFile(fileId).catch(() => undefined);
       await fs.rm(dir, { recursive: true, force: true });
@@ -573,7 +572,7 @@ describe.skipIf(!devBuild)('booleans, masks and flatten vs the Penpot editor (or
     if (dir) await fs.rm(dir, { recursive: true, force: true });
   }, 60_000);
 
-  /** Plan on both twins' "before" (ours by planEdit, applied to both when `setup`). */
+  /** Plan `ops` on the store's replica and write them (`journalled`: so executeUndo can revert it). */
   async function write(ops: unknown[], journalled = false) {
     const before = structuredClone(await store.get(fileId));
     const plan = planEdit(before, { pageId, ops: ops as never });

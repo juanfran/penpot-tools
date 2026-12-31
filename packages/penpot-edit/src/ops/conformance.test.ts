@@ -431,7 +431,6 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
 
   it('delete with force on a main instance, and copies of it via duplicate', async () => {
     // make Inner a main component through the components-free path: add-component + attrs
-    const before = await fresh();
     const comp = crypto.randomUUID() as Uuid;
     const mk: Change[] = [
       {
@@ -464,7 +463,6 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
     });
     expect(made.status, JSON.stringify(made.warnings)).toBe('written');
     const withMain = await replica();
-    void before;
     const dup = planEdit(withMain, {
       pageId,
       ops: [{ op: 'duplicate', ids: s['inner']!.id, dx: 0, dy: 150 }],
@@ -485,30 +483,9 @@ describe.skipIf(!enabled)('ops conformance (real backend)', () => {
       pageId,
       ops: [{ op: 'delete', ids: s['card']!.id, force: true }],
     });
-    const res = await executeWrite({
-      client,
-      store,
-      fileId,
-      journal,
-      lock: { dir: join(dir, 'locks') },
-      plan: del,
-    });
-    expect(res.status, JSON.stringify(res.warnings)).toBe('written');
-    const local = structuredClone(withMain);
-    applyChanges(local, res.plan.changes);
-    expect(diff(local, await fresh())).toEqual([]);
+    const { res } = await writeAndCheck(del, withMain);
     // Undo = re-add the shapes + restore-component (Penpot's own undo of a soft delete).
     expect(res.plan.inverse).toContainEqual({ type: 'restore-component', id: comp, pageId });
-    const undo = await executeUndo({
-      client,
-      store,
-      fileId,
-      journal,
-      lock: { dir: join(dir, 'locks') },
-      writeId: res.writeId,
-    });
-    expect(undo.status, JSON.stringify(undo.warnings)).toBe('written');
-    expect(diff(withMain, await fresh())).toEqual([]);
   }, 120_000);
 
   it('layer order: mov-objects index semantics, reorder and reparent up/down/top/bottom', async () => {

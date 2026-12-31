@@ -15,12 +15,8 @@
  *   PENPOT_TEST_PROJECT_ID    project for throwaway files (default: the
  *                             devenv test Drafts, only on localhost:3450)
  *   PENPOT_TEST_TEAM_ID       optional; otherwise read from the project
- *   PENPOT_STATE_FILE         state file (default
- *                             ~/.config/penpot-tools/state.json;
- *                             PENPOT_RANDOM_STATE_FILE is also honoured)
- *
- * Older per-suite names for the project (PENPOT_TEST_PROJECT,
- * PENPOT_PROJECT_ID, PENPOT_CONFORMANCE_PROJECT) still work.
+ *   PENPOT_RANDOM_STATE_FILE  state file (default
+ *                             ~/.config/penpot-tools/state.json)
  *
  * The token is never logged or put in an error message.
  */
@@ -34,20 +30,11 @@ export const DEVENV_TEST_TEAM_ID = '08e7d139-a774-812a-8009-01b8a3df1943';
 /** Drafts project of that team: throwaway files only. */
 export const DEVENV_DRAFTS_PROJECT_ID = '08e7d139-a774-812a-8009-01b8a3e029e3';
 
-const PROJECT_VARS = [
-  'PENPOT_TEST_PROJECT_ID',
-  'PENPOT_TEST_PROJECT',
-  'PENPOT_PROJECT_ID',
-  'PENPOT_CONFORMANCE_PROJECT',
-] as const;
-
 export interface ConformanceEnv {
   /** `PENPOT_CONFORMANCE=1`. When false nothing below is checked. */
   enabled: boolean;
   /** Instance root without a trailing slash. */
   baseUrl: string;
-  /** True when `baseUrl` is the local devenv (localhost:3450). */
-  isDevenv: boolean;
   /** Project for throwaway files. Empty string only when disabled and unknown. */
   projectId: string;
   /** `PENPOT_TEST_TEAM_ID` or the devenv test team; else undefined (see {@link resolveTeamId}). */
@@ -87,11 +74,7 @@ function isDevenvUrl(url: string): boolean {
 }
 
 function stateFilePath(env: Env): string {
-  return (
-    env['PENPOT_STATE_FILE'] ||
-    env['PENPOT_RANDOM_STATE_FILE'] ||
-    join(homedir(), '.config/penpot-tools/state.json')
-  );
+  return env['PENPOT_RANDOM_STATE_FILE'] || join(homedir(), '.config/penpot-tools/state.json');
 }
 
 function readState(file: string): StateFile {
@@ -115,9 +98,13 @@ export function readConformanceEnv(env: Env = process.env): ConformanceEnv {
   const baseFrom = envBase ? 'PENPOT_BASE_URL' : 'default';
   const isDevenv = isDevenvUrl(baseUrl);
 
-  const projectVar = PROJECT_VARS.find((v) => env[v]);
-  const projectId = projectVar ? env[projectVar]! : isDevenv ? DEVENV_DRAFTS_PROJECT_ID : '';
-  const projectFrom = projectVar ?? (projectId ? 'devenv default' : 'unset');
+  const envProject = env['PENPOT_TEST_PROJECT_ID'];
+  const projectId = envProject || (isDevenv ? DEVENV_DRAFTS_PROJECT_ID : '');
+  const projectFrom = envProject
+    ? 'PENPOT_TEST_PROJECT_ID'
+    : projectId
+      ? 'devenv default'
+      : 'unset';
   const teamId = env['PENPOT_TEST_TEAM_ID'] || (isDevenv ? DEVENV_TEST_TEAM_ID : undefined);
 
   const tokenFrom = env['PENPOT_TOKEN'] ? 'PENPOT_TOKEN' : state.token ? 'state file' : 'unset';
@@ -148,7 +135,6 @@ export function readConformanceEnv(env: Env = process.env): ConformanceEnv {
   return {
     enabled,
     baseUrl,
-    isDevenv,
     projectId,
     teamId,
     token,
@@ -163,11 +149,6 @@ let cached: ConformanceEnv | undefined;
 export function conformanceEnv(): ConformanceEnv {
   cached ??= readConformanceEnv();
   return cached;
-}
-
-/** `PENPOT_CONFORMANCE=1`: use as `describe.skipIf(!conformanceEnabled())`. */
-export function conformanceEnabled(): boolean {
-  return process.env['PENPOT_CONFORMANCE'] === '1';
 }
 
 /** Team of the test project: `PENPOT_TEST_TEAM_ID`, the devenv team, or `get-project`. */

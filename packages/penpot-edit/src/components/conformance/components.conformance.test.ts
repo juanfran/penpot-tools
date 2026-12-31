@@ -211,8 +211,6 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     expect(res.status, JSON.stringify({ warnings: res.warnings, rejected: res.rejected })).toBe(
       'written',
     );
-    const after = await client.getFile(fileId);
-    void after;
     return plan;
   }
 
@@ -254,15 +252,8 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       (c) => c['mainInstanceId'] === mainId,
     ) as Rec | undefined;
 
-  function expectSame(
-    f: ReplicaFile,
-    o: Objects,
-    ourRoot: Uuid,
-    theirRoot: Uuid,
-    ignore: string[] = [],
-  ): void {
-    expect(unknownDiffs(compareTrees(o, ourRoot, o, theirRoot, ids, { ignore }))).toEqual([]);
-    void f;
+  function expectSame(o: Objects, ourRoot: Uuid, theirRoot: Uuid): void {
+    expect(unknownDiffs(compareTrees(o, ourRoot, o, theirRoot, ids))).toEqual([]);
   }
 
   function pairComponent(file: ReplicaFile, ourMain: Uuid): void {
@@ -355,9 +346,9 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     pairComponent(file, K['btn']!);
     pairComponent(file, K['other']!);
     pairComponent(file, multi.mainId);
-    expectSame(file, o, K['btn']!, ids.get(K['btn']!) as Uuid);
-    expectSame(file, o, K['other']!, ids.get(K['other']!) as Uuid);
-    expectSame(file, o, multi.mainId, theirBoard);
+    expectSame(o, K['btn']!, ids.get(K['btn']!) as Uuid);
+    expectSame(o, K['other']!, ids.get(K['other']!) as Uuid);
+    expectSame(o, multi.mainId, theirBoard);
     K['btnComp'] = compOf(file, K['btn']!)!['id'] as Uuid;
     K['otherComp'] = compOf(file, K['other']!)!['id'] as Uuid;
   }, 180_000);
@@ -376,7 +367,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     );
     const { file, o } = await objs(F, page);
     pairComponent(file, K['card']!);
-    expectSame(file, o, K['card']!, ids.get(K['card']!) as Uuid);
+    expectSame(o, K['card']!, ids.get(K['card']!) as Uuid);
     K['cardComp'] = compOf(file, K['card']!)!['id'] as Uuid;
   }, 180_000);
 
@@ -397,7 +388,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     );
     const { file, o } = await objs(F, page);
     const theirs = (o[ids.get(K['host']!) as Uuid]!['shapes'] as Uuid[]).at(-1)!;
-    expectSame(file, o, K['copy']!, theirs);
+    expectSame(o, K['copy']!, theirs);
   }, 120_000);
 
   it('instantiate from a shared library linked to the file', async () => {
@@ -434,7 +425,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       componentId: c.componentId,
       shapeRef: badge.id,
     });
-    expectSame(file, o, p.copyId, theirs);
+    expectSame(o, p.copyId, theirs);
   }, 120_000);
 
   /** The nested Button copy inside our Card copy, its Bg and Label, and the copy's Title. */
@@ -464,7 +455,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     o = r.o;
     expect(o[a.bg]!['touched']).toEqual(['fill-group']);
     expect(o[a.title]!['touched']?.sort()).toEqual(['content-group', 'text-content-text']);
-    expectSame(r.file, o, K['copy']!, ids.get(K['copy']!) as Uuid);
+    expectSame(o, K['copy']!, ids.get(K['copy']!) as Uuid);
   }, 120_000);
 
   it("override a copy text's style with edit set's writer: touched as the editor's", async () => {
@@ -499,7 +490,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       'text-content-text',
     ]);
     expect(o[t.title]!['touched']?.sort()).toEqual(o[a.title]!['touched']?.sort());
-    expectSame(r.file, o, K['copy']!, ids.get(K['copy']!) as Uuid);
+    expectSame(o, K['copy']!, ids.get(K['copy']!) as Uuid);
   }, 120_000);
 
   it('reset the nested copy, swap it, reset the top copy', async () => {
@@ -509,7 +500,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     await ours(F, (f) => planResetOverrides(f, [], a.nested));
     await editor(F, page, `${LIB}.reset_component(${u(t.nested)})`);
     let r = await objs(F, page);
-    expectSame(r.file, r.o, K['copy']!, ids.get(K['copy']!) as Uuid);
+    expectSame(r.o, K['copy']!, ids.get(K['copy']!) as Uuid);
 
     await ours(F, (f) => planSwap(f, [], a.nested, K['otherComp']!));
     await editor(
@@ -519,12 +510,12 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     );
     r = await objs(F, page);
     expect(r.o[a.nested]!['touched']).toEqual([`swap-slot-${K['nested']}`]);
-    expectSame(r.file, r.o, K['copy']!, ids.get(K['copy']!) as Uuid);
+    expectSame(r.o, K['copy']!, ids.get(K['copy']!) as Uuid);
 
     await ours(F, (f) => planResetOverrides(f, [], K['copy']!));
     await editor(F, page, `${LIB}.reset_component(${u(ids.get(K['copy']!)!)})`);
     r = await objs(F, page);
-    expectSame(r.file, r.o, K['copy']!, ids.get(K['copy']!) as Uuid);
+    expectSame(r.o, K['copy']!, ids.get(K['copy']!) as Uuid);
   }, 240_000);
 
   it('swap again, then detach the top copy', async () => {
@@ -542,7 +533,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     );
     const r = await objs(F, page);
     expect(r.o[a.nested]!['componentRoot']).toBe(true);
-    expectSame(r.file, r.o, K['copy']!, ids.get(K['copy']!) as Uuid);
+    expectSame(r.o, K['copy']!, ids.get(K['copy']!) as Uuid);
   }, 180_000);
 
   it('rename a component (the main and untouched copies follow)', async () => {
@@ -553,8 +544,8 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       `${VAR}.rename_comp_or_variant_and_main(${u(ids.get(K['otherComp']!)!)}, 'Forms / Other thing')`,
     );
     const r = await objs(F, page);
-    expectSame(r.file, r.o, K['other']!, ids.get(K['other']!) as Uuid);
-    expectSame(r.file, r.o, K['copy']!, ids.get(K['copy']!) as Uuid);
+    expectSame(r.o, K['other']!, ids.get(K['other']!) as Uuid);
+    expectSame(r.o, K['copy']!, ids.get(K['copy']!) as Uuid);
     expect(
       compareComponents(r.file, K['otherComp']!, r.file, ids.get(K['otherComp']!) as Uuid, ids),
     ).toEqual([]);
@@ -577,8 +568,8 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     );
     const r = await objs(F, page);
     expect(r.o[K['other']!]!['name']).toBe('Forms / Renamed layer');
-    expectSame(r.file, r.o, K['other']!, ids.get(K['other']!) as Uuid);
-    expectSame(r.file, r.o, K['copy']!, ids.get(K['copy']!) as Uuid);
+    expectSame(r.o, K['other']!, ids.get(K['other']!) as Uuid);
+    expectSame(r.o, K['copy']!, ids.get(K['copy']!) as Uuid);
     expect(
       compareComponents(r.file, K['otherComp']!, r.file, ids.get(K['otherComp']!) as Uuid, ids),
     ).toEqual([]);
@@ -599,7 +590,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     await ours(F, (f) => planRestoreComponent(f, K['otherComp']!));
     await editor(F, page, `${LIB}.restore_component(${u(F)}, ${u(ids.get(K['otherComp']!)!)})`);
     r = await objs(F, page);
-    expectSame(r.file, r.o, K['other']!, ids.get(K['other']!) as Uuid);
+    expectSame(r.o, K['other']!, ids.get(K['other']!) as Uuid);
     expect(
       compareComponents(r.file, K['otherComp']!, r.file, ids.get(K['otherComp']!) as Uuid, ids),
     ).toEqual([]);
@@ -660,7 +651,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     const theirVariant = r.o[ids.get(K['primary']!) as Uuid]!.parentId as Uuid;
     ids.set(K['variant'], theirVariant);
     // the editor leaves `touched: []` on the mains it relocated: same as absent
-    expectSame(r.file, r.o, K['variant'], theirVariant);
+    expectSame(r.o, K['variant'], theirVariant);
     for (const m of ['primary', 'secondary']) {
       expect(
         compareComponents(r.file, K[`${m}Comp`]!, r.file, ids.get(K[`${m}Comp`]!) as Uuid, ids),
@@ -686,7 +677,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     const theirNew = compOf(r.file, (r.o[theirVariant]!['shapes'] as Uuid[])[0]!)!;
     expect(ourNew['id']).toBe(add.componentId);
     ids.set(String(ourNew['id']), String(theirNew['id']));
-    expectSame(r.file, r.o, K['variant'], theirVariant);
+    expectSame(r.o, K['variant'], theirVariant);
     for (const c of [K['primaryComp']!, K['secondaryComp']!, add.componentId]) {
       expect(compareComponents(r.file, c, r.file, ids.get(c) as Uuid, ids)).toEqual([]);
     }
@@ -727,7 +718,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       (r.o[(r.o[p.copyId]!['shapes'] as Uuid[])[1]!]!['content'] as Rec)['children'] as Rec[]
     )[0];
     expect(JSON.stringify(leaf)).toContain('Buy');
-    expectSame(r.file, r.o, p.copyId, theirCopy);
+    expectSame(r.o, p.copyId, theirCopy);
   }, 240_000);
 
   it('variants: remove a property (dedupe), rename the set, create a set from one component', async () => {
@@ -744,14 +735,14 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       `${VAR}.transform_in_variant(${u(ids.get(K['tag']!)!)})`,
     );
     const r = await objs(F, page);
-    expectSame(r.file, r.o, K['variant']!, ids.get(K['variant']!) as Uuid);
-    expectSame(r.file, r.o, K['vcopy']!, ids.get(K['vcopy']!) as Uuid);
+    expectSame(r.o, K['variant']!, ids.get(K['variant']!) as Uuid);
+    expectSame(r.o, K['vcopy']!, ids.get(K['vcopy']!) as Uuid);
     const theirTagSet = r.o[ids.get(K['tag']!) as Uuid]!.parentId as Uuid;
     ids.set(vs.variantId, theirTagSet);
     const dupOurs = compOf(r.file, (r.o[vs.variantId]!['shapes'] as Uuid[])[0]!)!;
     const dupTheirs = compOf(r.file, (r.o[theirTagSet]!['shapes'] as Uuid[])[0]!)!;
     ids.set(String(dupOurs['id']), String(dupTheirs['id']));
-    expectSame(r.file, r.o, vs.variantId, theirTagSet);
+    expectSame(r.o, vs.variantId, theirTagSet);
     for (const c of [String(dupOurs['id']), String(compOf(r.file, K['tag']!)!['id'])]) {
       expect(compareComponents(r.file, c as Uuid, r.file, ids.get(c) as Uuid, ids)).toEqual([]);
     }
@@ -794,7 +785,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
         unknownDiffs(compareComponents(r.file, a['id'] as Uuid, r.file, b['id'] as Uuid, ids)),
       ).toEqual([]);
     }
-    expectSame(r.file, r.o, ourDup, theirDup);
+    expectSame(r.o, ourDup, theirDup);
     // new components, the originals untouched
     for (const m of r.o[ourDup]!['shapes'] as Uuid[]) {
       expect(compOf(r.file, m)!['variantId']).toBe(ourDup);
@@ -836,7 +827,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
         unknownDiffs(compareComponents(r.file, a['id'] as Uuid, r.file, b['id'] as Uuid, ids)),
       ).toEqual([]);
     }
-    expectSame(r.file, r.o, ourDup, theirDup);
+    expectSame(r.o, ourDup, theirDup);
     // the original set keeps its name
     expect(r.o[K['variant']!]!['name']).toBe('Controls / Btn');
   }, 240_000);
@@ -900,7 +891,7 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
     const swappedOurs = (r.o[mine.copyId]!['shapes'] as Uuid[])[1]!;
     const swappedTheirs = (r.o[theirs.id as Uuid]!['shapes'] as Uuid[])[1]!;
     ids.pairTrees(r.o, swappedOurs, r.o, swappedTheirs);
-    expectSame(r.file, r.o, mine.copyId, theirs.id as Uuid);
+    expectSame(r.o, mine.copyId, theirs.id as Uuid);
 
     const um = await ours(F, (f) => planUpdateMain(f, mine.copyId));
     expect(um.warnings.join('\n')).toMatch(/added to the main of .*removed from the main/s);
@@ -913,8 +904,8 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       K['otherComp'],
     ]);
     ids.pairTrees(r.o, K['card']!, r.o, ids.get(K['card']!) as Uuid);
-    expectSame(r.file, r.o, K['card']!, ids.get(K['card']!) as Uuid);
-    expectSame(r.file, r.o, mine.copyId, theirs.id as Uuid);
+    expectSame(r.o, K['card']!, ids.get(K['card']!) as Uuid);
+    expectSame(r.o, mine.copyId, theirs.id as Uuid);
     pairComponent(r.file, K['card']!);
   }, 300_000);
 
@@ -975,8 +966,6 @@ describe.skipIf(!devBuild)('component planners vs the Penpot editor', () => {
       expect(snaps.filter((s) => String(s['label'] ?? '').startsWith('internal/repair'))).toEqual(
         [],
       );
-      // Opening may save the text layout of texts without position data
-      // (Penpot lays them out); it must never be a repair.
       expect(after.revn, 'opening the file saved something').toBe(before.revn);
     }
   }, 120_000);

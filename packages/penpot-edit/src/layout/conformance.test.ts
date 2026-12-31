@@ -74,7 +74,6 @@ const SH = `P.ns('app.main.data.workspace.shapes')`;
 const TR = `P.ns('app.main.data.workspace.transforms')`;
 const SL = `P.ns('app.main.data.workspace.shape_layout')`;
 const SEL = `P.ns('app.main.data.workspace.selection')`;
-const LIB = `P.ns('app.main.data.workspace.libraries')`;
 const clj = (o: unknown) => `P.c.js__GT_clj(${JSON.stringify(o)}, P.kw('keywordize-keys'), true)`;
 /** cljs map with keyword values for the given keys. */
 const kwmap = (o: Record<string, unknown>, kwVals: string[] = []) =>
@@ -127,7 +126,6 @@ interface Built {
 
 type Side = 'O' | 'T';
 interface SetupIo {
-  file(): Promise<ReplicaFile>;
   write<P extends WritePlan>(build: (f: ReplicaFile) => P): Promise<P>;
 }
 type Extra = Record<string, Uuid>;
@@ -135,7 +133,7 @@ type Extra = Record<string, Uuid>;
 interface Edit {
   ours: (f: ReplicaFile, page: Uuid, b: Built, x: Extra) => WritePlan | Promise<WritePlan>;
   /** Editor events on T (after `theirs`, if any). */
-  editor: (b: Built, page: Uuid, F: Uuid, x: Extra) => string[];
+  editor: (b: Built, x: Extra) => string[];
   /**
    * For planner ops without a one-to-one editor event: the same planner on T
    * with the layout pass off; the editor then lays it out (`editor` events).
@@ -147,7 +145,7 @@ interface Case {
   name: string;
   build: (x: number, y: number) => Built;
   /** Planner setup on each side before the baseline (components…); returns extra ids. */
-  setup?: (io: SetupIo, page: Uuid, b: Built, side: Side) => Promise<Extra>;
+  setup?: (io: SetupIo, page: Uuid, b: Built) => Promise<Extra>;
   edit?: Edit;
 }
 
@@ -196,6 +194,17 @@ function board(
     ...o,
   });
 }
+
+const grid = (name: string, x: number, y: number, w: number, h: number, o: Rec, parent?: Uuid) =>
+  board(
+    name,
+    x,
+    y,
+    w,
+    h,
+    { layout: 'grid', layoutGridDir: 'row', layoutJustifyItems: 'start', ...o },
+    parent,
+  );
 
 function kid(name: string, parent: Shape, w: number, h: number, o: Rec = {}): Shape {
   // stale position: everything at the parent's origin + 3
@@ -281,6 +290,9 @@ const resizeEd = (name: string, w?: number, h?: number) => (b: Built) => [
   ...(w ? [`${TR}.update_dimensions(P.c.vector(${u(b.ids[name]!)}), P.kw('width'), ${w})`] : []),
   ...(h ? [`${TR}.update_dimensions(P.c.vector(${u(b.ids[name]!)}), P.kw('height'), ${h})`] : []),
 ];
+const layoutEd = (name: string, props: Rec) => (b: Built) => [
+  `${SL}.update_layout(P.c.vector(${u(b.ids[name]!)}), ${clj(props)})`,
+];
 const setProps =
   (name: string, props: Rec): Edit['ours'] =>
   (f, page, b) =>
@@ -308,16 +320,12 @@ function flexCase(
       edit === 'gap'
         ? {
             ours: setProps('B', { layoutGap: { rowGap: 12, columnGap: 12 } }),
-            editor: (b) => [
-              `${SL}.update_layout(P.c.vector(${u(b.ids['B']!)}), ${clj({ 'layout-gap': { 'row-gap': 12, 'column-gap': 12 } })})`,
-            ],
+            editor: layoutEd('B', { 'layout-gap': { 'row-gap': 12, 'column-gap': 12 } }),
           }
         : edit === 'padding'
           ? {
               ours: setProps('B', { layoutPadding: { p1: 10, p2: 4, p3: 2, p4: 20 } }),
-              editor: (b) => [
-                `${SL}.update_layout(P.c.vector(${u(b.ids['B']!)}), ${clj({ 'layout-padding': { p1: 10, p2: 4, p3: 2, p4: 20 } })})`,
-              ],
+              editor: layoutEd('B', { 'layout-padding': { p1: 10, p2: 4, p3: 2, p4: 20 } }),
             }
           : edit === 'resize-child'
             ? {
@@ -689,9 +697,7 @@ function rotatedCases(): Case[] {
       },
       edit: {
         ours: setProps('B', { layoutGap: { rowGap: 0, columnGap: 20 } }),
-        editor: (b) => [
-          `${SL}.update_layout(P.c.vector(${u(b.ids['B']!)}), ${clj({ 'layout-gap': { 'row-gap': 0, 'column-gap': 20 } })})`,
-        ],
+        editor: layoutEd('B', { 'layout-gap': { 'row-gap': 0, 'column-gap': 20 } }),
       },
     },
     {
@@ -728,7 +734,7 @@ function rotatedCases(): Case[] {
   ];
 }
 
-/** The repros of the independent run, done through our planners. */
+/** Regression repros found by an independent verifier run: cases whose setup or edit goes through our planners. */
 function plannerCases(): Case[] {
   const relayout = (name: string) => (b: Built) => [layoutUpdate([b.ids[name]!])];
   const row = (x: number, y: number, o: Rec = {}) =>
@@ -948,7 +954,7 @@ function plannerCases(): Case[] {
               } as EditOp,
             ],
           }),
-        editor: (_b, _p, _F, x) => [layoutUpdate([x['created']!])],
+        editor: (_b, x) => [layoutUpdate([x['created']!])],
       },
     },
     {
@@ -1076,16 +1082,6 @@ function gridCell(row: number, column: number, shape?: Uuid, o: Rec = {}) {
  * oracle editor's renderer.
  */
 function rendererCases(): Case[] {
-  const grid = (name: string, x: number, y: number, w: number, h: number, o: Rec, parent?: Uuid) =>
-    board(
-      name,
-      x,
-      y,
-      w,
-      h,
-      { layout: 'grid', layoutGridDir: 'row', layoutJustifyItems: 'start', ...o },
-      parent,
-    );
   return [
     {
       name: 'align-items stretch with cross margins',
@@ -1110,9 +1106,7 @@ function rendererCases(): Case[] {
       },
       edit: {
         ours: setProps('B', { layoutPadding: { p1: 12, p2: 6, p3: 2, p4: 6 } }),
-        editor: (b) => [
-          `${SL}.update_layout(P.c.vector(${u(b.ids['B']!)}), ${clj({ 'layout-padding': { p1: 12, p2: 6, p3: 2, p4: 6 } })})`,
-        ],
+        editor: layoutEd('B', { 'layout-padding': { p1: 12, p2: 6, p3: 2, p4: 6 } }),
       },
     },
     {
@@ -1159,9 +1153,7 @@ function rendererCases(): Case[] {
       },
       edit: {
         ours: setProps('B', { layoutGap: { rowGap: 0, columnGap: 10 } }),
-        editor: (b) => [
-          `${SL}.update_layout(P.c.vector(${u(b.ids['B']!)}), ${clj({ 'layout-gap': { 'row-gap': 0, 'column-gap': 10 } })})`,
-        ],
+        editor: layoutEd('B', { 'layout-gap': { 'row-gap': 0, 'column-gap': 10 } }),
       },
     },
     {
@@ -1378,13 +1370,6 @@ function rendererCases(): Case[] {
 }
 
 function gridCases(): Case[] {
-  const grid = (name: string, x: number, y: number, w: number, h: number, o: Rec) =>
-    board(name, x, y, w, h, {
-      layout: 'grid',
-      layoutGridDir: 'row',
-      layoutJustifyItems: 'start',
-      ...o,
-    });
   return [
     {
       name: 'grid fr / auto / fixed tracks with a span',
@@ -1459,9 +1444,7 @@ function gridCases(): Case[] {
       },
       edit: {
         ours: setProps('G', { layoutGap: { rowGap: 12, columnGap: 20 } }),
-        editor: (b) => [
-          `${SL}.update_layout(P.c.vector(${u(b.ids['G']!)}), ${clj({ 'layout-gap': { 'row-gap': 12, 'column-gap': 20 } })})`,
-        ],
+        editor: layoutEd('G', { 'layout-gap': { 'row-gap': 12, 'column-gap': 20 } }),
       },
     },
     {
@@ -1523,9 +1506,7 @@ function gridCases(): Case[] {
       },
       edit: {
         ours: setProps('G', { layoutPadding: { p1: 20, p2: 10, p3: 0, p4: 40 } }),
-        editor: (b) => [
-          `${SL}.update_layout(P.c.vector(${u(b.ids['G']!)}), ${clj({ 'layout-padding': { p1: 20, p2: 10, p3: 0, p4: 40 } })})`,
-        ],
+        editor: layoutEd('G', { 'layout-padding': { p1: 20, p2: 10, p3: 0, p4: 40 } }),
       },
     },
     {
@@ -1717,7 +1698,6 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
       ['T', T, pageT],
     ] as const) {
       const io: SetupIo = {
-        file: () => store.get(f, { force: true }),
         write: async (build) => {
           const plan = build(await store.get(f, { force: true }));
           const res = await executeWrite({
@@ -1735,7 +1715,7 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
       };
       for (let i = 0; i < CASES.length; i++) {
         const setup = CASES[i]!.setup;
-        extras[side][i] = setup ? await setup(io, page, builtCases[i]!, side) : {};
+        extras[side][i] = setup ? await setup(io, page, builtCases[i]!) : {};
       }
     }
     await oracle.start();
@@ -1896,7 +1876,7 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
     it(`edits: the editor does each case (${part})`, async () => {
       expect(editsReady, 'the same-start phase failed').toBe(true);
       const events = CASES.slice(from, to).flatMap((c, k) =>
-        c.edit ? c.edit.editor(builtCases[from + k]!, pageT, T, extras.T[from + k]!) : [],
+        c.edit ? c.edit.editor(builtCases[from + k]!, extras.T[from + k]!) : [],
       );
       await editor(T, pageT, events);
       expect(oracle.errors).toEqual([]);
@@ -1955,6 +1935,4 @@ describe.skipIf(!enabled || !devBuild)('layout engine vs the Penpot editor', () 
     });
     expect(failures).toEqual([]);
   }, 120_000);
-
-  void LIB;
 });

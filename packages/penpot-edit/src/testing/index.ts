@@ -12,7 +12,6 @@ export {
   type FileOpts,
 } from './fixtures.ts';
 export {
-  conformanceEnabled,
   conformanceEnv,
   DEVENV_BASE_URL,
   DEVENV_DRAFTS_PROJECT_ID,

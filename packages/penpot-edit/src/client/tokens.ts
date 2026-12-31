@@ -21,14 +21,7 @@
  */
 import { orderedEntries } from '@penpot-tools/penpot-model';
 import { TOKEN_TYPE_INFO } from '../tokens/attributes.ts';
-import type {
-  ReplicaFile,
-  TokenModel,
-  TokenSetModel,
-  TokenThemeModel,
-  TokensLibModel,
-  Uuid,
-} from '../types.ts';
+import type { TokenModel, TokenSetModel, TokenThemeModel, TokensLibModel, Uuid } from '../types.ts';
 
 type Obj = Record<string, unknown>;
 
