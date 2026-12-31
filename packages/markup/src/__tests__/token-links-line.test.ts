@@ -1,10 +1,11 @@
 /**
- * An import written without `tokenize` says, in one line, how many literal
- * values equal tokens of the file (design trial r6, Opus friction #4).
+ * An import written without `tokenize` says, in one line, what is linked to
+ * tokens and which literal values equal one and are not: agents spent one to
+ * three calls to find out.
  */
 import { describe, expect, it } from 'vitest';
 import type { Uuid } from '@penpot-tools/penpot-edit';
-import { planMarkupImport, tokenizeHint } from '../import.ts';
+import { planMarkupImport, tokenLinksLine } from '../import.ts';
 import { cardFile } from './helpers.ts';
 
 const MARKUP = `<div data-name="Card" style="display:flex;flex-direction:column;width:200px;gap:12px;padding:12px;background:#0f172a;border-radius:8px">
@@ -33,22 +34,31 @@ function withTokens() {
   return file;
 }
 
-describe('tokenizeHint', () => {
-  it('counts the values tokenize would link, by kind, in one line', async () => {
+describe('tokenLinksLine', () => {
+  const lineOf = async (markup: string) => {
     const file = withTokens();
     const plan = await planMarkupImport({
       file,
       pageId: file.pageId,
-      markup: MARKUP,
+      markup,
       build: { autoLoadFonts: false },
     });
-    const hint = tokenizeHint(file, file.pageId, plan);
-    expect(hint).toMatch(
-      /^\d+ values equal tokens of the file \((spacing|radius|colour) ×\d+(, (spacing|radius|colour) ×\d+)*\): tokenize:true would link them$/,
+    return tokenLinksLine(file, file.pageId, plan);
+  };
+
+  it('names the layers whose value equals a token', async () => {
+    const line = await lineOf(MARKUP);
+    expect(line).toMatch(/^tokens: 0 properties linked; not linked though equal to a token: /);
+    expect(line).toContain('fill #6366f1 = {color.primary} on "Chip"');
+    expect(line).toContain('fill #0f172a = {color.surface} on "Card"');
+    expect(line).not.toContain('"Bar"');
+  });
+
+  it('says so when everything that can be linked is', async () => {
+    const line = await lineOf(
+      `<div data-name="Card" style="width:200px;height:50px;background:var(--color-surface, #0f172a)"></div>`,
     );
-    expect(hint).toContain('colour ×2');
-    expect(hint).toContain('radius ×');
-    expect(hint).toContain('spacing ×');
+    expect(line).toBe('tokens: 1 properties linked, no other value equals a token');
   });
 
   it('nothing to say when no value equals a token', async () => {
@@ -59,6 +69,6 @@ describe('tokenizeHint', () => {
       markup: MARKUP,
       build: { autoLoadFonts: false },
     });
-    expect(tokenizeHint(file, file.pageId, plan)).toBeUndefined();
+    expect(tokenLinksLine(file, file.pageId, plan)).toBeUndefined();
   });
 });

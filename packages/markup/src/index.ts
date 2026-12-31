@@ -18,7 +18,7 @@ export {
   describeLanded,
   importViewportWidth,
   planMarkupImport,
-  tokenizeHint,
+  tokenLinksLine,
   type MarkupImportInput,
   type MarkupImportPlan,
 } from './import.ts';

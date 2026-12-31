@@ -21,4 +21,6 @@ storybook-static
 **/tmp/*
 **/info.md
 .vitest-attachments/
+evals/.runs/
+evals/.cache/
 .claude/worktrees/

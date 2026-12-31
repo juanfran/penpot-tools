@@ -227,7 +227,9 @@ stale, except a commit that only touches `features/` (below).
 
 4. Read `<evidence>/verdict.json`. `pass`: done; report it with the path.
    `fail`: fix the findings (each bug reproduced first), commit, and launch a
-   new verifier on the new head. `blocked`: remove the cause when you can
+   new verifier on the new head. Two rounds, then stop: once every requirement
+   passes and nothing is **high**, medium findings outside the request go to the
+   PR as follow-ups. More rounds only chase inputs no agent sends. `blocked`: remove the cause when you can
    (Docker, the instance, the devenv's Nitrate services), then a new
    verifier; otherwise ask the user.
 5. Commit the verifier's `features/*.md` edits (`docs(skills): …`). A commit

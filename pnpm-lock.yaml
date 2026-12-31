@@ -275,6 +275,15 @@ importers:
         specifier: ^3.0.5
         version: 3.2.4(@types/debug@4.1.13)(@types/node@22.19.17)(jiti@2.6.1)(jsdom@28.1.0(@noble/hashes@1.8.0))(lightningcss@1.32.0)(msw@2.13.3(@types/node@22.19.17)(typescript@7.1.2))(tsx@4.21.0)(yaml@2.8.3)
 
+  evals:
+    dependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.21.0
+        version: 1.29.0(zod@4.3.6)
+      '@penpot-tools/penpot-edit':
+        specifier: workspace:*
+        version: link:../packages/penpot-edit
+
   packages/chromium:
     dependencies:
       playwright:
