@@ -136,14 +136,27 @@ const PAGE_HELPERS = String.raw`
   };
   // A linked library is in the store as a summary first, without its data.
   const hasData = (id) => c.get(c.get(c.get(state(), kw('files')), uuid(id)), kw('data')) != null;
-  // Layout, text measuring and component sync still running (2.19 on: replays
-  // at once when there is none). Older releases do not track them.
+  /** What the editor has not finished, by layer id (2.19 on; older releases do not track it). */
+  const pending = () => {
+    let now = {};
+    // a BehaviorSubject: answers at once
+    ns('app.main.data.workspace.reflow')?.pending_shapes.subscribe((p) => { now = toJs(p); }).unsubscribe();
+    return now;
+  };
+  // Layout, text measuring and component sync are done. A text whose content an
+  // event changed directly waits (\`text-bridge\`) for a measurement that starts
+  // only when the file is opened again: one that waits for nothing else in 1 s
+  // is left to the test, which opens it.
+  let bridged = {};
   const settled = () => {
-    const reflow = ns('app.main.data.workspace.reflow');
-    if (!reflow?.settled) return true;
-    let done = false;
-    reflow.settled(null).subscribe(() => { done = true; }).unsubscribe();
-    return done;
+    const waiting = Object.entries(pending()).filter(([, k]) => Object.keys(k).length);
+    const now = Date.now();
+    bridged = Object.fromEntries(waiting.map(([id]) => [id, bridged[id] ?? now]));
+    if (waiting.some(([, k]) => Object.keys(k).some((n) => n !== 'text-bridge'))) {
+      bridged = {};
+      return false;
+    }
+    return Object.values(bridged).every((since) => now - since > 1000);
   };
   const commits = { n: 0, at: 0 };
   globalThis.beicon.v2.core.subs_BANG_((ev) => {
@@ -159,11 +172,12 @@ const PAGE_HELPERS = String.raw`
       while (!done()) {
         const st = { ...persistence(), settled: settled() };
         if (st.crashed) throw new Error('Penpot workspace crashed: ' + JSON.stringify(st));
-        if (Date.now() > deadline) throw new Error('oracle: workspace never got clean: ' + JSON.stringify(st));
+        if (Date.now() > deadline) throw new Error('oracle: workspace never got clean: ' + JSON.stringify({ ...st, pending: pending() }));
         await sleep(20);
       }
     };
     commits.at = Date.now();
+    bridged = {};
     for (;;) {
       await until(() => settled() && Date.now() - commits.at >= 300);
       const { n } = commits;
