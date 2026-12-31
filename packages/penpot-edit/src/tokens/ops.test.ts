@@ -236,6 +236,23 @@ describe('planTokens: tokens', () => {
     ).toThrow(/circular reference: (a → b → a|b → a → b)/);
   });
 
+  it('a broken token whose name says "circular" is a warning, as any broken reference', () => {
+    const file = makeFile();
+    withTokens(
+      file,
+      { s: { 'circular.radius': ['border-radius', '{gone}'] } },
+      { activeSets: ['s'] },
+    );
+    const plan = planTokens(file, {
+      op: 'create-token',
+      set: 's',
+      name: 'card',
+      type: 'borderRadius',
+      value: '{circular.radius}',
+    });
+    expect(plan.warnings.join()).toMatch(/which does not resolve: missing reference \{gone\}/);
+  });
+
   it('updating a value propagates it to shapes', () => {
     const { file, rect: r, pageId } = themedFile();
     const plan = planTokens(file, {

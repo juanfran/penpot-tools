@@ -441,7 +441,7 @@ function checkValue(
   for (const e of r.errors) {
     if (
       e.startsWith('missing reference') ||
-      (e.startsWith('references {') && !e.includes('circular'))
+      (e.startsWith('references {') && !e.includes('circular reference:'))
     ) {
       b.warn(`token "${name}": ${e}`);
     } else b.fail(`token "${name}": ${e}`);
