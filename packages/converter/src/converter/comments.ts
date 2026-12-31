@@ -182,15 +182,14 @@ export async function fetchReplies(
 ): Promise<Map<string, Comment[]>> {
   const out = new Map<string, Comment[]>();
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_REPLY_CONCURRENCY);
-  const run = async () => {
-    for (let i = 0; i < threadIds.length; i += concurrency) {
-      const batch = threadIds.slice(i, i + concurrency);
-      const results = await Promise.allSettled(batch.map((id) => transport.getComments(id)));
-      results.forEach((r, idx) => {
-        if (r.status === 'fulfilled' && Array.isArray(r.value)) out.set(batch[idx]!, r.value);
-      });
+  const queue = [...threadIds];
+  const worker = async () => {
+    for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
+      const replies = await transport.getComments(id).catch(() => undefined);
+      if (Array.isArray(replies)) out.set(id, replies);
     }
   };
+  const run = () => Promise.all(Array.from({ length: concurrency }, worker));
   if (options.timeoutMs === undefined) await run();
   else await withTimeout(run(), options.timeoutMs, 'Comment replies').catch(() => {});
   return out;

@@ -534,6 +534,15 @@ describe('fetching', () => {
     expect([...out.keys()]).toEqual(['fast']);
   });
 
+  it('a slow thread costs neither the others in flight nor the ones after them', async () => {
+    const t = transportWith((id) =>
+      id === 'slow' ? new Promise<Comment[]>(() => {}) : Promise.resolve([] as Comment[]),
+    );
+    const others = Array.from({ length: 12 }, (_, i) => `t${i}`);
+    const out = await fetchReplies(t, ['slow', ...others], { timeoutMs: 30 });
+    expect([...out.keys()].sort()).toEqual([...others].sort());
+  });
+
   it('withTimeout rejects slow promises', async () => {
     await expect(withTimeout(new Promise(() => {}), 10, 'Threads')).rejects.toThrow(
       'Threads timed out after 10ms',
