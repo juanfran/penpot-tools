@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { makeFile, rect, seed, uuid } from '@penpot-tools/penpot-edit/testing';
-import { assetMime } from '../tools/assets.ts';
+import { assetMime } from '../penpot-api.ts';
 import { createTestServer, type TestServer } from './test-server.ts';
 
 const PNG = Buffer.from(

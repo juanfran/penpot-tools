@@ -5,8 +5,6 @@ import type { Page, Shape } from '@penpot-tools/converter/types';
 import type { ReplicaFile, Uuid } from '@penpot-tools/penpot-edit';
 import { noteCallWarning } from '../call-notices.ts';
 import { fetchMediaBytes } from '../penpot-api.ts';
-
-export { assetMime } from '../penpot-api.ts';
 import {
   engine,
   linkedLibraries,

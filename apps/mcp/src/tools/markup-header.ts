@@ -5,10 +5,7 @@
  * (concurrent edits by others then fail their preconditions instead of
  * being reverted).
  */
-import { splitTopLevel, type EditableMarkupOptions } from '@penpot-tools/markup';
-
-/** Serializer options shared by get_html(editable) and write_markup(patch). Must not diverge. */
-export const EDITABLE_OPTIONS: EditableMarkupOptions = { legend: false };
+import { splitTopLevel } from '@penpot-tools/markup';
 
 export interface MarkupHeader {
   fileId?: string;

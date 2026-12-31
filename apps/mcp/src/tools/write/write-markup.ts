@@ -36,7 +36,6 @@ import {
 import { prewarmRenderer } from '../../shots.ts';
 import { requireWriteToken } from '../../state.ts';
 import {
-  EDITABLE_OPTIONS,
   fromHeader,
   looksEditable,
   keepRootPlace,
@@ -488,7 +487,7 @@ export function registerWriteMarkupTool(server: McpServer): void {
           markup: images.markup,
           prune: args.prune,
           ...(penpot ? { penpot } : {}),
-          serialize: { ...EDITABLE_OPTIONS, renderer, pageId: pageId as never },
+          serialize: { renderer },
           fontCatalog: catalog,
           ...(libraries.length ? { libraries } : {}),
           // `base` may be the (advanced) snapshot of an older read: refusals then say it is stale

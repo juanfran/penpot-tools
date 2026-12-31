@@ -23,6 +23,7 @@ export {
   normalizeTokenValue,
   parseFontWeightToken,
   splitFontFamily,
+  PX_TYPES,
   TokenResolveError,
   type ResolvedToken,
   type ResolvedValue,

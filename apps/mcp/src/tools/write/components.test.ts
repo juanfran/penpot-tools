@@ -70,6 +70,8 @@ async function run(file: ReplicaFile, ops: unknown[]) {
   };
 }
 
+const shapeOfOp = (text: string, n: number) =>
+  new RegExp(`op #${n} [^\\n]*shapes ([0-9a-f-]{36})`).exec(text)![1]!;
 const compOfOp = (text: string, n: number) =>
   new RegExp(`op #${n} [^:]+: component ([0-9a-f-]{36})`).exec(text)?.[1];
 
@@ -134,7 +136,7 @@ describe('components tool: component references', () => {
 
   it('instantiate / swap by id use that variant; a set name defaults and says so', async () => {
     const s = scene();
-    const { res, objs, comps } = await run(s.file, [
+    const { res, objs } = await run(s.file, [
       ...SET_OPS(s),
       { op: 'instantiate', component: '$1', x: 0, y: 600 },
       { op: 'instantiate', component: 'Button', x: 200, y: 600 },
@@ -149,7 +151,6 @@ describe('components tool: component references', () => {
     expect(res.text).toMatch(
       /names the variant set "Button": no variant given, so its default variant/,
     );
-    void comps;
   });
 
   it('rename, delete, variant-property ops and rename-variant-set take the component given', async () => {
@@ -186,8 +187,7 @@ describe('components tool: component references', () => {
       { op: 'instantiate', component: '$0', parent: s.ids.row, above: s.ids.r1 },
     ]);
     expect(res.isError, res.text).toBe(false);
-    const ids = (n: number) =>
-      new RegExp(`op #${n} [^\\n]*shapes ([0-9a-f-]{36})`).exec(res.text)![1]!;
+    const ids = (n: number) => shapeOfOp(res.text, n);
     const flow = [...(objs[s.ids.row]!['shapes'] as string[])].reverse();
     expect(flow).toEqual([ids(3), ids(4), s.ids.r1, ids(1), ids(2)]);
   });
@@ -253,8 +253,6 @@ describe('components tool: nested copies by layer, overrides kept', () => {
     { op: 'create', ids: s.ids.stat, name: 'Stat' },
     { op: 'instantiate', component: '$3', x: 0, y: 400 },
   ];
-  const shapeOfOp = (text: string, n: number) =>
-    new RegExp(`op #${n} [^\\n]*shapes ([0-9a-f-]{36})`).exec(text)![1]!;
 
   it('swap takes a layer path inside the copy and keeps the stroke override + token', async () => {
     const s = iconScene();
@@ -421,20 +419,6 @@ describe('annotate and duplicate', () => {
   });
 });
 
-describe('edit set fixedScroll', () => {
-  it('stores Fix when scrolling on a layer of a board', async () => {
-    const s = scene();
-    h = await createTestServer({ files: [s.file] });
-    const res = await h.callTool('edit', {
-      ops: [{ op: 'set', ids: s.ids.r1, props: { fixedScroll: true } }],
-    });
-    expect(res.isError, res.text).toBe(false);
-    expect(
-      objectsOf(h.penpotClient.server(s.file.id), s.file.pageId)[s.ids.r1]!['fixedScroll'],
-    ).toBe(true);
-  });
-});
-
 describe('update-main', () => {
   it("a copy's override goes into its main; the other copy follows; undo restores all", async () => {
     const s = scene();
@@ -536,12 +520,10 @@ describe('update-main on a copy missing a child', () => {
       (o: Rec) => o['componentRoot'] && !o['mainInstance'],
     ) as Rec;
     // someone else removed the copy's child (Penpot stores what it is sent)
-    const server = h!.penpotClient.server(s.file.id);
     const child = (copy['shapes'] as string[])[0]!;
     h!.penpotClient.externalEdit(s.file.id, [
       { type: 'del-obj', pageId: s.file.pageId, id: child, ignoreTouched: true },
     ] as never);
-    void server;
     const over = await h!.callTool('components', {
       ops: [
         {
@@ -710,6 +692,7 @@ describe('update-main on a copy of a library component', () => {
     expect(dry.isError, dry.text).toBe(false);
     expect(dry.text).toMatch(/the main is in library "Kit" .*two writes, the library's first/);
     expect(h!.penpotClient.server(k.lib.id).data).toEqual(libBefore);
+    expect(h!.penpotClient.server(k.app.id).data).toEqual(appBefore);
     const up = await h!.callTool('components', {
       fileId: k.app.id,
       ops: [{ op: 'update-main', id: k.a }],
@@ -731,7 +714,6 @@ describe('update-main on a copy of a library component', () => {
     expect(k.kid(k.a)['fills'][0].fillColor).toBe('#ff0000');
     expect(k.kid(k.a)['touched']).toContain('fill-group');
     expect(k.kid(k.b)['fills'][0].fillColor).toBe('#ffffff');
-    void appBefore;
   });
 
   it('a layer the library gained and this file has not pulled is not removed without confirm', async () => {

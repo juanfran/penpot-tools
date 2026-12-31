@@ -23,6 +23,9 @@ const PNG = Buffer.from(
 );
 const DATA = `data:image/png;base64,${PNG.toString('base64')}`;
 const SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"></svg>`;
+/** An svg data: URL told apart by its width (40 + n). */
+const svg = (n: number) =>
+  `data:image/svg+xml;base64,${Buffer.from(SVG.replace('40', String(40 + n))).toString('base64')}`;
 
 function uploader() {
   const calls: string[] = [];
@@ -132,8 +135,6 @@ describe('an image written as text is never read nor rewritten; a rule that styl
   });
 
   it('a style rule that matches no element (or only prints, or styles a pseudo-element) uploads nothing', async () => {
-    const svg = (n: number) =>
-      `data:image/svg+xml;base64,${Buffer.from(SVG.replace('40', String(40 + n))).toString('base64')}`;
     const { calls, upload } = uploader();
     const r = await images(
       `<style>.nomatch{background:url(${svg(1)})} @media print{.pr{background-image:url(${svg(2)})}}` +
@@ -150,9 +151,6 @@ describe('an image written as text is never read nor rewritten; a rule that styl
 });
 
 describe('a source is read only when a rendered element draws it', () => {
-  /** An svg data: URL told apart by its width (40 + n). */
-  const svg = (n: number) =>
-    `data:image/svg+xml;base64,${Buffer.from(SVG.replace('40', String(40 + n))).toString('base64')}`;
   function widths() {
     const got: number[] = [];
     let k = 0;
@@ -514,14 +512,13 @@ describe('http(s) sources (a server on 127.0.0.1)', () => {
     ).toEqual([
       'to-mapped: ::ffff:7f00:1 is a local or private address',
       'to-metadata: ::ffff:a9fe:a9fe is a local or private address',
-      'intranet.test resolves to 10.0.0.5, a local or private address'.replace(/^/, 'to-name: '),
+      'to-name: intranet.test resolves to 10.0.0.5, a local or private address',
       'big.png: larger than 1 KB',
       'stream.png: larger than 1 KB',
       'missing.png: HTTP 404',
     ]);
     // the redirect targets were never requested; names resolved only through the checked lookup
     expect(hits.filter((h) => h === '/ok.png')).toHaveLength(1);
-    expect(resolved).toContain('intranet.test');
     expect(new Set(resolved)).toEqual(new Set(['cdn.test', 'intranet.test']));
   });
 });

@@ -210,7 +210,7 @@ function targetsOf(file: ReplicaFile, args: ExportArgs): Target[] {
  * bools, shapes, or a board / group of only those), or undefined when it
  * holds text, images or anything it draws as HTML.
  */
-export async function converterSvg(
+async function converterSvg(
   file: ReplicaFile,
   pageId: string,
   id: string,
@@ -269,20 +269,14 @@ const GEOMETRY = [
 ];
 const RADII = ['r1', 'r2', 'r3', 'r4', 'rx', 'ry'];
 
-/** A stroke the box does not hold (centre / outer): the svg's viewBox would cut it. */
-const spills = (s: Record<string, unknown>) =>
-  ((s['strokes'] as Array<Record<string, unknown>> | undefined) ?? []).some(
-    (st) => st['strokeAlignment'] !== 'inner' && Number(st['strokeWidth'] ?? 1) > 0,
-  );
-
 /**
  * The id to convert so that the converter writes `id` as one svg (in the
  * `objects` copy, changed in place): a rect / circle is wrapped in a group
  * of its box; a board with its own fill / stroke becomes a bare board over
  * a background rect of that paint (the converter draws a painted board as
  * a box). Undefined when the result would not be exact: a stroke outside
- * the box, or paint the root svg would carry in its style (opacity, blend,
- * shadow, blur), which a file drops.
+ * the box, or opacity, which the root svg would carry in its style and a file
+ * drops (`inexact` has refused its blend, shadow and blur).
  */
 function standalone(objects: Record<string, Shape>, id: string): string | undefined {
   const s = objects[id] as unknown as Record<string, unknown>;
@@ -290,15 +284,7 @@ function standalone(objects: Record<string, Shape>, id: string): string | undefi
   // shows its content, a group's stroke) would be cut, Penpot's export keeps it
   const clips = s['type'] === 'frame' && s['clipContent'] !== false && s['showContent'] !== true;
   if (!clips && !fits(objects, id)) return undefined;
-  const hidden = (list: unknown) =>
-    ((list as Array<Record<string, unknown>> | undefined) ?? []).every((x) => x['hidden']);
-  if (
-    (s['opacity'] !== undefined && s['opacity'] !== 1) ||
-    (s['blendMode'] && s['blendMode'] !== 'normal') ||
-    !hidden(s['shadow']) ||
-    ['blur', 'backgroundBlur'].some((k) => s[k] && !(s[k] as Record<string, unknown>)['hidden'])
-  )
-    return undefined;
+  if (s['opacity'] !== undefined && s['opacity'] !== 1) return undefined;
   const pick = (keys: string[]) =>
     Object.fromEntries(keys.filter((k) => k in s).map((k) => [k, s[k]]));
   // a lone shape, path or bool goes in a group of its box: the converter
@@ -306,7 +292,7 @@ function standalone(objects: Record<string, Shape>, id: string): string | undefi
   // rect / circle strokes) in a viewBox of that box
   const type = s['type'];
   if (type === 'rect' || type === 'circle' || type === 'path' || type === 'bool') {
-    if ((type === 'rect' || type === 'circle') && spills(s)) return undefined;
+    if ((type === 'rect' || type === 'circle') && strokeReach(s) > 0) return undefined;
     // a path's points are its rotated box: not the group's
     if ((type === 'path' || type === 'bool') && !identity(s['transform'])) return undefined;
     const box = extent(s);
@@ -336,7 +322,7 @@ function standalone(objects: Record<string, Shape>, id: string): string | undefi
     ((s['fills'] as unknown[] | undefined) ?? []).length ||
     ((s['strokes'] as unknown[] | undefined) ?? []).length;
   if (s['type'] === 'frame' && painted) {
-    if (spills(s)) return undefined;
+    if (strokeReach(s) > 0) return undefined;
     const bg = `${id}-export-bg`;
     objects[bg] = {
       ...pick([...GEOMETRY, ...RADII]),
